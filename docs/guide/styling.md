@@ -91,6 +91,10 @@ Import the component into a page and render `<Counter client:load />`. The frame
 markup with the page and attaches the handler in the browser. To fill a named slot, place the
 island inside an element such as `<div slot="end"><Counter client:load /></div>`.
 
+When a `<Show>` opens, Fyrqo creates the elements in the page's document before setting their
+properties. A registered element's `value` setter receives later writes in the same event handler.
+Check the property or the rendered text. A component may leave the HTML attribute unchanged.
+
 ## Dark mode without a flash
 
 Apply the saved mode before first paint with a tiny inline script in `head`, then let an island change it later. This site does exactly that: see `ThemeControls` in the [source](https://github.com/fyrqo/site).

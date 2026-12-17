@@ -190,3 +190,20 @@ test('Image: source and text follow the record on the same element (finding 77)'
   expect(await page.getAttribute('#image img:first-of-type', 'data-mark')).toBe('kept')
   await page.close()
 })
+
+test('Show upgrades custom elements before binding properties, even on a synchronous update', async () => {
+  const page = await open('show')
+  await page.evaluate(() => {
+    customElements.define(
+      'app-stat',
+      class extends HTMLElement {
+        set value(n: number) {
+          this.textContent = String(n)
+        }
+      },
+    )
+  })
+  await page.click('#show .stats')
+  expect(await page.textContent('#show app-stat')).toBe('4')
+  await page.close()
+})

@@ -98,7 +98,10 @@ export function template(
         if (!same(source, c.next)) mismatch()
         el = c.next as Node
         c.next = el.nextSibling
-      } else el = source.cloneNode(true)
+      } else {
+        // Import into the active document so defined custom elements upgrade before property bindings run.
+        el = document.importNode(source, true)
+      }
       bind?.(el)
       return el
     }
