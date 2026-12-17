@@ -264,10 +264,20 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         const map = existsSync(join(out, 'sitemap.xml')) ? undefined : sitemap(i18n, paths)
         if (map) writeFileSync(join(out, 'sitemap.xml'), map)
       }
-      const count = all.length - 1
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
       writeHeaders(out, ctx)
-      ctx.log(`static: prerendered ${count} files to ${out}${ctx.rust ? ' (Rust)' : ''}`)
+      // Include copied public files, dotfiles, previews and host metadata. Count only the
+      // deployable directory and never read file contents or walk directory symlinks.
+      let count = 0
+      const glob = new Bun.Glob('**/*')
+      for (const _ of glob.scanSync({
+        cwd: out,
+        dot: true,
+        onlyFiles: true,
+        followSymlinks: false,
+      }))
+        count++
+      ctx.log(`static: ${count} deployable files in ${out}${ctx.rust ? ' (Rust)' : ''}`)
       const jobNames = Object.keys(await builtJobs(ctx.serverEntry))
       if (jobNames.length > 0)
         ctx.log(

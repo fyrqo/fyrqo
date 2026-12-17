@@ -25,6 +25,7 @@ export function extractDataUrls(
   assetDir: string,
   publicPrefix: string,
   minBytes: number = CSS_ASSET_INLINE_LIMIT,
+  emitted?: Set<string>,
 ): string {
   return css.replace(
     /url\(\s*(["']?)data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)\1\s*\)/g,
@@ -33,7 +34,9 @@ export function extractDataUrls(
       if (!ext || (b64.length * 3) / 4 < minBytes) return match
       const bytes = Buffer.from(b64, 'base64')
       const name = `a-${Bun.hash(bytes).toString(36).slice(0, 10)}.${ext}`
-      writeFileSync(join(assetDir, name), bytes)
+      const file = join(assetDir, name)
+      if (!emitted?.has(file)) writeFileSync(file, bytes)
+      emitted?.add(file)
       return `url(${publicPrefix}${name})`
     },
   )

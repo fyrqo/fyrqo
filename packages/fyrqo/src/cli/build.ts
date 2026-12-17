@@ -192,6 +192,8 @@ export interface BuildOptions {
   devClient?: string
   packages?: DevPackages
   transforms?: DevTransforms
+  /** Only after a code edit with unchanged CSS inputs and compilation options. */
+  previous?: { styles: NonNullable<BuildResult['devStyles']>; dir: string }
   /** Only provided by the watcher for edits confined to known server modules. */
   reuse?: { browser: BrowserBuild; dir: string; inputs: string[] }
 
@@ -214,7 +216,8 @@ export interface BuildResult {
   /** Rebundle a dev stylesheet independently when its import graph is unchanged. */
   devStyles?: {
     options: AppOptions
-    files: string[]
+    entries: string[]
+    sheet: Styles
     manifest: ClientManifest
     refresh: () => Promise<Styles>
   }
@@ -783,7 +786,7 @@ export async function build(
   options.progress?.('bundling browser modules')
   // 2. Client islands: one entry per island module, shared chunks split out.
   const manifestIslands: Record<string, string> = {}
-  const sizes: BuildResult['sizes'] = []
+  let sizes: BuildResult['sizes'] = []
   const compressed = dev ? undefined : compressedSizes(config.workDir)
   // The client router shares chunks (and so signals and stores) with the islands.
   const nav = apiOnly ? undefined : config.app.navigation
@@ -816,21 +819,7 @@ export async function build(
       clientInputs.add(file)
     }
     const shared = live && !config.plugins.some((p) => p.build?.files)
-    for (const file of reuse.browser.files) {
-      const target = join(clientDir, file)
-      mkdirSync(dirname(target), { recursive: true })
-      const source = join(reuse.dir, file)
-      // Only immutable browser outputs can share storage. Plugins may overwrite arbitrary paths.
-      if (shared) {
-        try {
-          linkSync(source, target)
-          continue
-        } catch {
-          // Some volumes and network shares don't support hard links.
-        }
-      }
-      copyFileSync(source, target)
-    }
+    reuseFiles(reuse.browser.files, reuse.dir, clientDir, shared)
   } else if (islands.size > 0 || routerEntry) {
     /** Variables only the server has, read by modules of the browser build. */
     const serverEnv = new Map<string, string[]>()
@@ -967,17 +956,7 @@ export async function build(
       )
     if (compressed) {
       options.progress?.('measuring compressed JavaScript')
-      for (const o of client.outputs) {
-        if (!o.path.endsWith('.js')) continue
-        // The router's rewritten imports change its bytes after bundling.
-        const moved = o.path === routerMoved?.[0] ? routerMoved[1] : undefined
-        const bytes = moved ? readFileSync(moved) : new Uint8Array(await o.arrayBuffer())
-        sizes.push({
-          file: relative(clientDir, moved ?? o.path),
-          bytes: bytes.byteLength,
-          brotli: compressed.size(bytes),
-        })
-      }
+      sizes = await compressed.scripts(client.outputs, clientDir, routerMoved, options.progress)
     }
     // Bun named the router's folder after its source (the generated entries in the work folder): remove what is
     // left of it under the assets, and the parents that emptied.
@@ -995,7 +974,9 @@ export async function build(
   }
 
   // 3. Island loader, inlined into pages that use islands.
-  const loader = islands.size ? await islandLoader(config) : ''
+  const loader = islands.size
+    ? (live && options.previous?.styles.manifest.loader) || (await islandLoader(config))
+    : ''
 
   // 3b. Before-paint scripts: the stores' `persist.reflect`, then `app.beforePaint`. Browser code too, so the
   // secret scan below reads them.
@@ -1027,18 +1008,33 @@ export async function build(
   const allCss = apiOnly ? [] : cssOrder(cssGraph, sources, first, cssFiles)
   let styles: Styles
   try {
-    styles = await buildStyles({
-      ...(compressed ? { measure: compressed.size } : {}),
-      config,
-      dev,
-      clientDir,
-      assetDir,
-      assetsPrefix,
-      files: allCss,
-      ...(!apiOnly && config.css.split && !dev
-        ? { plan: planCss(cssGraph, sources, first, allCss, config.css.shared) }
-        : {}),
-    })
+    const previous =
+      live && !config.css.transpile && !config.plugins.some((p) => p.build?.files)
+        ? options.previous
+        : undefined
+    const cached = previous?.styles
+    if (
+      cached &&
+      previous &&
+      cached.entries.length === allCss.length &&
+      allCss.every((entry, i) => entry === cached.entries[i])
+    ) {
+      reuseFiles(cached.sheet.outputs, previous.dir, clientDir, true)
+      styles = cached.sheet
+    } else {
+      styles = await buildStyles({
+        ...(compressed ? { measure: compressed.size } : {}),
+        config,
+        dev,
+        clientDir,
+        assetDir,
+        assetsPrefix,
+        files: allCss,
+        ...(!apiOnly && config.css.split && !dev
+          ? { plan: planCss(cssGraph, sources, first, allCss, config.css.shared) }
+          : {}),
+      })
+    }
   } catch (e) {
     fail('CSS build', [{ message: e instanceof Error ? e.message : String(e) }])
   }
@@ -1249,7 +1245,8 @@ export async function build(
       ? {
           devStyles: {
             options: appOptions,
-            files: styles.inputs,
+            entries: allCss,
+            sheet: styles,
             manifest,
             refresh: devStyles(
               { config, dev, clientDir, assetDir, assetsPrefix, files: allCss },
@@ -1409,6 +1406,29 @@ function reportLists(lists: RouteLists | undefined, scan: ScanResult, service?: 
     console.log(
       `  ${service ? `${service}: ` : ''}routes: ${scan.routes.length} served, ${scan.left.length} left out (${describeLists(lists)})`,
     )
+}
+
+/** Immutable outputs can share storage unless a plugin can later overwrite them. */
+function reuseFiles(files: string[], from: string, to: string, shared: boolean): void {
+  const created = new Set<string>()
+  for (const file of files) {
+    const source = join(from, file)
+    const target = join(to, file)
+    const dir = dirname(target)
+    if (!created.has(dir)) {
+      mkdirSync(dir, { recursive: true })
+      created.add(dir)
+    }
+    if (shared) {
+      try {
+        linkSync(source, target)
+        continue
+      } catch {
+        // Some volumes and network shares do not support hard links.
+      }
+    }
+    copyFileSync(source, target)
+  }
 }
 
 /** Stage changed styles outside the served tree until they pass the same leak check as a full build. */

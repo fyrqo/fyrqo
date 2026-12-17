@@ -262,6 +262,13 @@ export interface FyrqoConfig {
   server?: ServerOptions
   /** Fyrqo apps are TypeScript: which tsconfig to check and how strict it must be. */
   typescript?: TypeScriptOptions
+  /** Repository generators run by sync and dev before writing the framework declarations. */
+  types?: {
+    /** Each command is an executable followed by its literal arguments. */
+    generate: readonly (readonly [string, ...string[]])[]
+    /** Input files watched by dev, relative to the project root. */
+    inputs?: readonly string[]
+  }
   /**
    * Keep server-side TS translatable to Rust, so \`--runtime rust\` always builds. Default
    * \`true\`. \`false\` allows npm packages and all of TS on the server (TS runtime only).
@@ -640,6 +647,7 @@ export interface ResolvedConfig {
   }
   server: ServerOptions
   typescript: TypeScriptOptions
+  types?: NonNullable<FyrqoConfig['types']>
   portable: boolean
   deps: { map: Record<string, DepEquivalent> }
   api: ResolvedApi
@@ -1179,6 +1187,16 @@ async function readConfigFile(root: string): Promise<FyrqoConfig> {
     )
   appChecks(config, CONFIG_FILE)
   assertValid(config, configSpec, CONFIG_FILE)
+  if (config.types) {
+    const { generate, inputs } = config.types
+    if (
+      !generate?.length ||
+      generate.some((command) => !command[0]?.trim() || command.some((arg) => arg.includes('\0')))
+    )
+      throw new Error('[fyrqo] types.generate needs a non-empty command for each generator')
+    if (inputs?.some((file) => !file.trim() || file.includes('\0')))
+      throw new Error('[fyrqo] types.inputs needs file names')
+  }
   return config
 }
 
@@ -1195,6 +1213,17 @@ export async function loadConfig(
   const resolved = resolveService(root, written, service)
   const own = serviceConfig(root, written, resolved, await readServiceFile(resolved.entry))
   return { ...(await resolveConfig(root, stage, overrides, own, written)), service: resolved }
+}
+
+function resolveApp(config: FyrqoConfig) {
+  // Before-paint modules are the build's input; the runtimes get the scripts it makes (the manifest).
+  const {
+    beforePaint = [],
+    beforePaintMaxBytes = d.BEFORE_PAINT_MAX_BYTES,
+    ...appOptions
+  } = config.app ?? {}
+  const app = config.navigation ? { ...appOptions, navigation: config.navigation } : appOptions
+  return { app, beforePaint, beforePaintMaxBytes }
 }
 
 /** `config` with every default filled in; `written` is the config file as written (its `services`). */
@@ -1226,13 +1255,7 @@ async function resolveConfig(
         ...(await packageName(root)),
       })
     : undefined
-  // Before-paint modules are the build's input; the runtimes get the scripts it makes (the manifest).
-  const {
-    beforePaint = [],
-    beforePaintMaxBytes = d.BEFORE_PAINT_MAX_BYTES,
-    ...appOptions
-  } = config.app ?? {}
-  const app = config.navigation ? { ...appOptions, navigation: config.navigation } : appOptions
+  const { app, beforePaint, beforePaintMaxBytes } = resolveApp(config)
   const api = await resolveApi(root, config.api, stage)
   const resolved: ResolvedConfig = {
     root,
@@ -1243,6 +1266,7 @@ async function resolveConfig(
     backend: { runtime, routes, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
     server: config.server ?? {},
     typescript: config.typescript ?? {},
+    ...(written.types ? { types: written.types } : {}),
     portable: config.portable ?? d.PORTABLE,
     deps: { map: config.deps?.map ?? {} },
     api,

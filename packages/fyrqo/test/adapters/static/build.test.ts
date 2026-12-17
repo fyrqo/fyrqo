@@ -44,8 +44,12 @@ test('distinct routes build', async () => {
     { id: '/', pattern: '/', layouts: [], page: {} },
     { id: '/about', pattern: '/about', layouts: [], page: {} },
   ]`)
-  await staticAdapter().build({ ...ctx, log: () => {} })
-  for (const f of ['index.html', 'about.html', '404.html'])
+  const log: string[] = []
+  mkdirSync(join(ctx.clientDir, '.well-known'))
+  writeFileSync(join(ctx.clientDir, '.well-known', 'info.txt'), 'public')
+  await staticAdapter().build({ ...ctx, log: (line) => log.push(line) })
+  expect(log.join('\n')).toContain('5 deployable files')
+  for (const f of ['index.html', 'about.html', '404.html', '_headers', '.well-known/info.txt'])
     expect(existsSync(join(ctx.outDir, 'static', f))).toBe(true)
 })
 

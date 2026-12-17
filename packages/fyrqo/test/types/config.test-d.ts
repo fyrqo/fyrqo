@@ -164,3 +164,9 @@ expectTypeOf(underAssets).toEqualTypeOf<(assetsPrefix: string, url: string) => s
 expectTypeOf(resolveAssetsPrefix).toEqualTypeOf<(value?: string) => string>()
 expectTypeOf(resolveImages('.')).toEqualTypeOf<ResolvedConfig['images']>()
 expectTypeOf(resolveImages).parameter(0).toBeString()
+
+defineConfig({ types: { generate: [['bun', 'run', 'schema']], inputs: ['schema.json'] } })
+// @ts-expect-error A generator always names an executable.
+defineConfig({ types: { generate: [[]] } })
+// @ts-expect-error Shell strings are not argument arrays.
+defineConfig({ types: { generate: ['bun run schema'] } })

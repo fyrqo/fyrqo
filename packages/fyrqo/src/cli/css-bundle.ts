@@ -89,7 +89,7 @@ export async function transpileCss(
 function inline(file: string, seen: Set<string>): string {
   if (seen.has(file)) return ''
   seen.add(file)
-  const text = withAssets(readFileSync(file, 'utf8'), dirname(file))
+  const text = withAssets(readFileSync(file, 'utf8'), dirname(file), seen)
   let at = skipBlank(text, 0)
   let out = ''
   for (;;) {
@@ -149,13 +149,15 @@ function wrap(css: string, conditions: string): string {
 }
 
 /** Each local `url()` in a sheet as a data URL of the file it names, beside that sheet. */
-function withAssets(css: string, dir: string): string {
+function withAssets(css: string, dir: string, inputs: Set<string>): string {
   return css.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (match, _q, ref: string) => {
     const path = ref.split(/[?#]/)[0] ?? ref
     if (/^(?:data:|[a-z][a-z0-9+.-]*:|\/|#)/i.test(path)) return match
     const mime = MIME[extname(path).toLowerCase()]
     if (!mime) return match
-    const bytes = readFileSync(resolve(dir, path))
+    const file = resolve(dir, path)
+    inputs.add(file)
+    const bytes = readFileSync(file)
     return `url(data:${mime};base64,${bytes.toString('base64')})`
   })
 }

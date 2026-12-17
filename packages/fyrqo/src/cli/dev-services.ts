@@ -11,6 +11,7 @@ import { type DevApp, devApp, serveDev, stopOnSignals } from './dev.ts'
 import { movedNote } from './listen.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { resolveService } from './services.ts'
+import { typeGenerators } from './type-generators.ts'
 
 /** Reserve each prefix and host so requests cannot fall through to another service during startup. */
 function unavailable(name: string, message: string, hosts: string[]): DevApp {
@@ -60,10 +61,12 @@ export async function devServices(
 ): Promise<void> {
   const { root } = config
   const names = Object.keys(config.services)
+  const generate = typeGenerators()
   // The types of all of them, first and after each rebuild: an editor open on one service sees the others' routes.
   const writeTypes = async (): Promise<void> => {
     try {
       const all = await loadServices(root, 'dev', overrides)
+      await generate(all.app)
       await writeServicesTypes(all.app, all.services)
     } catch (e) {
       console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
@@ -80,7 +83,7 @@ export async function devServices(
   )
   const start = async (name: string, at: number): Promise<void> => {
     try {
-      apps[at] = await devApp({ root, overrides, service: name, label: name, onBuilt })
+      apps[at] = await devApp({ root, overrides, service: name, label: name, onBuilt, generate })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       console.error(`\x1b[31m✗\x1b[0m ${name}: ${message}`)

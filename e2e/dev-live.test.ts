@@ -19,12 +19,23 @@ cpSync(join(root, 'packages', 'create-fyrqo', 'template'), app, { recursive: tru
 const config = join(app, 'fyrqo.config.ts')
 writeFileSync(
   config,
-  (await Bun.file(config).text()).replace('defineConfig({', 'defineConfig({ inlineCssLimit: 0,'),
+  (await Bun.file(config).text()).replace(
+    'defineConfig({',
+    `defineConfig({ inlineCssLimit: 0,
+  types: { generate: [['bun','generate.ts']], inputs: ['schema.txt'] },`,
+  ),
 )
 writeFileSync(join(app, 'package.json'), '{"type":"module","private":true}')
 symlinkSync(join(root, 'examples', 'basic', 'node_modules'), join(app, 'node_modules'), 'dir')
 mkdirSync(linked)
-writeFileSync(join(linked, 'theme.css'), 'h1 { color: rgb(1, 2, 3); }\n')
+writeFileSync(join(app, 'schema.txt'), 'first')
+writeFileSync(
+  join(app, 'generate.ts'),
+  `const name=await Bun.file('schema.txt').text()
+await Bun.write('src/generated.ts','export const name='+JSON.stringify(name))`,
+)
+writeFileSync(join(linked, 'tile.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+writeFileSync(join(linked, 'theme.css'), 'h1 { color: rgb(1, 2, 3); --tile:url(./tile.svg); }\n')
 writeFileSync(join(linked, 'message.ts'), "export const message = 'from the package'\n")
 const css = join(app, 'src', 'app.css')
 writeFileSync(css, `@import "../../linked/theme.css";\n${await Bun.file(css).text()}`)
@@ -33,12 +44,14 @@ const counterFile = join(app, 'src', 'components', 'Counter.tsx')
 writeFileSync(
   pageFile,
   `import { message } from '../../../linked/message.ts'
+import { name } from '../generated.ts'
 import { Counter } from '../components/Counter.tsx'
 
 export default function Home() {
   return (
     <>
       <h1>First title</h1>
+      <p id="schema">{name}</p>
       <p id="message">{message}</p>
       <input id="typed" />
       <Counter />
@@ -131,6 +144,28 @@ test("an edit to the app's CSS swaps the stylesheet, nothing else", async () => 
   expect(await text('button')).toContain('2')
 })
 
+test('generator inputs outside src update the page without restarting dev', async () => {
+  expect(await text('#schema')).toBe('first')
+  await change(
+    join(app, 'schema.txt'),
+    () => 'second',
+    async () => (await text('#schema')) === 'second',
+  )
+  expect(await notReloaded()).toBe(true)
+  expect(await text('button')).toContain('2')
+})
+test('the watcher sees an external asset referenced only by CSS', async () => {
+  const tile = () => page.$eval('h1', (el) => getComputedStyle(el).getPropertyValue('--tile'))
+  const before = await tile()
+  expect(before).toContain('base64')
+  await change(
+    join(linked, 'tile.svg'),
+    (s) => s.replace('/>', ' width="20"/>'),
+    async () => (await tile()) !== before,
+  )
+  expect(await tile()).toContain('base64')
+  expect(await notReloaded()).toBe(true)
+})
 test('an edit to CSS in a linked package outside the app is seen', async () => {
   const before = await documents()
   expect(await colour()).toBe('rgb(1, 2, 3)')

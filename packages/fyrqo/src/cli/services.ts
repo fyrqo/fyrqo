@@ -26,6 +26,7 @@ const APP_ONLY = new Set<string>([
   'services',
   'isolation',
   'dev',
+  'types',
   'srcDir',
   'routesDir',
   'channelsDir',

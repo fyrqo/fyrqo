@@ -54,7 +54,8 @@ describe('bundleCss', () => {
       'with-font.css',
       '@import "./fonts/face.css";\n.a{background:url(/img.png)}.b{background:url("data:image/png;base64,AA==")}.c{mask:url(#m)}',
     )
-    const { css } = bundleCss([entry], true)
+    const { css, inputs } = bundleCss([entry], true)
+    expect(inputs).toContain(join(dir, 'fonts/x.woff2'))
     expect(css).toContain('src:url(data:font/woff2;base64,AQID)format("woff2")')
     expect(css).toContain('.a{background:url(/img.png)}')
     expect(css).toContain('.b{background:url("data:image/png;base64,AA==")}')

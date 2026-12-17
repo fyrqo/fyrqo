@@ -78,15 +78,35 @@ stylesheets, preload links, icons, manifests and media sources. It ignores query
 The same path counts once per page and once in the overall set. External URLs, CSS dependencies, imports
 inside JavaScript and assets selected at runtime are outside that count. It estimates neither network
 requests nor the total bytes a visitor downloads. **JS** counts the distinct browser JavaScript files reachable from that page's route pattern.
-**Lazy** is the subset reached only through dynamic imports. **JS KiB** is the Brotli size of the
-whole set, including that subset. These columns use the same dependency graph as the size report
+**Lazy** counts files reached only through dynamic imports. **Eager KiB** measures the Brotli size of the scripts reachable through static imports. **All KiB** includes the lazy subset too. An eager dependency of an island can still wait for that island to start. These columns use the same dependency graph as the size report
 in `.fyrqo/sizes.json`. They can overlap with **Assets**. Never sum the rows to estimate a download.
 The build total counts shared chunks once.
 
 The CLI caches Brotli measurements for the last production build under the service's work directory.
 It reuses a measurement only for identical bytes with the same compression runtime. A changed file
 is measured again, even when it has the same name and length. Development skips size checks.
-Use `--report summary` to skip HTML analysis on large exports.
+Use `--report summary` to skip HTML analysis on large exports. During long measurements the CLI reports how many JavaScript files it has processed. It measures at most two at once.
+
+The static adapter prints the number of files in its output directory after writing previews and host metadata. This includes copied public files and the 404 page. The rendered total covers response bodies only. A postbuild script can add more files after the CLI exits.
+
+## Generate types from project schemas
+
+Put `types` in the root configuration. `fyrqo sync` and the first development build run each command in order before writing route declarations. Each entry is an executable and its arguments, run from the project root without shell expansion. A failure stops the sequence and identifies the command by index. Only configure commands you trust.
+
+```ts
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  types: {
+    generate: [['bun', 'run', 'generate-models']],
+    inputs: ['schema.json', 'scripts/models.ts'],
+  },
+})
+```
+
+Define `generate-models` in your package scripts. For example, it can read a JSON Schema file and write TypeScript models. With Prisma, put the schema and generator configuration in the inputs and run your installed generator. For Drizzle, list the schema modules and run the script that exports your validation schemas. With Kysely or SQL, pair the generated row types with runtime schemas at the API boundary. A TypeScript type alone does not validate incoming data.
+
+During development, list individual input files in existing directories. A save reruns the sequence once across services. Exclude the files the generator writes. Without `inputs`, restart development or run `fyrqo sync` to regenerate. Production builds never launch these commands. Run `fyrqo sync` first in CI or check generated files into source control.
 
 ## Generate files
 
@@ -154,7 +174,7 @@ can skip JavaScript bundling. When a linked stylesheet changes, the browser load
 removing the old link. It can do this without running the page loader again. Inline styles and changes between
 linked and inline styles use the page response.
 
-Development serves public files directly. Each service reuses unchanged JSX transforms from its previous
+Development serves public files directly. For an edit confined to known TypeScript inputs, the live server can reuse the island loader, stylesheets and extracted assets. The build compares the ordered CSS imports before reusing styles. CSS transpilation and file-writing plugins disable stylesheet reuse. The watcher follows local images and fonts referenced by CSS, including files in linked folders. Each service reuses unchanged JSX transforms from its previous
 server and browser builds separately. A change to the source or compiler options, including public environment
 values, invalidates that transform. Modules with translation enabled are compiled against the current catalog.
 For local server builds, Fyrqo inspects the first import graph. Installed JavaScript packages that only
