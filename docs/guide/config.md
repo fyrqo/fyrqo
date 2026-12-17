@@ -496,6 +496,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 
 | Default | Value | Change it with |
 | --- | --- | --- |
+| `BUILD_REPORT` | `"routes"` | `fyrqo build --report summary\|routes\|files` |
 | `TEST_START_TIMEOUT` | `30000` | `loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test` |
 | `RUST_DOCKER_IMAGE` | `"gcr.io/distroless/cc-debian12"` | `rust({ docker: { image } })` |
 | `RUST_DOCKER_USER` | `"65532:65532"` | `rust({ docker: { user } })` |
