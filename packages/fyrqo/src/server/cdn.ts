@@ -128,3 +128,6 @@ export async function purgeCdn(
     )
   }
 }
+
+/** The `cache()` plugin's CDN purge on the server (RFC 0031 §1): only an app with `cdn` bundles the hosts' APIs. */
+export const cdnCode = { tagHeader: cdnTagHeader, purge: purgeCdn }

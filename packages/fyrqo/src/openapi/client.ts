@@ -38,6 +38,13 @@ export interface ApiWebhooks {}
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
 export interface Clients {}
 
+/**
+ * This repository's services (RFC 0031 §3), by the name `services` gives each in the config:
+ * `createClient<Services['billing']>({ baseUrl })`. Filled in by `fyrqo sync` (`.fyrqo/types/services.d.ts`).
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface Services {}
+
 /** The named schemas of each client's document: `ClientSchemas['billing']['Invoice']`. */
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
 export interface ClientSchemas {}
@@ -59,15 +66,17 @@ type OpenApiPath<S extends string> = S extends `${infer A}[${infer K}]${infer B}
 type HasKeys<T> = [keyof T] extends [never] ? false : string extends keyof T ? false : true
 
 /** An endpoint function's operation: from `route()`'s types, else from the route and `json()`. */
-type HandlerOp<R extends string, Fn> = Fn extends {
+type HandlerOp<R extends string, Fn> = TypedOp<Fn, PlainOp<R, Fn>>
+/** `route()`'s types, when `Fn` has them; `Plain` otherwise. */
+type TypedOp<Fn, Plain> = Fn extends {
   readonly '~types'?: infer T
 }
   ? [NonNullable<T>] extends [never]
-    ? PlainOp<R, Fn>
+    ? Plain
     : NonNullable<T> extends { params: unknown; query: unknown; body: unknown; response: unknown }
       ? CallArgs<NonNullable<T>>
-      : PlainOp<R, Fn>
-  : PlainOp<R, Fn>
+      : Plain
+  : Plain
 /** A `route()`'s or contract's types as the client takes them: only the parts it has. */
 type CallArgs<T> = T extends { params: infer P; query: infer Q; body: infer B; response: infer Res }
   ? (HasKeys<P> extends true ? { params: P } : unknown) &
@@ -78,10 +87,10 @@ type CallArgs<T> = T extends { params: infer P; query: infer Q; body: infer B; r
         ? { responses: Rs }
         : unknown)
   : never
-type PlainOp<R extends string, Fn> = (HasKeys<RouteParams<R>> extends true
-  ? { params: RouteParams<R> }
-  : unknown) & {
-  query: SearchInput<R>
+type PlainOp<R extends string, Fn> = ParamsOp<RouteParams<R>, SearchInput<R>, Fn>
+/** A plain handler's operation, from its params, its query and what it returns (`json()`'s data). */
+type ParamsOp<P, Q, Fn> = (HasKeys<P> extends true ? { params: P } : unknown) & {
+  query: Q
   response: Fn extends (...a: never[]) => infer Ret
     ? Awaited<Ret> extends { readonly '~data'?: () => infer D }
       ? D
@@ -105,6 +114,34 @@ export type RoutePaths = {
     ? ApiPaths[OpenApiPath<R>]
     : EndpointOps<R>
 }
+/**
+ * One service's endpoints (RFC 0031 §3), by route id: `fyrqo sync` writes each service's routes (`params` and the
+ * `endpoint` module) into `Services`, and this types them as the app's own endpoints are typed, from the same
+ * `route()` schemas the service validates with.
+ */
+export type ServiceApi<T> = {
+  [R in keyof T & string as Get<T[R], 'endpoint'> extends never ? never : R]: ServiceOps<T[R]>
+}
+/** The operations of one service endpoint, keyed by client method. */
+type ServiceOps<E> = {
+  [M in Method as Uppercase<M> extends keyof Get<E, 'endpoint'> ? M : never]: TypedOp<
+    Get<Get<E, 'endpoint'>, Uppercase<M>>,
+    ParamsOp<
+      Get<E, 'params'>,
+      ModuleQuery<Get<E, 'endpoint'>>,
+      Get<Get<E, 'endpoint'>, Uppercase<M>>
+    >
+  >
+}
+/** What a module's `search` schema takes as a query; any query without one. */
+type ModuleQuery<Mod> = Mod extends {
+  search: { readonly '~standard': { readonly types?: infer T } }
+}
+  ? NonNullable<T> extends { readonly input: infer I }
+    ? Partial<I>
+    : Record<string, unknown>
+  : Record<string, unknown>
+
 type PathsWith<P, M extends Method> = {
   [K in keyof P]: P[K] extends Record<M, Operation> ? K : never
 }[keyof P] &

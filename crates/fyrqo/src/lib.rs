@@ -13,9 +13,12 @@ pub mod api_rules;
 pub mod app;
 pub mod body;
 pub mod bridge;
+pub mod builtins;
 pub mod cache;
+#[cfg(feature = "cache")]
 pub mod cdn;
 pub mod codec;
+#[cfg(feature = "cors")]
 pub mod cors;
 pub mod ctx;
 pub mod data;
@@ -30,6 +33,7 @@ pub mod http_rules;
 pub mod i18n;
 pub mod idempotency;
 pub mod image;
+#[cfg(feature = "security-headers")]
 pub mod inventory;
 pub mod jobs;
 pub mod js;
@@ -40,6 +44,7 @@ pub mod platform;
 pub mod plugin;
 pub mod pubsub;
 pub mod random;
+#[cfg(feature = "rate-limit")]
 pub mod rate_limit;
 pub mod realtime;
 pub mod render;

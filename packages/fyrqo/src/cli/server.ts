@@ -88,3 +88,4 @@ export {
   sleep,
   verifyWebhook,
 } from '#server'
+export { defineService, type ServiceOptions } from './service-types.ts'

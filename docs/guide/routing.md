@@ -131,7 +131,7 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
 | `cache` | `Cache-Control` when the handler sets none: a string, the directives as an object, `false` for `no-store` | pages `no-cache` |
 | `rateLimit` | `{ limit, window, key }`: past `limit` requests per `window` seconds, a 429 before anything of the route runs | none |
 | `headers` | Response headers by name; `null` removes one | none |
-| `cors` | Cross-origin access in place of `backend.cors`; `false` turns it off | `backend.cors` |
+| `cors` | Cross-origin access in place of `cors()`'s; `false` turns it off | the [`cors()` plugin](/docs/plugins#built-in-plugins) |
 | `bodyLimit` | Largest request body in bytes: a 413 above it (within `server.limits.bodyBytes`, which the server checks first) | none |
 | `timeout` | Milliseconds (or `'30s'`) the route may take to answer: the 504 error page past it | none |
 | `revalidate` | The [response cache](/docs/caching#cached-routes-revalidate): `60`, or `{ after, every, stale, tags }` | none |

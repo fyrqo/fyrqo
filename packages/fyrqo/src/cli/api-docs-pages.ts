@@ -9,10 +9,14 @@ import { type ApiDocsDocument, renderApiDocsSet } from '#api-docs'
 import type { Builtin } from '#server'
 import { readClient } from './clients.ts'
 import type { ResolvedConfig } from './config.ts'
+import { siblingDocuments } from './service-run.ts'
 
 /** The pages to serve, written to `outDir` too when the docs ask for a static export. */
 export async function apiDocsPages(
-  config: Pick<ResolvedConfig, 'api' | 'app' | 'clients' | 'root'>,
+  config: Pick<
+    ResolvedConfig,
+    'api' | 'app' | 'clients' | 'root' | 'service' | 'services' | 'workDir'
+  >,
   doc: Record<string, unknown>,
   outDir: string,
 ): Promise<Builtin[]> {
@@ -29,6 +33,14 @@ export async function apiDocsPages(
         )
       : 'not in `clients`'
     if (why) console.warn(`[fyrqo] api.docs.clients: ${name}: ${why}; its page is left out.`)
+  }
+  // A service's page has the others' too (RFC 0031 §3), from their last build: one switcher across the services.
+  for (const sibling of siblingDocuments(config)) {
+    if (documents.some((d) => d.name === sibling.name))
+      console.warn(
+        `[fyrqo] api.docs: service ${sibling.name} has the name of a client in api.docs.clients; its page is left out.`,
+      )
+    else documents.push(sibling)
   }
   const trailingSlash = config.app.trailingSlash
   const served = renderApiDocsSet(documents, { ...options, path, trailingSlash })

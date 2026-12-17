@@ -10,14 +10,16 @@ order: 5
 A Fyrqo server serves every route by default: pages, endpoints (`+server.ts`), or both at one URL. `backend.routes` chooses which of them a build serves, so one project can deploy its API on its own, its pages on their own, or both:
 
 ```ts title="fyrqo.config.ts"
+import { cors } from 'fyrqo/plugins'
+
 export default defineConfig({
   backend: {
     routes: {
       include: ['/api', { path: '/', exact: true }], // only these (none: every route)
       exclude: ['/api/internal'], // then not these
     },
-    cors: { origins: ['https://app.example.com'], credentials: true },
   },
+  plugins: [cors({ origins: ['https://app.example.com'], credentials: true })],
 })
 ```
 
@@ -35,6 +37,6 @@ FYRQO_ROUTES_INCLUDE=/api bun dist/index.js         # TS
 
 The static file server follows the lists too: a prerendered page they leave out is not served.
 
-CORS is off unless set. Origins listed there may also post forms (the cross-site form check allows them). For a typed client in the separate frontend, see [OpenAPI](/docs/openapi#typed-client).
+CORS is off unless the [`cors()` plugin](/docs/plugins#built-in-plugins) is listed (`backend.cors` before). Origins listed there may also post forms (the cross-site form check allows them). For a typed client in the separate frontend, see [OpenAPI](/docs/openapi#typed-client).
 
 `backend.mode` (`app` / `api`) is gone: `include: ['/api']` is what `mode: 'api'` was, for an API under `/api`.

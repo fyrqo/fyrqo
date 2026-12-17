@@ -187,7 +187,7 @@ export const appSpec: Spec = {
       default: d.VIEWPORT,
     },
     etag: bool(
-      '`true`: a weak `ETag` on pages and `json()` responses, with a 304 when the request has it. Off, no hash of the body is taken.',
+      '`true`: a weak `ETag` on pages and `json()` responses, with a 304 when the request has it. Off, no hash of the body is taken. Now the `etag()` plugin (`fyrqo/plugins`); works until 1.0.',
       d.ETAG,
     ),
     head: str('Extra HTML appended to every `<head>`.'),
@@ -291,11 +291,11 @@ export const appSpec: Spec = {
           },
         },
       },
-      doc: "Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes.",
+      doc: "Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes. Now the `rateLimit()` plugin (`fyrqo/plugins`); works until 1.0.",
     },
     cdn: {
       type: 'object',
-      doc: 'Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too (a failure is logged). Both runtimes. For another CDN, export `cdn` from src/hooks.ts (TypeScript runtime only).',
+      doc: 'Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too (a failure is logged). Both runtimes. For another CDN, export `cdn` from src/hooks.ts (TypeScript runtime only). Now `cache({ cdn })` (`fyrqo/plugins`); works until 1.0.',
       keys: {
         host: {
           type: 'enum',
@@ -334,7 +334,7 @@ export const appSpec: Spec = {
     },
     cache: {
       type: 'object',
-      doc: 'The response cache of routes with `revalidate`.',
+      doc: 'The response cache of routes with `revalidate`. Now the `cache()` plugin (`fyrqo/plugins`); works until 1.0.',
       keys: {
         store: {
           type: 'union',
@@ -387,6 +387,102 @@ const perStage = (of: Spec, doc: string, def?: unknown): Spec => ({
   doc,
   default: def,
 })
+
+/** HTTPS (`server.tls`, and a service's `tls`). */
+const tlsSpec: Spec = {
+  type: 'union',
+  of: [
+    { type: 'boolean' },
+    {
+      type: 'object',
+      keys: {
+        cert: str(
+          'The certificate chain: a PEM file, or the PEM itself. With neither `cert` nor `key`, a self-signed certificate is made.',
+        ),
+        key: str('Its private key: a PEM file, or the PEM itself.'),
+        http3: bool(
+          'HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start.',
+          d.TLS_HTTP3,
+        ),
+        altSvcMaxAge: whole(
+          'With `http3`: seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`).',
+          d.ALT_SVC_MAX_AGE,
+          0,
+        ),
+        reload: num(
+          'Seconds between checks for a renewed certificate, used without a restart. `0`: never.',
+          d.TLS_RELOAD,
+        ),
+        clientCa: str(
+          'Mutual TLS: the CA certificates (a PEM file, or the PEM) a client certificate must be signed by. The verified one is `ctx.tls.peer`. Off unless set.',
+        ),
+        clientCert: {
+          type: 'enum',
+          values: ['require', 'request'],
+          doc: "With `clientCa`: `'require'` refuses a handshake without a certificate it signed; `'request'` lets the request through without one (`ctx.tls.peer` is `undefined`).",
+          default: d.TLS_CLIENT_CERT,
+        },
+        selfSignedDays: num(
+          `Days a self-signed certificate is valid. It is kept in \`${d.WORK_DIR}/${d.TLS_SELF_SIGNED_DIR}/\` and made again at start once it expires or the names change.`,
+          d.TLS_SELF_SIGNED_DAYS,
+        ),
+      },
+    },
+  ],
+  doc: 'HTTPS: TLS 1.2 and 1.3, with HTTP/2 or HTTP/1.1 chosen per connection. Off unless set: plain HTTP and WebSocket (a proxy or the platform usually ends TLS). `true` (or no `cert` and `key`): a self-signed certificate for `localhost`, the host names and the listen addresses, which clients will not trust. `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) set the files at deploy time, and with `tls` unset turn it on; `false` keeps plain HTTP whatever they say, with a warning.',
+  default: false,
+}
+
+/** The route lists (`backend.routes`, and a service's `routes`). */
+const routeListsSpec: Spec = {
+  type: 'object',
+  doc: 'Which routes this build serves. None set: every route. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time.',
+  keys: {
+    include: {
+      type: 'array',
+      of: pathRule,
+      doc: 'Only the routes under these paths: `/api` is `/api` and everything under it; `*` is one segment.',
+    },
+    exclude: {
+      type: 'array',
+      of: pathRule,
+      doc: 'The routes under these paths are left out, after `include`.',
+    },
+  },
+}
+
+/** Environment variables (`env`, and a service's `env`). */
+const envSpec: Spec = {
+  type: 'object',
+  doc: 'Environment variables: which ones browser code may read, and which ones the server needs.',
+  keys: {
+    publicPrefix: str(
+      'Variables whose name starts with this are public: `import.meta.env.<name>` is inlined into browser code at build time. Every other variable stays on the server.',
+      d.ENV_PUBLIC_PREFIX,
+    ),
+    public: {
+      type: 'record',
+      of: { type: 'object', keys: { required: bool('It must be set at build time.', false) } },
+      doc: 'The public variables the app reads (`{ FYRQO_PUBLIC_API_URL: { required: true } }`). `fyrqo sync` types them, and the build fails when a `required` one is not set.',
+    },
+    server: {
+      type: 'record',
+      of: {
+        type: 'object',
+        keys: { required: bool('It must be set when the server starts.', false) },
+      },
+      doc: 'The variables only the server reads (`{ DATABASE_URL: { required: true } }`). The server refuses to start, on both runtimes, when a `required` one is not set.',
+    },
+    scan: bool(
+      "Search the browser build for the values of server variables (those in `env.server` and in the app's `.env` files) and fail the build on a match.",
+      d.ENV_SCAN,
+    ),
+    scanMinLength: num(
+      'The scan skips server variables whose value is shorter than this many characters: a short value is found by chance.',
+      d.ENV_SCAN_MIN_LENGTH,
+    ),
+  },
+}
 
 export const serverSpec: Spec = {
   type: 'object',
@@ -454,7 +550,7 @@ export const serverSpec: Spec = {
     },
     compression: {
       type: 'union',
-      doc: 'Compression of text responses: `true`, or settings, turn it on.',
+      doc: 'Compression of text responses: `true`, or settings, turn it on. Now the `compression()` plugin (`fyrqo/plugins`); works until 1.0.',
       default: d.COMPRESSION,
       of: [
         { type: 'boolean' },
@@ -715,49 +811,7 @@ export const serverSpec: Spec = {
         timeout: num('Milliseconds in-flight requests get to finish.', d.SHUTDOWN_TIMEOUT),
       },
     },
-    tls: {
-      type: 'union',
-      of: [
-        { type: 'boolean' },
-        {
-          type: 'object',
-          keys: {
-            cert: str(
-              'The certificate chain: a PEM file, or the PEM itself. With neither `cert` nor `key`, a self-signed certificate is made.',
-            ),
-            key: str('Its private key: a PEM file, or the PEM itself.'),
-            http3: bool(
-              'HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start.',
-              d.TLS_HTTP3,
-            ),
-            altSvcMaxAge: whole(
-              'With `http3`: seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`).',
-              d.ALT_SVC_MAX_AGE,
-              0,
-            ),
-            reload: num(
-              'Seconds between checks for a renewed certificate, used without a restart. `0`: never.',
-              d.TLS_RELOAD,
-            ),
-            clientCa: str(
-              'Mutual TLS: the CA certificates (a PEM file, or the PEM) a client certificate must be signed by. The verified one is `ctx.tls.peer`. Off unless set.',
-            ),
-            clientCert: {
-              type: 'enum',
-              values: ['require', 'request'],
-              doc: "With `clientCa`: `'require'` refuses a handshake without a certificate it signed; `'request'` lets the request through without one (`ctx.tls.peer` is `undefined`).",
-              default: d.TLS_CLIENT_CERT,
-            },
-            selfSignedDays: num(
-              `Days a self-signed certificate is valid. It is kept in \`${d.WORK_DIR}/${d.TLS_SELF_SIGNED_DIR}/\` and made again at start once it expires or the names change.`,
-              d.TLS_SELF_SIGNED_DAYS,
-            ),
-          },
-        },
-      ],
-      doc: 'HTTPS: TLS 1.2 and 1.3, with HTTP/2 or HTTP/1.1 chosen per connection. Off unless set: plain HTTP and WebSocket (a proxy or the platform usually ends TLS). `true` (or no `cert` and `key`): a self-signed certificate for `localhost`, the host names and the listen addresses, which clients will not trust. `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) set the files at deploy time, and with `tls` unset turn it on; `false` keeps plain HTTP whatever they say, with a warning.',
-      default: false,
-    },
+    tls: tlsSpec,
     listen: {
       type: 'array',
       of: { type: 'string' },
@@ -827,27 +881,12 @@ export const configSpec: Spec = {
           doc: 'Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it.',
           default: d.RUNTIME,
         },
-        routes: {
-          type: 'object',
-          doc: 'Which routes this build serves. None set: every route. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time.',
-          keys: {
-            include: {
-              type: 'array',
-              of: pathRule,
-              doc: 'Only the routes under these paths: `/api` is `/api` and everything under it; `*` is one segment.',
-            },
-            exclude: {
-              type: 'array',
-              of: pathRule,
-              doc: 'The routes under these paths are left out, after `include`.',
-            },
-          },
-        },
+        routes: routeListsSpec,
         crate: str("Rust runtime: the app's server crate directory.", d.RUST_CRATE),
         cors: {
           type: 'union',
           of: [cors, { type: 'enum', values: [false] }],
-          doc: 'Cross-origin access for browsers on other origins. Off unless set.',
+          doc: 'Cross-origin access for browsers on other origins. Off unless set. Now the `cors()` plugin (`fyrqo/plugins`); works until 1.0.',
         },
       },
     },
@@ -1087,7 +1126,7 @@ export const configSpec: Spec = {
     },
     security: {
       type: 'object',
-      doc: 'Security headers. Each key is a header; `false` leaves it out.',
+      doc: 'Security headers. Each key is a header; `false` leaves it out. Now the `securityHeaders()` plugin (`fyrqo/plugins`); works until 1.0.',
       keys: {
         csp: {
           type: 'env',
@@ -1683,37 +1722,7 @@ export const configSpec: Spec = {
         },
       },
     },
-    env: {
-      type: 'object',
-      doc: 'Environment variables: which ones browser code may read, and which ones the server needs.',
-      keys: {
-        publicPrefix: str(
-          'Variables whose name starts with this are public: `import.meta.env.<name>` is inlined into browser code at build time. Every other variable stays on the server.',
-          d.ENV_PUBLIC_PREFIX,
-        ),
-        public: {
-          type: 'record',
-          of: { type: 'object', keys: { required: bool('It must be set at build time.', false) } },
-          doc: 'The public variables the app reads (`{ FYRQO_PUBLIC_API_URL: { required: true } }`). `fyrqo sync` types them, and the build fails when a `required` one is not set.',
-        },
-        server: {
-          type: 'record',
-          of: {
-            type: 'object',
-            keys: { required: bool('It must be set when the server starts.', false) },
-          },
-          doc: 'The variables only the server reads (`{ DATABASE_URL: { required: true } }`). The server refuses to start, on both runtimes, when a `required` one is not set.',
-        },
-        scan: bool(
-          "Search the browser build for the values of server variables (those in `env.server` and in the app's `.env` files) and fail the build on a match.",
-          d.ENV_SCAN,
-        ),
-        scanMinLength: num(
-          'The scan skips server variables whose value is shorter than this many characters: a short value is found by chance.',
-          d.ENV_SCAN_MIN_LENGTH,
-        ),
-      },
-    },
+    env: envSpec,
     serverOnly: {
       type: 'object',
       doc: 'Server-only modules: the build fails, with the import chain, when island code reaches one.',
@@ -1808,5 +1817,59 @@ export const configSpec: Spec = {
     navigation: { ...navigation, doc: 'Same as `app.navigation`.' },
     port: num('Dev server port; preview uses the next one.', d.DEV_PORT),
     portAttempts: num('Ports dev/preview try when the port is taken.', d.PORT_ATTEMPTS),
+    services: {
+      type: 'record',
+      doc: "Several APIs in one repository, by name (letters, digits, `-`, `_`). Each is a start file that default-exports `defineService()` from `fyrqo/server`: its routes, hooks, plugins and any other option of an app, over the app's. `fyrqo build` writes `dist/<name>/` for each (`fyrqo build <name>` one), `fyrqo dev` runs them all, `fyrqo start <name>` runs a built one. Off unless set: the app is one service.",
+      of: {
+        type: 'object',
+        keys: {
+          entry: str(
+            "The start file, from the root (`services/billing/server.ts`). Its folder is the service's `srcDir`: its `routes`, `hooks.ts`, `channels` and `jobs` are found there.",
+          ),
+          port: num("The production server's port. `--port` and `PORT` win at deploy time."),
+          host: str("The production server's interface. `--host` and `HOST` win at deploy time."),
+          tls: { ...tlsSpec, doc: 'HTTPS for this service, as `server.tls` takes it.' },
+          runtime: {
+            type: 'enum',
+            values: ['ts', 'rust'],
+            doc: 'The runtime this service is built for. `--runtime` and `FYRQO_RUNTIME` win.',
+          },
+          routes: {
+            ...routeListsSpec,
+            doc: 'Which of its routes this service serves, as `backend.routes`.',
+          },
+          env: {
+            ...envSpec,
+            doc: "The variables this service reads and needs, as `env`: each key set here replaces the app's.",
+          },
+          hosts: {
+            type: 'array',
+            of: { type: 'string' },
+            doc: '`fyrqo dev` on one port: a request whose `Host` is one of these goes to this service, whatever its path.',
+          },
+          isolation: {
+            type: 'enum',
+            values: ['error', 'warn', 'off'],
+            doc: "This service's isolation check, over `isolation`.",
+          },
+        },
+      },
+    },
+    isolation: {
+      type: 'enum',
+      values: ['error', 'warn', 'off'],
+      doc: "With `services`: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file or own folder), found in its server build with the import chain. Types (`import type`) and shared code are fine. `'error'` fails the build, `'off'` never checks.",
+      default: d.SERVICE_ISOLATION,
+    },
+    dev: {
+      type: 'object',
+      doc: '`fyrqo dev` with `services`.',
+      keys: {
+        servicePorts: bool(
+          'Each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`).',
+          d.DEV_SERVICE_PORTS,
+        ),
+      },
+    },
   },
 }

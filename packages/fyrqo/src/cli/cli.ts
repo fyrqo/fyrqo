@@ -1,18 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
-import {
-  CACHE_IMMUTABLE,
-  DEV_PORT,
-  ENV_ROUTES_EXCLUDE,
-  ENV_ROUTES_INCLUDE,
-  SBOM_FILE,
-} from '#config/defaults'
+import { DEV_PORT, ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE } from '#config/defaults'
 import { FEATURE_PACKAGES } from '#config/packages'
-import type { RouteDef } from '#router'
 import { add } from './add.ts'
 import { apiCommand } from './api-command.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
-import { build, channelFiles, checkBudgets } from './build.ts'
+import { channelFiles } from './build.ts'
+import { buildApp, buildServices } from './build-command.ts'
 import { syncClients } from './clients.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
@@ -26,25 +20,13 @@ import { tauriIcons } from './icons.ts'
 import { jobFiles } from './jobs-build.ts'
 import { jobsCommand } from './jobs-command.ts'
 import { migrateTypedRoutes } from './migrate.ts'
-import { generatePreviews } from './og.ts'
 import { migrateOnePackage } from './one-package.ts'
 import { writePluginTypes } from './plugins.ts'
-import { prerenderPages } from './prerender.ts'
 import { preview } from './preview.ts'
-import { checkRenderOptions, storeObjectNote } from './render-options.ts'
 import { formatRouteReport, routeReport } from './routes.ts'
-import {
-  buildRust,
-  buildWorker,
-  cargoBin,
-  checkPortable,
-  fyrqoDep,
-  localCrates,
-  type RustWorkerOptions,
-  writeRustTypes,
-} from './rust.ts'
-import { readCargo, writeAppSbom } from './sbom.ts'
-import { serverlessHost } from './workers.ts'
+import { cargoBin, fyrqoDep, localCrates, writeRustTypes } from './rust.ts'
+import { loadServices, writeServicesTypes } from './service-run.ts'
+import { startCommand } from './start.ts'
 
 const PKG: unknown = await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json()
 const VERSION: string = field(PKG, 'version') ?? '0.0.0'
@@ -54,6 +36,25 @@ function field(value: unknown, key: string): string | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const v: unknown = Reflect.get(value, key)
   return typeof v === 'string' ? v : undefined
+}
+
+/** The flags that take a value: the word after one is never a positional argument. */
+const VALUE_FLAGS = new Set([
+  '--root',
+  '--port',
+  '--host',
+  '--runtime',
+  '--include',
+  '--exclude',
+  '--cf-env',
+  '--identifier',
+  '--workers',
+  '--jobs',
+])
+
+/** The arguments that are neither flags nor their values: `fyrqo build billing search` names two services. */
+export function positionals(args: readonly string[]): string[] {
+  return args.filter((a, i) => !a.startsWith('-') && !VALUE_FLAGS.has(args[i - 1] ?? ''))
 }
 
 function flag(args: string[], name: string): string | undefined {
@@ -133,7 +134,15 @@ export async function run(args: string[]): Promise<void> {
       console.log(
         `  ${shown('types', 'plugins.d.ts')}: ${config.plugins.length} plugin${config.plugins.length === 1 ? '' : 's'}`,
       )
-    if (config.routes.types) {
+    // Services (RFC 0031 §3): the types of all of them, `Services` with one entry each.
+    const services = Object.keys(config.services)
+    if (services.length > 0) {
+      const all = await loadServices(root, 'dev', overrides)
+      const r = await writeServicesTypes(all.app, all.services)
+      console.log(
+        `  ${shown('types', 'services.d.ts')}: ${services.join(', ')} (${r.routes} route${r.routes === 1 ? '' : 's'})`,
+      )
+    } else if (config.routes.types) {
       const r = await writeRouteTypes(config.workDir, config.routesDir, {
         channels: channelFiles(config.channelsDir),
         rust: crates.length > 0,
@@ -266,14 +275,21 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
     return
   }
   if (command === 'routes') {
-    const config = await loadConfig(root, 'production', overrides)
-    const lists = config.backend.routes
-    console.log(
-      formatRouteReport(
-        await routeReport(config.routesDir, lists, config.api.base, config.app.rules),
-        lists,
-      ),
-    )
+    const app = await loadConfig(root, 'production', overrides)
+    const named = positionals(args.slice(1))
+    const names = named.length > 0 ? named : Object.keys(app.services)
+    // Without services, the app's routes; with them, each service's, under its name.
+    for (const name of names.length > 0 ? names : [undefined]) {
+      const config = name ? await loadConfig(root, 'production', overrides, name) : app
+      const lists = config.backend.routes
+      if (name) console.log(`\n  ${name}:`)
+      console.log(
+        formatRouteReport(
+          await routeReport(config.routesDir, lists, config.api.base, config.app.rules),
+          lists,
+        ),
+      )
+    }
     return
   }
   if (command === 'jobs') {
@@ -282,108 +298,14 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
   }
   if (command === 'preview') return preview(root, port, strict, overrides)
   if (command === 'build') {
-    const started = performance.now()
+    const options = { sbom: args.includes('--sbom'), version: VERSION }
+    const names = positionals(args.slice(1))
     const config = await loadConfig(root, 'production', overrides)
-    const log = (m: string): void => console.log(`  ${m}`)
-    // \`portable: true\` (the default): the app must stay translatable to the Rust runtime.
-    const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null
-    if (problem) throw new Error(problem)
-    const result = await build(config)
-    console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m build → ${relative(root, config.outDir)}`)
-    checkBudgets(config, result, log)
-    const rust = config.backend.runtime === 'rust'
-    const adapter =
-      config.adapter ??
-      (rust
-        ? (await import('#adapters/rust')).rustAdapter()
-        : (await import('#adapters/bun')).bunAdapter())
-    const isStatic = adapter.name === 'fyrqo/adapters/static'
-    const { routes } = (await import(`${result.serverEntry}?check=${Date.now()}`)) as {
-      routes: RouteDef[]
-    }
-    const serverless = serverlessHost(config)
-    checkRenderOptions(
-      routes,
-      { ...(serverless ? { serverless } : {}), static: isStatic },
-      (m) => console.warn(`  ${m}`),
-      config.app.rules,
-    )
-    const storeNote = storeObjectNote(config.app.cache)
-    if (storeNote) console.warn(`  ${storeNote}`)
-    // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
-    const native = rust ? await buildRust(config, log) : undefined
-    const prerendered = native
-      ? native.prerendered
-      : isStatic
-        ? []
-        : await prerenderPages(result.serverEntry, result.clientDir, log)
-    const og = config.og
-    const previews = og
-      ? async (dir: string, paths: string[]) => {
-          await generatePreviews({
-            root,
-            workDir: config.workDir,
-            clientDir: dir,
-            paths,
-            options: og,
-            log,
-          })
-        }
-      : undefined
-    if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
-    const icon = config.icon
-    await adapter.build({
-      ...(native
-        ? {
-            rust: {
-              binary: native.binary,
-              appRs: join(config.rust.genDir, 'src', 'app.rs'),
-              worker: (out: string, options?: RustWorkerOptions) =>
-                buildWorker(config, out, log, options),
-            },
-          }
-        : {}),
-      root,
-      outDir: config.outDir,
-      workDir: config.workDir,
-      clientDir: result.clientDir,
-      srcDir: config.srcDir,
-      assetsPrefix: config.assetsPrefix,
-      ...(config.app.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
-      serverEntry: result.serverEntry,
-      prerendered,
-      headers: result.fileHeaders,
-      immutable: {
-        prefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
-        cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
-      },
-      ...(icon ? { icons: { tauri: (dir: string) => tauriIcons(icon, dir, root) } } : {}),
-      ...(previews ? { previews } : {}),
-      backend: { runtime: config.backend.runtime },
-      images: {
-        loader: config.images.loader,
-        widths: config.images.widths,
-        quality: config.images.quality.loader,
-        remote: config.images.remote,
-      },
-      log,
-    })
-    if (config.sbom || args.includes('--sbom')) {
-      const file = join(config.outDir, SBOM_FILE)
-      const client = writeAppSbom({
-        root,
-        file,
-        clientInputs: result.clientInputs,
-        ...(native
-          ? { rust: { binary: native.binary, ...readCargo(cargoBin(), native.manifest) } }
-          : {}),
-        fyrqoVersion: VERSION,
-      })
-      log(`sbom → ${relative(root, file)} (browser build: ${client.join(', ') || 'no packages'})`)
-    }
-    console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
-    return
+    if (names.length === 0 && Object.keys(config.services).length === 0)
+      return buildApp(config, options)
+    return buildServices(root, overrides, names, options)
   }
+  if (command === 'start') return startCommand(root, positionals(args.slice(1)), args.slice(1))
   console.error(`Unknown command "${command}".\n`)
   console.log(`fyrqo ${VERSION}\n\n${HELP}`)
   process.exitCode = 1

@@ -1,13 +1,15 @@
 import { defineConfig } from 'fyrqo/config'
+import { compression, etag } from 'fyrqo/plugins'
 
 export default defineConfig({
+  // Built-in plugins (RFC 0031): a weak `ETag` and 304s on pages and `json()` (e2e/basic.test.ts and the runtime
+  // smoke test check them), and compression by the production server, as a deployment would turn them on.
+  plugins: [etag(), compression()],
   app: {
     lang: 'en',
     head: '<link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#FF6A00">',
     // `ctx.session` for /api/account: an encrypted cookie, keyed by SESSION_SECRET.
     session: {},
-    // A weak `ETag` and 304s on pages and `json()` (opt-in): e2e/basic.test.ts and the runtime smoke test check them.
-    etag: true,
   },
   // OpenAPI 3.2 at /openapi.json and the reference page at /docs/api (both opt-in).
   api: {
@@ -27,11 +29,10 @@ export default defineConfig({
   // Memory readings, and `Server-Timing` for requests with FYRQO_PROFILE_TOKEN: scripts/rust-parity.ts compares the
   // phase names of both runtimes with it.
   // `fetch` in server code (/api/upstream): a smaller body cap than the default, which the parity script reaches.
-  // Compression and static files' `ETag` (both opt-in), as a production deployment would turn them on.
+  // Static files' `ETag` (opt-in), as a production deployment would turn it on.
   server: {
     profile: true,
     fetch: { responseBytes: 100_000 },
-    compression: true,
     static: { etag: true },
   },
   budgets: { clientJs: 6 },

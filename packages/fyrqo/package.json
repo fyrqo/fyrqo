@@ -44,6 +44,14 @@
       "types": "./dist/cli/server.d.ts",
       "default": "./src/cli/server.ts"
     },
+    "./plugins": {
+      "types": "./dist/cli/builtin-plugins.d.ts",
+      "default": "./src/cli/builtin-plugins.ts"
+    },
+    "./serve": {
+      "types": "./dist/cli/serve.d.ts",
+      "default": "./src/cli/serve.ts"
+    },
     "./server-only": {
       "types": "./dist/cli/server-only.d.ts",
       "default": "./src/cli/server-only.ts"
@@ -297,6 +305,10 @@
     "#config/defaults-media": {
       "types": "./dist/config/defaults/media.d.ts",
       "default": "./src/config/defaults/media.ts"
+    },
+    "#config/defaults-services": {
+      "types": "./dist/config/defaults/services.d.ts",
+      "default": "./src/config/defaults/services.ts"
     },
     "#config/deps-map.json": "./src/config/deps-map.json",
     "#config/*": {

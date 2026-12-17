@@ -1,0 +1,22 @@
+/**
+ * Defaults for services (RFC 0031 §3): several APIs in one repository, each from its own start file. Imported
+ * directly (`#config/defaults-services`), not re-exported.
+ */
+
+/** A service's runtime import of another service's code: `'warn'` (`'error'` fails the build, `'off'` never checks). */
+export const SERVICE_ISOLATION = 'warn' as const
+/** Each service's work folder, inside `workDir`: `.fyrqo/services/<name>/` (its generated files, types and caches). */
+export const SERVICES_WORK_DIR = 'services'
+/** `fyrqo dev`: every service on the dev port, under `/<name>` (`false`), or each on a port of its own (`true`). */
+export const DEV_SERVICE_PORTS = false
+/** What a built service says about itself, in its output folder: what `fyrqo start` and `start()` read. */
+export const SERVICE_FILE = 'service.json'
+/** The OpenAPI document a service's build keeps in its work folder: the other services' reference pages read it. */
+export const SERVICE_DOCUMENT_FILE = 'openapi.json'
+/** The header the shared dev port sets on a request it sends to a service under `/<name>`: the prefix it took off. */
+export const FORWARDED_PREFIX_HEADER = 'x-forwarded-prefix'
+/**
+ * Set by `fyrqo start` on the process it runs each service in: the service then stops when its parent's pipe
+ * closes, so no service outlives the command, even one killed with SIGKILL.
+ */
+export const START_PARENT_ENV = 'FYRQO_START_PARENT'

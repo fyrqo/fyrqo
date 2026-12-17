@@ -7,6 +7,7 @@ import { arch, platform, release } from 'node:os'
 import { join, relative } from 'node:path'
 import { resolveSecurity } from '#config/headers'
 import { describeLists } from '#config/paths'
+import { oldKeyFix } from './builtins.ts'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 
@@ -100,6 +101,14 @@ export async function doctor(
     })
     return out
   }
+
+  // Config keys a built-in plugin replaces (RFC 0031 §1): they work until 1.0.
+  for (const use of config.oldKeys ?? [])
+    out.push({
+      level: 'warning',
+      message: `\`${use.key}\` is the ${use.plugin}() plugin now, and works until 1.0`,
+      fix: oldKeyFix(use),
+    })
 
   // The Rust crates depend on the fyrqo crate of the same release.
   for (const crate of findCrates(root, config.backend.crate)) {

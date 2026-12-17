@@ -20,8 +20,9 @@ import { inlineEnvSource, localize } from '#compiler'
 import { compileRustApp, PortableError } from '#compiler/rust'
 import { ENV_WORK_DIR } from '#config/defaults'
 import { CLOUDFLARE_WORKER_MAX_GZIP } from '#config/defaults-hosts'
+import { builtinFeatures, builtinUse } from './builtins.ts'
 import type { ResolvedConfig } from './config.ts'
-import { fyrqoDep } from './crate-version.ts'
+import { type BuiltinFeatures, fyrqoDep, withFeatures } from './crate-version.ts'
 import {
   addonCrate,
   type CrateInfo,
@@ -91,19 +92,16 @@ export function serverFeatures(server: { profile?: unknown; tls?: unknown }, cod
   ]
 }
 
-/** A dependency line with cargo features added: `{ path = … }` or a version requirement, as `fyrqoDep` wrote it. */
-function withFeatures(dep: string, features: readonly string[]): string {
-  if (!features.length) return dep
-  const list = `features = ${JSON.stringify(features)}`
-  return dep.startsWith('{') ? dep.replace(/ }$/, `, ${list} }`) : `{ version = ${dep}, ${list} }`
-}
-
-/** The generated crate's manifest (with the app's own crates for `rust:` imports). */
+/**
+ * The generated crate's manifest (with the app's own crates for `rust:` imports). `builtins`: the built-in plugins'
+ * features; with them, both crates are without their defaults, so a plugin the app doesn't use is compiled out.
+ */
 export function cargoToml(
   binary: string,
   crates: string | undefined,
   user: CrateInfo[] = [],
   features: readonly string[] = [],
+  builtins?: BuiltinFeatures,
 ): string {
   const dep = (name: string): string => fyrqoDep(name, crates)
   const userDeps = user
@@ -121,8 +119,8 @@ name = ${JSON.stringify(binary)}
 path = "src/main.rs"
 
 [dependencies]
-fyrqo = ${dep('fyrqo')}
-fyrqo-server = ${withFeatures(dep('fyrqo-server'), features)}
+fyrqo = ${builtins ? withFeatures(dep('fyrqo'), builtins.fyrqo, false) : dep('fyrqo')}
+fyrqo-server = ${builtins ? withFeatures(dep('fyrqo-server'), ['sqlite', ...builtins.server, ...features], false) : withFeatures(dep('fyrqo-server'), features)}
 ${userDeps}
 [workspace]
 ${patchSection(dep('fyrqo'), user.length)}`
@@ -258,10 +256,13 @@ export async function writeRustCrate(
   mkdirSync(join(dir, 'src'), { recursive: true })
   writeFileSync(
     join(dir, 'Cargo.toml'),
-    cargoToml(config.rust.binary, localCrates(config.rust.fyrqo), crates, [
-      ...serverFeatures(config.server, app.code),
-      ...features,
-    ]),
+    cargoToml(
+      config.rust.binary,
+      localCrates(config.rust.fyrqo),
+      crates,
+      [...serverFeatures(config.server, app.code), ...features],
+      builtinFeatures(builtinUse(config)),
+    ),
   )
   writeFileSync(join(dir, 'src', 'main.rs'), MAIN_RS)
   writeFileSync(join(dir, 'src', 'app.rs'), app.code)
@@ -466,7 +467,11 @@ export async function buildWorker(
         ...(has('channels.json') ? { channels: join(server, 'channels.json') } : {}),
         ...(has('jobs.json') ? { jobs: join(server, 'jobs.json') } : {}),
       },
-      { channels: !!options.channels, ...(options.jobs ? { jobs: options.jobs } : {}) },
+      {
+        channels: !!options.channels,
+        ...(options.jobs ? { jobs: options.jobs } : {}),
+        builtins: builtinFeatures(builtinUse(config)),
+      },
     ),
   )
   const exported = rustWorkerEntries(crates, !!options.channels, options.jobs)

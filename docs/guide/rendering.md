@@ -159,11 +159,11 @@ Each query string is its own cache entry (`/news?page=2`).
 
 ### Where the cache lives
 
-In memory by default: up to `app.cache.maxEntries` (500) copies per server instance, least recently used dropped first. On Cloudflare Workers every isolate would have its own copy, so keep them in Workers KV instead, shared by all of them:
+In memory by default: up to `cache({ maxEntries })` (500) copies per server instance, least recently used dropped first. On Cloudflare Workers every isolate would have its own copy, so keep them in Workers KV instead, shared by all of them:
 
 ```ts title="fyrqo.config.ts"
 export default defineConfig({
-  app: { cache: { store: { driver: 'cloudflare-kv', binding: 'PAGE_CACHE' } } },
+  plugins: [cache({ store: { driver: 'cloudflare-kv', binding: 'PAGE_CACHE' } })], // from 'fyrqo/plugins'
 })
 ```
 

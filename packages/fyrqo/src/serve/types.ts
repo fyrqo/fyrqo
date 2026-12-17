@@ -86,6 +86,13 @@ export interface CompressionOptions extends Omit<Spec.CompressionOptions, 'types
   types?: RegExp | string
 }
 
+/** Compresses one answer (`Compressor` of `./compress.ts`). */
+type Compress = (
+  request: Request,
+  response: Response,
+  immutablePrefix?: string,
+) => Promise<Response>
+
 export interface LogEntry {
   time: string
   id: string | undefined
@@ -106,6 +113,11 @@ export interface LogEntry {
 export interface ServeOptions extends Omit<Spec.ServeOptions, 'compression' | 'logs' | 'env'> {
   /** Compression of text responses: `true` or settings turn it on. Off by default. */
   compression?: CompressionOptions | boolean
+  /**
+   * The `compression()` plugin's code (RFC 0031 §1): the server entry passes it when compression is on, so a server
+   * without compression bundles none of it. `createServer` has it already.
+   */
+  compress?: ((options: CompressionOptions) => { compress: Compress }) | undefined
   /** Access logs. Off by default. */
   logs?:
     | Env<boolean>

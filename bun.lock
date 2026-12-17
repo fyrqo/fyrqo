@@ -58,6 +58,12 @@
         "fyrqo": "workspace:*",
       },
     },
+    "examples/services": {
+      "name": "example-services",
+      "dependencies": {
+        "fyrqo": "workspace:*",
+      },
+    },
     "packages/create-fyrqo": {
       "name": "create-fyrqo",
       "version": "0.8.4",
@@ -312,6 +318,8 @@
     "example-i18n": ["example-i18n@workspace:examples/i18n"],
 
     "example-rust-app": ["example-rust-app@workspace:examples/rust-app"],
+
+    "example-services": ["example-services@workspace:examples/services"],
 
     "fake-indexeddb": ["fake-indexeddb@6.2.9", "", {}, "sha512-riYRHgdGy2MzV5yqahreP5RmPUFNSQqQvJo1NfJri+p3OjBE9x1wF4xx1Ibvr47AZEjHOsBUVSLl5ihaGkmEWg=="],
 

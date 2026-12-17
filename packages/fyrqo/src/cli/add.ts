@@ -18,6 +18,7 @@ import {
   isFeature,
 } from '#config/packages'
 import type { ResolvedConfig } from './config.ts'
+import { withFeatures } from './crate-version.ts'
 
 export interface DepEquivalent {
   crate?: string
@@ -49,7 +50,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-fyrqo = ${fyrqoDep}
+# Without the built-in plugins' features: \`fyrqo build\` turns on those the app lists.
+fyrqo = ${withFeatures(fyrqoDep, [], false)}
 serde = { version = "1", features = ["derive"] }
 
 # Its own workspace: \`fyrqo build\` adds it to the generated crates by path.

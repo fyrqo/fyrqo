@@ -1,6 +1,7 @@
 /**
  * The cases of `scripts/rust-parity.ts` for examples/basic's API contract (RFC 0019): security, versions and
- * deprecation, route rules, and where they meet. Both runtimes must answer each the same.
+ * deprecation, route rules, and where they meet; and examples/rust-app's built-in plugins (RFC 0031 §1). Both
+ * runtimes must answer each the same.
  */
 
 /** One request, sent to both runtimes. */
@@ -58,4 +59,44 @@ export const apiCases: Case[] = [
     headers: { ...json, authorization: 'Bearer t', 'api-version': '1' },
     body: '{"text":"hi"}',
   },
+]
+
+/**
+ * examples/rust-app's built-in plugins (RFC 0031 §1). `cors()`: a preflight from the allowed origin, one from another
+ * (403), and an answer with the allowed origin's headers. `rateLimit()`: three a window for /api/documented, all
+ * clients together, which the cases before asked twice, so the second here is a 429. `cache({ cdn })` tags the
+ * answers of `/api/lines` (`Cache-Tag: lines`), asked before.
+ */
+export const builtinCases: Case[] = [
+  {
+    path: '/api/hello',
+    method: 'OPTIONS',
+    headers: {
+      origin: 'https://app.example.com',
+      'access-control-request-method': 'GET',
+      'access-control-request-headers': 'x-tenant-id',
+    },
+  },
+  {
+    path: '/api/hello',
+    method: 'OPTIONS',
+    headers: { origin: 'https://evil.example', 'access-control-request-method': 'GET' },
+  },
+  { path: '/api/hello?name=Ada', headers: { origin: 'https://app.example.com' } },
+  { path: '/api/documented' },
+  { path: '/api/documented' },
+]
+
+/** The headers the built-ins set, compared on every case: `cors()`, `cache({ cdn })`, `securityHeaders()`. */
+export const BUILTIN_HEADERS = [
+  'access-control-allow-origin',
+  'access-control-allow-methods',
+  'access-control-allow-headers',
+  'access-control-allow-credentials',
+  'access-control-expose-headers',
+  'access-control-max-age',
+  'cache-tag',
+  'x-frame-options',
+  'x-content-type-options',
+  'referrer-policy',
 ]

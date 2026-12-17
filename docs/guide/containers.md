@@ -303,7 +303,7 @@ work on any replica, as long as every replica has the same `SESSION_SECRET`. The
 
 | State | With several replicas | To share it |
 | --- | --- | --- |
-| response cache (`revalidate`) | each replica renders and caches its own copy; `revalidatePath` clears the copy of the replica that ran it | an `app.cache.store` of your own (TS runtime) |
+| response cache (`revalidate`) | each replica renders and caches its own copy; `revalidatePath` clears the copy of the replica that ran it | a `cache({ store })` of your own (TS runtime) |
 | `ctx.kv` (`memory`) | each replica has its own values | no network driver yet (below) |
 | rate limits | each replica counts on its own, so a client gets up to `limit` requests on each replica | through `ctx.kv`, as above |
 | idempotency keys | a retry that lands on another replica runs again | through `ctx.kv`, as above |

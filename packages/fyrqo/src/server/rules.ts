@@ -15,7 +15,6 @@ import {
   routeLevels,
 } from '#router/rules'
 import type * as Spec from '#spec'
-import { checkCors } from './cors.ts'
 
 /** The rules of the requests an app answers. */
 /** For `route`'s page (`'page'`) or one method of its endpoint, at `path`; `route` `null`: the path's alone. */
@@ -32,13 +31,16 @@ export function targetOf(route: RouteDef, method: string, wantsPage: boolean): s
 
 /**
  * The rules of an app's requests: `backend.cors` first, then the config's path rules that match, then the route's
- * own. Each route's are merged and checked once (a CORS setting browsers would refuse fails its first request).
+ * own. Each route's are merged and checked once (a CORS setting browsers would refuse fails its first request);
+ * `checkCors` is the `cors()` plugin's, none without it.
  */
 export function rulesOf(options: {
   rules?: Spec.RulesByPath[] | undefined
   cors?: Spec.CorsOptions | false | undefined
+  checkCors?: ((cors: Spec.CorsOptions) => void) | undefined
 }): RulesOf {
   const paths = options.rules ?? []
+  const checkCors = options.checkCors ?? (() => {})
   for (const p of paths) if (p.rules.cors) checkCors(p.rules.cors)
   const base: ResolvedRules = options.cors
     ? { off: [], from: { cors: 'backend.cors' }, cors: options.cors }

@@ -11,6 +11,24 @@ repository.workspace = true
 homepage.workspace = true
 rust-version.workspace = true
 
+# The built-in plugins' Rust halves (`fyrqo/plugins`, RFC 0031 §1). All on for an app that depends on the crate
+# itself; `fyrqo build` writes `default-features = false` and turns on only the plugins the app lists (or the config
+# keys they replace set), so a binary has none of the others' code.
+[features]
+default = ["cors", "rate-limit", "cache", "etag", "security-headers"]
+## `cors()`: CORS preflights and headers (`backend.cors`, `rules.cors`).
+cors = []
+## `rateLimit()`: fixed windows counted in `ctx.kv` and the 429 (`app.rateLimit`, `rules.rateLimit`). Without it a
+## request a limit covers is refused with an error, never let through.
+rate-limit = []
+## `cache({ cdn })`: purging a CDN by tag and the tag header (`app.cdn`).
+cache = []
+## `etag()`: weak `ETag`s on buffered answers, and 304s (`app.etag`).
+etag = []
+## `securityHeaders()`: CSP nonces and change reports against the build's inventory (`security.cspNonce`,
+## `security.report`). The headers themselves are rules every build applies.
+security-headers = []
+
 [dependencies]
 bytes.workspace = true
 http.workspace = true

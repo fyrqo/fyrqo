@@ -23,7 +23,9 @@ serde_json.workspace = true
 tokio.workspace = true
 
 [features]
-default = ["fetch"]
+default = ["fetch", "builtins"]
+## Fyrqo's built-in plugins (RFC 0031 §1): a Tauri app's manifest is its own, so they are on unless it turns them off.
+builtins = ["fyrqo/cors", "fyrqo/rate-limit", "fyrqo/cache", "fyrqo/etag", "fyrqo/security-headers", "fyrqo-server/compression"]
 ## `fetch` in the app's compiled TS (RFC 0025): `fyrqo-server`'s client. A Tauri app's manifest is its own, so it is
 ## on unless the app turns it off.
 fetch = ["fyrqo-server/fetch"]

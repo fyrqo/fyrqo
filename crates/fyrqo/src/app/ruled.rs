@@ -139,7 +139,7 @@ pub(super) fn route_header_rules<'a>(
 /// The CDN's tag header on a GET answer of a route with `revalidate.tags`, unless the answer has one.
 pub(super) fn with_cdn_tags(mut r: Response, cdn: &crate::spec::CdnOptions, own: Option<&RouteRules>) -> Response {
     let tags = own.and_then(|o| o.revalidate.as_ref()).map(|r| r.tags.join(",")).unwrap_or_default();
-    let name = crate::cdn::tag_header(cdn);
+    let name = crate::builtins::tag_header(cdn);
     if tags.is_empty() || r.status() == http::StatusCode::SWITCHING_PROTOCOLS || r.headers().contains_key(name) {
         return r;
     }

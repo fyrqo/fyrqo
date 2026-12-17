@@ -17,6 +17,7 @@ export const AREAS = {
     'defaults-hosts': 'defaults/hosts.ts',
     'defaults-i18n': 'defaults/i18n.ts',
     'defaults-media': 'defaults/media.ts',
+    'defaults-services': 'defaults/services.ts',
     'all-defaults': 'all-defaults.ts',
     'deps-map.json': 'deps-map.json',
     duration: 'duration.ts',
@@ -69,8 +70,16 @@ export const AREAS = {
     match: 'match.ts',
     codecs: 'codecs.ts',
   },
-  serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts' },
-  server: { runtime: 'runtime.ts', cookies: 'cookies.ts', session: 'session.ts' },
+  // `types`: the server's options, for the config and `fyrqo/server`, without the index whose `serve()` imports
+  // every host (a Workers app would type-check Node's modules).
+  serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts', types: 'types.ts' },
+  server: {
+    runtime: 'runtime.ts',
+    cookies: 'cookies.ts',
+    session: 'session.ts',
+    // `fyrqo/plugins`: the built-in plugins, made by the config (RFC 0031 §1).
+    'builtin-plugins': 'builtin-plugins.ts',
+  },
   spec: {},
   store: { 'before-paint': 'before-paint.ts', sync: 'sync.ts' },
   'adapters/aws-lambda': {},

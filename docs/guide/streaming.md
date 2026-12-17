@@ -112,7 +112,7 @@ Past the timeout, a region keeps its fallback. Data outside any region fails the
 
 | Where | What you get |
 | --- | --- |
-| Bun, Node, Deno, Cloudflare, Vercel, Netlify | Streamed, and compressed chunk by chunk (by the CDN, or on Bun, Node and Deno with [`server.compression`](/docs/caching#compression)). |
+| Bun, Node, Deno, Cloudflare, Vercel, Netlify | Streamed, and compressed chunk by chunk (by the CDN, or on Bun, Node and Deno with [`compression()`](/docs/caching#compression)). |
 | AWS Lambda (buffered mode) | The complete page in one response (same HTML, no streaming). |
 | Static sites and prerendered pages | Complete HTML: the build waits for every region. |
 | Client navigation | The router reads the whole response, with the progress bar, then shows it. |

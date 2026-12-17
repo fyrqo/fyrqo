@@ -2,6 +2,7 @@
 //! `createServer` — forwarded headers, request ids, health, body limit, static files, the app,
 //! compression, logs, and drain state for graceful shutdown.
 
+#[cfg(feature = "compression")]
 use crate::compress::Compressor;
 use crate::files::serve_static;
 use crate::options::{ServeOptions, feature};
@@ -149,7 +150,10 @@ pub struct Server {
     pub(crate) env: Arc<HashMap<String, String>>,
     limit: u64,
     trust: Trust,
+    #[cfg(feature = "compression")]
     compressor: Option<Compressor>,
+    /// Where hashed assets are: compressed once, then kept.
+    #[cfg(feature = "compression")]
     immutable_prefix: String,
     id_header: Option<String>,
     health_path: Option<String>,
@@ -316,6 +320,12 @@ impl Server {
                 }
             }) as LogWriter
         });
+        #[cfg(not(feature = "compression"))]
+        if options.compression().is_some() {
+            eprintln!(
+                "[fyrqo] `server.compression` is set, but this server was built without the compression() plugin's Cargo feature: answers are not compressed"
+            );
+        }
         Server {
             #[cfg(feature = "test")]
             test_key: crate::test_hooks::start(&options, &app),
@@ -323,7 +333,9 @@ impl Server {
             env: Arc::new(options.env.clone()),
             limit: options.limits.body_bytes.unwrap_or(d::BODY_LIMIT),
             trust: Trust::from_option(options.trust_proxy.as_ref()),
+            #[cfg(feature = "compression")]
             compressor: options.compression().map(|c| Compressor::new(&c)),
+            #[cfg(feature = "compression")]
             immutable_prefix: options
                 .r#static
                 .as_ref()
@@ -534,6 +546,7 @@ impl Server {
                 self.flush_telemetry().await;
             }
         }
+        #[cfg(feature = "compression")]
         if let Some(c) = &self.compressor {
             response = c.compress(&method, &path, &req_headers, response, &self.immutable_prefix).await;
         }

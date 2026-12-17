@@ -24,14 +24,21 @@ type Installed = PluginRegistry extends { plugins: infer L }
   : never
 
 type TypesOf<P> = P extends { readonly '~types'?: infer T } ? NonNullable<T> : never
-type Intersect<U> = (U extends unknown ? (u: U) => void : never) extends (i: infer I) => void
-  ? I
-  : never
 
-/** What a list of plugins adds to `ctx` together: `PluginValues<typeof tenant | typeof sessions>`. */
+/** What one plugin's `derive` adds; `unknown` for none. */
+type DeriveOf<P> =
+  TypesOf<P> extends { derive: infer D } ? (unknown extends D ? unknown : D) : unknown
+
+/**
+ * What a list of plugins adds to `ctx` together: `PluginValues<typeof tenant | typeof sessions>`. Each plugin's on
+ * its own, then intersected: inferred from the union at once, a plugin that adds nothing (a built-in) would widen
+ * the others' to `{}`.
+ */
 export type PluginValues<P = Installed> = [P] extends [never]
   ? unknown
-  : Intersect<TypesOf<P> extends { derive: infer D } ? (unknown extends D ? unknown : D) : unknown>
+  : (P extends unknown ? (values: DeriveOf<P>) => void : never) extends (values: infer I) => void
+    ? I
+    : never
 
 /**
  * The rule keys of a list of plugins: each plugin's name, with the type of its `rules` schema. `null` turns it off

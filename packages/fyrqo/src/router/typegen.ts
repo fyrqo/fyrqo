@@ -59,36 +59,62 @@ export interface RouteTypesOptions {
 
 /** The text of `routes.d.ts`. */
 export function routeTypes(scan: ScanResult, options: RouteTypesOptions): string {
-  const mod = (file: string): string =>
-    `M<typeof import(${JSON.stringify(importPath(options.outDir, file))})>`
+  return mergedRouteTypes([{ scan, options }])
+}
+
+/**
+ * The text of `routes.d.ts` for several route folders (services, RFC 0031 §3), written into one `outDir`: a route,
+ * layout, channel or job id two of them share takes the first one's types, as two groups serving one URL do.
+ */
+export function mergedRouteTypes(
+  parts: readonly { scan: ScanResult; options: RouteTypesOptions }[],
+): string {
   const routes = new Map<string, string[]>()
   const layouts = new Map<string, string>()
-  for (const r of [...scan.routes].sort((a, b) => a.pattern.localeCompare(b.pattern))) {
-    // Two groups can serve one URL; the matcher takes the first, and so does the type.
-    if (routes.has(r.pattern)) continue
-    const fields = [`params: ${paramsType(r.pattern)}`]
-    if (r.page) fields.push(`page: ${mod(r.page)}`)
-    // Outermost first: their `before` hooks type the route's `ctx.locals`, and `LayoutProps` reads them.
-    const ids = r.layouts.map((l) => JSON.stringify(layoutId(options.routesDir, l)))
-    fields.push(`layouts: [${ids.join(', ')}]`)
-    if (r.endpoint) fields.push(`endpoint: ${mod(r.endpoint)}`)
-    routes.set(r.pattern, fields)
-    r.layouts.forEach((l, i) => {
-      const id = layoutId(options.routesDir, l)
-      if (layouts.has(id)) return
-      const pattern = urlPattern(folderOf(options.routesDir, l))
-      const chain = ids.slice(0, i + 1).join(', ')
-      layouts.set(id, `{ params: ${paramsType(pattern)}; module: ${mod(l)}; layouts: [${chain}] }`)
-    })
+  const channels = new Map<string, string>()
+  const jobs = new Map<string, string>()
+  let hooks: string | undefined
+  for (const { scan, options } of parts) {
+    const mod = (file: string): string =>
+      `M<typeof import(${JSON.stringify(importPath(options.outDir, file))})>`
+    for (const r of [...scan.routes].sort((a, b) => a.pattern.localeCompare(b.pattern))) {
+      // Two groups can serve one URL; the matcher takes the first, and so does the type.
+      if (routes.has(r.pattern)) continue
+      const fields = [`params: ${paramsType(r.pattern)}`]
+      if (r.page) fields.push(`page: ${mod(r.page)}`)
+      // Outermost first: their `before` hooks type the route's `ctx.locals`, and `LayoutProps` reads them.
+      const ids = r.layouts.map((l) => JSON.stringify(layoutId(options.routesDir, l)))
+      fields.push(`layouts: [${ids.join(', ')}]`)
+      if (r.endpoint) fields.push(`endpoint: ${mod(r.endpoint)}`)
+      routes.set(r.pattern, fields)
+      r.layouts.forEach((l, i) => {
+        const id = layoutId(options.routesDir, l)
+        if (layouts.has(id)) return
+        const pattern = urlPattern(folderOf(options.routesDir, l))
+        const chain = ids.slice(0, i + 1).join(', ')
+        layouts.set(
+          id,
+          `{ params: ${paramsType(pattern)}; module: ${mod(l)}; layouts: [${chain}] }`,
+        )
+      })
+    }
+    for (const c of options.channels ?? [])
+      if (!channels.has(c.name)) channels.set(c.name, mod(c.file))
+    for (const j of options.jobs ?? []) if (!jobs.has(j.name)) jobs.set(j.name, mod(j.file))
+    if (options.hooks && hooks === undefined) hooks = mod(options.hooks)
   }
   const sources = [
     'src/routes',
-    ...(options.channels?.length ? ['src/channels'] : []),
-    ...(options.jobs?.length ? ['src/jobs'] : []),
-    ...(options.hooks ? ['src/hooks.ts'] : []),
+    ...(channels.size ? ['src/channels'] : []),
+    ...(jobs.size ? ['src/jobs'] : []),
+    ...(hooks ? ['src/hooks.ts'] : []),
   ]
   const from =
-    sources.length > 1 ? `${sources.slice(0, -1).join(', ')} and ${sources.at(-1)}` : sources[0]
+    parts.length > 1
+      ? "the services' routes"
+      : sources.length > 1
+        ? `${sources.slice(0, -1).join(', ')} and ${sources.at(-1)}`
+        : sources[0]
   let out = `// Written by fyrqo from ${from}. Do not edit.
 export {}
 type M<T> = T
@@ -102,19 +128,37 @@ declare module 'fyrqo/router' {
   for (const id of [...layouts.keys()].sort())
     out += `    ${JSON.stringify(id)}: ${layouts.get(id)}\n`
   out += '  }\n'
-  if (options.hooks) out += `  interface HooksFile {\n    module: ${mod(options.hooks)}\n  }\n`
+  if (hooks) out += `  interface HooksFile {\n    module: ${hooks}\n  }\n`
   out += '}\n'
-  if (options.channels?.length) {
+  if (channels.size) {
     out += "\ndeclare module 'fyrqo/realtime' {\n  interface Channels {\n"
-    for (const c of options.channels) out += `    ${key(c.name)}: ${mod(c.file)}\n`
+    for (const [name, m] of channels) out += `    ${key(name)}: ${m}\n`
     out += '  }\n}\n'
   }
-  if (options.jobs?.length) {
+  if (jobs.size) {
     out += "\ndeclare module 'fyrqo/jobs' {\n  interface JobRegistry {\n"
-    for (const j of options.jobs) out += `    ${key(j.name)}: ${mod(j.file)}\n`
+    for (const [name, m] of jobs) out += `    ${key(name)}: ${m}\n`
     out += '  }\n}\n'
   }
   return out
+}
+
+/**
+ * One service's endpoints for `Services` (RFC 0031 §3): each endpoint route's params and module, by route id, as
+ * `ServiceApi` of `fyrqo/client` reads them. Module contents are reached through `typeof import()`.
+ */
+export function serviceEndpoints(scan: ScanResult, outDir: string, indent: string): string {
+  const seen = new Set<string>()
+  const lines: string[] = []
+  for (const r of [...scan.routes].sort((a, b) => a.pattern.localeCompare(b.pattern))) {
+    if (!r.endpoint || seen.has(r.pattern)) continue
+    seen.add(r.pattern)
+    const mod = `typeof import(${JSON.stringify(importPath(outDir, r.endpoint))})`
+    lines.push(
+      `${indent}  ${JSON.stringify(r.pattern)}: { params: ${paramsType(r.pattern)}; endpoint: ${mod} }`,
+    )
+  }
+  return lines.length ? `{\n${lines.join('\n')}\n${indent}}` : '{}'
 }
 
 const RUST_KEYWORDS = new Set(

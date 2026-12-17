@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createServer, type ServeOptions } from '#serve'
+import { compressor, createServer, type ServeOptions } from '#serve'
 import { bunFiles, serveBun } from '#serve/bun'
 import { type ConfigOverrides, loadConfig } from './config.ts'
 import { requiredServerEnv } from './env.ts'
 import { listen, listenAsync, movedNote } from './listen.ts'
+import { startCommand } from './start.ts'
 
 /**
  * What the static preview compresses with: a static host (Cloudflare, Netlify, Vercel…) always compresses, so the
@@ -26,6 +27,9 @@ export async function preview(
   overrides: ConfigOverrides = {},
 ): Promise<void> {
   const config = await loadConfig(root, 'preview', overrides)
+  // An app with services has no single build to preview: each service's, as `fyrqo start` runs them.
+  if (Object.keys(config.services).length > 0)
+    return startCommand(root, [], port === undefined ? [] : ['--port', String(port)])
   const staticDir = join(config.outDir, 'static')
   const wanted = port ?? config.port + 1
   // Preview listens on localhost at its own port, with no load balancer in front: not `listen`'s addresses, and
@@ -40,6 +44,8 @@ export async function preview(
     shutdown: { ...config.server.shutdown, signals: false },
     // As in production: the server does not start without its required variables.
     requiredEnv: requiredServerEnv(config.env),
+    // The `compression()` plugin's code, which a production server entry carries when compression is on.
+    compress: compressor,
   }
   // The header rules the build resolved (`security`, with the CSP hashes, and `headers`), as production has them.
   const serveJson = join(config.outDir, 'server', 'serve.json')

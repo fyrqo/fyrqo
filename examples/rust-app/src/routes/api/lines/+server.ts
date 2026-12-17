@@ -10,8 +10,11 @@ export const POST = route({ body: Lines }, async (_ctx, { body }) => {
   return body.map((line) => ({ n: line.n * 2 }))
 })
 
-/** Cached a minute, one copy per type `Accept` picks: JSON's and NDJSON's never mix (RFC 0031 §6). */
-export const revalidate = 60
+/**
+ * Cached a minute, one copy per type `Accept` picks: JSON's and NDJSON's never mix (RFC 0031 §6). Tagged `lines`,
+ * which `cache({ cdn })` puts in the CDN's tag header.
+ */
+export const revalidate = { after: 60, tags: ['lines'] }
 
 /** Two lines, as JSON or NDJSON. */
 export const GET = route({}, async () => {

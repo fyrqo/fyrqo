@@ -1,0 +1,148 @@
+/**
+ * `fyrqo dev` with `services` (RFC 0031 §3, RFC 0019's decision): every service, each with its own builds, watchers,
+ * live updates and errors. By default they share the dev port, each under `/<name>` (its `hosts` pick it whatever the
+ * path; the first service also answers what no prefix claims); `dev.servicePorts: true` gives each a port of its own.
+ * A service that fails to start is said and retried when its files change; the others run on.
+ */
+import { watch } from 'node:fs'
+import { FORWARDED_PREFIX_HEADER } from '#config/defaults-services'
+import type { ConfigOverrides, ResolvedConfig } from './config.ts'
+import { type DevApp, devApp, serveDev, stopOnSignals } from './dev.ts'
+import { movedNote } from './listen.ts'
+import { loadServices, writeServicesTypes } from './service-run.ts'
+import { resolveService } from './services.ts'
+
+/** A service that could not start: it answers with why until its files change and it starts. */
+function failedApp(name: string, message: string, hosts: string[]): DevApp {
+  return {
+    name,
+    hosts,
+    port: 0,
+    portAttempts: 1,
+    topic: `reload:${name}`,
+    publish: () => {},
+    fetch: async () =>
+      new Response(`Service ${name} did not start: ${message}`, {
+        status: 503,
+        headers: { 'content-type': 'text/plain; charset=utf-8' },
+      }),
+    stop: async () => {},
+  }
+}
+
+/** Picks the service of a request on the shared port: by `Host`, then by its `/<name>` prefix, then the first. */
+export function pickService(
+  apps: readonly DevApp[],
+  request: Request,
+): { app: DevApp; request: Request } | undefined {
+  const url = new URL(request.url)
+  const host = (request.headers.get('host') ?? url.host).replace(/:\d+$/, '').toLowerCase()
+  const byHost = apps.find((a) => a.hosts.some((h) => h.toLowerCase() === host))
+  if (byHost) return { app: byHost, request }
+  for (const app of apps) {
+    const prefix = `/${app.name}`
+    if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) continue
+    const rest = url.pathname.slice(prefix.length) || '/'
+    const inner = new Request(new URL(`${rest}${url.search}`, url), request)
+    inner.headers.set(FORWARDED_PREFIX_HEADER, prefix)
+    return { app, request: inner }
+  }
+  const first = apps[0]
+  return first ? { app: first, request } : undefined
+}
+
+/** Starts every service of `config` for development. */
+export async function devServices(
+  config: ResolvedConfig,
+  port: number | undefined,
+  strict: boolean,
+  overrides: ConfigOverrides,
+): Promise<void> {
+  const { root } = config
+  const names = Object.keys(config.services)
+  // The types of all of them, first and after each rebuild: an editor open on one service sees the others' routes.
+  const writeTypes = async (): Promise<void> => {
+    try {
+      const all = await loadServices(root, 'dev', overrides)
+      await writeServicesTypes(all.app, all.services)
+    } catch (e) {
+      console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  await writeTypes()
+  let typesTimer: ReturnType<typeof setTimeout> | undefined
+  const onBuilt = (): void => {
+    clearTimeout(typesTimer)
+    typesTimer = setTimeout(() => void writeTypes(), 200)
+  }
+  const apps: DevApp[] = []
+  const start = async (name: string, at: number): Promise<void> => {
+    try {
+      apps[at] = await devApp({ root, overrides, service: name, label: name, onBuilt })
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      console.error(`\x1b[31m✗\x1b[0m ${name}: ${message}`)
+      const hosts = config.services[name]?.hosts ?? []
+      apps[at] = failedApp(name, message, hosts)
+      // Tried again when its folder changes (the start file, its routes): the others never stop for it.
+      const dir = resolveService(root, { services: config.services }, name).dir
+      try {
+        const w = watch(dir, { recursive: true }, () => {
+          w.close()
+          void start(name, at).then(() => served(at))
+        })
+      } catch {
+        // Not watchable: a restart retries it.
+      }
+    }
+  }
+  /** Where a service's live updates go once it runs. */
+  let served = (_at: number): void => {}
+  for (const [i, name] of names.entries()) await start(name, i)
+  stopOnSignals(apps)
+  const lines: string[] = []
+  if (config.dev.servicePorts) {
+    // Each on its own port: its `port`, else the next after the dev port.
+    let next = (port ?? config.port) + 1
+    const servers: (ReturnType<typeof serveDev>['server'] | undefined)[] = []
+    served = (at) => {
+      const app = apps[at]
+      const server = servers[at]
+      if (app && server) app.publish = (m) => server.publish(app.topic, m)
+    }
+    for (const [i, app] of apps.entries()) {
+      const wanted = config.services[app.name]?.port ?? (i === 0 ? (port ?? config.port) : next++)
+      const listening = serveDev((request) => ({ app: apps[i] ?? app, request }), wanted, {
+        strict,
+        attempts: config.portAttempts,
+      })
+      if (listening.moved) console.log(movedNote(wanted, listening.port))
+      servers[i] = listening.server
+      served(i)
+      lines.push(`${app.name} at \x1b[36m${listening.server.url}\x1b[0m`)
+    }
+  } else {
+    const wanted = port ?? config.port
+    const listening = serveDev((request) => pickService(apps, request), wanted, {
+      strict,
+      attempts: config.portAttempts,
+    })
+    if (listening.moved) console.log(movedNote(wanted, listening.port))
+    const server = listening.server
+    served = (at) => {
+      const app = apps[at]
+      if (app) app.publish = (m) => server.publish(app.topic, m)
+    }
+    const base = server.url.href.replace(/\/$/, '')
+    for (const [i, app] of apps.entries()) {
+      served(i)
+      const hosts = app.hosts.length > 0 ? `, and for ${app.hosts.join(', ')}` : ''
+      lines.push(
+        `${app.name} at \x1b[36m${base}/${app.name}\x1b[0m${i === 0 ? ' (and /)' : ''}${hosts}`,
+      )
+    }
+  }
+  console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m dev: ${names.length} services\n`)
+  for (const l of lines) console.log(`    ${l}`)
+  console.log('')
+}

@@ -130,7 +130,7 @@ export default defineConfig({
     db: { driver: 'd1', binding: 'DB' },
     files: { driver: 'r2', binding: 'FILES' },
   },
-  app: { cache: { store: { driver: 'cloudflare-kv', binding: 'KV' } } },
+  plugins: [cache({ store: { driver: 'cloudflare-kv', binding: 'KV' } })], // import { cache } from 'fyrqo/plugins'
 })
 ```
 

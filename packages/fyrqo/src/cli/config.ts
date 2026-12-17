@@ -14,7 +14,7 @@ import type { JsonSchemaConverter, OpenApiOptions, SecurityScheme, WebhookSpec }
 import type { Rules } from '#router'
 import { pathRules } from '#router/rules'
 import { basePrefix } from '#router/scan'
-import type { ServeOptions } from '#serve'
+import type { ServeOptions } from '#serve/types'
 import type { AppOptions, CorsOptions, Plugin } from '#server'
 import type {
   ApiOptions,
@@ -26,6 +26,7 @@ import type {
   VersionRule,
 } from '#spec'
 import type { DepEquivalent } from './add.ts'
+import { type OldKeyUse, withBuiltins } from './builtins.ts'
 import { resolveClients } from './clients.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
@@ -35,7 +36,18 @@ import { CONFIG_FILE, checkOutDir } from './out-dir.ts'
 import { checkPlugins } from './plugins.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
 import { configSpec } from './schema.ts'
+import {
+  type Isolation,
+  type ResolvedService,
+  readServiceFile,
+  resolveService,
+  type ServiceConfig,
+  serviceConfig,
+  serviceNames,
+} from './services.ts'
 import type { TypeScriptOptions } from './sources.ts'
+
+export type { Isolation, ServiceConfig, ServiceOptions } from './service-types.ts'
 
 export type Runtime = 'ts' | 'rust'
 
@@ -397,6 +409,22 @@ export interface FyrqoConfig {
   port?: number
   /** How many ports dev/preview try when the port is taken. */
   portAttempts?: number
+  /**
+   * Several APIs in one repository (RFC 0031 §3), by name: each a start file that default-exports `defineService()`,
+   * with its port, host, TLS, runtime, route lists and environment. `fyrqo build` writes `dist/<name>/` for each,
+   * `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service).
+   */
+  services?: Record<string, ServiceConfig>
+  /**
+   * Services: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file
+   * or folder). Types and shared code are fine. `'warn'` (default), `'error'` fails the build, `'off'` never checks.
+   */
+  isolation?: Isolation
+  /** `fyrqo dev` with `services`. */
+  dev?: {
+    /** Each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */
+    servicePorts?: boolean
+  }
 }
 
 export interface ServerOnlyConfig {
@@ -600,8 +628,10 @@ export interface ResolvedConfig {
   root: string
   stage: Stage
   adapter: Adapter | undefined
-  /** `plugins`, checked (each one's `validate` has run). */
+  /** `plugins`, checked (each one's `validate` has run), without the built-ins (`fyrqo/plugins`). */
   plugins: readonly Plugin[]
+  /** Config keys a built-in plugin replaces, still set (RFC 0031 §1): `fyrqo doctor` lists them. */
+  oldKeys?: readonly OldKeyUse[]
   backend: {
     runtime: Runtime
     routes: SpecRouteLists | undefined
@@ -657,6 +687,12 @@ export interface ResolvedConfig {
   sbom: boolean
   port: number
   portAttempts: number
+  /** `services` as written (each one's entry); `{}` without. */
+  services: Record<string, ServiceConfig>
+  isolation: Isolation
+  dev: { servicePorts: boolean }
+  /** Set when this config is one service's (`loadConfig(root, stage, overrides, name)`). */
+  service?: ResolvedService
 }
 
 /** Overrides from the command line; they win over the environment and the config file. */
@@ -1151,8 +1187,27 @@ export async function loadConfig(
   root: string,
   stage: Stage = 'production',
   overrides: ConfigOverrides = {},
+  service?: string,
 ): Promise<ResolvedConfig> {
-  const config = await readConfigFile(root)
+  const written = await readConfigFile(root)
+  serviceNames(root, written.services)
+  if (service === undefined) return resolveConfig(root, stage, overrides, written, written)
+  const resolved = resolveService(root, written, service)
+  const own = serviceConfig(root, written, resolved, await readServiceFile(resolved.entry))
+  return { ...(await resolveConfig(root, stage, overrides, own, written)), service: resolved }
+}
+
+/** `config` with every default filled in; `written` is the config file as written (its `services`). */
+async function resolveConfig(
+  root: string,
+  stage: Stage,
+  overrides: ConfigOverrides,
+  input: FyrqoConfig,
+  written: FyrqoConfig,
+): Promise<ResolvedConfig> {
+  // Built-in plugins (RFC 0031 §1): their options where their old keys are, which both runtimes read.
+  const { config, plugins, oldKeys } = withBuiltins(input, checkPlugins(input))
+  if (config !== input) assertValid(config, configSpec, CONFIG_FILE)
   const { runtime } = resolveBackend(config.backend, overrides)
   const routes = routeLists(config.backend?.routes)
   checkAdapter(config.adapter, runtime)
@@ -1183,7 +1238,8 @@ export async function loadConfig(
     root,
     stage,
     adapter: config.adapter,
-    plugins: checkPlugins(config),
+    plugins,
+    ...(oldKeys.length > 0 ? { oldKeys } : {}),
     backend: { runtime, routes, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
     server: config.server ?? {},
     typescript: config.typescript ?? {},
@@ -1201,7 +1257,7 @@ export async function loadConfig(
       ...(config.jobs ? { jobs: jobOptions(config.jobs) } : {}),
       ...(config.routes?.invalidSearch ? { invalidSearch: config.routes.invalidSearch } : {}),
       ...(api.enforced ? { api: api.enforced } : {}),
-      ...ruleOptions(config),
+      ...ruleOptions(config, plugins),
     },
     beforePaint: { modules: beforePaint, maxBytes: beforePaintMaxBytes },
     headers: config.headers ?? {},
@@ -1255,6 +1311,9 @@ export async function loadConfig(
     sbom: config.sbom ?? d.SBOM,
     port: config.port ?? d.DEV_PORT,
     portAttempts: config.portAttempts ?? d.PORT_ATTEMPTS,
+    services: written.services ?? {},
+    isolation: written.isolation ?? d.SERVICE_ISOLATION,
+    dev: { servicePorts: written.dev?.servicePorts ?? d.DEV_SERVICE_PORTS },
   }
   checkOutDir(resolved, resolved.outDir)
   return resolved
@@ -1264,10 +1323,10 @@ export async function loadConfig(
  * `rules`, resolved into the app's options: what both runtimes read. A plugin's key (RFC 0031) names a listed plugin;
  * its value goes as written (JSON), and the plugin's schema checks it on the server.
  */
-function ruleOptions(config: FyrqoConfig): Pick<AppOptions, 'rules'> {
+function ruleOptions(config: FyrqoConfig, plugins: readonly Plugin[]): Pick<AppOptions, 'rules'> {
   const rules = pathRules(
     config.rules,
-    (config.plugins ?? []).map((p) => p.name),
+    plugins.map((p) => p.name),
   )
   return rules.length > 0 ? { rules } : {}
 }

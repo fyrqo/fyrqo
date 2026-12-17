@@ -152,3 +152,86 @@ describe('unused costs nothing on the server (RFC 0017, RFC 0031)', () => {
     expect(within(found, ['server/plugins.ts'])).toEqual(['server/plugins.ts'])
   })
 })
+
+/** The server code a bundle of `code` holds (unminified, so its functions keep their names), as the build bundles it. */
+async function serverBundle(name: string, code: string): Promise<string> {
+  const entry = join(tmp, `${name}.ts`)
+  writeFileSync(entry, code)
+  const result = await Bun.build({
+    entrypoints: [entry],
+    target: 'bun',
+    format: 'esm',
+    minify: false,
+    define: builtInEnv(false),
+    plugins: [frameworkResolver(tmp)],
+  })
+  if (!result.success) throw new Error(result.logs.map((l) => l.message).join('\n'))
+  return (result.outputs[0] as Blob).text()
+}
+
+/** Each built-in plugin's code (RFC 0031 §1), by a function only it has. */
+const BUILTIN_CODE = {
+  cors: 'function preflight(',
+  rateLimit: 'async function checkRateLimits(',
+  cache: 'async function purgeCdn(',
+  etag: 'function etagOf(',
+  securityHeaders: 'function checkPage(',
+} as const
+
+describe('the built-in plugins cost nothing unless the app uses them (RFC 0031 §1)', () => {
+  const app = (imports: string, builtins: string) =>
+    `import { createAppHandler } from '@fyrqo/server'
+${imports}
+export const app = createAppHandler({ routes: [], manifest: { islands: {}, loader: '' }${builtins} })
+`
+
+  test('the handler of an app without them (the entry the build writes) holds none of their code', async () => {
+    const text = await serverBundle('builtins-none', app('', ''))
+    for (const [name, fn] of Object.entries(BUILTIN_CODE))
+      expect(text.includes(fn), name).toBe(false)
+  })
+
+  test('each one is there when the entry passes it in, and the others are not', async () => {
+    const exports = {
+      cors: 'corsCode',
+      rateLimit: 'rateLimitCode',
+      cache: 'cdnCode',
+      etag: 'etagCode',
+      securityHeaders: 'securityCode',
+    } as const
+    for (const [name, code] of Object.entries(exports)) {
+      const text = await serverBundle(
+        `builtins-${name}`,
+        app(`import { ${code} } from '@fyrqo/server'`, `, builtins: { ${name}: ${code} }`),
+      )
+      for (const [other, fn] of Object.entries(BUILTIN_CODE))
+        expect(text.includes(fn), `${name}: ${other}`).toBe(other === name)
+    }
+  })
+
+  test('createHandler, for apps made by hand, holds them all', async () => {
+    const text = await serverBundle(
+      'builtins-all',
+      `import { createHandler } from '@fyrqo/server'
+export const app = createHandler({ routes: [], manifest: { islands: {}, loader: '' } })
+`,
+    )
+    for (const [name, fn] of Object.entries(BUILTIN_CODE))
+      expect(text.includes(fn), name).toBe(true)
+  })
+
+  test("the production server holds compression's code only when the entry passes it", async () => {
+    const host = (imports: string, extra: string) =>
+      `import { serveBun } from '@fyrqo/serve/bun'
+${imports}
+export const run = () => serveBun(() => new Response('ok'), { compression: true${extra} }, [])
+`
+    const without = await serverBundle('serve-plain', host('', ''))
+    expect(without.includes('function compressor(')).toBe(false)
+    const withIt = await serverBundle(
+      'serve-compress',
+      host("import { compressor } from '@fyrqo/serve/compress'", ', compress: compressor'),
+    )
+    expect(withIt.includes('function compressor(')).toBe(true)
+  })
+})
