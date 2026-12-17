@@ -14,6 +14,7 @@ import { type CssPlan, cssConflicts, selectors } from './css-split.ts'
 
 /** What the styles step needs from the build. */
 export interface StylesInput {
+  measure?: (text: string) => number
   config: Pick<
     ResolvedConfig,
     'css' | 'inlineCssLimit' | 'cssAssetInlineLimit' | 'fontPreloads' | 'root' | 'workDir'
@@ -80,7 +81,7 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
     const css: Css = small
       ? { inline: text }
       : { href: `/${relative(input.clientDir, file).split('\\').join('/')}` }
-    return { css, text, bytes: input.dev ? 0 : brotli(text) }
+    return { css, text, bytes: input.dev ? 0 : (input.measure ?? brotli)(text) }
   }
   if (!plan) {
     const one = await sheet(input.files, [])

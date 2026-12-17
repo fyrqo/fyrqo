@@ -16,7 +16,7 @@ fyrqo <command> [options]
 | `fyrqo init` | Preview with `--dry-run`, then add missing starter files in the current folder or `--root <dir>`. Existing files stay untouched. |
 | `fyrqo generate <kind> <name>` | [Generate files](#generate-files) for routes, contracts, islands, stores and channels. Alias `fyrqo g`. Use `--dry-run` to preview the path. In projects with services, choose one with `--service <name>`. |
 | `fyrqo dev` | Dev server with live updates. Rebuilds on save and updates open pages in place (see [Live updates](#live-updates)); build errors show in the terminal and as an overlay in the browser. With [`services`](/docs/services#fyrqo-dev), every service |
-| `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter. With [`services`](/docs/services), each one into `dist/<name>/`; `fyrqo build billing` builds that one |
+| `fyrqo build` | Production build with a [route report](#build-reports), server bundle, island chunks, CSS, size report and budgets, then the adapter. With [`services`](/docs/services), each one into `dist/<name>/`; `fyrqo build billing` builds that one |
 | `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust`. A static build is served as a static host serves it: compressed unless `server.compression` says otherwise (`false` serves it uncompressed, settings are used as given), so a local Lighthouse run measures what visitors download |
 | `fyrqo start` | Runs the build as production does: the TS server, or the Rust binary it was built for. `fyrqo start billing` runs that [service](/docs/services#fyrqo-build-and-fyrqo-start); without a name, every service, a process each |
 | `fyrqo routes [service]` | Lists every route (page, endpoint or both), whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, and its effective [route rules](/docs/routing#route-rules) for its page and each method, with where each value came from; warns about a path that matches no route |
@@ -54,6 +54,39 @@ fyrqo <command> [options]
 | `--sbom` | `build`: also write the app's SBOM, CycloneDX JSON, to `dist/sbom.cdx.json` (config `sbom`). See [Supply chain](/docs/security#supply-chain) |
 | `-v`, `--version` | Prints the version |
 | `-h`, `--help` | Prints usage |
+
+## Build reports
+
+```bash
+fyrqo build                         # progress, budgets and routes
+fyrqo build web --report summary    # just the totals and progress for one service
+fyrqo build --report files          # also list each browser JavaScript file
+```
+
+`--report routes` is the default. Each service reports elapsed time as the build moves through
+server compilation, browser bundling, compression, styles and packaging. All modes enforce the same budgets.
+
+| Mode in the route table | What the build measured |
+| --- | --- |
+| `static` | A written HTML page or GET response, including concrete paths for dynamic entries and translations. The static adapter also writes a 404 page. |
+| `cache` | A rendered response that starts the revalidation cache. |
+| `request` | A server-rendered page (SSR), client-rendered page, form action or API method. Sizes are unknown until a request, so the build prints a dash and never calls a handler just to measure it. |
+
+**Bytes** counts the uncompressed response body, including inline scripts, styles and SVG.
+**Assets** counts distinct local paths referenced directly by that HTML in scripts, island entries,
+stylesheets, preload links, icons, manifests and media sources. It ignores query strings and fragments.
+The same path counts once per page and once in the overall set. External URLs, CSS dependencies, imports
+inside JavaScript and assets selected at runtime are outside that count. It estimates neither network
+requests nor the total bytes a visitor downloads. **JS** counts the distinct browser JavaScript files reachable from that page's route pattern.
+**Lazy** is the subset reached only through dynamic imports. **JS KiB** is the Brotli size of the
+whole set, including that subset. These columns use the same dependency graph as the size report
+in `.fyrqo/sizes.json`. They can overlap with **Assets**. Never sum the rows to estimate a download.
+The build total counts shared chunks once.
+
+The CLI caches Brotli measurements for the last production build under the service's work directory.
+It reuses a measurement only for identical bytes with the same compression runtime. A changed file
+is measured again, even when it has the same name and length. Development skips size checks.
+Use `--report summary` to skip HTML analysis on large exports.
 
 ## Generate files
 

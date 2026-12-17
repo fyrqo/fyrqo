@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { checkOutputFiles, renderNative } from '#adapters/utils'
 import { renderPath } from '#adapters/utils/paths'
+import { type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { PRERENDER_HEADER } from '#config/defaults'
 import type { TrailingSlash } from '#config/paths'
 import { type PrefixRoot, prefixRoot, type StaticPage, sitemap, staticPages } from '#i18n/static'
@@ -84,15 +85,25 @@ export interface NativeRenderer {
 }
 
 /** A file to prerender: its URL and file, what it comes from, and whether it seeds the cache. */
-type Job = StaticPage & { owner: string; page: boolean; seed: boolean }
+type Job = StaticPage & { pattern: string; owner: string; page: boolean; seed: boolean }
 
 /** The jobs of the pages: once per locale for a translated page, an endpoint once. */
 function jobsOf(pages: readonly PrerenderPage[], i18n: I18nOptions | undefined): Job[] {
   return pages.flatMap((p): Job[] =>
     p.endpoint
-      ? [{ url: p.path, file: fileFor(p.path, false), owner: p.route, page: false, seed: !!p.seed }]
+      ? [
+          {
+            url: p.path,
+            file: fileFor(p.path, false),
+            owner: p.route,
+            pattern: p.route,
+            page: false,
+            seed: !!p.seed,
+          },
+        ]
       : pageFiles(i18n, p.path).map((f) => ({
           ...f,
+          pattern: p.route,
           owner: f.url === p.route ? p.route : `${p.route} (${f.url})`,
           page: true,
           seed: !!p.seed,
@@ -119,6 +130,7 @@ export async function prerenderPages(
   clientDir: string,
   log: (message: string) => void,
   native?: NativeRenderer,
+  report?: RenderReport,
 ): Promise<string[]> {
   const { handler, routes, options } = (await import(
     `${serverEntry}?t=${Date.now()}`
@@ -143,22 +155,23 @@ export async function prerenderPages(
     const jobs = (list: Job[]) =>
       list.map((f) => ({
         path: renderPath(f.url, options?.trailingSlash),
+        pattern: f.pattern,
         file: f.file,
         page: f.page,
         ...(f.headers ? { headers: f.headers } : {}),
       }))
-    await renderNative(native.binary, native.outDir, clientDir, jobs(files))
+    await renderNativeFiles(native.binary, native.outDir, clientDir, jobs(files), report)
     // Pages only: the binary writes a body, and an endpoint's type is its own to say.
     const pageSeeds = seeds.filter((j) => j.page)
     if (pageSeeds.length > 0) {
       const dir = mkdtempSync(join(tmpdir(), 'fyrqo-seed-'))
       try {
         await renderNative(native.binary, native.outDir, dir, jobs(pageSeeds))
-        for (const job of pageSeeds)
-          seed[seedKey(job) ?? ''] = seedEntry(
-            'text/html; charset=utf-8',
-            readFileSync(join(dir, job.file), 'utf8'),
-          )
+        for (const job of pageSeeds) {
+          const body = readFileSync(join(dir, job.file), 'utf8')
+          seed[seedKey(job) ?? ''] = seedEntry('text/html; charset=utf-8', body)
+          report?.rendered(job.url, true, body, true, job.pattern)
+        }
       } finally {
         rmSync(dir, { recursive: true, force: true })
       }
@@ -178,12 +191,16 @@ export async function prerenderPages(
       )
       if (res.status !== 200) throw new Error(`Prerendering ${job.url} returned ${res.status}`)
       if (job.seed) {
-        seed[seedKey(job) ?? ''] = seedEntry(res.headers.get('content-type'), await res.text())
+        const body = await res.text()
+        seed[seedKey(job) ?? ''] = seedEntry(res.headers.get('content-type'), body)
+        report?.rendered(path, job.page, body, true, job.pattern)
         continue
       }
       const file = join(clientDir, job.file)
       mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, new Uint8Array(await res.arrayBuffer()))
+      const body = new Uint8Array(await res.arrayBuffer())
+      writeFileSync(file, body)
+      report?.rendered(path, job.page, body, false, job.pattern)
     }
   writeSeed(dirname(serverEntry), seed)
   const n = paths.length
@@ -196,6 +213,7 @@ export async function prerenderPages(
     log(`prerendered ${s} cached cop${s === 1 ? 'y' : 'ies'} (\`revalidate\` refreshes them)`)
   if (i18n) {
     // The sitemap lists route paths: domain pages have absolute URLs and host folders instead.
+    if (root) report?.rendered('/', true, root.html)
     if (writeLocaleFiles(clientDir, i18n, root, paths).sitemap)
       log('sitemap.xml with alternates in every locale')
     else if (!i18n.site && n > 0)

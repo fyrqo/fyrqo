@@ -7,6 +7,7 @@ import { apiCommand } from './api-command.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { channelFiles } from './build.ts'
 import { buildApp, buildServices } from './build-command.ts'
+import { reportMode } from './build-report.ts'
 import { syncClients } from './clients.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
@@ -40,6 +41,7 @@ function field(value: unknown, key: string): string | undefined {
 
 /** The flags that take a value: the word after one is never a positional argument. */
 const VALUE_FLAGS = new Set([
+  '--report',
   '--root',
   '--port',
   '--host',
@@ -324,7 +326,8 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
   }
   if (command === 'preview') return preview(root, port, strict, overrides)
   if (command === 'build') {
-    const options = { sbom: args.includes('--sbom'), version: VERSION }
+    const options = { sbom: args.includes('--sbom'), version: VERSION, report: reportMode(args) }
+    console.log('  loading build configuration…')
     const names = positionals(args.slice(1))
     const config = await loadConfig(root, 'production', overrides)
     if (names.length === 0 && Object.keys(config.services).length === 0)
