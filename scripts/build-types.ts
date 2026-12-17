@@ -64,3 +64,12 @@ if (problems.length > 0) {
   process.exit(1)
 }
 console.log(`types: ${count} packages`)
+
+// Ship the same offline init command and starter as create-fyrqo, without an npm dependency.
+for (const part of ['src', 'template']) {
+  cpSync(
+    join(root, 'packages/create-fyrqo', part),
+    join(root, 'packages/fyrqo/dist/starter', part),
+    { recursive: true },
+  )
+}

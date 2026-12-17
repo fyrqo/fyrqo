@@ -5,6 +5,11 @@
 - Status: accepted (the maintainer approved the plan that includes it, 2026-12-11)
 - Tracking issue:
 
+## Amendment
+
+Route selection supersedes the deployment modes in this proposal. Project kinds select starter files only.
+Use `backend.routes` and `--include` / `--exclude` to select routes on either runtime.
+
 ## Summary
 
 `bun create fyrqo` asks what you're building and generates a working project for that answer:

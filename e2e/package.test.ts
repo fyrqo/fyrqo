@@ -67,6 +67,13 @@ test('a fresh app installs, builds, serves and type-checks from the packed packa
   writeFileSync(join(app, 'package.json'), JSON.stringify(pkg))
   expect(run(['bun', 'install'], app).code).toBe(0)
 
+  const bin = join(app, 'node_modules/fyrqo/bin/fyrqo.ts')
+  const init = ['bun', bin, 'init', '--root', join(work, 'api'), '--kind', 'api', '--yes']
+  expect(run([...init, '--dry-run'], app).code).toBe(0)
+  expect(existsSync(join(work, 'api'))).toBe(false)
+  expect(run(init, app).code).toBe(0)
+  expect(existsSync(join(work, 'api/src/routes/api/hello/+server.ts'))).toBe(true)
+  expect(run(['bun', bin, 'g', 'page', 'help'], app).code).toBe(0)
   const build = run(['bun', 'run', 'build'], app)
   expect(build.code).toBe(0)
   const server = Bun.spawn(['bun', join(app, 'dist', 'index.js')], {

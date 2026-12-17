@@ -65,6 +65,10 @@ function flag(args: string[], name: string): string | undefined {
 export async function run(args: string[]): Promise<void> {
   const [command] = args
   const root = resolve(flag(args, '--root') ?? process.cwd())
+  if (command === 'init' || command === 'generate' || command === 'g') {
+    const { projectCommand } = await import('./project.ts')
+    return projectCommand(command, args.slice(1), root)
+  }
   // Bun read the `.env` files of the folder the command was started in: with `--root` the app's are elsewhere.
   const env = appEnv(root, process.cwd(), process.env)
   if (env) {

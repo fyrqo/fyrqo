@@ -21,3 +21,4 @@ target
 # Claude Code session state (locks, local settings): never part of the repository
 .claude/*.lock
 .claude/settings.local.json
+.claude/worktrees/

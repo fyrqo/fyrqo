@@ -170,3 +170,40 @@ test('in a terminal, what the flags left out is asked; a flag given is not asked
   ).toEqual({ name: 'site', backend: 'ts', adapter: 'cloudflare', routes: { include: ['/'] } })
   expect(some.asked).toEqual(['Deploy to'])
 })
+
+test('parses by position and refuses ambiguous input before scaffolding', async () => {
+  for (const args of [
+    ['--adapter'],
+    ['--include', '--backend', 'rust'],
+    ['app', '--unknown'],
+    ['one', 'two'],
+    ['--exclude', ','],
+    ['--backend', 'rust', '--backend', 'ts'],
+    ['--kind', 'api', '--adapter', 'static'],
+    ['--kind', 'static', '--adapter', 'bun'],
+  ])
+    expect(typeof parseArgs(args)).toBe('string')
+  expect(parseArgs(['--backend', 'ts', 'ts'])).toMatchObject({ name: 'ts' })
+  expect(parseArgs(['--kind', 'api', 'shop'])).toMatchObject({ name: 'shop', kind: 'api' })
+  const given = ['bun', '--adapter', 'bun', '--backend', 'ts', '--include', '/']
+  expect(
+    await askMissing(given, async () => {
+      throw new Error('unexpected prompt')
+    }),
+  ).toEqual(given)
+})
+
+test('init previews, keeps existing files and can be repeated', async () => {
+  const { setup } = await import('../src/index.ts')
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-init-test-'))
+  const args = ['--yes', '--kind', 'api']
+  await setup([...args, '--dry-run'], root)
+  expect(existsSync(join(root, 'src'))).toBe(false)
+  const notes = join(root, 'AGENTS.md')
+  await Bun.write(notes, 'my rules')
+  await setup(args, root)
+  await setup(args, root)
+  expect(readFileSync(notes, 'utf8')).toBe('my rules')
+  expect(existsSync(join(root, 'src/routes/+page.tsx'))).toBe(false)
+  expect(existsSync(join(root, 'src/routes/api/hello/+server.ts'))).toBe(true)
+})
