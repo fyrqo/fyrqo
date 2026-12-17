@@ -302,8 +302,9 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       buildError = fail(e)
     } finally {
       releaseBuildModules(outDir)
-      // Bun retains the backing storage of discarded bundles until a collection.
-      if (generation % 16 === 0) Bun.gc(false)
+      // An async collection can fall behind rapid edits and retain hundreds of discarded
+      // bundles. Finish a collection periodically, outside this build and its live update.
+      if (generation % 16 === 0) setImmediate(() => Bun.gc(true))
       if (activeBuild !== outDir) rmSync(outDir, { recursive: true, force: true })
     }
   }
