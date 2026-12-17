@@ -1,5 +1,5 @@
 import { readdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 /** Removes build folders left by dev servers that are no longer running. */
 export function removeStaleSessions(devRoot: string): void {
@@ -21,5 +21,14 @@ export function removeStaleSessions(devRoot: string): void {
       }
     }
     if (!alive) rmSync(join(devRoot, name), { recursive: true, force: true })
+  }
+}
+
+/** Drop Bun's references to the generated ESM modules. The running handler keeps its own references. */
+export function releaseBuildModules(outDir: string): void {
+  // API, job, loading and store discovery import the bundle with distinct query strings.
+  const prefix = outDir + sep
+  for (const id of Object.keys(require.cache)) {
+    if (id.startsWith(prefix)) delete require.cache[id]
   }
 }

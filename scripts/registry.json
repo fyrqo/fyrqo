@@ -64,7 +64,7 @@
     "e2e": {"about":"the browser, adapter and runtime tests and their fixture apps","modules":36,"files":73},
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":89},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":95},
-    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":9},
+    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":10},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":6,"files":26}
   },
@@ -527,6 +527,7 @@
   "files": {
     ".cargo/config.toml": {"module":".cargo"},
     ".changeset/config.json": {"module":".changeset"},
+    ".changeset/dev-module-cache.md": {"module":".changeset"},
     ".changeset/strict-starter.md": {"module":".changeset"},
     ".editorconfig": {"module":". (not tested)"},
     ".github/CODEOWNERS": {"module":".github"},
@@ -847,7 +848,7 @@
     "e2e/cloudflare.test.ts": {"module":"e2e","imports":["packages/fyrqo/src/adapters/cloudflare/index.ts","packages/fyrqo/src/adapters/cloudflare/types.ts"],"reads":["packages/create-fyrqo/template/","packages/fyrqo/","packages/fyrqo/bin/fyrqo.ts","packages/fyrqo/test/adapters/cloudflare/fixtures/all-bindings.env.d.ts","packages/fyrqo/test/adapters/cloudflare/fixtures/all-bindings.jsonc","tsconfig.json"]},
     "e2e/components.test.ts": {"module":"e2e","imports":["packages/fyrqo/src/cli/build.ts","packages/fyrqo/src/cli/config.ts","packages/fyrqo/src/serve/hosts/bun.ts","packages/fyrqo/src/serve/index.ts"],"reads":["e2e/fixtures/components/"]},
     "e2e/dev-live.test.ts": {"module":"e2e","reads":["packages/create-fyrqo/template/","packages/fyrqo/bin/fyrqo.ts"]},
-    "e2e/dev.test.ts": {"module":"e2e","reads":["packages/create-fyrqo/template/","packages/fyrqo/bin/fyrqo.ts"]},
+    "e2e/dev.test.ts": {"module":"e2e","imports":["scripts/soak.ts"],"reads":["packages/create-fyrqo/template/","packages/fyrqo/bin/fyrqo.ts"]},
     "e2e/fixtures/before-paint/mode.ts": {"module":"e2e/fixtures/before-paint","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/before-paint.ts"]},
     "e2e/fixtures/components/fyrqo.config.ts": {"module":"e2e/fixtures/components","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/config.ts"]},
     "e2e/fixtures/components/src/components/AwaitEditor.tsx": {"module":"e2e/fixtures/components/src/components","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/index.ts","packages/fyrqo/src/cli/jsx-runtime.ts"]},
