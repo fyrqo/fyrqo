@@ -64,7 +64,7 @@
     "e2e": {"about":"the browser, adapter and runtime tests and their fixture apps","modules":36,"files":73},
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":89},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":96},
-    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":9},
+    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":8},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":6,"files":26}
   },
@@ -527,7 +527,6 @@
   "files": {
     ".cargo/config.toml": {"module":".cargo"},
     ".changeset/config.json": {"module":".changeset"},
-    ".changeset/service-project-tools.md": {"module":".changeset"},
     ".editorconfig": {"module":". (not tested)"},
     ".github/CODEOWNERS": {"module":".github"},
     ".github/ISSUE_TEMPLATE/bug.yml": {"module":".github/ISSUE_TEMPLATE"},
