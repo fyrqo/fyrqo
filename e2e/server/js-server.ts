@@ -1,6 +1,6 @@
 /** The conformance app on @fyrqo/serve (run on Bun, or bundled for Node and Deno). */
 import { serveChannel } from '../../packages/fyrqo/src/realtime/server.ts'
-import { serve } from '../../packages/fyrqo/src/serve/index.ts'
+import { compressor, serve } from '../../packages/fyrqo/src/serve/index.ts'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -82,6 +82,8 @@ const running = await serve(
     // Compression and the static files' `ETag` are opt-in: the checks cover both.
     static: { dir: dir as string, etag: true },
     compression: true,
+    // A server made by hand compresses with the compression() plugin's code it is given (the build passes it).
+    compress: compressor,
     health: true,
     requestId: true,
     trustProxy: 1,
