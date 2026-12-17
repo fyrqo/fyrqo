@@ -20,6 +20,20 @@ serde = { version = "1" }
   expect(syncCargo('[dependencies]\nfyrqo = "0.1"\nserde = "1.0"\n', '0.2.0')).toBe(
     '[dependencies]\nfyrqo = "0.2"\nserde = "1.0"\n',
   )
+  // The same written as a table (the built-ins' features off): 0.13.0 shipped first with its examples on 0.12.
+  expect(
+    syncCargo('[dependencies]\nfyrqo = { version = "0.1", default-features = false }\n', '0.2.0'),
+  ).toBe('[dependencies]\nfyrqo = { version = "0.2", default-features = false }\n')
+})
+
+test('every example crate that depends on fyrqo is one the release moves', () => {
+  const root = join(import.meta.dir, '..')
+  const moved = new Set(CARGO_FILES.flatMap((g) => [...new Bun.Glob(g).scanSync(root)]))
+  const examples = [...new Bun.Glob('examples/**/Cargo.toml').scanSync(root)].filter(
+    (f) => !f.includes('/target/') && /^fyrqo = /m.test(readFileSync(join(root, f), 'utf8')),
+  )
+  expect(examples.length).toBeGreaterThan(2)
+  expect(examples.filter((f) => !moved.has(f))).toEqual([])
 })
 
 test('the Cargo files are in sync with the CLI version now', () => {

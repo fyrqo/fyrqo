@@ -22,6 +22,7 @@ export function syncCargo(toml: string, version: string): string {
     .replace(/(\[workspace\.package\][^[]*?\nversion = )"[^"]*"/, `$1"${version}"`)
     .replace(/^(fyrqo[a-z-]* = \{ path = "[^"]+", version = )"[^"]*"/gm, `$1"=${version}"`)
     .replace(/^(fyrqo[a-z-]* = )"\^?\d+\.\d+"/gm, `$1"${minor}"`)
+    .replace(/^(fyrqo[a-z-]* = \{ version = )"\^?\d+\.\d+"/gm, `$1"${minor}"`)
 }
 
 /** `1.2.3` → `1.2.4`. */
@@ -50,7 +51,13 @@ export function followingRelease(
 }
 
 /** The Cargo.toml files a release keeps in step: the workspace, its crates, the examples' crates. */
-export const CARGO_FILES = ['Cargo.toml', 'crates/*/Cargo.toml', 'examples/*/server/Cargo.toml']
+export const CARGO_FILES = [
+  'Cargo.toml',
+  'crates/*/Cargo.toml',
+  'examples/*/server/Cargo.toml',
+  // A service's own crate (RFC 0031 §3).
+  'examples/*/services/*/crate/Cargo.toml',
+]
 
 if (import.meta.main) {
   const run = (cmd: string[]): void => {
