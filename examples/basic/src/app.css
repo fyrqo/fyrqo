@@ -35,10 +35,7 @@ a {
 }
 .brand {
   font-weight: 800;
-  background: linear-gradient(135deg, var(--ember), var(--magenta));
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
+  color: inherit;
   text-decoration: none;
 }
 button {
@@ -47,20 +44,22 @@ button {
   border-radius: 0.6rem;
   border: 0;
   background: linear-gradient(135deg, var(--ember), var(--magenta));
-  color: #fff;
+  color: var(--ink);
   font-weight: 600;
   cursor: pointer;
 }
 /* An entrance on server-rendered content inside an island: it plays once, because the island
    adopts its server HTML instead of rendering it again (e2e/basic.test.ts checks this). */
-.counter .double {
-  transition:
-    opacity 0.6s,
-    translate 0.6s;
-}
-@starting-style {
+@media (prefers-reduced-motion: no-preference) {
   .counter .double {
-    opacity: 0;
-    translate: 0 0.5rem;
+    transition:
+      opacity 0.6s,
+      translate 0.6s;
+  }
+  @starting-style {
+    .counter .double {
+      opacity: 0;
+      translate: 0 0.5rem;
+    }
   }
 }

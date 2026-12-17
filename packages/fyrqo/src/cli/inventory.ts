@@ -220,19 +220,60 @@ export function writeInventory(outDir: string, inventory: ScriptInventory): void
  * The client build's import graph, by URL (`/_fyrqo/…`). The bundler names outputs by their path under the output
  * folder (`./_fyrqo/c-1.js`); `moved` gives the URL of an output the build moved, by that path without `./`.
  */
-export function clientImports(
-  meta: BuildMetafile | undefined,
-  moved: ReadonlyMap<string, string>,
-): Map<string, string[]> {
+export function clientImports(meta: BuildMetafile | undefined, moved: ReadonlyMap<string, string>) {
   const url = (path: string): string => {
     const key = path.split('\\').join('/').replace(/^\.\//, '')
     return moved.get(key) ?? `/${key}`
   }
-  const graph = new Map<string, string[]>()
-  for (const [path, out] of Object.entries(meta?.outputs ?? {}))
-    graph.set(
-      url(path),
-      out.imports.filter((i) => !i.path.includes(':')).map((i) => url(i.path)),
+  const all = new Map<string, string[]>()
+  const direct = new Map<string, string[]>()
+  for (const [path, out] of Object.entries(meta?.outputs ?? {})) {
+    const imports = out.imports.filter((i) => !i.path.includes(':'))
+    const file = url(path)
+    all.set(
+      file,
+      imports.map((i) => url(i.path)),
     )
-  return graph
+    direct.set(
+      file,
+      imports.filter((i) => i.kind !== 'dynamic-import').map((i) => url(i.path)),
+    )
+  }
+  return { all, direct }
+}
+
+/** Split each route's total by how its modules are reached, without narrowing the security inventory. */
+export function writeSizes(
+  workDir: string,
+  inventory: ScriptInventory,
+  manifest: ClientManifest,
+  direct: ReadonlyMap<string, readonly string[]>,
+  sizes: readonly { file: string; brotli: number }[],
+  budgetKB: number,
+): void {
+  const bytes = new Map(sizes.map((s) => [`/${s.file.split('\\').join('/')}`, s.brotli]))
+  const entries = new Set(Object.values(manifest.islands))
+  if (manifest.router) entries.add(manifest.router)
+  const total = (files: string[]) => files.reduce((sum, file) => sum + (bytes.get(file) ?? 0), 0)
+  const routes = Object.fromEntries(
+    Object.entries(inventory.routes ?? {}).map(([route, scripts]) => {
+      const files = [...new Set(scripts.flatMap((s) => (s.src && bytes.has(s.src) ? [s.src] : [])))]
+      const roots = files.filter((file) => entries.has(file))
+      const statics = reach(roots, direct)
+      const lazy = files.filter((file) => !statics.has(file))
+      return [
+        route,
+        { files, brotli: total(files), lazyFiles: lazy.length, lazyBrotli: total(lazy) },
+      ]
+    }),
+  )
+  mkdirSync(workDir, { recursive: true })
+  writeFileSync(
+    join(workDir, 'sizes.json'),
+    JSON.stringify({
+      routes,
+      budgetKB,
+      brotli: sizes.reduce((sum, s) => sum + s.brotli, 0),
+    }),
+  )
 }

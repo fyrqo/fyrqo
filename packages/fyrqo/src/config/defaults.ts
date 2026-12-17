@@ -71,6 +71,8 @@ export const ENV_TLS_KEY = 'FYRQO_TLS_KEY'
 // Servers
 /** Dev server port: "FYRQ" on a phone keypad. Preview uses the next one. */
 export const DEV_PORT = 3977
+/** Group the truncate, write and rename notifications of one editor save across event loop turns. */
+export const DEV_BATCH_MS = 8
 /** How many ports dev/preview try when the port is taken. */
 export const PORT_ATTEMPTS = 20
 /** Production server port when neither the option nor `$PORT` is set. */

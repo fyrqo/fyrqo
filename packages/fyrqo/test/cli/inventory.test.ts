@@ -152,3 +152,29 @@ describe('security/scripts.json', () => {
     )
   }, 120_000)
 })
+
+test('route sizes distinguish lazy chunks from static imports and count the router as served', async () => {
+  const root = create({
+    ...files({}, { navigation: 'client' }),
+    'src/components/Card.tsx': `export function Card() {
+     return <button onClick={() => import('./detail.ts').then(m => m.open())}>Show</button>
+   }`,
+    'src/components/detail.ts': 'export const open = () => alert("on demand")',
+  })
+  const result = await buildApp(root)
+  const report = read<{
+    routes: Record<
+      string,
+      { files: string[]; brotli: number; lazyFiles: number; lazyBrotli: number }
+    >
+  }>(join(root, '.fyrqo', 'sizes.json'))
+  const pay = report.routes['/pay']
+  expect(report.routes['/']?.lazyFiles).toBe(0)
+  expect(pay?.lazyFiles).toBe(1)
+  expect(pay?.lazyBrotli).toBeGreaterThan(0)
+  expect(pay?.brotli).toBeGreaterThan(pay?.lazyBrotli ?? 0)
+  for (const asset of result.sizes) {
+    const content = readFileSync(join(result.clientDir, asset.file))
+    expect(asset.bytes).toBe(content.byteLength)
+  }
+})

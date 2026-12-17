@@ -1,6 +1,8 @@
 import { formatCents } from '../lib/money.ts'
 
 /** The web service's home page. */
+export const head = { title: 'Services' }
+
 export default function Home() {
   return (
     <main>

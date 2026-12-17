@@ -26,7 +26,9 @@ export default function Search(props: PageProps<'/search'>) {
     <>
       <h1>Search</h1>
       <form>
-        <input name="q" value={props.search.q ?? ''} />
+        <label>
+          Topic <input name="q" value={props.search.q ?? ''} />
+        </label>
       </form>
       <p class="page">Page {props.search.page}</p>
       {/* Keyed rows (the TS and Rust servers render them alike): the item and its position are accessors. */}

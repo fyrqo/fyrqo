@@ -17,6 +17,11 @@ export const MORPH_PATH = '/__fyrqo/morph.js'
 /** What open pages do after a rebuild. */
 export type DevChange = 'css' | 'update' | 'reload'
 
+interface SheetSwap {
+  from: string
+  to: string
+}
+
 interface Morph {
   morph: (current: Element, next: Element) => void
   mergeHead: (next: Document) => void
@@ -109,7 +114,35 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     return m
   })
   let queue = Promise.resolve()
-  const update = async (kind: 'css' | 'update'): Promise<void> => {
+  const update = async (kind: 'css' | 'update', swap?: SheetSwap): Promise<void> => {
+    const updated = () => dispatchEvent(new CustomEvent('fyrqo:dev-update', { detail: { kind } }))
+    // An ordinary linked stylesheet change never needs to re-run the page loader.
+    if (kind === 'css' && swap) {
+      // A preceding page update may already have picked up this sheet.
+      const links = [...document.head.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]')]
+      if (links.some((el) => el.getAttribute('href') === swap.to && !el.integrity && el.sheet)) {
+        close()
+        updated()
+        return
+      }
+      const old = links.find((el) => el.getAttribute('href') === swap.from && !el.integrity)
+      const next = old?.cloneNode()
+      if (old && next instanceof HTMLLinkElement) {
+        next.href = swap.to
+        const ready = new Promise<boolean>((resolve) => {
+          next.onload = () => resolve(true)
+          next.onerror = () => resolve(false)
+        })
+        old.after(next)
+        if (await ready) {
+          old.remove()
+          close()
+          updated()
+          return
+        }
+        next.remove()
+      }
+    }
     const res = await fetch(location.href, { headers: { accept: 'text/html' }, cache: 'no-store' })
     if (!(res.headers.get('content-type') ?? '').includes('text/html')) return reload()
     const next = new DOMParser().parseFromString(await res.text(), 'text/html')
@@ -145,7 +178,7 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
         prev = el
       }
       for (const el of now) if (!keys.has(el.outerHTML)) el.remove()
-      dispatchEvent(new CustomEvent('fyrqo:dev-update', { detail: { kind } }))
+      updated()
       return
     }
     // A streamed page arrives whole here: each finished region goes in place of its fallback.
@@ -159,17 +192,17 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     // Stores created from now on read the new server state; live ones keep their values.
     const reg: unknown = Reflect.get(globalThis, Symbol.for(storesKey))
     if (reg && typeof reg === 'object') Reflect.set(reg, 'serverState', undefined)
-    dispatchEvent(new CustomEvent('fyrqo:dev-update', { detail: { kind } }))
+    updated()
   }
   const ws = new WebSocket(
     `${location.protocol === 'https:' ? 'wss://' : 'ws://'}${location.host}${reloadPath}`,
   )
   ws.onmessage = (e) => {
-    const m = JSON.parse(e.data) as { type: string; message?: string }
+    const m = JSON.parse(e.data) as { type: string; message?: string; swap?: SheetSwap }
     if (m.type === 'css' || m.type === 'update') {
       const kind = m.type
       queue = queue
-        .then(() => update(kind))
+        .then(() => update(kind, m.swap))
         .catch((e: unknown) => {
           console.warn('[fyrqo] live update failed, reloading:', e)
           reload()

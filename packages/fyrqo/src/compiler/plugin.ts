@@ -10,6 +10,7 @@ import { CompileError, type CompileMode, compile } from './transform.ts'
 
 export interface FyrqoPluginOptions {
   mode: CompileMode
+  transform?: typeof compile
   /** Project root; island ids are paths relative to it. */
   root: string
   /** Called with every module that contains islands, for building the client manifest. */
@@ -76,7 +77,7 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
         const routeFile = check ? routeFileId(check.dir, args.path) : undefined
         const i18n = options.i18n?.(args.path)
         const env = envOf(args.path)
-        const result = compile(source, args.path, {
+        const result = (options.transform ?? compile)(source, args.path, {
           mode: options.mode,
           id,
           ...(routeFile ? { routeFile } : {}),

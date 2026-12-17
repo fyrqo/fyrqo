@@ -16,6 +16,11 @@ const app = join(temp, 'app')
 // A package the app links to from outside its folder (`file:`, a workspace): not under src/.
 const linked = join(temp, 'linked')
 cpSync(join(root, 'packages', 'create-fyrqo', 'template'), app, { recursive: true })
+const config = join(app, 'fyrqo.config.ts')
+writeFileSync(
+  config,
+  (await Bun.file(config).text()).replace('defineConfig({', 'defineConfig({ inlineCssLimit: 0,'),
+)
 writeFileSync(join(app, 'package.json'), '{"type":"module","private":true}')
 symlinkSync(join(root, 'examples', 'basic', 'node_modules'), join(app, 'node_modules'), 'dir')
 mkdirSync(linked)
@@ -111,23 +116,30 @@ test('an edit to the page updates it in place: the island and what was typed kee
   expect(await page.inputValue('#typed')).toBe('still here')
 })
 
+const documents = () => page.evaluate(() => performance.getEntriesByName(location.href).length)
+
 test("an edit to the app's CSS swaps the stylesheet, nothing else", async () => {
+  const before = await documents()
+  expect(await page.locator('link[rel=stylesheet]').count()).toBeGreaterThan(0)
   await change(
     css,
     (t) => `${t}\nh1 { letter-spacing: 3px; }\n`,
     async () => (await page.$eval('h1', (h) => getComputedStyle(h).letterSpacing)) === '3px',
   )
+  expect(await documents()).toBe(before)
   expect(await notReloaded()).toBe(true)
   expect(await text('button')).toContain('2')
 })
 
 test('an edit to CSS in a linked package outside the app is seen', async () => {
+  const before = await documents()
   expect(await colour()).toBe('rgb(1, 2, 3)')
   await change(
     join(linked, 'theme.css'),
     () => 'h1 { color: rgb(4, 5, 6); }\n',
     async () => (await colour()) === 'rgb(4, 5, 6)',
   )
+  expect(await documents()).toBe(before)
   expect(await notReloaded()).toBe(true)
 })
 

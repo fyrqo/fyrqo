@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import { describe, entries } from '#config'
 import { isRecord } from '#config/guards'
 import { projectCheck, projectRoutes } from './check.ts'
-import { generateRoute, projectTarget } from './project.ts'
+import { generateRoute, generatorKinds, projectTarget } from './project.ts'
 import { configSpec } from './schema.ts'
 
 class ToolError extends Error {}
@@ -73,8 +73,14 @@ const tools = [
   tool('size', 'Read the last production build sizes in bytes', { route: field, service }),
   tool(
     'create_route',
-    'Create a new file in the configured routes directory. Never overwrites.',
-    { id: field, service, kind: { enum: ['page', 'layout', 'server', 'error', '404'] } },
+    'Generate a route, contract, island, store or channel. Use methods such as GET,PATCH on endpoints. Never overwrites.',
+    {
+      id: field,
+      service,
+      kind: { enum: generatorKinds },
+      methods: field,
+      dryRun: { type: 'boolean' },
+    },
     ['id', 'kind'],
   ),
 ]
@@ -86,6 +92,10 @@ async function call(root: string, version: string, name: unknown, args: unknown)
     if (!Object.hasOwn(args, key)) throw new ToolError(`Missing ${key}`)
   for (const [key, value] of Object.entries(args)) {
     if (!Object.hasOwn(spec.properties, key)) throw new ToolError(`Unknown argument ${key}`)
+    if (key === 'dryRun') {
+      if (typeof value !== 'boolean') throw new ToolError('Expected boolean dryRun')
+      continue
+    }
     if (key !== 'files' && (typeof value !== 'string' || !value.trim()))
       throw new ToolError(`Expected nonempty ${key}`)
   }
@@ -113,7 +123,14 @@ async function call(root: string, version: string, name: unknown, args: unknown)
       return projectRoutes(root, arg('path'))
     case 'create_route':
       return {
-        file: await generateRoute(root, arg('kind'), arg('id'), false, arg('service') || undefined),
+        file: await generateRoute(
+          root,
+          arg('kind'),
+          arg('id'),
+          args.dryRun === true,
+          arg('service') || undefined,
+          arg('methods') || undefined,
+        ),
       }
     case 'check': {
       const files: unknown = args.files

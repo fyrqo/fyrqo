@@ -67,7 +67,7 @@ a route. The service's route lists still decide whether the build serves it.
 
 ## `fyrqo dev`
 
-`fyrqo dev` builds and serves every service, each with its own rebuilds, live updates and error overlay. A service that fails to build answers 503 with its error until it builds again, and the others keep serving. Each log line starts with the service's name.
+`fyrqo dev` builds and serves every service, each with its own rebuilds, live updates and error overlay. Services start in declaration order. Put the service you want to use first at the top of the list. It can serve requests while a later service compiles native code. Each service reserves its own host and prefix or port during startup and answers 503 until it starts. A build error opens the error overlay. A service that cannot start responds with 503 while the others keep serving. Each log line starts with the service's name.
 
 By default they share the dev port, one prefix each:
 

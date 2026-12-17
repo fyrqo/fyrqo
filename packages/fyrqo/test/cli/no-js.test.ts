@@ -161,7 +161,8 @@ const fixture = (): ReturnType<typeof app> => {
 
 test('server-side features send no JavaScript: pages without islands have no script that is code', async () => {
   const { clientDir, pages, loader, openapi } = await fixture()
-  // No island, so no island code was built.
+  // No island, so the server manifest also leaves out the loader code.
+  expect(loader).toBe('')
   const files = readdirSync(clientDir, { recursive: true, encoding: 'utf8' })
   expect(files.filter((f) => f.endsWith('.js'))).toEqual([])
   expect(Object.keys(pages).sort()).toEqual([
@@ -193,7 +194,6 @@ test('server-side features send no JavaScript: pages without islands have no scr
 
   // Every script that is code, on every page: the exceptions and nothing else. The island loader is on none.
   for (const [page, html] of Object.entries(pages)) {
-    expect({ page, loader: html.includes(loader) }).toEqual({ page, loader: false })
     const allowed = EXCEPTIONS.filter((e) => e.pages.includes(page)).map((e) => e.script)
     expect({ page, scripts: scripts(html) }).toEqual({ page, scripts: allowed })
   }
