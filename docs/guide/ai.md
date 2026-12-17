@@ -28,11 +28,22 @@ so reading it works offline. No account or model API key is needed.
 
 ## Build a screen with Prismora
 
-Run these commands from a new Fyrqo app with Bun installed.
+From a new Fyrqo app with Bun installed, preview the integration before writing any files.
+For a non-interactive shell, use `--yes` after reviewing the dry run.
 
 ```sh
-bunx @prismora/cli init --framework fyrqo
+bunx @prismora/cli init --framework fyrqo --dry-run
+bunx @prismora/cli init --framework fyrqo --yes
 bunx prismora add dashboard --json
+```
+
+The full sample dashboard adds a chart and interactive controls. In a fresh app the combined
+JavaScript measured about 90 KB Brotli. This exceeds the default 30 KB project budget. For a demo
+you can explicitly set `budgets: { clientJs: 100 }` inside `defineConfig` in `fyrqo.config.ts`.
+For an existing project, check its [budget](/docs/budgets) with the owner and trim the template
+to fit. Keep the existing limits unless a change is agreed.
+
+```sh
 bunx prismora add dashboard --write
 bunx fyrqo sync
 bunx fyrqo check
@@ -40,5 +51,5 @@ bun run typecheck
 bun run build
 ```
 
-Use Prismora 0.12.1 or later for TSX previews. Review the template's sample data and remove unused
-features before setting a production budget. The [styling guide](/docs/styling) covers CSS and controls.
+Use Prismora 0.12.1 or later for TSX previews. Replace the template's sample data before shipping.
+The [styling guide](/docs/styling) covers CSS and controls.
