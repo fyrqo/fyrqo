@@ -82,8 +82,16 @@
     },
     {
       "rfc": "dev",
+      "id": "dev-reuse",
+      "feature": "reuse unchanged JSX transforms and browser bundles on server edits, update linked CSS without reloading the page",
+      "status": "done",
+      "commit": "8f0b6c3",
+      "date": "2026-12-17"
+    },
+    {
+      "rfc": "dev",
       "id": "dev-incremental",
-      "feature": "fyrqo dev rebuilds only what a change affects",
+      "feature": "limit remaining rebuilds to the modules and routes affected by an edit",
       "status": "todo"
     },
     {
@@ -402,7 +410,9 @@
       "rfc": "0018",
       "id": "a11y",
       "feature": "axe in e2e, accessibility and privacy pages",
-      "status": "todo"
+      "status": "done",
+      "commit": "8f0b6c3",
+      "date": "2026-12-17"
     },
     {
       "rfc": "0018",
@@ -626,8 +636,16 @@
     },
     {
       "rfc": "0022",
+      "id": "project-generators",
+      "feature": "fyrqo init with dry runs, service-aware file generators, and fyrqo add for stores and channels",
+      "status": "done",
+      "commit": "8f0b6c3",
+      "date": "2026-12-17"
+    },
+    {
+      "rfc": "0022",
       "id": "init-add-generate",
-      "feature": "fyrqo init, fyrqo add <feature>, fyrqo generate",
+      "feature": "interactive init, config edits for added features, and schema-aware generators",
       "status": "todo"
     },
     {
