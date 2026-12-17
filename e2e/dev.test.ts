@@ -1,5 +1,5 @@
 /**
- * `fyrqo dev` on a scratch app: static files survive build errors, pages show the error, and
+ * `fyrqo dev` on a scratch app: static files survive build errors, the last good page stays available, and
  * fixing the file brings everything back.
  */
 import { afterAll, expect, test } from 'bun:test'
@@ -48,24 +48,38 @@ test('favicon and static files keep loading through a build error', async () => 
 
   const file = join(app, 'src', 'routes', '+page.tsx')
   const good = await Bun.file(file).text()
+  const socket = new WebSocket(`${origin.replace('http:', 'ws:')}/__fyrqo/reload`)
+  const failure = new Promise<string>((resolve) => {
+    socket.onmessage = (e) => resolve(String(e.data))
+  })
+  await until(async () => socket.readyState === 1)
   writeFileSync(file, `${good}\nexport const broken = (`)
-  await until(async () => (await page()).status === 500)
-  const html = await (await page()).text()
-  expect(html).toContain('Build error')
-  expect(html).toContain('<link rel="icon" href="/favicon.svg"')
+  expect(await failure).toContain('"type":"error"')
+  socket.close()
+  expect((await page()).status).toBe(200)
   expect(await icon()).toEqual([200, 'image/svg+xml'])
-  const missing = await fetch(`${origin}/nope.js`)
-  expect(missing.status).toBe(500)
-  expect(missing.headers.get('content-type')).not.toContain('text/html')
-
   writeFileSync(file, good)
-  await until(async () => (await page()).status === 200)
+  await until(async () => builds().length === 2)
   expect(await icon()).toEqual([200, 'image/svg+xml'])
-  expect(builds()).toHaveLength(1)
+  expect(builds()).toHaveLength(2)
 })
 
 const builds = () =>
   readdirSync(join(app, '.fyrqo', 'dev', String(proc.pid))).filter((name) => /^\d+$/.test(name))
+
+test('CSS edits update the manifest without another JS build', async () => {
+  const file = join(app, 'src', 'app.css')
+  const before = builds()
+  const css = await Bun.file(file).text()
+  const old = await (await page()).text()
+  try {
+    writeFileSync(file, `${css}\nbody{--sentinel:changed}`)
+    await until(async () => (await (await page()).text()) !== old)
+    expect(builds()).toEqual(before)
+  } finally {
+    writeFileSync(file, css)
+  }
+})
 
 test.if(process.platform === 'linux')(
   'dev memory settles over repeated page edits',
@@ -75,7 +89,7 @@ test.if(process.platform === 'linux')(
     const samples: number[] = []
     try {
       for (let i = 1; i <= 320; i++) {
-        const title = 'Edit ' + i
+        const title = `Edit ${i}`
         writeFileSync(file, original.replace('Welcome to Fyrqo', title))
         await until(async () => (await (await page()).text()).includes(`<h1>${title}</h1>`))
         if (i >= 100 && i % 10 === 0) samples.push(residentBytes(proc.pid))
@@ -84,7 +98,7 @@ test.if(process.platform === 'linux')(
       // With the module cache retaining each bundle these windows were over 250 MiB apart.
       const growth = Math.min(...samples.slice(-7)) - Math.min(...samples.slice(0, 7))
       expect(growth).toBeLessThan(128 * 1024 * 1024)
-      expect(builds()).toHaveLength(1)
+      expect(builds()).toHaveLength(2)
     } finally {
       writeFileSync(file, original)
     }

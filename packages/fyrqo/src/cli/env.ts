@@ -263,8 +263,9 @@ export function secretsMessage(
     (f) => `✖ The value of ${f.name}, a server variable, is in the browser build: ${f.file}`,
   )
   return `${lines.join('\n')}
-  Anyone can read that file. Find how the value gets into island code (a constant, an imported JSON file) and keep it on the server.
-  If it is meant to be public, name the variable ${publicPrefix}… instead. \`env.scan: false\` turns this check off.`
+  The browser output was rejected. Check imported constants, JSON and ordinary text matching a credential.
+  Keep secrets on the server. If a credential matches public text, replace it at the source and in the server environment.
+  Only deliberately public configuration belongs under ${publicPrefix}….`
 }
 
 /** The build error for browser code that reads a variable only the server has. */

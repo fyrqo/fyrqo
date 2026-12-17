@@ -204,6 +204,33 @@ describe('client router', () => {
     expect(requests.length).toBe(before)
   })
 
+  test('a link in an open shadow root reaches the router unless its host requests a reload', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const anchor = document.createElement('a')
+    anchor.href = '/shadow-link'
+    host.attachShadow({ mode: 'open' }).append(anchor)
+    let calls = 0
+    const off = beforeNavigate(() => {
+      calls++
+      return false
+    })
+    try {
+      anchor.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, composed: true, cancelable: true }),
+      )
+      expect(calls).toBe(1)
+      host.setAttribute('data-reload', '')
+      anchor.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, composed: true, cancelable: true }),
+      )
+      expect(calls).toBe(1)
+    } finally {
+      off()
+      host.remove()
+    }
+  })
+
   test('the outlet is a defined element', () => {
     expect(customElements.get('fyrqo-outlet')).toBeDefined()
   })

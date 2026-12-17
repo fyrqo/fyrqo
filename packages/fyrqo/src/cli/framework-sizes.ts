@@ -157,10 +157,11 @@ export const BUDGETS = {
   // 6.43 KB until the router's code for pages with their own stylesheets (RFC 0009, `css.split`) was added behind a
   // build define: an app without it ships none of it, +4 B brotli, which the new defaults alone add (measured with no
   // router change; 6,584 → 6,588 B).
-  router: 6.44 * 1024,
+  // Shadow links and reload opt-outs across host boundaries add 0.04 KB.
+  router: 6.49 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
-  'router-split': 6.76 * 1024,
+  'router-split': 6.8 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

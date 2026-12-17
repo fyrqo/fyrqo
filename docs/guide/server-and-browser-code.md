@@ -142,4 +142,9 @@ The import check can't see every way a secret travels: a key copied into a const
 
 A secret your CI system passes to the build without a `.env` file is searched for once it's declared in `env.server`. `env.scan: false` turns the scan off.
 
+A match means that the same text occurs in browser output. The scanner cannot tell whether a value
+came from the environment or was already in source code. For example, a database credential could
+match a common form label. Replace such a credential on the server and in its environment. Keep
+the scan enabled. A private variable stays private even if the build reports a matching string.
+
 Every option is in the [config reference](/docs/config#all-options).

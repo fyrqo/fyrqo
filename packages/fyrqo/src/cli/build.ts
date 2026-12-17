@@ -1,4 +1,5 @@
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -59,7 +60,7 @@ import {
   WASM_FILE,
   workerClientGuard,
 } from './crates.ts'
-import { buildStyles, type Styles } from './css-build.ts'
+import { buildStyles, type Styles, type StylesInput } from './css-build.ts'
 import { cssOrder, cssSources, importGraph, planCss } from './css-split.ts'
 import {
   assertPublicEnv,
@@ -174,7 +175,17 @@ export function frameworkResolver(root: string): BunPlugin {
   }
 }
 
+interface BrowserBuild {
+  key: string
+  files: string[]
+  islands: Record<string, string>
+  router: string | undefined
+}
+
 export interface BuildOptions {
+  /** Only provided by the watcher for edits confined to known server modules. */
+  reuse?: { browser: BrowserBuild; dir: string; inputs: string[] }
+
   dev?: boolean
   /** Output directory (dist, or a per-rebuild dev directory). */
   outDir?: string
@@ -187,8 +198,11 @@ export interface BuildOptions {
 }
 
 export interface BuildResult {
+  browser?: BrowserBuild
   clientDir: string
   serverEntry: string
+  /** Rebundle a dev stylesheet independently when its import graph is unchanged. */
+  devStyles?: { files: string[]; manifest: ClientManifest; refresh: () => Promise<Styles> }
   /** Client JS files with brotli sizes, for the report and budgets. */
   sizes: { file: string; bytes: number; brotli: number }[]
   cssBytes: number
@@ -211,8 +225,11 @@ const brotli = (data: Uint8Array | string): number => brotliCompressSync(data).b
 /** Stops a build that breaks the line between server and browser code, leaving no browser files behind. */
 function refuse(clientDir: string, message: string): never {
   rmSync(clientDir, { recursive: true, force: true })
-  throw new Error(message)
+  throw new BoundaryError(message)
 }
+
+/** The full diagnostic belongs in the local terminal only. */
+export class BoundaryError extends Error {}
 
 function fail(label: string, logs: readonly { message: string }[]): never {
   // One message per problem: a missing package fails each import of it the same way.
@@ -383,6 +400,7 @@ async function apiArtifacts(
   config: ResolvedConfig,
   serverDir: string,
   outDir: string,
+  entry: string,
 ): Promise<{ builtins: Builtin[] }> {
   const { api } = config
   const rust = config.backend.runtime === 'rust'
@@ -393,9 +411,7 @@ async function apiArtifacts(
   // `route({ security })` names schemes of `api.security`: checked against them.
   const secured = api.enforced?.security !== undefined || routesUse(config.routesDir, 'security')
   if (!api.document && !portable && !contracts && !secured) return { builtins: [] }
-  const { routes, channels, codecs } = (await import(
-    `${join(serverDir, 'app.js')}?api=${Date.now()}`
-  )) as {
+  const { routes, channels, codecs } = (await import(entry)) as {
     routes: RouteDef[]
     channels?: Record<string, { contract?: Contract }>
     codecs?: unknown
@@ -486,7 +502,7 @@ interface DeclaredPreference {
  */
 async function declarations(
   outputs: readonly { path: string; text: () => Promise<string> }[],
-  serverDir: string,
+  entry: string,
 ): Promise<{ preferences: DeclaredPreference[]; reflected: ReflectedStore[] }> {
   const keys = [PREFERENCES_KEY, REFLECT_KEY]
   const used = new Set<symbol>()
@@ -497,7 +513,7 @@ async function declarations(
   if (used.size === 0) return { preferences: [], reflected: [] }
   // A dev rebuild: only what this build declares.
   for (const key of keys) Reflect.set(globalThis, key, new Map())
-  await import(`${join(serverDir, 'app.js')}?declared=${Date.now()}`)
+  await import(entry)
   const entries = (key: symbol): [unknown, unknown][] => {
     const found: unknown = Reflect.get(globalThis, key)
     return found instanceof Map ? [...found.entries()] : []
@@ -733,15 +749,38 @@ export async function build(
   /** The client files' imports, by URL: the chunks each island and the router load (the script inventory). */
   let clientGraph = new Map<string, string[]>()
   /** Text files of the browser build: searched for the values of server variables. */
+  const scan = config.env.scan ? secrets(config.env, config.root, buildEnv) : []
   const browserFiles: { file: string; text: string }[] = []
   const clientInputs = new Set<string>()
-  if (islands.size > 0 || routerEntry) {
+  // A server edit can change the discovered islands. Reuse only if the browser entry points,
+  // public definitions and scan inputs still match. Locale extraction spans both graphs.
+  const key =
+    dev && !i18n
+      ? Bun.SHA256.hash(JSON.stringify([[...islands].sort(), nav, env, imageDefine, scan]), 'hex')
+      : ''
+  const reuse = key && options.reuse?.browser.key === key ? options.reuse : undefined
+  let browser = reuse?.browser
+  if (reuse) {
+    Object.assign(manifestIslands, reuse.browser.islands)
+    routerUrl = reuse.browser.router
+    for (const file of reuse.inputs) {
+      inputs.add(file)
+      clientInputs.add(file)
+    }
+    for (const file of reuse.browser.files) {
+      const target = join(clientDir, file)
+      mkdirSync(dirname(target), { recursive: true })
+      copyFileSync(join(reuse.dir, file), target)
+    }
+  } else if (islands.size > 0 || routerEntry) {
     /** Variables only the server has, read by modules of the browser build. */
     const serverEnv = new Map<string, string[]>()
     const client = await Bun.build({
       entrypoints: [...islands.values(), ...(routerEntry ? [routerEntry] : [])],
       root: config.root,
       outdir: clientDir,
+      // The compiler substitutes only the explicit public values.
+      env: 'disable',
       target: 'browser',
       format: 'esm',
       splitting: true,
@@ -818,9 +857,10 @@ export async function build(
           config.env.publicPrefix,
         ),
       )
-    for (const o of client.outputs)
-      if (/\.(js|css|json|map|html|svg|txt)$/.test(o.path))
-        browserFiles.push({ file: relative(clientDir, o.path), text: await o.text() })
+    if (scan.length)
+      for (const o of client.outputs)
+        if (/\.(js|css|json|map|html|svg|txt)$/.test(o.path))
+          browserFiles.push({ file: relative(clientDir, o.path), text: await o.text() })
     // Scanned for secrets above like the rest; then out of what is served.
     if (!dev && config.sourcemap === 'hidden')
       hideMaps(clientDir, join(outDir, SOURCEMAP_DIR, 'client'))
@@ -848,23 +888,34 @@ export async function build(
       routerUrl = `${assetsPrefix}${basename(out.path)}`
       routerMoved = [out.path, target]
     }
-    clientGraph = clientImports(
-      client.metafile,
-      new Map(
-        routerMoved && routerUrl
-          ? [[relative(clientDir, routerMoved[0]).split('\\').join('/'), routerUrl]]
-          : [],
-      ),
-    )
-    for (const o of client.outputs) {
-      if (!o.path.endsWith('.js')) continue
-      const bytes = await o.arrayBuffer()
-      sizes.push({
-        file: relative(clientDir, o.path === routerMoved?.[0] ? routerMoved[1] : o.path),
-        bytes: bytes.byteLength,
-        brotli: brotli(new Uint8Array(bytes)),
-      })
-    }
+    if (key)
+      browser = {
+        key,
+        islands: manifestIslands,
+        router: routerUrl,
+        files: client.outputs.map((o) =>
+          relative(clientDir, o.path === routerMoved?.[0] ? routerMoved[1] : o.path),
+        ),
+      }
+    if (!dev)
+      clientGraph = clientImports(
+        client.metafile,
+        new Map(
+          routerMoved && routerUrl
+            ? [[relative(clientDir, routerMoved[0]).split('\\').join('/'), routerUrl]]
+            : [],
+        ),
+      )
+    if (!dev)
+      for (const o of client.outputs) {
+        if (!o.path.endsWith('.js')) continue
+        const bytes = await o.arrayBuffer()
+        sizes.push({
+          file: relative(clientDir, o.path === routerMoved?.[0] ? routerMoved[1] : o.path),
+          bytes: bytes.byteLength,
+          brotli: brotli(new Uint8Array(bytes)),
+        })
+      }
     // Bun named the router's folder after its source (the generated entries in the work folder): remove what is
     // left of it under the assets, and the parents that emptied.
     const mirrored = relative(config.root, genDir)
@@ -894,7 +945,10 @@ export async function build(
 
   // 3b. Before-paint scripts: the stores' `persist.reflect`, then `app.beforePaint`. Browser code too, so the
   // secret scan below reads them.
-  const { preferences, reflected } = await declarations(server.outputs, serverDir)
+  // Each dev generation already has a unique path. Discovery and serving must evaluate it once.
+  const entryModule =
+    join(serverDir, 'app.js') + (dev && options.outDir ? '' : `?build=${performance.now()}`)
+  const { preferences, reflected } = await declarations(server.outputs, entryModule)
   const reflection = reflectModule(reflected)
   const painted = await beforePaintScripts({
     ...config.beforePaint,
@@ -940,7 +994,7 @@ export async function build(
   // A server variable's value in a browser file is a leak the import check could not see (a copied constant,
   // an imported JSON file): the build stops, naming the variable and the file, never the value.
   if (config.env.scan) {
-    const leaked = findSecrets(browserFiles, secrets(config.env, config.root, buildEnv))
+    const leaked = findSecrets(browserFiles, scan)
     if (leaked.length > 0) refuse(clientDir, secretsMessage(leaked, config.env.publicPrefix))
   }
 
@@ -969,7 +1023,7 @@ export async function build(
   if (routerUrl) {
     manifest.router = routerUrl
     // `+loading` pages, prerendered: the router shows them while the next page loads.
-    const app = (await import(`${join(serverDir, 'app.js')}?t=${Date.now()}`)) as {
+    const app = (await import(entryModule)) as {
       renderLoading?: () => { pattern: string; html: string }[]
     }
     const pages = app.renderLoading?.() ?? []
@@ -997,8 +1051,8 @@ export async function build(
   const fileHashes = dev ? undefined : integrityOf(clientDir, assetsPrefix)
   if (security.sri && fileHashes) Object.assign(manifest, fileHashes)
   // 6. OpenAPI document, API reference page, validation schemas for the Rust runtime; the jobs' options for it.
-  const api = await apiArtifacts(config, serverDir, outDir)
-  await writeJobsManifest(serverDir, join(serverDir, 'app.js'))
+  const api = await apiArtifacts(config, serverDir, outDir, entryModule)
+  if (!dev) await writeJobsManifest(serverDir, join(serverDir, 'app.js'))
   // 7. App icons and PWA files; their tags join `head`, which both runtimes render.
   let generated = ''
   let manifestIcons: ManifestIcon[] = []
@@ -1182,7 +1236,20 @@ export default {
 
   return {
     clientDir,
+    ...(browser ? { browser } : {}),
     serverEntry: join(serverDir, 'entry.js'),
+    ...(dev
+      ? {
+          devStyles: {
+            files: allCss,
+            manifest,
+            refresh: devStyles(
+              { config, dev, clientDir, assetDir, assetsPrefix, files: allCss },
+              scan,
+            ),
+          },
+        }
+      : {}),
     sizes,
     cssBytes: styles.bytes,
     builtins: api.builtins,
@@ -1258,4 +1325,28 @@ function reportLists(lists: RouteLists | undefined, scan: ScanResult, service?: 
     console.log(
       `  ${service ? `${service}: ` : ''}routes: ${scan.routes.length} served, ${scan.left.length} left out (${describeLists(lists)})`,
     )
+}
+
+/** Stage changed styles outside the served tree until they pass the same leak check as a full build. */
+function devStyles(
+  input: StylesInput & { config: ResolvedConfig },
+  scan: ReturnType<typeof secrets>,
+) {
+  const clientDir = join(dirname(input.clientDir), 'styles')
+  const { assetDir, config } = input
+  return async () => {
+    try {
+      const result = await buildStyles({ ...input, clientDir })
+      const found = findSecrets(result.written, scan)
+      if (found.length) throw new BoundaryError(secretsMessage(found, config.env.publicPrefix))
+      if (result.css && 'href' in result.css)
+        cpSync(join(clientDir, assetDir), join(input.clientDir, assetDir), {
+          recursive: true,
+          force: false,
+        })
+      return result
+    } finally {
+      rmSync(clientDir, { recursive: true, force: true })
+    }
+  }
 }
