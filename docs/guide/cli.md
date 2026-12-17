@@ -14,7 +14,7 @@ fyrqo <command> [options]
 | Command | What it does |
 | --- | --- |
 | `fyrqo init` | Preview with `--dry-run`, then add missing starter files in the current folder or `--root <dir>`. Existing files stay untouched. |
-| `fyrqo generate <kind> <route>` | Create a `page`, `layout`, `server`, `error` or `404` file under the configured routes folder. Alias `fyrqo g`. Use `--dry-run` to preview the path. In projects with services, choose one with `--service <name>`. |
+| `fyrqo generate <kind> <name>` | [Generate files](#generate-files) for routes, contracts, islands, stores and channels. Alias `fyrqo g`. Use `--dry-run` to preview the path. In projects with services, choose one with `--service <name>`. |
 | `fyrqo dev` | Dev server with live updates. Rebuilds on save and updates open pages in place (see [Live updates](#live-updates)); build errors show in the terminal and as an overlay in the browser. With [`services`](/docs/services#fyrqo-dev), every service |
 | `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter. With [`services`](/docs/services), each one into `dist/<name>/`; `fyrqo build billing` builds that one |
 | `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust`. A static build is served as a static host serves it: compressed unless `server.compression` says otherwise (`false` serves it uncompressed, settings are used as given), so a local Lighthouse run measures what visitors download |
@@ -55,6 +55,32 @@ fyrqo <command> [options]
 | `-v`, `--version` | Prints the version |
 | `-h`, `--help` | Prints usage |
 
+## Generate files
+
+Preview the paths first. Remove `--dry-run` to write them. In a service project add `--service <name>`
+to choose the service's source directory.
+
+```sh
+fyrqo g page /account --dry-run
+fyrqo g route '/users/[id]' --methods GET,PATCH --dry-run
+fyrqo g island Counter --dry-run
+fyrqo g store cart --dry-run
+fyrqo g channel chat --dry-run
+```
+
+- `page`, `layout`, `server`, `error` and `404` write one route file under `routesDir`.
+- `route` writes a server endpoint. When the source directory contains a `contracts` folder, it also
+  creates a contract under that folder and a Bun test next to the endpoint. Use `server` for a plain
+  handler or `contract` to generate just the contract for a path.
+- `--methods` defaults to GET. Use a comma-separated list of GET, POST, PUT, PATCH and DELETE.
+  A plain endpoint also accepts OPTIONS.
+- `island`, `store` and `channel` take a name starting with a letter, followed by letters, digits or
+  underscores. They write to `components`, `stores` and the configured `channelsDir` under the source
+  directory. `fyrqo add store cart` and `fyrqo add channel chat` are shortcuts.
+
+Each command checks every destination before writing. It refuses symlinks and existing files. Run
+`fyrqo sync` to refresh the route and channel types.
+
 ## Feature packages
 
 Some features use another project's tool: image codecs, an SVG renderer, a layout engine, Wrangler, Tauri. Those
@@ -86,10 +112,23 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
 - **`fyrqo.config.ts`:** the page reloads.
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
 
-If you save again during a rebuild, the next build picks up those changes together. The dev server releases
+The watcher groups file notifications from a single save. If you save again during a rebuild, the next build picks up those changes together. The dev server releases
 generated modules from Bun's cache after each attempt. It discards failed builds and continues serving the last successful page.
-The previous generation remains available for outstanding asset requests. Edits to known CSS files
-can skip JavaScript bundling. Only production builds calculate compressed size budgets.
+The previous generation remains available for outstanding asset requests. The live server keeps its
+manifest in memory and skips writing deployment files. On server-only edits, unchanged browser bundles
+share storage between generations when the filesystem supports hard links and no plugin writes files. Edits to known CSS files
+can skip JavaScript bundling. When a linked stylesheet changes, the browser loads its replacement before
+removing the old link. It can do this without running the page loader again. Inline styles and changes between
+linked and inline styles use the page response.
+
+Development serves public files directly. Each service reuses unchanged JSX transforms from its previous
+server and browser builds separately. A change to the source or compiler options, including public environment
+values, invalidates that transform. Modules with translation enabled are compiled against the current catalog.
+For local server builds, Fyrqo inspects the first import graph. Installed JavaScript packages that only
+reach installed JavaScript and JSON can stay loaded in Bun between edits. Packages that import styles,
+images, JSX or linked source still go through the build plugins. Restart dev after installing a dependency.
+Browser bundles and production builds keep their usual dependency and boundary checks. Only production builds calculate compressed size budgets.
+Builds without islands omit the island loader code from the server manifest.
 
 Every file the build reads is watched, not only `src/` and `public/`: a package linked from outside the project
 (`file:`, `link:`, a workspace) and modules or CSS imported from another folder are seen too. Installed packages

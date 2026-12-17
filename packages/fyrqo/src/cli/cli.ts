@@ -65,7 +65,14 @@ function flag(args: string[], name: string): string | undefined {
 export async function run(args: string[]): Promise<void> {
   const [command] = args
   const root = resolve(flag(args, '--root') ?? process.cwd())
-  if (command === 'init' || command === 'generate' || command === 'g') {
+  const scaffold =
+    command === 'add' &&
+    (args[1] === 'store' || args[1] === 'channel') &&
+    args[2] &&
+    !args[2].startsWith('-') &&
+    !args.includes('-d') &&
+    !args.includes('--dev')
+  if (command === 'init' || command === 'generate' || command === 'g' || scaffold) {
     const { projectCommand } = await import('./project.ts')
     return projectCommand(command, args.slice(1), root)
   }

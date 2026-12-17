@@ -1,6 +1,7 @@
 import { type FSWatcher, realpathSync, rmSync, watch } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { DEV_PATH_PREFIX, PROFILE_TOKEN_ENV } from '#config/defaults'
+import { DevTransforms } from '#compiler'
+import { DEV_BATCH_MS, DEV_PATH_PREFIX, PROFILE_TOKEN_ENV } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
 import { isUpgraded, profileOf, profileResponse, serveStatic } from '#serve'
@@ -14,7 +15,7 @@ import {
 } from './config.ts'
 import { findCrates } from './crates.ts'
 import { type DevChange, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
-import { resolveHeaderRules } from './headers.ts'
+import { DevPackages } from './dev-packages.ts'
 import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
 import { buildAddon, checkPortable } from './rust.ts'
@@ -139,6 +140,8 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   /** `security` and `headers` for dev: pages and files alike. */
   let devHeaders: Required<HeaderRule>[] | undefined
   let buildError: string | null = null
+  const transforms = new DevTransforms()
+  let packages = new DevPackages()
   let generation = 0
   let activeBuild: string | undefined
   let retired: string | undefined
@@ -251,27 +254,21 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     try {
       const result = await build(config, {
         dev: true,
+        devClient: devClient(),
+        transforms,
+        packages,
         ...(serverEdit && reuse ? { reuse } : {}),
         outDir,
         images,
         ...(addon ? { addon } : {}),
       })
-      const { createApp } = (await import(join(outDir, 'server', 'app.js'))) as {
+      const { createApp } = (await import(result.serverEntry)) as {
         createApp: (manifest: unknown, options: unknown) => Handler
       }
-      const manifest = result.devStyles?.manifest
-      if (!manifest) throw new Error('Missing dev manifest')
+      if (!result.devStyles) throw new Error('Missing dev manifest')
       const invalid = rustError ?? (await checkPortable(config, process.env, true))
       if (invalid) throw new Error(invalid)
-      const devOptions = {
-        ...config.app,
-        builtins: result.builtins,
-        dev: true,
-        head: result.head + devClient(),
-      }
-      // The dev client is in `head`, so a CSP asked for in dev lists its hash too.
-      const headers = await resolveHeaderRules(config, manifest, devOptions, 'dev')
-      const next = createApp(manifest, { ...devOptions, headers })
+      const next = createApp(result.devStyles.manifest, result.devStyles.options)
       // `onStop` of the last build's plugins and hooks, then `onStart` of this one's (RFC 0031 §5): one copy runs.
       await handler?.stop?.()
       try {
@@ -288,7 +285,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       const expired = retired
       retired = activeBuild
       handler = next
-      devHeaders = headers
+      devHeaders = result.fileHeaders
       activeBuild = outDir
       clientDir = result.clientDir
       reuse = result.browser
@@ -412,7 +409,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     },
   }
 
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let scheduled = false
   /** Files changed since the last rebuild (absolute; `null`: the watcher did not say which). */
   const changed = new Set<string | null>()
   const inputWatchers = new Map<string, FSWatcher>()
@@ -460,11 +457,13 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           app.publish(JSON.stringify({ type: 'error', message: buildError }))
           return
         }
+        packages = new DevPackages()
         images.close()
         images = new ImagePipeline(config.images, config.publicDir)
         // The adapter (or its options) may have changed.
         restartPlatform()
       }
+      let swap: { from: string; to: string } | undefined
       const current = styles
       if (
         kind === 'css' &&
@@ -476,9 +475,13 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         const start = performance.now()
         try {
           const sheet = await current.refresh()
+          const prior = current.manifest.css
+          if (prior && 'href' in prior && sheet.css && 'href' in sheet.css)
+            swap = { from: prior.href, to: sheet.css.href }
           if (sheet.css) current.manifest.css = sheet.css
           else delete current.manifest.css
           current.manifest.fonts = sheet.fonts
+          current.files = sheet.inputs
           inputs.push(...sheet.inputs.filter((f) => !inputs.includes(f)))
           swaps++
           console.log(`${say}CSS updated in ${Math.round(performance.now() - start)} ms`)
@@ -502,7 +505,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       }
       watchInputs()
       app.publish(
-        JSON.stringify(buildError ? { type: 'error', message: buildError } : { type: kind }),
+        JSON.stringify(buildError ? { type: 'error', message: buildError } : { type: kind, swap }),
       )
     } finally {
       rebuilding = false
@@ -510,8 +513,13 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     }
   }
   const queueChanges = (): void => {
-    clearTimeout(timer)
-    timer = setTimeout(flushChanges, 40)
+    // One save can span several event loop turns. Keep the deadline fixed during a burst.
+    if (scheduled) return
+    scheduled = true
+    setTimeout(() => {
+      scheduled = false
+      void flushChanges()
+    }, DEV_BATCH_MS)
   }
   const schedule = (file: string | null): void => {
     changed.add(file)

@@ -2,6 +2,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -12,11 +13,13 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
-import type { BuildMetafile, BunPlugin } from 'bun'
+import type { BuildConfig, BuildMetafile, BunPlugin } from 'bun'
+import type { DevTransforms } from '#compiler'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
 import { API_SECURITY_CHECK, CACHE_IMMUTABLE, SOURCEMAP_DIR } from '#config/defaults'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { SERVICE_DOCUMENT_FILE } from '#config/defaults-services'
+import { writeIfChanged } from '#config/fs'
 import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveSecurity } from '#config/headers'
 import { mediaType } from '#config/http'
@@ -43,7 +46,7 @@ import {
   type ScanResult,
   scanRoutes,
 } from '#router/scan'
-import type { Builtin, ClientManifest } from '#server'
+import type { AppOptions, Builtin, ClientManifest } from '#server'
 import { apiDocsPages } from './api-docs-pages.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from './boundary.ts'
@@ -62,6 +65,7 @@ import {
 } from './crates.ts'
 import { buildStyles, type Styles, type StylesInput } from './css-build.ts'
 import { cssOrder, cssSources, importGraph, planCss } from './css-split.ts'
+import type { DevPackages } from './dev-packages.ts'
 import {
   assertPublicEnv,
   type BuildEnv,
@@ -92,7 +96,7 @@ import {
 } from './i18n/index.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
-import { clientImports, scriptInventory, writeInventory } from './inventory.ts'
+import { clientImports, scriptInventory, writeInventory, writeSizes } from './inventory.ts'
 import { jobFiles, jobsEntry, writeJobsManifest } from './jobs-build.ts'
 import { moduleFiles } from './modules.ts'
 import { checkOutDir } from './out-dir.ts'
@@ -183,6 +187,10 @@ interface BrowserBuild {
 }
 
 export interface BuildOptions {
+  /** The live server imports app.js directly and includes this script in its head and CSP. */
+  devClient?: string
+  packages?: DevPackages
+  transforms?: DevTransforms
   /** Only provided by the watcher for edits confined to known server modules. */
   reuse?: { browser: BrowserBuild; dir: string; inputs: string[] }
 
@@ -202,7 +210,12 @@ export interface BuildResult {
   clientDir: string
   serverEntry: string
   /** Rebundle a dev stylesheet independently when its import graph is unchanged. */
-  devStyles?: { files: string[]; manifest: ClientManifest; refresh: () => Promise<Styles> }
+  devStyles?: {
+    options: AppOptions
+    files: string[]
+    manifest: ClientManifest
+    refresh: () => Promise<Styles>
+  }
   /** Client JS files with brotli sizes, for the report and budgets. */
   sizes: { file: string; bytes: number; brotli: number }[]
   cssBytes: number
@@ -461,15 +474,15 @@ async function apiArtifacts(
   )
   const json = JSON.stringify(doc)
   // A service keeps its document for the other services' reference pages (their service switcher).
-  if (config.service) writeFileSync(join(config.workDir, SERVICE_DOCUMENT_FILE), json)
+  if (config.service) writeIfChanged(join(config.workDir, SERVICE_DOCUMENT_FILE), json)
   const builtins: Builtin[] = []
   if (api.openapiPath)
     builtins.push({ path: api.openapiPath, type: 'application/json', body: json })
   mkdirSync(join(config.workDir, 'types'), { recursive: true })
-  writeFileSync(join(config.workDir, 'types', 'api.d.ts'), apiDts(doc))
+  writeIfChanged(join(config.workDir, 'types', 'api.d.ts'), apiDts(doc))
   if (api.output) {
     mkdirSync(dirname(api.output), { recursive: true })
-    writeFileSync(api.output, `${JSON.stringify(doc, null, 2)}\n`)
+    writeIfChanged(api.output, `${JSON.stringify(doc, null, 2)}\n`)
   }
   builtins.push(...(await apiDocsPages(config, doc, outDir)))
   return { builtins }
@@ -568,6 +581,19 @@ function loaderTiming(islands: NonNullable<ResolvedConfig['app']['islands']>): B
   }
 }
 
+async function islandLoader(config: ResolvedConfig): Promise<string> {
+  const loaderBuild = await Bun.build({
+    entrypoints: [Bun.resolveSync('#dom/loader', here)],
+    target: 'browser',
+    format: 'esm',
+    minify: true,
+    plugins: [loaderTiming(config.app.islands ?? {})],
+    throw: false,
+  })
+  if (!loaderBuild.success) fail('Loader build', loaderBuild.logs)
+  return (await loaderBuild.outputs[0]?.text())?.trim() ?? ''
+}
+
 /** Builds server and client bundles into `outDir/server` and `outDir/client`. */
 export async function build(
   config: ResolvedConfig,
@@ -606,6 +632,7 @@ export async function build(
   for (const c of await syncClients(config, { offline: true }))
     if (c.warning) console.warn(`[fyrqo] clients.${c.name}: ${c.warning}`)
   const dev = options.dev ?? false
+  const live = dev && options.devClient !== undefined
   const outDir = options.outDir ?? config.outDir
   // Dev builds keep their generated entries next to their output, so a dev server and a
   // production build (or two dev servers) never write the same files.
@@ -659,7 +686,7 @@ export async function build(
         `[fyrqo] i18n: untranslated messages (missing: 'error'): ${missing.map(([l, n]) => `${l} ${n}`).join(', ')}. See \`fyrqo i18n status\`.`,
       )
     mkdirSync(join(config.workDir, 'types'), { recursive: true })
-    writeFileSync(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
+    writeIfChanged(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
   const i18nDefine = {
     ...(i18n ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized)) } : {}),
@@ -685,7 +712,7 @@ export async function build(
   const cssFiles: string[] = []
   const { file: entry, scan: routeScan } = await writeServerEntry(config, genDir)
   const rustLoader = await prepareRust(config, serverDir, options)
-  const server = await Bun.build({
+  const serverConfig: BuildConfig = {
     entrypoints: [entry],
     outdir: serverDir,
     naming: 'app.js',
@@ -707,6 +734,7 @@ export async function build(
       images.plugin(),
       rustImportPlugin(rustLoader.crates, rustLoader.loader),
       fyrqoPlugin({
+        ...(dev && options.transforms ? { transform: options.transforms.begin('ssr') } : {}),
         mode: 'ssr',
         root: config.root,
         env,
@@ -719,7 +747,11 @@ export async function build(
       }),
     ],
     throw: false,
-  })
+  }
+  const server =
+    dev && options.packages && serverConfig.target !== 'browser'
+      ? await options.packages.bundle(serverConfig)
+      : await Bun.build(serverConfig)
   if (!server.success) fail('Server build', server.logs)
   // A service's runtime imports of another service's code (RFC 0031 §3): the app's `isolation` decides.
   if (config.service && config.service.isolation !== 'off' && server.metafile) {
@@ -728,11 +760,16 @@ export async function build(
     if (message) console.warn(`  [fyrqo] ${message}`)
   }
   const inputs = new Set<string>()
-  const read = (metafile: BuildMetafile | undefined, base: string): void => {
+  // Bun records inputs relative to the process even when --root sets the output layout.
+  const read = (metafile: BuildMetafile | undefined, browser?: Set<string>): void => {
     for (const key of Object.keys(metafile?.inputs ?? {}))
-      if (!key.includes(':')) inputs.add(resolve(base, key))
+      if (!key.includes(':') || isAbsolute(key)) {
+        const path = resolve(key)
+        inputs.add(path)
+        browser?.add(path)
+      }
   }
-  read(server.metafile, process.cwd())
+  read(server.metafile)
 
   // API endpoints import layouts for their rules. Only an HTML route or boundary can mount their UI.
   const apiOnly =
@@ -755,7 +792,7 @@ export async function build(
   let routerUrl: string | undefined
   let routerMoved: [string, string] | undefined
   /** The client files' imports, by URL: the chunks each island and the router load (the script inventory). */
-  let clientGraph = new Map<string, string[]>()
+  let clientGraph = clientImports(undefined, new Map())
   /** Text files of the browser build: searched for the values of server variables. */
   const scan = config.env.scan ? secrets(config.env, config.root, buildEnv) : []
   const browserFiles: { file: string; text: string }[] = []
@@ -775,10 +812,21 @@ export async function build(
       inputs.add(file)
       clientInputs.add(file)
     }
+    const shared = live && !config.plugins.some((p) => p.build?.files)
     for (const file of reuse.browser.files) {
       const target = join(clientDir, file)
       mkdirSync(dirname(target), { recursive: true })
-      copyFileSync(join(reuse.dir, file), target)
+      const source = join(reuse.dir, file)
+      // Only immutable browser outputs can share storage. Plugins may overwrite arbitrary paths.
+      if (shared) {
+        try {
+          linkSync(source, target)
+          continue
+        } catch {
+          // Some volumes and network shares don't support hard links.
+        }
+      }
+      copyFileSync(source, target)
     }
   } else if (islands.size > 0 || routerEntry) {
     /** Variables only the server has, read by modules of the browser build. */
@@ -825,6 +873,7 @@ export async function build(
         ),
         builtinGuard(),
         fyrqoPlugin({
+          ...(dev && options.transforms ? { transform: options.transforms.begin('dom') } : {}),
           mode: 'dom',
           root: config.root,
           env,
@@ -841,9 +890,7 @@ export async function build(
       throw: false,
     })
     if (!client.success) fail('Client build', client.logs)
-    read(client.metafile, config.root)
-    for (const key of Object.keys(client.metafile?.inputs ?? {}))
-      if (!key.includes(':')) clientInputs.add(resolve(config.root, key))
+    read(client.metafile, clientInputs)
     if (!client.metafile)
       refuse(
         clientDir,
@@ -872,19 +919,20 @@ export async function build(
     // Scanned for secrets above like the rest; then out of what is served.
     if (!dev && config.sourcemap === 'hidden')
       hideMaps(clientDir, join(outDir, SOURCEMAP_DIR, 'client'))
+    // An entry named cart must never pick the output of cart-extra, or depend on bundler order.
+    const entries = new Map<string, string>()
+    for (const [output, info] of Object.entries(client.metafile.outputs)) {
+      if (info.entryPoint && output.endsWith('.js'))
+        entries.set(resolve(info.entryPoint), resolve(clientDir, output))
+    }
     for (const [id, file] of islands) {
-      const rel = relative(config.root, file).replace(/\.[jt]sx?$/, '')
-      const out = client.outputs.find(
-        (o) =>
-          o.kind === 'entry-point' && relative(clientDir, o.path).startsWith(`${assetDir}/${rel}-`),
-      )
-      if (!out) throw new Error(`No client output for island ${id}`)
-      manifestIslands[id] = `/${relative(clientDir, out.path).split('\\').join('/')}`
+      const path = entries.get(file)
+      if (!path) throw new Error(`No client output for island ${id}`)
+      manifestIslands[id] = `/${relative(clientDir, path).split('\\').join('/')}`
     }
     if (routerEntry) {
-      const out = client.outputs.find(
-        (o) => o.kind === 'entry-point' && /fyrqo-router-[^/]+\.js$/.test(o.path),
-      )
+      const path = entries.get(routerEntry)
+      const out = client.outputs.find((o) => o.path === path)
       if (!out) throw new Error('No client output for the router')
       // Bun names it after its folder (`.fyrqo/generated/`); dot-folders are skipped by some
       // static hosts, so move it next to the chunks and fix its relative imports.
@@ -917,11 +965,13 @@ export async function build(
     if (!dev)
       for (const o of client.outputs) {
         if (!o.path.endsWith('.js')) continue
-        const bytes = await o.arrayBuffer()
+        // The router's rewritten imports change its bytes after bundling.
+        const moved = o.path === routerMoved?.[0] ? routerMoved[1] : undefined
+        const bytes = moved ? readFileSync(moved) : new Uint8Array(await o.arrayBuffer())
         sizes.push({
-          file: relative(clientDir, o.path === routerMoved?.[0] ? routerMoved[1] : o.path),
+          file: relative(clientDir, moved ?? o.path),
           bytes: bytes.byteLength,
-          brotli: brotli(new Uint8Array(bytes)),
+          brotli: brotli(bytes),
         })
       }
     // Bun named the router's folder after its source (the generated entries in the work folder): remove what is
@@ -940,16 +990,7 @@ export async function build(
   }
 
   // 3. Island loader, inlined into pages that use islands.
-  const loaderBuild = await Bun.build({
-    entrypoints: [Bun.resolveSync('#dom/loader', here)],
-    target: 'browser',
-    format: 'esm',
-    minify: true,
-    plugins: [loaderTiming(config.app.islands ?? {})],
-    throw: false,
-  })
-  if (!loaderBuild.success) fail('Loader build', loaderBuild.logs)
-  const loader = (await loaderBuild.outputs[0]?.text())?.trim() ?? ''
+  const loader = islands.size ? await islandLoader(config) : ''
 
   // 3b. Before-paint scripts: the stores' `persist.reflect`, then `app.beforePaint`. Browser code too, so the
   // secret scan below reads them.
@@ -968,8 +1009,7 @@ export async function build(
   })
   for (const { where, code } of painted) browserFiles.push({ file: where, text: code })
   const beforePaint = painted.map((p) => p.code)
-  // The loader and the before-paint scripts are Fyrqo's code, inlined into pages.
-  if (islands.size > 0 || painted.length > 0) clientInputs.add(Bun.resolveSync('#dom/loader', here))
+  if (loader) clientInputs.add(Bun.resolveSync('#dom/loader', here))
 
   // 4. CSS: src/app.css plus every CSS file imported by components, in import order: one sheet, or with
   // `css.split` a shared one and one per route (the dev server keeps one).
@@ -1075,7 +1115,7 @@ export async function build(
     manifestIcons = icons.manifest
   }
   if (config.pwa) generated += writePwa(config.pwa, manifestIcons, clientDir, dev, assetsPrefix)
-  const head = mergeHead(config.app.head ?? '', generated)
+  const head = mergeHead(config.app.head ?? '', generated) + (live ? options.devClient : '')
   // 8. Translation and reader preferences: what both runtimes render them with.
   const baseOptions = {
     ...config.app,
@@ -1124,7 +1164,7 @@ export async function build(
         cwd: process.cwd(),
         islands,
         manifest,
-        imports: clientGraph,
+        imports: clientGraph.all,
         files: fileHashes.integrity ?? {},
         options: baseOptions,
         rules: headers,
@@ -1133,26 +1173,13 @@ export async function build(
     : undefined
   if (inventory) {
     writeInventory(outDir, inventory)
-    const bytes = new Map(sizes.map((s) => [`/${s.file.split('\\').join('/')}`, s.brotli]))
-    const routes = Object.fromEntries(
-      Object.entries(inventory.routes ?? {}).map(([route, scripts]) => {
-        const files = [
-          ...new Set(scripts.flatMap((s) => (s.src && bytes.has(s.src) ? [s.src] : []))),
-        ]
-        return [
-          route,
-          { files, brotli: files.reduce((sum, file) => sum + (bytes.get(file) ?? 0), 0) },
-        ]
-      }),
-    )
-    mkdirSync(config.workDir, { recursive: true })
-    writeFileSync(
-      join(config.workDir, 'sizes.json'),
-      JSON.stringify({
-        routes,
-        budgetKB: config.budgets.clientJs,
-        brotli: sizes.reduce((sum, s) => sum + s.brotli, 0),
-      }),
+    writeSizes(
+      config.workDir,
+      inventory,
+      manifest,
+      clientGraph.direct,
+      sizes,
+      config.budgets.clientJs,
     )
   }
   const report = security.report
@@ -1171,12 +1198,76 @@ export async function build(
         }
       : {}),
   }
-  // Files get the same rules; the host adds `dir` when it starts.
-  const requiredEnv = requiredServerEnv(config.env)
   // The file server caches the build's files for good wherever `assetsPrefix` puts them; `/_fyrqo/` is its default.
   const immutablePrefix =
     config.server.static?.immutablePrefix ??
     (assetsPrefix === ASSETS_PREFIX ? undefined : assetsPrefix)
+  // Files a host serves itself get the `cache` of the config's `rules` too (a server answers its routes by them).
+  const fileHeaders = [
+    ...headers,
+    ...ruleCacheRules(config.rules, {
+      prefix: immutablePrefix ?? ASSETS_PREFIX,
+      cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
+    }),
+  ]
+  if (!live) writeHost(config, serverDir, manifest, appOptions, immutablePrefix, fileHeaders)
+
+  // 9. Public files, then the plugins' own (their build steps).
+  // The dev server already serves public/ directly. Avoid cloning its contents on every save.
+  if (!dev && existsSync(config.publicDir)) cpSync(config.publicDir, clientDir, { recursive: true })
+  await writePluginFiles(config.plugins, clientDir, {
+    root: config.root,
+    runtime: config.backend.runtime,
+    dev,
+  })
+  // 10. Images: encoded through the cache (dev encodes each one when it is first requested).
+  if (!dev) {
+    try {
+      const written = await images.write(clientDir, (m) => console.log(`  ${m}`))
+      if (written > 0) images.prune()
+    } finally {
+      if (!options.images) images.close()
+    }
+  }
+
+  return {
+    clientDir,
+    ...(browser ? { browser } : {}),
+    serverEntry: join(serverDir, live ? 'app.js' : 'entry.js'),
+    ...(dev
+      ? {
+          devStyles: {
+            options: appOptions,
+            files: styles.inputs,
+            manifest,
+            refresh: devStyles(
+              { config, dev, clientDir, assetDir, assetsPrefix, files: allCss },
+              scan,
+            ),
+          },
+        }
+      : {}),
+    sizes,
+    cssBytes: styles.bytes,
+    builtins: api.builtins,
+    headers,
+    fileHeaders,
+    head,
+    inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
+    clientInputs: [...clientInputs].filter((f) => !f.startsWith(genDir)).sort(),
+  }
+}
+
+/** Only packaged hosts read these files. The live server already has the same options in memory. */
+function writeHost(
+  config: ResolvedConfig,
+  serverDir: string,
+  manifest: ClientManifest,
+  appOptions: AppOptions,
+  immutablePrefix: string | undefined,
+  fileHeaders: Required<HeaderRule>[],
+): void {
+  const requiredEnv = requiredServerEnv(config.env)
   // What a TypeScript server with several workers would split (RFC 0026): said when it starts, not refused.
   const perProcess = perProcessState(
     config,
@@ -1187,14 +1278,6 @@ export async function build(
   const serverless = serverlessNote(config)
   if (serverless) console.warn(`  ${serverless}`)
   for (const note of serverlessJobsNotes(config, jobFiles(config).length)) console.warn(`  ${note}`)
-  // Files a host serves itself get the `cache` of the config's `rules` too (a server answers its routes by them).
-  const fileHeaders = [
-    ...headers,
-    ...ruleCacheRules(config.rules, {
-      prefix: immutablePrefix ?? ASSETS_PREFIX,
-      cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
-    }),
-  ]
   const serveOptions = {
     ...config.server,
     static: {
@@ -1247,49 +1330,6 @@ export default {
 }
 `,
   )
-
-  // 9. Public files, then the plugins' own (their build steps).
-  if (existsSync(config.publicDir)) cpSync(config.publicDir, clientDir, { recursive: true })
-  await writePluginFiles(config.plugins, clientDir, {
-    root: config.root,
-    runtime: config.backend.runtime,
-    dev,
-  })
-  // 10. Images: encoded through the cache (dev encodes each one when it is first requested).
-  if (!dev) {
-    try {
-      const written = await images.write(clientDir, (m) => console.log(`  ${m}`))
-      if (written > 0) images.prune()
-    } finally {
-      if (!options.images) images.close()
-    }
-  }
-
-  return {
-    clientDir,
-    ...(browser ? { browser } : {}),
-    serverEntry: join(serverDir, 'entry.js'),
-    ...(dev
-      ? {
-          devStyles: {
-            files: allCss,
-            manifest,
-            refresh: devStyles(
-              { config, dev, clientDir, assetDir, assetsPrefix, files: allCss },
-              scan,
-            ),
-          },
-        }
-      : {}),
-    sizes,
-    cssBytes: styles.bytes,
-    builtins: api.builtins,
-    headers,
-    fileHeaders,
-    head,
-    inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
-    clientInputs: [...clientInputs].filter((f) => !f.startsWith(genDir)).sort(),
-  }
 }
 
 /** Prints the size report and throws when a budget is exceeded. */

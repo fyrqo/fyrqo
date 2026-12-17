@@ -4,6 +4,8 @@
   line-height: 1.6;
 }
 body {
+  background: canvas;
+  color: canvastext;
   margin: 0;
 }
 main {
@@ -17,6 +19,6 @@ button {
   border-radius: 0.5rem;
   border: 0;
   background: #ff6a00;
-  color: #fff;
+  color: #16121c;
   cursor: pointer;
 }

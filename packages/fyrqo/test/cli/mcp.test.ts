@@ -55,6 +55,16 @@ test('MCP refuses traversal, symlinks, bad arguments and accidental overwrites',
   symlinkSync(root, alias, 'dir')
   expect(await call('create_route', { id: '/alias', kind: 'page' })).toContain('isError')
   expect(existsSync(join(root, '+page.tsx'))).toBe(false)
+  const route = { id: '/items', kind: 'route', methods: 'GET,PATCH' }
+  expect(await call('create_route', { ...route, dryRun: 'false' })).toContain('isError')
+  expect(await call('create_route', { ...route, dryRun: true })).toContain(
+    'src/routes/items/+server.ts',
+  )
+  expect(existsSync(join(root, 'src/routes/items/+server.ts'))).toBe(false)
+  expect(await call('create_route', route)).toContain('src/routes/items/+server.ts')
+  expect(readFileSync(join(root, 'src/routes/items/+server.ts'), 'utf8')).toContain(
+    'function PATCH',
+  )
   const args = { id: '/new', kind: 'page' }
   expect(await call('create_route', args)).toContain('src/routes/new/+page.tsx')
   expect(await call('create_route', args)).toContain('isError')

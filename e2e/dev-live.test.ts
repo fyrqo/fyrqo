@@ -16,6 +16,11 @@ const app = join(temp, 'app')
 // A package the app links to from outside its folder (`file:`, a workspace): not under src/.
 const linked = join(temp, 'linked')
 cpSync(join(root, 'packages', 'create-fyrqo', 'template'), app, { recursive: true })
+const config = join(app, 'fyrqo.config.ts')
+writeFileSync(
+  config,
+  (await Bun.file(config).text()).replace('defineConfig({', 'defineConfig({ inlineCssLimit: 0,'),
+)
 writeFileSync(join(app, 'package.json'), '{"type":"module","private":true}')
 symlinkSync(join(root, 'examples', 'basic', 'node_modules'), join(app, 'node_modules'), 'dir')
 mkdirSync(linked)
@@ -111,23 +116,30 @@ test('an edit to the page updates it in place: the island and what was typed kee
   expect(await page.inputValue('#typed')).toBe('still here')
 })
 
+const documents = () => page.evaluate(() => performance.getEntriesByName(location.href).length)
+
 test("an edit to the app's CSS swaps the stylesheet, nothing else", async () => {
+  const before = await documents()
+  expect(await page.locator('link[rel=stylesheet]').count()).toBeGreaterThan(0)
   await change(
     css,
     (t) => `${t}\nh1 { letter-spacing: 3px; }\n`,
     async () => (await page.$eval('h1', (h) => getComputedStyle(h).letterSpacing)) === '3px',
   )
+  expect(await documents()).toBe(before)
   expect(await notReloaded()).toBe(true)
   expect(await text('button')).toContain('2')
 })
 
 test('an edit to CSS in a linked package outside the app is seen', async () => {
+  const before = await documents()
   expect(await colour()).toBe('rgb(1, 2, 3)')
   await change(
     join(linked, 'theme.css'),
     () => 'h1 { color: rgb(4, 5, 6); }\n',
     async () => (await colour()) === 'rgb(4, 5, 6)',
   )
+  expect(await documents()).toBe(before)
   expect(await notReloaded()).toBe(true)
 })
 
@@ -163,4 +175,39 @@ test('a build error shows the overlay; the fix updates the page in place', async
   )
   expect(await page.locator('fyrqo-dev-overlay').count()).toBe(0)
   expect(await notReloaded()).toBe(true)
+})
+
+test('live CSS accepts only generated siblings of the active stylesheet', async () => {
+  const tab = await browser.newPage()
+  try {
+    const sent = Promise.withResolvers<(payload: string) => void>()
+    await tab.routeWebSocket('**/__fyrqo/reload', (socket) => {
+      sent.resolve((payload) => socket.send(payload))
+    })
+    await tab.goto(origin)
+    const from = await tab.locator('link[rel=stylesheet]').first().getAttribute('href')
+    if (!from) throw new Error('Missing dev stylesheet')
+    const loaded: string[] = []
+    await tab.route('**/*', (route) => {
+      if (route.request().resourceType() === 'stylesheet') loaded.push(route.request().url())
+      return route.fulfill({ contentType: 'text/css', body: 'body{}' })
+    })
+    const send = await sent.promise
+    const valid = from.replace(/styles-[a-z0-9]+\.css$/, 'styles-abc123.css')
+    for (const to of [
+      '//other.invalid/styles-abc123.css',
+      '/other/styles-abc123.css',
+      `${from}?redirect`,
+      valid,
+    ])
+      send(JSON.stringify({ type: 'css', swap: { from, to } }))
+    await tab.waitForFunction(
+      (href) => [...document.styleSheets].some((s) => s.href === href),
+      origin + valid,
+      { timeout: 5000 },
+    )
+    expect(loaded).toEqual([origin + valid])
+  } finally {
+    await tab.close()
+  }
 })

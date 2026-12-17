@@ -604,6 +604,7 @@ These can't be changed, and this is why.
 | `TIMING_HEADER` | `"x-fyrqo-timing"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `SERVER_TIMING_PHASES` | `["hooks","guard","load","render","handler","total"]` | The names browsers and tools show for a request's phases; both runtimes write the same ones, in this order. |
 | `CACHE_BUILTIN` | `"no-cache"` | The documents change with each build: browsers ask again every time, and get a 304 when unchanged. |
+| `DEV_BATCH_MS` | `8` | The dev watcher groups notifications for one save without delaying continuous edits indefinitely. |
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `EXPORT_WRAPPER_PREFIX` | `"__fyrqo_export_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
 | `SCHEMA_FORMAT_EMAIL` | `"^[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |

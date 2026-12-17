@@ -52,6 +52,22 @@ async function until(check: () => Promise<boolean>, tries = 200): Promise<void> 
 test('fyrqo dev: one port, a prefix or host per service; a broken one leaves the others serving', async () => {
   const port = 4980
   const origin = `http://127.0.0.1:${port}`
+  // Hold the second service at startup. The first must already answer and own only its routes.
+  const gate = Promise.withResolvers<void>()
+  const waiting = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch() {
+      await gate.promise
+      return new Response('ok')
+    },
+  })
+  const hooks = join(app, 'services', 'billing', 'hooks.ts')
+  const original = readFileSync(hooks, 'utf8')
+  writeFileSync(
+    hooks,
+    original.replace("console.log('billing: ready')", `await fetch('${waiting.url}')`),
+  )
   const dev = Bun.spawn(['bun', cli, 'dev', '--port', String(port), '--strict-port'], {
     cwd: app,
     stdout: 'ignore',
@@ -60,6 +76,10 @@ test('fyrqo dev: one port, a prefix or host per service; a broken one leaves the
   })
   procs.push(dev)
   try {
+    await until(async () => (await fetch(origin, { headers: { accept: 'text/html' } })).ok)
+    expect((await fetch(`${origin}/billing/health`)).status).toBe(503)
+    expect((await fetch(origin, { headers: { host: 'billing.localhost' } })).status).toBe(503)
+    gate.resolve()
     const search = () => fetch(`${origin}/search/search?q=abc`)
     await until(async () => (await search()).status === 200)
     expect(await (await search()).json()).toEqual({
@@ -84,8 +104,11 @@ test('fyrqo dev: one port, a prefix or host per service; a broken one leaves the
     writeFileSync(file, good)
     await until(async () => (await health()).status === 200)
   } finally {
+    gate.resolve()
+    waiting.stop(true)
     dev.kill()
     await dev.exited
+    writeFileSync(hooks, original)
   }
 })
 

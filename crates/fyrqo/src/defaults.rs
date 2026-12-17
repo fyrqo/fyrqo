@@ -105,6 +105,7 @@ pub const CSS_SPLIT: bool = false;
 pub const CSS_TRANSPILE: bool = false;
 pub const CSS_WARN_CONFLICTS: bool = true;
 pub const DATA_FILES_DIR: &str = ".data/files";
+pub const DEV_BATCH_MS: u64 = 8;
 pub const DEV_PATH_PREFIX: &str = "/_fyrqo/dev/";
 pub const DEV_PORT: u64 = 3_977;
 pub const DEV_SERVICE_PORTS: bool = false;

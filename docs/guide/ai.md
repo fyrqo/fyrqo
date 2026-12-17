@@ -22,9 +22,9 @@ so reading it works offline. No account or model API key is needed.
 - Use **docs_search** with a query, then **docs_read** with the page name and optional heading.
 - Use **routes** to see the page, layouts and endpoint for a route. Supply a path to filter results.
 - Use **config** to check a key and its default. **check** has the same diagnostics as the CLI.
-- **size** reads the last production build's compressed JS sizes. A route's total includes reachable
-  chunks, including lazy imports. The configured budget still covers the whole application.
-- **create_route** writes a new page, layout, server endpoint, error or 404 file using the project's route directory. Review the path first. Existing files and symlinks are refused.
+- **size** reads the last production build's [compressed JS sizes](/docs/budgets#what-one-route-can-load).
+  A route's total includes reachable lazy imports. The configured budget covers the whole application.
+- **create_route** uses the same [generators](/docs/cli#generate-files) as `fyrqo g`. Pass `dryRun: true` to preview all paths. For example, use `{"kind":"route","id":"/users/[id]","methods":"GET,PATCH","dryRun":true}`. A store, channel or island uses a name for `id`. The tool refuses existing files and symlinks.
 
 For [services](/docs/services), `routes` lists the service name on each route and respects each
 service's include and exclude lists. `check` visits every service. Pass the `service` name to

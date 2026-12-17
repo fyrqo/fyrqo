@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { build } from '../../src/cli/build.ts'
 import { loadConfig } from '../../src/cli/config.ts'
@@ -140,4 +140,49 @@ test('a Rust Worker over the size limit gets a warning; `maxGzip` on the adapter
   expect(workerSizeWarning(11 * MIB, 10 * MIB)).toBe(
     "rust: warning: 11 MiB gzip is over the adapter's `maxGzip` (10 MiB)",
   )
+})
+
+test('island entries use the exact path when another island has the same prefix', async () => {
+  const root = create({
+    'src/routes/+page.tsx': `import { Extra } from '../components/Cart-extra'
+      import { Cart } from '../components/Cart'
+      export default function Home(){return <><Extra/><Cart/></>}`,
+    'src/components/Cart-extra.tsx': island().replace('Cart()', 'Extra()'),
+    'src/components/Cart.tsx': island(),
+  })
+  const config = await loadConfig(root, 'dev')
+  const result = await build(config, { dev: true, env: {} })
+  expect(result.clientInputs).toContain(join(root, 'src/components/Cart.tsx'))
+  const entries = result.devStyles?.manifest.islands
+  expect(entries?.['src/components/Cart.tsx']).toMatch(/\/Cart-\w+\.js$/)
+  expect(entries?.['src/components/Cart-extra.tsx']).toMatch(/\/Cart-extra-\w+\.js$/)
+})
+
+test('live server edits share browser bytes and skip writing host packages', async () => {
+  const root = app("export default { app: { navigation: 'client' } }")
+  const config = await loadConfig(root, 'dev')
+  const options = { dev: true, devClient: '<script>/*reload*/</script>', env: {} }
+  const firstDir = join(config.workDir, 'dev', '1')
+  const first = await build(config, { ...options, outDir: firstDir })
+  expect(first.serverEntry).toBe(join(firstDir, 'server', 'app.js'))
+  expect(first.devStyles?.options.head).toContain(options.devClient)
+  expect(readdirSync(join(firstDir, 'server'))).not.toContain('manifest.json')
+  expect(readdirSync(join(firstDir, 'server'))).not.toContain('entry.js')
+  const browser = first.browser
+  if (!browser) throw new Error('missing browser build')
+  expect(browser.files.length).toBeGreaterThan(0)
+  const second = await build(config, {
+    ...options,
+    outDir: join(config.workDir, 'dev', '2'),
+    reuse: { browser, dir: first.clientDir, inputs: first.clientInputs },
+  })
+  expect(second.browser).toBe(browser)
+  for (const file of browser.files) {
+    const previous = join(first.clientDir, file)
+    const next = join(second.clientDir, file)
+    if (process.platform === 'linux') expect(statSync(previous).ino).toBe(statSync(next).ino)
+    expect(await Bun.file(previous).text()).toBe(await Bun.file(next).text())
+  }
+  rmSync(firstDir, { recursive: true })
+  for (const file of browser.files) expect(existsSync(join(second.clientDir, file))).toBe(true)
 })

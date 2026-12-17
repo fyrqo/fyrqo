@@ -12,8 +12,8 @@ import { movedNote } from './listen.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { resolveService } from './services.ts'
 
-/** A service that could not start: it answers with why until its files change and it starts. */
-function failedApp(name: string, message: string, hosts: string[]): DevApp {
+/** Reserve each prefix and host so requests cannot fall through to another service during startup. */
+function unavailable(name: string, message: string, hosts: string[]): DevApp {
   return {
     name,
     hosts,
@@ -22,7 +22,7 @@ function failedApp(name: string, message: string, hosts: string[]): DevApp {
     topic: `reload:${name}`,
     publish: () => {},
     fetch: async () =>
-      new Response(`Service ${name} did not start: ${message}`, {
+      new Response(`Service ${name} ${message}`, {
         status: 503,
         headers: { 'content-type': 'text/plain; charset=utf-8' },
       }),
@@ -75,7 +75,9 @@ export async function devServices(
     clearTimeout(typesTimer)
     typesTimer = setTimeout(() => void writeTypes(), 200)
   }
-  const apps: DevApp[] = []
+  const apps = names.map((name) =>
+    unavailable(name, 'is starting', config.services[name]?.hosts ?? []),
+  )
   const start = async (name: string, at: number): Promise<void> => {
     try {
       apps[at] = await devApp({ root, overrides, service: name, label: name, onBuilt })
@@ -83,7 +85,7 @@ export async function devServices(
       const message = e instanceof Error ? e.message : String(e)
       console.error(`\x1b[31m✗\x1b[0m ${name}: ${message}`)
       const hosts = config.services[name]?.hosts ?? []
-      apps[at] = failedApp(name, message, hosts)
+      apps[at] = unavailable(name, `did not start: ${message}`, hosts)
       // Tried again when its folder changes (the start file, its routes): the others never stop for it.
       const dir = resolveService(root, { services: config.services }, name).dir
       try {
@@ -98,7 +100,6 @@ export async function devServices(
   }
   /** Where a service's live updates go once it runs. */
   let served = (_at: number): void => {}
-  for (const [i, name] of names.entries()) await start(name, i)
   stopOnSignals(apps)
   const lines: string[] = []
   if (config.dev.servicePorts) {
@@ -118,7 +119,6 @@ export async function devServices(
       })
       if (listening.moved) console.log(movedNote(wanted, listening.port))
       servers[i] = listening.server
-      served(i)
       lines.push(`${app.name} at \x1b[36m${listening.server.url}\x1b[0m`)
     }
   } else {
@@ -135,7 +135,6 @@ export async function devServices(
     }
     const base = server.url.href.replace(/\/$/, '')
     for (const [i, app] of apps.entries()) {
-      served(i)
       const hosts = app.hosts.length > 0 ? `, and for ${app.hosts.join(', ')}` : ''
       lines.push(
         `${app.name} at \x1b[36m${base}/${app.name}\x1b[0m${i === 0 ? ' (and /)' : ''}${hosts}`,
@@ -143,6 +142,11 @@ export async function devServices(
     }
   }
   console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m dev: ${names.length} services\n`)
-  for (const l of lines) console.log(`    ${l}`)
+  // Keep builds sequential. A ready service can handle requests during a later native compile.
+  for (const [i, name] of names.entries()) {
+    await start(name, i)
+    served(i)
+    console.log(`    ${lines[i]}`)
+  }
   console.log('')
 }

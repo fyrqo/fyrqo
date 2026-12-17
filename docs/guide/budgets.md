@@ -1,29 +1,31 @@
 ---
 title: Size budgets
-description: Every build prints brotli sizes per page and fails when JavaScript or CSS goes over budget.
+description: Read the JavaScript and CSS budgets, inspect lazy chunks by route and check the current runtime sizes.
 section: Performance
 order: 1
 ---
 
 # Size budgets
 
-`fyrqo build` ends with a brotli-size report of every JavaScript file it produced for the browser, and of your CSS:
+`fyrqo build` reports the Brotli size of each browser JavaScript file. The JavaScript budget counts
+all generated chunks once, including dynamic imports. The CSS budget counts the shared stylesheet plus
+the largest route stylesheet when [CSS splitting](/docs/styling#one-stylesheet-or-one-per-page) is enabled.
 
-```bash
-client JS (brotli):
-  _fyrqo/c-xrcz670c.js                                        1.74 KB
-  _fyrqo/c-45vbpzny.js                                        1.49 KB
-  _fyrqo/src/components/islands/Cart-84wm9819.js              1.28 KB
-  _fyrqo/src/components/islands/Search-gdcj54hg.js            1.15 KB
-  _fyrqo/src/components/islands/ThemeControls-fgckch7s.js     0.73 KB
-  …
-  total                                                      11.96 KB
-css (brotli): 22.09 KB
-```
+## What one route can load
 
-That's the real report for this website: fourteen islands across all pages, about 12 KB of JavaScript in total.
+The [size tool](/docs/ai) reads `sizes.json` in the project's work directory. Each route lists its reachable
+`files` and their total `brotli` bytes. Within that total, `lazyFiles` and `lazyBrotli` count files and bytes
+outside the static imports of that route's island entries and router. A shared chunk reached both ways
+counts once, with the static imports.
 
-A page only downloads the chunks for the islands it uses, so the total is an upper bound for any single page.
+For example, a lookup table with a dynamic import for every icon can produce hundreds of files.
+The browser fetches a chunk when the lookup runs. Import individual exports for a fixed set of icons.
+For names chosen at runtime, limit the lookup table to supported names and test the unknown-name fallback.
+
+Use the browser's Network panel with an empty cache to measure the actual first visit. Island activation,
+locale selection, inline scripts, fonts and images all affect the transfer.
+
+## Enforce the budgets
 
 Set budgets in the config. Going over **fails the build**, so CI stops regressions before users notice them:
 

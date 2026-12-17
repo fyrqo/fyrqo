@@ -172,6 +172,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   CACHE_BUILTIN: fixed(
     'The documents change with each build: browsers ask again every time, and get a 304 when unchanged.',
   ),
+  DEV_BATCH_MS: fixed(
+    'The dev watcher groups notifications for one save without delaying continuous edits indefinitely.',
+  ),
   DEV_PATH_PREFIX: fixed(OWN_PARTS),
   EXPORT_WRAPPER_PREFIX: fixed(
     'A name between the `fyrqo-macros` crate and the build, which ship together.',
