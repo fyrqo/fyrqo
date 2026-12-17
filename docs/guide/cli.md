@@ -84,6 +84,10 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
 - **`fyrqo.config.ts`:** the page reloads.
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
 
+If you save again during a rebuild, the next build picks up those changes together. The dev server releases
+generated modules from Bun's cache after each attempt. It removes failed build folders and keeps the last
+successful build's files until the next one is ready.
+
 Every file the build reads is watched, not only `src/` and `public/`: a package linked from outside the project
 (`file:`, `link:`, a workspace) and modules or CSS imported from another folder are seen too. Installed packages
 change only with an install, so `node_modules` is not watched.

@@ -6,6 +6,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { cpSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { residentBytes } from '../scripts/soak.ts'
 
 const root = join(import.meta.dir, '..')
 const app = mkdtempSync(join(tmpdir(), 'fyrqo-dev-'))
@@ -60,7 +61,36 @@ test('favicon and static files keep loading through a build error', async () => 
   writeFileSync(file, good)
   await until(async () => (await page()).status === 200)
   expect(await icon()).toEqual([200, 'image/svg+xml'])
+  expect(builds()).toHaveLength(1)
 })
+
+const builds = () =>
+  readdirSync(join(app, '.fyrqo', 'dev', String(proc.pid))).filter((name) => /^\d+$/.test(name))
+
+test.if(process.platform === 'linux')(
+  'dev memory settles over repeated page edits',
+  async () => {
+    const file = join(app, 'src', 'routes', '+page.tsx')
+    const original = await Bun.file(file).text()
+    const samples: number[] = []
+    try {
+      for (let i = 1; i <= 320; i++) {
+        const title = 'Edit ' + i
+        writeFileSync(file, original.replace('Welcome to Fyrqo', title))
+        await until(async () => (await (await page()).text()).includes(`<h1>${title}</h1>`))
+        if (i >= 100 && i % 10 === 0) samples.push(residentBytes(proc.pid))
+      }
+      // Compare the low water marks after warm-up, allowing for Bun's heap growth and GC cadence.
+      // With the module cache retaining each bundle these windows were over 250 MiB apart.
+      const growth = Math.min(...samples.slice(-7)) - Math.min(...samples.slice(0, 7))
+      expect(growth).toBeLessThan(128 * 1024 * 1024)
+      expect(builds()).toHaveLength(1)
+    } finally {
+      writeFileSync(file, original)
+    }
+  },
+  240_000,
+)
 
 test("a work folder inside the sources: an edit rebuilds once, and the build's own files never do", async () => {
   // `workDir` under `srcDir` with an ordinary name: each build writes JavaScript into a watched folder.

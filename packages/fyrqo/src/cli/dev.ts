@@ -19,7 +19,7 @@ import { resolveHeaderRules } from './headers.ts'
 import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
 import { buildAddon, checkPortable } from './rust.ts'
-import { removeStaleSessions } from './sessions.ts'
+import { releaseBuildModules, removeStaleSessions } from './sessions.ts'
 
 type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
   jobs?: JobsHost
@@ -141,6 +141,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   let devHeaders: Required<HeaderRule>[] | undefined
   let buildError: string | null = null
   let generation = 0
+  let activeBuild: string | undefined
   /** What the last good build read: files outside the watched folders get watchers of their own. */
   let inputs: string[] = []
   // Each dev server builds into its own folder, so several can run side by side with `fyrqo build`.
@@ -269,17 +270,21 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       await jobsRunner?.stop(0)
       await firstPlatform
       jobsRunner = handler.jobs?.start(platform?.platform ?? { env: {} })
+      const previous = activeBuild
+      activeBuild = outDir
       clientDir = result.clientDir
+      if (previous) rmSync(previous, { recursive: true, force: true })
       inputs = result.inputs
       buildError = rustError ?? (await checkPortable(config, process.env, true))
-      // Modules are loaded; the previous generation's files are no longer needed.
-      rmSync(join(session, String(generation - 1)), { recursive: true, force: true })
       options.onBuilt?.()
       if (buildError) fail(buildError)
       else
         console.log(`\x1b[32m✓\x1b[0m ${say}built in ${Math.round(performance.now() - started)} ms`)
     } catch (e) {
       buildError = fail(e)
+    } finally {
+      releaseBuildModules(outDir)
+      if (activeBuild !== outDir) rmSync(outDir, { recursive: true, force: true })
     }
   }
 
@@ -407,10 +412,12 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     }
   }
   watchInputs()
-  const schedule = (file: string | null): void => {
-    changed.add(file)
-    clearTimeout(timer)
-    timer = setTimeout(async () => {
+  // A slow rebuild must finish before the next one replaces its handler and removes its files.
+  let rebuilding = false
+  const flushChanges = async (): Promise<void> => {
+    if (rebuilding || !changed.size) return
+    rebuilding = true
+    try {
       const files = [...changed]
       changed.clear()
       const kind = changeKind(files, config.service?.entry)
@@ -433,7 +440,18 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       app.publish(
         JSON.stringify(buildError ? { type: 'error', message: buildError } : { type: kind }),
       )
-    }, 40)
+    } finally {
+      rebuilding = false
+      if (changed.size) queueChanges()
+    }
+  }
+  const queueChanges = (): void => {
+    clearTimeout(timer)
+    timer = setTimeout(flushChanges, 40)
+  }
+  const schedule = (file: string | null): void => {
+    changed.add(file)
+    if (!rebuilding) queueChanges()
   }
   for (const dir of [config.srcDir, config.publicDir]) {
     try {
