@@ -384,6 +384,43 @@ test('positionals: the service names of `fyrqo build billing --runtime rust sear
 })
 
 describe('`fyrqo build` and `fyrqo start` with services', () => {
+  function startLocal(root: string, name: string) {
+    return start(name, {
+      dist: join(root, 'dist'),
+      argv: ['--port', String(freePort()), '--host', '127.0.0.1', '--workers', '1'],
+    })
+  }
+
+  test('a static page and a server use separate adapters and route lists', async () => {
+    const adapter = join(import.meta.dir, '..', '..', 'src', 'adapters', 'static', 'index.ts')
+    const root = create({
+      'fyrqo.config.ts': `export default { services: {
+        site: { entry: 'site/server.ts', routes: { exclude: ['/internal'] } },
+        api: { entry: 'api/server.ts', routes: { include: ['/items'] } },
+      } }`,
+      'site/server.ts': `import { staticAdapter } from ${JSON.stringify(adapter)}
+export default { adapter: staticAdapter() }`,
+      'site/routes/+page.tsx': 'export default function Home() { return <main>Welcome</main> }',
+      'site/routes/internal/+page.tsx':
+        'export default function Internal() { return <main>Internal</main> }',
+      'api/server.ts': 'export default {}',
+      'api/routes/items/+server.ts': ENDPOINT('{ ok: true }'),
+      'api/routes/internal/+server.ts': ENDPOINT('{ internal: true }'),
+    })
+    await buildServices(root, {}, [], { sbom: false, version: '0.0.0' })
+    const site = join(root, 'dist', 'site', 'static')
+    expect(readFileSync(join(site, 'index.html'), 'utf8')).toContain('Welcome')
+    expect(existsSync(join(site, 'internal', 'index.html'))).toBe(false)
+    expect(existsSync(join(site, 'internal.html'))).toBe(false)
+    const running = await startLocal(root, 'api')
+    try {
+      expect(await (await fetch(new URL('/items', running.url))).json()).toEqual({ ok: true })
+      expect((await fetch(new URL('/internal', running.url))).status).toBe(404)
+    } finally {
+      await running.stop()
+    }
+  })
+
   test('each service into dist/<name>, deployable alone; start() serves one; its page switches to the others', async () => {
     const root = twoServices(
       CONFIG.replace("runtime: 'rust',", '')
@@ -419,10 +456,7 @@ describe('`fyrqo build` and `fyrqo start` with services', () => {
     // Billing's reference page has web's document too, at <path>/web, with the switcher.
     const options = readFileSync(join(root, 'dist', 'billing', 'server', 'options.json'), 'utf8')
     expect(options).toContain('"path":"/docs/api/web"')
-    const running = await start('billing', {
-      dist: join(root, 'dist'),
-      argv: ['--port', String(freePort()), '--host', '127.0.0.1', '--workers', '1'],
-    })
+    const running = await startLocal(root, 'billing')
     try {
       const res = await fetch(new URL('/invoices/7', running.url))
       expect(await res.json()).toEqual({ service: 'billing' })

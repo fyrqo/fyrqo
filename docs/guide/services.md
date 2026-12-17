@@ -43,7 +43,15 @@ Without `services`, nothing changes: the app builds into `dist/`, `fyrqo dev` se
 A service is its start file. `defineService()` takes any option of `fyrqo.config.ts` a single app has (`app`, `api`, `server`, `security`, `plugins`, `backend`…), plus its folders:
 
 - **`routes`**, **`hooks`**, **`channels`**, **`jobs`**: from the start file's folder, `./routes`, `./hooks.ts`, `./channels` and `./jobs` by default. `routes` is a folder or `{ dir, ...routes }`, `jobs` is `{ dir, ...jobs }`. `backend.crate` is from there too.
-- **What the config decides** stays in the config entry: `entry` (the start file), `port`, `host`, `tls`, `runtime`, `routes` (its [include and exclude lists](/docs/api-mode)), `env` (the variables it needs, as [`env`](/docs/server-and-browser-code#env-files)), `hosts` and `isolation`. A start file can't set them, nor the app-wide options (`services`, `outDir`, `workDir`, `adapter`…).
+- **Deployment** settings in the config entry take precedence. Set `entry` (the start file), `port`, `host`, `tls`, `runtime`, `routes` (its [include and exclude lists](/docs/api-mode)), `env` (the variables it needs, as [`env`](/docs/server-and-browser-code#env-files)), `hosts` and `isolation` there. The root config owns `services`, `outDir` and `workDir`.
+- **Adapters** can differ between services. To build a static site alongside a server, set the static adapter in the site's start file. Other services inherit the root adapter.
+
+```ts title="src/server.ts"
+import { staticAdapter } from 'fyrqo/adapters/static'
+import { defineService } from 'fyrqo/server'
+
+export default defineService({ adapter: staticAdapter() })
+```
 
 Each service's options are the app's (`fyrqo.config.ts`), its start file's over them, and its config entry's over both. Objects merge one level deep: `app: { head }` in a start file keeps the config's `app.lang`. `plugins` add up: the config's run first, then the start file's. At deploy time `--port`, `--host`, `--include`, `--exclude`, `PORT`, `HOST` and the other [server variables](/docs/deployment#where-it-listens) win, as for one app.
 
