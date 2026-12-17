@@ -21,6 +21,25 @@ for the defaults.
 
 Open http://localhost:3977 (if that port is taken, the next free one; the terminal shows which). Edit `src/routes/+page.tsx`, and the page reloads as soon as you save.
 
+## Choose the starter
+
+Use `--kind app` for pages, `--kind api` for a server with a GET endpoint at `/api/hello`,
+`--kind app-api` for both or `--kind static` for a static site. Omitting the option keeps
+the original starter. The kind chooses the files. [Route lists](/docs/api-mode) choose what a deployment serves.
+TypeScript supports `--adapter bun|node|deno|static|cloudflare|vercel|netlify|aws-lambda`.
+Use `--backend rust` with the Rust, Cloudflare or static adapter.
+
+In an existing directory, preview the files first. Run the second command to add missing files.
+Existing files, including package manifests, stay untouched. Check dependencies and scripts in a retained manifest.
+
+```bash
+bunx fyrqo init --kind app-api --dry-run
+bunx fyrqo init --kind app-api --yes
+bun install
+bunx fyrqo generate page 'articles/[slug]'
+bunx fyrqo g server api/status
+```
+
 ## Scripts
 
 | Command | What it does |

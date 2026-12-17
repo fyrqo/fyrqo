@@ -18,14 +18,29 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { FYRQO_VERSION } from './versions.ts'
 
+const adapters = [
+  'bun',
+  'static',
+  'cloudflare',
+  'rust',
+  'node',
+  'deno',
+  'vercel',
+  'netlify',
+  'aws-lambda',
+] as const
+const kinds = ['app-api', 'app', 'api', 'static'] as const
+
 export interface Options {
+  kind?: (typeof kinds)[number]
   name: string
-  adapter: 'bun' | 'static' | 'cloudflare' | 'rust'
+  adapter: (typeof adapters)[number]
   backend: 'ts' | 'rust'
   /** Which routes the app serves (`backend.routes`): comma-separated base paths. None: every route. */
   routes?: { include?: string[]; exclude?: string[] }
@@ -44,6 +59,30 @@ const paths = (value: string | undefined): string[] | undefined => {
 const flag = (args: string[], name: string): string | undefined => {
   const i = args.indexOf(name)
   return i >= 0 ? args[i + 1] : undefined
+}
+
+// Consume flag values at their positions. A project can have the same name as a flag value.
+function argumentsOf(args: string[]): { name?: string } | string {
+  const result: { name?: string } = {}
+  const seen = new Set<string>()
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (!arg?.trim()) return 'Empty project name'
+    if (!arg.startsWith('-')) {
+      if (result.name) return 'Expected one project directory'
+      result.name = arg
+      continue
+    }
+    if (seen.has(arg)) return 'Repeated option: ' + arg
+    seen.add(arg)
+    if (arg === '--yes' || arg === '--dry-run') continue
+    if (!['--adapter', '--backend', '--kind', '--exclude', '--include'].includes(arg))
+      return 'Unknown option: ' + arg
+    const value = args[++i]
+    if (!value?.trim() || value.startsWith('-')) return arg + ' needs a value'
+    if ((arg === '--include' || arg === '--exclude') && !paths(value)) return arg + ' needs a route'
+  }
+  return result
 }
 
 /** Asks one question and gives the answer as typed (empty: the default). */
@@ -71,10 +110,9 @@ async function choose<T extends string>(
  */
 export async function askMissing(args: string[], ask: Ask): Promise<string[]> {
   const out = [...args]
-  const values = new Set(
-    ['--adapter', '--backend', '--include', '--exclude'].map((f) => flag(args, f)),
-  )
-  if (!args.some((a) => !a.startsWith('-') && !values.has(a))) {
+  const parsed = argumentsOf(args)
+  if (typeof parsed === 'string') return out
+  if (!parsed.name) {
     const name = (await ask('Project name (fyrqo-app): ')).trim()
     out.unshift(name || 'fyrqo-app')
   }
@@ -85,7 +123,7 @@ export async function askMissing(args: string[], ask: Ask): Promise<string[]> {
       ['rust', 'Rust: the same app as one native binary'],
     ]))
   if (!flag(args, '--backend')) out.push('--backend', backend)
-  if (!flag(args, '--adapter'))
+  if (!flag(args, '--adapter') && flag(args, '--kind') !== 'static')
     out.push(
       '--adapter',
       await choose(
@@ -101,6 +139,11 @@ export async function askMissing(args: string[], ask: Ask): Promise<string[]> {
               ['bun', 'Your own server (Bun)'],
               ['static', 'Static files'],
               ['cloudflare', 'Cloudflare'],
+              ['node', 'Node.js'],
+              ['deno', 'Deno'],
+              ['vercel', 'Vercel'],
+              ['netlify', 'Netlify'],
+              ['aws-lambda', 'AWS Lambda'],
             ],
       ),
     )
@@ -119,17 +162,23 @@ export async function askMissing(args: string[], ask: Ask): Promise<string[]> {
 }
 
 export function parseArgs(args: string[]): Options | string {
-  const values = new Set(
-    ['--adapter', '--backend', '--include', '--exclude'].map((f) => flag(args, f)),
-  )
-  const name = args.find((a) => !a.startsWith('-') && !values.has(a)) ?? 'fyrqo-app'
+  const parsed = argumentsOf(args)
+  if (typeof parsed === 'string') return parsed
+  const name = parsed.name ?? 'fyrqo-app'
+  const requested = flag(args, '--kind')
+  const kind = kinds.find((k) => k === requested)
+  if (requested && !kind) return '--kind must be ' + kinds.join(', ')
   const backend = flag(args, '--backend') ?? 'ts'
   if (backend !== 'ts' && backend !== 'rust') return '--backend must be "ts" or "rust"'
-  const adapter = flag(args, '--adapter') ?? (backend === 'rust' ? 'rust' : 'bun')
-  if (adapter !== 'bun' && adapter !== 'static' && adapter !== 'cloudflare' && adapter !== 'rust')
-    return '--adapter must be "bun", "static", "cloudflare" or "rust"'
-  if (backend === 'rust' && adapter === 'bun')
-    return 'The bun adapter runs the TS build; use --adapter rust (or static, cloudflare) with --backend rust'
+  const host =
+    flag(args, '--adapter') ?? (kind === 'static' ? 'static' : backend === 'rust' ? 'rust' : 'bun')
+  const adapter = adapters.find((a) => a === host)
+  if (!adapter) return '--adapter must be ' + adapters.join(', ')
+  if (kind === 'static' && adapter !== 'static') return '--kind static needs --adapter static'
+  if ((kind === 'api' || kind === 'app-api') && adapter === 'static')
+    return 'An API needs a server adapter'
+  if (backend === 'rust' && !['rust', 'static', 'cloudflare'].includes(adapter))
+    return 'Use --adapter rust, static or cloudflare with --backend rust'
   if (backend === 'ts' && adapter === 'rust') return 'The rust adapter needs --backend rust'
   const include = paths(flag(args, '--include'))
   const exclude = paths(flag(args, '--exclude'))
@@ -137,7 +186,7 @@ export function parseArgs(args: string[]): Options | string {
     include || exclude
       ? { ...(include ? { include } : {}), ...(exclude ? { exclude } : {}) }
       : undefined
-  return { name, adapter, backend, ...(routes ? { routes } : {}) }
+  return { name, adapter, backend, ...(kind ? { kind } : {}), ...(routes ? { routes } : {}) }
 }
 
 /** A Cargo package name from the app's folder name. */
@@ -243,22 +292,16 @@ function configFile(o: Options): string {
     head: '<link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#FF6A00">',
   },`,
   ]
-  if (o.adapter === 'static') {
-    imports.unshift("import { staticAdapter } from 'fyrqo/adapters/static'")
-    lines.push('  adapter: staticAdapter(),')
-  }
-  if (o.adapter === 'cloudflare') {
-    imports.unshift("import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'")
-    lines.push('  adapter: cloudflareAdapter(),')
-  }
-  if (o.adapter === 'rust') {
-    imports.unshift("import { rustAdapter } from 'fyrqo/adapters/rust'")
-    lines.push('  adapter: rustAdapter(),')
+  if (o.adapter !== 'bun') {
+    const adapter = o.adapter === 'aws-lambda' ? 'awsLambdaAdapter' : o.adapter + 'Adapter'
+    imports.unshift(`import { ${adapter} } from 'fyrqo/adapters/${o.adapter}'`)
+    lines.push(`  adapter: ${adapter}(),`)
   }
   const backend: string[] = []
   if (o.backend === 'rust') backend.push("runtime: 'rust'")
   if (o.routes) {
-    const list = (ps: string[]): string => `[${ps.map((p) => `'${p}'`).join(', ')}]`
+    const list = (ps: string[]): string =>
+      `[${ps.map((p) => (/^[a-zA-Z0-9_*/.-]+$/.test(p) ? `'${p}'` : JSON.stringify(p))).join(', ')}]`
     const parts = [
       ...(o.routes.include ? [`include: ${list(o.routes.include)}`] : []),
       ...(o.routes.exclude ? [`exclude: ${list(o.routes.exclude)}`] : []),
@@ -284,6 +327,9 @@ function configFile(o: Options): string {
 /** The "This app" section of the starter's AGENTS.md: what this adapter and backend mean for code. */
 export function agentsSetup(o: Options, app: string): string {
   const lines = ['## This app', '']
+  if (o.kind) lines.push('Project kind: ' + o.kind)
+  if (!['bun', 'static', 'cloudflare', 'rust'].includes(o.adapter))
+    lines.push('Adapter: fyrqo/adapters/' + o.adapter)
   if (o.adapter === 'bun')
     lines.push(
       '- Adapter: Bun server (`fyrqo/adapters/bun`, the default). `bun run build` writes `dist/index.js`; run it with `bun dist/index.js`.',
@@ -341,8 +387,27 @@ export function scaffold(o: Options, target: string, version: string): void {
     agents,
     readFileSync(agents, 'utf8').replace('<!-- this app -->', agentsSetup(o, basename(target))),
   )
+  if (o.kind === 'api') {
+    for (const file of [
+      'src/routes/+page.tsx',
+      'src/routes/+layout.tsx',
+      'src/components/Counter.tsx',
+      'src/app.css',
+      'public/favicon.svg',
+    ])
+      rmSync(join(target, file))
+  }
+  if ((o.kind === 'api' || o.kind === 'app-api') && o.backend === 'ts') {
+    const dir = join(target, 'src/routes/api/hello')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, '+server.ts'),
+      "import { json } from 'fyrqo/server'\n\nexport function GET() {\n  return json({ message: 'Hello' })\n}\n",
+    )
+  }
   if (o.backend === 'rust') {
     for (const [file, text] of Object.entries(rustFiles(basename(target), version))) {
+      if ((o.kind === 'app' || o.kind === 'static') && file.startsWith('src/routes/')) continue
       mkdirSync(dirname(join(target, file)), { recursive: true })
       writeFileSync(join(target, file), text)
     }
@@ -355,35 +420,51 @@ export function scaffold(o: Options, target: string, version: string): void {
   }
 }
 
-if (import.meta.main) {
-  const given = process.argv.slice(2).filter((a) => a !== '--yes')
-  const interactive = process.stdin.isTTY && !process.argv.includes('--yes')
-  let args = given
+export async function setup(input: string[], root?: string) {
+  const interactive = Boolean(
+    process.stdin.isTTY && !input.includes('--yes') && !input.includes('--dry-run'),
+  )
+  const args = await answers(input, interactive, root)
+  const parsed = parseArgs(args)
+  if (typeof parsed === 'string') throw new Error(parsed)
+  const target = root ?? resolve(parsed.name)
+  if (!root && existsSync(target) && readdirSync(target).length > 0)
+    throw new Error(target + ' is not empty.')
+  const { initialize } = await import('./initialize.ts')
+  return initialize(parsed, target, FYRQO_VERSION, args.includes('--dry-run'))
+}
+
+async function answers(input: string[], interactive: boolean, root?: string) {
+  const supplied = argumentsOf(input)
+  if (typeof supplied === 'string') throw new Error(supplied)
+  if (root && supplied.name) throw new Error('Use --root to select the project directory')
+  const given = root ? [root, ...input] : input
   if (interactive) {
     const { createInterface } = await import('node:readline/promises')
     const rl = createInterface({ input: process.stdin, output: process.stdout })
     try {
-      args = await askMissing(given, (q) => rl.question(q))
+      return await askMissing(given, (q) => rl.question(q))
     } finally {
       rl.close()
     }
   }
-  const parsed = parseArgs(args)
-  if (typeof parsed === 'string') {
-    console.error(parsed)
-    process.exit(1)
-  }
-  const target = resolve(parsed.name)
-  if (existsSync(target) && readdirSync(target).length > 0) {
-    console.error(`${target} is not empty.`)
-    process.exit(1)
-  }
-  scaffold(parsed, target, FYRQO_VERSION)
-  console.log(`
-  Created ${basename(target)}: ${parsed.backend === 'rust' ? 'Rust' : 'TS'} backend, ${parsed.adapter} adapter.
+  return given
+}
 
-  cd ${parsed.name}
-  bun install
-  bun run dev${parsed.backend === 'rust' ? '       # TS in dev, with server/ as a native addon (needs cargo)\n  bun run build     # one native binary in dist/server' : ''}
-`)
+if (import.meta.main) {
+  try {
+    const args = process.argv.slice(2)
+    if (args.includes('--help') || args.includes('-h'))
+      console.log(
+        'bun create fyrqo [directory] [--kind ' +
+          kinds.join('|') +
+          '] [--adapter ' +
+          adapters.join('|') +
+          '] [--backend ts|rust] [--include paths] [--exclude paths] [--dry-run] [--yes]',
+      )
+    else await setup(args)
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
 }
