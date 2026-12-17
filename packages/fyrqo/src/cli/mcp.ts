@@ -4,8 +4,7 @@ import { createInterface } from 'node:readline'
 import { describe, entries } from '#config'
 import { isRecord } from '#config/guards'
 import { projectCheck, projectRoutes } from './check.ts'
-import { loadConfig } from './config.ts'
-import { generateRoute } from './project.ts'
+import { generateRoute, projectTarget } from './project.ts'
 import { configSpec } from './schema.ts'
 
 class ToolError extends Error {}
@@ -48,6 +47,10 @@ function search(query: string) {
 }
 
 const field = { type: 'string', minLength: 1 }
+const service = {
+  ...field,
+  description: 'Required for projects with services. Use routes to find names.',
+}
 const tool = (
   name: string,
   description: string,
@@ -67,11 +70,11 @@ const tools = [
   tool('check', 'Check project conventions and list islands', {
     files: { type: 'array', items: field },
   }),
-  tool('size', 'Read the last production build sizes in bytes', { route: field }),
+  tool('size', 'Read the last production build sizes in bytes', { route: field, service }),
   tool(
     'create_route',
     'Create a new file in the configured routes directory. Never overwrites.',
-    { id: field, kind: { enum: ['page', 'layout', 'server', 'error', '404'] } },
+    { id: field, service, kind: { enum: ['page', 'layout', 'server', 'error', '404'] } },
     ['id', 'kind'],
   ),
 ]
@@ -109,7 +112,9 @@ async function call(root: string, version: string, name: unknown, args: unknown)
     case 'routes':
       return projectRoutes(root, arg('path'))
     case 'create_route':
-      return { file: await generateRoute(root, arg('kind'), arg('id'), false) }
+      return {
+        file: await generateRoute(root, arg('kind'), arg('id'), false, arg('service') || undefined),
+      }
     case 'check': {
       const files: unknown = args.files
       if (
@@ -120,7 +125,7 @@ async function call(root: string, version: string, name: unknown, args: unknown)
       return projectCheck(root, version, files)
     }
     case 'size': {
-      const config = await loadConfig(root, 'dev')
+      const config = await projectTarget(root, arg('service') || undefined)
       const file = join(config.workDir, 'sizes.json')
       if (!existsSync(file)) throw new ToolError('Run fyrqo build first')
       const report: unknown = JSON.parse(readFileSync(file, 'utf8'))

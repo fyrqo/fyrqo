@@ -473,21 +473,22 @@ export function Profile() {
 test('Show tracks writes to sibling signals immediately after opening', async () => {
   const { el } = await mount(
     `import { Show, signal, computed } from 'fyrqo'
-export function Team() {
-  const account = signal(false), member = signal(true), paid = signal(0), entries = signal<number[]>([])
-  const amount = computed(() => paid.value + ' MAV'), count = computed(() => entries.value.length)
+export function Measurements() {
+  const visible = signal(false), enabled = signal(true), length = signal(0), samples = signal<number[]>([])
+  const label = computed(() => length.value + ' cm'), count = computed(() => samples.value.length)
   function open() {
-    account.value = true
-    paid.value = 240.5
-    entries.value = [1,2,3,4]
+    visible.value = true
+    length.value = 12.5
+    samples.value = [1,2,3,4]
   }
-  return <div><button onClick={open}>Open</button><Show when={account.value && member.value}>
-    <pm-stat value={amount.value}>{count.value}</pm-stat>
+  return <div><button onClick={open}>Open</button><Show when={visible.value && enabled.value}>
+    <x-readout value={label.value}>{count.value}</x-readout>
   </Show></div>
 }`,
-    'Team',
+    'Measurements',
   )
   click(el.querySelector('button'))
-  expect(el.querySelector('pm-stat')?.textContent).toBe('4')
-  expect(el.querySelector('pm-stat')).toHaveProperty('value', '240.5 MAV')
+  const readout = el.querySelector('x-readout')
+  expect(readout?.textContent).toBe('4')
+  expect(readout).toHaveProperty('value', '12.5 cm')
 })

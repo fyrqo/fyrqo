@@ -3,17 +3,48 @@ import { join, relative } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { compile, routeFileId, routeIdIssues } from '#compiler'
 import { scanRoutes } from '#router/scan'
-import { loadConfig } from './config.ts'
+import type { ResolvedConfig } from './config.ts'
 import { doctor, type Finding } from './doctor.ts'
 import { checkPortable } from './rust.ts'
+import { loadServices } from './service-run.ts'
+
+async function targets(root: string) {
+  const { app, services } = await loadServices(root, 'dev')
+  return services.length ? services : [app]
+}
+
+interface IslandFile {
+  file: string
+  names: string[]
+}
 
 /** Use route ids and island detection from the compiler without writing a build. */
 export async function projectCheck(root: string, version: string, files?: string[]) {
   const issues: Finding[] = await doctor(root, version, { bun: Bun.version, redact: true })
-  const islands: { file: string; names: string[] }[] = []
+  const islands: IslandFile[] = []
   const result = { issues, islands }
   if (issues.some((i) => i.level === 'error')) return result
-  const config = await loadConfig(root, 'dev')
+  try {
+    for (const config of await targets(root)) {
+      await checkTarget(root, config, issues, islands, files)
+    }
+  } catch {
+    issues.push({
+      level: 'error',
+      message: 'Could not check the project configuration',
+      fix: 'Run fyrqo doctor and check the service entries locally',
+    })
+  }
+  return result
+}
+
+async function checkTarget(
+  root: string,
+  config: ResolvedConfig,
+  issues: Finding[],
+  islands: IslandFile[],
+  files?: string[],
+) {
   try {
     await scanRoutes(config.routesDir, { apiBase: config.api.base, routes: config.backend.routes })
   } catch (e) {
@@ -64,12 +95,18 @@ export async function projectCheck(root: string, version: string, files?: string
       message: 'Server code is not portable to Rust',
       fix: 'Run fyrqo build for compiler diagnostics',
     })
-  return result
 }
 
 /** List the app's routes without evaluating the route modules. */
 export async function projectRoutes(root: string, path?: string) {
-  const config = await loadConfig(root, 'dev')
+  const routes = []
+  for (const config of await targets(root)) {
+    routes.push(...(await targetRoutes(root, config, path)))
+  }
+  return routes
+}
+
+async function targetRoutes(root: string, config: ResolvedConfig, path?: string) {
   const scan = await scanRoutes(config.routesDir, {
     apiBase: config.api.base,
     routes: config.backend.routes,
@@ -78,6 +115,7 @@ export async function projectRoutes(root: string, path?: string) {
   return scan.routes
     .filter((r) => !path || r.id === path || r.pattern === path)
     .map((r) => ({
+      ...(config.service ? { service: config.service.name } : {}),
       id: r.id,
       pattern: r.pattern,
       page: r.page && local(r.page),
