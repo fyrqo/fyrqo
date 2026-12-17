@@ -28,3 +28,9 @@ test('the CI run Release waits on uses Linux runners only, so a macOS or Windows
   expect(platforms).toContain('macos-latest')
   expect(platforms).toContain('windows-latest')
 })
+
+test('release attachments consume the Changesets v2 package list and fail on missing output', () => {
+  const workflow = readFileSync(join(dir, 'release.yml'), 'utf8')
+  expect(workflow).toContain('steps.changesets.outputs.published-packages')
+  expect(workflow).toContain('jq -er')
+})

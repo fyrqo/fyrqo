@@ -113,9 +113,11 @@ jobs:
         if: steps.changesets.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PUBLISHED: ${{ steps.changesets.outputs.publishedPackages }}
+          PUBLISHED: ${{ steps.changesets.outputs.published-packages }}
         run: |
-          echo "$PUBLISHED" | jq -r '.[] | "\(.name) \(.version)"' | while read -r name version; do
+          set -o pipefail
+          : "${PUBLISHED:?Missing Changesets package list}"
+          echo "$PUBLISHED" | jq -er '.[] | "\(.name) \(.version)"' | while read -r name version; do
             file="$(echo "$name" | tr -d '@' | tr '/' '-')-$version"
             assets=(".publish/tarballs/$file.tgz" ".publish/sbom/$file.cdx.json")
             if [ "$name" = fyrqo ]; then assets+=(.publish/sbom/*-"$version".crate.cdx.json); fi
