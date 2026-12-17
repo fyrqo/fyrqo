@@ -395,7 +395,7 @@ describe('the secret scan', () => {
     expect(message).toContain(
       '✖ The value of STRIPE_KEY, a server variable, is in the browser build: _fyrqo/a.js',
     )
-    expect(message).toContain('`env.scan: false` turns this check off.')
+    expect(message).toContain('If a credential matches public text')
     for (const { value } of list) expect(message).not.toContain(value)
   })
 

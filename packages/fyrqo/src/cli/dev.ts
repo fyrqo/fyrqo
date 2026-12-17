@@ -5,8 +5,7 @@ import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
 import { isUpgraded, profileOf, profileResponse, serveStatic } from '#serve'
 import { bunFiles, bunMemory, bunProfiler, bunUpgrader, bunWebSocket } from '#serve/bun'
-import type { ClientManifest } from '#server'
-import { build } from './build.ts'
+import { BoundaryError, type BuildResult, build } from './build.ts'
 import {
   type ConfigOverrides,
   type DevPlatform,
@@ -142,6 +141,12 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   let buildError: string | null = null
   let generation = 0
   let activeBuild: string | undefined
+  let retired: string | undefined
+  let styles: BuildResult['devStyles']
+  let swaps = 0
+  let reuse:
+    | { browser: NonNullable<BuildResult['browser']>; dir: string; inputs: string[] }
+    | undefined
   /** What the last good build read: files outside the watched folders get watchers of their own. */
   let inputs: string[] = []
   // Each dev server builds into its own folder, so several can run side by side with `fyrqo build`.
@@ -153,7 +158,9 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const fail = (e: unknown): string => {
     const message = e instanceof Error ? e.message : String(e)
     console.error(`\x1b[31m✗\x1b[0m ${say}${message}`)
-    return message
+    return e instanceof BoundaryError
+      ? 'Browser output blocked. See the server terminal for details.'
+      : message
   }
 
   // The adapter's platform (Cloudflare: local KV, D1, R2… through wrangler). One per dev server,
@@ -236,13 +243,15 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     }
   }
 
-  const rebuild = async (): Promise<void> => {
+  const rebuild = async (serverEdit = false): Promise<void> => {
     const started = performance.now()
+    console.log(`${say}building…`)
     await rebuildAddon()
     const outDir = join(session, String(++generation))
     try {
       const result = await build(config, {
         dev: true,
+        ...(serverEdit && reuse ? { reuse } : {}),
         outDir,
         images,
         ...(addon ? { addon } : {}),
@@ -250,9 +259,10 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       const { createApp } = (await import(join(outDir, 'server', 'app.js'))) as {
         createApp: (manifest: unknown, options: unknown) => Handler
       }
-      const { manifest } = (await import(join(outDir, 'server', 'manifest.js'))) as {
-        manifest: unknown
-      }
+      const manifest = result.devStyles?.manifest
+      if (!manifest) throw new Error('Missing dev manifest')
+      const invalid = rustError ?? (await checkPortable(config, process.env, true))
+      if (invalid) throw new Error(invalid)
       const devOptions = {
         ...config.app,
         builtins: result.builtins,
@@ -260,30 +270,43 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         head: result.head + devClient(),
       }
       // The dev client is in `head`, so a CSP asked for in dev lists its hash too.
-      devHeaders = await resolveHeaderRules(config, manifest as ClientManifest, devOptions, 'dev')
-      const next = createApp(manifest, { ...devOptions, headers: devHeaders })
+      const headers = await resolveHeaderRules(config, manifest, devOptions, 'dev')
+      const next = createApp(manifest, { ...devOptions, headers })
       // `onStop` of the last build's plugins and hooks, then `onStart` of this one's (RFC 0031 §5): one copy runs.
       await handler?.stop?.()
-      handler = next
-      await next.start?.(process.env)
+      try {
+        await next.start?.(process.env)
+      } catch (error) {
+        await handler?.start?.(process.env)
+        throw error
+      }
       // Jobs (`src/jobs`): this build's runner takes over from the last one's (a memory queue starts empty).
       await jobsRunner?.stop(0)
       await firstPlatform
-      jobsRunner = handler.jobs?.start(platform?.platform ?? { env: {} })
-      const previous = activeBuild
+      jobsRunner = next.jobs?.start(platform?.platform ?? { env: {} })
+      // Commit the handler and its assets together. Keep one generation for pages already sent.
+      const expired = retired
+      retired = activeBuild
+      handler = next
+      devHeaders = headers
       activeBuild = outDir
       clientDir = result.clientDir
-      if (previous) rmSync(previous, { recursive: true, force: true })
+      reuse = result.browser
+        ? { browser: result.browser, dir: clientDir, inputs: result.clientInputs }
+        : undefined
+      styles = result.devStyles
+      swaps = 0
       inputs = result.inputs
-      buildError = rustError ?? (await checkPortable(config, process.env, true))
+      buildError = null
+      if (expired) rmSync(expired, { recursive: true, force: true })
       options.onBuilt?.()
-      if (buildError) fail(buildError)
-      else
-        console.log(`\x1b[32m✓\x1b[0m ${say}built in ${Math.round(performance.now() - started)} ms`)
+      console.log(`\x1b[32m✓\x1b[0m ${say}built in ${Math.round(performance.now() - started)} ms`)
     } catch (e) {
       buildError = fail(e)
     } finally {
       releaseBuildModules(outDir)
+      // Bun retains the backing storage of discarded bundles until a collection.
+      if (generation % 16 === 0) Bun.gc(false)
       if (activeBuild !== outDir) rmSync(outDir, { recursive: true, force: true })
     }
   }
@@ -337,7 +360,9 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         })
       }
       if (url.pathname === RELOAD_PATH) {
-        return srv.upgrade(request, { data: { reload: topic } })
+        return srv.upgrade(request, {
+          data: { reload: topic, ...(buildError ? { error: buildError } : {}) },
+        })
           ? undefined
           : new Response('Expected WebSocket', { status: 400 })
       }
@@ -353,12 +378,17 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         immutablePrefix: config.assetsPrefix,
         ...(devHeaders ? { headers: devHeaders } : {}),
       }
+      const prior = retired
       const file =
         (clientDir ? await serveStatic(request, { dir: clientDir, ...files }, bunFiles) : null) ??
+        (prior && url.pathname.startsWith(config.assetsPrefix)
+          ? await serveStatic(request, { dir: join(prior, 'client'), ...files }, bunFiles)
+          : null) ??
         (await serveStatic(request, { dir: config.publicDir, ...files }, bunFiles))
       if (file) return file
-      if (buildError) {
-        const page = (request.headers.get('accept') ?? '').includes('text/html')
+      const page = (request.headers.get('accept') ?? '').includes('text/html')
+      // Keep prior pages available for the overlay. API requests must never silently run stale code.
+      if (buildError && !(handler && page && request.method === 'GET')) {
         return page
           ? new Response(
               `<!doctype html><meta charset="utf-8"><title>Build error</title>${config.app.head ?? ''}<body style="background:#100c0a">${devClient(buildError)}`,
@@ -435,7 +465,41 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         // The adapter (or its options) may have changed.
         restartPlatform()
       }
-      await rebuild()
+      const current = styles
+      if (
+        kind === 'css' &&
+        !buildError &&
+        current &&
+        swaps < 64 &&
+        files.every((f) => f && current.files.includes(f))
+      ) {
+        const start = performance.now()
+        try {
+          const sheet = await current.refresh()
+          if (sheet.css) current.manifest.css = sheet.css
+          else delete current.manifest.css
+          current.manifest.fonts = sheet.fonts
+          inputs.push(...sheet.inputs.filter((f) => !inputs.includes(f)))
+          swaps++
+          console.log(`${say}CSS updated in ${Math.round(performance.now() - start)} ms`)
+        } catch (e) {
+          buildError = fail(e)
+        }
+      } else {
+        const browser = reuse
+        const serverEdit =
+          !buildError &&
+          kind === 'update' &&
+          browser !== undefined &&
+          files.every(
+            (file) =>
+              file !== null &&
+              /\.tsx?$/.test(file) &&
+              inputs.includes(file) &&
+              !browser.inputs.includes(file),
+          )
+        await rebuild(serverEdit)
+      }
       watchInputs()
       app.publish(
         JSON.stringify(buildError ? { type: 'error', message: buildError } : { type: kind }),
@@ -482,7 +546,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
 }
 
 /** The data of a dev server's WebSocket: a page's live updates (`reload`, its topic) or a channel's socket. */
-export type DevSocket = { fyrqo?: unknown; reload?: string } | undefined
+export type DevSocket = { fyrqo?: unknown; reload?: string; error?: string } | undefined
 
 /** Serves dev apps on one port: `pick` chooses the app of each request (and the request it gets). */
 export function serveDev(
@@ -505,8 +569,10 @@ export function serveDev(
         },
         websocket: {
           open(ws) {
-            if (ws.data?.reload !== undefined) ws.subscribe(ws.data.reload)
-            else if (ws.data) bunWebSocket.open(ws)
+            if (ws.data?.reload !== undefined) {
+              ws.subscribe(ws.data.reload)
+              if (ws.data.error) ws.send(JSON.stringify({ type: 'error', message: ws.data.error }))
+            } else if (ws.data) bunWebSocket.open(ws)
           },
           message(ws, message) {
             if (ws.data?.reload === undefined && ws.data) bunWebSocket.message(ws, message)

@@ -680,9 +680,15 @@ shared.go = (href, options) => go(href, options)
 
 /* ---------------------------------------------------------------- events */
 
-function linkTarget(e: Pick<Event, 'target'>): URL | null {
-  const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
-  if (!a || a.closest('[data-reload]') || a.hasAttribute('download')) return null
+function linkTarget(e: Event | Element): URL | null {
+  // Composed clicks originate inside the shadow root. A host can still opt out.
+  let a: HTMLAnchorElement | undefined
+  for (const node of e instanceof Element ? [e] : e.composedPath()) {
+    if (!(node instanceof Element)) continue
+    if (node.hasAttribute('data-reload')) return null
+    if (!a && node instanceof HTMLAnchorElement && node.hasAttribute('href')) a = node
+  }
+  if (!a || a.hasAttribute('download')) return null
   if (a.target && a.target !== '_self') return null
   const url = new URL(a.href, location.href)
   if (url.origin !== location.origin) return null
@@ -900,7 +906,7 @@ if (config.prefetch !== 'none' && !saveData) {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue
         io.unobserve(entry.target)
-        const url = linkTarget({ target: entry.target })
+        const url = entry.target.closest('[data-reload]') ? null : linkTarget(entry.target)
         if (url && keyOf(url) !== keyOf(current)) prefetch(url)
       }
     })

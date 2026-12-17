@@ -64,7 +64,7 @@
     "e2e": {"about":"the browser, adapter and runtime tests and their fixture apps","modules":36,"files":73},
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":89},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":95},
-    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":8},
+    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":9},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":6,"files":26}
   },
@@ -527,6 +527,7 @@
   "files": {
     ".cargo/config.toml": {"module":".cargo"},
     ".changeset/config.json": {"module":".changeset"},
+    ".changeset/fast-dev.md": {"module":".changeset"},
     ".editorconfig": {"module":". (not tested)"},
     ".github/CODEOWNERS": {"module":".github"},
     ".github/ISSUE_TEMPLATE/bug.yml": {"module":".github/ISSUE_TEMPLATE"},
@@ -1143,7 +1144,7 @@
     "packages/fyrqo/src/cli/data-types.ts": {"module":"packages/fyrqo/src/cli"},
     "packages/fyrqo/src/cli/dev-client.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/package.json","packages/fyrqo/src/config/keys.ts","packages/fyrqo/src/config/text.ts"]},
     "packages/fyrqo/src/cli/dev-services.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/dev.ts","packages/fyrqo/src/cli/listen.ts","packages/fyrqo/src/cli/service-run.ts","packages/fyrqo/src/cli/services.ts","packages/fyrqo/src/config/defaults/services.ts"],"types":["packages/fyrqo/src/cli/config.ts"]},
-    "packages/fyrqo/src/cli/dev.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/build.ts","packages/fyrqo/src/cli/config.ts","packages/fyrqo/src/cli/crates.ts","packages/fyrqo/src/cli/dev-client.ts","packages/fyrqo/src/cli/headers.ts","packages/fyrqo/src/cli/images/index.ts","packages/fyrqo/src/cli/listen.ts","packages/fyrqo/src/cli/rust.ts","packages/fyrqo/src/cli/sessions.ts","packages/fyrqo/src/config/defaults.ts","packages/fyrqo/src/serve/hosts/bun.ts","packages/fyrqo/src/serve/index.ts"],"lazy":["packages/fyrqo/src/cli/dev-services.ts","packages/fyrqo/src/config/headers.ts","packages/fyrqo/src/dom/morph.ts","packages/fyrqo/src/jobs/index.ts","packages/fyrqo/src/server/index.ts"]},
+    "packages/fyrqo/src/cli/dev.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/build.ts","packages/fyrqo/src/cli/config.ts","packages/fyrqo/src/cli/crates.ts","packages/fyrqo/src/cli/dev-client.ts","packages/fyrqo/src/cli/headers.ts","packages/fyrqo/src/cli/images/index.ts","packages/fyrqo/src/cli/listen.ts","packages/fyrqo/src/cli/rust.ts","packages/fyrqo/src/cli/sessions.ts","packages/fyrqo/src/config/defaults.ts","packages/fyrqo/src/serve/hosts/bun.ts","packages/fyrqo/src/serve/index.ts"],"lazy":["packages/fyrqo/src/cli/dev-services.ts","packages/fyrqo/src/config/headers.ts","packages/fyrqo/src/dom/morph.ts","packages/fyrqo/src/jobs/index.ts"]},
     "packages/fyrqo/src/cli/doctor.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/builtins.ts","packages/fyrqo/src/cli/config.ts","packages/fyrqo/src/cli/crates.ts","packages/fyrqo/src/config/headers.ts","packages/fyrqo/src/config/paths.ts"]},
     "packages/fyrqo/src/cli/env.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/app-types.ts","packages/fyrqo/src/config/all-defaults.ts"],"lazy":["packages/fyrqo/src/compiler/index.ts"]},
     "packages/fyrqo/src/cli/fmt.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/package.json","packages/fyrqo/src/fmt/index.ts"]},

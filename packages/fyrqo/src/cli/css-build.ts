@@ -80,7 +80,7 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
     const css: Css = small
       ? { inline: text }
       : { href: `/${relative(input.clientDir, file).split('\\').join('/')}` }
-    return { css, text, bytes: brotli(text) }
+    return { css, text, bytes: input.dev ? 0 : brotli(text) }
   }
   if (!plan) {
     const one = await sheet(input.files, [])
