@@ -39,6 +39,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   CDN_PURGE_CLOUDFLARE: fixed("Cloudflare's purge-by-tag API (`app.cdn`)."),
   CDN_PURGE_VERCEL: fixed("Vercel's invalidate-by-tag API (`app.cdn`)."),
   CDN_PURGE_NETLIFY: fixed("Netlify's purge API (`app.cdn`)."),
+  BUILD_REPORT: option('`fyrqo build --report summary|routes|files`'),
   TEST_START_TIMEOUT: option("`loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test`"),
   TEST_HOOKS_PATH: fixed(
     "Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it.",

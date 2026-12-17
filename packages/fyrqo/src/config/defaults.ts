@@ -68,6 +68,9 @@ export const ENV_HOST = 'HOST'
 export const ENV_TLS_CERT = 'FYRQO_TLS_CERT'
 export const ENV_TLS_KEY = 'FYRQO_TLS_KEY'
 
+/** Default CLI build output. */
+export const BUILD_REPORT = 'routes'
+
 // Servers
 /** Dev server port: "FYRQ" on a phone keypad. Preview uses the next one. */
 export const DEV_PORT = 3977

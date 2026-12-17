@@ -250,7 +250,7 @@ export function writeSizes(
   direct: ReadonlyMap<string, readonly string[]>,
   sizes: readonly { file: string; brotli: number }[],
   budgetKB: number,
-): void {
+) {
   const bytes = new Map(sizes.map((s) => [`/${s.file.split('\\').join('/')}`, s.brotli]))
   const entries = new Set(Object.values(manifest.islands))
   if (manifest.router) entries.add(manifest.router)
@@ -276,4 +276,5 @@ export function writeSizes(
       brotli: sizes.reduce((sum, s) => sum + s.brotli, 0),
     }),
   )
+  return routes
 }

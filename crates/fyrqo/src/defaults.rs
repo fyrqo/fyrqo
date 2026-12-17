@@ -22,6 +22,7 @@ pub const BROTLI_QUALITY: u64 = 5;
 pub const BROTLI_QUALITY_STATIC: u64 = 11;
 pub const BUDGET_CLIENT_JS: u64 = 30;
 pub const BUDGET_CSS: u64 = 20;
+pub const BUILD_REPORT: &str = "routes";
 pub const CACHE_BUILTIN: &str = "no-cache";
 pub const CACHE_IMMUTABLE: &str = "public, max-age=31536000, immutable";
 pub const CACHE_KV_PREFIX: &str = "cache:";

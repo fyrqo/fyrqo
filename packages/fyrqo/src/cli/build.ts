@@ -12,7 +12,6 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { brotliCompressSync } from 'node:zlib'
 import type { BuildConfig, BuildMetafile, BunPlugin } from 'bun'
 import type { DevTransforms } from '#compiler'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
@@ -52,6 +51,7 @@ import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from './boundary.ts'
 import { serverEntryBuiltins } from './builtins.ts'
 import { syncClients } from './clients.ts'
+import { compressedSizes } from './compressed-size.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
 import {
   ADDON_FILE,
@@ -187,6 +187,7 @@ interface BrowserBuild {
 }
 
 export interface BuildOptions {
+  progress?: (phase: string) => void
   /** The live server imports app.js directly and includes this script in its head and CSP. */
   devClient?: string
   packages?: DevPackages
@@ -206,6 +207,7 @@ export interface BuildOptions {
 }
 
 export interface BuildResult {
+  routeSizes?: ReturnType<typeof writeSizes>
   browser?: BrowserBuild
   clientDir: string
   serverEntry: string
@@ -232,8 +234,6 @@ export interface BuildResult {
   /** The files the browser build bundled or inlined (absolute paths): what the SBOM marks as client code. */
   clientInputs: string[]
 }
-
-const brotli = (data: Uint8Array | string): number => brotliCompressSync(data).byteLength
 
 /** Stops a build that breaks the line between server and browser code, leaving no browser files behind. */
 function refuse(clientDir: string, message: string): never {
@@ -707,6 +707,7 @@ export async function build(
   const imageOptions = images.renderOptions(images.publicSources())
   const imageDefine = { __FYRQO_IMAGES__: JSON.stringify(imageOptions) }
 
+  options.progress?.('bundling server modules')
   // 1. Server bundle. Compiling it also discovers islands and imported CSS.
   const islands = new Map<string, string>()
   const cssFiles: string[] = []
@@ -779,9 +780,11 @@ export async function build(
     routeScan.routes.every((r) => !r.page && !r.error && !r.notFound)
   if (apiOnly) islands.clear()
 
+  options.progress?.('bundling browser modules')
   // 2. Client islands: one entry per island module, shared chunks split out.
   const manifestIslands: Record<string, string> = {}
   const sizes: BuildResult['sizes'] = []
+  const compressed = dev ? undefined : compressedSizes(config.workDir)
   // The client router shares chunks (and so signals and stores) with the islands.
   const nav = apiOnly ? undefined : config.app.navigation
   const routerEntry = nav && nav !== 'document' ? join(genDir, 'fyrqo-router.js') : null
@@ -962,7 +965,8 @@ export async function build(
             : [],
         ),
       )
-    if (!dev)
+    if (compressed) {
+      options.progress?.('measuring compressed JavaScript')
       for (const o of client.outputs) {
         if (!o.path.endsWith('.js')) continue
         // The router's rewritten imports change its bytes after bundling.
@@ -971,9 +975,10 @@ export async function build(
         sizes.push({
           file: relative(clientDir, moved ?? o.path),
           bytes: bytes.byteLength,
-          brotli: brotli(bytes),
+          brotli: compressed.size(bytes),
         })
       }
+    }
     // Bun named the router's folder after its source (the generated entries in the work folder): remove what is
     // left of it under the assets, and the parents that emptied.
     const mirrored = relative(config.root, genDir)
@@ -1011,6 +1016,7 @@ export async function build(
   const beforePaint = painted.map((p) => p.code)
   if (loader) clientInputs.add(Bun.resolveSync('#dom/loader', here))
 
+  options.progress?.('building styles and manifests')
   // 4. CSS: src/app.css plus every CSS file imported by components, in import order: one sheet, or with
   // `css.split` a shared one and one per route (the dev server keeps one).
   // In import order, the same on every build (not as the bundler happened to load the files).
@@ -1022,6 +1028,7 @@ export async function build(
   let styles: Styles
   try {
     styles = await buildStyles({
+      ...(compressed ? { measure: compressed.size } : {}),
       config,
       dev,
       clientDir,
@@ -1171,9 +1178,10 @@ export async function build(
         declared: security.scripts,
       })
     : undefined
+  let routeSizes: BuildResult['routeSizes']
   if (inventory) {
     writeInventory(outDir, inventory)
-    writeSizes(
+    routeSizes = writeSizes(
       config.workDir,
       inventory,
       manifest,
@@ -1212,6 +1220,7 @@ export async function build(
   ]
   if (!live) writeHost(config, serverDir, manifest, appOptions, immutablePrefix, fileHeaders)
 
+  options.progress?.('writing public assets')
   // 9. Public files, then the plugins' own (their build steps).
   // The dev server already serves public/ directly. Avoid cloning its contents on every save.
   if (!dev && existsSync(config.publicDir)) cpSync(config.publicDir, clientDir, { recursive: true })
@@ -1230,8 +1239,10 @@ export async function build(
     }
   }
 
+  compressed?.save()
   return {
     clientDir,
+    ...(routeSizes ? { routeSizes } : {}),
     ...(browser ? { browser } : {}),
     serverEntry: join(serverDir, live ? 'app.js' : 'entry.js'),
     ...(dev
@@ -1337,13 +1348,15 @@ export function checkBudgets(
   config: ResolvedConfig,
   result: BuildResult,
   log: (m: string) => void,
+  files = false,
 ): void {
   const kb = (n: number): string => `${(n / 1024).toFixed(2)} KB`
   const totalBrotli = result.sizes.reduce((sum, s) => sum + s.brotli, 0)
-  log('client JS (brotli):')
+  if (files) log('client JS (brotli):')
   if (result.sizes.length === 0) log('  none: every page ships 0 KB of JavaScript')
-  for (const s of result.sizes) log(`  ${s.file.padEnd(56)} ${kb(s.brotli).padStart(10)}`)
-  log(`  ${'total'.padEnd(56)} ${kb(totalBrotli).padStart(10)}`)
+  if (files)
+    for (const s of result.sizes) log(`  ${s.file.padEnd(56)} ${kb(s.brotli).padStart(10)}`)
+  log(`client JS (brotli): ${kb(totalBrotli)} · files ${result.sizes.length}`)
   log(`css (brotli): ${kb(result.cssBytes)}`)
   const errors: string[] = []
   if (totalBrotli > config.budgets.clientJs * 1024)

@@ -16,6 +16,7 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
+import type { RenderReport } from '#adapters/utils/report'
 import { inlineEnvSource, localize } from '#compiler'
 import { compileRustApp, PortableError } from '#compiler/rust'
 import { ENV_WORK_DIR } from '#config/defaults'
@@ -277,6 +278,7 @@ export async function buildRust(
   config: ResolvedConfig,
   log: (message: string) => void,
   features: readonly string[] = [],
+  report?: RenderReport,
 ): Promise<RustBuild> {
   const dir = await writeRustCrate(config, log, process.env, features)
   const { targetDir, jobs, release, binary } = config.rust
@@ -300,6 +302,7 @@ export async function buildRust(
           join(config.outDir, 'client'),
           log,
           { binary: out, outDir: config.outDir },
+          report,
         )
   return { binary: out, prerendered, manifest: join(dir, 'Cargo.toml') }
 }

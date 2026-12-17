@@ -49,6 +49,27 @@ test('distinct routes build', async () => {
     expect(existsSync(join(ctx.outDir, 'static', f))).toBe(true)
 })
 
+test('the static report counts the written body once per file, including the fallback and GET endpoints', async () => {
+  const ctx = app(`[
+    {id:'/', pattern:'/', layouts:[],page:{}},
+    {id:'/feed.json', pattern:'/feed.json', layouts:[],endpoint:{GET(){}}}
+  ]`)
+  const lines: string[] = []
+  await staticAdapter().build({
+    ...ctx,
+    log: () => {},
+    report: {
+      detail: true,
+      rendered(path, page, body) {
+        if (typeof body === 'number' || typeof body === 'string')
+          throw new Error('expected written bytes')
+        lines.push(`${page ? 'html' : 'api'} ${path} ${body.byteLength}`)
+      },
+    },
+  })
+  expect(lines).toEqual(['html / 1', 'api /feed.json 10', 'html 404.html 14'])
+})
+
 test('domain-based locales: every host’s pages, and a sitemap of them', async () => {
   const ctx = app(`[{ id: '/pricing', pattern: '/pricing', layouts: [], page: {} }]`)
   const i18n = {

@@ -65,7 +65,27 @@ test('the Rust build prerenders the same pages, dynamic entries included', async
     const client = join(dir, 'client')
     mkdirSync(client)
     const native = runtime === 'rust' ? { binary: fakeBinary(dir), outDir: dir } : undefined
-    const written = await prerenderPages(entry(dir, routes), client, () => {}, native)
+    const seen: string[] = []
+    const written = await prerenderPages(entry(dir, routes), client, () => {}, native, {
+      detail: true,
+      rendered(path, page, body, seed) {
+        const size =
+          typeof body === 'number'
+            ? body
+            : typeof body === 'string'
+              ? Buffer.byteLength(body)
+              : body.byteLength
+        expect(size).toBeGreaterThan(0)
+        seen.push(`${seed ? 'cache' : page ? 'html' : 'api'} ${path}`)
+      },
+    })
+    expect(seen.sort()).toEqual([
+      'api /feed.json',
+      'cache /news',
+      'html /',
+      'html /titles/a',
+      'html /titles/b',
+    ])
     expect(written).toEqual(['/', '/titles/a', '/titles/b'])
     // A GET endpoint is written as it is; a page with `revalidate` is not a file: its copy starts the cache.
     expect(existsSync(join(client, 'feed.json'))).toBe(true)

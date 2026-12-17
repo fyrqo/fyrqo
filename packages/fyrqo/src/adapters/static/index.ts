@@ -4,10 +4,10 @@ import {
   checkOutputFiles,
   type HeadersContext,
   type NativeRenderJob,
-  renderNative,
   writeHeaders,
 } from '#adapters/utils'
 import { outputFolder, renderPath } from '#adapters/utils/paths'
+import { type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { PRERENDER_HEADER } from '#config/defaults'
 import type { TrailingSlash } from '#config/paths'
 import { prefixRoot, sitemap, staticPages } from '#i18n/static'
@@ -27,6 +27,7 @@ export interface StaticAdapterOptions {
 }
 
 interface ContextLike extends HeadersContext {
+  report?: RenderReport
   trailingSlash?: TrailingSlash
   outDir: string
   clientDir: string
@@ -39,6 +40,7 @@ interface ContextLike extends HeadersContext {
 }
 
 interface Job extends NativeRenderJob {
+  pattern?: string
   /** What the file comes from, for build errors: a route, an extra path, the 404 page. */
   owner: string
 }
@@ -135,6 +137,43 @@ export function notWritten(routes: readonly RouteDef[]): { route: string; why: s
   return out
 }
 
+async function renderFiles(
+  ctx: ContextLike,
+  out: string,
+  all: Job[],
+  handler: ServerEntry['handler'],
+  origin: string,
+) {
+  ctx.log(`rendering ${all.length} static files`)
+  if (ctx.rust) await renderNativeFiles(ctx.rust.binary, ctx.outDir, out, all, ctx.report)
+  else
+    for (const job of all) {
+      const res = await handler(
+        new Request(job.path.startsWith('http') ? job.path : origin + job.path, {
+          // Files must be complete: wait for streamed (Suspense) content too.
+          headers: {
+            accept: job.page ? 'text/html' : '*/*',
+            [PRERENDER_HEADER]: '1',
+            ...job.headers,
+          },
+        }),
+      )
+      if (res.status !== 200 && !job.anyStatus)
+        throw new Error(`Prerender ${job.path} returned ${res.status}`)
+      const file = join(out, job.file)
+      mkdirSync(dirname(file), { recursive: true })
+      const body = new Uint8Array(await res.arrayBuffer())
+      writeFileSync(file, body)
+      ctx.report?.rendered(
+        job.anyStatus ? '404.html' : job.path,
+        job.page,
+        body,
+        false,
+        job.pattern,
+      )
+    }
+}
+
 /** Prerenders every page (and static GET endpoints) to files that any static host can serve. */
 export function staticAdapter(options: StaticAdapterOptions = {}): {
   name: string
@@ -156,7 +195,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       const i18n = app?.i18n
       const origin = options.origin ?? 'http://localhost'
 
-      const jobs: { path: string; isPage: boolean; owner: string }[] = []
+      const jobs: { path: string; isPage: boolean; owner: string; pattern: string }[] = []
       for (const route of routes) {
         const dynamic = route.pattern.includes('[')
         const owner = route.pattern
@@ -164,15 +203,15 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         const mod = route.page ?? (route.endpoint?.GET ? route.endpoint : undefined)
         if (!mod) continue
         const entries = prerenderEntries(mod.prerender)
-        if (!dynamic) jobs.push({ path: route.pattern, isPage, owner })
+        if (!dynamic) jobs.push({ path: route.pattern, isPage, owner, pattern: owner })
         else if (entries)
           for (const params of await entries()) {
             const path = buildPath(route.pattern, params)
-            jobs.push({ path, isPage, owner: `${owner} (${path})` })
+            jobs.push({ path, isPage, pattern: owner, owner: `${owner} (${path})` })
           }
       }
       for (const path of options.paths ?? [])
-        jobs.push({ path, isPage: true, owner: `paths: ${path}` })
+        jobs.push({ path, isPage: true, pattern: path, owner: `paths: ${path}` })
 
       // Translated: every page once per locale (RFC 0007 §6).
       const all: Job[] = jobs.flatMap((j) =>
@@ -181,10 +220,19 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
               path: p.url,
               file: p.file,
               page: true,
+              pattern: j.pattern,
               owner: p.url === j.path ? j.owner : `${j.owner} (${p.url})`,
               ...(p.headers ? { headers: p.headers } : {}),
             }))
-          : [{ path: j.path, file: fileFor(j.path, j.isPage), page: j.isPage, owner: j.owner }],
+          : [
+              {
+                path: j.path,
+                file: fileFor(j.path, j.isPage),
+                page: j.isPage,
+                owner: j.owner,
+                pattern: j.pattern,
+              },
+            ],
       )
       all.push({
         path: '/__fyrqo_404__',
@@ -204,28 +252,13 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       // Before writing anything: a file two inputs (or an input and `public/`) would both write.
       checkOutputFiles(root ? [...all, root] : all, out)
       for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
-      if (ctx.rust) await renderNative(ctx.rust.binary, ctx.outDir, out, all)
-      else
-        for (const job of all) {
-          const res = await handler(
-            new Request(job.path.startsWith('http') ? job.path : origin + job.path, {
-              // Files must be complete: wait for streamed (Suspense) content too.
-              headers: {
-                accept: job.page ? 'text/html' : '*/*',
-                [PRERENDER_HEADER]: '1',
-                ...job.headers,
-              },
-            }),
-          )
-          if (res.status !== 200 && !job.anyStatus)
-            throw new Error(`Prerender ${job.path} returned ${res.status}`)
-          const file = join(out, job.file)
-          mkdirSync(dirname(file), { recursive: true })
-          writeFileSync(file, new Uint8Array(await res.arrayBuffer()))
-        }
+      await renderFiles(ctx, out, all, handler, origin)
       if (ctx.previews) await ctx.previews(out, written)
       if (i18n) {
-        if (root) writeFileSync(join(out, root.file), root.html)
+        if (root) {
+          writeFileSync(join(out, root.file), root.html)
+          ctx.report?.rendered('/', true, root.html)
+        }
         // Route paths, not files: domain pages have absolute URLs and host folders.
         const paths = jobs.filter((j) => j.isPage).map((j) => j.path)
         const map = existsSync(join(out, 'sitemap.xml')) ? undefined : sitemap(i18n, paths)

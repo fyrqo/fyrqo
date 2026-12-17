@@ -4,10 +4,11 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
+import { BUILD_REPORT, CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
 import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
 import type { RouteDef } from '#router'
 import { build, checkBudgets } from './build.ts'
+import { buildReport, type ReportMode } from './build-report.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { tauriIcons } from './icons.ts'
 import { generatePreviews } from './og.ts'
@@ -20,6 +21,7 @@ import { serverlessHost } from './workers.ts'
 
 /** What a build is asked for besides the config. */
 export interface BuildCommandOptions {
+  report?: ReportMode
   /** `--sbom`: the SBOM for this build. */
   sbom: boolean
   /** The `fyrqo` version, for the SBOM. */
@@ -34,6 +36,17 @@ export interface BuiltService {
   binary: string
 }
 
+function writeService(config: ResolvedConfig): void {
+  if (config.service) {
+    const built: BuiltService = {
+      name: config.service.name,
+      runtime: config.backend.runtime,
+      binary: config.rust.binary,
+    }
+    writeFileSync(join(config.outDir, SERVICE_FILE), `${JSON.stringify(built, null, 2)}\n`)
+  }
+}
+
 /** Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. */
 export async function buildApp(
   config: ResolvedConfig,
@@ -42,13 +55,20 @@ export async function buildApp(
   const started = performance.now()
   const { root } = config
   const log = (m: string): void => console.log(`  ${m}`)
+  const name = config.service ? ` ${config.service.name}` : ''
+  console.log(
+    `\n  fyrqo build${name} · ${config.backend.runtime} → ${relative(root, config.outDir)}`,
+  )
+  const mode = options.report ?? BUILD_REPORT
+  const progress = (phase: string) =>
+    log(`[${Math.round(performance.now() - started)} ms] ${phase}…`)
+  progress('checking routes and runtime compatibility')
   // \`portable: true\` (the default): the app must stay translatable to the Rust runtime.
   const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null
   if (problem) throw new Error(problem)
-  const result = await build(config)
-  const name = config.service ? ` ${config.service.name}` : ''
-  console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m build${name} → ${relative(root, config.outDir)}`)
-  checkBudgets(config, result, log)
+  const result = await build(config, { progress })
+  const report = buildReport(mode, log, result.routeSizes)
+  checkBudgets(config, result, log, mode === 'files')
   const rust = config.backend.runtime === 'rust'
   const adapter =
     config.adapter ??
@@ -66,18 +86,20 @@ export async function buildApp(
     (m) => console.warn(`  ${m}`),
     config.app.rules,
   )
+  report.routes(routes, config.app.rules, isStatic)
   const storeNote = storeObjectNote(config.app.cache)
   if (storeNote) console.warn(`  ${storeNote}`)
   // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
-  const native = rust ? await buildRust(config, log) : undefined
+  const native = rust ? await buildRust(config, log, [], report) : undefined
   const prerendered = native
     ? native.prerendered
     : isStatic
       ? []
-      : await prerenderPages(result.serverEntry, result.clientDir, log)
+      : await prerenderPages(result.serverEntry, result.clientDir, log, undefined, report)
   const og = config.og
   const previews = og
     ? async (dir: string, paths: string[]) => {
+        progress('generating link previews')
         await generatePreviews({
           root,
           workDir: config.workDir,
@@ -90,7 +112,9 @@ export async function buildApp(
     : undefined
   if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
   const icon = config.icon
+  progress(`packaging with ${adapter.name}`)
   await adapter.build({
+    ...(isStatic ? { report } : {}),
     ...(native
       ? {
           rust: {
@@ -126,6 +150,7 @@ export async function buildApp(
     },
     log,
   })
+  report.finish()
   if (config.sbom || options.sbom) {
     const file = join(config.outDir, SBOM_FILE)
     const client = writeAppSbom({
@@ -139,14 +164,7 @@ export async function buildApp(
     })
     log(`sbom → ${relative(root, file)} (browser build: ${client.join(', ') || 'no packages'})`)
   }
-  if (config.service) {
-    const built: BuiltService = {
-      name: config.service.name,
-      runtime: config.backend.runtime,
-      binary: config.rust.binary,
-    }
-    writeFileSync(join(config.outDir, SERVICE_FILE), `${JSON.stringify(built, null, 2)}\n`)
-  }
+  writeService(config)
   console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
 }
 
