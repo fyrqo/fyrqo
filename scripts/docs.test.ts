@@ -5,6 +5,7 @@
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { parseSync } from 'oxc-parser'
 import { BUDGETS } from '../packages/fyrqo/src/cli/framework-sizes.ts'
 import { HELP } from '../packages/fyrqo/src/cli/help.ts'
 
@@ -187,4 +188,23 @@ test('every table names each column in its header row (a data cell without a hea
     }),
   )
   expect(empty).toEqual([])
+})
+
+test('guide examples can be copied without duplicate route exports or incomplete calls', () => {
+  const broken: string[] = []
+  for (const [, sample = ''] of docs.matchAll(/^ *```ts\b[^\n]*\n([\s\S]*?)^ *```/gm)) {
+    const code = sample.trim()
+    if (
+      !/^(?:export const (?:revalidate|cache) =|const \w+ = mutation\(|(?:api|security): \{|^- )/m.test(
+        code,
+      )
+    )
+      continue
+    const exports = [...code.matchAll(/^export const (\w+)\s*=/gm)].map((m) => m[1])
+    if (exports.length !== new Set(exports).size)
+      broken.push(`Repeated route export in ${code.split('\n')[0]}`)
+    const error = parseSync('guide.ts', code, { sourceType: 'module' }).errors[0]
+    if (error) broken.push(`${code.split('\n')[0]} — ${error.message}`)
+  }
+  expect(broken).toEqual([])
 })

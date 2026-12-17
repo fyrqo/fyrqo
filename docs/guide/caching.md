@@ -25,8 +25,10 @@ Pages default to `Cache-Control: no-cache` (always revalidated). A page or `GET`
 
 ```ts
 export const cache = 'public, max-age=0, s-maxage=300, stale-while-revalidate=86400'
-export const cache = { public: true, maxAge: 0, sMaxAge: 300, staleWhileRevalidate: 86_400 }
-export const cache = false // no-store
+
+// To use an alternative, replace the export above.
+// export const cache = { public: true, maxAge: 0, sMaxAge: 300, staleWhileRevalidate: 86_400 }
+// export const cache = false // no-store
 ```
 
 or per request from a loader with `setHeader('cache-control', …)`, which wins. See [The header](/docs/rendering#the-header-cache).

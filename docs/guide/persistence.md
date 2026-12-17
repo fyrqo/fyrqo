@@ -553,7 +553,10 @@ A write to the server with its state, an optimistic update undone when it fails 
 change, even with others on the page), and the resources it makes stale.
 
 ```ts
-const save = mutation((todo: Todo) => api.save(todo), { optimistic: (t) => todos.update(...), invalidate: [['todos']] })
+const save = mutation((todo: Todo) => api.save(todo), {
+  optimistic: (todo) => todos.update((list) => list.map((t) => t.id === todo.id ? todo : t)),
+  invalidate: [['todos']],
+})
 ```
 
 ```ts

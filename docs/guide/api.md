@@ -841,7 +841,7 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 | `shallow` | Own keys, or array items, compared with `Object.is`. |
 | `toRaw` | The object behind a reactive one (the value itself otherwise). |
 | `upsert` | Replaces the items with `item`'s key by it (its fields over theirs), or adds it when none has that key. |
-| `useStore` | Returns the store instance. |
+| `useStore` | Returns the store instance shared by the islands on this page. |
 | `webStorage` | `localStorage` / `sessionStorage`, JSON-encoded. |
 
 #### `bootValue`
@@ -972,7 +972,10 @@ A write to the server with its state, an optimistic update undone when it fails 
 change, even with others on the page), and the resources it makes stale.
 
 ```ts
-const save = mutation((todo: Todo) => api.save(todo), { optimistic: (t) => todos.update(...), invalidate: [['todos']] })
+const save = mutation((todo: Todo) => api.save(todo), {
+  optimistic: (todo) => todos.update((list) => list.map((t) => t.id === todo.id ? todo : t)),
+  invalidate: [['todos']],
+})
 ```
 
 ```ts
@@ -1150,15 +1153,9 @@ function upsert<U extends object>(target: Writable<U[]>, item: U, options?: KeyO
 
 #### `useStore`
 
-Returns the store instance:
-
-```ts
-- in the browser: one instance per page, shared by every island;
-- during server rendering: one instance per request, serialized for the client;
-- elsewhere on the server (outside a render): a fresh instance, so nothing leaks between requests.
-```
-
-With `key`, an instance of its own per key, in each of these.
+Returns the store instance shared by the islands on this page. Server rendering creates
+an instance for each request and serializes it for the browser. Outside a render, each
+server call gets a fresh instance. The `key` option selects a separate instance for each key.
 
 ```ts
 function useStore<T extends object>(def: StoreDefinition<T, false>, options?: UseStoreOptions): ReadonlyStore<T>

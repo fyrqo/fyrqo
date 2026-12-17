@@ -46,11 +46,11 @@ export default defineConfig({
 
 ## `security`
 
-The [`securityHeaders()` plugin](/docs/plugins#built-in-plugins) takes these options (the `security` key of the
-config before, which works until 1.0). The examples below show them as `security: { … }`: they go in
-`securityHeaders({ … })` the same way.
+Use the [`securityHeaders()` plugin](/docs/plugins#built-in-plugins) to set response headers. The older
+`security` configuration key continues to work until 1.0.
 
 ```ts
+import { defineConfig } from 'fyrqo/config'
 import { securityHeaders } from 'fyrqo/plugins'
 
 export default defineConfig({
@@ -87,6 +87,9 @@ below, turns them all on.
 `preset: 'strict'` turns everything on at once. New apps from `bun create fyrqo` start with it:
 
 ```ts
+import { defineConfig } from 'fyrqo/config'
+import { securityHeaders } from 'fyrqo/plugins'
+
 export default defineConfig({
   plugins: [securityHeaders({ preset: 'strict' })],
 })
@@ -152,15 +155,20 @@ Change directives with an object. A directive given replaces the default one, `f
 still added to `script-src`:
 
 ```ts
+import { defineConfig } from 'fyrqo/config'
+import { securityHeaders } from 'fyrqo/plugins'
+
 export default defineConfig({
-  security: {
-    csp: {
-      'img-src': ["'self'", 'data:', 'https://images.example.com'],
-      'script-src': ["'self'", 'https://plausible.io'],
-      'connect-src': ["'self'", 'https://plausible.io'],
-      'report-uri': ['/csp-report'],
-    },
-  },
+  plugins: [
+    securityHeaders({
+        csp: {
+          'img-src': ["'self'", 'data:', 'https://images.example.com'],
+          'script-src': ["'self'", 'https://plausible.io'],
+          'connect-src': ["'self'", 'https://plausible.io'],
+          'report-uri': ['/csp-report'],
+        },
+    }),
+  ],
 })
 ```
 
@@ -187,12 +195,12 @@ export default defineConfig({
   named `fyrqo`, so turning them on is two directives:
 
   ```ts
-  security: {
+  securityHeaders({
     csp: {
       'require-trusted-types-for': ["'script'"],
       'trusted-types': ['fyrqo'],
     },
-  }
+  })
   ```
 
   An `innerHTML` prop of your own then needs a `TrustedHTML` from a policy you name in `trusted-types`, for example
@@ -243,10 +251,10 @@ there, with the security headers each path gets.
   them. A key is a URL, or an inline script's `sha256-…`:
 
   ```ts
-  security: {
+  securityHeaders({
     preset: 'strict',
     scripts: { 'https://js.pay.example/v3': 'The card fields of the checkout page.' },
-  }
+  })
   ```
 
 ### Change reports

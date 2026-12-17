@@ -319,18 +319,22 @@ Every operation has a request builder: a field per parameter, the body as fields
 ### Options
 
 ```ts title="fyrqo.config.ts"
-api: {
-  docs: {
-    enabled: true,
-    title: 'Notes API',
-    logo: '/logo.svg',
-    groups: 'folders', // or 'tags'
-    codeSamples: ['curl', 'client'],
-    theme: { mode: 'system', accent: 'oklch(55% 0.2 260)', stylesheet: '/brand.css', css: '' },
-    clients: ['billing'],
-    staticExport: { enabled: true, out: 'api/index.html' },
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  api: {
+    docs: {
+      enabled: true,
+      title: 'Notes API',
+      logo: '/logo.svg',
+      groups: 'folders', // or 'tags'
+      codeSamples: ['curl', 'client'],
+      theme: { mode: 'system', accent: 'oklch(55% 0.2 260)', stylesheet: '/brand.css', css: '' },
+      clients: ['billing'],
+      staticExport: { enabled: true, out: 'api/index.html' },
+    },
   },
-}
+})
 ```
 
 - `theme`: `mode` is `system` (with the toggle), `light` or `dark`. The colors read Prismora's tokens (`--pm-*`) when the page links a Prismora theme through `stylesheet`.
@@ -586,7 +590,11 @@ To send a token with every call instead, `onRequest` sets it (see [hooks](#timeo
 - **By header:** `api.version` also lets a request name the version in a header, with the same folders:
 
   ```ts title="fyrqo.config.ts"
-  api: { version: { header: 'Api-Version', default: '1' } }
+  import { defineConfig } from 'fyrqo/config'
+
+  export default defineConfig({
+    api: { version: { header: 'Api-Version', default: '1' } },
+  })
   ```
 
   A request to `/users` with `Api-Version: 2` is answered by `src/routes/v2/users`, when that endpoint exists; otherwise the path is routed as it is (so `/health` keeps working, and an unknown version is a 404). `default` is the version of a request without the header; without it, such a request is routed as its path says. A path version wins: `/v1/users` stays version 1 whatever the header says.
