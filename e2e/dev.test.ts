@@ -97,7 +97,10 @@ test.if(process.platform === 'linux')(
       // Compare the low water marks after warm-up, allowing for Bun's heap growth and GC cadence.
       // With the module cache retaining each bundle these windows were over 250 MiB apart.
       const growth = Math.min(...samples.slice(-7)) - Math.min(...samples.slice(0, 7))
-      expect(growth).toBeLessThan(128 * 1024 * 1024)
+      expect(
+        growth,
+        `Resident MiB by ten edits: ${samples.map((n) => Math.round(n / 2 ** 20))}`,
+      ).toBeLessThan(128 * 1024 * 1024)
       expect(builds()).toHaveLength(2)
     } finally {
       writeFileSync(file, original)
