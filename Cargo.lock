@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "fyrqo"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "aes-gcm",
  "bytes",
@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "fyrqo-macros"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -718,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "fyrqo-server"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "brotli",
  "bytes",
@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "fyrqo-tauri"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "bytes",
  "futures-util",
@@ -769,7 +769,7 @@ dependencies = [
 
 [[package]]
 name = "fyrqo-worker"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "bytes",
  "futures-util",
