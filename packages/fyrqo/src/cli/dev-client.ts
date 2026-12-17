@@ -120,15 +120,25 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     if (kind === 'css' && swap) {
       // A preceding page update may already have picked up this sheet.
       const links = [...document.head.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]')]
-      if (links.some((el) => el.getAttribute('href') === swap.to && !el.integrity && el.sheet)) {
+      if (links.some((el) => el.href === location.origin + swap.to && !el.integrity && el.sheet)) {
         close()
         updated()
         return
       }
-      const old = links.find((el) => el.getAttribute('href') === swap.from && !el.integrity)
+      const old = links.find((el) => el.href === location.origin + swap.from && !el.integrity)
       const next = old?.cloneNode()
       if (old && next instanceof HTMLLinkElement) {
-        next.href = swap.to
+        // Only a sibling emitted by the CSS builder can replace the existing sheet.
+        const target = new URL(swap.to, location.origin)
+        if (target.origin !== location.origin || target.href !== location.origin + swap.to) return
+        const file = /\/styles-[a-z0-9]{1,8}\.css$/
+        if (
+          !file.test(swap.to) ||
+          !file.test(swap.from) ||
+          swap.to.replace(file, '') !== swap.from.replace(file, '')
+        )
+          return
+        next.href = target.href
         const ready = new Promise<boolean>((resolve) => {
           next.onload = () => resolve(true)
           next.onerror = () => resolve(false)

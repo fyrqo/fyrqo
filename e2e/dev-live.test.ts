@@ -176,3 +176,38 @@ test('a build error shows the overlay; the fix updates the page in place', async
   expect(await page.locator('fyrqo-dev-overlay').count()).toBe(0)
   expect(await notReloaded()).toBe(true)
 })
+
+test('live CSS accepts only generated siblings of the active stylesheet', async () => {
+  const tab = await browser.newPage()
+  try {
+    const sent = Promise.withResolvers<(payload: string) => void>()
+    await tab.routeWebSocket('**/__fyrqo/reload', (socket) => {
+      sent.resolve((payload) => socket.send(payload))
+    })
+    await tab.goto(origin)
+    const from = await tab.locator('link[rel=stylesheet]').first().getAttribute('href')
+    if (!from) throw new Error('Missing dev stylesheet')
+    const loaded: string[] = []
+    await tab.route('**/*', (route) => {
+      if (route.request().resourceType() === 'stylesheet') loaded.push(route.request().url())
+      return route.fulfill({ contentType: 'text/css', body: 'body{}' })
+    })
+    const send = await sent.promise
+    const valid = from.replace(/styles-[a-z0-9]+\.css$/, 'styles-abc123.css')
+    for (const to of [
+      '//other.invalid/styles-abc123.css',
+      '/other/styles-abc123.css',
+      `${from}?redirect`,
+      valid,
+    ])
+      send(JSON.stringify({ type: 'css', swap: { from, to } }))
+    await tab.waitForFunction(
+      (href) => [...document.styleSheets].some((s) => s.href === href),
+      origin + valid,
+      { timeout: 5000 },
+    )
+    expect(loaded).toEqual([origin + valid])
+  } finally {
+    await tab.close()
+  }
+})
