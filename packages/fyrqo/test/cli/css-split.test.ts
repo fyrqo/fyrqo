@@ -302,6 +302,26 @@ describe('the plan', () => {
     ])
   })
 
+  test('conflicts compare selectors inside their enclosing CSS scopes', () => {
+    const plan: CssPlan = {
+      shared: ['/shared.css'],
+      routes: new Map([['/', ['/own.css']]]),
+      order: ['/own.css', '/shared.css'],
+    }
+    const check = (scope: string) =>
+      cssConflicts(plan, (file) =>
+        selectors(
+          file === '/own.css'
+            ? '@scope (.panel) to (.slot){@media (width>1px){.art,.icon{color:blue}}}'
+            : `@scope ${scope}{.art{color:red}}`,
+        ),
+      )
+    expect(check('(.dialog) to (.slot)')).toEqual([])
+    expect(check('(.panel) to (.body)')).toEqual([])
+    expect(check('(.panel) to (.slot)')).toHaveLength(1)
+    expect([...selectors('@scope (.a){@scope (.b){.x{}}.x{}}.x{}')]).toHaveLength(3)
+  })
+
   test('selectors: style rules, in conditional at-rules, not nested rules or keyframe steps', () => {
     expect([
       ...selectors(
