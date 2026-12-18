@@ -63,6 +63,50 @@ A page (`+page.tsx`, `+error.tsx`, `+404.tsx`) that is itself an island is the p
 
 Pointing, focusing or touching an island starts loading it early. A click, input, change, submit or key press that arrives **before** the island is ready is captured, then replayed once it is live. Users never lose an interaction.
 
+### Load only after activation
+
+`client:interaction` starts warming an island on hover, focus or touch start. Use it when that head start is useful. For a costly dialog or editor, keep a small launcher ready and import the feature only from a native button's click handler. A tap, Enter and Space all activate a button. Hover, focus, a cancelled touch and reading a saved preference never call the handler.
+
+Share one instance of this model across the launchers in an island. The current request owns the right to show the dialog. Cancelling invalidates it without interrupting the browser's module fetch.
+
+```tsx
+import { onCleanup, signal } from 'fyrqo'
+
+export function Tools() {
+  const status = signal('Ready')
+  let request = 0
+  let pending: Promise<typeof import('./editor.ts')> | undefined
+  function cancel() {
+    request++
+    status.value = 'Ready'
+  }
+  onCleanup(cancel)
+  async function open() {
+    const mine = ++request
+    status.value = 'Loading'
+    try {
+      pending ??= import('./editor.ts')
+      const editor = await pending
+      if (mine !== request) return
+      status.value = 'Ready'
+      editor.show()
+    } catch {
+      pending = undefined
+      if (mine === request) status.value = 'Try again'
+    }
+  }
+  return <section>
+    <button type="button" onClick={open}>Edit</button>
+    <button type="button" onClick={open}>Edit selection</button>
+    <button type="button" onClick={cancel}>Cancel loading</button>
+    <output>{status.value}</output>
+  </section>
+}
+```
+
+Render `<Tools client:load />` on the page. In `editor.ts`, export `show()` and open a labelled dialog with a close button. If exporting needs a large library, put `await import('./format.ts')` inside the Export handler. A static import from the launcher or another eager module would bring that code forward. Keep DOM and request state scoped to the mounted UI. For launchers in separate islands, share the open intent through a [store](/docs/state-management) and let one mounted host own the import and cancellation.
+
+
 ## Hydration
 
 An island **hydrates**: its code adopts the HTML the server sent instead of rendering it again. Event handlers, effects and refs attach to the nodes already on the page, so nothing is removed or rebuilt. CSS entrance animations and `@starting-style` transitions play once, images and custom elements inside stay as they are, and focus, scroll position and text selection survive.

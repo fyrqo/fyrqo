@@ -11,6 +11,7 @@ import { build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { tauriIcons } from './icons.ts'
+import { LoadingReport } from './loading-report.ts'
 import { generatePreviews } from './og.ts'
 import { prerenderPages } from './prerender.ts'
 import { checkRenderOptions, storeObjectNote } from './render-options.ts'
@@ -47,6 +48,20 @@ function writeService(config: ResolvedConfig): void {
   }
 }
 
+async function compile(
+  config: ResolvedConfig,
+  mode: ReportMode,
+  progress: (phase: string) => void,
+) {
+  progress('checking routes and runtime compatibility')
+  // \`portable: true\` (the default): the app must stay translatable to the Rust runtime.
+  const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null
+  if (problem) throw new Error(problem)
+  const loading = mode === 'files' ? new LoadingReport() : undefined
+  const result = await build(config, { progress, ...(loading ? { loading } : {}) })
+  return { result, loading }
+}
+
 /** Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. */
 export async function buildApp(
   config: ResolvedConfig,
@@ -62,12 +77,8 @@ export async function buildApp(
   const mode = options.report ?? BUILD_REPORT
   const progress = (phase: string) =>
     log(`[${Math.round(performance.now() - started)} ms] ${phase}…`)
-  progress('checking routes and runtime compatibility')
-  // \`portable: true\` (the default): the app must stay translatable to the Rust runtime.
-  const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null
-  if (problem) throw new Error(problem)
-  const result = await build(config, { progress })
-  const report = buildReport(mode, log, result.routeSizes)
+  const { result, loading } = await compile(config, mode, progress)
+  const report = buildReport(mode, log, result.routeSizes, loading)
   checkBudgets(config, result, log, mode === 'files')
   const rust = config.backend.runtime === 'rust'
   const adapter =
@@ -151,6 +162,10 @@ export async function buildApp(
     log,
   })
   report.finish()
+  if (loading) {
+    loading.write(config.workDir)
+    log(`loading details · ${relative(root, join(config.workDir, 'loading.json'))}`)
+  }
   if (config.sbom || options.sbom) {
     const file = join(config.outDir, SBOM_FILE)
     const client = writeAppSbom({

@@ -158,3 +158,49 @@ test(`a client navigation with a morph ends within ${BUDGET.navigation} ms`, asy
     await page.close()
   }
 }, 60_000)
+
+test('only activation loads an optional tool, once, with cancellation and a separate export', async () => {
+  const page = await browser.newPage({ hasTouch: true })
+  const gate = Promise.withResolvers<void>()
+  const requested = Promise.withResolvers<void>()
+  try {
+    await page.addInitScript(() => localStorage.setItem('last-tool', 'editor'))
+    await page.goto(`${origin}/tools`)
+    await page.waitForSelector('#tools[data-ready]')
+    const files: string[] = []
+    await page.route('**/*.js', async (route) => {
+      files.push(route.request().url())
+      requested.resolve()
+      await gate.promise
+      await route.continue()
+    })
+    const first = page.getByRole('button', { name: 'Edit', exact: true })
+    await first.hover()
+    await first.focus()
+    await first.dispatchEvent('touchstart')
+    await first.dispatchEvent('touchcancel')
+    expect(files).toEqual([])
+    await first.tap()
+    await requested.promise
+    await page.getByText('Edit selection').click()
+    await page.getByText('Cancel').click()
+    const loaded = page.waitForResponse(files[0] ?? '')
+    gate.resolve()
+    await loaded
+    await page.waitForLoadState('networkidle')
+    expect(await page.locator('dialog').count()).toBe(0)
+    await first.press('Enter')
+    await page.waitForSelector('dialog[open]')
+    expect(files).toHaveLength(1)
+    await page.getByText('Export').click()
+    await page.getByText('Exported').waitFor()
+    expect(files).toHaveLength(2)
+    await page.keyboard.press('Escape')
+    await first.press('Space')
+    await page.waitForSelector('dialog[open]')
+    expect(files).toHaveLength(2)
+  } finally {
+    gate.resolve()
+    await page.close()
+  }
+}, 30000)

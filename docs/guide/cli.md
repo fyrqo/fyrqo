@@ -60,7 +60,7 @@ fyrqo <command> [options]
 ```bash
 fyrqo build                         # progress, budgets and routes
 fyrqo build web --report summary    # just the totals and progress for one service
-fyrqo build --report files          # also list each browser JavaScript file
+fyrqo build --report files          # list browser files and write loading.json
 ```
 
 `--report routes` is the default. Each service reports elapsed time as the build moves through
@@ -78,9 +78,18 @@ stylesheets, preload links, icons, manifests and media sources. It ignores query
 The same path counts once per page and once in the overall set. External URLs, CSS dependencies, imports
 inside JavaScript and assets selected at runtime are outside that count. It estimates neither network
 requests nor the total bytes a visitor downloads. **JS** counts the distinct browser JavaScript files reachable from that page's route pattern.
-**Lazy** counts files reached only through dynamic imports. **Eager KiB** measures the Brotli size of the scripts reachable through static imports. **All KiB** includes the lazy subset too. An eager dependency of an island can still wait for that island to start. These columns use the same dependency graph as the size report
+**Lazy** counts files reached only through dynamic imports. **Static KiB** measures the Brotli size of the scripts reachable through static imports. **All KiB** includes the lazy subset too. An eager dependency of an island can still wait for that island to start. These columns use the same dependency graph as the size report
 in `.fyrqo/sizes.json`. They can overlap with **Assets**. Never sum the rows to estimate a download.
 The build total counts shared chunks once.
+
+Image references include candidates from `picture`, `img[srcset]` and image preloads with `imagesrcset`. A browser selects among the alternatives according to media queries, supported formats, display density and the rendered size. Counting the paths does not imply all images transfer.
+
+For an analysis of the HTML actually emitted, run `fyrqo build --report files`. The extra lines show estimated Brotli KiB. Each service writes `loading.json` in its work directory beside `sizes.json`. The default routes report and summary skip that extra output.
+
+- Match a path in `documents` to its `profile` index in `profiles`. Variants sharing a route can emit different islands. The document also lists responsive image alternatives and local script references without measured sizes.
+- Initial JavaScript combines `immediate` (including the router) and `load`. The other groups are `idle`, `visible` (the default), `interaction`, `dynamic` and `inventoryOnly`. Each file belongs to its first matching group in that order. Shared dependencies count once. Dynamic imports can run at any time. The inventory can include conditional islands absent from the HTML.
+- Each group's `brotli` is in bytes. Look up a file in `chunks` for its size, static imports and dynamic edges. Follow `from` in the profile back to an entry to see an import chain. An inventory-only file has no path from this document. Measure actual traffic with a cold browser visit and a deep link. The build cannot predict the viewport, browser cache, user actions or external scripts.
+- `css.sheets` shows which routes reach each stylesheet and why it is shared or local. For layout isolation, set `css: { split: true, shared: 1 }` and import family styles from their nested layout. Routes with the same ordered files reuse one output. Root styles, error boundaries and loading views can still require global CSS. With a lower `shared` fraction, a file used by more than that share of routes becomes global.
 
 The CLI caches Brotli measurements for the last production build under the service's work directory.
 It reuses a measurement only for identical bytes with the same compression runtime. A changed file

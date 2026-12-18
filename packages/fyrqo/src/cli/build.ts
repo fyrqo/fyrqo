@@ -98,6 +98,7 @@ import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
 import { clientImports, scriptInventory, writeInventory, writeSizes } from './inventory.ts'
 import { jobFiles, jobsEntry, writeJobsManifest } from './jobs-build.ts'
+import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles } from './modules.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
@@ -187,6 +188,7 @@ interface BrowserBuild {
 }
 
 export interface BuildOptions {
+  loading?: LoadingReport
   progress?: (phase: string) => void
   /** The live server imports app.js directly and includes this script in its head and CSP. */
   devClient?: string
@@ -1022,6 +1024,20 @@ export async function build(
       reuseFiles(cached.sheet.outputs, previous.dir, clientDir, true)
       styles = cached.sheet
     } else {
+      const plan =
+        !apiOnly && config.css.split && !dev
+          ? planCss(cssGraph, sources, first, allCss, config.css.shared)
+          : undefined
+      if (options.loading)
+        options.loading.css = cssCoverage(
+          config.root,
+          sources,
+          cssGraph,
+          allCss,
+          first,
+          plan?.shared,
+          config.css.shared,
+        )
       styles = await buildStyles({
         ...(compressed ? { measure: compressed.size } : {}),
         config,
@@ -1030,9 +1046,7 @@ export async function build(
         assetDir,
         assetsPrefix,
         files: allCss,
-        ...(!apiOnly && config.css.split && !dev
-          ? { plan: planCss(cssGraph, sources, first, allCss, config.css.shared) }
-          : {}),
+        ...(plan ? { plan } : {}),
       })
     }
   } catch (e) {
@@ -1173,6 +1187,7 @@ export async function build(
         declared: security.scripts,
       })
     : undefined
+  options.loading?.scripts(clientGraph, sizes)
   let routeSizes: BuildResult['routeSizes']
   if (inventory) {
     writeInventory(outDir, inventory)
