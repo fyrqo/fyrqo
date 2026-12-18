@@ -299,6 +299,11 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     }
   }
 
+  /** Files changed since the last rebuild (absolute; `null`: the watcher did not say which). */
+  const changed = new Set<string | null>()
+  const generatorInput = (file: string) =>
+    config.types?.inputs?.some((input) => resolve(root, input) === file)
+
   const rebuild = async (edits: string[] = []): Promise<void> => {
     const started = performance.now()
     console.log(`${say}building…`)
@@ -306,7 +311,21 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     const outDir = join(session, String(++generation))
     try {
       const generated = await generate(config)
-      if (generated) edits = []
+      if (generated) {
+        edits = []
+        // The full build below sees source files written during generation. Keep any new
+        // generator inputs, config changes and events that arrive once bundling has started.
+        for (const file of changed) {
+          if (
+            file &&
+            inside(config.srcDir, file) &&
+            /\.[cm]?[jt]sx?$/.test(file) &&
+            !generatorInput(file) &&
+            changeKind([file], config.service?.entry) !== 'reload'
+          )
+            changed.delete(file)
+        }
+      }
       const result = await build(config, {
         dev: true,
         devClient: devClient(),
@@ -481,8 +500,6 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
 
   let batchTimer: ReturnType<typeof setTimeout> | undefined
   let pending: Promise<void> | undefined
-  /** Files changed since the last rebuild (absolute; `null`: the watcher did not say which). */
-  const changed = new Set<string | null>()
   const inputWatchers = new Map<string, FSWatcher>()
   const inputNames = new Map<string, Set<string>>()
   const watchInputs = (): void => {
@@ -559,7 +576,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         !buildError &&
         current &&
         swaps < 64 &&
-        !config.types?.inputs?.some((input) => files.includes(resolve(root, input))) &&
+        !files.some((file) => file && generatorInput(file)) &&
         // An image or font can belong to both JS and CSS. Only bypass the JS build
         // when the file is a stylesheet or used exclusively through CSS.
         files.every(

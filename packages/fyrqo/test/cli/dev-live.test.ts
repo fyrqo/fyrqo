@@ -93,3 +93,44 @@ test('a running app follows changed source and public folders and releases its e
   }
   expect(process.listenerCount('exit')).toBe(hooks)
 }, 15000)
+
+test('source writes during generation are covered by the build that follows', async () => {
+  const { create, remove } = projects()
+  const root = create({
+    'fyrqo.config.ts': 'export default {inlineCssLimit:0}',
+    'src/routes/+page.tsx': 'export default function Page() {return <p>page</p>}',
+    'src/app.css': 'p{color:red}',
+  })
+  let runs = 0
+  const app = await devApp({
+    root,
+    overrides: {},
+    generate: async () => {
+      if (++runs !== 2) return false
+      writeFileSync(join(root, 'src/generated.ts'), 'export const name = "updated"')
+      // Model a generator that keeps working after the watcher receives its first output.
+      await Bun.sleep(50)
+      return true
+    },
+  })
+  try {
+    const messages: string[] = []
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Missing live updates')), 4000)
+      app.publish = (message) => {
+        messages.push(message)
+        if (messages.length === 1) writeFileSync(join(root, 'src/app.css'), 'p{color:blue}')
+        else {
+          clearTimeout(timer)
+          resolve()
+        }
+      }
+      writeFileSync(join(root, 'src/change.ts'), 'export const trigger = 1')
+    })
+    expect(messages[1]).toContain('"type":"css"')
+    expect(runs).toBe(2)
+  } finally {
+    await app.stop()
+    remove()
+  }
+}, 10000)

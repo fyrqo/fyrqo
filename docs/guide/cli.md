@@ -106,7 +106,7 @@ export default defineConfig({
 
 Define `generate-models` in your package scripts. For example, it can read a JSON Schema file and write TypeScript models. With Prisma, put the schema and generator configuration in the inputs and run your installed generator. For Drizzle, list the schema modules and run the script that exports your validation schemas. With Kysely or SQL, pair the generated row types with runtime schemas at the API boundary. A TypeScript type alone does not validate incoming data.
 
-During development, list individual input files in existing directories. A save reruns the sequence once across services. Exclude the files the generator writes. Without `inputs`, restart development or run `fyrqo sync` to regenerate. Production builds never launch these commands. Run `fyrqo sync` first in CI or check generated files into source control.
+During development, list individual input files in existing directories. A save reruns the sequence once across services. Exclude the files the generator writes. The build after generation includes source modules written during that pass, so their watcher events do not queue a second build. Without `inputs`, restart development or run `fyrqo sync` to regenerate. Production builds never launch these commands. Run `fyrqo sync` first in CI or check generated files into source control.
 
 ## Generate files
 
