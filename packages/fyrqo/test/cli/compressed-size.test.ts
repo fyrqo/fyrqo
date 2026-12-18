@@ -44,19 +44,13 @@ test('asynchronous measurements preserve order and handle duplicate content', as
     await Bun.write(input, 'console.log(42)')
     const result = await Bun.build({ entrypoints: [input], outdir: dir })
     const scripts = compressedSizes(dir)
-    const data = await scripts.scripts([...result.outputs, ...result.outputs], dir, undefined)
+    const data = await scripts.scripts([...result.outputs, ...result.outputs], dir)
     expect(data.length).toBe(2)
     expect(data[0]).toEqual(data[1])
     expect(data[0]?.brotli).toBe(
       brotliCompressSync((await result.outputs[0]?.text()) ?? '').byteLength,
     )
-    const rewrite = join(dir, 'router.js')
-    await Bun.write(rewrite, '// different bytes')
-    const original = result.outputs[0]
-    if (!original) throw new Error('missing script output')
-    expect(await scripts.scripts(result.outputs, dir, [original.path, rewrite])).toEqual([
-      { file: 'router.js', bytes: 18, brotli: brotliCompressSync('// different bytes').byteLength },
-    ])
+    expect(data[0]?.file).toBe('app.js')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

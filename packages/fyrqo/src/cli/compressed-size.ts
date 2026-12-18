@@ -57,7 +57,6 @@ export function compressedSizes(workDir: string) {
     async scripts(
       outputs: readonly BuildArtifact[],
       dir: string,
-      moved: [string, string] | undefined,
       progress?: (message: string) => void,
     ) {
       const scripts = outputs.filter((o) => o.path.endsWith('.js'))
@@ -70,11 +69,9 @@ export function compressedSizes(workDir: string) {
           const index = cursor++
           const script = scripts[index]
           if (!script) return
-          // The router's relative imports are rewritten after bundling.
-          const target = moved && script.path === moved[0] ? moved[1] : undefined
-          const bytes = target ? readFileSync(target) : new Uint8Array(await script.arrayBuffer())
+          const bytes = new Uint8Array(await script.arrayBuffer())
           results[index] = {
-            file: relative(dir, target ?? script.path),
+            file: relative(dir, script.path),
             bytes: bytes.byteLength,
             brotli: await size(bytes),
           }

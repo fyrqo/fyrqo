@@ -85,7 +85,9 @@ instead, where anyone can read them.
 Production defaults to `sourcemap: false`. Lighthouse can report missing maps for large first-party
 scripts with either `false` or `'hidden'`. This diagnostic is unscored. To let browser tools read
 maps for one service, set `sourcemap: true` in its `defineService` options and deploy its adjacent
-`.js.map` files with the scripts. Check that each `sourceMappingURL` resolves to JSON. Public maps
+`.js.map` files with the scripts. With client navigation, this includes the hashed router beside its
+chunks. The bundler writes its imports and map at the final URL. Remove any post-build script
+that moves the router or rewrites those imports. Check each `sourceMappingURL` resolves to JSON. Public maps
 can include original source text and paths. Enabling maps does not shrink a script. Use
 [`--report files`](/docs/cli#build-reports) to trace a large chunk and its imports.
 
@@ -144,6 +146,10 @@ import { ErrorBoundary } from 'fyrqo'
 It catches errors thrown while rendering, on the server and in the browser, and errors from reactive updates after an island is live. `reset()` renders the children again, once per call, whether they failed while rendering first or in an update later: a Retry button works even when nothing the children read has changed. `fallback` can also be plain JSX.
 
 ## Islands that fail
+
+An island that leaves the document drops its pending interactions. If it returns later, a new
+mount owns its events. A late result or error from the previous load is ignored. Moving the same
+element within a turn keeps its mount.
 
 If an island's code fails to download or throws while mounting, its server-rendered HTML **stays on the page**, links and forms inside it keep working natively, and a `fyrqo:island-error` event bubbles from the island:
 

@@ -14,6 +14,8 @@ import { type CssPlan, cssConflicts, selectors } from './css-split.ts'
 
 /** What the styles step needs from the build. */
 export interface StylesInput {
+  /** Optional route report. Use the budget's measurements for inline and linked sheets alike. */
+  brotli?: { shared: number; routes: Record<string, number> }
   measure?: (text: string) => number | Promise<number>
   config: Pick<
     ResolvedConfig,
@@ -101,30 +103,22 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
       : { href: `/${relative(input.clientDir, file).split('\\').join('/')}` }
     return { css, text, bytes: input.dev ? 0 : await (input.measure ?? brotli)(text) }
   }
-  if (!plan) {
-    const one = await sheet(input.files, [])
-    out.outputs = [...emitted].map((file) => relative(input.clientDir, file))
-    if (one) {
-      out.css = one.css
-      out.fonts = latinFonts(one.text, config.fontPreloads)
-      out.bytes = one.bytes
-    }
-    return out
-  }
-  const shared = await sheet(plan.shared, [])
-  const sharedInputs = [...out.inputs]
+  const shared = await sheet(plan?.shared ?? input.files, [])
+  const sharedInputs = plan ? [...out.inputs] : []
   if (shared) {
+    if (input.brotli) input.brotli.shared = shared.bytes
     out.css = shared.css
     out.fonts = latinFonts(shared.text, config.fontPreloads)
   }
   // Routes with the same files share one sheet, built once.
   const built = new Map<string, Sheet | null>()
   let largest = 0
-  for (const [pattern, files] of plan.routes) {
+  for (const [pattern, files] of plan?.routes ?? []) {
     const key = files.join('\n')
     if (!built.has(key)) built.set(key, await sheet(files, sharedInputs, input.linkRoutes))
     const own = built.get(key)
     if (!own) continue
+    if (input.brotli) input.brotli.routes[pattern] = own.bytes
     largest = Math.max(largest, own.bytes)
     const room = Math.max(0, config.fontPreloads - out.fonts.length)
     const fonts = latinFonts(own.text, config.fontPreloads)
@@ -134,7 +128,7 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
   }
   out.outputs = [...emitted].map((file) => relative(input.clientDir, file))
   out.bytes = (shared?.bytes ?? 0) + largest
-  if (config.css.warnConflicts) warnConflicts(plan, config.root)
+  if (plan && config.css.warnConflicts) warnConflicts(plan, config.root)
   return out
 }
 

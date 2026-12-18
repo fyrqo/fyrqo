@@ -72,7 +72,9 @@ export function cssCoverage(
       routes.set(file, list)
     }
   }
+  const bytes: Record<string, number> = {}
   return {
+    brotli: { shared: 0, routes: bytes },
     split: !!shared,
     threshold,
     routeCount: sources.routes.length,
@@ -149,6 +151,7 @@ export class LoadingReport {
     })
     const result = this.profiles[index]
     if (!result) return ''
+    const css = this.css?.brotli
     const kib = (bytes: number) => (bytes / 1024).toFixed(2)
     return (
       'initial ' +
@@ -157,6 +160,7 @@ export class LoadingReport {
       Object.entries(result)
         .map(([name, group]) => `${name} ${kib(group.brotli)}`)
         .join(' · ') +
+      (css && pattern ? ` · CSS ${kib(css.shared + (css.routes[pattern] ?? 0))} KiB` : '') +
       (unmeasured.length ? ` · unmeasured ${unmeasured.length}` : '')
     )
   }

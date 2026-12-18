@@ -216,15 +216,9 @@ export function writeInventory(outDir: string, inventory: ScriptInventory): void
   writeFileSync(file, `${JSON.stringify(inventory, null, 2)}\n`)
 }
 
-/**
- * The client build's import graph, by URL (`/_fyrqo/…`). The bundler names outputs by their path under the output
- * folder (`./_fyrqo/c-1.js`); `moved` gives the URL of an output the build moved, by that path without `./`.
- */
-export function clientImports(meta: BuildMetafile | undefined, moved: ReadonlyMap<string, string>) {
-  const url = (path: string): string => {
-    const key = path.split('\\').join('/').replace(/^\.\//, '')
-    return moved.get(key) ?? `/${key}`
-  }
+/** The client build's import graph, by URL (`/_fyrqo/…`). */
+export function clientImports(meta: BuildMetafile | undefined) {
+  const url = (path: string): string => `/${path.split('\\').join('/').replace(/^\.\//, '')}`
   const all = new Map<string, string[]>()
   const direct = new Map<string, string[]>()
   for (const [path, out] of Object.entries(meta?.outputs ?? {})) {

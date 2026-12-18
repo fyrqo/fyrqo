@@ -63,7 +63,7 @@ describe('workDir: the folder Fyrqo writes its generated files and caches to', (
     expect(existsSync(join(root, '.fyrqo'))).toBe(false)
     expect(existsSync(join(root, 'var', 'fyrqo', 'types', 'assets.d.ts'))).toBe(true)
     expect(existsSync(join(root, 'var', 'fyrqo', 'types', 'routes.d.ts'))).toBe(true)
-    // The router is built from an entry in the work folder: it sits beside the chunks, not in a copy of the path.
+    // The virtual router entry always sits beside its chunks.
     const assets = readdirSync(join(result.clientDir, '_fyrqo'))
     expect(assets.some((f) => /^fyrqo-router-.+\.js$/.test(f))).toBe(true)
     expect(assets).not.toContain('var')
@@ -79,7 +79,7 @@ describe('workDir: the folder Fyrqo writes its generated files and caches to', (
   }, 60_000)
 
   test('a work folder beside the sources keeps the islands built from them', async () => {
-    // `src/.gen` shares its first folder with the islands: removing the router's folder must not take them.
+    // `src/.gen` shares its first folder with islands, which keep their directory structure.
     const root = app("export default { workDir: 'src/.gen', app: { navigation: 'client' } }")
     const result = await buildApp(root)
     const islands = readdirSync(join(result.clientDir, '_fyrqo', 'src', 'components'))
