@@ -1,0 +1,15 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "./.fyrqo/models"
+  runtime      = "bun"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Note {
+  id    Int    @id @default(autoincrement())
+  title String
+}

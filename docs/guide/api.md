@@ -4795,7 +4795,7 @@ type InferInput<S> = S extends Schema<infer T> ? T : S extends {
     readonly '~standard': {
         readonly types?: {
             readonly input: infer I;
-        };
+        } | undefined;
     };
 } ? I : S extends JsonSchemaSource ? FromSchema<S> : unknown
 ```
@@ -4809,7 +4809,7 @@ type InferSource<S> = S extends Schema<unknown> ? Infer<S> : S extends {
     readonly '~standard': {
         readonly types?: {
             readonly output: infer O;
-        };
+        } | undefined;
     };
 } ? O : S extends JsonSchemaSource ? FromSchema<S> : unknown
 ```

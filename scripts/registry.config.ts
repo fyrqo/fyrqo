@@ -36,6 +36,10 @@ export const AREAS: Record<string, { about: string; paths: string[] }> = {
     about: 'the browser, adapter and runtime tests and their fixture apps',
     paths: ['e2e/'],
   },
+  recipes: {
+    about: 'an isolated app for optional database and identity integrations',
+    paths: ['recipes/'],
+  },
   scripts: { about: 'code generation, checks, release and parity scripts', paths: ['scripts/'] },
   docs: {
     about:

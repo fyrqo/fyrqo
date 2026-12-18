@@ -20,6 +20,7 @@ import {
   file,
   type HttpMethod,
   type Infer,
+  type InferInput,
   type InferSource,
   type Issue,
   implement,
@@ -104,6 +105,21 @@ s.object({ id: 'string' })
 s.string().example(1)
 
 // Schema: an abstract class every s.* extends; a Standard Schema too.
+// Standard Schema allows explicit undefined on optional fields, including under exactOptionalPropertyTypes.
+type External = {
+  '~standard': {
+    version: 1
+    vendor: string
+    types?: { input: string; output: number } | undefined
+    validate: (
+      v: unknown,
+    ) => { value: number } | { issues: { message: string; path?: string[] | undefined }[] }
+  }
+}
+expectTypeOf<External>().toExtend<StandardSchemaV1<string, number>>()
+expectTypeOf<InferSource<External>>().toEqualTypeOf<number>()
+expectTypeOf<InferInput<External>>().toEqualTypeOf<string>()
+
 expectTypeOf<Schema<string>>().toExtend<StandardSchemaV1<string>>()
 expectTypeOf<Schema<string>['parse']>().toEqualTypeOf<(value: unknown) => string>()
 expectTypeOf<Schema<string>['toJsonSchema']>().returns.toEqualTypeOf<JsonSchema>()

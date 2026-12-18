@@ -112,7 +112,7 @@ export const POST = route({ body: z.object({ title: z.string().min(1) }) }, asyn
 - **Query and form values** are strings. A library schema with JSON Schema output gets them coerced by it first
   (`?page=2` arrives as `2`), then validates them itself.
 - **Fyrqo never depends on a schema library.** For one without Standard JSON Schema, give its converter:
-  `api: { toJsonSchema: (schema) => toJsonSchema(schema) }` (Valibot's `@valibot/to-json-schema`, for example).
+  `api: { toJsonSchema: convert }`. [Narrow by vendor](https://github.com/fyrqo/fyrqo/blob/main/recipes/src/drizzle.ts) and return `undefined` for other libraries. The config and server bundle can load distinct copies of a schema.
 - **The Rust runtime** validates with JSON Schema. A build for it (or any `portable` build) fails on an input
   whose schema has none, and names it (`POST /api/items body`): give a converter, or set `portable: false` for a
   TS-only app.
@@ -121,6 +121,41 @@ export const POST = route({ body: z.object({ title: z.string().min(1) }) }, asyn
   schema. Development, dynamic schemas and unmatched operations use the same rules through the interpreter.
   Library validators keep their own transforms on TypeScript. No code is evaluated from a request.
   Schema conversions for `parse()` and channels are cached on first use.
+
+### Databases and schemas from another team
+
+The [integration app](https://github.com/fyrqo/fyrqo/tree/main/recipes) exercises these alternatives against
+Fyrqo's published declaration format. Install only the library you choose. Keep ORM imports in server modules.
+For writes, select the public columns and bind their values as SQL parameters. Keep ownership and role fields
+under server control.
+
+- **Drizzle.** With the pinned 0.45 release, import `createInsertSchema` from `drizzle-zod`, `drizzle-valibot`
+  or `drizzle-typebox`. Give `createInsertSchema(table)` to `route({ body }, handler)`. For Valibot, use
+  `@valibot/to-json-schema` in the converter above. The [Zod](https://orm.drizzle.team/docs/zod),
+  [Valibot](https://orm.drizzle.team/docs/valibot) and [TypeBox](https://orm.drizzle.team/docs/typebox)
+  integrations also document the import paths for newer Drizzle releases.
+- **Prisma.** Set an explicit output in the [client generator](https://www.prisma.io/docs/orm/v7/prisma-schema/overview/generators).
+  Run `prisma generate` in `types.generate`. Import `NoteModel` with `import type` and check your database
+  result against that model. Give `route` a runtime schema for the fields callers can supply.
+- **[Kysely](https://kysely.dev/docs/getting-started) and SQL.** Use `Selectable<Table>` or a row type for
+  `ctx.db.query<Row>()`. A trusted result can use `responses: { 200: type<Row[]>() }`. This emits an empty
+  schema. Use `s.array(note)` to describe a result that clients need to inspect.
+- **External JSON Schema.** Check in a reviewed schema, or extract a self-contained schema from an OpenAPI
+  document after resolving references. Emit a literal with `as const` in a build step, as in
+  [generate.ts](https://github.com/fyrqo/fyrqo/blob/main/recipes/generate.ts). Use the export directly
+  as `body` for both inference and request validation. A plain JSON import widens the keyword types.
+
+```ts
+// fyrqo.config.ts, inside defineConfig
+types: {
+  inputs: ['schema.prisma', 'note.schema.json', 'generate.ts'],
+  generate: [['bun', 'run', 'models'], ['bun', 'generate.ts']],
+}
+```
+
+Here `models` runs `prisma generate --schema schema.prisma`. `fyrqo sync` runs the commands in order.
+`fyrqo dev` repeats them on input changes. Keep outputs out of the input list. Run sync before typechecking
+a clean checkout.
 
 ## Portable patterns
 

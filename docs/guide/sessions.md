@@ -246,6 +246,78 @@ declare module 'fyrqo/router' {
 }
 ```
 
+## Provider recipes
+
+The [integration app](https://github.com/fyrqo/fyrqo/tree/main/recipes) tests these server-side examples
+with local keys and synthetic identities. Choose a provider and install just its dependencies. The provider
+SDKs here run in TypeScript. A native app can perform the same checks at a trusted gateway.
+
+For browser sign-in, use `sessions({ store: 'kv' })` with a shared, durable store and a secret from server
+configuration. Keep CSRF checks on, rate-limit sign-in and verification, and give private responses
+`Cache-Control: no-store`. Apply the [proof table migration](https://github.com/fyrqo/fyrqo/blob/main/recipes/src/auth/session.ts)
+to a shared database before serving traffic. Its conditional insert protects concurrent callbacks, including
+requests with the same old session. Periodically remove expired `oidc` and `passkey` records after the
+challenge window and clock skew. Keep the latest `totp` counter per account. After successful sign-in,
+discard the previous session data and rotate the ID. On failure return a generic refusal without logging
+tokens, callback query strings, secrets or provider errors.
+
+### OpenID Connect
+
+Use [the code flow](https://github.com/fyrqo/fyrqo/blob/main/recipes/src/auth/oidc.ts) with `openid-client`.
+Discover a configured HTTPS issuer using your registered client credentials. Keep the callback fixed and
+register its exact URL. Send the visitor to the URL returned by `start(ctx)`. The callback calls
+`finish(ctx)`, checks the result and redirects to a fixed local path on success. The example binds state,
+nonce and S256 PKCE to a five-minute server-side transaction. It verifies the ID token and uses issuer plus
+subject for the account key. See [OAuth security best practices](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1).
+
+### Passkeys
+
+[The passkey example](https://github.com/fyrqo/fyrqo/blob/main/recipes/src/auth/passkey.ts) authenticates an
+enrolled discoverable credential with `@simplewebauthn/server`. Configure the origin and relying party on the
+server. During [registration](https://simplewebauthn.dev/docs/packages/server) require recent authentication,
+verify the registration response and save the credential ID, public key, counter and opaque user handle.
+Send `start(ctx)` to the browser's authenticator. Check the response shape before calling `finish`.
+It consumes a single-use challenge and verifies the origin, relying party, user handle, user verification
+and signature. Implement `advance` as an atomic check of the stored credential, owner, revocation state
+and previous counter. Persist the new counter before sign-in.
+
+### A second factor for sensitive actions
+
+[The TOTP example](https://github.com/fyrqo/fyrqo/blob/main/recipes/src/auth/step.ts) loads an enrolled
+`otpauth` factor using the signed-in account. Keep the secret encrypted on the server. Submit codes via a
+protected POST. `stepUp` accepts the current interval once and rotates the session. Export `recentFactor`
+as the route's `guard` to require that account and a fresh second factor within five minutes.
+Check the caller's permissions for the resource separately. See [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2)
+and [reauthentication guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
+
+### API keys and bearer tokens
+
+[Fyrqo's credential check](/docs/openapi) checks presence. In a guard or `before` hook, verify the credential
+using [these examples](https://github.com/fyrqo/fyrqo/blob/main/recipes/src/auth/api.ts). Return 401 if it
+fails, then check permission and use 403 for authenticated callers without access.
+
+- For an API key, issue 32 random bytes once, base64url encoded. Accept it in a header over HTTPS. Use its
+  digest to look up a live, scoped grant, including expiry and revocation checks. Apply per-client quotas.
+  See the [OWASP REST guide](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html).
+- For JWT access tokens, configure `jose` with the issuer's trusted public key, expected algorithm, token
+  type, audience, lifetime and scope. Supply keys from a trusted rotation policy. Keep the access-token
+  policy separate from ID token validation as described in [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.12).
+
+### SAML and mutual TLS through a gateway
+
+[The origin guard](https://github.com/fyrqo/fyrqo/blob/main/recipes/src/auth/gateway.ts) requires mutual TLS
+between the gateway and the origin. Restrict origin ingress to the gateway. Require a verified client
+certificate and pin the gateway fingerprint in `ctx.tls.peer`, allowing both pins during rotation. A host
+without a verified peer fails closed. The gateway must strip both incoming identity headers, then set only
+the one opaque account ID for the authenticated method. Reject conflicting headers.
+
+- For SAML, configure the gateway to validate signatures, issuer, destination, audience, expiry and request
+  binding and to reject replay. Map the trusted issuer and subject to the account. Follow the
+  [SAML security checklist](https://cheatsheetseries.owasp.org/cheatsheets/SAML_Security_Cheat_Sheet.html).
+- For mutual TLS from the caller, the gateway verifies the client chain, lifetime, intended usage and
+  revocation, then maps the certificate to an account. The certificate on the origin connection identifies
+  the gateway itself. See [RFC 9440's proxy requirements](https://www.rfc-editor.org/rfc/rfc9440.html#section-2).
+
 ## Rate limits
 
 Limit requests by path with the [`rateLimit()` plugin](/docs/plugins#built-in-plugins) (`app.rateLimit` before), or
