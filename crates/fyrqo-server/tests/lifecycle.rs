@@ -43,9 +43,12 @@ impl Fetch for Lifecycle {
     }
 }
 
-/// A port nothing listens on now: the test reaches the server before `serve` says where it listens.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+/// Hold both reservations until the OS has picked distinct ports. The test connects before
+/// `serve` returns its running handle, so it needs both addresses in advance.
+fn free_ports() -> (u16, u16) {
+    let main = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let admin = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    (main.local_addr().unwrap().port(), admin.local_addr().unwrap().port())
 }
 
 async fn get(port: u16, path: &str) -> Option<(u16, String)> {
@@ -71,12 +74,24 @@ fn options(port: u16, admin: u16) -> ServeOptions {
 
 #[tokio::test]
 async fn on_start_runs_once_every_listener_is_open_and_a_request_meanwhile_waits_for_it() {
+    tokio::time::timeout(std::time::Duration::from_secs(30), check_startup())
+        .await
+        .expect("server lifecycle stalled during startup, request handling or shutdown");
+}
+
+async fn check_startup() {
     let seen: Seen = Arc::default();
     let gate = Arc::new(tokio::sync::Notify::new());
     let app = Arc::new(Lifecycle { seen: seen.clone(), gate: gate.clone(), fail: false });
-    let (port, admin) = (free_port(), free_port());
+    let (port, admin) = free_ports();
     let starting = tokio::spawn(fyrqo_server::serve(app, options(port, admin), Vec::new()));
     while seen.lock().unwrap().is_empty() {
+        if starting.is_finished() {
+            match starting.await.unwrap() {
+                Err(error) => panic!("listener startup failed before on_start: {error}"),
+                Ok(_) => panic!("server started without waiting for on_start"),
+            }
+        }
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     // onStart runs: the admin listener answers, and readiness says `starting`.
@@ -98,7 +113,7 @@ async fn a_failed_on_start_closes_the_listeners_and_stops_the_start() {
     let gate = Arc::new(tokio::sync::Notify::new());
     gate.notify_one();
     let app = Arc::new(Lifecycle { seen: Arc::default(), gate, fail: true });
-    let (port, admin) = (free_port(), free_port());
+    let (port, admin) = free_ports();
     let err = fyrqo_server::serve(app, options(port, admin), Vec::new()).await.err().unwrap();
     assert!(err.to_string().contains("no database"), "{err}");
     // Nothing stays running: both ports are free again.
