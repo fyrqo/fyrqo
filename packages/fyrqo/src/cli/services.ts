@@ -95,7 +95,8 @@ export function serviceNames(root: string, services: FyrqoConfig['services']): s
 
 /** The service `name` of the config, or a message naming the ones it has. */
 export function serviceEntry(config: FyrqoConfig, name: string): ServiceConfig {
-  const entry = config.services?.[name]
+  const entry =
+    config.services && Object.hasOwn(config.services, name) ? config.services[name] : undefined
   if (entry) return entry
   const names = Object.keys(config.services ?? {})
   throw new Error(

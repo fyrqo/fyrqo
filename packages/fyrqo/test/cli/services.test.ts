@@ -275,15 +275,21 @@ describe('the types of an app with services', () => {
     )
   })
 
-  test("a route id two services share takes the first one's types", async () => {
+  test('a shared route id has service-local types and no arbitrary workspace winner', async () => {
     const root = twoServices(CONFIG, {
       'services/billing/routes/api/hello/+server.ts': ENDPOINT("{ service: 'billing' }"),
     })
     const all = await loadServices(root, 'dev')
     await writeServicesTypes(all.app, all.services)
     const routes = readFileSync(join(root, '.fyrqo', 'types', 'routes.d.ts'), 'utf8')
-    expect(routes.match(/"\/api\/hello"/g)?.length).toBe(1)
-    expect(routes).toContain('src/routes/api/hello/+server.ts')
+    expect(routes).not.toContain('"/api/hello"')
+    for (const service of all.services) {
+      const types = readFileSync(join(service.workDir, 'types', 'routes.d.ts'), 'utf8')
+      expect(types).toContain('"/api/hello"')
+      expect(types.includes('services/billing/routes/api/hello/+server.ts')).toBe(
+        service.service?.name === 'billing',
+      )
+    }
     // Each service's own entry still names its own module.
     const services = readFileSync(join(root, '.fyrqo', 'types', 'services.d.ts'), 'utf8')
     expect(services).toContain('services/billing/routes/api/hello/+server.ts')
@@ -549,4 +555,32 @@ export default { adapter: staticAdapter() }`,
       'No built service "nope"',
     )
   })
+})
+
+test('a targeted build skips unrelated start files and keeps the workspace registry intact', async () => {
+  const root = twoServices(CONFIG, {
+    'services/billing/server.ts': "throw Error('unrelated entry executed')",
+  })
+  await run(['build', 'web', '--runtime', 'ts', '--root', root])
+  expect(existsSync(join(root, 'dist/web/server/entry.js'))).toBe(true)
+  expect(existsSync(join(root, '.fyrqo/types/services.d.ts'))).toBe(false)
+  await expect(loadServices(root, 'dev')).rejects.toThrow('unrelated entry executed')
+}, 30000)
+
+test('a named desktop app resolves its own paths and port and refuses reinitialization', async () => {
+  const root = create({
+    'fyrqo.config.ts':
+      "export default {portable:false,outDir:'out',services:{viewer:{entry:'viewer/start.ts',port:3857}},dev:{servicePorts:true}}",
+    'viewer/start.ts': `import {tauri} from '${join(import.meta.dir, '../../src/targets/tauri/index.ts')}';export default {adapter: tauri({dir:'window'})}`,
+  })
+  const args = ['tauri', 'init', '--root', root]
+  await run(args)
+  const path = join(root, 'viewer/src-tauri/tauri.conf.json')
+  const before = readFileSync(path, 'utf8')
+  const { build } = JSON.parse(before)
+  expect(build.frontendDist).toBe('../../out/viewer/window')
+  expect(build.devUrl).toBe('http://localhost:3857')
+  expect(build.beforeBuildCommand.script).toContain('build viewer')
+  await expect(run(args)).rejects.toThrow('already exists')
+  expect(readFileSync(path, 'utf8')).toBe(before)
 })

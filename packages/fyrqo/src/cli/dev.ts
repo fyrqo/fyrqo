@@ -734,13 +734,14 @@ export async function dev(
   port?: number,
   strict = false,
   overrides: ConfigOverrides = {},
+  service?: string,
 ): Promise<void> {
-  const config = await loadConfig(root, 'dev', overrides)
-  if (Object.keys(config.services).length > 0)
+  const config = await loadConfig(root, 'dev', overrides, service)
+  if (!service && Object.keys(config.services).length > 0)
     return (await import('./dev-services.ts')).devServices(config, port, strict, overrides)
-  const app = await devApp({ root, overrides })
+  const app = await devApp({ root, overrides, ...(service ? { service } : {}) })
   stopOnSignals([app])
-  const wanted = port ?? app.port
+  const wanted = port ?? config.service?.port ?? app.port
   const listening = serveDev((request) => ({ app, request }), wanted, {
     strict,
     attempts: app.portAttempts,

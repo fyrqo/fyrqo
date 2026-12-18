@@ -29,6 +29,7 @@ export interface TauriOptions {
 }
 
 interface Context {
+  serviceDir?: string
   root: string
   outDir: string
   clientDir: string
@@ -48,17 +49,21 @@ const PLACEHOLDER = '<!doctype html><meta charset="utf-8"><title>Loading…</tit
 export function tauri(options: TauriOptions = {}): {
   name: string
   serverTarget: 'node'
+  options: TauriOptions
   runtimes: ['ts', 'rust']
   build: (ctx: Context) => Promise<void>
 } {
   return {
     name: 'fyrqo/tauri',
+    options,
     serverTarget: 'node',
     runtimes: ['ts', 'rust'],
     async build(ctx) {
       const dir = options.dir ?? 'tauri'
       const out = join(ctx.outDir, dir)
-      const tauriDir = join(ctx.root, options.tauriDir ?? 'src-tauri')
+      const tauriDir = options.tauriDir
+        ? join(ctx.root, options.tauriDir)
+        : join(ctx.serviceDir ?? ctx.root, 'src-tauri')
       if (ctx.backend?.runtime !== 'rust') {
         await staticAdapter({ dir }).build(ctx)
         ctx.log(

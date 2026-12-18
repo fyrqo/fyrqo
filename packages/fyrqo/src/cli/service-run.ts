@@ -3,7 +3,7 @@
  * of them (`.fyrqo/types/`), and the isolation check of a service's server build.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import type { BuildMetafile } from 'bun'
 import * as d from '#config/all-defaults'
 import { realPath } from '#config/fs'
@@ -19,6 +19,9 @@ import { writePluginTypes } from './plugins.ts'
 import { writeRustTypes } from './rust.ts'
 import { ownerOf, resolveService, type ServiceOwnership, within } from './services.ts'
 
+// Full builds already know all custom folders. Keep these boundaries for the lifetime of that resolution.
+const boundaries = new WeakMap<ResolvedConfig, ServiceOwnership[]>()
+
 /** The app's config and each service's, in the order of `services` (or of `names`). */
 export async function loadServices(
   root: string,
@@ -31,6 +34,10 @@ export async function loadServices(
   const wanted = names && names.length > 0 ? names : all
   const services: ResolvedConfig[] = []
   for (const name of wanted) services.push(await loadConfig(root, stage, overrides, name))
+  if (services.length) {
+    const owners = ownership(app, services)
+    for (const s of services) boundaries.set(s, owners)
+  }
   return { app, services }
 }
 
@@ -64,22 +71,64 @@ ${entries.join('\n')}
 
 /**
  * The types of an app with services, in its work folder: `Services` (one entry per service), the routes of all of
- * them (an id two share takes the first one's types), every start file's plugins, and the data, security and
+ * them (shared ids belong to the service projects), every start file's plugins, and the data, security and
  * public variables of all. Each service's own build writes its own set in its work folder too.
  */
 export async function writeServicesTypes(
   app: ResolvedConfig,
   services: readonly ResolvedConfig[],
 ): Promise<{ routes: number }> {
-  const outDir = join(app.workDir, 'types')
   const scans = await Promise.all(services.map(scanOf))
+  for (const [i, target] of services.entries()) {
+    const scan = scans[i]
+    if (target.service && scan) writeProject(app, target, scan)
+  }
+  writeRegistry(app, services, scans)
+  return { routes: scans.reduce((n, s) => n + s.routes.length, 0) }
+}
+
+/** Each project augments the router, hooks, jobs and channels independently. */
+function writeProject(app: ResolvedConfig, target: ResolvedConfig, scan: ScanResult) {
+  const rel = (file: string) => relative(target.workDir, file).replaceAll('\\', '/')
+  const base = join(app.root, 'tsconfig.json')
+  const include = ['types/**/*.d.ts', rel(join(app.workDir, 'types', 'services.d.ts'))]
+  if (target.service) include.push(rel(target.service.entry))
+  for (const dir of [target.routesDir, target.channelsDir, target.jobsDir])
+    include.push(`${rel(dir)}/**/*`)
+  const hooks = hooksModule(target.hooksFile)
+  if (hooks) include.push(rel(hooks))
+  writeRegistry(target, [target], [scan])
+  if (existsSync(base))
+    writeIfChanged(
+      join(target.workDir, 'tsconfig.json'),
+      `${JSON.stringify(
+        {
+          extends: rel(base),
+          compilerOptions: { noEmit: true },
+          files: [],
+          include,
+          exclude: [],
+        },
+        null,
+        2,
+      )}\n`,
+    )
+}
+
+function writeRegistry(
+  app: ResolvedConfig,
+  services: readonly ResolvedConfig[],
+  scans: ScanResult[],
+) {
+  const outDir = join(app.workDir, 'types')
   // Share declarations across the project without making one service link another's crate.
   const crates = new Map<string, CrateInfo>()
   for (const dir of new Set([app, ...services].map((s) => s.backend.crate))) {
     for (const crate of findCrates(app.root, dir)) crates.set(crate.dir, crate)
   }
   writeRustTypes(app.workDir, [...crates.values()])
-  const hooks = services.map((s) => hooksModule(s.hooksFile)).find((f) => f !== undefined)
+  const hookFiles = new Set(services.flatMap((s) => hooksModule(s.hooksFile) ?? []))
+  const hooks = hookFiles.size === 1 ? [...hookFiles][0] : undefined
   const kvs = Object.assign({}, ...services.map((s) => s.app.data?.kvs ?? {}))
   const dbs = Object.assign({}, ...services.map((s) => s.app.data?.dbs ?? {}))
   writeAppTypes(app.workDir, { hooksFile: hooks, data: { kvs, dbs } }, [
@@ -111,17 +160,17 @@ export async function writeServicesTypes(
     })
     writeIfChanged(join(outDir, 'routes.d.ts'), mergedRouteTypes(parts))
   }
-  writeIfChanged(
-    join(outDir, 'services.d.ts'),
-    servicesDts(
-      outDir,
-      services.map((s, i) => ({
-        name: nameOf(s),
-        scan: scans[i] ?? { routes: [], fallbacks: [], loading: [] },
-      })),
-    ),
-  )
-  return { routes: scans.reduce((n, s) => n + s.routes.length, 0) }
+  if (!app.service)
+    writeIfChanged(
+      join(outDir, 'services.d.ts'),
+      servicesDts(
+        outDir,
+        services.map((s, i) => ({
+          name: nameOf(s),
+          scan: scans[i] ?? { routes: [], fallbacks: [], loading: [] },
+        })),
+      ),
+    )
 }
 
 /**
@@ -132,41 +181,32 @@ export function ownership(
   app: ResolvedConfig,
   services: readonly ResolvedConfig[],
 ): ServiceOwnership[] {
-  const dirs = services.map((s) => s.service?.dir ?? '')
-  return services.map((s) => {
-    const own = s.service
-    const dir = own?.dir ?? ''
+  const entries = Object.keys(app.services).map((name) =>
+    resolveService(app.root, { services: app.services }, name),
+  )
+  return entries.map((own) => {
+    const dir = own.dir
+    const target = services.find((s) => s.service?.name === own.name)
     const shared =
       dir === app.root ||
       dir === app.srcDir ||
-      dirs.some((other) => other !== dir && within(dir, other))
-    const hooks = hooksModule(s.hooksFile)
+      entries.some((other) => other.dir !== dir && within(dir, other.dir))
+    const hooks = hooksModule(target?.hooksFile ?? join(dir, d.HOOKS_FILE))
+    const dirs = target
+      ? [target.routesDir, target.channelsDir, target.jobsDir]
+      : [d.ROUTES_DIR, d.CHANNELS_DIR, d.JOBS_DIR].map((path) => join(dir, path))
+    if (!shared) dirs.push(dir)
     return {
-      name: nameOf(s),
-      dirs: [s.routesDir, s.channelsDir, s.jobsDir, ...(shared ? [] : [dir])].map(realPath),
-      files: [own?.entry, hooks].flatMap((f) => (f ? [realPath(f)] : [])),
+      name: own.name,
+      dirs: dirs.map(realPath),
+      files: [own.entry, ...(hooks ? [hooks] : [])].map(realPath),
     }
   })
 }
 
-/**
- * Every service's ownership, for the build of one of them (`config` is that service's). A service whose start file
- * can't be read now (one being edited) owns its start file's folder: the others still build.
- */
+/** Unselected siblings contribute their declared entry paths without running application code. */
 export async function serviceOwners(config: ResolvedConfig): Promise<ServiceOwnership[]> {
-  const app = await loadConfig(config.root, config.stage)
-  const loaded: ResolvedConfig[] = []
-  const unread: ServiceOwnership[] = []
-  for (const name of Object.keys(app.services)) {
-    try {
-      loaded.push(await loadConfig(config.root, config.stage, {}, name))
-    } catch {
-      const own = resolveService(config.root, { services: app.services }, name)
-      const shared = own.dir === app.root || own.dir === app.srcDir
-      unread.push({ name, dirs: shared ? [] : [realPath(own.dir)], files: [realPath(own.entry)] })
-    }
-  }
-  return [...ownership(app, loaded), ...unread]
+  return boundaries.get(config) ?? ownership(await loadConfig(config.root, config.stage), [config])
 }
 
 /**

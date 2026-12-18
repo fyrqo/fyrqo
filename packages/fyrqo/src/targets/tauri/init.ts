@@ -25,6 +25,7 @@ export interface InitOptions {
   dir?: string
   /** `fyrqo dev` URL. */
   devUrl: string
+  service?: string
   /** The app's `#[fyrqo::export]` crates (linked into the app with the Rust runtime). */
   crates?: { package: string; dir: string }[]
   /** `fyrqo` crate dependency (a version, or `{ path = … }` in this repo). */
@@ -72,6 +73,7 @@ export function tauriFiles(o: InitOptions): Record<string, string> {
   const userDeps = (o.crates ?? [])
     .map((c) => `${JSON.stringify(c.package)} = { path = ${JSON.stringify(rel(c.dir))} }\n`)
     .join('')
+  const cwd = relative(dirname(tauriDir), o.root).replaceAll('\\', '/') || '.'
   const conf = {
     $schema: 'https://schema.tauri.app/config/2',
     productName: o.name,
@@ -80,8 +82,15 @@ export function tauriFiles(o: InitOptions): Record<string, string> {
     build: {
       frontendDist: rel(rust ? join(out, 'frontend') : out),
       devUrl: o.devUrl,
-      beforeDevCommand: 'bun run dev',
-      beforeBuildCommand: 'bun run build',
+      beforeDevCommand: o.service
+        ? {
+            cwd,
+            script: `bunx --no-install fyrqo dev ${o.service} --port ${new URL(o.devUrl).port || '80'} --strict-port`,
+          }
+        : 'bun run dev',
+      beforeBuildCommand: o.service
+        ? { cwd, script: `bunx --no-install fyrqo build ${o.service}` }
+        : 'bun run build',
     },
     app: {
       // The Rust runtime opens its window in code (on the fyrqo:// scheme).
@@ -222,8 +231,14 @@ export function tauriInit(o: InitOptions): string[] {
   const tauriDir = join(o.root, o.tauriDir ?? 'src-tauri')
   if (existsSync(join(tauriDir, 'tauri.conf.json')))
     throw new Error(`${relative(o.root, tauriDir)} already exists; delete it to start over.`)
+  const files = tauriFiles(o)
+  for (const name of Object.keys(files)) {
+    const path = join(tauriDir, name)
+    if (existsSync(path))
+      throw new Error(`${relative(o.root, path)} already exists. Keep the existing project.`)
+  }
   const written: string[] = []
-  for (const [name, text] of Object.entries(tauriFiles(o))) {
+  for (const [name, text] of Object.entries(files)) {
     const file = join(tauriDir, name)
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, text)

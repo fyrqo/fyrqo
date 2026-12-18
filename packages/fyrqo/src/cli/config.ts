@@ -1209,10 +1209,25 @@ export async function loadConfig(
 ): Promise<ResolvedConfig> {
   const written = await readConfigFile(root)
   serviceNames(root, written.services)
-  if (service === undefined) return resolveConfig(root, stage, overrides, written, written)
+  // The workspace supplies defaults. Runtime overrides belong to the selected targets alone.
+  if (service === undefined)
+    return resolveConfig(
+      root,
+      stage,
+      Object.keys(written.services ?? {}).length ? {} : overrides,
+      written,
+      written,
+    )
   const resolved = resolveService(root, written, service)
-  const own = serviceConfig(root, written, resolved, await readServiceFile(resolved.entry))
-  return { ...(await resolveConfig(root, stage, overrides, own, written)), service: resolved }
+  try {
+    const own = serviceConfig(root, written, resolved, await readServiceFile(resolved.entry))
+    return { ...(await resolveConfig(root, stage, overrides, own, written)), service: resolved }
+  } catch (cause) {
+    throw new Error(
+      `[fyrqo] Service ${service} (${resolved.entry}): ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    )
+  }
 }
 
 function resolveApp(config: FyrqoConfig) {
@@ -1271,8 +1286,9 @@ async function resolveConfig(
   checkLoading(config)
   const { runtime } = resolveBackend(config.backend, overrides)
   const routes = routeLists(config.backend?.routes)
-  checkAdapter(config.adapter, runtime)
-  if (runtime === 'rust' && config.portable === false)
+  const workspace = Object.keys(input.services ?? {}).length > 0
+  if (!workspace) checkAdapter(config.adapter, runtime)
+  if (!workspace && runtime === 'rust' && config.portable === false)
     throw new Error(
       '[fyrqo] `portable: false` apps run on the TS runtime only. Set `portable: true` (and fix what the check reports) to build for Rust.',
     )

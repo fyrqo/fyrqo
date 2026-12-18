@@ -82,6 +82,13 @@ build's source maps to `dist/sourcemaps/`, out of what is served, and links none
 reporter at deploy time. The server bundle's maps stay next to it. `sourcemap: true` puts them next to the files
 instead, where anyone can read them.
 
+Production defaults to `sourcemap: false`. Lighthouse can report missing maps for large first-party
+scripts with either `false` or `'hidden'`. This diagnostic is unscored. To let browser tools read
+maps for one service, set `sourcemap: true` in its `defineService` options and deploy its adjacent
+`.js.map` files with the scripts. Check that each `sourceMappingURL` resolves to JSON. Public maps
+can include original source text and paths. Enabling maps does not shrink a script. Use
+[`--report files`](/docs/cli#build-reports) to trace a large chunk and its imports.
+
 **On the Rust runtime,** `handleError` is compiled like the rest. `ctx` there is the request as data: `requestId`,
 `url.href`, `url.pathname`, `url.search`, `request.method` and `params`. `error` has `name` and `message`.
 

@@ -7572,6 +7572,7 @@ The Tauri target: the app's pages and its Rust runtime in a desktop or mobile wi
 function tauri(options?: TauriOptions): {
     name: string;
     serverTarget: 'node';
+    options: TauriOptions;
     runtimes: ['ts', 'rust'];
     build: (ctx: Context) => Promise<void>;
 }

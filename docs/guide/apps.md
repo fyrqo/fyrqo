@@ -9,6 +9,18 @@ order: 4
 
 The Tauri target (`fyrqo/tauri`, part of `fyrqo`) builds your app for [Tauri 2](https://tauri.app): small native apps that use the system WebView.
 
+## Named applications
+
+Run `fyrqo tauri init --service viewer --identifier com.example.viewer` to select a named
+application. With a single Tauri target, the CLI can infer it. The default project is
+`src-tauri` beside the start file. Set a distinct `tauriDir` for each project sharing a folder.
+Initialization refuses to overwrite existing scaffold files. Keep the identifier stable after signing.
+
+The generated commands start the selected service alone on its development port and build that
+service's output. A TypeScript target packages static files and can call a remote API. An
+embedded Rust target also packages server resources and the generated Rust module. Building web
+assets or generating the shell alone does not compile, sign or test the native app.
+
 ## Install
 
 Tauri's JavaScript API is your app's dev dependency, not Fyrqo's (`fyrqo add tauri` runs the same command). The browser side, `fyrqo/tauri/client`, is bundled with it, and a build that imports it without the API stops with this command:

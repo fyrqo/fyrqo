@@ -12,7 +12,7 @@ import { syncClients } from './clients.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { dev } from './dev.ts'
-import { doctor, info } from './doctor.ts'
+import { doctor, info, projectInfo } from './doctor.ts'
 import { appEnv, writeEnvTypes } from './env.ts'
 import { HELP } from './help.ts'
 import { i18nCommand } from './i18n/command.ts'
@@ -43,6 +43,7 @@ function field(value: unknown, key: string): string | undefined {
 /** The flags that take a value: the word after one is never a positional argument. */
 const VALUE_FLAGS = new Set([
   '--report',
+  '--service',
   '--root',
   '--port',
   '--host',
@@ -106,7 +107,12 @@ export async function run(args: string[]): Promise<void> {
     console.log(VERSION)
     return
   }
-  if (command === 'dev') return dev(root, port, strict, overrides)
+  if (command === 'dev' || command === 'preview') {
+    const names = positionals(args.slice(1))
+    if (names.length > 1)
+      throw new Error(`Choose one service for fyrqo ${command} or omit the name to run all.`)
+    return (command === 'dev' ? dev : preview)(root, port, strict, overrides, names[0])
+  }
   if (command === 'mcp') {
     const { mcp } = await import('./mcp.ts')
     return mcp(root, VERSION)
@@ -124,11 +130,21 @@ export async function run(args: string[]): Promise<void> {
     return
   }
   if (command === 'info') {
+    if (args.includes('--json')) {
+      console.log(JSON.stringify(await projectInfo(root, VERSION)))
+      return
+    }
     for (const l of await info(root, VERSION)) console.log(l)
     return
   }
   if (command === 'doctor') {
-    const found = await doctor(root, VERSION)
+    const json = args.includes('--json')
+    const found = await doctor(root, VERSION, { bun: Bun.version, redact: json })
+    if (json) {
+      console.log(JSON.stringify({ issues: found }))
+      if (found.some((f) => f.level === 'error')) process.exitCode = 1
+      return
+    }
     for (const f of found)
       console.log(`${f.level === 'error' ? '✗' : '!'} ${f.message}\n    fix: ${f.fix}`)
     if (found.length === 0) console.log('✓ nothing to fix')
@@ -271,7 +287,21 @@ export async function run(args: string[]): Promise<void> {
   if (command === 'tauri') {
     if (args[1] !== 'init')
       throw new Error('Usage: fyrqo tauri init [--identifier com.example.app]')
-    const config = await loadConfig(root, 'dev', overrides)
+    const requested = flag(args, '--service') ?? positionals(args.slice(2))[0]
+    const { app, services } = await loadServices(
+      root,
+      'dev',
+      overrides,
+      requested ? [requested] : [],
+    )
+    const candidates = services.filter((s) => s.adapter?.name === 'fyrqo/tauri')
+    const config = services.length ? (candidates.length === 1 ? candidates[0] : undefined) : app
+    if (!config)
+      throw new Error('Choose a single Tauri service with fyrqo tauri init --service <name>.')
+    const options: unknown = config.adapter && Reflect.get(config.adapter, 'options')
+    const tauriDir =
+      field(options, 'tauriDir') ?? relative(root, join(config.service?.dir ?? root, 'src-tauri'))
+    const dir = field(options, 'dir')
     // The target is part of fyrqo; only the app's client code needs @tauri-apps/api.
     const init = await import('#targets/tauri/init')
     const pkg = (await Bun.file(join(root, 'package.json'))
@@ -279,7 +309,7 @@ export async function run(args: string[]): Promise<void> {
       .catch(() => ({}))) as {
       name?: string
     }
-    const name = pkg.name ?? basename(root)
+    const name = config.service?.name ?? pkg.name ?? basename(root)
     const local = localCrates(config.rust.fyrqo)
     const written = init.tauriInit({
       root,
@@ -288,7 +318,10 @@ export async function run(args: string[]): Promise<void> {
         flag(args, '--identifier') ?? `com.example.${name.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
       runtime: config.backend.runtime,
       outDir: config.outDir,
-      devUrl: `http://localhost:${port ?? config.port ?? DEV_PORT}`,
+      tauriDir,
+      ...(dir ? { dir } : {}),
+      ...(config.service ? { service: config.service.name } : {}),
+      devUrl: `http://localhost:${port ?? config.service?.port ?? config.port ?? DEV_PORT}`,
       crates: findCrates(root, config.backend.crate).map((c) => ({
         package: c.package,
         dir: c.dir,
@@ -296,7 +329,7 @@ export async function run(args: string[]): Promise<void> {
       fyrqoDep: fyrqoDep('fyrqo', local),
       fyrqoTauriDep: fyrqoDep('fyrqo-tauri', local),
     })
-    if (config.icon) written.push(...(await tauriIcons(config.icon, join(root, 'src-tauri'), root)))
+    if (config.icon) written.push(...(await tauriIcons(config.icon, join(root, tauriDir), root)))
     for (const f of [...new Set(written)]) console.log(`  + ${f}`)
     const configured = config.adapter?.name === 'fyrqo/tauri'
     console.log(`
@@ -326,7 +359,6 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
     const config = await loadConfig(root, 'production', overrides)
     return jobsCommand(config, args.slice(1))
   }
-  if (command === 'preview') return preview(root, port, strict, overrides)
   if (command === 'build') {
     const options = { sbom: args.includes('--sbom'), version: VERSION, report: reportMode(args) }
     console.log('  loading build configuration…')
