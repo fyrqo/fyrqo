@@ -115,7 +115,15 @@ function links(html: string, path: string, shared: Set<string>, details: boolean
     })
     .on('script[src]', {
       element(el) {
-        add(el.getAttribute('src'), scripts.immediate)
+        const type = el.getAttribute('type')?.trim().toLowerCase()
+        if (
+          !type ||
+          type === 'module' ||
+          /^(?:application|text)\/(?:x-)?(?:java|ecma)script$|^text\/(?:javascript1\.[0-5]|jscript|livescript)$/.test(
+            type,
+          )
+        )
+          add(el.getAttribute('src'), scripts.immediate)
       },
     })
     .on('fyrqo-island[data-c]', {
@@ -145,8 +153,7 @@ function links(html: string, path: string, shared: Set<string>, details: boolean
       },
     })
     .transform(html)
-  for (const file of preload) if (!scripts.load.has(file)) scripts.immediate.add(file)
-  return { count: local.size, scripts, images }
+  return { count: local.size, scripts, images, preload }
 }
 
 function routeRows(log: (message: string) => void, sizes: BuildResult['routeSizes']) {
@@ -221,6 +228,7 @@ export function buildReport(
         refs.scripts,
         pattern ? (sizes?.[pattern]?.files ?? []) : [],
         refs.images,
+        refs.preload,
       )
       log(`    ${line}`)
     }

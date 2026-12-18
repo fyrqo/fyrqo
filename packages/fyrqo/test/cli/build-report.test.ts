@@ -106,9 +106,10 @@ test('SSG variants keep shared, delayed, dynamic and inventory-only code distinc
     loading,
   )
   const island = (file: string, strategy = '') =>
-    `<fyrqo-island data-c="/${file}.js" ${strategy ? 'data-s="' + strategy + '"' : ''}></fyrqo-island>`
+    `<fyrqo-island data-c="/${file}.js" ${strategy ? `data-s="${strategy}"` : ''}></fyrqo-island>`
   const html =
     '<link rel="modulepreload" href="/load.js"><script src="/router.js"></script>' +
+    '<script type="application/json" src="/optional.js"></script><link rel="modulepreload" href="/visible.js">' +
     island('visible') +
     island('interaction', 'interaction') +
     island('idle', 'idle') +
@@ -116,6 +117,7 @@ test('SSG variants keep shared, delayed, dynamic and inventory-only code distinc
   report.rendered('/one', true, html, false, '/[id]')
   report.rendered('/two', true, html + island('optional', 'load'), false, '/[id]')
   const [one, two] = loading.profiles
+  expect(loading.documents[0]?.preloads).toEqual(['/load.js', '/visible.js'])
   expect(one?.immediate.brotli).toBe(1024)
   expect(one?.load.brotli).toBe(2048)
   expect(one?.visible.brotli).toBe(1024)

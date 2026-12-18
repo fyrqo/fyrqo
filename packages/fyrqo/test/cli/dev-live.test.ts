@@ -68,7 +68,6 @@ test('a running app follows changed source and public folders and releases its e
     'fyrqo.config.ts': 'export default {}',
     'src/routes/+page.tsx': page,
     'next/routes/+page.tsx': page,
-    'static/note.txt': 'before',
   })
   const hooks = process.listenerCount('exit')
   const app = await devApp({ root, overrides: {} })
@@ -86,6 +85,8 @@ test('a running app follows changed source and public folders and releases its e
   try {
     await edit('fyrqo.config.ts', "export default {srcDir:'next',publicDir:'static'}", 'reload')
     await edit('next/routes/+page.tsx', page.replace('page', 'changed'), 'update')
+    mkdirSync(join(root, 'static'))
+    await edit('static/note.txt', 'first', 'update')
     await edit('static/note.txt', 'after', 'update')
   } finally {
     await app.stop()
