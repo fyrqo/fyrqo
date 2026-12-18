@@ -67,14 +67,14 @@
     },
     "packages/create-fyrqo": {
       "name": "create-fyrqo",
-      "version": "0.10.8",
+      "version": "0.10.9",
       "bin": {
         "create-fyrqo": "./src/index.ts",
       },
     },
     "packages/fyrqo": {
       "name": "fyrqo",
-      "version": "0.17.4",
+      "version": "0.17.5",
       "bin": {
         "fyrqo": "./bin/fyrqo.ts",
       },
