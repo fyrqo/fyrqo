@@ -15,8 +15,14 @@ bun install --frozen-lockfile --ignore-scripts
 bun run check
 ```
 
-The second install reads this directory's lockfile. The check generates a Prisma client and a typed JSON
-Schema, checks them against the declarations a consumer gets, builds the example in-process and runs the
-provider tests. Keys are generated in memory. The OpenID Connect transport serves signed test responses
-without a provider account. The proxy tests cover the origin side of the trust boundary. Configure and
-test the actual gateway, authenticator enrollment and account storage separately for your deployment.
+The second install reads this directory's lockfile. Run `bun audit` from `recipes/` to check it separately
+from the framework's dependencies. A local override pins the copy of Effect used by
+`@prisma/config` to a [patched version](https://github.com/advisories/GHSA-7589-6fvf-x4pw).
+Remove the override once Prisma resolves a patched version on its own. This toolchain is private to
+the recipes.
+
+The check generates a Prisma client and a typed JSON Schema, checks them against the declarations a
+consumer gets, builds the example in-process and runs the provider tests. Keys are generated in memory.
+The OpenID Connect transport serves signed test responses without a provider account. The proxy tests
+cover the origin side of the trust boundary. Configure and test the actual gateway, authenticator
+enrollment and account storage separately for your deployment.

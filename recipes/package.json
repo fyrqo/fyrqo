@@ -9,6 +9,9 @@
     "models": "prisma generate --schema schema.prisma",
     "check": "bun run ../packages/fyrqo/bin/fyrqo.ts sync && tsc --noEmit -p tsconfig.json && bun test ./tests"
   },
+  "overrides": {
+    "effect": "3.22.1"
+  },
   "devDependencies": {
     "@prisma/client": "7.10.1",
     "@simplewebauthn/server": "14.2.1",
