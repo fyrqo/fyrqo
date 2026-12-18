@@ -3,14 +3,24 @@
 import { expectTypeOf } from 'bun:test'
 import { defineConfig } from 'fyrqo/config'
 import {
+  apiDocs,
   type BuiltinPlugin,
   type CachePluginOptions,
   cache,
   compression,
   cors,
   etag,
+  health,
+  idempotency,
+  logs,
+  metrics,
+  openapi,
+  profile,
   rateLimit,
+  requestId,
   securityHeaders,
+  sessions,
+  telemetry,
 } from 'fyrqo/plugins'
 import { definePlugin, type PluginRules, type PluginValues } from 'fyrqo/server'
 
@@ -49,3 +59,18 @@ expectTypeOf<keyof PluginRules<Listed>>().toEqualTypeOf<'tenant'>()
 
 // Listed in `plugins` next to the app's own.
 defineConfig({ plugins: [cors({ origins: ['*'] }), rateLimit(), cache(), compression(), etag()] })
+
+expectTypeOf(sessions().name).toEqualTypeOf<'sessions'>()
+expectTypeOf(idempotency().name).toEqualTypeOf<'idempotency'>()
+expectTypeOf(openapi().name).toEqualTypeOf<'openapi'>()
+expectTypeOf(apiDocs().name).toEqualTypeOf<'apiDocs'>()
+expectTypeOf(health().name).toEqualTypeOf<'health'>()
+expectTypeOf(metrics().name).toEqualTypeOf<'metrics'>()
+expectTypeOf(profile().name).toEqualTypeOf<'profile'>()
+expectTypeOf(telemetry().name).toEqualTypeOf<'telemetry'>()
+expectTypeOf(logs().name).toEqualTypeOf<'logs'>()
+expectTypeOf(requestId().name).toEqualTypeOf<'requestId'>()
+// @ts-expect-error A config value cannot ship a store instance.
+sessions({ store: {} })
+// @ts-expect-error Host plugins accept only serializable options.
+logs({ write: () => {} })

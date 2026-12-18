@@ -2838,12 +2838,30 @@ until listed in `plugins`. See [Plugins](/docs/plugins#built-in-plugins).
 
 | Export | What it does |
 | --- | --- |
+| `apiDocs` | Serve the API reference page. |
 | `cache` | The response cache's store and bounds (`app.cache` before) and CDN purge by tag (`app.cdn` before). |
 | `compression` | Compression of text answers by the production server (`server.compression` before). |
 | `cors` | Cross-origin access for browsers on other origins (`backend.cors` before). |
 | `etag` | A weak `ETag` on pages and `json()` answers, and 304s (`app.etag. |
+| `health` | Enable liveness and readiness probes. |
+| `idempotency` | Include idempotency support and set the default retention in seconds for routes that export `idempotent`. |
+| `logs` | Write access logs, with built-in and optional additional query redaction. |
+| `metrics` | Serve request metrics in Prometheus format. |
+| `openapi` | Generate the OpenAPI document and serve it unless `serve` is off. |
+| `profile` | Enable memory readings, authenticated profiling and optional slow request logs. |
 | `rateLimit` | Rate limits by path (`app.rateLimit` before), counted in `ctx.kv`. |
+| `requestId` | Give each request an id, trusting an incoming id only behind a trusted proxy. |
 | `securityHeaders` | Security headers (`security` before). |
+| `sessions` | Enable encrypted cookie or KV-backed sessions. |
+| `telemetry` | Export traces and metrics to an OTLP collector. |
+
+#### `apiDocs`
+
+Serve the API reference page. `enabled` and `tryIt` can be set per stage.
+
+```ts
+function apiDocs(options?: NonNullable<ApiConfig['docs']>): BuiltinPlugin<'apiDocs', NonNullable<ApiConfig['docs']>>
+```
 
 #### `cache`
 
@@ -2881,6 +2899,58 @@ A weak `ETag` on pages and `json()` answers, and 304s (`app.etag: true` before):
 function etag(): BuiltinPlugin<'etag', Record<never, never>>
 ```
 
+#### `health`
+
+Enable liveness and readiness probes.
+
+```ts
+function health(options?: Settings<'health'>): BuiltinPlugin<'health', Settings<'health'>>
+```
+
+#### `idempotency`
+
+Include idempotency support and set the default retention in seconds for routes that export `idempotent`.
+
+```ts
+function idempotency(options?: {
+    ttl?: number;
+}): BuiltinPlugin<'idempotency', {
+    ttl?: number;
+}>
+```
+
+#### `logs`
+
+Write access logs, with built-in and optional additional query redaction.
+
+```ts
+function logs(options?: Settings<'logs'>): BuiltinPlugin<'logs', Settings<'logs'>>
+```
+
+#### `metrics`
+
+Serve request metrics in Prometheus format.
+
+```ts
+function metrics(options?: Settings<'metrics'>): BuiltinPlugin<'metrics', Settings<'metrics'>>
+```
+
+#### `openapi`
+
+Generate the OpenAPI document and serve it unless `serve` is off. `enabled` may vary by stage.
+
+```ts
+function openapi(options?: NonNullable<ApiConfig['openapi']>): BuiltinPlugin<'openapi', NonNullable<ApiConfig['openapi']>>
+```
+
+#### `profile`
+
+Enable memory readings, authenticated profiling and optional slow request logs.
+
+```ts
+function profile(options?: Settings<'profile'>): BuiltinPlugin<'profile', Settings<'profile'>>
+```
+
 #### `rateLimit`
 
 Rate limits by path (`app.rateLimit` before), counted in `ctx.kv`: `rateLimit({ '/api/*': { limit: 100, window: 60 } })`.
@@ -2890,6 +2960,14 @@ A route's `rules.rateLimit` adds its own, as before; `rateLimit()` lists none by
 function rateLimit(paths?: Record<string, Spec.RateLimitRule>): BuiltinPlugin<'rateLimit', Record<string, Spec.RateLimitRule>>
 ```
 
+#### `requestId`
+
+Give each request an id, trusting an incoming id only behind a trusted proxy.
+
+```ts
+function requestId(options?: Settings<'requestId'>): BuiltinPlugin<'requestId', Settings<'requestId'>>
+```
+
 #### `securityHeaders`
 
 Security headers (`security` before): the CSP with the hashes of Fyrqo's inline scripts, nonces, SRI, Trusted
@@ -2897,6 +2975,22 @@ Types, HSTS, framing, COOP, CORP, `Permissions-Policy` and change reports. `secu
 
 ```ts
 function securityHeaders(options?: SecurityConfig): BuiltinPlugin<'securityHeaders', SecurityConfig>
+```
+
+#### `sessions`
+
+Enable encrypted cookie or KV-backed sessions. The key comes from the environment named by `secretEnv`.
+
+```ts
+function sessions(options?: SessionOptions): BuiltinPlugin<'sessions', SessionOptions>
+```
+
+#### `telemetry`
+
+Export traces and metrics to an OTLP collector. Keep credentials in the runtime environment.
+
+```ts
+function telemetry(options?: Settings<'telemetry'>): BuiltinPlugin<'telemetry', Settings<'telemetry'>>
 ```
 
 ### Types of `fyrqo/plugins`
@@ -3357,6 +3451,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `adapter` | `Adapter \| undefined` |  |
 | `plugins` | `readonly Plugin[]` | `plugins`, checked (each one's `validate` has run), without the built-ins (`fyrqo/plugins`). |
 | `oldKeys?` | `readonly OldKeyUse[]` | Config keys a built-in plugin replaces, still set (RFC 0031 §1): `fyrqo doctor` lists them. |
+| `idempotency?` | `{ ttl?: number; }` | Optional default for a route that declares idempotency. |
 | `backend` | `{ runtime: Runtime; routes: SpecRouteLists \| undefined; crate: string; cors: CorsOptions \| false; }` |  |
 | `server` | `ServerOptions` |  |
 | `typescript` | `TypeScriptOptions` |  |
@@ -3477,6 +3572,7 @@ type ServerOptions = Omit<ServeOptions, 'static' | 'env' | 'logs' | 'requiredEnv
         production?: boolean;
     } | {
         format?: 'json' | 'text';
+        redact?: string[];
     };
 }
 ```

@@ -43,6 +43,7 @@ export {
   runtime,
   sleep,
 } from './handler.ts'
+export { idempotently as idempotencyCode } from './idempotency.ts'
 export type { PageScript, SecurityReporter } from './inventory.ts'
 export { ANY_ROUTE, pageScripts } from './inventory.ts'
 export { platformTls } from './platform.ts'
@@ -85,7 +86,7 @@ export {
 } from './runtime.ts'
 export { securityCode } from './security.ts'
 export type { SessionSettings, SessionStore } from './session.ts'
-export { kvSessionStore, memorySessionStore } from './session.ts'
+export { kvSessionStore, memorySessionStore, sessionsCode } from './session.ts'
 export type {
   SignOptions,
   VerifyWebhookOptions,

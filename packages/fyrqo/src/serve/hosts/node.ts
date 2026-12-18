@@ -360,7 +360,7 @@ export async function serveNode(
   const server = serverWith(app, opts, {
     host: 'node',
     memory: nodeMemory,
-    profiler: inspectorProfiler,
+    profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
     cpu: role.cpu,
     cores: role.cores,
   })

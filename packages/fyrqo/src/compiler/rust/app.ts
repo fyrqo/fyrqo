@@ -32,6 +32,7 @@ import {
 export interface RustAppOptions {
   /** Build-time operation validators generated from the selected routes. */
   validators?: string
+  idempotencyTtl?: number | undefined
   /** Project root: island ids are paths relative to it. */
   root: string
   /** `src` directory (routes in `src/routes`, hooks in `src/hooks.ts`, unless named below). */
@@ -233,7 +234,8 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
    * rules: they reach the runtime in the route's `rules`.)
    */
   const idempotentOf = (m: ModuleScan, v: string): string[] => {
-    const i = m.options.idempotent
+    const i =
+      m.options.idempotent === null ? (options.idempotencyTtl ?? null) : m.options.idempotent
     return i === undefined
       ? []
       : [

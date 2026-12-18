@@ -50,7 +50,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `adapter` | `any` | — | Deployment adapter. Default: `fyrqo/adapters/bun`. |
-| `plugins` | `any` | — | Plugins (`definePlugin()`), around the hooks, layouts and routes, in this order. None unless listed. |
+| `plugins` | `any` | — | Built-ins from `fyrqo/plugins` and custom plugins (`definePlugin()`). Custom hooks wrap layouts and routes in list order. |
 | `backend` | `object` | — | Which runtime serves the app, and which routes. |
 | `backend.runtime` | `"ts" \| "rust"` | `"ts"` | Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it. |
 | `backend.routes` | `object` | — | Which routes this build serves. None set: every route. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time. |
@@ -91,7 +91,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.islands.idleTimeout` | `number` | `2000` | Milliseconds an island waiting for an idle browser (`client:idle`, and `client:visible` once in view) waits at most: a busy page or a hidden tab may never be idle. |
 | `app.islands.idleFallback` | `number` | `200` | Milliseconds before such an island starts in a browser without `requestIdleCallback`. |
 | `app.islands.preload` | `boolean` | `true` | A `modulepreload` in `<head>` for each `client:load` island. |
-| `app.session` | `object` | — | `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM, both runtimes). |
+| `app.session` | `object` | — | `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM, both runtimes). Use `sessions()` from `fyrqo/plugins`. This key works until 1.0. |
 | `app.session.cookie` | `string` | `"__Host-fyrqo-session"` | The session cookie's name. `__Host-` makes browsers require Secure, Path=/ and no Domain; it is dropped in `fyrqo dev`. |
 | `app.session.maxAge` | `number` | `86400` | Seconds a session lasts from when it starts (absolute timeout). |
 | `app.session.idle` | `number` | `1800` | Seconds without a request after which a session ends (idle timeout). |
@@ -160,21 +160,21 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.fetch.idleMs` | `number` | `90000` | Milliseconds an idle connection is kept. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.allow` | `string[]` | — | Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com` for its subdomains), checked on every redirect too. Any host when unset; set it when URLs are built from input. |
 | `server.trustProxy` | `boolean \| number` | `false` | Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies. |
-| `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. |
+| `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. Use `requestId()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.requestId.header` | `string` | `"x-request-id"` | Header name. |
-| `server.health` | `boolean (or per stage) \| object` | `false` | Health and readiness endpoints. Off by default. |
+| `server.health` | `boolean (or per stage) \| object` | `false` | Health and readiness endpoints. Off by default. Use `health()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.health.path` | `string` | `"/_fyrqo/health"` | Liveness path: 200 while serving, 503 while draining. |
 | `server.health.readyPath` | `string` | `"/_fyrqo/ready"` | Readiness path: 503 until `init` in `src/hooks.ts` has finished, and while draining. |
-| `server.metrics` | `boolean (or per stage) \| object` | `false` | Prometheus metrics. Off by default. With `FYRQO_METRICS_TOKEN` set, the endpoint wants that bearer token. |
+| `server.metrics` | `boolean (or per stage) \| object` | `false` | Prometheus metrics. Off by default. With `FYRQO_METRICS_TOKEN` set, the endpoint wants that bearer token. Use `metrics()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.metrics.path` | `string` | `"/_fyrqo/metrics"` | Path. |
 | `server.metrics.buckets` | `number[]` | `[0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10]` | Upper bounds of the duration histogram, in seconds. |
-| `server.profile` | `boolean (or per stage) \| object` | `false` | Memory readings at an endpoint, heap profiles (`?heap`) and CPU profiles (`?cpu=<seconds>`) on request, and `Server-Timing` with each request's phases. Off by default. With `FYRQO_PROFILE_TOKEN` set, the endpoint and `Server-Timing` want that bearer token (`Authorization: Bearer …` on the request); without it, outside `dev`, neither heap and CPU profiles nor `Server-Timing` are served, since they show the heap's contents and the app's inner workings. |
+| `server.profile` | `boolean (or per stage) \| object` | `false` | Memory readings at an endpoint, heap profiles (`?heap`) and CPU profiles (`?cpu=<seconds>`) on request, and `Server-Timing` with each request's phases. Off by default. With `FYRQO_PROFILE_TOKEN` set, the endpoint and `Server-Timing` want that bearer token (`Authorization: Bearer …` on the request); without it, outside `dev`, neither heap and CPU profiles nor `Server-Timing` are served, since they show the heap's contents and the app's inner workings. Use `profile()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.profile.path` | `string` | `"/_fyrqo/profile"` | Path. |
 | `server.profile.heap` | `boolean` | `false` | Rust: build the binary with the heap profiler, which counts every allocation by where it was made (slower; for a profiling deploy). TS hosts take heap snapshots without it. |
 | `server.profile.cpu` | `boolean` | `false` | Rust: build the binary with the CPU profiler (pprof), for `?cpu=<seconds>`. It costs nothing until a profile is asked for. TS hosts take CPU profiles without it. |
 | `server.profile.cpuMaxSeconds` | `number` | `60` | The longest CPU profile one request may ask for, in seconds (`?cpu=<seconds>`): the request holds the process's profiler that long. |
 | `server.profile.slow` | `number` | — | Milliseconds: a request slower than this is logged as one JSON line (`{"slow":{…}}`, on stderr) with its id, method, path, route, status, total time and phases. Off unless set; every request is then timed. |
-| `server.telemetry` | `boolean (or per stage) \| object` | `false` | OpenTelemetry traces and metrics, sent to a collector. Off by default. |
+| `server.telemetry` | `boolean (or per stage) \| object` | `false` | OpenTelemetry traces and metrics, sent to a collector. Off by default. Use `telemetry()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.telemetry.endpoint` | `string` | `"http://localhost:4318"` | The collector's OTLP/HTTP address (spans to `/v1/traces`, metrics to `/v1/metrics`). `OTEL_EXPORTER_OTLP_ENDPOINT` overrides it. |
 | `server.telemetry.serviceName` | `string` | `"fyrqo-app"` | `service.name` on everything sent. `OTEL_SERVICE_NAME` overrides it. |
 | `server.telemetry.headers` | `object of string` | — | Headers on every send (a vendor's key). `OTEL_EXPORTER_OTLP_HEADERS` (`k=v,k2=v2`) adds to them; keep keys there, not in the config. |
@@ -182,7 +182,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.telemetry.batch` | `number` | `512` | Spans per request to the collector. |
 | `server.telemetry.queue` | `number` | `2048` | Spans held while the collector is slow or away; past it the oldest go, counted as dropped. |
 | `server.telemetry.sample` | `number` | `1` | Share of new traces recorded, 0 to 1. A trace continued from `traceparent` keeps its caller's choice. |
-| `server.logs` | `boolean (or per stage) \| object` | `false` | Access logs. Off by default. |
+| `server.logs` | `boolean (or per stage) \| object` | `false` | Access logs. Off by default. Use `logs()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.logs.format` | `"json" \| "text"` | — | How a request is written: one JSON object per line (when not set), or plain text. |
 | `server.logs.redact` | `string[]` | — | More query parameters whose values are written as `[redacted]`, in any case. `token`, `code`, `password`, `secret`, `key`, `signature` and the like always are. |
 | `server.jobs` | `"on" \| "off" \| "only"` | `"on"` | Where jobs run in this server: `on` (next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it. |
@@ -338,7 +338,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `api.version.default` | `string` | — | The version of a request without the header. |
 | `api.toJsonSchema` | `any` | — | A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own. |
 | `api.webhooks` | `object of object` | — | The webhooks the app sends, by event name: the document's `webhooks`, each with its payload's schema. Sign deliveries with `sign()` from `fyrqo/server`. |
-| `api.openapi` | `object` | — | The OpenAPI 3.2 document. |
+| `api.openapi` | `object` | — | The OpenAPI 3.2 document. Use `openapi()` from `fyrqo/plugins`. This key works until 1.0. |
 | `api.openapi.enabled` | `boolean (or per stage)` | `false` | Generate the document. |
 | `api.openapi.serve` | `boolean (or per stage)` | `true` | Serve it over HTTP (else only written at build time). |
 | `api.openapi.path` | `string` | `"/openapi.json"` | Where it is served. |
@@ -348,7 +348,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `api.openapi.security` | `object of object` | — | `components.securitySchemes`. |
 | `api.openapi.include` | `string[]` | — | Path globs or tags to include. |
 | `api.openapi.exclude` | `string[]` | — | Path globs or tags to leave out. |
-| `api.docs` | `object` | — | The API reference page. |
+| `api.docs` | `object` | — | The API reference page. Use `apiDocs()` from `fyrqo/plugins`. This key works until 1.0. |
 | `api.docs.enabled` | `boolean (or per stage)` | `false` | Serve the page. |
 | `api.docs.path` | `string` | `"/docs/api"` | Where it is served. |
 | `api.docs.title` | `string` | — | Page title. Default: `info.title`. |

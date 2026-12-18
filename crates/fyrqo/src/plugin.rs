@@ -244,6 +244,9 @@ pub(crate) fn add_routes(
                 plugin.name()
             ));
         }
+        if crate::builtins::reserved(plugin.name()) {
+            return Err(format!("plugin {}: this name belongs to a built-in plugin", plugin.name()));
+        }
         for r in plugin.routes() {
             if let Some(taken) = routes.iter().find(|t| t.pattern == r.pattern) {
                 return Err(format!("plugin {}: route {} is {}'s already", plugin.name(), r.pattern, taken.id));

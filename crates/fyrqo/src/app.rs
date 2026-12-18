@@ -826,13 +826,21 @@ impl AppBuilder {
         self
     }
 
-    pub fn build(mut self) -> std::result::Result<App, String> {
-        if let Some(e) = self.plugin_error.take() {
-            return Err(e);
+    fn check_builtins(&self) -> std::result::Result<(), String> {
+        if !cfg!(feature = "sessions") && self.options.session.is_some() {
+            return Err("sessions() requires the sessions Cargo feature".into());
         }
-        crate::plugin::add_routes(&self.plugins, &mut self.routes)?;
-        // `server.fetch`: the limits of the app's `fetch` calls (one app per process, as `platform::set_current`).
-        crate::fetch::configure(crate::fetch::Limits::from_options(self.options.fetch.as_ref()));
+        if !cfg!(feature = "idempotency")
+            && self.routes.iter().any(|r| {
+                r.endpoint.as_ref().is_some_and(|m| m.idempotent.is_some())
+                    || r.page.as_ref().is_some_and(|m| m.idempotent.is_some())
+            })
+        {
+            return Err("idempotent routes require the idempotency Cargo feature".into());
+        }
+        if self.options.builtins.iter().any(|b| !crate::builtins::serves(&b.r#type)) {
+            return Err("the API document or reference page requires its openapi or api-docs Cargo feature".into());
+        }
         if let Some(c) = self.options.cors_options() {
             crate::builtins::check_cors(c)?;
         }
@@ -842,6 +850,17 @@ impl AppBuilder {
                 "[fyrqo] `{option}` is set, but this server was built without the {plugin}() plugin's Cargo feature: it is off"
             );
         }
+        Ok(())
+    }
+
+    pub fn build(mut self) -> std::result::Result<App, String> {
+        if let Some(e) = self.plugin_error.take() {
+            return Err(e);
+        }
+        crate::plugin::add_routes(&self.plugins, &mut self.routes)?;
+        self.check_builtins()?;
+        // `server.fetch`: the limits of the app's `fetch` calls (one app per process, as `platform::set_current`).
+        crate::fetch::configure(crate::fetch::Limits::from_options(self.options.fetch.as_ref()));
         let mut trusted = self.options.trusted_origins.clone();
         if let Some(c) = self.options.cors_options() {
             trusted.extend(c.origins.iter().filter(|o| *o != "*").cloned());
@@ -1420,7 +1439,7 @@ impl App {
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
         // A store that fails fails the request: `Err`, answered with a 500 in place of the route.
         let store = inner.session_store.as_deref();
-        let session = match &inner.options.session {
+        let session = match inner.options.session.as_ref().filter(|_| cfg!(feature = "sessions")) {
             Some(o) => match crate::session::config(o, inner.dev(), &*ctx.platform) {
                 Ok(mut cfg) => {
                     cfg.stored = store.is_some();
@@ -1674,6 +1693,7 @@ impl Inner {
             }
         }
         if (base.method == Method::GET || base.method == Method::HEAD)
+            && (cfg!(feature = "openapi") || cfg!(feature = "api-docs"))
             && let Some(b) = self.options.builtins.iter().find(|b| b.path == base.url.pathname)
         {
             let mut r = Response::new(Body::from(b.body.clone()));

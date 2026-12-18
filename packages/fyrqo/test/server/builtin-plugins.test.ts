@@ -1,15 +1,25 @@
 // The built-in plugins (`fyrqo/plugins`, RFC 0031 §1) on the request handler: their code comes in only through
 // `builtins`, a plugin can't take their names or places, and a limit is never skipped for want of its code.
 import { describe, expect, spyOn, test } from 'bun:test'
-import type { RouteDef } from '#router'
 import {
+  apiDocs,
   cache,
   compression,
   cors,
   etag,
+  health,
+  idempotency,
+  logs,
+  metrics,
+  openapi,
+  profile,
   rateLimit,
+  requestId,
   securityHeaders,
-} from '../../src/server/builtin-plugins.ts'
+  sessions,
+  telemetry,
+} from 'fyrqo/plugins'
+import type { RouteDef } from '#router'
 import { BUILTIN_PLUGINS } from '../../src/server/builtins.ts'
 import { corsCode } from '../../src/server/cors.ts'
 import { etagCode } from '../../src/server/etag.ts'
@@ -38,6 +48,16 @@ describe('the built-in plugins', () => {
       compression(),
       etag(),
       securityHeaders({ preset: 'strict' }),
+      sessions(),
+      idempotency(),
+      openapi(),
+      apiDocs(),
+      health(),
+      metrics(),
+      profile(),
+      telemetry(),
+      logs(),
+      requestId(),
     ]
     expect(made.map((p) => p.name)).toEqual([...BUILTIN_PLUGINS])
     for (const p of made) {

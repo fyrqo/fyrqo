@@ -46,7 +46,13 @@ hyper-rustls = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
 
 [features]
-default = ["sqlite", "compression"]
+default = ["sqlite", "compression", "health", "metrics", "profile", "telemetry", "logs", "request-id"]
+health = []
+metrics = []
+profile = []
+telemetry = []
+logs = []
+request-id = []
 ## `compression()` (RFC 0031 §1): brotli and gzip for text answers (`server.compression`). On for a crate that
 ## depends on this one itself; `fyrqo build` turns it on only when the app lists the plugin (or sets the old key).
 compression = ["dep:brotli", "dep:flate2"]
@@ -57,10 +63,10 @@ fetch = ["dep:hyper-rustls", "dep:rustls", "dep:webpki-roots", "hyper/client", "
 ## SQLite drivers for `ctx.db` and `ctx.kv` (`data: { db: { driver: 'sqlite' } }`).
 sqlite = ["dep:rusqlite"]
 ## The heap profiler: every allocation counted, by where it was made. For a profiling build only, never production.
-memory-profile = ["dep:dhat"]
+memory-profile = ["profile", "dep:dhat"]
 ## The CPU profiler (`server.profile: { cpu: true }`): pprof profiles at the profile endpoint (`?cpu=<seconds>`). It
 ## samples only while a profile is asked for, so the binary pays nothing until then.
-cpu-profile = ["dep:pprof", "dep:flate2"]
+cpu-profile = ["profile", "dep:pprof", "dep:flate2"]
 ## HTTPS and HTTP/3 (`server.tls`): rustls, quinn and h3, and rcgen for a self-signed certificate (`tls: true`).
 ## `fyrqo build` turns it on when the config sets `server.tls`.
 tls = ["dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:quinn", "dep:h3", "dep:h3-quinn", "dep:rcgen"]

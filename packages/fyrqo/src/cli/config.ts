@@ -245,7 +245,7 @@ export type ServerOptions = Omit<
   logs?:
     | boolean
     | { dev?: boolean; preview?: boolean; production?: boolean }
-    | { format?: 'json' | 'text' }
+    | { format?: 'json' | 'text'; redact?: string[] }
 }
 
 export interface FyrqoConfig {
@@ -639,6 +639,8 @@ export interface ResolvedConfig {
   plugins: readonly Plugin[]
   /** Config keys a built-in plugin replaces, still set (RFC 0031 §1): `fyrqo doctor` lists them. */
   oldKeys?: readonly OldKeyUse[]
+  /** Optional default for a route that declares idempotency. */
+  idempotency?: { ttl?: number }
   backend: {
     runtime: Runtime
     routes: SpecRouteLists | undefined
@@ -1289,6 +1291,18 @@ function checkLoading(config: FyrqoConfig): void {
   }
 }
 
+/** Validate the effective options too, including values supplied by built-in plugins. */
+function resolvePlugins(input: FyrqoConfig, root: string) {
+  const resolved = withBuiltins(input, checkPlugins(input), root)
+  const { config } = resolved
+  if (config !== input) {
+    appChecks(config, CONFIG_FILE)
+    assertValid(config, configSpec, CONFIG_FILE)
+  }
+  checkLoading(config)
+  return resolved
+}
+
 /** `config` with every default filled in; `written` is the config file as written (its `services`). */
 async function resolveConfig(
   root: string,
@@ -1297,10 +1311,7 @@ async function resolveConfig(
   input: FyrqoConfig,
   written: FyrqoConfig,
 ): Promise<ResolvedConfig> {
-  // Built-in plugins (RFC 0031 §1): their options where their old keys are, which both runtimes read.
-  const { config, plugins, oldKeys } = withBuiltins(input, checkPlugins(input))
-  if (config !== input) assertValid(config, configSpec, CONFIG_FILE)
-  checkLoading(config)
+  const { config, plugins, oldKeys, idempotency } = resolvePlugins(input, root)
   const { runtime } = resolveBackend(config.backend, overrides)
   const routes = routeLists(config.backend?.routes)
   const workspace = Object.keys(input.services ?? {}).length > 0
@@ -1327,6 +1338,7 @@ async function resolveConfig(
     stage,
     adapter: config.adapter,
     plugins,
+    ...(idempotency ? { idempotency } : {}),
     ...(oldKeys.length > 0 ? { oldKeys } : {}),
     backend: { runtime, routes, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
     server: config.server ?? {},

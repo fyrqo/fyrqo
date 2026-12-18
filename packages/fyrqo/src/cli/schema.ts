@@ -250,7 +250,7 @@ export const appSpec: Spec = {
     },
     session: {
       type: 'object',
-      doc: '`ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM, both runtimes).',
+      doc: '`ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM, both runtimes). Use `sessions()` from `fyrqo/plugins`. This key works until 1.0.',
       keys: {
         cookie: str(
           "The session cookie's name. `__Host-` makes browsers require Secure, Path=/ and no Domain; it is dropped in `fyrqo dev`.",
@@ -655,7 +655,7 @@ export const serverSpec: Spec = {
         { type: 'boolean' },
         { type: 'object', keys: { header: str('Header name.', d.REQUEST_ID_HEADER) } },
       ],
-      doc: 'Request ids. Off by default.',
+      doc: 'Request ids. Off by default. Use `requestId()` from `fyrqo/plugins`. This key works until 1.0.',
       default: false,
     },
     health: {
@@ -673,7 +673,7 @@ export const serverSpec: Spec = {
           },
         },
       ],
-      doc: 'Health and readiness endpoints. Off by default.',
+      doc: 'Health and readiness endpoints. Off by default. Use `health()` from `fyrqo/plugins`. This key works until 1.0.',
       default: false,
     },
     metrics: {
@@ -693,7 +693,7 @@ export const serverSpec: Spec = {
           },
         },
       ],
-      doc: `Prometheus metrics. Off by default. With \`${d.METRICS_TOKEN_ENV}\` set, the endpoint wants that bearer token.`,
+      doc: `Prometheus metrics. Off by default. With \`${d.METRICS_TOKEN_ENV}\` set, the endpoint wants that bearer token. Use \`metrics()\` from \`fyrqo/plugins\`. This key works until 1.0.`,
       default: false,
     },
     profile: {
@@ -726,7 +726,7 @@ export const serverSpec: Spec = {
           },
         },
       ],
-      doc: `Memory readings at an endpoint, heap profiles (\`?heap\`) and CPU profiles (\`?cpu=<seconds>\`) on request, and \`Server-Timing\` with each request's phases. Off by default. With \`${d.PROFILE_TOKEN_ENV}\` set, the endpoint and \`Server-Timing\` want that bearer token (\`Authorization: Bearer …\` on the request); without it, outside \`dev\`, neither heap and CPU profiles nor \`Server-Timing\` are served, since they show the heap's contents and the app's inner workings.`,
+      doc: `Memory readings at an endpoint, heap profiles (\`?heap\`) and CPU profiles (\`?cpu=<seconds>\`) on request, and \`Server-Timing\` with each request's phases. Off by default. With \`${d.PROFILE_TOKEN_ENV}\` set, the endpoint and \`Server-Timing\` want that bearer token (\`Authorization: Bearer …\` on the request); without it, outside \`dev\`, neither heap and CPU profiles nor \`Server-Timing\` are served, since they show the heap's contents and the app's inner workings. Use \`profile()\` from \`fyrqo/plugins\`. This key works until 1.0.`,
       default: false,
     },
     telemetry: {
@@ -763,7 +763,7 @@ export const serverSpec: Spec = {
           },
         },
       ],
-      doc: 'OpenTelemetry traces and metrics, sent to a collector. Off by default.',
+      doc: 'OpenTelemetry traces and metrics, sent to a collector. Off by default. Use `telemetry()` from `fyrqo/plugins`. This key works until 1.0.',
       default: false,
     },
     logs: {
@@ -786,7 +786,7 @@ export const serverSpec: Spec = {
           },
         },
       ],
-      doc: 'Access logs. Off by default.',
+      doc: 'Access logs. Off by default. Use `logs()` from `fyrqo/plugins`. This key works until 1.0.',
       default: false,
     },
     jobs: {
@@ -869,7 +869,7 @@ export const configSpec: Spec = {
     adapter: { type: 'any', doc: 'Deployment adapter. Default: `fyrqo/adapters/bun`.' },
     plugins: {
       type: 'any',
-      doc: 'Plugins (`definePlugin()`), around the hooks, layouts and routes, in this order. None unless listed.',
+      doc: 'Built-ins from `fyrqo/plugins` and custom plugins (`definePlugin()`). Custom hooks wrap layouts and routes in list order.',
     },
     backend: {
       type: 'object',
@@ -1461,7 +1461,7 @@ export const configSpec: Spec = {
         },
         openapi: {
           type: 'object',
-          doc: 'The OpenAPI 3.2 document.',
+          doc: 'The OpenAPI 3.2 document. Use `openapi()` from `fyrqo/plugins`. This key works until 1.0.',
           keys: {
             enabled: perStage({ type: 'boolean' }, 'Generate the document.', d.OPENAPI_ENABLED),
             serve: perStage(
@@ -1501,7 +1501,7 @@ export const configSpec: Spec = {
         },
         docs: {
           type: 'object',
-          doc: 'The API reference page.',
+          doc: 'The API reference page. Use `apiDocs()` from `fyrqo/plugins`. This key works until 1.0.',
           keys: {
             enabled: perStage({ type: 'boolean' }, 'Serve the page.', d.API_DOCS_ENABLED),
             path: str('Where it is served.', d.API_DOCS_PATH),

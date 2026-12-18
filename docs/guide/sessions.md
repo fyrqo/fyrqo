@@ -38,7 +38,10 @@ a `__Host-` cookie with a `Domain` or another `Path`, and an invalid name.
 Turn sessions on in `fyrqo.config.ts`, and set the keys in the environment:
 
 ```ts
-export default defineConfig({ app: { session: { maxAge: 86_400, idle: 1_800 } } })
+import { defineConfig } from 'fyrqo/config'
+import { sessions } from 'fyrqo/plugins'
+
+export default defineConfig({ plugins: [sessions({ maxAge: 86_400, idle: 1_800 })] })
 ```
 
 ```sh
@@ -118,7 +121,7 @@ cookie carries only the encrypted id:
 
 ```ts
 export default defineConfig({
-  app: { session: { store: 'kv' } },
+  plugins: [sessions({ store: 'kv' })],
   data: { kv: { driver: 'sqlite' } },
 })
 ```
@@ -285,6 +288,10 @@ whose action it is:
 // src/routes/api/orders/+server.ts
 export const idempotent = { ttl: 86_400 } // seconds a first answer is kept; one day by default
 ```
+
+The build includes support automatically for routes marked this way. For a shared default, list
+`idempotency({ ttl: 3600 })` from `fyrqo/plugins` in your config and export `const idempotent = {}`
+on each participating route. A route's own `ttl` wins. The plugin alone leaves all writes unchanged.
 
 A client sends an `Idempotency-Key` header (a fresh random value per operation). Then:
 

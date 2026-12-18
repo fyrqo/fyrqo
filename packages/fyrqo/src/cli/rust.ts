@@ -247,6 +247,7 @@ export async function writeRustCrate(
     : ''
   const app = await compileRustApp({
     validators,
+    idempotencyTtl: config.idempotency?.ttl,
     root: config.root,
     srcDir: config.srcDir,
     ...conventions(config),

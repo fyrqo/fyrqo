@@ -7,15 +7,25 @@
 //! With a session store (`store: 'kv'`, or the app's own [`SessionStore`] given to `App::builder().session_store`),
 //! the data lives there under the session's id and the cookie holds the same envelope with no data (`"s":1`).
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
-use hkdf::Hkdf;
-use sha2::Sha256;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError};
+#[cfg(feature = "sessions")]
+mod crypto;
+#[cfg(feature = "sessions")]
+pub use crypto::{open, seal};
+
+// Keep the shared session state usable by stores and contexts without linking any ciphers.
+// An app asking for sessions without this feature is rejected at startup.
+#[cfg(not(feature = "sessions"))]
+fn open(_: &str, _: &[String], _: &str) -> Option<String> {
+    None
+}
+#[cfg(not(feature = "sessions"))]
+fn seal(_: &str, _: &[String], _: &str) -> Option<String> {
+    None
+}
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// base64url without padding.
 /// Base64url without padding (RFC 4648 §5).
 pub fn b64url(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -57,62 +67,6 @@ pub fn unb64url(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn cipher(secret: &str) -> Aes256Gcm {
-    // The salt is public by design (RFC 5869, section 3.1: it separates this use of the key from any other); the
-    // secret is the key from the environment. The TS runtime uses the same salt, so either opens the other's cookies.
-    let hk = Hkdf::<Sha256>::new(Some(b"fyrqo/session"), secret.as_bytes());
-    let mut key = [0u8; 32];
-    // 32 bytes is far below HKDF-SHA256's limit (8160): this can't fail.
-    let _ = hk.expand(b"aes-256-gcm", &mut key);
-    Aes256Gcm::new(&key.into())
-}
-
-/// The ciphers of `secrets`, derived once: HKDF and the AES key schedule are most of the cost of opening a cookie,
-/// and the keys change only with the environment. One entry, replaced when the keys rotate.
-fn ciphers(secrets: &[String]) -> Arc<[Aes256Gcm]> {
-    /// The secrets, and their ciphers in the same order.
-    type Keys = (Vec<String>, Arc<[Aes256Gcm]>);
-    static KEYS: RwLock<Option<Keys>> = RwLock::new(None);
-    if let Some((known, ciphers)) = &*KEYS.read().unwrap_or_else(PoisonError::into_inner)
-        && known == secrets
-    {
-        return ciphers.clone();
-    }
-    let made: Arc<[Aes256Gcm]> = secrets.iter().map(|s| cipher(s)).collect();
-    *KEYS.write().unwrap_or_else(PoisonError::into_inner) = Some((secrets.to_vec(), made.clone()));
-    made
-}
-
-/// Encrypts a session's JSON for the cookie `name` with the first of `secrets` (the others still open older
-/// cookies); `None` without a key, or when no random bytes are available.
-pub fn seal(json: &str, secrets: &[String], name: &str) -> Option<String> {
-    let mut iv = [0u8; 12];
-    if !crate::random::fill(&mut iv) {
-        return None;
-    }
-    let data = ciphers(secrets)
-        .first()?
-        .encrypt(&Nonce::from(iv), Payload { msg: json.as_bytes(), aad: name.as_bytes() })
-        .ok()?;
-    let mut out = iv.to_vec();
-    out.extend_from_slice(&data);
-    Some(format!("v1.{}", b64url(&out)))
-}
-
-/// Decrypts a cookie value with any of `secrets`: its JSON, or `None`.
-pub fn open(value: &str, secrets: &[String], name: &str) -> Option<String> {
-    let bytes = unb64url(value.strip_prefix("v1.")?)?;
-    if bytes.len() < 12 + 16 {
-        return None;
-    }
-    let (iv, data) = bytes.split_at(12);
-    let iv = Nonce::try_from(iv).ok()?;
-    ciphers(secrets).iter().find_map(|cipher| {
-        let plain = cipher.decrypt(&iv, Payload { msg: data, aad: name.as_bytes() }).ok()?;
-        String::from_utf8(plain).ok()
-    })
-}
-
 /// Session settings, resolved (the keys read from the environment).
 #[derive(Clone, Debug)]
 pub struct SessionConfig {
@@ -133,6 +87,9 @@ pub fn config(
     dev: bool,
     platform: &dyn crate::Platform,
 ) -> Result<SessionConfig, String> {
+    if !cfg!(feature = "sessions") {
+        return Err("sessions() requires the sessions Cargo feature".into());
+    }
     use crate::defaults as d;
     let cookie = options.cookie.clone().unwrap_or_else(|| d::SESSION_COOKIE.to_string());
     // The name of the environment variable that holds the keys (never the keys): it is all a message shows.
@@ -562,7 +519,7 @@ pub fn cookie_line(name: &str, value: &str, options: &crate::js::Value) -> Optio
     Some(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sessions"))]
 mod tests {
     use super::*;
 

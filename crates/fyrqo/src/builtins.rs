@@ -10,13 +10,28 @@
 use crate::options::AppOptions;
 
 /// Which built-ins this binary has, by plugin name.
-pub const COMPILED: [(&str, bool); 5] = [
+pub const COMPILED: [(&str, bool); 9] = [
     ("cors", cfg!(feature = "cors")),
     ("rateLimit", cfg!(feature = "rate-limit")),
     ("cache", cfg!(feature = "cache")),
     ("etag", cfg!(feature = "etag")),
     ("securityHeaders", cfg!(feature = "security-headers")),
+    ("sessions", cfg!(feature = "sessions")),
+    ("idempotency", cfg!(feature = "idempotency")),
+    ("openapi", cfg!(feature = "openapi")),
+    ("apiDocs", cfg!(feature = "api-docs")),
 ];
+
+/// Host plugins are reserved too, even when the application is run without a host crate.
+pub(crate) fn reserved(name: &str) -> bool {
+    COMPILED.iter().any(|(n, _)| *n == name)
+        || matches!(name, "compression" | "health" | "metrics" | "profile" | "telemetry" | "logs" | "requestId")
+}
+
+pub(crate) fn serves(media: &str) -> bool {
+    let kind = if media.starts_with("text/html") { "apiDocs" } else { "openapi" };
+    COMPILED.iter().any(|(name, on)| *name == kind && *on)
+}
 
 /// The built-ins `options` ask for that this binary was built without, with the option that asks: printed when the
 /// app is built, and the feature stays off.

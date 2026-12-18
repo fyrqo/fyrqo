@@ -35,6 +35,9 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<Response>>,
 {
+    if !cfg!(feature = "idempotency") {
+        return Err(crate::Error::Other("idempotency() requires the idempotency Cargo feature".into()));
+    }
     let unsafe_method = matches!(ctx.method, Method::POST | Method::PUT | Method::PATCH | Method::DELETE);
     let Some(header) = ctx.header("idempotency-key").map(str::to_string).filter(|_| unsafe_method) else {
         return run().await;

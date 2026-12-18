@@ -142,14 +142,7 @@ import {
   SWAP_SCRIPT,
 } from './runtime.ts'
 import { securityCode } from './security.ts'
-import {
-  type LoadedSession,
-  noSession,
-  requestSession,
-  type SessionSettings,
-  sessionConfig,
-  sessionStoreOf,
-} from './session.ts'
+import { type LoadedSession, noSession, type SessionSettings, sessionsCode } from './session.ts'
 import { isUpgrade } from './upgrade.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
@@ -694,6 +687,25 @@ function sessionId(ctx: RequestContext): string | undefined {
   }
 }
 
+/** A retry is scoped to the route and visitor. The route may override the plugin's retention. */
+function runOnce(
+  code: BuiltinCode,
+  ctx: RequestContext,
+  routeId: string,
+  setting: import('./idempotency.ts').Idempotent | undefined,
+  run: () => Promise<Response>,
+): Promise<Response> {
+  if (!setting) return run()
+  if (!code.idempotency) throw missingBuiltin('idempotency', 'idempotent')
+  const { request } = ctx
+  const visitor = sessionId(ctx) ?? clientAddress(request, ctx.platform) ?? ''
+  const options =
+    setting.ttl === undefined && code.idempotencyTtl !== undefined
+      ? { ttl: code.idempotencyTtl }
+      : setting
+  return code.idempotency(request, ctx.kv, `${routeId}:${visitor}`, options, run)
+}
+
 /** `ctx` without its nonce. */
 function withoutNonce(ctx: RequestContext): RequestContext {
   const { nonce: _nonce, ...rest } = ctx
@@ -935,6 +947,8 @@ export function createHandler(app: App): Handler {
       cache: cdnCode,
       etag: etagCode,
       securityHeaders: securityCode,
+      sessions: sessionsCode,
+      idempotency: idempotently,
       ...app.builtins,
     },
   })
@@ -1069,10 +1083,12 @@ export function createAppHandler(app: App): Handler {
     },
     dev,
   })
-  const sessions = app.options?.session ? sessionConfig(app.options.session, dev) : undefined
+  const sessions = app.options?.session
+    ? code.sessions?.config(app.options.session, dev)
+    : undefined
   // `ctx.kv` is made on first use (a driver of the app's may need the host's bindings), so sessions reach it lazily.
   const sessionStore = sessions
-    ? sessionStoreOf(
+    ? code.sessions?.store(
         sessions,
         deferredKv(() => data.kv),
       )
@@ -1635,7 +1651,7 @@ export function createAppHandler(app: App): Handler {
       waitUntil(platform, run)
     }
     const reading = sessions
-      ? requestSession(
+      ? code.sessions?.read(
           (name) => cookieNamed(cookieHeader, name),
           sessions,
           platform,
@@ -1943,17 +1959,8 @@ export function createAppHandler(app: App): Handler {
             ? await timed(request, 'hooks', () => runBefore(before, ctx))
             : undefined
         if (early) return answer(withHeaders(early, headers))
-        /** `export const idempotent`: a repeated `Idempotency-Key` gets the first answer. */
-        const once = (run: () => Promise<Response>): Promise<Response> =>
-          leaf?.idempotent
-            ? idempotently(
-                request,
-                ctx.kv,
-                `${route.id}:${sessionId(ctx) ?? clientAddress(request, ctx.platform) ?? ''}`,
-                leaf.idempotent,
-                run,
-              )
-            : run()
+        const once = (run: () => Promise<Response>) =>
+          runOnce(code, ctx, route.id, leaf?.idempotent, run)
         if (route.endpoint && !wantsPage) {
           // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
           const endpoint = route.endpoint
@@ -2139,6 +2146,7 @@ function builtinCode(app: App): BuiltinCode {
     if (security) throw missing
     console.warn(`${missing.message}; it is off`)
   }
+  need('sessions', 'session', o?.session)
   need('cors', 'cors', o?.cors)
   need('rateLimit', 'rateLimit', o?.rateLimit)
   need('cache', 'cdn', o?.cdn && !o.dev, false)

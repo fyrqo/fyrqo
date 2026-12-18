@@ -226,7 +226,7 @@ export async function serveDeno(
   const server = serverWith(app, opts, {
     host: 'deno',
     memory: { read: () => deno.memoryUsage() },
-    profiler: inspectorProfiler,
+    profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
     cpu,
     cores,
   })

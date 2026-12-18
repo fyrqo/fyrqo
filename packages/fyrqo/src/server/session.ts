@@ -501,3 +501,6 @@ function sessionOf(
     commit: () => (store && gone.length ? forget(store).then(write) : write()),
   }
 }
+
+/** Linked into an app's server entry only when it configures sessions. */
+export const sessionsCode = { config: sessionConfig, store: sessionStoreOf, read: requestSession }

@@ -160,8 +160,11 @@ Every host listens on every address, Unix sockets included. `fyrqo preview` keep
 second, plain-HTTP listener:
 
 ```ts
+import { health, metrics } from 'fyrqo/plugins'
+
 export default defineConfig({
-  server: { health: true, metrics: true, admin: { port: 9000 } },
+  plugins: [health(), metrics()],
+  server: { admin: { port: 9000 } },
 })
 ```
 
@@ -288,7 +291,7 @@ Deno's host can't ask for one: `clientCert: 'require'` stops the start, and `'re
 
 ### Access logs
 
-`server.logs: true` writes one JSON line per request, from both the TS server and the Rust binary:
+`logs()` from `fyrqo/plugins` writes one JSON line per request, from both the TS server and the Rust binary:
 
 ```json
 {"time":"2026-12-13T09:30:00.120Z","id":"4bf9…","method":"GET","path":"/cb?code=[redacted]&state=s1","route":"/cb","status":302,"ms":4.1,"ip":"203.0.113.9","runtime":"js"}
@@ -303,7 +306,7 @@ writes it (`/blog/[slug]`), and is left out when none matched; `traceId` and `sp
 
 ### Health, readiness and metrics
 
-`server.health: true` answers two paths, from both the TS server and the Rust binary:
+`health()` from `fyrqo/plugins` answers two paths, from both the TS server and the Rust binary:
 
 | Path | Answers | Use it as |
 | --- | --- | --- |
@@ -320,7 +323,7 @@ readinessProbe: { httpGet: { path: /_fyrqo/ready, port: 3000 } }
 [Containers & Kubernetes](/docs/containers) has the Dockerfiles, a full manifest, the shutdown timing and what
 several replicas share. For a network with no internet access, see [Air-gapped installs](/docs/air-gapped).
 
-`server.metrics: true` serves Prometheus metrics at `/_fyrqo/metrics` (`metrics.path`):
+`metrics()` from `fyrqo/plugins` serves Prometheus metrics at `/_fyrqo/metrics` (`metrics.path`):
 
 | Metric | Type | Labels |
 | --- | --- | --- |
@@ -348,11 +351,13 @@ scrape_configs:
 
 `server.profile` reads the server's memory while it runs, and takes heap and [CPU profiles](#cpu-profiles) on
 request, from the TS server, the Rust binary and `fyrqo dev`. It is off by default and opt-in per stage, like
-metrics: `profile: true`, or `profile: { dev: true }` for `fyrqo dev` only.
+metrics. Use `profile()` or `profile({ dev: true })` for `fyrqo dev` only.
 
 ```ts
 // fyrqo.config.ts
-export default defineConfig({ server: { profile: true } })
+import { profile } from 'fyrqo/plugins'
+
+export default defineConfig({ plugins: [profile()] })
 ```
 
 `GET /_fyrqo/profile` (`profile.path`) answers the readings, in bytes:
@@ -470,8 +475,10 @@ phase); without it and without the token, nothing is measured. Slow-request logs
 OpenTelemetry collector, as OTLP/HTTP JSON, from both the TS server and the Rust binary. No SDK to install:
 
 ```ts title="fyrqo.config.ts"
+import { telemetry } from 'fyrqo/plugins'
+
 export default defineConfig({
-  server: { telemetry: { endpoint: 'http://otel-collector:4318', serviceName: 'shop' } },
+  plugins: [telemetry({ endpoint: 'http://otel-collector:4318', serviceName: 'shop' })],
 })
 ```
 

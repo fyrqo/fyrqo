@@ -350,11 +350,14 @@ A TS codec with no Rust codec of its type still builds: it runs on the TS runtim
 Both are off until enabled:
 
 ```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { apiDocs, openapi } from 'fyrqo/plugins'
+
 export default defineConfig({
-  api: {
-    openapi: { enabled: true, info: { title: 'Notes API', version: '1.0.0' } },
-    docs: { enabled: { dev: true, production: false } },
-  },
+  plugins: [
+    openapi({ info: { title: 'Notes API', version: '1.0.0' } }),
+    apiDocs({ enabled: { dev: true, production: false } }),
+  ],
 })
 ```
 
@@ -438,10 +441,11 @@ Every operation has a request builder: a field per parameter, the body as fields
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'
 
+import { apiDocs } from 'fyrqo/plugins'
+
 export default defineConfig({
-  api: {
-    docs: {
-      enabled: true,
+  plugins: [
+    apiDocs({
       title: 'Notes API',
       logo: '/logo.svg',
       groups: 'folders', // or 'tags'
@@ -449,8 +453,8 @@ export default defineConfig({
       theme: { mode: 'system', accent: 'oklch(55% 0.2 260)', stylesheet: '/brand.css', css: '' },
       clients: ['billing'],
       staticExport: { enabled: true, out: 'api/index.html' },
-    },
-  },
+    }),
+  ],
 })
 ```
 
@@ -792,12 +796,13 @@ List the events you send in `api.webhooks`, and the OpenAPI document gets a `web
 
 ```ts title="fyrqo.config.ts"
 import { s } from 'fyrqo/openapi'
+import { openapi } from 'fyrqo/plugins'
 
 const Order = s.object({ id: s.string(), total: s.number() }).named('Order')
 
 export default defineConfig({
+  plugins: [openapi()],
   api: {
-    openapi: { enabled: true },
     webhooks: {
       'order.paid': {
         summary: 'An order was paid',

@@ -3,7 +3,20 @@
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { bunAdapter } from '../../src/adapters/bun/index.ts'
 import { build } from '../../src/cli/build.ts'
+import {
+  apiDocs,
+  health,
+  idempotency,
+  logs,
+  metrics,
+  openapi,
+  profile,
+  requestId,
+  sessions,
+  telemetry,
+} from '../../src/cli/builtin-plugins.ts'
 import {
   builtinFeatures,
   builtinsEntry,
@@ -223,4 +236,116 @@ describe('in an app', () => {
     expect(entry).not.toContain('corsCode')
     expect(entry).toContain('createAppHandler')
   }, 60_000)
+})
+
+describe('sessions, idempotency, documents and host plugins', () => {
+  test('options survive resolution, state stays on the server and a stage can disable an endpoint', async () => {
+    const plugins = [
+      sessions({ store: 'kv' }),
+      idempotency({ ttl: 150 }),
+      openapi({ path: '/contract.json' }),
+      apiDocs({ enabled: { dev: true }, path: '/reference' }),
+      health({ path: '/alive' }),
+      metrics(),
+      telemetry({ sample: 0.25 }),
+      profile({ dev: true }),
+      logs({ redact: ['extra'] }),
+      requestId({ header: 'x-id' }),
+    ]
+    const root = create({
+      'fyrqo.config.ts': `export default ${JSON.stringify({ plugins })}`,
+      'src/routes/api/x/+server.ts': ROUTE,
+    })
+    const config = await loadConfig(root, 'production')
+    expect(config.plugins).toEqual([])
+    expect(config.api).toMatchObject({ openapiPath: '/contract.json', docs: null })
+    expect((await loadConfig(root, 'dev')).api.docs?.path).toBe('/reference')
+    expect(config.server).toMatchObject({
+      health: { path: '/alive' },
+      metrics: {},
+      telemetry: { sample: 0.25 },
+      profile: { dev: true },
+      logs: { redact: ['extra'] },
+      requestId: { header: 'x-id' },
+    })
+    expect(config.app.session?.store).toBe('kv')
+    expect(config.idempotency).toEqual({ ttl: 150 })
+    const use = builtinUse(config)
+    expect(builtinFeatures(use)).toEqual({
+      fyrqo: ['sessions', 'idempotency', 'openapi'],
+      server: ['health', 'metrics', 'profile', 'telemetry', 'logs', 'request-id'],
+    })
+    expect(builtinsEntry(use, config.idempotency?.ttl).arg).toContain('idempotencyTtl: 150')
+    for (const ttl of [0, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => withBuiltins({}, [idempotency({ ttl })])).toThrow('positive integer')
+    }
+    expect(
+      builtinUse(
+        await loadConfig(
+          create({ 'src/routes/api/x/+server.ts': `${ROUTE}export const idempotent = {}` }),
+        ),
+      ).idempotency,
+    ).toBe(true)
+  })
+
+  test('migration never logs collector credentials, document examples or session settings', () => {
+    const old = {
+      app: { session: { secretEnv: 'SECRET_KEY_NAME' } },
+      api: { openapi: { info: { title: 'PRIVATE_API', version: 'v1' } } },
+      server: { telemetry: { headers: { authorization: 'PRIVATE_CREDENTIAL' } } },
+    }
+    const text = warnings(() => withBuiltins(old, [])).join('\n')
+    for (const key of ['app.session', 'api.openapi', 'server.telemetry'])
+      expect(text).toContain(key)
+    expect(text).not.toMatch(/SECRET_KEY_NAME|PRIVATE_API|PRIVATE_CREDENTIAL/)
+    expect(oldKeys(old, new Set()).map(oldKeyFix).join('\n')).toContain('enabled: false')
+    const result = withBuiltins(old, [
+      sessions({ store: 'kv' }),
+      telemetry({ sample: 0 }),
+      openapi(),
+    ])
+    expect(result.config.app?.session).toEqual({ store: 'kv' })
+    expect(result.config.server?.telemetry).toEqual({ sample: 0 })
+    expect(result.config.api?.openapi).toEqual({ enabled: true })
+  })
+
+  test('the final host omits inactive code, keeping features that can run at any stage', async () => {
+    const bundle = async (plugins: unknown[]) => {
+      const root = create({
+        'fyrqo.config.ts': `export default ${JSON.stringify({ plugins })}`,
+        'src/routes/api/x/+server.ts': ROUTE,
+      })
+      const config = await loadConfig(root, 'production')
+      await build(config, { env: {} })
+      const { outDir } = config
+      await bunAdapter().build({
+        outDir,
+        clientDir: join(outDir, 'client'),
+        serverEntry: join(outDir, 'server', 'entry.js'),
+        log: () => {},
+      })
+      return readFileSync(join(outDir, 'index.js'), 'utf8')
+    }
+    const none = await bundle([])
+    const all = await bundle([
+      sessions(),
+      idempotency(),
+      telemetry(),
+      metrics(),
+      profile({ dev: true }),
+    ])
+    for (const part of [
+      'resourceSpans',
+      'Profiler.start',
+      'AES-GCM',
+      'Idempotency-Key',
+      'fyrqo_requests_total',
+    ]) {
+      expect(none.includes(part)).toBe(false)
+      expect(all.includes(part)).toBe(true)
+    }
+    const exporter = await bundle([telemetry()])
+    expect(exporter.includes('resourceSpans')).toBe(true)
+    expect(exporter.includes('Profiler.start')).toBe(false)
+  }, 60000)
 })
