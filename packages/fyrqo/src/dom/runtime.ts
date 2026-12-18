@@ -1,19 +1,30 @@
 import { cssProperty } from '#config/text'
-import { createRoot, effect, getOwner, isSignal, runWithOwner, untrack } from '#core'
+import {
+  createRoot,
+  effect,
+  getOwner,
+  isSignal,
+  type ReadonlySignal,
+  runWithOwner,
+  untrack,
+} from '#core'
 import { trustedHTML } from './trusted.ts'
 
 type Value = unknown
 
+const reactive = (value: Value): value is (() => Value) | ReadonlySignal<Value> =>
+  typeof value === 'function' || isSignal(value)
+
 /** Reads a binding value: calls functions and unwraps signals, tracking both. */
 function read(value: Value): Value {
-  while (typeof value === 'function' || isSignal(value)) {
-    value =
-      typeof value === 'function' ? (value as () => Value)() : (value as { value: Value }).value
-  }
+  while (reactive(value)) value = typeof value === 'function' ? value() : value.value
   return value
 }
 
-const reactive = (value: Value): boolean => typeof value === 'function' || isSignal(value)
+function bindValue(value: Value, set: (next: Value) => void): void {
+  if (reactive(value)) effect(() => set(read(value)))
+  else set(value)
+}
 
 /*
  * Hydration. Inside an island the server wraps every dynamic child in `<!--[-->…<!--]-->`. While
@@ -121,13 +132,10 @@ export function c<P>(component: (props: P) => Value, props: P): Value {
 }
 
 function toNodes(value: Value, out: Node[], prev: Node[]): void {
+  value = read(value)
   if (value == null || typeof value === 'boolean') return
   if (Array.isArray(value)) {
     for (const v of value) toNodes(v, out, prev)
-    return
-  }
-  if (reactive(value)) {
-    toNodes(read(value), out, prev)
     return
   }
   if (value instanceof Node) {
@@ -224,29 +232,26 @@ function setAttr(el: Element, name: string, v: Value): void {
 
 /** Binds an attribute. Functions and signals update it reactively. */
 export function attr(el: Element, name: string, value: Value): void {
-  if (reactive(value)) effect(() => setAttr(el, name, read(value)))
-  else setAttr(el, name, value)
+  bindValue(value, (v) => setAttr(el, name, v))
 }
 
 /** Binds a DOM property such as `value` or `checked`. */
 export function prop(el: Element, name: string, value: Value): void {
   // While hydrating, `innerHTML` is already what the server rendered.
   let keep = !!cursor && name === 'innerHTML'
-  const set = (v: Value): void => {
+  bindValue(value, (v) => {
     if (keep) {
       keep = false
       return
     }
     if (Reflect.get(el, name) !== v) Reflect.set(el, name, name === 'value' && v == null ? '' : v)
-  }
-  if (reactive(value)) effect(() => set(read(value)))
-  else set(value)
+  })
 }
 
 /** Binds inline styles from a string or an object of properties. */
 export function style(el: HTMLElement | SVGElement, value: Value): void {
   let prev: Record<string, unknown> = {}
-  const set = (v: Value): void => {
+  bindValue(value, (v) => {
     let next: Record<string, unknown> = {}
     if (v == null || typeof v === 'string') {
       // Unchanged text is not written again (hydration sets every binding once): writing it is a change to the
@@ -263,9 +268,7 @@ export function style(el: HTMLElement | SVGElement, value: Value): void {
       }
     }
     prev = next
-  }
-  if (reactive(value)) effect(() => set(read(value)))
-  else set(value)
+  })
 }
 
 /** Adds a non-delegated event listener. */

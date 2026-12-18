@@ -5,9 +5,15 @@ describe('test DOM globals', () => {
   test('a Request can carry FormData: server tests share this process', async () => {
     const form = new FormData()
     form.set('name', 'ada')
+    form.set('photo', new Blob(['bytes']), 'photo.txt')
     const request = new Request('http://localhost/x', { method: 'POST', body: form })
     expect(request.headers.get('content-type')).toStartWith('multipart/form-data; boundary=')
-    expect((await request.formData()).get('name')).toBe('ada')
+    const body = await request.formData()
+    expect(body.get('name')).toBe('ada')
+    const file = body.get('photo')
+    expect(file).toBeInstanceOf(File)
+    expect(file instanceof File && (await file.text())).toBe('bytes')
+    expect(await new Response(new Blob(['bytes'])).text()).toBe('bytes')
   })
 
   test('FormData built from a form reads its fields and the submitter', async () => {

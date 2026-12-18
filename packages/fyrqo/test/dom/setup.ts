@@ -17,6 +17,8 @@ if (!GlobalRegistrator.isRegistered) {
     URLSearchParams: globalThis.URLSearchParams,
     AbortController: globalThis.AbortController,
     AbortSignal: globalThis.AbortSignal,
+    Blob: globalThis.Blob,
+    File: globalThis.File,
     FormData: globalThis.FormData,
   }
   GlobalRegistrator.register({ url: 'http://localhost/page?x=1' })

@@ -392,6 +392,12 @@ describe('credentials (RFC 0019 §5)', () => {
       { type: 'apiKey', in: 'header', name: 'X-"Key"' },
     ])
     expect(challenges('ApiKey in="header", ApiKey name="k", in="body"')).toEqual([])
+    expect(
+      challenges('name=unused, ApiKey name=token, in=query, ApiKey, ApiKey NAME=second'),
+    ).toEqual([
+      { type: 'apiKey', in: 'query', name: 'token' },
+      { type: 'apiKey', in: 'header', name: 'second' },
+    ])
     expect(challenges('')).toEqual([])
   })
 

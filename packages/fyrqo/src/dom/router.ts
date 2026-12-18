@@ -48,7 +48,6 @@ interface Config {
 
 interface Loaded {
   url: string
-  status: number
   type: string
   html: string
   /** The response's `Cache-Control` said `no-store`: never kept for later. */
@@ -100,7 +99,8 @@ interface Prefetched {
 const prefetched = new Map<string, Prefetched>()
 let prefetchedBytes = 0
 let controller: AbortController | null = null
-let current = new URL(location.href)
+const pageUrl = () => new URL(location.href)
+let current = pageUrl()
 /** The index of the entry whose page is on screen: where a refused Back or Forward returns to. */
 let at = entry().fyrqoIndex ?? 0
 let trickle: ReturnType<typeof setInterval> | undefined
@@ -122,14 +122,16 @@ declare const __FYRQO_CSS_SPLIT__: boolean | undefined
  * The stylesheets of `doc` this page has no link to (`css.split`: the next page's own): no stylesheet, or with
  * `any` no link of any kind (a preload).
  */
-const newSheets = (doc: Document, any?: boolean): HTMLLinkElement[] =>
-  [...doc.head.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]')].filter(
-    (want) =>
-      ![...document.head.querySelectorAll<HTMLLinkElement>('link')].some(
-        // As written: a parsed page's URLs may not be resolved against this one's.
-        (l) => attr(l, 'href') === attr(want, 'href') && (any || l.rel === want.rel),
-      ),
+function newSheets(doc: Document, any?: boolean): HTMLLinkElement[] {
+  const selector = 'link[rel=stylesheet]'
+  // Compare the written URLs. Relative links in a parsed page may have a different base.
+  const present = new Set(
+    [...document.head.querySelectorAll(any ? 'link' : selector)].map((l) => attr(l, 'href')),
   )
+  return [...doc.head.querySelectorAll<HTMLLinkElement>(selector)].filter(
+    (l) => !present.has(attr(l, 'href')),
+  )
+}
 
 /** Sheets loading for the next page, and the media each had: off (`not all`) until the swap. */
 let loadingSheets: [HTMLLinkElement, string | null][] = []
@@ -253,10 +255,14 @@ function restoreContent(): void {
   stashed = null
 }
 
-function start(kind: 'loading' | 'submitting', to: URL): void {
+function stopTimers(): void {
   clearTimeout(reveal)
   clearTimeout(skeleton)
   clearInterval(trickle)
+}
+
+function start(kind: 'loading' | 'submitting', to: URL): void {
+  stopTimers()
   shared.state.value = kind
   shared.to.value = to
   shared.error.value = null
@@ -273,9 +279,7 @@ function start(kind: 'loading' | 'submitting', to: URL): void {
 
 function finish(): void {
   restoreContent()
-  clearTimeout(reveal)
-  clearTimeout(skeleton)
-  clearInterval(trickle)
+  stopTimers()
   setProgress(1)
   shared.state.value = 'idle'
   shared.to.value = null
@@ -297,11 +301,10 @@ async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<
     signal: signal ?? null,
     credentials: 'same-origin',
   })
-  const type = res.headers.get('content-type') ?? ''
+  const received = res.headers
+  const type = received.get('content-type') ?? ''
   // Exact progress only for uncompressed bodies: otherwise the length is of the compressed bytes.
-  const total = res.headers.get('content-encoding')
-    ? 0
-    : Number(res.headers.get('content-length')) || 0
+  const total = received.get('content-encoding') ? 0 : Number(received.get('content-length')) || 0
   let html = ''
   if (type.includes('text/html') && res.body) {
     // Read as it arrives: exact progress, and streamed pages show up as soon as they're complete.
@@ -313,8 +316,8 @@ async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<
       if (total) setProgress(Math.max(shared.progress.value, 0.2 + (0.75 * html.length) / total))
     }
   }
-  const noStore = /no-store/i.test(res.headers.get('cache-control') ?? '')
-  return { url: res.url || url.href, status: res.status, type, html, noStore, res }
+  const noStore = /no-store/i.test(received.get('cache-control') ?? '')
+  return { url: res.url || url.href, type, html, noStore, res }
 }
 
 /** Lets go of a prefetched page. Unless a navigation `took` it, its request stops too: nothing waits for it. */
@@ -355,7 +358,7 @@ function prefetch(url: URL): void {
     if (prefetched.get(key) !== hit) return
     if (!p || p.noStore) drop(key)
     else {
-      if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) preloadSheets(p)
+      if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) preloadSheets(p.html)
       prefetchedBytes += hit.size = p.html.length * 2
       trim()
     }
@@ -365,21 +368,17 @@ function prefetch(url: URL): void {
 }
 
 /** Fetches ahead the stylesheets a prefetched page has and this one does not (`css.split`). */
-function preloadSheets(p: Loaded): void {
-  const end = p.html.indexOf('</head>')
-  if (end < 0 || !p.type.includes('text/html')) return
-  const head = new DOMParser().parseFromString(trustedHTML(p.html.slice(0, end)), 'text/html')
+function preloadSheets(html: string): void {
+  const end = html.indexOf('</head>')
+  if (end < 0) return
+  const head = new DOMParser().parseFromString(trustedHTML(html.slice(0, end)), 'text/html')
   for (const sheet of newSheets(head, true)) {
-    const link = document.createElement('link')
-    for (const a of sheet.attributes) link.setAttribute(a.name, a.value)
+    const link = document.importNode(sheet, true)
     link.rel = 'preload'
     link.as = 'style'
     document.head.append(link)
   }
 }
-
-/** A page fetched ahead for `url`, handed over to the navigation: no longer held, expired or stopped here. */
-const takePrefetched = (url: URL): Promise<Loaded> | undefined => drop(keyOf(url), true)
 
 /* ---------------------------------------------------------------- render */
 
@@ -459,16 +458,16 @@ function owe(at: [number, number] | undefined): void {
   }
   growing ??= new ResizeObserver(() => {
     if (!owed) return
-    jump(owed[0], owed[1])
+    jump(...owed)
     if (reached(owed)) owe(undefined)
   })
-  growing.observe(document.documentElement)
+  growing.observe(root)
 }
 
 function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): void {
   owe(undefined)
   if (saved) {
-    jump(saved[0], saved[1])
+    jump(...saved)
     if (!reached(saved)) owe(saved)
     return
   }
@@ -564,7 +563,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     if (!options.form) skeleton = setTimeout(() => showLoading(to), SHOW_AFTER)
     const page = options.form
       ? load(to, options.form, ctl.signal)
-      : (takePrefetched(to) ?? load(to, {}, ctl.signal))
+      : (drop(keyOf(to), true) ?? load(to, {}, ctl.signal))
     const loaded = await page
     if (ctl !== controller) return
     const next = loaded.type.includes('text/html')
@@ -581,7 +580,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       const show = /^(text\/(plain|csv)|application\/(pdf|\S*json)|image\/(?!svg))/i.test(
         loaded.type,
       )
-      if (loaded.status !== 204) {
+      if (loaded.res.status !== 204) {
         const file = URL.createObjectURL(await loaded.res.blob())
         if (ctl !== controller) return
         if (show && !/^attachment/i.test(keep)) {
@@ -634,7 +633,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       else history.pushState(state, '', final)
     }
     at = entry().fyrqoIndex ?? at
-    current = new URL(location.href)
+    current = pageUrl()
     const run = (): void => {
       swap(next)
       swapHooks()?.apply(next)
@@ -665,7 +664,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // Where it ended: after a redirect that is not where it was asked to go.
     const done = { ...nav, to: final }
     for (const fn of [...shared.after]) fn(done)
-    emit('navigate-end', { ...done, status: loaded.status })
+    emit('navigate-end', { ...done, status: loaded.res.status })
   } catch (error) {
     if (ctl.signal.aborted) return
     shared.error.value = error
@@ -676,7 +675,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
   }
 }
 
-shared.go = (href, options) => go(href, options)
+shared.go = go
 
 /* ---------------------------------------------------------------- events */
 
@@ -798,7 +797,7 @@ window.addEventListener('popstate', (e) => {
   const state: HistoryState | null = e.state
   // Back closed an overlay (dialog, menu): stay on this page.
   const closed = closeLayers(state)
-  const url = new URL(location.href)
+  const url = pageUrl()
   const same = keyOf(url) === keyOf(current)
   if (same) current = url
   if (closed || same) {

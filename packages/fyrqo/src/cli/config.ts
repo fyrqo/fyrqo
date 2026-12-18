@@ -196,7 +196,7 @@ export interface CssOptions {
   shared?: number
   /** With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. */
   warnConflicts?: boolean
-  /** Lower the CSS for Chrome 80 and Safari 14 with Bun's bundler. Default `false`: served as written. */
+  /** Ask Bun to target Chrome 80 and Safari 14. Support varies by CSS feature. Default `false` keeps modern syntax. */
   transpile?: boolean
   /** Drop comments and spare whitespace from production stylesheets. Default `true`. */
   minify?: boolean

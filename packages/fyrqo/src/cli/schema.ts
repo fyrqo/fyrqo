@@ -1838,7 +1838,7 @@ export const configSpec: Spec = {
           d.CSS_WARN_CONFLICTS,
         ),
         transpile: bool(
-          "`false`: CSS is served as written (nesting, `light-dark()`, `:is()`), which every browser Fyrqo supports reads. `true`: each stylesheet goes through Bun's bundler, which lowers it for Chrome 80 and Safari 14.",
+          '`false` keeps modern CSS syntax. `true` asks Bun to target Chrome 80 and Safari 14. Available transforms depend on the Bun version. See the styling guide for fallbacks.',
           d.CSS_TRANSPILE,
         ),
         minify: bool(
