@@ -28,7 +28,9 @@ import type {
 import type { DepEquivalent } from './add.ts'
 import { type OldKeyUse, withBuiltins } from './builtins.ts'
 import { resolveClients } from './clients.ts'
+import { type CreateOptions, checkCreate } from './create-options.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
+import { freshModule } from './fresh.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
 import { type DataConfig, resolveData } from './native-data.ts'
@@ -263,10 +265,14 @@ export interface FyrqoConfig {
   server?: ServerOptions
   /** Fyrqo apps are TypeScript: which tsconfig to check and how strict it must be. */
   typescript?: TypeScriptOptions
+  /** Project setup choices used by init, add and generate. */
+  create?: CreateOptions
   /** Repository generators run by sync and dev before writing the framework declarations. */
   types?: {
     /** Each command is an executable followed by its literal arguments. */
-    generate: readonly (readonly [string, ...string[]])[]
+    generate?: readonly (readonly [string, ...string[]])[]
+    /** Participate when `fyrqo sync --workspace` visits this project. */
+    workspace?: boolean
     /** Input files watched by dev, relative to the project root. */
     inputs?: readonly string[]
   }
@@ -650,6 +656,7 @@ export interface ResolvedConfig {
   }
   server: ServerOptions
   typescript: TypeScriptOptions
+  create?: CreateOptions
   types?: NonNullable<FyrqoConfig['types']>
   portable: boolean
   deps: { map: Record<string, DepEquivalent> }
@@ -1175,7 +1182,7 @@ function appChecks(config: FyrqoConfig, file: string): void {
 async function readConfigFile(root: string): Promise<FyrqoConfig> {
   const file = join(root, CONFIG_FILE)
   if (!existsSync(file)) return {}
-  const mod = (await import(`${file}?t=${Date.now()}`)) as { default?: FyrqoConfig }
+  const mod = (await import(freshModule(file))) as { default?: FyrqoConfig }
   const config = mod.default ?? {}
   if (config.backend && 'mode' in config.backend)
     throw new Error(
@@ -1183,11 +1190,13 @@ async function readConfigFile(root: string): Promise<FyrqoConfig> {
     )
   appChecks(config, CONFIG_FILE)
   assertValid(config, configSpec, CONFIG_FILE)
+  if (config.create) checkCreate(config.create)
   if (config.types) {
-    const { generate, inputs } = config.types
+    const { generate, inputs, workspace } = config.types
     if (
-      !generate?.length ||
-      generate.some((command) => !command[0]?.trim() || command.some((arg) => arg.includes('\0')))
+      (!generate?.length &&
+        (workspace === undefined || generate !== undefined || inputs !== undefined)) ||
+      generate?.some((command) => !command[0]?.trim() || command.some((arg) => arg.includes('\0')))
     )
       throw new Error('[fyrqo] types.generate needs a non-empty command for each generator')
     if (inputs?.some((file) => !file.trim() || file.includes('\0')))
@@ -1321,6 +1330,7 @@ async function resolveConfig(
     backend: { runtime, routes, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
     server: config.server ?? {},
     typescript: config.typescript ?? {},
+    ...(config.create ? { create: config.create } : {}),
     ...(written.types ? { types: written.types } : {}),
     portable: config.portable ?? d.PORTABLE,
     deps: { map: config.deps?.map ?? {} },

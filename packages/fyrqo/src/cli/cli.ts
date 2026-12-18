@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
-import { DEV_PORT, ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE } from '#config/defaults'
+import { DEV_PORT, ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, WORKSPACE_TYPES } from '#config/defaults'
 import { FEATURE_PACKAGES } from '#config/packages'
 import { add } from './add.ts'
 import { apiCommand } from './api-command.ts'
@@ -11,6 +11,7 @@ import { reportMode } from './build-report.ts'
 import { syncClients } from './clients.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
+import { EXTRAS } from './create-options.ts'
 import { dev } from './dev.ts'
 import { doctor, info, projectInfo } from './doctor.ts'
 import { appEnv, writeEnvTypes } from './env.ts'
@@ -70,13 +71,13 @@ function flag(args: string[], name: string): string | undefined {
 export async function run(args: string[]): Promise<void> {
   const [command] = args
   const root = resolve(flag(args, '--root') ?? process.cwd())
+  const requested = positionals(args.slice(1))
   const scaffold =
     command === 'add' &&
-    (args[1] === 'store' || args[1] === 'channel') &&
-    args[2] &&
-    !args[2].startsWith('-') &&
+    !args.includes('--npm') &&
     !args.includes('-d') &&
-    !args.includes('--dev')
+    !args.includes('--dev') &&
+    ['service', 'contracts', 'adapter', 'api', ...EXTRAS].some((key) => key === requested[0])
   if (command === 'init' || command === 'generate' || command === 'g' || scaffold) {
     const { projectCommand } = await import('./project.ts')
     return projectCommand(command, args.slice(1), root)
@@ -162,6 +163,14 @@ export async function run(args: string[]): Promise<void> {
   }
   if (command === 'sync') {
     const { app: config, services } = await loadServices(root, 'dev', overrides)
+    const workspace = config.types?.workspace ?? WORKSPACE_TYPES
+    if (args.includes('--workspace')) {
+      if (!workspace) return
+      await typeGenerators()(config)
+      const { syncWorkspace } = await import('./workspace.ts')
+      return syncWorkspace(root)
+    }
+    if (args.includes('--workspace-member') && !workspace) return
     await typeGenerators()(config)
     // Files are named as the app sees them: relative to its root, in its work folder.
     const shown = (...path: string[]): string =>
@@ -268,6 +277,15 @@ export async function run(args: string[]): Promise<void> {
     return
   }
   if (command === 'add') {
+    if (
+      args.some(
+        (arg) =>
+          arg.startsWith('-') && !['--npm', '--dev', '-d', '--root', '--runtime'].includes(arg),
+      )
+    )
+      throw new Error(
+        'Use --dry-run and --no-install with one project feature or add adapter <name>',
+      )
     const config = await loadConfig(root, 'dev', overrides)
     const names = args
       .slice(1)
@@ -279,6 +297,7 @@ export async function run(args: string[]): Promise<void> {
           ),
       )
     await add(config, names, {
+      npm: args.includes('--npm'),
       dev: args.includes('-d') || args.includes('--dev'),
       cargo: cargoBin(),
       fyrqoDep: fyrqoDep('fyrqo', localCrates(config.rust.fyrqo)),

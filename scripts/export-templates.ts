@@ -13,6 +13,22 @@ import { FYRQO_VERSION } from '../packages/create-fyrqo/src/versions.ts'
 
 export const TEMPLATES: (Omit<Options, 'name'> & { dir: string; title: string })[] = [
   { dir: 'bun-app', title: 'Bun server: pages, islands, API', adapter: 'bun', backend: 'ts' },
+  { dir: 'app-only', title: 'Pages and islands', kind: 'app', adapter: 'bun', backend: 'ts' },
+  { dir: 'api-only', title: 'API with contracts', kind: 'api', adapter: 'bun', backend: 'ts' },
+  {
+    dir: 'workspace',
+    title: 'Web, API and shared contracts',
+    layout: 'monorepo',
+    adapter: 'bun',
+    backend: 'ts',
+  },
+  {
+    dir: 'services',
+    title: 'Two service entries',
+    layout: 'services',
+    adapter: 'bun',
+    backend: 'ts',
+  },
   { dir: 'static-site', title: 'Static site, any static host', adapter: 'static', backend: 'ts' },
   {
     dir: 'rust-app',
@@ -49,7 +65,8 @@ if (import.meta.main) {
   for (const t of TEMPLATES) {
     const tmp = mkdtempSync(join(tmpdir(), 'fyrqo-template-'))
     const dir = join(tmp, t.dir)
-    scaffold({ name: t.dir, adapter: t.adapter, backend: t.backend }, dir, version)
+    const { dir: name, title: _title, ...options } = t
+    scaffold({ name, ...options }, dir, version)
     const want = files(dir)
     const have = files(join(out, t.dir))
     const same = want.size === have.size && [...want].every(([k, v]) => have.get(k) === v)

@@ -11,6 +11,12 @@ export const OUT_DIR = 'dist'
 export const PUBLIC_DIR = 'public'
 /** Route files (`+page.tsx`, `+server.ts`, …), a folder in `srcDir`. */
 export const ROUTES_DIR = 'routes'
+/** Local contracts, inside the source folder. */
+export const CONTRACTS_DIR = 'contracts'
+/** API prefix for new projects. Existing apps keep their own routing choices. */
+export const STARTER_API_DIR = 'api'
+/** Include this app when explicitly synchronizing a workspace. */
+export const WORKSPACE_TYPES = true
 /** Realtime channels, one module each, a folder in `srcDir`. */
 export const CHANNELS_DIR = 'channels'
 /** The middleware module in `srcDir`, without its extension (`hooks.ts` or `hooks.js`). */

@@ -109,6 +109,9 @@ const me = await app.get('/api/me') // typed like createClient
 
 - `loadApp(root)` builds the app (a development build in a temporary folder) and returns its handler. Public
   files are served as a host serves them. `close()` removes the build; `await using` calls it for you.
+- For one service, use `await using app = await loadApp(process.cwd(), { service: 'billing' })`.
+  Then call `testClient<Services['billing']>(app)` with `Services` imported as a type from `fyrqo/client`.
+  In-process requests use the service route without the shared dev server prefix.
 - `testClient(handler)` calls it with real routing, hooks, guards, validation and rules, and no port.
 - A development build checks each endpoint's answer against its declared `responses`
   ([response validation](/docs/openapi#response-validation)): a handler that returns the wrong shape fails the test

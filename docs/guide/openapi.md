@@ -516,11 +516,13 @@ const user = await api.get('/api/users/[id]', { params: { id } })
 
 A `route()` handler is typed from its schemas; a plain `GET = () => json(data)` endpoint from what it passes to `json()`. Arguments are required when the route has params or a body. Where both name the same URL, the OpenAPI path (`{id}`) and the route id (`[id]`) give the same types.
 
-A contract is called with `call`, which takes its method and path from it. `import type` is enough, so the contract adds no bytes to the island:
+`call` needs the method and path at runtime. Pass the imported contract directly, or use its type
+with a checked method and path to keep the schema library out of the island:
 
 ```ts
 import type { getUser } from '../contracts/users.ts'
-const user = await api.call(getUser, { params: { id } })
+const operation: typeof getUser = { method: 'GET', path: '/api/users/[id]' }
+const user = await api.call(operation, { params: { id } })
 ```
 
 **Types for every part of a call**, from `fyrqo/client`. Each takes a route id, an OpenAPI path, a contract (`typeof getUser`) or a `route()` handler (`typeof GET`):
@@ -547,7 +549,7 @@ An answer that isn't 2xx throws `ApiError`, with `status`, `problem` (the RFC 94
 import { isApiError } from 'fyrqo/client'
 
 try {
-  await api.call(getUser, { params: { id } })
+  await api.call(operation, { params: { id } })
 } catch (e) {
   if (isApiError<typeof getUser>(e) && e.status === 404) e.problem // the 404 schema's type
   throw e

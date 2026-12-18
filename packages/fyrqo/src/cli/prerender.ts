@@ -11,6 +11,7 @@ import { buildPath, fileFor, prerenderEntries, type RouteDef } from '#router'
 import { buildRules } from '#router/rules'
 import type { CacheEntry } from '#server'
 import type { I18nOptions, RulesByPath } from '#spec'
+import { freshModule } from './fresh.ts'
 
 interface ServerEntry {
   handler: (request: Request) => Promise<Response>
@@ -132,9 +133,7 @@ export async function prerenderPages(
   native?: NativeRenderer,
   report?: RenderReport,
 ): Promise<string[]> {
-  const { handler, routes, options } = (await import(
-    `${serverEntry}?t=${Date.now()}`
-  )) as ServerEntry
+  const { handler, routes, options } = (await import(freshModule(serverEntry))) as ServerEntry
   const i18n = options?.i18n
   const pages = await prerenderList(routes, log, options?.rules)
   const all = jobsOf(pages, i18n)

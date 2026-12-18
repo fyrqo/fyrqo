@@ -155,6 +155,7 @@ class NullableSchema<T> extends Schema<T | null> {
   }
 }
 
+/** A string schema with length, format and pattern checks. */
 class StringSchema<T extends string = string> extends Schema<T> {
   protected body(): JsonSchema {
     return { type: 'string' }
@@ -200,6 +201,7 @@ class StringSchema<T extends string = string> extends Schema<T> {
   }
 }
 
+/** A number schema with optional integer and range checks. */
 class NumberSchema extends Schema<number> {
   private integer = false
   protected body(): JsonSchema {
@@ -229,24 +231,28 @@ class NumberSchema extends Schema<number> {
   }
 }
 
+/** A boolean value from `s.boolean()`. */
 class BooleanSchema extends Schema<boolean> {
   protected body(): JsonSchema {
     return { type: 'boolean' }
   }
 }
 
+/** The null value, created by `s.null()`. */
 class NullSchema extends Schema<null> {
   protected body(): JsonSchema {
     return { type: 'null' }
   }
 }
 
+/** Any value without type narrowing, created by `s.unknown()`. */
 class UnknownSchema extends Schema<unknown> {
   protected body(): JsonSchema {
     return {}
   }
 }
 
+/** A single allowed primitive value, created by `s.literal(value)`. */
 class LiteralSchema<T extends string | number | boolean | null> extends Schema<T> {
   constructor(private value: T) {
     super()
@@ -256,6 +262,7 @@ class LiteralSchema<T extends string | number | boolean | null> extends Schema<T
   }
 }
 
+/** A selection of literal strings or numbers, created by `s.enum(values)`. */
 class EnumSchema<T extends string | number> extends Schema<T> {
   constructor(private values: readonly T[]) {
     super()
@@ -268,6 +275,7 @@ class EnumSchema<T extends string | number> extends Schema<T> {
   }
 }
 
+/** Array items checked by a single schema, created by `s.array(item)`. */
 class ArraySchema<T> extends Schema<T[]> {
   constructor(private items: Schema<T>) {
     super()
@@ -337,6 +345,7 @@ export class ObjectSchema<S extends Shape> extends Schema<ObjectType<S>> {
   }
 }
 
+/** An object with string keys and a schema for every value, from `s.record(value)`. */
 class RecordSchema<T> extends Schema<Record<string, T>> {
   constructor(private values: Schema<T>) {
     super()
@@ -346,6 +355,7 @@ class RecordSchema<T> extends Schema<Record<string, T>> {
   }
 }
 
+/** One of several alternative schemas, created by `s.union(options)`. */
 class UnionSchema<T> extends Schema<T> {
   constructor(private options: Schema<unknown>[]) {
     super()
@@ -405,4 +415,17 @@ export const s = {
   json: <T = unknown>(schema: JsonSchema): RawSchema<T> => new RawSchema<T>(schema),
 }
 
-export type { ArraySchema, NumberSchema, RecordSchema, StringSchema }
+// TypeScript must be able to name these when an application emits contract declarations.
+export type {
+  ArraySchema,
+  BooleanSchema,
+  EnumSchema,
+  LiteralSchema,
+  NullSchema,
+  NumberSchema,
+  RawSchema,
+  RecordSchema,
+  StringSchema,
+  UnionSchema,
+  UnknownSchema,
+}

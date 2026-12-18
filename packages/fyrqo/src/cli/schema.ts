@@ -1,5 +1,6 @@
 import type { Spec } from '#config'
 import * as d from '#config/all-defaults'
+import { SCHEMAS, TYPE_SOURCES } from './create-options.ts'
 
 const str = (doc: string, def?: unknown): Spec => ({ type: 'string', doc, default: def })
 const num = (doc: string, def?: unknown): Spec => ({ type: 'number', doc, default: def })
@@ -1364,10 +1365,36 @@ export const configSpec: Spec = {
       },
     },
     portable: bool('Keep server-side TS translatable to Rust.', d.PORTABLE),
+    create: {
+      type: 'object',
+      doc: 'Choices for project setup and code generation. They never filter a deployment.',
+      keys: {
+        types: {
+          type: 'enum',
+          values: [...TYPE_SOURCES],
+          doc: 'Contract files, route-local schemas or plain handlers.',
+        },
+        schema: { type: 'enum', values: [...SCHEMAS], doc: 'Library for generated API schemas.' },
+        apiDir: str(
+          'Path below the routes folder for generated API routes. An empty string places them at the root.',
+        ),
+        contractsDir: str(
+          'Folder for local contracts inside the source directory.',
+          d.CONTRACTS_DIR,
+        ),
+        contractsPackage: str('Workspace member supplying shared contracts in its src directory.'),
+        templates: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: 'Named templates for init. Values are local folders or HTTPS Git URLs.',
+        },
+      },
+    },
     types: {
       type: 'object',
       doc: 'Repository type generation before sync and development. Production builds use existing files.',
       keys: {
+        workspace: bool('Participate in `fyrqo sync --workspace`.', d.WORKSPACE_TYPES),
         generate: {
           type: 'array',
           of: { type: 'array', of: { type: 'string' } },

@@ -91,7 +91,12 @@ export const AREAS = {
   'adapters/node': {},
   'adapters/rust': {},
   'adapters/static': {},
-  'adapters/utils': { paths: 'paths.ts', report: 'report.ts', rules: 'rules.ts' },
+  'adapters/utils': {
+    bundle: 'bundle.ts',
+    paths: 'paths.ts',
+    report: 'report.ts',
+    rules: 'rules.ts',
+  },
   'adapters/vercel': {},
   'targets/tauri': { client: 'client.ts', init: 'init.ts' },
 } satisfies Record<string, Record<string, string>>

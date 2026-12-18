@@ -66,14 +66,25 @@ export {
   type TypedRouteHandler,
 } from './route.ts'
 export {
+  type ArraySchema,
+  type BooleanSchema,
+  type EnumSchema,
   type Infer,
   type JsonSchema,
+  type LiteralSchema,
+  type NullSchema,
+  type NumberSchema,
   type ObjectOutput,
   type ObjectSchema,
+  type RawSchema,
+  type RecordSchema,
   Schema,
   SchemaError,
   type StandardSchemaV1,
+  type StringSchema,
   s,
+  type UnionSchema,
+  type UnknownSchema,
 } from './schema.ts'
 export {
   type InferInput,

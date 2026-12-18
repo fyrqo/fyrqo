@@ -48,7 +48,6 @@
 ```sh
 bun create fyrqo my-app
 cd my-app
-bun install
 bun run dev
 ```
 

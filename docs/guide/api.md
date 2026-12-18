@@ -3344,7 +3344,8 @@ A running dev platform (see `Adapter.devPlatform`).
 | `backend?` | `BackendOptions` | Which runtime serves the app, and what it serves. |
 | `server?` | `ServerOptions` | The production server: compression, limits, proxies, request ids, health, logs, shutdown. |
 | `typescript?` | `TypeScriptOptions` | Fyrqo apps are TypeScript: which tsconfig to check and how strict it must be. |
-| `types?` | `{ /** Each command is an executable followed by its literal arguments. */ generate: readonly (readonly [string, ...string[]])[]; /** Input files watched by dev, relative to the project root. */ inputs?: readonly string[]; }` | Repository generators run by sync and dev before writing the framework declarations. |
+| `create?` | `CreateOptions` | Project setup choices used by init, add and generate. |
+| `types?` | `{ /** Each command is an executable followed by its literal arguments. */ generate?: readonly (readonly [string, ...string[]])[]; /** Participate when `fyrqo sync --workspace` visits this project. */ workspace?: boolean; /** Input files watched by dev, relative to the project root. */ inputs?: readonly string[]; }` | Repository generators run by sync and dev before writing the framework declarations. |
 | `portable?` | `boolean` | Keep server-side TS translatable to Rust, so \`--runtime rust\` always builds. Default \`true\`. \`false\` allows npm packages and all of TS on the server (TS runtime only). |
 | `api?` | `ApiConfig` | OpenAPI document and API reference page. Both off unless enabled. |
 | `clients?` | `Record<string, ClientConfig>` | Other services' APIs, by name, from their OpenAPI documents (RFC 0019 §4): `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none. |
@@ -3455,6 +3456,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `backend` | `{ runtime: Runtime; routes: SpecRouteLists \| undefined; crate: string; cors: CorsOptions \| false; }` |  |
 | `server` | `ServerOptions` |  |
 | `typescript` | `TypeScriptOptions` |  |
+| `create?` | `CreateOptions` |  |
 | `types?` | `NonNullable<FyrqoConfig['types']>` |  |
 | `portable` | `boolean` |  |
 | `deps` | `{ map: Record<string, DepEquivalent>; }` |  |
@@ -4127,14 +4129,20 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | --- | --- |
 | `apiDts` | `.fyrqo/types/api.d.ts`. |
 | `ApiError` | A call's answer that is not 2xx. |
+| `ArraySchema` | Array items checked by a single schema, created by `s.array(item)`. |
+| `BooleanSchema` | A boolean value from `s.boolean()`. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
 | `checkResponse` | Checks `response` against the schema the endpoint `handler` declares for its status. |
 | `contract` | Declares an endpoint's contract. |
 | `contractMismatches` | Endpoints whose `implement(contract, …)` names another method or path than their route's (`"GET /api/users/[id]. |
 | `createClient` | Creates the typed client. |
+| `EnumSchema` | A selection of literal strings or numbers, created by `s.enum(values)`. |
 | `file` | Return a download from an endpoint. |
 | `implement` | The server side of a contract. |
 | `invalid` | The 400 every validated route can answer with (same bytes on the Rust runtime). |
+| `LiteralSchema` | A single allowed primitive value, created by `s.literal(value)`. |
+| `NullSchema` | The null value, created by `s.null()`. |
+| `NumberSchema` | A number schema with optional integer and range checks. |
 | `ObjectSchema` | The schema `s.object()` returns. |
 | `OPENAPI_VERSION` | The OpenAPI version of the document `fyrqo/openapi` writes. |
 | `openapiDocument` | The OpenAPI 3.2 document for `routes`. |
@@ -4144,7 +4152,9 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `parseSearch` | Parses a query string with a route module's `search` schema, into `ctx.search`. |
 | `Problem` | The RFC 9457 body, for `responses. |
 | `problem` | An RFC 9457 problem response. |
+| `RawSchema` | Wraps a JSON Schema written by hand (or from another tool). |
 | `readInput` | Validates params, query and body against a route's JSON Schemas (also used for docs tests). |
+| `RecordSchema` | An object with string keys and a schema for every value, from `s.record(value)`. |
 | `resolveSchema` | A source's JSON Schema and validator, worked out once per source. |
 | `route` | An endpoint with typed, validated input. |
 | `routeSchemas` | The JSON Schemas a route validates with (written to `operations.json` for the Rust runtime); `{}` for a source without. |
@@ -4155,8 +4165,11 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `schemaToTs` | A JSON Schema as a TS type; `$ref`s to named schemas point at `ApiSchemas`. |
 | `searchSchema` | The JSON Schema of a route module's `search` export; `{}` when its library has no JSON Schema form. |
 | `stream` | Stream JSON events with backpressure. |
+| `StringSchema` | A string schema with length, format and pattern checks. |
 | `type` | A type for `route()`, `search` and the rest, with no validation. |
 | `undeclaredSchemes` | Endpoints whose `route({ security })` names a scheme `schemes` lacks (`"GET /api/me. |
+| `UnionSchema` | One of several alternative schemas, created by `s.union(options)`. |
+| `UnknownSchema` | Any value without type narrowing, created by `s.unknown()`. |
 | `useJsonSchemaConverter` | Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema. |
 | `validate` | Validates `value`; returns it with defaults filled in, plus any issues. |
 
@@ -4185,6 +4198,30 @@ class ApiError<F extends {
     readonly problem: F['problem'];
     readonly response: Response;
     constructor(status: F['status'], problem: F['problem'], response: Response);
+}
+```
+
+#### `ArraySchema`
+
+Array items checked by a single schema, created by `s.array(item)`.
+
+```ts
+class ArraySchema<T> extends Schema<T[]> {
+    private items;
+    constructor(items: Schema<T>);
+    protected body(emit: Emit): JsonSchema;
+    min(n: number): this;
+    max(n: number): this;
+}
+```
+
+#### `BooleanSchema`
+
+A boolean value from `s.boolean()`.
+
+```ts
+class BooleanSchema extends Schema<boolean> {
+    protected body(): JsonSchema;
 }
 ```
 
@@ -4237,6 +4274,18 @@ hooks apply to every call; a call's own `timeout` and `retry` win.
 function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
 ```
 
+#### `EnumSchema`
+
+A selection of literal strings or numbers, created by `s.enum(values)`.
+
+```ts
+class EnumSchema<T extends string | number> extends Schema<T> {
+    private values;
+    constructor(values: readonly T[]);
+    protected body(): JsonSchema;
+}
+```
+
 #### `file`
 
 Return a download from an endpoint. Blob slices and streams with known length and validators support ranges without buffering the whole response.
@@ -4264,6 +4313,45 @@ The 400 every validated route can answer with (same bytes on the Rust runtime).
 
 ```ts
 function invalid(issues: Issue[]): Response
+```
+
+#### `LiteralSchema`
+
+A single allowed primitive value, created by `s.literal(value)`.
+
+```ts
+class LiteralSchema<T extends string | number | boolean | null> extends Schema<T> {
+    private value;
+    constructor(value: T);
+    protected body(): JsonSchema;
+}
+```
+
+#### `NullSchema`
+
+The null value, created by `s.null()`.
+
+```ts
+class NullSchema extends Schema<null> {
+    protected body(): JsonSchema;
+}
+```
+
+#### `NumberSchema`
+
+A number schema with optional integer and range checks.
+
+```ts
+class NumberSchema extends Schema<number> {
+    private integer;
+    protected body(): JsonSchema;
+    private set;
+    int(): this;
+    min(n: number): this;
+    max(n: number): this;
+    gt(n: number): this;
+    lt(n: number): this;
+}
 ```
 
 #### `ObjectSchema`
@@ -4377,6 +4465,18 @@ An RFC 9457 problem response.
 function problem(status: number, details?: ProblemDetails): Response
 ```
 
+#### `RawSchema`
+
+Wraps a JSON Schema written by hand (or from another tool).
+
+```ts
+class RawSchema<T> extends Schema<T> {
+    private json;
+    constructor(json: JsonSchema);
+    protected body(): JsonSchema;
+}
+```
+
 #### `readInput`
 
 Validates params, query and body against a route's JSON Schemas (also used for docs tests).
@@ -4395,6 +4495,18 @@ function readInput(ctx: RequestContext, schemas: {
     };
     issues: Issue[];
 }>
+```
+
+#### `RecordSchema`
+
+An object with string keys and a schema for every value, from `s.record(value)`.
+
+```ts
+class RecordSchema<T> extends Schema<Record<string, T>> {
+    private values;
+    constructor(values: Schema<T>);
+    protected body(emit: Emit): JsonSchema;
+}
 ```
 
 #### `resolveSchema`
@@ -4555,6 +4667,31 @@ Stream JSON events with backpressure. Closing the connection returns the source 
 function stream<T>(events: Iterable<T> | AsyncIterable<T>): WithData<AsyncIterable<T>>
 ```
 
+#### `StringSchema`
+
+A string schema with length, format and pattern checks.
+
+```ts
+class StringSchema<T extends string = string> extends Schema<T> {
+    protected body(): JsonSchema;
+    private set;
+    min(n: number): this;
+    max(n: number): this;
+    length(n: number): this;
+    /**
+     * A regular expression the whole value must match (give `^…$` yourself), in the syntax both
+     * runtimes compile: no lookaround or backreferences (the build checks).
+     */
+    pattern(re: string | RegExp): this;
+    format(name: string): this;
+    email(): this;
+    uuid(): this;
+    url(): this;
+    datetime(): this;
+    date(): this;
+}
+```
+
 #### `type`
 
 A type for `route()`, `search` and the rest, with no validation: the input is trusted, and documented as `{}`.
@@ -4570,6 +4707,28 @@ no request could pass them.
 
 ```ts
 function undeclaredSchemes(routes: RouteDef[], schemes: Record<string, unknown>): string[]
+```
+
+#### `UnionSchema`
+
+One of several alternative schemas, created by `s.union(options)`.
+
+```ts
+class UnionSchema<T> extends Schema<T> {
+    private options;
+    constructor(options: Schema<unknown>[]);
+    protected body(emit: Emit): JsonSchema;
+}
+```
+
+#### `UnknownSchema`
+
+Any value without type narrowing, created by `s.unknown()`.
+
+```ts
+class UnknownSchema extends Schema<unknown> {
+    protected body(): JsonSchema;
+}
 ```
 
 #### `useJsonSchemaConverter`
@@ -4938,9 +5097,7 @@ Each declared response's body, by status (`{ 200: User; 404: Problem }`).
 
 ```ts
 type ResponseTypes<Rs> = {
-    [K in keyof Rs]: Rs[K] extends {
-        schema: infer S;
-    } ? InferSource<S> : Rs[K] extends ResponseSpec ? unknown : InferSource<Rs[K]>;
+    [K in keyof Rs]: ResponseBody<Rs[K]>;
 }
 ```
 
@@ -6069,6 +6226,7 @@ type JobRun = RunResult
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `service?` | `string` | Name of one service in a multi-service project. |
 | `runtime?` | `'ts' \| 'rust'` | `ts` (the default): the app's handler, called in this process. `rust`: the app built for the Rust runtime (`fyrqo build --runtime rust`, cargo included), its binary started on a free local port; the same tests run against it. |
 | `dev?` | `boolean` | A development build (`fyrqo dev`'s error pages and cookie names) or a production one. Default: development on `ts`; `rust` is always a production build. |
 | `startTimeout?` | `number` | `rust`: milliseconds the built server may take to listen. Default 30 000. |

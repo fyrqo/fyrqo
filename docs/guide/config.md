@@ -324,7 +324,15 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `typescript.strict` | `boolean` | `true` | Require a strict tsconfig. |
 | `typescript.require` | `string[]` | `["strict","exactOptionalPropertyTypes"]` | Compiler options that must be true. |
 | `portable` | `boolean` | `true` | Keep server-side TS translatable to Rust. |
+| `create` | `object` | — | Choices for project setup and code generation. They never filter a deployment. |
+| `create.types` | `"contracts" \| "routes" \| "none"` | — | Contract files, route-local schemas or plain handlers. |
+| `create.schema` | `"fyrqo" \| "zod" \| "valibot" \| "arktype" \| "typebox" \| "none"` | — | Library for generated API schemas. |
+| `create.apiDir` | `string` | — | Path below the routes folder for generated API routes. An empty string places them at the root. |
+| `create.contractsDir` | `string` | `"contracts"` | Folder for local contracts inside the source directory. |
+| `create.contractsPackage` | `string` | — | Workspace member supplying shared contracts in its src directory. |
+| `create.templates` | `object of string` | — | Named templates for init. Values are local folders or HTTPS Git URLs. |
 | `types` | `object` | — | Repository type generation before sync and development. Production builds use existing files. |
+| `types.workspace` | `boolean` | `true` | Participate in `fyrqo sync --workspace`. |
 | `types.generate` | `string[][]` | — | Ordered commands for `fyrqo sync` and `fyrqo dev`. Each array starts with an executable followed by literal arguments. Runs in the project root without a shell. |
 | `types.inputs` | `string[]` | — | Input files relative to the root. A change reruns the generators during development. Leave out generated outputs. |
 | `clients` | `object of object` | — | Other services' APIs, by name, from their OpenAPI 3.x documents: `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, which types `createClient<Clients['<name>']>()`. |
@@ -503,6 +511,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 
 | Default | Value | Change it with |
 | --- | --- | --- |
+| `STARTER_API_DIR` | `"api"` | `--api-dir` during project setup, `create.apiDir` for generators. |
 | `BUILD_REPORT` | `"routes"` | `fyrqo build --report summary\|routes\|files` |
 | `TEST_START_TIMEOUT` | `30000` | `loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test` |
 | `RUST_DOCKER_IMAGE` | `"gcr.io/distroless/cc-debian12"` | `rust({ docker: { image } })` |
@@ -572,6 +581,7 @@ These can't be changed, and this is why.
 | `CDN_PURGE_CLOUDFLARE` | `"https://api.cloudflare.com/client/v4/zones/{zone}/purge_…` | Cloudflare's purge-by-tag API (`app.cdn`). |
 | `CDN_PURGE_VERCEL` | `"https://api.vercel.com/v1/edge-cache/invalidate-by-tags"` | Vercel's invalidate-by-tag API (`app.cdn`). |
 | `CDN_PURGE_NETLIFY` | `"https://api.netlify.com/api/v1/purge"` | Netlify's purge API (`app.cdn`). |
+| `MULTIPART_HEADERS` | `16384` | Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately. |
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |

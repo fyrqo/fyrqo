@@ -25,6 +25,8 @@ bun run dev        # dev server, http://localhost:3977 (or the next free port), 
 bun run build      # production build: bundles, size budgets, then the adapter
 bun run preview    # serve the production build (port 3978 by default)
 bun run typecheck  # fyrqo sync && tsc --noEmit
+bun run lint       # Biome checks the TypeScript files
+bun run test       # in-process tests
 ```
 
 ## Layout

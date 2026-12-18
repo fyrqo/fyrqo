@@ -46,6 +46,7 @@ export type Responses = Partial<Record<number | 'default', SchemaSource | Respon
  * anything else is a schema (a JSON Schema object may have a `description` of its own).
  */
 const isResponseSpec = (value: SchemaSource | ResponseSpec): value is ResponseSpec => {
+  if ('~standard' in value) return false
   const keys = Object.keys(value)
   return (
     'schema' in value || 'contentType' in value || (keys.length === 1 && keys[0] === 'description')
@@ -130,24 +131,21 @@ export interface RouteSpec<
 }
 
 type Ok = 200 | 201 | 202 | 203 | 204 | 206
+// A library schema can itself expose description or schema. Its validation interface takes precedence.
+type ResponseBody<T> = T extends { readonly '~standard': unknown }
+  ? InferSource<T>
+  : T extends { schema: infer S }
+    ? InferSource<S>
+    : InferSource<T>
+
 /** The body type of a spec's 2xx response, `undefined` when it names none. */
 export type OkBody<Rs> = [keyof Rs & Ok] extends [never]
   ? undefined
-  : {
-      [K in keyof Rs & Ok]: Rs[K] extends { schema: infer S }
-        ? InferSource<S>
-        : Rs[K] extends ResponseSpec
-          ? unknown
-          : InferSource<Rs[K]>
-    }[keyof Rs & Ok]
+  : { [K in keyof Rs & Ok]: ResponseBody<Rs[K]> }[keyof Rs & Ok]
 
 /** Each declared response's body, by status (`{ 200: User; 404: Problem }`). */
 export type ResponseTypes<Rs> = {
-  [K in keyof Rs]: Rs[K] extends { schema: infer S }
-    ? InferSource<S>
-    : Rs[K] extends ResponseSpec
-      ? unknown
-      : InferSource<Rs[K]>
+  [K in keyof Rs]: ResponseBody<Rs[K]>
 }
 
 /** What the typed client reads from a `route()` endpoint. Types only. */

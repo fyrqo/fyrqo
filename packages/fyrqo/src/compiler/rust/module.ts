@@ -333,6 +333,7 @@ export interface Resolved {
 }
 
 export interface EmitOptions {
+  schemaConstants?: ReadonlySet<Decl>
   /** Resolves a relative import of `scan` to the module it names. */
   resolve: (scan: ModuleScan, source: string) => ModuleScan | undefined
   /** Islands that failed to translate: rendered client-only. Filled in. */
@@ -522,7 +523,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
           d.node.start,
         )
     // Schemas (`const User = s.object(…)`) only describe routes: nothing to run.
-    if (d.kind === 'const' && describesApi(d.init, scope)) continue
+    if (d.kind === 'const' && (options.schemaConstants?.has(d) || describesApi(d.init, scope)))
+      continue
     // Body codecs are the TS runtime's: `codecs` in src/hooks.ts, and each `{ type, decode, encode }` (RFC 0031 §6).
     if (d.kind === 'const' && (isCodecLiteral(d.init) || isHooksCodecs(scan, d.name))) continue
     // Preferences are the reader's: read from the render context, nothing to run here.

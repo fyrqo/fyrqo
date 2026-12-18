@@ -9,7 +9,8 @@ export function typeGenerators() {
   let last: string | undefined
   let pending: Promise<boolean> | undefined
   return async function run({ root, types }: Project): Promise<boolean> {
-    if (!types) {
+    const commands = types?.generate
+    if (!types || !commands) {
       last = undefined
       return false
     }
@@ -31,7 +32,7 @@ export function typeGenerators() {
     if (key === last) return waited
     last = undefined
     const execute = async () => {
-      for (const [index, args] of types.generate.entries()) {
+      for (const [index, args] of commands.entries()) {
         const label = `[fyrqo] types.generate[${index}]`
         let child: { exited: Promise<number> }
         try {

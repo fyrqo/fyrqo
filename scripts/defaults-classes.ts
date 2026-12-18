@@ -39,6 +39,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   CDN_PURGE_CLOUDFLARE: fixed("Cloudflare's purge-by-tag API (`app.cdn`)."),
   CDN_PURGE_VERCEL: fixed("Vercel's invalidate-by-tag API (`app.cdn`)."),
   CDN_PURGE_NETLIFY: fixed("Netlify's purge API (`app.cdn`)."),
+  STARTER_API_DIR: option('`--api-dir` during project setup, `create.apiDir` for generators.'),
+  MULTIPART_HEADERS: fixed(
+    'Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately.',
+  ),
   BUILD_REPORT: option('`fyrqo build --report summary|routes|files`'),
   TEST_START_TIMEOUT: option("`loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test`"),
   TEST_HOOKS_PATH: fixed(

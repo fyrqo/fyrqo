@@ -1,7 +1,12 @@
-import { existsSync, lstatSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { CONTRACTS_DIR, SRC_DIR } from '#config/defaults'
 import { ENDPOINT_METHODS } from '#router/rules'
+import { basePrefix, importPath, urlPattern } from '#router/scan'
 import { loadConfig, type ResolvedConfig } from './config.ts'
+import { type ProjectFile, writePlan } from './project-files.ts'
+import { starterDir, starterParts } from './starter.ts'
+import { contractMember } from './workspace.ts'
 
 /** The starter travels with the release. In the workspace, run the source directly. */
 export async function projectCommand(command: string, args: string[], root: string): Promise<void> {
@@ -24,17 +29,23 @@ export async function projectCommand(command: string, args: string[], root: stri
     } else if (arg) rest.push(arg)
   }
   if (command === 'init') {
-    const pkg = join(import.meta.dir, '../..')
-    const starter =
-      existsSync(join(pkg, '../../scripts/build-types.ts')) &&
-      existsSync(join(pkg, '../create-fyrqo/src/init.ts'))
-        ? join(pkg, '../create-fyrqo')
-        : join(pkg, 'dist/starter')
+    const starter = starterDir()
     const proc = Bun.spawn([process.execPath, join(starter, 'src/init.ts'), root, ...rest], {
       stdio: ['inherit', 'inherit', 'inherit'],
     })
     process.exitCode = await proc.exited
     return
+  }
+  if (command === 'add') {
+    if (methods) throw new Error('Use --methods with generate route')
+    const { addProject } = await import('./project-add.ts')
+    return addProject(
+      root,
+      rest.filter((a) => a !== '--dry-run' && a !== '--no-install'),
+      rest.includes('--dry-run'),
+      !rest.includes('--no-install'),
+      service,
+    )
   }
   const [kind, path, ...extra] = rest.filter((a) => a !== '--dry-run')
   if (!kind || !path || extra.length || !generatorKinds.includes(kind))
@@ -66,62 +77,19 @@ export async function generateRoute(
   const config = await projectTarget(root, service)
   if (methods !== undefined && !['server', 'route', 'contract'].includes(kind))
     throw new Error('--methods needs route, server or contract')
-  const files = planFiles(config, kind, path, methods)
-  const names = files.map(({ file }) => checkPath(root, file))
-  if (!dryRun) {
-    const written: string[] = []
-    try {
-      for (const { file, source } of files) {
-        mkdirSync(dirname(file), { recursive: true })
-        writeFileSync(file, source, { flag: 'wx' })
-        written.push(file)
-      }
-    } catch (error) {
-      for (const file of written) unlinkSync(file)
-      throw error
-    }
-  }
-  return names.join('\n')
+  return writePlan(root, await planFiles(config, kind, path, methods), dryRun)
 }
 
-function checkPath(root: string, file: string): string {
-  const name = relative(root, file)
-  if (isAbsolute(name) || name.startsWith(`..${sep}`))
-    throw new Error('Route must be inside the project')
-  let dir = root
-  for (const part of name.split(sep)) {
-    dir = join(dir, part)
-    const stat = lstatSync(dir, { throwIfNoEntry: false })
-    if (stat?.isSymbolicLink() || (stat && dir === file))
-      throw new Error(`Refusing to overwrite ${dir}`)
-  }
-  return name
-}
-
-const routes: Record<string, { file: string; source: string }> = {
-  page: {
-    file: '+page.tsx',
-    source:
-      "export const head = { title: 'New page' }\n\nexport default function Page() {\n  return <h1>New page</h1>\n}\n",
-  },
-  layout: {
-    file: '+layout.tsx',
-    source:
-      "import type { ParentProps } from 'fyrqo'\n\nexport default function Layout(props: ParentProps) {\n  return <>{props.children}</>\n}\n",
-  },
-  error: {
-    file: '+error.tsx',
-    source: 'export default function ErrorPage() {\n  return <h1>Something went wrong</h1>\n}\n',
-  },
-  '404': {
-    file: '+404.tsx',
-    source: 'export default function NotFound() {\n  return <h1>Page not found</h1>\n}\n',
-  },
+const pages: Record<string, string> = {
+  page: '+page.tsx',
+  layout: '+layout.tsx',
+  error: '+error.tsx',
+  '404': '+404.tsx',
 }
 
 /** Shared by the CLI and the project tool schema. */
 export const generatorKinds = [
-  ...Object.keys(routes),
+  ...Object.keys(pages),
   'server',
   'route',
   'contract',
@@ -130,114 +98,85 @@ export const generatorKinds = [
   'channel',
 ]
 
-function named(config: ResolvedConfig, kind: string, name: string) {
+async function named(config: ResolvedConfig, kind: string, name: string) {
   if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) throw new Error('Use a single identifier for the name')
+  const { render } = await starterParts()
   if (kind === 'channel')
-    return {
-      file: join(config.channelsDir, `${name}.ts`),
-      source: `import { s } from 'fyrqo/openapi'
-import { channel, type Conn } from 'fyrqo/realtime'
-
-export const contract = channel({
-  client: { send: s.string().min(1).max(500) },
-  server: { message: s.string() },
-})
-
-export function send(conn: Conn, message: string) {
-  conn.emit('message', message)
-}
-`,
-    }
+    return { file: join(config.channelsDir, `${name}.ts`), source: render('generators/channel.ts') }
   if (kind === 'store')
     return {
       file: join(config.srcDir, 'stores', `${name}.ts`),
-      source: `import { signal } from 'fyrqo'
-import { defineStore } from 'fyrqo/store'
-
-export const ${name}Store = defineStore('${name}', () => {
-  const count = signal(0)
-  return { count }
-})
-`,
+      source: render('generators/store.ts', { name }),
     }
   const component = name.charAt(0).toUpperCase() + name.slice(1)
   return {
     file: join(config.srcDir, 'components', `${component}.tsx`),
-    source: `import { signal } from 'fyrqo'
-
-export function ${component}() {
-  const count = signal(0)
-  return <button type="button" onClick={() => count.value++}>Count: {count.value}</button>
-}
-`,
+    source: render('generators/island.tsx', { name: component }),
   }
 }
 
-function planFiles(config: ResolvedConfig, kind: string, path: string, methods?: string) {
-  if (['island', 'store', 'channel'].includes(kind)) return [named(config, kind, path)]
+function routeParts(path: string) {
   const parts = path === '/' ? [] : path.replace(/^\//, '').split('/')
   if (parts.some((part) => !/^[-a-zA-Z0-9_.()[\]]+$/.test(part) || part === '.' || part === '..'))
     throw new Error(`Invalid route path: ${path}`)
-  const dir = join(config.routesDir, ...parts)
-  const route = routes[kind]
-  if (route) return [{ file: join(dir, route.file), source: route.source }]
+  return parts
+}
+
+export async function planFiles(
+  config: ResolvedConfig,
+  kind: string,
+  path: string,
+  methods?: string,
+): Promise<ProjectFile[]> {
+  if (['island', 'store', 'channel'].includes(kind)) return [await named(config, kind, path)]
+  let parts = routeParts(path)
+  const { render, endpoint } = await starterParts()
+  const page = pages[kind]
+  if (page)
+    return [
+      { file: join(config.routesDir, ...parts, page), source: render(`generators/${kind}.tsx`) },
+    ]
   const verbs = (methods ?? 'GET').split(',').map((m) => m.trim().toUpperCase())
   if (
     new Set(verbs).size !== verbs.length ||
     verbs.some((v) => !ENDPOINT_METHODS.some((m) => m === v))
   )
     throw new Error(`Choose distinct methods from ${ENDPOINT_METHODS.join(', ')}`)
-  const file = join(dir, '+server.ts')
-  const contracts = join(config.srcDir, 'contracts')
-  const id = `/${parts.join('/')}`
-  const json = "import { json } from 'fyrqo/server'\n"
-  if (kind === 'server' || (kind === 'route' && !existsSync(contracts))) {
-    return [
-      {
-        file,
-        source:
-          json +
-          verbs.map((v) => `\nexport function ${v}() {\n  return json({ ok: true })\n}\n`).join(''),
-      },
-    ]
+  const options = config.create
+  const prefix = options?.apiDir
+  if (kind !== 'server' && prefix && !('/' + parts.join('/') + '/').startsWith('/' + prefix + '/'))
+    parts = [...prefix.split('/'), ...parts]
+  const dir = join(config.routesDir, ...parts)
+  const base = basePrefix(config.api.base)
+  const pattern = urlPattern(parts.join('/'))
+  const id = base && pattern === '/' ? base : base + pattern
+  const pkg = options?.contractsPackage
+  const member = pkg && kind !== 'server' ? contractMember(config.root, pkg) : undefined
+  const contracts = member
+    ? join(member, SRC_DIR)
+    : join(config.srcDir, options?.contractsDir ?? CONTRACTS_DIR)
+  const local =
+    options?.schema === 'none'
+      ? 'none'
+      : (options?.types ??
+        (member || existsSync(contracts) ? 'contracts' : options?.schema ? 'routes' : 'none'))
+  const types = kind === 'contract' ? 'contracts' : kind === 'server' ? 'none' : local
+  if (verbs.includes('OPTIONS') && types === 'contracts')
+    throw new Error('Use server for OPTIONS without a contract')
+  const schema = options?.schema
+  const file = join(contracts, ...parts, 'contract.ts')
+  const plan = endpoint({
+    id: JSON.stringify(id).slice(1, -1).replaceAll("'", "\\'"),
+    methods: verbs,
+    types,
+    schema: types === 'none' ? 'none' : !schema || schema === 'none' ? 'fyrqo' : schema,
+    specifier: member ? [pkg, ...parts, 'contract.ts'].join('/') : importPath(dir, file),
+  })
+  const files: ProjectFile[] = []
+  if (plan.contract) files.push({ file, source: plan.contract, ...(member ? { member } : {}) })
+  if (kind !== 'contract') {
+    files.push({ file: join(dir, '+server.ts'), source: plan.handler })
+    if (plan.test) files.push({ file: join(dir, 'server.test.ts'), source: plan.test })
   }
-  if (verbs.includes('OPTIONS')) throw new Error('Use server for OPTIONS without a contract')
-  const contract = {
-    file: join(contracts, ...parts, 'contract.ts'),
-    source: `import { contract, s } from 'fyrqo/openapi'\n${verbs
-      .map(
-        (v) => `
-export const ${v}Contract = contract({
-  method: '${v}',
-  path: '${id}',
-  responses: { 200: s.object({ ok: s.boolean() }) },
-})
-`,
-      )
-      .join('')}`,
-  }
-  if (kind === 'contract') return [contract]
-  const specifier = relative(dir, contract.file).split(sep).join('/')
-  const imports = verbs.map((v) => `${v}Contract`).join(', ')
-  const source = `import { implement } from 'fyrqo/openapi'
-${json}import { ${imports} } from ${JSON.stringify(specifier.startsWith('../') ? specifier : `./${specifier}`)}
-${verbs.map((v) => `\nexport const ${v} = implement(${v}Contract, async () => json({ ok: true }))\n`).join('')}`
-  const test = {
-    file: join(dir, 'server.test.ts'),
-    source: `import { expect, test } from 'bun:test'
-import { createContext } from 'fyrqo/test'
-import { ${verbs.join(', ')} } from './+server.ts'
-${verbs
-  .map(
-    (v) => `
-test('${v} ${id}', async () => {
-  const response = await ${v}(createContext({ method: '${v}' }))
-  expect(response.status).toBe(200)
-  expect(await response.json()).toEqual({ ok: true })
-})
-`,
-  )
-  .join('')}`,
-  }
-  return [contract, { file, source }, test]
+  return files
 }

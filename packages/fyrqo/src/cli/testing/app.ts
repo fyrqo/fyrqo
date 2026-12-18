@@ -41,6 +41,8 @@ export interface LoadedApp {
 }
 
 export interface LoadAppOptions {
+  /** Name of one service in a multi-service project. */
+  service?: string
   /**
    * `ts` (the default): the app's handler, called in this process. `rust`: the app built for the Rust runtime
    * (`fyrqo build --runtime rust`, cargo included), its binary started on a free local port; the same tests run
@@ -96,6 +98,7 @@ export async function loadApp(
     root,
     dev ? 'dev' : 'production',
     runtime === 'rust' ? { runtime } : {},
+    options.service,
   )
   const outDir = mkdtempSync(join(tmpdir(), 'fyrqo-test-'))
   const config: ResolvedConfig = { ...loaded, outDir }
