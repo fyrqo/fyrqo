@@ -281,8 +281,7 @@ export const rateLimit = { limit: 5, window: 60 }
 
 ## Idempotency keys
 
-A payment or an order must not run twice when a client retries over a bad network. Mark the endpoint, or the page
-whose action it is:
+For a write that clients may retry, mark the endpoint or the page whose action it is.
 
 ```ts
 // src/routes/api/orders/+server.ts
@@ -298,13 +297,24 @@ A client sends an `Idempotency-Key` header (a fresh random value per operation).
 - **A repeat** with the same key and the same request gets the first answer again, without running the handler.
   Set-Cookie headers are not replayed.
 - **While the first still runs,** a repeat gets a `409`.
-- **The same key with another body** gets a `422`.
+- **The same key with a changed fingerprint** gets a `422`. The fingerprint covers the visitor scope, method,
+  host, path, query, body bytes, `Content-Type`, `Accept`, `Authorization`, configured version and API key
+  headers or cookies, and the verified client certificate fingerprint. Keep the request identical on a retry.
+- **An event stream** is delivered immediately. A repeat gets a `409` until the key expires.
 - **A malformed key** gets a `400`.
 - **A first answer that is a server error (5xx)** isn't kept, so the client can retry with the same key.
 - **Without the header,** or for `GET` and `HEAD`, the request runs as usual.
 
-Keys are kept in `ctx.kv`, per route and per visitor (their session, else their address), so one visitor can't
-replay another's answer.
+Keys are kept in `ctx.kv` per route and session, falling back to the visitor's address. The fingerprint is a
+digest. Credentials are never added to the storage key. Use a fresh unpredictable key per operation and
+authenticate in a guard before replay. Declare custom credential headers or cookies in `api.security`.
+An address can be shared by several visitors. See the [IETF draft's security considerations](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header#section-5).
+
+**Concurrency and rollout.** A handler reserves a key before reading storage and releases the reservation even
+when the handler fails. A KV read followed by a write cannot guarantee exclusivity across processes. For critical
+writes use a transaction with a unique operation key at the database, including when workers share a store.
+Persist the key and the operation together. A key saved before the fingerprint change can give `422` until it
+expires. Check the operation's status before issuing another key. A `205` replay has [no content](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.6).
 
 Forms enhanced by client navigation send a fresh key with each submission. They also ignore a second click while
 the first submission is on its way.

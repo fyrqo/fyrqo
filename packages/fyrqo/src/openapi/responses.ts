@@ -1,6 +1,6 @@
 import { etagCode, fileEtag, ifRangeHolds, parseRange } from '#config/download'
 import { noneMatch } from '#config/http'
-import { onRequest } from '#router/codecs'
+import { buffered, onRequest } from '#router/codecs'
 
 interface Download {
   /** Honor a single byte range on GET. */
@@ -125,7 +125,9 @@ export function paginate<T>({
 }): WithData<{ items: T[]; next: string | null }> {
   if (!Number.isSafeInteger(limit) || limit < 1 || items.length > limit)
     throw new RangeError('Provide a positive page limit and at most that many items')
-  const response = Response.json({ items, next: cursor })
+  const response = buffered(JSON.stringify({ items, next: cursor }), {
+    headers: { 'content-type': 'application/json' },
+  })
   if (cursor === null) return response
   return onRequest(response, (request) => {
     const url = new URL(request.url)

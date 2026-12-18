@@ -43,7 +43,7 @@ export {
   runtime,
   sleep,
 } from './handler.ts'
-export { idempotently as idempotencyCode } from './idempotency.ts'
+export { idempotencyCode } from './idempotency.ts'
 export type { PageScript, SecurityReporter } from './inventory.ts'
 export { ANY_ROUTE, pageScripts } from './inventory.ts'
 export { platformTls } from './platform.ts'

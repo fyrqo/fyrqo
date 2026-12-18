@@ -245,6 +245,7 @@ impl HeadData {
 }
 
 struct Inner {
+    replay: crate::idempotency::Replay,
     matcher: Matcher<Arc<Route>>,
     /// `app.cdn`: purged by `revalidate_tag`, its tag header on the answers of routes with `revalidate.tags`.
     cdn: Option<Arc<crate::spec::CdnOptions>>,
@@ -903,6 +904,7 @@ impl AppBuilder {
             .map(|o| Arc::new(crate::inventory::Monitor::new(o, self.security_report.clone())));
         Ok(App {
             inner: Arc::new(Inner {
+                replay: crate::idempotency::Replay::new(self.options.api.as_ref()),
                 #[cfg(feature = "security-headers")]
                 monitor,
                 matcher: Matcher::new(self.routes.into_iter().map(|r| (r.pattern.clone(), Arc::new(r)))),
@@ -1983,7 +1985,7 @@ impl Inner {
                 let r = match (idempotent, &ctx.kv) {
                     (Some(ttl), Some(kv)) => {
                         let run = || self.call_endpoint(route, ctx, &method);
-                        crate::idempotency::once(ctx, kv.as_ref(), &scope(), ttl, run).await?
+                        self.replay.once(ctx, kv.as_ref(), &scope(), ttl, run).await?
                     }
                     _ => self.call_endpoint(route, ctx, &method).await?,
                 };
@@ -2001,7 +2003,7 @@ impl Inner {
             }
             if let (Some(ttl), Some(kv)) = (idempotent, &ctx.kv) {
                 let run = || self.render_page(route, ctx, HeaderMap::new());
-                return crate::idempotency::once(ctx, kv.as_ref(), &scope(), ttl, run).await.map(answer);
+                return self.replay.once(ctx, kv.as_ref(), &scope(), ttl, run).await.map(answer);
             }
             return self.render_page(route, ctx, HeaderMap::new()).await.map(answer);
         }

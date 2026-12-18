@@ -183,6 +183,15 @@ const basicCases: Case[] = [
     headers: { ...json, 'idempotency-key': '"note-1"' },
     body: '{"text":"twice"}',
   },
+  ...[
+    { path: '/api/notes?item=2', headers: json },
+    { path: '/api/notes', headers: { ...json, authorization: 'Bearer another-caller' } },
+  ].map(({ path, headers }) => ({
+    path,
+    method: 'POST',
+    headers: { ...headers, 'idempotency-key': '"note-1"' },
+    body: '{"text":"once"}',
+  })),
   { path: '/api/notes', method: 'POST', headers: json, body: 'not json' },
   { path: '/api/notes', method: 'POST', headers: json, body: '{"text":""}' },
   { path: '/api/notes' },

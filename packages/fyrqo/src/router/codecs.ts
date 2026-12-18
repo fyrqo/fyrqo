@@ -55,3 +55,13 @@ export function answerFor(response: Response, request: Request): Response | Prom
   senders?.delete(response)
   return send(request)
 }
+
+/** The bodies of buffered responses: what an ETag is computed over. */
+export const bodies = new WeakMap<Response, string | Uint8Array>()
+
+/** Mark a response as buffered for conditional requests on either runtime. */
+export function buffered(body: string | Uint8Array<ArrayBuffer>, init: ResponseInit): Response {
+  const response = new Response(body, init)
+  bodies.set(response, body)
+  return response
+}

@@ -90,7 +90,7 @@ import {
   runBefore,
   withPluginValues,
 } from '#router'
-import { answerFor, bindCodecs, type Codec, codecsOf } from '#router/codecs'
+import { answerFor, bindCodecs, bodies, buffered, type Codec, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation, RouteCss } from '#spec'
 import { installStoreSync } from '#store/sync'
@@ -118,7 +118,7 @@ import {
   seoTags,
   translateHead,
 } from './i18n.ts'
-import { idempotently } from './idempotency.ts'
+import { idempotencyCode } from './idempotency.ts'
 import { ANY_ROUTE, type ReportTarget, type SecurityReporter } from './inventory.ts'
 import { type AppJobs, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
@@ -388,16 +388,6 @@ export function redirect(
   status: 301 | 302 | 303 | 307 | 308 = REDIRECT_STATUS,
 ): Response {
   return new Response(null, { status, headers: { location } })
-}
-
-/** Responses whose whole body the handler holds, so it can tag them for conditional requests. */
-/** The bodies of buffered responses: what an ETag is computed over. */
-const bodies = new WeakMap<Response, string | Uint8Array>()
-
-function buffered(body: string | Uint8Array<ArrayBuffer>, init: ResponseInit): Response {
-  const response = new Response(body, init)
-  bodies.set(response, body)
-  return response
 }
 
 /**
@@ -689,21 +679,16 @@ function sessionId(ctx: RequestContext): string | undefined {
 
 /** A retry is scoped to the route and visitor. The route may override the plugin's retention. */
 function runOnce(
-  code: BuiltinCode,
+  retry: ReturnType<typeof idempotencyCode> | undefined,
   ctx: RequestContext,
   routeId: string,
-  setting: import('./idempotency.ts').Idempotent | undefined,
+  setting: import('#router').EndpointModule['idempotent'],
   run: () => Promise<Response>,
 ): Promise<Response> {
   if (!setting) return run()
-  if (!code.idempotency) throw missingBuiltin('idempotency', 'idempotent')
-  const { request } = ctx
-  const visitor = sessionId(ctx) ?? clientAddress(request, ctx.platform) ?? ''
-  const options =
-    setting.ttl === undefined && code.idempotencyTtl !== undefined
-      ? { ttl: code.idempotencyTtl }
-      : setting
-  return code.idempotency(request, ctx.kv, `${routeId}:${visitor}`, options, run)
+  if (!retry) throw missingBuiltin('idempotency', 'idempotent')
+  const visitor = sessionId(ctx) ?? clientAddress(ctx.request, ctx.platform) ?? ''
+  return retry(ctx, `${routeId}:${visitor}`, setting, run)
 }
 
 /** `ctx` without its nonce. */
@@ -948,7 +933,7 @@ export function createHandler(app: App): Handler {
       etag: etagCode,
       securityHeaders: securityCode,
       sessions: sessionsCode,
-      idempotency: idempotently,
+      idempotency: idempotencyCode,
       ...app.builtins,
     },
   })
@@ -1096,6 +1081,7 @@ export function createAppHandler(app: App): Handler {
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
+  const retry = code.idempotency?.(apiOptions, code.idempotencyTtl)
   /** `app.trailingSlash`: where `/about/` and `/about` lead. */
   const slashes = app.options?.trailingSlash ?? TRAILING_SLASH
   /** `app.csrf`: refuse form posts from other sites (on unless `false`). */
@@ -1960,7 +1946,7 @@ export function createAppHandler(app: App): Handler {
             : undefined
         if (early) return answer(withHeaders(early, headers))
         const once = (run: () => Promise<Response>) =>
-          runOnce(code, ctx, route.id, leaf?.idempotent, run)
+          runOnce(retry, ctx, route.id, leaf?.idempotent, run)
         if (route.endpoint && !wantsPage) {
           // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
           const endpoint = route.endpoint

@@ -6,17 +6,23 @@
 import { IDEMPOTENCY_TTL } from '#config/defaults'
 import { base64url, toHex, unbase64url } from '#config/text'
 import type { KvStore } from '#data'
+import type { EndpointModule, RequestContext } from '#router'
+import type { ApiOptions } from '#spec'
+import { cookieNamed } from './cookies.ts'
 
-/** `export const idempotent` in an endpoint or a page with an action. */
-export interface Idempotent {
-  /** Seconds a first answer is kept for repeats. */
-  ttl?: number
-}
+type Idempotent = NonNullable<EndpointModule['idempotent']>
+type Replay = (
+  ctx: RequestContext,
+  scope: string,
+  options: Idempotent,
+  run: () => Promise<Response>,
+) => Promise<Response>
 
 /** What `ctx.kv` holds for a key: the request's fingerprint, and the answer once there is one. */
 interface Stored {
   f: string
   s?: number
+  stream?: boolean
   h?: [string, string][]
   b?: string
 }
@@ -35,35 +41,84 @@ const plain = (status: number, text: string): Response =>
     headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
   })
 
-/**
- * Runs `run` once per key in `scope`: a repeat with the same request gets the stored answer, one while the first
- * still runs a 409, a key reused for another request a 422. Without a key, or for a safe method, just `run`.
- */
-export async function idempotently(
-  request: Request,
+const conflict = (changed: boolean) =>
+  changed
+    ? plain(422, 'Idempotency-Key reused for a different request')
+    : plain(409, 'A request with this Idempotency-Key is in progress')
+
+const empty = (status: number) => status === 204 || status === 205 || status === 304
+
+/** Identity-bearing fields and the representation, in the same order on each runtime. */
+function identity(api?: ApiOptions) {
+  const headers = new Set(['authorization', 'content-type', 'accept'])
+  const cookies = new Set<string>()
+  if (api?.version) headers.add(api.version.header.toLowerCase())
+  for (const scheme of Object.values(api?.security ?? {})) {
+    if (!scheme.name) continue
+    if (scheme.in === 'header') headers.add(scheme.name.toLowerCase())
+    if (scheme.in === 'cookie') cookies.add(scheme.name)
+  }
+  const fields = [...headers].sort()
+  const credentials = [...cookies].sort()
+  return (ctx: RequestContext, scope: string) => {
+    const { request, url } = ctx
+    const values = [
+      scope,
+      request.method,
+      url.host,
+      url.pathname + url.search,
+      ctx.tls.peer?.fingerprint256 ?? '',
+    ]
+    for (const name of fields) values.push(`h${name}`, request.headers.get(name) ?? '')
+    for (const name of credentials)
+      values.push(`c${name}`, cookieNamed(request.headers.get('cookie'), name) ?? '')
+    return new TextEncoder().encode(`${JSON.stringify(values)}\n`)
+  }
+}
+
+/** Reserve a key on this handler before the first asynchronous KV lookup, even for an external driver. */
+export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL): Replay {
+  const active = new Map<string, string>()
+  const identify = identity(api)
+  return async (ctx, scope, options, run) => {
+    const { request } = ctx
+    const header = request.headers.get('idempotency-key')
+    if (header === null || !UNSAFE.has(request.method)) return run()
+    const key = idempotencyKey(header)
+    if (key === null) return plain(400, 'Malformed Idempotency-Key')
+    const ttl = options.ttl ?? defaultTtl
+    if (!Number.isSafeInteger(ttl) || ttl <= 0)
+      throw new Error('[fyrqo] idempotent.ttl must be a positive integer in seconds')
+    const body = await request.clone().arrayBuffer()
+    const head = identify(ctx, scope)
+    const all = new Uint8Array(head.length + body.byteLength)
+    all.set(head)
+    all.set(new Uint8Array(body), head.length)
+    const f = toHex(await crypto.subtle.digest('SHA-256', all))
+    const id = `fyrqo:idem:${scope}:${key}`
+    const claimed = active.get(id)
+    if (claimed) return conflict(claimed !== f)
+    active.set(id, f)
+    try {
+      return await replay(ctx.kv, id, f, ttl, run)
+    } finally {
+      active.delete(id)
+    }
+  }
+}
+
+async function replay(
   kv: KvStore,
-  scope: string,
-  options: Idempotent,
+  id: string,
+  f: string,
+  ttl: number,
   run: () => Promise<Response>,
 ): Promise<Response> {
-  const header = request.headers.get('idempotency-key')
-  if (header === null || !UNSAFE.has(request.method)) return run()
-  const key = idempotencyKey(header)
-  if (key === null) return plain(400, 'Malformed Idempotency-Key')
-  const body = await request.clone().arrayBuffer()
-  const head = new TextEncoder().encode(`${request.method} ${new URL(request.url).pathname}\n`)
-  const all = new Uint8Array(head.length + body.byteLength)
-  all.set(head)
-  all.set(new Uint8Array(body), head.length)
-  const f = toHex(await crypto.subtle.digest('SHA-256', all))
-  const id = `fyrqo:idem:${scope}:${key}`
-  const ttl = options.ttl ?? IDEMPOTENCY_TTL
   const seen = await kv.get<Stored>(id)
   if (seen) {
-    if (seen.f !== f) return plain(422, 'Idempotency-Key reused for a different request')
-    if (seen.s === undefined)
-      return plain(409, 'A request with this Idempotency-Key is in progress')
-    return new Response(seen.s === 204 || seen.s === 304 ? null : unbase64url(seen.b ?? ''), {
+    if (seen.f !== f || seen.s === undefined) return conflict(seen.f !== f)
+    if (seen.stream) return plain(409, 'Event streams cannot be replayed')
+    return new Response(empty(seen.s) ? null : unbase64url(seen.b ?? ''), {
       status: seen.s,
       headers: seen.h ?? [],
     })
@@ -81,9 +136,17 @@ export async function idempotently(
     await kv.delete(id)
     return response
   }
+  // A stream may never end. Keep a marker so a retry cannot repeat a completed side effect.
+  if (
+    response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ===
+    'text/event-stream'
+  ) {
+    await kv.set(id, { f, s: response.status, stream: true } satisfies Stored, { ttl })
+    return response
+  }
   const bytes = new Uint8Array(await response.arrayBuffer())
   // A session cookie is the first caller's, never replayed.
   const h = [...response.headers].filter(([k]) => k !== 'set-cookie')
   await kv.set(id, { f, s: response.status, h, b: base64url(bytes) } satisfies Stored, { ttl })
-  return new Response(response.status === 204 || response.status === 304 ? null : bytes, response)
+  return new Response(empty(response.status) ? null : bytes, response)
 }

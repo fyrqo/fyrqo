@@ -208,3 +208,28 @@ test('the OpenAPI document and breaking-change check describe the event data and
   expect(diff.some((c) => c.breaking && c.at.includes('file bytes'))).toBe(true)
   expect(diff.some((c) => c.breaking && c.at.includes('event-stream'))).toBe(true)
 })
+
+test('the ETag plugin treats a cursor page as buffered JSON, including its conditional GET', async () => {
+  const handle = createHandler({
+    manifest,
+    options: { etag: true },
+    routes: [
+      {
+        id: '/',
+        pattern: '/',
+        layouts: [],
+        endpoint: {
+          GET: () => paginate({ items: [1], cursor: 'next', limit: 1 }),
+        },
+      },
+    ],
+  })
+  const first = await handle(new Request('https://test/'))
+  const etag = first.headers.get('etag')
+  expect(etag).toBeTruthy()
+  const same = await handle(
+    new Request('https://test/', { headers: { 'if-none-match': etag ?? '' } }),
+  )
+  expect(same.status).toBe(304)
+  expect(same.body).toBeNull()
+})

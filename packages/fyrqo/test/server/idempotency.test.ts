@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { memoryKv } from '../../src/data/index.ts'
 import { createHandler } from '../../src/server/handler.ts'
 import { idempotencyKey } from '../../src/server/idempotency.ts'
 
@@ -74,4 +75,148 @@ describe('idempotency keys', () => {
     release()
     expect((await pending).status).toBe(201)
   })
+})
+
+test('the same key cannot replay for another query, host, credential or representation', async () => {
+  const kv = memoryKv()
+  const handle = createHandler({
+    hooks: { drivers: { kv } },
+    manifest: { islands: {}, loader: '' },
+    options: {
+      api: {
+        security: {
+          key: { type: 'apiKey', in: 'header', name: 'X-Tenant' },
+          ticket: { type: 'apiKey', in: 'cookie', name: 'ticket' },
+        },
+      },
+    },
+    routes: [
+      {
+        id: '/save',
+        pattern: '/save',
+        layouts: [],
+        endpoint: { idempotent: {}, POST: () => new Response('receipt') },
+      },
+    ],
+  })
+  const send = (extra: Record<string, string> = {}, url = 'https://a.test/save?item=1') =>
+    handle(
+      new Request(url, {
+        method: 'POST',
+        headers: {
+          'idempotency-key': 'scope',
+          'content-type': 'text/plain',
+          authorization: 'Bearer a',
+          'x-tenant': 'one',
+          cookie: 'ticket=1',
+          ...extra,
+        },
+        body: 'quantity=1',
+      }),
+    )
+  expect(await (await send()).text()).toBe('receipt')
+  // The Rust runtime hashes this same request (including the declared authentication headers).
+  expect((await kv.get<{ f: string }>('fyrqo:idem:/save::scope'))?.f).toBe(
+    'bc92432d38885e80ce5eb53d553d37cf3c617eb60736017625d83c0481388900',
+  )
+  expect((await send({}, 'https://a.test/save?item=2')).status).toBe(422)
+  expect((await send({}, 'https://b.test/save?item=1')).status).toBe(422)
+  for (const [name, value] of Object.entries({
+    authorization: 'Bearer b',
+    'x-tenant': 'two',
+    cookie: 'ticket=2',
+    'content-type': 'application/octet-stream',
+  }))
+    expect((await send({ [name]: value })).status).toBe(422)
+  expect(await (await send({ 'x-request-id': 'another-attempt' })).text()).toBe('receipt')
+})
+
+test('simultaneous requests share one claim across a slow driver and a 205 has no replay body', async () => {
+  const store = memoryKv()
+  let runs = 0
+  const handle = createHandler({
+    manifest: { islands: {}, loader: '' },
+    hooks: {
+      drivers: {
+        kv: {
+          ...store,
+          async get<T>(key: string) {
+            const seen = await store.get<T>(key)
+            await Bun.sleep(20)
+            return seen
+          },
+        },
+      },
+    },
+    routes: [
+      {
+        id: '/save',
+        pattern: '/save',
+        layouts: [],
+        endpoint: {
+          idempotent: {},
+          POST: () => {
+            runs++
+            return new Response(null, { status: 205 })
+          },
+        },
+      },
+    ],
+  })
+  const send = () =>
+    handle(
+      new Request('http://localhost/save', {
+        method: 'POST',
+        headers: { 'idempotency-key': 'one' },
+      }),
+    )
+  const both = await Promise.all([send(), send()])
+  expect(runs).toBe(1)
+  expect(both.map((r) => r.status).sort()).toEqual([205, 409])
+  const again = await send()
+  expect(again.status).toBe(205)
+  expect(again.body).toBeNull()
+  expect(runs).toBe(1)
+})
+
+test('event streams are returned immediately and never buffered for replay', async () => {
+  let reads = 0
+  const handle = createHandler({
+    manifest: { islands: {}, loader: '' },
+    routes: [
+      {
+        id: '/events',
+        pattern: '/events',
+        layouts: [],
+        endpoint: {
+          idempotent: {},
+          POST: () =>
+            new Response(
+              new ReadableStream<Uint8Array>(
+                {
+                  pull(controller) {
+                    reads++
+                    controller.enqueue(new TextEncoder().encode('data: 1\n\n'))
+                    controller.close()
+                  },
+                },
+                { highWaterMark: 0 },
+              ),
+              { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
+            ),
+        },
+      },
+    ],
+  })
+  const send = () =>
+    handle(
+      new Request('http://localhost/events', {
+        method: 'POST',
+        headers: { 'idempotency-key': 'event' },
+      }),
+    )
+  const first = await send()
+  expect(reads).toBe(0)
+  expect(await first.text()).toBe('data: 1\n\n')
+  expect((await send()).status).toBe(409)
 })

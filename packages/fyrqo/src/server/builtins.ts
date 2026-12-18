@@ -44,7 +44,7 @@ export const isBuiltinName = (name: string): name is BuiltinPluginName =>
 /** The built-in plugins' code a handler is made with: each part only when the app uses it. */
 export interface BuiltinCode {
   sessions?: typeof import('./session.ts').sessionsCode | undefined
-  idempotency?: typeof import('./idempotency.ts').idempotently | undefined
+  idempotency?: typeof import('./idempotency.ts').idempotencyCode | undefined
   idempotencyTtl?: number | undefined
   cors?: typeof corsCode | undefined
   rateLimit?: typeof rateLimitCode | undefined
