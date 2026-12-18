@@ -69,9 +69,27 @@ has the compression code.
 
 | Adapter | Compression |
 | --- | --- |
-| `bun`, `node` | with `compression()`: brotli (or gzip) for text responses, negotiated with `Accept-Encoding` |
+| `bun`, `node`, `deno`, `rust` | `compression()` negotiates Brotli and gzip on the server |
 | `static`, `cloudflare`, `vercel`, `netlify` | compressed by the host's CDN |
-| `deno`, `aws-lambda` | handled by the platform or its CDN |
+| `aws-lambda` | configured on the gateway or CDN |
+
+The highest accepted client quality wins. Server order breaks ties, with Brotli first by default.
+A higher explicit `identity` preference keeps the body uncompressed. The server skips already encoded
+responses, byte ranges, and requests or responses with `Cache-Control: no-transform`. Buffered responses
+under 512 bytes are skipped by default. Set `cacheEntries: 0` to disable the compression cache.
+Static preview enables compression unless explicitly disabled. A deployed CDN or gateway controls its
+own settings, so check the final URL as well as the origin.
+
+For a text endpoint larger than the threshold, request both encodings and compare the decoded bodies.
+Look for `Content-Encoding: br` and then `Content-Encoding: gzip`, with `Vary: Accept-Encoding`.
+Use a curl build that supports Brotli and replace the URL with your endpoint.
+
+```sh
+dir=$(mktemp -d)
+curl --compressed -sS -D - -H 'Accept-Encoding: br' http://localhost:3978/ -o "$dir/page.br.txt"
+curl --compressed -sS -D - -H 'Accept-Encoding: gzip' http://localhost:3978/ -o "$dir/page.gz.txt"
+cmp "$dir/page.br.txt" "$dir/page.gz.txt"
+```
 
 The static adapter also writes a `_headers` file (Cloudflare Pages, Netlify) that marks `/_fyrqo/*` as immutable.
 

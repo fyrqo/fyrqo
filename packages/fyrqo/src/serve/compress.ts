@@ -21,19 +21,29 @@ import type { CompressionOptions } from './types.ts'
 
 type Encoding = 'br' | 'gzip'
 
-/** RFC 9110 §12.5.3: the best encoding the client accepts (q > 0), in our order of preference. */
+/** RFC 9110 §12.5.3: highest client weight, breaking ties in server preference order. */
 export function negotiate(accept: string, offered: readonly Encoding[]): Encoding | null {
   const q = new Map<string, number>()
   for (const part of accept.split(',')) {
     const [name = '', ...params] = part.trim().toLowerCase().split(';')
     const qp = params.map((p) => p.trim()).find((p) => p.startsWith('q='))
-    q.set(name.trim(), qp ? Number(qp.slice(2)) : 1)
+    const value = qp?.slice(2) ?? '1'
+    q.set(name.trim(), /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(value) ? Number(value) : 0)
   }
+  let best: Encoding | null = null
+  let highest = 0
   for (const e of offered) {
-    const weight = q.get(e) ?? q.get('*')
-    if (weight !== undefined && weight > 0) return e
+    const weight = q.get(e) ?? q.get('*') ?? 0
+    if (weight > highest) {
+      best = e
+      highest = weight
+    }
   }
-  return null
+  return highest < (q.get('identity') ?? 0) ? null : best
+}
+
+function noTransform(headers: Headers): boolean {
+  return /(?:^|,)\s*no-transform\s*(?:,|$)/i.test(headers.get('cache-control') ?? '')
 }
 
 export interface Compressor {
@@ -71,7 +81,8 @@ export function compressor(options: CompressionOptions = {}): Compressor {
         response.status === 204 ||
         response.status === 304 ||
         response.headers.has('content-encoding') ||
-        /\bno-transform\b/.test(response.headers.get('cache-control') ?? '') ||
+        noTransform(request.headers) ||
+        noTransform(response.headers) ||
         !types.test(response.headers.get('content-type') ?? '')
       )
         return response
@@ -101,7 +112,7 @@ export function compressor(options: CompressionOptions = {}): Compressor {
       if (raw.byteLength < minBytes)
         return withVary(new Response(raw as Uint8Array<ArrayBuffer>, response))
       const body = sync(raw, encoding, key !== null)
-      if (key) {
+      if (key && max > 0) {
         if (cache.size >= max) cache.delete(cache.keys().next().value as string)
         cache.set(key, body)
       }

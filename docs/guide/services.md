@@ -89,7 +89,12 @@ By default they share the dev port, one prefix each:
 
 `fyrqo build` writes each service into `dist/<name>/`, a build of its own: its server, client files, its adapter's output and a `service.json` naming its runtime. `fyrqo build billing search` builds those. A build is the one-app build: budgets, checks, the Rust compile with `runtime: 'rust'`, the adapter.
 
-`fyrqo start billing` runs a built service, on the TypeScript server or its Rust binary, with the port, host and TLS of its config entry. `fyrqo start` runs every built service, a process each, so one that stops leaves the others running (`--port` is left out there: each keeps its own). `fyrqo preview` does the same for an app with services, and `fyrqo routes billing` lists one service's routes.
+`fyrqo start billing` runs a built service, on the TypeScript server or its Rust binary, with the port, host and TLS of its config entry. `fyrqo start` runs every built service, a process each, so one that stops leaves the others running (`--port` is left out there: each keeps its own). `fyrqo routes billing` lists one service's routes.
+
+`fyrqo preview` serves all builds locally, including static ones. `fyrqo preview billing` runs just that service.
+A service starts at its configured port, or at the preview port plus its position in the list.
+`--port` sets a new starting point for the list. Each listener can move if its port is occupied.
+See [ports](/docs/cli#ports) for strict mode and automatic assignment.
 
 From the app's own code, `start()` from `fyrqo/serve` does what `fyrqo start` does:
 

@@ -152,8 +152,9 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     }
     // Every address opens before `init` starts, so one that can't stops the start with nothing running.
     let mut bound = Vec::new();
+    let attempts = std::env::var("FYRQO_PREVIEW_PORT_ATTEMPTS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     for address in &list {
-        bound.push(crate::listeners::bind(address).await?);
+        bound.push(crate::listeners::bind_preview(address, attempts).await?);
     }
     let admin = match admin_address {
         Some(a) => Some(crate::listeners::bind(&a.map_err(std::io::Error::other)?).await?),

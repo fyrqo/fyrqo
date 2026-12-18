@@ -9,7 +9,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { brotliDecompressSync } from 'node:zlib'
+import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 
 const root = join(import.meta.dir, '..', '..')
 const work = mkdtempSync(join(tmpdir(), 'fyrqo-conformance-'))
@@ -273,6 +273,35 @@ const checks: Check[] = [
           text === 'a'.repeat(4000),
         [...r.headers],
       )
+    },
+  ],
+  [
+    'client preferences and no-transform on backend responses',
+    async (b) => {
+      const expected = 'a'.repeat(4000)
+      const probes: [string, string | null, string][] = [
+        ['br;q=0.2, gzip', 'gzip', ''],
+        ['br, gzip;q=0.8', 'br', ''],
+        ['br;Q=0, gzip;q=0', null, ''],
+        ['gzip, br', null, 'max-age=0, No-Transform'],
+      ]
+      for (const [accept, encoding, cache] of probes) {
+        const init = {
+          headers: { 'accept-encoding': accept, 'cache-control': cache },
+          decompress: false,
+        }
+        const r = await fetch(`${b}/big`, init)
+        const raw = Buffer.from(await r.arrayBuffer())
+        if (r.headers.get('content-encoding') !== encoding) return ok(false, [accept, ...r.headers])
+        const decoded =
+          encoding === 'gzip'
+            ? gunzipSync(raw)
+            : encoding === 'br'
+              ? brotliDecompressSync(raw)
+              : raw
+        if (decoded.toString() !== expected) return ok(false, [accept, raw.length])
+      }
+      return ok(true, [])
     },
   ],
   [

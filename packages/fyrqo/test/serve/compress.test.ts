@@ -12,6 +12,17 @@ const res = (
 ): Response => new Response(body, { headers: { 'content-type': type, ...extra } })
 
 describe('negotiation', () => {
+  test('prefers higher client quality, using server order for ties', () => {
+    const cases: [string, 'br' | 'gzip' | null][] = [
+      ['br;q=0.3, gzip', 'gzip'],
+      ['br;Q=0, *;q=0.5', 'gzip'],
+      ['br;q=0.2, gzip;q=0.4, identity;q=0.8', null],
+      ['br;q=1.5, gzip;q=0.4', 'gzip'],
+      ['br;q=0.1, *;q=0.8', 'gzip'],
+      ['gzip;q=0.5, br;q=0.5', 'br'],
+    ]
+    for (const [header, expected] of cases) expect(negotiate(header, ['br', 'gzip'])).toBe(expected)
+  })
   test('our preference among what the client accepts; q=0 refuses; * matches', () => {
     expect(negotiate('gzip, br', ['br', 'gzip'])).toBe('br')
     expect(negotiate('br;q=0, gzip', ['br', 'gzip'])).toBe('gzip')
@@ -25,6 +36,24 @@ describe('negotiation', () => {
 
 describe('compressor', () => {
   const c = compressor()
+  test('no-transform is case insensitive on requests and responses', async () => {
+    const request = req('br')
+    request.headers.set('cache-control', 'max-age=0, No-Transform')
+    const plain = res(big)
+    expect(await c.compress(request, plain)).toBe(plain)
+    const protectedBody = res(big, 'text/plain', { 'cache-control': 'private, NO-TRANSFORM' })
+    expect(await c.compress(req('gzip'), protectedBody)).toBe(protectedBody)
+  })
+  test('zero cache entries retains no immutable assets', async () => {
+    const uncached = compressor({ cacheEntries: 0 })
+    for (const body of [big, `${big}!`]) {
+      const out = await uncached.compress(
+        req('gzip', '/_fyrqo/asset.js'),
+        res(body, 'text/javascript', { etag: '"same"' }),
+      )
+      expect(gunzipSync(new Uint8Array(await out.arrayBuffer())).toString()).toBe(body)
+    }
+  })
   test('brotli and gzip, decodable, with vary and a weakened ETag', async () => {
     const br = await c.compress(req('br, gzip'), res(big, 'text/html', { etag: '"abc"' }))
     expect(br.headers.get('content-encoding')).toBe('br')
