@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
 import { buildReport, reportMode } from '../../src/cli/build-report.ts'
 import { positionals } from '../../src/cli/cli.ts'
+import { planCss } from '../../src/cli/css-split.ts'
+import { cssCoverage, LoadingReport } from '../../src/cli/loading-report.ts'
 
 test('build reports accept one mode without consuming service names', () => {
   expect(reportMode([])).toBe('routes')
@@ -70,4 +72,121 @@ test('all concrete paths for a translated dynamic page use the route graph, incl
   })
   report.rendered('/de/items/a', true, 'ok', false, '/items/[id]')
   expect(rows[1]).toMatch(/2\s+0\s+2\s+1\s+1\.00\s+1\.50\s+HTML\s+\/de\/items\/a/)
+})
+
+test('SSG variants keep shared, delayed, dynamic and inventory-only code distinct', () => {
+  const loading = new LoadingReport()
+  const files = [
+    '/router.js',
+    '/shared.js',
+    '/load.js',
+    '/idle.js',
+    '/visible.js',
+    '/interaction.js',
+    '/dialog.js',
+    '/sdk.js',
+    '/optional.js',
+  ]
+  const direct = new Map([
+    ['/load.js', ['/shared.js']],
+    ['/visible.js', ['/shared.js']],
+    ['/sdk.js', ['/dialog.js']],
+  ])
+  const all = new Map(direct)
+  all.set('/visible.js', ['/shared.js', '/dialog.js'])
+  all.set('/dialog.js', ['/sdk.js'])
+  loading.scripts(
+    { direct, all },
+    files.map((file) => ({ file: file.slice(1), brotli: 1024 })),
+  )
+  const report = buildReport(
+    'files',
+    () => {},
+    { '/[id]': { files, lazyFiles: 2, lazyBrotli: 2048, brotli: 9216 } },
+    loading,
+  )
+  const island = (file: string, strategy = '') =>
+    `<fyrqo-island data-c="/${file}.js" ${strategy ? 'data-s="' + strategy + '"' : ''}></fyrqo-island>`
+  const html =
+    '<link rel="modulepreload" href="/load.js"><script src="/router.js"></script>' +
+    island('visible') +
+    island('interaction', 'interaction') +
+    island('idle', 'idle') +
+    island('load', 'load')
+  report.rendered('/one', true, html, false, '/[id]')
+  report.rendered('/two', true, html + island('optional', 'load'), false, '/[id]')
+  const [one, two] = loading.profiles
+  expect(one?.immediate.brotli).toBe(1024)
+  expect(one?.load.brotli).toBe(2048)
+  expect(one?.visible.brotli).toBe(1024)
+  expect(one?.idle.brotli).toBe(1024)
+  expect(one?.interaction.brotli).toBe(1024)
+  expect(one?.dynamic.files).toEqual([
+    { file: '/dialog.js', from: '/visible.js' },
+    { file: '/sdk.js', from: '/dialog.js' },
+  ])
+  expect(one?.inventoryOnly.files).toEqual(['/optional.js'])
+  expect(two?.inventoryOnly.files).toEqual([])
+  expect(two?.load.brotli).toBe(3072)
+})
+
+test('picture sources, img and image preloads form local alternative sets, without leaking query strings', () => {
+  const loading = new LoadingReport()
+  const rows: string[] = []
+  const report = buildReport('files', (s) => rows.push(s), undefined, loading)
+  report.rendered(
+    '/gallery/?secret',
+    true,
+    `<link rel="preload" as="image" imagesrcset="/small.webp 1x, /large.webp 2x">
+ <picture><source srcset="/small.webp?secret 640w, /large.webp 1024w"><img src="fallback.png"></picture>
+ <img srcset="data:image/png;base64,AAA 1x, https://external.example/ignored 2x, /other.webp 3x">`,
+  )
+  report.finish()
+  expect(loading.documents[0]?.images).toEqual([
+    { kind: 'preload', candidates: ['/small.webp', '/large.webp'] },
+    { kind: 'picture', candidates: ['/small.webp', '/large.webp', '/gallery/fallback.png'] },
+    { kind: 'image', candidates: ['/other.webp'] },
+  ])
+  expect(rows.join('')).toContain('distinct local assets 4')
+  expect(JSON.stringify(loading.documents)).not.toContain('secret')
+})
+
+test('layout isolation and the coverage reason follow the actual split threshold', () => {
+  const graph = new Map([
+    ['/src/shell', ['/src/root.css']],
+    ['/src/family', ['/src/family.css']],
+    ['/src/error', ['/src/error.css']],
+  ])
+  const sources = {
+    root: ['/src/shell'],
+    everywhere: ['/src/shell', '/src/error'],
+    routes: ['/', '/one', '/two'].map((pattern) => ({
+      pattern,
+      files: pattern === '/' ? ['/src/shell'] : ['/src/shell', '/src/family'],
+    })),
+  }
+  const order = ['/src/root.css', '/src/error.css', '/src/family.css']
+  const plan = planCss(graph, sources, [], order, 1)
+  expect(plan.routes.has('/')).toBe(false)
+  expect(plan.routes.get('/one')).toEqual(plan.routes.get('/two'))
+  const coverage = (threshold: number) =>
+    cssCoverage(
+      '/src',
+      sources,
+      graph,
+      order,
+      [],
+      planCss(graph, sources, [], order, threshold).shared,
+      threshold,
+    )
+  expect(coverage(1).sheets.map((s) => s.reason)).toEqual([
+    'root layout',
+    'boundary or loading',
+    'route',
+  ])
+  expect(coverage(0.5).sheets[2]).toEqual({
+    file: 'family.css',
+    reason: 'coverage',
+    routes: ['/one', '/two'],
+  })
 })
