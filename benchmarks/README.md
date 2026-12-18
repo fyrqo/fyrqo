@@ -38,3 +38,24 @@ run sequentially, first with one worker, then with automatic worker selection.
   CPUs must stay within five percentage points of the reserve target. Worker count must remain stable.
   End-of-window RSS growth above 48 MiB per process fails. The longer [soak test](../e2e/soak.test.ts)
   checks memory after repeated streams and aborts.
+
+### Server capacity against `fyrqo@0.17.5`
+
+| Server / workers / route | Release req/s | PR req/s | Normal p99 ms | Load req/s | Load p99 ms | 503s | CPU % | RSS MiB | Growth MiB | Check |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ts (bun) 1 static | 6365 | 6464 | 4 | 6528 | 29 | 0 | 32.2 | 73.0 | 0.0 | same |
+| ts (bun) 1 html | 7975 | 8142 | 4 | 9368 | 23 | 0 | 30.7 | 83.3 | 0.5 | same |
+| ts (bun) 1 json | 7712 | 8287 | 4 | 8754 | 24 | 0 | 32.2 | 90.5 | 0.0 | better |
+| ts (bun) auto static | 10803 | 11114 | 3 | 14371 | 24 | 1337 | 72.7 | 333.4 | 2.1 | same |
+| ts (bun) auto html | 10381 | 11038 | 4 | 13527 | 23 | 3115 | 68.3 | 370.3 | 0.0 | better |
+| ts (bun) auto json | 11590 | 10885 | 3 | 14954 | 22 | 2703 | 72.1 | 380.3 | 7.3 | worse |
+| rust 1 static | 16645 | 16997 | 2 | 15790 | 15 | 0 | 41.3 | 18.6 | 0.8 | same |
+| rust 1 html | 8026 | 7988 | 2 | 7981 | 23 | 0 | 27.9 | 19.2 | 0.1 | same |
+| rust 1 json | 9932 | 10161 | 2 | 9874 | 21 | 0 | 31.5 | 19.5 | 0.2 | same |
+| rust auto static | 17339 | 17707 | 2 | 18549 | 15 | 0 | 62.8 | 22.8 | 1.7 | same |
+| rust auto html | 16373 | 16503 | 2 | 19335 | 15 | 0 | 71.4 | 24.0 | 0.4 | same |
+| rust auto json | 15788 | 16332 | 2 | 18566 | 16 | 0 | 70.0 | 25.1 | 0.4 | same |
+
+Medians, 12 normal and 144 load connections. A 15% increase in time per successful request at normal load fails. CPU and memory include child workers. Each 503 must supply Retry-After. See the bounds above.
+
+[CI log for the release candidate](https://github.com/fyrqo/fyrqo/actions/runs/50325607158). The PR column is the candidate for 0.18.0. Runner capacity and host load vary between runs.

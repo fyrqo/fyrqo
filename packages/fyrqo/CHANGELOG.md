@@ -1,5 +1,25 @@
 # fyrqo
 
+## 0.18.0
+
+### Minor Changes
+
+- e25f430: Reuse unchanged route modules on local edits and update only the affected pages when the import graph allows it. Check required API contracts at build time with `api.implements` or against a deployed service with `fyrqo api verify`. Compile operation validators for production JavaScript and Rust servers.
+- e25f430: Configure sessions, idempotency, OpenAPI, the API reference, health checks, metrics, profiling, telemetry, access logs and request IDs from `fyrqo/plugins`. The names are reserved for built-ins. Rename any custom plugin and rule with a matching name. Old configuration keys work until 1.0, with migration help from `fyrqo doctor`. Generated servers leave out unused host features.
+- e25f430: Select a Rust storage factory with `driver: { rust: 'local_store::driver' }` on KV, database, file and named stores. Pair it with the corresponding TypeScript driver in the hooks file for development. The build checks each pairing and keeps implementation-only imports out of the native app.
+- e25f430: Use typed multipart file fields, ranged downloads, cursor pages and JSON event streams in endpoints. `createDataClient` adds these transfers and page iteration without loading that code in JSON-only clients. Empty files now reject suffix ranges consistently on both servers.
+- e25f430: Choose a single app, a workspace or multiple services when creating a project. New projects default to pages and a typed API, install dependencies and initialize Git where needed. Use `--kind app` for pages alone or `--no-install --no-git` to handle setup yourself. Save answers in JSON or use a reviewed local or HTTPS template.
+  
+  Use `fyrqo sync --workspace` for shared contracts, `fyrqo add` for optional features and `fyrqo g` for files that follow your project's directories and schema library. Preview changes with `--dry-run`. Use `fyrqo add --npm` when a package shares a feature's name. Test one service with `loadApp(root, { service })`. The in-process test handler builds the local Rust addon for `rust:` imports. Keep build-only schema constants out of the Rust runtime and infer response bodies from third-party schemas.
+
+### Patch Changes
+
+- ec7f163: Generate client navigation directly at its hashed URL so linked and hidden router source maps remain intact. Discard stale island loads, failures and captured events after removal. Show Brotli CSS bytes for each route in `fyrqo build --report files` and `loading.json`.
+- e25f430: Accept schemas from Zod and Valibot under strict optional property checking and retain their distinct input and output types.
+- e25f430: Prevent concurrent retries inside one handler from both executing. Match the host, query, representation and declared credentials before replay. Event streams stay live and a 205 stays empty. A retry against an older stored fingerprint can return 422 until the record expires. Confirm the operation before using another key. Cursor pages now support the ETag plugin consistently on both runtimes.
+- e25f430: Compare selectors within their CSS scopes when checking page-specific stylesheets. Two components can use the same local selector in different scopes without a false order warning.
+- e25f430: Honor a custom static publish folder during preview and keep private server output separate. Hash the framework's layout and shared CSS under same-origin style policies and link per-route CSS so the policy stays short.
+
 ## 0.17.5
 
 ### Patch Changes
