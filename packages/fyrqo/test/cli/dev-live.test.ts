@@ -2,7 +2,8 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { changeKind, inputWatches } from '../../src/cli/dev.ts'
+import { changeKind, devApp, inputWatches } from '../../src/cli/dev.ts'
+import { projects } from './fixtures/app.ts'
 
 const temp = mkdtempSync(join(tmpdir(), 'fyrqo-dev-inputs-'))
 afterAll(() => rmSync(temp, { recursive: true, force: true }))
@@ -59,3 +60,77 @@ describe('changeKind', () => {
     expect(changeKind(['/a/not-fyrqo.config.tsx'])).toBe('update')
   })
 })
+
+test('a running app follows changed source and public folders and releases its exit hook', async () => {
+  const { create, remove } = projects()
+  const page = 'export default function Page() {return <p>page</p>}'
+  const root = create({
+    'fyrqo.config.ts': 'export default {}',
+    'src/routes/+page.tsx': page,
+    'next/routes/+page.tsx': page,
+    'static/note.txt': 'before',
+  })
+  const hooks = process.listenerCount('exit')
+  const app = await devApp({ root, overrides: {} })
+  const edit = async (file: string, source: string, type: string) => {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`No ${type} after editing ${file}`)), 3000)
+      app.publish = (message) => {
+        if (!message.includes(`"type":"${type}"`)) return
+        clearTimeout(timeout)
+        resolve()
+      }
+      writeFileSync(join(root, file), source)
+    })
+  }
+  try {
+    await edit('fyrqo.config.ts', "export default {srcDir:'next',publicDir:'static'}", 'reload')
+    await edit('next/routes/+page.tsx', page.replace('page', 'changed'), 'update')
+    await edit('static/note.txt', 'after', 'update')
+  } finally {
+    await app.stop()
+    remove()
+  }
+  expect(process.listenerCount('exit')).toBe(hooks)
+}, 15000)
+
+test('source writes during generation are covered by the build that follows', async () => {
+  const { create, remove } = projects()
+  const root = create({
+    'fyrqo.config.ts': 'export default {inlineCssLimit:0}',
+    'src/routes/+page.tsx': 'export default function Page() {return <p>page</p>}',
+    'src/app.css': 'p{color:red}',
+  })
+  let runs = 0
+  const app = await devApp({
+    root,
+    overrides: {},
+    generate: async () => {
+      if (++runs !== 2) return false
+      writeFileSync(join(root, 'src/generated.ts'), 'export const name = "updated"')
+      // Model a generator that keeps working after the watcher receives its first output.
+      await Bun.sleep(50)
+      return true
+    },
+  })
+  try {
+    const messages: string[] = []
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Missing live updates')), 4000)
+      app.publish = (message) => {
+        messages.push(message)
+        if (messages.length === 1) writeFileSync(join(root, 'src/app.css'), 'p{color:blue}')
+        else {
+          clearTimeout(timer)
+          resolve()
+        }
+      }
+      writeFileSync(join(root, 'src/change.ts'), 'export const trigger = 1')
+    })
+    expect(messages[1]).toContain('"type":"css"')
+    expect(runs).toBe(2)
+  } finally {
+    await app.stop()
+    remove()
+  }
+}, 10000)

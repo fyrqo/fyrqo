@@ -79,7 +79,7 @@ By default they share the dev port, one prefix each:
     search at http://localhost:3977/search
 ```
 
-- **By prefix**: `/billing/invoices/1` is billing's `/invoices/1`. The prefix is gone from the request it sees; `X-Forwarded-Prefix: /billing` says it was there.
+- **By prefix**: `/billing/invoices/1` is billing's `/invoices/1`. The prefix is gone from the request it sees; `X-Forwarded-Prefix: /billing` says it was there. Stripping the prefix preserves the host, query parameters and any repeated slashes in the remaining path.
 - **By `Host`**: a service with `hosts: ['billing.localhost']` answers every path of a request for that host (`*.localhost` resolves to your machine), with no prefix.
 - **The first service** answers what no prefix or host claims, so its pages and assets work at `/`. Another service's pages are best opened by host or on their own port: their links and assets are absolute paths, without the prefix.
 

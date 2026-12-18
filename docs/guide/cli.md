@@ -106,7 +106,7 @@ export default defineConfig({
 
 Define `generate-models` in your package scripts. For example, it can read a JSON Schema file and write TypeScript models. With Prisma, put the schema and generator configuration in the inputs and run your installed generator. For Drizzle, list the schema modules and run the script that exports your validation schemas. With Kysely or SQL, pair the generated row types with runtime schemas at the API boundary. A TypeScript type alone does not validate incoming data.
 
-During development, list individual input files in existing directories. A save reruns the sequence once across services. Exclude the files the generator writes. Without `inputs`, restart development or run `fyrqo sync` to regenerate. Production builds never launch these commands. Run `fyrqo sync` first in CI or check generated files into source control.
+During development, list individual input files in existing directories. A save reruns the sequence once across services. Exclude the files the generator writes. The build after generation includes source modules written during that pass, so their watcher events do not queue a second build. Without `inputs`, restart development or run `fyrqo sync` to regenerate. Production builds never launch these commands. Run `fyrqo sync` first in CI or check generated files into source control.
 
 ## Generate files
 
@@ -162,7 +162,7 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
   props did not change keeps its state, and stores keep their values. An island whose code changed renders again
   from the new code.
 - **Only CSS:** the stylesheets are swapped; nothing else in the page is touched.
-- **`fyrqo.config.ts`:** the page reloads.
+- **`fyrqo.config.ts`:** the page reloads. The watcher switches to the configured source and public folders and releases the old ones.
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
 
 The watcher groups file notifications from a single save. If you save again during a rebuild, the next build picks up those changes together. The dev server releases
@@ -174,7 +174,7 @@ can skip JavaScript bundling. When a linked stylesheet changes, the browser load
 removing the old link. It can do this without running the page loader again. Inline styles and changes between
 linked and inline styles use the page response.
 
-Development serves public files directly. For an edit confined to known TypeScript inputs, the live server can reuse the island loader, stylesheets and extracted assets. The build compares the ordered CSS imports before reusing styles. CSS transpilation and file-writing plugins disable stylesheet reuse. The watcher follows local images and fonts referenced by CSS, including files in linked folders. Each service reuses unchanged JSX transforms from its previous
+Development serves public files directly. For an edit confined to known TypeScript inputs, the live server can reuse the island loader, stylesheets and extracted assets. The build compares the ordered CSS imports before reusing styles. CSS transpilation and file-writing plugins disable stylesheet reuse. The watcher follows local images and fonts referenced by CSS, including files in linked folders. When only a stylesheet uses an image or font, editing that asset can swap the sheet without running page loaders. Assets also imported by code still trigger a full rebuild. Each service reuses unchanged JSX transforms from its previous
 server and browser builds separately. A change to the source or compiler options, including public environment
 values, invalidates that transform. Modules with translation enabled are compiled against the current catalog.
 For local server builds, Fyrqo inspects the first import graph. Installed JavaScript packages that only

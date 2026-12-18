@@ -381,6 +381,19 @@ describe('the dev server on one port', () => {
     )
   })
 
+  test('removing the service prefix preserves the authority, query, method and payload', async () => {
+    const req = new Request('http://localhost:3977/billing//items/1?x=1&x=%2F', {
+      method: 'POST',
+      body: 'one',
+    })
+    const to = pickService(apps, req)
+    expect(to?.app.name).toBe('billing')
+    expect(to?.request.url).toBe('http://localhost:3977//items/1?x=1&x=%2F')
+    expect(to?.request.method).toBe('POST')
+    expect(await to?.request.text()).toBe('one')
+    expect(to?.request.headers.get('x-forwarded-prefix')).toBe('/billing')
+  })
+
   test('by its `hosts`, whatever the path; the first service answers what no prefix claims', () => {
     const byHost = pickService(
       apps,
