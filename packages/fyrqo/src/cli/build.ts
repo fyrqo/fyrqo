@@ -748,7 +748,7 @@ export async function build(
 
   options.progress?.('bundling server modules')
   // 1. Server bundle. Compiling it also discovers islands and imported CSS.
-  const islands = new Map<string, string>()
+  const discovered: [id: string, file: string][] = []
   const cssFiles: string[] = []
   const { file: entry, scan: routeScan, validators } = await writeServerEntry(config, genDir, dev)
   const rustLoader = await prepareRust(config, serverDir, options)
@@ -783,7 +783,7 @@ export async function build(
         env,
         ...(i18nCompile ? { i18n: i18nCompile } : {}),
         routes: { dir: config.routesDir, checkIds: config.routes.checkIds },
-        onIslands: (file, id) => islands.set(id, file),
+        onIslands: (file, id) => discovered.push([id, file]),
         onCss: (file) => {
           if (!cssFiles.includes(file)) cssFiles.push(file)
         },
@@ -822,7 +822,11 @@ export async function build(
     !routeScan.notFound &&
     !routeScan.fallbacks.length &&
     routeScan.routes.every((r) => !r.page && !r.error && !r.notFound)
-  if (apiOnly) islands.clear()
+  // Async reads can finish in any order. Bun assigns shared chunks by entry order, and
+  // the router hashes the serialized manifest. Use the same project-relative order for both.
+  const islands = new Map(
+    apiOnly ? [] : discovered.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  )
 
   options.progress?.('bundling browser modules')
   // 2. Client islands: one entry per island module, shared chunks split out.
@@ -851,7 +855,7 @@ export async function build(
   // public definitions and scan inputs still match. Locale extraction spans both graphs.
   const key =
     dev && !i18n
-      ? Bun.SHA256.hash(JSON.stringify([[...islands].sort(), nav, env, imageDefine, scan]), 'hex')
+      ? Bun.SHA256.hash(JSON.stringify([[...islands], nav, env, imageDefine, scan]), 'hex')
       : ''
   const reuse = key && options.reuse?.browser.key === key ? options.reuse : undefined
   let browser = reuse?.browser

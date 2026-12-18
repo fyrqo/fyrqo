@@ -1,10 +1,16 @@
 import { afterAll, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { ClientManifest } from '../../src/server/index.ts'
 import { buildApp, island, PAGE, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
 afterAll(remove)
+
+async function manifest(root: string): Promise<ClientManifest> {
+  const server = dirname((await buildApp(root)).serverEntry)
+  return JSON.parse(readFileSync(join(server, 'manifest.json'), 'utf8'))
+}
 
 /** The island loader a build of `config` writes, as pages inline it. */
 async function loader(config: string): Promise<string> {
@@ -13,12 +19,39 @@ async function loader(config: string): Promise<string> {
     'src/routes/+page.tsx': PAGE,
     'src/components/Cart.tsx': island(),
   })
-  const server = dirname((await buildApp(root)).serverEntry)
-  const manifest: unknown = JSON.parse(readFileSync(join(server, 'manifest.json'), 'utf8'))
-  if (typeof manifest !== 'object' || manifest === null || !('loader' in manifest))
-    throw new Error('no loader in the manifest')
-  return String(manifest.loader)
+  return (await manifest(root)).loader
 }
+
+test('browser entries and the navigation build ID do not depend on island discovery order', async () => {
+  // The server must read Panel before Cart, since only Panel imports Cart.
+  const root = create({
+    'fyrqo.config.ts': "export default { navigation: 'client' }",
+    'src/routes/+page.tsx': `import { Panel } from '../components/Panel.tsx'
+export default function Home() { return <Panel /> }`,
+    'src/components/Panel.tsx': `import { Cart } from './Cart.tsx'
+export function Panel() { return <div onClick={() => {}}><Cart /></div> }`,
+    'src/components/Cart.tsx': island(),
+  })
+  const first = await manifest(root)
+  expect(Object.keys(first.islands)).toEqual([
+    'src/components/Cart.tsx',
+    'src/components/Panel.tsx',
+  ])
+  expect(first.build).toBeTruthy()
+  // A server-only edit can make Cart discoverable before Panel without changing either client module.
+  writeFileSync(
+    join(root, 'src/routes/+page.tsx'),
+    `import { Cart } from '../components/Cart.tsx'
+import { Panel } from '../components/Panel.tsx'
+export default function Home() { return <><Cart /><Panel /></> }`,
+  )
+  const second = await manifest(root)
+  expect(second.islands).toEqual(first.islands)
+  expect(second.router).toBe(first.router)
+  expect(second.build).toBe(first.build)
+  writeFileSync(join(root, 'src/components/Cart.tsx'), island().replace('Add', 'Remove'))
+  expect((await manifest(root)).build).not.toBe(first.build)
+})
 
 /**
  * Runs a loader in a stand-in browser and connects one `client:idle` island: the margin it watches the viewport
