@@ -19,34 +19,27 @@ export interface PreferenceOptions<V extends string> {
 }
 
 /** Every declared preference: the build reads it to render them in both runtimes. */
-const REGISTRY = PREFERENCES_KEY
-/** The request's values (set by the server for each render). */
-const REQUEST = PREFS_KEY
+const registryHost = globalThis as Record<symbol, Map<string, PreferenceDeclaration> | undefined>
 
 /** The preferences declared so far, in declaration order. */
 export function declaredPreferences(): PreferenceDeclaration[] {
-  const g = globalThis as Record<symbol, Map<string, PreferenceDeclaration> | undefined>
-  return [...(g[REGISTRY]?.values() ?? [])]
+  return [...(registryHost[PREFERENCES_KEY]?.values() ?? [])]
 }
 
 /** Where preferences are kept in the browser: the cookie, its age in seconds, the `localStorage` key. */
 type Kept = [cookie: string, maxAge: number, storageKey: string]
 declare const __FYRQO_PREFERENCES__: Kept
-const DEFAULTS: Kept = [PREFERENCES_COOKIE, PREFERENCES_MAX_AGE, PREFERENCES_STORAGE_KEY]
-/** What the build configured (`preferences` in the config); the defaults where no build defined it (tests). */
-const [COOKIE, MAX_AGE, STORAGE_KEY]: Kept = (() => {
-  try {
-    return __FYRQO_PREFERENCES__
-  } catch {
-    return DEFAULTS
-  }
-})()
+// The defaults only apply outside an app build.
+const [COOKIE, MAX_AGE, STORAGE_KEY]: Kept =
+  typeof __FYRQO_PREFERENCES__ === 'undefined'
+    ? [PREFERENCES_COOKIE, PREFERENCES_MAX_AGE, PREFERENCES_STORAGE_KEY]
+    : __FYRQO_PREFERENCES__
 
 const browser = (): boolean => typeof document !== 'undefined' && !currentScope()
 
 function saved(): Record<string, string> {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<string, string>
+    return (JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') ?? {}) as Record<string, string>
   } catch {
     return {}
   }
@@ -57,9 +50,14 @@ class PreferenceSignal<V extends string> extends Signal<V> {
     super(declaration.default as V)
   }
 
+  /** Apply a value from the page or another tab without writing it back to storage. */
+  restore(next: V): void {
+    super.value = next
+  }
+
   /** On the server, the request's value; in the browser, the signal's. */
   override get value(): V {
-    const request = currentScope()?.data.get(REQUEST) as Record<string, string> | undefined
+    const request = currentScope()?.data.get(PREFS_KEY) as Record<string, string> | undefined
     if (request) return (request[this.declaration.name] ?? this.declaration.default) as V
     return super.value
   }
@@ -102,30 +100,23 @@ export function preference<V extends string>(
     default: options.default,
     attribute: options.attribute ?? `data-${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`,
   }
-  const g = globalThis as Record<symbol, Map<string, PreferenceDeclaration> | undefined>
-  if (!g[REGISTRY]) g[REGISTRY] = new Map()
-  g[REGISTRY].set(name, declaration)
+  registryHost[PREFERENCES_KEY] ??= new Map()
+  registryHost[PREFERENCES_KEY].set(name, declaration)
   const s = new PreferenceSignal<V>(declaration)
   if (browser()) {
-    const own = (v: string | null | undefined): v is V => !!v && options.values.includes(v as V)
+    const own = (v: string | null | undefined): v is V => !!v && declaration.values.includes(v)
     // The value the page was rendered with (server or head script), else this tab's last choice.
     const html = document.documentElement.getAttribute(declaration.attribute)
     const initial = own(html) ? html : saved()[name]
-    if (own(initial)) setRaw(s, initial)
+    if (own(initial)) s.restore(initial)
     addEventListener('storage', (e: Event) => {
       if ((e as StorageEvent).key !== STORAGE_KEY) return
       const v = saved()[name]
       if (own(v) && v !== s.peek()) {
-        setRaw(s, v)
+        s.restore(v)
         document.documentElement.setAttribute(declaration.attribute, v)
       }
     })
   }
   return s
-}
-
-/** Sets the signal without saving (the value came from the page or another tab). */
-function setRaw<V extends string>(s: PreferenceSignal<V>, v: V): void {
-  const set = Object.getOwnPropertyDescriptor(Signal.prototype, 'value')?.set
-  set?.call(s, v)
 }

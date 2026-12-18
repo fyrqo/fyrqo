@@ -25,7 +25,7 @@ export default defineConfig({
     split: true, // a shared stylesheet plus one per route (default false: one for the app)
     shared: 0.5, // with split: a file more than half the routes use is shared
     warnConflicts: true, // with split: warn when the cascade order changes for a page
-    transpile: false, // true: lower the CSS for Chrome 80 and Safari 14 with Bun's bundler
+    transpile: false, // true asks Bun to target Chrome 80 and Safari 14
     minify: true, // false: keep comments and whitespace
   },
 })
@@ -55,7 +55,20 @@ The size budget (`budgets.css`) measures the shared sheet plus the largest route
 
 ## Lowering for older browsers
 
-`css: { transpile: true }` sends each stylesheet through Bun's bundler, which rewrites it for Chrome 80 and Safari 14: nesting flattened, `light-dark()` turned into variable toggles, every `:is()` rule repeated with prefixed copies. The CSS gets larger, and the browsers Fyrqo supports don't need it; use it when your audience has older browsers.
+For older browsers, `css: { transpile: true }` asks Bun to target Chrome 80 and Safari 14.
+Bun flattens nested rules and converts media ranges such as `(width >= 640px)` to `(min-width: 640px)`.
+This may increase the stylesheet size. With the default setting, Fyrqo keeps the syntax you wrote.
+
+The features Bun can rewrite depend on its version. For example, Bun 1.4 rewrites `light-dark()`
+with custom properties. Bun 1.5 can leave it in place even with older targets. Put a fallback
+declaration before the modern value and test your oldest supported browser.
+
+```css
+.card {
+  color: #111;
+  color: light-dark(#111, #eee);
+}
+```
 
 CSS imported from npm packages works too:
 

@@ -66,15 +66,20 @@ describe('where reader preferences are kept in the browser', () => {
         'src/components/Size.tsx': ISLAND,
         'src/routes/+page.tsx': PAGE,
       })
+    // The minifier may spell the same max age as 31536000 or 31536e3.
+    const settings = (dir: string): unknown => {
+      const tuple = text(dir, '.js').match(/\["fyrqo-prefs",[\d.e+]+,"[^"]+"\]/)?.[0]
+      return tuple && JSON.parse(tuple)
+    }
     const named = await built(app("export default { preferences: { storageKey: 'shop:prefs' } }"))
     // The prerendered page reads it before the first paint, and the island's `preference()` is given the same key.
     expect(text(named.clientDir, '.html')).toContain('localStorage.getItem("shop:prefs")')
     expect(text(named.clientDir, '.html')).not.toContain('localStorage.getItem("fyrqo-prefs")')
-    expect(text(named.clientDir, '.js')).toContain('["fyrqo-prefs",31536000,"shop:prefs"]')
+    expect(settings(named.clientDir)).toEqual(['fyrqo-prefs', 31536000, 'shop:prefs'])
 
     const plain = await built(app('export default {}'))
     expect(text(plain.clientDir, '.html')).toContain('localStorage.getItem("fyrqo-prefs")')
-    expect(text(plain.clientDir, '.js')).toContain('["fyrqo-prefs",31536000,"fyrqo-prefs"]')
+    expect(settings(plain.clientDir)).toEqual(['fyrqo-prefs', 31536000, 'fyrqo-prefs'])
   }, 60_000)
 
   test('`preferences.guardTimeout` is how long a prerendered page waits for its locale', async () => {
