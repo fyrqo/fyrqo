@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { DEV_PORT } from '#config/defaults'
-import { listen, movedNote } from '../../src/cli/listen.ts'
+import { listen, listenAsync, movedNote } from '../../src/cli/listen.ts'
 
 /** Two adjacent ports that were free a moment ago (the OS picks the first). */
 function freePorts(): number {
@@ -22,6 +22,16 @@ const serve = (port: number) =>
   Bun.serve({ port, hostname: '127.0.0.1', fetch: () => new Response('ok') })
 
 describe('listen', () => {
+  test('both paths avoid invalid ports at the top of the range', async () => {
+    const bind = (p: number) => {
+      if (p === 65535) throw Object.assign(new Error('occupied'), { code: 'EADDRINUSE' })
+      return p
+    }
+    expect(listen(bind, 65535).port).toBe(65534)
+    expect((await listenAsync(async (p) => bind(p), 65535)).port).toBe(65534)
+    expect(() => listen(bind, 65536)).toThrow('port')
+    expect(() => listen(bind, 3977, { attempts: 0 })).toThrow('portAttempts')
+  })
   test('uses the preferred port when it is free', () => {
     const { server, port, moved } = listen(serve, freePorts())
     expect(server.port).toBe(port)

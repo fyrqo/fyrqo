@@ -8,7 +8,7 @@ import { watch } from 'node:fs'
 import { FORWARDED_PREFIX_HEADER } from '#config/defaults-services'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type DevApp, devApp, serveDev, stopOnSignals } from './dev.ts'
-import { movedNote } from './listen.ts'
+import { candidate, movedNote } from './listen.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { resolveService } from './services.ts'
 import { typeGenerators } from './type-generators.ts'
@@ -108,7 +108,7 @@ export async function devServices(
   const lines: string[] = []
   if (config.dev.servicePorts) {
     // Each on its own port: its `port`, else the next after the dev port.
-    let next = (port ?? config.port) + 1
+    let next = 1
     const servers: (ReturnType<typeof serveDev>['server'] | undefined)[] = []
     served = (at) => {
       const app = apps[at]
@@ -116,7 +116,8 @@ export async function devServices(
       if (app && server) app.publish = (m) => server.publish(app.topic, m)
     }
     for (const [i, app] of apps.entries()) {
-      const wanted = config.services[app.name]?.port ?? (i === 0 ? (port ?? config.port) : next++)
+      const wanted =
+        config.services[app.name]?.port ?? candidate(port ?? config.port, i === 0 ? 0 : next++)
       const listening = serveDev((request) => ({ app: apps[i] ?? app, request }), wanted, {
         strict,
         attempts: config.portAttempts,

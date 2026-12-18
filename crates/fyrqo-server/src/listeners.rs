@@ -114,3 +114,31 @@ pub async fn bind(address: &Address) -> std::io::Result<Bound> {
         Address::Unix(_) => Err(named(std::io::Error::other("Unix sockets need a Unix host"))),
     }
 }
+
+/// The local CLI may retry a busy preview port. Keep the successful socket open throughout startup.
+pub(crate) async fn bind_preview(address: &Address, attempts: u16) -> std::io::Result<Bound> {
+    let Address::Tcp { host, port, v6_only } = address else { return bind(address).await };
+    if host != fyrqo::defaults::PREVIEW_HOST || *port == 0 || attempts <= 1 {
+        return bind(address).await;
+    }
+    for i in 0..attempts {
+        let candidate = port.checked_add(i).unwrap_or(u16::MAX - i);
+        let next = Address::Tcp { host: host.clone(), port: candidate, v6_only: *v6_only };
+        match bind(&next).await {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && i + 1 < attempts => continue,
+            result => return result,
+        }
+    }
+    unreachable!("at least one port was attempted")
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn preview_uses_a_different_port_only_when_allowed() {
+    let busy = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = busy.local_addr().unwrap().port();
+    let address = Address::Tcp { host: "127.0.0.1".into(), port, v6_only: false };
+    assert!(bind_preview(&address, 1).await.is_err());
+    let opened = bind_preview(&address, 20).await.unwrap();
+    assert_ne!(opened.local_addr().unwrap().port(), port);
+}

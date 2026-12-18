@@ -11,6 +11,22 @@ const inUse = (e: unknown): boolean =>
   (e as { code?: string })?.code === 'EADDRINUSE' ||
   /in use/i.test(String((e as Error)?.message ?? e))
 
+/** Bound the search to real TCP ports. Above 65535 continue below the preferred port. */
+export function portAttempts(port: number, options: ListenOptions): number {
+  const count = options.strict ? 1 : (options.attempts ?? PORT_ATTEMPTS)
+  if (!Number.isInteger(count) || count < 1 || count > 65535)
+    throw new Error('portAttempts must be an integer from 1 through 65535.')
+  return port === 0 ? 1 : count
+}
+
+/** Pick an adjacent TCP port without turning an ephemeral bind into a privileged port. */
+export function candidate(port: number, offset: number): number {
+  if (port === 0) return 0
+  if (!Number.isInteger(port) || port < 0 || port > 65535)
+    throw new Error('Invalid port. Choose 0 through 65535.')
+  return port + offset <= 65535 ? port + offset : 65535 - offset
+}
+
 /**
  * Calls `serve(port)` on `port`, then on the following ports while they are taken.
  * Returns the server and the port it got; `moved` is true when that is not the one asked for.
@@ -20,11 +36,12 @@ export function listen<T>(
   port: number,
   options: ListenOptions = {},
 ): { server: T; port: number; moved: boolean } {
-  const attempts = options.strict ? 1 : (options.attempts ?? PORT_ATTEMPTS)
+  const attempts = portAttempts(port, options)
   let last: unknown
   for (let i = 0; i < attempts; i++) {
+    const next = candidate(port, i)
     try {
-      return { server: serve(port + i), port: port + i, moved: i > 0 }
+      return { server: serve(next), port: next, moved: i > 0 }
     } catch (e) {
       if (!inUse(e)) throw e
       last = e
@@ -39,11 +56,12 @@ export async function listenAsync<T>(
   port: number,
   options: ListenOptions = {},
 ): Promise<{ server: T; port: number; moved: boolean }> {
-  const attempts = options.strict ? 1 : (options.attempts ?? PORT_ATTEMPTS)
+  const attempts = portAttempts(port, options)
   let last: unknown
   for (let i = 0; i < attempts; i++) {
+    const next = candidate(port, i)
     try {
-      return { server: await serve(port + i), port: port + i, moved: i > 0 }
+      return { server: await serve(next), port: next, moved: i > 0 }
     } catch (e) {
       if (!inUse(e)) throw e
       last = e
@@ -53,10 +71,12 @@ export async function listenAsync<T>(
 }
 
 function allTaken(port: number, attempts: number, options: ListenOptions, last: unknown): Error {
+  const end = port + attempts - 1
+  const low = end > 65535 ? 65536 - attempts : port
   return new Error(
     options.strict
       ? `Port ${port} is in use. Pick another with --port, or drop --strict-port to use the next free one.`
-      : `Ports ${port}–${port + attempts - 1} are all in use. Pick another with --port.`,
+      : `Ports ${low}–${Math.min(65535, end)} are all in use. Pick another with --port.`,
     { cause: last },
   )
 }

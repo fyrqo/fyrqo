@@ -276,6 +276,7 @@ pub const PREFERENCES_GUARD_TIMEOUT: u64 = 300;
 pub const PREFERENCES_MAX_AGE: u64 = 31_536_000;
 pub const PREFERENCES_STORAGE_KEY: &str = "fyrqo-prefs";
 pub const PRERENDER_HEADER: &str = "x-fyrqo-prerender";
+pub const PREVIEW_HOST: &str = "127.0.0.1";
 pub const PROFILE_CPU_MAX_SECONDS: u64 = 60;
 pub const PROFILE_CPU_SAMPLE_US: u64 = 1_000;
 pub const PROFILE_CPU_SECONDS: u64 = 5;

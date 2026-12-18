@@ -78,6 +78,8 @@ export const DEV_PORT = 3977
 export const DEV_BATCH_MS = 8
 /** How many ports dev/preview try when the port is taken. */
 export const PORT_ATTEMPTS = 20
+/** Bind one loopback address. A second address behind localhost can silently mask a busy port. */
+export const PREVIEW_HOST = '127.0.0.1'
 /** Production server port when neither the option nor `$PORT` is set. */
 export const SERVER_PORT = 3000
 export const SERVER_HOST = '0.0.0.0'

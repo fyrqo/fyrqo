@@ -26,17 +26,43 @@ impl Encoding {
     }
 }
 
-/// RFC 9110 §12.5.3: the first of `offered` the client accepts with q > 0.
+fn quality(value: &str) -> f64 {
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    if !matches!(whole, "0" | "1") || fraction.len() > 3 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return 0.0;
+    }
+    value.parse().ok().filter(|v: &f64| *v <= 1.0).unwrap_or(0.0)
+}
+
+/// RFC 9110 §12.5.3: highest client weight, breaking ties in server preference order.
 pub fn negotiate(accept: &str, offered: &[Encoding]) -> Option<Encoding> {
-    let mut q: Vec<(String, f64)> = Vec::new();
+    let mut q = std::collections::HashMap::new();
     for part in accept.split(',') {
         let mut it = part.trim().split(';');
         let name = it.next().unwrap_or("").trim().to_ascii_lowercase();
-        let weight = it.map(str::trim).find_map(|p| p.strip_prefix("q=")).map_or(1.0, |v| v.parse().unwrap_or(0.0));
-        q.push((name, weight));
+        let weight =
+            it.map(str::trim).find_map(|p| p.strip_prefix("q=").or_else(|| p.strip_prefix("Q="))).map_or(1.0, quality);
+        q.insert(name, weight);
     }
-    let weight = |n: &str| q.iter().find(|(k, _)| k == n).or_else(|| q.iter().find(|(k, _)| k == "*")).map(|(_, w)| *w);
-    offered.iter().copied().find(|e| weight(e.name()).is_some_and(|w| w > 0.0))
+    let mut best = None;
+    let mut highest = 0.0;
+    for enc in offered {
+        let weight = q.get(enc.name()).or_else(|| q.get("*")).copied().unwrap_or(0.0);
+        if weight > highest {
+            best = Some(*enc);
+            highest = weight;
+        }
+    }
+    if highest < q.get("identity").copied().unwrap_or(0.0) { None } else { best }
+}
+
+fn no_transform(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::CACHE_CONTROL)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|d| d.trim().eq_ignore_ascii_case("no-transform"))
 }
 
 pub struct Compressor {
@@ -96,7 +122,8 @@ impl Compressor {
             || method == Method::HEAD
             || matches!(status, 206 | 204 | 304)
             || h.contains_key(header::CONTENT_ENCODING)
-            || get("cache-control").is_some_and(|c| c.contains("no-transform"))
+            || no_transform(h)
+            || no_transform(req)
             || !self.types.is_match(get("content-type").unwrap_or(""))
         {
             return r;
@@ -143,7 +170,7 @@ impl Compressor {
         // SHA-256 of the bytes, so a hit can only stand for the very same body; private answers are never kept.
         let key = match key {
             Some(k) => Some(k),
-            None if !file && shareable(method, &r) => Some(content_key(enc, level, &raw)),
+            None if self.max > 0 && !file && shareable(method, &r) => Some(content_key(enc, level, &raw)),
             None => None,
         };
         if !file
@@ -154,7 +181,8 @@ impl Compressor {
             return encoded(r, enc);
         }
         let out = Bytes::from(compress_all(&raw, enc, level));
-        if let Some(key) = key
+        if self.max > 0
+            && let Some(key) = key
             && let Ok(mut c) = self.cache.lock()
         {
             if c.0.len() >= self.max
@@ -307,6 +335,12 @@ mod tests {
         let both = [Encoding::Br, Encoding::Gzip];
         assert_eq!(negotiate("gzip, br", &both), Some(Encoding::Br));
         assert_eq!(negotiate("br;q=0, gzip", &both), Some(Encoding::Gzip));
+        assert_eq!(negotiate("br;q=0.3, gzip", &both), Some(Encoding::Gzip));
+        assert_eq!(negotiate("br;Q=0, *;q=0.5", &both), Some(Encoding::Gzip));
+        assert_eq!(negotiate("br;q=0.2, gzip;q=0.4, identity;q=0.8", &both), None);
+        assert_eq!(negotiate("br;q=1.5, gzip;q=0.4", &both), Some(Encoding::Gzip));
+        assert_eq!(negotiate("br;q=0.1, *;q=0.8", &both), Some(Encoding::Gzip));
+        assert_eq!(negotiate("gzip;q=0.5, br;q=0.5", &both), Some(Encoding::Br));
         assert_eq!(negotiate("*", &both), Some(Encoding::Br));
         assert_eq!(negotiate("*;q=0", &both), None);
         assert_eq!(negotiate("identity", &both), None);
@@ -335,6 +369,12 @@ mod tests {
         };
         let size = |c: &Compressor| c.cache.lock().unwrap().1.len();
         let a = format!("<p>a</p>{}", "x".repeat(2000));
+        let disabled = Compressor::new(&CompressionOptions { cache_entries: Some(0), ..Default::default() });
+        let _ = disabled.compress(&Method::GET, "/page", &req, page(&a, &[]), "/_fyrqo/").await;
+        assert_eq!(size(&disabled), 0);
+        let original = page(&a, &[("cache-control", "private, No-Transform")]);
+        let plain = c.compress(&Method::GET, "/page", &req, original, "/_fyrqo/").await;
+        assert!(!plain.headers().contains_key(header::CONTENT_ENCODING));
         let b = format!("<p>b</p>{}", "x".repeat(2000));
         for _ in 0..3 {
             assert_eq!(gunzip(c.compress(&Method::GET, "/", &req, page(&a, &[]), "/_fyrqo/").await), a);
