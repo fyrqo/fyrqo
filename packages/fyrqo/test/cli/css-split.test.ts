@@ -1,6 +1,9 @@
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { brotliCompressSync } from 'node:zlib'
+import { build } from '../../src/cli/build.ts'
+import { loadConfig } from '../../src/cli/config.ts'
 import {
   type CssPlan,
   cssConflicts,
@@ -8,6 +11,7 @@ import {
   planCss,
   selectors,
 } from '../../src/cli/css-split.ts'
+import { LoadingReport } from '../../src/cli/loading-report.ts'
 import { scriptHash } from '../../src/config/headers.ts'
 import type { ClientManifest } from '../../src/server/index.ts'
 import type { Css } from '../../src/spec/types.ts'
@@ -70,10 +74,53 @@ const textOf = (clientDir: string, css: Css | undefined): string =>
   !css ? '' : 'inline' in css ? css.inline : readFileSync(join(clientDir, css.href), 'utf8')
 
 describe('css.split (RFC 0009)', () => {
+  test('report measures the actual shared and route sheets once per matching layout', async () => {
+    const root = create({
+      'fyrqo.config.ts': 'export default { css: { split: true, shared: 1 }, inlineCssLimit: 60 }',
+      'src/app.css': 'body { margin: 0 }',
+      'src/routes/+page.tsx': page('Home'),
+      'src/routes/(members)/+layout.tsx':
+        "import './members.css'; export default function Layout({ children }) { return <section>{children}</section> }",
+      'src/routes/(members)/members.css': long('.members'),
+      'src/routes/(members)/account/+page.tsx': page('Account'),
+      'src/routes/(members)/tasks/+page.tsx': page('Tasks'),
+      'src/routes/(members)/history/+page.tsx': page('History', './history.css'),
+      'src/routes/(members)/history/history.css': '.history { color: green }',
+      'src/routes/staff/+page.tsx': page('Staff', './staff.css'),
+      'src/routes/staff/staff.css': '.staff { color: blue }',
+    })
+    const loading = new LoadingReport()
+    const { clientDir } = await build(await loadConfig(root, 'production'), { env: {}, loading })
+    const { css, routeCss } = manifestOf(clientDir)
+    const account = routeCss?.['/account']?.css
+    const history = textOf(clientDir, routeCss?.['/history']?.css)
+    expect(textOf(clientDir, css)).not.toContain('.members')
+    expect(routeCss?.['/']).toBeUndefined()
+    expect(textOf(clientDir, account)).toContain('.members')
+    expect(routeCss?.['/tasks']?.css).toEqual(account)
+    expect(history).toMatch(/\.members\{.*\.history\{/s)
+    expect(history).not.toContain('.staff')
+    const bytes = (sheet?: Css) => brotliCompressSync(textOf(clientDir, sheet)).byteLength
+    expect(loading.css?.brotli).toEqual({
+      shared: bytes(css),
+      routes: {
+        '/account': bytes(account),
+        '/tasks': bytes(account),
+        '/history': bytes(routeCss?.['/history']?.css),
+        '/staff': bytes(routeCss?.['/staff']?.css),
+      },
+    })
+  })
+
   test('off (the default): one stylesheet for every page, as before', async () => {
     const root = create(FILES('{}'))
-    const result = await buildApp(root)
+    const loading = new LoadingReport()
+    const result = await build(await loadConfig(root, 'production'), { env: {}, loading })
     const manifest = manifestOf(result.clientDir)
+    expect(loading.css?.brotli).toEqual({
+      shared: brotliCompressSync(textOf(result.clientDir, manifest.css)).byteLength,
+      routes: {},
+    })
     expect(manifest.routeCss).toBeUndefined()
     const text = textOf(result.clientDir, manifest.css)
     for (const c of ['body', '.layout', '.common', '.card', '.home', '.docs'])

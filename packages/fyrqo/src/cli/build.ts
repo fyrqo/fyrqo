@@ -4,15 +4,13 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   renameSync,
-  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import type { BuildConfig, BuildMetafile, BunPlugin } from 'bun'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import type { BuildArtifact, BuildConfig, BuildMetafile, BunPlugin } from 'bun'
 import type { DevTransforms } from '#compiler'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
 import { API_SECURITY_CHECK, CACHE_IMMUTABLE, SOURCEMAP_DIR } from '#config/defaults'
@@ -174,10 +172,17 @@ const here = import.meta.dir
  * of a feature that fyrqo's own modules import (`@tauri-apps/api` in `fyrqo/tauri/client`) from the app at `root`,
  * which installs them (RFC 0013); when it has not, the build fails with the command that does.
  */
-export function frameworkResolver(root: string): BunPlugin {
+export function frameworkResolver(
+  root: string,
+  router?: { entry: string; file: string },
+): BunPlugin {
   return {
     name: 'fyrqo:resolve',
     setup(build) {
+      if (router)
+        build.onResolve({ filter: /fyrqo-router\.fyrqo$/ }, ({ path, importer }) =>
+          !importer && path === router.entry ? { path: router.file } : undefined,
+        )
       build.onResolve({ filter: /^(@fyrqo\/[\w-]+|fyrqo)(\/.*)?$/ }, (args) => ({
         path: Bun.resolveSync(areaSpecifier(args.path), here),
       }))
@@ -826,15 +831,18 @@ export async function build(
   const compressed = dev ? undefined : compressedSizes(config.workDir)
   // The client router shares chunks (and so signals and stores) with the islands.
   const nav = apiOnly ? undefined : config.app.navigation
-  const routerEntry = nav && nav !== 'document' ? join(genDir, 'fyrqo-router.js') : null
-  if (routerEntry) {
-    mkdirSync(dirname(routerEntry), { recursive: true })
-    writeFileSync(routerEntry, "import '@fyrqo/dom/router'\n")
-  }
+  // Bun derives [dir]/[name] from the entry argument. Resolve a root-level virtual entry to
+  // the router source so hashes, import paths and source-map offsets stay exactly as bundled.
+  const router =
+    nav && nav !== 'document'
+      ? {
+          entry: join(config.root, 'fyrqo-router.fyrqo'),
+          file: Bun.resolveSync('#dom/router', here),
+        }
+      : undefined
   let routerUrl: string | undefined
-  let routerMoved: [string, string] | undefined
   /** The client files' imports, by URL: the chunks each island and the router load (the script inventory). */
-  let clientGraph = clientImports(undefined, new Map())
+  let clientGraph = clientImports(undefined)
   /** Text files of the browser build: searched for the values of server variables. */
   const scan = config.env.scan ? secrets(config.env, config.root, buildEnv) : []
   const browserFiles: { file: string; text: string }[] = []
@@ -856,11 +864,11 @@ export async function build(
     }
     const shared = live && !config.plugins.some((p) => p.build?.files)
     reuseFiles(reuse.browser.files, reuse.dir, clientDir, shared)
-  } else if (islands.size > 0 || routerEntry) {
+  } else if (islands.size > 0 || router) {
     /** Variables only the server has, read by modules of the browser build. */
     const serverEnv = new Map<string, string[]>()
     const client = await Bun.build({
-      entrypoints: [...islands.values(), ...(routerEntry ? [routerEntry] : [])],
+      entrypoints: [...islands.values(), ...(router ? [router.entry] : [])],
       root: config.root,
       outdir: clientDir,
       // The compiler substitutes only the explicit public values.
@@ -892,7 +900,7 @@ export async function build(
         __FYRQO_CSS_SPLIT__: String(config.css.split && !dev),
       },
       plugins: [
-        frameworkResolver(config.root),
+        frameworkResolver(config.root, router),
         images.plugin(),
         rustClientGuard(),
         workerClientGuard(
@@ -946,7 +954,7 @@ export async function build(
           browserFiles.push({ file: relative(clientDir, o.path), text: await o.text() })
     // Scanned for secrets above like the rest; then out of what is served.
     if (!dev && config.sourcemap === 'hidden')
-      hideMaps(clientDir, join(outDir, SOURCEMAP_DIR, 'client'))
+      hideMaps(client.outputs, clientDir, join(outDir, SOURCEMAP_DIR, 'client'))
     // An entry named cart must never pick the output of cart-extra, or depend on bundler order.
     const entries = new Map<string, string>()
     for (const [output, info] of Object.entries(client.metafile.outputs)) {
@@ -958,54 +966,22 @@ export async function build(
       if (!path) throw new Error(`No client output for island ${id}`)
       manifestIslands[id] = `/${relative(clientDir, path).split('\\').join('/')}`
     }
-    if (routerEntry) {
-      const path = entries.get(routerEntry)
-      const out = client.outputs.find((o) => o.path === path)
-      if (!out) throw new Error('No client output for the router')
-      // Bun names it after its folder (`.fyrqo/generated/`); dot-folders are skipped by some
-      // static hosts, so move it next to the chunks and fix its relative imports.
-      const code = await out.text()
-      const up = relative(dirname(out.path), join(clientDir, assetDir)).split('\\').join('/')
-      const moved = code.replaceAll(`"${up}/`, '"./').replaceAll(`'${up}/`, "'./")
-      const target = join(clientDir, assetDir, basename(out.path))
-      writeFileSync(target, moved)
-      routerUrl = `${assetsPrefix}${basename(out.path)}`
-      routerMoved = [out.path, target]
+    if (router) {
+      const path = entries.get(router.file)
+      if (!path) throw new Error('No client output for the router')
+      routerUrl = `/${relative(clientDir, path).split('\\').join('/')}`
     }
     if (key)
       browser = {
         key,
         islands: manifestIslands,
         router: routerUrl,
-        files: client.outputs.map((o) =>
-          relative(clientDir, o.path === routerMoved?.[0] ? routerMoved[1] : o.path),
-        ),
+        files: client.outputs.map((o) => relative(clientDir, o.path)),
       }
-    if (!dev)
-      clientGraph = clientImports(
-        client.metafile,
-        new Map(
-          routerMoved && routerUrl
-            ? [[relative(clientDir, routerMoved[0]).split('\\').join('/'), routerUrl]]
-            : [],
-        ),
-      )
+    if (!dev) clientGraph = clientImports(client.metafile)
     if (compressed) {
       options.progress?.('measuring compressed JavaScript')
-      sizes = await compressed.scripts(client.outputs, clientDir, routerMoved, options.progress)
-    }
-    // Bun named the router's folder after its source (the generated entries in the work folder): remove what is
-    // left of it under the assets, and the parents that emptied.
-    const mirrored = relative(config.root, genDir)
-    if (routerMoved && !mirrored.startsWith('..') && !isAbsolute(mirrored)) {
-      const assets = join(clientDir, assetDir)
-      rmSync(join(assets, mirrored), { recursive: true, force: true })
-      for (
-        let dir = dirname(join(assets, mirrored));
-        dir !== assets && existsSync(dir) && readdirSync(dir).length === 0;
-        dir = dirname(dir)
-      )
-        rmdirSync(dir)
+      sizes = await compressed.scripts(client.outputs, clientDir, options.progress)
     }
   }
 
@@ -1074,6 +1050,7 @@ export async function build(
         )
       styles = await buildStyles({
         ...(compressed ? { measure: compressed.size } : {}),
+        ...(options.loading?.css ? { brotli: options.loading.css.brotli } : {}),
         config,
         dev,
         clientDir,
@@ -1429,10 +1406,12 @@ export function ensureDir(file: string): void {
 }
 
 /** Moves the browser build's source maps out of what is served (`sourcemap: 'hidden'`), keeping their paths. */
-function hideMaps(from: string, to: string): void {
-  for (const file of new Bun.Glob('**/*.map').scanSync({ cwd: from })) {
-    mkdirSync(dirname(join(to, file)), { recursive: true })
-    renameSync(join(from, file), join(to, file))
+function hideMaps(outputs: readonly BuildArtifact[], from: string, to: string): void {
+  for (const { path } of outputs) {
+    if (!path.endsWith('.map')) continue
+    const target = join(to, relative(from, path))
+    mkdirSync(dirname(target), { recursive: true })
+    renameSync(path, target)
   }
 }
 

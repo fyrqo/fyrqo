@@ -155,6 +155,61 @@ test('an island removed while its module loads never mounts off the page', async
   expect(mounts(island)).toBe(0)
 })
 
+test('a removed island ignores idle work and releases its visibility targets', async () => {
+  const { island, timers } = connect(' data-s="idle">')
+  const visible = connect('><button>Run</button>').island
+  const target = visible.firstElementChild
+  if (!target) throw new Error('missing target')
+  expect(observed.has(target)).toBe(true)
+  visible.remove()
+  island.remove()
+  await Promise.resolve()
+  for (const timer of timers) timer.run()
+  await settle()
+  document.body.append(island)
+  island.dispatchEvent(new Event('focusin', { bubbles: true }))
+  await settle()
+  expect(mounts(island)).toBe(1)
+  expect(observed.has(target)).toBe(false)
+  island.remove()
+})
+
+for (const failed of [false, true]) {
+  test(`reconnecting ignores a stale import's ${failed ? 'error' : 'captured click'}`, async () => {
+    const entry = join(dir, `delayed-${failed}.ts`)
+    const gate = Promise.withResolvers<void>()
+    Object.assign(globalThis, { __islandDelay: gate.promise })
+    await Bun.write(
+      entry,
+      `await globalThis.__islandDelay
+      ${failed ? 'throw new Error("stale")' : ''}`,
+    )
+    const { island } = connect(' data-s="interaction"><button>Open</button>')
+    let errors = 0
+    island.addEventListener('fyrqo:island-error', () => errors++)
+    try {
+      island.dataset.c = entry
+      const click = () => island.querySelector('button')?.click()
+      click()
+      island.remove()
+      await Promise.resolve()
+      island.dataset.c = chunk
+      document.body.append(island)
+      gate.resolve()
+      await settle()
+      expect(errors).toBe(0)
+      expect(mounts(island)).toBe(0)
+      click()
+      await settle()
+      expect(mounts(island)).toBe(1)
+    } finally {
+      gate.resolve()
+      island.remove()
+      Reflect.deleteProperty(globalThis, '__islandDelay')
+    }
+  })
+}
+
 test('an island removed and put back hydrates again; a same-turn move keeps its mount', async () => {
   const { island } = connect(' data-s="load">')
   await settle()

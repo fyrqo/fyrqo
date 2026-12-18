@@ -43,7 +43,15 @@ By default every page links the same stylesheet: the whole app's CSS, cached onc
 
 What can change is the order of two files that only some routes import: one stylesheet had them in one global order, and now each page has them in its own import order. When two such files style the same selector and a page now gets them the other way round, the build warns and names the pages. Import both from one shared component, or give them distinct `@scope` boundaries. The check compares a selector within its enclosing scopes, including inside `@media` rules. It cannot tell whether different selectors or scopes overlap at runtime. `css.warnConflicts: false` turns the warning off.
 
-The size budget (`budgets.css`) then measures what one page loads at most: the shared sheet plus the largest route sheet.
+For independent sections, set `css: { split: true, shared: 1 }` and import section CSS from a
+nested `(group)/+layout.tsx`. Two pages with that layout and no other CSS reuse one route sheet.
+A page with extra CSS gets a combined route sheet in import order. The layout rules then occur in
+both outputs. To keep the cascade predictable, put a common layer order such as
+`@layer reset, base, components, pages;` in `src/app.css` and put rules inside the corresponding
+layers. Check the affected pages before silencing an order warning.
+
+The size budget (`budgets.css`) measures the shared sheet plus the largest route sheet.
+[Check individual routes](/docs/cli#checking-individual-pages-in-ci) with `--report files`.
 
 ## Lowering for older browsers
 

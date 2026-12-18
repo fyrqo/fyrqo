@@ -21,12 +21,13 @@ interface IslandModule {
 }
 
 const pending = new WeakMap<Element, Promise<void>>()
-const live = new WeakSet<Element>()
-const disposers = new WeakMap<Element, () => void>()
+// Once settled, let events through. A failed island keeps its native HTML and has no disposer.
+const settled = new WeakMap<Element, (() => void) | null>()
 const ISLAND = 'fyrqo-island'
 
-/** Runs `fn` when the browser is idle, and in any case within ISLAND_IDLE_TIMEOUT. */
-const idle = (fn: () => void): void => {
+/** Hydrates a connected island when the browser is idle, and in any case within ISLAND_IDLE_TIMEOUT. */
+const idle = (island: HTMLElement): void => {
+  const fn = () => island.isConnected && hydrate(island)
   const ric = 'requestIdleCallback' in window
   if (ric) requestIdleCallback(fn, { timeout: ISLAND_IDLE_TIMEOUT })
   // Idle callbacks can wait without end (a busy machine, a hidden tab): the timer bounds them.
@@ -37,29 +38,30 @@ const idle = (fn: () => void): void => {
 function hydrate(island: HTMLElement): Promise<void> {
   let p = pending.get(island)
   if (!p) {
+    const current = () => pending.get(island) === load && island.isConnected
     const { c, e, p: props, l } = island.dataset
     // `data-l`: the island's catalog chunk for the page's locale (`fyrqo/i18n`), loaded alongside.
     const load: Promise<void> = Promise.all([import(c as string), l && import(l)]).then(
       ([mod]: [IslandModule, unknown]) => {
         // Removed while its module loaded (or removed and put back, with a load of its own since):
         // nothing to mount here.
-        if (pending.get(island) !== load || !island.isConnected) return
+        if (!current()) return
         const component = mod[`__fi_${e}`] as (props: unknown) => unknown
         const parsed: Record<string, unknown> = JSON.parse(props || '{}')
         // A client-only page (`ssr = false`) gets the page URL as a real URL, and renders.
         const only = island.hasAttribute('data-u')
         if (only) parsed.url = new URL(location.href)
-        disposers.set(
+        settled.set(
           island,
           (only ? mod.__fr : mod.__fh)(() => component(parsed), island),
         )
-        live.add(island)
       },
     )
     p = load
     p.catch((error: unknown) => {
+      if (!current()) return
       // Give up on this island: keep its server HTML and stop intercepting its events.
-      live.add(island)
+      settled.set(island, null)
       console.error(error)
       island.dispatchEvent(new CustomEvent('fyrqo:island-error', { bubbles: true, detail: error }))
     })
@@ -98,7 +100,7 @@ const INTENT = ['pointerover', 'focusin', 'touchstart']
 function capture(e: Event): void {
   const target = e.target as Element | null
   const island = target?.closest?.(ISLAND) as HTMLElement | null
-  if (!island || live.has(island)) return
+  if (!island || settled.has(island)) return
   const loading = hydrate(island)
   if (!REPLAY.includes(e.type) && e.type !== 'focusin') return
   if (e.type !== 'focusin') {
@@ -109,7 +111,7 @@ function capture(e: Event): void {
   const value =
     'value' in (target as HTMLInputElement) ? (target as HTMLInputElement).value : undefined
   loading.then(
-    () => replay(island, e, p, value),
+    () => pending.get(island) === loading && replay(island, e, p, value),
     () => {},
   )
 }
@@ -128,12 +130,16 @@ if (!customElements.get(ISLAND)) {
         if (!entry.isIntersecting && entry.target.getClientRects().length) continue
         const island = entry.target.parentElement?.closest(ISLAND) as HTMLElement | null
         if (!island) continue
-        for (const child of island.children) observer.unobserve(child)
-        idle(() => hydrate(island))
+        unobserve(island)
+        idle(island)
       }
     },
     { rootMargin: ISLAND_VISIBLE_MARGIN },
   )
+
+  function unobserve(island: Element): void {
+    for (const child of island.children) observer.unobserve(child)
+  }
 
   customElements.define(
     ISLAND,
@@ -141,10 +147,10 @@ if (!customElements.get(ISLAND)) {
       connectedCallback(): void {
         const strategy = this.dataset.s
         if (strategy === 'load') hydrate(this)
-        else if (strategy === 'idle') idle(() => hydrate(this))
+        else if (strategy === 'idle') idle(this)
         else if (strategy !== 'interaction') {
           // An island is `display: contents` and has no box of its own: watch what it rendered.
-          if (this.children.length === 0) idle(() => hydrate(this))
+          if (this.children.length === 0) idle(this)
           else for (const child of this.children) observer.observe(child)
         }
       }
@@ -152,11 +158,11 @@ if (!customElements.get(ISLAND)) {
         // Removed for good (not just moved): dispose its effects, guards and listeners.
         queueMicrotask(() => {
           if (this.isConnected) return
-          disposers.get(this)?.()
-          disposers.delete(this)
+          unobserve(this)
+          settled.get(this)?.()
+          settled.delete(this)
           // Put back later, it hydrates again; a load still on its way mounts nothing.
           pending.delete(this)
-          live.delete(this)
         })
       }
     },

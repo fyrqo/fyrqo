@@ -94,6 +94,10 @@ For an analysis of the HTML actually emitted, run `fyrqo build --report files`. 
 - Initial JavaScript combines `immediate` (including the router) and `load`. The other groups are `idle`, `visible` (the default), `interaction`, `dynamic` and `inventoryOnly`. Each file belongs to its first matching group in that order. Shared dependencies count once. Dynamic imports can run at any time. The inventory can include conditional islands absent from the HTML.
 - Each group's `brotli` is in bytes. Look up a file in `chunks` for its size, static imports and dynamic edges. Follow `from` in the profile back to an entry to see an import chain. An inventory-only file has no path from this document. Measure actual traffic with a cold browser visit and a deep link. The build cannot predict the viewport, browser cache, user actions or external scripts.
 - `css.sheets` shows which routes reach each stylesheet and why it is shared or local. For layout isolation, set `css: { split: true, shared: 1 }` and import family styles from their nested layout. Routes with the same ordered files reuse one output. Root styles, error boundaries and loading views can still require global CSS. With a lower `shared` fraction, a file used by more than that share of routes becomes global.
+- `css.brotli.shared` measures the shared sheet, or the whole sheet with splitting off.
+  `css.brotli.routes[pattern]` measures the additional sheet for that route. A missing key means
+  zero extra CSS. Inline and linked sheets use the same Brotli measurement as `budgets.css`.
+  Fonts and images are separate. Inlined bytes can compress differently in HTML.
 
 The CLI caches Brotli measurements for the last production build under the service's work directory.
 It reuses a measurement only for identical bytes with the same compression runtime. A changed file
@@ -101,6 +105,38 @@ is measured again, even when it has the same name and length. Development skips 
 Use `--report summary` to skip HTML analysis on large exports. During long measurements the CLI reports how many JavaScript files it has processed. It measures at most two at once.
 
 The static adapter prints the number of files in its output directory after writing previews and host metadata. This includes copied public files and the 404 page. The rendered total covers response bodies only. A postbuild script can add more files after the CLI exits.
+
+### Checking individual pages in CI
+
+Run `fyrqo build --report files` first. This optional script checks the emitted home page in
+`.fyrqo/loading.json`. Change the limits (KiB) and select other documents by `path` or `pattern`.
+Use it alongside the build's overall budgets. Server-only URLs without emitted HTML need a
+separate visit in a browser.
+
+```js title="check-page.mjs"
+import { readFileSync } from 'node:fs'
+
+const report = JSON.parse(readFileSync('.fyrqo/loading.json', 'utf8'))
+const home = report.documents.find(doc => doc.path === '/')
+if (!home?.pattern) throw new Error('No emitted home route to check')
+const js = report.profiles[home.profile]
+const css = report.css.brotli
+function check(name, bytes, limit) {
+  if (bytes > limit * 1024) throw new Error(`${name} exceeds ${limit} KiB on ${home.path}`)
+}
+check('initial', js.immediate.brotli + js.load.brotli, 30)
+check('deferred', js.visible.brotli + js.idle.brotli, 40)
+check('interaction', js.interaction.brotli, 20)
+check('dynamic imports', js.dynamic.brotli, 80)
+check('CSS', css.shared + (css.routes[home.pattern] ?? 0), 20)
+```
+
+Review `unmeasured` entries separately. An interaction island can fetch on pointer intent, and a
+dynamic import can run during startup. To investigate a slow first paint or largest contentful
+paint, record a cold visit in the browser's Performance panel. Identify the paint and its element,
+check request initiators and main-thread tasks before that paint, then match the chunk names to
+`from` in the report. Repeat with the suspected import delayed. A static import path alone cannot
+establish which dependency delayed paint.
 
 ## Generate types from project schemas
 

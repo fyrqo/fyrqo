@@ -132,6 +132,25 @@ test('SSG variants keep shared, delayed, dynamic and inventory-only code distinc
   expect(two?.load.brotli).toBe(3072)
 })
 
+test('the files report uses a page pattern for CSS and omits that estimate for unowned files', () => {
+  const loading = new LoadingReport()
+  loading.css = {
+    split: true,
+    threshold: 1,
+    routeCount: 1,
+    sheets: [],
+    brotli: { shared: 1024, routes: { '/[name]': 512 } },
+  }
+  const rows: string[] = []
+  const report = buildReport('files', (s) => rows.push(s), undefined, loading)
+  report.rendered('/one', true, '<p>One</p>', false, '/[name]')
+  report.rendered('404.html', true, '<p>Missing</p>')
+  const lines = rows.filter((row) => row.includes('initial '))
+  expect(lines).toHaveLength(2)
+  expect(lines[0]).toContain('CSS 1.50 KiB')
+  expect(lines[1]).not.toContain('CSS')
+})
+
 test('picture sources, img and image preloads form local alternative sets, without leaking query strings', () => {
   const loading = new LoadingReport()
   const rows: string[] = []
