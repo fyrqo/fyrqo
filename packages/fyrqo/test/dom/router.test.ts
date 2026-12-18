@@ -1497,5 +1497,12 @@ describe('each page its own stylesheet (`css.split`)', () => {
     const preloads = [...document.head.querySelectorAll('link[rel="preload"][as="style"]')]
     // Only the sheet this page does not link already.
     expect(preloads.map((l) => l.getAttribute('href'))).toEqual(['/s/d.css'])
+    // A preload can fetch a file but cannot replace the stylesheet when the visitor follows the link.
+    const shared = linked('shared')
+    await navigate('/styled-d')
+    expect(linked('shared')).toBe(shared)
+    expect(linked('d')?.previousElementSibling).toBe(shared)
+    expect(linked('d')?.hasAttribute('media')).toBe(false)
+    expect(document.head.querySelector('link[rel="preload"][href="/s/d.css"]')).toBeNull()
   })
 })

@@ -33,8 +33,8 @@ export interface CssBundle {
  * The stylesheets `entries` name, as one: each `@import` replaced by the sheet it names (once, where it is first
  * imported), in its layer, `@supports` and media conditions; each `url()` asset as a data URL; comments and spare
  * whitespace dropped when `minify`. Nothing is rewritten for older browsers: the CSS is served as written, so nesting,
- * `light-dark()`, `:is()` and the rest reach the browsers Fyrqo supports (Baseline Widely available) unchanged. Bun's
- * bundler lowers them for Chrome 80 and Safari 14 and cannot be told otherwise, which nearly doubled a sheet.
+ * `light-dark()`, `:is()` and the rest reach the browsers Fyrqo supports (Baseline Widely available) unchanged.
+ * Lowering a sheet for older browsers can nearly double its size.
  */
 export function bundleCss(
   entries: string[],
@@ -49,9 +49,8 @@ export function bundleCss(
 }
 
 /**
- * The stylesheets `entries` name, as one, through Bun's bundler (`css.transpile`): lowered for Chrome 80 and Safari
- * 14 (nesting flattened, `light-dark()` and `:is()` rewritten), as Fyrqo built CSS before 0.11.3. The assets it
- * names are written to `outDir` (`a-<hash>`); its entry, a file of `@import`s, to `workDir`.
+ * Bundle the stylesheets with Bun's legacy browser targets (`css.transpile`). Write their assets to
+ * `outDir` (`a-<hash>`) and the entry containing the `@import` rules to `workDir`.
  */
 export async function transpileCss(
   entries: string[],
@@ -65,14 +64,17 @@ export async function transpileCss(
     entry,
     entries.map((f) => `@import ${JSON.stringify(importPath(workDir, f))};`).join('\n'),
   )
-  const built = await Bun.build({
+  // Bun 1.4 targets these browsers implicitly. From 1.5 its default leaves newer media queries intact.
+  const options = {
+    cssTarget: 'chrome80,safari14',
     entrypoints: [entry],
     outdir: outDir,
     naming: { entry: 'styles-[hash].[ext]', asset: 'a-[hash].[ext]' },
     minify,
     metafile: true,
     throw: false,
-  })
+  }
+  const built = await Bun.build(options)
   if (!built.success) throw new Error(built.logs.map((l) => l.message).join('\n'))
   // The sheet (Bun calls it an asset, like the files it names): the only `.css` output.
   const out = built.outputs.find((o) => o.path.endsWith('.css'))

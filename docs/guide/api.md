@@ -3321,7 +3321,7 @@ How `fyrqo build` writes the stylesheets (the dev server always writes one, unmi
 | `split?` | `boolean` | `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route, so a page loads only the CSS its layouts, page and components import (RFC 0009). |
 | `shared?` | `number` | With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout and of the boundary pages always do. Default `0.5`; `1`: only those; `0`: every file. |
 | `warnConflicts?` | `boolean` | With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. |
-| `transpile?` | `boolean` | Lower the CSS for Chrome 80 and Safari 14 with Bun's bundler. Default `false`: served as written. |
+| `transpile?` | `boolean` | Ask Bun to target Chrome 80 and Safari 14. Support varies by CSS feature. Default `false` keeps modern syntax. |
 | `minify?` | `boolean` | Drop comments and spare whitespace from production stylesheets. Default `true`. |
 
 #### `DevPlatform`

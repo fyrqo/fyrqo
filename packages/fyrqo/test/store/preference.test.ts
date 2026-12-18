@@ -41,6 +41,14 @@ describe('preference', () => {
     expect(motion.peek()).toBe('reduced')
   })
 
+  test('a cleared preference record does not break initial reads or writes', () => {
+    localStorage.setItem(KEY, 'null')
+    const choice = preference('choice', { values: ['a', 'b'], default: 'a' })
+    expect(choice.value).toBe('a')
+    choice.value = 'b'
+    expect(JSON.parse(localStorage.getItem(KEY) ?? '{}')).toEqual({ choice: 'b' })
+  })
+
   test('another tab’s change arrives through storage', () => {
     localStorage.removeItem(KEY)
     const theme = preference('contrast', { values: ['normal', 'more'], default: 'normal' })

@@ -319,7 +319,7 @@ describe('the client router', () => {
 describe('css.transpile and css.minify', () => {
   const MODERN = {
     'src/app.css':
-      '.card {\n  color: light-dark(#111, #eee);\n  /* kept unminified */\n  & :is(h2, h3) {\n    margin: 0;\n  }\n}\n',
+      '.card {\n  color: #111;\n  color: light-dark(#111, #eee);\n  /* kept unminified */\n  & :is(h2, h3) {\n    margin: 0;\n  }\n}\n@media (width >= 640px) {.card { padding: 4px; }}\n',
     'src/routes/+page.tsx': page('Home'),
   }
   const sheetOf = async (config: string): Promise<string> => {
@@ -330,14 +330,20 @@ describe('css.transpile and css.minify', () => {
   }
 
   test('by default the CSS is served as written, minified', async () => {
-    expect(await sheetOf('{}')).toBe('.card{color:light-dark(#111,#eee);& :is(h2,h3){margin:0}}')
+    expect(await sheetOf('{}')).toBe(
+      '.card{color:#111;color:light-dark(#111,#eee);& :is(h2,h3){margin:0}}@media (width >= 640px){.card{padding:4px}}',
+    )
   })
 
-  test("`transpile: true` lowers it with Bun's bundler, as before 0.11.3", async () => {
+  test('`transpile: true` keeps the legacy browser targets when Bun changes its defaults', async () => {
     const text = await sheetOf('{ transpile: true }')
-    expect(text).not.toContain('light-dark(')
-    expect(text).toContain('--buncss-light')
+    expect(text).toContain('@media (min-width:640px)')
+    expect(text).toContain('.card :is(h2,h3){margin:0}')
     expect(text).not.toContain('& :is(')
+    // Both bundlers must preserve the fallback. Bun 1.4 rewrites light-dark(), 1.5 keeps it.
+    expect(text).toMatch(
+      /color:#111;color:(?:light-dark\(#111,#eee\)|var\(--buncss-light,#111\)var\(--buncss-dark,#eee\))/,
+    )
   })
 
   test('`minify: false` keeps comments and whitespace', async () => {

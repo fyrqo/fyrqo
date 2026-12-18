@@ -25,26 +25,27 @@ export type AuthHook = (
 export function challenges(header: string): AuthScheme[] {
   const out: AuthScheme[] = []
   /** The challenge being read: its scheme, lower case, and its parameters. */
-  let at: [scheme: string, params: Record<string, string>] | undefined
+  let scheme = ''
+  let params: Record<string, string> = {}
   const close = (): void => {
-    if (!at) return
-    const [scheme, params] = at
-    const where = params.in ?? 'header'
-    if (scheme !== 'apikey') out.push({ type: 'http', scheme })
-    else if (params.name && (where === 'header' || where === 'query' || where === 'cookie'))
-      out.push({ type: 'apiKey', in: where, name: params.name })
+    const { name, in: where = 'header' } = params
+    if (scheme === 'apikey') {
+      if (name && (where === 'header' || where === 'query' || where === 'cookie'))
+        out.push({ type: 'apiKey', in: where, name })
+    } else if (scheme) out.push({ type: 'http', scheme })
   }
   // A token alone starts a challenge; `name=value` (quoted or not) is a parameter of the current one.
   for (const [, token = '', value] of header.matchAll(
     /([^\s,=]+)(?:\s*=\s*("(?:[^"\\]|\\.)*"|[^\s,]*))?/g,
   )) {
+    const key = token.toLowerCase()
     if (value === undefined) {
       close()
-      at = [token.toLowerCase(), {}]
-    } else if (at)
-      at[1][token.toLowerCase()] = value.startsWith('"')
-        ? value.slice(1, -1).replace(/\\(.)/g, '$1')
-        : value
+      scheme = key
+      params = Object.create(null)
+    } else if (scheme) {
+      params[key] = value.startsWith('"') ? value.slice(1, -1).replace(/\\(.)/g, '$1') : value
+    }
   }
   close()
   return out
@@ -81,8 +82,9 @@ export function credentials(hook: AuthHook): ClientAuth {
   return {
     async add(request, operation) {
       const scheme = secured.get(operation)
-      const credential = scheme && (await hook(scheme))
-      if (scheme && credential) present(request, scheme, credential)
+      if (!scheme) return
+      const credential = await hook(scheme)
+      if (credential) present(request, scheme, credential)
     },
     async challenge(response, operation) {
       for (const scheme of challenges(response.headers.get('www-authenticate') ?? ''))
