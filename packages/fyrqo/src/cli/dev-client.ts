@@ -28,12 +28,39 @@ interface Morph {
   remember: () => void
 }
 
+/**
+ * Match route segments without executing expressions from a live update. Optional
+ * segments can advance or stay put. Merge their possible positions on every step.
+ */
+export function updatesPage(pattern: string, pathname: string): boolean {
+  const path = pathname.split('/').filter(Boolean)
+  let positions = new Set([0])
+  for (const part of pattern.split('/').filter(Boolean)) {
+    const rest = /^\[\.\.\.\w+\]$/.test(part)
+    const optional = /^\[\[\w+\]\]$/.test(part)
+    const dynamic = optional || /^\[\w+\]$/.test(part)
+    const next = new Set<number>()
+    for (const i of positions) {
+      if (rest) {
+        for (let j = i; j <= path.length && !next.has(j); j++) next.add(j)
+      } else {
+        if (optional) next.add(i)
+        if (i < path.length && (dynamic || part === path[i])) next.add(i + 1)
+      }
+    }
+    if (!next.size) return false
+    positions = next
+  }
+  return positions.has(path.length)
+}
+
 // Sent as source (`client.toString()`): it sees only its arguments, so the stores' key comes as its name.
 const client = (
   reloadPath: string,
   morphPath: string,
   initial: string | null,
   storesKey: string,
+  matches: typeof updatesPage,
 ): void => {
   const css = `:host{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgb(10 8 6/.72);backdrop-filter:blur(6px);font:14px/1.5 ui-sans-serif,system-ui,sans-serif;color:#f6efe9}
 .box{inline-size:min(100% - 2rem,56rem);max-block-size:calc(100% - 2rem);overflow:auto;background:#1b1512;border:1px solid #ff6a0055;border-top:4px solid #ff6a00;border-radius:12px;padding:1.25rem 1.5rem;box-shadow:0 30px 80px #000a}
@@ -219,7 +246,7 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
         m.patterns &&
         !host &&
         !location.pathname.includes('%') &&
-        !m.patterns.some((pattern) => new RegExp(pattern).test(location.pathname))
+        !m.patterns.some((pattern) => matches(pattern, location.pathname))
       )
         return
       const kind = m.type
@@ -240,5 +267,5 @@ export function devClient(buildError: string | null = null): string {
   const args = [RELOAD_PATH, MORPH_PATH, buildError, STORES_KEY.description ?? '']
     .map(scriptJson)
     .join(',')
-  return `<script type="module">(${client.toString()})(${args})</script>`
+  return `<script type="module">(${client.toString()})(${args},${updatesPage.toString()})</script>`
 }

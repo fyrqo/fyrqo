@@ -234,7 +234,7 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
 
 The watcher groups file notifications from a single save. If you save again during a rebuild, the next build picks up those changes together. The dev server releases
-generated modules from Bun's cache after each attempt. It discards failed builds and continues serving the last successful page.
+discarded builds from Bun's module cache. It discards failed builds and continues serving the last successful page.
 The previous generation remains available for outstanding asset requests. The live server keeps its
 manifest in memory and skips writing deployment files. On server-only edits, unchanged browser bundles
 share storage between generations when the filesystem supports hard links and no plugin writes files. Edits to known CSS files
@@ -245,7 +245,8 @@ linked and inline styles use the page response.
 Development serves public files directly. For an edit confined to known TypeScript inputs, the live server can reuse the island loader, stylesheets and extracted assets. The build compares the ordered CSS imports before reusing styles. CSS transpilation and file-writing plugins disable stylesheet reuse. The watcher follows local images and fonts referenced by CSS, including files in linked folders. When only a stylesheet uses an image or font, editing that asset can swap the sheet without running page loaders. Assets also imported by code still trigger a full rebuild. Each service reuses unchanged JSX transforms from its previous
 server and browser builds separately. A change to the source or compiler options, including public environment
 values, invalidates that transform. Modules with translation enabled are compiled against the current catalog.
-Multi-route dev servers split server code at page, endpoint and layout boundaries. Each service resolves new
+On Bun and Node targets the dev server splits the request handler from page, endpoint and layout modules.
+Even a single page can reuse the handler code on an edit. Each service resolves new
 imports on every rebuild and reuses unchanged modules between code edits. Keep request data on the request.
 A module-level value can outlive the edit of another route. When a server edit affects only known page trees,
 other open pages can skip the update. An edit to shared hooks, a change in CSS dependencies, a config reload,

@@ -635,6 +635,7 @@ mod tests {
 
     #[test]
     fn seals_and_opens_with_any_listed_key() {
+        assert_eq!(seal("{}", &[], "s"), None);
         let old = "o".repeat(32);
         let new = "n".repeat(32);
         let sealed = seal(r#"{"i":"x","d":{},"c":1,"a":1}"#, std::slice::from_ref(&old), "s").expect("random bytes");

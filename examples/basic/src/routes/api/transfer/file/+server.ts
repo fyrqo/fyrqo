@@ -8,5 +8,6 @@ export const POST = route(
   {
     body: s.object({ note: s.file({ maxBytes: 16, types: ['text/plain'] }) }),
   },
-  async (_ctx, { body }) => json({ name: body.note.name, text: await body.note.text() }),
+  async (_ctx, { body }) =>
+    json({ name: body.note.name, type: body.note.type, text: await body.note.text() }),
 )

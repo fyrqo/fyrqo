@@ -137,6 +137,9 @@ export async function multipart(
       last = part.last
       const value =
         name === undefined ? decoder.decode(part.bytes) : new File([part.bytes], name, { type })
+      // Some File constructors append a charset, changing the type the sender declared.
+      if (typeof value !== 'string' && value.type !== type && /^[\x20-\x7e]*$/.test(type))
+        Object.defineProperty(value, 'type', { value: type, enumerable: true })
       Object.defineProperty(out, key, {
         value,
         enumerable: true,

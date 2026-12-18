@@ -2,7 +2,9 @@ import { afterAll, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { devApp } from '../../src/cli/dev.ts'
+import { updatesPage } from '../../src/cli/dev-client.ts'
 import { affectedPages } from '../../src/cli/dev-modules.ts'
+import { compilePattern } from '../../src/router/match.ts'
 import { projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -82,10 +84,38 @@ test('shared layouts invalidate all descendants but hooks and unknown inputs ref
     ['hooks', []],
     ['error', []],
   ])
-  const update = (...files: string[]) =>
-    affectedPages(graph, 'entry', sources, files)?.map((p) => new RegExp(p))
-  expect(update('format')?.some((p) => p.test('/shop/12'))).toBe(true)
-  expect(update('format')?.some((p) => p.test('/shop'))).toBe(true)
-  expect(update('format')?.some((p) => p.test('/'))).toBe(false)
+  const update = (...files: string[]) => affectedPages(graph, 'entry', sources, files)
+  expect(update('format')?.some((p) => updatesPage(p, '/shop/12'))).toBe(true)
+  expect(update('format')?.some((p) => updatesPage(p, '/shop'))).toBe(true)
+  expect(update('format')?.some((p) => updatesPage(p, '/'))).toBe(false)
   for (const f of ['hooks', 'error', 'unknown']) expect(update('item', f)).toBeUndefined()
+})
+
+test('live updates match the router and treat punctuation in route names literally', () => {
+  const paths = [
+    '/',
+    '/news',
+    '/en/news/',
+    '/fr',
+    '/fr/news/1',
+    '/docs',
+    '/docs/a/b',
+    '/v1.2',
+    '/v1a2',
+    '/a+b',
+    '/(a+)+',
+  ]
+  for (const pattern of [
+    '/',
+    '/[name]',
+    '/[[lang]]/news/[[page]]',
+    '/docs/[...rest]',
+    '/[...all]',
+    '/v1.2',
+    '/a+b',
+    '/(a+)+',
+  ]) {
+    const { regex } = compilePattern(pattern)
+    for (const path of paths) expect(updatesPage(pattern, path)).toBe(regex.test(path))
+  }
 })

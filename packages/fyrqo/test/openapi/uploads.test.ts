@@ -50,6 +50,23 @@ test('route reads a file and coerces scalar fields, even with split delimiters a
   expect(JSON.stringify(doc)).toContain('multipart/form-data')
   expect(apiDts(doc)).toContain('Blob')
 })
+test('file checks compare media types without parameters and preserve the declared type', async () => {
+  const POST = route(
+    { body: s.object({ photo: s.file({ types: ['text/plain'] }) }) },
+    (_, { body }) => Response.json({ type: body.photo.type }),
+  )
+  const handle = createHandler({
+    routes: [{ id: '', pattern: '/', layouts: [], endpoint: { POST } }],
+    manifest: { loader: '', islands: {} },
+  })
+  for (const type of ['text/plain', 'TEXT/PLAIN; charset=utf-8', 'text/plainx; charset=utf-8']) {
+    const body = head.replace('IMAGE/PNG', type) + 'ok\r\n--b--\r\n'
+    const r = await handle(new Request('https://test/', { method: 'POST', headers, body }))
+    if (type.startsWith('text/plainx')) expect(r.status).toBe(400)
+    else expect(await r.json()).toEqual({ type: type.toLowerCase() })
+  }
+})
+
 test('the server refuses malformed multipart, duplicates, type and size violations, JSON impostors and invalid config', async () => {
   for (const invalid of [
     head,

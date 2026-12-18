@@ -23,12 +23,17 @@ export const apiCases: Case[] = [
   { path: '/api/transfer/file', headers: { range: 'bytes=1-3', 'if-range': '"v1"' } },
   { path: '/api/transfer/file', headers: { range: 'bytes=12-' } },
   { path: '/api/transfer/file', headers: { 'if-none-match': '"v1"' } },
-  ...['ok', 'this input is too big'].map((text) => ({
+  ...[
+    { text: 'ok', type: 'text/plain' },
+    { text: 'ok', type: 'Text/Plain; charset=UTF-8' },
+    { text: 'ok', type: 'text/plainx' },
+    { text: 'this input is too big', type: 'text/plain' },
+  ].map(({ text, type }) => ({
     path: '/api/transfer/file',
     method: 'POST',
     headers: { origin: 'http://localhost', 'content-type': 'multipart/form-data; boundary=b' },
     body:
-      '--b\r\nContent-Disposition: form-data; name="note"; filename="note.txt"\r\nContent-Type: text/plain\r\n\r\n' +
+      `--b\r\nContent-Disposition: form-data; name="note"; filename="note.txt"\r\nContent-Type: ${type}\r\n\r\n` +
       text +
       '\r\n--b--\r\n',
   })),

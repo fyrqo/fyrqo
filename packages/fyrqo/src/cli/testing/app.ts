@@ -105,7 +105,7 @@ export async function loadApp(
   const session = testSession(config, dev)
   const meta = session ? { session } : {}
   try {
-    const result = await build(config, { dev, outDir })
+    const result = await build(config, { dev, outDir, inProcess: runtime === 'ts' })
     if (runtime === 'rust')
       return await startRust(config, outDir, meta, options.startTimeout ?? TEST_START_TIMEOUT)
     const mod: unknown = await import(result.serverEntry)

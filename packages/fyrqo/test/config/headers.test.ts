@@ -15,6 +15,8 @@ import {
 describe('header rules', () => {
   test('a path matches itself and what is under it, or by prefix with *', () => {
     expect(pathMatches('/*', '/')).toBe(true)
+    expect(pathMatches('/docs' + '/'.repeat(10_000), '/docs', true)).toBe(true)
+    expect(pathMatches('/docs' + '/'.repeat(10_000) + 'a', '/docs/a')).toBe(false)
     expect(pathMatches('/docs/*', '/docs/a/b')).toBe(true)
     expect(pathMatches('/docs/*', '/docs')).toBe(false)
     expect(pathMatches('/feed.xml', '/feed.xml')).toBe(true)

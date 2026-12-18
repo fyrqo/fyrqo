@@ -2,7 +2,6 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { BuildConfig, BuildOutput } from 'bun'
-import { compilePattern } from '#router'
 import type { ScanResult } from '#router/scan'
 import type { CssSources } from './css-split.ts'
 import type { DevPackages } from './dev-packages.ts'
@@ -25,6 +24,9 @@ export class DevModules {
     packages: DevPackages,
   ): Promise<BuildOutput> {
     const files = new Set(config.entrypoints)
+    // Without a second reference Bun puts the entire request handler in the generated
+    // entry. Give it a stable chunk even in a single-page app.
+    files.add(Bun.resolveSync('#server', import.meta.dir))
     for (const r of routes.routes) {
       if (r.page) files.add(r.page)
       if (r.endpoint) files.add(r.endpoint)
@@ -106,7 +108,7 @@ export function affectedPages(
   const patterns: string[] = []
   for (const route of sources.routes) {
     if (!route.files.some((file) => affected.has(file))) continue
-    patterns.push(compilePattern(route.pattern).regex.source)
+    patterns.push(route.pattern)
     for (const file of route.files) direct.delete(file)
   }
   // A hook, an endpoint, a job or an unknown entry can affect any URL.

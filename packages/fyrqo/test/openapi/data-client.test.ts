@@ -50,6 +50,21 @@ test('dynamic downloads share static ranges and validators for files, blobs and 
   expect((await downloads(() => new Blob())({ range: 'bytes=-5' })).status).toBe(416)
 })
 
+test('implicit string download headers survive ranges and empty responses', async () => {
+  for (const headers of [
+    { range: 'bytes=1-2' },
+    { range: 'bytes=99-' },
+    { 'if-none-match': '"v1"' },
+  ]) {
+    const result = await downloads(() => new Response('text'))(headers)
+    expect(result.headers.get('content-type')).toBe('text/plain;charset=UTF-8')
+    const custom = await downloads(
+      () => new Response('data', { headers: { 'content-type': 'application/octet-stream' } }),
+    )(headers)
+    expect(custom.headers.get('content-type')).toBe('application/octet-stream')
+  }
+})
+
 type Data = {
   '/files': { post: { body: { file: File; n: number }; response: { text: string; n: number } } }
   '/items': {

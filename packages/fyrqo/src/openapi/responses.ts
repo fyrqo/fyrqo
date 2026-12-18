@@ -61,6 +61,13 @@ async function download(
   if (!Number.isSafeInteger(size) || size < 0 || (!dated && !tag)) {
     source ??= await response.blob()
     size = source.size
+    // Bun can defer the implicit Content-Type of a string until the body is read.
+    // Preserve it even for 304 and 416, where no body will supply that header.
+    if (!headers.has('content-type') && source.type)
+      headers.set(
+        'content-type',
+        source.type === 'text/plain;charset=utf-8' ? 'text/plain;charset=UTF-8' : source.type,
+      )
     if (!dated && !tag) tag = etagCode(new Uint8Array(await source.arrayBuffer()))
   }
   tag ??= fileEtag(size, modified)

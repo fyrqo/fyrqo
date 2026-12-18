@@ -60,10 +60,9 @@ the defaults, so scripts are reproducible.
 - **Only valid combinations are offered.** API only hides styling and PWA. Static hides runtime choices and
   server-only extras. A flag combination that can't work (`--kind api --adapter static`) is an error that says
   why, as `--backend`/`--adapter` errors do today.
-- **Deploy modes are not locked in.** "App with API" sets `backend.mode` to `app`, and the same build still
-  deploys as API only with `--mode api` (as today). "App only" and "API only" just generate fewer files. The
-  closing summary tells you this, in one line.
-- **`--yes`** takes every default, and `--preset <name>` takes a saved set of answers (see 4).
+- **Project kinds select files.** For a combined project with endpoints under `/api`, deploy those endpoints
+  separately with `fyrqo build --include /api` and the rest with `fyrqo build --exclude /api`.
+- **`--yes`** takes every default, and `--preset <file>` takes a saved set of answers (see 4).
 
 ### 2. What gets generated
 

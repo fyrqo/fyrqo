@@ -19,7 +19,10 @@ export function pathMatches(pattern: string, path: string, exact = false): boole
   if (!re) {
     // Segments: `*` alone or in a segment is any run of characters but `/`, `/**` any number of segments; then the
     // paths under it, or none. Kept small: the browser's store bundles it.
-    const base = (pattern === '/*' ? '' : pattern.replace(/\/+$/, ''))
+    let end = pattern === '/*' ? 0 : pattern.length
+    while (end && pattern[end - 1] === '/') end--
+    const base = pattern
+      .slice(0, end)
       .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
       .replace(/\/\*\*(?=\/|$)|\*/g, (m) => (m === '*' ? '[^/]*' : '(?:/[^/]*)*'))
     re = new RegExp(`^${base}${exact ? '/?' : '(?:/.*)?'}$`)

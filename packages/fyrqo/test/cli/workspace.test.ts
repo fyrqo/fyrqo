@@ -11,13 +11,14 @@ const contracts = '{"name":"@local/contracts","fyrqo":{"contracts":true}}'
 const workspace = () =>
   create({
     'package.json': JSON.stringify({
-      workspaces: { packages: ['apps/*', 'packages/**', '!packages/exclude'] },
+      workspaces: { packages: ['apps/*', 'packages/**', '!packages/{exclude,old}'] },
     }),
     'apps/site/package.json': '{"name":"web"}',
     'apps/site/fyrqo.config.ts':
       'export default {create:{contractsPackage:"@local/contracts",types:"contracts"}}',
     'packages/owned/package.json': contracts,
     'packages/exclude/package.json': contracts,
+    'packages/old/package.json': contracts,
     'packages/node_modules/foreign/package.json': contracts,
     'packages/nested/dist/package.json': contracts,
   })

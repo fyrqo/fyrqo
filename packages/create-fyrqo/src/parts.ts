@@ -99,9 +99,12 @@ export function endpoint(o: Endpoint) {
   const handlers: string[] = types === 'routes' ? declaration : []
   if (o.crate) imports.unshift(render('endpoint/native.ts', { crate: o.crate }).trim())
   if (types === 'contracts') {
+    // Relative imports also compile in apps without allowImportingTsExtensions.
+    // Workspace subpaths must keep the name the package exports.
+    const specifier = o.specifier.startsWith('.') ? o.specifier.replace(/\.ts$/, '') : o.specifier
     imports.unshift("import { implement } from 'fyrqo/openapi'")
     imports.push(
-      `import { ${methods.map((v) => v + 'Contract').join(', ')} } from ${JSON.stringify(o.specifier)}`,
+      `import { ${methods.map((v) => v + 'Contract').join(', ')} } from ${JSON.stringify(specifier)}`,
     )
   } else if (types === 'routes') imports.unshift("import { route } from 'fyrqo/openapi'", provider)
   for (const verb of methods) {
@@ -134,7 +137,7 @@ export function endpoint(o: Endpoint) {
     [
       "import { expect, test } from 'bun:test'",
       "import { createContext } from 'fyrqo/test'",
-      `import { ${methods.join(', ')} } from './+server.ts'`,
+      `import { ${methods.join(', ')} } from './+server'`,
     ],
     methods.map((verb) => render('endpoint/test.ts', { verb, id })),
   )

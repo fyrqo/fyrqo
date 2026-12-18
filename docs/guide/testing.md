@@ -97,6 +97,11 @@ const cart = testStore(cartStore, { initial: { items: ['tee'] } })
 
 ## The whole app, in-process
 
+The default `loadApp()` runs the TypeScript handler, including in a project that deploys a Rust
+binary. When the app exports Rust functions, it builds their Node-API addon with Cargo in debug
+mode and loads it from the temporary test build. Allow time for the first compilation in the
+test timeout. Use `loadApp(root, { runtime: 'rust' })` to test the compiled server.
+
 ```ts
 import { loadApp, testClient } from 'fyrqo/test'
 

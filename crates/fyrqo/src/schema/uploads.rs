@@ -12,7 +12,10 @@ fn allowed(rule: &Json) -> Vec<&str> {
 }
 
 fn violation(max: Option<u64>, types: &[&str], length: usize, media: &str) -> Option<String> {
-    if !types.is_empty() && !types.contains(&media) {
+    if !types.is_empty()
+        && !types.contains(&media)
+        && !types.contains(&crate::http_rules::media_type(Some(media)).as_str())
+    {
         return Some(format!("Expected file type {}", types.join(" or ")));
     }
     if let Some(n) = max
@@ -155,6 +158,15 @@ mod tests {
         assert_eq!(&f.bytes[..], b"a\r\n--b?ok\0b");
         assert_eq!(body.get("n").to_json().as_deref(), Some("5"));
     }
+    #[test]
+    fn file_types_accept_parameters_on_the_declared_media_type_only() {
+        let data = format!("{HEAD}ok\r\n--b\r\nContent-Disposition: form-data; name=\"n\"\r\n\r\n5\r\n--b--\r\n");
+        let (_, issues) = run(Body::from(data.replace("IMAGE/PNG", "IMAGE/PNG; name=photo")));
+        assert!(issues.is_empty(), "{issues:?}");
+        let (_, issues) = run(Body::from(data.replace("IMAGE/PNG", "image/pngx; name=photo")));
+        assert_eq!(issues[0].message, "Expected file type image/png");
+    }
+
     #[test]
     fn refuses_upload_before_polling_the_remaining_stream() {
         let mut first = Some(Bytes::from(format!("{HEAD}{}", "x".repeat(17))));

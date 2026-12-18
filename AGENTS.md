@@ -22,7 +22,7 @@ optional Rust runtime that serves the same HTML byte for byte. Tooling runs on B
 | `src/store`, `data`, `jobs`, `fmt`, `image`, `i18n`, `openapi`, `realtime`, `serve`, `api-docs` | Stores, `ctx.kv`/`ctx.db`, background jobs and schedules, formatting, responsive images (`<Image>`), translation, OpenAPI, realtime, the production server, the API reference page |
 | `src/spec`, `packages/fyrqo/spec` | JSON shapes shared by both runtimes (`spec/defs/` → generated TS in `src/spec`, JSON Schema, Rust) |
 | `src/adapters/*`, `src/targets/tauri` | Deployment adapters (bun, node, deno, static, cloudflare, vercel, netlify, aws-lambda, rust; apps import `fyrqo/adapters/<name>`) and the Tauri target (`fyrqo/tauri`). PWA and app icons are built into the CLI (`pwa`, `icon`). `packages/targets/extension` is planned |
-| `packages/create-fyrqo` | `bun create fyrqo`; its `template/` is the starter (also exported to fyrqo/templates) |
+| `packages/create-fyrqo` | `bun create fyrqo` assembles `template/` and optional parts in `templates/`. Export the seven starters to fyrqo/templates |
 | `crates/*` | Rust: `fyrqo` (runtime), `fyrqo-macros` (`#[fyrqo::export]`), `fyrqo-server`, `fyrqo-worker` (Cloudflare), `fyrqo-tauri` |
 | `docs/guide` | **The user docs, single source of truth.** www.fyrqo.com copies them at build time |
 | `docs/ARCHITECTURE.md`, `docs/adr`, `docs/rfcs` | Package boundaries, decisions, proposals |

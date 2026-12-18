@@ -1,4 +1,5 @@
 import { record } from '#config/guards'
+import { mediaType } from '#config/http'
 
 interface FileRules {
   maxBytes?: number
@@ -35,7 +36,11 @@ export function uploads(schema: Json | undefined): Map<string, Json> | undefined
 
 /** Check each incoming piece and the complete File passed to a schema, including values supplied by codecs. */
 export function uploadIssue(rules: Json, size: number, type: string): string | undefined {
-  if (Array.isArray(rules.types) && !rules.types.includes(type))
+  if (
+    Array.isArray(rules.types) &&
+    !rules.types.includes(type) &&
+    !rules.types.includes(mediaType(type))
+  )
     return `Expected file type ${rules.types.join(' or ')}`
   if (typeof rules.maxBytes === 'number' && size > rules.maxBytes)
     return `At most ${rules.maxBytes} bytes`

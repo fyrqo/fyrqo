@@ -128,6 +128,12 @@ async function prepareRust(
   if (!crates.some((c) => c.exports.length > 0))
     return { crates, loader: { kind: 'stub', reason: 'No #[fyrqo::export] functions found.' } }
   writeRustTypes(config.workDir, crates)
+  // loadApp runs the TS handler directly, even for a project deployed as a Rust binary.
+  // It has no dev watcher to compile the bindings before the first request.
+  if (options.inProcess) {
+    const file = await buildAddon(config, crates, join(serverDir, ADDON_FILE), { release: false })
+    return { crates, loader: { kind: 'addon', file } }
+  }
   if (options.dev)
     return {
       crates,
@@ -208,6 +214,8 @@ export interface BuildOptions {
   dev?: boolean
   /** Output directory (dist, or a per-rebuild dev directory). */
   outDir?: string
+  /** The test kit runs this handler locally, independent of its deployment adapter. */
+  inProcess?: boolean
   /** Dev: the Node-API addon already built for `rust:` imports (absolute path). */
   addon?: string
   /** Dev: the image pipeline, kept across rebuilds (it serves `/_fyrqo/img/`, or `img/` in `assetsPrefix`, on demand). */
@@ -743,7 +751,10 @@ export async function build(
     entrypoints: [entry],
     outdir: serverDir,
     naming: 'app.js',
-    target: config.adapter?.serverTarget ?? 'node',
+    target:
+      options.inProcess && rustLoader.loader.kind === 'addon'
+        ? 'bun'
+        : (config.adapter?.serverTarget ?? 'node'),
     // Dev: error stacks point at your source files. The server's maps are never served.
     sourcemap: dev ? 'inline' : config.sourcemap === false ? 'none' : 'linked',
     format: 'esm',
@@ -777,7 +788,7 @@ export async function build(
   }
   const server =
     dev && options.packages && serverConfig.target !== 'browser'
-      ? live && options.modules && routeScan.routes.length > 1
+      ? live && options.modules
         ? await options.modules.bundle(serverConfig, routeScan, options.packages)
         : await options.packages.bundle(serverConfig)
       : await Bun.build(serverConfig)

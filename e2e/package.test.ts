@@ -58,7 +58,9 @@ test('a fresh app installs, builds, serves and type-checks from the packed packa
 
   const create = map['create-fyrqo'] as string
   run(['tar', 'xzf', create.slice(5), '-C', work], root)
-  expect(run(['bun', join(work, 'package', 'src', 'index.ts'), 'app'], work).code).toBe(0)
+  // The version being checked may not exist on npm yet. Install the packed dependency below.
+  const setup = ['--yes', '--no-install', '--no-git']
+  expect(run(['bun', join(work, 'package', 'src', 'index.ts'), 'app', ...setup], work).code).toBe(0)
   const app = join(work, 'app')
   const pkg = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'))
   // One package: the app depends on fyrqo alone (RFC 0010).
@@ -68,7 +70,7 @@ test('a fresh app installs, builds, serves and type-checks from the packed packa
   expect(run(['bun', 'install'], app).code).toBe(0)
 
   const bin = join(app, 'node_modules/fyrqo/bin/fyrqo.ts')
-  const init = ['bun', bin, 'init', '--root', join(work, 'api'), '--kind', 'api', '--yes']
+  const init = ['bun', bin, 'init', '--root', join(work, 'api'), '--kind', 'api', ...setup]
   expect(run([...init, '--dry-run'], app).code).toBe(0)
   expect(existsSync(join(work, 'api'))).toBe(false)
   expect(run(init, app).code).toBe(0)

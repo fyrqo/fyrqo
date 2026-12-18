@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from 'node:path'
 import { WORK_DIR } from '#config/defaults'
 import { CONFIG_FILE } from './out-dir.ts'
 
@@ -25,7 +25,12 @@ function patterns(dir: string): string[] {
   return list.map((item: unknown) => {
     if (typeof item !== 'string') throw new Error('Expected workspace paths in package.json')
     const path = item.replace(/^!?(\.\/)?/, '').replace(/\/$/, '')
-    if (!path || isAbsolute(path) || path.includes('\\') || path.split('/').includes('..'))
+    if (
+      !path ||
+      isAbsolute(path) ||
+      path.includes('\\') ||
+      path.split('/').some((part) => !part || part === '..' || part === '.')
+    )
       throw new Error(`Invalid workspace pattern: ${item}`)
     return (item.startsWith('!') ? '!' : '') + path
   })
@@ -34,7 +39,7 @@ function patterns(dir: string): string[] {
 /** Walk just the workspace patterns. Never traverse a symlink, dependency or a build cache. */
 function directories(root: string, paths: string[]) {
   const found = new Set<string>()
-  const excluded = paths.filter((p) => p.startsWith('!')).map((p) => new Bun.Glob(p.slice(1)))
+  const excluded = paths.filter((p) => p.startsWith('!')).map((p) => p.slice(1))
   const seen = new Set<string>()
   const visit = (dir: string, parts: string[]) => {
     const [pattern, ...rest] = parts
@@ -43,10 +48,9 @@ function directories(root: string, paths: string[]) {
     seen.add(key)
     if (!pattern) {
       const path = relative(root, dir).replaceAll('\\', '/')
-      if (path && !excluded.some((glob) => glob.match(path))) found.add(dir)
+      if (path && !excluded.some((glob) => matchesGlob(path, glob))) found.add(dir)
       return
     }
-    const match = new Bun.Glob(pattern)
     if (pattern === '**') visit(dir, rest)
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (
@@ -57,7 +61,8 @@ function directories(root: string, paths: string[]) {
         entry.name === 'dist'
       )
         continue
-      if (match.match(entry.name)) visit(join(dir, entry.name), pattern === '**' ? parts : rest)
+      if (pattern === '**' || matchesGlob(entry.name, pattern))
+        visit(join(dir, entry.name), pattern === '**' ? parts : rest)
     }
   }
   for (const path of paths) if (!path.startsWith('!')) visit(root, path.split('/'))

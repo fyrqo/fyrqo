@@ -204,8 +204,8 @@ const saved = await api.post('/api/notes', {
 
 Use a flat form with one file per named file field. The client selects multipart when a field holds a
 `File` or `Blob`. Other fields must be scalars. Fetch sets the boundary. Ordinary JSON bodies still work.
-Both runtimes check the declared media type and stop reading at the first file that exceeds its byte
-limit. An unexpected file, repeated file, malformed form or failed field check gives a `400`.
+Both runtimes compare the declared media type case-insensitively, ignoring parameters such as
+`charset=utf-8`. They stop reading at the first file that exceeds its byte limit. An unexpected file, repeated file, malformed form or failed field check gives a `400`.
 The server's [`server.limits.bodyBytes` setting](/docs/config) and any route `bodyLimit` still apply, including multipart
 framing. An oversized request gives a `413`. A proxy or a body limit enforced before routing can buffer
 input earlier. Accepted file data remains available for the handler, so keep those limits bounded.
