@@ -2,14 +2,14 @@ import { existsSync } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { ApiDocsOptions } from '#api-docs'
+import type { RustDriver } from '#compiler/rust'
 import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '#config'
 import * as d from '#config/all-defaults'
-import { SQLITE_PATH } from '#config/defaults'
 import { hasMethods, isRecord } from '#config/guards'
 import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
 import { isCookieName } from '#config/http'
 import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
-import type { DataOptions, DriverOptions } from '#data'
+import type { DataOptions } from '#data'
 import type { JsonSchemaConverter, OpenApiOptions, SecurityScheme, WebhookSpec } from '#openapi'
 import type { Rules } from '#router'
 import { pathRules } from '#router/rules'
@@ -31,6 +31,7 @@ import { resolveClients } from './clients.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
+import { type DataConfig, resolveData } from './native-data.ts'
 import type { OgOptions } from './og.ts'
 import { CONFIG_FILE, checkOutDir } from './out-dir.ts'
 import { checkPlugins } from './plugins.ts'
@@ -286,7 +287,7 @@ export interface FyrqoConfig {
   /** Building the Rust runtime (`--runtime rust`). */
   rust?: RustOptions
   /** `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). */
-  data?: DataOptions
+  data?: DataConfig
   /**
    * Background jobs and schedules (`src/jobs/<name>.ts`, RFC 0023): their folder (`dir`, in `srcDir`), the queue
    * driver (`memory`, `database` on `ctx.db`, `cloudflare-queues`) and its bounds.
@@ -655,6 +656,7 @@ export interface ResolvedConfig {
   api: ResolvedApi
   /** `clients`, each with its `cache` file (absolute). */
   clients: Record<string, Required<ClientConfig>>
+  rustDrivers?: readonly RustDriver[]
   rust: Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string }
   app: Omit<AppOptions, 'dev'>
   /** `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. */
@@ -1054,31 +1056,6 @@ function jobOptions(jobs: JobsOptions & { dir?: string }): JobsOptions {
   return options
 }
 
-function resolveDataPaths(root: string, data: DataOptions): DataOptions {
-  const fix = <T extends { path?: string }>(d: T | undefined): T | undefined =>
-    d?.path && d.path !== SQLITE_PATH && !isAbsolute(d.path)
-      ? { ...d, path: join(root, d.path) }
-      : d
-  const kv = fix(data.kv)
-  const db = fix(data.db)
-  // The `fs` file store always gets an absolute folder (`.data/files` by default).
-  const files =
-    data.files?.driver === 'fs'
-      ? fix({ ...data.files, path: data.files.path ?? d.DATA_FILES_DIR })
-      : data.files
-  const each = (stores: Record<string, DriverOptions> | undefined) =>
-    stores && Object.fromEntries(Object.entries(stores).map(([n, o]) => [n, fix(o) ?? o]))
-  const kvs = each(data.kvs)
-  const dbs = each(data.dbs)
-  return {
-    ...(kv ? { kv } : {}),
-    ...(db ? { db } : {}),
-    ...(files ? { files } : {}),
-    ...(kvs ? { kvs } : {}),
-    ...(dbs ? { dbs } : {}),
-  }
-}
-
 /** `images`: every option resolved, defaults from `defaults.ts`. */
 export function resolveImages(
   root: string,
@@ -1333,6 +1310,7 @@ async function resolveConfig(
     : undefined
   const { app, beforePaint, beforePaintMaxBytes } = resolveApp(config)
   const api = await resolveApi(root, config.api, stage)
+  const { data, rustDrivers } = resolveData(root, config.data)
   const resolved: ResolvedConfig = {
     root,
     stage,
@@ -1349,11 +1327,12 @@ async function resolveConfig(
     api,
     clients: resolveClients(root, config.clients),
     rust: resolveRust(root, workDir, config.rust),
+    ...(rustDrivers ? { rustDrivers } : {}),
     app: {
       ...app,
       ...(routes ? { routes } : {}),
       cors,
-      ...(config.data ? { data: resolveDataPaths(root, config.data) } : {}),
+      ...(data ? { data } : {}),
       ...(config.realtime ? { realtime: config.realtime } : {}),
       ...(config.jobs ? { jobs: jobOptions(config.jobs) } : {}),
       ...(config.routes?.invalidSearch ? { invalidSearch: config.routes.invalidSearch } : {}),

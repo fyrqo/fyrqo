@@ -56,7 +56,11 @@ function bound(decl: Node): string[] {
  * top-level helpers, and imports such as a database client. Islands defined in the same file
  * keep working, and no server code (or secret) reaches the browser bundle.
  */
-export function stripServerExports(source: string, program: Program): string {
+export function stripServerExports(
+  source: string,
+  program: Program,
+  omitted: ReadonlySet<string> = SERVER_EXPORTS,
+): string {
   const body = asNodes(program.body)
   const s = new SourceEdits(source)
   let changed = false
@@ -83,13 +87,13 @@ export function stripServerExports(source: string, program: Program): string {
       const decl = stmt.declaration as Node | null
       if (decl) {
         const declared = bound(decl)
-        if (declared.length > 0 && declared.every((n) => SERVER_EXPORTS.has(n))) remove(stmt)
+        if (declared.length > 0 && declared.every((n) => omitted.has(n))) remove(stmt)
         else roots.push(stmt)
         continue
       }
       // `export { loader, Page }` or `export { x } from './y'`
       const specs = stmt.specifiers as Node[]
-      const kept = specs.filter((x) => !SERVER_EXPORTS.has((x.exported as Node).name as string))
+      const kept = specs.filter((x) => !omitted.has((x.exported as Node).name as string))
       if (kept.length === specs.length) roots.push(stmt)
       else if (kept.length === 0) remove(stmt)
       else {

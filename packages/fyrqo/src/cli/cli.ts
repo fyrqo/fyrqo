@@ -21,6 +21,7 @@ import { tauriIcons } from './icons.ts'
 import { jobFiles } from './jobs-build.ts'
 import { jobsCommand } from './jobs-command.ts'
 import { migrateTypedRoutes } from './migrate.ts'
+import { dataForTypes } from './native-data.ts'
 import { migrateOnePackage } from './one-package.ts'
 import { writePluginTypes } from './plugins.ts'
 import { preview } from './preview.ts'
@@ -178,7 +179,7 @@ export async function run(args: string[]): Promise<void> {
         config.workDir,
         {
           hooksFile: hooksModule(config.hooksFile),
-          data: config.app.data,
+          data: dataForTypes(config),
         },
         Object.keys(config.app.api?.security ?? {}),
       )

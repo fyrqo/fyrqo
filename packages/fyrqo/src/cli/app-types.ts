@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeIfChanged } from '#config/fs'
-import type { DataOptions } from '#data'
 import { importPath, routesRs, routeTypes, scanRoutes } from '#router/scan'
+import type { DataConfig } from './native-data.ts'
 
 export { writeIfChanged }
 
@@ -26,7 +26,7 @@ ${IMAGE_EXTENSIONS.map(
 /** What `types/data.d.ts` is written from: the hooks module (with its extension), if any, and the `data` options. */
 export interface DataTypesInput {
   hooksFile: string | undefined
-  data: DataOptions | undefined
+  data: DataConfig | undefined
 }
 
 /** What `writeRouteTypes` reads besides the routes. */

@@ -102,6 +102,7 @@ const rustAppCases: Case[] = [
   { path: '/cart?add=%3C/script%3E%E2%80%A8', headers: html },
   { path: '/api/cart' },
   { path: '/api/cart?add=ink' },
+  { path: '/api/stores', method: 'POST', headers: json, body: '{}' },
   // The tenant plugin (RFC 0031): `ctx.tenant` from a header, its rule (`required`, and `null` off), its `after`.
   { path: '/api/tenant' },
   { path: '/api/tenant', headers: { 'x-tenant-id': 'acme' } },

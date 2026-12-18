@@ -1,3 +1,4 @@
+import { apiDocs, openapi } from 'fyrqo/plugins'
 import { defineService } from 'fyrqo/server'
 import { stamp } from '../../src/lib/stamp.ts'
 
@@ -7,9 +8,9 @@ import { stamp } from '../../src/lib/stamp.ts'
  */
 export default defineService({
   hooks: './hooks.ts',
-  plugins: [stamp({ service: 'billing' })],
-  api: {
-    openapi: { enabled: true, info: { title: 'Billing', version: '1.0.0' } },
-    docs: { enabled: true },
-  },
+  plugins: [
+    stamp({ service: 'billing' }),
+    openapi({ info: { title: 'Billing', version: '1.0.0' } }),
+    apiDocs(),
+  ],
 })

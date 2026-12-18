@@ -12,7 +12,9 @@ export function perProcessState(
   jobs = 0,
 ): string[] {
   const app = config.app
-  const memoryKv = (app.data?.kv?.driver ?? KV_DRIVER) === 'memory'
+  const memoryKv =
+    !config.rustDrivers?.some((d) => d.store === 'kv') &&
+    (app.data?.kv?.driver ?? KV_DRIVER) === 'memory'
   const out: string[] = []
   const store = app.cache?.store
   // `undefined`: the app's own store, shared or not as it says.

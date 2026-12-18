@@ -157,11 +157,49 @@ let app = App::builder()
     .build()?;
 ```
 
-`drivers` in `src/hooks.ts` is TypeScript, so the compiled Rust server can't have it: a `--runtime rust` build of an
-app that exports it stops with an error that says so, and so does the portability check of a TS app
-([`portable`](/docs/config), on by default). An app with a driver of its own sets `portable: false` until naming a
-Rust driver in the config, for the compiled server, lands: the next step of
-[RFC 0023](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0023-data-drivers-and-jobs.md).
+For a generated server, select a public factory in the application crate or a member of its Cargo
+workspace. Use the crate's Rust identifier (a dash in the package name becomes an underscore).
+A nested module path works too.
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  data: {
+    kvs: { scratch: { driver: { rust: 'local_store::scratch' } } },
+    db: { driver: 'sqlite', path: 'data/app.db' },
+  },
+})
+```
+
+```rust title="server/src/lib.rs"
+pub fn scratch() -> std::sync::Arc<dyn fyrqo::data::KvStore> {
+    std::sync::Arc::new(fyrqo::data::MemoryKv::new())
+}
+```
+
+The generated builder calls each factory without arguments once per application instance. Return
+`Arc<dyn fyrqo::data::KvStore>` for `kv` and `kvs.<name>`, `Arc<dyn fyrqo::data::Database>` for `db` and
+`dbs.<name>`, and `Arc<dyn fyrqo::data::FileStore>` for `files`. Cargo checks the signature. The factory
+owns its connection settings. Keep secrets in the runtime environment. Options for built-ins such as
+`path` and `binding` cannot be attached to a Rust factory. For a Worker, the crate must also support
+the Worker target.
+
+`fyrqo dev` runs TypeScript. To use the same store there or in a TypeScript deployment, provide the
+corresponding driver in the hooks file. Use explicit keys in an exported object literal so the
+compiler can check each pairing.
+
+```ts title="src/hooks.ts"
+import type { Drivers } from 'fyrqo/server'
+import { scratch } from './scratch.ts'
+
+export const drivers = { kvs: { scratch } } satisfies Drivers
+```
+
+The [Rust example](https://github.com/fyrqo/fyrqo/tree/main/examples/rust-app) exercises the same
+`ctx.kvs.scratch` operations with each implementation. The compiler removes driver-only imports while
+continuing to check other hooks. A missing TS implementation fails when a TS request accesses that store.
+A missing Rust counterpart fails the portability check. Use `portable: false` for TS-only apps.
 
 ### Testing a driver
 

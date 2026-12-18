@@ -19,6 +19,7 @@ import {
 import { type BoundaryFile, type RouteFile, scanRoutes } from '#router/scan'
 import type { RouteRuleSet, RulesByPath } from '#spec'
 import { codecsLine, codecWarnings, hooksCodecs, type RustCodec } from './codecs.ts'
+import { driverLines, nativeHooks, type RustDriver } from './drivers.ts'
 import { rustStr } from './emit.ts'
 import {
   crateHookPath,
@@ -33,6 +34,7 @@ export interface RustAppOptions {
   /** Build-time operation validators generated from the selected routes. */
   validators?: string
   idempotencyTtl?: number | undefined
+  drivers?: readonly RustDriver[] | undefined
   /** Project root: island ids are paths relative to it. */
   root: string
   /** `src` directory (routes in `src/routes`, hooks in `src/hooks.ts`, unless named below). */
@@ -100,6 +102,8 @@ function resolveFile(from: string, spec: string): string | undefined {
 }
 
 export async function compileRustApp(options: RustAppOptions): Promise<RustApp> {
+  const drivers = options.drivers ?? []
+  const registration = driverLines(drivers, options.crates ?? [])
   const routesDir = options.routesDir ?? join(options.srcDir, ROUTES_DIR)
   const scan = await scanRoutes(routesDir, { apiBase: options.apiBase, routes: options.routes })
   const modules = new Map<string, ModuleScan>()
@@ -107,7 +111,8 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const load = (file: string): ModuleScan => {
     let m = modules.get(file)
     if (m) return m
-    const source = readFileSync(file, 'utf8')
+    const raw = readFileSync(file, 'utf8')
+    const source = file === hooksFile ? nativeHooks(file, raw, drivers) : raw
     m = scanModule(
       file,
       id(file),
@@ -462,7 +467,7 @@ pub fn app() -> fyrqo::AppBuilder {
   for f in fallbacks() {
     b = b.fallback(f);
   }
-${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${plugins}${listed ? codecsLine(rustCodecs) : ''}${globalHooks}${errorHook}${auditHook}${securityHook}${initHook}${lifecycleHooks}${channels.join('')}${jobs.join('')}  b
+${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registration}${plugins}${listed ? codecsLine(rustCodecs) : ''}${globalHooks}${errorHook}${auditHook}${securityHook}${initHook}${lifecycleHooks}${channels.join('')}${jobs.join('')}  b
 }
 `)
   return {

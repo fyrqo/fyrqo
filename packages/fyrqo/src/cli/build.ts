@@ -102,6 +102,7 @@ import { clientImports, scriptInventory, writeInventory, writeSizes } from './in
 import { jobFiles, jobsEntry, writeJobsManifest } from './jobs-build.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles } from './modules.ts'
+import { dataForTypes, driverSource } from './native-data.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
 import { hasLifecycle, writePluginFiles, writePluginsModule, writePluginTypes } from './plugins.ts'
@@ -361,7 +362,7 @@ ${fallbacks.join(',\n')}
 
 ${channels.length ? `export const channels = { ${channelMap} }\n` : ''}${jobs.exports}
 /** \`drivers\` in src/hooks.ts: the app's own data drivers (RFC 0023). */
-export const drivers = ${hooks ? 'hooks.drivers' : 'undefined'}
+${driverSource(config.rustDrivers, !!hooks)}
 /** \`codecs\` in src/hooks.ts: their media types go in the OpenAPI document (RFC 0031 §6). */
 export const codecs = ${hooks ? 'hooks.codecs' : 'undefined'}
 ${builtins.compressor}
@@ -378,7 +379,7 @@ export function renderLoading() {
 }
 
 export function createApp(manifest, options, seed) {
-${plugins ? '  const host = pluginHost(plugins, routes)\n' : ''}  return createAppHandler({ routes${plugins ? ': [...routes, ...(host?.routes ?? [])]' : ''}, fallbacks, manifest, options, seed${hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''}${checkResponse ? ', checkResponse' : ''}${i18n ? ', i18n' : ''}${jobs.arg}${plugins ? ', plugins: host' : ''}${lifecycle ? ', lifecycle: serverLifecycle' : ''}${builtins.arg} })
+${plugins ? '  const host = pluginHost(plugins, routes)\n' : ''}  return createAppHandler({ routes${plugins ? ': [...routes, ...(host?.routes ?? [])]' : ''}, fallbacks, manifest, options, seed${config.rustDrivers ? (hooks ? ', hooks: {...hooks, drivers}' : ', hooks: {drivers}') : hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''}${checkResponse ? ', checkResponse' : ''}${i18n ? ', i18n' : ''}${jobs.arg}${plugins ? ', plugins: host' : ''}${lifecycle ? ', lifecycle: serverLifecycle' : ''}${builtins.arg} })
 }
 `
   const file = join(genDir, 'server-entry.js')
@@ -629,7 +630,7 @@ export async function build(
     config.workDir,
     {
       hooksFile: hooksModule(config.hooksFile),
-      data: config.app.data,
+      data: dataForTypes(config),
     },
     Object.keys(config.app.api?.security ?? {}),
   )

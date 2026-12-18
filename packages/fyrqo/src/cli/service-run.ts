@@ -2,6 +2,7 @@
  * What the commands do with `services` (RFC 0031 §3): every service's config, the types `fyrqo sync` writes for all
  * of them (`.fyrqo/types/`), and the isolation check of a service's server build.
  */
+
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import type { BuildMetafile } from 'bun'
@@ -15,6 +16,7 @@ import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.
 import { type CrateInfo, findCrates } from './crates.ts'
 import { writeEnvTypes } from './env.ts'
 import { jobFiles } from './jobs-build.ts'
+import { dataForTypes } from './native-data.ts'
 import { writePluginTypes } from './plugins.ts'
 import { writeRustTypes } from './rust.ts'
 import { ownerOf, resolveService, type ServiceOwnership, within } from './services.ts'
@@ -129,8 +131,9 @@ function writeRegistry(
   writeRustTypes(app.workDir, [...crates.values()])
   const hookFiles = new Set(services.flatMap((s) => hooksModule(s.hooksFile) ?? []))
   const hooks = hookFiles.size === 1 ? [...hookFiles][0] : undefined
-  const kvs = Object.assign({}, ...services.map((s) => s.app.data?.kvs ?? {}))
-  const dbs = Object.assign({}, ...services.map((s) => s.app.data?.dbs ?? {}))
+  const data = services.map(dataForTypes)
+  const kvs = Object.assign({}, ...data.map((options) => options?.kvs ?? {}))
+  const dbs = Object.assign({}, ...data.map((options) => options?.dbs ?? {}))
   writeAppTypes(app.workDir, { hooksFile: hooks, data: { kvs, dbs } }, [
     ...new Set(services.flatMap((s) => Object.keys(s.app.api?.security ?? {}))),
   ])

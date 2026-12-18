@@ -248,6 +248,7 @@ export async function writeRustCrate(
   const app = await compileRustApp({
     validators,
     idempotencyTtl: config.idempotency?.ttl,
+    drivers: config.rustDrivers,
     root: config.root,
     srcDir: config.srcDir,
     ...conventions(config),
@@ -332,6 +333,7 @@ export async function checkPortable(
       srcDir: config.srcDir,
       ...conventions(config),
       crates: findCrates(config.root, config.backend.crate),
+      drivers: config.rustDrivers,
       ...(bindings ? { bindings } : {}),
       ...sourceTransform(config, env, dev),
     })

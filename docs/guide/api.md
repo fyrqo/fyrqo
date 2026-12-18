@@ -3350,7 +3350,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `clients?` | `Record<string, ClientConfig>` | Other services' APIs, by name, from their OpenAPI documents (RFC 0019 §4): `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none. |
 | `deps?` | `{ map?: Record<string, DepEquivalent>; }` | `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). |
 | `rust?` | `RustOptions` | Building the Rust runtime (`--runtime rust`). |
-| `data?` | `DataOptions` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
+| `data?` | `DataConfig` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
 | `jobs?` | `JobsOptions & { dir?: string; }` | Background jobs and schedules (`src/jobs/<name>.ts`, RFC 0023): their folder (`dir`, in `srcDir`), the queue driver (`memory`, `database` on `ctx.db`, `cloudflare-queues`) and its bounds. |
 | `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
 | `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers' \| 'jobs' \| 'api' \| 'rules' \| 'cdn'> & { /** * Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too, with * the credentials from the environment variables `env` names. For another CDN, export `cdn` from src/hooks.ts. */ cdn?: CdnOptions; /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
@@ -3460,6 +3460,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `deps` | `{ map: Record<string, DepEquivalent>; }` |  |
 | `api` | `ResolvedApi` |  |
 | `clients` | `Record<string, Required<ClientConfig>>` | `clients`, each with its `cache` file (absolute). |
+| `rustDrivers?` | `readonly RustDriver[]` |  |
 | `rust` | `Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string; }` |  |
 | `app` | `Omit<AppOptions, 'dev'>` |  |
 | `beforePaint` | `{ modules: string[]; maxBytes: number; }` | `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. |

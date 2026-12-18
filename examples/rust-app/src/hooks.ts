@@ -1,6 +1,9 @@
-import type { Codec, RequestContext } from 'fyrqo/server'
+import type { Codec, Drivers, RequestContext } from 'fyrqo/server'
 import { useStore } from 'fyrqo/store'
+import { scratch } from './scratch.ts'
 import { cartStore } from './stores/cart.ts'
+
+export const drivers = { kvs: { scratch } } satisfies Drivers
 
 /**
  * Runs before every route, after its guards: `locals` it returns are the request's. The cart is the request's own

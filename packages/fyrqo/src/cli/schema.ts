@@ -832,14 +832,23 @@ export const serverSpec: Spec = {
   },
 }
 
+const rustFactory: Spec = {
+  type: 'object',
+  keys: {
+    rust: str(
+      'Factory in an application crate, e.g. my_store::driver. It returns an Arc implementing the matching storage trait.',
+    ),
+  },
+}
+
 /** A built-in KV store (`data.kv`, each of `data.kvs`). */
 const kvStore: Spec = {
   type: 'object',
   doc: 'Key-value store. Default: in memory.',
   keys: {
     driver: {
-      type: 'enum',
-      values: ['memory', 'sqlite', 'cloudflare-kv'],
+      type: 'union',
+      of: [{ type: 'enum', values: ['memory', 'sqlite', 'cloudflare-kv'] }, rustFactory],
       doc: 'Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare).',
       default: d.KV_DRIVER,
     },
@@ -854,8 +863,8 @@ const database: Spec = {
   doc: 'SQL database. Off unless set.',
   keys: {
     driver: {
-      type: 'enum',
-      values: ['sqlite', 'd1'],
+      type: 'union',
+      of: [{ type: 'enum', values: ['sqlite', 'd1'] }, rustFactory],
       doc: 'The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare).',
     },
     path: str('SQLite file.', d.SQLITE_PATH),
@@ -1264,7 +1273,7 @@ export const configSpec: Spec = {
     },
     data: {
       type: 'object',
-      doc: '`ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers, the same on the TS and Rust runtimes. Your own drivers are `drivers` in `src/hooks.ts`.',
+      doc: '`ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers or a native factory such as `driver: { rust: "my_store::driver" }`. Supply TypeScript counterparts in `drivers` in your hooks module.',
       keys: {
         kv: kvStore,
         db: database,
@@ -1273,8 +1282,8 @@ export const configSpec: Spec = {
           doc: 'File store (`ctx.files`). Off unless set.',
           keys: {
             driver: {
-              type: 'enum',
-              values: ['r2', 'fs'],
+              type: 'union',
+              of: [{ type: 'enum', values: ['r2', 'fs'] }, rustFactory],
               doc: 'Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers).',
             },
             path: str('Folder of the `fs` store, relative to the root.', d.DATA_FILES_DIR),

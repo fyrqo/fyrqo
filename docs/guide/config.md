@@ -285,17 +285,20 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `realtime.maxMessageBytes` | `number` | `65536` | Largest accepted message, in bytes. |
 | `realtime.maxQueuedBytes` | `number` | `1048576` | Bytes of outgoing frames one connection may have waiting. A client further behind (a phone in a tunnel, a stalled tab) is disconnected and reconnects: it is not buffered without end. |
 | `realtime.transports` | `"websocket" \| "sse"[]` | `["websocket","sse"]` | Transports offered (clients fall back from WebSocket to SSE). |
-| `data` | `object` | — | `ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers, the same on the TS and Rust runtimes. Your own drivers are `drivers` in `src/hooks.ts`. |
+| `data` | `object` | — | `ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers or a native factory such as `driver: { rust: "my_store::driver" }`. Supply TypeScript counterparts in `drivers` in your hooks module. |
 | `data.kv` | `object` | — | Key-value store. Default: in memory. |
-| `data.kv.driver` | `"memory" \| "sqlite" \| "cloudflare-kv"` | `"memory"` | Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare). |
+| `data.kv.driver` | `"memory" \| "sqlite" \| "cloudflare-kv" \| object` | `"memory"` | Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare). |
+| `data.kv.driver.rust` | `string` | — | Factory in an application crate, e.g. my_store::driver. It returns an Arc implementing the matching storage trait. |
 | `data.kv.path` | `string` | `":memory:"` | SQLite file. |
 | `data.kv.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |
 | `data.db` | `object` | — | SQL database. Off unless set. |
-| `data.db.driver` | `"sqlite" \| "d1"` | — | The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare). |
+| `data.db.driver` | `"sqlite" \| "d1" \| object` | — | The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare). |
+| `data.db.driver.rust` | `string` | — | Factory in an application crate, e.g. my_store::driver. It returns an Arc implementing the matching storage trait. |
 | `data.db.path` | `string` | `":memory:"` | SQLite file. |
 | `data.db.binding` | `string` | — | D1 binding name (`d1`). |
 | `data.files` | `object` | — | File store (`ctx.files`). Off unless set. |
-| `data.files.driver` | `"r2" \| "fs"` | — | Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers). |
+| `data.files.driver` | `"r2" \| "fs" \| object` | — | Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers). |
+| `data.files.driver.rust` | `string` | — | Factory in an application crate, e.g. my_store::driver. It returns an Arc implementing the matching storage trait. |
 | `data.files.path` | `string` | `".data/files"` | Folder of the `fs` store, relative to the root. |
 | `data.files.binding` | `string` | — | R2 binding name (`r2`). |
 | `data.kvs` | `object of object` | — | More key-value stores, by name: `ctx.kvs.<name>`. Your own drivers are `drivers` in `src/hooks.ts`. |
