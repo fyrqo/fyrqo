@@ -29,3 +29,8 @@ export const records = (v: unknown): Record<string, unknown>[] =>
  * `scripts/types.test.ts` counts the calls like casts, and they may only go down. Call sites say why it holds.
  */
 export const trust = <T>(_value: unknown): _value is T => true
+
+/** A qualified Rust item path in an application crate. Operators, generics and code are excluded. */
+export function isRustFactory(path: unknown): path is string {
+  return typeof path === 'string' && /^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)+$/.test(path)
+}

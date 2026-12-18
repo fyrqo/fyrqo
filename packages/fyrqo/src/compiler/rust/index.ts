@@ -1,5 +1,7 @@
 export type { RustApp, RustAppOptions } from './app.ts'
 export { compileRustApp } from './app.ts'
+export type { RustDriver } from './drivers.ts'
+export { rustStr } from './emit.ts'
 export { PortableError } from './errors.ts'
 export type { ModuleKind, ModuleScan } from './module.ts'
 export { emitModule, scanModule } from './module.ts'

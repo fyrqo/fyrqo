@@ -24,6 +24,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { type BenchServer, capacityBench } from './bench-capacity.ts'
 import { startLocal } from './local-server.ts'
 
 const args = process.argv.slice(2)
@@ -32,6 +33,8 @@ const flag = (name: string, def: number): number => {
   return i >= 0 ? Number(args[i + 1]) : def
 }
 const outboundAt = args.indexOf('--outbound')
+if (args.includes('--capacity') && outboundAt >= 0)
+  throw new Error('Run capacity and outbound measurements separately')
 const outboundDelay =
   outboundAt >= 0 && /^\d+$/.test(args[outboundAt + 1] ?? '') ? Number(args[outboundAt + 1]) : 20
 const valued = new Set([
@@ -117,40 +120,43 @@ if (outboundAt >= 0) {
 const upstreamConnections = async (): Promise<number> =>
   Number(await (await fetch(`${env.UPSTREAM_URL}/connections`)).text())
 
-const TS_SERVER = `
-const [dist, port] = process.argv.slice(-2)
-const { handler } = await import(dist + '/server/entry.js')
-const { serve } = await import(${JSON.stringify(join(repo, 'packages/fyrqo/src/serve/index.ts'))})
-// The options fyrqo-server reads too: the same compression, headers and static files.
-const options = JSON.parse(await Bun.file(dist + '/server/serve.json').text())
-// The process's variables as \`env\`, as the adapters give them (\`UPSTREAM_URL\` for --outbound).
-await serve(handler, { ...options, env: { ...process.env, ...options.env }, workers: 1, port: Number(port), host: '127.0.0.1', static: { ...options.static, dir: dist + '/client' } })
-`
-
-interface Server {
-  name: string
-  start: (port: number) => Bun.Subprocess
-}
-const servers: Server[] = [
+const servers: BenchServer[] = [
   {
     name: 'ts (bun)',
-    start: (port) =>
-      Bun.spawn(['bun', '-e', TS_SERVER, dist, String(port)], {
-        env,
+    start: (port, workers = '1', output = dist) =>
+      Bun.spawn(['bun', join(import.meta.dir, 'bench-host.ts'), repo, output, String(port)], {
+        env: { ...env, FYRQO_WORKERS: workers, FYRQO_DIST: output },
         stdout: 'ignore',
         stderr: 'inherit',
       }),
   },
   {
     name: 'rust',
-    start: (port) =>
-      Bun.spawn([join(dist, 'server', 'app'), '--port', String(port), '--host', '127.0.0.1'], {
-        env,
-        stdout: 'ignore',
-        stderr: 'inherit',
-      }),
+    start: (port, workers, output = dist) =>
+      Bun.spawn(
+        [
+          join(dist, 'server', 'app'),
+          '--port',
+          String(port),
+          '--host',
+          '127.0.0.1',
+          ...(workers ? ['--workers', workers] : []),
+        ],
+        {
+          env: { ...env, FYRQO_DIST: output },
+          stdout: 'ignore',
+          stderr: 'inherit',
+        },
+      ),
   },
 ]
+
+if (args.includes('--capacity')) {
+  const measures = await capacityBench(servers, dist, seconds, connections)
+  if (json) console.log(JSON.stringify(measures))
+  else console.table(measures)
+  process.exit(0)
+}
 
 const basic = dir.endsWith(join('examples', 'basic'))
 const paths =

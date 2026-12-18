@@ -270,7 +270,7 @@ export function idempotentOf(
   const e = n ? unwrapTs(n) : undefined
   const fail = (): never => {
     throw new PortableError(
-      'Write `idempotent` as a literal: `{}` or `{ ttl: 3600 }`.',
+      'Write `idempotent` as `{}` or with a positive integer in seconds, e.g. `{ ttl: 3600 }`.',
       file,
       source,
       e?.start ?? 0,
@@ -283,7 +283,7 @@ export function idempotentOf(
     if (p.type !== 'Property' || p.computed || p.key.type !== 'Identifier' || p.key.name !== 'ttl')
       return fail()
     const v = literalOf(p.value)
-    if (typeof v !== 'number') return fail()
+    if (typeof v !== 'number' || !Number.isSafeInteger(v) || v <= 0) return fail()
     ttl = v
   }
   return ttl

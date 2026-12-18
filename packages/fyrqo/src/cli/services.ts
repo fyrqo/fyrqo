@@ -11,6 +11,7 @@ import { assertValid, type Spec } from '#config'
 import * as d from '#config/all-defaults'
 import { isRecord } from '#config/guards'
 import type { FyrqoConfig } from './config.ts'
+import { freshModule } from './fresh.ts'
 import { configSpec } from './schema.ts'
 import type { Isolation, ServiceConfig, ServiceOptions } from './service-types.ts'
 
@@ -122,7 +123,7 @@ export function resolveService(root: string, config: FyrqoConfig, name: string):
 
 /** Reads a start file: its default export, which `defineService()` made. */
 export async function readServiceFile(file: string): Promise<ServiceOptions> {
-  const mod: unknown = await import(`${file}?t=${Date.now()}`)
+  const mod: unknown = await import(freshModule(file))
   const value: unknown = isRecord(mod) ? mod.default : undefined
   if (!isRecord(value))
     throw new Error(

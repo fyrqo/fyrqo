@@ -245,6 +245,7 @@ impl HeadData {
 }
 
 struct Inner {
+    replay: crate::idempotency::Replay,
     matcher: Matcher<Arc<Route>>,
     /// `app.cdn`: purged by `revalidate_tag`, its tag header on the answers of routes with `revalidate.tags`.
     cdn: Option<Arc<crate::spec::CdnOptions>>,
@@ -274,7 +275,7 @@ struct Inner {
     session_store: Option<Arc<dyn crate::session::SessionStore>>,
     named: Arc<crate::data::Named>,
     /// `route()` input schemas by `"METHOD /pattern"`.
-    operations: HashMap<String, crate::schema::Operation>,
+    operations: HashMap<String, crate::schema::compiled::Prepared>,
     /// `codecs` (RFC 0031 §6): `None` without them, so bodies and answers are as they always were.
     codecs: Option<crate::codec::Codecs>,
     /// `src/channels/<name>.ts`, by name.
@@ -337,6 +338,7 @@ pub struct AppBuilder {
     files: Option<Arc<dyn crate::data::FileStore>>,
     named: crate::data::Named,
     operations: HashMap<String, crate::schema::Operation>,
+    validators: crate::schema::compiled::Rules,
     codecs: Option<Vec<Arc<dyn crate::codec::Codec>>>,
     channels: Vec<crate::realtime::Channel>,
     channel_schemas: HashMap<String, crate::realtime::ContractSchemas>,
@@ -798,6 +800,13 @@ impl AppBuilder {
         self
     }
 
+    /// Validators emitted by the compiler. Linked against the installed operation schemas at startup.
+    #[doc(hidden)]
+    pub fn validators(mut self, rules: crate::schema::compiled::Rules) -> Self {
+        self.validators = rules;
+        self
+    }
+
     /// Input schemas for `route()` endpoints (`operations.json`): validated before the handler.
     pub fn operations(mut self, operations: HashMap<String, crate::schema::Operation>) -> Self {
         self.operations = operations;
@@ -818,13 +827,21 @@ impl AppBuilder {
         self
     }
 
-    pub fn build(mut self) -> std::result::Result<App, String> {
-        if let Some(e) = self.plugin_error.take() {
-            return Err(e);
+    fn check_builtins(&self) -> std::result::Result<(), String> {
+        if !cfg!(feature = "sessions") && self.options.session.is_some() {
+            return Err("sessions() requires the sessions Cargo feature".into());
         }
-        crate::plugin::add_routes(&self.plugins, &mut self.routes)?;
-        // `server.fetch`: the limits of the app's `fetch` calls (one app per process, as `platform::set_current`).
-        crate::fetch::configure(crate::fetch::Limits::from_options(self.options.fetch.as_ref()));
+        if !cfg!(feature = "idempotency")
+            && self.routes.iter().any(|r| {
+                r.endpoint.as_ref().is_some_and(|m| m.idempotent.is_some())
+                    || r.page.as_ref().is_some_and(|m| m.idempotent.is_some())
+            })
+        {
+            return Err("idempotent routes require the idempotency Cargo feature".into());
+        }
+        if self.options.builtins.iter().any(|b| !crate::builtins::serves(&b.r#type)) {
+            return Err("the API document or reference page requires its openapi or api-docs Cargo feature".into());
+        }
         if let Some(c) = self.options.cors_options() {
             crate::builtins::check_cors(c)?;
         }
@@ -834,6 +851,17 @@ impl AppBuilder {
                 "[fyrqo] `{option}` is set, but this server was built without the {plugin}() plugin's Cargo feature: it is off"
             );
         }
+        Ok(())
+    }
+
+    pub fn build(mut self) -> std::result::Result<App, String> {
+        if let Some(e) = self.plugin_error.take() {
+            return Err(e);
+        }
+        crate::plugin::add_routes(&self.plugins, &mut self.routes)?;
+        self.check_builtins()?;
+        // `server.fetch`: the limits of the app's `fetch` calls (one app per process, as `platform::set_current`).
+        crate::fetch::configure(crate::fetch::Limits::from_options(self.options.fetch.as_ref()));
         let mut trusted = self.options.trusted_origins.clone();
         if let Some(c) = self.options.cors_options() {
             trusted.extend(c.origins.iter().filter(|o| *o != "*").cloned());
@@ -876,6 +904,7 @@ impl AppBuilder {
             .map(|o| Arc::new(crate::inventory::Monitor::new(o, self.security_report.clone())));
         Ok(App {
             inner: Arc::new(Inner {
+                replay: crate::idempotency::Replay::new(self.options.api.as_ref()),
                 #[cfg(feature = "security-headers")]
                 monitor,
                 matcher: Matcher::new(self.routes.into_iter().map(|r| (r.pattern.clone(), Arc::new(r)))),
@@ -905,7 +934,7 @@ impl AppBuilder {
                 db: self.db,
                 files: self.files,
                 named,
-                operations: self.operations,
+                operations: crate::schema::compiled::link(self.operations, self.validators),
                 codecs: self.codecs.map(Into::into),
                 channels: {
                     let mut schemas = self.channel_schemas;
@@ -1412,7 +1441,7 @@ impl App {
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
         // A store that fails fails the request: `Err`, answered with a 500 in place of the route.
         let store = inner.session_store.as_deref();
-        let session = match &inner.options.session {
+        let session = match inner.options.session.as_ref().filter(|_| cfg!(feature = "sessions")) {
             Some(o) => match crate::session::config(o, inner.dev(), &*ctx.platform) {
                 Ok(mut cfg) => {
                     cfg.stored = store.is_some();
@@ -1666,6 +1695,7 @@ impl Inner {
             }
         }
         if (base.method == Method::GET || base.method == Method::HEAD)
+            && (cfg!(feature = "openapi") || cfg!(feature = "api-docs"))
             && let Some(b) = self.options.builtins.iter().find(|b| b.path == base.url.pathname)
         {
             let mut r = Response::new(Body::from(b.body.clone()));
@@ -1827,7 +1857,7 @@ impl Inner {
             return None;
         }
         let op = self.operations.get(&format!("{method} {}", route.pattern));
-        Some((method, op))
+        Some((method, op.map(|v| &v.op)))
     }
 
     /// The 401 of an endpoint method whose `security` (or `api.defaultSecurity`) finds no credential in the
@@ -1955,7 +1985,7 @@ impl Inner {
                 let r = match (idempotent, &ctx.kv) {
                     (Some(ttl), Some(kv)) => {
                         let run = || self.call_endpoint(route, ctx, &method);
-                        crate::idempotency::once(ctx, kv.as_ref(), &scope(), ttl, run).await?
+                        self.replay.once(ctx, kv.as_ref(), &scope(), ttl, run).await?
                     }
                     _ => self.call_endpoint(route, ctx, &method).await?,
                 };
@@ -1973,7 +2003,7 @@ impl Inner {
             }
             if let (Some(ttl), Some(kv)) = (idempotent, &ctx.kv) {
                 let run = || self.render_page(route, ctx, HeaderMap::new());
-                return crate::idempotency::once(ctx, kv.as_ref(), &scope(), ttl, run).await.map(answer);
+                return self.replay.once(ctx, kv.as_ref(), &scope(), ttl, run).await.map(answer);
             }
             return self.render_page(route, ctx, HeaderMap::new()).await.map(answer);
         }
@@ -1985,7 +2015,7 @@ impl Inner {
     fn parse_search(&self, route: &Route, ctx: &Arc<Ctx>) -> Option<Response> {
         let op = self.operations.get(&format!("SEARCH {}", route.pattern))?;
         let strict = matches!(self.options.invalid_search, Some(crate::spec::AppOptionsInvalidSearch::Status400));
-        match crate::schema::parse_search(op, ctx, strict) {
+        match crate::schema::search_with(&op.op, ctx, strict, op.program.query) {
             Ok(v) => {
                 let _ = ctx.search.set(v);
                 None
@@ -2030,7 +2060,7 @@ impl Inner {
             let _ = ctx.codecs.set(c.clone());
         }
         if let Some(op) = op {
-            let (input, issues) = match crate::schema::read_input_with(op, ctx, codecs).await {
+            let (input, issues, _) = match crate::schema::read_input_coded(&op.op, ctx, codecs, &op.program).await {
                 Ok(read) => read,
                 Err(unsupported) => return Ok(with_headers(unsupported, &Self::out_headers(ctx))),
             };
@@ -2050,10 +2080,10 @@ impl Inner {
             set_header(r.headers_mut(), "cache-control", cache);
         }
         // Response validation: `operations.json` has response schemas only when the build checks responses.
-        if let Some(op) = op.filter(|o| o.responses.is_some())
+        if let Some(op) = op.filter(|o| o.op.responses.is_some())
             && ctx.method != Method::HEAD
         {
-            r = crate::schema::check_response(op, &operation, r).await;
+            r = crate::schema::response_with(&op.op, &operation, r, &op.program).await;
         }
         Ok(r)
     }
@@ -2086,10 +2116,11 @@ impl Inner {
             // invalid input renders the page again, with the values and field errors as `form`, and a 400.
             form = match self.operations.get(&format!("ACTION {}", route.pattern)) {
                 Some(op) => {
-                    let (input, issues, raw) = match crate::schema::read_form_input(op, ctx).await {
-                        Ok(read) => read,
-                        Err(too_large) => return Ok(too_large),
-                    };
+                    let (input, issues, raw) =
+                        match crate::schema::read_input_coded(&op.op, ctx, None, &op.program).await {
+                            Ok(read) => read,
+                            Err(too_large) => return Ok(too_large),
+                        };
                     if issues.is_empty() {
                         let _ = ctx.input.set(input);
                         action(ctx.clone()).await?

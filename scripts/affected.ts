@@ -30,6 +30,7 @@ const BOTH = [
 ]
 const RUST = [/^crates\//, /^Cargo\.(toml|lock)$/, /^\.cargo\//, /^rust-toolchain/]
 const TS = [
+  /^recipes\//,
   /^packages\//,
   /^e2e\//,
   /^scripts\//,

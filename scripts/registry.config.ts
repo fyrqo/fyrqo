@@ -36,6 +36,10 @@ export const AREAS: Record<string, { about: string; paths: string[] }> = {
     about: 'the browser, adapter and runtime tests and their fixture apps',
     paths: ['e2e/'],
   },
+  recipes: {
+    about: 'an isolated app for optional database and identity integrations',
+    paths: ['recipes/'],
+  },
   scripts: { about: 'code generation, checks, release and parity scripts', paths: ['scripts/'] },
   docs: {
     about:
@@ -113,6 +117,19 @@ export const GENERATED: Record<string, { out: string[]; marker?: string; from: s
     out: ['docs/guide/*.md'],
     marker: '<!-- api:start ',
     from: ['scripts/gen-api-docs.ts', 'packages/fyrqo/src/cli/'],
+  },
+  'starter routing': {
+    out: ['packages/create-fyrqo/src/selection.ts'],
+    from: ['scripts/gen-imports.ts', 'packages/fyrqo/src/config/selection.ts'],
+  },
+  'starter choices': {
+    out: ['packages/create-fyrqo/src/versions.ts'],
+    from: [
+      'scripts/gen-imports.ts',
+      'packages/fyrqo/package.json',
+      'packages/fyrqo/src/cli/create-options.ts',
+      'packages/fyrqo/src/config/defaults.ts',
+    ],
   },
   'imports map': { out: ['packages/fyrqo/package.json'], from: ['scripts/gen-imports.ts'] },
   'npm README': { out: ['packages/fyrqo/README.md'], from: ['scripts/gen-readme.ts', 'README.md'] },

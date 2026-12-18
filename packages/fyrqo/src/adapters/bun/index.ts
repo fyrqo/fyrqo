@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { bundleServer } from '#adapters/utils/bundle'
 
 /** Matches `Adapter` from `fyrqo/config`, kept structural so adapters don't depend on the CLI. */
 export interface BunAdapterOptions {
@@ -23,11 +24,10 @@ export function bunAdapter(options: BunAdapterOptions = {}): {
     name: 'fyrqo/adapters/bun',
     serverTarget: 'bun',
     async build(ctx) {
-      const entry = join(ctx.outDir, '.bun-entry.js')
       const out = options.out ?? 'index.js'
-      await Bun.write(
-        entry,
-        `import { handler, serveOptions } from ${JSON.stringify(ctx.serverEntry)}
+      await bundleServer(
+        ctx,
+        `import { handler, serveOptions } from __SERVER_ENTRY__
 import { serveBun } from ${JSON.stringify(Bun.resolveSync('#serve/bun', import.meta.dir))}
 const server = await serveBun(
   handler,
@@ -36,16 +36,10 @@ const server = await serveBun(
 )
 console.log(server.port ? 'fyrqo listening on ' + server.url : 'fyrqo: running jobs, no HTTP (--jobs only)')
 `,
+        ctx.outDir,
+        out,
+        'bun',
       )
-      const result = await Bun.build({
-        entrypoints: [entry],
-        outdir: ctx.outDir,
-        naming: out,
-        target: 'bun',
-        minify: true,
-      })
-      await Bun.file(entry).delete()
-      if (!result.success) throw new Error(result.logs.map((l) => l.message).join('\n'))
       ctx.log(`bun server: ${join(ctx.outDir, out)}  (run: bun ${join(ctx.outDir, out)})`)
     },
   }

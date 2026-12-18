@@ -44,6 +44,7 @@ export type {
   ResponseOf,
 } from './helpers.ts'
 export { openapiPath } from './path.ts'
+export { file, paginate, stream } from './responses.ts'
 export {
   type ApiSecuritySchemes,
   invalid,
@@ -65,14 +66,25 @@ export {
   type TypedRouteHandler,
 } from './route.ts'
 export {
+  type ArraySchema,
+  type BooleanSchema,
+  type EnumSchema,
   type Infer,
   type JsonSchema,
+  type LiteralSchema,
+  type NullSchema,
+  type NumberSchema,
   type ObjectOutput,
   type ObjectSchema,
+  type RawSchema,
+  type RecordSchema,
   Schema,
   SchemaError,
   type StandardSchemaV1,
+  type StringSchema,
   s,
+  type UnionSchema,
+  type UnknownSchema,
 } from './schema.ts'
 export {
   type InferInput,

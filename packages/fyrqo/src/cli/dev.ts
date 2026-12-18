@@ -15,6 +15,7 @@ import {
 } from './config.ts'
 import { findCrates } from './crates.ts'
 import { type DevChange, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
+import { DevModules } from './dev-modules.ts'
 import { DevPackages } from './dev-packages.ts'
 import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
@@ -224,6 +225,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   // Each dev server builds into its own folder, so several can run side by side with `fyrqo build`.
   const devRoot = join(config.workDir, 'dev')
   const session = join(devRoot, String(process.pid))
+  const modules = new DevModules(join(session, 'modules'))
   removeStaleSessions(devRoot)
   const cleanup = (): void => rmSync(session, { recursive: true, force: true })
   process.once('exit', cleanup)
@@ -352,7 +354,10 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
             changed.delete(file)
         }
       }
+      if (!edits.length || styles?.registries) modules.invalidate()
       const result = await build(config, {
+        modules,
+        edits,
         dev: true,
         devClient: devClient(),
         transforms,
@@ -404,6 +409,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     } catch (e) {
       buildError = fail(e)
     } finally {
+      modules.finish(activeBuild === outDir)
       releaseBuildModules(outDir)
       // An async collection can fall behind rapid edits and retain hundreds of discarded
       // bundles. Finish a collection periodically, outside this build and its live update.
@@ -517,6 +523,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       for (const watcher of watchedDirs.values()) watcher.close()
       await jobsRunner?.stop(0)
       images.close()
+      modules.invalidate()
       process.off('exit', cleanup)
       // Local bindings run in workerd: stop it (and let `waitUntil` work finish) before leaving.
       await Promise.all([handler?.stop?.(), platform?.dispose()]).catch(() => {})
@@ -645,7 +652,11 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       if (stopped) return
       watchInputs()
       app.publish(
-        JSON.stringify(buildError ? { type: 'error', message: buildError } : { type: kind, swap }),
+        JSON.stringify(
+          buildError
+            ? { type: 'error', message: buildError }
+            : { type: kind, swap, patterns: kind === 'update' ? styles?.patterns : undefined },
+        ),
       )
     } finally {
       rebuilding = false

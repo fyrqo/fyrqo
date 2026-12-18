@@ -151,6 +151,17 @@ Speculation Rules and the inline scripts of `app.head`. These are the same on ev
 so the policy is one string, computed at build time. It works the same for prerendered pages, rendered and streamed
 pages, cached (ISR) pages and static hosts, with nothing that changes per request.
 
+For a site that restricts styles to its own origin, set `'style-src': ["'self'"]`. Fyrqo hashes the exact
+layout and bundled shared CSS that it can render in a `<style>` element. With `css.split` it links
+the per-route sheets to keep the header size independent of the number of routes.
+This works with both server runtimes and with the static adapter.
+
+The build uses [`style-src-elem`](https://www.w3.org/TR/CSP3/#directive-style-src-elem) when present,
+otherwise `style-src`. It adds style hashes only to an explicit list containing `'self'` and neither
+`'unsafe-inline'` nor `'none'`. It leaves `style-src-attr` unchanged. If the application needs style
+attributes, decide separately whether to permit them. Hashes for arbitrary `<style>` elements in
+page markup, hooks or `app.head` are the application's responsibility.
+
 Change directives with an object. A directive given replaces the default one, `false` drops it, and the hashes are
 still added to `script-src`:
 

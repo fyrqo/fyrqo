@@ -84,7 +84,7 @@ trailing slash 308 → handle → routing → search 400 → locale redirect
 
 ## Built-in plugins
 
-Fyrqo's own HTTP features are plugins too, from `fyrqo/plugins`. Each takes the options of the config key it replaces, and nothing of it is on until you list it:
+Import the features you want from `fyrqo/plugins` and list them once in the config or in a service. Route rules can also enable the features they use.
 
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'
@@ -109,7 +109,33 @@ export default defineConfig({
 - **`etag()`**: a weak `ETag` on pages and `json()` answers, and `304`s. [ETag and 304](/docs/caching#etag-and-304).
 - **`securityHeaders(options)`**: everything `security` holds. That includes `preset: 'strict'`, the CSP with its hashes, `cspNonce`, `sri`, Trusted Types, HSTS, framing, COOP, CORP, `Permissions-Policy`, `scripts` and change reports. [Headers & security](/docs/security).
 
-**What it costs.** A built-in plays no part in a build that doesn't list it: none of its code is in the server bundle, and its Cargo feature is off in the Rust binary (`cors`, `rate-limit`, `cache`, `etag` and `security-headers` of the `fyrqo` crate, `compression` of `fyrqo-server`). None of them adds client code. `cors` and `rateLimit` are also in when a path rule or a route names them. A route's limit is never skipped: a server built without the rate limiter refuses such a request with an error, and one without CORS sends no CORS headers, so browsers keep other origins out.
+- **`sessions(options)`** enables [sessions](/docs/sessions). Pass `{ store: 'kv' }` to keep the data in a store. Put keys in the server environment.
+- **`idempotency({ ttl })`** sets the default retention in seconds for [routes that export `idempotent`](/docs/sessions#idempotency-keys). A route can override it.
+- **`openapi(options)`** generates the [OpenAPI document](/docs/openapi#the-document-and-the-reference-page). Use `serve: false` with `output` to write only a file.
+- **`apiDocs(options)`** serves the [reference page](/docs/openapi#the-document-and-the-reference-page). It can use a generated document without exposing a JSON endpoint.
+- **`health()`** enables liveness and readiness. **`metrics()`** serves [Prometheus metrics](/docs/deployment#health-readiness-and-metrics). Move them behind a private listener with `server.admin`.
+- **`profile(options)`** enables memory readings and profiling. **`telemetry(options)`** sends traces and metrics to an OTLP collector. **`logs(options)`** writes [access logs](/docs/deployment#access-logs). **`requestId(options)`** adds a request identifier.
+
+Example with a stage policy and no public documentation in production
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { apiDocs, health, metrics, openapi, requestId } from 'fyrqo/plugins'
+
+export default defineConfig({
+  plugins: [
+    health(),
+    metrics({ production: true }),
+    requestId(),
+    openapi({ enabled: { dev: true } }),
+    apiDocs({ enabled: { dev: true } }),
+  ],
+})
+```
+
+**Build cost.** The generated handler includes the parts it uses. Bun, Node and Deno adapters drop unused host features from the final bundle, keeping ones enabled in any runtime stage. A hand-written server and preview can still accept runtime options. The Rust build selects Cargo features on `fyrqo` and `fyrqo-server`. Telemetry uses the metrics collector even when the scrape endpoint is off. None of these plugins adds JavaScript to your application pages.
+
+Rules naming `cors` or `rateLimit` and routes exporting `idempotent` include support automatically. The build looks for those names in sources, so a mention can include code without enabling it. A limit or idempotent operation missing its implementation fails closed. With CORS off the server sends no cross-origin access headers.
 
 ### Where they run
 
@@ -118,7 +144,7 @@ A built-in runs at its own place in the request, the same place as before it was
 A third-party plugin cannot take one of these places, because they hold only Fyrqo's code:
 
 - **Only options.** A built-in is just its name and options (JSON). The build reads them, and both runtimes run Fyrqo's own code for them.
-- **The names are taken.** `definePlugin()` refuses the six names. A value in `plugins` with one of them and anything besides `options` (a hook) is a config error.
+- **The names are taken.** `definePlugin()` reserves all these names. A value in `plugins` with one of them and anything besides `options` (a hook) is a config error.
 - **Their place is fixed.** The plugins of the list still enter after the `413`, before the guards, whatever their place in the list. So no plugin can run before the rate limit or the credential check.
 
 ### From the old keys
@@ -133,6 +159,13 @@ The config keys these replace keep working until 1.0, with the same behaviour. E
 | `server.compression` | `compression(…)` |
 | `app.etag: true` | `etag()` |
 | `security` | `securityHeaders(…)` |
+| `app.session` | `sessions(…)` |
+| `api.openapi` | `openapi(…)` |
+| `api.docs` | `apiDocs(…)` |
+| `server.health`, `server.metrics`, `server.profile` | `health(…)`, `metrics(…)`, `profile(…)` |
+| `server.telemetry`, `server.logs`, `server.requestId` | `telemetry(…)`, `logs(…)`, `requestId(…)` |
+
+For `true` use a call with no arguments, for `false` omit the plugin, and for an options object pass the object to the factory. The old OpenAPI and docs objects defaulted to `enabled: false`. Their factories enable the feature when listed, so keep any explicit stage policy or pass `enabled: false` to preserve the previous default. If a custom plugin shares a built-in name, rename it and its rule keys.
 
 ```
 [fyrqo] `security` is the securityHeaders() plugin now (RFC 0031), and works until 1.0: write `plugins: [securityHeaders({"preset":"strict"})]` (import { securityHeaders } from 'fyrqo/plugins') and remove `security`.
@@ -201,7 +234,7 @@ Inside its own hooks, a plugin's `ctx` has its own `derive`, not the other plugi
 
 ```ts
 definePlugin({
-  name: 'health',
+  name: 'statusPage',
   routes: {
     '/_health': (ctx) => Response.json({ ok: true }), // GET (and HEAD)
     '/_health/flush': { POST: flush }, // by method

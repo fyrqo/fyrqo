@@ -1,22 +1,26 @@
 :root {
   color-scheme: light dark;
-  font-family: system-ui, sans-serif;
   line-height: 1.6;
 }
+
 body {
   margin: 0;
 }
+
 main {
-  max-width: 42rem;
-  margin: 0 auto;
+  max-inline-size: 42rem;
+  margin-inline: auto;
   padding: 2rem 1.25rem;
 }
+
 button {
   font: inherit;
+  min-block-size: 2.75rem;
   padding: 0.4rem 1rem;
-  border-radius: 0.5rem;
-  border: 0;
-  background: #ff6a00;
-  color: #fff;
   cursor: pointer;
+}
+
+button:focus-visible {
+  outline: 2px solid CanvasText;
+  outline-offset: 3px;
 }

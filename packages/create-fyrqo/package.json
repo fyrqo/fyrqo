@@ -25,7 +25,8 @@
   },
   "files": [
     "src",
-    "template"
+    "template",
+    "templates"
   ],
   "engines": {
     "bun": ">=1.4.0"

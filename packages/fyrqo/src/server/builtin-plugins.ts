@@ -1,6 +1,5 @@
 /**
- * Fyrqo's built-in plugins (`fyrqo/plugins`, RFC 0031 §1): `cors`, `rateLimit`, `cache`, `compression`, `etag` and
- * `securityHeaders`. Each is a plugin the app lists in `plugins`, with today's options of the config key it replaces.
+ * Fyrqo's built-in plugins (`fyrqo/plugins`, RFC 0031 §1). Each is a plugin the app lists in `plugins`, with today's options of the config key it replaces.
  *
  * A built-in carries options, never code: the build turns its options into the server's (both runtimes read the
  * same JSON) and adds the built-in's code to the server bundle and its Cargo feature to the Rust binary, only when it
@@ -37,7 +36,7 @@ export interface CachePluginOptions {
   cdn?: Spec.CdnOptions
 }
 
-const builtin = <N extends BuiltinPluginName, O>(name: N, options: O): BuiltinPlugin<N, O> =>
+export const builtin = <N extends BuiltinPluginName, O>(name: N, options: O): BuiltinPlugin<N, O> =>
   Object.freeze({ name, options })
 
 /**

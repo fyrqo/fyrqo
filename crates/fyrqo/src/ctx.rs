@@ -627,9 +627,12 @@ impl Ctx {
 
     /// The request body (once). Past the route's `bodyLimit`, a 413.
     pub async fn bytes(&self) -> Result<Bytes> {
+        self.bytes_while(|_| true).await
+    }
+    pub(crate) async fn bytes_while(&self, inspect: impl FnMut(&[u8]) -> bool) -> Result<Bytes> {
         let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();
         let limit = self.rules.get().and_then(|r| r.body_limit).and_then(|n| usize::try_from(n).ok());
-        body.bytes(limit).await.map_err(|e| match limit {
+        body.bytes_while(limit, inspect).await.map_err(|e| match limit {
             Some(_) if e.to_string() == crate::body::TOO_LARGE => crate::error(413, "Payload Too Large"),
             _ => Error::Other(e.to_string()),
         })
@@ -671,19 +674,7 @@ impl Ctx {
         let parts =
             crate::multipart::parts(&body, &boundary).ok_or_else(|| crate::error(400, "Invalid multipart form"))?;
         let read_at = self.platform.now_ms().floor();
-        Ok(crate::js::form_fields(parts.into_iter().map(|part| {
-            let value = match part.filename {
-                Some(name) => Value::File(Arc::new(crate::js::File {
-                    name,
-                    // As the File constructor keeps a type: in lower case; a part without one is text.
-                    content_type: part.content_type.map_or_else(|| "text/plain".into(), |t| t.to_ascii_lowercase()),
-                    last_modified: read_at,
-                    bytes: part.content,
-                })),
-                None => Value::str(String::from_utf8_lossy(&part.content)),
-            };
-            (part.name, value)
-        })))
+        Ok(crate::js::form_fields(parts.into_iter().map(|part| part.field(read_at))))
     }
     /// As a JS object, for compiled TS (`{ params, url, locals, ... }`).
     pub fn to_value(&self) -> Value {

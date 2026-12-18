@@ -34,6 +34,15 @@ export interface Suite {
 
 const here = resolve(import.meta.dir, '..')
 
+function installDependencies(root: string) {
+  const r = Bun.spawnSync(['bun', 'install', '--frozen-lockfile'], {
+    cwd: root,
+    stdout: 'ignore',
+    stderr: 'inherit',
+  })
+  if (r.exitCode !== 0) throw new Error('bun install in the base failed')
+}
+
 export const SUITES: Record<string, Suite> = {
   reactivity: {
     title: 'Reactivity',
@@ -62,14 +71,26 @@ export const SUITES: Record<string, Suite> = {
       'br',
       ...(first ? [] : ['--no-build']),
     ],
-    prepare: (root) => {
-      const r = Bun.spawnSync(['bun', 'install', '--frozen-lockfile'], {
-        cwd: root,
-        stdout: 'ignore',
-        stderr: 'inherit',
-      })
-      if (r.exitCode !== 0) throw new Error('bun install in the base failed')
-    },
+    prepare: installDependencies,
+  },
+  capacity: {
+    title: 'Server capacity (examples/basic)',
+    fail: 0.15,
+    reportOnly: (name) => !name.endsWith(': ms per request'),
+    command: (root, first) => [
+      'bun',
+      join(here, 'scripts', 'bench.ts'),
+      '--root',
+      root,
+      '--capacity',
+      '--json',
+      '--seconds',
+      '2',
+      '--connections',
+      '12',
+      ...(first ? [] : ['--no-build']),
+    ],
+    prepare: installDependencies,
   },
 }
 
@@ -155,6 +176,8 @@ async function measure(command: string[]): Promise<Record<string, number>> {
   const results: Record<string, number> = {}
   if (parsed && typeof parsed === 'object')
     for (const [name, v] of Object.entries(parsed)) if (typeof v === 'number') results[name] = v
+  if (!Object.keys(results).length || Object.values(results).some((x) => !Number.isFinite(x)))
+    throw new Error('The benchmark returned no usable measurements')
   return results
 }
 
@@ -168,7 +191,9 @@ if (import.meta.main) {
   const name = option('suite') ?? 'reactivity'
   const suite = SUITES[name]
   if (!suite) throw new Error(`no suite "${name}": ${Object.keys(SUITES).join(', ')}`)
-  const rounds = Number(option('rounds') ?? (name === 'server' ? 3 : 5))
+  const rounds = Number(option('rounds') ?? (name === 'reactivity' ? 5 : 3))
+  if (!Number.isSafeInteger(rounds) || rounds < 1)
+    throw new Error('Use a positive integer for --rounds')
   const dir = join(here, '.bench', 'base')
   const git = (...args: string[]): void => {
     const r = Bun.spawnSync(['git', ...args], { cwd: here, stdout: 'inherit', stderr: 'inherit' })
@@ -205,7 +230,12 @@ if (import.meta.main) {
       await run(rounds, rounds * 2)
       rows = compare(head, base, suite)
     }
-    const out = `### ${suite.title} against \`${ref}\`\n\n${table(rows, ref)}\n\nLower is better. Fails over ${suite.fail * 100}% worse${suite.reportOnly ? ' (but for the measures only reported)' : ''}; reported over ${REPORT * 100}%.\n`
+    const out =
+      name === 'capacity'
+        ? capacityTable(rows, ref)
+        : `### ${suite.title} against \`${ref}\`\n\n${table(rows, ref)}\n\nLower is better. Fails over ${suite.fail * 100}% worse${suite.reportOnly ? ' (but for the measures only reported)' : ''}; reported over ${REPORT * 100}%.\n`
+    if (name === 'capacity' && argv.includes('--record'))
+      appendFileSync(join(here, 'benchmarks/README.md'), `\n${out}`)
     console.log(out)
     const summary = process.env.GITHUB_STEP_SUMMARY
     if (summary) appendFileSync(summary, out)
@@ -213,4 +243,29 @@ if (import.meta.main) {
   } finally {
     git('worktree', 'remove', '--force', dir)
   }
+}
+
+/** The release comparison is in successful requests per second. Latency includes only successful replies. */
+export function capacityTable(rows: readonly Row[], ref: string): string {
+  const index = new Map(rows.map((row) => [row.name, row]))
+  const rate = (v: number | undefined) => (v ? String(Math.round(1000 / v)) : '–')
+  const table = [
+    `### Server capacity against \`${ref}\``,
+    '',
+    '| Server / workers / route | Release req/s | PR req/s | Normal p99 ms | Load req/s | Load p99 ms | 503s | CPU % | RSS MiB | Growth MiB | Check |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+  ]
+  for (const row of rows) {
+    if (!row.name.endsWith(': ms per request')) continue
+    const label = row.name.slice(0, -': ms per request'.length)
+    const stat = (s: string) => index.get(`${label}: ${s}`)?.head
+    const show = (s: string, places = 0) => stat(s)?.toFixed(places) ?? '–'
+    table.push(
+      `| ${label} | ${rate(row.base)} | ${rate(row.head)} | ${show('normal p99 ms')} | ${rate(stat('load ms per request'))} | ${show('load p99 ms')} | ${show('load 503')} | ${show('load CPU %', 1)} | ${show('load RSS MiB', 1)} | ${show('load RSS growth MiB', 1)} | ${row.verdict} |`,
+    )
+  }
+  return (
+    table.join('\n') +
+    '\n\nMedians, 12 normal and 144 load connections. A 15% increase in time per successful request at normal load fails. CPU and memory include child workers. Each 503 must supply Retry-After. See benchmarks/README.md for the bounds.\n'
+  )
 }

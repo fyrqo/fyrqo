@@ -33,7 +33,7 @@ export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/store.rs:WARNED': keys(
     'Development only: the `app` stores warned about once, by id (as `store/store.ts:warned`).',
   ),
-  'config/paths.ts:compiled': keys(
+  'config/selection.ts:compiled': keys(
     'One regex per path pattern the config and the app write (headers, rateLimit, route lists, a store’s routes); never a request’s path.',
   ),
   'core/reactive.ts:queue': emptied('The effects a batch scheduled, run and dropped when it ends.'),

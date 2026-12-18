@@ -15,6 +15,7 @@
  *   i18n-switch: what `setLocale()` loads on first use (the in-place swap); core and dom's morph excluded
  *   preference:  `preference()` from fyrqo/store; core excluded
  *   client:      `createClient` from fyrqo/client, as an island calling the API loads it
+ *   client-data: createDataClient, including multipart uploads, cursor pages and JSON events
  *   client-retry: `createClient` with `backoff()`, the retry policy only apps that retry load
  *   client-auth: `createClient` with `credentials()`, what only apps whose calls carry credentials load
  */
@@ -174,6 +175,8 @@ export const BUDGETS = {
   // 1.3 KB until operations that declare `security` (RFC 0019 step 9): the `auth` hook's two calls and the one
   // try again after a 401 are in `createClient` (+77 B, 1,386 B); `credentials()` is its own module.
   client: 1.36 * 1024,
+  // Opt-in file uploads, cursor pagination and incremental JSON events (RFC 0019).
+  'client-data': 2.05 * 1024,
   // `backoff()`: exponential backoff with full jitter, idempotent methods, `Retry-After` (+387 B, 1,704 B). 1.67 KB
   // until the `auth` hook (+77 B, 1,768 B). 1.73 KB until the rebase onto stores across instances (#160): the same
   // code compresses 5 B worse with main's changes around it (1,773 B). 1.74 KB until the API reference page (RFC
@@ -293,6 +296,7 @@ export async function measureSizes(): Promise<Size[]> {
         /\/link\.ts$/,
       ),
       await measure('preference', `export { preference } from ${q('#store')}`, ['#core']),
+      await measure('client-data', `export { createDataClient } from ${q('#openapi/client')}`),
       await measure('client', `export { createClient } from ${q('#openapi/client')}`),
       await measure(
         'client-retry',

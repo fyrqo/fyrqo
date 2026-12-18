@@ -224,7 +224,7 @@ export async function serveBun(
     files: bunFiles,
     host: 'bun',
     memory: bunMemory,
-    profiler: bunProfiler,
+    profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
     cpu: role.cpu,
     cores: role.cores,
   })

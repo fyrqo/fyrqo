@@ -14,13 +14,17 @@ Commands:
   jobs      List the jobs [--service name] of the last build and their next runs; jobs failed, jobs retry <id>,
             jobs send <name> [json]: the dead letters and the queue of the database driver
   add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or what a feature needs:
-            images, icons, og, cloudflare, tauri (each runs the install command its docs give)
+            images, icons, og, cloudflare, tauri. Use --npm for a package with a feature name.
+            api, contracts, service <name>, adapter <name>, i18n, pwa, api-docs, store <name>, channel <name>,
+            sessions, prismora [--dry-run] [--service name] [--no-install]
   check     Check project conventions and list islands without bundling (--json for tools)
   mcp       Serve the installed guide and project tools over stdio
   doctor    Check the project's setup (versions, config, generated types, secrets in git) and say how to fix it
   info      Versions and effective targets for a bug report (--json for tools)
   sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings,
             clients: fetches each client's OpenAPI document and keeps a copy, which builds read)
+            --workspace emits shared contract types then syncs each app in package.json workspaces
+  api verify <url> --contracts <package-or-file>  Check a deployed API against local contracts
   api diff <old> <new>  Changes between two OpenAPI documents (files or URLs), breaking or not;
             --fail-on breaking exits 1 on a breaking one (CI), --json prints them as JSON
   i18n <extract|status|check|add|prune>  Translation catalogs: update from the code, coverage,

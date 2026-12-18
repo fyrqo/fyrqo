@@ -1,3 +1,4 @@
+import { openapi } from 'fyrqo/plugins'
 import { defineService } from 'fyrqo/server'
 import { stamp } from '../../src/lib/stamp.ts'
 
@@ -6,7 +7,6 @@ import { stamp } from '../../src/lib/stamp.ts'
  * crate (the plugin's Rust half) is `./crate`, from this file as its other folders are.
  */
 export default defineService({
-  plugins: [stamp({ service: 'search' })],
+  plugins: [stamp({ service: 'search' }), openapi({ info: { title: 'Search', version: '1.0.0' } })],
   backend: { crate: './crate' },
-  api: { openapi: { enabled: true, info: { title: 'Search', version: '1.0.0' } } },
 })

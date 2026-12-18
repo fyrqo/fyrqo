@@ -90,7 +90,7 @@ import {
   runBefore,
   withPluginValues,
 } from '#router'
-import { bindCodecs, type Codec, codecsOf } from '#router/codecs'
+import { answerFor, bindCodecs, bodies, buffered, type Codec, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation, RouteCss } from '#spec'
 import { installStoreSync } from '#store/sync'
@@ -118,7 +118,7 @@ import {
   seoTags,
   translateHead,
 } from './i18n.ts'
-import { idempotently } from './idempotency.ts'
+import { idempotencyCode } from './idempotency.ts'
 import { ANY_ROUTE, type ReportTarget, type SecurityReporter } from './inventory.ts'
 import { type AppJobs, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
@@ -142,14 +142,7 @@ import {
   SWAP_SCRIPT,
 } from './runtime.ts'
 import { securityCode } from './security.ts'
-import {
-  type LoadedSession,
-  noSession,
-  requestSession,
-  type SessionSettings,
-  sessionConfig,
-  sessionStoreOf,
-} from './session.ts'
+import { type LoadedSession, noSession, type SessionSettings, sessionsCode } from './session.ts'
 import { isUpgrade } from './upgrade.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
@@ -397,16 +390,6 @@ export function redirect(
   return new Response(null, { status, headers: { location } })
 }
 
-/** Responses whose whole body the handler holds, so it can tag them for conditional requests. */
-/** The bodies of buffered responses: what an ETag is computed over. */
-const bodies = new WeakMap<Response, string | Uint8Array>()
-
-function buffered(body: string | Uint8Array<ArrayBuffer>, init: ResponseInit): Response {
-  const response = new Response(body, init)
-  bodies.set(response, body)
-  return response
-}
-
 /**
  * A `Response` that remembers the type of its JSON body, for the typed API client
  * (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). Types only.
@@ -581,12 +564,8 @@ function documentStart(
   for (const l of head.links ?? []) h += tag('link', l)
   if (extras) h += extras.seo
   const css = app.manifest.css
-  let style = o.viewTransitions === false ? '' : '@view-transition{navigation:auto}'
-  if (islands.length > 0 || nav || streaming) style += 'fyrqo-island{display:contents}'
-  if (nav) style += 'fyrqo-outlet{display:contents}'
-  if (streaming) style += 'fyrqo-suspense{display:contents}'
-  if (css && 'inline' in css) style += css.inline
-  if (style) h += `<style>${style.replace(/<\/style/gi, '<\\/style')}</style>`
+  const style = layoutStyle(app.manifest, o, nav !== null, islands.length > 0, streaming)
+  if (style) h += `<style>${style}</style>`
   for (const href of [...(app.manifest.fonts ?? []), ...(own?.fonts ?? [])])
     h += tag('link', { rel: 'preload', href, as: 'font', type: 'font/woff2', crossorigin: '' })
   if (css && 'href' in css)
@@ -628,6 +607,38 @@ function documentStart(
   if (o.head) h += withNonce(o.head, nonce)
   const html = extras ? extras.html : ` lang="${escapeHtml(o.lang ?? LANG)}"`
   return `<!doctype html><html${html}><head>${h}</head><body>${streaming ? withNonce(SWAP_SCRIPT, nonce) : ''}`
+}
+
+// The renderer and CSP generator must agree byte for byte, including the HTML end-tag escape.
+function layoutStyle(
+  manifest: ClientManifest,
+  o: AppOptions,
+  nav: boolean,
+  islands: boolean,
+  streaming: boolean,
+): string {
+  const css = manifest.css
+  let style = o.viewTransitions === false ? '' : '@view-transition{navigation:auto}'
+  if (islands || nav || streaming) style += 'fyrqo-island{display:contents}'
+  if (nav) style += 'fyrqo-outlet{display:contents}'
+  if (streaming) style += 'fyrqo-suspense{display:contents}'
+  if (css && 'inline' in css) style += css.inline
+  return style.replace(/<\/style/gi, '<\\/style')
+}
+
+/** All possible layout sheets for this build, independent of route count and request data. */
+export function inlineStyleBodies(
+  manifest: ClientManifest,
+  options: AppOptions,
+  streaming: boolean,
+): string[] {
+  const nav = clientNavigation(options) !== null
+  const sheet = (islands: boolean, stream: boolean) =>
+    layoutStyle(manifest, options, nav, islands, stream)
+  const bodies = new Set([sheet(false, false), sheet(true, false)])
+  if (streaming) bodies.add(sheet(true, true))
+  bodies.delete('')
+  return [...bodies]
 }
 
 /** The client navigation settings, or `null` in document mode. */
@@ -692,6 +703,20 @@ function sessionId(ctx: RequestContext): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/** A retry is scoped to the route and visitor. The route may override the plugin's retention. */
+function runOnce(
+  retry: ReturnType<typeof idempotencyCode> | undefined,
+  ctx: RequestContext,
+  routeId: string,
+  setting: import('#router').EndpointModule['idempotent'],
+  run: () => Promise<Response>,
+): Promise<Response> {
+  if (!setting) return run()
+  if (!retry) throw missingBuiltin('idempotency', 'idempotent')
+  const visitor = sessionId(ctx) ?? clientAddress(ctx.request, ctx.platform) ?? ''
+  return retry(ctx, `${routeId}:${visitor}`, setting, run)
 }
 
 /** `ctx` without its nonce. */
@@ -935,6 +960,8 @@ export function createHandler(app: App): Handler {
       cache: cdnCode,
       etag: etagCode,
       securityHeaders: securityCode,
+      sessions: sessionsCode,
+      idempotency: idempotencyCode,
       ...app.builtins,
     },
   })
@@ -1069,10 +1096,12 @@ export function createAppHandler(app: App): Handler {
     },
     dev,
   })
-  const sessions = app.options?.session ? sessionConfig(app.options.session, dev) : undefined
+  const sessions = app.options?.session
+    ? code.sessions?.config(app.options.session, dev)
+    : undefined
   // `ctx.kv` is made on first use (a driver of the app's may need the host's bindings), so sessions reach it lazily.
   const sessionStore = sessions
-    ? sessionStoreOf(
+    ? code.sessions?.store(
         sessions,
         deferredKv(() => data.kv),
       )
@@ -1080,6 +1109,7 @@ export function createAppHandler(app: App): Handler {
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
+  const retry = code.idempotency?.(apiOptions, code.idempotencyTtl)
   /** `app.trailingSlash`: where `/about/` and `/about` lead. */
   const slashes = app.options?.trailingSlash ?? TRAILING_SLASH
   /** `app.csrf`: refuse form posts from other sites (on unless `false`). */
@@ -1635,7 +1665,7 @@ export function createAppHandler(app: App): Handler {
       waitUntil(platform, run)
     }
     const reading = sessions
-      ? requestSession(
+      ? code.sessions?.read(
           (name) => cookieNamed(cookieHeader, name),
           sessions,
           platform,
@@ -1943,17 +1973,8 @@ export function createAppHandler(app: App): Handler {
             ? await timed(request, 'hooks', () => runBefore(before, ctx))
             : undefined
         if (early) return answer(withHeaders(early, headers))
-        /** `export const idempotent`: a repeated `Idempotency-Key` gets the first answer. */
-        const once = (run: () => Promise<Response>): Promise<Response> =>
-          leaf?.idempotent
-            ? idempotently(
-                request,
-                ctx.kv,
-                `${route.id}:${sessionId(ctx) ?? clientAddress(request, ctx.platform) ?? ''}`,
-                leaf.idempotent,
-                run,
-              )
-            : run()
+        const once = (run: () => Promise<Response>) =>
+          runOnce(retry, ctx, route.id, leaf?.idempotent, run)
         if (route.endpoint && !wantsPage) {
           // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
           const endpoint = route.endpoint
@@ -2139,6 +2160,7 @@ function builtinCode(app: App): BuiltinCode {
     if (security) throw missing
     console.warn(`${missing.message}; it is off`)
   }
+  need('sessions', 'session', o?.session)
   need('cors', 'cors', o?.cors)
   need('rateLimit', 'rateLimit', o?.rateLimit)
   need('cache', 'cdn', o?.cdn && !o.dev, false)
@@ -2302,5 +2324,5 @@ async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<R
   const out = await timed(ctx.request, 'handler', async () => fn(ctx))
   // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
   const codecs = out instanceof Response ? undefined : codecsOf(ctx)
-  return codecs ? codecs.respond(out) : out
+  return codecs ? codecs.respond(out) : answerFor(out, ctx.request)
 }

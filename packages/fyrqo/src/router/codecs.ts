@@ -36,3 +36,32 @@ export function bindCodecs(ctx: object, codecs: RequestCodecs): void {
 
 /** The codecs bound to an endpoint's context, if the app has any. */
 export const codecsOf = (ctx: object): RequestCodecs | undefined => bound.get(ctx)
+
+// A response that depends on the request (a byte range or the next page URL). No global request state.
+type Send = (request: Request) => Response | Promise<Response>
+let senders: WeakMap<Response, Send> | undefined
+
+/** Finish a response at dispatch, once the request is known. */
+export function onRequest(response: Response, send: Send): Response {
+  senders ??= new WeakMap()
+  senders.set(response, send)
+  return response
+}
+
+/** Resolve a request-dependent answer before running after hooks. */
+export function answerFor(response: Response, request: Request): Response | Promise<Response> {
+  const send = senders?.get(response)
+  if (!send) return response
+  senders?.delete(response)
+  return send(request)
+}
+
+/** The bodies of buffered responses: what an ETag is computed over. */
+export const bodies = new WeakMap<Response, string | Uint8Array>()
+
+/** Mark a response as buffered for conditional requests on either runtime. */
+export function buffered(body: string | Uint8Array<ArrayBuffer>, init: ResponseInit): Response {
+  const response = new Response(body, init)
+  bodies.set(response, body)
+  return response
+}

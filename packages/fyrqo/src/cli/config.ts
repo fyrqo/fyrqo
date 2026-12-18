@@ -2,14 +2,14 @@ import { existsSync } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { ApiDocsOptions } from '#api-docs'
+import type { RustDriver } from '#compiler/rust'
 import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '#config'
 import * as d from '#config/all-defaults'
-import { SQLITE_PATH } from '#config/defaults'
 import { hasMethods, isRecord } from '#config/guards'
 import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
 import { isCookieName } from '#config/http'
 import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
-import type { DataOptions, DriverOptions } from '#data'
+import type { DataOptions } from '#data'
 import type { JsonSchemaConverter, OpenApiOptions, SecurityScheme, WebhookSpec } from '#openapi'
 import type { Rules } from '#router'
 import { pathRules } from '#router/rules'
@@ -28,9 +28,12 @@ import type {
 import type { DepEquivalent } from './add.ts'
 import { type OldKeyUse, withBuiltins } from './builtins.ts'
 import { resolveClients } from './clients.ts'
+import { type CreateOptions, checkCreate } from './create-options.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
+import { freshModule } from './fresh.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
+import { type DataConfig, resolveData } from './native-data.ts'
 import type { OgOptions } from './og.ts'
 import { CONFIG_FILE, checkOutDir } from './out-dir.ts'
 import { checkPlugins } from './plugins.ts'
@@ -245,7 +248,7 @@ export type ServerOptions = Omit<
   logs?:
     | boolean
     | { dev?: boolean; preview?: boolean; production?: boolean }
-    | { format?: 'json' | 'text' }
+    | { format?: 'json' | 'text'; redact?: string[] }
 }
 
 export interface FyrqoConfig {
@@ -262,10 +265,14 @@ export interface FyrqoConfig {
   server?: ServerOptions
   /** Fyrqo apps are TypeScript: which tsconfig to check and how strict it must be. */
   typescript?: TypeScriptOptions
+  /** Project setup choices used by init, add and generate. */
+  create?: CreateOptions
   /** Repository generators run by sync and dev before writing the framework declarations. */
   types?: {
     /** Each command is an executable followed by its literal arguments. */
-    generate: readonly (readonly [string, ...string[]])[]
+    generate?: readonly (readonly [string, ...string[]])[]
+    /** Participate when `fyrqo sync --workspace` visits this project. */
+    workspace?: boolean
     /** Input files watched by dev, relative to the project root. */
     inputs?: readonly string[]
   }
@@ -286,7 +293,7 @@ export interface FyrqoConfig {
   /** Building the Rust runtime (`--runtime rust`). */
   rust?: RustOptions
   /** `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). */
-  data?: DataOptions
+  data?: DataConfig
   /**
    * Background jobs and schedules (`src/jobs/<name>.ts`, RFC 0023): their folder (`dir`, in `srcDir`), the queue
    * driver (`memory`, `database` on `ctx.db`, `cloudflare-queues`) and its bounds.
@@ -384,7 +391,7 @@ export interface FyrqoConfig {
    * server's files. Default `.fyrqo`. Your tsconfig's `include` and `.gitignore` name it too.
    */
   workDir?: string
-  /** CSS at or under this many bytes is inlined into `<head>`. */
+  /** Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. */
   inlineCssLimit?: number
   /** Fonts and images referenced from CSS under this many bytes stay inline as data URLs. */
   cssAssetInlineLimit?: number
@@ -639,6 +646,8 @@ export interface ResolvedConfig {
   plugins: readonly Plugin[]
   /** Config keys a built-in plugin replaces, still set (RFC 0031 §1): `fyrqo doctor` lists them. */
   oldKeys?: readonly OldKeyUse[]
+  /** Optional default for a route that declares idempotency. */
+  idempotency?: { ttl?: number }
   backend: {
     runtime: Runtime
     routes: SpecRouteLists | undefined
@@ -647,12 +656,14 @@ export interface ResolvedConfig {
   }
   server: ServerOptions
   typescript: TypeScriptOptions
+  create?: CreateOptions
   types?: NonNullable<FyrqoConfig['types']>
   portable: boolean
   deps: { map: Record<string, DepEquivalent> }
   api: ResolvedApi
   /** `clients`, each with its `cache` file (absolute). */
   clients: Record<string, Required<ClientConfig>>
+  rustDrivers?: readonly RustDriver[]
   rust: Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string }
   app: Omit<AppOptions, 'dev'>
   /** `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. */
@@ -761,6 +772,8 @@ export function checkAdapter(adapter: Adapter | undefined, runtime: Runtime): vo
 }
 
 export interface ApiConfig {
+  /** Local OpenAPI files or installed contracts packages that the build must implement. */
+  implements?: string[]
   openapi?: {
     /** Generate the OpenAPI 3.2 document. Default `false`. */
     enabled?: Env<boolean>
@@ -849,6 +862,7 @@ export interface ClientConfig {
 }
 
 export interface ResolvedApi {
+  implements?: { files: string[]; options: OpenApiOptions }
   /** The document's options when the document or the docs page is on. */
   document: OpenApiOptions | null
   /** Serve the document at this path. */
@@ -883,8 +897,21 @@ async function resolveApi(
   )
   const security = { ...o?.security, ...api?.security }
   const enforced = enforcedApi(security, api, base)
+  const required = api?.implements?.length
+    ? {
+        implements: {
+          files: api.implements,
+          options: {
+            info: { title: '', version: '' },
+            security,
+            ...(api.defaultSecurity ? { defaultSecurity: api.defaultSecurity } : {}),
+          },
+        },
+      }
+    : {}
   if (!openapiOn && !docsOn)
     return {
+      ...required,
       document: null,
       openapiPath: null,
       output: null,
@@ -924,6 +951,7 @@ async function resolveApi(
     }
   }
   return {
+    ...required,
     document,
     openapiPath:
       openapiOn && resolveEnv(o?.serve, stage, d.OPENAPI_SERVE)
@@ -1033,31 +1061,6 @@ function resolveRust(
 function jobOptions(jobs: JobsOptions & { dir?: string }): JobsOptions {
   const { dir: _dir, ...options } = jobs
   return options
-}
-
-function resolveDataPaths(root: string, data: DataOptions): DataOptions {
-  const fix = <T extends { path?: string }>(d: T | undefined): T | undefined =>
-    d?.path && d.path !== SQLITE_PATH && !isAbsolute(d.path)
-      ? { ...d, path: join(root, d.path) }
-      : d
-  const kv = fix(data.kv)
-  const db = fix(data.db)
-  // The `fs` file store always gets an absolute folder (`.data/files` by default).
-  const files =
-    data.files?.driver === 'fs'
-      ? fix({ ...data.files, path: data.files.path ?? d.DATA_FILES_DIR })
-      : data.files
-  const each = (stores: Record<string, DriverOptions> | undefined) =>
-    stores && Object.fromEntries(Object.entries(stores).map(([n, o]) => [n, fix(o) ?? o]))
-  const kvs = each(data.kvs)
-  const dbs = each(data.dbs)
-  return {
-    ...(kv ? { kv } : {}),
-    ...(db ? { db } : {}),
-    ...(files ? { files } : {}),
-    ...(kvs ? { kvs } : {}),
-    ...(dbs ? { dbs } : {}),
-  }
 }
 
 /** `images`: every option resolved, defaults from `defaults.ts`. */
@@ -1179,7 +1182,7 @@ function appChecks(config: FyrqoConfig, file: string): void {
 async function readConfigFile(root: string): Promise<FyrqoConfig> {
   const file = join(root, CONFIG_FILE)
   if (!existsSync(file)) return {}
-  const mod = (await import(`${file}?t=${Date.now()}`)) as { default?: FyrqoConfig }
+  const mod = (await import(freshModule(file))) as { default?: FyrqoConfig }
   const config = mod.default ?? {}
   if (config.backend && 'mode' in config.backend)
     throw new Error(
@@ -1187,11 +1190,13 @@ async function readConfigFile(root: string): Promise<FyrqoConfig> {
     )
   appChecks(config, CONFIG_FILE)
   assertValid(config, configSpec, CONFIG_FILE)
+  if (config.create) checkCreate(config.create)
   if (config.types) {
-    const { generate, inputs } = config.types
+    const { generate, inputs, workspace } = config.types
     if (
-      !generate?.length ||
-      generate.some((command) => !command[0]?.trim() || command.some((arg) => arg.includes('\0')))
+      (!generate?.length &&
+        (workspace === undefined || generate !== undefined || inputs !== undefined)) ||
+      generate?.some((command) => !command[0]?.trim() || command.some((arg) => arg.includes('\0')))
     )
       throw new Error('[fyrqo] types.generate needs a non-empty command for each generator')
     if (inputs?.some((file) => !file.trim() || file.includes('\0')))
@@ -1272,6 +1277,18 @@ function checkLoading(config: FyrqoConfig): void {
   }
 }
 
+/** Validate the effective options too, including values supplied by built-in plugins. */
+function resolvePlugins(input: FyrqoConfig, root: string) {
+  const resolved = withBuiltins(input, checkPlugins(input), root)
+  const { config } = resolved
+  if (config !== input) {
+    appChecks(config, CONFIG_FILE)
+    assertValid(config, configSpec, CONFIG_FILE)
+  }
+  checkLoading(config)
+  return resolved
+}
+
 /** `config` with every default filled in; `written` is the config file as written (its `services`). */
 async function resolveConfig(
   root: string,
@@ -1280,10 +1297,7 @@ async function resolveConfig(
   input: FyrqoConfig,
   written: FyrqoConfig,
 ): Promise<ResolvedConfig> {
-  // Built-in plugins (RFC 0031 §1): their options where their old keys are, which both runtimes read.
-  const { config, plugins, oldKeys } = withBuiltins(input, checkPlugins(input))
-  if (config !== input) assertValid(config, configSpec, CONFIG_FILE)
-  checkLoading(config)
+  const { config, plugins, oldKeys, idempotency } = resolvePlugins(input, root)
   const { runtime } = resolveBackend(config.backend, overrides)
   const routes = routeLists(config.backend?.routes)
   const workspace = Object.keys(input.services ?? {}).length > 0
@@ -1305,26 +1319,30 @@ async function resolveConfig(
     : undefined
   const { app, beforePaint, beforePaintMaxBytes } = resolveApp(config)
   const api = await resolveApi(root, config.api, stage)
+  const { data, rustDrivers } = resolveData(root, config.data)
   const resolved: ResolvedConfig = {
     root,
     stage,
     adapter: config.adapter,
     plugins,
+    ...(idempotency ? { idempotency } : {}),
     ...(oldKeys.length > 0 ? { oldKeys } : {}),
     backend: { runtime, routes, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
     server: config.server ?? {},
     typescript: config.typescript ?? {},
+    ...(config.create ? { create: config.create } : {}),
     ...(written.types ? { types: written.types } : {}),
     portable: config.portable ?? d.PORTABLE,
     deps: { map: config.deps?.map ?? {} },
     api,
     clients: resolveClients(root, config.clients),
     rust: resolveRust(root, workDir, config.rust),
+    ...(rustDrivers ? { rustDrivers } : {}),
     app: {
       ...app,
       ...(routes ? { routes } : {}),
       cors,
-      ...(config.data ? { data: resolveDataPaths(root, config.data) } : {}),
+      ...(data ? { data } : {}),
       ...(config.realtime ? { realtime: config.realtime } : {}),
       ...(config.jobs ? { jobs: jobOptions(config.jobs) } : {}),
       ...(config.routes?.invalidSearch ? { invalidSearch: config.routes.invalidSearch } : {}),

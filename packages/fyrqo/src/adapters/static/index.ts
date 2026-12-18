@@ -6,7 +6,7 @@ import {
   type NativeRenderJob,
   writeHeaders,
 } from '#adapters/utils'
-import { outputFolder, renderPath } from '#adapters/utils/paths'
+import { renderPath, STATIC_OUTPUT, staticFolder } from '#adapters/utils/paths'
 import { type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { PRERENDER_HEADER } from '#config/defaults'
 import type { TrailingSlash } from '#config/paths'
@@ -174,6 +174,28 @@ async function renderFiles(
     }
 }
 
+// Resolve dynamic entries before clearing the previous site's output.
+async function staticJobs(routes: readonly RouteDef[], paths: readonly string[] = []) {
+  const jobs: { path: string; isPage: boolean; owner: string; pattern: string }[] = []
+  for (const route of routes) {
+    const dynamic = route.pattern.includes('[')
+    const owner = route.pattern
+    const isPage = route.page !== undefined
+    const mod = route.page ?? (route.endpoint?.GET ? route.endpoint : undefined)
+    if (!mod) continue
+    const entries = prerenderEntries(mod.prerender)
+    if (!dynamic) jobs.push({ path: route.pattern, isPage, owner, pattern: owner })
+    else if (entries)
+      for (const params of await entries()) {
+        const path = buildPath(route.pattern, params)
+        jobs.push({ path, isPage, pattern: owner, owner: `${owner} (${path})` })
+      }
+  }
+  for (const path of paths)
+    jobs.push({ path, isPage: true, pattern: path, owner: `paths: ${path}` })
+  return jobs
+}
+
 /** Prerenders every page (and static GET endpoints) to files that any static host can serve. */
 export function staticAdapter(options: StaticAdapterOptions = {}): {
   name: string
@@ -181,37 +203,22 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
   runtimes: ['ts', 'rust']
   build: (ctx: ContextLike) => Promise<void>
 } {
+  const output = { [STATIC_OUTPUT]: options.dir }
   return {
+    ...output,
     name: 'fyrqo/adapters/static',
     serverTarget: 'node',
     runtimes: ['ts', 'rust'],
     async build(ctx) {
       // Emptied first: it must be a folder of its own inside outDir.
-      const out = outputFolder(ctx.outDir, options.dir ?? 'static', 'static adapter')
+      const out = staticFolder(ctx.outDir, output)
       const { handler, routes, options: app } = (await import(ctx.serverEntry)) as ServerEntry
       checkStaticRules(routes, app, ctx.log)
+      const jobs = await staticJobs(routes, options.paths)
       rmSync(out, { recursive: true, force: true })
       cpSync(ctx.clientDir, out, { recursive: true })
       const i18n = app?.i18n
       const origin = options.origin ?? 'http://localhost'
-
-      const jobs: { path: string; isPage: boolean; owner: string; pattern: string }[] = []
-      for (const route of routes) {
-        const dynamic = route.pattern.includes('[')
-        const owner = route.pattern
-        const isPage = route.page !== undefined
-        const mod = route.page ?? (route.endpoint?.GET ? route.endpoint : undefined)
-        if (!mod) continue
-        const entries = prerenderEntries(mod.prerender)
-        if (!dynamic) jobs.push({ path: route.pattern, isPage, owner, pattern: owner })
-        else if (entries)
-          for (const params of await entries()) {
-            const path = buildPath(route.pattern, params)
-            jobs.push({ path, isPage, pattern: owner, owner: `${owner} (${path})` })
-          }
-      }
-      for (const path of options.paths ?? [])
-        jobs.push({ path, isPage: true, pattern: path, owner: `paths: ${path}` })
 
       // Translated: every page once per locale (RFC 0007 §6).
       const all: Job[] = jobs.flatMap((j) =>

@@ -5,8 +5,10 @@ import {
   ApiError,
   type ApiErrorOf,
   type ApiResult,
+  type ArraySchema,
   apiDts,
   type Body,
+  type BooleanSchema,
   buildUrl,
   type Client,
   type ClientOptions,
@@ -15,10 +17,13 @@ import {
   contract,
   contractMismatches,
   createClient,
+  type EnumSchema,
   type ErrorOf,
   type FromSchema,
+  file,
   type HttpMethod,
   type Infer,
+  type InferInput,
   type InferSource,
   type Issue,
   implement,
@@ -26,6 +31,9 @@ import {
   type JsonSchema,
   type JsonSchemaConverter,
   type JsonSchemaSource,
+  type LiteralSchema,
+  type NullSchema,
+  type NumberSchema,
   type ObjectOutput,
   type ObjectSchema,
   type OPENAPI_VERSION,
@@ -36,9 +44,12 @@ import {
   type Params,
   type Problem,
   type ProblemDetails,
+  paginate,
   parseSearch,
   problem,
   type Query,
+  type RawSchema,
+  type RecordSchema,
   type RequestOf,
   type ResponseData,
   type ResponseOf,
@@ -57,13 +68,17 @@ import {
   type SchemaSource,
   type SecurityScheme,
   type StandardSchemaV1,
+  type StringSchema,
   s,
   schemaGaps,
   schemaToTs,
   searchSchema,
+  stream,
   type TypedRouteHandler,
   type TypeOnly,
   type,
+  type UnionSchema,
+  type UnknownSchema,
   useJsonSchemaConverter,
   validate,
 } from 'fyrqo/openapi'
@@ -90,6 +105,17 @@ expectTypeOf<ObjectOutput<typeof User.shape>>().toEqualTypeOf<{
 expectTypeOf(s.object({ a: s.string() })).toEqualTypeOf<
   ObjectSchema<{ a: ReturnType<typeof s.string> }>
 >()
+expectTypeOf<StringSchema>().toEqualTypeOf(s.string())
+expectTypeOf<NumberSchema>().toEqualTypeOf(s.integer())
+expectTypeOf<ArraySchema<string>>().toEqualTypeOf(s.array(s.string()))
+expectTypeOf<RecordSchema<string>>().toEqualTypeOf(s.record(s.string()))
+expectTypeOf<BooleanSchema>().toEqualTypeOf(s.boolean())
+expectTypeOf<NullSchema>().toEqualTypeOf(s.null())
+expectTypeOf<UnknownSchema>().toEqualTypeOf(s.unknown())
+expectTypeOf<LiteralSchema<'ok'>>().toEqualTypeOf(s.literal('ok'))
+expectTypeOf<EnumSchema<'ok'>>().toEqualTypeOf(s.enum(['ok']))
+expectTypeOf<UnionSchema<number | string>>().toEqualTypeOf(s.union([s.string(), s.number()]))
+expectTypeOf<RawSchema<number>>().toEqualTypeOf(s.json<number>({ type: 'number' }))
 expectTypeOf<ObjectSchema<{ a: Schema<string> }>>().toExtend<Schema<{ a: string }>>()
 expectTypeOf(s.array(s.number()).parse([])).toEqualTypeOf<number[]>()
 expectTypeOf(s.union([s.literal('a'), s.literal(1)]).parse(0)).toEqualTypeOf<'a' | 1>()
@@ -101,6 +127,26 @@ s.object({ id: 'string' })
 s.string().example(1)
 
 // Schema: an abstract class every s.* extends; a Standard Schema too.
+// Standard Schema allows explicit undefined on optional fields, including under exactOptionalPropertyTypes.
+type External = {
+  '~standard': {
+    version: 1
+    vendor: string
+    types?: { input: string; output: number } | undefined
+    validate: (
+      v: unknown,
+    ) => { value: number } | { issues: { message: string; path?: string[] | undefined }[] }
+  }
+}
+expectTypeOf<External>().toExtend<StandardSchemaV1<string, number>>()
+expectTypeOf<InferSource<External>>().toEqualTypeOf<number>()
+expectTypeOf<InferInput<External>>().toEqualTypeOf<string>()
+type Described = External & { description?: string }
+expectTypeOf<ResponseTypes<{ 200: Described; 201: { schema: Described } }>>().toEqualTypeOf<{
+  200: number
+  201: number
+}>()
+
 expectTypeOf<Schema<string>>().toExtend<StandardSchemaV1<string>>()
 expectTypeOf<Schema<string>['parse']>().toEqualTypeOf<(value: unknown) => string>()
 expectTypeOf<Schema<string>['toJsonSchema']>().returns.toEqualTypeOf<JsonSchema>()
@@ -229,6 +275,11 @@ expectTypeOf(checkResponse).toEqualTypeOf<
 >()
 
 // The document and its generated types.
+expectTypeOf(
+  openapiDocument([contract({ method: 'GET', path: '/items', responses: { 200: s.string() } })], {
+    info: { title: 'items', version: '1' },
+  }),
+).toEqualTypeOf<Record<string, unknown>>()
 expectTypeOf<typeof OPENAPI_VERSION>().toEqualTypeOf<'3.2.1'>()
 expectTypeOf(openapiPath).toEqualTypeOf<(pattern: string) => string>()
 expectTypeOf(openapiDocument).toExtend<
@@ -291,3 +342,13 @@ expectTypeOf<ApiErrorOf<typeof getPost>>().toExtend<ApiError>()
 expectTypeOf(ApiError).constructorParameters.toEqualTypeOf<
   [status: number, problem: unknown, response: Response]
 >()
+
+expectTypeOf(file(new Blob(), { range: true })).toEqualTypeOf<Response>()
+expectTypeOf(paginate({ items: [42], cursor: null, limit: 1 })).toExtend<Response>()
+expectTypeOf(stream([{ id: 1 }])).toExtend<Response>()
+expectTypeOf(s.file().parse(new File([], 'note'))).toEqualTypeOf<File>()
+expectTypeOf<Infer<ReturnType<typeof s.page<number>>>>().toEqualTypeOf<{
+  items: number[]
+  next: string | null
+}>()
+expectTypeOf<Infer<ReturnType<typeof s.stream<string>>>>().toEqualTypeOf<AsyncIterable<string>>()

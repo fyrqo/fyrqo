@@ -50,126 +50,8 @@ fn extension(path: &str) -> String {
     path[slash..].rfind('.').map(|i| path[slash + i..].to_ascii_lowercase()).unwrap_or_default()
 }
 
-fn radix36(mut n: u64) -> String {
-    if n == 0 {
-        return "0".into();
-    }
-    let mut out = Vec::new();
-    while n > 0 {
-        let d = u8::try_from(n % 36).unwrap_or(0);
-        out.push(if d < 10 { b'0' + d } else { b'a' + d - 10 });
-        n /= 36;
-    }
-    out.reverse();
-    String::from_utf8(out).unwrap_or_default()
-}
-
-/// `W/"size-mtime"` in base 36, exactly like `@fyrqo/serve`.
-/// RFC 9110 §13.1.5: `If-Range` holds for a strong ETag equal to this file's (a weak one never
-/// does), or for a date equal to its `Last-Modified`.
-pub fn if_range_holds(value: &str, tag: &str, mtime_ms: u64) -> bool {
-    let v = value.trim();
-    if v.starts_with("W/") {
-        return false;
-    }
-    if v.starts_with('"') {
-        return !tag.starts_with("W/") && v == tag;
-    }
-    parse_http_date(v).is_some_and(|secs| secs == mtime_ms / 1000)
-}
-
-pub fn file_etag(size: u64, mtime_ms: u64) -> String {
-    format!("W/\"{}-{}\"", radix36(size), radix36(mtime_ms))
-}
-
-/// A single `bytes=` range: `Ok(None)` = whole file, `Err(())` = 416.
-#[allow(clippy::result_unit_err)]
-pub fn parse_range(header: &str, size: u64) -> Result<Option<(u64, u64)>, ()> {
-    let Some(spec) = header.trim().strip_prefix("bytes=") else { return Ok(None) };
-    if spec.contains(',') {
-        return Ok(None);
-    }
-    let Some((a, b)) = spec.split_once('-') else { return Ok(None) };
-    let (a, b) = (a.trim(), b.trim());
-    if !a.bytes().all(|c| c.is_ascii_digit()) || !b.bytes().all(|c| c.is_ascii_digit()) {
-        return Ok(None);
-    }
-    if a.is_empty() && b.is_empty() {
-        return Ok(None);
-    }
-    if a.is_empty() {
-        let suffix = digits(b)?;
-        if suffix == 0 {
-            return Err(());
-        }
-        return Ok(Some((size.saturating_sub(suffix), size.saturating_sub(1))));
-    }
-    let start = digits(a)?;
-    let end = if b.is_empty() { size.saturating_sub(1) } else { digits(b)?.min(size.saturating_sub(1)) };
-    if start >= size || end < start {
-        return Err(());
-    }
-    Ok(Some((start, end)))
-}
-
-/// A decimal number of a Range header, saturating: a value past u64 is past any file, as in TS.
-fn digits(s: &str) -> Result<u64, ()> {
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(());
-    }
-    Ok(s.parse().unwrap_or(u64::MAX))
-}
-
-/// Parses an HTTP date (IMF-fixdate) into seconds since the epoch.
-fn parse_http_date(s: &str) -> Option<u64> {
-    let parts: Vec<&str> = s.split_whitespace().collect();
-    if parts.len() != 6 {
-        return None;
-    }
-    let day: u64 = parts[1].parse().ok().filter(|d| (1..=31).contains(d))?;
-    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        .iter()
-        .position(|m| *m == parts[2])? as u64
-        + 1;
-    // In range, so the arithmetic below cannot overflow on a hostile `If-Modified-Since`.
-    let year: i64 = parts[3].parse().ok().filter(|y| (1970..=9999).contains(y))?;
-    let hms: Vec<u64> = parts[4].split(':').filter_map(|p| p.parse().ok()).collect();
-    if hms.len() != 3 || hms[0] > 23 || hms[1] > 59 || hms[2] > 60 {
-        return None;
-    }
-    let days = days_from_civil(year, month, day);
-    Some(u64::try_from(days).ok()? * 86400 + hms[0] * 3600 + hms[1] * 60 + hms[2])
-}
-
-fn days_from_civil(y: i64, m: u64, d: u64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    #[allow(clippy::cast_possible_wrap)]
-    let (m, d) = (m as i64, d as i64);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// Formats seconds since the epoch as an HTTP date.
-pub fn http_date(secs: u64) -> String {
-    let days = i64::try_from(secs / 86400).unwrap_or(0);
-    let rem = secs % 86400;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][usize::try_from(days.rem_euclid(7)).unwrap_or(0)];
-    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        [usize::try_from(m - 1).unwrap_or(0)];
-    format!("{weekday}, {d:02} {month} {y} {:02}:{:02}:{:02} GMT", rem / 3600, rem % 3600 / 60, rem % 60)
-}
+use fyrqo::download::parse_http_date;
+pub use fyrqo::download::{file_etag, http_date, if_range_holds, parse_range};
 
 /// The route path of a prerendered page's file: `/about.html` → `/about`, `/blog/index.html` → `/blog`.
 fn page_path(file: &str, index: Option<&str>) -> String {
@@ -395,6 +277,7 @@ mod tests {
     fn helpers_match_the_ts_server() {
         assert_eq!(file_etag(10, 1000), "W/\"a-rs\"");
         assert_eq!(parse_range("bytes=-0", 10), Err(()));
+        assert_eq!(parse_range("bytes=-1", 0), Err(()));
         assert_eq!(parse_range("bytes=5-2", 10), Err(()));
         assert_eq!(parse_range("bytes=-", 10), Ok(None));
         assert_eq!(parse_range("items=0-1", 10), Ok(None));

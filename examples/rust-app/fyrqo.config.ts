@@ -10,6 +10,7 @@ export default defineConfig({
     beforePaint: ['./src/before-paint.ts'],
   },
   adapter: rustAdapter(),
+  data: { kvs: { scratch: { driver: { rust: 'rust_app_server::scratch' } } } },
   // Each page loads only its own CSS (RFC 0009): `/` the shared sheet alone, `/cart` its own inlined, `/greet/[name]`
   // its own linked (it names an image). Both runtimes write the same links (scripts/rust-parity.ts).
   css: { split: true },
@@ -27,6 +28,7 @@ export default defineConfig({
     rateLimit({ '/api/documented': { limit: 3, window: 3600, key: 'global' } }),
     cache({ cdn: { host: 'cloudflare' } }),
     securityHeaders({
+      csp: { 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"] },
       frameOptions: 'DENY',
       contentTypeOptions: 'nosniff',
       referrerPolicy: 'no-referrer',

@@ -137,10 +137,8 @@ export function planCss(
   const count = new Map<string, number>()
   for (const r of reached) for (const f of r.css) count.set(f, (count.get(f) ?? 0) + 1)
   for (const [f, n] of count) if (n / Math.max(1, reached.length) > threshold) shared.add(f)
-  const rank = (f: string): number => {
-    const i = order.indexOf(f)
-    return i < 0 ? order.length : i
-  }
+  const positions = new Map(order.map((file, index) => [file, index]))
+  const rank = (file: string) => positions.get(file) ?? order.length
   const routes = new Map<string, string[]>()
   for (const r of reached) {
     const own = r.css.filter((f) => !shared.has(f))
@@ -156,8 +154,9 @@ const OPAQUE =
 /** The selectors of a sheet's style rules (nested ones aside), each as written, minified. */
 export function selectors(css: string): Set<string> {
   const out = new Set<string>()
-  /** For each open block: whether a selector inside it is one (`@media` yes; a style rule or `@keyframes` no). */
-  const open: boolean[] = []
+  // A selector belongs to every enclosing @scope. Conditional groups keep that
+  // context. Inside style rules and opaque blocks (such as @keyframes), skip it.
+  const open: (string | null)[] = []
   let start = 0
   for (let i = 0; i < css.length; i++) {
     const c = css.charAt(i)
@@ -170,10 +169,16 @@ export function selectors(css: string): Set<string> {
       start = i + 1
     } else if (c === '{') {
       const prelude = css.slice(start, i).trim()
-      const counts = open.every(Boolean)
-      if (counts && prelude && !prelude.startsWith('@'))
-        for (const s of topLevel(prelude)) out.add(s.replace(/\s+/g, ' ').trim())
-      open.push(counts && prelude.startsWith('@') && !OPAQUE.test(prelude))
+      const scope = open.at(-1)
+      const prefix = scope ?? ''
+      if (scope === null || OPAQUE.test(prelude)) open.push(null)
+      else if (/^@scope(?=\s|\(|$)/i.test(prelude))
+        open.push(`${prefix}@scope ${prelude.slice(6).trim()} `)
+      else if (prelude.startsWith('@')) open.push(prefix)
+      else {
+        for (const s of topLevel(prelude)) out.add(prefix + s.replace(/\s+/g, ' ').trim())
+        open.push(null)
+      }
       start = i + 1
     } else if (c === '}') {
       open.pop()
@@ -219,6 +224,7 @@ export function cssConflicts(
 ): CssConflict[] {
   /** By pair of files: the conflict, or `null` when they style nothing in common. */
   const found = new Map<string, CssConflict | null>()
+  const order = new Map(plan.order.map((file, index) => [file, index]))
   for (const [pattern, own] of plan.routes) {
     const page = [...plan.shared, ...own]
     for (let i = 0; i < page.length; i++)
@@ -226,7 +232,7 @@ export function cssConflicts(
         const a = page[i] ?? ''
         const b = page[j] ?? ''
         // `a` comes first on this page: the one stylesheet had `b` first.
-        if (plan.order.indexOf(a) <= plan.order.indexOf(b)) continue
+        if ((order.get(a) ?? -1) <= (order.get(b) ?? -1)) continue
         const key = `${b}\n${a}`
         let known = found.get(key)
         if (known === undefined) {

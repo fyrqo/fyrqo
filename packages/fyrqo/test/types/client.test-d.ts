@@ -19,6 +19,8 @@ import {
   type ClientSchemas,
   type Clients,
   createClient,
+  createDataClient,
+  type DataClient,
   type ErrorHook,
   type ErrorOf,
   type ErrorStatus,
@@ -206,3 +208,27 @@ expectTypeOf<RequestOf<Post>>().toEqualTypeOf<{
 expectTypeOf<ErrorOf<Post>>().toEqualTypeOf<{ status: 404; problem: { title: string } }>()
 expectTypeOf<Extract<ApiResult<Post>, { ok: true }>['data']>().toEqualTypeOf<{ title: string }>()
 expectTypeOf<ApiErrorOf<Post>>().toExtend<ApiError>()
+
+type DataPaths = {
+  '/notes': {
+    get: { response: { items: number[]; next: string | null } }
+    post: { body: { note: File }; response: string }
+  }
+  '/events': { get: { response: AsyncIterable<number> } }
+}
+const typedData = createDataClient<DataPaths>()
+expectTypeOf(createDataClient<DataPaths>()).toEqualTypeOf<DataClient<DataPaths>>()
+expectTypeOf<DataClient<DataPaths>>().toHaveProperty('pages')
+expectTypeOf(typedData.pages('/notes')).toEqualTypeOf<
+  AsyncIterable<{ items: number[]; next: string | null }>
+>()
+expectTypeOf(typedData.post('/notes', { body: { note: new Blob() } })).toEqualTypeOf<
+  Promise<string>
+>()
+expectTypeOf(typedData.get('/events')).toEqualTypeOf<Promise<AsyncIterable<number>>>()
+// @ts-expect-error Only cursor pages can be iterated by pages().
+typedData.pages('/events')
+// @ts-expect-error A JSON-only transport cannot decode events.
+createClient<DataPaths>().get('/events')
+// @ts-expect-error A JSON-only transport cannot upload a file.
+createClient<DataPaths>().post('/notes', { body: { note: new File([], 'n') } })

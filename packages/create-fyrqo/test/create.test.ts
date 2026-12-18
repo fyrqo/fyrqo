@@ -42,9 +42,9 @@ test('crate names are valid Cargo package names', () => {
   expect(performance.now() - start).toBeLessThan(250)
 })
 
-test('the default starter keeps the template config including strict security headers', () => {
+test('the app-only starter keeps the template config including strict security headers', () => {
   const dir = mkdtempSync(join(tmpdir(), 'create-fyrqo-'))
-  scaffold({ name: 'shop', adapter: 'bun', backend: 'ts' }, dir, '0.1.0')
+  scaffold({ name: 'shop', kind: 'app', adapter: 'bun', backend: 'ts' }, dir, '0.1.0')
   const config = readFileSync(join(dir, 'fyrqo.config.ts'), 'utf8')
   expect(config).toEqual(readFileSync(join(import.meta.dir, '../template/fyrqo.config.ts'), 'utf8'))
   expect(config).toContain("securityHeaders({ preset: 'strict' })")
@@ -121,7 +121,7 @@ test('a Cloudflare app gets wrangler.jsonc, the adapter and wrangler, on either 
   expect(pkg.dependencies).toEqual({ fyrqo: '^0.1.0' })
   expect(Object.keys(pkg.devDependencies)).toContain('wrangler')
   expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe(
-    'node_modules\ndist\n.fyrqo\n.wrangler\n.dev.vars\n',
+    'node_modules\ndist\n.fyrqo\n.env*\n!.env.example\n.wrangler\n.dev.vars\n',
   )
   expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('src/worker.ts')
   // `fyrqo add cloudflare` writes the same file.
@@ -158,18 +158,28 @@ test('in a terminal, what the flags left out is asked; a flag given is not asked
     }
   }
   // Everything asked: a Rust API server deployed as the native binary, serving /api only.
-  const all = answers(['api', '2', '1', '2', '/api'])
+  const all = answers(['api', 'api', '', '', '', '', 'rust', 'rust', '', 'include', '/api'])
   expect(parseArgs(await askMissing([], all.ask))).toEqual({
     name: 'api',
+    kind: 'api',
+    layout: 'single',
+    types: 'contracts',
+    schema: 'fyrqo',
+    apiDir: 'api',
     backend: 'rust',
     adapter: 'rust',
     routes: { include: ['/api'] },
   })
-  expect(all.asked).toHaveLength(5)
+  expect(all.asked).toHaveLength(13)
   // Empty answers take the defaults.
   const none = answers([])
   expect(parseArgs(await askMissing([], none.ask))).toEqual({
     name: 'fyrqo-app',
+    kind: 'app-api',
+    layout: 'single',
+    types: 'contracts',
+    schema: 'fyrqo',
+    apiDir: 'api',
     backend: 'ts',
     adapter: 'bun',
   })

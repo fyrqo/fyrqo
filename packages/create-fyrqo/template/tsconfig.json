@@ -15,5 +15,5 @@
     "jsx": "preserve",
     "jsxImportSource": "fyrqo"
   },
-  "include": ["src", "fyrqo.config.ts", ".fyrqo/types"]
+  "include": ["src", "services", "test", "fyrqo.config.ts", ".fyrqo/types"]
 }

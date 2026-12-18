@@ -206,6 +206,9 @@ fn setting(options: &ServeOptions, name: &str) -> Option<String> {
 
 /// `telemetry` from the options and the OpenTelemetry environment variables; `Err` when it can't run.
 pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String> {
+    if !cfg!(feature = "telemetry") {
+        return Ok(None);
+    }
     let Some(o) = feature(options.telemetry.as_ref()) else { return Ok(None) };
     let text = |k: &str| o.get(k).and_then(|v| v.as_str()).map(str::to_string);
     let endpoint = setting(options, d::OTEL_ENDPOINT_ENV)
@@ -246,19 +249,19 @@ fn too_large(limit: u64) -> Response {
 
 impl Server {
     pub fn new(app: Arc<dyn Fetch>, options: ServeOptions) -> Server {
-        let id_header = match &options.request_id {
+        let id_header = match options.request_id.as_ref().filter(|_| cfg!(feature = "request-id")) {
             Some(serde_json::Value::Bool(true)) => Some(d::REQUEST_ID_HEADER.to_string()),
             Some(serde_json::Value::Object(o)) => {
                 Some(o.get("header").and_then(|v| v.as_str()).unwrap_or(d::REQUEST_ID_HEADER).to_string())
             }
             _ => None,
         };
-        let health = feature(options.health.as_ref());
+        let health = feature(options.health.as_ref().filter(|_| cfg!(feature = "health")));
         let health_path =
             health.as_ref().map(|o| o.get("path").and_then(|v| v.as_str()).unwrap_or(d::HEALTH_PATH).to_string());
         let ready_path =
             health.as_ref().map(|o| o.get("readyPath").and_then(|v| v.as_str()).unwrap_or(d::READY_PATH).to_string());
-        let metrics_option = feature(options.metrics.as_ref());
+        let metrics_option = feature(options.metrics.as_ref().filter(|_| cfg!(feature = "metrics")));
         let telemetry = match telemetry_of(&options) {
             Ok(t) => t,
             Err(e) => {
@@ -280,7 +283,7 @@ impl Server {
             let path = o.get("path").and_then(|v| v.as_str()).unwrap_or(d::METRICS_PATH).to_string();
             (path, setting(&options, d::METRICS_TOKEN_ENV))
         });
-        let profile = feature(options.profile.as_ref()).map(|o| {
+        let profile = feature(options.profile.as_ref().filter(|_| cfg!(feature = "profile"))).map(|o| {
             let token = setting(&options, d::PROFILE_TOKEN_ENV);
             let open = token.is_some() || crate::options::stage() == "dev";
             crate::profile::Profile {
@@ -298,12 +301,12 @@ impl Server {
         });
         let state = if app.has_init() { STARTING } else { READY };
         let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
-        if let Some(extra) =
-            feature(options.logs.as_ref()).and_then(|o| o.get("redact").and_then(|v| v.as_array()).cloned())
+        if let Some(extra) = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
+            .and_then(|o| o.get("redact").and_then(|v| v.as_array()).cloned())
         {
             redact.extend(extra.iter().filter_map(|v| v.as_str()).map(str::to_lowercase));
         }
-        let logs: Option<LogWriter> = feature(options.logs.as_ref()).map(|o| {
+        let logs: Option<LogWriter> = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs"))).map(|o| {
             let text = o.get("format").and_then(|v| v.as_str()) == Some("text");
             Arc::new(move |e: &LogEntry| {
                 if text {

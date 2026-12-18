@@ -130,3 +130,20 @@ export interface ServeOptions extends Omit<Spec.ServeOptions, 'compression' | 'l
   /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_ROUTES_INCLUDE: '/api' }`. */
   env?: Record<string, unknown>
 }
+
+// Adapters replace these import.meta properties in the final host bundle. An undefined flag
+// (preview, a custom server or tests) keeps that feature available for run-time configuration.
+export const HOST_FEATURES = [
+  'health',
+  'metrics',
+  'telemetry',
+  'profile',
+  'logs',
+  'requestId',
+] as const satisfies readonly (keyof ServeOptions)[]
+type HostFlags = {
+  readonly [K in (typeof HOST_FEATURES)[number] as `fyrqoHost${Capitalize<K>}`]?: boolean
+}
+declare global {
+  interface ImportMeta extends HostFlags {}
+}

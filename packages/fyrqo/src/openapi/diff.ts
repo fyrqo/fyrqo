@@ -72,6 +72,8 @@ class Differ {
   }
 
   operation(at: string, a: Json, b: Json, sharedA: Json[], sharedB: Json[]): void {
+    if (authorization(this.a, a) !== authorization(this.b, b))
+      this.add(true, at, 'credential requirements changed')
     if (a.deprecated !== true && b.deprecated === true) this.add(false, at, 'deprecated')
     this.parameters(at, this.params(this.a, a, sharedA), this.params(this.b, b, sharedB))
     this.requestBody(at, deref(this.a, a.requestBody), deref(this.b, b.requestBody))
@@ -142,9 +144,13 @@ class Differ {
   /** Bodies by media type: one the other side no longer handles breaks, a new one doesn't. */
   private content(a: Json, b: Json, dir: Direction, at: string): void {
     for (const [type, media] of Object.entries(a)) {
-      if (type in b)
-        this.schema(record(media)?.schema, record(b[type])?.schema, dir, `${at} (${type})`)
-      else this.add(true, `${at} (${type})`, 'removed')
+      if (type in b) {
+        const old = record(media),
+          next = record(b[type])
+        this.schema(old?.schema, next?.schema, dir, `${at} (${type})`)
+        if (old?.itemSchema || next?.itemSchema)
+          this.schema(old?.itemSchema, next?.itemSchema, dir, `${at} (${type} item)`)
+      } else this.add(true, `${at} (${type})`, 'removed')
     }
     for (const type of Object.keys(b))
       if (!(type in a) && Object.keys(a).length > 0) this.add(false, `${at} (${type})`, 'added')
@@ -161,6 +167,19 @@ class Differ {
       this.types(a, b, dir, at)
       this.values(a, b, dir, at)
       this.bounds(a, b, dir, at)
+      const fa = record(a['x-fyrqo-file']),
+        fb = record(b['x-fyrqo-file'])
+      if (fa || fb) {
+        this.bounds(
+          { maxLength: fa?.maxBytes },
+          { maxLength: fb?.maxBytes },
+          dir,
+          `${at} file bytes`,
+        )
+        this.values({ enum: fa?.types }, { enum: fb?.types }, dir, `${at} file types`)
+      }
+      if (a.contentSchema || b.contentSchema)
+        this.schema(a.contentSchema, b.contentSchema, dir, `${at} data`)
       this.object(a, b, dir, at)
       if ('items' in a || 'items' in b) this.schema(a.items, b.items, dir, `${at}[]`)
       for (const k of ['oneOf', 'anyOf'] as const) this.branches(a[k], b[k], dir, at, k)
@@ -352,4 +371,29 @@ export function formatChanges(changes: ApiChange[]): string {
       : `${breaking} breaking, ${changes.length - breaking} non-breaking`,
   )
   return lines.join('\n')
+}
+
+/** Order of alternatives and scopes is immaterial. A new credential location changes the wire contract. */
+function authorization(doc: Json, op: Json): string {
+  const schemes = record(record(doc.components)?.securitySchemes)
+  const alternatives = records(op.security ?? doc.security).map((group) =>
+    JSON.stringify(
+      Object.keys(group)
+        .sort()
+        .map((name) => {
+          const s = deref(doc, schemes?.[name])
+          const scopes = group[name]
+          return [
+            name,
+            Array.isArray(scopes) ? scopes.filter((v) => typeof v === 'string').sort() : [],
+            s?.type,
+            s?.scheme,
+            s?.in,
+            s?.name,
+            s?.openIdConnectUrl,
+          ]
+        }),
+    ),
+  )
+  return JSON.stringify([...new Set(alternatives)].sort())
 }

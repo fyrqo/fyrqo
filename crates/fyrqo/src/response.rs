@@ -69,3 +69,46 @@ pub fn redirect(location: &str, status: u16) -> Response {
     }
     r
 }
+
+/// An opaque-cursor page. Only the query changes. A client may treat the cursor as untrusted data.
+pub fn paginate(ctx: &crate::Ctx, options: &crate::Value) -> crate::Result<Response> {
+    use crate::{Value, url};
+    let cursor = options.get("cursor");
+    let items = options.get("items");
+    let limit = options.get("limit").to_number();
+    if !matches!(&items,Value::Array(values) if (values.len() as f64)<=limit)
+        || limit.fract() != 0.
+        || !(1.0..=9_007_199_254_740_991.0).contains(&limit)
+    {
+        return Err(crate::Error::Other("Provide a positive page limit and at most that many items".into()));
+    }
+    let mut response = json(&Value::object([("items", items), ("next", cursor.clone())]));
+    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    if let Some(next) = cursor.as_str() {
+        let mut fields = url::query_pairs(ctx.url.search.trim_start_matches('?'));
+        url::set_param(&mut fields, "cursor", next);
+        url::set_param(&mut fields, "limit", &options.get("limit").to_js_string());
+        let path = ctx.url.pathname.trim_start_matches('/');
+        if let Ok(link) = HeaderValue::from_str(&format!("</{path}?{}>; rel=\"next\"", url::search_params(&fields))) {
+            response.headers_mut().insert(header::LINK, link);
+        }
+    }
+    Ok(response)
+}
+
+/// A JSON event stream over a portable iterable. Each event is encoded only when the host polls its body.
+pub fn stream(events: &crate::Value) -> crate::Result<Response> {
+    let crate::Value::Array(values) = crate::js::iterable(events)? else {
+        return Err(crate::Error::Other("Expected events".into()));
+    };
+    let stream = futures_util::stream::iter((0..values.len()).map(move |i| {
+        values[i]
+            .to_json()
+            .map(|v| bytes::Bytes::from(format!("data: {v}\n\n")))
+            .ok_or_else(|| "SSE events must be JSON values".into())
+    }));
+    let mut response = http::Response::new(Body::stream(stream));
+    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream; charset=utf-8"));
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-transform"));
+    Ok(response)
+}

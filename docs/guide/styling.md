@@ -37,11 +37,11 @@ By default every page links the same stylesheet: the whole app's CSS, cached onc
 
 - The **shared** sheet holds `src/app.css`, the CSS of the root layout, of `+error`, `+404` and `+loading` files and their layouts (they can show on any page), and every file more than `css.shared` of the routes import (`0.5` by default; `1` shares only the files above, `0` shares everything).
 - Each route gets **its own** sheet with the rest of the CSS its layouts, page and components import, in their import order. Routes with the same CSS share one file. A route with nothing of its own links only the shared sheet.
-- `inlineCssLimit` applies to each sheet: a small route sheet is inlined in that route's pages.
+- `inlineCssLimit` applies to each sheet. A small route sheet is inlined in that route's pages unless the [style policy](/docs/security#content-security-policy) requires hashes. In that case the page links its own sheet.
 - A page links the shared sheet first and its own after it, so its own rules still win over shared ones of equal specificity. Both runtimes write the same links.
 - With client navigation, the router loads the next page's sheet before it swaps the page (at most `navigation.cssTimeout`, 3 seconds by default), so a page never shows unstyled. A hovered or visible link's page has its sheet fetched ahead with the page.
 
-What can change is the order of two files that only some routes import: one stylesheet had them in one global order, and now each page has them in its own import order. When two such files style the same selector and a page now gets them the other way round, the build warns and names the pages. Import both from one shared component, or `@scope` them. `css.warnConflicts: false` turns the warning off.
+What can change is the order of two files that only some routes import: one stylesheet had them in one global order, and now each page has them in its own import order. When two such files style the same selector and a page now gets them the other way round, the build warns and names the pages. Import both from one shared component, or give them distinct `@scope` boundaries. The check compares a selector within its enclosing scopes, including inside `@media` rules. It cannot tell whether different selectors or scopes overlap at runtime. `css.warnConflicts: false` turns the warning off.
 
 The size budget (`budgets.css`) then measures what one page loads at most: the shared sheet plus the largest route sheet.
 

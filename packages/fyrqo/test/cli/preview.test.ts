@@ -10,17 +10,19 @@ const dir = mkdtempSync(join(tmpdir(), 'fyrqo-preview-'))
 writeFileSync(join(dir, 'styles.css'), `.a{color:red}${'.b{color:blue}'.repeat(200)}`)
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
+const preview = (root: string, busy: string, ...args: string[]) =>
+  Bun.spawn([process.execPath, join(import.meta.dir, '../../bin/fyrqo.ts'), 'preview', ...args], {
+    cwd: root,
+    env: { ...process.env, PORT: busy },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+
 test('multi-service preview retries actual binds even with a deployment PORT and honors strict mode', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-preview-ports-'))
   const blocker = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('busy') })
   const busy = String(blocker.port)
-  const run = (...args: string[]) =>
-    Bun.spawn([process.execPath, join(import.meta.dir, '../../bin/fyrqo.ts'), 'preview', ...args], {
-      cwd: root,
-      env: { ...process.env, PORT: busy },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
+  const run = (...args: string[]) => preview(root, busy, ...args)
   try {
     writeFileSync(
       join(root, 'fyrqo.config.ts'),
@@ -65,6 +67,61 @@ test('multi-service preview retries actual binds even with a deployment PORT and
       clearTimeout(timer)
       proc.kill()
       await proc.exited
+    }
+  } finally {
+    blocker.stop(true)
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 15000)
+
+test('preview selects the custom static output, serves Brotli and rejects an unrelated server', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-preview-static-'))
+  const source = join(import.meta.dir, '../../src/adapters/static/index.ts')
+  const blocker = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('busy') })
+  const custom = 'site/export'
+  const busy = String(blocker.port)
+  const run = () => preview(root, busy, '--port', busy)
+  try {
+    writeFileSync(
+      join(root, 'fyrqo.config.ts'),
+      `import { staticAdapter } from ${JSON.stringify(source)}
+export default { adapter: staticAdapter({ dir: '${custom}' }) }`,
+    )
+    for (const name of [custom, 'static', 'server'])
+      mkdirSync(join(root, 'dist', name), { recursive: true })
+    const style = '.custom{color:blue}'.repeat(500)
+    writeFileSync(join(root, 'dist', custom, 'styles.css'), style)
+    writeFileSync(join(root, 'dist/static/styles.css'), 'stale')
+    writeFileSync(join(root, 'dist/server/entry.js'), "throw new Error('server imported')")
+    const proc = run()
+    const timer = setTimeout(() => proc.kill(), 6000)
+    try {
+      let log = ''
+      for await (const chunk of proc.stdout) {
+        log += new TextDecoder().decode(chunk)
+        if (log.includes('http://')) break
+      }
+      const origin = log.match(/http:\/\/[^ ]+?\//)?.[0]
+      if (!origin) throw new Error(`Preview failed: ${log}`)
+      expect(new URL(origin).port).not.toBe(String(blocker.port))
+      const response = await fetch(new URL('styles.css', origin), {
+        headers: { 'accept-encoding': 'br' },
+      })
+      expect(response.headers.get('content-encoding')).toBe('br')
+      expect(await response.text()).toBe(style)
+    } finally {
+      clearTimeout(timer)
+      proc.kill()
+      await proc.exited
+    }
+    rmSync(join(root, 'dist', custom), { recursive: true })
+    const missing = run()
+    const end = setTimeout(() => missing.kill(), 5000)
+    try {
+      expect(await missing.exited).toBe(1)
+      expect(await new Response(missing.stderr).text()).toContain('No static build')
+    } finally {
+      clearTimeout(end)
     }
   } finally {
     blocker.stop(true)

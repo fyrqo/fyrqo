@@ -180,11 +180,41 @@ export function inlineScripts(html: string): string[] {
   return out
 }
 
-/** The CSP header value: the default directives changed by `directives`, `script-src` with `hashes`. */
+// A plain value applies outside dev. A per-stage object chooses where to send it.
+function cspFor(s: SecurityConfig, stage: Stage) {
+  return isPerStage(s.csp)
+    ? resolveEnv(s.csp, stage)
+    : stage === 'dev'
+      ? undefined
+      : (s.csp as boolean | CspDirectives | undefined)
+}
+
+// A style element directive takes precedence over style-src. Leave explicit denials,
+// nonce-only policies and the default (which also permits style attributes) alone.
+function styleTarget(csp: boolean | CspDirectives | undefined) {
+  if (!csp || csp === true) return
+  const key = csp['style-src-elem'] ? 'style-src-elem' : 'style-src'
+  const sources = csp[key]
+  if (
+    Array.isArray(sources) &&
+    sources.includes("'self'") &&
+    !sources.includes("'none'") &&
+    !sources.includes("'unsafe-inline'")
+  )
+    return key
+}
+
+/** Whether the selected style policy needs hashes for the framework's inline CSS. */
+export function hashesStyles(security: SecurityConfig | undefined, stage: Stage): boolean {
+  return !!styleTarget(cspFor(resolveSecurity(security), stage))
+}
+
+/** The CSP header value, including the hashes for the build's inline scripts and styles. */
 export function cspValue(
   directives: CspDirectives | true,
   hashes: readonly string[],
   frameAncestors?: string,
+  styleHashes: readonly string[] = [],
 ): string {
   const policy = new Map<string, string[]>()
   for (const line of d.CSP_DIRECTIVES) {
@@ -200,6 +230,9 @@ export function cspValue(
     }
   const script = policy.get('script-src')
   if (script) policy.set('script-src', [...new Set([...script, ...hashes])])
+  const target = styleTarget(directives)
+  if (target && styleHashes.length)
+    policy.set(target, [...new Set([...(policy.get(target) ?? []), ...styleHashes])])
   return [...policy].map(([name, sources]) => [name, ...sources].join(' ')).join('; ')
 }
 
@@ -246,6 +279,7 @@ export function securityRule(
   security: SecurityConfig | undefined,
   stage: Stage,
   hashes: readonly string[],
+  styleHashes: readonly string[] = [],
 ): Required<HeaderRule> {
   const s = resolveSecurity(security)
   const set: Record<string, string> = {}
@@ -276,16 +310,11 @@ export function securityRule(
         : Object.entries(s.permissionsPolicy)
             .map(([name, allow]) => `${name}=(${allow.join(' ')})`)
             .join(', ')
-  // A plain value applies outside dev; `{ dev, preview, production }` says where.
-  const csp = isPerStage(s.csp)
-    ? resolveEnv(s.csp, stage)
-    : stage === 'dev'
-      ? undefined
-      : (s.csp as boolean | CspDirectives | undefined)
+  const csp = cspFor(s, stage)
   if (csp) {
     const ancestors = frame === 'DENY' ? "'none'" : frame ? "'self'" : undefined
     set[s.cspReportOnly ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy'] =
-      cspValue(csp, s.cspNonce ? [...hashes, d.CSP_NONCE_SOURCE] : hashes, ancestors)
+      cspValue(csp, s.cspNonce ? [...hashes, d.CSP_NONCE_SOURCE] : hashes, ancestors, styleHashes)
   }
   return { path: '/*', set, remove: [] }
 }

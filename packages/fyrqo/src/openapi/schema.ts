@@ -4,6 +4,7 @@
  * with the same algorithm and messages as the Rust runtime.
  */
 import type { StandardSchemaV1 } from '#config/standard-schema'
+import { fileRules } from './upload.ts'
 import { type Issue, validate } from './validate.ts'
 
 export type { StandardSchemaV1 }
@@ -154,6 +155,7 @@ class NullableSchema<T> extends Schema<T | null> {
   }
 }
 
+/** A string schema with length, format and pattern checks. */
 class StringSchema<T extends string = string> extends Schema<T> {
   protected body(): JsonSchema {
     return { type: 'string' }
@@ -199,6 +201,7 @@ class StringSchema<T extends string = string> extends Schema<T> {
   }
 }
 
+/** A number schema with optional integer and range checks. */
 class NumberSchema extends Schema<number> {
   private integer = false
   protected body(): JsonSchema {
@@ -228,24 +231,28 @@ class NumberSchema extends Schema<number> {
   }
 }
 
+/** A boolean value from `s.boolean()`. */
 class BooleanSchema extends Schema<boolean> {
   protected body(): JsonSchema {
     return { type: 'boolean' }
   }
 }
 
+/** The null value, created by `s.null()`. */
 class NullSchema extends Schema<null> {
   protected body(): JsonSchema {
     return { type: 'null' }
   }
 }
 
+/** Any value without type narrowing, created by `s.unknown()`. */
 class UnknownSchema extends Schema<unknown> {
   protected body(): JsonSchema {
     return {}
   }
 }
 
+/** A single allowed primitive value, created by `s.literal(value)`. */
 class LiteralSchema<T extends string | number | boolean | null> extends Schema<T> {
   constructor(private value: T) {
     super()
@@ -255,6 +262,7 @@ class LiteralSchema<T extends string | number | boolean | null> extends Schema<T
   }
 }
 
+/** A selection of literal strings or numbers, created by `s.enum(values)`. */
 class EnumSchema<T extends string | number> extends Schema<T> {
   constructor(private values: readonly T[]) {
     super()
@@ -267,6 +275,7 @@ class EnumSchema<T extends string | number> extends Schema<T> {
   }
 }
 
+/** Array items checked by a single schema, created by `s.array(item)`. */
 class ArraySchema<T> extends Schema<T[]> {
   constructor(private items: Schema<T>) {
     super()
@@ -336,6 +345,7 @@ export class ObjectSchema<S extends Shape> extends Schema<ObjectType<S>> {
   }
 }
 
+/** An object with string keys and a schema for every value, from `s.record(value)`. */
 class RecordSchema<T> extends Schema<Record<string, T>> {
   constructor(private values: Schema<T>) {
     super()
@@ -345,12 +355,22 @@ class RecordSchema<T> extends Schema<Record<string, T>> {
   }
 }
 
+/** One of several alternative schemas, created by `s.union(options)`. */
 class UnionSchema<T> extends Schema<T> {
   constructor(private options: Schema<unknown>[]) {
     super()
   }
   protected body(emit: Emit): JsonSchema {
     return { anyOf: this.options.map(emit) }
+  }
+}
+
+class StreamSchema<T> extends Schema<AsyncIterable<T>> {
+  constructor(private event: Schema<T>) {
+    super()
+  }
+  protected body(emit: Emit): JsonSchema {
+    return { 'x-fyrqo-stream': emit(this.event) }
   }
 }
 
@@ -369,6 +389,14 @@ class RawSchema<T> extends Schema<T> {
  *   const Post = s.object({ title: s.string().min(1), tags: s.array(s.string()).optional() })
  */
 export const s = {
+  /** A multipart field. The server's body limit still applies to the entire form. */
+  file: (options: { maxBytes?: number; types?: readonly string[] } = {}): Schema<File> =>
+    new RawSchema<File>({ type: 'string', format: 'binary', 'x-fyrqo-file': fileRules(options) }),
+  /** A page of items with an opaque cursor, null at the end. */
+  page: <T>(items: Schema<T>): Schema<{ items: T[]; next: string | null }> =>
+    new ObjectSchema({ items: new ArraySchema(items), next: new StringSchema().nullable() }),
+  /** A text/event-stream response with one JSON value per message. */
+  stream: <T>(event: Schema<T>): Schema<AsyncIterable<T>> => new StreamSchema(event),
   string: (): StringSchema => new StringSchema(),
   number: (): NumberSchema => new NumberSchema(),
   integer: (): NumberSchema => new NumberSchema().int(),
@@ -387,4 +415,17 @@ export const s = {
   json: <T = unknown>(schema: JsonSchema): RawSchema<T> => new RawSchema<T>(schema),
 }
 
-export type { ArraySchema, NumberSchema, RecordSchema, StringSchema }
+// TypeScript must be able to name these when an application emits contract declarations.
+export type {
+  ArraySchema,
+  BooleanSchema,
+  EnumSchema,
+  LiteralSchema,
+  NullSchema,
+  NumberSchema,
+  RawSchema,
+  RecordSchema,
+  StringSchema,
+  UnionSchema,
+  UnknownSchema,
+}

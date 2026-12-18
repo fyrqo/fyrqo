@@ -1,6 +1,6 @@
 /**
  * The code of Fyrqo's built-in plugins on the server (RFC 0031 §1): `cors()`, `rateLimit()`, `cache()`'s CDN purge,
- * `etag()` and `securityHeaders()`. The handler holds none of it: the server entry the build writes passes in the
+ * `etag()`, `securityHeaders()`, `sessions()` and `idempotency()`. The handler holds none of it: the server entry the build writes passes in the
  * parts the app uses (`createAppHandler({ …, builtins })`), so an app without them bundles none of their code.
  * `createHandler` passes every part, for apps made by hand.
  *
@@ -22,6 +22,16 @@ export const BUILTIN_PLUGINS = [
   'compression',
   'etag',
   'securityHeaders',
+  'sessions',
+  'idempotency',
+  'openapi',
+  'apiDocs',
+  'health',
+  'metrics',
+  'profile',
+  'telemetry',
+  'logs',
+  'requestId',
 ] as const
 
 /** The name of one of Fyrqo's built-in plugins. */
@@ -33,6 +43,9 @@ export const isBuiltinName = (name: string): name is BuiltinPluginName =>
 
 /** The built-in plugins' code a handler is made with: each part only when the app uses it. */
 export interface BuiltinCode {
+  sessions?: typeof import('./session.ts').sessionsCode | undefined
+  idempotency?: typeof import('./idempotency.ts').idempotencyCode | undefined
+  idempotencyTtl?: number | undefined
   cors?: typeof corsCode | undefined
   rateLimit?: typeof rateLimitCode | undefined
   /** The CDN purge of `cache({ cdn })` (`app.cdn`). */

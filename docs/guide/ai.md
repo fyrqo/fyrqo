@@ -12,6 +12,12 @@ for setup diagnostics, route errors and the modules the compiler treats as islan
 Check reads source files without bundling. Run the project's typecheck and build as well.
 The build checks the full browser import graph and scans for private values.
 
+Before generating files, read `create` in the app config. It tells you which API folder, contracts
+package and schema provider the project uses. Run `bunx fyrqo g route '/users/[id]' --dry-run`
+to see the exact output paths. Select a service with `--service`. In a workspace, start with
+`bunx fyrqo sync --workspace` at the root. Preview [feature additions](/docs/cli#add-a-project-feature)
+with `bunx fyrqo add <feature> --dry-run`.
+
 ## Connect an assistant
 
 In a trusted app, configure an MCP stdio server named **fyrqo** with the command

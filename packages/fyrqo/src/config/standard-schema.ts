@@ -3,7 +3,7 @@
 /** A problem a schema found, and where. */
 export interface StandardIssue {
   readonly message: string
-  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>
+  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined
 }
 
 /** What `validate` gives: the parsed value, or the issues. */
@@ -17,7 +17,7 @@ export interface StandardSchemaV1<Input = unknown, Output = Input> {
     readonly version: 1
     readonly vendor: string
     readonly validate: (value: unknown) => StandardResult<Output> | Promise<StandardResult<Output>>
-    readonly types?: { readonly input: Input; readonly output: Output }
+    readonly types?: { readonly input: Input; readonly output: Output } | undefined
   }
 }
 

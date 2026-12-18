@@ -17,6 +17,27 @@ export const json = { 'content-type': 'application/json' }
 
 /** examples/basic: `/api/v1/greeting`, `/api/v2/greeting`, `/api/rules` and `/api/v1/drafts`, in order. */
 export const apiCases: Case[] = [
+  { path: '/api/transfer?q=a+b' },
+  { path: '/api/transfer?cursor=second+%2B+page' },
+  { path: '/api/transfer/events', headers: { accept: 'text/event-stream' } },
+  { path: '/api/transfer/file', headers: { range: 'bytes=1-3', 'if-range': '"v1"' } },
+  { path: '/api/transfer/file', headers: { range: 'bytes=12-' } },
+  { path: '/api/transfer/file', headers: { 'if-none-match': '"v1"' } },
+  ...[
+    { text: 'ok', type: 'text/plain' },
+    { text: 'ok', type: 'Text/Plain; charset=UTF-8' },
+    { text: 'ok', type: 'text/plainx' },
+    { text: 'this input is too big', type: 'text/plain' },
+  ].map(({ text, type }) => ({
+    path: '/api/transfer/file',
+    method: 'POST',
+    headers: { origin: 'http://localhost', 'content-type': 'multipart/form-data; boundary=b' },
+    body:
+      `--b\r\nContent-Disposition: form-data; name="note"; filename="note.txt"\r\nContent-Type: ${type}\r\n\r\n` +
+      text +
+      '\r\n--b--\r\n',
+  })),
+
   // Security (`api.securityCheck: 'enforce'`), versions and deprecation (RFC 0019): a 401 with both challenges, then each credential; the version
   // header picks the folder, a path version wins, an unknown one is the path's own 404. `Deprecation` and `Sunset`
   // on every answer of /api/v1/greeting, `Vary: Api-Version` on every endpoint's.
@@ -98,5 +119,31 @@ export const BUILTIN_HEADERS = [
   'cache-tag',
   'x-frame-options',
   'x-content-type-options',
+  'content-security-policy',
   'referrer-policy',
 ]
+
+/** Header parity at the application boundary, before host-specific compression. */
+export function headersToCompare(c: Case, compareVary: boolean): string[] {
+  return [
+    'content-type',
+    'location',
+    'cache-control',
+    'etag',
+    ...(c.path.startsWith('/api/transfer')
+      ? ['content-range', 'accept-ranges', 'last-modified', 'link']
+      : []),
+    'allow',
+    // Set by the `after` hooks of examples/basic (RFC 0019 §6).
+    'x-hooks',
+    'x-hooks-route',
+    // RFC 0019: the 401's challenges, an operation's lifecycle, and the version header's Vary.
+    'www-authenticate',
+    'deprecation',
+    'sunset',
+    // Set by the tenant plugin of examples/rust-app (RFC 0031).
+    'x-tenant',
+    ...BUILTIN_HEADERS,
+    ...(compareVary ? ['vary'] : []),
+  ]
+}

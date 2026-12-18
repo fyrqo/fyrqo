@@ -170,3 +170,15 @@ defineConfig({ types: { generate: [['bun', 'run', 'schema']], inputs: ['schema.j
 defineConfig({ types: { generate: [[]] } })
 // @ts-expect-error Shell strings are not argument arrays.
 defineConfig({ types: { generate: ['bun run schema'] } })
+
+defineConfig({
+  data: {
+    db: { driver: { rust: 'local_store::db' } },
+    kvs: { cache: { driver: { rust: 'local_store::make_cache' } }, other: { driver: 'memory' } },
+    files: { driver: { rust: 'local_store::files' } },
+  },
+})
+// @ts-expect-error native driver factories are paths, never functions
+defineConfig({ data: { db: { driver: { rust: () => null } } } })
+// @ts-expect-error a native driver has no built-in filesystem settings
+defineConfig({ data: { db: { driver: { rust: 'local_store::db' }, path: 'db.sqlite' } } })

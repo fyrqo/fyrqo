@@ -1,5 +1,7 @@
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
+import { SOURCEMAP_DIR } from '#config/defaults'
+import { STATIC_DIR } from '#config/defaults-hosts'
 import { within } from '#config/fs'
 import { type TrailingSlash, trailingSlash } from '#config/paths'
 
@@ -63,6 +65,25 @@ export function outputFolder(outDir: string, dir: string, label: string): string
     resolve(out) === resolve(outDir)
   )
     throw new Error(`[fyrqo] ${label}: dir "${dir}" must be a folder inside outDir`)
+  return out
+}
+
+// Loaded configuration can use a different copy of the package from the CLI.
+// Keep this build detail off the public adapter interface and out of serialized config.
+export const STATIC_OUTPUT = Symbol.for('fyrqo.adapter.static.output')
+
+/** The same verified folder for the static adapter and its preview. */
+export function staticFolder(outDir: string, adapter: object): string {
+  const supplied = STATIC_OUTPUT in adapter ? adapter[STATIC_OUTPUT] : undefined
+  const dir = typeof supplied === 'string' ? supplied : STATIC_DIR
+  const out = outputFolder(outDir, dir, 'static adapter')
+  const real = physicalPath(out)
+  for (const name of ['client', 'server', 'security', SOURCEMAP_DIR]) {
+    const kept = join(outDir, name)
+    const reserved = physicalPath(kept)
+    if (within(kept, out) || within(reserved, real) || within(real, reserved))
+      throw new Error(`[fyrqo] static adapter: dir "${dir}" overlaps reserved output "${name}"`)
+  }
   return out
 }
 

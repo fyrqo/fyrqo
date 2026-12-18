@@ -1,8 +1,9 @@
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import type { HeaderRule } from '#config/headers'
 import { hostPaths, overlap, pathRegex, type TrailingSlash } from '#config/paths'
+import { bundleServer } from './bundle.ts'
 import { fileRules, staticRules } from './rules.ts'
 
 export interface AdapterContext extends HeadersContext {
@@ -43,10 +44,6 @@ export function remoteRegex(pattern: string): string {
   return `^${pattern.split('**').map(segment).join('.*')}$`
 }
 
-/** Writes a wrapper entry and bundles it with the server build into one file. */
-/** Files `rust:` imports load next to the server bundle (see `fyrqo/src/crates.ts`). */
-const RUST_FILES = ['fyrqo-addon.wasm', 'fyrqo-addon.node']
-
 /** Bundles an adapter's entry (`code`, where `__SERVER_ENTRY__` is the server bundle) into `outdir` for a platform. */
 export async function bundle(
   ctx: AdapterContext,
@@ -57,27 +54,7 @@ export async function bundle(
   /** More imports to leave to the platform (`cloudflare:*` on Workers). */
   external: string[] = [],
 ): Promise<void> {
-  const entry = join(ctx.outDir, `.adapter-entry-${naming.replace(/\W/g, '_')}.js`)
-  await Bun.write(entry, code.replaceAll('__SERVER_ENTRY__', JSON.stringify(ctx.serverEntry)))
-  try {
-    // Throws (with the build logs) when bundling fails.
-    await Bun.build({
-      entrypoints: [entry],
-      outdir,
-      naming,
-      target,
-      format: 'esm',
-      minify: true,
-      // `rust:` imports: the Wasm module / Node-API addon stays a file next to the bundle.
-      external: ['*.wasm', '*.node', ...external],
-    })
-    for (const f of RUST_FILES) {
-      const from = join(dirname(ctx.serverEntry), f)
-      if (existsSync(from)) copyFileSync(from, join(outdir, f))
-    }
-  } finally {
-    await Bun.file(entry).delete()
-  }
+  return bundleServer(ctx, code, outdir, naming, target, external)
 }
 
 /** What the `_headers` file is made of. */

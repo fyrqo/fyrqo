@@ -28,7 +28,9 @@ fyrqo <command> [options]
 | `fyrqo mcp` | Run the [local assistant tools](/docs/ai) over stdio |
 | `fyrqo doctor` | Checks the project and says how to fix what it finds: a Bun too old, old `@fyrqo/*` packages, a different installed `fyrqo`, config options that don't exist, a Rust crate on another release of the `fyrqo` crate, generated types missing or older than the routes, `tsconfig.json` without them, `.env` files git would commit. Exits with 1 when something must be fixed |
 | `fyrqo info` | Prints the versions (Fyrqo, Bun, Node), the OS, the adapter, the backend and the features in use, to paste into a bug report. No secrets and no environment values |
+| `fyrqo sync --workspace` | [Generate declarations for the workspace](#workspace-types), contracts first. |
 | `fyrqo sync` | Writes generated types (`.fyrqo/types`: route ids and channels (`routes.d.ts`), CSS imports, `rust:` imports, the public environment variables the config declares (`env.d.ts`), the API client, each of `clients` from its OpenAPI document (`clients/<name>.d.ts`; it fetches a URL's and keeps a copy in `clients/<name>.json`, which builds read: see [Other services' APIs](/docs/openapi#other-services-apis)), and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`; with a crate, `.fyrqo/rust/routes.rs`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
+| `fyrqo api verify <url> --contracts <package-or-file>` | Check a deployed API against [local OpenAPI contracts](/docs/openapi#contracts-across-repositories) |
 | `fyrqo api diff <old> <new>` | Compares two OpenAPI documents (files, URLs or packages) and lists each change as breaking or not for a client of the old one. `--fail-on breaking` exits with 1 on a breaking change (a CI gate), `--json` prints the changes as JSON; 2 when a document can't be read. See [Breaking changes](/docs/openapi#breaking-changes) |
 | `fyrqo migrate typed-routes` | Rewrites `PageProps<T>`, `LayoutProps` and `RequestContext` in route files to their route ids (`PageProps<'/blog/[slug]'>`). Review the diff; the generic forms keep working |
 | `fyrqo migrate one-package` | Moves an app from the `@fyrqo/*` packages to `fyrqo` alone (0.7): rewrites imports such as `@fyrqo/adapter-node` to `fyrqo/adapters/node` in code and tsconfig, removes `@fyrqo/*` from package.json and depends on `fyrqo`. Then run your install. An import with no public path now is reported, not changed |
@@ -37,6 +39,7 @@ fyrqo <command> [options]
 | `fyrqo i18n check` | Fails on broken translations, or a locale under `--min <percent>`; `--no-fuzzy`, `--no-ai` (for CI) |
 | `fyrqo i18n add <locale>` | A new catalog, and the locale in the config; `--from <locale>` copies one |
 | `fyrqo i18n prune` | Drops obsolete messages |
+| `fyrqo add <feature>` | [Add a feature](#add-a-project-feature) in the current app or a named service. Preview with `--dry-run`. |
 | `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add <feature>` installs what a feature needs (see [below](#feature-packages)); `fyrqo add cloudflare` also sets the app up for [Cloudflare](/docs/cloudflare) |
 | `fyrqo tauri init [--service name]` | Scaffolds `src-tauri` ([Apps](/docs/apps)); `--identifier com.example.app` |
 
@@ -118,6 +121,55 @@ Define `generate-models` in your package scripts. For example, it can read a JSO
 
 During development, list individual input files in existing directories. A save reruns the sequence once across services. Exclude the files the generator writes. The build after generation includes source modules written during that pass, so their watcher events do not queue a second build. Without `inputs`, restart development or run `fyrqo sync` to regenerate. Production builds never launch these commands. Run `fyrqo sync` first in CI or check generated files into source control.
 
+## Workspace types
+
+Run `fyrqo sync --workspace` in the directory with `package.json` and its `workspaces` array
+(or `workspaces.packages`). Fyrqo resolves local member globs, including `!` exclusions, skipping
+links, hidden directories, `node_modules`, `dist` and `target`. Only use it in trusted workspaces.
+It runs the installed TypeScript compiler for packages marked `"fyrqo": { "contracts": true }`
+and then runs `fyrqo sync` for each member with `fyrqo.config.ts`, one at a time. Each package
+owns its `.fyrqo/types` folder. For an example of the exports and compiler settings, generate
+a [monorepo](/docs/project-structure#starter-layouts).
+
+Set `types: { workspace: false }` in an app to skip that app in a workspace pass. At the workspace
+root it disables the pass. You can still run an individual app's `fyrqo sync`. A contracts package
+opts in with its marker. Remove it if your own tooling manages that package's declarations.
+
+## Add a project feature
+
+```sh
+fyrqo add api --dry-run
+fyrqo add api
+fyrqo add contracts
+fyrqo add service billing
+fyrqo add sessions --service billing
+fyrqo add channel news --service billing
+```
+
+Choose one feature per command. `--dry-run` previews file paths and config additions.
+Fyrqo edits literal objects and plugin arrays using the syntax tree. Existing comments, aliases,
+plugin order and the first service on a shared dev port are preserved. A spread, computed key or
+conflicting setting can require a manual edit. No existing route or contract is overwritten.
+In a multi-service project use `--service name` for changes inside that service. Add a new service
+at the project root.
+
+| Feature | Files and settings |
+| --- | --- |
+| `api` | A sample GET endpoint at `/api/hello`, using the configured API directory and type choices when present |
+| `contracts` | Enable shared contract generation, with a status contract, handler and test. Existing endpoints stay unchanged |
+| `service <name>` | A new entry and status endpoint under `services/<name>`. On first use, keep the current app as the first service, normally `main` |
+| `i18n` | English source messages and a Spanish example catalog |
+| `pwa` | Enable the PWA build |
+| `api-docs` | Enable the OpenAPI document and API reference. Check who should have access before deployment |
+| `sessions` | Sessions and a guarded endpoint at `/private`. Follow the [session guide](/docs/sessions) to provide the secret |
+| `store <name>`, `channel <name>` | Generate a named store or realtime channel |
+| `prismora` | Add `@prismora/elements` and the theme stylesheet. Existing CSS keeps its rules. Register only the controls your feature uses |
+| `adapter <name>` | Set a deployment adapter. The Cloudflare adapter also checks Wrangler files and adds the development packages |
+
+Use `--no-install` to edit dependencies without installing them. The CLI otherwise runs `bun install`
+after new dependencies are added. Use `fyrqo add --npm <name>` for an npm package whose name
+matches a feature. Run `fyrqo sync`, `fyrqo check` and your typecheck and tests after a change.
+
 ## Generate files
 
 Preview the paths first. Remove `--dry-run` to write them. In a service project add `--service <name>`
@@ -132,9 +184,15 @@ fyrqo g channel chat --dry-run
 ```
 
 - `page`, `layout`, `server`, `error` and `404` write one route file under `routesDir`.
-- `route` writes a server endpoint. When the source directory contains a `contracts` folder, it also
-  creates a contract under that folder and a Bun test next to the endpoint. Use `server` for a plain
-  handler or `contract` to generate just the contract for a path.
+- `route` uses `create.types`, `create.schema` and `create.apiDir`. An existing API directory prefix
+  in the path is used once. A contract-based route also gets a Bun test. Use `server` to write one
+  plain handler at the exact supplied path, or `contract` for just the contract.
+- `create.contractsDir` selects a folder relative to `srcDir`. Alternatively, set
+  `create.contractsPackage` to the name of a unique contracts member in the same workspace.
+  The generator writes contracts under that member's `src`. A service uses the directory of its start file.
+  With no type preference, a local contracts directory or contracts package selects contracts.
+  A configured schema alone selects route-local schemas. Otherwise you get a plain handler.
+  These options affect new files only.
 - `--methods` defaults to GET. Use a comma-separated list of GET, POST, PUT, PATCH and DELETE.
   A plain endpoint also accepts OPTIONS.
 - `island`, `store` and `channel` take a name starting with a letter, followed by letters, digits or
@@ -176,7 +234,7 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
 
 The watcher groups file notifications from a single save. If you save again during a rebuild, the next build picks up those changes together. The dev server releases
-generated modules from Bun's cache after each attempt. It discards failed builds and continues serving the last successful page.
+discarded builds from Bun's module cache. It discards failed builds and continues serving the last successful page.
 The previous generation remains available for outstanding asset requests. The live server keeps its
 manifest in memory and skips writing deployment files. On server-only edits, unchanged browser bundles
 share storage between generations when the filesystem supports hard links and no plugin writes files. Edits to known CSS files
@@ -187,6 +245,14 @@ linked and inline styles use the page response.
 Development serves public files directly. For an edit confined to known TypeScript inputs, the live server can reuse the island loader, stylesheets and extracted assets. The build compares the ordered CSS imports before reusing styles. CSS transpilation and file-writing plugins disable stylesheet reuse. The watcher follows local images and fonts referenced by CSS, including files in linked folders. When only a stylesheet uses an image or font, editing that asset can swap the sheet without running page loaders. Assets also imported by code still trigger a full rebuild. Each service reuses unchanged JSX transforms from its previous
 server and browser builds separately. A change to the source or compiler options, including public environment
 values, invalidates that transform. Modules with translation enabled are compiled against the current catalog.
+On Bun and Node targets the dev server splits the request handler from page, endpoint and layout modules.
+Even a single page can reuse the handler code on an edit. Each service resolves new
+imports on every rebuild and reuses unchanged modules between code edits. Keep request data on the request.
+A module-level value can outlive the edit of another route. When a server edit affects only known page trees,
+other open pages can skip the update. An edit to shared hooks, a change in CSS dependencies, a config reload,
+translation, or recovery from a failed build can require a wider update. Generation and portability checks
+still run as configured. Production bundling is unchanged.
+
 For local server builds, Fyrqo inspects the first import graph. Installed JavaScript packages that only
 reach installed JavaScript and JSON can stay loaded in Bun between edits. Packages that import styles,
 images, JSX or linked source still go through the build plugins. Restart dev after installing a dependency.
@@ -226,8 +292,41 @@ bun create fyrqo my-api --backend rust        # compiled to Rust, with a server/
 bun create fyrqo my-api --include /api        # serves /api and what is under it (backend.routes)
 ```
 
-In a terminal, `bun create fyrqo` asks for what the flags leave out: the name, TypeScript or Rust, where it
-deploys, and which routes the app serves (all, only some, or all but some). `--yes`, or no terminal (CI), takes the
-defaults: TypeScript, the Bun server, every route.
+See [Quick start](/docs/quick-start#choose-the-starter) for the questions and defaults. To use
+saved answers, put them in a JSON file and supply `--preset ./starter.json --yes`.
 
-The template contains a layout, a home page with a counter island, a stylesheet, a favicon, `fyrqo.config.ts`, a strict `tsconfig.json`, `.gitignore`, and an `AGENTS.md` (with a `CLAUDE.md` that imports it) that tells AI coding assistants how to write Fyrqo code for this app.
+```json
+{
+  "kind": "app-api",
+  "layout": "single",
+  "types": "contracts",
+  "schema": "zod",
+  "apiDir": "rpc",
+  "adapter": "node",
+  "with": ["sessions", "i18n"],
+  "git": false,
+  "install": false
+}
+```
+
+Flags take precedence. `--kind`, `--layout`, `--types`, `--schema`, `--api-dir`, `--backend`,
+`--adapter`, `--with`, `--include` and `--exclude` accept the same choices as the questions.
+Lists on the command line are comma-separated. An invalid combination fails before writing.
+For example, `--kind api --adapter static` cannot serve a dynamic API.
+
+```sh
+bun create fyrqo shop --preset ./starter.json --yes --adapter bun
+bun create fyrqo docs --template ./starters/docs --dry-run
+bunx fyrqo init --template internal --dry-run
+```
+
+`--template` selects a complete local folder or a credential-free HTTPS Git URL with a root
+`package.json`. The last example assumes a trusted local `fyrqo.config.ts` containing
+`create: { templates: { internal: './starters/internal' } }`. Named templates also appear in
+interactive `init`. Paths in presets resolve from the preset, names in config from the project root.
+Use a template on its own, without the built-in starter choices.
+
+A remote preview still needs a shallow Git checkout in a temporary directory. The copier skips
+dependency and build folders, Git metadata and local environment files except `.env.example`.
+It refuses symbolic links. Review your template for secrets and scripts. A custom template or
+`fyrqo init` leaves repository setup and installation to you. `--dry-run` leaves the target untouched.

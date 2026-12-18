@@ -12,32 +12,53 @@ Fyrqo's tooling runs on [Bun](https://bun.sh) 1.4 or newer. The apps it builds r
 ```bash
 bun create fyrqo my-app
 cd my-app
-bun install
 bun run dev
 ```
 
-`bun create fyrqo` asks a few questions (TypeScript or Rust, where it deploys, which routes it serves); press Enter
-for the defaults.
-
-Open http://localhost:3977 (if that port is taken, the next free one; the terminal shows which). Edit `src/routes/+page.tsx`, and the page reloads as soon as you save.
+Open the URL printed by the dev server. It tries http://localhost:3977 first and picks a free port
+when needed. Edit `src/routes/+page.tsx` to see the page update.
 
 ## Choose the starter
 
-Use `--kind app` for pages, `--kind api` for a server with a GET endpoint at `/api/hello`,
-`--kind app-api` for both or `--kind static` for a static site. Omitting the option keeps
-the original starter. The kind chooses the files. [Route lists](/docs/api-mode) choose what a deployment serves.
-TypeScript supports `--adapter bun|node|deno|static|cloudflare|vercel|netlify|aws-lambda`.
-Use `--backend rust` with the Rust, Cloudflare or static adapter.
+Press Enter to accept each default. Use `--yes` for unattended setup. A shell without a terminal
+also takes the defaults. These are the choices for a new project.
 
-In an existing directory, preview the files first. Run the second command to add missing files.
-Existing files, including package manifests, stay untouched. Check dependencies and scripts in a retained manifest.
+| Question | Default | Other choices |
+| --- | --- | --- |
+| Folder | `fyrqo-app` | A new or empty directory |
+| Kind | `app-api` for pages and endpoints | `app` for pages, `api` for endpoints, `static` for prerendered pages |
+| Layout | `single` | `monorepo` for separate packages or `services` for multiple servers in one project |
+| API types | `contracts` for shared request and response schemas | `routes` for local schemas or `none` for plain handlers |
+| Schema | `fyrqo` with the built-in `s` helpers | `zod`, `valibot`, `arktype`, `typebox` or `none` |
+| API directory | `api`, or the service root for the services layout | A relative path such as `rpc/v2` or `none` |
+| Runtime and host | TypeScript on Bun | [Deployment targets](#pick-a-deployment-target), including compiled Rust |
+| Optional features | None | `i18n`, `pwa`, `api-docs`, `channel`, `store`, `sessions`, `prismora` |
+| Routes served | All | [Include or exclude paths](/docs/api-mode) |
+| Setup | Install dependencies and initialize Git outside an existing repository | `--no-install` and `--no-git` |
+
+The default app serves `GET` and `POST` at `/api/hello`. Try the button on `/example` to call the API.
+The example loads its client on demand. A plain API without schemas starts with a GET handler.
+Setup only asks about applicable options. For instance, a static site has no session middleware.
+
+```bash
+bun create fyrqo site --yes --kind static --with pwa
+bun create fyrqo backend --yes --kind api --types routes --schema zod --api-dir rpc/v2
+bun create fyrqo team --yes --layout monorepo
+bun create fyrqo services --yes --layout services --with api-docs
+```
+
+See [project layouts](/docs/project-structure#starter-layouts) and [presets and templates](/docs/cli#create-fyrqo).
+The starter determines which files exist. [Route lists](/docs/api-mode) choose what each deployment serves.
+
+In an existing directory, preview the files first. The second command adds missing files and keeps
+existing files, including your package manifest. Check its scripts and dependencies before installing.
 
 ```bash
 bunx fyrqo init --kind app-api --dry-run
 bunx fyrqo init --kind app-api --yes
 bun install
 bunx fyrqo generate page 'articles/[slug]'
-bunx fyrqo g server api/status
+bunx fyrqo g route '/users/[id]' --methods GET,PATCH
 ```
 
 ## Scripts
@@ -45,15 +66,19 @@ bunx fyrqo g server api/status
 | Command | What it does |
 | --- | --- |
 | `bun run dev` | Dev server with live updates and CSS swaps. |
+| `bun run typecheck` | Refresh generated declarations and typecheck the app. |
+| `bun run lint` | Lint source files and tests. |
+| `bun run test` | Run the generated tests, including in-process requests. |
 | `bun run build` | Production build: hashed assets, size report, budgets, then the adapter. |
 | `bun run preview` | Serves the production build locally. |
 
 ## Pick a deployment target
 
-The scaffolder defaults to a self-contained Bun server. For a static site:
+A TypeScript app can target `bun`, `node`, `deno`, `cloudflare`, `vercel`, `netlify` or `aws-lambda`.
+Use `--backend rust` with `rust`, `cloudflare` or `static`. To prerender a site for a static host, run
 
 ```bash
-bun create fyrqo my-site --adapter static
+bun create fyrqo my-site --kind static --yes
 ```
 
 For Cloudflare Workers, `--adapter cloudflare` ([Cloudflare](/docs/cloudflare)). Any other host is one line in `fyrqo.config.ts`: see [Deployment](/docs/deployment).

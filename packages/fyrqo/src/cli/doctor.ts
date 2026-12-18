@@ -57,6 +57,26 @@ function newest(dir: string): number {
   return t
 }
 
+function enabledFeatures(config: ResolvedConfig) {
+  const security = resolveSecurity(config.security)
+  return [
+    config.app.navigation && config.app.navigation !== 'document' ? 'client navigation' : '',
+    config.i18n ? `i18n (${config.i18n.locales.length} locales)` : '',
+    config.app.session ? `sessions (${config.app.session.store ?? 'cookie'})` : '',
+    config.app.rateLimit ? 'rate limits' : '',
+    security.preset ? `security preset ${security.preset}` : '',
+    security.csp ? 'csp' : '',
+    security.sri ? 'sri' : '',
+    config.pwa ? 'pwa' : '',
+    config.api.document ? 'OpenAPI' : '',
+    config.api.docs ? 'API docs' : '',
+    config.create?.types && config.create.types !== 'none' ? config.create.types : '',
+    config.create?.schema && config.create.schema !== 'none' ? config.create.schema : '',
+    config.og ? 'og images' : '',
+    existsSync(config.channelsDir) ? 'realtime' : '',
+  ].filter(Boolean)
+}
+
 /** Only dependency coordinates and output paths are safe to include in a bug report. */
 function inventory(config: ResolvedConfig) {
   const { root } = config
@@ -72,6 +92,7 @@ function inventory(config: ResolvedConfig) {
       config.adapter?.name ??
       (config.backend.runtime === 'rust' ? 'fyrqo/adapters/rust' : 'fyrqo/adapters/bun'),
     output: relative(root, config.outDir),
+    features: enabledFeatures(config),
     crates,
   }
 }
@@ -84,7 +105,14 @@ async function targets(config: ResolvedConfig) {
 }
 
 export async function projectInfo(root: string, version: string) {
-  return { version, services: await targets(await loadConfig(root, 'dev')) }
+  return {
+    version,
+    bun: Bun.version,
+    node: process.versions.node,
+    os: platform(),
+    arch: arch(),
+    services: await targets(await loadConfig(root, 'dev')),
+  }
 }
 
 async function checkCrates(config: ResolvedConfig, version: string, out: Finding[]) {
@@ -170,6 +198,15 @@ export async function doctor(
     })
 
   await checkCrates(config, version, out)
+  if (
+    Object.keys(config.services).length &&
+    !existsSync(join(config.workDir, 'types', 'services.d.ts'))
+  )
+    out.push({
+      level: 'warning',
+      message: 'the service types have not been generated',
+      fix: 'bunx fyrqo sync',
+    })
 
   // Generated types: missing, or older than the routes they describe.
   const types = join(config.workDir, 'types', 'routes.d.ts')
@@ -227,24 +264,13 @@ export async function info(root: string, version: string): Promise<string[]> {
     if (Object.keys(config.services).length) {
       for (const t of await targets(config)) {
         lines.push(`service ${t.name}  ${t.runtime}  ${t.adapter}  ${t.output}`)
+        lines.push(`  features   ${t.features.join(', ') || 'none'}`)
         for (const c of t.crates)
           lines.push(`  ${c.path}/Cargo.toml  fyrqo ${c.version ?? 'unversioned'}`)
       }
       return lines
     }
-    const security = resolveSecurity(config.security)
-    const features = [
-      config.app.navigation && config.app.navigation !== 'document' ? 'client navigation' : '',
-      config.i18n ? `i18n (${config.i18n.locales.length} locales)` : '',
-      config.app.session ? `sessions (${config.app.session.store ?? 'cookie'})` : '',
-      config.app.rateLimit ? 'rate limits' : '',
-      security.preset ? `security preset ${security.preset}` : '',
-      security.csp ? 'csp' : '',
-      security.sri ? 'sri' : '',
-      config.pwa ? 'pwa' : '',
-      config.og ? 'og images' : '',
-      existsSync(config.channelsDir) ? 'realtime' : '',
-    ].filter(Boolean)
+    const features = enabledFeatures(config)
     const crates = findCrates(root, config.backend.crate)
     lines.push(
       `adapter      ${config.adapter?.name ?? 'none'}`,

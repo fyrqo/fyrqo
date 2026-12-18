@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test'
-import { compare, failed, REPORT, roundOrder, SUITES, table } from './bench-compare.ts'
+import {
+  capacityTable,
+  compare,
+  failed,
+  REPORT,
+  roundOrder,
+  SUITES,
+  table,
+} from './bench-compare.ts'
 
 const suite = { fail: 0.15 }
 
@@ -59,4 +67,27 @@ test('the head and the base take turns running first, so an order effect falls o
   expect(roundOrder(1)).toEqual(['base', 'head'])
   // The confirming rounds go on alternating where the first ones stopped.
   expect(roundOrder(5)).toEqual(['base', 'head'])
+})
+
+test('capacity gates normal throughput and reports saturation separately against the last release', () => {
+  const capacity = SUITES.capacity
+  if (!capacity) throw new Error('missing suite')
+  const rows = compare(
+    {
+      'rust auto json: ms per request': [0.125],
+      'rust auto json: load ms per request': [0.33],
+      'rust auto json: load 503': [101],
+    },
+    {
+      'rust auto json: ms per request': [0.1],
+      'rust auto json: load ms per request': [0.2],
+      'rust auto json: load 503': [5],
+    },
+    capacity,
+  )
+  expect(rows.map((r) => r.verdict)).toEqual(['fails', 'worse', 'worse'])
+  const table = capacityTable(rows, 'release')
+  expect(table).toContain('rust auto json | 10000 | 8000')
+  expect(table).toContain('| 101 |')
+  expect(capacity.command('base', false)).toContain('--no-build')
 })

@@ -18,8 +18,9 @@ import {
   runAfter,
   runBefore,
 } from '#router'
-import { codecsOf } from '#router/codecs'
+import { answerFor, codecsOf } from '#router/codecs'
 import { type FormInvalid, type FormOutcome, formState } from './form.ts'
+import { multipart } from './multipart.ts'
 import { s } from './schema.ts'
 import {
   type InferInput,
@@ -28,6 +29,7 @@ import {
   resolveSchema,
   type SchemaSource,
 } from './source.ts'
+import { uploads } from './upload.ts'
 import type { Issue } from './validate.ts'
 
 export interface ResponseSpec {
@@ -44,6 +46,7 @@ export type Responses = Partial<Record<number | 'default', SchemaSource | Respon
  * anything else is a schema (a JSON Schema object may have a `description` of its own).
  */
 const isResponseSpec = (value: SchemaSource | ResponseSpec): value is ResponseSpec => {
+  if ('~standard' in value) return false
   const keys = Object.keys(value)
   return (
     'schema' in value || 'contentType' in value || (keys.length === 1 && keys[0] === 'description')
@@ -128,24 +131,21 @@ export interface RouteSpec<
 }
 
 type Ok = 200 | 201 | 202 | 203 | 204 | 206
+// A library schema can itself expose description or schema. Its validation interface takes precedence.
+type ResponseBody<T> = T extends { readonly '~standard': unknown }
+  ? InferSource<T>
+  : T extends { schema: infer S }
+    ? InferSource<S>
+    : InferSource<T>
+
 /** The body type of a spec's 2xx response, `undefined` when it names none. */
 export type OkBody<Rs> = [keyof Rs & Ok] extends [never]
   ? undefined
-  : {
-      [K in keyof Rs & Ok]: Rs[K] extends { schema: infer S }
-        ? InferSource<S>
-        : Rs[K] extends ResponseSpec
-          ? unknown
-          : InferSource<Rs[K]>
-    }[keyof Rs & Ok]
+  : { [K in keyof Rs & Ok]: ResponseBody<Rs[K]> }[keyof Rs & Ok]
 
 /** Each declared response's body, by status (`{ 200: User; 404: Problem }`). */
 export type ResponseTypes<Rs> = {
-  [K in keyof Rs]: Rs[K] extends { schema: infer S }
-    ? InferSource<S>
-    : Rs[K] extends ResponseSpec
-      ? unknown
-      : InferSource<Rs[K]>
+  [K in keyof Rs]: ResponseBody<Rs[K]>
 }
 
 /** What the typed client reads from a `route()` endpoint. Types only. */
@@ -253,12 +253,13 @@ const isForm = (type: string): boolean =>
 interface ReadBody {
   value: unknown
   strings: boolean
+  error?: Issue
   issue?: string
   /** No codec reads its type (with `codecs` in `src/hooks.ts`): the 415 to answer. */
   unsupported?: Response
 }
 
-async function readBody(ctx: RequestContext): Promise<ReadBody> {
+async function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody> {
   const request = ctx.request
   // The app's codecs first (`codecs` in src/hooks.ts); the built-in types as before.
   const coded = await codecsOf(ctx)?.read(request)
@@ -269,6 +270,10 @@ async function readBody(ctx: RequestContext): Promise<ReadBody> {
         ? { value: undefined, strings: false, issue: coded.issue }
         : { value: undefined, strings: false, unsupported: coded.unsupported }
   const type = request.headers.get('content-type') ?? ''
+  if (type.split(';', 1)[0]?.trim().toLowerCase() === 'multipart/form-data') {
+    const files = uploads(schema.json)
+    if (files) return { ...(await multipart(request, files)), strings: true }
+  }
   if (isForm(type)) {
     const form = await request.formData()
     const out: Record<string, unknown> = {}
@@ -395,11 +400,12 @@ function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read
   const { params, query, body } = sources
   const readBodyNow = (): void | Promise<void> =>
     body &&
-    readBody(ctx).then((b) => {
+    readBody(ctx, body).then((b) => {
       raw = b.value
       unsupported = b.unsupported
       if (b.unsupported) return
-      if (b.issue) issues.push({ path: '/body', message: b.issue })
+      if (b.error) issues.push(b.error)
+      else if (b.issue) issues.push({ path: '/body', message: b.issue })
       else if (b.value === undefined) {
         if (!body.optional()) issues.push({ path: '/body', message: 'Required' })
       } else return then(body.check(b.value, '/body', b.strings), into('body'))
@@ -564,6 +570,7 @@ export function validated<
     // Data rather than a `Response`, as an endpoint: written by `Accept` with the app's codecs, before `after`.
     const codecs = out instanceof Response ? undefined : codecsOf(ctx)
     if (codecs) out = await codecs.respond(out)
+    else if (out instanceof Response) out = await answerFor(out, ctx.request)
     return spec.after && out instanceof Response ? runAfter(spec.after, hooked, out) : out
   }
   const fn = (async (ctx: RequestContext) => {

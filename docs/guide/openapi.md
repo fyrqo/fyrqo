@@ -112,12 +112,50 @@ export const POST = route({ body: z.object({ title: z.string().min(1) }) }, asyn
 - **Query and form values** are strings. A library schema with JSON Schema output gets them coerced by it first
   (`?page=2` arrives as `2`), then validates them itself.
 - **Fyrqo never depends on a schema library.** For one without Standard JSON Schema, give its converter:
-  `api: { toJsonSchema: (schema) => toJsonSchema(schema) }` (Valibot's `@valibot/to-json-schema`, for example).
+  `api: { toJsonSchema: convert }`. [Narrow by vendor](https://github.com/fyrqo/fyrqo/blob/main/recipes/src/drizzle.ts) and return `undefined` for other libraries. The config and server bundle can load distinct copies of a schema.
 - **The Rust runtime** validates with JSON Schema. A build for it (or any `portable` build) fails on an input
   whose schema has none, and names it (`POST /api/items body`): give a converter, or set `portable: false` for a
   TS-only app.
-- **Built once:** each schema's JSON Schema and validator are worked out on first use and kept, so no request,
-  `parse()` or channel message rebuilds them.
+- **Production builds** compile the selected service's operation schemas into server functions for JavaScript
+  or Rust. Identical rules share code. This also works with private API docs. A rule links only to its exact
+  schema. Development, dynamic schemas and unmatched operations use the same rules through the interpreter.
+  Library validators keep their own transforms on TypeScript. No code is evaluated from a request.
+  Schema conversions for `parse()` and channels are cached on first use.
+
+### Databases and schemas from another team
+
+The [integration app](https://github.com/fyrqo/fyrqo/tree/main/recipes) exercises these alternatives against
+Fyrqo's published declaration format. Install only the library you choose. Keep ORM imports in server modules.
+For writes, select the public columns and bind their values as SQL parameters. Keep ownership and role fields
+under server control.
+
+- **Drizzle.** With the pinned 0.45 release, import `createInsertSchema` from `drizzle-zod`, `drizzle-valibot`
+  or `drizzle-typebox`. Give `createInsertSchema(table)` to `route({ body }, handler)`. For Valibot, use
+  `@valibot/to-json-schema` in the converter above. The [Zod](https://orm.drizzle.team/docs/zod),
+  [Valibot](https://orm.drizzle.team/docs/valibot) and [TypeBox](https://orm.drizzle.team/docs/typebox)
+  integrations also document the import paths for newer Drizzle releases.
+- **Prisma.** Set an explicit output in the [client generator](https://www.prisma.io/docs/orm/v7/prisma-schema/overview/generators).
+  Run `prisma generate` in `types.generate`. Import `NoteModel` with `import type` and check your database
+  result against that model. Give `route` a runtime schema for the fields callers can supply.
+- **[Kysely](https://kysely.dev/docs/getting-started) and SQL.** Use `Selectable<Table>` or a row type for
+  `ctx.db.query<Row>()`. A trusted result can use `responses: { 200: type<Row[]>() }`. This emits an empty
+  schema. Use `s.array(note)` to describe a result that clients need to inspect.
+- **External JSON Schema.** Check in a reviewed schema, or extract a self-contained schema from an OpenAPI
+  document after resolving references. Emit a literal with `as const` in a build step, as in
+  [generate.ts](https://github.com/fyrqo/fyrqo/blob/main/recipes/generate.ts). Use the export directly
+  as `body` for both inference and request validation. A plain JSON import widens the keyword types.
+
+```ts
+// fyrqo.config.ts, inside defineConfig
+types: {
+  inputs: ['schema.prisma', 'note.schema.json', 'generate.ts'],
+  generate: [['bun', 'run', 'models'], ['bun', 'generate.ts']],
+}
+```
+
+Here `models` runs `prisma generate --schema schema.prisma`. `fyrqo sync` runs the commands in order.
+`fyrqo dev` repeats them on input changes. Keep outputs out of the input list. Run sync before typechecking
+a clean checkout.
 
 ## Portable patterns
 
@@ -132,6 +170,120 @@ export const POST = route({ body: z.object({ title: z.string().min(1) }) }, asyn
 - code points: `\x41`, `\u0041`, `\u{1F600}`
 
 Lookahead and lookbehind (`(?=`, `(?!`, `(?<=`, `(?<!`), backreferences (`\1`, `\k<name>`), Unicode property escapes (`\p{L}`), `\c`, `\0`, `[\b]`, the empty classes `[]` and `[^]`, an unescaped `[` inside a class, and `&&`, `--` or `~~` in a class are outside it: `regex-lite` can't compile them. Every `pattern` in a `route()`, `search` or channel schema is checked when you build, and one outside the subset stops the build with its operation and schema path. A TS-only app (`portable: false`) keeps them: its validator is JavaScript's. `\d`, `\w` and `\b` are ASCII on both runtimes; `\s` also matches non-ASCII spaces (such as U+00A0) in JavaScript only, so spell out `[ \t\r\n]` when that matters. Likewise `.` stops at `\n` on both but at `\r` only in JavaScript.
+
+## Uploads, downloads and streams
+
+Use `createDataClient()` from `fyrqo/client` for multipart files, cursor pages or JSON events. It shares
+`createClient()`'s path types, credentials, hooks, cancellation, errors and retries. Importing only the JSON
+client leaves the extra transport code out. A route's generated types or an external OpenAPI document
+supply the payload types to the data client.
+
+### File fields
+
+```ts
+// src/routes/api/notes/+server.ts
+import { route, s } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+
+export const POST = route({
+  body: s.object({
+    note: s.file({ maxBytes: 8192, types: ['text/plain'] }),
+    revision: s.integer().min(1),
+  }),
+}, async (_ctx, { body }) => json({ revision: body.revision, text: await body.note.text() }))
+```
+
+```ts
+import { createDataClient } from 'fyrqo/client'
+
+const api = createDataClient()
+const saved = await api.post('/api/notes', {
+  body: { note: new Blob(['Draft'], { type: 'text/plain' }), revision: 1 },
+})
+```
+
+Use a flat form with one file per named file field. The client selects multipart when a field holds a
+`File` or `Blob`. Other fields must be scalars. Fetch sets the boundary. Ordinary JSON bodies still work.
+Both runtimes compare the declared media type case-insensitively, ignoring parameters such as
+`charset=utf-8`. They stop reading at the first file that exceeds its byte limit. An unexpected file, repeated file, malformed form or failed field check gives a `400`.
+The server's [`server.limits.bodyBytes` setting](/docs/config) and any route `bodyLimit` still apply, including multipart
+framing. An oversized request gives a `413`. A proxy or a body limit enforced before routing can buffer
+input earlier. Accepted file data remains available for the handler, so keep those limits bounded.
+Treat filenames and media types as user input. Choose storage names yourself and verify the contents
+before treating uploaded bytes as a particular file format.
+
+### Download ranges
+
+```ts
+import { file } from 'fyrqo/openapi'
+
+export const GET = () => file(new Response('abcdef'), {
+  range: true,
+  etag: '"revision-7"',
+  lastModified: 1767225600000,
+})
+```
+
+Return `file` from an endpoint. A single satisfiable GET range returns `206` with `Content-Range`, an
+unsatisfiable one `416`. A HEAD request describes the entire file. A matching conditional GET can return
+`304`. `If-Range` needs the current strong tag or the exact modification date. The helper preserves existing
+validators and derives a weak ETag when needed. Provide `lastModified` in Unix milliseconds when the time
+is known. A `File` supplies its own. Responses already encoded or outside `200` pass through.
+
+A TypeScript endpoint can also pass a `Blob` or `File` directly. For large response streams supply
+`Content-Length` and an ETag or modification time to avoid buffering. A byte window on a stream skips the
+prefix and cancels after the requested end. A blob slices directly. Use a bounded `new Response(...)` for
+portable code.
+
+### Cursor pages
+
+```ts
+import { paginate, route, s } from 'fyrqo/openapi'
+
+export const GET = route({
+  query: s.object({ cursor: s.string().optional() }),
+  responses: { 200: s.page(s.string()) },
+}, (_ctx, { query }) => query.cursor === undefined
+  ? paginate({ items: ['first'], cursor: 'after-first', limit: 1 })
+  : paginate({ items: ['second'], cursor: null, limit: 1 }))
+```
+
+Return at most `limit` items in stable order. Set `cursor` to the opaque cursor for the next page, or
+`null` to finish. The JSON body is `{ items, next }`. An intermediate page adds a relative `Link` with
+`rel="next"`, carrying the original filters and updated cursor and limit. Validate incoming cursors in
+the same authorization scope as the initial query.
+
+```ts
+for await (const page of api.pages('/api/items')) {
+  for (const item of page.items) console.log(item)
+}
+```
+
+The iterator requests one page at a time on the original path, reusing the call options. It rejects
+malformed pages and repeated cursors. A `break` prevents the next request.
+
+### Server-sent events
+
+```ts
+import { route, s, stream } from 'fyrqo/openapi'
+
+export const GET = route({
+  responses: { 200: s.stream(s.object({ count: s.integer() })) },
+}, () => stream([{ count: 1 }, { count: 2 }]))
+```
+
+```ts
+const events = await api.get('/api/events')
+for await (const event of events) console.log(event.count)
+```
+
+`stream` encodes JSON into SSE data fields as the host pulls them. TypeScript also accepts an async
+iterable. Use an array for native compilation. The [OpenAPI media type](https://spec.openapis.org/oas/v3.2.0.html#media-type-object)
+uses `itemSchema` for each event. The response schema types the iterator. A streaming body does not go
+through buffered JSON response validation. Validate untrusted events at the source. The iterator reads
+UTF-8 across packet boundaries, handles multi-line data and releases the reader on exit. A malformed JSON
+event throws. There is no automatic reconnect or replay.
+
 
 ## Body codecs
 
@@ -233,11 +385,14 @@ A TS codec with no Rust codec of its type still builds: it runs on the TS runtim
 Both are off until enabled:
 
 ```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { apiDocs, openapi } from 'fyrqo/plugins'
+
 export default defineConfig({
-  api: {
-    openapi: { enabled: true, info: { title: 'Notes API', version: '1.0.0' } },
-    docs: { enabled: { dev: true, production: false } },
-  },
+  plugins: [
+    openapi({ info: { title: 'Notes API', version: '1.0.0' } }),
+    apiDocs({ enabled: { dev: true, production: false } }),
+  ],
 })
 ```
 
@@ -321,10 +476,11 @@ Every operation has a request builder: a field per parameter, the body as fields
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'
 
+import { apiDocs } from 'fyrqo/plugins'
+
 export default defineConfig({
-  api: {
-    docs: {
-      enabled: true,
+  plugins: [
+    apiDocs({
       title: 'Notes API',
       logo: '/logo.svg',
       groups: 'folders', // or 'tags'
@@ -332,8 +488,8 @@ export default defineConfig({
       theme: { mode: 'system', accent: 'oklch(55% 0.2 260)', stylesheet: '/brand.css', css: '' },
       clients: ['billing'],
       staticExport: { enabled: true, out: 'api/index.html' },
-    },
-  },
+    }),
+  ],
 })
 ```
 
@@ -360,11 +516,13 @@ const user = await api.get('/api/users/[id]', { params: { id } })
 
 A `route()` handler is typed from its schemas; a plain `GET = () => json(data)` endpoint from what it passes to `json()`. Arguments are required when the route has params or a body. Where both name the same URL, the OpenAPI path (`{id}`) and the route id (`[id]`) give the same types.
 
-A contract is called with `call`, which takes its method and path from it. `import type` is enough, so the contract adds no bytes to the island:
+`call` needs the method and path at runtime. Pass the imported contract directly, or use its type
+with a checked method and path to keep the schema library out of the island:
 
 ```ts
 import type { getUser } from '../contracts/users.ts'
-const user = await api.call(getUser, { params: { id } })
+const operation: typeof getUser = { method: 'GET', path: '/api/users/[id]' }
+const user = await api.call(operation, { params: { id } })
 ```
 
 **Types for every part of a call**, from `fyrqo/client`. Each takes a route id, an OpenAPI path, a contract (`typeof getUser`) or a `route()` handler (`typeof GET`):
@@ -391,7 +549,7 @@ An answer that isn't 2xx throws `ApiError`, with `status`, `problem` (the RFC 94
 import { isApiError } from 'fyrqo/client'
 
 try {
-  await api.call(getUser, { params: { id } })
+  await api.call(operation, { params: { id } })
 } catch (e) {
   if (isApiError<typeof getUser>(e) && e.status === 404) e.problem // the 404 schema's type
   throw e
@@ -476,6 +634,40 @@ type Invoice = ClientSchemas['billing']['Invoice'] // a named schema of its docu
 - **What a caller sends:** a field with a `default` is optional. Bodies are sent as JSON, so an operation's JSON media type is the one typed. A `$ref` to another file is `unknown`: bundle the document first.
 - **Not typed:** header and cookie parameters (pass them as `headers`), range statuses (`4XX`) and `default` (they get the plain problem), and the methods the client has no call for (`HEAD`, `OPTIONS`, `TRACE`, `QUERY`).
 
+### Contracts across repositories
+
+A contracts package can export the same `contract()` values that the API implements and the web app
+calls. Build a document alongside them in that package. Include `openapi.json` in its published files.
+Run the document build before packing it and compare it to the last release with `fyrqo api diff`.
+
+```ts title="scripts/document.ts"
+import { openapiDocument } from 'fyrqo/openapi'
+import { listItems, createItem } from '../src/items'
+
+const doc = openapiDocument([listItems, createItem], {
+  info: { title: 'Items', version: '1.0.0' },
+})
+await Bun.write('openapi.json', JSON.stringify(doc))
+```
+
+In the implementing project, use `api: { implements: ['@example/contracts'] }` in the app or service
+config. Each entry names an installed package containing an OpenAPI document or a local document
+relative to the project root. This is an offline build check. It uses the selected routes before
+public document filters, works with public docs turned off and adds no public endpoint.
+Missing operations, incompatible inputs or outputs and changes in credential requirements fail
+the build. Additional operations are fine.
+
+A caller can check the deployed API against its own installed package in CI.
+
+```sh
+bunx fyrqo api verify https://api.example.org --contracts @example/contracts --json
+```
+
+A base URL selects its `/openapi.json`. Give the full JSON or YAML URL for a custom document.
+Repeat `--contracts` to check several packages. Exit codes are 0 for compatible, 1 for breaking
+changes and 2 for bad arguments, an unreadable document or a contract with no operations. The
+check uses the compatibility rules below. Exercise handlers, authorization and behavior in tests too.
+
 ### Breaking changes
 
 `fyrqo api diff <old> <new>` compares two documents (files, URLs or packages) and says, for each change, whether a client written against the old one can break on it:
@@ -498,6 +690,7 @@ What a client sends may grow and what it receives may shrink, never the other wa
 | A type narrowed (`string \| null` → `string`), an enum value removed, a stricter `maxLength`, `minimum`, `pattern` or `format` | breaking | not breaking |
 | A type widened, an enum value added, a looser bound, a `oneOf`/`anyOf` branch added | not breaking | breaking |
 
+Changes to required credential schemes, locations or scopes are treated as breaking.
 An operation, a status (`200` → `201` is a status removed), a response body, a response header or a media type taken away is breaking; one added is not. A path whose parameters were only renamed (`{id}` → `{invoiceId}`) is the same operation.
 
 - `--fail-on breaking` exits with 1 when a change is breaking: a CI gate.
@@ -640,12 +833,13 @@ List the events you send in `api.webhooks`, and the OpenAPI document gets a `web
 
 ```ts title="fyrqo.config.ts"
 import { s } from 'fyrqo/openapi'
+import { openapi } from 'fyrqo/plugins'
 
 const Order = s.object({ id: s.string(), total: s.number() }).named('Order')
 
 export default defineConfig({
+  plugins: [openapi()],
   api: {
-    openapi: { enabled: true },
     webhooks: {
       'order.paid': {
         summary: 'An order was paid',

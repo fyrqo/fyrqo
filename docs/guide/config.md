@@ -50,7 +50,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `adapter` | `any` | — | Deployment adapter. Default: `fyrqo/adapters/bun`. |
-| `plugins` | `any` | — | Plugins (`definePlugin()`), around the hooks, layouts and routes, in this order. None unless listed. |
+| `plugins` | `any` | — | Built-ins from `fyrqo/plugins` and custom plugins (`definePlugin()`). Custom hooks wrap layouts and routes in list order. |
 | `backend` | `object` | — | Which runtime serves the app, and which routes. |
 | `backend.runtime` | `"ts" \| "rust"` | `"ts"` | Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it. |
 | `backend.routes` | `object` | — | Which routes this build serves. None set: every route. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time. |
@@ -91,7 +91,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.islands.idleTimeout` | `number` | `2000` | Milliseconds an island waiting for an idle browser (`client:idle`, and `client:visible` once in view) waits at most: a busy page or a hidden tab may never be idle. |
 | `app.islands.idleFallback` | `number` | `200` | Milliseconds before such an island starts in a browser without `requestIdleCallback`. |
 | `app.islands.preload` | `boolean` | `true` | A `modulepreload` in `<head>` for each `client:load` island. |
-| `app.session` | `object` | — | `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM, both runtimes). |
+| `app.session` | `object` | — | `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM, both runtimes). Use `sessions()` from `fyrqo/plugins`. This key works until 1.0. |
 | `app.session.cookie` | `string` | `"__Host-fyrqo-session"` | The session cookie's name. `__Host-` makes browsers require Secure, Path=/ and no Domain; it is dropped in `fyrqo dev`. |
 | `app.session.maxAge` | `number` | `86400` | Seconds a session lasts from when it starts (absolute timeout). |
 | `app.session.idle` | `number` | `1800` | Seconds without a request after which a session ends (idle timeout). |
@@ -160,21 +160,21 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.fetch.idleMs` | `number` | `90000` | Milliseconds an idle connection is kept. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.allow` | `string[]` | — | Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com` for its subdomains), checked on every redirect too. Any host when unset; set it when URLs are built from input. |
 | `server.trustProxy` | `boolean \| number` | `false` | Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies. |
-| `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. |
+| `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. Use `requestId()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.requestId.header` | `string` | `"x-request-id"` | Header name. |
-| `server.health` | `boolean (or per stage) \| object` | `false` | Health and readiness endpoints. Off by default. |
+| `server.health` | `boolean (or per stage) \| object` | `false` | Health and readiness endpoints. Off by default. Use `health()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.health.path` | `string` | `"/_fyrqo/health"` | Liveness path: 200 while serving, 503 while draining. |
 | `server.health.readyPath` | `string` | `"/_fyrqo/ready"` | Readiness path: 503 until `init` in `src/hooks.ts` has finished, and while draining. |
-| `server.metrics` | `boolean (or per stage) \| object` | `false` | Prometheus metrics. Off by default. With `FYRQO_METRICS_TOKEN` set, the endpoint wants that bearer token. |
+| `server.metrics` | `boolean (or per stage) \| object` | `false` | Prometheus metrics. Off by default. With `FYRQO_METRICS_TOKEN` set, the endpoint wants that bearer token. Use `metrics()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.metrics.path` | `string` | `"/_fyrqo/metrics"` | Path. |
 | `server.metrics.buckets` | `number[]` | `[0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10]` | Upper bounds of the duration histogram, in seconds. |
-| `server.profile` | `boolean (or per stage) \| object` | `false` | Memory readings at an endpoint, heap profiles (`?heap`) and CPU profiles (`?cpu=<seconds>`) on request, and `Server-Timing` with each request's phases. Off by default. With `FYRQO_PROFILE_TOKEN` set, the endpoint and `Server-Timing` want that bearer token (`Authorization: Bearer …` on the request); without it, outside `dev`, neither heap and CPU profiles nor `Server-Timing` are served, since they show the heap's contents and the app's inner workings. |
+| `server.profile` | `boolean (or per stage) \| object` | `false` | Memory readings at an endpoint, heap profiles (`?heap`) and CPU profiles (`?cpu=<seconds>`) on request, and `Server-Timing` with each request's phases. Off by default. With `FYRQO_PROFILE_TOKEN` set, the endpoint and `Server-Timing` want that bearer token (`Authorization: Bearer …` on the request); without it, outside `dev`, neither heap and CPU profiles nor `Server-Timing` are served, since they show the heap's contents and the app's inner workings. Use `profile()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.profile.path` | `string` | `"/_fyrqo/profile"` | Path. |
 | `server.profile.heap` | `boolean` | `false` | Rust: build the binary with the heap profiler, which counts every allocation by where it was made (slower; for a profiling deploy). TS hosts take heap snapshots without it. |
 | `server.profile.cpu` | `boolean` | `false` | Rust: build the binary with the CPU profiler (pprof), for `?cpu=<seconds>`. It costs nothing until a profile is asked for. TS hosts take CPU profiles without it. |
 | `server.profile.cpuMaxSeconds` | `number` | `60` | The longest CPU profile one request may ask for, in seconds (`?cpu=<seconds>`): the request holds the process's profiler that long. |
 | `server.profile.slow` | `number` | — | Milliseconds: a request slower than this is logged as one JSON line (`{"slow":{…}}`, on stderr) with its id, method, path, route, status, total time and phases. Off unless set; every request is then timed. |
-| `server.telemetry` | `boolean (or per stage) \| object` | `false` | OpenTelemetry traces and metrics, sent to a collector. Off by default. |
+| `server.telemetry` | `boolean (or per stage) \| object` | `false` | OpenTelemetry traces and metrics, sent to a collector. Off by default. Use `telemetry()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.telemetry.endpoint` | `string` | `"http://localhost:4318"` | The collector's OTLP/HTTP address (spans to `/v1/traces`, metrics to `/v1/metrics`). `OTEL_EXPORTER_OTLP_ENDPOINT` overrides it. |
 | `server.telemetry.serviceName` | `string` | `"fyrqo-app"` | `service.name` on everything sent. `OTEL_SERVICE_NAME` overrides it. |
 | `server.telemetry.headers` | `object of string` | — | Headers on every send (a vendor's key). `OTEL_EXPORTER_OTLP_HEADERS` (`k=v,k2=v2`) adds to them; keep keys there, not in the config. |
@@ -182,7 +182,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.telemetry.batch` | `number` | `512` | Spans per request to the collector. |
 | `server.telemetry.queue` | `number` | `2048` | Spans held while the collector is slow or away; past it the oldest go, counted as dropped. |
 | `server.telemetry.sample` | `number` | `1` | Share of new traces recorded, 0 to 1. A trace continued from `traceparent` keeps its caller's choice. |
-| `server.logs` | `boolean (or per stage) \| object` | `false` | Access logs. Off by default. |
+| `server.logs` | `boolean (or per stage) \| object` | `false` | Access logs. Off by default. Use `logs()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.logs.format` | `"json" \| "text"` | — | How a request is written: one JSON object per line (when not set), or plain text. |
 | `server.logs.redact` | `string[]` | — | More query parameters whose values are written as `[redacted]`, in any case. `token`, `code`, `password`, `secret`, `key`, `signature` and the like always are. |
 | `server.jobs` | `"on" \| "off" \| "only"` | `"on"` | Where jobs run in this server: `on` (next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it. |
@@ -285,17 +285,20 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `realtime.maxMessageBytes` | `number` | `65536` | Largest accepted message, in bytes. |
 | `realtime.maxQueuedBytes` | `number` | `1048576` | Bytes of outgoing frames one connection may have waiting. A client further behind (a phone in a tunnel, a stalled tab) is disconnected and reconnects: it is not buffered without end. |
 | `realtime.transports` | `"websocket" \| "sse"[]` | `["websocket","sse"]` | Transports offered (clients fall back from WebSocket to SSE). |
-| `data` | `object` | — | `ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers, the same on the TS and Rust runtimes. Your own drivers are `drivers` in `src/hooks.ts`. |
+| `data` | `object` | — | `ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers or a native factory such as `driver: { rust: "my_store::driver" }`. Supply TypeScript counterparts in `drivers` in your hooks module. |
 | `data.kv` | `object` | — | Key-value store. Default: in memory. |
-| `data.kv.driver` | `"memory" \| "sqlite" \| "cloudflare-kv"` | `"memory"` | Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare). |
+| `data.kv.driver` | `"memory" \| "sqlite" \| "cloudflare-kv" \| object` | `"memory"` | Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare). |
+| `data.kv.driver.rust` | `string` | — | Factory in an application crate, e.g. my_store::driver. It returns an Arc implementing the matching storage trait. |
 | `data.kv.path` | `string` | `":memory:"` | SQLite file. |
 | `data.kv.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |
 | `data.db` | `object` | — | SQL database. Off unless set. |
-| `data.db.driver` | `"sqlite" \| "d1"` | — | The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare). |
+| `data.db.driver` | `"sqlite" \| "d1" \| object` | — | The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare). |
+| `data.db.driver.rust` | `string` | — | Factory in an application crate, e.g. my_store::driver. It returns an Arc implementing the matching storage trait. |
 | `data.db.path` | `string` | `":memory:"` | SQLite file. |
 | `data.db.binding` | `string` | — | D1 binding name (`d1`). |
 | `data.files` | `object` | — | File store (`ctx.files`). Off unless set. |
-| `data.files.driver` | `"r2" \| "fs"` | — | Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers). |
+| `data.files.driver` | `"r2" \| "fs" \| object` | — | Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers). |
+| `data.files.driver.rust` | `string` | — | Factory in an application crate, e.g. my_store::driver. It returns an Arc implementing the matching storage trait. |
 | `data.files.path` | `string` | `".data/files"` | Folder of the `fs` store, relative to the root. |
 | `data.files.binding` | `string` | — | R2 binding name (`r2`). |
 | `data.kvs` | `object of object` | — | More key-value stores, by name: `ctx.kvs.<name>`. Your own drivers are `drivers` in `src/hooks.ts`. |
@@ -321,12 +324,21 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `typescript.strict` | `boolean` | `true` | Require a strict tsconfig. |
 | `typescript.require` | `string[]` | `["strict","exactOptionalPropertyTypes"]` | Compiler options that must be true. |
 | `portable` | `boolean` | `true` | Keep server-side TS translatable to Rust. |
+| `create` | `object` | — | Choices for project setup and code generation. They never filter a deployment. |
+| `create.types` | `"contracts" \| "routes" \| "none"` | — | Contract files, route-local schemas or plain handlers. |
+| `create.schema` | `"fyrqo" \| "zod" \| "valibot" \| "arktype" \| "typebox" \| "none"` | — | Library for generated API schemas. |
+| `create.apiDir` | `string` | — | Path below the routes folder for generated API routes. An empty string places them at the root. |
+| `create.contractsDir` | `string` | `"contracts"` | Folder for local contracts inside the source directory. |
+| `create.contractsPackage` | `string` | — | Workspace member supplying shared contracts in its src directory. |
+| `create.templates` | `object of string` | — | Named templates for init. Values are local folders or HTTPS Git URLs. |
 | `types` | `object` | — | Repository type generation before sync and development. Production builds use existing files. |
+| `types.workspace` | `boolean` | `true` | Participate in `fyrqo sync --workspace`. |
 | `types.generate` | `string[][]` | — | Ordered commands for `fyrqo sync` and `fyrqo dev`. Each array starts with an executable followed by literal arguments. Runs in the project root without a shell. |
 | `types.inputs` | `string[]` | — | Input files relative to the root. A change reruns the generators during development. Leave out generated outputs. |
 | `clients` | `object of object` | — | Other services' APIs, by name, from their OpenAPI 3.x documents: `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, which types `createClient<Clients['<name>']>()`. |
 | `api` | `object` | — | OpenAPI document and API reference page (both off unless enabled). |
 | `api.base` | `string` | — | Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them. |
+| `api.implements` | `string[]` | — | Contract packages or local OpenAPI files checked at build time, even when the API document is private. A breaking change fails the build. |
 | `api.validateResponses` | `boolean (or per stage)` | `{"dev":true,"production":false}` | Check each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Both runtimes. |
 | `api.security` | `object of object` | — | Security schemes by name (OpenAPI Security Scheme objects): the document's `components.securitySchemes`, and the names `route({ security })` takes. With `securityCheck: 'enforce'`, such a route answers 401 with `WWW-Authenticate` when the credential is missing from where the scheme says; verifying it is the app's. Both runtimes. |
 | `api.defaultSecurity` | `string[]` | — | The schemes of every endpoint whose `route()` names none (the document's `security`); `security: []` opens one. Both runtimes. |
@@ -337,7 +349,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `api.version.default` | `string` | — | The version of a request without the header. |
 | `api.toJsonSchema` | `any` | — | A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own. |
 | `api.webhooks` | `object of object` | — | The webhooks the app sends, by event name: the document's `webhooks`, each with its payload's schema. Sign deliveries with `sign()` from `fyrqo/server`. |
-| `api.openapi` | `object` | — | The OpenAPI 3.2 document. |
+| `api.openapi` | `object` | — | The OpenAPI 3.2 document. Use `openapi()` from `fyrqo/plugins`. This key works until 1.0. |
 | `api.openapi.enabled` | `boolean (or per stage)` | `false` | Generate the document. |
 | `api.openapi.serve` | `boolean (or per stage)` | `true` | Serve it over HTTP (else only written at build time). |
 | `api.openapi.path` | `string` | `"/openapi.json"` | Where it is served. |
@@ -347,7 +359,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `api.openapi.security` | `object of object` | — | `components.securitySchemes`. |
 | `api.openapi.include` | `string[]` | — | Path globs or tags to include. |
 | `api.openapi.exclude` | `string[]` | — | Path globs or tags to leave out. |
-| `api.docs` | `object` | — | The API reference page. |
+| `api.docs` | `object` | — | The API reference page. Use `apiDocs()` from `fyrqo/plugins`. This key works until 1.0. |
 | `api.docs.enabled` | `boolean (or per stage)` | `false` | Serve the page. |
 | `api.docs.path` | `string` | `"/docs/api"` | Where it is served. |
 | `api.docs.title` | `string` | — | Page title. Default: `info.title`. |
@@ -420,7 +432,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir, publicDir, the Rust crate or anything else the build reads. Symlinks are followed before it is judged. |
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |
 | `assetsPrefix` | `string` | `"/_fyrqo/"` | URL prefix of the files the build writes (island code, CSS, fonts, images, catalog chunks), and their folder in the client output. Starts and ends with `/`. |
-| `inlineCssLimit` | `number` | `14000` | CSS at or under this many bytes is inlined into `<head>`. |
+| `inlineCssLimit` | `number` | `14000` | Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. |
 | `cssAssetInlineLimit` | `number` | `2048` | Fonts and images referenced from CSS under this many bytes stay inline. |
 | `fontPreloads` | `number` | `3` | Latin font files preloaded from CSS. |
 | `css` | `object` | — | How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified. |
@@ -499,11 +511,13 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 
 | Default | Value | Change it with |
 | --- | --- | --- |
+| `STARTER_API_DIR` | `"api"` | `--api-dir` during project setup, `create.apiDir` for generators. |
 | `BUILD_REPORT` | `"routes"` | `fyrqo build --report summary\|routes\|files` |
 | `TEST_START_TIMEOUT` | `30000` | `loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test` |
 | `RUST_DOCKER_IMAGE` | `"gcr.io/distroless/cc-debian12"` | `rust({ docker: { image } })` |
 | `RUST_DOCKER_USER` | `"65532:65532"` | `rust({ docker: { user } })` |
 | `CLOUDFLARE_TARGET` | `"workers"` | `cloudflare({ target })` |
+| `STATIC_DIR` | `"static"` | `staticAdapter({ dir })` |
 | `CLOUDFLARE_DIR` | `"cloudflare"` | `cloudflare({ dir })` |
 | `CLOUDFLARE_RUN_WORKER_FIRST` | `false` | `cloudflare({ runWorkerFirst })` |
 | `CLOUDFLARE_REALTIME` | `"durable-object"` | `cloudflare({ realtime })` |
@@ -568,6 +582,7 @@ These can't be changed, and this is why.
 | `CDN_PURGE_CLOUDFLARE` | `"https://api.cloudflare.com/client/v4/zones/{zone}/purge_…` | Cloudflare's purge-by-tag API (`app.cdn`). |
 | `CDN_PURGE_VERCEL` | `"https://api.vercel.com/v1/edge-cache/invalidate-by-tags"` | Vercel's invalidate-by-tag API (`app.cdn`). |
 | `CDN_PURGE_NETLIFY` | `"https://api.netlify.com/api/v1/purge"` | Netlify's purge API (`app.cdn`). |
+| `MULTIPART_HEADERS` | `16384` | Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately. |
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |

@@ -9,6 +9,16 @@
  */
 
 import { CHANNEL_PREFIX } from './defaults.ts'
+import { type PathPattern, pathMatches, patternOf, type RouteLists, served } from './selection.ts'
+
+export {
+  matchesAny,
+  type PathPattern,
+  pathMatches,
+  patternOf,
+  type RouteLists,
+  served,
+} from './selection.ts'
 
 /** `app.trailingSlash`: where `/about/` and `/about` lead. */
 export type TrailingSlash = 'never' | 'always' | 'ignore'
@@ -42,15 +52,6 @@ export function canonicalPath(path: string, mode: TrailingSlash): string {
   return slash && path.endsWith('/') ? slash.redirect : path
 }
 
-/** A path in a rule: a base path, or `{ path, exact: true }` for that path alone. */
-export type PathPattern = string | { path: string; exact?: boolean | undefined }
-
-/** Which routes a deployment serves: `include` first (none: all), then `exclude`. */
-export interface RouteLists {
-  include?: readonly PathPattern[] | undefined
-  exclude?: readonly PathPattern[] | undefined
-}
-
 /** A pattern without its trailing `/**`: a base covers what is under it already (`/api/**` is `/api`). */
 const canonical = (path: string): string => {
   const out = path.replace(/(?:\/\*\*)+\/*$/, '')
@@ -69,49 +70,9 @@ const segments = (path: string): string[] =>
 const segmentRegex = (s: string): string =>
   s === '**' ? '(?:/[^/]*)*' : `/${s.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}`
 
-/** Patterns as regexes, made once each: patterns come from the config, so there are as many as it has. */
-const compiled = new Map<string, RegExp>()
-
-/** True if `path` is the pattern's path or under it (see the module's comment); with `exact`, that path alone. */
-export function pathMatches(pattern: string, path: string, exact = false): boolean {
-  const key = (exact ? '=' : '') + pattern
-  let re = compiled.get(key)
-  if (!re) {
-    // Segments: `*` alone or in a segment is any run of characters but `/`, `/**` any number of segments; then the
-    // paths under it, or none. Kept small: the browser's store bundles it.
-    const base = (pattern === '/*' ? '' : pattern.replace(/\/+$/, ''))
-      .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-      .replace(/\/\*\*(?=\/|$)|\*/g, (m) => (m === '*' ? '[^/]*' : '(?:/[^/]*)*'))
-    re = new RegExp(`^${base}${exact ? '/?' : '(?:/.*)?'}$`)
-    compiled.set(key, re)
-  }
-  return re.test(path)
-}
-
 /** One segment against one pattern segment, by the same rule. */
 const segmentMatches = (want: string, got: string): boolean =>
   pathMatches(`/${want}`, `/${got}`, true)
-
-/** A pattern's path and whether it is exact. */
-export function patternOf(p: PathPattern): { path: string; exact: boolean } {
-  return typeof p === 'string'
-    ? { path: p, exact: false }
-    : { path: p.path, exact: p.exact === true }
-}
-
-/** True if `path` matches one of `patterns`. */
-export function matchesAny(patterns: readonly PathPattern[], path: string): boolean {
-  return patterns.some((p) => {
-    const { path: pattern, exact } = patternOf(p)
-    return pathMatches(pattern, path, exact)
-  })
-}
-
-/** True if the lists serve `path`: in `include` (when given), and not in `exclude`. */
-export function served(lists: RouteLists | undefined, path: string): boolean {
-  if (lists?.include && !matchesAny(lists.include, path)) return false
-  return !(lists?.exclude && matchesAny(lists.exclude, path))
-}
 
 /** Both sets of lists, the build's and the deployment's: a path is served when both serve it. */
 export function servedByAll(all: readonly (RouteLists | undefined)[], path: string): boolean {

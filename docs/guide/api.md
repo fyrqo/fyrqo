@@ -2838,12 +2838,30 @@ until listed in `plugins`. See [Plugins](/docs/plugins#built-in-plugins).
 
 | Export | What it does |
 | --- | --- |
+| `apiDocs` | Serve the API reference page. |
 | `cache` | The response cache's store and bounds (`app.cache` before) and CDN purge by tag (`app.cdn` before). |
 | `compression` | Compression of text answers by the production server (`server.compression` before). |
 | `cors` | Cross-origin access for browsers on other origins (`backend.cors` before). |
 | `etag` | A weak `ETag` on pages and `json()` answers, and 304s (`app.etag. |
+| `health` | Enable liveness and readiness probes. |
+| `idempotency` | Include idempotency support and set the default retention in seconds for routes that export `idempotent`. |
+| `logs` | Write access logs, with built-in and optional additional query redaction. |
+| `metrics` | Serve request metrics in Prometheus format. |
+| `openapi` | Generate the OpenAPI document and serve it unless `serve` is off. |
+| `profile` | Enable memory readings, authenticated profiling and optional slow request logs. |
 | `rateLimit` | Rate limits by path (`app.rateLimit` before), counted in `ctx.kv`. |
+| `requestId` | Give each request an id, trusting an incoming id only behind a trusted proxy. |
 | `securityHeaders` | Security headers (`security` before). |
+| `sessions` | Enable encrypted cookie or KV-backed sessions. |
+| `telemetry` | Export traces and metrics to an OTLP collector. |
+
+#### `apiDocs`
+
+Serve the API reference page. `enabled` and `tryIt` can be set per stage.
+
+```ts
+function apiDocs(options?: NonNullable<ApiConfig['docs']>): BuiltinPlugin<'apiDocs', NonNullable<ApiConfig['docs']>>
+```
 
 #### `cache`
 
@@ -2881,6 +2899,58 @@ A weak `ETag` on pages and `json()` answers, and 304s (`app.etag: true` before):
 function etag(): BuiltinPlugin<'etag', Record<never, never>>
 ```
 
+#### `health`
+
+Enable liveness and readiness probes.
+
+```ts
+function health(options?: Settings<'health'>): BuiltinPlugin<'health', Settings<'health'>>
+```
+
+#### `idempotency`
+
+Include idempotency support and set the default retention in seconds for routes that export `idempotent`.
+
+```ts
+function idempotency(options?: {
+    ttl?: number;
+}): BuiltinPlugin<'idempotency', {
+    ttl?: number;
+}>
+```
+
+#### `logs`
+
+Write access logs, with built-in and optional additional query redaction.
+
+```ts
+function logs(options?: Settings<'logs'>): BuiltinPlugin<'logs', Settings<'logs'>>
+```
+
+#### `metrics`
+
+Serve request metrics in Prometheus format.
+
+```ts
+function metrics(options?: Settings<'metrics'>): BuiltinPlugin<'metrics', Settings<'metrics'>>
+```
+
+#### `openapi`
+
+Generate the OpenAPI document and serve it unless `serve` is off. `enabled` may vary by stage.
+
+```ts
+function openapi(options?: NonNullable<ApiConfig['openapi']>): BuiltinPlugin<'openapi', NonNullable<ApiConfig['openapi']>>
+```
+
+#### `profile`
+
+Enable memory readings, authenticated profiling and optional slow request logs.
+
+```ts
+function profile(options?: Settings<'profile'>): BuiltinPlugin<'profile', Settings<'profile'>>
+```
+
 #### `rateLimit`
 
 Rate limits by path (`app.rateLimit` before), counted in `ctx.kv`: `rateLimit({ '/api/*': { limit: 100, window: 60 } })`.
@@ -2890,6 +2960,14 @@ A route's `rules.rateLimit` adds its own, as before; `rateLimit()` lists none by
 function rateLimit(paths?: Record<string, Spec.RateLimitRule>): BuiltinPlugin<'rateLimit', Record<string, Spec.RateLimitRule>>
 ```
 
+#### `requestId`
+
+Give each request an id, trusting an incoming id only behind a trusted proxy.
+
+```ts
+function requestId(options?: Settings<'requestId'>): BuiltinPlugin<'requestId', Settings<'requestId'>>
+```
+
 #### `securityHeaders`
 
 Security headers (`security` before): the CSP with the hashes of Fyrqo's inline scripts, nonces, SRI, Trusted
@@ -2897,6 +2975,22 @@ Types, HSTS, framing, COOP, CORP, `Permissions-Policy` and change reports. `secu
 
 ```ts
 function securityHeaders(options?: SecurityConfig): BuiltinPlugin<'securityHeaders', SecurityConfig>
+```
+
+#### `sessions`
+
+Enable encrypted cookie or KV-backed sessions. The key comes from the environment named by `secretEnv`.
+
+```ts
+function sessions(options?: SessionOptions): BuiltinPlugin<'sessions', SessionOptions>
+```
+
+#### `telemetry`
+
+Export traces and metrics to an OTLP collector. Keep credentials in the runtime environment.
+
+```ts
+function telemetry(options?: Settings<'telemetry'>): BuiltinPlugin<'telemetry', Settings<'telemetry'>>
 ```
 
 ### Types of `fyrqo/plugins`
@@ -3173,6 +3267,7 @@ What `types` and `devPlatform` receive.
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `implements?` | `string[]` | Local OpenAPI files or installed contracts packages that the build must implement. |
 | `openapi?` | `{ /** Generate the OpenAPI 3.2 document. Default `false`. */ enabled?: Env<boolean>; /** Serve it at `path` (else only written at build time). Default `true`. */ serve?: Env<boolean>; /** Default `/openapi.json`. */ path?: string; /** Also write it to this file (relative to the root) at build time. */ output?: string; /** Default: the package.json name and version. */ info?: OpenApiOptions['info']; servers?: OpenApiOptions['servers']; /** `components.securitySchemes`; `api.security` is the same map, and wins on a name both have. */ security?: OpenApiOptions['security']; include?: string[]; exclude?: string[]; }` |  |
 | `toJsonSchema?` | `JsonSchemaConverter` | Turns a schema of another library into JSON Schema, for the document and the Rust runtime, when the library doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`). |
 | `webhooks?` | `Record<string, WebhookSpec>` | The webhooks the app sends, by event name (`'order.paid': { payload: Order }`): listed, with their payload schemas, in the document's `webhooks`. Sign each delivery with `sign()` from `fyrqo/server`. |
@@ -3249,13 +3344,14 @@ A running dev platform (see `Adapter.devPlatform`).
 | `backend?` | `BackendOptions` | Which runtime serves the app, and what it serves. |
 | `server?` | `ServerOptions` | The production server: compression, limits, proxies, request ids, health, logs, shutdown. |
 | `typescript?` | `TypeScriptOptions` | Fyrqo apps are TypeScript: which tsconfig to check and how strict it must be. |
-| `types?` | `{ /** Each command is an executable followed by its literal arguments. */ generate: readonly (readonly [string, ...string[]])[]; /** Input files watched by dev, relative to the project root. */ inputs?: readonly string[]; }` | Repository generators run by sync and dev before writing the framework declarations. |
+| `create?` | `CreateOptions` | Project setup choices used by init, add and generate. |
+| `types?` | `{ /** Each command is an executable followed by its literal arguments. */ generate?: readonly (readonly [string, ...string[]])[]; /** Participate when `fyrqo sync --workspace` visits this project. */ workspace?: boolean; /** Input files watched by dev, relative to the project root. */ inputs?: readonly string[]; }` | Repository generators run by sync and dev before writing the framework declarations. |
 | `portable?` | `boolean` | Keep server-side TS translatable to Rust, so \`--runtime rust\` always builds. Default \`true\`. \`false\` allows npm packages and all of TS on the server (TS runtime only). |
 | `api?` | `ApiConfig` | OpenAPI document and API reference page. Both off unless enabled. |
 | `clients?` | `Record<string, ClientConfig>` | Other services' APIs, by name, from their OpenAPI documents (RFC 0019 §4): `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none. |
 | `deps?` | `{ map?: Record<string, DepEquivalent>; }` | `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). |
 | `rust?` | `RustOptions` | Building the Rust runtime (`--runtime rust`). |
-| `data?` | `DataOptions` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
+| `data?` | `DataConfig` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
 | `jobs?` | `JobsOptions & { dir?: string; }` | Background jobs and schedules (`src/jobs/<name>.ts`, RFC 0023): their folder (`dir`, in `srcDir`), the queue driver (`memory`, `database` on `ctx.db`, `cloudflare-queues`) and its bounds. |
 | `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
 | `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers' \| 'jobs' \| 'api' \| 'rules' \| 'cdn'> & { /** * Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too, with * the credentials from the environment variables `env` names. For another CDN, export `cdn` from src/hooks.ts. */ cdn?: CdnOptions; /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
@@ -3279,7 +3375,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `publicDir?` | `string` |  |
 | `assetsPrefix?` | `string` | URL prefix of the files the build writes: island code, CSS, fonts and images from CSS, encoded images (`img/`) and catalog chunks (`i18n/`). Also their folder in the client output. Starts and ends with `/`. Default `/_fyrqo/`. Hosts cache everything under it for good (`server.static.immutablePrefix` follows it). |
 | `workDir?` | `string` | Fyrqo's work folder, relative to the root: generated types (`types/`), generated Rust, caches and the dev server's files. Default `.fyrqo`. Your tsconfig's `include` and `.gitignore` name it too. |
-| `inlineCssLimit?` | `number` | CSS at or under this many bytes is inlined into `<head>`. |
+| `inlineCssLimit?` | `number` | Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. |
 | `cssAssetInlineLimit?` | `number` | Fonts and images referenced from CSS under this many bytes stay inline as data URLs. |
 | `fontPreloads?` | `number` | Latin font files preloaded from CSS. |
 | `css?` | `CssOptions` | How `fyrqo build` writes the stylesheets: one for the app or one per route, as written or lowered, minified. |
@@ -3337,6 +3433,7 @@ type Isolation = 'error' | 'warn' | 'off'
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `implements?` | `{ files: string[]; options: OpenApiOptions; }` |  |
 | `document` | `OpenApiOptions \| null` | The document's options when the document or the docs page is on. |
 | `openapiPath` | `string \| null` | Serve the document at this path. |
 | `output` | `string \| null` |  |
@@ -3355,14 +3452,17 @@ type Isolation = 'error' | 'warn' | 'off'
 | `adapter` | `Adapter \| undefined` |  |
 | `plugins` | `readonly Plugin[]` | `plugins`, checked (each one's `validate` has run), without the built-ins (`fyrqo/plugins`). |
 | `oldKeys?` | `readonly OldKeyUse[]` | Config keys a built-in plugin replaces, still set (RFC 0031 §1): `fyrqo doctor` lists them. |
+| `idempotency?` | `{ ttl?: number; }` | Optional default for a route that declares idempotency. |
 | `backend` | `{ runtime: Runtime; routes: SpecRouteLists \| undefined; crate: string; cors: CorsOptions \| false; }` |  |
 | `server` | `ServerOptions` |  |
 | `typescript` | `TypeScriptOptions` |  |
+| `create?` | `CreateOptions` |  |
 | `types?` | `NonNullable<FyrqoConfig['types']>` |  |
 | `portable` | `boolean` |  |
 | `deps` | `{ map: Record<string, DepEquivalent>; }` |  |
 | `api` | `ResolvedApi` |  |
 | `clients` | `Record<string, Required<ClientConfig>>` | `clients`, each with its `cache` file (absolute). |
+| `rustDrivers?` | `readonly RustDriver[]` |  |
 | `rust` | `Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string; }` |  |
 | `app` | `Omit<AppOptions, 'dev'>` |  |
 | `beforePaint` | `{ modules: string[]; maxBytes: number; }` | `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. |
@@ -3475,6 +3575,7 @@ type ServerOptions = Omit<ServeOptions, 'static' | 'env' | 'logs' | 'requiredEnv
         production?: boolean;
     } | {
         format?: 'json' | 'text';
+        redact?: string[];
     };
 }
 ```
@@ -3524,6 +3625,7 @@ The typed client for the app's own endpoints. See [Serving some routes](/docs/ap
 | `backoff` | Exponential backoff with full jitter, for `createClient({ retry. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
 | `createClient` | Creates the typed client. |
+| `createDataClient` | Create the opt-in data client. |
 | `credentials` | Credentials for the typed client (`createClient({ auth. |
 | `isApiError` | Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI path, a contract or a `route()` handler). |
 
@@ -3575,6 +3677,14 @@ hooks apply to every call; a call's own `timeout` and `retry` win.
 function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
 ```
 
+#### `createDataClient`
+
+Create the opt-in data client. JSON-only clients tree-shake the file, cursor and event code.
+
+```ts
+function createDataClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): DataClient<P>
+```
+
 #### `credentials`
 
 Credentials for the typed client (`createClient({ auth: credentials((scheme) => token) })`). An operation that
@@ -3617,6 +3727,7 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | `ClientRequest` | One try of a call, as the hooks see it. |
 | `Clients` | Other services' APIs, by the name `clients` gives each in the config. |
 | `ClientSchemas` | The named schemas of each client's document. |
+| `DataClient` | A client that can send files, iterate cursor pages and decode streamed events. |
 | `ErrorHook` | Runs once when a call fails, after its retries. |
 | `ErrorOf` | The error answers an operation declares. |
 | `ErrorStatus` | Every status a call can fail with, 300 to 599. |
@@ -3786,6 +3897,16 @@ The named schemas of each client's document: `ClientSchemas['billing']['Invoice'
 
 ```ts
 interface ClientSchemas {
+}
+```
+
+#### `DataClient`
+
+A client that can send files, iterate cursor pages and decode streamed events.
+
+```ts
+type DataClient<P> = Methods<P, true> & {
+    pages<K extends PagePath<P>>(path: K, ...args: ArgList<OpOf<P, K, 'get'>>): AsyncIterable<Res<OpOf<P, K, 'get'>>>;
 }
 ```
 
@@ -4008,22 +4129,32 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | --- | --- |
 | `apiDts` | `.fyrqo/types/api.d.ts`. |
 | `ApiError` | A call's answer that is not 2xx. |
+| `ArraySchema` | Array items checked by a single schema, created by `s.array(item)`. |
+| `BooleanSchema` | A boolean value from `s.boolean()`. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
 | `checkResponse` | Checks `response` against the schema the endpoint `handler` declares for its status. |
 | `contract` | Declares an endpoint's contract. |
 | `contractMismatches` | Endpoints whose `implement(contract, …)` names another method or path than their route's (`"GET /api/users/[id]. |
 | `createClient` | Creates the typed client. |
+| `EnumSchema` | A selection of literal strings or numbers, created by `s.enum(values)`. |
+| `file` | Return a download from an endpoint. |
 | `implement` | The server side of a contract. |
 | `invalid` | The 400 every validated route can answer with (same bytes on the Rust runtime). |
+| `LiteralSchema` | A single allowed primitive value, created by `s.literal(value)`. |
+| `NullSchema` | The null value, created by `s.null()`. |
+| `NumberSchema` | A number schema with optional integer and range checks. |
 | `ObjectSchema` | The schema `s.object()` returns. |
 | `OPENAPI_VERSION` | The OpenAPI version of the document `fyrqo/openapi` writes. |
 | `openapiDocument` | The OpenAPI 3.2 document for `routes`. |
 | `openapiPath` | `/blog/[slug]` → `/blog/{slug}`; `[...rest]` and `[[opt]]` → `{rest}`, `{opt}`. |
 | `operationSchemas` | Validation schemas per operation (`"GET /api/users/[id]"`), with what the Rust runtime enforces of the rest of the spec (`security`, `deprecated`, `sunset`). |
+| `paginate` | Return one ordered page, its opaque next cursor (null on the last page), and a relative Link for manual clients. |
 | `parseSearch` | Parses a query string with a route module's `search` schema, into `ctx.search`. |
 | `Problem` | The RFC 9457 body, for `responses. |
 | `problem` | An RFC 9457 problem response. |
+| `RawSchema` | Wraps a JSON Schema written by hand (or from another tool). |
 | `readInput` | Validates params, query and body against a route's JSON Schemas (also used for docs tests). |
+| `RecordSchema` | An object with string keys and a schema for every value, from `s.record(value)`. |
 | `resolveSchema` | A source's JSON Schema and validator, worked out once per source. |
 | `route` | An endpoint with typed, validated input. |
 | `routeSchemas` | The JSON Schemas a route validates with (written to `operations.json` for the Rust runtime); `{}` for a source without. |
@@ -4033,8 +4164,12 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `schemaGaps` | The inputs whose schema has no JSON Schema form (`"POST /x body"`). |
 | `schemaToTs` | A JSON Schema as a TS type; `$ref`s to named schemas point at `ApiSchemas`. |
 | `searchSchema` | The JSON Schema of a route module's `search` export; `{}` when its library has no JSON Schema form. |
+| `stream` | Stream JSON events with backpressure. |
+| `StringSchema` | A string schema with length, format and pattern checks. |
 | `type` | A type for `route()`, `search` and the rest, with no validation. |
 | `undeclaredSchemes` | Endpoints whose `route({ security })` names a scheme `schemes` lacks (`"GET /api/me. |
+| `UnionSchema` | One of several alternative schemas, created by `s.union(options)`. |
+| `UnknownSchema` | Any value without type narrowing, created by `s.unknown()`. |
 | `useJsonSchemaConverter` | Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema. |
 | `validate` | Validates `value`; returns it with defaults filled in, plus any issues. |
 
@@ -4063,6 +4198,30 @@ class ApiError<F extends {
     readonly problem: F['problem'];
     readonly response: Response;
     constructor(status: F['status'], problem: F['problem'], response: Response);
+}
+```
+
+#### `ArraySchema`
+
+Array items checked by a single schema, created by `s.array(item)`.
+
+```ts
+class ArraySchema<T> extends Schema<T[]> {
+    private items;
+    constructor(items: Schema<T>);
+    protected body(emit: Emit): JsonSchema;
+    min(n: number): this;
+    max(n: number): this;
+}
+```
+
+#### `BooleanSchema`
+
+A boolean value from `s.boolean()`.
+
+```ts
+class BooleanSchema extends Schema<boolean> {
+    protected body(): JsonSchema;
 }
 ```
 
@@ -4115,6 +4274,26 @@ hooks apply to every call; a call's own `timeout` and `retry` win.
 function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
 ```
 
+#### `EnumSchema`
+
+A selection of literal strings or numbers, created by `s.enum(values)`.
+
+```ts
+class EnumSchema<T extends string | number> extends Schema<T> {
+    private values;
+    constructor(values: readonly T[]);
+    protected body(): JsonSchema;
+}
+```
+
+#### `file`
+
+Return a download from an endpoint. Blob slices and streams with known length and validators support ranges without buffering the whole response.
+
+```ts
+function file(source: Response | Blob, options?: Download): Response
+```
+
 #### `implement`
 
 The server side of a contract: validated, typed input, and a response that must match the contract's 2xx body
@@ -4134,6 +4313,45 @@ The 400 every validated route can answer with (same bytes on the Rust runtime).
 
 ```ts
 function invalid(issues: Issue[]): Response
+```
+
+#### `LiteralSchema`
+
+A single allowed primitive value, created by `s.literal(value)`.
+
+```ts
+class LiteralSchema<T extends string | number | boolean | null> extends Schema<T> {
+    private value;
+    constructor(value: T);
+    protected body(): JsonSchema;
+}
+```
+
+#### `NullSchema`
+
+The null value, created by `s.null()`.
+
+```ts
+class NullSchema extends Schema<null> {
+    protected body(): JsonSchema;
+}
+```
+
+#### `NumberSchema`
+
+A number schema with optional integer and range checks.
+
+```ts
+class NumberSchema extends Schema<number> {
+    private integer;
+    protected body(): JsonSchema;
+    private set;
+    int(): this;
+    min(n: number): this;
+    max(n: number): this;
+    gt(n: number): this;
+    lt(n: number): this;
+}
 ```
 
 #### `ObjectSchema`
@@ -4168,7 +4386,7 @@ The OpenAPI 3.2 document for `routes`. `rules`: each operation's route rules, fo
 listed beside JSON for every request body and every JSON response, with the same schema.
 
 ```ts
-function openapiDocument(routes: RouteDef[], options: OpenApiOptions, rules?: (route: RouteDef, method: string) => OperationRules, codecTypes?: readonly string[]): Record<string, unknown>
+function openapiDocument(routes: readonly (RouteDef | DocumentContract)[], options: OpenApiOptions, rules?: (route: RouteDef, method: string) => OperationRules, codecTypes?: readonly string[]): Record<string, unknown>
 ```
 
 #### `openapiPath`
@@ -4187,6 +4405,21 @@ spec (`security`, `deprecated`, `sunset`). `responses`: with the response schema
 
 ```ts
 function operationSchemas(routes: RouteDef[], responses?: boolean): Record<string, OperationEntry>
+```
+
+#### `paginate`
+
+Return one ordered page, its opaque next cursor (null on the last page), and a relative Link for manual clients.
+
+```ts
+function paginate<T>({ items, cursor, limit, }: {
+    items: readonly T[];
+    cursor: string | null;
+    limit: number;
+}): WithData<{
+    items: T[];
+    next: string | null;
+}>
 ```
 
 #### `parseSearch`
@@ -4232,6 +4465,18 @@ An RFC 9457 problem response.
 function problem(status: number, details?: ProblemDetails): Response
 ```
 
+#### `RawSchema`
+
+Wraps a JSON Schema written by hand (or from another tool).
+
+```ts
+class RawSchema<T> extends Schema<T> {
+    private json;
+    constructor(json: JsonSchema);
+    protected body(): JsonSchema;
+}
+```
+
 #### `readInput`
 
 Validates params, query and body against a route's JSON Schemas (also used for docs tests).
@@ -4250,6 +4495,18 @@ function readInput(ctx: RequestContext, schemas: {
     };
     issues: Issue[];
 }>
+```
+
+#### `RecordSchema`
+
+An object with string keys and a schema for every value, from `s.record(value)`.
+
+```ts
+class RecordSchema<T> extends Schema<Record<string, T>> {
+    private values;
+    constructor(values: Schema<T>);
+    protected body(emit: Emit): JsonSchema;
+}
 ```
 
 #### `resolveSchema`
@@ -4298,6 +4555,18 @@ const Post = s.object({ title: s.string().min(1), tags: s.array(s.string()).opti
 
 ```ts
 const s: {
+    /** A multipart field. The server's body limit still applies to the entire form. */
+    file: (options?: {
+        maxBytes?: number;
+        types?: readonly string[];
+    }) => Schema<File>;
+    /** A page of items with an opaque cursor, null at the end. */
+    page: <T>(items: Schema<T>) => Schema<{
+        items: T[];
+        next: string | null;
+    }>;
+    /** A text/event-stream response with one JSON value per message. */
+    stream: <T>(event: Schema<T>) => Schema<AsyncIterable<T>>;
     string: () => StringSchema;
     number: () => NumberSchema;
     integer: () => NumberSchema;
@@ -4390,6 +4659,39 @@ The JSON Schema of a route module's `search` export; `{}` when its library has n
 function searchSchema(search: unknown): Record<string, unknown>
 ```
 
+#### `stream`
+
+Stream JSON events with backpressure. Closing the connection returns the source iterator.
+
+```ts
+function stream<T>(events: Iterable<T> | AsyncIterable<T>): WithData<AsyncIterable<T>>
+```
+
+#### `StringSchema`
+
+A string schema with length, format and pattern checks.
+
+```ts
+class StringSchema<T extends string = string> extends Schema<T> {
+    protected body(): JsonSchema;
+    private set;
+    min(n: number): this;
+    max(n: number): this;
+    length(n: number): this;
+    /**
+     * A regular expression the whole value must match (give `^…$` yourself), in the syntax both
+     * runtimes compile: no lookaround or backreferences (the build checks).
+     */
+    pattern(re: string | RegExp): this;
+    format(name: string): this;
+    email(): this;
+    uuid(): this;
+    url(): this;
+    datetime(): this;
+    date(): this;
+}
+```
+
 #### `type`
 
 A type for `route()`, `search` and the rest, with no validation: the input is trusted, and documented as `{}`.
@@ -4405,6 +4707,28 @@ no request could pass them.
 
 ```ts
 function undeclaredSchemes(routes: RouteDef[], schemes: Record<string, unknown>): string[]
+```
+
+#### `UnionSchema`
+
+One of several alternative schemas, created by `s.union(options)`.
+
+```ts
+class UnionSchema<T> extends Schema<T> {
+    private options;
+    constructor(options: Schema<unknown>[]);
+    protected body(emit: Emit): JsonSchema;
+}
+```
+
+#### `UnknownSchema`
+
+Any value without type narrowing, created by `s.unknown()`.
+
+```ts
+class UnknownSchema extends Schema<unknown> {
+    protected body(): JsonSchema;
+}
 ```
 
 #### `useJsonSchemaConverter`
@@ -4630,7 +4954,7 @@ type InferInput<S> = S extends Schema<infer T> ? T : S extends {
     readonly '~standard': {
         readonly types?: {
             readonly input: infer I;
-        };
+        } | undefined;
     };
 } ? I : S extends JsonSchemaSource ? FromSchema<S> : unknown
 ```
@@ -4644,7 +4968,7 @@ type InferSource<S> = S extends Schema<unknown> ? Infer<S> : S extends {
     readonly '~standard': {
         readonly types?: {
             readonly output: infer O;
-        };
+        } | undefined;
     };
 } ? O : S extends JsonSchemaSource ? FromSchema<S> : unknown
 ```
@@ -4773,9 +5097,7 @@ Each declared response's body, by status (`{ 200: User; 404: Problem }`).
 
 ```ts
 type ResponseTypes<Rs> = {
-    [K in keyof Rs]: Rs[K] extends {
-        schema: infer S;
-    } ? InferSource<S> : Rs[K] extends ResponseSpec ? unknown : InferSource<Rs[K]>;
+    [K in keyof Rs]: ResponseBody<Rs[K]>;
 }
 ```
 
@@ -5157,6 +5479,18 @@ const Post = s.object({ title: s.string().min(1), tags: s.array(s.string()).opti
 
 ```ts
 const s: {
+    /** A multipart field. The server's body limit still applies to the entire form. */
+    file: (options?: {
+        maxBytes?: number;
+        types?: readonly string[];
+    }) => Schema<File>;
+    /** A page of items with an opaque cursor, null at the end. */
+    page: <T>(items: Schema<T>) => Schema<{
+        items: T[];
+        next: string | null;
+    }>;
+    /** A text/event-stream response with one JSON value per message. */
+    stream: <T>(event: Schema<T>) => Schema<AsyncIterable<T>>;
     string: () => StringSchema;
     number: () => NumberSchema;
     integer: () => NumberSchema;
@@ -5892,6 +6226,7 @@ type JobRun = RunResult
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `service?` | `string` | Name of one service in a multi-service project. |
 | `runtime?` | `'ts' \| 'rust'` | `ts` (the default): the app's handler, called in this process. `rust`: the app built for the Rust runtime (`fyrqo build --runtime rust`, cargo included), its binary started on a free local port; the same tests run against it. |
 | `dev?` | `boolean` | A development build (`fyrqo dev`'s error pages and cookie names) or a production one. Default: development on `ts`; `rust` is always a production build. |
 | `startTimeout?` | `number` | `rust`: milliseconds the built server may take to listen. Default 30 000. |

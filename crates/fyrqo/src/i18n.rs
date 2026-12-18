@@ -65,34 +65,7 @@ pub fn split_prefix<'a>(o: &'a I18nOptions, path: &str) -> (Option<&'a str>, Str
     }
 }
 
-/// `URLSearchParams` serialization of pairs.
-fn search_params(pairs: &[(String, String)]) -> String {
-    let mut out = String::new();
-    for (i, (k, v)) in pairs.iter().enumerate() {
-        if i > 0 {
-            out.push('&');
-        }
-        crate::router::form_encode(k, &mut out);
-        out.push('=');
-        crate::router::form_encode(v, &mut out);
-    }
-    out
-}
-
-/// `URLSearchParams.set`: the first pair with the name gets the value, the others go.
-fn set_param(pairs: &mut Vec<(String, String)>, name: &str, value: &str) {
-    match pairs.iter().position(|(k, _)| k == name) {
-        Some(i) => {
-            pairs[i].1 = value.to_string();
-            let mut n = 0;
-            pairs.retain(|(k, _)| {
-                n += 1;
-                n - 1 == i || k != name
-            });
-        }
-        None => pairs.push((name.to_string(), value.to_string())),
-    }
-}
+use crate::url::{search_params, set_param};
 
 fn parse_params(s: &str) -> Vec<(String, String)> {
     query_pairs(s.strip_prefix('?').unwrap_or(s))

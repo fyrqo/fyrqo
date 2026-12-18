@@ -1,0 +1,283 @@
+import { join, relative, sep } from 'node:path'
+import {
+  CHANNELS_DIR,
+  HOOKS_FILE,
+  JOBS_DIR,
+  ROUTES_DIR,
+  SERVER_PORT,
+  SRC_DIR,
+  STARTER_API_DIR,
+} from '#config/defaults'
+import { I18N_DIR } from '#config/defaults-i18n'
+import { isRecord } from '#config/guards'
+import { wranglerPlan } from './add.ts'
+import { loadConfig, type ResolvedConfig } from './config.ts'
+import { ConfigEdit } from './config-edit.ts'
+import { ADAPTERS, EXTRAS } from './create-options.ts'
+import { CONFIG_FILE } from './out-dir.ts'
+import { planFiles, projectTarget } from './project.ts'
+import { current, type ProjectFile, writePlan } from './project-files.ts'
+import { starterParts } from './starter.ts'
+
+type Parts = Awaited<ReturnType<typeof starterParts>>
+const slash = (base: string, path: string) => relative(base, path).split(sep).join('/')
+
+function addService(config: ResolvedConfig, name: string, edit: ConfigEdit, parts: Parts) {
+  if (
+    !/^[A-Za-z0-9][\w-]*$/.test(name) ||
+    /^\d+$/.test(name) ||
+    Object.hasOwn(config.services, name)
+  )
+    throw new Error('Use a new, nonnumeric service name made of letters, digits, _ or -')
+  const { root, srcDir } = config
+  const files: ProjectFile[] = []
+  const used = new Set(Object.values(config.services).map((s) => s.port))
+  let port = config.server.port ?? SERVER_PORT
+  function service(name: string, dir: string, options: string[]) {
+    const file = join(dir, 'server.ts')
+    files.push({ file, source: parts.render('services/entry.ts', { options: options.join(', ') }) })
+    while (used.has(port) && port < 65536) port++
+    if (port > 65535) throw new Error('Set a lower server port before adding services')
+    used.add(port)
+    edit.add(name, `{ entry: ${JSON.stringify(slash(root, file))}, port: ${port} }`, 'services')
+  }
+  if (!Object.keys(config.services).length) {
+    // A start file resets the folder conventions. Carry all custom paths into the original service.
+    const paths = [
+      ['routes', config.routesDir, ROUTES_DIR],
+      ['hooks', config.hooksFile, HOOKS_FILE],
+      ['channels', config.channelsDir, CHANNELS_DIR],
+      ['jobs', config.jobsDir, JOBS_DIR],
+    ] as const
+    const options = paths.flatMap(([key, path, defaultName]) => {
+      const dir = slash(srcDir, path)
+      const value = JSON.stringify(dir)
+      return dir === defaultName
+        ? []
+        : [key + ': ' + (key === 'jobs' ? '{ dir: ' + value + ' }' : value)]
+    })
+    service(name === 'main' ? 'app' : 'main', srcDir, options)
+  }
+  const dir = join(root, 'services', name)
+  service(name, dir, [])
+  files.push({
+    file: join(dir, ROUTES_DIR, 'status/+server.ts'),
+    source: parts.render('services/status.ts'),
+  })
+  return files
+}
+
+/** Leave existing pins and package manager choices alone. */
+function dependencies(
+  root: string,
+  group: string,
+  wanted: Record<string, string>,
+  changes: string[],
+) {
+  const file = join(root, 'package.json')
+  const before = current(root, file)
+  if (!before) throw new Error('Create package.json first')
+  const pkg: unknown = JSON.parse(before)
+  if (!isRecord(pkg)) throw new Error('Expected an object in package.json')
+  const existing = pkg[group] ?? {}
+  if (!isRecord(existing)) throw new Error('Expected an object in ' + group)
+  let modified = false
+  for (const [name, version] of Object.entries(wanted)) {
+    if (
+      [pkg.dependencies, pkg.devDependencies].some(
+        (map) => isRecord(map) && Object.hasOwn(map, name),
+      )
+    )
+      continue
+    existing[name] = version
+    changes.push(group + '.' + name + ' ' + version)
+    modified = true
+  }
+  if (!modified) return []
+  pkg[group] = existing
+  const indent = /\n([ \t]+)"/.exec(before)?.[1] ?? (before.includes('\n') ? '  ' : '')
+  const source = (
+    JSON.stringify(pkg, null, indent) + (before.endsWith('\n') ? '\n' : '')
+  ).replaceAll('\n', before.includes('\r\n') ? '\r\n' : '\n')
+  return [{ file, before, source }]
+}
+
+function theme(config: ResolvedConfig, parts: Parts, changes: string[]) {
+  const file = join(config.srcDir, 'app.css')
+  const before = current(config.root, file)
+  const files: ProjectFile[] = dependencies(
+    config.root,
+    'dependencies',
+    parts.libraries.prismora,
+    changes,
+  )
+  const sheet = parts.render('extras/prismora.css')
+  if (before === undefined) files.push({ file, source: sheet })
+  else if (before === parts.appStyles(false)) {
+    changes.push('Use theme tokens in the starter stylesheet')
+    files.push({ file, before, source: parts.appStyles(true) })
+  } else if (
+    !/@import\s+(?:url\(\s*)?['"]@prismora\/elements\/css\/theme\.css['"]/.test(
+      before.replace(/\/\*[\s\S]*?\*\//g, ''),
+    )
+  ) {
+    const line = sheet.slice(0, sheet.indexOf('\n'))
+    const at = /^\uFEFF?(?:@charset\s+"[^"]+";\s*)?/.exec(before)?.[0].length ?? 0
+    changes.push(line)
+    files.push({
+      file,
+      before,
+      source:
+        before.slice(0, at) + line + (before.includes('\r\n') ? '\r\n' : '\n') + before.slice(at),
+    })
+  }
+  return files
+}
+
+function adapter(config: ResolvedConfig, name: string, edit: ConfigEdit, parts: Parts) {
+  const host = ADAPTERS.find((id) => id === name)
+  if (!host) throw new Error('Choose an adapter from ' + ADAPTERS.join(', '))
+  const files: ProjectFile[] = []
+  const specifier = 'fyrqo/adapters/' + host
+  if (config.backend.runtime === 'rust' && !['rust', 'static', 'cloudflare'].includes(host))
+    throw new Error(host + ' does not support the Rust runtime')
+  if (host === 'rust' && config.backend.runtime !== 'rust') edit.add('runtime', "'rust'", 'backend')
+  if (config.adapter?.name !== specifier) {
+    const local = edit.use(parts.adapterName(host), specifier)
+    edit.add('adapter', local + '()')
+  }
+  if (host === 'cloudflare') {
+    if (config.service)
+      throw new Error('Configure Cloudflare bindings per service in the start file')
+    edit.changes.push(...wranglerPlan(config.root, files))
+    files.push(...dependencies(config.root, 'devDependencies', parts.CLOUDFLARE_DEV, edit.changes))
+  }
+  return files
+}
+
+async function api(config: ResolvedConfig, contracts: boolean, edit: ConfigEdit) {
+  const create = { ...config.create }
+  if (create.apiDir === undefined) {
+    create.apiDir = STARTER_API_DIR
+    edit.choose('apiDir', create.apiDir)
+  }
+  if (contracts) {
+    create.types = 'contracts'
+    edit.choose('types', create.types)
+    if (create.schema === 'none') {
+      create.schema = 'fyrqo'
+      edit.choose('schema', create.schema)
+    }
+  } else if (!create.types && !create.contractsPackage && create.schema !== 'none') {
+    create.types = 'routes'
+    edit.choose('types', create.types)
+  }
+  return planFiles({ ...config, create }, 'route', contracts ? '/status' : '/hello')
+}
+
+function extra(config: ResolvedConfig, feature: string, edit: ConfigEdit, parts: Parts) {
+  const files: ProjectFile[] = []
+  if (feature === 'prismora') return theme(config, parts, edit.changes)
+  const dir = join(config.srcDir, relative(SRC_DIR, I18N_DIR))
+  const path = slash(config.root, dir)
+  const setting = parts.extraOptions(feature, path === I18N_DIR ? undefined : path)
+  if (feature === 'i18n' && !config.i18n && setting) {
+    edit.add(setting.name, setting.value)
+    files.push({ file: join(dir, 'es.po'), source: parts.render('extras/es.po') })
+  }
+  if (feature === 'pwa' && !config.pwa && setting) edit.add(setting.name, setting.value)
+  for (const plugin of parts.pluginsFor(feature)) {
+    if (
+      (plugin === 'openapi' && config.api.document) ||
+      (plugin === 'apiDocs' && config.api.docs) ||
+      (plugin === 'sessions' && config.app.session)
+    )
+      continue
+    edit.plugin(plugin)
+    if (plugin === 'sessions')
+      files.push({
+        file: join(config.routesDir, 'private/+server.ts'),
+        source: parts.render('extras/guard.ts'),
+      })
+  }
+  return files
+}
+
+const named = ['service', 'adapter', 'channel', 'store']
+const features = ['api', 'contracts', 'service', 'adapter', ...EXTRAS]
+
+/** One feature per operation. Validate the whole plan before editing a project. */
+export async function addProject(
+  root: string,
+  args: string[],
+  dry: boolean,
+  install: boolean,
+  service?: string,
+) {
+  const [key, value, ...rest] = args
+  if (
+    !key ||
+    !features.includes(key) ||
+    rest.length ||
+    named.includes(key) !== !!value ||
+    value?.startsWith('-')
+  )
+    throw new Error(
+      'Usage: fyrqo add <' +
+        features.join('|') +
+        '> [name] [--service name] [--dry-run] [--no-install]',
+    )
+  if (key === 'service' && service) throw new Error('Add a new service at the project root')
+  const config =
+    key === 'service' ? await loadConfig(root, 'dev') : await projectTarget(root, service)
+  const host = config.adapter?.name.split('/').pop()
+  if (
+    host === 'static' &&
+    ['api', 'contracts', 'channel', 'api-docs', 'sessions', 'service'].includes(key)
+  )
+    throw new Error('This feature needs a server adapter')
+  if (key === 'channel' && host && ['vercel', 'netlify', 'aws-lambda'].includes(host))
+    throw new Error('Choose an adapter that supports channels')
+  const file = config.service?.entry ?? join(root, CONFIG_FILE)
+  const before = current(root, file)
+  const edit = new ConfigEdit(before ?? 'export default {}\n')
+  const parts = await starterParts()
+  const name = value ?? ''
+  let files: ProjectFile[]
+  switch (key) {
+    case 'channel':
+    case 'store':
+      files = await planFiles(config, key, name)
+      break
+    case 'api':
+    case 'contracts':
+      files = await api(config, key === 'contracts', edit)
+      break
+    case 'service':
+      files = addService(config, name, edit, parts)
+      break
+    case 'adapter':
+      files = adapter(config, name, edit, parts)
+      break
+    default:
+      files = extra(config, key, edit, parts)
+  }
+  if (edit.text !== (before ?? 'export default {}\n'))
+    files.push({ file, source: edit.text, ...(before !== undefined ? { before } : {}) })
+  const output = writePlan(root, files, dry)
+  console.log(
+    [output || 'Already configured', ...edit.changes.map((line) => '+ ' + line)].join('\n'),
+  )
+  if (!dry && files.some((entry) => entry.file === join(root, 'package.json'))) {
+    if (!install) {
+      console.log('Run bun install after reviewing the changes.')
+      return
+    }
+    const proc = Bun.spawn([process.execPath, 'install'], {
+      cwd: root,
+      stdio: ['inherit', 'inherit', 'inherit'],
+    })
+    if ((await proc.exited) !== 0)
+      throw new Error('Files written. Resolve the install error and rerun bun install.')
+  }
+}

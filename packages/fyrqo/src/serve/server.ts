@@ -206,41 +206,60 @@ export function serverWith(
       ? null
       : compressorOf(options, compressing === true ? {} : compressing)
   const immutablePrefix = options.static?.immutablePrefix ?? ASSETS_PREFIX
-  const idOption = options.requestId
+  const idOption = import.meta.fyrqoHostRequestId !== false && options.requestId
   const idHeader = idOption
     ? ((typeof idOption === 'object' ? idOption.header : undefined) ?? REQUEST_ID_HEADER)
     : null
-  const health = feature<{ path?: string; readyPath?: string }>(options.health, stage)
+  const health =
+    import.meta.fyrqoHostHealth !== false
+      ? feature<{ path?: string; readyPath?: string }>(options.health, stage)
+      : null
   const healthPath = health ? (health.path ?? HEALTH_PATH) : null
   const readyPath = health ? (health.readyPath ?? READY_PATH) : null
-  const metricsOption = feature<{ path?: string; buckets?: number[] }>(options.metrics, stage)
-  const telemetry = feature<{
-    endpoint?: string
-    serviceName?: string
-    headers?: Record<string, string>
-    interval?: number
-    batch?: number
-    queue?: number
-    sample?: number
-  }>(options.telemetry, stage)
+  const metricsOption =
+    import.meta.fyrqoHostMetrics !== false
+      ? feature<{ path?: string; buckets?: number[] }>(options.metrics, stage)
+      : null
+  const telemetry =
+    import.meta.fyrqoHostTelemetry !== false
+      ? feature<{
+          endpoint?: string
+          serviceName?: string
+          headers?: Record<string, string>
+          interval?: number
+          batch?: number
+          queue?: number
+          sample?: number
+        }>(options.telemetry, stage)
+      : null
   // Telemetry sends the metrics too, whether or not they are also served to a scraper.
-  const metrics = metricsOption || telemetry ? new Metrics(metricsOption?.buckets) : null
-  const metricsSince = nowNanos()
+  const metrics =
+    (import.meta.fyrqoHostMetrics !== false || import.meta.fyrqoHostTelemetry !== false) &&
+    (metricsOption || telemetry)
+      ? new Metrics(metricsOption?.buckets)
+      : null
+  const metricsSince = import.meta.fyrqoHostTelemetry !== false && telemetry ? nowNanos() : ''
   const sample = telemetry?.sample ?? TELEMETRY_SAMPLE
   const metricsPath = metricsOption ? (metricsOption.path ?? METRICS_PATH) : null
   /** `FYRQO_METRICS_TOKEN`: when set, a scrape must carry it as a bearer token. */
   const metricsToken = metrics ? (env[METRICS_TOKEN_ENV] ?? readEnv(METRICS_TOKEN_ENV) ?? '') : ''
-  const profile = profileOf(
-    options.profile,
-    stage,
-    env[PROFILE_TOKEN_ENV] ?? readEnv(PROFILE_TOKEN_ENV),
-  )
-  const logs = feature<{
-    format?: 'json' | 'text'
-    redact?: string[]
-    write?: (e: LogEntry) => void
-  }>(options.logs, stage)
-  const redacted = redactNames(logs?.redact)
+  const profile =
+    import.meta.fyrqoHostProfile !== false
+      ? profileOf(options.profile, stage, env[PROFILE_TOKEN_ENV] ?? readEnv(PROFILE_TOKEN_ENV))
+      : null
+  const logs =
+    import.meta.fyrqoHostLogs !== false
+      ? feature<{
+          format?: 'json' | 'text'
+          redact?: string[]
+          write?: (e: LogEntry) => void
+        }>(options.logs, stage)
+      : null
+  const redacted =
+    (import.meta.fyrqoHostLogs !== false || import.meta.fyrqoHostProfile !== false) &&
+    (logs || profile?.slow !== undefined)
+      ? redactNames(logs?.redact)
+      : null
   const slow = profile?.slow
   const writeSlow = internals.slow ?? ((e: SlowEntry) => console.warn(JSON.stringify({ slow: e })))
   // The route is asked for only where it is used: nothing extra on a response nobody counts or logs.
@@ -295,21 +314,22 @@ export function serverWith(
     const v = env[name] ?? readEnv(name)
     return typeof v === 'string' && v !== '' ? v : undefined
   }
-  const exporter = telemetry
-    ? new Exporter({
-        endpoint: setting(OTEL_ENDPOINT_ENV) ?? telemetry.endpoint ?? OTLP_ENDPOINT,
-        serviceName:
-          setting(OTEL_SERVICE_NAME_ENV) ?? telemetry.serviceName ?? TELEMETRY_SERVICE_NAME,
-        headers: { ...telemetry.headers, ...otelHeaders(setting(OTEL_HEADERS_ENV)) },
-        fetch: internals.fetch ?? fetch,
-        batch: Math.max(1, telemetry.batch ?? OTLP_BATCH),
-        queue: Math.max(1, telemetry.queue ?? OTLP_QUEUE),
-        metrics: metrics
-          ? () => ({ snapshot: metrics.snapshot(), inflight, start: metricsSince })
-          : undefined,
-      })
-    : null
-  if (exporter) {
+  const exporter =
+    import.meta.fyrqoHostTelemetry !== false && telemetry
+      ? new Exporter({
+          endpoint: setting(OTEL_ENDPOINT_ENV) ?? telemetry.endpoint ?? OTLP_ENDPOINT,
+          serviceName:
+            setting(OTEL_SERVICE_NAME_ENV) ?? telemetry.serviceName ?? TELEMETRY_SERVICE_NAME,
+          headers: { ...telemetry.headers, ...otelHeaders(setting(OTEL_HEADERS_ENV)) },
+          fetch: internals.fetch ?? fetch,
+          batch: Math.max(1, telemetry.batch ?? OTLP_BATCH),
+          queue: Math.max(1, telemetry.queue ?? OTLP_QUEUE),
+          metrics: metrics
+            ? () => ({ snapshot: metrics.snapshot(), inflight, start: metricsSince })
+            : undefined,
+        })
+      : null
+  if (import.meta.fyrqoHostTelemetry !== false && exporter) {
     const timer: unknown = setInterval(
       () => void exporter.flush(),
       telemetry?.interval ?? OTLP_INTERVAL,
@@ -406,7 +426,7 @@ export function serverWith(
       }
       if (url.href !== request.url) request = new Request(url, request)
     }
-    if (idHeader) {
+    if (import.meta.fyrqoHostRequestId !== false && idHeader) {
       const incoming = trust !== false ? request.headers.get(idHeader) : null
       id = incoming && isRequestId(incoming) ? incoming : crypto.randomUUID()
     }
@@ -440,26 +460,26 @@ export function serverWith(
     read: boolean,
     connection: Connection | undefined,
   ): Response | Promise<Response> | undefined {
-    if (healthPath && url.pathname === healthPath && read)
+    if (import.meta.fyrqoHostHealth !== false && healthPath && url.pathname === healthPath && read)
       return Response.json(
         { status: draining ? 'draining' : 'ok' },
         { status: draining ? 503 : 200, headers: { 'cache-control': 'no-store' } },
       )
-    if (readyPath && url.pathname === readyPath && read) {
+    if (import.meta.fyrqoHostHealth !== false && readyPath && url.pathname === readyPath && read) {
       const status = draining ? 'draining' : starting ? 'starting' : state
       return Response.json(
         { status },
         { status: status === 'ready' ? 200 : 503, headers: { 'cache-control': 'no-store' } },
       )
     }
-    if (profile && url.pathname === profile.path && read)
+    if (import.meta.fyrqoHostProfile !== false && profile && url.pathname === profile.path && read)
       return profileResponse(request, url, profile, {
         runtime: host,
         memory: internals.memory,
         cpu: internals.profiler,
         untimed: connection?.untimed,
       })
-    if (metrics && url.pathname === metricsPath && read) {
+    if (import.meta.fyrqoHostMetrics !== false && metrics && url.pathname === metricsPath && read) {
       const auth = request.headers.get('authorization') ?? ''
       // Not found rather than unauthorized: the endpoint does not say it is there.
       if (metricsToken && !sameSecret(auth, `Bearer ${metricsToken}`)) return notFound()
@@ -600,8 +620,11 @@ export function serverWith(
     },
     async fetch(request, connection) {
       const started = performance.now()
-      const trace = exporter ? traceFor(request.headers.get('traceparent'), sample) : undefined
-      const startedAt = trace ? nowNanos() : ''
+      const trace =
+        import.meta.fyrqoHostTelemetry !== false && exporter
+          ? traceFor(request.headers.get('traceparent'), sample)
+          : undefined
+      const startedAt = import.meta.fyrqoHostTelemetry !== false && trace ? nowNanos() : ''
       inflight++
       try {
         // Hosts build the URL from `Host`; one that is not a host leaves no URL to serve.
@@ -611,7 +634,7 @@ export function serverWith(
             headers: { 'content-type': 'text/plain; charset=utf-8' },
           })
         // `Server-Timing` for this request; the phases are measured for it, and for every request with `slow`.
-        const timed = timingAllowed(profile, request)
+        const timed = import.meta.fyrqoHostProfile !== false && timingAllowed(profile, request)
         const observe: Observe | undefined =
           wantsRoute || timed
             ? { route: wantsRoute, timing: timed || slow !== undefined }
@@ -620,7 +643,10 @@ export function serverWith(
         // An upgraded WebSocket: the host binding finishes the handshake with this object.
         if (isUpgraded(answered)) return answered
         const { response: raw, route, entries } = told(answered)
-        if (metrics) {
+        if (
+          (import.meta.fyrqoHostMetrics !== false || import.meta.fyrqoHostTelemetry !== false) &&
+          metrics
+        ) {
           const path = new URL(request.url).pathname
           // The checks themselves are not traffic.
           if (
@@ -641,8 +667,9 @@ export function serverWith(
         if (id || draining)
           response = withHeaders(response, id && idHeader ? [[idHeader, id]] : [], draining)
         const ms = performance.now() - started
-        if (timed) response = withServerTiming(response, entries, ms)
-        if (exporter && trace) {
+        if (import.meta.fyrqoHostProfile !== false && timed)
+          response = withServerTiming(response, entries, ms)
+        if (import.meta.fyrqoHostTelemetry !== false && exporter && trace) {
           const url = new URL(request.url)
           exporter.record({
             trace,
@@ -665,10 +692,14 @@ export function serverWith(
             error: raw.status >= 500,
           })
         }
-        if (logs || (slow !== undefined && ms > slow)) {
+        if (
+          (import.meta.fyrqoHostProfile !== false || import.meta.fyrqoHostLogs !== false) &&
+          redacted &&
+          (logs || (slow !== undefined && ms > slow))
+        ) {
           const url = new URL(request.url)
           const path = redactQuery(url.pathname + url.search, redacted)
-          if (logs)
+          if (import.meta.fyrqoHostLogs !== false && logs)
             write({
               time: new Date().toISOString(),
               id,
@@ -681,7 +712,7 @@ export function serverWith(
               runtime: 'js',
               ...(trace ? { traceId: trace.traceId, spanId: trace.spanId } : {}),
             })
-          if (slow !== undefined && ms > slow) {
+          if (import.meta.fyrqoHostProfile !== false && slow !== undefined && ms > slow) {
             const facts = { id, method: request.method, path, status: response.status }
             writeSlow(slowEntry(facts, route, entries, ms))
           }

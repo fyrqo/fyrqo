@@ -14,7 +14,8 @@ packages does need one, and so do Rust builds. Each can come from a mirror insid
 
 | Step | Reaches | Inside a closed network |
 | --- | --- | --- |
-| `bun install`, `bun create fyrqo`, `fyrqo add` | the npm registry | a private registry ([below](#npm-packages)) |
+| An explicit HTTPS `--template`, even in a preview | the selected Git host | a reviewed local folder |
+| `bun install`, `bun create fyrqo`, package installs in `fyrqo add` | the npm registry | a private registry ([below](#npm-packages)) |
 | `fyrqo build --runtime rust`, `rust:` imports, the Rust Worker | crates.io, through Cargo | vendored crates or a crates mirror ([below](#rust-crates)) |
 | Rust Worker and `rust:` imports on edge hosts | the `wasm32-unknown-unknown` target and `wasm-bindgen-cli`, installed once | install them from your mirror of the Rust toolchain |
 | Deploying to Cloudflare, Vercel or Netlify | that host | not an air-gapped target |
@@ -44,9 +45,11 @@ resolved again:
 bun install --frozen-lockfile
 ```
 
-`fyrqo` itself depends on one package, `oxc-parser`. Each optional feature needs packages of its own, which
-`fyrqo add <feature>` installs: features `images`, `icons`, `og`, `cloudflare`, `tauri`. Mirror those you use, and
-the app's own dependencies.
+`fyrqo` itself depends on one package, `oxc-parser`. Mirror the packages needed by your selected
+features `images`, `icons`, `og`, `cloudflare`, `tauri`. Include `@prismora/elements` for `prismora`,
+your chosen schema library and the app's other dependencies. For project additions such as
+`fyrqo add adapter cloudflare` or `fyrqo add prismora`, `--no-install` lets you review the manifest
+before connecting to a mirror.
 
 **The image doesn't need the registry.** The server bundle includes the npm packages it uses. Build the image where
 the registry is reachable, then copy only the image into the closed network. See

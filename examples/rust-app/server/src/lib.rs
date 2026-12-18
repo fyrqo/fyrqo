@@ -85,3 +85,8 @@ impl fyrqo::Plugin for Tenant {
         })
     }
 }
+
+/// Native implementation of the same store as the development server's scratch driver.
+pub fn scratch() -> std::sync::Arc<dyn fyrqo::data::KvStore> {
+    std::sync::Arc::new(fyrqo::data::MemoryKv::new())
+}

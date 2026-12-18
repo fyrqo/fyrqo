@@ -14,6 +14,7 @@ my-app/
 │  │  ├─ +layout.tsx
 │  │  ├─ +page.tsx
 │  │  └─ +404.tsx
+│  ├─ contracts/         # shared contracts when selected
 │  ├─ components/        # any .tsx; islands are detected automatically
 │  ├─ stores/            # global stores (defineStore)
 │  ├─ server/            # optional: server-only modules, which islands can't import (so are *.server.ts files)
@@ -26,6 +27,28 @@ my-app/
 ├─ fyrqo.config.ts       # adapter, budgets, document defaults
 └─ tsconfig.json         # "jsx": "preserve", "jsxImportSource": "fyrqo"
 ```
+
+## Starter layouts
+
+- **Single project** puts pages and HTTP handlers in one route tree. In the default starter,
+  `src/contracts/api/hello/contract.ts` defines the two operations. `src/routes/api/hello/+server.ts`
+  implements them and `test/hello.test.ts` calls the handler in process. `src/lib/api.ts` imports the
+  contract as a type, so its schema library stays out of the browser. Pick `--types routes` to keep
+  schemas with handlers. Use `--types none` for an ordinary endpoint.
+- **Monorepo** puts the frontend in `apps/web` and the API in `apps/api`. The contracts option adds
+  `packages/contracts` with source in `src` and declarations in `.fyrqo/types`. Each app owns its
+  configuration and build. Run `bun run sync` at the workspace root before using an app alone.
+  `bun run dev` starts the apps together and prints each address. `apps/web/test/client.test.ts`
+  demonstrates calling the other app through the shared contract when both apps are present.
+  A single-kind workspace contains only the requested app and any needed contracts.
+- **Services** puts two [server entries](/docs/services) in the same package. `src/server.ts`
+  serves the pages, or a status endpoint in API-only projects. `services/api/server.ts` owns its
+  own routes, hooks and contracts. In dev the shared listener forwards `/api/hello` to `/hello`
+  in that service. A custom `--api-dir rpc` gives `/api/rpc/hello` on the shared listener.
+  The type `Services['api']` in `src/lib/api.ts` checks the call. Production uses a separate server
+  per service. Route the prefix at your proxy or pass the service URL to the client.
+
+See [workspace sync](/docs/cli#workspace-types) for the package marker and how to opt out.
 
 ## Other names for the folders
 

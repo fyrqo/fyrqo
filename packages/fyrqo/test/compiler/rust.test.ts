@@ -1212,3 +1212,9 @@ test('rules a Rust build cannot read are not portable', () => {
     /Write `rules` as a literal/,
   )
 })
+
+test('an idempotent route requires a positive whole number of seconds on both runtimes', () => {
+  for (const ttl of [0, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    fails(`export const idempotent = {ttl: ${ttl}}`, /positive integer/)
+  }
+})

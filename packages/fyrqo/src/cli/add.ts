@@ -5,7 +5,7 @@
  * cloudflare, tauri) runs the install command the docs give for that feature's packages, which fyrqo never
  * installs itself (RFC 0013); `fyrqo add cloudflare` also sets the app up for Cloudflare Workers.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { workerName } from '#adapters/cloudflare/config'
 import { CLOUDFLARE_CONFIG_FILES } from '#config/defaults-hosts'
@@ -18,7 +18,10 @@ import {
   isFeature,
 } from '#config/packages'
 import type { ResolvedConfig } from './config.ts'
+import { ConfigEdit } from './config-edit.ts'
 import { withFeatures } from './crate-version.ts'
+import { CONFIG_FILE } from './out-dir.ts'
+import { current, type ProjectFile, writePlan } from './project-files.ts'
 
 export interface DepEquivalent {
   crate?: string
@@ -35,15 +38,15 @@ export function equivalents(config: ResolvedConfig): Record<string, DepEquivalen
 export function ensureCrate(config: ResolvedConfig, fyrqoDep: string): string {
   const dir = join(config.root, config.backend.crate)
   const toml = join(dir, 'Cargo.toml')
-  if (existsSync(toml)) return toml
+  if (current(config.root, toml) !== undefined) return toml
   const pkgName =
     (JSON.parse(readFileSync(join(config.root, 'package.json'), 'utf8')) as { name?: string }).name
       ?.replace(/^@[^/]+\//, '')
       .replace(/[^a-z0-9_-]/gi, '-') ?? 'app'
-  mkdirSync(join(dir, 'src'), { recursive: true })
-  writeFileSync(
-    toml,
-    `[package]
+  const files: ProjectFile[] = [
+    {
+      file: toml,
+      source: `[package]
 name = "${pkgName}-server"
 version = "0.0.0"
 edition = "2024"
@@ -57,10 +60,13 @@ serde = { version = "1", features = ["derive"] }
 # Its own workspace: \`fyrqo build\` adds it to the generated crates by path.
 [workspace]
 `,
-  )
-  writeFileSync(
-    join(dir, 'src', 'lib.rs'),
-    `//! Rust functions for this app. Mark one with \`#[fyrqo::export]\` and import it in TS:
+    },
+  ]
+  const lib = join(dir, 'src', 'lib.rs')
+  if (current(config.root, lib) === undefined)
+    files.push({
+      file: lib,
+      source: `//! Rust functions for this app. Mark one with \`#[fyrqo::export]\` and import it in TS:
 //! \`import { greet } from 'rust:${pkgName.replace(/-/g, '_')}_server'\`.
 
 /// An example: called from TS as \`await greet('you')\`.
@@ -69,7 +75,8 @@ pub fn greet(name: &str) -> String {
     format!("Hello, {name}!")
 }
 `,
-  )
+    })
+  writePlan(config.root, files, false)
   return toml
 }
 
@@ -93,11 +100,11 @@ const OWNED_KEYS = ['main', 'pages_build_output_dir', 'directory'] as const
  * The file side of `fyrqo add cloudflare`: writes `wrangler.jsonc` when the app has no Wrangler
  * config and puts `cloudflareAdapter()` in `fyrqo.config.ts`. Returns what to tell the user.
  */
-export function setupCloudflare(root: string): string[] {
+export function wranglerPlan(root: string, files: ProjectFile[]) {
   const notes: string[] = []
   const existing = CLOUDFLARE_CONFIG_FILES.find((f) => existsSync(join(root, f)))
   if (!existing) {
-    writeFileSync(join(root, 'wrangler.jsonc'), wranglerStarter(workerName(root)))
+    files.push({ file: join(root, 'wrangler.jsonc'), source: wranglerStarter(workerName(root)) })
     notes.push('wrote wrangler.jsonc: put your bindings there')
   } else {
     const text = readFileSync(join(root, existing), 'utf8')
@@ -111,22 +118,28 @@ export function setupCloudflare(root: string): string[] {
         : `kept ${existing}`,
     )
   }
-  const file = join(root, 'fyrqo.config.ts')
-  const config = existsSync(file) ? readFileSync(file, 'utf8') : undefined
-  if (config?.includes('cloudflareAdapter(')) return notes
-  if (config && !/\badapter\s*:/.test(config) && config.includes('defineConfig({')) {
-    writeFileSync(
-      file,
-      `import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'\n${config.replace(
-        'defineConfig({',
-        'defineConfig({\n  adapter: cloudflareAdapter(),',
-      )}`,
-    )
-    notes.push('fyrqo.config.ts: adapter: cloudflareAdapter()')
-  } else
+  return notes
+}
+
+export function setupCloudflare(root: string): string[] {
+  const files: ProjectFile[] = []
+  const notes = wranglerPlan(root, files)
+  const file = join(root, CONFIG_FILE)
+  const before = current(root, file)
+  if (before) {
+    const edit = new ConfigEdit(before)
+    if (!edit.has('adapter')) {
+      const local = edit.use('cloudflareAdapter', 'fyrqo/adapters/cloudflare')
+      edit.add('adapter', local + '()')
+      files.push({ file, before, source: edit.text })
+      notes.push(CONFIG_FILE + ': adapter: ' + local + '()')
+    }
+  }
+  if (!files.some((p) => p.file === file) && !before?.includes("from 'fyrqo/adapters/cloudflare'"))
     notes.push(
       "fyrqo.config.ts: set adapter: cloudflareAdapter() (import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare')",
     )
+  writePlan(root, files, false)
   return notes
 }
 
@@ -159,15 +172,18 @@ async function run(cmd: string[], cwd: string): Promise<void> {
 export async function add(
   config: ResolvedConfig,
   names: string[],
-  options: { dev: boolean; cargo: string; fyrqoDep: string },
+  options: { npm?: boolean; dev: boolean; cargo: string; fyrqoDep: string },
 ): Promise<void> {
   if (names.length === 0)
     throw new Error(
       `Usage: fyrqo add <npm-package | crate:name[@version] | ${Object.keys(FEATURE_PACKAGES).join(' | ')}>...`,
     )
-  for (const name of names) if (isFeature(name)) await addFeature(name, config.root)
-  const crates = names.filter((n) => n.startsWith('crate:')).map((n) => n.slice('crate:'.length))
-  const npm = names.filter((n) => !n.startsWith('crate:') && !isFeature(n))
+  if (!options.npm)
+    for (const name of names) if (isFeature(name)) await addFeature(name, config.root)
+  const crates = options.npm
+    ? []
+    : names.filter((n) => n.startsWith('crate:')).map((n) => n.slice('crate:'.length))
+  const npm = options.npm ? names : names.filter((n) => !n.startsWith('crate:') && !isFeature(n))
   if (crates.length > 0) {
     const toml = ensureCrate(config, options.fyrqoDep)
     await run([options.cargo, 'add', '--manifest-path', toml, ...crates], config.root)

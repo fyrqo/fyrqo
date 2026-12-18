@@ -15,7 +15,7 @@ rust-version.workspace = true
 # itself; `fyrqo build` writes `default-features = false` and turns on only the plugins the app lists (or the config
 # keys they replace set), so a binary has none of the others' code.
 [features]
-default = ["cors", "rate-limit", "cache", "etag", "security-headers"]
+default = ["cors", "rate-limit", "cache", "etag", "security-headers", "sessions", "idempotency", "openapi", "api-docs"]
 ## `cors()`: CORS preflights and headers (`backend.cors`, `rules.cors`).
 cors = []
 ## `rateLimit()`: fixed windows counted in `ctx.kv` and the 429 (`app.rateLimit`, `rules.rateLimit`). Without it a
@@ -28,6 +28,11 @@ etag = []
 ## `securityHeaders()`: CSP nonces and change reports against the build's inventory (`security.cspNonce`,
 ## `security.report`). The headers themselves are rules every build applies.
 security-headers = []
+## Encryption and key derivation are not linked by apps without sessions.
+sessions = ["dep:aes-gcm", "dep:hkdf"]
+idempotency = []
+openapi = []
+api-docs = []
 
 [dependencies]
 bytes.workspace = true
@@ -42,8 +47,8 @@ regex-lite.workspace = true
 url.workspace = true
 ryu-js.workspace = true
 fyrqo-macros.workspace = true
-aes-gcm.workspace = true
-hkdf.workspace = true
+aes-gcm = { workspace = true, optional = true }
+hkdf = { workspace = true, optional = true }
 hmac.workspace = true
 sha2.workspace = true
 

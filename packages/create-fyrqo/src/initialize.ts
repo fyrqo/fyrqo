@@ -1,7 +1,8 @@
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
-import { type Options, scaffold } from './index.ts'
+import type { Options } from './options.ts'
+import { scaffold } from './scaffold.ts'
 
 /** Plan from the actual starter so the preview and installed files agree. */
 export function initialize(
@@ -10,6 +11,8 @@ export function initialize(
   version: string,
   dryRun: boolean,
 ): void {
+  if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new Error('Refusing symbolic link: ' + target)
   const temp = mkdtempSync(join(tmpdir(), 'fyrqo-init-'))
   const stage = join(temp, basename(target) || 'app')
   try {
@@ -50,7 +53,11 @@ export function initialize(
       for (const file of created) rmSync(file, { force: true })
       throw error
     }
-    console.log('Created ' + target + '. Run bun install and bunx fyrqo dev there.')
+    console.log(
+      'Created ' + target + '. Review the files, then use bun run dev after installation.',
+    )
+    if (!options.template)
+      console.log('Use --include and --exclude on a build to select routes for each deployment.')
   } finally {
     rmSync(temp, { recursive: true, force: true })
   }

@@ -150,7 +150,7 @@ describe('plugins (RFC 0031 §1)', () => {
 
   test('plugin routes are served, and a URL an app route has is refused', async () => {
     const health = definePlugin({
-      name: 'health',
+      name: 'statusPage',
       derive: () => ({ up: true }),
       routes: { '/_health': (ctx) => Response.json({ up: ctx.up }) },
     })

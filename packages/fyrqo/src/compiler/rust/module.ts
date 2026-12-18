@@ -333,6 +333,7 @@ export interface Resolved {
 }
 
 export interface EmitOptions {
+  schemaConstants?: ReadonlySet<Decl>
   /** Resolves a relative import of `scan` to the module it names. */
   resolve: (scan: ModuleScan, source: string) => ModuleScan | undefined
   /** Islands that failed to translate: rendered client-only. Filled in. */
@@ -522,7 +523,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
           d.node.start,
         )
     // Schemas (`const User = s.object(…)`) only describe routes: nothing to run.
-    if (d.kind === 'const' && describesApi(d.init, scope)) continue
+    if (d.kind === 'const' && (options.schemaConstants?.has(d) || describesApi(d.init, scope)))
+      continue
     // Body codecs are the TS runtime's: `codecs` in src/hooks.ts, and each `{ type, decode, encode }` (RFC 0031 §6).
     if (d.kind === 'const' && (isCodecLiteral(d.init) || isHooksCodecs(scan, d.name))) continue
     // Preferences are the reader's: read from the render context, nothing to run here.
@@ -746,12 +748,18 @@ function handler(
   // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` and a page
   // action made with `implement()` or `route()` get it too); a job's payload.
   const input = fn.params[1] as Node | undefined
-  if (input && kind !== 'hook' && kind !== 'after')
+  if (input && kind !== 'hook' && kind !== 'after') {
+    const existing = new Set(inner.vars.keys())
     binds += em.bindPattern(
       input.type === 'TSParameterProperty' ? input.parameter : input,
       kind === 'job' ? 'payload' : 'ctx.input()',
       inner,
     )
+    // A validated multipart input may hold files. The runtime verifies the value on file.text().
+    if (kind !== 'job')
+      for (const [name, binding] of inner.vars)
+        if (!existing.has(name) && binding.kind === 'value') binding.field = true
+  }
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
     if (kind === 'data' || kind === 'job') return `${binds} Ok(${em.expr(fn.body, inner)})`
     if (kind === 'before')
