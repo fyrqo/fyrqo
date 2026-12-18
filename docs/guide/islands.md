@@ -63,6 +63,22 @@ A page (`+page.tsx`, `+error.tsx`, `+404.tsx`) that is itself an island is the p
 
 Pointing, focusing or touching an island starts loading it early. A click, input, change, submit or key press that arrives **before** the island is ready is captured, then replayed once it is live. Users never lose an interaction.
 
+### Tune loading for a whole application
+
+Keep immediately required state in a small `client:load` component near the shared layout. A
+visible component in the footer can wait until someone scrolls. Use `client:idle` for background
+work that should run even if the visitor never scrolls. A saved preference can restore a label
+without importing the selected provider.
+
+- Set `app.islands.visibleMargin` to one to four pixel or percentage values, such as `'0px 0px 100px'`. Idle delays and prop warning sizes must be nonnegative.
+- Document navigation is the default. For client routing without speculative requests use `app.navigation: { mode: 'client', prefetch: 'none' }`. Island preload hints are independent.
+- Put family-specific styles in a nested layout and use `css: { split: true, shared: 1 }` to prevent promotion by route count. The sharing threshold ranges from zero to one.
+- The nonnegative JavaScript budget covers the entire emitted graph, including lazy chunks. The CSS budget covers the shared sheet plus the largest route sheet. Raising a budget changes the check without reducing traffic.
+- Portability checks are independent of loading. Keep them for Rust compatibility. Only use `portable: false` for an intentionally TypeScript-only application.
+
+Compare [build reports](/docs/cli#build-reports) with cold visits and deep links. A version upgrade
+preserves your explicit directives. Test with a saved preference as well as a fresh session.
+
 ### Load only after activation
 
 `client:interaction` starts warming an island on hover, focus or touch start. Use it when that head start is useful. For a costly dialog or editor, keep a small launcher ready and import the feature only from a native button's click handler. A tap, Enter and Space all activate a button. Hover, focus, a cancelled touch and reading a saved preference never call the handler.

@@ -324,3 +324,24 @@ test('every option has a row in the docs table, with a description', async () =>
     expect(names).toContain(`| \`${option}\``)
   expect(rows.filter((cells) => (cells.at(-1) ?? '').replaceAll('|', '').trim() === '')).toEqual([])
 })
+
+test('loading settings fail at build time, including invalid observer margins', async () => {
+  for (const [input, key] of [
+    ["app:{islands:{visibleMargin:'2em'}}", 'visibleMargin'],
+    ["app:{islands:{visibleMargin:'1px 2px 3px 4px 5px'}}", 'visibleMargin'],
+    ['app:{islands:{idleTimeout:-1}}', 'idleTimeout'],
+    ['app:{islands:{idleFallback:-1}}', 'idleFallback'],
+    ['css:{shared:1.1}', 'css.shared'],
+    ['budgets:{clientJs:-2}', 'clientJs'],
+    ["app:{islands:{visibleMargin:'-1px 0% .5px 20%'}}", ''],
+  ]) {
+    const root = mkdtempSync(join(tmpdir(), 'loading-'))
+    try {
+      writeFileSync(join(root, 'fyrqo.config.ts'), `export default {${input}}`)
+      if (key) await expect(loadConfig(root)).rejects.toThrow(key)
+      else await loadConfig(root)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})

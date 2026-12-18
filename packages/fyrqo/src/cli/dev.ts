@@ -1,4 +1,4 @@
-import { type FSWatcher, realpathSync, rmSync, watch } from 'node:fs'
+import { existsSync, type FSWatcher, realpathSync, rmSync, watch } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DevTransforms } from '#compiler'
 import { DEV_BATCH_MS, DEV_PATH_PREFIX, PROFILE_TOKEN_ENV } from '#config/defaults'
@@ -127,6 +127,41 @@ export interface DevAppOptions {
 
 type Schedule = (file: string | null) => void
 
+/** Watch the nearest existing parent too. Replacing a directory can leave a watcher on its old inode. */
+function watchRoot(dir: string, workDir: string, schedule: Schedule): () => void {
+  let parent: FSWatcher | undefined
+  let contents: FSWatcher | undefined
+  let closed = false
+  function connect() {
+    parent?.close()
+    contents?.close()
+    let target = dir
+    while (!existsSync(dirname(target)) && target !== dirname(target)) target = dirname(target)
+    try {
+      parent = watch(dirname(target), (_event, file) => {
+        if (closed || file !== basename(target)) return
+        connect()
+        schedule(null)
+      })
+    } catch {
+      // An ancestor may be inaccessible even though the source itself is readable.
+    }
+    try {
+      contents = watch(dir, { recursive: true }, (_event, file) => {
+        if (!closed && isAppChange(workDir, dir, file)) schedule(file ? join(dir, file) : null)
+      })
+    } catch {
+      // The parent watcher will reconnect when the directory appears.
+    }
+  }
+  connect()
+  return () => {
+    closed = true
+    parent?.close()
+    contents?.close()
+  }
+}
+
 /** A config reload can move the roots, including the service's Rust workspace. */
 function watchSources(
   config: ResolvedConfig,
@@ -135,17 +170,7 @@ function watchSources(
 ): () => void {
   const watchers: FSWatcher[] = []
   const roots = new Set([config.srcDir, config.publicDir])
-  for (const dir of roots) {
-    try {
-      watchers.push(
-        watch(dir, { recursive: true }, (_event, file) => {
-          if (isAppChange(config.workDir, dir, file)) schedule(file ? join(dir, file) : null)
-        }),
-      )
-    } catch {
-      // A missing directory can be picked up on the next config reload.
-    }
-  }
+  const closeRoots = [...roots].map((dir) => watchRoot(dir, config.workDir, schedule))
   for (const c of findCrates(config.root, config.backend.crate)) {
     try {
       watchers.push(
@@ -161,6 +186,7 @@ function watchSources(
     }
   }
   return () => {
+    for (const close of closeRoots) close()
     for (const watcher of watchers) watcher.close()
   }
 }

@@ -173,7 +173,7 @@ export interface DevPlatform {
 }
 
 export interface Budgets {
-  /** Max brotli-compressed KB for any single page's island JS (all islands loaded). */
+  /** Max brotli-compressed KB for all emitted client JS together, including lazy chunks. */
   clientJs?: number
   /** Max brotli-compressed KB for the CSS one page loads (with `css.split`: the shared sheet and the largest route sheet). */
   css?: number
@@ -1226,6 +1226,37 @@ function resolveApp(config: FyrqoConfig) {
   return { app, beforePaint, beforePaintMaxBytes }
 }
 
+/** Catch unusable settings before the browser constructs its shared observer. */
+function checkLoading(config: FyrqoConfig): void {
+  const islands = config.app?.islands
+  if (islands?.visibleMargin !== undefined) {
+    const parts = islands.visibleMargin.trim().split(/\s+/)
+    if (
+      parts.length > 4 ||
+      parts.some(
+        (part) =>
+          !/^[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?(?:px|%)$/i.test(part) ||
+          !Number.isFinite(Number.parseFloat(part)),
+      )
+    )
+      throw new Error('[fyrqo] app.islands.visibleMargin needs one to four px or % values.')
+  }
+  for (const [name, value] of Object.entries({
+    'app.islands.propsWarn': islands?.propsWarn,
+    'app.islands.idleTimeout': islands?.idleTimeout,
+    'app.islands.idleFallback': islands?.idleFallback,
+    'css.shared': config.css?.shared,
+    'budgets.clientJs': config.budgets?.clientJs,
+    'budgets.css': config.budgets?.css,
+  })) {
+    if (value === undefined) continue
+    if (!Number.isFinite(value) || value < 0)
+      throw new Error(`[fyrqo] ${name} needs a finite, nonnegative number.`)
+    if (name === 'css.shared' && value > 1)
+      throw new Error('[fyrqo] css.shared must be between 0 and 1.')
+  }
+}
+
 /** `config` with every default filled in; `written` is the config file as written (its `services`). */
 async function resolveConfig(
   root: string,
@@ -1237,6 +1268,7 @@ async function resolveConfig(
   // Built-in plugins (RFC 0031 §1): their options where their old keys are, which both runtimes read.
   const { config, plugins, oldKeys } = withBuiltins(input, checkPlugins(input))
   if (config !== input) assertValid(config, configSpec, CONFIG_FILE)
+  checkLoading(config)
   const { runtime } = resolveBackend(config.backend, overrides)
   const routes = routeLists(config.backend?.routes)
   checkAdapter(config.adapter, runtime)

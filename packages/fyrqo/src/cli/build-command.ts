@@ -2,7 +2,7 @@
  * `fyrqo build`: one app, or with `services` (RFC 0031 §3) each service into `dist/<name>/` (`fyrqo build billing`
  * builds one), each deployable alone with its adapter.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { BUILD_REPORT, CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
 import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
@@ -53,6 +53,8 @@ async function compile(
   mode: ReportMode,
   progress: (phase: string) => void,
 ) {
+  // A previous report must not describe a later summary, route-only or failed build.
+  rmSync(join(config.workDir, 'loading.json'), { force: true })
   progress('checking routes and runtime compatibility')
   // \`portable: true\` (the default): the app must stay translatable to the Rust runtime.
   const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null

@@ -3197,7 +3197,7 @@ What `types` and `devPlatform` receive.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `clientJs?` | `number` | Max brotli-compressed KB for any single page's island JS (all islands loaded). |
+| `clientJs?` | `number` | Max brotli-compressed KB for all emitted client JS together, including lazy chunks. |
 | `css?` | `number` | Max brotli-compressed KB for the CSS one page loads (with `css.split`: the shared sheet and the largest route sheet). |
 
 #### `ClientConfig`

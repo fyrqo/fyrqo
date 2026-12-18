@@ -107,6 +107,7 @@ export class LoadingReport {
     pattern?: string
     profile: number
     images: Alternatives[]
+    preloads: string[]
     unmeasured: string[]
   }[] = []
   readonly #keys = new Map<string, number>()
@@ -128,6 +129,7 @@ export class LoadingReport {
     entries: DocumentScripts,
     inventory: readonly string[],
     images: Alternatives[],
+    preloads: Set<string>,
   ) {
     const roots = Object.values(entries).map((files) => [...files])
     const key = JSON.stringify([pattern, roots])
@@ -142,6 +144,7 @@ export class LoadingReport {
       ...(pattern ? { pattern } : {}),
       profile: index,
       images,
+      preloads: [...preloads],
       unmeasured,
     })
     const result = this.profiles[index]
