@@ -1,5 +1,11 @@
 # fyrqo
 
+## 0.17.3
+
+### Patch Changes
+
+- 360fe8c: Follow source and public directories created during development, validate loading options before building, and distinguish script preload hints from executable JavaScript in document reports.
+
 ## 0.17.2
 
 ### Patch Changes
