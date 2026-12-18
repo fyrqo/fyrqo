@@ -12,7 +12,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 test('multi-service preview retries actual binds even with a deployment PORT and honors strict mode', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-preview-ports-'))
-  const blocker = Bun.serve({ hostname: 'localhost', port: 0, fetch: () => new Response('busy') })
+  const blocker = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('busy') })
   const busy = String(blocker.port)
   const run = (...args: string[]) =>
     Bun.spawn([process.execPath, join(import.meta.dir, '../../bin/fyrqo.ts'), 'preview', ...args], {
@@ -38,7 +38,11 @@ test('multi-service preview retries actual binds even with a deployment PORT and
     const strict = run('first', '--strict-port')
     const end = setTimeout(() => strict.kill(), 5000)
     try {
-      expect(await strict.exited).toBe(1)
+      const code = await strict.exited
+      if (code !== 1)
+        throw new Error(
+          `Expected a busy port error, got ${code} with ${await new Response(strict.stdout).text()}`,
+        )
       expect(await new Response(strict.stderr).text()).toContain('is in use')
     } finally {
       clearTimeout(end)

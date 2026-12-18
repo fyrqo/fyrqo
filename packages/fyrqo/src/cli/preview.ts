@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { PREVIEW_HOST } from '#config/defaults'
 import { compressor, createServer, type ServeOptions } from '#serve'
 import { bunFiles, serveBun } from '#serve/bun'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
@@ -49,7 +50,7 @@ export async function preview(
   const { listen: _listen, proxyProtocol: _proxied, ...served } = config.server
   const base: ServeOptions = {
     ...(served as ServeOptions),
-    host: 'localhost',
+    host: PREVIEW_HOST,
     // One process: preview moves to the next port when one is taken, which a supervisor of several can't see.
     // The Rust preview runs `server.workers` threads, as production does.
     workers: 1,
@@ -94,7 +95,7 @@ export async function preview(
           },
           { files: bunFiles, host: 'bun' },
         )
-        return Bun.serve({ port: p, hostname: 'localhost', fetch: (r) => s.fetch(r) })
+        return Bun.serve({ port: p, hostname: PREVIEW_HOST, fetch: (r) => s.fetch(r) })
       },
       wanted,
       policy,
@@ -123,7 +124,7 @@ export async function preview(
           port: p,
           static: { ...files, dir: join(config.outDir, 'client') },
         },
-        ['--host', 'localhost', '--port', String(p)],
+        ['--host', PREVIEW_HOST, '--port', String(p)],
       ),
     wanted,
     policy,
@@ -141,7 +142,7 @@ function previewRust(config: ResolvedConfig, wanted: number, attempts: number): 
   // The real build output: the native binary, on the same options as production.
   if (!existsSync(binary))
     throw new Error('No Rust build found. Run `fyrqo build --runtime rust` first.')
-  const proc = Bun.spawn([binary, '--port', String(wanted), '--host', '127.0.0.1'], {
+  const proc = Bun.spawn([binary, '--port', String(wanted), '--host', PREVIEW_HOST], {
     env: {
       ...process.env,
       FYRQO_DIST: config.outDir,

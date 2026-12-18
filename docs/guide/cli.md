@@ -211,7 +211,7 @@ port 3977 is in use, using 3978
 Preview starts one port above dev, normally **3978**. Both commands try up to `portAttempts` ports
 (default 20), including the preferred one. At 65535 the search continues below the preferred port.
 Use `--port 0` to let the OS assign a port, or `--port 4100 --strict-port` to require exactly 4100.
-Use the URL printed after binding. A deployment's `PORT` or `HOST` does not override the local preview.
+Local preview binds `127.0.0.1`. Use the URL printed after binding. A deployment's `PORT` or `HOST` does not override the local preview.
 Rebuild older Rust binaries to get preview retries. [Named services](/docs/services) can each have a port.
 
 Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000.

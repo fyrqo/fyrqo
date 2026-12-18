@@ -118,7 +118,7 @@ pub async fn bind(address: &Address) -> std::io::Result<Bound> {
 /// The local CLI may retry a busy preview port. Keep the successful socket open throughout startup.
 pub(crate) async fn bind_preview(address: &Address, attempts: u16) -> std::io::Result<Bound> {
     let Address::Tcp { host, port, v6_only } = address else { return bind(address).await };
-    if host != "127.0.0.1" || *port == 0 || attempts <= 1 {
+    if host != fyrqo::defaults::PREVIEW_HOST || *port == 0 || attempts <= 1 {
         return bind(address).await;
     }
     for i in 0..attempts {
