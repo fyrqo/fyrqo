@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { staticFolder } from '#adapters/utils/paths'
 import { PREVIEW_HOST } from '#config/defaults'
 import { compressor, createServer, type ServeOptions } from '#serve'
 import { bunFiles, serveBun } from '#serve/bun'
@@ -40,7 +41,6 @@ export async function preview(
     }
     return
   }
-  const staticDir = join(config.outDir, 'static')
   const preferred = port ?? config.service?.port
   const wanted = preferred === undefined ? candidate(config.port, 1) : candidate(preferred, 0)
   const label = service ? `fyrqo preview ${service}` : 'fyrqo preview'
@@ -72,7 +72,10 @@ export async function preview(
     immutablePrefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
     ...(built ? { headers: built } : {}),
   }
-  if (existsSync(staticDir) && config.adapter?.name === 'fyrqo/adapters/static') {
+  if (config.adapter?.name === 'fyrqo/adapters/static') {
+    const staticDir = staticFolder(config.outDir, config.adapter)
+    if (!existsSync(staticDir))
+      throw new Error(`No static build at ${staticDir}. Run fyrqo build first.`)
     // Like a static host: files first, then 404.html. Compressed like a CDN would, so local
     // Lighthouse runs match production.
     const missing = (): Response =>

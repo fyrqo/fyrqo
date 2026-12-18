@@ -3375,7 +3375,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `publicDir?` | `string` |  |
 | `assetsPrefix?` | `string` | URL prefix of the files the build writes: island code, CSS, fonts and images from CSS, encoded images (`img/`) and catalog chunks (`i18n/`). Also their folder in the client output. Starts and ends with `/`. Default `/_fyrqo/`. Hosts cache everything under it for good (`server.static.immutablePrefix` follows it). |
 | `workDir?` | `string` | Fyrqo's work folder, relative to the root: generated types (`types/`), generated Rust, caches and the dev server's files. Default `.fyrqo`. Your tsconfig's `include` and `.gitignore` name it too. |
-| `inlineCssLimit?` | `number` | CSS at or under this many bytes is inlined into `<head>`. |
+| `inlineCssLimit?` | `number` | Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. |
 | `cssAssetInlineLimit?` | `number` | Fonts and images referenced from CSS under this many bytes stay inline as data URLs. |
 | `fontPreloads?` | `number` | Latin font files preloaded from CSS. |
 | `css?` | `CssOptions` | How `fyrqo build` writes the stylesheets: one for the app or one per route, as written or lowered, minified. |

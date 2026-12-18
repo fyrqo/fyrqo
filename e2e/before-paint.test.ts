@@ -31,7 +31,10 @@ beforeAll(async () => {
       ...base.beforePaint,
       modules: [join(import.meta.dir, 'fixtures', 'before-paint', 'mode.ts')],
     },
-    security: { ...base.security, csp: true },
+    security: {
+      ...base.security,
+      csp: { 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"] },
+    },
   })
   await prerenderPages(result.serverEntry, result.clientDir, () => {})
   const { handler } = (await import(result.serverEntry)) as {

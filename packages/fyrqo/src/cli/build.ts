@@ -20,7 +20,7 @@ import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { SERVICE_DOCUMENT_FILE } from '#config/defaults-services'
 import { writeIfChanged } from '#config/fs'
 import { isRecord } from '#config/guards'
-import { type HeaderRule, resolveSecurity } from '#config/headers'
+import { type HeaderRule, hashesStyles, resolveSecurity } from '#config/headers'
 import { mediaType } from '#config/http'
 import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
@@ -1080,7 +1080,7 @@ export async function build(
         assetDir,
         assetsPrefix,
         files: allCss,
-        ...(plan ? { plan } : {}),
+        ...(plan ? { plan, linkRoutes: hashesStyles(config.security, config.stage) } : {}),
       })
     }
   } catch (e) {

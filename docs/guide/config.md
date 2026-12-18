@@ -432,7 +432,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir, publicDir, the Rust crate or anything else the build reads. Symlinks are followed before it is judged. |
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |
 | `assetsPrefix` | `string` | `"/_fyrqo/"` | URL prefix of the files the build writes (island code, CSS, fonts, images, catalog chunks), and their folder in the client output. Starts and ends with `/`. |
-| `inlineCssLimit` | `number` | `14000` | CSS at or under this many bytes is inlined into `<head>`. |
+| `inlineCssLimit` | `number` | `14000` | Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. |
 | `cssAssetInlineLimit` | `number` | `2048` | Fonts and images referenced from CSS under this many bytes stay inline. |
 | `fontPreloads` | `number` | `3` | Latin font files preloaded from CSS. |
 | `css` | `object` | — | How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified. |
@@ -517,6 +517,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `RUST_DOCKER_IMAGE` | `"gcr.io/distroless/cc-debian12"` | `rust({ docker: { image } })` |
 | `RUST_DOCKER_USER` | `"65532:65532"` | `rust({ docker: { user } })` |
 | `CLOUDFLARE_TARGET` | `"workers"` | `cloudflare({ target })` |
+| `STATIC_DIR` | `"static"` | `staticAdapter({ dir })` |
 | `CLOUDFLARE_DIR` | `"cloudflare"` | `cloudflare({ dir })` |
 | `CLOUDFLARE_RUN_WORKER_FIRST` | `false` | `cloudflare({ runWorkerFirst })` |
 | `CLOUDFLARE_REALTIME` | `"durable-object"` | `cloudflare({ realtime })` |

@@ -1813,7 +1813,7 @@ export const configSpec: Spec = {
       d.ASSETS_PREFIX,
     ),
     inlineCssLimit: num(
-      'CSS at or under this many bytes is inlined into `<head>`.',
+      'Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked.',
       d.INLINE_CSS_LIMIT,
     ),
     cssAssetInlineLimit: num(

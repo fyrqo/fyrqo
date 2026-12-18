@@ -37,7 +37,7 @@ By default every page links the same stylesheet: the whole app's CSS, cached onc
 
 - The **shared** sheet holds `src/app.css`, the CSS of the root layout, of `+error`, `+404` and `+loading` files and their layouts (they can show on any page), and every file more than `css.shared` of the routes import (`0.5` by default; `1` shares only the files above, `0` shares everything).
 - Each route gets **its own** sheet with the rest of the CSS its layouts, page and components import, in their import order. Routes with the same CSS share one file. A route with nothing of its own links only the shared sheet.
-- `inlineCssLimit` applies to each sheet: a small route sheet is inlined in that route's pages.
+- `inlineCssLimit` applies to each sheet. A small route sheet is inlined in that route's pages unless the [style policy](/docs/security#content-security-policy) requires hashes. In that case the page links its own sheet.
 - A page links the shared sheet first and its own after it, so its own rules still win over shared ones of equal specificity. Both runtimes write the same links.
 - With client navigation, the router loads the next page's sheet before it swaps the page (at most `navigation.cssTimeout`, 3 seconds by default), so a page never shows unstyled. A hovered or visible link's page has its sheet fetched ahead with the page.
 

@@ -1,7 +1,10 @@
 /**
- * Defaults for the hosts: Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003) and Vercel. Imported directly
+ * Defaults for static hosting, Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003) and Vercel. Imported directly
  * (`#config/defaults-<area>`), not re-exported.
  */
+
+/** Static adapter's publish folder under `outDir`, shared with local preview. */
+export const STATIC_DIR = 'static'
 
 // Cloudflare (fyrqo/adapters/cloudflare; RFC 0003)
 /** `workers` (Workers with static assets) or `pages`. */

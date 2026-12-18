@@ -56,6 +56,11 @@ They answer 404 there; a server adapter serves them.
 
 Each URL needs a file of its own: when two inputs would write the same one (`/` and `/index` both write `index.html`, a `/404` route clashes with the generated `404.html`, a route with a file in `public/`), the build stops and lists every clash with both owners.
 
+To change the publish folder, use `staticAdapter({ dir: 'site/export' })`. Both `fyrqo build` and
+`fyrqo preview` use `site/export` inside `outDir`. Keep it separate from `server`, `client`, `security`
+and `sourcemaps`. The preview reports a missing static build if that folder is absent. It serves
+compressed files by default and tries the next available port unless you pass `--strict-port`.
+
 The `_headers` file holds long-lived caching for the hashed build files, then the `security` and `headers` rules of
 your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
 them.

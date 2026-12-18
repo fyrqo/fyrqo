@@ -3,6 +3,7 @@ import type { Stage } from '../../src/config/env.ts'
 import {
   applyHeaderRules,
   cspValue,
+  hashesStyles,
   headerRules,
   inlineScripts,
   pathMatches,
@@ -15,8 +16,8 @@ import {
 describe('header rules', () => {
   test('a path matches itself and what is under it, or by prefix with *', () => {
     expect(pathMatches('/*', '/')).toBe(true)
-    expect(pathMatches('/docs' + '/'.repeat(10_000), '/docs', true)).toBe(true)
-    expect(pathMatches('/docs' + '/'.repeat(10_000) + 'a', '/docs/a')).toBe(false)
+    expect(pathMatches(`/docs${'/'.repeat(10_000)}`, '/docs', true)).toBe(true)
+    expect(pathMatches(`/docs${'/'.repeat(10_000)}a`, '/docs/a')).toBe(false)
     expect(pathMatches('/docs/*', '/docs/a/b')).toBe(true)
     expect(pathMatches('/docs/*', '/docs')).toBe(false)
     expect(pathMatches('/feed.xml', '/feed.xml')).toBe(true)
@@ -115,6 +116,27 @@ describe('security', () => {
     expect(v).not.toContain('form-action')
     expect(v).toContain("script-src 'self' 'sha256-a'")
     expect(v.startsWith("default-src 'self'; ")).toBe(true)
+  })
+
+  test('style hashes respect the element directive, disabled policies, stages and attributes', () => {
+    const hash = "'sha256-style'"
+    const policy = { 'style-src-elem': ["'self'"], 'style-src-attr': ["'none'"] }
+    const config = { csp: { production: policy }, cspReportOnly: true }
+    expect(hashesStyles(config, 'production')).toBe(true)
+    expect(hashesStyles(config, 'dev')).toBe(false)
+    const csp = securityRule(config, 'production', [], [hash]).set[
+      'Content-Security-Policy-Report-Only'
+    ]
+    expect(csp).toContain(`style-src-elem 'self' ${hash}`)
+    expect(csp).toContain("style-src 'self' 'unsafe-inline';")
+    expect(csp).toContain("style-src-attr 'none'")
+    for (const value of [[], ["'none'"], ["'unsafe-inline'", "'self'"], ["'nonce-owned'"]]) {
+      const explicit = { 'style-src': ["'self'"], 'style-src-elem': value }
+      expect(cspValue(explicit, [], undefined, [hash])).not.toContain(hash)
+      expect(hashesStyles({ csp: explicit }, 'production')).toBe(false)
+    }
+    expect(cspValue(true, [], undefined, [hash])).toBe(cspValue(true, []))
+    expect(hashesStyles({ csp: false }, 'production')).toBe(false)
   })
 
   test('hashes: the inline scripts that run, as CSP hashes them', async () => {

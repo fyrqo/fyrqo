@@ -119,6 +119,7 @@ export const BUILTIN_HEADERS = [
   'cache-tag',
   'x-frame-options',
   'x-content-type-options',
+  'content-security-policy',
   'referrer-policy',
 ]
 

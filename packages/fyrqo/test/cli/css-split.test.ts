@@ -8,6 +8,7 @@ import {
   planCss,
   selectors,
 } from '../../src/cli/css-split.ts'
+import { scriptHash } from '../../src/config/headers.ts'
 import type { ClientManifest } from '../../src/server/index.ts'
 import type { Css } from '../../src/spec/types.ts'
 import { buildApp, projects } from './fixtures/app.ts'
@@ -111,6 +112,53 @@ describe('css.split (RFC 0009)', () => {
     const home = await (await server.default.fetch(new Request('http://localhost/'))).text()
     expect(home).toContain('<style>.home{color:blue}</style>')
     expect(home).not.toContain(href)
+  })
+
+  test('a policy allowing own styles hashes framework CSS and links per-route sheets', async () => {
+    const root = create({
+      ...FILES('{ split: true }'),
+      'fyrqo.config.ts': `export default {
+        app: { navigation: 'client', head: '<style>.untrusted{color:red}</style>' },
+        css: { split: true },
+        security: { csp: { 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"] } },
+      }`,
+    })
+    const result = await buildApp(root)
+    const server: { default: { fetch(request: Request): Promise<Response> } } = await import(
+      result.serverEntry
+    )
+    for (const page of ['/', '/about', '/docs']) {
+      const response = await server.default.fetch(new Request(`http://localhost${page}`))
+      const policy = response.headers.get('content-security-policy') ?? ''
+      const directive = policy.split('; ').find((s) => s.startsWith('style-src ')) ?? ''
+      expect(directive).not.toContain("'unsafe-inline'")
+      expect(policy).toContain("style-src-attr 'unsafe-inline'")
+      expect(policy).not.toContain(await scriptHash('.untrusted{color:red}'))
+      const html = await response.text()
+      const styles = [...html.matchAll(/<style>([^<]+)<\/style>/g)].map((m) => m[1] ?? '')
+      const layout = styles.find((s) => s.includes('fyrqo-outlet{display:contents}')) ?? ''
+      expect(layout.length).toBeGreaterThan(0)
+      expect(directive).toContain(await scriptHash(layout))
+      expect(styles).toEqual([layout, '.untrusted{color:red}'])
+      const own = manifestOf(result.clientDir).routeCss?.[page]?.css
+      expect(own && 'href' in own && html.includes(own.href)).toBe(true)
+    }
+  })
+
+  test('a static client router needs just one inline style hash across every page', async () => {
+    const source = join(import.meta.dir, '../../src/adapters/static/index.ts')
+    const root = create({
+      ...FILES('{ split: true }'),
+      'fyrqo.config.ts': `import { staticAdapter } from ${JSON.stringify(source)}
+        export default { adapter: staticAdapter(), navigation: { mode: 'client' }, css: { split: true },
+          security: { csp: { 'style-src': ["'self'"] } } }`,
+    })
+    const result = await buildApp(root)
+    const policy = result.headers.find((r) => r.set?.['Content-Security-Policy'])?.set?.[
+      'Content-Security-Policy'
+    ]
+    const directive = policy?.split('; ').find((s) => s.startsWith('style-src '))
+    expect(directive?.match(/sha256-/g)).toHaveLength(1)
   })
 
   test('`css.shared` moves the line: 0 shares every file, 1 only what every page has', async () => {

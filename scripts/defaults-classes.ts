@@ -55,6 +55,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   RUST_DOCKER_IMAGE: option('`rust({ docker: { image } })`'),
   RUST_DOCKER_USER: option('`rust({ docker: { user } })`'),
   CLOUDFLARE_TARGET: option('`cloudflare({ target })`'),
+  STATIC_DIR: option('`staticAdapter({ dir })`'),
   CLOUDFLARE_DIR: option('`cloudflare({ dir })`'),
   CLOUDFLARE_RUN_WORKER_FIRST: option('`cloudflare({ runWorkerFirst })`'),
   CLOUDFLARE_REALTIME: option('`cloudflare({ realtime })`'),

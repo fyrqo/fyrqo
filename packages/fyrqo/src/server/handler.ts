@@ -564,12 +564,8 @@ function documentStart(
   for (const l of head.links ?? []) h += tag('link', l)
   if (extras) h += extras.seo
   const css = app.manifest.css
-  let style = o.viewTransitions === false ? '' : '@view-transition{navigation:auto}'
-  if (islands.length > 0 || nav || streaming) style += 'fyrqo-island{display:contents}'
-  if (nav) style += 'fyrqo-outlet{display:contents}'
-  if (streaming) style += 'fyrqo-suspense{display:contents}'
-  if (css && 'inline' in css) style += css.inline
-  if (style) h += `<style>${style.replace(/<\/style/gi, '<\\/style')}</style>`
+  const style = layoutStyle(app.manifest, o, nav !== null, islands.length > 0, streaming)
+  if (style) h += `<style>${style}</style>`
   for (const href of [...(app.manifest.fonts ?? []), ...(own?.fonts ?? [])])
     h += tag('link', { rel: 'preload', href, as: 'font', type: 'font/woff2', crossorigin: '' })
   if (css && 'href' in css)
@@ -611,6 +607,38 @@ function documentStart(
   if (o.head) h += withNonce(o.head, nonce)
   const html = extras ? extras.html : ` lang="${escapeHtml(o.lang ?? LANG)}"`
   return `<!doctype html><html${html}><head>${h}</head><body>${streaming ? withNonce(SWAP_SCRIPT, nonce) : ''}`
+}
+
+// The renderer and CSP generator must agree byte for byte, including the HTML end-tag escape.
+function layoutStyle(
+  manifest: ClientManifest,
+  o: AppOptions,
+  nav: boolean,
+  islands: boolean,
+  streaming: boolean,
+): string {
+  const css = manifest.css
+  let style = o.viewTransitions === false ? '' : '@view-transition{navigation:auto}'
+  if (islands || nav || streaming) style += 'fyrqo-island{display:contents}'
+  if (nav) style += 'fyrqo-outlet{display:contents}'
+  if (streaming) style += 'fyrqo-suspense{display:contents}'
+  if (css && 'inline' in css) style += css.inline
+  return style.replace(/<\/style/gi, '<\\/style')
+}
+
+/** All possible layout sheets for this build, independent of route count and request data. */
+export function inlineStyleBodies(
+  manifest: ClientManifest,
+  options: AppOptions,
+  streaming: boolean,
+): string[] {
+  const nav = clientNavigation(options) !== null
+  const sheet = (islands: boolean, stream: boolean) =>
+    layoutStyle(manifest, options, nav, islands, stream)
+  const bodies = new Set([sheet(false, false), sheet(true, false)])
+  if (streaming) bodies.add(sheet(true, true))
+  bodies.delete('')
+  return [...bodies]
 }
 
 /** The client navigation settings, or `null` in document mode. */

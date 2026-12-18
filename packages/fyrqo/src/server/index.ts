@@ -37,6 +37,7 @@ export {
   HttpError,
   inlineScriptBodies,
   inlineScriptsOf,
+  inlineStyleBodies,
   json,
   notFound,
   redirect,

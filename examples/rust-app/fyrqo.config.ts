@@ -28,6 +28,7 @@ export default defineConfig({
     rateLimit({ '/api/documented': { limit: 3, window: 3600, key: 'global' } }),
     cache({ cdn: { host: 'cloudflare' } }),
     securityHeaders({
+      csp: { 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"] },
       frameOptions: 'DENY',
       contentTypeOptions: 'nosniff',
       referrerPolicy: 'no-referrer',

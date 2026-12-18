@@ -391,7 +391,7 @@ export interface FyrqoConfig {
    * server's files. Default `.fyrqo`. Your tsconfig's `include` and `.gitignore` name it too.
    */
   workDir?: string
-  /** CSS at or under this many bytes is inlined into `<head>`. */
+  /** Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. */
   inlineCssLimit?: number
   /** Fonts and images referenced from CSS under this many bytes stay inline as data URLs. */
   cssAssetInlineLimit?: number

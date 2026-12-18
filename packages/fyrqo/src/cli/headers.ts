@@ -1,6 +1,17 @@
-import { type HeaderRule, headerRules, scriptHash, securityRule } from '#config/headers'
+import {
+  type HeaderRule,
+  hashesStyles,
+  headerRules,
+  scriptHash,
+  securityRule,
+} from '#config/headers'
 import { cacheControlOf, type Rules } from '#router'
-import { type AppOptions, type ClientManifest, inlineScriptBodies } from '#server'
+import {
+  type AppOptions,
+  type ClientManifest,
+  inlineScriptBodies,
+  inlineStyleBodies,
+} from '#server'
 import type { ResolvedConfig } from './config.ts'
 
 /**
@@ -8,7 +19,7 @@ import type { ResolvedConfig } from './config.ts'
  * hashes of every inline script this build writes), then the app's rules in order, then the `headers` of `rules`.
  */
 export async function resolveHeaderRules(
-  config: Pick<ResolvedConfig, 'security' | 'headers' | 'stage'> & {
+  config: Pick<ResolvedConfig, 'security' | 'headers' | 'stage' | 'adapter'> & {
     rules?: Record<string, Rules>
   },
   manifest: ClientManifest,
@@ -16,9 +27,14 @@ export async function resolveHeaderRules(
   stage = config.stage,
 ): Promise<Required<HeaderRule>[]> {
   const hashes = await Promise.all(inlineScriptBodies(manifest, options).map(scriptHash))
+  // Static hosts only serve complete prerendered HTML, never a streaming shell.
+  const streaming = stage === 'dev' || config.adapter?.name !== 'fyrqo/adapters/static'
+  const styles = hashesStyles(config.security, stage)
+    ? await Promise.all(inlineStyleBodies(manifest, options, streaming).map(scriptHash))
+    : []
   const own = headerRules(config.headers)
   return [
-    securityRule(config.security, stage, hashes),
+    securityRule(config.security, stage, hashes, styles),
     ...own,
     ...ruleHeaderRules(config.rules, own),
   ]

@@ -19,6 +19,8 @@ export interface StylesInput {
     ResolvedConfig,
     'css' | 'inlineCssLimit' | 'cssAssetInlineLimit' | 'fontPreloads' | 'root' | 'workDir'
   >
+  /** Keep the style policy bounded instead of authorizing one inline sheet per route. */
+  linkRoutes?: boolean
   dev: boolean
   /** The browser build's folder, and the assets folder in it. */
   clientDir: string
@@ -71,7 +73,11 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
       ? transpileCss(files, dir, join(config.workDir, 'cache', 'css'), minify)
       : bundleCss(files, minify, already)
   /** Bundles `files` and writes the sheet (`null` when there is no CSS in them). */
-  const sheet = async (files: string[], already: Iterable<string>): Promise<Sheet | null> => {
+  const sheet = async (
+    files: string[],
+    already: Iterable<string>,
+    link = false,
+  ): Promise<Sheet | null> => {
     const bundled = await bundle(files, already)
     out.inputs.push(...bundled.inputs)
     const text = extractDataUrls(
@@ -85,7 +91,7 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
     const file = join(dir, `styles-${Bun.hash(text).toString(36).slice(0, 8)}.css`)
     // Scanned for secrets either way; written only when it is linked.
     out.written.push({ file: relative(input.clientDir, file), text })
-    const small = text.length <= config.inlineCssLimit && !text.includes('url(')
+    const small = !link && text.length <= config.inlineCssLimit && !text.includes('url(')
     if (!small && !emitted.has(file)) {
       writeFileSync(file, text)
       emitted.add(file)
@@ -116,7 +122,7 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
   let largest = 0
   for (const [pattern, files] of plan.routes) {
     const key = files.join('\n')
-    if (!built.has(key)) built.set(key, await sheet(files, sharedInputs))
+    if (!built.has(key)) built.set(key, await sheet(files, sharedInputs, input.linkRoutes))
     const own = built.get(key)
     if (!own) continue
     largest = Math.max(largest, own.bytes)
