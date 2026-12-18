@@ -43,8 +43,9 @@ export function pickService(
   for (const app of apps) {
     const prefix = `/${app.name}`
     if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) continue
-    const rest = url.pathname.slice(prefix.length) || '/'
-    const inner = new Request(new URL(`${rest}${url.search}`, url), request)
+    // A second slash belongs to the path. Resolving it as a URL could replace the host.
+    url.pathname = url.pathname.slice(prefix.length) || '/'
+    const inner = new Request(url, request)
     inner.headers.set(FORWARDED_PREFIX_HEADER, prefix)
     return { app, request: inner }
   }

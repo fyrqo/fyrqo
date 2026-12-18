@@ -125,6 +125,46 @@ export interface DevAppOptions {
   onBuilt?: () => void
 }
 
+type Schedule = (file: string | null) => void
+
+/** A config reload can move the roots, including the service's Rust workspace. */
+function watchSources(
+  config: ResolvedConfig,
+  schedule: Schedule,
+  rustChanged: () => void,
+): () => void {
+  const watchers: FSWatcher[] = []
+  const roots = new Set([config.srcDir, config.publicDir])
+  for (const dir of roots) {
+    try {
+      watchers.push(
+        watch(dir, { recursive: true }, (_event, file) => {
+          if (isAppChange(config.workDir, dir, file)) schedule(file ? join(dir, file) : null)
+        }),
+      )
+    } catch {
+      // A missing directory can be picked up on the next config reload.
+    }
+  }
+  for (const c of findCrates(config.root, config.backend.crate)) {
+    try {
+      watchers.push(
+        watch(c.dir, { recursive: true }, (_event, file) => {
+          if (file && /(\.rs|Cargo\.toml)$/.test(file) && !file.startsWith('target')) {
+            rustChanged()
+            schedule(join(c.dir, file))
+          }
+        }),
+      )
+    } catch {
+      // Not watchable: changes need a restart.
+    }
+  }
+  return () => {
+    for (const watcher of watchers) watcher.close()
+  }
+}
+
 /**
  * Sets one app (or one service) up for development: builds it, watches its sources and rebuilds on change, and
  * answers its requests. The caller serves it (`fetch`) and says where live updates go (`publish`).
@@ -173,6 +213,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   // kept across rebuilds; replaced when its config file changes, the old one disposed after the swap.
   let platform: DevPlatform | undefined
   const platformFiles = new Set<string>()
+  let stopped = false
   const watchedDirs = new Map<string, FSWatcher>()
   const startPlatform = async (): Promise<void> => {
     const adapter = config.adapter
@@ -197,6 +238,11 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     }
     const old = platform
     platform = next
+    for (const [dir, watcher] of watchedDirs) {
+      if (next?.files?.some((f) => dirname(f) === dir)) continue
+      watcher.close()
+      watchedDirs.delete(dir)
+    }
     platformFiles.clear()
     for (const f of next?.files ?? []) {
       platformFiles.add(f)
@@ -216,14 +262,14 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     await old?.dispose().catch((e: unknown) => console.error('[fyrqo] dev platform:', e))
   }
   let platformChain = startPlatform()
-  const firstPlatform = platformChain
   let platformTimer: ReturnType<typeof setTimeout> | undefined
   const restartPlatform = (): void => {
+    if (stopped) return
     clearTimeout(platformTimer)
     platformTimer = setTimeout(() => {
       platformChain = platformChain.then(startPlatform).then(() => {
         // Open pages show what the new bindings give.
-        app.publish(JSON.stringify({ type: 'reload' }))
+        if (!stopped) app.publish(JSON.stringify({ type: 'reload' }))
       })
     }, 100)
   }
@@ -236,7 +282,11 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     if (!rustDirty) return
     rustDirty = false
     const crates = findCrates(root, config.backend.crate)
-    if (!crates.some((c) => c.exports.length > 0)) return
+    if (!crates.some((c) => c.exports.length > 0)) {
+      addon = undefined
+      rustError = null
+      return
+    }
     try {
       // A new file each time: a loaded addon can't be replaced in-process.
       addon = await buildAddon(config, crates, join(session, `addon-${generation + 1}.node`), {
@@ -287,7 +337,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       }
       // Jobs (`src/jobs`): this build's runner takes over from the last one's (a memory queue starts empty).
       await jobsRunner?.stop(0)
-      await firstPlatform
+      await platformChain
       jobsRunner = next.jobs?.start(platform?.platform ?? { env: {} })
       // Commit the handler and its assets together. Keep one generation for pages already sent.
       const expired = retired
@@ -403,7 +453,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           : new Response(`Build error: ${buildError}`, { status: 500 })
       }
       if (!handler) return new Response('Starting…', { status: 503 })
-      await firstPlatform
+      await platformChain
       // Channels can upgrade to WebSocket in dev too.
       const response = await handler(request, {
         ...platform?.platform,
@@ -412,19 +462,35 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       return isUpgraded(response) ? undefined : response
     },
     async stop() {
+      stopped = true
+      clearTimeout(batchTimer)
+      clearTimeout(platformTimer)
+      rootWatcher.close()
+      closeSources()
+      for (const watcher of inputWatchers.values()) watcher.close()
+      await Promise.allSettled([pending, platformChain])
+      for (const watcher of watchedDirs.values()) watcher.close()
+      await jobsRunner?.stop(0)
+      images.close()
+      process.off('exit', cleanup)
       // Local bindings run in workerd: stop it (and let `waitUntil` work finish) before leaving.
       await Promise.all([handler?.stop?.(), platform?.dispose()]).catch(() => {})
       cleanup()
     },
   }
 
-  let scheduled = false
+  let batchTimer: ReturnType<typeof setTimeout> | undefined
+  let pending: Promise<void> | undefined
   /** Files changed since the last rebuild (absolute; `null`: the watcher did not say which). */
   const changed = new Set<string | null>()
   const inputWatchers = new Map<string, FSWatcher>()
   const inputNames = new Map<string, Set<string>>()
   const watchInputs = (): void => {
-    const wanted = inputWatches(inputs, [config.srcDir, config.publicDir, config.workDir])
+    const wanted = inputWatches(styles ? inputs.concat(styles.sheet.inputs) : inputs, [
+      config.srcDir,
+      config.publicDir,
+      config.workDir,
+    ])
     // Watch the parent even when an input is temporarily absent during a save.
     for (const input of config.types?.inputs ?? []) {
       const file = resolve(root, input)
@@ -456,7 +522,6 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       }
     }
   }
-  watchInputs()
   // A slow rebuild must finish before the next one replaces its handler and removes its files.
   let rebuilding = false
   const flushChanges = async (): Promise<void> => {
@@ -465,10 +530,15 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     try {
       const files = [...changed]
       changed.clear()
-      const kind = changeKind(files, config.service?.entry)
+      let kind = changeKind(files, config.service?.entry)
       if (kind === 'reload') {
         try {
-          config = await load()
+          const next = await load()
+          if (stopped) return
+          if (config.backend.crate !== next.backend.crate) rustDirty = true
+          config = next
+          closeSources()
+          closeSources = watchSources(config, schedule, markRust)
         } catch (e) {
           // The config (or the start file) is broken: the last good one runs on until it is fixed.
           buildError = fail(e)
@@ -478,19 +548,26 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         packages = new DevPackages()
         images.close()
         images = new ImagePipeline(config.images, config.publicDir)
-        // The adapter (or its options) may have changed.
-        restartPlatform()
+        // Publish once, after the new bindings and the new handler are both ready.
+        clearTimeout(platformTimer)
+        platformChain = platformChain.then(startPlatform)
       }
       let swap: { from: string; to: string } | undefined
       const current = styles
       if (
-        kind === 'css' &&
-        !config.types?.inputs?.some((input) => files.includes(resolve(root, input))) &&
+        kind !== 'reload' &&
         !buildError &&
         current &&
         swaps < 64 &&
-        files.every((f) => f && current.sheet.inputs.includes(f))
+        !config.types?.inputs?.some((input) => files.includes(resolve(root, input))) &&
+        // An image or font can belong to both JS and CSS. Only bypass the JS build
+        // when the file is a stylesheet or used exclusively through CSS.
+        files.every(
+          (f) =>
+            f && current.sheet.inputs.includes(f) && (f.endsWith('.css') || !inputs.includes(f)),
+        )
       ) {
+        kind = 'css'
         const start = performance.now()
         try {
           const sheet = await current.refresh()
@@ -501,13 +578,13 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           else delete current.manifest.css
           current.manifest.fonts = sheet.fonts
           current.sheet = sheet
-          inputs.push(...sheet.inputs.filter((f) => !inputs.includes(f)))
           swaps++
           console.log(`${say}CSS updated in ${Math.round(performance.now() - start)} ms`)
         } catch (e) {
           buildError = fail(e)
         }
       } else {
+        if (kind === 'css') kind = 'update'
         // Only a known code input can keep the last sheet. A new import can still change
         // the list or cascade order, which the build checks after resolving the module graph.
         const codeOnly =
@@ -522,6 +599,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           )
         await rebuild(codeOnly ? files : [])
       }
+      if (stopped) return
       watchInputs()
       app.publish(
         JSON.stringify(buildError ? { type: 'error', message: buildError } : { type: kind, swap }),
@@ -533,42 +611,25 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   }
   const queueChanges = (): void => {
     // One save can span several event loop turns. Keep the deadline fixed during a burst.
-    if (scheduled) return
-    scheduled = true
-    setTimeout(() => {
-      scheduled = false
-      void flushChanges()
+    if (stopped || batchTimer) return
+    batchTimer = setTimeout(() => {
+      batchTimer = undefined
+      pending = flushChanges()
     }, DEV_BATCH_MS)
   }
-  const schedule = (file: string | null): void => {
+  const schedule: Schedule = (file) => {
+    if (stopped) return
     changed.add(file)
     if (!rebuilding) queueChanges()
   }
-  for (const dir of [config.srcDir, config.publicDir]) {
-    try {
-      watch(dir, { recursive: true }, (_event, file) => {
-        if (isAppChange(config.workDir, dir, file)) schedule(file ? join(dir, file) : null)
-      })
-    } catch {
-      // Directory missing: nothing to watch.
-    }
+  const markRust = () => {
+    rustDirty = true
   }
-  // Rust crates (`backend.crate` and workspace members): rebuild the addon on change.
-  for (const c of findCrates(root, config.backend.crate)) {
-    try {
-      watch(c.dir, { recursive: true }, (_event, file) => {
-        if (file && /(\.rs|Cargo\.toml)$/.test(file) && !file.startsWith('target')) {
-          rustDirty = true
-          schedule(join(c.dir, file))
-        }
-      })
-    } catch {
-      // Not watchable: changes need a restart.
-    }
-  }
-  watch(root, (_event, file) => {
+  let closeSources = watchSources(config, schedule, markRust)
+  const rootWatcher = watch(root, (_event, file) => {
     if (file && /^fyrqo\.config\.[jt]s$/.test(file)) schedule(join(root, file))
   })
+  watchInputs()
   return app
 }
 

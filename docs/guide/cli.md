@@ -162,7 +162,7 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
   props did not change keeps its state, and stores keep their values. An island whose code changed renders again
   from the new code.
 - **Only CSS:** the stylesheets are swapped; nothing else in the page is touched.
-- **`fyrqo.config.ts`:** the page reloads.
+- **`fyrqo.config.ts`:** the page reloads. The watcher switches to the configured source and public folders and releases the old ones.
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
 
 The watcher groups file notifications from a single save. If you save again during a rebuild, the next build picks up those changes together. The dev server releases
@@ -174,7 +174,7 @@ can skip JavaScript bundling. When a linked stylesheet changes, the browser load
 removing the old link. It can do this without running the page loader again. Inline styles and changes between
 linked and inline styles use the page response.
 
-Development serves public files directly. For an edit confined to known TypeScript inputs, the live server can reuse the island loader, stylesheets and extracted assets. The build compares the ordered CSS imports before reusing styles. CSS transpilation and file-writing plugins disable stylesheet reuse. The watcher follows local images and fonts referenced by CSS, including files in linked folders. Each service reuses unchanged JSX transforms from its previous
+Development serves public files directly. For an edit confined to known TypeScript inputs, the live server can reuse the island loader, stylesheets and extracted assets. The build compares the ordered CSS imports before reusing styles. CSS transpilation and file-writing plugins disable stylesheet reuse. The watcher follows local images and fonts referenced by CSS, including files in linked folders. When only a stylesheet uses an image or font, editing that asset can swap the sheet without running page loaders. Assets also imported by code still trigger a full rebuild. Each service reuses unchanged JSX transforms from its previous
 server and browser builds separately. A change to the source or compiler options, including public environment
 values, invalidates that transform. Modules with translation enabled are compiled against the current catalog.
 For local server builds, Fyrqo inspects the first import graph. Installed JavaScript packages that only

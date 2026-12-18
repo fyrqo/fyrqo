@@ -154,7 +154,8 @@ test('generator inputs outside src update the page without restarting dev', asyn
   expect(await notReloaded()).toBe(true)
   expect(await text('button')).toContain('2')
 })
-test('the watcher sees an external asset referenced only by CSS', async () => {
+test('an asset used only by CSS swaps the stylesheet without fetching the page', async () => {
+  const requests = await documents()
   const tile = () => page.$eval('h1', (el) => getComputedStyle(el).getPropertyValue('--tile'))
   const before = await tile()
   expect(before).toContain('base64')
@@ -164,6 +165,7 @@ test('the watcher sees an external asset referenced only by CSS', async () => {
     async () => (await tile()) !== before,
   )
   expect(await tile()).toContain('base64')
+  expect(await documents()).toBe(requests)
   expect(await notReloaded()).toBe(true)
 })
 test('an edit to CSS in a linked package outside the app is seen', async () => {

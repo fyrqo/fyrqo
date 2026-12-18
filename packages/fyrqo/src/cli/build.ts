@@ -232,7 +232,7 @@ export interface BuildResult {
   fileHeaders: Required<HeaderRule>[]
   /** The page `head`: the config's, plus the icon and PWA tags. */
   head: string
-  /** Every source file the bundler read (absolute paths): what `fyrqo dev` watches. */
+  /** Module inputs (absolute paths). Live styles track their own inputs on each refresh. */
   inputs: string[]
   /** The files the browser build bundled or inlined (absolute paths): what the SBOM marks as client code. */
   clientInputs: string[]
@@ -1038,7 +1038,6 @@ export async function build(
   } catch (e) {
     fail('CSS build', [{ message: e instanceof Error ? e.message : String(e) }])
   }
-  for (const f of styles.inputs) inputs.add(f)
   browserFiles.push(...styles.written)
   const { css, fonts, routeCss } = styles
 
