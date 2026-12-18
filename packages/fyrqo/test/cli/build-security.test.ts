@@ -79,3 +79,19 @@ test('API-only builds leave out the browser code of layouts used for rules', asy
   await build(config, { env: {} })
   expect(scan(join(config.outDir, 'client'), '**/*.{js,css}')).toEqual([])
 })
+
+test('public source maps link to a valid adjacent map for every browser chunk', async () => {
+  const config = await loadConfig(create(files(true)))
+  await build(config, { env: {} })
+  const client = join(config.outDir, 'client')
+  const scripts = scan(client, '**/*.js')
+  expect(scripts.length).toBeGreaterThan(0)
+  for (const file of scripts) {
+    const text = readFileSync(join(client, file), 'utf8')
+    const ref = /\/\/# sourceMappingURL=(\S+)/.exec(text)?.[1]
+    expect(ref).toBe(`${file.split('/').at(-1)}.map`)
+    const map = JSON.parse(readFileSync(join(client, `${file}.map`), 'utf8'))
+    expect(map.version).toBe(3)
+    expect(map.sources.length).toBeGreaterThan(0)
+  }
+}, 60000)

@@ -13,6 +13,7 @@ import { findCrates } from './crates.ts'
 
 /** Something `doctor` found: how bad, what, and how to fix it. */
 export interface Finding {
+  service?: string
   level: 'error' | 'warning'
   message: string
   fix: string
@@ -54,6 +55,58 @@ function newest(dir: string): number {
   for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true }))
     if (entry.isFile()) t = Math.max(t, statSync(join(entry.parentPath, entry.name)).mtimeMs)
   return t
+}
+
+/** Only dependency coordinates and output paths are safe to include in a bug report. */
+function inventory(config: ResolvedConfig) {
+  const { root } = config
+  const crates = findCrates(root, config.backend.crate).map((crate) => {
+    const manifest = readFileSync(join(crate.dir, 'Cargo.toml'), 'utf8')
+    const pinned = /^fyrqo\s*=\s*(?:"=?([\d.]+)"|\{[^}]*version\s*=\s*"=?([\d.]+)")/m.exec(manifest)
+    return { path: relative(root, crate.dir), version: pinned?.[1] ?? pinned?.[2] }
+  })
+  return {
+    name: config.service?.name,
+    runtime: config.backend.runtime,
+    adapter:
+      config.adapter?.name ??
+      (config.backend.runtime === 'rust' ? 'fyrqo/adapters/rust' : 'fyrqo/adapters/bun'),
+    output: relative(root, config.outDir),
+    crates,
+  }
+}
+
+async function targets(config: ResolvedConfig) {
+  const result = []
+  for (const name of Object.keys(config.services))
+    result.push(inventory(await loadConfig(config.root, 'dev', {}, name)))
+  return result.length ? result : [inventory(config)]
+}
+
+export async function projectInfo(root: string, version: string) {
+  return { version, services: await targets(await loadConfig(root, 'dev')) }
+}
+
+async function checkCrates(config: ResolvedConfig, version: string, out: Finding[]) {
+  try {
+    for (const target of await targets(config)) {
+      for (const crate of target.crates) {
+        if (crate.version && line(crate.version) !== line(version))
+          out.push({
+            level: 'error',
+            ...(target.name ? { service: target.name } : {}),
+            message: `${target.name ? `${target.name}: ` : ''}${crate.path}/Cargo.toml uses the fyrqo crate ${crate.version}, the package is ${version}`,
+            fix: `set fyrqo = "${version}" in Cargo.toml`,
+          })
+      }
+    }
+  } catch {
+    out.push({
+      level: 'error',
+      message: 'Could not load a service entry',
+      fix: 'Check each service entry and its dependencies.',
+    })
+  }
 }
 
 /** Checks the project at `root` against the Fyrqo `version` that runs this. */
@@ -116,18 +169,7 @@ export async function doctor(
       fix: oldKeyFix(use),
     })
 
-  // The Rust crates depend on the fyrqo crate of the same release.
-  for (const crate of findCrates(root, config.backend.crate)) {
-    const manifest = readFileSync(join(crate.dir, 'Cargo.toml'), 'utf8')
-    const pinned = /^fyrqo\s*=\s*(?:"=?([\d.]+)"|\{[^}]*version\s*=\s*"=?([\d.]+)")/m.exec(manifest)
-    const crateVersion = pinned?.[1] ?? pinned?.[2]
-    if (crateVersion && line(crateVersion) !== line(version))
-      out.push({
-        level: 'error',
-        message: `${relative(root, crate.dir)}/Cargo.toml uses the fyrqo crate ${crateVersion}, the package is ${version}`,
-        fix: `set fyrqo = "${version}" in Cargo.toml`,
-      })
-  }
+  await checkCrates(config, version, out)
 
   // Generated types: missing, or older than the routes they describe.
   const types = join(config.workDir, 'types', 'routes.d.ts')
@@ -182,6 +224,14 @@ export async function info(root: string, version: string): Promise<string[]> {
   ]
   try {
     const config = await loadConfig(root, 'dev')
+    if (Object.keys(config.services).length) {
+      for (const t of await targets(config)) {
+        lines.push(`service ${t.name}  ${t.runtime}  ${t.adapter}  ${t.output}`)
+        for (const c of t.crates)
+          lines.push(`  ${c.path}/Cargo.toml  fyrqo ${c.version ?? 'unversioned'}`)
+      }
+      return lines
+    }
     const security = resolveSecurity(config.security)
     const features = [
       config.app.navigation && config.app.navigation !== 'document' ? 'client navigation' : '',
@@ -201,8 +251,8 @@ export async function info(root: string, version: string): Promise<string[]> {
       `backend      ${config.backend.runtime}${config.backend.routes ? ` (routes: ${describeLists(config.backend.routes)})` : ''}${crates.length ? `, ${crates.length} crate${crates.length === 1 ? '' : 's'}` : ''}`,
       `features     ${features.join(', ') || 'none'}`,
     )
-  } catch (e) {
-    lines.push(`config       does not load: ${e instanceof Error ? e.message : String(e)}`)
+  } catch {
+    lines.push('config       could not load the project or its services')
   }
   return lines
 }

@@ -64,7 +64,7 @@ export function routeTypes(scan: ScanResult, options: RouteTypesOptions): string
 
 /**
  * The text of `routes.d.ts` for several route folders (services, RFC 0031 §3), written into one `outDir`: a route,
- * layout, channel or job id two of them share takes the first one's types, as two groups serving one URL do.
+ * layout, channel or job with different owners is available only in each service's generated project.
  */
 export function mergedRouteTypes(
   parts: readonly { scan: ScanResult; options: RouteTypesOptions }[],
@@ -73,20 +73,36 @@ export function mergedRouteTypes(
   const layouts = new Map<string, string>()
   const channels = new Map<string, string>()
   const jobs = new Map<string, string>()
+  // Remove ambiguous keys only from the combined registry. Two groups within one service
+  // still use matcher order. Reusing exactly the same module in two apps is unambiguous.
+  const owners = new Map<string, string>()
+  const ambiguous = new Set<string>()
+  function claim(id: string, file: string) {
+    if (owners.has(id) && owners.get(id) !== file) ambiguous.add(id)
+    owners.set(id, file)
+  }
   let hooks: string | undefined
   for (const { scan, options } of parts) {
     const mod = (file: string): string =>
       `M<typeof import(${JSON.stringify(importPath(options.outDir, file))})>`
+    if (parts.length > 1) {
+      for (const r of scan.routes) {
+        claim(`route:${r.pattern}`, options.routesDir)
+        for (const l of r.layouts) claim(`layout:${layoutId(options.routesDir, l)}`, l)
+      }
+      for (const c of options.channels ?? []) claim(`channel:${c.name}`, c.file)
+      for (const j of options.jobs ?? []) claim(`job:${j.name}`, j.file)
+      if (options.hooks) claim('hooks', options.hooks)
+    }
     for (const r of [...scan.routes].sort((a, b) => a.pattern.localeCompare(b.pattern))) {
       // Two groups can serve one URL; the matcher takes the first, and so does the type.
-      if (routes.has(r.pattern)) continue
       const fields = [`params: ${paramsType(r.pattern)}`]
       if (r.page) fields.push(`page: ${mod(r.page)}`)
       // Outermost first: their `before` hooks type the route's `ctx.locals`, and `LayoutProps` reads them.
       const ids = r.layouts.map((l) => JSON.stringify(layoutId(options.routesDir, l)))
       fields.push(`layouts: [${ids.join(', ')}]`)
       if (r.endpoint) fields.push(`endpoint: ${mod(r.endpoint)}`)
-      routes.set(r.pattern, fields)
+      if (!routes.has(r.pattern)) routes.set(r.pattern, fields)
       r.layouts.forEach((l, i) => {
         const id = layoutId(options.routesDir, l)
         if (layouts.has(id)) return
@@ -103,6 +119,11 @@ export function mergedRouteTypes(
     for (const j of options.jobs ?? []) if (!jobs.has(j.name)) jobs.set(j.name, mod(j.file))
     if (options.hooks && hooks === undefined) hooks = mod(options.hooks)
   }
+  for (const id of routes.keys()) if (ambiguous.has(`route:${id}`)) routes.delete(id)
+  for (const id of layouts.keys()) if (ambiguous.has(`layout:${id}`)) layouts.delete(id)
+  for (const id of channels.keys()) if (ambiguous.has(`channel:${id}`)) channels.delete(id)
+  for (const id of jobs.keys()) if (ambiguous.has(`job:${id}`)) jobs.delete(id)
+  if (ambiguous.has('hooks')) hooks = undefined
   const sources = [
     'src/routes',
     ...(channels.size ? ['src/channels'] : []),

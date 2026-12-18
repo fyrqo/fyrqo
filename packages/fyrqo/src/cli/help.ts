@@ -11,14 +11,14 @@ Commands:
   start     Run the build (the TS server or the Rust binary, as built); start <service>…: those services
   routes    List every route, page or endpoint, and whether \`backend.routes\` (or --include/--exclude) serves it;
             routes <service>: that service's
-  jobs      List the jobs (src/jobs) of the last build and their next runs; jobs failed, jobs retry <id>,
+  jobs      List the jobs [--service name] of the last build and their next runs; jobs failed, jobs retry <id>,
             jobs send <name> [json]: the dead letters and the queue of the database driver
   add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or what a feature needs:
             images, icons, og, cloudflare, tauri (each runs the install command its docs give)
   check     Check project conventions and list islands without bundling (--json for tools)
   mcp       Serve the installed guide and project tools over stdio
   doctor    Check the project's setup (versions, config, generated types, secrets in git) and say how to fix it
-  info      Versions, runtime, adapter, OS and features in use, for a bug report (no secrets)
+  info      Versions and effective targets for a bug report (--json for tools)
   sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings,
             clients: fetches each client's OpenAPI document and keeps a copy, which builds read)
   api diff <old> <new>  Changes between two OpenAPI documents (files or URLs), breaking or not;
@@ -27,7 +27,7 @@ Commands:
             CI gate (check --min 95 --no-fuzzy --no-ai), add a locale (add es-MX --from es), drop obsolete entries
   migrate typed-routes  Rewrite PageProps<ReturnType<typeof loader>> in route files to PageProps<'/route'>
   migrate one-package   Move from the @fyrqo/* packages to fyrqo alone: imports, tsconfig, package.json
-  tauri init  Scaffold src-tauri for desktop and mobile (--identifier com.example.app)
+  tauri init  Scaffold src-tauri for desktop and mobile [--service name] [--identifier com.example.app]
 
 Options:
   --runtime <ts|rust>  Backend runtime (default: config \`backend.runtime\`, env FYRQO_RUNTIME, else ts)

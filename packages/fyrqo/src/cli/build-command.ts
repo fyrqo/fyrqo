@@ -128,6 +128,7 @@ export async function buildApp(
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
     ...(isStatic ? { report } : {}),
+    ...(config.service ? { serviceDir: config.service.dir } : {}),
     ...(native
       ? {
           rust: {
@@ -197,7 +198,7 @@ const documentsOf = (config: ResolvedConfig): string =>
 
 /**
  * `fyrqo build` with `services`: each one named (all without names), in the config's order, into `dist/<name>/`.
- * The types of every service are written first. A service whose reference page shows the others' documents is built
+ * Full builds also write workspace types. A service whose reference page shows the others' documents is built
  * again when one of them changed during this build, so its switcher shows them as built.
  */
 export async function buildServices(
@@ -206,10 +207,9 @@ export async function buildServices(
   names: readonly string[],
   options: BuildCommandOptions,
 ): Promise<void> {
-  const all = await loadServices(root, 'production', overrides)
-  await writeServicesTypes(all.app, all.services)
-  const { services } =
-    names.length > 0 ? await loadServices(root, 'production', overrides, names) : all
+  const { app, services } = await loadServices(root, 'production', overrides, names)
+  // Each build writes local types. A partial build must never replace a complete client registry.
+  if (!names.length) await writeServicesTypes(app, services)
   const read = new Map<string, string>()
   for (const config of services) {
     if (config.api.docs) read.set(config.service?.name ?? '', documentsOf(config))

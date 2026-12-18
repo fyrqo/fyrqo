@@ -25,10 +25,11 @@ export async function preview(
   port?: number,
   strict = false,
   overrides: ConfigOverrides = {},
+  service?: string,
 ): Promise<void> {
-  const config = await loadConfig(root, 'preview', overrides)
+  const config = await loadConfig(root, 'preview', overrides, service)
   // An app with services has no single build to preview: each service's, as `fyrqo start` runs them.
-  if (Object.keys(config.services).length > 0)
+  if (!service && Object.keys(config.services).length > 0)
     return startCommand(root, [], port === undefined ? [] : ['--port', String(port)])
   const staticDir = join(config.outDir, 'static')
   const wanted = port ?? config.port + 1

@@ -7,10 +7,10 @@ import { join } from 'node:path'
 import { JOBS_DRIVER, JOBS_FAILED_LIST } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { JobsHost } from '#jobs'
-import type { ResolvedConfig } from './config.ts'
+import { loadConfig, type ResolvedConfig } from './config.ts'
 
 /** The usage line of each subcommand, for `fyrqo jobs help` and errors. */
-const USAGE = `Usage: fyrqo jobs [list | failed [--limit n] | retry <id> | send <name> [payload-json]]`
+const USAGE = `Usage: fyrqo jobs [--service name] [list | failed [--limit n] | retry <id> | send <name> [payload-json]]`
 
 const when = (ms: number): string => new Date(ms).toISOString().replace('.000Z', 'Z')
 
@@ -51,6 +51,30 @@ function words(args: string[]): { words: string[]; flags: Map<string, string> } 
 
 /** Runs `fyrqo jobs …` against the build in `config.outDir`. */
 export async function jobsCommand(config: ResolvedConfig, args: string[]): Promise<void> {
+  if (!config.service && Object.keys(config.services).length) {
+    const {
+      words: [command = 'list'],
+      flags,
+    } = words(args)
+    const selected = flags.get('--service')
+    const names = Object.keys(config.services)
+    if (flags.has('--service') && (!selected || !names.includes(selected)))
+      throw new Error(`Choose --service ${names.join(' or ')}.`)
+    if (command !== 'list' && !selected && names.length > 1)
+      throw new Error('Specify --service <name> for a single job queue.')
+    for (const name of selected ? [selected] : names) {
+      console.log(`${name}:`)
+      const dir = join(config.outDir, name, 'server')
+      if (!existsSync(join(dir, 'entry.js'))) {
+        const message = `No build found for ${name}. Run fyrqo build ${name} first.`
+        if (selected || command !== 'list' || names.length === 1) throw new Error(message)
+        console.log(`  ${message}`)
+        continue
+      }
+      await jobsCommand(await loadConfig(config.root, config.stage, {}, name), args)
+    }
+    return
+  }
   const entry = join(config.outDir, 'server', 'entry.js')
   if (!existsSync(entry)) throw new Error('No build found. Run `fyrqo build` first.')
   const mod: { handler?: { jobs?: JobsHost }; options?: { jobs?: unknown } } = await import(entry)

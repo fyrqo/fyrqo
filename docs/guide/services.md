@@ -105,7 +105,23 @@ A deployment takes `dist/billing/` alone: `bun dist/billing/index.js`, `dist/bil
 
 ## Calls between services
 
-`fyrqo sync` (and `fyrqo dev` and `fyrqo build`) writes `.fyrqo/types/services.d.ts`: one type per service, of the endpoints it serves. `createClient` is then typed from the same schemas the service validates with:
+### Two apps with the same paths
+
+When services own different pages at the same URL, each application has its own TypeScript project. Keep `PageProps<'/'>` and `LayoutProps<'/'>` in the application. With a root `tsconfig.json`, run the following for each service after sync.
+
+```sh
+bunx fyrqo sync
+bunx tsc -p .fyrqo/services/web/tsconfig.json
+bunx tsc -p .fyrqo/services/admin/tsconfig.json
+```
+
+The projects extend the root compiler options and include local route, layout, job, channel and hook declarations. The combined declarations omit ambiguous keys. A single root type check can therefore report an unknown route for an overlapping path. Previously the first service silently supplied its types to the others. The service-specific HTTP client map remains available across projects.
+
+`fyrqo build web` resolves only the named entries. Run `fyrqo sync` for the full client registry, or `fyrqo build` to check and build everything. A partial build preserves the existing registry. Keep shared contracts in modules that can be imported without starting another service. The runtime and adapter are validated after the target's settings are merged. Use `fyrqo info --json` for service names, output directories, adapters, runtimes and detected Rust crate versions.
+
+`fyrqo dev web` starts that app alone at the root of its port. `fyrqo preview web` serves its build. Use `fyrqo jobs list` to see the built queues and `fyrqo jobs list --service worker` to inspect one. Select the queue explicitly for commands such as `fyrqo jobs retry 123 --service worker` when several services exist.
+
+A full `fyrqo sync`, `fyrqo dev` or `fyrqo build` writes `.fyrqo/types/services.d.ts`: one type per service, of the endpoints it serves. `createClient` is then typed from the same schemas the service validates with:
 
 ```ts title="src/routes/api/invoice/[id]/+server.ts"
 import { createClient, type Services } from 'fyrqo/client'
