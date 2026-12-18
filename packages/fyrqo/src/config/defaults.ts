@@ -87,6 +87,8 @@ export const SERVER_HOST = '0.0.0.0'
 // Fyrqo Server (@fyrqo/serve and the Rust fyrqo-server)
 /** Largest request body accepted, in bytes (413 above it). */
 export const BODY_LIMIT = 10 * 1024 * 1024
+/** Maximum bytes of headers per file or text field in a typed multipart form. */
+export const MULTIPART_HEADERS = 16 * 1024
 /** Milliseconds a client may take to send the request headers (slowloris protection). */
 export const HEADERS_TIMEOUT = 30_000
 /** Milliseconds a client may take to send the whole request. */

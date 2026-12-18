@@ -4,6 +4,7 @@
 
 #[doc(hidden)]
 pub mod compiled;
+mod uploads;
 use crate::js::{Object, Value};
 use compiled::{Program, run};
 use regex_lite::Regex;
@@ -111,6 +112,9 @@ fn coerce(s: &Json, v: &Value) -> Value {
 }
 
 fn check(s: &Json, input: &Value, path: &str, issues: &mut Vec<Issue>, strings: bool) -> Value {
+    if let Some(v) = uploads::check(s, input, path, issues) {
+        return v;
+    }
     let v = if strings { coerce(s, input) } else { input.clone() };
     if let Some(t) = types(s)
         && !t.iter().any(|x| matches(x, &v))
@@ -410,6 +414,12 @@ pub(crate) async fn read_input_coded(
         let (value, strings, bad) = match coded_body(ctx, codecs).await? {
             Some(Ok(v)) => (v, false, None),
             Some(Err(message)) => (Value::Undefined, false, Some(message)),
+            None if uploads::typed(s, ctx) => match uploads::read(s, ctx, &mut issues).await? {
+                Some(v) => (v, true, None),
+                None => {
+                    return Ok((Value::object([("params", params), ("query", query), ("body", body)]), issues, raw));
+                }
+            },
             None => built_in_body(ctx).await?,
         };
         raw = value.clone();

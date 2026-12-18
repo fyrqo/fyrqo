@@ -136,6 +136,120 @@ export const POST = route({ body: z.object({ title: z.string().min(1) }) }, asyn
 
 Lookahead and lookbehind (`(?=`, `(?!`, `(?<=`, `(?<!`), backreferences (`\1`, `\k<name>`), Unicode property escapes (`\p{L}`), `\c`, `\0`, `[\b]`, the empty classes `[]` and `[^]`, an unescaped `[` inside a class, and `&&`, `--` or `~~` in a class are outside it: `regex-lite` can't compile them. Every `pattern` in a `route()`, `search` or channel schema is checked when you build, and one outside the subset stops the build with its operation and schema path. A TS-only app (`portable: false`) keeps them: its validator is JavaScript's. `\d`, `\w` and `\b` are ASCII on both runtimes; `\s` also matches non-ASCII spaces (such as U+00A0) in JavaScript only, so spell out `[ \t\r\n]` when that matters. Likewise `.` stops at `\n` on both but at `\r` only in JavaScript.
 
+## Uploads, downloads and streams
+
+Use `createDataClient()` from `fyrqo/client` for multipart files, cursor pages or JSON events. It shares
+`createClient()`'s path types, credentials, hooks, cancellation, errors and retries. Importing only the JSON
+client leaves the extra transport code out. A route's generated types or an external OpenAPI document
+supply the payload types to the data client.
+
+### File fields
+
+```ts
+// src/routes/api/notes/+server.ts
+import { route, s } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+
+export const POST = route({
+  body: s.object({
+    note: s.file({ maxBytes: 8192, types: ['text/plain'] }),
+    revision: s.integer().min(1),
+  }),
+}, async (_ctx, { body }) => json({ revision: body.revision, text: await body.note.text() }))
+```
+
+```ts
+import { createDataClient } from 'fyrqo/client'
+
+const api = createDataClient()
+const saved = await api.post('/api/notes', {
+  body: { note: new Blob(['Draft'], { type: 'text/plain' }), revision: 1 },
+})
+```
+
+Use a flat form with one file per named file field. The client selects multipart when a field holds a
+`File` or `Blob`. Other fields must be scalars. Fetch sets the boundary. Ordinary JSON bodies still work.
+Both runtimes check the declared media type and stop reading at the first file that exceeds its byte
+limit. An unexpected file, repeated file, malformed form or failed field check gives a `400`.
+The server's [`server.limits.bodyBytes` setting](/docs/config) and any route `bodyLimit` still apply, including multipart
+framing. An oversized request gives a `413`. A proxy or a body limit enforced before routing can buffer
+input earlier. Accepted file data remains available for the handler, so keep those limits bounded.
+Treat filenames and media types as user input. Choose storage names yourself and verify the contents
+before treating uploaded bytes as a particular file format.
+
+### Download ranges
+
+```ts
+import { file } from 'fyrqo/openapi'
+
+export const GET = () => file(new Response('abcdef'), {
+  range: true,
+  etag: '"revision-7"',
+  lastModified: 1767225600000,
+})
+```
+
+Return `file` from an endpoint. A single satisfiable GET range returns `206` with `Content-Range`, an
+unsatisfiable one `416`. A HEAD request describes the entire file. A matching conditional GET can return
+`304`. `If-Range` needs the current strong tag or the exact modification date. The helper preserves existing
+validators and derives a weak ETag when needed. Provide `lastModified` in Unix milliseconds when the time
+is known. A `File` supplies its own. Responses already encoded or outside `200` pass through.
+
+A TypeScript endpoint can also pass a `Blob` or `File` directly. For large response streams supply
+`Content-Length` and an ETag or modification time to avoid buffering. A byte window on a stream skips the
+prefix and cancels after the requested end. A blob slices directly. Use a bounded `new Response(...)` for
+portable code.
+
+### Cursor pages
+
+```ts
+import { paginate, route, s } from 'fyrqo/openapi'
+
+export const GET = route({
+  query: s.object({ cursor: s.string().optional() }),
+  responses: { 200: s.page(s.string()) },
+}, (_ctx, { query }) => query.cursor === undefined
+  ? paginate({ items: ['first'], cursor: 'after-first', limit: 1 })
+  : paginate({ items: ['second'], cursor: null, limit: 1 }))
+```
+
+Return at most `limit` items in stable order. Set `cursor` to the opaque cursor for the next page, or
+`null` to finish. The JSON body is `{ items, next }`. An intermediate page adds a relative `Link` with
+`rel="next"`, carrying the original filters and updated cursor and limit. Validate incoming cursors in
+the same authorization scope as the initial query.
+
+```ts
+for await (const page of api.pages('/api/items')) {
+  for (const item of page.items) console.log(item)
+}
+```
+
+The iterator requests one page at a time on the original path, reusing the call options. It rejects
+malformed pages and repeated cursors. A `break` prevents the next request.
+
+### Server-sent events
+
+```ts
+import { route, s, stream } from 'fyrqo/openapi'
+
+export const GET = route({
+  responses: { 200: s.stream(s.object({ count: s.integer() })) },
+}, () => stream([{ count: 1 }, { count: 2 }]))
+```
+
+```ts
+const events = await api.get('/api/events')
+for await (const event of events) console.log(event.count)
+```
+
+`stream` encodes JSON into SSE data fields as the host pulls them. TypeScript also accepts an async
+iterable. Use an array for native compilation. The [OpenAPI media type](https://spec.openapis.org/oas/v3.2.0.html#media-type-object)
+uses `itemSchema` for each event. The response schema types the iterator. A streaming body does not go
+through buffered JSON response validation. Validate untrusted events at the source. The iterator reads
+UTF-8 across packet boundaries, handles multi-line data and releases the reader on exit. A malformed JSON
+event throws. There is no automatic reconnect or replay.
+
+
 ## Body codecs
 
 JSON, form data, `text/*` and raw bytes are read and written out of the box. For another body type, list a codec in `codecs` of `src/hooks.ts`: a `type`, how to `decode` a request body of that type, and how to `encode` data into it.

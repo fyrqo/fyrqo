@@ -46,20 +46,34 @@ impl Body {
     /// The whole body, read to the end. `limit`: fail past this many bytes.
     /// The body, at most `limit` bytes (past it, [`TOO_LARGE`]).
     pub async fn bytes(self, limit: Option<usize>) -> Result<Bytes, BoxError> {
+        self.bytes_while(limit, |_| true).await
+    }
+
+    /// Inspect each newly extended prefix before polling upstream again. False stops the read.
+    pub(crate) async fn bytes_while(
+        self,
+        limit: Option<usize>,
+        mut inspect: impl FnMut(&[u8]) -> bool,
+    ) -> Result<Bytes, BoxError> {
         match self {
             Body::Empty => Ok(Bytes::new()),
             Body::Full(b) => {
                 if limit.is_some_and(|l| b.len() > l) {
                     return Err(TOO_LARGE.into());
                 }
+                inspect(&b);
                 Ok(b)
             }
             Body::Stream(mut s) => {
                 let mut out = Vec::new();
                 while let Some(chunk) = s.next().await {
-                    out.extend_from_slice(&chunk?);
-                    if limit.is_some_and(|l| out.len() > l) {
+                    let chunk = chunk?;
+                    if limit.is_some_and(|l| out.len().saturating_add(chunk.len()) > l) {
                         return Err(TOO_LARGE.into());
+                    }
+                    out.extend_from_slice(&chunk);
+                    if !inspect(&out) {
+                        break;
                     }
                 }
                 Ok(Bytes::from(out))

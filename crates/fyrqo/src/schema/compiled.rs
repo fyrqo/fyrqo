@@ -1,6 +1,6 @@
 //! The generated app links validators once, by the exact schema. A separately supplied
 //! operations file can never select an incompatible validator.
-pub use super::Issue;
+pub use super::{Issue, uploads::file};
 use super::{Json, Operation, format_re, issue, matches, matches_pattern, numeric, validate};
 use crate::js::{Object, Value};
 use std::collections::HashMap;

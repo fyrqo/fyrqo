@@ -1,0 +1,174 @@
+import { etagCode, fileEtag, ifRangeHolds, parseRange } from '#config/download'
+import { noneMatch } from '#config/http'
+import { onRequest } from '#router/codecs'
+
+interface Download {
+  /** Honor a single byte range on GET. */
+  range?: boolean
+  /** A quoted HTTP entity tag. A strong tag allows a client to resume with If-Range. */
+  etag?: string
+  /** Unix time in milliseconds. Defaults to the file's or response's modification time, when known. */
+  lastModified?: number
+}
+
+/** Return only the requested window, releasing the upstream reader after its last byte. */
+function windowOf(
+  body: ReadableStream<Uint8Array>,
+  start: number,
+  end: number,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader()
+  let offset = 0
+  return new ReadableStream({
+    async pull(controller) {
+      while (offset <= end) {
+        const { done, value } = await reader.read()
+        if (done) throw new Error('File ended before its Content-Length')
+        const base = offset
+        offset += value.length
+        if (offset <= start) continue
+        controller.enqueue(value.subarray(Math.max(0, start - base), end - base + 1))
+        if (offset > end) {
+          controller.close()
+          reader.cancel().catch(() => {})
+        }
+        return
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason)
+    },
+  })
+}
+
+async function download(
+  request: Request,
+  response: Response,
+  source: Blob | undefined,
+  options: Download,
+): Promise<Response> {
+  if (response.status !== 200 || response.headers.has('content-encoding')) return response
+  const headers = new Headers(response.headers)
+  const modified =
+    options.lastModified ??
+    (typeof File !== 'undefined' && source instanceof File
+      ? source.lastModified
+      : Date.parse(headers.get('last-modified') ?? ''))
+  const dated = Number.isFinite(modified)
+  if (dated) headers.set('last-modified', new Date(modified).toUTCString())
+  let tag = options.etag ?? headers.get('etag')
+  let size = source?.size ?? Number(headers.get('content-length') ?? Number.NaN)
+  if (!Number.isSafeInteger(size) || size < 0 || (!dated && !tag)) {
+    source ??= await response.blob()
+    size = source.size
+    if (!dated && !tag) tag = etagCode(new Uint8Array(await source.arrayBuffer()))
+  }
+  tag ??= fileEtag(size, modified)
+  headers.set('etag', tag)
+  const get = request.method === 'GET'
+  const head = request.method === 'HEAD'
+  const inm = request.headers.get('if-none-match')
+  const since = Date.parse(request.headers.get('if-modified-since') ?? '')
+  const empty = (status: number) => {
+    if (!response.bodyUsed) response.body?.cancel().catch(() => {})
+    headers.delete('content-length')
+    return new Response(null, { headers, status })
+  }
+  if (
+    (get || head) &&
+    (inm !== null ? noneMatch(inm, tag) : dated && Math.floor(modified / 1000) * 1000 <= since)
+  )
+    return empty(304)
+  if (options.range) headers.set('accept-ranges', 'bytes')
+  const range = get && options.range ? request.headers.get('range') : null
+  const check = request.headers.get('if-range')
+  const part =
+    range && (check === null || ifRangeHolds(check, tag, modified)) ? parseRange(range, size) : null
+  if (part === 'invalid') {
+    headers.set('content-range', `bytes */${size}`)
+    return empty(416)
+  }
+  const start = part?.start ?? 0
+  const end = part?.end ?? size - 1
+  if (part) headers.set('content-range', `bytes ${start}-${end}/${size}`)
+  headers.set('content-length', String(end - start + 1))
+  if ((source || head) && !response.bodyUsed) response.body?.cancel().catch(() => {})
+  const body = head
+    ? null
+    : source
+      ? source.slice(start, end + 1)
+      : part && response.body
+        ? windowOf(response.body, start, end)
+        : response.body
+  return new Response(body, { headers, status: part ? 206 : 200 })
+}
+
+/** Return a download from an endpoint. Blob slices and streams with known length and validators support ranges without buffering the whole response. */
+export function file(source: Response | Blob, options: Download = {}): Response {
+  const response = source instanceof Response ? source : new Response(source)
+  return onRequest(response, (request) =>
+    download(request, response, source instanceof Blob ? source : undefined, options),
+  )
+}
+
+type WithData<T> = Response & { readonly '~data'?: () => T }
+
+/** Return one ordered page, its opaque next cursor (null on the last page), and a relative Link for manual clients. */
+export function paginate<T>({
+  items,
+  cursor,
+  limit,
+}: {
+  items: readonly T[]
+  cursor: string | null
+  limit: number
+}): WithData<{ items: T[]; next: string | null }> {
+  if (!Number.isSafeInteger(limit) || limit < 1 || items.length > limit)
+    throw new RangeError('Provide a positive page limit and at most that many items')
+  const response = Response.json({ items, next: cursor })
+  if (cursor === null) return response
+  return onRequest(response, (request) => {
+    const url = new URL(request.url)
+    url.searchParams.set('cursor', cursor)
+    url.searchParams.set('limit', String(limit))
+    // A path-relative target must not become a network-path reference (//other-host).
+    response.headers.set('link', `</${url.pathname.replace(/^\/+/, '')}${url.search}>; rel="next"`)
+    return response
+  })
+}
+
+/** Stream JSON events with backpressure. Closing the connection returns the source iterator. */
+export function stream<T>(events: Iterable<T> | AsyncIterable<T>): WithData<AsyncIterable<T>> {
+  const source =
+    Symbol.asyncIterator in events ? events[Symbol.asyncIterator]() : events[Symbol.iterator]()
+  const encoder = new TextEncoder()
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const item = await source.next()
+          if (item.done) {
+            controller.close()
+            return
+          }
+          const json = JSON.stringify(item.value)
+          if (json === undefined) throw new TypeError('SSE events must be JSON values')
+          controller.enqueue(encoder.encode(`data: ${json}\n\n`))
+        } catch (error) {
+          controller.error(error)
+          await source.return?.()
+        }
+      },
+      async cancel() {
+        await source.return?.()
+      },
+    },
+    { highWaterMark: 0 },
+  )
+  return new Response(body, {
+    headers: {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+    },
+  })
+}

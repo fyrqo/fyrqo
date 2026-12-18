@@ -746,12 +746,18 @@ function handler(
   // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` and a page
   // action made with `implement()` or `route()` get it too); a job's payload.
   const input = fn.params[1] as Node | undefined
-  if (input && kind !== 'hook' && kind !== 'after')
+  if (input && kind !== 'hook' && kind !== 'after') {
+    const existing = new Set(inner.vars.keys())
     binds += em.bindPattern(
       input.type === 'TSParameterProperty' ? input.parameter : input,
       kind === 'job' ? 'payload' : 'ctx.input()',
       inner,
     )
+    // A validated multipart input may hold files. The runtime verifies the value on file.text().
+    if (kind !== 'job')
+      for (const [name, binding] of inner.vars)
+        if (!existing.has(name) && binding.kind === 'value') binding.field = true
+  }
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
     if (kind === 'data' || kind === 'job') return `${binds} Ok(${em.expr(fn.body, inner)})`
     if (kind === 'before')

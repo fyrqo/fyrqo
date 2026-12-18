@@ -44,3 +44,22 @@ ${PAGE}`,
     ),
   ).toThrow(PortableError)
 })
+
+test('typed uploads, downloads, cursor pages and event streams lower to native responses', () => {
+  const rust = emitModule(
+    scanModule(
+      '/app/src/routes/+server.ts',
+      'src/routes/+server.ts',
+      `
+    import { file,paginate,stream,route,s } from 'fyrqo/openapi'
+    export const POST=route({body:s.object({photo:s.file()})},async (_, {body})=>new Response(await body.photo.text()))
+    export const GET=()=>file(new Response('abcdef'),{range:true,lastModified:0})
+    export const PUT=()=>paginate({items:[1],limit:1,cursor:'two'})
+    export const PATCH=()=>stream([{text:'hello'}])
+ `,
+    ),
+    { resolve: () => undefined },
+  )
+  for (const call of ['js::file_text', 'download::file', 'response::paginate', 'response::stream'])
+    expect(rust).toContain(call)
+})

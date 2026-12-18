@@ -11,6 +11,10 @@ import {
   TRAILING_SLASH,
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
+import { fileEtag, ifRangeHolds, parseRange } from '#config/download'
+
+export { fileEtag, ifRangeHolds, parseRange }
+
 import { applyHeaderRules } from '#config/headers'
 import { noneMatch } from '#config/http'
 import { trailingSlash } from '#config/paths'
@@ -58,44 +62,6 @@ const extension = (path: string): string => {
   const slash = path.lastIndexOf('/')
   const dot = path.lastIndexOf('.')
   return dot > slash ? path.slice(dot).toLowerCase() : ''
-}
-
-/** `W/"size-mtime"`: changes whenever the file does, without reading it. */
-export function fileEtag(size: number, mtimeMs: number): string {
-  return `W/"${size.toString(36)}-${Math.floor(mtimeMs).toString(36)}"`
-}
-
-/**
- * RFC 9110 §13.1.5: `If-Range` holds for a strong ETag equal to this file's (a weak one never
- * does), or for a date equal to its `Last-Modified`.
- */
-export function ifRangeHolds(value: string, tag: string, mtimeMs: number): boolean {
-  const v = value.trim()
-  if (v.startsWith('W/')) return false
-  if (v.startsWith('"')) return !tag.startsWith('W/') && v === tag
-  const date = Date.parse(v)
-  return !Number.isNaN(date) && Math.floor(date / 1000) === Math.floor(mtimeMs / 1000)
-}
-
-/** RFC 9110 §14.1.2: a single `bytes=` range; `null` = serve the whole file, `'invalid'` = 416. */
-export function parseRange(
-  header: string,
-  size: number,
-): { start: number; end: number } | null | 'invalid' {
-  const m = /^bytes=\s*(\d*)\s*-\s*(\d*)\s*$/.exec(header)
-  // Several ranges, or another unit: sending the whole representation is allowed.
-  if (!m) return null
-  const [, a = '', b = ''] = m
-  if (a === '' && b === '') return null
-  if (a === '') {
-    const suffix = Number(b)
-    if (suffix === 0) return 'invalid'
-    return { start: Math.max(0, size - suffix), end: size - 1 }
-  }
-  const start = Number(a)
-  const end = b === '' ? size - 1 : Math.min(Number(b), size - 1)
-  if (start >= size || end < start) return 'invalid'
-  return { start, end }
 }
 
 /**

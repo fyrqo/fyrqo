@@ -43,14 +43,32 @@ fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
 
 /// A `name="…"` or `filename="…"` parameter of a `Content-Disposition` header.
 fn param(disposition: &str, key: &str) -> Option<String> {
-    disposition.split(';').skip(1).find_map(|p| {
-        let (k, v) = p.split_once('=')?;
-        if !k.trim().eq_ignore_ascii_case(key) {
-            return None;
+    let mut rest = disposition;
+    while let Some((_, args)) = rest.split_once(';') {
+        let (k, after) = args.split_once('=')?;
+        let value = after.trim_start();
+        let mut text = String::new();
+        let mut chars = value.chars();
+        if value.starts_with('"') {
+            chars.next();
+            loop {
+                match chars.next()? {
+                    '\\' => text.push(chars.next()?),
+                    '"' => break,
+                    c => text.push(c),
+                }
+            }
+            rest = chars.as_str();
+        } else {
+            let i = value.find(';').unwrap_or(value.len());
+            text.push_str(value[..i].trim());
+            rest = &value[i..];
         }
-        let v = v.trim();
-        Some(v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v).to_string())
-    })
+        if k.trim().eq_ignore_ascii_case(key) {
+            return Some(text);
+        }
+    }
+    None
 }
 
 /// A header of a part, by name.
@@ -60,39 +78,123 @@ fn header(head: &str, name: &str) -> Option<String> {
         .map(|(_, v)| v.trim().to_string())
 }
 
-/// The named parts of a multipart body, in order, each with where its content is in `body`; `None`
-/// if it is not one (no opening boundary, or no closing one).
-fn walk(body: &[u8], boundary: &str) -> Option<Vec<(Part, Range<usize>)>> {
-    let delimiter = format!("--{boundary}");
-    let delimiter = delimiter.as_bytes();
-    let mut at = find(body, delimiter, 0)? + delimiter.len();
-    let mut parts = Vec::new();
-    loop {
-        // `--` after a delimiter closes the body.
-        if body.get(at..at + 2) == Some(b"--") {
-            break;
-        }
-        let start = find(body, b"\r\n", at)? + 2;
-        let head_end = find(body, b"\r\n\r\n", start)?;
-        let next = find(body, delimiter, head_end + 4)?;
-        // The part's content ends with the CRLF before the next delimiter.
-        let content_end = next.checked_sub(2).filter(|&e| e >= head_end + 4 && body.get(e..next) == Some(b"\r\n"));
-        let content = head_end + 4..content_end.unwrap_or(next);
-        let head = String::from_utf8_lossy(&body[start..head_end]);
-        if let Some(disposition) = header(&head, "content-disposition")
-            && let Some(name) = param(&disposition, "name")
-        {
-            let part = Part {
+impl Part {
+    pub(crate) fn field(self, read_at: f64) -> (String, crate::js::Value) {
+        use crate::js::Value;
+        let value = match self.filename {
+            Some(name) => Value::File(std::sync::Arc::new(crate::js::File {
                 name,
-                filename: param(&disposition, "filename"),
-                content_type: header(&head, "content-type"),
-                content: Bytes::new(),
-            };
-            parts.push((part, content));
-        }
-        at = next + delimiter.len();
+                content_type: self.content_type.map_or_else(|| "text/plain".into(), |t| t.to_ascii_lowercase()),
+                last_modified: read_at,
+                bytes: self.content,
+            })),
+            None => Value::str(String::from_utf8_lossy(&self.content)),
+        };
+        (self.name, value)
     }
-    Some(parts)
+}
+
+enum Step {
+    Start,
+    Headers(usize),
+    Data(usize, Part),
+    Done,
+}
+
+/// A prefix parser. It holds offsets only. Files returned by finish share their backing storage.
+pub(crate) struct Scan {
+    marker: Vec<u8>,
+    at: usize,
+    step: Step,
+    fields: Vec<(Part, Range<usize>)>,
+}
+
+impl Scan {
+    pub(crate) fn new(boundary: &str) -> Self {
+        Self { marker: format!("\r\n--{boundary}").into_bytes(), at: 0, step: Step::Start, fields: Vec::new() }
+    }
+
+    fn delimiter(&mut self, body: &[u8], first: bool) -> Option<(usize, usize, bool)> {
+        while self.at < body.len() {
+            let marker = if first && self.at == 0 { &self.marker[2..] } else { &self.marker[..] };
+            let rest = &body[self.at..];
+            if rest.len() < marker.len() + 2
+                && rest[..rest.len().min(marker.len())].iter().zip(marker).all(|(a, b)| a == b)
+            {
+                return None;
+            }
+            if let Some(tail) = rest.strip_prefix(marker) {
+                let last = tail.starts_with(b"--");
+                if last || tail.starts_with(b"\r\n") {
+                    return Some((self.at, self.at + marker.len() + 2, last));
+                }
+            }
+            self.at += 1;
+            self.at += body[self.at..].iter().position(|b| *b == b'\r').unwrap_or(body.len() - self.at);
+        }
+        None
+    }
+
+    /// Advance through any complete parts, then check even a partially received file.
+    pub(crate) fn feed(&mut self, body: &[u8], mut check: impl FnMut(&Part, usize, bool) -> bool) -> bool {
+        let cap = crate::defaults::MULTIPART_HEADERS as usize;
+        loop {
+            if let Step::Headers(start) = self.step {
+                let Some(end) = find(body, b"\r\n\r\n", self.at) else {
+                    self.at = body.len().saturating_sub(3).max(start);
+                    return self.at - start <= cap;
+                };
+                if end - start > cap {
+                    return false;
+                }
+                let text = String::from_utf8_lossy(&body[start..end]);
+                let Some(disp) = header(&text, "content-disposition") else { return false };
+                if !disp.split(';').next().is_some_and(|s| s.trim().eq_ignore_ascii_case("form-data")) {
+                    return false;
+                }
+                let Some(name) = param(&disp, "name") else { return false };
+                let part = Part {
+                    name,
+                    filename: param(&disp, "filename"),
+                    content_type: header(&text, "content-type"),
+                    content: Bytes::new(),
+                };
+                self.at = end + 4;
+                self.step = Step::Data(self.at, part);
+            }
+            if matches!(self.step, Step::Done) {
+                return true;
+            }
+            let first = matches!(self.step, Step::Start);
+            let Some((end, next, last)) = self.delimiter(body, first) else {
+                return match &self.step {
+                    Step::Data(start, part) => check(part, self.at - start, false),
+                    _ => self.at <= cap,
+                };
+            };
+            if first && end > cap {
+                return false;
+            }
+            let step = std::mem::replace(&mut self.step, if last { Step::Done } else { Step::Headers(next) });
+            if let Step::Data(start, part) = step {
+                if !check(&part, end - start, true) {
+                    return false;
+                }
+                self.fields.push((part, start..end));
+            }
+            self.at = next;
+        }
+    }
+
+    pub(crate) fn finish(self, body: &Bytes) -> Option<Vec<Part>> {
+        matches!(self.step, Step::Done)
+            .then(|| self.fields.into_iter().map(|(part, range)| Part { content: body.slice(range), ..part }).collect())
+    }
+}
+
+fn walk(body: &[u8], boundary: &str) -> Option<Vec<(Part, Range<usize>)>> {
+    let mut scan = Scan::new(boundary);
+    (scan.feed(body, |_, _, _| true) && matches!(scan.step, Step::Done)).then_some(scan.fields)
 }
 
 /// Every named part of a multipart body, in order, text fields and files; `None` if it is not one.

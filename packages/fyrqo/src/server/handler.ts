@@ -90,7 +90,7 @@ import {
   runBefore,
   withPluginValues,
 } from '#router'
-import { bindCodecs, type Codec, codecsOf } from '#router/codecs'
+import { answerFor, bindCodecs, type Codec, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation, RouteCss } from '#spec'
 import { installStoreSync } from '#store/sync'
@@ -2302,5 +2302,5 @@ async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<R
   const out = await timed(ctx.request, 'handler', async () => fn(ctx))
   // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
   const codecs = out instanceof Response ? undefined : codecsOf(ctx)
-  return codecs ? codecs.respond(out) : out
+  return codecs ? codecs.respond(out) : answerFor(out, ctx.request)
 }

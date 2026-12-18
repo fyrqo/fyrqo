@@ -16,6 +16,7 @@ import { openapiPath, PARAM } from './path.ts'
 import { Problem, type RouteHandler, responseSpec, routeSchemas, searchSchema } from './route.ts'
 import type { JsonSchema, Schema } from './schema.ts'
 import { resolveSchema, type SchemaSource } from './source.ts'
+import { uploads } from './upload.ts'
 
 type DocumentContract = Omit<Contract, 'before' | 'after' | '~types'>
 
@@ -226,6 +227,58 @@ function parametersOf(
   return parameters
 }
 
+/** Media types and failures for one route or published contract. */
+function responseContent(
+  spec: RouteHandler['openapi'],
+  of: (source: SchemaSource) => JsonSchema,
+  content: (s: JsonSchema) => Record<string, { schema: JsonSchema }>,
+): Record<string, unknown> {
+  const responses: Record<string, unknown> = {}
+  for (const [code, value] of Object.entries(spec.responses ?? {})) {
+    // Duck-typed: the routes may come from another copy of this package (a server bundle).
+    if (value === undefined) continue
+    const r = responseSpec(value)
+    const problemBody = isFyrqoSchema(r.schema) && r.schema.componentName === Problem.componentName
+    const stream = r.schema && resolveSchema(r.schema).json?.['x-fyrqo-stream']
+    const type =
+      r.contentType ??
+      (stream ? 'text/event-stream' : problemBody ? 'application/problem+json' : 'application/json')
+    // Data a handler returns is written by `Accept`: in JSON or a codec's type.
+    const media = (schema: JsonSchema) =>
+      type === 'application/json'
+        ? content(schema)
+        : type === 'text/event-stream' && stream
+          ? {
+              [type]: {
+                itemSchema: {
+                  type: 'object',
+                  required: ['data'],
+                  properties: {
+                    data: {
+                      type: 'string',
+                      contentMediaType: 'application/json',
+                      contentSchema: schema['x-fyrqo-stream'] ?? stream,
+                    },
+                  },
+                },
+              },
+            }
+          : { [type]: { schema } }
+    responses[code] = {
+      description: r.description ?? STATUS_TITLES[Number(code)] ?? 'Response',
+      ...(r.schema ? { content: media(of(r.schema)) } : {}),
+    }
+  }
+  const validates = spec.params || spec.query || spec.body
+  if (validates && !responses['400'])
+    responses['400'] = {
+      description: 'The request is invalid.',
+      content: { 'application/problem+json': { schema: of(Problem) } },
+    }
+  if (Object.keys(responses).length === 0) responses.default = { description: 'Response' }
+  return responses
+}
+
 /**
  * The OpenAPI 3.2 document for `routes`. `rules`: each operation's route rules, for its rate limit and its
  * `Cache-Control`. `codecTypes`: the media types of the app's body codecs (`codecs` in `src/hooks.ts`, RFC 0031 §6),
@@ -284,32 +337,11 @@ export function openapiDocument(
       if (spec.body)
         op.requestBody = {
           required: !resolveSchema(spec.body).optional(),
-          content: content(of(spec.body)),
+          content: uploads(resolveSchema(spec.body).json)
+            ? { 'multipart/form-data': { schema: of(spec.body) } }
+            : content(of(spec.body)),
         }
-      const responses: Record<string, unknown> = {}
-      for (const [code, value] of Object.entries(spec.responses ?? {})) {
-        // Duck-typed: the routes may come from another copy of this package (a server bundle).
-        if (value === undefined) continue
-        const r = responseSpec(value)
-        const problemBody =
-          isFyrqoSchema(r.schema) && r.schema.componentName === Problem.componentName
-        const type =
-          r.contentType ?? (problemBody ? 'application/problem+json' : 'application/json')
-        // Data a handler returns is written by `Accept`: in JSON or a codec's type.
-        const media = (schema: JsonSchema) =>
-          type === 'application/json' ? content(schema) : { [type]: { schema } }
-        responses[code] = {
-          description: r.description ?? STATUS_TITLES[Number(code)] ?? 'Response',
-          ...(r.schema ? { content: media(of(r.schema)) } : {}),
-        }
-      }
-      const validates = spec.params || spec.query || spec.body
-      if (validates && !responses['400'])
-        responses['400'] = {
-          description: 'The request is invalid.',
-          content: { 'application/problem+json': { schema: emit(Problem) } },
-        }
-      if (Object.keys(responses).length === 0) responses.default = { description: 'Response' }
+      const responses = responseContent(spec, of, content)
       describeRules(op, responses, def && rules?.(def, method))
       op.responses = responses
       if (spec.security) op.security = requirements(spec.security)

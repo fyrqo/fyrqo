@@ -1378,6 +1378,7 @@ export class Emitter {
       const b = scope.get(e.name)
       return b?.kind === 'value' && b.field === true
     }
+    if (e.type === 'MemberExpression') return this.formField(e.object, scope)
     if (e.type !== 'CallExpression') return false
     const callee = unwrapTs(e.callee)
     if (callee.type !== 'MemberExpression' || callee.computed || callee.property.name !== 'get')
@@ -2228,13 +2229,18 @@ export class Emitter {
   isResponse(node: Node, scope: Scope): boolean {
     const e = unwrapTs(node)
     if (e.type === 'AwaitExpression') return this.isResponse(e.argument, scope)
+    if (e.type === 'ConditionalExpression')
+      return this.isResponse(e.consequent, scope) && this.isResponse(e.alternate, scope)
     const callee =
       e.type === 'CallExpression' || e.type === 'NewExpression' ? unwrapTs(e.callee) : undefined
     if (callee?.type !== 'Identifier')
       return e.type === 'Identifier' && scope.get(e.name)?.kind === 'response'
     if (e.type === 'NewExpression') return callee.name === 'Response'
     const b = scope.get(callee.name)
-    return b?.kind === 'builtin' && (b.name === 'json' || b.name === 'problem')
+    return (
+      b?.kind === 'builtin' &&
+      ['json', 'problem', 'openapi.file', 'openapi.paginate', 'openapi.stream'].includes(b.name)
+    )
   }
 
   /** Whether `node` is an answer `response()` compiles: a response, `redirect(url)`, or `resolve(ctx)` in a hook. */
@@ -2251,9 +2257,25 @@ export class Emitter {
   response(node: Node, scope: Scope): string {
     const e = unwrapTs(node)
     if (e.type === 'AwaitExpression') return this.response(e.argument, scope)
+    if (e.type === 'ConditionalExpression')
+      return `if ${this.expr(e.test, scope)}.truthy() { ${this.response(e.consequent, scope)} } else { ${this.response(e.alternate, scope)} }`
     if (e.type === 'CallExpression' && unwrapTs(e.callee).type === 'Identifier') {
       const b = scope.get(unwrapTs(e.callee).name)
       if (b?.kind === 'resolve') return `__next.resolve(${this.ctxName(scope, e)}.clone()).await`
+      if (b?.kind === 'builtin' && b.name === 'openapi.file') {
+        const source = e.arguments[0]
+        if (!source || !this.isResponse(source, scope))
+          return this.fail(
+            e,
+            'A portable file download wraps a Response, for example file(new Response(text), { range:true }).',
+          )
+        const options = e.arguments[1] ? this.expr(e.arguments[1], scope) : U
+        return `fyrqo::download::file(&${this.ctxName(scope, e)},${this.response(source, scope)},&${options})`
+      }
+      if (b?.kind === 'builtin' && b.name === 'openapi.paginate')
+        return `fyrqo::response::paginate(&${this.ctxName(scope, e)},&${this.args(e, scope)[0] ?? U})?`
+      if (b?.kind === 'builtin' && b.name === 'openapi.stream')
+        return `fyrqo::response::stream(&${this.args(e, scope)[0] ?? U})?`
       if (b?.kind === 'builtin' && b.name === 'json') {
         const [data, init] = this.args(e, scope)
         return `fyrqo::bridge::json_response(&${data}, &${init ?? 'fyrqo::Value::Undefined'})`
@@ -2279,7 +2301,7 @@ export class Emitter {
       return (scope.get(e.name) as { rust: string }).rust
     return this.fail(
       e,
-      'Endpoints return `json(data)`, `new Response(body, init)` or `redirect(url)` in portable code.',
+      'Endpoints return `json(data)`, `new Response(body, init)`, `file`, `paginate`, `stream`, `problem` or `redirect` in portable code.',
     )
   }
 

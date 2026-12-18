@@ -143,47 +143,8 @@ pub fn with_nonce<'a>(html: &'a str, nonce: Option<&str>) -> std::borrow::Cow<'a
 /// Replaces a streamed region's fallback; identical to the TS runtime's `SWAP_SCRIPT`.
 pub const SWAP_SCRIPT: &str = "<script>customElements.get(\"fyrqo-swap\")||customElements.define(\"fyrqo-swap\",class extends HTMLElement{connectedCallback(){const t=this.previousElementSibling;if(t?.dataset.fq){document.getElementById(\"fq\"+t.dataset.fq)?.replaceWith(t.content);t.remove()}this.remove()}})</script>";
 
-/// A weak ETag from a body: its UTF-16 length and 32-bit FNV-1a over UTF-16 code units, so
-/// the TS and Rust runtimes tag the same page identically.
 #[cfg(feature = "etag")]
-pub fn etag(body: &str) -> String {
-    let mut h: u32 = 0x811c_9dc5;
-    let mut len: u64 = 0;
-    for unit in body.encode_utf16() {
-        h = (h ^ u32::from(unit)).wrapping_mul(0x0100_0193);
-        len += 1;
-    }
-    format!("W/\"{}-{}\"", radix36(len), radix36(u64::from(h)))
-}
-
-/// The ETag of a buffered body: [`etag`] of its text when it is UTF-8, else FNV-1a over the bytes, one unit each,
-/// so binary bodies (a codec's) that differ never share a tag. As `etagOf` on the TS runtime.
-#[cfg(feature = "etag")]
-pub fn etag_bytes(body: &[u8]) -> String {
-    if let Ok(text) = std::str::from_utf8(body) {
-        return etag(text);
-    }
-    let mut h: u32 = 0x811c_9dc5;
-    for b in body {
-        h = (h ^ u32::from(*b)).wrapping_mul(0x0100_0193);
-    }
-    format!("W/\"{}-{}\"", radix36(body.len() as u64), radix36(u64::from(h)))
-}
-
-#[cfg(feature = "etag")]
-fn radix36(mut n: u64) -> String {
-    if n == 0 {
-        return "0".into();
-    }
-    let mut digits = Vec::new();
-    while n > 0 {
-        let d = u8::try_from(n % 36).unwrap_or(0);
-        digits.push(if d < 10 { b'0' + d } else { b'a' + d - 10 });
-        n /= 36;
-    }
-    digits.reverse();
-    String::from_utf8(digits).unwrap_or_default()
-}
+pub use crate::download::{etag, etag_bytes};
 
 #[cfg(test)]
 mod tests {

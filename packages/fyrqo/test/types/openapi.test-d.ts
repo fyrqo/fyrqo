@@ -17,6 +17,7 @@ import {
   createClient,
   type ErrorOf,
   type FromSchema,
+  file,
   type HttpMethod,
   type Infer,
   type InferSource,
@@ -36,6 +37,7 @@ import {
   type Params,
   type Problem,
   type ProblemDetails,
+  paginate,
   parseSearch,
   problem,
   type Query,
@@ -61,6 +63,7 @@ import {
   schemaGaps,
   schemaToTs,
   searchSchema,
+  stream,
   type TypedRouteHandler,
   type TypeOnly,
   type,
@@ -296,3 +299,13 @@ expectTypeOf<ApiErrorOf<typeof getPost>>().toExtend<ApiError>()
 expectTypeOf(ApiError).constructorParameters.toEqualTypeOf<
   [status: number, problem: unknown, response: Response]
 >()
+
+expectTypeOf(file(new Blob(), { range: true })).toEqualTypeOf<Response>()
+expectTypeOf(paginate({ items: [42], cursor: null, limit: 1 })).toExtend<Response>()
+expectTypeOf(stream([{ id: 1 }])).toExtend<Response>()
+expectTypeOf(s.file().parse(new File([], 'note'))).toEqualTypeOf<File>()
+expectTypeOf<Infer<ReturnType<typeof s.page<number>>>>().toEqualTypeOf<{
+  items: number[]
+  next: string | null
+}>()
+expectTypeOf<Infer<ReturnType<typeof s.stream<string>>>>().toEqualTypeOf<AsyncIterable<string>>()

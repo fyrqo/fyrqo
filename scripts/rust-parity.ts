@@ -11,7 +11,7 @@ import {
   TIMING_HEADER,
 } from '../packages/fyrqo/src/config/defaults.ts'
 import type { ClientManifest } from '../packages/fyrqo/src/spec/types.ts'
-import { apiCases, BUILTIN_HEADERS, builtinCases, type Case, json } from './rust-parity-api.ts'
+import { apiCases, builtinCases, type Case, headersToCompare, json } from './rust-parity-api.ts'
 
 const dir = resolve(process.argv[2] ?? 'examples/basic')
 const skipBuild = process.argv.includes('--no-build')
@@ -371,24 +371,7 @@ for (const c of cases) {
   const [a, b] = [normalize(regions(await ts.text())), normalize(regions(await rs.text()))]
   const problems: string[] = []
   if (ts.status !== rs.status) problems.push(`status ${ts.status} ≠ ${rs.status}`)
-  for (const h of [
-    'content-type',
-    'location',
-    'cache-control',
-    'etag',
-    'allow',
-    // Set by the `after` hooks of examples/basic (RFC 0019 §6).
-    'x-hooks',
-    'x-hooks-route',
-    // RFC 0019: the 401's challenges, an operation's lifecycle, and the version header's Vary.
-    'www-authenticate',
-    'deprecation',
-    'sunset',
-    // Set by the tenant plugin of examples/rust-app (RFC 0031).
-    'x-tenant',
-    ...BUILTIN_HEADERS,
-    ...(translated || basic ? ['vary'] : []),
-  ]) {
+  for (const h of headersToCompare(c, translated || basic)) {
     // The Rust server compresses: its own `Vary: accept-encoding` is not the app's.
     const own = (v: string | null): string | null =>
       h === 'vary' && v !== null

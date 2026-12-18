@@ -121,6 +121,8 @@ function refTs(ref: string, indent: string, ctx: TsContext): string {
 
 /** The type the schema's own keywords say (`const`, `enum`, `type`), `undefined` when it says none. */
 function ownTs(s: Json, indent: string, ctx: TsContext): string | undefined {
+  if (record(s['x-fyrqo-file'])) return strings(s.type).includes('null') ? 'Blob | null' : 'Blob'
+  if (record(s['x-fyrqo-stream'])) return `AsyncIterable<${toTs(s['x-fyrqo-stream'], indent, ctx)}>`
   if ('const' in s) return JSON.stringify(s.const)
   if (Array.isArray(s.enum)) return union(s.enum.map((v) => JSON.stringify(v)))
   const types = typeof s.type === 'string' ? [s.type] : strings(s.type)
@@ -187,7 +189,12 @@ function contentTs(body: Json | undefined, none: string, indent: string, ctx: Ts
   if (!content || Object.keys(content).length === 0) return none
   const types = Object.keys(content)
   const json = types.find((t) => /^application\/(?:[\w.-]+\+)?json\b/.test(t)) ?? types[0]
-  return toTs(record(json === undefined ? undefined : content[json])?.schema, indent, ctx)
+  const media = record(json === undefined ? undefined : content[json])
+  if (json === 'text/event-stream' && isRecord(media?.itemSchema)) {
+    const fields = record(media.itemSchema.properties)
+    return `AsyncIterable<${toTs(record(fields?.data)?.contentSchema, indent, ctx)}>`
+  }
+  return toTs(media?.schema, indent, ctx)
 }
 
 /** A parameter list as an object type: `{ id: string; page?: number }`. */

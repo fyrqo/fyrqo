@@ -243,6 +243,7 @@ pub const MASKABLE_PADDING: f64 = 0.1;
 pub const METRICS_BUCKETS: &[f64] = &[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0];
 pub const METRICS_PATH: &str = "/_fyrqo/metrics";
 pub const METRICS_TOKEN_ENV: &str = "FYRQO_METRICS_TOKEN";
+pub const MULTIPART_HEADERS: u64 = 16_384;
 pub const NAV_CSS_TIMEOUT: u64 = 3_000;
 pub const NAV_HEADER: &str = "x-fyrqo-nav";
 pub const NAV_PREFETCH: &str = "hover";

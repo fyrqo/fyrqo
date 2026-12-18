@@ -10,6 +10,7 @@ type Limit = { op: string; value: number; message: string }
 interface Node {
   name: string
   types: string[]
+  file: Json | undefined
   choices: { values: string[]; message: string }[]
   union: string[] | undefined
   lengths: Limit[]
@@ -58,6 +59,7 @@ function node(name: string, s: Json, visit: (s: Json) => string): Node {
   return {
     name,
     types: typeof s.type === 'string' ? [s.type] : list(s.type),
+    file: record(s['x-fyrqo-file']),
     choices,
     union: Array.isArray(s.anyOf)
       ? s.anyOf.map((branch) => visit(record(branch) ?? {}))
@@ -78,6 +80,8 @@ function node(name: string, s: Json, visit: (s: Json) => string): Node {
 }
 
 function js(n: Node): string {
+  if (n.file)
+    return `function ${n.name}(x,p,e){return h.checkFile(${quote(n.file)},x,p,e,${n.types.includes('null')})}`
   const out = [
     `function ${n.name}(x,p,e,t){const v=${n.types.length ? `t?h.coerce(${quote(n.types)},x):x` : 'x'};`,
   ]
@@ -151,6 +155,11 @@ function js(n: Node): string {
 
 function rust(n: Node): string {
   const out = [`fn ${n.name}(x:&Value,p:&str,e:&mut Vec<h::Issue>,t:bool)->Value{`]
+  if (n.file) {
+    const max = n.file.maxBytes
+    const types = list(n.file.types).map(rustStr)
+    return `${out[0]}h::file(x,p,e,${typeof max === 'number' && Number.isSafeInteger(max) && max >= 0 ? `Some(${max})` : 'None'},&[${types.join(',')}],${n.types.includes('null')})}`
+  }
   const types = `&[${n.types.map(rustStr).join(',')}]`
   const fail = (test: string, message: string) =>
     out.push(`if ${test}{h::error(e,p,${rustStr(message)});return v;}`)

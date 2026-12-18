@@ -3526,6 +3526,7 @@ The typed client for the app's own endpoints. See [Serving some routes](/docs/ap
 | `backoff` | Exponential backoff with full jitter, for `createClient({ retry. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
 | `createClient` | Creates the typed client. |
+| `createDataClient` | Create the opt-in data client. |
 | `credentials` | Credentials for the typed client (`createClient({ auth. |
 | `isApiError` | Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI path, a contract or a `route()` handler). |
 
@@ -3577,6 +3578,14 @@ hooks apply to every call; a call's own `timeout` and `retry` win.
 function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
 ```
 
+#### `createDataClient`
+
+Create the opt-in data client. JSON-only clients tree-shake the file, cursor and event code.
+
+```ts
+function createDataClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): DataClient<P>
+```
+
 #### `credentials`
 
 Credentials for the typed client (`createClient({ auth: credentials((scheme) => token) })`). An operation that
@@ -3619,6 +3628,7 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | `ClientRequest` | One try of a call, as the hooks see it. |
 | `Clients` | Other services' APIs, by the name `clients` gives each in the config. |
 | `ClientSchemas` | The named schemas of each client's document. |
+| `DataClient` | A client that can send files, iterate cursor pages and decode streamed events. |
 | `ErrorHook` | Runs once when a call fails, after its retries. |
 | `ErrorOf` | The error answers an operation declares. |
 | `ErrorStatus` | Every status a call can fail with, 300 to 599. |
@@ -3788,6 +3798,16 @@ The named schemas of each client's document: `ClientSchemas['billing']['Invoice'
 
 ```ts
 interface ClientSchemas {
+}
+```
+
+#### `DataClient`
+
+A client that can send files, iterate cursor pages and decode streamed events.
+
+```ts
+type DataClient<P> = Methods<P, true> & {
+    pages<K extends PagePath<P>>(path: K, ...args: ArgList<OpOf<P, K, 'get'>>): AsyncIterable<Res<OpOf<P, K, 'get'>>>;
 }
 ```
 
@@ -4015,6 +4035,7 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `contract` | Declares an endpoint's contract. |
 | `contractMismatches` | Endpoints whose `implement(contract, …)` names another method or path than their route's (`"GET /api/users/[id]. |
 | `createClient` | Creates the typed client. |
+| `file` | Return a download from an endpoint. |
 | `implement` | The server side of a contract. |
 | `invalid` | The 400 every validated route can answer with (same bytes on the Rust runtime). |
 | `ObjectSchema` | The schema `s.object()` returns. |
@@ -4022,6 +4043,7 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `openapiDocument` | The OpenAPI 3.2 document for `routes`. |
 | `openapiPath` | `/blog/[slug]` → `/blog/{slug}`; `[...rest]` and `[[opt]]` → `{rest}`, `{opt}`. |
 | `operationSchemas` | Validation schemas per operation (`"GET /api/users/[id]"`), with what the Rust runtime enforces of the rest of the spec (`security`, `deprecated`, `sunset`). |
+| `paginate` | Return one ordered page, its opaque next cursor (null on the last page), and a relative Link for manual clients. |
 | `parseSearch` | Parses a query string with a route module's `search` schema, into `ctx.search`. |
 | `Problem` | The RFC 9457 body, for `responses. |
 | `problem` | An RFC 9457 problem response. |
@@ -4035,6 +4057,7 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `schemaGaps` | The inputs whose schema has no JSON Schema form (`"POST /x body"`). |
 | `schemaToTs` | A JSON Schema as a TS type; `$ref`s to named schemas point at `ApiSchemas`. |
 | `searchSchema` | The JSON Schema of a route module's `search` export; `{}` when its library has no JSON Schema form. |
+| `stream` | Stream JSON events with backpressure. |
 | `type` | A type for `route()`, `search` and the rest, with no validation. |
 | `undeclaredSchemes` | Endpoints whose `route({ security })` names a scheme `schemes` lacks (`"GET /api/me. |
 | `useJsonSchemaConverter` | Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema. |
@@ -4117,6 +4140,14 @@ hooks apply to every call; a call's own `timeout` and `retry` win.
 function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
 ```
 
+#### `file`
+
+Return a download from an endpoint. Blob slices and streams with known length and validators support ranges without buffering the whole response.
+
+```ts
+function file(source: Response | Blob, options?: Download): Response
+```
+
 #### `implement`
 
 The server side of a contract: validated, typed input, and a response that must match the contract's 2xx body
@@ -4189,6 +4220,21 @@ spec (`security`, `deprecated`, `sunset`). `responses`: with the response schema
 
 ```ts
 function operationSchemas(routes: RouteDef[], responses?: boolean): Record<string, OperationEntry>
+```
+
+#### `paginate`
+
+Return one ordered page, its opaque next cursor (null on the last page), and a relative Link for manual clients.
+
+```ts
+function paginate<T>({ items, cursor, limit, }: {
+    items: readonly T[];
+    cursor: string | null;
+    limit: number;
+}): WithData<{
+    items: T[];
+    next: string | null;
+}>
 ```
 
 #### `parseSearch`
@@ -4300,6 +4346,18 @@ const Post = s.object({ title: s.string().min(1), tags: s.array(s.string()).opti
 
 ```ts
 const s: {
+    /** A multipart field. The server's body limit still applies to the entire form. */
+    file: (options?: {
+        maxBytes?: number;
+        types?: readonly string[];
+    }) => Schema<File>;
+    /** A page of items with an opaque cursor, null at the end. */
+    page: <T>(items: Schema<T>) => Schema<{
+        items: T[];
+        next: string | null;
+    }>;
+    /** A text/event-stream response with one JSON value per message. */
+    stream: <T>(event: Schema<T>) => Schema<AsyncIterable<T>>;
     string: () => StringSchema;
     number: () => NumberSchema;
     integer: () => NumberSchema;
@@ -4390,6 +4448,14 @@ The JSON Schema of a route module's `search` export; `{}` when its library has n
 
 ```ts
 function searchSchema(search: unknown): Record<string, unknown>
+```
+
+#### `stream`
+
+Stream JSON events with backpressure. Closing the connection returns the source iterator.
+
+```ts
+function stream<T>(events: Iterable<T> | AsyncIterable<T>): WithData<AsyncIterable<T>>
 ```
 
 #### `type`
@@ -5159,6 +5225,18 @@ const Post = s.object({ title: s.string().min(1), tags: s.array(s.string()).opti
 
 ```ts
 const s: {
+    /** A multipart field. The server's body limit still applies to the entire form. */
+    file: (options?: {
+        maxBytes?: number;
+        types?: readonly string[];
+    }) => Schema<File>;
+    /** A page of items with an opaque cursor, null at the end. */
+    page: <T>(items: Schema<T>) => Schema<{
+        items: T[];
+        next: string | null;
+    }>;
+    /** A text/event-stream response with one JSON value per message. */
+    stream: <T>(event: Schema<T>) => Schema<AsyncIterable<T>>;
     string: () => StringSchema;
     number: () => NumberSchema;
     integer: () => NumberSchema;

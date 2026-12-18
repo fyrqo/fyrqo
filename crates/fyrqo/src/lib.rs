@@ -23,6 +23,7 @@ pub mod cors;
 pub mod ctx;
 pub mod data;
 pub mod defaults;
+pub mod download;
 pub mod error;
 pub mod fetch;
 pub mod fmt;

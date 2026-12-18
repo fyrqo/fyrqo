@@ -17,6 +17,9 @@ import {
   SCHEMA_PATTERN_CACHE,
 } from '#config/defaults'
 
+import { record } from '#config/guards'
+import { checkFile } from './upload.ts'
+
 export interface Issue {
   /** JSON Pointer to the value, e.g. `/body/tags/0`. */
   path: string
@@ -90,6 +93,8 @@ function check(
   strings: boolean,
 ): unknown {
   const t = types(s)
+  const file = record(s['x-fyrqo-file'])
+  if (file) return checkFile(file, input, path, issues, t?.includes('null') === true)
   const v = strings ? coerce(t, input) : input
   if (t && !t.some((x) => matches(x, v))) {
     issues.push({ path, message: `Expected ${t.join(' or ')}` })
@@ -180,7 +185,7 @@ function put(out: Record<string, unknown>, key: string, value: unknown): void {
 }
 
 type Compiled = (value: unknown, path: string, issues: Issue[], strings: boolean) => unknown
-const helpers = { coerce, matches, patternOf, formats: FORMATS, put }
+const helpers = { checkFile, coerce, matches, patternOf, formats: FORMATS, put }
 let lookup: ((schema: Schema, h: typeof helpers) => Compiled | undefined) | undefined
 
 /** Keep the interpreter tree-shakeable when an endpoint has no schema, and link each schema once. */

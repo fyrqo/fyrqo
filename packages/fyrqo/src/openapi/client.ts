@@ -5,6 +5,7 @@
  * `.fyrqo/types/api.d.ts` when the OpenAPI document is on). Works in islands, separate
  * frontends (api mode) and Tauri apps.
  */
+
 import {
   buildPath,
   type EndpointId,
@@ -15,6 +16,7 @@ import {
 } from '#router'
 import { ApiError, type Result } from './errors.ts'
 import type { RetryPolicy } from './retry.ts'
+import { eventStream, pages, upload } from './transfer.ts'
 
 /** Filled in by the generated `.fyrqo/types/api.d.ts`. */
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
@@ -158,9 +160,12 @@ export interface CallOptions {
   /** When to try again (`backoff()`), or `false` for this call never to. */
   retry?: RetryPolicy | false
 }
+// A server File need not have a filename on the sending side. Only multipart fields widen.
+type UploadField<T> = T extends File ? Blob : T
+type UploadBody<T> = T extends object ? { [K in keyof T]: UploadField<T[K]> } : T
 type Input<O> = (O extends { params: infer X } ? { params: X } : { params?: undefined }) &
   (O extends { query: infer X } ? { query?: X } : { query?: undefined }) &
-  (O extends { body: infer X } ? { body: X } : { body?: undefined }) &
+  (O extends { body: infer X } ? { body: UploadBody<X> } : { body?: undefined }) &
   CallOptions
 /** A call that throws `ApiError` for an answer that isn't 2xx (the default). */
 type Args<O> = Input<O> & { throw?: true }
@@ -246,27 +251,58 @@ interface Callable {
 type CallOp<C> = C extends { readonly '~types'?: infer T } ? CallArgs<NonNullable<T>> : never
 
 /** `call(contract, args)`: the contract's method and path, typed by its schemas. */
-interface Call {
+type JsonOnly<O> = O extends { response: AsyncIterable<unknown> }
+  ? never
+  : O extends { body: infer B }
+    ? [Extract<B[keyof B], Blob>] extends [never]
+      ? unknown
+      : never
+    : unknown
+interface Call<Data extends boolean = false> {
   <C extends Callable>(
-    contract: C,
+    contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>),
     args: ResultArgs<CallOp<C>>,
   ): Promise<Result<CallOp<C>, Res<CallOp<C>>>>
-  <C extends Callable>(contract: C, ...args: ArgList<CallOp<C>>): Promise<Res<CallOp<C>>>
+  <C extends Callable>(
+    contract: C & (Data extends true ? unknown : JsonOnly<CallOp<C>>),
+    ...args: ArgList<CallOp<C>>
+  ): Promise<Res<CallOp<C>>>
 }
 
 /** One method of the client (`get`, `post`…): typed by the path's operation. */
-interface Verb<P, M extends Method> {
+interface Verb<P, M extends Method, Data extends boolean = false> {
   <K extends PathsWith<P, M>>(
-    path: K,
+    path: K & (Data extends true ? unknown : JsonOnly<OpOf<P, K, M>>),
     args: ResultArgs<OpOf<P, K, M>>,
   ): Promise<Result<OpOf<P, K, M>, Res<OpOf<P, K, M>>>>
-  <K extends PathsWith<P, M>>(path: K, ...args: ArgList<OpOf<P, K, M>>): Promise<Res<OpOf<P, K, M>>>
+  <K extends PathsWith<P, M>>(
+    path: K & (Data extends true ? unknown : JsonOnly<OpOf<P, K, M>>),
+    ...args: ArgList<OpOf<P, K, M>>
+  ): Promise<Res<OpOf<P, K, M>>>
 }
 
-export type Client<P> = 0 extends 1 & P
+type Methods<P, Data extends boolean> = 0 extends 1 & P
   ? // biome-ignore lint/suspicious/noExplicitAny: untyped calls return what the server sent.
-    { [M in Method]: (path: string, args?: Loose) => Promise<any> } & { call: Call }
-  : { [M in Method]: Verb<P, M> } & { call: Call }
+    { [M in Method]: (path: string, args?: Loose) => Promise<any> } & { call: Call<Data> }
+  : { [M in Method]: Verb<P, M, Data> } & { call: Call<Data> }
+
+export type Client<P> = Methods<P, false>
+
+type PagePath<P> = {
+  [K in PathsWith<P, 'get'>]: Res<OpOf<P, K, 'get'>> extends {
+    items: unknown[]
+    next: string | null
+  }
+    ? K
+    : never
+}[PathsWith<P, 'get'>]
+/** A client that can send files, iterate cursor pages and decode streamed events. */
+export type DataClient<P> = Methods<P, true> & {
+  pages<K extends PagePath<P>>(
+    path: K,
+    ...args: ArgList<OpOf<P, K, 'get'>>
+  ): AsyncIterable<Res<OpOf<P, K, 'get'>>>
+}
 
 /**
  * Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the
@@ -279,24 +315,23 @@ export function buildUrl(
   query: Record<string, unknown> = {},
 ): string {
   // `{name}`: `[^{}]`, not `[^}]`, or a run of `{` with no `}` is rescanned to the end from each one (quadratic).
-  const filled = path.includes('[')
-    ? buildPath(
-        path,
-        Object.fromEntries(
-          Object.entries(params)
-            .filter(([, v]) => v !== undefined && v !== null)
-            .map(([k, v]) => [k, String(v)]),
-        ),
-      )
-    : path.replace(/\{([^{}]+)\}/g, (_m, k: string) => encodeURIComponent(String(params[k] ?? '')))
+  let filled: string
+  if (path.includes('[')) {
+    const values: Record<string, string> = Object.create(null)
+    for (const [key, v] of Object.entries(params)) if (v != null) values[key] = String(v)
+    filled = buildPath(path, values)
+  } else
+    filled = path.replace(/\{([^{}]+)\}/g, (_m, k: string) =>
+      encodeURIComponent(String(params[k] ?? '')),
+    )
   return `${base.replace(/\/$/, '')}${filled}${searchString(query)}`
 }
 
 /** A body: JSON when the answer says so, else text; `undefined` when there is none. */
 async function read(response: Response): Promise<unknown> {
   const text = await response.text()
-  if (text === '') return undefined
-  return (response.headers.get('content-type') ?? '').includes('json') ? JSON.parse(text) : text
+  if (!text) return
+  return response.headers.get('content-type')?.includes('json') ? JSON.parse(text) : text
 }
 
 /** Waits `ms`, or fails with the signal's reason as soon as the caller aborts. */
@@ -321,11 +356,29 @@ export function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions)
 // One request per method, whatever the path: the types of `P` describe what the server answers, which the client
 // can only send and hand back. What runs is the untyped client; the signature above is the typed view of it.
 export function createClient<P>(options: ClientOptions = {}): Client<P> | UntypedClient {
-  const f = options.fetch ?? globalThis.fetch.bind(globalThis)
-  const base = options.baseUrl ?? (typeof location === 'undefined' ? '' : location.origin)
-  const onRequest = options.onRequest ? [options.onRequest].flat() : []
-  const onResponse = options.onResponse ? [options.onResponse].flat() : []
-  const onError = options.onError ? [options.onError].flat() : []
+  return transport(options)
+}
+
+/** Create the opt-in data client. JSON-only clients tree-shake the file, cursor and event code. */
+export function createDataClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): DataClient<P>
+export function createDataClient<P>(options: ClientOptions = {}): DataClient<P> | UntypedClient {
+  const client = transport(options, upload, eventStream)
+  return Object.assign(client, {
+    pages: (path: string, args: Loose = {}) => pages(client.get, path, args),
+  })
+}
+
+function transport(
+  options: ClientOptions,
+  encode?: typeof upload,
+  decode?: typeof eventStream,
+): UntypedClient {
+  const f = options.fetch ?? fetch
+  const base = options.baseUrl ?? globalThis.location?.origin ?? ''
+  const hooks = <T>(h: T | readonly T[] | undefined) => (h ? [h].flat() : [])
+  const onRequest = hooks(options.onRequest)
+  const onResponse = hooks(options.onResponse)
+  const onError = hooks(options.onError)
   const { auth } = options
   /** Operations whose deprecation was said (outside production: made on first use, so a build drops it). */
   let warned: Set<string> | undefined
@@ -335,8 +388,9 @@ export function createClient<P>(options: ClientOptions = {}): Client<P> | Untype
       const headers = new Headers(options.headers)
       for (const [k, v] of new Headers(args.headers)) headers.set(k, v)
       headers.set('accept', 'application/json')
-      const body = args.body === undefined ? undefined : JSON.stringify(args.body)
-      if (body !== undefined) headers.set('content-type', 'application/json')
+      const form = encode?.(args.body, headers)
+      const body = form ?? JSON.stringify(args.body)
+      if (typeof body === 'string') headers.set('content-type', 'application/json')
       const url = buildUrl(base, path, args.params, args.query)
       const { signal: caller, timeout = options.timeout, retry = options.retry } = args
       const op = `${method} ${path}`
@@ -406,7 +460,7 @@ export function createClient<P>(options: ClientOptions = {}): Client<P> | Untype
         }
         if (response)
           try {
-            const data = await read(response)
+            const data = decode?.(response) ?? (await read(response))
             if (response.ok)
               return args.throw === false
                 ? { ok: true, status: response.status, data, response }

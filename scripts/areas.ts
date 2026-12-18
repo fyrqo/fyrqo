@@ -20,6 +20,7 @@ export const AREAS = {
     'defaults-services': 'defaults/services.ts',
     'all-defaults': 'all-defaults.ts',
     'deps-map.json': 'deps-map.json',
+    download: 'download.ts',
     duration: 'duration.ts',
     fs: 'fs.ts',
     guards: 'guards.ts',

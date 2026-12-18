@@ -44,6 +44,7 @@ export type {
   ResponseOf,
 } from './helpers.ts'
 export { openapiPath } from './path.ts'
+export { file, paginate, stream } from './responses.ts'
 export {
   type ApiSecuritySchemes,
   invalid,

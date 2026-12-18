@@ -4,6 +4,7 @@
  * with the same algorithm and messages as the Rust runtime.
  */
 import type { StandardSchemaV1 } from '#config/standard-schema'
+import { fileRules } from './upload.ts'
 import { type Issue, validate } from './validate.ts'
 
 export type { StandardSchemaV1 }
@@ -354,6 +355,15 @@ class UnionSchema<T> extends Schema<T> {
   }
 }
 
+class StreamSchema<T> extends Schema<AsyncIterable<T>> {
+  constructor(private event: Schema<T>) {
+    super()
+  }
+  protected body(emit: Emit): JsonSchema {
+    return { 'x-fyrqo-stream': emit(this.event) }
+  }
+}
+
 /** Wraps a JSON Schema written by hand (or from another tool). */
 class RawSchema<T> extends Schema<T> {
   constructor(private json: JsonSchema) {
@@ -369,6 +379,14 @@ class RawSchema<T> extends Schema<T> {
  *   const Post = s.object({ title: s.string().min(1), tags: s.array(s.string()).optional() })
  */
 export const s = {
+  /** A multipart field. The server's body limit still applies to the entire form. */
+  file: (options: { maxBytes?: number; types?: readonly string[] } = {}): Schema<File> =>
+    new RawSchema<File>({ type: 'string', format: 'binary', 'x-fyrqo-file': fileRules(options) }),
+  /** A page of items with an opaque cursor, null at the end. */
+  page: <T>(items: Schema<T>): Schema<{ items: T[]; next: string | null }> =>
+    new ObjectSchema({ items: new ArraySchema(items), next: new StringSchema().nullable() }),
+  /** A text/event-stream response with one JSON value per message. */
+  stream: <T>(event: Schema<T>): Schema<AsyncIterable<T>> => new StreamSchema(event),
   string: (): StringSchema => new StringSchema(),
   number: (): NumberSchema => new NumberSchema(),
   integer: (): NumberSchema => new NumberSchema().int(),
