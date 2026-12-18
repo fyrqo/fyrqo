@@ -3,7 +3,7 @@
   "rfcs": {
     "dev": {
       "title": "The dev server",
-      "adds": "`fyrqo dev` updates pages in place on every change (morph, CSS-only swaps), keeps memory flat across rebuilds and rebuilds only what a change affects"
+      "adds": "Update open pages in place, swap changed CSS and reuse unchanged server modules and browser assets. Tests bound retained memory over repeated edits."
     },
     "0009": {
       "adds": "Each page can load only the CSS it uses (opt-in, `css.split`): the build splits the app's styles into a shared sheet and one per page and inlines or links what that page needs"
@@ -91,8 +91,10 @@
     {
       "rfc": "dev",
       "id": "dev-incremental",
-      "feature": "limit remaining rebuilds to the modules and routes affected by an edit",
-      "status": "todo"
+      "feature": "reuse unaffected server modules and refresh the affected page trees when the dependency graph permits",
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0009",
@@ -442,7 +444,9 @@
       "rfc": "0018",
       "id": "auth-recipes",
       "feature": "authentication recipes with tested examples",
-      "status": "todo"
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0019",
@@ -528,7 +532,9 @@
       "rfc": "0019",
       "id": "uploads-streams",
       "feature": "uploads (s.file), Range downloads, pagination, typed streams",
-      "status": "todo"
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0019",
@@ -550,7 +556,9 @@
       "rfc": "0019",
       "id": "contract-package",
       "feature": "contract package, api.implements, fyrqo api verify",
-      "status": "todo"
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0020",
@@ -612,13 +620,17 @@
       "rfc": "0021",
       "id": "aot-validators",
       "feature": "ahead-of-time validator compiler, TS then Rust, parity",
-      "status": "todo"
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0021",
       "id": "types-generate",
       "feature": "types.generate and recipes",
-      "status": "todo"
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0022",
@@ -631,8 +643,10 @@
     {
       "rfc": "0022",
       "id": "template-parts",
-      "feature": "template parts composed by the answers; layouts (monorepo, services), types and schema-library choices, with their examples",
-      "status": "todo"
+      "feature": "compose templates from project choices, including workspace and service layouts, contracts, schema libraries and optional integrations",
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0022",
@@ -646,7 +660,9 @@
       "rfc": "0022",
       "id": "init-add-generate",
       "feature": "interactive init, config edits for added features, and schema-aware generators",
-      "status": "todo"
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0022",
@@ -660,7 +676,9 @@
       "rfc": "0022",
       "id": "presets-matrix",
       "feature": "custom templates and presets, CI matrix of generated projects",
-      "status": "todo"
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0023",
@@ -674,7 +692,9 @@
       "rfc": "0023",
       "id": "rust-drivers",
       "feature": "Rust driver traits and config for custom drivers (interfaces only)",
-      "status": "todo"
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0023",
@@ -768,7 +788,9 @@
       "rfc": "0026",
       "id": "capacity-bench",
       "feature": "server capacity benchmark for both runtimes",
-      "status": "todo"
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0026",
@@ -912,7 +934,9 @@
       "rfc": "0031",
       "id": "plugins-builtins",
       "feature": "the built-ins (cors, rateLimit, cache, compression, etag, securityHeaders, sessions, idempotency, openapi, apiDocs, health, metrics, profile, telemetry, logs, requestId) on the plugin API, with migration warnings",
-      "status": "todo"
+      "status": "done",
+      "commit": "e25f4307",
+      "date": "2026-12-18"
     },
     {
       "rfc": "0031",
