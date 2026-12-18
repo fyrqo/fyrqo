@@ -3173,6 +3173,7 @@ What `types` and `devPlatform` receive.
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `implements?` | `string[]` | Local OpenAPI files or installed contracts packages that the build must implement. |
 | `openapi?` | `{ /** Generate the OpenAPI 3.2 document. Default `false`. */ enabled?: Env<boolean>; /** Serve it at `path` (else only written at build time). Default `true`. */ serve?: Env<boolean>; /** Default `/openapi.json`. */ path?: string; /** Also write it to this file (relative to the root) at build time. */ output?: string; /** Default: the package.json name and version. */ info?: OpenApiOptions['info']; servers?: OpenApiOptions['servers']; /** `components.securitySchemes`; `api.security` is the same map, and wins on a name both have. */ security?: OpenApiOptions['security']; include?: string[]; exclude?: string[]; }` |  |
 | `toJsonSchema?` | `JsonSchemaConverter` | Turns a schema of another library into JSON Schema, for the document and the Rust runtime, when the library doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`). |
 | `webhooks?` | `Record<string, WebhookSpec>` | The webhooks the app sends, by event name (`'order.paid': { payload: Order }`): listed, with their payload schemas, in the document's `webhooks`. Sign each delivery with `sign()` from `fyrqo/server`. |
@@ -3337,6 +3338,7 @@ type Isolation = 'error' | 'warn' | 'off'
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `implements?` | `{ files: string[]; options: OpenApiOptions; }` |  |
 | `document` | `OpenApiOptions \| null` | The document's options when the document or the docs page is on. |
 | `openapiPath` | `string \| null` | Serve the document at this path. |
 | `output` | `string \| null` |  |
@@ -4168,7 +4170,7 @@ The OpenAPI 3.2 document for `routes`. `rules`: each operation's route rules, fo
 listed beside JSON for every request body and every JSON response, with the same schema.
 
 ```ts
-function openapiDocument(routes: RouteDef[], options: OpenApiOptions, rules?: (route: RouteDef, method: string) => OperationRules, codecTypes?: readonly string[]): Record<string, unknown>
+function openapiDocument(routes: readonly (RouteDef | DocumentContract)[], options: OpenApiOptions, rules?: (route: RouteDef, method: string) => OperationRules, codecTypes?: readonly string[]): Record<string, unknown>
 ```
 
 #### `openapiPath`

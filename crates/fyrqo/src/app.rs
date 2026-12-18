@@ -274,7 +274,7 @@ struct Inner {
     session_store: Option<Arc<dyn crate::session::SessionStore>>,
     named: Arc<crate::data::Named>,
     /// `route()` input schemas by `"METHOD /pattern"`.
-    operations: HashMap<String, crate::schema::Operation>,
+    operations: HashMap<String, crate::schema::compiled::Prepared>,
     /// `codecs` (RFC 0031 §6): `None` without them, so bodies and answers are as they always were.
     codecs: Option<crate::codec::Codecs>,
     /// `src/channels/<name>.ts`, by name.
@@ -337,6 +337,7 @@ pub struct AppBuilder {
     files: Option<Arc<dyn crate::data::FileStore>>,
     named: crate::data::Named,
     operations: HashMap<String, crate::schema::Operation>,
+    validators: crate::schema::compiled::Rules,
     codecs: Option<Vec<Arc<dyn crate::codec::Codec>>>,
     channels: Vec<crate::realtime::Channel>,
     channel_schemas: HashMap<String, crate::realtime::ContractSchemas>,
@@ -798,6 +799,13 @@ impl AppBuilder {
         self
     }
 
+    /// Validators emitted by the compiler. Linked against the installed operation schemas at startup.
+    #[doc(hidden)]
+    pub fn validators(mut self, rules: crate::schema::compiled::Rules) -> Self {
+        self.validators = rules;
+        self
+    }
+
     /// Input schemas for `route()` endpoints (`operations.json`): validated before the handler.
     pub fn operations(mut self, operations: HashMap<String, crate::schema::Operation>) -> Self {
         self.operations = operations;
@@ -905,7 +913,7 @@ impl AppBuilder {
                 db: self.db,
                 files: self.files,
                 named,
-                operations: self.operations,
+                operations: crate::schema::compiled::link(self.operations, self.validators),
                 codecs: self.codecs.map(Into::into),
                 channels: {
                     let mut schemas = self.channel_schemas;
@@ -1827,7 +1835,7 @@ impl Inner {
             return None;
         }
         let op = self.operations.get(&format!("{method} {}", route.pattern));
-        Some((method, op))
+        Some((method, op.map(|v| &v.op)))
     }
 
     /// The 401 of an endpoint method whose `security` (or `api.defaultSecurity`) finds no credential in the
@@ -1985,7 +1993,7 @@ impl Inner {
     fn parse_search(&self, route: &Route, ctx: &Arc<Ctx>) -> Option<Response> {
         let op = self.operations.get(&format!("SEARCH {}", route.pattern))?;
         let strict = matches!(self.options.invalid_search, Some(crate::spec::AppOptionsInvalidSearch::Status400));
-        match crate::schema::parse_search(op, ctx, strict) {
+        match crate::schema::search_with(&op.op, ctx, strict, op.program.query) {
             Ok(v) => {
                 let _ = ctx.search.set(v);
                 None
@@ -2030,7 +2038,7 @@ impl Inner {
             let _ = ctx.codecs.set(c.clone());
         }
         if let Some(op) = op {
-            let (input, issues) = match crate::schema::read_input_with(op, ctx, codecs).await {
+            let (input, issues, _) = match crate::schema::read_input_coded(&op.op, ctx, codecs, &op.program).await {
                 Ok(read) => read,
                 Err(unsupported) => return Ok(with_headers(unsupported, &Self::out_headers(ctx))),
             };
@@ -2050,10 +2058,10 @@ impl Inner {
             set_header(r.headers_mut(), "cache-control", cache);
         }
         // Response validation: `operations.json` has response schemas only when the build checks responses.
-        if let Some(op) = op.filter(|o| o.responses.is_some())
+        if let Some(op) = op.filter(|o| o.op.responses.is_some())
             && ctx.method != Method::HEAD
         {
-            r = crate::schema::check_response(op, &operation, r).await;
+            r = crate::schema::response_with(&op.op, &operation, r, &op.program).await;
         }
         Ok(r)
     }
@@ -2086,10 +2094,11 @@ impl Inner {
             // invalid input renders the page again, with the values and field errors as `form`, and a 400.
             form = match self.operations.get(&format!("ACTION {}", route.pattern)) {
                 Some(op) => {
-                    let (input, issues, raw) = match crate::schema::read_form_input(op, ctx).await {
-                        Ok(read) => read,
-                        Err(too_large) => return Ok(too_large),
-                    };
+                    let (input, issues, raw) =
+                        match crate::schema::read_input_coded(&op.op, ctx, None, &op.program).await {
+                            Ok(read) => read,
+                            Err(too_large) => return Ok(too_large),
+                        };
                     if issues.is_empty() {
                         let _ = ctx.input.set(input);
                         action(ctx.clone()).await?

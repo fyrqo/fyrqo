@@ -72,6 +72,8 @@ class Differ {
   }
 
   operation(at: string, a: Json, b: Json, sharedA: Json[], sharedB: Json[]): void {
+    if (authorization(this.a, a) !== authorization(this.b, b))
+      this.add(true, at, 'credential requirements changed')
     if (a.deprecated !== true && b.deprecated === true) this.add(false, at, 'deprecated')
     this.parameters(at, this.params(this.a, a, sharedA), this.params(this.b, b, sharedB))
     this.requestBody(at, deref(this.a, a.requestBody), deref(this.b, b.requestBody))
@@ -352,4 +354,29 @@ export function formatChanges(changes: ApiChange[]): string {
       : `${breaking} breaking, ${changes.length - breaking} non-breaking`,
   )
   return lines.join('\n')
+}
+
+/** Order of alternatives and scopes is immaterial. A new credential location changes the wire contract. */
+function authorization(doc: Json, op: Json): string {
+  const schemes = record(record(doc.components)?.securitySchemes)
+  const alternatives = records(op.security ?? doc.security).map((group) =>
+    JSON.stringify(
+      Object.keys(group)
+        .sort()
+        .map((name) => {
+          const s = deref(doc, schemes?.[name])
+          const scopes = group[name]
+          return [
+            name,
+            Array.isArray(scopes) ? scopes.filter((v) => typeof v === 'string').sort() : [],
+            s?.type,
+            s?.scheme,
+            s?.in,
+            s?.name,
+            s?.openIdConnectUrl,
+          ]
+        }),
+    ),
+  )
+  return JSON.stringify([...new Set(alternatives)].sort())
 }

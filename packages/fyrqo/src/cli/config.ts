@@ -761,6 +761,8 @@ export function checkAdapter(adapter: Adapter | undefined, runtime: Runtime): vo
 }
 
 export interface ApiConfig {
+  /** Local OpenAPI files or installed contracts packages that the build must implement. */
+  implements?: string[]
   openapi?: {
     /** Generate the OpenAPI 3.2 document. Default `false`. */
     enabled?: Env<boolean>
@@ -849,6 +851,7 @@ export interface ClientConfig {
 }
 
 export interface ResolvedApi {
+  implements?: { files: string[]; options: OpenApiOptions }
   /** The document's options when the document or the docs page is on. */
   document: OpenApiOptions | null
   /** Serve the document at this path. */
@@ -883,8 +886,21 @@ async function resolveApi(
   )
   const security = { ...o?.security, ...api?.security }
   const enforced = enforcedApi(security, api, base)
+  const required = api?.implements?.length
+    ? {
+        implements: {
+          files: api.implements,
+          options: {
+            info: { title: '', version: '' },
+            security,
+            ...(api.defaultSecurity ? { defaultSecurity: api.defaultSecurity } : {}),
+          },
+        },
+      }
+    : {}
   if (!openapiOn && !docsOn)
     return {
+      ...required,
       document: null,
       openapiPath: null,
       output: null,
@@ -924,6 +940,7 @@ async function resolveApi(
     }
   }
   return {
+    ...required,
     document,
     openapiPath:
       openapiOn && resolveEnv(o?.serve, stage, d.OPENAPI_SERVE)

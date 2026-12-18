@@ -1,0 +1,243 @@
+/** Compile JSON Schema once, to static functions for the two server targets (RFC 0021).
+ * Only generated identifiers and fixed operators enter executable positions.
+ */
+import { rustStr } from '#compiler/rust'
+import { isRecord, record } from '#config/guards'
+
+type Json = Record<string, unknown>
+type Field = { name: string; required: boolean; fallback?: string | undefined; check: string }
+type Limit = { op: string; value: number; message: string }
+interface Node {
+  name: string
+  types: string[]
+  choices: { values: string[]; message: string }[]
+  union: string[] | undefined
+  lengths: Limit[]
+  numbers: Limit[]
+  sizes: Limit[]
+  pattern: string | undefined
+  format: string | undefined
+  item: string | undefined
+  fields: Field[]
+  extra: string | false | undefined
+}
+
+const quote = (value: unknown) => JSON.stringify(value)
+const list = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+function limits(s: Json, unit: string, keys: string[]): Limit[] {
+  return keys.flatMap((key, i) => {
+    const value = s[key]
+    if (typeof value !== 'number' || !Number.isFinite(value)) return []
+    const op = ['<', '>', '<=', '>='][i] ?? '<'
+    const label = ['At least', 'At most', 'Greater than', 'Less than'][i]
+    const suffix = unit ? ` ${unit}${value === 1 ? '' : 's'}` : ''
+    return [{ op, value, message: `${label} ${value}${suffix}` }]
+  })
+}
+
+/** Each distinct subtree has one body, including named schemas used by multiple routes. */
+function node(name: string, s: Json, visit: (s: Json) => string): Node {
+  const choices: Node['choices'] = []
+  if (Object.hasOwn(s, 'const'))
+    choices.push({ values: [quote(s.const)], message: `Expected ${quote(s.const)}` })
+  if (Array.isArray(s.enum)) {
+    const values = s.enum.map(quote)
+    choices.push({ values, message: `Expected one of: ${values.join(', ')}` })
+  }
+  const required = new Set(list(s.required))
+  const fields = Object.entries(record(s.properties) ?? {}).map(([name, raw]) => {
+    const prop = record(raw) ?? {}
+    return {
+      name,
+      required: required.has(name),
+      fallback: Object.hasOwn(prop, 'default') ? quote(prop.default) : undefined,
+      check: visit(prop),
+    }
+  })
+  return {
+    name,
+    types: typeof s.type === 'string' ? [s.type] : list(s.type),
+    choices,
+    union: Array.isArray(s.anyOf)
+      ? s.anyOf.map((branch) => visit(record(branch) ?? {}))
+      : undefined,
+    lengths: limits(s, 'character', ['minLength', 'maxLength']),
+    sizes: limits(s, 'item', ['minItems', 'maxItems']),
+    numbers: limits(s, '', ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum']),
+    pattern: typeof s.pattern === 'string' ? s.pattern : undefined,
+    format: typeof s.format === 'string' ? s.format : undefined,
+    item: isRecord(s.items) ? visit(s.items) : undefined,
+    fields,
+    extra: isRecord(s.additionalProperties)
+      ? visit(s.additionalProperties)
+      : s.additionalProperties === false
+        ? false
+        : undefined,
+  }
+}
+
+function js(n: Node): string {
+  const out = [
+    `function ${n.name}(x,p,e,t){const v=${n.types.length ? `t?h.coerce(${quote(n.types)},x):x` : 'x'};`,
+  ]
+  const fail = (test: string, message: string) =>
+    out.push(`if(${test}){e.push({path:p,message:${quote(message)}});return v}`)
+  if (n.types.length)
+    fail(
+      n.types.map((k) => `!h.matches(${quote(k)},v)`).join('&&'),
+      `Expected ${n.types.join(' or ')}`,
+    )
+  for (const c of n.choices) fail(`!${quote(c.values)}.includes(JSON.stringify(v))`, c.message)
+  if (n.union) {
+    for (const sub of n.union)
+      out.push(`{const err=[],a=${sub}(x,p,err,t);if(!err.length)return a}`)
+    out.push('e.push({path:p,message:"Does not match any allowed schema"});return v}')
+    return out.join('')
+  }
+  const test = (expr: string, message: string) =>
+    out.push(`if(${expr})e.push({path:p,message:${quote(message)}});`)
+  const bounds = (limits: Limit[], expr: string) => {
+    for (const l of limits) test(`${expr}${l.op}${l.value}`, l.message)
+  }
+  if (n.lengths.length || n.pattern !== undefined || n.format) {
+    out.push('if(typeof v==="string"){')
+    if (n.lengths.length) out.push('const len=[...v].length;')
+    bounds(n.lengths, 'len')
+    if (n.pattern !== undefined)
+      test(`!h.patternOf(${quote(n.pattern)}).test(v)`, `Does not match ${n.pattern}`)
+    if (n.format)
+      test(
+        `Object.hasOwn(h.formats,${quote(n.format)})&&!h.formats[${quote(n.format)}].test(v)`,
+        `Invalid ${n.format}`,
+      )
+    out.push('}')
+  }
+  if (n.numbers.length) {
+    out.push('if(typeof v==="number"){')
+    bounds(n.numbers, 'v')
+    out.push('}')
+  }
+  if (n.sizes.length || n.item) {
+    out.push('if(Array.isArray(v)){')
+    bounds(n.sizes, 'v.length')
+    if (n.item) out.push(`return v.map((a,i)=>${n.item}(a,p+"/"+i,e,t))`)
+    out.push('}')
+  }
+  if (!n.types.length || n.types.includes('object')) {
+    out.push('if(v&&typeof v==="object"&&!Array.isArray(v)){const o={};')
+    for (const f of n.fields) {
+      const k = quote(f.name),
+        at = `p+${quote(`/${f.name}`)}`
+      out.push(
+        `if(Object.hasOwn(v,${k})&&v[${k}]!==undefined)h.put(o,${k},${f.check}(v[${k}],${at},e,t));`,
+      )
+      if (f.fallback !== undefined) out.push(`else h.put(o,${k},JSON.parse(${quote(f.fallback)}));`)
+      else if (f.required) out.push(`else e.push({path:${at},message:"Required"});`)
+    }
+    const skip = n.fields.map((f) => `k===${quote(f.name)}`).join('||')
+    out.push(
+      `for(const k of Object.keys(v)){if(${skip ? `${skip}||` : ''}v[k]===undefined)continue;`,
+    )
+    out.push(
+      n.extra === false
+        ? 'e.push({path:p+"/"+k,message:"Unknown property"})'
+        : `h.put(o,k,${n.extra ? `${n.extra}(v[k],p+"/"+k,e,t)` : 'v[k]'})`,
+    )
+    out.push('}return o}')
+  }
+  return `${out.join('')}return v}`
+}
+
+function rust(n: Node): string {
+  const out = [`fn ${n.name}(x:&Value,p:&str,e:&mut Vec<h::Issue>,t:bool)->Value{`]
+  const types = `&[${n.types.map(rustStr).join(',')}]`
+  const fail = (test: string, message: string) =>
+    out.push(`if ${test}{h::error(e,p,${rustStr(message)});return v;}`)
+  if (n.types.length) {
+    out.push(`let v=if t{h::coerce(${types},x)}else{x.clone()};`)
+    fail(`!h::accepts(${types},&v)`, `Expected ${n.types.join(' or ')}`)
+  } else out.push('let v=x.clone();')
+  for (const c of n.choices) fail(`!h::choice(&[${c.values.map(rustStr).join(',')}],&v)`, c.message)
+  if (n.union) {
+    for (const sub of n.union)
+      out.push(`{let mut err=Vec::new();let a=${sub}(x,p,&mut err,t);if err.is_empty(){return a;}}`)
+    out.push('h::error(e,p,"Does not match any allowed schema");v}')
+    return out.join('')
+  }
+  const test = (expr: string, message: string) =>
+    out.push(`if ${expr}{h::error(e,p,${rustStr(message)});}`)
+  const bounds = (limits: Limit[], expr: string) => {
+    for (const l of limits) test(`${expr} ${l.op} ${l.value}_f64`, l.message)
+  }
+  if (n.lengths.length || n.pattern !== undefined || n.format) {
+    out.push('if let Value::String(text)=&v{')
+    if (n.lengths.length) out.push('let len=text.chars().count() as f64;')
+    bounds(n.lengths, 'len')
+    if (n.pattern !== undefined)
+      test(`!h::pattern(${rustStr(n.pattern)},text)`, `Does not match ${n.pattern}`)
+    if (n.format) test(`!h::format(${rustStr(n.format)},text)`, `Invalid ${n.format}`)
+    out.push('}')
+  }
+  if (n.numbers.length) {
+    out.push('if let Value::Number(num)=&v{')
+    bounds(n.numbers, '*num')
+    out.push('}')
+  }
+  if (n.sizes.length || n.item) {
+    out.push('if let Value::Array(a)=&v{')
+    bounds(n.sizes, '(a.len() as f64)')
+    if (n.item)
+      out.push(
+        `return Value::array(a.iter().enumerate().map(|(i,a)|${n.item}(a,&format!("{p}/{i}"),e,t)).collect());`,
+      )
+    out.push('}')
+  }
+  if (!n.types.length || n.types.includes('object')) {
+    const fields = n.fields.map(
+      (f) =>
+        `(${rustStr(f.name)},${f.required},${f.fallback === undefined ? 'None' : `Some(${rustStr(f.fallback)})`},${f.check})`,
+    )
+    out.push(
+      `if let Value::Object(obj)=&v{return h::object(obj,p,e,t,&[${fields.join(',')}],${n.extra === false},${n.extra ? `Some(${n.extra})` : 'None'});}`,
+    )
+  }
+  return `${out.join('')}v}`
+}
+
+/** Produce the entry registration from the actual operation schemas of the selected service. */
+export function validatorCode(operations: Json, target: 'js' | 'rust'): string {
+  const nodes = new Map<string, string>()
+  const roots = new Map<string, string>()
+  const emitted: string[] = []
+  function visit(schema: Json): string {
+    const key = quote(schema)
+    const known = nodes.get(key)
+    if (known) return known
+    const name = `v${nodes.size}`
+    nodes.set(key, name)
+    const n = node(name, schema, visit)
+    emitted.push(target === 'rust' ? rust(n) : js(n))
+    return name
+  }
+  for (const op of Object.values(operations)) {
+    if (!isRecord(op)) continue
+    for (const raw of [
+      op.params,
+      op.query,
+      op.body,
+      ...Object.values(record(op.responses) ?? {}),
+    ]) {
+      if (!isRecord(raw) || !Object.keys(raw).length) continue
+      roots.set(quote(raw), visit(raw))
+    }
+  }
+  if (!roots.size) return ''
+  const code = emitted.join('\n')
+  if (target === 'js')
+    return `app.bindValidators(h=>{${code}\nreturn new Map([${[...roots].map(([key, id]) => `[${quote(key)},${id}]`).join(',')}])})\n`
+  return `#[allow(unused_variables, clippy::all)]\nmod validators {
+use fyrqo::{js::Value,schema::compiled as h};
+${code}
+pub(super) const RULES:h::Rules=&[${[...roots].map(([key, id]) => `(${rustStr(key)},${id})`).join(',')}];\n}\n`
+}

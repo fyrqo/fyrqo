@@ -10,6 +10,9 @@ import type { RouteDef } from '#router'
 import { API_STATUSES, type ApiStatus, isApiStatus, type RouteDocs } from '#router/docs'
 import { urlPattern } from '#router/match'
 
+/** A contracts-only document has no local route id in the app's generated route table. */
+export type DocumentRoute = Omit<RouteDef, 'pattern'> & { pattern: string }
+
 /** A described group of `x-fyrqo-groups`: by its name (`Billing/Invoices`), or by its folder (`/api/billing`). */
 export interface GroupDocs {
   name?: string
@@ -57,7 +60,7 @@ export function readDocs(
 }
 
 /** The layouts whose `docs` cover a route, outermost first, each with its file under `src/routes`. */
-function layoutsOf(r: RouteDef): { module: unknown; id: string | undefined }[] {
+function layoutsOf(r: DocumentRoute): { module: unknown; id: string | undefined }[] {
   // Routes built by hand (tests, another copy of this package) may have no `layouts`.
   const modules: unknown[] = r.ruleLayouts ?? (Array.isArray(r.layouts) ? r.layouts : [])
   return modules.map((module, i) => ({ module, id: r.layoutIds?.[i] }))
@@ -67,7 +70,7 @@ function layoutsOf(r: RouteDef): { module: unknown; id: string | undefined }[] {
  * A layout's folder as an OpenAPI path (`api/(billing)/+layout` → `/api`), under the prefix its route is mounted
  * at (`api.base`).
  */
-function layoutPath(r: RouteDef, id: string): string {
+function layoutPath(r: DocumentRoute, id: string): string {
   const dir = id.replace(/(^|\/)\+layout$/, '')
   const own = r.id === '/' ? '/' : urlPattern(r.id)
   const mount = r.pattern.endsWith(own) ? r.pattern.slice(0, r.pattern.length - own.length) : ''
@@ -93,7 +96,7 @@ export class DocsCollector {
   constructor(private readonly warn: (message: string) => void = console.warn) {}
 
   /** The `x-fyrqo-*` fields of one operation, and its description from the file's `docs` when it has none. */
-  operation(r: RouteDef, spec: SpecDocs): Record<string, unknown> {
+  operation(r: DocumentRoute, spec: SpecDocs): Record<string, unknown> {
     const deprecated = spec.deprecated !== undefined && spec.deprecated !== false
     const layers: (RouteDocs | undefined)[] = []
     for (const { module, id } of layoutsOf(r)) {
@@ -131,7 +134,7 @@ export class DocsCollector {
   }
 
   /** A layout's `docs` describe its group: the one it names, else its folder's. */
-  private layout(r: RouteDef, id: string, module: unknown, docs: RouteDocs): void {
+  private layout(r: DocumentRoute, id: string, module: unknown, docs: RouteDocs): void {
     if (this.seen.has(module)) return
     this.seen.add(module)
     const { order, description, status, successor } = docs

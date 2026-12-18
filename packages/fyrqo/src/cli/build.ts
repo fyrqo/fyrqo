@@ -46,6 +46,7 @@ import {
   scanRoutes,
 } from '#router/scan'
 import type { AppOptions, Builtin, ClientManifest } from '#server'
+import { checkImplementations } from './api-command.ts'
 import { apiDocsPages } from './api-docs-pages.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from './boundary.ts'
@@ -65,6 +66,7 @@ import {
 } from './crates.ts'
 import { buildStyles, type Styles, type StylesInput } from './css-build.ts'
 import { cssOrder, cssSources, importGraph, planCss } from './css-split.ts'
+import { affectedPages, type DevModules } from './dev-modules.ts'
 import type { DevPackages } from './dev-packages.ts'
 import {
   assertPublicEnv,
@@ -109,6 +111,7 @@ import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
+import { validatorCode } from './validator-code.ts'
 import { perProcessState, serverlessJobsNotes, serverlessNote } from './workers.ts'
 
 /**
@@ -193,6 +196,8 @@ export interface BuildOptions {
   /** The live server imports app.js directly and includes this script in its head and CSP. */
   devClient?: string
   packages?: DevPackages
+  modules?: DevModules
+  edits?: string[]
   transforms?: DevTransforms
   /** Only after a code edit with unchanged CSS inputs and compilation options. */
   previous?: { styles: NonNullable<BuildResult['devStyles']>; dir: string }
@@ -217,6 +222,8 @@ export interface BuildResult {
   serverEntry: string
   /** Rebundle a dev stylesheet independently when its import graph is unchanged. */
   devStyles?: {
+    patterns?: string[] | undefined
+    registries: boolean
     options: AppOptions
     entries: string[]
     sheet: Styles
@@ -268,7 +275,8 @@ export function exportsSearch(file: string): boolean {
 async function writeServerEntry(
   config: ResolvedConfig,
   genDir: string,
-): Promise<{ file: string; scan: ScanResult }> {
+  dev: boolean,
+): Promise<{ file: string; scan: ScanResult; validators: boolean }> {
   // Translated: locale resolution and links, which the handler is given (apps without `i18n` bundle none).
   const i18n = config.i18n ? "import * as i18n from '@fyrqo/i18n/resolve'" : ''
   const scan = await scanRoutes(config.routesDir, {
@@ -320,6 +328,9 @@ async function writeServerEntry(
     [r.page, r.endpoint].some((f) => f !== undefined && exportsSearch(f)),
   )
   if (search) imports.push("import { parseSearch } from '@fyrqo/openapi'")
+  const validators =
+    !dev && (search || scan.routes.some((r) => r.endpoint) || routesUse(config.routesDir, 'action'))
+  if (validators) imports.push("export { bindValidators } from '@fyrqo/openapi/validate'")
   // Response validation: only a build that checks responses bundles the check.
   const checkResponse = config.api.validateResponses
   if (checkResponse) imports.push("import { checkResponse } from '@fyrqo/openapi'")
@@ -373,7 +384,7 @@ ${plugins ? '  const host = pluginHost(plugins, routes)\n' : ''}  return createA
   const file = join(genDir, 'server-entry.js')
   mkdirSync(genDir, { recursive: true })
   writeFileSync(file, code)
-  return { file, scan }
+  return { file, scan, validators }
 }
 
 /**
@@ -419,7 +430,8 @@ async function apiArtifacts(
   serverDir: string,
   outDir: string,
   entry: string,
-): Promise<{ builtins: Builtin[] }> {
+  compile: boolean,
+): Promise<{ builtins: Builtin[]; validators?: string }> {
   const { api } = config
   const rust = config.backend.runtime === 'rust'
   // A portable app's schemas must validate the same on the Rust runtime (`pattern` syntax).
@@ -428,7 +440,8 @@ async function apiArtifacts(
   const contracts = routesUse(config.routesDir, 'implement(')
   // `route({ security })` names schemes of `api.security`: checked against them.
   const secured = api.enforced?.security !== undefined || routesUse(config.routesDir, 'security')
-  if (!api.document && !portable && !contracts && !secured) return { builtins: [] }
+  if (!api.document && !api.implements && !portable && !contracts && !secured && !compile)
+    return { builtins: [] }
   const { routes, channels, codecs } = (await import(entry)) as {
     routes: RouteDef[]
     channels?: Record<string, { contract?: Contract }>
@@ -449,13 +462,14 @@ async function apiArtifacts(
     )
   // Asked for a library schema's JSON Schema when the library has no Standard JSON Schema of its own (RFC 0021).
   useJsonSchemaConverter(api.toJsonSchema ?? undefined)
+  const operations = operationSchemas(routes, api.validateResponses)
+  const validators = compile ? validatorCode(operations, 'js') : ''
   if (portable) {
     const gaps = schemaGaps(routes)
     if (gaps.length)
       throw new Error(
         `Schemas with no JSON Schema form, which the Rust runtime can't validate (give the library's JSON Schema with \`api.toJsonSchema\`, or set \`portable: false\` for a TS-only app):\n${gaps.map((g) => `  ${g}`).join('\n')}`,
       )
-    const operations = operationSchemas(routes, api.validateResponses)
     const contracts: Record<string, ContractSchemas> = {}
     for (const [name, mod] of Object.entries(channels ?? {}))
       if (mod.contract) contracts[name] = contractSchemas(mod.contract)
@@ -469,7 +483,13 @@ async function apiArtifacts(
       if (channels) writeFileSync(join(serverDir, 'channels.json'), JSON.stringify(contracts))
     }
   }
-  if (!api.document) return { builtins: [] }
+  if (api.implements)
+    await checkImplementations(
+      api.implements.files,
+      config.root,
+      openapiDocument(routes, api.implements.options, undefined, codecTypes(codecs)),
+    )
+  if (!api.document) return { builtins: [], validators }
   // Each operation's rate limit and `Cache-Control`, from its route rules (RFC 0019 §7).
   const doc = openapiDocument(
     routes,
@@ -490,7 +510,7 @@ async function apiArtifacts(
     writeIfChanged(api.output, `${JSON.stringify(doc, null, 2)}\n`)
   }
   builtins.push(...(await apiDocsPages(config, doc, outDir)))
-  return { builtins }
+  return { builtins, validators }
 }
 
 /** The media types of `codecs` in src/hooks.ts, as the server matches them (the server checks the list itself). */
@@ -716,7 +736,7 @@ export async function build(
   // 1. Server bundle. Compiling it also discovers islands and imported CSS.
   const islands = new Map<string, string>()
   const cssFiles: string[] = []
-  const { file: entry, scan: routeScan } = await writeServerEntry(config, genDir)
+  const { file: entry, scan: routeScan, validators } = await writeServerEntry(config, genDir, dev)
   const rustLoader = await prepareRust(config, serverDir, options)
   const serverConfig: BuildConfig = {
     entrypoints: [entry],
@@ -756,7 +776,9 @@ export async function build(
   }
   const server =
     dev && options.packages && serverConfig.target !== 'browser'
-      ? await options.packages.bundle(serverConfig)
+      ? live && options.modules && routeScan.routes.length > 1
+        ? await options.modules.bundle(serverConfig, routeScan, options.packages)
+        : await options.packages.bundle(serverConfig)
       : await Bun.build(serverConfig)
   if (!server.success) fail('Server build', server.logs)
   // A service's runtime imports of another service's code (RFC 0031 §3): the app's `isolation` decides.
@@ -1115,7 +1137,7 @@ export async function build(
   const fileHashes = dev ? undefined : integrityOf(clientDir, assetsPrefix)
   if (security.sri && fileHashes) Object.assign(manifest, fileHashes)
   // 6. OpenAPI document, API reference page, validation schemas for the Rust runtime; the jobs' options for it.
-  const api = await apiArtifacts(config, serverDir, outDir, entryModule)
+  const api = await apiArtifacts(config, serverDir, outDir, entryModule, validators)
   if (!dev) await writeJobsManifest(serverDir, join(serverDir, 'app.js'))
   // 7. App icons and PWA files; their tags join `head`, which both runtimes render.
   let generated = ''
@@ -1228,7 +1250,8 @@ export async function build(
       cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
     }),
   ]
-  if (!live) writeHost(config, serverDir, manifest, appOptions, immutablePrefix, fileHeaders)
+  if (!live)
+    writeHost(config, serverDir, manifest, appOptions, immutablePrefix, fileHeaders, api.validators)
 
   options.progress?.('writing public assets')
   // 9. Public files, then the plugins' own (their build steps).
@@ -1258,6 +1281,17 @@ export async function build(
     ...(dev
       ? {
           devStyles: {
+            registries: preferences.length > 0 || reflected.length > 0,
+            patterns:
+              (reuse || (!browser && !options.reuse)) &&
+              styles === options.previous?.styles.sheet &&
+              !config.service &&
+              !i18n &&
+              !preferences.length &&
+              !reflected.length &&
+              !config.plugins.length
+                ? affectedPages(cssGraph, entry, sources, options.edits ?? [])
+                : undefined,
             options: appOptions,
             entries: allCss,
             sheet: styles,
@@ -1288,6 +1322,7 @@ function writeHost(
   appOptions: AppOptions,
   immutablePrefix: string | undefined,
   fileHeaders: Required<HeaderRule>[],
+  validators: string | undefined,
 ): void {
   const requiredEnv = requiredServerEnv(config.env)
   // What a TypeScript server with several workers would split (RFC 0026): said when it starts, not refused.
@@ -1333,7 +1368,7 @@ import { createApp, routes } from './app.js'
 import { manifest } from './manifest.js'
 import { seed } from './seed.js'
 export { routes, manifest }
-/** \`src/channels/*\` modules (Cloudflare's channels Durable Object serves them). */
+${validators ?? ''}/** \`src/channels/*\` modules (Cloudflare's channels Durable Object serves them). */
 export const channels = app.channels
 /** \`src/jobs/*\` modules: the adapters read their schedules. */
 export const jobs = app.jobs

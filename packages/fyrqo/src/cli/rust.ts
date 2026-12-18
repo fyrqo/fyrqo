@@ -21,6 +21,7 @@ import { inlineEnvSource, localize } from '#compiler'
 import { compileRustApp, PortableError } from '#compiler/rust'
 import { ENV_WORK_DIR } from '#config/defaults'
 import { CLOUDFLARE_WORKER_MAX_GZIP } from '#config/defaults-hosts'
+import { record } from '#config/guards'
 import { builtinFeatures, builtinUse } from './builtins.ts'
 import type { ResolvedConfig } from './config.ts'
 import { type BuiltinFeatures, fyrqoDep, withFeatures } from './crate-version.ts'
@@ -46,6 +47,7 @@ import {
   workerCrate,
   workerShim,
 } from './rust-worker.ts'
+import { validatorCode } from './validator-code.ts'
 
 export { CRATE_VERSION, fyrqoDep } from './crate-version.ts'
 
@@ -239,7 +241,12 @@ export async function writeRustCrate(
   const bindings = cloudflareBindings(config.workDir)
   // The plugins' Rust halves; one without a half is a warning that names it (RFC 0031 §1).
   const plugins = rustPlugins(config.plugins, crates, (m) => log(`rust: ${m}`))
+  const operations = join(config.outDir, 'server', 'operations.json')
+  const validators = existsSync(operations)
+    ? validatorCode(record(JSON.parse(readFileSync(operations, 'utf8'))) ?? {}, 'rust')
+    : ''
   const app = await compileRustApp({
+    validators,
     root: config.root,
     srcDir: config.srcDir,
     ...conventions(config),

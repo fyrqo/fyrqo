@@ -153,7 +153,7 @@ export async function run(args: string[]): Promise<void> {
   }
   if (command === 'api') {
     // Documents are named as typed: relative to where the command runs, like any file argument.
-    const r = await apiCommand(args.slice(1), process.cwd())
+    const r = await apiCommand(args.slice(1), args[1] === 'verify' ? root : process.cwd())
     if (r.code === 2) console.error(r.out)
     else console.log(r.out)
     process.exitCode = r.code

@@ -2,7 +2,10 @@
 //! `@fyrqo/openapi`'s `validate.ts`, so an invalid request gets the same problem response on
 //! both runtimes. Schemas come from `dist/server/operations.json` (written at build time).
 
+#[doc(hidden)]
+pub mod compiled;
 use crate::js::{Object, Value};
+use compiled::{Program, run};
 use regex_lite::Regex;
 use serde_json::Value as Json;
 use std::collections::HashMap;
@@ -103,22 +106,8 @@ fn same(a: &Json, b: &Value) -> bool {
 }
 
 fn coerce(s: &Json, v: &Value) -> Value {
-    let Value::String(text) = v else { return v.clone() };
     let Some(t) = types(s) else { return v.clone() };
-    let has = |x: &str| t.iter().any(|y| y == x);
-    if has("string") {
-        return v.clone();
-    }
-    if (has("number") || has("integer")) && numeric(text) {
-        return Value::Number(text.parse::<f64>().unwrap_or(f64::NAN));
-    }
-    if has("boolean") && (&**text == "true" || &**text == "false") {
-        return Value::Bool(&**text == "true");
-    }
-    if has("null") && text.is_empty() {
-        return Value::Null;
-    }
-    v.clone()
+    compiled::coerce(&t.iter().map(String::as_str).collect::<Vec<_>>(), v)
 }
 
 fn check(s: &Json, input: &Value, path: &str, issues: &mut Vec<Issue>, strings: bool) -> Value {
@@ -287,16 +276,25 @@ fn raw_query(schema: &Json, ctx: &crate::Ctx) -> Object {
 /// `@fyrqo/openapi`: with `strict`, invalid values are issues (a 400); otherwise the bad keys
 /// are dropped and their defaults applied.
 pub fn parse_search(op: &Operation, ctx: &crate::Ctx, strict: bool) -> std::result::Result<Value, Vec<Issue>> {
+    search_with(op, ctx, strict, None)
+}
+
+pub(crate) fn search_with(
+    op: &Operation,
+    ctx: &crate::Ctx,
+    strict: bool,
+    query: Option<compiled::Check>,
+) -> std::result::Result<Value, Vec<Issue>> {
     let Some(schema) = &op.query else { return Ok(Value::object(Vec::<(String, Value)>::new())) };
     let mut raw = raw_query(schema, ctx);
-    let (mut value, mut issues) = validate(schema, &Value::Object(std::sync::Arc::new(raw.clone())), "/search", true);
+    let (mut value, mut issues) = run(query, schema, &Value::Object(std::sync::Arc::new(raw.clone())), "/search", true);
     if !issues.is_empty() && !strict {
         for i in &issues {
             if let Some(key) = i.path.split('/').nth(2) {
                 raw.shift_remove(&key.replace("~1", "/").replace("~0", "~"));
             }
         }
-        (value, issues) = validate(schema, &Value::Object(std::sync::Arc::new(raw)), "/search", true);
+        (value, issues) = run(query, schema, &Value::Object(std::sync::Arc::new(raw)), "/search", true);
     }
     if issues.is_empty() { Ok(value) } else { Err(issues) }
 }
@@ -317,7 +315,7 @@ pub async fn read_input_with(
     ctx: &crate::Ctx,
     codecs: Option<&[std::sync::Arc<dyn crate::codec::Codec>]>,
 ) -> std::result::Result<(Value, Vec<Issue>), crate::Response> {
-    let (input, issues, _) = read_input_coded(op, ctx, codecs).await?;
+    let (input, issues, _) = read_input_coded(op, ctx, codecs, &Program::default()).await?;
     Ok((input, issues))
 }
 
@@ -343,7 +341,7 @@ pub async fn read_form_input(
     ctx: &crate::Ctx,
 ) -> std::result::Result<(Value, Vec<Issue>, Value), crate::Response> {
     // Without codecs every body type is read: there is no 415 to answer.
-    read_input_coded(op, ctx, None).await
+    read_input_coded(op, ctx, None, &Program::default()).await
 }
 
 /// The 413 of a body read past the route's `bodyLimit` (`ctx.bytes()` stops there), as the answer: a body without a
@@ -383,16 +381,17 @@ async fn coded_body(
     }
 }
 
-async fn read_input_coded(
+pub(crate) async fn read_input_coded(
     op: &Operation,
     ctx: &crate::Ctx,
     codecs: Option<&[std::sync::Arc<dyn crate::codec::Codec>]>,
+    program: &Program,
 ) -> std::result::Result<(Value, Vec<Issue>, Value), crate::Response> {
     let mut issues = Vec::new();
     let params = Value::object(ctx.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))));
     let params = match &op.params {
         Some(s) => {
-            let (v, i) = validate(s, &params, "/params", true);
+            let (v, i) = run(program.params, s, &params, "/params", true);
             issues.extend(i);
             v
         }
@@ -401,7 +400,7 @@ async fn read_input_coded(
     let mut query = Value::object(Vec::<(String, Value)>::new());
     if let Some(s) = &op.query {
         let raw = raw_query(s, ctx);
-        let (v, i) = validate(s, &Value::Object(std::sync::Arc::new(raw)), "/query", true);
+        let (v, i) = run(program.query, s, &Value::Object(std::sync::Arc::new(raw)), "/query", true);
         issues.extend(i);
         query = v;
     }
@@ -421,7 +420,7 @@ async fn read_input_coded(
                 issue(&mut issues, "/body", "Required");
             }
         } else {
-            let (v, i) = validate(s, &value, "/body", strings);
+            let (v, i) = run(program.body, s, &value, "/body", strings);
             issues.extend(i);
             body = v;
         }
@@ -589,6 +588,15 @@ pub fn response_mismatch(operation: &str, status: u16) -> String {
 /// becomes a 500 problem naming the operation (`GET /api/users/[id]`) and each wrong field, with the same bytes as
 /// the TS runtime's, and is logged; any other answer comes back as it was.
 pub async fn check_response(op: &Operation, operation: &str, response: crate::Response) -> crate::Response {
+    response_with(op, operation, response, &Program::default()).await
+}
+
+pub(crate) async fn response_with(
+    op: &Operation,
+    operation: &str,
+    response: crate::Response,
+    program: &Program,
+) -> crate::Response {
     let status = response.status().as_u16();
     let Some(schema) = op.responses.as_ref().and_then(|r| r.get(&status.to_string()).or_else(|| r.get("default")))
     else {
@@ -602,7 +610,12 @@ pub async fn check_response(op: &Operation, operation: &str, response: crate::Re
     let bytes = body.bytes(None).await.ok();
     let parsed = bytes.as_ref().and_then(|b| serde_json::from_slice::<Json>(crate::body::without_bom(b)).ok());
     let issues = match parsed {
-        Some(json) => validate(schema, &Value::from(json), "", false).1,
+        Some(json) => {
+            let code = status.to_string();
+            let key =
+                if op.responses.as_ref().is_some_and(|r| r.contains_key(&code)) { code.as_str() } else { "default" };
+            run(program.responses.get(key).copied(), schema, &Value::from(json), "", false).1
+        }
         None => vec![Issue { path: String::new(), message: "Invalid JSON".into() }],
     };
     if issues.is_empty() {

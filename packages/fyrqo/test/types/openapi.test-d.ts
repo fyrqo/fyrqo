@@ -229,6 +229,11 @@ expectTypeOf(checkResponse).toEqualTypeOf<
 >()
 
 // The document and its generated types.
+expectTypeOf(
+  openapiDocument([contract({ method: 'GET', path: '/items', responses: { 200: s.string() } })], {
+    info: { title: 'items', version: '1' },
+  }),
+).toEqualTypeOf<Record<string, unknown>>()
 expectTypeOf<typeof OPENAPI_VERSION>().toEqualTypeOf<'3.2.1'>()
 expectTypeOf(openapiPath).toEqualTypeOf<(pattern: string) => string>()
 expectTypeOf(openapiDocument).toExtend<

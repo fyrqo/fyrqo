@@ -116,8 +116,11 @@ export const POST = route({ body: z.object({ title: z.string().min(1) }) }, asyn
 - **The Rust runtime** validates with JSON Schema. A build for it (or any `portable` build) fails on an input
   whose schema has none, and names it (`POST /api/items body`): give a converter, or set `portable: false` for a
   TS-only app.
-- **Built once:** each schema's JSON Schema and validator are worked out on first use and kept, so no request,
-  `parse()` or channel message rebuilds them.
+- **Production builds** compile the selected service's operation schemas into server functions for JavaScript
+  or Rust. Identical rules share code. This also works with private API docs. A rule links only to its exact
+  schema. Development, dynamic schemas and unmatched operations use the same rules through the interpreter.
+  Library validators keep their own transforms on TypeScript. No code is evaluated from a request.
+  Schema conversions for `parse()` and channels are cached on first use.
 
 ## Portable patterns
 
@@ -476,6 +479,40 @@ type Invoice = ClientSchemas['billing']['Invoice'] // a named schema of its docu
 - **What a caller sends:** a field with a `default` is optional. Bodies are sent as JSON, so an operation's JSON media type is the one typed. A `$ref` to another file is `unknown`: bundle the document first.
 - **Not typed:** header and cookie parameters (pass them as `headers`), range statuses (`4XX`) and `default` (they get the plain problem), and the methods the client has no call for (`HEAD`, `OPTIONS`, `TRACE`, `QUERY`).
 
+### Contracts across repositories
+
+A contracts package can export the same `contract()` values that the API implements and the web app
+calls. Build a document alongside them in that package. Include `openapi.json` in its published files.
+Run the document build before packing it and compare it to the last release with `fyrqo api diff`.
+
+```ts title="scripts/document.ts"
+import { openapiDocument } from 'fyrqo/openapi'
+import { listItems, createItem } from '../src/items'
+
+const doc = openapiDocument([listItems, createItem], {
+  info: { title: 'Items', version: '1.0.0' },
+})
+await Bun.write('openapi.json', JSON.stringify(doc))
+```
+
+In the implementing project, use `api: { implements: ['@example/contracts'] }` in the app or service
+config. Each entry names an installed package containing an OpenAPI document or a local document
+relative to the project root. This is an offline build check. It uses the selected routes before
+public document filters, works with public docs turned off and adds no public endpoint.
+Missing operations, incompatible inputs or outputs and changes in credential requirements fail
+the build. Additional operations are fine.
+
+A caller can check the deployed API against its own installed package in CI.
+
+```sh
+bunx fyrqo api verify https://api.example.org --contracts @example/contracts --json
+```
+
+A base URL selects its `/openapi.json`. Give the full JSON or YAML URL for a custom document.
+Repeat `--contracts` to check several packages. Exit codes are 0 for compatible, 1 for breaking
+changes and 2 for bad arguments, an unreadable document or a contract with no operations. The
+check uses the compatibility rules below. Exercise handlers, authorization and behavior in tests too.
+
 ### Breaking changes
 
 `fyrqo api diff <old> <new>` compares two documents (files, URLs or packages) and says, for each change, whether a client written against the old one can break on it:
@@ -498,6 +535,7 @@ What a client sends may grow and what it receives may shrink, never the other wa
 | A type narrowed (`string \| null` → `string`), an enum value removed, a stricter `maxLength`, `minimum`, `pattern` or `format` | breaking | not breaking |
 | A type widened, an enum value added, a looser bound, a `oneOf`/`anyOf` branch added | not breaking | breaking |
 
+Changes to required credential schemes, locations or scopes are treated as breaking.
 An operation, a status (`200` → `201` is a status removed), a response body, a response header or a media type taken away is breaking; one added is not. A path whose parameters were only renamed (`{id}` → `{invoiceId}`) is the same operation.
 
 - `--fail-on breaking` exits with 1 when a change is breaking: a CI gate.

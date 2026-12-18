@@ -21,6 +21,7 @@ Commands:
   info      Versions and effective targets for a bug report (--json for tools)
   sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings,
             clients: fetches each client's OpenAPI document and keeps a copy, which builds read)
+  api verify <url> --contracts <package-or-file>  Check a deployed API against local contracts
   api diff <old> <new>  Changes between two OpenAPI documents (files or URLs), breaking or not;
             --fail-on breaking exits 1 on a breaking one (CI), --json prints them as JSON
   i18n <extract|status|check|add|prune>  Translation catalogs: update from the code, coverage,

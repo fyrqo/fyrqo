@@ -187,6 +187,13 @@ linked and inline styles use the page response.
 Development serves public files directly. For an edit confined to known TypeScript inputs, the live server can reuse the island loader, stylesheets and extracted assets. The build compares the ordered CSS imports before reusing styles. CSS transpilation and file-writing plugins disable stylesheet reuse. The watcher follows local images and fonts referenced by CSS, including files in linked folders. When only a stylesheet uses an image or font, editing that asset can swap the sheet without running page loaders. Assets also imported by code still trigger a full rebuild. Each service reuses unchanged JSX transforms from its previous
 server and browser builds separately. A change to the source or compiler options, including public environment
 values, invalidates that transform. Modules with translation enabled are compiled against the current catalog.
+Multi-route dev servers split server code at page, endpoint and layout boundaries. Each service resolves new
+imports on every rebuild and reuses unchanged modules between code edits. Keep request data on the request.
+A module-level value can outlive the edit of another route. When a server edit affects only known page trees,
+other open pages can skip the update. An edit to shared hooks, a change in CSS dependencies, a config reload,
+translation, or recovery from a failed build can require a wider update. Generation and portability checks
+still run as configured. Production bundling is unchanged.
+
 For local server builds, Fyrqo inspects the first import graph. Installed JavaScript packages that only
 reach installed JavaScript and JSON can stay loaded in Bun between edits. Packages that import styles,
 images, JSX or linked source still go through the build plugins. Restart dev after installing a dependency.

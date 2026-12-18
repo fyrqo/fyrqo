@@ -73,9 +73,8 @@ const types = (s: Schema): string[] | undefined =>
   typeof s.type === 'string' ? [s.type] : Array.isArray(s.type) ? (s.type as string[]) : undefined
 
 /** Strings from a URL (path params, query, forms) become numbers or booleans where the schema wants them. */
-function coerce(s: Schema, v: unknown): unknown {
+function coerce(t: string[] | undefined, v: unknown): unknown {
   if (typeof v !== 'string') return v
-  const t = types(s)
   if (!t || t.includes('string')) return v
   if ((t.includes('number') || t.includes('integer')) && NUMERIC.test(v)) return Number(v)
   if (t.includes('boolean') && (v === 'true' || v === 'false')) return v === 'true'
@@ -90,8 +89,8 @@ function check(
   issues: Issue[],
   strings: boolean,
 ): unknown {
-  const v = strings ? coerce(s, input) : input
   const t = types(s)
+  const v = strings ? coerce(t, input) : input
   if (t && !t.some((x) => matches(x, v))) {
     issues.push({ path, message: `Expected ${t.join(' or ')}` })
     return v
@@ -114,14 +113,17 @@ function check(
     return v
   }
   if (typeof v === 'string') {
-    const len = [...v].length
+    const len = s.minLength === undefined && s.maxLength === undefined ? 0 : [...v].length
     if (typeof s.minLength === 'number' && len < s.minLength)
       issues.push({ path, message: `At least ${plural(s.minLength, 'character')}` })
     if (typeof s.maxLength === 'number' && len > s.maxLength)
       issues.push({ path, message: `At most ${plural(s.maxLength, 'character')}` })
     if (typeof s.pattern === 'string' && !patternOf(s.pattern).test(v))
       issues.push({ path, message: `Does not match ${s.pattern}` })
-    const f = typeof s.format === 'string' ? FORMATS[s.format] : undefined
+    const f =
+      typeof s.format === 'string' && Object.hasOwn(FORMATS, s.format)
+        ? FORMATS[s.format]
+        : undefined
     if (f && !f.test(v)) issues.push({ path, message: `Invalid ${s.format}` })
   }
   if (typeof v === 'number') {
@@ -149,7 +151,7 @@ function check(
     const out: Record<string, unknown> = {}
     for (const [k, p] of Object.entries(props)) {
       const at = `${path}/${k}`
-      if (obj[k] === undefined) {
+      if (!Object.hasOwn(obj, k) || obj[k] === undefined) {
         if ('default' in p) put(out, k, structuredClone(p.default))
         else if (required.has(k)) issues.push({ path: at, message: 'Required' })
         continue
@@ -177,12 +179,32 @@ function put(out: Record<string, unknown>, key: string, value: unknown): void {
   Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true })
 }
 
+type Compiled = (value: unknown, path: string, issues: Issue[], strings: boolean) => unknown
+const helpers = { coerce, matches, patternOf, formats: FORMATS, put }
+let lookup: ((schema: Schema, h: typeof helpers) => Compiled | undefined) | undefined
+
+/** Keep the interpreter tree-shakeable when an endpoint has no schema, and link each schema once. */
+export function bindValidators(
+  factory: (bindings: typeof helpers) => ReadonlyMap<string, Compiled>,
+): void {
+  const linked = new WeakMap<Schema, Compiled | undefined>()
+  let table: ReadonlyMap<string, Compiled> | undefined
+  lookup = (schema, h) => {
+    if (!linked.has(schema)) {
+      table ??= factory(h)
+      linked.set(schema, table.get(JSON.stringify(schema)))
+    }
+    return linked.get(schema)
+  }
+}
+
 /**
  * Validates `value`; returns it with defaults filled in, plus any issues.
  * `strings: true` coerces URL strings ("2", "true") to the types the schema asks for.
  */
 export function validate(schema: Schema, value: unknown, path = '', strings = false): Result {
   const issues: Issue[] = []
-  const out = check(schema, value, path, issues, strings)
+  const run = lookup?.(schema, helpers)
+  const out = run ? run(value, path, issues, strings) : check(schema, value, path, issues, strings)
   return { value: out, issues }
 }

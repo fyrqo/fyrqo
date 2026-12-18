@@ -208,8 +208,20 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     `${location.protocol === 'https:' ? 'wss://' : 'ws://'}${location.host}${reloadPath}`,
   )
   ws.onmessage = (e) => {
-    const m = JSON.parse(e.data) as { type: string; message?: string; swap?: SheetSwap }
+    const m = JSON.parse(e.data) as {
+      type: string
+      message?: string
+      swap?: SheetSwap
+      patterns?: string[]
+    }
     if (m.type === 'css' || m.type === 'update') {
+      if (
+        m.patterns &&
+        !host &&
+        !location.pathname.includes('%') &&
+        !m.patterns.some((pattern) => new RegExp(pattern).test(location.pathname))
+      )
+        return
       const kind = m.type
       queue = queue
         .then(() => update(kind, m.swap))

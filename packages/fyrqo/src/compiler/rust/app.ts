@@ -30,6 +30,8 @@ import {
 } from './module.ts'
 
 export interface RustAppOptions {
+  /** Build-time operation validators generated from the selected routes. */
+  validators?: string
   /** Project root: island ids are paths relative to it. */
   root: string
   /** `src` directory (routes in `src/routes`, hooks in `src/hooks.ts`, unless named below). */
@@ -451,7 +453,7 @@ pub const PRERENDER: &[&str] = &[${prerender.map(rustStr).join(', ')}];
 
 /// The app: add the client manifest and options, then \`.build()\`.
 pub fn app() -> fyrqo::AppBuilder {
-  let mut b = fyrqo::App::builder();
+  let mut b = fyrqo::App::builder()${options.validators ? '.validators(validators::RULES)' : ''};
   for r in routes() {
     b = b.route(r);
   }
@@ -462,7 +464,7 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${plugins}${l
 }
 `)
   return {
-    code: parts.join('\n'),
+    code: parts.join('\n') + (options.validators ?? ''),
     files: [...modules.keys()],
     clientOnlyIslands,
     prerenderSkipped: skipped,

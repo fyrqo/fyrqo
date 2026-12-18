@@ -1,0 +1,150 @@
+//! The generated app links validators once, by the exact schema. A separately supplied
+//! operations file can never select an incompatible validator.
+pub use super::Issue;
+use super::{Json, Operation, format_re, issue, matches, matches_pattern, numeric, validate};
+use crate::js::{Object, Value};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+pub type Check = fn(&Value, &str, &mut Vec<Issue>, bool) -> Value;
+pub type Rules = &'static [(&'static str, Check)];
+type Field = (&'static str, bool, Option<&'static str>, Check);
+
+pub fn error(issues: &mut Vec<Issue>, path: &str, message: &str) {
+    issue(issues, path, message)
+}
+pub fn accepts(types: &[&str], v: &Value) -> bool {
+    types.iter().any(|ty| matches(ty, v))
+}
+pub fn pattern(p: &str, text: &str) -> bool {
+    matches_pattern(p, text)
+}
+pub fn format(name: &str, text: &str) -> bool {
+    format_re(name).is_none_or(|f| f.is_match(text))
+}
+pub fn choice(values: &[&str], v: &Value) -> bool {
+    v.to_json().is_some_and(|s| values.contains(&s.as_str()))
+}
+
+pub fn coerce(types: &[&str], v: &Value) -> Value {
+    let Value::String(s) = v else { return v.clone() };
+    if types.contains(&"string") {
+        return v.clone();
+    }
+    if (types.contains(&"number") || types.contains(&"integer")) && numeric(s) {
+        return Value::Number(s.parse::<f64>().unwrap_or(f64::NAN));
+    }
+    if types.contains(&"boolean") && matches!(&**s, "true" | "false") {
+        return Value::Bool(&**s == "true");
+    }
+    if types.contains(&"null") && s.is_empty() {
+        return Value::Null;
+    }
+    v.clone()
+}
+
+pub fn object(
+    obj: &Object,
+    path: &str,
+    issues: &mut Vec<Issue>,
+    strings: bool,
+    fields: &[Field],
+    strict: bool,
+    extra: Option<Check>,
+) -> Value {
+    let mut out = Object::with_capacity(obj.len());
+    for &(key, required, default, check) in fields {
+        if let Some(value) = obj.get(key).filter(|v| !matches!(v, Value::Undefined)) {
+            out.insert(key.to_owned(), check(value, &format!("{path}/{key}"), issues, strings));
+        } else if let Some(json) = default {
+            if let Ok(v) = serde_json::from_str::<Json>(json) {
+                out.insert(key.to_owned(), Value::from(v));
+            }
+        } else if required {
+            issue(issues, &format!("{path}/{key}"), "Required");
+        }
+    }
+    for (key, value) in crate::js::own_properties(obj) {
+        if out.contains_key(key) || matches!(value, Value::Undefined) {
+            continue;
+        }
+        if strict {
+            issue(issues, &format!("{path}/{key}"), "Unknown property");
+        } else if let Some(check) = extra {
+            out.insert(key.clone(), check(value, &format!("{path}/{key}"), issues, strings));
+        } else {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(Arc::new(out))
+}
+
+#[derive(Default)]
+pub(crate) struct Program {
+    pub params: Option<Check>,
+    pub query: Option<Check>,
+    pub body: Option<Check>,
+    pub responses: HashMap<String, Check>,
+}
+
+pub(crate) struct Prepared {
+    pub op: Operation,
+    pub program: Program,
+}
+
+pub(crate) fn link(ops: HashMap<String, Operation>, rules: Rules) -> HashMap<String, Prepared> {
+    let compiled: HashMap<String, Check> = rules
+        .iter()
+        .filter_map(|&(key, check)| {
+            let parsed: Json = serde_json::from_str(key).ok()?;
+            Some((parsed.to_string(), check))
+        })
+        .collect();
+    let lookup = |json: &Json| if compiled.is_empty() { None } else { compiled.get(&json.to_string()).copied() };
+    ops.into_iter()
+        .map(|(key, op)| {
+            let program = Program {
+                params: op.params.as_ref().and_then(lookup),
+                query: op.query.as_ref().and_then(lookup),
+                body: op.body.as_ref().and_then(lookup),
+                responses: op
+                    .responses
+                    .iter()
+                    .flatten()
+                    .filter_map(|(status, json)| lookup(json).map(|v| (status.clone(), v)))
+                    .collect(),
+            };
+            (key, Prepared { op, program })
+        })
+        .collect()
+}
+
+pub(super) fn run(
+    check: Option<Check>,
+    schema: &Json,
+    value: &Value,
+    path: &str,
+    strings: bool,
+) -> (Value, Vec<Issue>) {
+    let Some(check) = check else { return validate(schema, value, path, strings) };
+    let mut issues = Vec::new();
+    let v = check(value, path, &mut issues, strings);
+    (v, issues)
+}
+
+#[test]
+fn only_exact_schemas_link() {
+    fn marker(_: &Value, _: &str, _: &mut Vec<Issue>, _: bool) -> Value {
+        Value::Bool(true)
+    }
+    let ops = serde_json::from_str(
+        r#"{"post":{"body":{"minimum":1,"type":"number"},"query":{"minimum":2,"type":"number"}}}"#,
+    )
+    .unwrap();
+    let linked = link(ops, &[(r#"{"minimum":1,"type":"number"}"#, marker)]);
+    let item = &linked["post"];
+    assert!(item.program.body.is_some());
+    assert!(item.program.query.is_none());
+    let (_, issues) = run(item.program.query, item.op.query.as_ref().unwrap(), &Value::Number(1.), "/query", false);
+    assert_eq!(issues.len(), 1);
+}

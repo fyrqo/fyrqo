@@ -1,5 +1,5 @@
 /**
- * The OpenAPI 3.2 document for an app's endpoints, built from `route()` specs (endpoints without
+ * The OpenAPI 3.2 document for a package of contracts or an app's `route()` endpoints (endpoints without
  * one are listed with what the path tells), and the webhooks it sends (`api.webhooks`). Both runtimes serve this
  * exact document.
  */
@@ -10,11 +10,27 @@ import { isRecord } from '#config/guards'
 import { STATUS_TITLES } from '#config/http'
 import type { RouteDef } from '#router'
 import type { RouteRules } from '#spec'
-import { DocsCollector } from './docs-meta.ts'
+import type { Contract } from './contract.ts'
+import { DocsCollector, type DocumentRoute } from './docs-meta.ts'
 import { openapiPath, PARAM } from './path.ts'
 import { Problem, type RouteHandler, responseSpec, routeSchemas, searchSchema } from './route.ts'
 import type { JsonSchema, Schema } from './schema.ts'
 import { resolveSchema, type SchemaSource } from './source.ts'
+
+type DocumentContract = Omit<Contract, 'before' | 'after' | '~types'>
+
+/** Document a contract without manufacturing a request handler or executing app code. */
+function documentRoute(item: RouteDef | DocumentContract): {
+  r: DocumentRoute
+  c?: DocumentContract
+  def?: RouteDef
+} {
+  if ('pattern' in item) return { r: item, def: item }
+  if (!item.path.startsWith('/') || !METHODS.some((method) => method === item.method))
+    throw new Error('A contract needs an HTTP method and a path starting with /.')
+  const pattern = item.path.replace(/\{([^{}]+)\}/g, '[$1]')
+  return { r: { pattern, id: pattern.slice(1), layouts: [] }, c: item }
+}
 
 /** An `s.*` schema (from any copy of this package: the routes may come from a server bundle). */
 const isFyrqoSchema = (v: unknown): v is Schema<unknown> =>
@@ -216,7 +232,7 @@ function parametersOf(
  * listed beside JSON for every request body and every JSON response, with the same schema.
  */
 export function openapiDocument(
-  routes: RouteDef[],
+  routes: readonly (RouteDef | DocumentContract)[],
   options: OpenApiOptions,
   rules?: (route: RouteDef, method: string) => OperationRules,
   codecTypes: readonly string[] = [],
@@ -244,15 +260,16 @@ export function openapiDocument(
   const tags: string[] = []
   const paths: Record<string, Record<string, unknown>> = {}
   const docs = new DocsCollector()
-  const sorted = [...routes]
-    .filter((r) => r.endpoint)
-    .sort((a, b) => (a.pattern < b.pattern ? -1 : 1))
-  for (const r of sorted) {
+  const sorted = routes
+    .map(documentRoute)
+    .filter(({ r, c }) => r.endpoint || c)
+    .sort((a, b) => (a.r.pattern < b.r.pattern ? -1 : a.r.pattern === b.r.pattern ? 0 : 1))
+  for (const { r, c, def } of sorted) {
     const path = openapiPath(r.pattern)
     for (const method of METHODS) {
       const fn = r.endpoint?.[method] as Partial<RouteHandler> | undefined
-      if (!fn) continue
-      const spec = fn.openapi ?? {}
+      if (c ? method !== c.method : !fn) continue
+      const spec: RouteHandler['openapi'] = c ?? fn?.openapi ?? {}
       const opTags = spec.tags ?? []
       if (!selected(r.pattern, opTags, options) && !selected(path, opTags, options)) continue
       for (const t of opTags) if (!tags.includes(t)) tags.push(t)
@@ -293,11 +310,14 @@ export function openapiDocument(
           content: { 'application/problem+json': { schema: emit(Problem) } },
         }
       if (Object.keys(responses).length === 0) responses.default = { description: 'Response' }
-      describeRules(op, responses, rules?.(r, method))
+      describeRules(op, responses, def && rules?.(def, method))
       op.responses = responses
       if (spec.security) op.security = requirements(spec.security)
-      paths[path] ??= {}
-      ;(paths[path] as Record<string, unknown>)[method.toLowerCase()] = op
+      const group = paths[path] ?? {}
+      paths[path] = group
+      const verb = method.toLowerCase()
+      if (Object.hasOwn(group, verb)) throw new Error(`Duplicate operation: ${method} ${path}`)
+      group[verb] = op
     }
   }
   const doc: Record<string, unknown> = { openapi: OPENAPI_VERSION, info: options.info }

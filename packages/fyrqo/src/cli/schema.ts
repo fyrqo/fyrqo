@@ -1396,6 +1396,11 @@ export const configSpec: Spec = {
           type: 'string',
           doc: 'Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them.',
         },
+        implements: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Contract packages or local OpenAPI files checked at build time, even when the API document is private. A breaking change fails the build.',
+        },
         validateResponses: perStage(
           { type: 'boolean' },
           "Check each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Both runtimes.",
