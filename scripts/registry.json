@@ -65,7 +65,7 @@
     "recipes": {"about":"an isolated app for optional database and identity integrations","modules":7,"files":23},
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":93},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":100},
-    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":8},
+    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":9},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":6,"files":26}
   },
@@ -557,6 +557,7 @@
   "files": {
     ".cargo/config.toml": {"module":".cargo"},
     ".changeset/config.json": {"module":".changeset"},
+    ".changeset/preview-raster-memory.md": {"module":".changeset"},
     ".editorconfig": {"module":". (not tested)"},
     ".github/CODEOWNERS": {"module":".github"},
     ".github/ISSUE_TEMPLATE/bug.yml": {"module":".github/ISSUE_TEMPLATE"},

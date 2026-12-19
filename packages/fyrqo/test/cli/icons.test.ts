@@ -10,9 +10,45 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveIcon, TAURI_BUNDLE_ICONS, tauriIcons, webIcons } from '../../src/cli/icons.ts'
+import {
+  renderPng,
+  resolveIcon,
+  TAURI_BUNDLE_ICONS,
+  tauriIcons,
+  webIcons,
+} from '../../src/cli/icons.ts'
 import { mergeHead, registerScript, resolvePwa, writePwa } from '../../src/cli/pwa.ts'
 import { decodePng, encodePng } from '../../src/config/raster.ts'
+
+test('SVG rendering releases each WASM allocation once on success or failure', () => {
+  for (const failure of ['', 'render', 'encode']) {
+    const released: string[] = []
+    const png = new Uint8Array([1, 2, 3])
+    const draw = () =>
+      renderPng({
+        width: 1,
+        height: 1,
+        render() {
+          if (failure === 'render') throw new Error('render')
+          return {
+            asPng() {
+              if (failure === 'encode') throw new Error('encode')
+              return png
+            },
+            free() {
+              released.push('image')
+            },
+          }
+        },
+        free() {
+          released.push('renderer')
+        },
+      })
+    if (failure) expect(draw).toThrow(failure)
+    else expect(draw()).toEqual(png)
+    expect(released).toEqual(failure === 'render' ? ['renderer'] : ['image', 'renderer'])
+  }
+})
 
 // Encoding images is CPU-heavy: under a loaded preflight one test took 6.8 s, past Bun's 5 s default.
 setDefaultTimeout(60_000)
