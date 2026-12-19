@@ -66,8 +66,9 @@ export default defineConfig({
 
 The build writes `/og/<path>.png` (1200 × 630) for each page and adds `og:image`, `og:title`, `og:description`,
 `og:url` and `twitter:card` (`summary_large_image`) to its HTML, leaving out any tag the page sets itself. A page with
-its own `og:image` keeps it. `og.dir` names the folder (`og`). Images are cached in `.fyrqo/cache/og`, so a build redraws only pages whose title or
-description changed.
+its own `og:image` keeps it. `og.dir` names the folder (`og`). The build draws one preview at a time and releases
+its image buffers before starting the next. It reuses files in `.fyrqo/cache/og` while the card data, template,
+fonts and rendering options are unchanged.
 
 For your own design, add `src/og.tsx`. It is an ordinary component, laid out with flexbox (the CSS subset
 [satori](https://github.com/vercel/satori) supports):
