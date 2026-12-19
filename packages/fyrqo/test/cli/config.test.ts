@@ -320,6 +320,9 @@ test('every option has a row in the docs table, with a description', async () =>
     'icon.prefix',
     'pwa.offline.cachePrefix',
     'app.navigation.prefetch',
+    'i18n.ai.provider.command',
+    'i18n.ai.provider.endpoint',
+    'i18n.ai.provider.tokenEnv',
   ])
     expect(names).toContain(`| \`${option}\``)
   expect(rows.filter((cells) => (cells.at(-1) ?? '').replaceAll('|', '').trim() === '')).toEqual([])

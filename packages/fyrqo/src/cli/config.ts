@@ -10,6 +10,7 @@ import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
 import { isCookieName } from '#config/http'
 import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
 import type { DataOptions } from '#data'
+import type { TranslationProvider, TranslationStore } from '#i18n'
 import type { JsonSchemaConverter, OpenApiOptions, SecurityScheme, WebhookSpec } from '#openapi'
 import type { Rules } from '#router'
 import { pathRules } from '#router/rules'
@@ -425,11 +426,13 @@ export interface FyrqoConfig {
   /** How many ports dev/preview try when the port is taken. */
   portAttempts?: number
   /**
-   * Several APIs in one repository (RFC 0031 §3), by name: each a start file that default-exports `defineService()`,
-   * with its port, host, TLS, runtime, route lists and environment. `fyrqo build` writes `dist/<name>/` for each,
+   * Named applications. Each inherits the root config and can set routes, CORS, plugins,
+   * localization, adapter and other app options inline or in an optional `defineService()` file. `fyrqo build` writes `dist/<name>/` for each,
    * `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service).
    */
   services?: Record<string, ServiceConfig>
+  /** Named app to select for dev, preview and build when no name is given. Use --all for the workspace. */
+  defaultService?: string
   /**
    * Services: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file
    * or folder). Types and shared code are fine. `'warn'` (default), `'error'` fails the build, `'off'` never checks.
@@ -474,8 +477,47 @@ export interface I18nConfig {
    * Fyrqo's own `/_fyrqo`: `['/files']`.
    */
   unlocalized?: string[]
-  detect?: ('url' | 'cookie' | 'header')[]
+  detect?: ('url' | 'cookie' | 'header' | 'country')[]
+  /** Per-tag display, direction, ICU, plural and search/social metadata. */
+  metadata?: Record<
+    string,
+    {
+      name?: string
+      dir?: 'ltr' | 'rtl'
+      script?: string
+      formatLocale?: string
+      pluralLocale?: string
+      og?: string
+      hreflang?: string
+    }
+  >
+  /** Browser language tag to configured locale, after an exact match. */
+  aliases?: Record<string, string>
+  /** Trusted host country to configured locale. Applies only with country in detect. */
+  countries?: Record<string, string>
+  /** Allow approximate matches across writing systems. */
+  crossScript?: boolean
+  /** First matching neutral path rule. Link and indexing rules do not change generation. */
+  pages?: Record<string, { locales?: string[]; index?: boolean; alternates?: boolean }>
+  /** Generate optional static-host worker source in the work directory. */
+  edge?: boolean
   cookie?: { name?: string; maxAge?: number } | false
+  /** Build-time declarations only. A provider runs exclusively during an explicit CLI drafting job. */
+  ai?: {
+    /** Only messages in these source globs can leave the project. */
+    include: readonly string[]
+    provider?:
+      | TranslationProvider
+      | { command: readonly [string, ...string[]] }
+      | { endpoint: string; tokenEnv?: string }
+    store?: TranslationStore
+    batch?: { maxMessages?: number; maxTokens?: number }
+    timeoutMs?: number
+    retries?: number
+    costPerMillion?: number
+    glossary?: Record<string, string | false>
+    instructions?: string
+  }
   /** Locales written by people, never machine-translated. */
   authored?: string[]
   /** The language each locale is translated from. */
@@ -494,6 +536,23 @@ export interface I18nConfig {
   dir?: string
   format?: 'po' | 'json'
   attributes?: string[]
+  /** Custom Elements Manifests with translatable attributes, by package path or file. */
+  manifests?: string[]
+  /** Explicit text fields in JSON, Markdown or a custom document format. */
+  content?: readonly {
+    include: string
+    fields: readonly string[]
+    extract?: (
+      source: string,
+      file: string,
+    ) => readonly {
+      field: string
+      text: string
+      line: number
+      context?: string
+      notes?: string[]
+    }[]
+  }[]
   scripts?: string[]
   translatePaths?: boolean
   switch?: 'swap' | 'reload'
@@ -517,8 +576,15 @@ export interface ResolvedI18n {
   domains: Record<string, string>
   queryParam: string
   unlocalized: string[]
-  detect: ('url' | 'cookie' | 'header')[]
+  detect: ('url' | 'cookie' | 'header' | 'country')[]
+  metadata: NonNullable<I18nConfig['metadata']>
+  aliases: Record<string, string>
+  countries: Record<string, string>
+  crossScript: boolean
+  pages: NonNullable<I18nConfig['pages']>
+  edge: boolean
   cookie: { name: string; maxAge: number } | false
+  ai?: NonNullable<I18nConfig['ai']>
   authored: string[]
   from: Record<string, string>
   sourceByPath: Record<string, string>
@@ -531,6 +597,8 @@ export interface ResolvedI18n {
   dir: string
   format: 'po' | 'json'
   attributes: string[]
+  manifests: string[]
+  content: NonNullable<I18nConfig['content']>
   scripts: string[]
   switch: 'swap' | 'reload'
   site?: string
@@ -576,6 +644,50 @@ export function resolveAssetsPrefix(value: string = d.ASSETS_PREFIX): string {
   return value
 }
 
+function checkLocaleOptions(i: I18nConfig) {
+  const invalid = (m: string): never => {
+    throw new Error(`[fyrqo] i18n: ${m}`)
+  }
+  const known = (code: string) => i.locales.includes(code) || invalid(`unknown locale ${code}`)
+  if (new Set(i.locales.map((l) => l.toLowerCase())).size !== i.locales.length)
+    invalid('locales are listed twice.')
+  if (i.cookie && i.cookie.name !== undefined && !isCookieName(i.cookie.name))
+    invalid('invalid cookie name')
+  for (const [code, meta] of Object.entries(i.metadata ?? {})) {
+    known(code)
+    if (meta.script && !/^[a-z]{4}$/i.test(meta.script)) invalid('script must have four letters')
+    if (meta.og && !/^[\w-]+$/.test(meta.og)) invalid('invalid og locale')
+    for (const value of [meta.hreflang, meta.formatLocale, meta.pluralLocale])
+      if (value) Intl.getCanonicalLocales(value)
+  }
+  for (const [tag, code] of Object.entries(i.aliases ?? {})) {
+    Intl.getCanonicalLocales(tag)
+    known(code)
+  }
+  for (const [country, code] of Object.entries(i.countries ?? {})) {
+    if (!/^[a-z]{2}$/i.test(country)) invalid('country keys need two letters')
+    known(code)
+  }
+  for (const [path, page] of Object.entries(i.pages ?? {})) {
+    if (!path.startsWith('/') || path.includes('?') || path.includes('#'))
+      invalid('pages match neutral paths beginning with /')
+    if (page.locales) {
+      if (!page.locales.length || page.locales.length !== new Set(page.locales).size)
+        invalid(`${path} needs a non-empty list of distinct locales`)
+      if (!page.locales.includes(i.source) && i.routing !== 'prefix' && i.routing !== 'domain')
+        invalid(`${path} needs the source locale for the unprefixed page`)
+      for (const code of page.locales) known(code)
+    }
+  }
+  for (const start of Object.keys(i.fallback ?? {})) {
+    const seen = new Set<string>()
+    for (let next: string | undefined = start; next; next = i.fallback?.[next]) {
+      if (seen.has(next)) invalid(`cyclic fallback for ${start}`)
+      seen.add(next)
+    }
+  }
+}
+
 /** `i18n`: every option resolved and checked, defaults from `defaults.ts`. */
 export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
   const fail = (m: string): never => {
@@ -589,12 +701,16 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
     }
     return code
   }
+  if (!i.source || !i.locales?.length) throw new Error('[fyrqo] i18n requires source and locales')
   tag(i.source, 'source')
   for (const l of i.locales) tag(l, 'locale')
   if (!i.locales.includes(i.source)) fail(`locales must include the source ("${i.source}").`)
   if (new Set(i.locales).size !== i.locales.length) fail('locales are listed twice.')
+  checkLocaleOptions(i)
   if (i.translatePaths) fail('translatePaths is not available yet (RFC 0007, phase 4).')
   const routing = i.routing ?? d.I18N_ROUTING
+  if (i.edge && !routing.startsWith('prefix'))
+    fail('edge requires prefix or prefix-except-source routing.')
   const domains = i.domains ?? {}
   if (routing === 'domain')
     for (const l of i.locales)
@@ -619,7 +735,18 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
     queryParam: i.queryParam ?? d.I18N_QUERY_PARAM,
     unlocalized: i.unlocalized ?? [],
     detect: i.detect ?? (d.I18N_DETECT as ResolvedI18n['detect']),
+    metadata: i.metadata ?? {},
+    aliases: Object.fromEntries(
+      Object.entries(i.aliases ?? {}).map(([key, v]) => [key.toLowerCase(), v]),
+    ),
+    countries: Object.fromEntries(
+      Object.entries(i.countries ?? {}).map(([key, v]) => [key.toUpperCase(), v]),
+    ),
+    crossScript: i.crossScript ?? d.I18N_CROSS_SCRIPT,
+    pages: i.pages ?? {},
+    edge: i.edge ?? d.I18N_EDGE,
     cookie,
+    ...(i.ai ? { ai: i.ai } : {}),
     authored: i.authored ?? [],
     from: i.from ?? {},
     sourceByPath: i.sourceByPath ?? {},
@@ -631,6 +758,8 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
     dir: join(root, i.dir ?? d.I18N_DIR),
     format: i.format ?? d.I18N_FORMAT,
     attributes: i.attributes ?? [],
+    manifests: i.manifests ?? [],
+    content: i.content ?? [],
     scripts: i.scripts ?? [],
     switch: i.switch ?? d.I18N_SWITCH,
     ...(i.site ? { site: i.site.replace(/\/$/, '') } : {}),
@@ -709,6 +838,7 @@ export interface ResolvedConfig {
   portAttempts: number
   /** `services` as written (each one's entry); `{}` without. */
   services: Record<string, ServiceConfig>
+  defaultService?: string
   isolation: Isolation
   dev: { servicePorts: boolean }
   /** Set when this config is one service's (`loadConfig(root, stage, overrides, name)`). */
@@ -721,9 +851,12 @@ export interface ConfigOverrides {
 }
 
 /** Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`. */
-export function defineConfig<const P extends readonly Plugin[] = readonly []>(
-  config: FyrqoConfig & { plugins?: P },
-): FyrqoConfig & { plugins?: P } {
+export function defineConfig<
+  const P extends readonly Plugin[] = readonly [],
+  const S extends Record<string, ServiceConfig> = Record<string, ServiceConfig>,
+>(
+  config: FyrqoConfig & { plugins?: P; services?: S },
+): FyrqoConfig & { plugins?: P; services?: S } {
   return config
 }
 
@@ -1214,7 +1347,11 @@ export async function loadConfig(
   service?: string,
 ): Promise<ResolvedConfig> {
   const written = await readConfigFile(root)
-  serviceNames(root, written.services)
+  const names = serviceNames(root, written.services)
+  if (written.defaultService !== undefined && !names.includes(written.defaultService))
+    throw new Error(
+      `[fyrqo] defaultService must name one of: ${names.join(', ') || '(no services configured)'}.`,
+    )
   // The workspace supplies defaults. Runtime overrides belong to the selected targets alone.
   if (service === undefined)
     return resolveConfig(
@@ -1226,11 +1363,17 @@ export async function loadConfig(
     )
   const resolved = resolveService(root, written, service)
   try {
-    const own = serviceConfig(root, written, resolved, await readServiceFile(resolved.entry))
+    const own = serviceConfig(
+      root,
+      written,
+      resolved,
+      resolved.entry ? await readServiceFile(resolved.entry) : {},
+    )
+    appChecks(own, `services.${service}`)
     return { ...(await resolveConfig(root, stage, overrides, own, written)), service: resolved }
   } catch (cause) {
     throw new Error(
-      `[fyrqo] Service ${service} (${resolved.entry}): ${cause instanceof Error ? cause.message : String(cause)}`,
+      `[fyrqo] Service ${service} (${resolved.entry ?? CONFIG_FILE}): ${cause instanceof Error ? cause.message : String(cause)}`,
       { cause },
     )
   }
@@ -1404,6 +1547,7 @@ async function resolveConfig(
     port: config.port ?? d.DEV_PORT,
     portAttempts: config.portAttempts ?? d.PORT_ATTEMPTS,
     services: written.services ?? {},
+    ...(written.defaultService ? { defaultService: written.defaultService } : {}),
     isolation: written.isolation ?? d.SERVICE_ISOLATION,
     dev: { servicePorts: written.dev?.servicePorts ?? d.DEV_SERVICE_PORTS },
   }

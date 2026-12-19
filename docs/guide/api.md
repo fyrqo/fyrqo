@@ -1869,6 +1869,7 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | Export | What it does |
 | --- | --- |
 | `background` | Runs a hook after the response has been sent, never delaying it. |
+| `bestFit` | The configured locale that best fits an `Accept-Language` header (`es-AR` → `es`), if any. |
 | `defer` | Returns a loader value that streams. |
 | `definePlugin` | Makes a plugin. |
 | `defineService` | Identity helper that types a service's start file; it keeps each plugin's own types, for `fyrqo sync`. |
@@ -1877,11 +1878,14 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `HttpError` | Throw from a loader, action or endpoint to respond with an HTTP error. |
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
 | `kvSessionStore` | A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id. |
+| `localePage` | Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools. |
+| `localeRedirect` | Create an edge handler once. |
 | `memoryCache` | An in-memory store holding up to `max` responses, least recently used dropped first. |
 | `memoryPubSub` | A `PubSub` within one process. |
 | `memorySessionStore` | Sessions in this process's memory, for tests and one-instance servers. |
 | `notFound` | Creates a 404 `HttpError` to throw. |
 | `redirect` | Creates a redirect `Response` to throw or return. |
+| `resolveLocale` | The request's locale and the path its routes are matched against. |
 | `revalidatePath` | Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next request renders it fresh. |
 | `revalidateTag` | Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so the next request renders it fresh. |
 | `runtime` | One function, two implementations. |
@@ -1897,6 +1901,14 @@ to `handleError`. An `after` hook run this way sees the response's status and he
 
 ```ts
 function background<A extends unknown[]>(hook: (...args: A) => unknown): (...args: A) => undefined
+```
+
+#### `bestFit`
+
+The configured locale that best fits an `Accept-Language` header (`es-AR` → `es`), if any.
+
+```ts
+function bestFit(header: string, codes: readonly string[], policy?: MatchOptions): string | undefined
 ```
 
 #### `defer`
@@ -1973,6 +1985,32 @@ A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id
 function kvSessionStore(kv: KvStore, prefix?: string): SessionStore
 ```
 
+#### `localePage`
+
+Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools.
+
+```ts
+function localePage(o: LocaleManifest, path: string, origin?: string, search?: string, protocol?: string): {
+    languages: {
+        code: string;
+        og: string;
+        hreflang: string;
+        href: string;
+    }[];
+    index: boolean;
+    alternates: boolean;
+    defaultHref: string | undefined;
+}
+```
+
+#### `localeRedirect`
+
+Create an edge handler once. An undefined result forwards the request to the static host.
+
+```ts
+function localeRedirect(manifest: LocaleManifest): (request: Request, country?: string) => Response | undefined
+```
+
 #### `memoryCache`
 
 An in-memory store holding up to `max` responses, least recently used dropped first.
@@ -2012,6 +2050,14 @@ Creates a redirect `Response` to throw or return.
 
 ```ts
 function redirect(location: string, status?: 301 | 302 | 303 | 307 | 308): Response
+```
+
+#### `resolveLocale`
+
+The request's locale and the path its routes are matched against.
+
+```ts
+function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleResolution
 ```
 
 #### `revalidatePath`
@@ -2118,6 +2164,9 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `HookRequestContext` | What hooks get. |
 | `Init` | `init` in `src/hooks.ts`. |
 | `KvStore` | JSON values, with an optional time to live in seconds. |
+| `LocaleManifest` | The build's portable language policy, free of message text and server config. |
+| `LocaleRequest` | The request, as resolution reads it. |
+| `LocaleResolution` |  |
 | `Platform` | What the host passes with each request. |
 | `Plugin` | A plugin. |
 | `PluginBuild` | A plugin's build steps (`fyrqo build`, and `fyrqo dev`'s builds). |
@@ -2131,6 +2180,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `Prerender` | `export const prerender`. |
 | `PubSub` | A topic-based broker. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
+| `ResolveOptions` | What resolution needs from the `i18n` options. |
 | `Revalidate` | `export const revalidate`. |
 | `RevalidateOptions` | `export const revalidate` as an object. |
 | `RouteDocs` | `export const docs` in a route file (it covers that file's operations) or a layout (it covers every endpoint below it, and describes its group). |
@@ -2437,6 +2487,40 @@ JSON values, with an optional time to live in seconds.
 | `set` | `(key: string, value: unknown, options?: { ttl?: number; }): Promise<void>` | Stores `value` as JSON; it expires after `ttl` seconds when given. A value that isn't JSON rejects. |
 | `delete` | `(key: string): Promise<void>` | Removes `key`; a key that isn't there is no error. |
 
+#### `LocaleManifest`
+
+The build's portable language policy, free of message text and server config.
+
+```ts
+type LocaleManifest = Omit<I18nOptions, 'catalogs' | 'script' | 'head'> & {
+    /** Included page patterns only. Endpoints are handled by the origin. */
+    routes?: readonly string[];
+}
+```
+
+#### `LocaleRequest`
+
+The request, as resolution reads it.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `url` | `string` |  |
+| `cookie?` | `string \| null` |  |
+| `acceptLanguage?` | `string \| null` |  |
+| `userAgent?` | `string \| null` |  |
+| `country?` | `string \| null` | Trusted host metadata, never a raw request header. |
+
+#### `LocaleResolution`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `locale` | `string` |  |
+| `path` | `string` | The path routes are matched against: the locale prefix removed. |
+| `redirect?` | `string` | Where a page request goes instead (root-relative), with `status`. |
+| `status?` | `number` |  |
+| `notFound?` | `boolean` | A locale prefix that is not configured (`/es-xx/…`): 404, so it is not duplicate content. |
+| `vary?` | `string[]` | Request headers the answer depends on (`Vary`). |
+
 #### `Platform`
 
 What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
@@ -2584,6 +2668,28 @@ What loaders, actions and endpoints receive. Name the route to type `params` and
 ```ts
 type RequestContext<R = Params> = OwnContext<R> & PluginValues
 ```
+
+#### `ResolveOptions`
+
+What resolution needs from the `i18n` options.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `source` | `string` |  |
+| `locales` | `readonly { code: string; }[]` |  |
+| `routing` | `I18nRouting` |  |
+| `domains?` | `Record<string, string>` |  |
+| `queryParam` | `string` |  |
+| `unlocalized?` | `readonly string[]` | Path prefixes links never localize (the app's API folders, found by the build). |
+| `detect` | `readonly ('url' \| 'cookie' \| 'header' \| 'country')[]` |  |
+| `aliases?` | `Record<string, string>` |  |
+| `countries?` | `Record<string, string>` |  |
+| `scripts?` | `Record<string, string>` |  |
+| `crossScript?` | `boolean` |  |
+| `pages?` | `readonly I18nPage[]` |  |
+| `cookie` | `I18nCookie \| false` |  |
+| `crawlers?` | `readonly string[]` | User agents never redirected by `Accept-Language` (lowercase substrings). Default: `I18N_CRAWLERS`. |
+| `redirectStatus?` | `number` | Status of the redirect to the detected locale. Default 302. |
 
 #### `Revalidate`
 
@@ -3116,10 +3222,12 @@ function checkAdapter(adapter: Adapter | undefined, runtime: Runtime): void
 Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`.
 
 ```ts
-function defineConfig<const P extends readonly Plugin[] = readonly []>(config: FyrqoConfig & {
+function defineConfig<const P extends readonly Plugin[] = readonly [], const S extends Record<string, ServiceConfig> = Record<string, ServiceConfig>>(config: FyrqoConfig & {
     plugins?: P;
+    services?: S;
 }): FyrqoConfig & {
     plugins?: P;
+    services?: S;
 }
 ```
 
@@ -3210,7 +3318,7 @@ function underAssets(assetsPrefix: string, url: string): string
 | `RustOptions` | Building the Rust runtime. |
 | `ServerOnlyConfig` |  |
 | `ServerOptions` | The production server (`@fyrqo/serve` on Bun, Node and Deno; `fyrqo-server` in Rust). |
-| `ServiceConfig` | One entry of `services` in the config. |
+| `ServiceConfig` | A named app. |
 | `ServiceOptions` | A service's start file (`defineService({ … })`). |
 
 #### `Adapter`
@@ -3394,7 +3502,8 @@ A running dev platform (see `Adapter.devPlatform`).
 | `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 6 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
 | `port?` | `number` | Dev server port; preview uses the next one. Taken ports fall through to the next free one. |
 | `portAttempts?` | `number` | How many ports dev/preview try when the port is taken. |
-| `services?` | `Record<string, ServiceConfig>` | Several APIs in one repository (RFC 0031 §3), by name: each a start file that default-exports `defineService()`, with its port, host, TLS, runtime, route lists and environment. `fyrqo build` writes `dist/<name>/` for each, `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service). |
+| `services?` | `Record<string, ServiceConfig>` | Named applications. Each inherits the root config and can set routes, CORS, plugins, localization, adapter and other app options inline or in an optional `defineService()` file. `fyrqo build` writes `dist/<name>/` for each, `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service). |
+| `defaultService?` | `string` | Named app to select for dev, preview and build when no name is given. Use --all for the workspace. |
 | `isolation?` | `Isolation` | Services: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file or folder). Types and shared code are fine. `'warn'` (default), `'error'` fails the build, `'off'` never checks. |
 | `dev?` | `{ /** Each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */ servicePorts?: boolean; }` | `fyrqo dev` with `services`. |
 
@@ -3410,8 +3519,15 @@ A running dev platform (see `Adapter.devPlatform`).
 | `domains?` | `Record<string, string>` | `domain` routing: host → locale. |
 | `queryParam?` | `string` |  |
 | `unlocalized?` | `string[]` | Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and Fyrqo's own `/_fyrqo`: `['/files']`. |
-| `detect?` | `('url' \| 'cookie' \| 'header')[]` |  |
+| `detect?` | `('url' \| 'cookie' \| 'header' \| 'country')[]` |  |
+| `metadata?` | `Record<string, { name?: string; dir?: 'ltr' \| 'rtl'; script?: string; formatLocale?: string; pluralLocale?: string; og?: string; hreflang?: string; }>` | Per-tag display, direction, ICU, plural and search/social metadata. |
+| `aliases?` | `Record<string, string>` | Browser language tag to configured locale, after an exact match. |
+| `countries?` | `Record<string, string>` | Trusted host country to configured locale. Applies only with country in detect. |
+| `crossScript?` | `boolean` | Allow approximate matches across writing systems. |
+| `pages?` | `Record<string, { locales?: string[]; index?: boolean; alternates?: boolean; }>` | First matching neutral path rule. Link and indexing rules do not change generation. |
+| `edge?` | `boolean` | Generate optional static-host worker source in the work directory. |
 | `cookie?` | `{ name?: string; maxAge?: number; } \| false` |  |
+| `ai?` | `{ /** Only messages in these source globs can leave the project. */ include: readonly string[]; provider?: TranslationProvider \| { command: readonly [string, ...string[]]; } \| { endpoint: string; tokenEnv?: string; }; store?: TranslationStore; batch?: { maxMessages?: number; maxTokens?: number; }; timeoutMs?: number; retries?: number; costPerMillion?: number; glossary?: Record<string, string \| false>; instructions?: string; }` | Build-time declarations only. A provider runs exclusively during an explicit CLI drafting job. |
 | `authored?` | `string[]` | Locales written by people, never machine-translated. |
 | `from?` | `Record<string, string>` | The language each locale is translated from. |
 | `sourceByPath?` | `Record<string, string>` | Glob → source language, for code written in another language. |
@@ -3423,6 +3539,8 @@ A running dev platform (see `Adapter.devPlatform`).
 | `dir?` | `string` |  |
 | `format?` | `'po' \| 'json'` |  |
 | `attributes?` | `string[]` |  |
+| `manifests?` | `string[]` | Custom Elements Manifests with translatable attributes, by package path or file. |
+| `content?` | `readonly { include: string; fields: readonly string[]; extract?: (source: string, file: string) => readonly { field: string; text: string; line: number; context?: string; notes?: string[]; }[]; }[]` | Explicit text fields in JSON, Markdown or a custom document format. |
 | `scripts?` | `string[]` |  |
 | `translatePaths?` | `boolean` |  |
 | `switch?` | `'swap' \| 'reload'` |  |
@@ -3506,6 +3624,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `port` | `number` |  |
 | `portAttempts` | `number` |  |
 | `services` | `Record<string, ServiceConfig>` | `services` as written (each one's entry); `{}` without. |
+| `defaultService?` | `string` |  |
 | `isolation` | `Isolation` |  |
 | `dev` | `{ servicePorts: boolean; }` |  |
 | `service?` | `ResolvedService` | Set when this config is one service's (`loadConfig(root, stage, overrides, name)`). |
@@ -3522,8 +3641,15 @@ type Isolation = 'error' | 'warn' | 'off'
 | `domains` | `Record<string, string>` |  |
 | `queryParam` | `string` |  |
 | `unlocalized` | `string[]` |  |
-| `detect` | `('url' \| 'cookie' \| 'header')[]` |  |
+| `detect` | `('url' \| 'cookie' \| 'header' \| 'country')[]` |  |
+| `metadata` | `NonNullable<I18nConfig['metadata']>` |  |
+| `aliases` | `Record<string, string>` |  |
+| `countries` | `Record<string, string>` |  |
+| `crossScript` | `boolean` |  |
+| `pages` | `NonNullable<I18nConfig['pages']>` |  |
+| `edge` | `boolean` |  |
 | `cookie` | `{ name: string; maxAge: number; } \| false` |  |
+| `ai?` | `NonNullable<I18nConfig['ai']>` |  |
 | `authored` | `string[]` |  |
 | `from` | `Record<string, string>` |  |
 | `sourceByPath` | `Record<string, string>` |  |
@@ -3535,6 +3661,8 @@ type Isolation = 'error' | 'warn' | 'off'
 | `dir` | `string` | Absolute. |
 | `format` | `'po' \| 'json'` |  |
 | `attributes` | `string[]` |  |
+| `manifests` | `string[]` |  |
+| `content` | `NonNullable<I18nConfig['content']>` |  |
 | `scripts` | `string[]` |  |
 | `switch` | `'swap' \| 'reload'` |  |
 | `site?` | `string` |  |
@@ -3591,17 +3719,17 @@ type ServerOptions = Omit<ServeOptions, 'static' | 'env' | 'logs' | 'requiredEnv
 
 #### `ServiceConfig`
 
-One entry of `services` in the config: the start file, and what the deployment decides.
+A named app. Inherits the root options and can run directly from the shared source tree.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `entry` | `string` | The start file, from the root (`services/billing/server.ts`): it default-exports `defineService()`. |
+| `entry?` | `string` | Optional start file, from the root. Its folder becomes the source directory. |
+| `i18n?` | `Partial<I18nConfig> \| false` | Override inherited localization settings or disable localization for this target. |
 | `port?` | `number` | The production server's port. `--port` and `PORT` win at deploy time. |
 | `host?` | `string` | The production server's interface. `--host` and `HOST` win at deploy time. |
 | `tls?` | `ServerOptions['tls']` | HTTPS, as `server.tls` takes it. |
 | `runtime?` | `Runtime` | `ts` or `rust`. `--runtime` and `FYRQO_RUNTIME` win. |
 | `routes?` | `RouteLists` | Which of its routes the service serves, as `backend.routes`; `--include` / `--exclude` narrow it at deploy time. |
-| `env?` | `EnvConfig` | The variables it reads and needs, as `env` (RFC 0015): set, it replaces the app's per key. |
 | `hosts?` | `string[]` | `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. |
 | `isolation?` | `Isolation` | This service's isolation check, over the config's `isolation`. |
 
@@ -5728,14 +5856,37 @@ Translation and localized routes. See [Internationalization](/docs/i18n).
 
 | Export | What it does |
 | --- | --- |
+| `clearLocale` | Clear the locale cookie so the next neutral request uses automatic detection. |
+| `formatLocale` | Locale to pass to Intl formatters with the current language's optional override. |
 | `l` | A link in the current locale, or in `target` (`<a hreflang>`). |
 | `locale` | The current locale. |
+| `localeRoute` | The locale-neutral pathname (id) and the same path with search and fragment for a link. |
 | `locales` | Every locale with its own name, in config order. |
 | `m` | A message as children, in the current locale (compiled; not written by hand). |
+| `message` | Declare a literal in static data. |
+| `navigateLocale` | Navigate without persisting a choice. |
 | `plural` | The form for `n`, with `#` replaced by it. |
+| `rememberLocale` | Remember an explicit choice, including the current locale, without navigating. |
+| `resolveMessage` | Resolve in the current render scope, or independently against one exported catalog. |
 | `select` | A choice by value (`select(gender, { female. |
 | `setLocale` | Switches to `code` without a reload. |
 | `t` | A message as a string (attributes, string literals), in the current locale (compiled). |
+
+#### `clearLocale`
+
+Clear the locale cookie so the next neutral request uses automatic detection.
+
+```ts
+function clearLocale(): void
+```
+
+#### `formatLocale`
+
+Locale to pass to Intl formatters with the current language's optional override.
+
+```ts
+function formatLocale(code?: string): string
+```
 
 #### `l`
 
@@ -5751,6 +5902,17 @@ The current locale: the request's on the server, a signal in the browser.
 
 ```ts
 function locale(): string
+```
+
+#### `localeRoute`
+
+The locale-neutral pathname (id) and the same path with search and fragment for a link.
+
+```ts
+function localeRoute(href: string): {
+    id: string;
+    path: string;
+}
 ```
 
 #### `locales`
@@ -5769,6 +5931,22 @@ A message as children, in the current locale (compiled; not written by hand).
 function m(id: number, src: string, slots?: Record<string, unknown>, tags?: Tag[]): unknown[]
 ```
 
+#### `message`
+
+Declare a literal in static data. Call `resolveMessage` while rendering or with an explicit catalog.
+
+```ts
+function message(text: string, context?: string): DeferredMessage
+```
+
+#### `navigateLocale`
+
+Navigate without persisting a choice. With URL-less routing the cookie selects the response.
+
+```ts
+function navigateLocale(code: string): Promise<void>
+```
+
 #### `plural`
 
 The form for `n`, with `#` replaced by it: `plural(count, { one: '# item', other: '# items' })`.
@@ -5779,6 +5957,22 @@ function plural(n: number, forms: {
     [category: string]: string | undefined;
     other: string;
 }, id?: number, lang?: string): string
+```
+
+#### `rememberLocale`
+
+Remember an explicit choice, including the current locale, without navigating.
+
+```ts
+function rememberLocale(code: string): void
+```
+
+#### `resolveMessage`
+
+Resolve in the current render scope, or independently against one exported catalog.
+
+```ts
+function resolveMessage(value: DeferredMessage, catalog?: MessageCatalog): string
 ```
 
 #### `select`
@@ -5814,17 +6008,29 @@ function t(id: number, src: string, slots?: Record<string, unknown>): string
 
 | Type | What it is |
 | --- | --- |
+| `DeferredMessage` | Plain static data. |
 | `Entry` | A translation. |
 | `I18nConfig` | What the build defines in server and client bundles. |
 | `I18nState` | The request's locale, in the render scope (set by the server for each request). |
 | `LocaleInfo` | A locale and its own name (`Español`), for language pickers. |
+| `MessageCatalog` | A per-locale dictionary from `fyrqo i18n export --locale <code>` for offline indexing. |
 | `SwapHooks` | What the client router (or the swap) calls around a page swap. |
 | `Tag` | A message's tag. |
 | `TranslationBatch` | A batch for one locale, translated from `from` (the source, or the locale's `from`). |
-| `TranslationProvider` | A provider. |
+| `TranslationProvider` | Function provider for an explicit CLI job. |
 | `TranslationRequest` | One message to translate, with the context a model is given. |
 | `TranslationResult` | What a provider returns. |
-| `TranslationStore` | Where translations made at runtime are kept until `fyrqo i18n pull` merges them (`ctx.kv` by default). |
+| `TranslationStore` | Optional staging store for `fyrqo i18n pull`. |
+
+#### `DeferredMessage`
+
+Plain static data. The compiler supplies the compact id, never a request's translation.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `key` | `string` |  |
+| `source` | `string` |  |
+| `id?` | `number` |  |
 
 #### `Entry`
 
@@ -5845,7 +6051,7 @@ What the build defines in server and client bundles: the `i18n` options the runt
 | `routing` | `I18nRouting` |  |
 | `domains` | `Record<string, string>` |  |
 | `queryParam` | `string` |  |
-| `detect` | `('url' \| 'cookie' \| 'header')[]` |  |
+| `detect` | `('url' \| 'cookie' \| 'header' \| 'country')[]` |  |
 | `cookie` | `I18nCookie \| false` |  |
 | `switch` | `'swap' \| 'reload'` |  |
 | `unlocalized` | `string[]` | Path prefixes links never localize (the app's API folders). |
@@ -5870,6 +6076,18 @@ A locale and its own name (`Español`), for language pickers.
 | `code` | `string` |  |
 | `name` | `string` |  |
 | `dir` | `'ltr' \| 'rtl'` |  |
+| `script?` | `string` |  |
+| `formatLocale?` | `string` |  |
+| `pluralLocale?` | `string` |  |
+
+#### `MessageCatalog`
+
+A per-locale dictionary from `fyrqo i18n export --locale <code>` for offline indexing.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `locale` | `string` |  |
+| `messages` | `Readonly<Record<string, Entry>>` |  |
 
 #### `SwapHooks`
 
@@ -5897,12 +6115,13 @@ A batch for one locale, translated from `from` (the source, or the locale's `fro
 | `locale` | `string` |  |
 | `from` | `string` |  |
 | `messages` | `TranslationRequest[]` |  |
-| `glossary?` | `Record<string, string \| false>` | `glossary.json` and `instructions.md`, when present. |
+| `categories?` | `string[]` | CLDR order required for plural results. |
+| `glossary?` | `Record<string, string \| false>` | Project glossary and instructions, when configured. |
 | `instructions?` | `string` |  |
 
 #### `TranslationProvider`
 
-A provider: `openai-compatible`, `gemini`, `anthropic`, `command`, or a function in the config.
+Function provider for an explicit CLI job. The command and HTTPS adapters use the same batch format.
 
 ```ts
 type TranslationProvider = (batch: TranslationBatch, ctx: {
@@ -5920,7 +6139,7 @@ One message to translate, with the context a model is given.
 | `id` | `string` |  |
 | `plural?` | `string` | `msgid_plural`, for plurals. |
 | `notes` | `string[]` | Translator notes (`#.`) and the element it is rendered in (`button`, `h1`, `alt`). |
-| `references` | `string[]` | `file:line` references. |
+| `references` | `string[]` | Empty in provider requests. Source locations stay in the local review report. |
 
 #### `TranslationResult`
 
@@ -5929,11 +6148,11 @@ What a provider returns: one translation per message, plural forms by CLDR categ
 | Member | Type | What it is |
 | --- | --- | --- |
 | `translations` | `(string \| string[] \| null)[]` |  |
-| `usage?` | `{ input: number; output: number; }` | Tokens the provider reported, for the usage ledger. |
+| `usage?` | `{ input: number; output: number; }` | Optional provider-reported token counts. The CLI limits batches by estimate. |
 
 #### `TranslationStore`
 
-Where translations made at runtime are kept until `fyrqo i18n pull` merges them (`ctx.kv` by default).
+Optional staging store for `fyrqo i18n pull`. No automatic runtime translation runs.
 
 | Member | Type | What it is |
 | --- | --- | --- |

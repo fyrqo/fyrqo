@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { indexingReport } from '#adapters/utils/report'
 import type { I18nOptions } from '#spec'
 import { prefixRoot, sitemap, staticPages } from '../../src/i18n/static.ts'
 
@@ -56,4 +57,25 @@ describe('static output', () => {
       'es/about.html',
     ])
   })
+})
+
+test('a sitemap omits noindex variants, honours page rules and retains explicit link exclusions only on links', () => {
+  const o: I18nOptions = {
+    ...options('prefix', 'https://acme.dev'),
+    unlocalized: ['/guide'],
+    pages: [
+      { path: '/admin/**', index: false },
+      { path: '/guide', alternates: false, locales: ['es'] },
+    ],
+  }
+  const { report, excluded } = indexingReport(o)
+  report?.rendered('/es/news/', true, '<head><meta content="follow, NOINDEX" name="robots"></head>')
+  report?.rendered('/en/news', true, '<head><script>const ignored="noindex"</script></head>')
+  const map = sitemap(o, ['/admin/home', '/guide', '/news'], excluded)
+  expect(map).not.toContain('/admin')
+  expect(map).not.toContain('/es/news')
+  expect(map).toContain('/en/news')
+  expect(map).toContain('<loc>https://acme.dev/es/guide</loc></url>')
+  expect(map).not.toContain('/en/guide')
+  expect(staticPages(o, '/guide')).toEqual([{ url: '/es/guide', file: 'es/guide.html' }])
 })

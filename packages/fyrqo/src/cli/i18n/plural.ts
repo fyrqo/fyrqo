@@ -124,7 +124,15 @@ const span = (x: string, a: number, b: number): string =>
  * a few exact values, on `n % 100` (which covers `n % 10`) and, in some languages, on millions,
  * so the expression is: exact values, then millions, then ranges of `n % 100`.
  */
-export function pluralRule(locale: string): { categories: string[]; expr: string } {
+export function pluralRule(locale: string) {
+  const cached = ruleCache.get(locale)
+  if (cached) return cached
+  const rule = buildRule(locale)
+  ruleCache.set(locale, rule)
+  return rule
+}
+const ruleCache = new Map<string, ReturnType<typeof buildRule>>()
+function buildRule(locale: string): { categories: string[]; expr: string } {
   const categories = pluralCategories(locale)
   if (categories.length === 1) return { categories, expr: '0' }
   const rules = new Intl.PluralRules(locale)

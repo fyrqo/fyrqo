@@ -6,6 +6,7 @@
 
 import { readCookie } from '#config/http'
 import { escapeMessage, unescapeMessage } from '#config/text'
+import { localePage } from '#i18n/resolve'
 import type * as Spec from '#spec'
 import { escapeHtml } from './runtime.ts'
 
@@ -18,6 +19,7 @@ export interface I18nRuntime {
       cookie?: string | null
       acceptLanguage?: string | null
       userAgent?: string | null
+      country?: string | null
     },
   ): {
     locale: string
@@ -64,27 +66,22 @@ export function htmlLang(o: Spec.I18nOptions, locale: string): string {
  */
 export function seoTags(
   o: Spec.I18nOptions,
-  rt: I18nRuntime,
   page: { locale: string; path: string; search: string; origin: string | null; protocol: string },
   hasCanonical: boolean,
 ): string {
-  const links = rt.linkOptions(o) as never
-  const base = o.site?.replace(/\/$/, '') ?? page.origin ?? ''
-  const params = new URLSearchParams(page.search)
-  if (o.routing === 'query') params.delete(o.queryParam)
-  const query = params.size > 0 ? `?${params}` : ''
-  const href = (code: string): string => {
-    const local = rt.localizeHref(links, page.path + query, code, page.locale, page.protocol)
-    return /^https?:/.test(local) ? local : base + local
+  const policy = localePage(o, page.path, page.origin ?? '', page.search, page.protocol)
+  const alternatives = policy.alternates ? policy.languages : []
+  let h = policy.index ? '' : '<meta name="robots" content="noindex">'
+  for (const l of alternatives)
+    h += `<link rel="alternate" hreflang="${escapeHtml(l.hreflang)}" href="${escapeHtml(l.href)}">`
+  if (policy.alternates && policy.defaultHref)
+    h += `<link rel="alternate" hreflang="x-default" href="${escapeHtml(policy.defaultHref)}">`
+  const own = policy.languages.find((l) => l.code === page.locale)
+  if (own) {
+    if (!hasCanonical) h += `<link rel="canonical" href="${escapeHtml(own.href)}">`
+    h += `<meta property="og:locale" content="${escapeHtml(own.og)}">`
   }
-  let h = ''
-  for (const l of o.locales)
-    h += `<link rel="alternate" hreflang="${escapeHtml(l.code)}" href="${escapeHtml(href(l.code))}">`
-  h += `<link rel="alternate" hreflang="x-default" href="${escapeHtml(href(o.source))}">`
-  if (!hasCanonical) h += `<link rel="canonical" href="${escapeHtml(href(page.locale))}">`
-  const own = o.locales.find((l) => l.code === page.locale)
-  if (own) h += `<meta property="og:locale" content="${escapeHtml(own.og)}">`
-  for (const l of o.locales)
+  for (const l of alternatives)
     if (l.code !== page.locale)
       h += `<meta property="og:locale:alternate" content="${escapeHtml(l.og)}">`
   return h

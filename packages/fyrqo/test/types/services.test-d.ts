@@ -51,14 +51,28 @@ const entry: ServiceConfig = {
   hosts: ['billing.localhost'],
   isolation: 'error',
 }
-expectTypeOf<ServiceConfig['entry']>().toEqualTypeOf<string>()
+expectTypeOf<ServiceConfig['entry']>().toEqualTypeOf<string | undefined>()
 expectTypeOf<ServiceConfig['isolation']>().toEqualTypeOf<Isolation | undefined>()
 expectTypeOf<Isolation>().toEqualTypeOf<'error' | 'warn' | 'off'>()
 expectTypeOf(
   defineConfig({ services: { billing: entry }, isolation: 'warn', dev: { servicePorts: true } }),
 ).toExtend<FyrqoConfig>()
-// @ts-expect-error a service needs its start file
-defineConfig({ services: { billing: { port: 3001 } } })
+expectTypeOf(
+  defineConfig({
+    services: {
+      billing: {
+        port: 3001,
+        routes: { include: ['/api'] },
+        backend: { cors: false },
+        plugins: [{ name: 'billing' }],
+        i18n: false,
+      },
+    },
+  }),
+).toExtend<FyrqoConfig>()
+// @ts-expect-error outputs belong to the workspace
+const misplaced: ServiceConfig = { outDir: '../oops' }
+void misplaced
 
 // `Services['billing']`, as `fyrqo sync` writes it: each endpoint's params and module.
 const getInvoice = route(

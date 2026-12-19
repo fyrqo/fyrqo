@@ -12,7 +12,7 @@ const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 
 function paths(example: string, route: string): string[] {
   if (route.endsWith('/+404.tsx')) return [route.replace('+404.tsx', 'missing')]
-  if (example === 'i18n') return ['', '/es', '/ar'].map((prefix) => prefix + route)
+  if (example === 'i18n') return ['', '/es', '/ar', '/fr'].map((prefix) => prefix + route)
   if (route === '/blog/[slug]') return posts.map((post) => `/blog/${post.slug}`)
   if (route === '/titles/[slug]') return ['/titles/a', '/titles/b']
   if (route === '/greet/[name]') return ['/greet/World']

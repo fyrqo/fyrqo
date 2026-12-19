@@ -20,3 +20,6 @@ export const FORWARDED_PREFIX_HEADER = 'x-forwarded-prefix'
  * closes, so no service outlives the command, even one killed with SIGKILL.
  */
 export const START_PARENT_ENV = 'FYRQO_START_PARENT'
+
+/** Concurrent service builds explicitly requested with --parallel, bounded by the selected count. */
+export const SERVICE_PARALLEL = 2

@@ -25,6 +25,7 @@ export {
 /** The keys of `AppOnly`, for the start file's check. */
 const APP_ONLY = new Set<string>([
   'services',
+  'defaultService',
   'isolation',
   'dev',
   'types',
@@ -66,8 +67,8 @@ function serviceFileSpec(): Spec {
 /** A service as the build has it: the config's entry, resolved. */
 export interface ResolvedService {
   name: string
-  /** The start file (absolute). */
-  entry: string
+  /** Optional start file (absolute). */
+  entry?: string
   /** The start file's folder (absolute): the service's `srcDir`. */
   dir: string
   hosts: string[]
@@ -87,8 +88,13 @@ export function serviceNames(root: string, services: FyrqoConfig['services']): s
       throw new Error(
         `[fyrqo] services: "${name}" is a folder and a URL segment: letters, digits, "-" and "_".`,
       )
-    const entry = services?.[name]?.entry ?? ''
-    if (!existsSync(resolve(root, entry)))
+    const entry = services?.[name]?.entry
+    if (entry === undefined) continue
+    if (services?.[name]?.srcDir !== undefined)
+      throw new Error(
+        `[fyrqo] services.${name}: set either entry or srcDir, the start file already sets the source folder.`,
+      )
+    if (!entry || !existsSync(resolve(root, entry)))
       throw new Error(`[fyrqo] services.${name}.entry: ${entry} does not exist.`)
   }
   return names
@@ -110,11 +116,11 @@ export function serviceEntry(config: FyrqoConfig, name: string): ServiceConfig {
 /** `services.<name>` and the start file, resolved. */
 export function resolveService(root: string, config: FyrqoConfig, name: string): ResolvedService {
   const entry = serviceEntry(config, name)
-  const file = resolve(root, entry.entry)
+  const file = entry.entry ? resolve(root, entry.entry) : undefined
   return {
     name,
-    entry: file,
-    dir: dirname(file),
+    ...(file ? { entry: file } : {}),
+    dir: file ? dirname(file) : resolve(root, entry.srcDir ?? config.srcDir ?? d.SRC_DIR),
     hosts: entry.hosts ?? [],
     isolation: entry.isolation ?? config.isolation ?? d.SERVICE_ISOLATION,
     ...(entry.port === undefined ? {} : { port: entry.port }),
@@ -145,77 +151,117 @@ function inService(dir: string, value: string, strip = false): string {
   return rel === '' ? '.' : rel
 }
 
-/**
- * The config one service is built with: the app's, the start file's values over it (one level deep for option
- * groups, its plugins after the app's), the config entry's over both. Its sources are the start file's folder, its
- * output `dist/<name>`, its work folder `.fyrqo/services/<name>`.
- */
+/** Arrays and adapters are values. Ordinary option groups inherit sibling keys one level deep. */
+function overlay(base: FyrqoConfig, local: FyrqoConfig): FyrqoConfig {
+  const groups: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(local)) {
+    const before: unknown = Reflect.get(base, key)
+    if (key !== 'adapter' && isRecord(before) && isRecord(value))
+      groups[key] = { ...before, ...value }
+  }
+  return {
+    ...base,
+    ...local,
+    ...groups,
+    plugins: [...(base.plugins ?? []), ...(local.plugins ?? [])],
+  }
+}
+
+/** Root defaults, optional start file, named block. Every target has its own outputs. */
 export function serviceConfig(
   root: string,
   app: FyrqoConfig,
   service: ResolvedService,
   file: ServiceOptions,
 ): FyrqoConfig {
-  const entry = serviceEntry(app, service.name)
   const {
     services: _services,
+    defaultService: _default,
     isolation: _isolation,
     dev: _dev,
-    routesDir: _routesDir,
-    channelsDir: _channelsDir,
-    hooksFile: _hooksFile,
     ...base
   } = app
-  const { routes, hooks, channels, jobs, plugins, ...own } = file
-  const { dir: routesDir, ...routesOptions } =
-    typeof routes === 'string' ? { dir: routes } : (routes ?? {})
-  const srcDir = relative(root, service.dir) || '.'
-  const server = {
-    ...over(base.server, own.server),
-    ...(entry.port === undefined ? {} : { port: entry.port }),
-    ...(entry.host === undefined ? {} : { host: entry.host }),
-    ...(entry.tls === undefined ? {} : { tls: entry.tls }),
+  const {
+    entry: _entry,
+    hosts: _hosts,
+    isolation: _local,
+    port,
+    host,
+    tls,
+    runtime,
+    routes: filter,
+    i18n,
+    ...named
+  } = serviceEntry(app, service.name)
+  const { routes, hooks, channels, ...start } = file
+  const { dir, ...typed } = typeof routes === 'string' ? { dir: routes } : (routes ?? {})
+  const first = overlay(base, { ...start, routes: typed })
+  const config = overlay(first, named)
+  if (i18n === false) delete config.i18n
+  else if (i18n) {
+    const source = i18n.source ?? first.i18n?.source
+    const locales = i18n.locales ?? first.i18n?.locales
+    if (!source || !locales)
+      throw new Error('i18n requires source and locales on the app or at the root')
+    config.i18n = { ...first.i18n, ...i18n, source, locales }
   }
-  const crate = own.backend?.crate
-  const backend = {
-    ...over(base.backend, own.backend),
-    // Its crate is a folder of the service, as its routes are: from the start file.
-    ...(crate === undefined ? {} : { crate: relative(root, resolve(service.dir, crate)) || '.' }),
-    ...(entry.runtime === undefined ? {} : { runtime: entry.runtime }),
-    ...(entry.routes === undefined ? {} : { routes: entry.routes }),
+  // Two named apps sharing a source tree can publish different languages and routes.
+  // Never let a parallel merge obsolete a sibling's translations.
+  if (config.i18n && !service.entry && (!i18n || i18n.dir === undefined)) {
+    config.i18n = { ...config.i18n, dir: join(config.i18n.dir ?? d.I18N_DIR, service.name) }
   }
-  const env = over(over(base.env, own.env), entry.env)
-  const app_ = over(base.app, own.app)
-  const api = over(base.api, own.api)
-  const rules = over(base.rules, own.rules)
-  const headers = over(base.headers, own.headers)
-  const security = over(base.security, own.security)
-  const data = over(base.data, own.data)
-  const realtime = over(base.realtime, own.realtime)
-  const routesConfig = over(base.routes, routesOptions)
-  const jobsConfig = over(base.jobs, jobs)
+  if (filter && named.backend?.routes)
+    throw new Error('Set routes or backend.routes once per named app')
+  const lists = over(
+    over(base.backend?.routes, start.backend?.routes),
+    filter ?? named.backend?.routes,
+  )
+  const crate = start.backend?.crate
+  const shared = service.dir === resolve(root, base.srcDir ?? d.SRC_DIR)
   return {
-    ...base,
-    ...own,
-    plugins: [...(base.plugins ?? []), ...(plugins ?? [])],
-    server,
-    backend,
-    ...(env ? { env } : {}),
-    ...(app_ ? { app: app_ } : {}),
-    ...(api ? { api } : {}),
-    ...(rules ? { rules } : {}),
-    ...(headers ? { headers } : {}),
-    ...(security ? { security } : {}),
-    ...(data ? { data } : {}),
-    ...(realtime ? { realtime } : {}),
-    ...(routesConfig ? { routes: routesConfig } : {}),
-    ...(jobsConfig
-      ? { jobs: { ...jobsConfig, dir: inService(service.dir, jobs?.dir ?? d.JOBS_DIR) } }
+    ...config,
+    backend: {
+      ...config.backend,
+      ...(crate !== undefined && !named.backend?.crate
+        ? { crate: relative(root, resolve(service.dir, crate)) || '.' }
+        : {}),
+      ...(runtime ? { runtime } : {}),
+      ...(lists ? { routes: lists } : {}),
+    },
+    server: {
+      ...config.server,
+      ...(port === undefined ? {} : { port }),
+      ...(host === undefined ? {} : { host }),
+      ...(tls === undefined ? {} : { tls }),
+    },
+    srcDir: relative(root, service.dir) || '.',
+    routesDir: inService(
+      service.dir,
+      named.routesDir ?? dir ?? (shared ? base.routesDir : undefined) ?? d.ROUTES_DIR,
+    ),
+    hooksFile: inService(
+      service.dir,
+      named.hooksFile ?? hooks ?? (shared ? base.hooksFile : undefined) ?? d.HOOKS_FILE,
+      true,
+    ),
+    channelsDir: inService(
+      service.dir,
+      named.channelsDir ?? channels ?? (shared ? base.channelsDir : undefined) ?? d.CHANNELS_DIR,
+    ),
+    ...(config.jobs
+      ? {
+          jobs: {
+            ...config.jobs,
+            dir: inService(
+              service.dir,
+              named.jobs?.dir ??
+                file.jobs?.dir ??
+                (shared ? base.jobs?.dir : undefined) ??
+                d.JOBS_DIR,
+            ),
+          },
+        }
       : {}),
-    srcDir,
-    routesDir: inService(service.dir, routesDir ?? d.ROUTES_DIR),
-    hooksFile: inService(service.dir, hooks ?? d.HOOKS_FILE, true),
-    channelsDir: inService(service.dir, channels ?? d.CHANNELS_DIR),
     outDir: join(base.outDir ?? d.OUT_DIR, service.name),
     workDir: join(base.workDir ?? d.WORK_DIR, d.SERVICES_WORK_DIR, service.name),
   }
@@ -239,12 +285,68 @@ export const within = (dir: string, file: string): boolean => {
 
 /** The service that owns `file`, among `owners`, or `undefined` for shared code. */
 export function ownerOf(owners: readonly ServiceOwnership[], file: string): string | undefined {
-  let best: { name: string; depth: number } | undefined
+  let best: { name: string | undefined; depth: number } | undefined
   for (const o of owners) {
-    if (o.files.includes(file)) return o.name
-    for (const dir of o.dirs)
-      if (within(dir, file) && (!best || dir.length > best.depth))
-        best = { name: o.name, depth: dir.length }
+    const depth = o.files.includes(file)
+      ? Infinity
+      : o.dirs.reduce((max, dir) => (dir.length > max && within(dir, file) ? dir.length : max), -1)
+    if (depth < 0) continue
+    if (!best || depth > best.depth) best = { name: o.name, depth }
+    else if (depth === best.depth && best.name !== o.name) best.name = undefined
   }
   return best?.name
+}
+
+/** With no arguments, a configured default wins. CI and piped commands keep the workspace behavior. */
+export function chooseApps(
+  services: NonNullable<FyrqoConfig['services']>,
+  preferred: string | undefined,
+  ask: ((question: string) => string | null) | undefined = process.stdin.isTTY &&
+  process.stdout.isTTY &&
+  !process.env.CI
+    ? prompt
+    : undefined,
+): string[] | undefined {
+  if (preferred) return [preferred]
+  const names = Object.keys(services)
+  if (names.length < 2 || !ask) return []
+  const menu = names.map((name, i) => `  ${i + 1}. ${name}`).join('\n')
+  for (;;) {
+    const input = ask(`Choose an app\n${menu}\n  0. All apps\nName or number [1]`)
+    if (input === null) return undefined
+    const value = input.trim()
+    if (names.includes(value)) return [value]
+    if (value === '0' || value === '*') return []
+    const picked = names[value ? Number(value) - 1 : 0]
+    if (picked) return [picked]
+  }
+}
+
+/** Run at most `limit` app jobs. Let in-flight work settle before propagating a failure. */
+export async function runApps<T>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  if (!Number.isSafeInteger(limit) || limit < 1)
+    throw new Error('--parallel needs a positive whole number')
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++
+      const item = items[index]
+      if (item === undefined) continue
+      try {
+        await run(item, index)
+      } catch (error) {
+        next = items.length
+        throw error
+      }
+    }
+  }
+  if (limit === 1) return worker()
+  const results = await Promise.allSettled(
+    Array.from({ length: Math.min(items.length, limit) }, worker),
+  )
+  for (const r of results) if (r.status === 'rejected') throw r.reason
 }

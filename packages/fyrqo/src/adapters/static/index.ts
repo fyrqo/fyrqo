@@ -7,7 +7,7 @@ import {
   writeHeaders,
 } from '#adapters/utils'
 import { renderPath, STATIC_OUTPUT, staticFolder } from '#adapters/utils/paths'
-import { type RenderReport, renderNativeFiles } from '#adapters/utils/report'
+import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { PRERENDER_HEADER } from '#config/defaults'
 import type { TrailingSlash } from '#config/paths'
 import { prefixRoot, sitemap, staticPages } from '#i18n/static'
@@ -259,16 +259,22 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       // Before writing anything: a file two inputs (or an input and `public/`) would both write.
       checkOutputFiles(root ? [...all, root] : all, out)
       for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
-      await renderFiles(ctx, out, all, handler, origin)
+      const { report, excluded } = indexingReport(i18n, ctx.report)
+      await renderFiles(report ? { ...ctx, report } : ctx, out, all, handler, origin)
       if (ctx.previews) await ctx.previews(out, written)
       if (i18n) {
         if (root) {
           writeFileSync(join(out, root.file), root.html)
+          ctx.log(
+            'i18n: / uses a fixed locale on a static host. Use the locale manifest at the edge for visitor detection.',
+          )
           ctx.report?.rendered('/', true, root.html)
         }
         // Route paths, not files: domain pages have absolute URLs and host folders.
         const paths = jobs.filter((j) => j.isPage).map((j) => j.path)
-        const map = existsSync(join(out, 'sitemap.xml')) ? undefined : sitemap(i18n, paths)
+        const map = existsSync(join(out, 'sitemap.xml'))
+          ? undefined
+          : sitemap(i18n, paths, excluded)
         if (map) writeFileSync(join(out, 'sitemap.xml'), map)
       }
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.

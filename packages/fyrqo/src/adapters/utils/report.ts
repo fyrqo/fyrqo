@@ -1,5 +1,8 @@
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { resolveLocale } from '#i18n/resolve'
+import { indexKey } from '#i18n/static'
+import type { I18nOptions } from '#spec'
 import { type NativeRenderJob, renderNative } from './index.ts'
 
 export interface RenderReport {
@@ -36,4 +39,36 @@ export async function renderNativeFiles(
         job.pattern,
       )
     }
+}
+
+/** Record robots exclusions while rendering. No second file pass or extra parsing on ordinary sites. */
+export function indexingReport(i: I18nOptions | undefined, base?: RenderReport) {
+  const excluded = new Set<string>()
+  if (!i?.site || i.routing === 'none') return { report: base, excluded }
+  const decoder = new TextDecoder()
+  const report: RenderReport = {
+    detail: true,
+    rendered(path, page, body, seed, pattern) {
+      base?.rendered(path, page, body, seed, pattern)
+      if (!page || seed || typeof body === 'number') return
+      const html = typeof body === 'string' ? body : decoder.decode(body)
+      const end = html.indexOf('</head>')
+      const head = end < 0 ? html : html.slice(0, end)
+      if (!/\b(?:noindex|none)\b/i.test(head)) return
+      new HTMLRewriter()
+        .on('meta', {
+          element(el) {
+            if (
+              el.getAttribute('name')?.toLowerCase() !== 'robots' ||
+              !/(?:^|[\s,])(?:noindex|none)(?:$|[\s,])/i.test(el.getAttribute('content') ?? '')
+            )
+              return
+            const loc = resolveLocale(i, { url: new URL(path, 'https://build.invalid').href })
+            excluded.add(indexKey(loc.locale, loc.path))
+          },
+        })
+        .transform(head)
+    },
+  }
+  return { report, excluded }
 }

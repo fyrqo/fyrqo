@@ -6,7 +6,7 @@ import {
   NAV_PREFETCH_MAX_ENTRIES,
   NAV_PREFETCH_TTL,
   NAV_STEP_TIMEOUT,
-} from '../../src/config/defaults.ts'
+} from '#config/defaults-navigation'
 import {
   afterNavigate,
   beforeNavigate,

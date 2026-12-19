@@ -12,6 +12,7 @@ import {
   importClosure,
   localeInfo,
   localeTypes,
+  localeWarnings,
   preferenceScript,
   readCatalog,
   runtimeConfig,
@@ -19,8 +20,9 @@ import {
   syncCatalogs,
   writeIslandChunks,
 } from '../../src/cli/i18n/index.ts'
+import { writeLocaleManifest } from '../../src/cli/i18n/manifest.ts'
 import type { PoFile } from '../../src/cli/i18n/po.ts'
-import { resolveLocale } from '../../src/i18n/resolve.ts'
+import { bestFit, localePage, localeRedirect, resolveLocale } from '../../src/i18n/resolve.ts'
 
 const dirs: string[] = []
 afterAll(() => {
@@ -51,10 +53,18 @@ function app(i: Partial<I18nConfig> = {}): { config: ResolvedConfig; root: strin
   writeFileSync(join(root, 'src', 'routes', '+page.tsx'), PAGE)
   writeFileSync(join(root, 'src', 'components', 'Counter.tsx'), COUNTER)
   writeFileSync(join(root, 'src', 'components', 'label.ts'), `export const label = 'x'\n`)
-  // Neither parses nor is extracted: the bundler reports it.
-  writeFileSync(join(root, 'src', 'routes', 'broken.tsx'), 'export default () => <p>\n')
   const i18n = resolveI18n(root, { source: 'en', locales: ['en', 'es'], ...i })
-  return { root, config: { root, srcDir: join(root, 'src'), i18n } as unknown as ResolvedConfig }
+  return {
+    root,
+    config: {
+      root,
+      srcDir: join(root, 'src'),
+      routesDir: join(root, 'src/routes'),
+      backend: {},
+      api: {},
+      i18n,
+    } as unknown as ResolvedConfig,
+  }
 }
 
 const run = async (config: ResolvedConfig, ...args: string[]): Promise<string[]> => {
@@ -96,20 +106,31 @@ describe('fyrqo i18n', () => {
     await run(config, 'extract')
     translate(root)
     const status = await run(config, 'status')
-    expect(status[1]).toMatch(/^es\s+80%\s+3\s+1\s+1\s+0$/)
-    expect(status[2]).toContain('broken [es] src/routes/+page.tsx:5 "Hello, {name}!"')
-    await expect(run(config, 'check')).rejects.toThrow('i18n check failed: es: 1 broken')
+    expect(status[1]).toMatch(/^es\s+60%\s+5\s+5\s+2\s+1\s+1\s+1\s+0\s+2$/)
+    expect(status.join('\n')).toContain('[es] / src/routes/+page.tsx:5 "Hello, {name}!"')
+    await expect(run(config, 'check')).rejects.toThrow(
+      'i18n check failed: es 60% < 100%, es: 1 broken',
+    )
     await expect(run(config, 'check', '--min', '70', '--no-ai', '--no-fuzzy')).rejects.toThrow(
       'i18n check failed: es 60% < 70%, es: 1 broken',
     )
     const file = join(root, 'src', 'locales', 'es.po')
     writeFileSync(file, readFileSync(file, 'utf8').replace('"¡Hola!"', '"¡Hola, {name}!"'))
-    expect((await run(config, 'check')).at(-1)).toBe('i18n check passed')
+    await expect(run(config, 'check')).rejects.toThrow('es 80% < 100%')
+    expect((await run(config, 'check', '--min', '80')).at(-1)).toBe('i18n check passed')
     const [es] = coverage(
       config.i18n as NonNullable<ResolvedConfig['i18n']>,
       extract(config, config.i18n as never).messages,
     )
-    expect(es).toMatchObject({ locale: 'es', total: 5, translated: 3, ai: 1, fuzzy: 1, missing: 0 })
+    expect(es).toMatchObject({
+      locale: 'es',
+      extracted: 5,
+      verified: 3,
+      draft: 1,
+      fuzzy: 1,
+      sourceFallback: 1,
+      shipped: 4,
+    })
   })
 
   test('add writes a catalog and the config; prune drops what the code no longer has', async () => {
@@ -313,4 +334,423 @@ describe('the build', () => {
     // The built-in list is replaced, not added to.
     expect(to('Mozilla/5.0 (compatible; Googlebot/2.1)')).toMatchObject({ redirect: '/es' })
   })
+})
+
+describe('publication checks', () => {
+  test('approved-only, region inheritance, read-only drift and source names', async () => {
+    const { config, root } = app({ locales: ['en', 'es', 'es-MX'], ship: 'approved' })
+    await run(config, 'extract')
+    translate(root)
+    const before = readFileSync(join(root, 'src/locales/es.po'), 'utf8')
+    const args = ['--locale', 'es', '--route', '/', '--json']
+    const [json] = await run(config, 'status', ...args)
+    const report = JSON.parse(json ?? '')
+    expect(report.locales).toHaveLength(1)
+    expect(report.locales[0]).toMatchObject({
+      extracted: 5,
+      populated: 5,
+      verified: 2,
+      draft: 1,
+      fuzzy: 1,
+      malformed: 1,
+      shipped: 2,
+      sourceFallback: 3,
+    })
+    expect(report.locales[0].findings).toContainEqual({
+      routes: ['/'],
+      references: ['src/routes/+page.tsx:5'],
+      source: 'A fjord',
+      reason: 'ai',
+      from: null,
+    })
+    await expect(run(config, 'check', ...args, '--min', '41')).rejects.toThrow('40% < 41%')
+    const [region] = await run(config, 'status', '--locale', 'es-MX', '--json')
+    expect(JSON.parse(region ?? '').locales[0]).toMatchObject({ shipped: 2, inherited: 2 })
+    await expect(
+      run(config, 'check', '--min', '0', '--locale', 'es-MX', '--no-fallback'),
+    ).rejects.toThrow('5 fallbacks')
+    writeFileSync(join(root, 'src/routes/+page.tsx'), PAGE.replace('A fjord', 'A fjord!'))
+    await expect(run(config, 'check', '--ci', ...args)).rejects.toThrow('stale catalog')
+    expect((await run(config, 'diff')).join('\n')).toContain('A fjord → A fjord!')
+    expect(readFileSync(join(root, 'src/locales/es.po'), 'utf8')).toBe(before)
+    await expect(run(config, 'status', '--route', '/absent')).rejects.toThrow('No page')
+    await expect(run(config, 'check', '--locale', 'xx')).rejects.toThrow('Unknown locale')
+    await expect(run(config, 'check', '--min', 'NaN')).rejects.toThrow('--min')
+  })
+  test('plain scripts are opt-in, parse errors name declared sources, and tests stay out', async () => {
+    const { config, root } = app({ scripts: ['src/**/*.ts'] })
+    const source = join(root, 'src/components/label.ts')
+    writeFileSync(source, "export const label = /* @i18n */ 'Text in TypeScript'")
+    writeFileSync(
+      source.replace('.ts', '.test.ts'),
+      "export const ignore = /* @i18n */ 'Test only'",
+    )
+    expect((await run(config, 'extract'))[0]).toBe('6 messages')
+    expect(readFileSync(join(root, 'src/locales/es.po'), 'utf8')).toContain(
+      'src/components/label.ts:1',
+    )
+    writeFileSync(source, 'export const label = (')
+    await expect(run(config, 'extract')).rejects.toThrow('src/components/label.ts:1')
+  })
+})
+
+test('fields, metadata and inspect opt in only the intended labels', async () => {
+  const { config, root } = app({
+    manifests: ['./elements.json'],
+    content: [
+      { include: 'src/cards.json', fields: ['items.*.title'] },
+      { include: 'src/post.md', fields: ['heading', 'paragraph', 'frontmatter.description'] },
+      {
+        include: 'src/card.txt',
+        fields: ['label'],
+        extract: (text) => [
+          { field: 'label', line: 1, text },
+          { field: 'id', line: 2, text: 'internal-id' },
+        ],
+      },
+    ],
+  })
+  writeFileSync(
+    join(root, 'elements.json'),
+    JSON.stringify({
+      modules: [
+        {
+          declarations: [
+            {
+              tagName: 'a-card',
+              attributes: ['heading', 'value', 'src', 'name'].map((name) => ({
+                name,
+                translatable: true,
+              })),
+            },
+          ],
+        },
+      ],
+    }),
+  )
+  writeFileSync(
+    join(root, 'src/routes/+page.tsx'),
+    `export default function View(){return <main>
+    <a-card heading="Instructions" value="Literal" name="Field" src="External"/>
+    <b-card heading="Secret"/>
+    <span translate="no">Untouched</span>
+  </main>}`,
+  )
+  writeFileSync(join(root, 'src/cards.json'), '{"items":[\n{"title":"A book","code":"stable-id"}]}')
+  writeFileSync(
+    join(root, 'src/post.md'),
+    '---\ndescription: An entry\ntitle: Skip\n---\n# The page\nA short\nnote\n\n```ts\nnope()\n```\n',
+  )
+  writeFileSync(join(root, 'src/card.txt'), 'Other text')
+  await run(config, 'extract')
+  const text = readFileSync(join(root, 'src/locales/es.po'), 'utf8')
+  for (const want of [
+    'Instructions',
+    'src/cards.json:2',
+    'A book',
+    'An entry',
+    'The page',
+    'A short note',
+    'Other text',
+  ])
+    expect(text).toContain(want)
+  for (const skip of [
+    'Secret',
+    'Literal',
+    'Field',
+    'External',
+    'Untouched',
+    'stable-id',
+    'Skip',
+    'nope',
+    'internal-id',
+  ])
+    expect(text).not.toContain(skip)
+  expect((await run(config, 'inspect', 'Instructions'))[0]).toContain('included')
+  expect((await run(config, 'inspect', 'Untouched'))[0]).toContain('disabled')
+  expect((await run(config, 'inspect', 'Secret'))[0]).toContain('protected attribute')
+})
+
+test('offline dictionary honors approved-only shipping and leaves the catalog untouched', async () => {
+  const { config, root } = app({ ship: 'approved' })
+  await run(config, 'extract')
+  translate(root)
+  const [json] = await run(config, 'export', '--locale', 'es')
+  const catalog = JSON.parse(json ?? '')
+  expect(catalog.messages['Add one']).toBe('Añadir uno')
+  expect(catalog.messages.Home).toBeUndefined()
+  expect(catalog.messages['A fjord']).toBeUndefined()
+  await expect(run(config, 'export', '--locale', '../bad')).rejects.toThrow('configured code')
+})
+
+describe('explicit translation drafts', () => {
+  const locale = ['--locale', 'es']
+  test('dry run, checkpoints and review preserve human corrections after a source change', async () => {
+    const sent: string[] = []
+    const { config, root } = app({
+      ship: 'approved',
+      ai: {
+        include: ['src/components/**'],
+        costPerMillion: 2,
+        provider: async (batch) => {
+          expect(batch.messages.map((m) => m.references)).toEqual([[]])
+          sent.push(...batch.messages.map((m) => m.id))
+          return { translations: ['Añadir uno'] }
+        },
+      },
+    })
+    const path = join(root, 'src/locales/es.po')
+    const [json] = await run(config, 'translate', ...locale, '--dry-run', '--json')
+    expect(JSON.parse(json ?? '')).toMatchObject({ selected: 1, written: 0 })
+    expect(existsSync(path)).toBe(false)
+    await expect(run(config, 'translate', ...locale, '--dryrun')).rejects.toThrow('Unexpected')
+    await expect(run(config, 'translate', ...locale, '--locale', 'de')).rejects.toThrow('repeated')
+    expect(sent).toEqual([])
+    await run(config, 'translate', ...locale)
+    await run(config, 'translate', ...locale)
+    expect(sent).toEqual(['Add one'])
+    expect(readFileSync(path, 'utf8')).toContain('#, ai')
+    await expect(run(config, 'approve', ...locale)).rejects.toThrow('reviewed --key')
+    await run(config, 'approve', ...locale, '--key', 'Add one')
+    writeFileSync(path, readFileSync(path, 'utf8').replace('Añadir uno', 'Sumar uno'))
+    await run(config, 'extract')
+    await run(config, 'translate', ...locale)
+    expect(sent).toHaveLength(1)
+    expect(readFileSync(path, 'utf8')).toContain('Sumar uno')
+    writeFileSync(join(root, 'src/components/Counter.tsx'), COUNTER.replace('Add one', 'Add one!'))
+    await run(config, 'translate', ...locale)
+    expect(sent).toEqual(['Add one', 'Add one!'])
+    const [review] = await run(config, 'review', ...locale, '--json')
+    expect(JSON.parse(review ?? '').entries[0]).toMatchObject({
+      oldSource: 'Add one',
+      source: 'Add one!',
+      previousTranslation: ['Sumar uno'],
+      proposal: ['Añadir uno'],
+    })
+    await run(config, 'approve', ...locale, '--all')
+    await run(config, 'extract')
+    expect(readFileSync(path, 'utf8')).not.toContain('fuzzy')
+  })
+  test('a malformed batch and a broken term lock leave the catalog exactly as it was', async () => {
+    const { root, config } = app({
+      ai: {
+        include: ['src/**'],
+        glossary: { Add: 'Sumar' },
+        provider: async () => ({ translations: ['Agregar uno'] }),
+      },
+    })
+    await run(config, 'extract')
+    const file = join(root, 'src/locales/es.po')
+    const old = readFileSync(file, 'utf8')
+    await expect(run(config, 'translate', ...locale, '--max-messages', '1')).rejects.toThrow(
+      'glossary',
+    )
+    writeFileSync(
+      join(root, 'x.json'),
+      JSON.stringify({
+        locale: 'es',
+        messages: { 'Add one': 'Sumar uno', 'Hello, {name}!': 'Hola' },
+      }),
+    )
+    await expect(run(config, 'pull', ...locale, '--file', 'x.json')).rejects.toThrow(
+      'slots or markup',
+    )
+    expect(readFileSync(file, 'utf8')).toEqual(old)
+    writeFileSync(
+      join(root, 'x.json'),
+      JSON.stringify({ locale: 'es', messages: { 'Add one': 'Sumar uno' } }),
+    )
+    await run(config, 'import', ...locale, '--file', 'x.json')
+    expect(readFileSync(file, 'utf8')).toContain('#, ai')
+  })
+  test('the command adapter uses JSON stdin and stdout with no shell', async () => {
+    const { config } = app({
+      ai: {
+        include: ['src/components/**'],
+        retries: 0,
+        provider: {
+          command: [
+            process.execPath,
+            '-e',
+            `const b=JSON.parse(await Bun.stdin.text()); console.log(JSON.stringify({translations:b.messages.map(()=>'Añadir')}))`,
+          ],
+        },
+      },
+    })
+    expect((await run(config, 'translate', ...locale)).join()).toContain('1 drafts saved')
+  })
+  test('checkpoint on failure, resume, and avoid leaking provider errors', async () => {
+    let calls = 0
+    let offline = true
+    const { config, root } = app({
+      ai: {
+        include: ['src/**'],
+        batch: { maxMessages: 1 },
+        retries: 0,
+        provider: async () => {
+          if (++calls === 2 && offline) throw new Error('untrusted provider detail')
+          return { translations: ['Palabra'] }
+        },
+      },
+    })
+    await expect(run(config, 'translate', ...locale)).rejects.toThrow('Provider details withheld')
+    expect(readFileSync(join(root, 'src/locales/es.po'), 'utf8')).toContain('Palabra')
+    offline = false
+    const [json] = await run(config, 'translate', ...locale, '--max-messages', '1', '--json')
+    expect(JSON.parse(json ?? '')).toMatchObject({ eligible: 4, selected: 1, written: 1 })
+  })
+})
+
+test('portable locale policy and optional worker include no server config or messages', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'manifest-'))
+  dirs.push(dir)
+  const i = resolveI18n(dir, {
+    source: 'en',
+    locales: ['en', 'zh-CN', 'ar', 'ar-EG', 'pnb', 'fil'],
+    routing: 'prefix',
+    detect: ['country', 'header'],
+    countries: { pk: 'pnb' },
+    aliases: { 'tl-PH': 'fil' },
+    pages: { '/staff/**': { locales: ['en'], index: false, alternates: false } },
+    metadata: {
+      pnb: {
+        name: 'پنجابی',
+        dir: 'rtl',
+        script: 'Arab',
+        formatLocale: 'ur-PK',
+        pluralLocale: 'ur',
+        og: 'pnb_PK',
+        hreflang: 'pa-PK',
+      },
+    },
+  })
+  const o = appI18nOptions(i, { pnb: ['catalog text'] }, { 'source text': 0 }, 'private()', [
+    '/api',
+  ])
+  expect(o.locales.find((l) => l.code === 'pnb')).toMatchObject({
+    ...i.metadata.pnb,
+    plural: localeInfo('ur').plural,
+  })
+  expect(localeInfo('pnb').dir).toBe('rtl')
+  expect(localeInfo('ar-Latn').dir).toBe('ltr')
+  expect(localeWarnings(i).some((w) => w.includes('share og ar_EG'))).toBe(true)
+  expect(bestFit('zh-TW', ['zh-CN'])).toBeUndefined()
+  expect(bestFit('zh-Hant-HK, tl-PH;q=.8', i.locales, o)).toBe('fil')
+  expect(bestFit('zh-TW;q=3,pnb;q=0', i.locales, o)).toBeUndefined()
+  expect(bestFit('zh-HK', i.locales, o)).toBeUndefined()
+  expect(bestFit('zh-HK', i.locales, { crossScript: true })).toBe('zh-CN')
+  const options = { ...o, routes: ['/', '/staff/[tab]', '/news'] }
+  const edge = localeRedirect(options)
+  const page = (path: string, lang = 'tl-PH') =>
+    new Request('https://app.test' + path, { headers: { 'accept-language': lang } })
+  const result = edge(page('/news?x=1'), 'PK')
+  expect(result?.headers.get('location')).toBe('/pnb/news?x=1')
+  expect(result?.headers.get('vary')).toBe('*')
+  expect(result?.headers.get('cache-control')).toBe('no-store')
+  expect(edge(page('/news'))?.headers.get('location')).toBe('/fil/news')
+  expect(edge(page('/news', 'zh-TW'))?.headers.get('location')).toBe('/en/news')
+  expect(edge(page('/staff/team'), 'PK')?.headers.get('location')).toBe('/en/staff/team')
+  expect(edge(page('/pnb/staff/team'))?.status).toBe(404)
+  expect(edge(page('/fil/news'))).toBeUndefined()
+  expect(edge(page('/api/items'))).toBeUndefined()
+  expect(edge(page('/elsewhere'))).toBeUndefined()
+  expect(edge(new Request('https://app.test/', { method: 'POST' }))).toBeUndefined()
+  expect(localePage(o, '/staff/team')).toMatchObject({
+    index: false,
+    alternates: false,
+    languages: [{ code: 'en' }],
+  })
+  expect(localePage(o, '/news').languages.find((l) => l.code === 'pnb')?.hreflang).toBe('pa-PK')
+  writeLocaleManifest(dir, o, options.routes, true)
+  const file = join(dir, 'i18n/manifest.json')
+  const entry = join(dir, 'i18n/worker.ts')
+  const text = readFileSync(file, 'utf8')
+  expect(text).not.toMatch(/catalog text|source text|private\(\)/)
+  expect(JSON.parse(text).routes).toEqual(options.routes)
+  expect(readFileSync(entry, 'utf8')).toContain('localeRedirect')
+  writeLocaleManifest(dir, o, options.routes, false)
+  expect(existsSync(entry)).toBe(false)
+  writeLocaleManifest(dir, undefined, [], false)
+  expect(existsSync(file)).toBe(false)
+})
+
+test('a generated island catalog is shared by byte-identical consumers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'same-'))
+  dirs.push(dir)
+  const files = ['one.ts', 'two.ts'].map((name) => join(dir, name))
+  for (const f of files) writeFileSync(f, 'export const header="Hello"')
+  const chunks = writeIslandChunks(
+    dir,
+    new Map(files.map((f) => [f, f])),
+    dir,
+    new Map(files.map((f) => [f, new Set(['Hello'])])),
+    new Map([['Hello', 0]]),
+    { fr: ['Bonjour'] },
+  )
+  expect(new Set(Object.values(chunks).map((c) => c.fr)).size).toBe(1)
+  expect(Object.values(chunks)).toHaveLength(2)
+})
+
+test('use only reviewed intermediate translations and require every reference to be allowed', async () => {
+  const sent: string[] = []
+  const { config, root } = app({
+    locales: ['en', 'es', 'fr'],
+    from: { fr: 'es' },
+    ai: {
+      include: ['src/components/**'],
+      provider: async ({ messages }) => {
+        sent.push(...messages.map((m) => m.id))
+        return { translations: ['Ajouter'] }
+      },
+    },
+  })
+  await run(config, 'extract')
+  translate(root)
+  const opts = ['translate', '--locale', 'fr']
+  const es = join(root, 'src/locales/es.po')
+  const original = readFileSync(es, 'utf8')
+  writeFileSync(es, original.replace('msgid "Add one"', '#, ai\nmsgid "Add one"'))
+  await expect(run(config, ...opts)).rejects.toThrow('reviewed es')
+  writeFileSync(es, original)
+  const page = join(root, 'src/routes/+page.tsx')
+  writeFileSync(page, PAGE.replace('</main>', '<p>Add one</p></main>'))
+  await run(config, ...opts)
+  expect(sent).toEqual([])
+  writeFileSync(page, PAGE)
+  await run(config, ...opts)
+  expect(sent).toEqual(['Añadir uno'])
+})
+
+test('fallback plural categories follow the target and script variants need explicit opt-in', async () => {
+  const { config, root } = app({
+    locales: ['en', 'es', 'ar', 'zh', 'zh-Hant'],
+    missing: 'fallback',
+    fallback: { ar: 'es' },
+  })
+  await run(config, 'extract')
+  translate(root)
+  const { i18n } = config
+  if (!i18n) throw new Error('Expected locale config')
+  const { messages } = extract(config, i18n)
+  const files = new Map([
+    ['es', readCatalog(i18n, 'es')],
+    ['zh', readCatalog(i18n, 'es')],
+  ])
+  const { catalogs } = compileCatalogs(i18n, messages, files, false)
+  const filesId = messages.findIndex((m) => m.plural)
+  const addId = messages.findIndex((m) => m.msgid === 'Add one')
+  expect(catalogs.ar?.[filesId]).toEqual([
+    '# archivos',
+    '# archivo',
+    '# archivos',
+    '# archivos',
+    '# de archivos',
+    '# archivos',
+  ])
+  expect(catalogs['zh-Hant']?.[addId]).toBeNull()
+  expect(
+    compileCatalogs({ ...i18n, crossScript: true }, messages, files, false).catalogs['zh-Hant']?.[
+      addId
+    ],
+  ).toBe('Añadir uno')
 })

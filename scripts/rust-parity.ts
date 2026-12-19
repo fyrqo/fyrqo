@@ -311,7 +311,8 @@ const i18nCases: Case[] = [
   { path: '/es/about?x=1', headers: { ...html, cookie: 'fyrqo-prefs=textSize%3Dhuge' } },
   { path: '/en/about?x=1', headers: html },
   { path: '/es-xx/about', headers: html },
-  { path: '/fr', headers: html },
+  { path: '/fr/about', headers: html },
+  { path: '/de', headers: html },
   { path: '/missing', headers: html },
   { path: '/es/missing', headers: html },
   { path: '/es/about', method: 'POST', headers: form, body: 'x=1' },
@@ -578,11 +579,9 @@ async function sessionStores(): Promise<void> {
 
 /** The pages the binary prerendered, one file per locale, match the TS render of each. */
 async function i18nOnly(): Promise<void> {
-  for (const [path, file] of [
-    ['/', 'index.html'],
-    ['/es', 'es.html'],
-    ['/ar', 'ar.html'],
-  ] as const) {
+  for (const code of ['', 'es', 'ar', 'fr']) {
+    const path = `/${code}`
+    const file = `${code || 'index'}.html`
     const written = normalize(readFileSync(join(dist, 'client', file), 'utf8'))
     const res = await handler(
       new Request(`http://localhost${path}`, { headers: { ...html, 'x-fyrqo-prerender': '1' } }),

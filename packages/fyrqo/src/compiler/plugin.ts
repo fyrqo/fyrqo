@@ -3,7 +3,7 @@ import type { BunPlugin } from 'bun'
 import { parseSync } from 'oxc-parser'
 import { realPath } from '#config/fs'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
-import type { ExtractedMessage, LocalizeOptions } from './i18n.ts'
+import { type ExtractedMessage, type LocalizeOptions, localize } from './i18n.ts'
 import { OUTBOUND_IMPORT, readsGlobalFetch } from './outbound.ts'
 import { type RouteIdIssue, routeFileId, routeIdIssues } from './routes.ts'
 import { CompileError, type CompileMode, compile } from './transform.ts'
@@ -93,27 +93,36 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
           loader: args.path.endsWith('.jsx') ? 'js' : 'ts',
         }
       })
-      // Modules without JSX are not compiled: route files are checked, public variables inlined, and `fetch`
+      // In modules without JSX, declared scripts are localized, route files checked, public variables inlined, and `fetch`
       // bounded on the server.
-      if (check || options.env || ssr)
+      if (check || options.env || ssr || options.i18n)
         build.onLoad({ filter: APP_SCRIPT }, async (args) => {
           const routeFile =
             check && ROUTE_SCRIPT.test(args.path) ? routeFileId(check.dir, args.path) : undefined
           const env = envOf(args.path)
-          if (!routeFile && !env && !(ssr && ownModule(args.path))) return undefined
+          const i18n = options.i18n?.(args.path)
+          if (!i18n && !routeFile && !env && !(ssr && ownModule(args.path))) return undefined
           const source = await Bun.file(args.path).text()
           const reads = env !== undefined && mayReadEnv(source)
           const fetchImport = outbound(args.path, source)
           // Nothing to do: Bun loads the file itself.
-          if (!routeFile && !reads && !fetchImport) return undefined
-          const program = parseSync(args.path, source, { lang: 'ts' }).program
-          if (check && routeFile)
-            report(routeIdIssues(source, args.path, program, routeFile), check.checkIds)
+          if (!i18n && !routeFile && !reads && !fetchImport) return undefined
           let code = source
-          if (env && reads) {
-            const inlined = inlineEnv(source, program, env)
-            code = inlined.code
-            if (inlined.serverOnly.length > 0) options.onServerEnv?.(args.path, inlined.serverOnly)
+          if (routeFile || reads) {
+            const program = parseSync(args.path, source, { lang: 'ts' }).program
+            if (check && routeFile)
+              report(routeIdIssues(source, args.path, program, routeFile), check.checkIds)
+            if (env && reads) {
+              const inlined = inlineEnv(source, program, env)
+              code = inlined.code
+              if (inlined.serverOnly.length > 0)
+                options.onServerEnv?.(args.path, inlined.serverOnly)
+            }
+          }
+          if (i18n) {
+            const localized = localize(code, args.path, i18n)
+            options.onMessages?.(args.path, localized.messages)
+            code = localized.code
           }
           return {
             contents: code + fetchImport,

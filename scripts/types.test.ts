@@ -44,14 +44,14 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
   'packages/fyrqo/src': {
     any: 3,
     'as unknown as': 0,
-    'as never': 12,
+    'as never': 11,
     'as any': 0,
     // 735 since `preference()` was read without casts (stores on the Rust runtime, RFC 0016). 718 since the
     // OpenAPI declarations read the document through `record`/`records` (clients from OpenAPI documents, RFC 0019);
     // 717 since `ssr` is read without one (route rules, RFC 0019); 715 since the hosts read `server.tls` and the
     // deploy options without casts (listening and TLS, RFC 0031); 671 since the API reference page reads the
     // document through type guards (RFC 0031 §7), 667 with the shared dev manifest and composed link paths.
-    'cast to a named type': 654, // Island replay narrows controls before reading values.
+    'cast to a named type': 645, // Catalog checks narrow entries before compiling forms.
     'non-null assertion': 0,
     'suppressed error': 0,
     // Introduced 2026-12-14, replacing three always-true guards: reconcile's result, a shared resource entry,

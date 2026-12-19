@@ -217,12 +217,12 @@ function sourceTransform(
 } {
   const env = { ...publicEnv(config.env, buildEnv), dev }
   const i18n = config.i18n
-  const options = i18n ? localizeOptions(config, i18n, extract(config, i18n).ids) : undefined
+  const options = i18n ? localizeOptions(config, i18n, extract(config, i18n)) : undefined
   return {
     transform: (file, source) => {
       const code = inlineEnvSource(file, source, env).code
       const o = options?.(file)
-      return o ? localize(code, file, o).code : code
+      return o ? localize(code, file, { ...o, native: true }).code : code
     },
   }
 }

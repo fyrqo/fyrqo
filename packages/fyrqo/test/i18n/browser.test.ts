@@ -67,11 +67,21 @@ describe('in the browser', () => {
   })
 
   test('setLocale: the cookie, then the page in the other locale through the router', async () => {
+    expect(i18n.localeRoute('/es/page/?x=1#top')).toEqual({ id: '/page', path: '/page/?x=1#top' })
+    expect(i18n.localeRoute('/es#news')).toEqual({ id: '/', path: '/#news' })
     await i18n.setLocale('es')
+    expect(document.cookie).toContain('fyrqo-locale=es')
+    i18n.clearLocale()
+    expect(document.cookie).not.toContain('fyrqo-locale=')
+    i18n.rememberLocale('es')
+    i18n.rememberLocale('xx')
+    expect(document.cookie).toContain('fyrqo-locale=es')
     await i18n.setLocale('fr')
     const calls: [string, object][] = []
     g[NAV] = { go: async (url: string, o: object) => void calls.push([url, o]) }
-    await i18n.setLocale('en')
+    await i18n.navigateLocale('en')
+    expect(document.cookie).toContain('fyrqo-locale=es')
+    i18n.rememberLocale('en')
     expect(calls).toEqual([['/page?x=1#top', { type: 'code', replace: false }]])
     expect(document.cookie).toContain('fyrqo-locale=en')
   })
@@ -103,6 +113,7 @@ describe('in the browser', () => {
     const page = [...document.body.children].filter((el) => !el.hasAttribute('data-fyrqo-keep'))
     expect(page.map((el) => el.outerHTML)).toEqual(['<p>Hello</p>'])
     expect(location.pathname).toBe('/page')
+    expect(location.hash).toBe('#top')
     expect(i18n.locale()).toBe('en')
   })
 })

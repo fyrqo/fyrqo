@@ -1,6 +1,5 @@
 import { STORE_DEBOUNCE, STORE_GUARD_MESSAGE, STORE_VERSION } from '#config/defaults'
 import { isRecord, trust } from '#config/guards'
-import { pathMatches } from '#config/headers'
 import {
   BOOT_KEY,
   END_KEY,
@@ -10,6 +9,7 @@ import {
   STORES_KEY,
   URL_KEY,
 } from '#config/keys'
+import { pathExpression } from '#config/paths'
 import { deserialize, SerialError, serialize, stringify } from '#config/serial'
 import { describeIssues, type StandardResult, type StandardSchemaV1 } from '#config/standard-schema'
 import {
@@ -665,8 +665,9 @@ function create<T extends object>(
     }
     const store = Object.assign(state, meta) as Store<T>
     const routes = def.options.routes
-    if (routes) {
-      const inside = (path: string): boolean => routes.some((r) => pathMatches(r, path))
+    if (routes && (browser || import.meta.env.DEV)) {
+      const rules = routes.map((r) => pathExpression(r, false))
+      const inside = (path: string): boolean => rules.some((rule) => rule.test(path))
       if (import.meta.env.DEV) {
         const url: unknown = browser ? location : currentScope()?.data.get(URL_KEY)
         const here: unknown = Reflect.get(Object(url), 'pathname')

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { build } from '../../src/cli/build.ts'
 import { buildServices } from '../../src/cli/build-command.ts'
-import { positionals, run } from '../../src/cli/cli.ts'
+import { appArguments, positionals, run } from '../../src/cli/cli.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import type { DevApp } from '../../src/cli/dev.ts'
 import { pickService } from '../../src/cli/dev-services.ts'
@@ -15,7 +15,7 @@ import {
   servicesDts,
   writeServicesTypes,
 } from '../../src/cli/service-run.ts'
-import { ownerOf } from '../../src/cli/services.ts'
+import { chooseApps, ownerOf, runApps } from '../../src/cli/services.ts'
 import { scanRoutes } from '../../src/router/scan.ts'
 import { projects } from './fixtures/app.ts'
 
@@ -608,4 +608,120 @@ test('a named desktop app resolves its own paths and port and refuses reinitiali
   expect(build.beforeBuildCommand.script).toContain('build viewer')
   await expect(run(args)).rejects.toThrow('already exists')
   expect(readFileSync(path, 'utf8')).toBe(before)
+})
+
+describe('inline named apps', () => {
+  const rootConfig = `export default {
+    portable:false,plugins:[{name:'global'}], isolation:'error',
+    backend:{routes:{exclude:['/internal']},cors:{origins:['https://public.example']}},
+    css:{minify:false,split:true}, i18n:{source:'en',locales:['en','fr'],ship:'approved'},
+    services:{
+      web:{routes:{exclude:['/api','/internal']},plugins:[{name:'web-only'}],backend:{cors:false},css:{split:'layout'},i18n:{routing:'prefix'}},
+      api:{routes:{include:['/api']},plugins:[{name:'api-only'}],i18n:false}
+    }
+  }`
+  test('globals apply before each local override, with shared source and separate manifests', async () => {
+    const root = twoServices(rootConfig, {
+      'src/routes/+page.tsx': 'export default function Home(){return <main>Hello</main>}',
+    })
+    const { app, services } = await loadServices(root, 'dev')
+    const [web, api] = services
+    if (!web || !api) throw new Error('missing targets')
+    expect(web.backend.cors).toBe(false)
+    expect(api.backend.cors).toEqual({ origins: ['https://public.example'] })
+    expect(api.backend.routes).toEqual({
+      include: [{ path: '/api', exact: false }],
+      exclude: [{ path: '/internal', exact: false }],
+    })
+    expect(web.i18n).toMatchObject({ locales: ['en', 'fr'], ship: 'approved', routing: 'prefix' })
+    expect(api.i18n).toBeUndefined()
+    expect(web.css).toMatchObject({ minify: false, split: 'layout' })
+    expect(api.css.split).toBe(true)
+    expect(web.plugins.map((p) => p.name)).toEqual(['global', 'web-only'])
+    expect(api.plugins.map((p) => p.name)).toEqual(['global', 'api-only'])
+    expect(ownerOf(ownership(app, services), join(root, 'src/routes/+page.tsx'))).toBeUndefined()
+    await writeServicesTypes(app, services)
+    for (const target of services) {
+      const name = target.service?.name
+      if (!name) throw new Error('unnamed')
+      const sibling = name === 'web' ? 'api' : 'web'
+      const types = readFileSync(join(target.workDir, 'types/plugins.d.ts'), 'utf8')
+      expect(types).toContain(`["${name}"]['plugins']`)
+      expect(types).not.toContain(`["${sibling}"]`)
+      const gen = join(target.workDir, 'gen')
+      writePluginsModule(root, gen, undefined, name)
+      const module = readFileSync(join(gen, 'plugins-1.ts'), 'utf8')
+      expect(module).toContain(name + '-only')
+      expect(module).not.toContain(sibling + '-only')
+    }
+  })
+  test('unknown options and ambiguous sources identify the named app', async () => {
+    await expect(
+      loadConfig(twoServices(rootConfig.replace('css:{split:', 'css:{splut:'))),
+    ).rejects.toThrow('services.web.css.splut')
+    await expect(
+      loadConfig(
+        twoServices(rootConfig.replace('web:{', "web:{entry:'src/server.ts',srcDir:'src',")),
+      ),
+    ).rejects.toThrow('either entry or srcDir')
+  })
+})
+
+test('no-argument app selection is shared by dev, preview and build', async () => {
+  const services = { web: {}, api: {} }
+  const never = (): never => {
+    throw new Error('unexpected prompt')
+  }
+  expect(chooseApps(services, 'api', never)).toEqual(['api'])
+  expect(chooseApps({}, undefined, never)).toEqual([])
+  expect(chooseApps({ web: {} }, undefined, never)).toEqual([])
+  expect(chooseApps(services, undefined, () => null)).toBeUndefined()
+  expect(chooseApps(services, undefined, () => '')).toEqual(['web'])
+  expect(chooseApps(services, undefined, () => '0')).toEqual([])
+  const answers = ['bad', '2']
+  expect(chooseApps(services, undefined, () => answers.shift() ?? null)).toEqual(['api'])
+  const root = twoServices(`export default {defaultService:'web',services:{web:{},api:{}}}`)
+  expect((await loadConfig(root)).defaultService).toBe('web')
+  await expect(
+    loadConfig(twoServices(`export default {defaultService:'oops',services:{web:{}}}`)),
+  ).rejects.toThrow('defaultService')
+})
+
+test('explicit parallelism, subsets and argument boundaries are independent of the default', async () => {
+  expect(appArguments(['--all', '--parallel=3', '--port', '3917'])).toEqual({
+    names: [],
+    all: true,
+    parallel: 3,
+    flags: ['--port', '3917'],
+  })
+  expect(appArguments(['web', 'api', 'web', '--parallel'])).toMatchObject({
+    names: ['web', 'api'],
+    parallel: 2,
+  })
+  expect(appArguments(['--service', 'web', '--report', 'files'])).toMatchObject({
+    names: ['web'],
+    parallel: 1,
+  })
+  expect(() => appArguments(['--all', 'web'])).toThrow('Choose')
+  expect(() => appArguments(['--parallel=0'])).toThrow('positive')
+  let active = 0,
+    peak = 0
+  const visited: number[] = []
+  await runApps([1, 2, 3, 4, 5], 2, async (n) => {
+    peak = Math.max(peak, ++active)
+    visited.push(n)
+    await Promise.resolve()
+    active--
+  })
+  expect(visited).toEqual([1, 2, 3, 4, 5])
+  expect(peak).toBe(2)
+  await expect(
+    runApps([1, 2, 3], 2, async (n) => {
+      if (n === 1) throw new Error('first')
+      active++
+      await Promise.resolve()
+      active--
+    }),
+  ).rejects.toThrow('first')
+  expect(active).toBe(0)
 })

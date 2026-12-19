@@ -212,3 +212,19 @@ test('layout isolation and the coverage reason follow the actual split threshold
     routes: ['/one', '/two'],
   })
 })
+
+test('per-visit catalog bytes only include the active language', async () => {
+  const report = new LoadingReport()
+  report.catalog('/a.js', 'fr', 'fr')
+  report.catalog('/b.js', 'en', 'en')
+  await report.measureCatalogs(async (code) => code.length)
+  const rows = buildReport('files', () => {}, undefined, report)
+  rows.rendered('/fr', true, '<fyrqo-island data-c="/app.js" data-l="/a.js"></fyrqo-island>')
+  expect(report.documents[0]?.visit).toEqual({
+    initialBrotli: 0,
+    reachableBrotli: 2,
+    catalogBrotli: 2,
+  })
+  expect(report.chunks.get('/a.js')?.kind).toBe('catalog')
+  expect(report.documents[0]?.unmeasured).toEqual(['/app.js'])
+})

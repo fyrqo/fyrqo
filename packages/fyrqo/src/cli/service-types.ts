@@ -5,16 +5,31 @@
 import type { RouteLists } from '#config/paths'
 import type { Plugin } from '#server'
 import type { JobsOptions } from '#spec'
-import type { FyrqoConfig, RoutesConfig, Runtime, ServerOptions } from './config.ts'
-import type { EnvConfig } from './env.ts'
+import type { FyrqoConfig, I18nConfig, RoutesConfig, Runtime, ServerOptions } from './config.ts'
 
 /** What the isolation check does when a service imports another service's runtime code. */
 export type Isolation = 'error' | 'warn' | 'off'
 
-/** One entry of `services` in the config: the start file, and what the deployment decides. */
-export interface ServiceConfig {
-  /** The start file, from the root (`services/billing/server.ts`): it default-exports `defineService()`. */
-  entry: string
+/** A named app. Inherits the root options and can run directly from the shared source tree. */
+export interface ServiceConfig
+  extends Omit<
+    FyrqoConfig,
+    | 'services'
+    | 'defaultService'
+    | 'isolation'
+    | 'dev'
+    | 'types'
+    | 'outDir'
+    | 'workDir'
+    | 'port'
+    | 'portAttempts'
+    | 'routes'
+    | 'i18n'
+  > {
+  /** Optional start file, from the root. Its folder becomes the source directory. */
+  entry?: string
+  /** Override inherited localization settings or disable localization for this target. */
+  i18n?: Partial<I18nConfig> | false
   /** The production server's port. `--port` and `PORT` win at deploy time. */
   port?: number
   /** The production server's interface. `--host` and `HOST` win at deploy time. */
@@ -25,8 +40,6 @@ export interface ServiceConfig {
   runtime?: Runtime
   /** Which of its routes the service serves, as `backend.routes`; `--include` / `--exclude` narrow it at deploy time. */
   routes?: RouteLists
-  /** The variables it reads and needs, as `env` (RFC 0015): set, it replaces the app's per key. */
-  env?: EnvConfig
   /** `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. */
   hosts?: string[]
   /** This service's isolation check, over the config's `isolation`. */
@@ -36,6 +49,7 @@ export interface ServiceConfig {
 /** The config keys a start file can't set: they are the repository's, or the config entry's. */
 export type AppOnly =
   | 'services'
+  | 'defaultService'
   | 'isolation'
   | 'dev'
   | 'types'

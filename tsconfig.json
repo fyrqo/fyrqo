@@ -101,6 +101,7 @@
       "#config/defaults-hosts": ["./packages/fyrqo/src/config/defaults/hosts.ts"],
       "#config/defaults-i18n": ["./packages/fyrqo/src/config/defaults/i18n.ts"],
       "#config/defaults-media": ["./packages/fyrqo/src/config/defaults/media.ts"],
+      "#config/defaults-navigation": ["./packages/fyrqo/src/config/defaults/navigation.ts"],
       "#config/defaults-services": ["./packages/fyrqo/src/config/defaults/services.ts"],
       "#config/deps-map.json": ["./packages/fyrqo/src/config/deps-map.json"],
       "#config/*": ["./packages/fyrqo/src/config/*.ts"],

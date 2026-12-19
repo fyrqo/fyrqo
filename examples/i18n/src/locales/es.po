@@ -5,11 +5,20 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=n == 1 ? 0 : n != 0 && n % 1000000 == 0 ? 1 "
 ": 2;\n"
 
-#: src/components/Counter.tsx:9
+#: src/components/Counter.tsx:5
+#: src/routes/about/+page.tsx:5
+msgid "Team network"
+msgstr "Red del equipo"
+
+#: src/components/Counter.tsx:10
+msgid "Membership"
+msgstr "Membresía"
+
+#: src/components/Counter.tsx:18
 msgid "Add one"
 msgstr "Sumar uno"
 
-#: src/components/Counter.tsx:13
+#: src/components/Counter.tsx:22
 msgid "Clicked # time"
 msgid_plural "Clicked # times"
 msgstr[0] "Un clic"
@@ -24,13 +33,17 @@ msgstr "Idioma"
 msgid "Larger text"
 msgstr "Texto más grande"
 
+#: src/content.ts:2
+msgid "Team members"
+msgstr "Miembros del equipo"
+
 #: src/routes/+layout.tsx:10
 msgid "Home"
 msgstr "Inicio"
 
 #: src/routes/+layout.tsx:11
-#: src/routes/about/+page.tsx:3
 #: src/routes/about/+page.tsx:8
+#: src/routes/about/+page.tsx:13
 msgid "About us"
 msgstr "Quiénes somos"
 
@@ -56,15 +69,19 @@ msgstr "Un fiordo tranquilo al amanecer"
 msgid "Read <0>more about us</0>, or run <1/> to start."
 msgstr "Lee <0>más sobre nosotros</0> o ejecuta <1/> para empezar."
 
-#: src/routes/about/+page.tsx:10
+#: src/routes/about/+page.tsx:7
+msgid "Available now"
+msgstr "Disponible ahora"
+
+#: src/routes/about/+page.tsx:20
 msgid "We build <0/> in the open."
 msgstr "Construimos <0/> en abierto."
 
-#: src/routes/about/+page.tsx:14
+#: src/routes/about/+page.tsx:24
 msgctxt "navigation"
 msgid "Home"
 msgstr "Volver al inicio"
 
-#: src/routes/about/+page.tsx:16
+#: src/routes/about/+page.tsx:26
 msgid "Send"
 msgstr "Enviar"

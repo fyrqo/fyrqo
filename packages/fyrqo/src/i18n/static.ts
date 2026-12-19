@@ -5,7 +5,7 @@
 
 import { escapeHtml } from '#config/text'
 import type { I18nOptions } from '#spec'
-import { linkOptions, localizeHref, splitPrefix } from './resolve.ts'
+import { linkOptions, localePage, publishedLocales, splitPrefix } from './resolve.ts'
 
 export { type StaticPage, staticPages } from './resolve.ts'
 
@@ -22,12 +22,15 @@ export interface PrefixRoot {
  * rendered, so a build reserves the file with its other output and never finds another one there afterwards.
  */
 export function prefixRoot(i18n: I18nOptions, paths: readonly string[]): PrefixRoot | undefined {
-  const to = `/${i18n.source}`
+  const languages = publishedLocales(i18n, '/')
+  const target = (languages.find((l) => l.code === i18n.source) ?? languages[0])?.code
+  if (!target) return undefined
+  const to = `/${target}`
   if (i18n.routing !== 'prefix' || !paths.includes(to)) return undefined
   return {
     file: 'index.html',
     owner: `the page that opens ${to} from / (i18n routing 'prefix')`,
-    html: `<!doctype html><html lang="${i18n.source}"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${to}"><link rel="canonical" href="${to}"><title>${to}</title></head><body><a href="${to}">${to}</a></body></html>`,
+    html: `<!doctype html><html lang="${target}"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${to}"><link rel="canonical" href="${to}"><title>${to}</title></head><body><a href="${to}">${to}</a></body></html>`,
   }
 }
 
@@ -38,27 +41,45 @@ const xml = escapeHtml
  * `sitemap.xml` of the prerendered pages, each with its `xhtml:link` alternates in every locale.
  * Needs `site` (sitemaps hold absolute URLs); none for `none` routing (one URL, many languages).
  */
-export function sitemap(i18n: I18nOptions, paths: readonly string[]): string | undefined {
+export function sitemap(
+  i18n: I18nOptions,
+  paths: readonly string[],
+  excluded?: ReadonlySet<string>,
+): string | undefined {
   const site = i18n.site
   if (!site || i18n.routing === 'none') return undefined
   const links = linkOptions(i18n)
   const bases = [
-    ...new Set(paths.map((p) => splitPrefix(links, p.split('?')[0] as string)[1])),
+    ...new Set(
+      paths.map((p) => {
+        const path = p.split('?')[0] ?? '/'
+        return i18n.routing.startsWith('prefix') ? splitPrefix(links, path)[1] : path
+      }),
+    ),
   ].sort()
   if (bases.length === 0) return undefined
-  const url = (path: string, code: string): string => {
-    // From the source's site: other locales' domains become absolute.
-    const href = localizeHref(links, path, code, i18n.source, 'https:')
-    return href.startsWith('http') ? href : `${site}${href}`
-  }
   let out =
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n'
-  for (const base of bases)
-    for (const l of i18n.locales) {
-      out += `<url><loc>${xml(url(base, l.code))}</loc>`
-      for (const a of i18n.locales)
-        out += `<xhtml:link rel="alternate" hreflang="${xml(a.code)}" href="${xml(url(base, a.code))}"/>`
-      out += `<xhtml:link rel="alternate" hreflang="x-default" href="${xml(url(base, i18n.source))}"/></url>\n`
+  let any = false
+  for (const base of bases) {
+    const page = localePage(i18n, base)
+    if (!page.index) continue
+    const visible = page.languages.filter((l) => !excluded?.has(indexKey(l.code, base)))
+    const first = visible.find((l) => l.code === i18n.source) ?? visible[0]
+    if (!first) continue
+    any = true
+    let links = ''
+    if (page.alternates) {
+      for (const l of visible)
+        links += `<xhtml:link rel="alternate" hreflang="${xml(l.hreflang)}" href="${xml(l.href)}"/>`
+      links += `<xhtml:link rel="alternate" hreflang="x-default" href="${xml(first.href)}"/>`
     }
-  return `${out}</urlset>\n`
+    for (const l of visible) out += `<url><loc>${xml(l.href)}</loc>${links}</url>\n`
+  }
+  return any ? `${out}</urlset>\n` : undefined
+}
+
+/** Match the same file before and after the adapter normalizes the trailing slash. */
+export function indexKey(code: string, path: string) {
+  return code + ':' + path.replace(/\/+$/, '')
 }

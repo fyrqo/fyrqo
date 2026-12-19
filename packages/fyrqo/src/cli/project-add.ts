@@ -272,7 +272,10 @@ export async function addProject(
     throw new Error('Choose an adapter that supports channels')
   const file = config.service?.entry ?? join(root, CONFIG_FILE)
   const before = current(root, file)
-  const edit = new ConfigEdit(before ?? 'export default {}\n')
+  const edit = new ConfigEdit(
+    before ?? 'export default {}\n',
+    config.service?.entry ? undefined : config.service?.name,
+  )
   const parts = await starterParts()
   const name = value ?? ''
   let files: ProjectFile[]

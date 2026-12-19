@@ -18,10 +18,12 @@ import { checkRenderOptions, storeObjectNote } from './render-options.ts'
 import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
 import { readCargo, writeAppSbom } from './sbom.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
+import { runApps } from './services.ts'
 import { serverlessHost } from './workers.ts'
 
 /** What a build is asked for besides the config. */
 export interface BuildCommandOptions {
+  parallel?: number
   report?: ReportMode
   /** `--sbom`: the SBOM for this build. */
   sbom: boolean
@@ -211,10 +213,10 @@ export async function buildServices(
   // Each build writes local types. A partial build must never replace a complete client registry.
   if (!names.length) await writeServicesTypes(app, services)
   const read = new Map<string, string>()
-  for (const config of services) {
+  await runApps(services, options.parallel ?? 1, async (config) => {
     if (config.api.docs) read.set(config.service?.name ?? '', documentsOf(config))
     await buildApp(config, options)
-  }
+  })
   for (const config of services)
     if (config.api.docs && read.get(config.service?.name ?? '') !== documentsOf(config)) {
       console.log(

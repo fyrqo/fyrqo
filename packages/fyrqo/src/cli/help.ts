@@ -1,3 +1,5 @@
+import { SERVICE_PARALLEL } from '#config/defaults-services'
+
 /** `fyrqo --help` after the version line: also what scripts/docs.test.ts checks docs/guide/cli.md against. */
 export const HELP = `Usage: fyrqo <command> [options]
 
@@ -5,9 +7,12 @@ Commands:
   init      Initialize a directory, preserving existing files (--dry-run for a preview, --yes for defaults)
   generate  Create a page, layout, route, server, error, 404, island, store, channel or contract (alias: g).
             Use --methods GET,PATCH for endpoints and --service <name> in a services project
-  dev       Start the dev server with live reload (with \`services\`: every service)
+  dev       Start the dev server with live reload
   build     Build for production (runs the configured adapter); build <service>…: those services, into dist/<service>
   preview   Serve the production build locally
+            dev, preview and build accept <name>, --service <name> or --all.
+            Without a name: defaultService, a terminal picker, or all apps in CI.
+            --parallel[=N] starts all or the named apps concurrently, ${SERVICE_PARALLEL} at a time by default.
   start     Run the build (the TS server or the Rust binary, as built); start <service>…: those services
   routes    List every route, page or endpoint, and whether \`backend.routes\` (or --include/--exclude) serves it;
             routes <service>: that service's
@@ -27,8 +32,11 @@ Commands:
   api verify <url> --contracts <package-or-file>  Check a deployed API against local contracts
   api diff <old> <new>  Changes between two OpenAPI documents (files or URLs), breaking or not;
             --fail-on breaking exits 1 on a breaking one (CI), --json prints them as JSON
-  i18n <extract|status|check|add|prune>  Translation catalogs: update from the code, coverage,
-            CI gate (check --min 95 --no-fuzzy --no-ai), add a locale (add es-MX --from es), drop obsolete entries
+  i18n      extract, inspect <text>, status, diff, check [--locale code] [--route path] [--json],
+            check --ci --min 100 --no-fuzzy --no-ai, add <code> [--from code], prune
+            export --locale code, import or pull --locale code [--file path],
+            translate --locale code --dry-run, review --locale code, approve --locale code --key id
+            Choose the app with --service name.
   migrate typed-routes  Rewrite PageProps<ReturnType<typeof loader>> in route files to PageProps<'/route'>
   migrate one-package   Move from the @fyrqo/* packages to fyrqo alone: imports, tsconfig, package.json
   tauri init  Scaffold src-tauri for desktop and mobile [--service name] [--identifier com.example.app]

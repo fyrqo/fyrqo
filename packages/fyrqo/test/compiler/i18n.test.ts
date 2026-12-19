@@ -169,3 +169,36 @@ describe('rewrite', () => {
     expect(run(src).code).toBe(src)
   })
 })
+
+test('marked constants translate at reads and fields at access, preserving shadowed names', () => {
+  const src = `export const title = /* @i18n */ 'Opening hours'
+const nav=[{href:'/info', label: /* @i18n */ 'Details'}]
+function View(){const local=/* @i18n */'Hours'; return <p>{title}{nav[0].label}{local}</p>}
+function other(title:string){return {title}}`
+  const result = run(src)
+  expect(result.deferred?.get('title')).toBe('Opening hours')
+  expect(result.code).toContain("const title = /* @i18n */ 'Opening hours'")
+  expect(result.code).toContain('get label(){return __fq_t(1, "Details")}')
+  expect(result.code).toContain('__fq_t(0, title)')
+  expect(result.code).toContain('__fq_t(2, local)')
+  expect(result.code).toContain('function other(title:string){return {title}}')
+  expect(() => msgs("const frozen = String(/* @i18n */ 'Oops')")).toThrow(
+    'x.tsx:1: translation would be fixed',
+  )
+  expect(() => msgs("const x = /* @i18n */ 'Oops';const eager = x")).toThrow('render function')
+})
+
+test('opted-in scripts skip protocol payloads, identifiers, class names and URLs', () => {
+  expect(
+    msgs(
+      `function f(){
+    const path='Machine Readable', id='Internal name', help='Pick a language'
+    rpc('Remote action',{label:'Transport value'})
+    const opts={className:'Main container',href:'https://example.com',value:'Internal value'}
+    const names=items.map(()=> 'Choose a name')
+    return [path,id,help,opts,names]
+  }`,
+      { scripts: true },
+    ),
+  ).toEqual(['Pick a language', 'Choose a name'])
+})

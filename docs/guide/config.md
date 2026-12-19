@@ -111,10 +111,13 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.revalidate` | `object` | — | Defaults for the routes' `export const revalidate`. |
 | `app.revalidate.stale` | `number \| boolean` | `86400` | Seconds past `after` a stale copy may be served while a fresh one renders, for routes that don't set `stale`. `false`: never serve a stale copy; the request waits for the fresh one. |
 | `app.cache` | `object` | — | The response cache of routes with `revalidate`. Now the `cache()` plugin (`fyrqo/plugins`); works until 1.0. |
-| `app.cache.store` | `object \| object` | — | Where cached responses live. Default: in memory, per instance. |
+| `app.cache.store` | `object` | — | Where cached responses live. Default: in memory, per instance. |
 | `app.cache.store.driver` | `"memory" \| "cloudflare-kv"` | `"memory"` | `cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent). |
 | `app.cache.store.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |
 | `app.cache.store.prefix` | `string` | `"cache:"` | Key prefix of the cached responses in a shared store (`cloudflare-kv`). Two apps that share one KV namespace need a prefix each. |
+| `app.cache.store.get` | `function` | — | Read a cached response by key from a custom store. |
+| `app.cache.store.set` | `function` | — | Write a cached response to a custom store. |
+| `app.cache.store.delete` | `function` | — | Remove a cached response by key from a custom store. |
 | `app.cache.maxEntries` | `number` | `500` | Responses kept by the default in-memory cache; also bounds the tags and `every` timers kept. |
 | `app.cache.maxHosts` | `number` | `256` | Hosts `revalidatePath` remembers for a custom store that has no `keys()`; the oldest is forgotten first, and its copies wait for `revalidate`. Raise it when one server answers for more hosts. TS runtime. |
 | `server` | `object` | — | The production server. Flags (`--port`, `--host`, `--mode`, `--workers`) and `PORT` / `HOST` / `FYRQO_WORKERS` override it. |
@@ -387,10 +390,33 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.domains` | `object of string` | — | `domain` routing: host → locale (`{ "acme.es": "es" }`). |
 | `i18n.queryParam` | `string` | `"lang"` | `query` routing: the parameter naming the locale. |
 | `i18n.unlocalized` | `string[]` | `[]` | Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and `/_fyrqo`. |
-| `i18n.detect` | `"url" \| "cookie" \| "header"[]` | `["url","cookie","header"]` | How a request whose URL names no locale is matched, in order. A URL that names one always wins. |
+| `i18n.detect` | `"url" \| "cookie" \| "header" \| "country"[]` | `["url","cookie","header"]` | How a request whose URL names no locale is matched, in order. A URL that names one always wins. |
 | `i18n.cookie` | `false \| object` | — | The cookie that keeps the reader's choice (set only when they pick one), or `false` for none. |
 | `i18n.cookie.name` | `string` | `"fyrqo-locale"` | Cookie name. |
 | `i18n.cookie.maxAge` | `number` | `31536000` | Seconds the choice is kept. |
+| `i18n.metadata` | `object of object` | — | Locale overrides for the picker, writing system, number/date formatting, plural rules, Open Graph and hreflang. |
+| `i18n.aliases` | `object of string` | — | Browser language tag to configured locale after exact matches. |
+| `i18n.countries` | `object of string` | — | Trusted host country (two letters) to locale, used only with country in detect. |
+| `i18n.crossScript` | `boolean` | `false` | Allow automatic matching across scripts. |
+| `i18n.edge` | `boolean` | `false` | Write an optional static edge worker next to the locale manifest. |
+| `i18n.pages` | `object of object` | — | First matching neutral path rule. locales selects output languages. index and alternates control annotations independently. |
+| `i18n.ai` | `object` | — | Optional drafting. Only an explicit i18n translate or pull command contacts a provider or store. |
+| `i18n.ai.include` | `string[]` | — | Required source file allowlist for provider requests. |
+| `i18n.ai.provider` | `function \| object` | — | Function, executable and literal arguments, or HTTPS batch endpoint. |
+| `i18n.ai.provider.command` | `string[]` | — | Executable and arguments. Reads a JSON batch on stdin and writes translations to stdout. |
+| `i18n.ai.provider.endpoint` | `string` | — | HTTPS batch endpoint. |
+| `i18n.ai.provider.tokenEnv` | `string` | — | Name of a private token environment variable. |
+| `i18n.ai.store` | `object` | — | Optional review store for i18n pull. |
+| `i18n.ai.store.get` | `function` | — | Read one staged translation by locale and catalog key. |
+| `i18n.ai.store.set` | `function` | — | Stage a translation from an external application. The pull command only reads. |
+| `i18n.ai.store.pending` | `function` | — | List pending keys for the requested locale. |
+| `i18n.ai.batch.maxMessages` | `number` | `40` | Messages per batch. |
+| `i18n.ai.batch.maxTokens` | `number` | `4000` | Estimated tokens per batch. |
+| `i18n.ai.timeoutMs` | `number` | `60000` | Provider timeout per attempt. |
+| `i18n.ai.retries` | `number` | `4` | Retries after a provider error. |
+| `i18n.ai.costPerMillion` | `number` | — | Optional blended price per million tokens for cost estimates. |
+| `i18n.ai.glossary` | `object of string \| false` | — | Terms to keep unchanged (false) or translate exactly. |
+| `i18n.ai.instructions` | `string` | — | Style notes sent with each batch. |
 | `i18n.authored` | `string[]` | — | Locales written by people, never machine-translated. |
 | `i18n.from` | `object of string` | — | The language each locale is translated from (`{ "pt-BR": "pt" }`). Default: `source`. |
 | `i18n.sourceByPath` | `object of string` | — | Glob → source language, for code written in another language (`{ "src/routes/(de)/**": "de" }`). |
@@ -402,7 +428,9 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.dir` | `string` | `"src/locales"` | Where catalogs live. |
 | `i18n.format` | `"po" \| "json"` | `"po"` | Catalog file format. |
 | `i18n.attributes` | `string[]` | — | Attributes to extract besides the built-in list. |
-| `i18n.scripts` | `string[]` | — | Globs of files whose script strings are extracted by the heuristic. |
+| `i18n.manifests` | `string[]` | — | Custom Elements Manifest paths. Only translatable string attributes of the named tag are added. |
+| `i18n.content` | `object[]` | — | Text fields to extract from JSON and Markdown, or from a build-only extractor. |
+| `i18n.scripts` | `string[]` | — | Globs enabling TS and JS source extraction and the script heuristic in render functions. |
 | `i18n.translatePaths` | `boolean` | `false` | Translated route segments (`/es/precios`). Not available yet. |
 | `i18n.switch` | `"swap" \| "reload"` | `"swap"` | `setLocale()`: swap the page in place, or load it. |
 | `i18n.site` | `string` | — | Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`). Default: the request's; prerendered pages without it get root-relative links. |
@@ -456,7 +484,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `port` | `number` | `3977` | Dev server port; preview uses the next one. |
 | `portAttempts` | `number` | `20` | Ports dev/preview try when the port is taken. |
-| `services` | `object of object` | — | Several APIs in one repository, by name (letters, digits, `-`, `_`). Each is a start file that default-exports `defineService()` from `fyrqo/server`: its routes, hooks, plugins and any other option of an app, over the app's. `fyrqo build` writes `dist/<name>/` for each (`fyrqo build <name>` one), `fyrqo dev` runs them all, `fyrqo start <name>` runs a built one. Off unless set: the app is one service. |
+| `defaultService` | `string` | — | Named app that dev, preview and build select without arguments. An explicit name or --all wins. |
+| `services` | `object of object` | — | Named apps in one repository. Each inherits root settings and can override app options directly, including `routes`, `backend.cors`, `plugins`, `i18n` and `adapter`. A `defineService()` start file is optional. `fyrqo build` writes `dist/<name>/` for each (`fyrqo build <name>` one), `fyrqo dev` runs them all, `fyrqo start <name>` runs a built one. Off unless set: the app is one service. |
 | `isolation` | `"error" \| "warn" \| "off"` | `"warn"` | With `services`: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file or own folder), found in its server build with the import chain. Types (`import type`) and shared code are fine. `'error'` fails the build, `'off'` never checks. |
 | `dev` | `object` | — | `fyrqo dev` with `services`. |
 | `dev.servicePorts` | `boolean` | `false` | Each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`). |
@@ -566,6 +595,8 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
 | `PROFILE_CPU_SECONDS` | `5` | the request: `?cpu=<seconds>` (this is `?cpu` alone) |
 | `SERVICES_WORK_DIR` | `"services"` | `workDir`: each service works in `<workDir>/services/<name>`. |
+| `SERVICE_PARALLEL` | `2` | `--parallel=N` on dev, preview and build |
+| `I18N_MIN_COVERAGE` | `100` | `fyrqo i18n check --min <percent>` |
 | `JOB_ATTEMPTS` | `3` | `job({ retry: { attempts } })` |
 | `JOB_BACKOFF` | `"exponential"` | `job({ retry: { backoff } })` |
 | `JOB_MIN_DELAY` | `10000` | `job({ retry: { minDelay } })` |
@@ -649,8 +680,10 @@ These can't be changed, and this is why.
 | `TAURI_ICO_SIZES` | `[16,24,32,48,64,256]` | The sizes the platform asks for. |
 | `TAURI_ICNS_SIZES` | `[16,32,64,128,256,512,1024]` | The sizes the platform asks for. |
 | `ICON_MIN_SOURCE` | `512` | The largest icon drawn is 512 pixels, and a smaller PNG source would be blurred. |
+| `I18N_RETRY_DELAY_MS` | `250` | Initial pause between translation provider requests. Configure retries on i18n.ai. |
+| `I18N_RETRY_MAX_MS` | `8000` | Upper bound on the exponential pause between translation provider requests. |
 | `I18N_PO_WIDTH` | `79` | The width gettext's own tools wrap at, so catalogs don't change when they rewrite them. |
-| `I18N_RTL` | `["ar","arc","ckb","dv","fa","ha-Arab","he","khw","ks","ps…` | A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`. |
+| `I18N_RTL` | `["ar","arc","ckb","dv","fa","ha-Arab","he","khw","ks","pn…` | A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`. |
 | `I18N_UNLOCALIZED` | `["/_fyrqo"]` | Fyrqo's reserved protocol routes keep their URLs in every locale. The build detects endpoint folders and `i18n.unlocalized` adds application prefixes (RFC 0019). |
 | `ENV_JOBS` | `"FYRQO_JOBS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `JOBS_LEASE_MARGIN` | `30000` | Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job. |

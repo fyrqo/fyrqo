@@ -18,7 +18,7 @@ import {
   NAV_PREFETCH_TTL,
   NAV_SHOW_AFTER,
   NAV_STEP_TIMEOUT,
-} from '#config/defaults'
+} from '#config/defaults-navigation'
 import { STORES_KEY, SWAP_KEY } from '#config/keys'
 import { attr, mergeHead, morph, remember, served } from './morph.ts'
 import {

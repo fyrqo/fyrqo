@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { checkOutputFiles, renderNative } from '#adapters/utils'
 import { renderPath } from '#adapters/utils/paths'
-import { type RenderReport, renderNativeFiles } from '#adapters/utils/report'
+import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { PRERENDER_HEADER } from '#config/defaults'
 import type { TrailingSlash } from '#config/paths'
 import { type PrefixRoot, prefixRoot, type StaticPage, sitemap, staticPages } from '#i18n/static'
@@ -131,10 +131,11 @@ export async function prerenderPages(
   clientDir: string,
   log: (message: string) => void,
   native?: NativeRenderer,
-  report?: RenderReport,
+  output?: RenderReport,
 ): Promise<string[]> {
   const { handler, routes, options } = (await import(freshModule(serverEntry))) as ServerEntry
   const i18n = options?.i18n
+  const { report, excluded } = indexingReport(i18n, output)
   const pages = await prerenderList(routes, log, options?.rules)
   const all = jobsOf(pages, i18n)
   const files = all.filter((j) => !j.seed)
@@ -213,8 +214,8 @@ export async function prerenderPages(
   if (i18n) {
     // The sitemap lists route paths: domain pages have absolute URLs and host folders instead.
     if (root) report?.rendered('/', true, root.html)
-    if (writeLocaleFiles(clientDir, i18n, root, paths).sitemap)
-      log('sitemap.xml with alternates in every locale')
+    if (writeLocaleFiles(clientDir, i18n, root, paths, excluded).sitemap)
+      log('sitemap.xml for published, indexable pages')
     else if (!i18n.site && n > 0)
       log('i18n: no `site`, so prerendered pages have root-relative alternate links and no sitemap')
   }
@@ -248,10 +249,11 @@ export function writeLocaleFiles(
   i18n: I18nOptions,
   root: PrefixRoot | undefined,
   paths: readonly string[],
+  excluded?: ReadonlySet<string>,
 ): { sitemap: boolean } {
   if (root) writeFileSync(join(dir, root.file), root.html)
   // An app's own `public/sitemap.xml` wins.
-  const map = existsSync(join(dir, 'sitemap.xml')) ? undefined : sitemap(i18n, paths)
+  const map = existsSync(join(dir, 'sitemap.xml')) ? undefined : sitemap(i18n, paths, excluded)
   if (map) writeFileSync(join(dir, 'sitemap.xml'), map)
   return { sitemap: map !== undefined }
 }

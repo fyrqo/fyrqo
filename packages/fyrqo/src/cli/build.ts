@@ -89,9 +89,10 @@ import {
   compileCatalogs,
   type Entry,
   type Extraction,
-  extract,
+  extractProject,
   headIds,
   localeTypes,
+  localeWarnings,
   localizeOptions,
   preferenceScript,
   runtimeConfig,
@@ -99,6 +100,7 @@ import {
   syncCatalogs,
   writeIslandChunks,
 } from './i18n/index.ts'
+import { writeLocaleManifest } from './i18n/manifest.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
 import { clientImports, scriptInventory, writeInventory, writeSizes } from './inventory.ts'
@@ -419,7 +421,7 @@ function pluginImports(
 ): { plugins: string | undefined; lifecycle: boolean } {
   const plugins =
     config.plugins.length > 0
-      ? writePluginsModule(config.root, genDir, config.service?.entry)
+      ? writePluginsModule(config.root, genDir, config.service?.entry, config.service?.name)
       : undefined
   if (plugins)
     imports.push(
@@ -553,6 +555,21 @@ interface DeclaredPreference {
   attribute: string
 }
 
+// A generated module registers preferences while it loads. Keep that short global step
+// exclusive even when separate apps compile and prerender concurrently.
+let reading = Promise.resolve()
+async function readDeclarations(entry: string) {
+  const previous = reading
+  const next = Promise.withResolvers<void>()
+  reading = next.promise
+  await previous
+  try {
+    return await registered(entry)
+  } finally {
+    next.resolve()
+  }
+}
+
 /**
  * What the app declares at module level, read from the server bundle's registries (only when the bundle has one):
  * its preferences (`preference()` from `fyrqo/store`) and the stores that reflect fields (`persist.reflect`).
@@ -568,6 +585,10 @@ async function declarations(
     for (const key of keys) if (key.description && text.includes(key.description)) used.add(key)
   }
   if (used.size === 0) return { preferences: [], reflected: [] }
+  return readDeclarations(entry)
+}
+async function registered(entry: string) {
+  const keys = [PREFERENCES_KEY, REFLECT_KEY]
   // A dev rebuild: only what this build declares.
   for (const key of keys) Reflect.set(globalThis, key, new Map())
   await import(entry)
@@ -659,7 +680,8 @@ export async function build(
     config.workDir,
     config.root,
     config.plugins,
-    config.service ? [config.service.entry] : [],
+    config.service?.entry ? [config.service.entry] : [],
+    config.service ? [config.service.name] : [],
   )
   // Public variables are part of the build: both bundles inline them, so a required one must be set now.
   const buildEnv = options.env ?? process.env
@@ -701,23 +723,19 @@ export async function build(
   // then compiled. Each message's id is its place in the extraction, the same in both bundles.
   const i18n = config.i18n
   // Links never localize the app's API folders, wherever they are (`/api`, `/v1`): found here, not assumed.
-  const unlocalized = i18n
-    ? [
-        ...endpointPrefixes(
-          (
-            await scanRoutes(config.routesDir, {
-              apiBase: config.api.base,
-              routes: config.backend.routes,
-            })
-          ).routes,
-        ),
-        ...i18n.unlocalized,
-      ]
-    : []
+  const translated = i18n
+    ? await scanRoutes(config.routesDir, {
+        apiBase: config.api.base,
+        routes: config.backend.routes,
+      })
+    : undefined
+  const unlocalized =
+    i18n && translated ? [...endpointPrefixes(translated.routes), ...i18n.unlocalized] : []
   let extraction: Extraction | undefined
   let catalogs: Record<string, (Entry | null)[]> = {}
   if (i18n) {
-    extraction = extract(config, i18n)
+    for (const warning of localeWarnings(i18n)) console.warn(`  [fyrqo] i18n: ${warning}`)
+    extraction = await extractProject(config, i18n, undefined, translated)
     const synced = syncCatalogs(i18n, extraction.messages)
     const compiled = compileCatalogs(
       i18n,
@@ -744,7 +762,7 @@ export async function build(
       config.preferences.storageKey,
     ]),
   }
-  const i18nCompile = i18n && extraction ? localizeOptions(config, i18n, extraction.ids) : undefined
+  const i18nCompile = i18n && extraction ? localizeOptions(config, i18n, extraction) : undefined
   /** Messages each client file uses: an island's catalog chunk covers its own code's. */
   const usedMessages = new Map<string, Set<string>>()
 
@@ -994,6 +1012,15 @@ export async function build(
     if (compressed) {
       options.progress?.('measuring compressed JavaScript')
       sizes = await compressed.scripts(client.outputs, clientDir, options.progress)
+      if (options.loading)
+        for (const file of client.outputs) {
+          if (file.path.endsWith('.map'))
+            options.loading.maps.push({
+              file: '/' + relative(clientDir, file.path).split('\\').join('/'),
+              bytes: file.size,
+              private: config.sourcemap === 'hidden',
+            })
+        }
     }
   }
 
@@ -1085,13 +1112,6 @@ export async function build(
   browserFiles.push(...styles.written)
   const { css, fonts, routeCss } = styles
 
-  // A server variable's value in a browser file is a leak the import check could not see (a copied constant,
-  // an imported JSON file): the build stops, naming the variable and the file, never the value.
-  if (config.env.scan) {
-    const leaked = findSecrets(browserFiles, scan)
-    if (leaked.length > 0) refuse(clientDir, secretsMessage(leaked, config.env.publicPrefix))
-  }
-
   // 5. Manifest and the entry adapters import.
   const manifest: ClientManifest = {
     islands: manifestIslands,
@@ -1111,9 +1131,20 @@ export async function build(
       extraction.ids,
       catalogs,
       underAssets(assetsPrefix, I18N_CHUNK_PREFIX),
+      (file, code, locale) => {
+        if (scan.length) browserFiles.push({ file, text: code })
+        options.loading?.catalog(file, code, locale)
+      },
     )
     if (Object.keys(chunks).length > 0) manifest.i18n = chunks
   }
+  // A server variable's value in a browser file is a leak the import check could not see (a copied constant,
+  // an imported JSON file): the build stops, naming the variable and the file, never the value.
+  if (config.env.scan) {
+    const leaked = findSecrets(browserFiles, scan)
+    if (leaked.length > 0) refuse(clientDir, secretsMessage(leaked, config.env.publicPrefix))
+  }
+
   if (routerUrl) {
     manifest.router = routerUrl
     // `+loading` pages, prerendered: the router shows them while the next page loads.
@@ -1195,6 +1226,13 @@ export async function build(
         }
       : {}),
   }
+  if (!dev)
+    writeLocaleManifest(
+      config.workDir,
+      baseOptions.i18n,
+      routeScan.routes.filter((r) => r.page).map((r) => r.pattern),
+      i18n?.edge === true,
+    )
   // `security` and `headers`, resolved once for every host: the app, the file server and `_headers`.
   const headers = await resolveHeaderRules(
     config,
@@ -1218,6 +1256,7 @@ export async function build(
       })
     : undefined
   options.loading?.scripts(clientGraph, sizes)
+  if (compressed && options.loading) await options.loading.measureCatalogs(compressed.size)
   let routeSizes: BuildResult['routeSizes']
   if (inventory) {
     writeInventory(outDir, inventory)

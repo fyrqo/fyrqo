@@ -16,7 +16,16 @@ import { writeIfChanged } from '#config/fs'
 import { isRecord } from '#config/guards'
 import { importPath } from '#router/scan'
 import type { Plugin, PluginBuildInfo } from '#server'
-import { child, children, configObject, isNode, type Node, nameOf, topLevel } from './config-ast.ts'
+import {
+  child,
+  children,
+  configObject,
+  isNode,
+  type Node,
+  nameOf,
+  topLevel,
+  unwrap,
+} from './config-ast.ts'
 import type { CrateInfo } from './crates.ts'
 import { CONFIG_FILE } from './out-dir.ts'
 
@@ -64,28 +73,41 @@ function importLine(spec: Node, parent: Node, from: string, toDir: string): stri
  * The module that makes the config's plugins on the server: the `plugins` expression of `fyrqo.config.ts`, with the
  * imports and top-level declarations it uses. `undefined` when the config lists none.
  */
-export function pluginsModule(configFile: string, toDir: string): string | undefined {
+export function pluginsModule(
+  configFile: string,
+  toDir: string,
+  service?: string,
+): string | undefined {
   if (!existsSync(configFile)) return undefined
   const source = readFileSync(configFile, 'utf8')
   const { program } = parseSync(configFile, source)
   const body = isNode(program) ? children(program, 'body') : []
-  const config = configObject(body)
-  const prop = config
-    ? children(config, 'properties').find(
+  const top = topLevel(body)
+  function get(object: Node | undefined, key: string): Node | undefined {
+    const prop =
+      object &&
+      children(object, 'properties').find(
         (p) =>
           p.type === 'Property' &&
           p.computed !== true &&
-          (nameOf(p.key) ?? child(p, 'key')?.value) === 'plugins',
+          (nameOf(p.key) ?? child(p, 'key')?.value) === key,
       )
-    : undefined
-  const value = prop ? child(prop, 'value') : undefined
+    if (!prop) return undefined
+    const expr = unwrap(child(prop, 'value'))
+    const name = nameOf(expr)
+    if (key === 'plugins' || !name) return expr
+    const decl = top.get(name)?.stmt
+    const binding = decl && children(decl, 'declarations').find((d) => nameOf(d.id) === name)
+    return binding && unwrap(child(binding, 'init'))
+  }
+  const config = configObject(body)
+  const value = get(service ? get(get(config, 'services'), service) : config, 'plugins')
   if (!value) return undefined
   // Parents of import specifiers, to write their sources.
   const parents = new Map<Node, Node>()
   for (const stmt of body)
     if (stmt.type === 'ImportDeclaration')
       for (const s of children(stmt, 'specifiers')) parents.set(s, stmt)
-  const top = topLevel(body)
   const needed = new Set<Node>()
   const pending = [...references(value)]
   for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
@@ -133,9 +155,12 @@ export function writePluginsModule(
   root: string,
   genDir: string,
   serviceEntry?: string,
+  service?: string,
 ): string | undefined {
   const files = [join(root, CONFIG_FILE), ...(serviceEntry ? [serviceEntry] : [])]
   const modules = files.flatMap((f) => pluginsModule(f, genDir) ?? [])
+  const inline = service && pluginsModule(join(root, CONFIG_FILE), genDir, service)
+  if (inline) modules.push(inline)
   if (modules.length === 0) return undefined
   mkdirSync(genDir, { recursive: true })
   if (modules.length === 1) {
@@ -222,14 +247,15 @@ export function pluginTypes(
   configFile: string,
   any: boolean,
   more: readonly string[] = [],
+  named: readonly string[] = [],
 ): string {
   const head = '// Written by fyrqo from the plugins in fyrqo.config.ts. Do not edit.\nexport {}\n'
   if (!any) return head
   const of = (file: string): string =>
     `NonNullable<(typeof import(${JSON.stringify(importPath(outDir, file))}))['default']['plugins']>`
   const files = [...(configFile ? [configFile] : []), ...more]
-  const list =
-    more.length === 0 ? of(configFile) : `[${files.map((f) => `...${of(f)}`).join(', ')}]`
+  const entries = [...files.map(of), ...named]
+  const list = entries.length === 1 ? entries[0] : `[${entries.map((t) => `...${t}`).join(', ')}]`
   return `${head}
 declare module 'fyrqo/router' {
   interface PluginRegistry {
@@ -248,16 +274,21 @@ export function writePluginTypes(
   root: string,
   plugins: readonly Plugin[],
   serviceEntries: readonly string[] = [],
+  names: readonly string[] = [],
 ): void {
   const outDir = join(workDir, 'types')
   const configFile = join(root, CONFIG_FILE)
   const lists = (f: string): boolean => pluginsModule(f, outDir) !== undefined
   const more = serviceEntries.filter(lists)
+  const targets = `NonNullable<(typeof import(${JSON.stringify(importPath(outDir, configFile))}))['default']['services']>`
+  const named = names
+    .filter((name) => pluginsModule(configFile, outDir, name))
+    .map((name) => `NonNullable<${targets}[${JSON.stringify(name)}]['plugins']>`)
   writeIfChanged(
     join(outDir, 'plugins.d.ts'),
-    more.length === 0
+    !named.length && more.length === 0
       ? pluginTypes(outDir, configFile, plugins.length > 0)
-      : pluginTypes(outDir, lists(configFile) ? configFile : '', true, more),
+      : pluginTypes(outDir, lists(configFile) ? configFile : '', true, more, named),
   )
 }
 

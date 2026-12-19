@@ -12,8 +12,9 @@
  */
 import { parseSync } from 'oxc-parser'
 import { escapeMessage } from '#config/text'
-import { type AnyNode, asNodes, isNode, jsxAttrName, jsxName } from './ast.ts'
+import { type AnyNode, asNode, asNodes, isNode, jsxAttrName, jsxName } from './ast.ts'
 import { cleanJsxText, decodeEntities } from './html.ts'
+import { deferredData } from './i18n-data.ts'
 
 type Node = AnyNode
 
@@ -40,18 +41,24 @@ export interface LocalizeOptions {
   id?: (key: string) => number | undefined
   /** Attributes to extract besides the built-in list (`i18n.attributes`). */
   attributes?: readonly string[]
+  componentAttributes?: ReadonlyMap<string, ReadonlySet<string>>
   /** This file's script strings use the heuristic (`i18n.scripts`). */
   scripts?: boolean
   /** This file's language, when it is not the source (`i18n.sourceByPath`). */
   lang?: string
   /** Module the lookups are imported from. */
   runtime?: string
+  /** A marked scalar exported from another source module, by catalog key. */
+  imported?: (from: string, name: string) => string | undefined
+  /** The native compiler already evaluates module data at each use. */
+  native?: boolean
 }
 
 export interface LocalizeResult {
   /** The module with its messages compiled to lookups (the source when nothing changed). */
   code: string
   messages: ExtractedMessage[]
+  deferred?: Map<string, string>
 }
 
 /** The key of a message: gettext's `msgctxt \u0004 msgid`. */
@@ -201,11 +208,17 @@ type Piece =
 class Localizer {
   readonly messages: ExtractedMessage[] = []
   private edits: Edit[] = []
+  private protectedScript = false
+  readonly deferred = new Map<string, string>()
+  private scalars = new Set<number>()
+  private fields = new Map<number, Node>()
   private lines: number[] = [0]
   private comments: { value: string; start: number; end: number }[]
   /** Local names of `plural` and `select` from fyrqo/i18n. */
   private plurals = new Set<string>()
   private selects = new Set<string>()
+  private deferredNames = new Set<string>()
+  private readers = new Map<string, string>()
   private attributes: Set<string>
   used = new Set<'m' | 't' | 'l'>()
   /** Whether anything was rewritten (a `plural` id needs no import). */
@@ -213,6 +226,7 @@ class Localizer {
 
   constructor(
     readonly src: string,
+    readonly file: string,
     body: Node[],
     readonly options: LocalizeOptions,
     comments: { value: string; start: number; end: number }[],
@@ -230,6 +244,12 @@ class Localizer {
         const local = (spec.local as Node).name as string
         if (imported === 'plural') this.plurals.add(local)
         if (imported === 'select') this.selects.add(local)
+        if (imported === 'message') this.deferredNames.add(local)
+        if (
+          typeof imported === 'string' &&
+          ['resolveMessage', 'locale', 't', 'm', 'l', 'plural', 'select'].includes(imported)
+        )
+          this.readers.set(local, imported)
       }
     }
   }
@@ -319,6 +339,42 @@ class Localizer {
     return this.options.id?.(key)
   }
 
+  private frozen(node: Node): never {
+    throw new Error(
+      `${this.file}:${this.line(node.start)}: translation would be fixed at module initialization. Use a marked const or object field, or move the lookup into a render function, e.g. const label = () => /* @i18n */ 'Open'.`,
+    )
+  }
+
+  prepare(body: Node[]): void {
+    const key = (node: Node): string | undefined => {
+      if (node.type !== 'Literal' || typeof node.value !== 'string' || !LETTER.test(node.value))
+        return undefined
+      const d = this.leading(node.start)
+      if (!d.force || d.ignore) return undefined
+      return messageKey(escapeMessage(node.value), d.context)
+    }
+    deferredData(body, {
+      key,
+      ...(this.options.imported ? { imported: this.options.imported } : {}),
+      scalar: (node, name) => {
+        this.scalars.add(node.start)
+        const k = key(node)
+        if (name && k) this.deferred.set(name, k)
+      },
+      field: (node, prop) => this.fields.set(node.start, prop),
+      fail: (n) => this.frozen(n),
+      read: (node, k, shorthand) => {
+        const id = this.options.id?.(k)
+        if (id === undefined) return
+        const name = this.src.slice(node.start, node.end)
+        const text = k.slice(k.indexOf('\u0004') + 1)
+        const arg = this.options.native || /\\/.test(text) ? JSON.stringify(text) : name
+        this.used.add('t')
+        this.edit(node.start, node.end, `${shorthand ? name + ': ' : ''}__fq_t(${id}, ${arg})`)
+      },
+    })
+  }
+
   // ------------------------------------------------------------ the walk
 
   /** Walks any code: JSX roots, `plural`/`select` calls, forced and heuristic strings. */
@@ -370,13 +426,64 @@ class Localizer {
     if (parent.type === 'BinaryExpression' && /^[!=]==?$/.test(parent.operator as string)) return
     if (parent.type === 'SwitchCase' && key === 'test') return
     if (parent.type === 'ImportExpression' || parent.type === 'ImportDeclaration') return
+    // Call arguments are often protocol strings or payloads. Only explicit marks opt them in.
+    const previous = this.protectedScript
+    if (key === 'arguments' || key === 'callee') this.protectedScript = true
+    if (key === 'body' && /Function/.test(parent.type)) this.protectedScript = false
+    const binding =
+      parent.type === 'VariableDeclarator'
+        ? asNode(parent.id)
+        : parent.type === 'Property'
+          ? asNode(parent.key)
+          : undefined
+    const name = binding?.name ?? binding?.value
+    if (
+      typeof name === 'string' &&
+      /^(?:id|key|value|url|path|method|name|class|className|style|color|lang|dir|role|type|src|href|pattern|token|password|secret|authorization|rpc)$/i.test(
+        name,
+      )
+    )
+      this.protectedScript = true
     this.walk(node, fn)
+    this.protectedScript = previous
   }
 
   /** `plural(n, { one, other })`, `select(v, { … })`; calls whose arguments are not text. */
   private call(node: Node, inFunction: boolean): boolean {
     const callee = unwrap(node.callee as Node)
     const args = node.arguments as Node[]
+    if (callee.type === 'Identifier' && typeof callee.name === 'string') {
+      if (this.deferredNames.has(callee.name)) {
+        const d = this.leading(node.start)
+        if (d.ignore) return true
+        const [value, context] = args
+        if (
+          value?.type !== 'Literal' ||
+          typeof value.value !== 'string' ||
+          (context && typeof context.value !== 'string') ||
+          args.length > 2
+        )
+          throw new Error(
+            `${this.file}:${this.line(node.start)}: message() needs literal text and optional literal context.`,
+          )
+        if (typeof context?.value === 'string') d.context = context.value
+        const source = escapeMessage(value.value)
+        const id = this.add(source, node.start, d)
+        if (id !== undefined)
+          this.edit(
+            node.start,
+            node.end,
+            `(${JSON.stringify({ key: messageKey(source, d.context), source, id })})`,
+          )
+        return true
+      }
+      if (
+        !inFunction &&
+        this.readers.has(callee.name) &&
+        !(this.readers.get(callee.name) === 'resolveMessage' && args.length === 2)
+      )
+        this.frozen(node)
+    }
     if (callee.type === 'Identifier' && this.plurals.has(callee.name as string)) {
       const forms = args[1] ? unwrap(args[1]) : undefined
       const d = this.leading(node.start)
@@ -439,8 +546,28 @@ class Localizer {
   private script(node: Node, inFunction: boolean): void {
     const d = this.leading(node.start)
     if (d.ignore) return
-    if (!d.force && !(this.options.scripts && inFunction && heuristic(node))) return
+    if (
+      !d.force &&
+      !(this.options.scripts && inFunction && !this.protectedScript && heuristic(node))
+    )
+      return
+    if (this.scalars.has(node.start) && typeof node.value === 'string') {
+      this.add(escapeMessage(node.value), node.start, d)
+      return
+    }
+    const field = this.fields.get(node.start)
+    if (!field && !inFunction) this.frozen(node)
     this.literal(node, d)
+    if (field && !this.options.native && this.options.id) {
+      const key = asNode(field.key)
+      if (!key) this.frozen(node)
+      const expr = this.code(node.start, node.end)
+      this.edit(
+        field.start,
+        field.end,
+        `get ${this.src.slice(key.start, key.end)}(){return ${expr}}`,
+      )
+    }
   }
 
   // ------------------------------------------------------------ JSX
@@ -507,6 +634,7 @@ class Localizer {
       }
       const translatable =
         this.attributes.has(name) ||
+        this.options.componentAttributes?.get(tag)?.has(name) ||
         (name === 'label' &&
           (component || tag === 'option' || tag === 'track' || tag === 'optgroup')) ||
         (name === 'value' &&
@@ -980,24 +1108,33 @@ export function localize(
   filename: string,
   options: LocalizeOptions = {},
 ): LocalizeResult {
-  const parsed = parseSync(filename, source, { lang: filename.endsWith('.jsx') ? 'jsx' : 'tsx' })
+  const parsed = parseSync(filename, source, {
+    lang: filename.endsWith('.jsx') ? 'jsx' : /\.[cm]?[jt]s$/.test(filename) ? 'ts' : 'tsx',
+  })
   const body = asNodes(parsed.program.body)
   const comments = (parsed.comments ?? []) as { value: string; start: number; end: number }[]
   if (comments.some((c) => c.value.trim() === '@i18n-ignore-file'))
     return { code: source, messages: [] }
-  const l = new Localizer(source, body, options, comments)
+  const l = new Localizer(source, filename, body, options, comments)
+  const error = parsed.errors[0]
+  if (error)
+    throw new Error(
+      `${filename}:${l.line(error.labels[0]?.start ?? 0)}: cannot extract translations: ${error.message}`,
+    )
+  if (options.imported || comments.some((c) => c.value.includes('@i18n'))) l.prepare(body)
+  const data = l.deferred.size ? { deferred: l.deferred } : {}
   for (const stmt of body) {
     if (l.leading(stmt.start).ignore) continue
     if (headExport(stmt, l)) continue
     l.walk(stmt, false)
   }
-  if (!options.id || !l.changed) return { code: source, messages: l.messages }
+  if (!options.id || !l.changed) return { code: source, messages: l.messages, ...data }
   const names = [...l.used].sort().map((n) => `${n} as __fq_${n}`)
   const runtime = JSON.stringify(options.runtime ?? '@fyrqo/i18n')
   const code = names.length
     ? `${l.result()}\nimport { ${names.join(', ')} } from ${runtime};\n`
     : l.result()
-  return { code, messages: l.messages }
+  return { code, messages: l.messages, ...data }
 }
 
 /** `export const head = { title, description, meta }` (or a function returning one): its text. */

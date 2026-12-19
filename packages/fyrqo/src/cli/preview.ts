@@ -7,6 +7,7 @@ import { bunFiles, serveBun } from '#serve/bun'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { requiredServerEnv } from './env.ts'
 import { candidate, listen, listenAsync, movedNote, portAttempts } from './listen.ts'
+import { runApps } from './services.ts'
 
 /**
  * What the static preview compresses with: a static host (Cloudflare, Netlify, Vercel…) always compresses, so the
@@ -27,18 +28,19 @@ export async function preview(
   strict = false,
   overrides: ConfigOverrides = {},
   service?: string,
+  selection?: { names: readonly string[]; parallel: number; config?: ResolvedConfig },
 ): Promise<void> {
-  const config = await loadConfig(root, 'preview', overrides, service)
+  const config = selection?.config ?? (await loadConfig(root, 'preview', overrides, service))
   // Use the preview host for every service, including static builds. Production start binds fixed ports.
-  const names = Object.keys(config.services)
+  const names = selection?.names.length ? selection.names : Object.keys(config.services)
   if (!service && names.length) {
-    for (const [i, name] of names.entries()) {
+    await runApps(names, selection?.parallel ?? 1, async (name, i) => {
       const next =
         port === undefined
           ? (config.services[name]?.port ?? candidate(config.port, i + 1))
           : candidate(port, i)
       await preview(root, next, strict, overrides, name)
-    }
+    })
     return
   }
   const preferred = port ?? config.service?.port

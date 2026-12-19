@@ -125,6 +125,9 @@ impl Platform for WorkerPlatform {
     fn fetch(&self, request: fyrqo::fetch::Request) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
         Box::pin(outbound::send(request))
     }
+    fn country(&self) -> Option<String> {
+        self.cf.as_ref().and_then(worker::Cf::country)
+    }
     fn client_address(&self) -> Option<String> {
         self.client.clone()
     }

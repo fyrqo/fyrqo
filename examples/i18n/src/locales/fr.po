@@ -1,0 +1,88 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=3; plural=n >= 0 && n <= 1 ? 0 : n != 0 && n % "
+"1000000 == 0 ? 1 : 2;\n"
+
+#: src/components/Counter.tsx:5
+#: src/routes/about/+page.tsx:5
+msgid "Team network"
+msgstr "Réseau de l’équipe"
+
+#: src/components/Counter.tsx:10
+msgid "Membership"
+msgstr "Adhésion"
+
+#: src/components/Counter.tsx:18
+msgid "Add one"
+msgstr "Ajouter un"
+
+#: src/components/Counter.tsx:22
+msgid "Clicked # time"
+msgid_plural "Clicked # times"
+msgstr[0] "Un clic"
+msgstr[1] "# de clics"
+msgstr[2] "# clics"
+
+#: src/components/LanguagePicker.tsx:8
+msgid "Language"
+msgstr "Langue"
+
+#: src/components/TextSize.tsx:12
+msgid "Larger text"
+msgstr "Agrandir le texte"
+
+#: src/content.ts:2
+msgid "Team members"
+msgstr "Membres de l’équipe"
+
+#: src/routes/+layout.tsx:10
+msgid "Home"
+msgstr "Accueil"
+
+#: src/routes/+layout.tsx:11
+#: src/routes/about/+page.tsx:8
+#: src/routes/about/+page.tsx:13
+msgid "About us"
+msgstr "À propos"
+
+#: src/routes/+page.tsx:5
+#: src/routes/+page.tsx:18
+msgid "Simple pricing"
+msgstr "Tarifs simples"
+
+#: src/routes/+page.tsx:6
+msgid "Plans for teams of every size."
+msgstr "Des offres pour les équipes de toutes tailles."
+
+#: src/routes/+page.tsx:19
+msgid "Start free, upgrade when your team grows to <0>{seats} seats</0>."
+msgstr ""
+"Commencez gratuitement, puis changez de formule lorsque votre équipe atteint "
+"<0>{seats} places</0>."
+
+#: src/routes/+page.tsx:22
+msgid "A quiet fjord at dawn"
+msgstr "Un fjord paisible à l’aube"
+
+#: src/routes/+page.tsx:24
+msgid "Read <0>more about us</0>, or run <1/> to start."
+msgstr "Découvrez <0>notre équipe</0> ou lancez <1/> pour commencer."
+
+#: src/routes/about/+page.tsx:7
+msgid "Available now"
+msgstr "Disponible maintenant"
+
+#: src/routes/about/+page.tsx:20
+msgid "We build <0/> in the open."
+msgstr "Nous développons <0/> en public."
+
+#: src/routes/about/+page.tsx:24
+msgctxt "navigation"
+msgid "Home"
+msgstr "Retour à l’accueil"
+
+#: src/routes/about/+page.tsx:26
+msgid "Send"
+msgstr "Envoyer"

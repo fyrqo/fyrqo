@@ -7,7 +7,15 @@ type Graph = ReturnType<typeof clientImports>
 type Entry = 'immediate' | 'load' | 'idle' | 'visible' | 'interaction'
 export type DocumentScripts = Record<Entry, Set<string>>
 export type Alternatives = { kind: 'picture' | 'image' | 'preload'; candidates: string[] }
-type Chunk = { file: string; brotli: number; imports: string[]; dynamic: string[] }
+type Chunk = {
+  file: string
+  kind: 'javascript' | 'catalog'
+  locale?: string
+  bytes?: number
+  brotli: number
+  imports: string[]
+  dynamic: string[]
+}
 
 /** Walk static edges first. One predecessor per chunk gives a path even through cycles and shared code. */
 function profile(
@@ -122,16 +130,42 @@ export class LoadingReport {
     images: Alternatives[]
     preloads: string[]
     unmeasured: string[]
+    visit: { initialBrotli: number; reachableBrotli: number; catalogBrotli: number }
   }[] = []
   readonly #keys = new Map<string, number>()
+  readonly maps: { file: string; bytes: number; private: boolean }[] = []
+  readonly #catalogs = new Map<string, string>()
+
+  /** Catalog code is measured only for a files report, separate from executable JS budgets. */
+  catalog(file: string, code: string, locale: string) {
+    this.chunks.set(file, {
+      file,
+      kind: 'catalog',
+      locale,
+      bytes: Buffer.byteLength(code),
+      brotli: 0,
+      imports: [],
+      dynamic: [],
+    })
+    this.#catalogs.set(file, code)
+  }
+
+  /** Use the production compression cache and release each string after measuring it. */
+  async measureCatalogs(measure: (code: string) => Promise<number>) {
+    for (const [file, code] of this.#catalogs) {
+      const chunk = this.chunks.get(file)
+      if (chunk) chunk.brotli = await measure(code)
+      this.#catalogs.delete(file)
+    }
+  }
 
   /** Store each emitted chunk and its import edges once, across all pages. */
-  scripts(graph: Graph, sizes: readonly { file: string; brotli: number }[]) {
+  scripts(graph: Graph, sizes: readonly { file: string; bytes?: number; brotli: number }[]) {
     for (const size of sizes) {
       const file = `/${size.file.split('\\').join('/')}`
       const imports = graph.direct.get(file) ?? []
       const dynamic = (graph.all.get(file) ?? []).filter((child) => !imports.includes(child))
-      this.chunks.set(file, { file, brotli: size.brotli, imports, dynamic })
+      this.chunks.set(file, { ...size, file, kind: 'javascript', imports, dynamic })
     }
   }
 
@@ -152,7 +186,30 @@ export class LoadingReport {
       this.#keys.set(key, index)
     }
     const unmeasured = [...new Set(roots.flat())].filter((file) => !this.chunks.has(file))
+    const result = this.profiles[index]
+    if (!result) return ''
+    const groups = [
+      result.immediate,
+      result.load,
+      result.visible,
+      result.idle,
+      result.interaction,
+      result.dynamic,
+    ]
+    const visit = {
+      initialBrotli: result.immediate.brotli + result.load.brotli,
+      reachableBrotli: 0,
+      catalogBrotli: 0,
+    }
+    for (const group of groups) {
+      visit.reachableBrotli += group.brotli
+      for (const ref of group.files) {
+        const chunk = this.chunks.get(ref.file)
+        if (chunk?.kind === 'catalog') visit.catalogBrotli += chunk.brotli
+      }
+    }
     this.documents.push({
+      visit,
       path,
       ...(pattern ? { pattern } : {}),
       profile: index,
@@ -160,8 +217,7 @@ export class LoadingReport {
       preloads: [...preloads],
       unmeasured,
     })
-    const result = this.profiles[index]
-    if (!result) return ''
+
     const css = this.css?.brotli
     const kib = (bytes: number) => (bytes / 1024).toFixed(2)
     return (
@@ -178,12 +234,20 @@ export class LoadingReport {
 
   /** Write outside the deployment directory. */
   write(workDir: string) {
+    const totals = { javascriptBrotli: 0, catalogBrotli: 0, mapBytes: 0 }
+    for (const chunk of this.chunks.values()) {
+      if (chunk.kind === 'catalog') totals.catalogBrotli += chunk.brotli
+      else totals.javascriptBrotli += chunk.brotli
+    }
+    for (const map of this.maps) totals.mapBytes += map.bytes
     mkdirSync(workDir, { recursive: true })
     writeFileSync(
       join(workDir, 'loading.json'),
       JSON.stringify({
         version: 1,
         chunks: [...this.chunks.values()],
+        maps: this.maps,
+        totals,
         profiles: this.profiles,
         documents: this.documents,
         css: this.css,

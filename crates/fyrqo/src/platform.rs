@@ -38,6 +38,10 @@ pub trait Platform: MaybeSend + MaybeSync {
     fn client_address(&self) -> Option<String> {
         None
     }
+    /// Optional trusted country code for language detection. Never inferred from request headers.
+    fn country(&self) -> Option<String> {
+        None
+    }
     /// The client certificate of a mutual-TLS connection, verified against `server.tls.clientCa`: `ctx.tls.peer`.
     /// `None` without one, and on hosts that don't terminate TLS themselves (the default).
     fn tls_peer(&self) -> Option<Arc<crate::spec::TlsPeer>> {

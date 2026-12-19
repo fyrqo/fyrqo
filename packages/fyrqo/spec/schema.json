@@ -842,6 +842,18 @@
           "type": "string",
           "description": "`og:locale` form (`es_ES`)."
         },
+        "script": {
+          "type": "string"
+        },
+        "hreflang": {
+          "type": "string"
+        },
+        "formatLocale": {
+          "type": "string"
+        },
+        "pluralLocale": {
+          "type": "string"
+        },
         "plural": {
           "$ref": "#/$defs/I18nPlural"
         }
@@ -889,7 +901,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["url", "cookie", "header"]
+            "enum": ["url", "cookie", "header", "country"]
           },
           "description": "How a request whose URL names no locale is matched, in order."
         },
@@ -921,6 +933,33 @@
           "maximum": 4294967295,
           "description": "Status of the redirect to the detected locale. Default 302."
         },
+        "aliases": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "countries": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "scripts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "crossScript": {
+          "type": "boolean"
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/I18nPage"
+          }
+        },
         "catalogs": {
           "$ref": "#/$defs/I18nCatalogs"
         },
@@ -941,6 +980,27 @@
       },
       "required": ["source", "locales", "routing", "queryParam", "detect", "cookie", "catalogs"],
       "description": "`i18n`: what both runtimes need to resolve the locale and render messages (RFC 0007)."
+    },
+    "I18nPage": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "locales": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "index": {
+          "type": "boolean"
+        },
+        "alternates": {
+          "type": "boolean"
+        }
+      },
+      "required": ["path"]
     },
     "I18nPlural": {
       "type": "object",
