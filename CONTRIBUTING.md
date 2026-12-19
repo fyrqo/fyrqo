@@ -165,10 +165,10 @@ After a release run publishes, `bun scripts/sbom.ts` writes the CycloneDX SBOM o
 
 ### Every release after that
 
-Changesets opens a "chore: version packages" PR on `main`. Merging it runs `bun run release` in `.github/workflows/release.yml` once CI has passed on that commit (its first job waits for CI's run on the same commit; a failed CI fails the release, a superseded one skips it), then the `crates` job publishes the crates at the same version, with no token stored anywhere. Both skip versions already published, and the `crates` job runs after every release run, publishing any crate still missing once `fyrqo` at its version is published to npm (by that run, or on npm already): rerunning a failed run, or the next push to `main`, finishes a release that stopped half way.
+Changesets opens a `chore: version packages` PR on `main`. After merge, the [Release workflow](.github/workflows/release.yml) waits for CI to pass on that commit. If `main` has advanced, the newer push handles the release.
+
+The workflow runs `bun run release` for npm. Once npm has accepted that version of `fyrqo`, the `crates` job publishes the matching crates in dependency order (`fyrqo-macros`, `fyrqo`, `fyrqo-server`, `fyrqo-worker`, `fyrqo-tauri`). Both jobs use trusted publishing and skip versions already on the registry. If publishing stops partway through, rerun the failed workflow. The next push to `main` can also publish missing crates.
 
 ### The packages that moved into `fyrqo` (once)
 
 The 26 packages that were published before RFC 0010 (`@fyrqo/core`, `@fyrqo/adapter-node`, …) get one last release, after the first one-package release of `fyrqo`: `bun scripts/publish-moved.ts` writes them into `.publish/moved/` (each depends on `fyrqo` alone and re-exports its new import path) with `deprecations.json`, the message for `npm deprecate`. To publish them, run the Release workflow by hand with **moved** ticked (Actions → Release → Run workflow): it writes them at `fyrqo`'s version and publishes them through trusted publishing, once that `fyrqo` is on npm, skipping any already there. `npm deprecate` needs a maintainer's login, so it stays a manual step.
-
-Crates go to crates.io by hand, after npm, in this order: `fyrqo-macros`, `fyrqo`, `fyrqo-server`, `fyrqo-worker`, `fyrqo-tauri` (`cargo publish -p <name>`).
