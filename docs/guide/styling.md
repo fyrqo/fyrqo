@@ -102,6 +102,9 @@ declaration before the modern value and test your oldest supported browser.
 }
 ```
 
+The native CSS bundler resolves local `@import` rules after layer order declarations such as
+`@layer base, page;`. It preserves their order and conditions, including imports in nested files.
+
 CSS imported from npm packages works too:
 
 ```ts
@@ -116,9 +119,20 @@ TypeScript checks side-effect imports such as `import '../app.css'`. Fyrqo decla
 ## Using a design system: Prismora
 
 [Prismora](https://www.prismora.design) offers CSS classes and interactive custom elements.
-Use `bunx @prismora/cli init --framework fyrqo` from your app root. Review its changes to the
-root layout, scripts and theme. The foundation and generated theme belong in the root layout.
-Edit the theme configuration and run `bunx prismora theme build` to regenerate the CSS.
+Choose one starting point.
+
+- For the default tokens, run `bun create fyrqo my-app --with prismora` or `bunx fyrqo add prismora`.
+  This uses `@prismora/elements/css/theme.css` and registers no controls. Existing dependency pins stay in place.
+- For your own palette, start with a plain app and run `bunx @prismora/cli init --framework fyrqo`
+  from its root. Review the changes to the layout, scripts and theme. Prismora 0.13 pairs
+  `@prismora/elements/css/foundation-core.css` with a complete generated theme. Edit the
+  theme configuration and run `bunx prismora theme build` to regenerate the CSS.
+
+When switching a starter to a generated theme, run `bunx fyrqo add prismora --dry-run` after
+initialization. The command recognizes direct theme and foundation imports in the root layout
+or `app.css`. With a theme in the layout it can drop the default import from an untouched
+starter and keep the button and focus rules. Review the plan, then apply it without `--dry-run`.
+For customized styles or indirect imports, keep just one palette in the files you maintain.
 
 For a static link, import `@prismora/elements/css/components/button.css` and use the CSS class.
 

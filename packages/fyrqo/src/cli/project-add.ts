@@ -1,4 +1,5 @@
 import { join, relative, sep } from 'node:path'
+import { parseSync } from 'oxc-parser'
 import {
   CHANNELS_DIR,
   HOOKS_FILE,
@@ -14,6 +15,7 @@ import { wranglerPlan } from './add.ts'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { ConfigEdit } from './config-edit.ts'
 import { ADAPTERS, EXTRAS } from './create-options.ts'
+import { cssHeader } from './css-bundle.ts'
 import { CONFIG_FILE } from './out-dir.ts'
 import { planFiles, projectTarget } from './project.ts'
 import { current, type ProjectFile, writePlan } from './project-files.ts'
@@ -102,6 +104,29 @@ function dependencies(
   return [{ file, before, source }]
 }
 
+function themeSheet(spec: string) {
+  return (
+    /^@prismora\/elements\/css(?:\/(?:theme|foundation(?:-core)?|core)\.css)?$/.test(spec) ||
+    /(?:^|\/)prismora\.theme\.css$/.test(spec)
+  )
+}
+
+function layoutTheme(config: ResolvedConfig) {
+  return ['tsx', 'ts', 'jsx', 'js'].some((ext) => {
+    const file = join(config.routesDir, '+layout.' + ext)
+    const source = current(config.root, file)
+    return (
+      source &&
+      parseSync(file, source).program.body.some(
+        (stmt) =>
+          stmt.type === 'ImportDeclaration' &&
+          stmt.importKind !== 'type' &&
+          themeSheet(stmt.source.value),
+      )
+    )
+  })
+}
+
 function theme(config: ResolvedConfig, parts: Parts, changes: string[]) {
   const file = join(config.srcDir, 'app.css')
   const before = current(config.root, file)
@@ -112,24 +137,31 @@ function theme(config: ResolvedConfig, parts: Parts, changes: string[]) {
     changes,
   )
   const sheet = parts.render('extras/prismora.css')
-  if (before === undefined) files.push({ file, source: sheet })
-  else if (before === parts.appStyles(false)) {
-    changes.push('Use theme tokens in the starter stylesheet')
-    files.push({ file, before, source: parts.appStyles(true) })
-  } else if (
-    !/@import\s+(?:url\(\s*)?['"]@prismora\/elements\/css\/theme\.css['"]/.test(
-      before.replace(/\/\*[\s\S]*?\*\//g, ''),
-    )
-  ) {
-    const line = sheet.slice(0, sheet.indexOf('\n'))
-    const at = /^\uFEFF?(?:@charset\s+"[^"]+";\s*)?/.exec(before)?.[0].length ?? 0
-    changes.push(line)
-    files.push({
-      file,
-      before,
-      source:
-        before.slice(0, at) + line + (before.includes('\r\n') ? '\r\n' : '\n') + before.slice(at),
-    })
+  const line = sheet.slice(0, sheet.indexOf('\n'))
+  const provided = layoutTheme(config)
+  const starter = parts.appStyles(true)
+  // Only untouched starter CSS can be migrated automatically. Preserve every authored rule.
+  if (before === parts.appStyles(false) || before === starter || before === sheet) {
+    const tokens = before === sheet ? sheet : starter
+    const source = provided ? tokens.slice(line.length).trimStart() : tokens
+    if (before !== source) {
+      changes.push('Use theme tokens in the starter stylesheet')
+      files.push({ file, before, source })
+    }
+  } else if (!provided) {
+    if (before === undefined) files.push({ file, source: sheet })
+    else if (
+      !cssHeader(before).rules.some((rule) => typeof rule !== 'string' && themeSheet(rule.spec))
+    ) {
+      const at = /^\uFEFF?(?:@charset\s+"[^"]+";\s*)?/.exec(before)?.[0].length ?? 0
+      changes.push(line)
+      files.push({
+        file,
+        before,
+        source:
+          before.slice(0, at) + line + (before.includes('\r\n') ? '\r\n' : '\n') + before.slice(at),
+      })
+    }
   }
   return files
 }

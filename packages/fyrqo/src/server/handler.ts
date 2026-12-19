@@ -424,10 +424,33 @@ function resolveHead(
   if (h.links) into.links = [...(into.links ?? []), ...h.links]
 }
 
-const tag = (name: string, attrs: Record<string, string>): string =>
-  `<${name}${Object.entries(attrs)
-    .map(([k, v]) => ` ${k}="${escapeHtml(v)}"`)
-    .join('')}>`
+function tag(name: string, attrs: Record<string, string>): string {
+  let html = `<${name}`
+  for (const [key, value] of Object.entries(attrs)) html += ` ${key}="${escapeHtml(value)}"`
+  return html + '>'
+}
+
+function resourceLink(
+  rel: 'stylesheet' | 'modulepreload',
+  href: string,
+  sri: ClientManifest['integrity'],
+): string {
+  const integrity = sri?.[href]
+  return tag('link', integrity ? { rel, href, integrity } : { rel, href })
+}
+
+function sheetLink(sheet: RouteCss['css'], sri: ClientManifest['integrity']): string {
+  return 'inline' in sheet
+    ? `<style>${sheet.inline.replace(/<\/style/gi, '<\\/style')}</style>`
+    : resourceLink('stylesheet', sheet.href, sri)
+}
+
+function fontLinks(fonts: readonly string[]): string {
+  let html = ''
+  for (const href of fonts)
+    html += tag('link', { rel: 'preload', href, as: 'font', type: 'font/woff2', crossorigin: '' })
+  return html
+}
 
 const stateScript = (state: Record<string, unknown>, first: boolean): string =>
   `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}>${scriptJson(serialize(state))}</script>`
@@ -547,45 +570,39 @@ function documentStart(
   let h = '<meta charset="utf-8">'
   if (viewport !== false) h += tag('meta', { name: 'viewport', content: viewport })
   // `security.sri`: the import map goes before any module loads, so `import()` of an island is checked too.
-  const sri = app.manifest.integrity ?? {}
+  const sri = app.manifest.integrity
   const modules = islands.length > 0 || (nav !== null && app.manifest.router !== undefined)
   if (app.manifest.importMap && modules)
     h += withNonce(`<script type="importmap">${app.manifest.importMap}</script>`, nonce)
-  const checked = (href: string): Record<string, string> =>
-    sri[href] ? { integrity: sri[href] } : {}
   if (extras) h += withNonce(extras.scripts, nonce)
   // `app.beforePaint`, after Fyrqo's own (a module can read the attributes they set), before any stylesheet.
   // The nonce on the tag only: the script's own text is the module's.
-  for (const script of app.manifest.beforePaint ?? [])
-    h += `<script${nonce ? ` nonce="${nonce}"` : ''}>${script}</script>`
+  if (app.manifest.beforePaint)
+    for (const script of app.manifest.beforePaint)
+      h += `<script${nonce ? ` nonce="${nonce}"` : ''}>${script}</script>`
   h += `<title>${escapeHtml(head.title ?? '')}</title>`
   if (head.description) h += tag('meta', { name: 'description', content: head.description })
-  for (const m of head.meta ?? []) h += tag('meta', m)
-  for (const l of head.links ?? []) h += tag('link', l)
+  if (head.meta) for (const m of head.meta) h += tag('meta', m)
+  if (head.links) for (const l of head.links) h += tag('link', l)
   if (extras) h += extras.seo
   const css = app.manifest.css
   const style = layoutStyle(app.manifest, o, nav !== null, islands.length > 0, streaming)
   if (style) h += `<style>${style}</style>`
-  for (const href of [...(app.manifest.fonts ?? []), ...(own?.fonts ?? [])])
-    h += tag('link', { rel: 'preload', href, as: 'font', type: 'font/woff2', crossorigin: '' })
-  if (css && 'href' in css)
-    h += tag('link', { rel: 'stylesheet', href: css.href, ...checked(css.href) })
+  if (app.manifest.fonts) h += fontLinks(app.manifest.fonts)
+  if (own?.fonts) h += fontLinks(own.fonts)
+  if (css && 'href' in css) h += resourceLink('stylesheet', css.href, sri)
   // Layouts in scanner order, then the page. Old manifests have only the last sheet.
-  if (own) {
-    for (const sheet of [...(own.layouts ?? []), own.css]) {
-      if ('inline' in sheet)
-        h += `<style>${sheet.inline.replace(/<\/style/gi, '<\\/style')}</style>`
-      else h += tag('link', { rel: 'stylesheet', href: sheet.href, ...checked(sheet.href) })
-    }
-  }
-  const preload = new Set<string>()
+  if (own?.layouts) for (const sheet of own.layouts) h += sheetLink(sheet, sri)
+  if (own) h += sheetLink(own.css, sri)
+  let preload: Set<string> | undefined
   for (const i of islands) {
     if (i.strategy !== 'load' || !(o.islands?.preload ?? ISLAND_PRELOAD)) continue
+    preload ??= new Set()
     preload.add(i.url)
     // The island's catalog chunk loads with it (`fyrqo/i18n`).
     if (i.catalog) preload.add(i.catalog)
   }
-  for (const href of preload) h += tag('link', { rel: 'modulepreload', href, ...checked(href) })
+  if (preload) for (const href of preload) h += resourceLink('modulepreload', href, sri)
   if (nav && app.manifest.router) {
     const { mode: _mode, ...settings } = nav
     h += tag('meta', {
@@ -598,7 +615,7 @@ function documentStart(
         ...(app.manifest.loading ? { loading: app.manifest.loading } : {}),
       }),
     })
-    const integrity = sri[app.manifest.router]
+    const integrity = sri?.[app.manifest.router]
     h += withNonce(
       `<script type="module" src="${escapeHtml(app.manifest.router)}"${integrity ? ` integrity="${integrity}"` : ''}></script>`,
       nonce,

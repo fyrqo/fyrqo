@@ -7,6 +7,7 @@ import { doctor, projectInfo } from '../../src/cli/doctor.ts'
 import { projectCommand } from '../../src/cli/project.ts'
 import { addProject } from '../../src/cli/project-add.ts'
 import { writePlan } from '../../src/cli/project-files.ts'
+import { starterParts } from '../../src/cli/starter.ts'
 import { projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -90,6 +91,53 @@ test('follow the authored folders through the first and subsequent service addit
   )
   expect((await projectInfo(root, '1')).services[0]?.features).toContain('i18n (2 locales)')
   expect((await doctor(root, '1')).some((f) => f.message.includes('service types'))).toBe(true)
+})
+
+test('adding a design system keeps a generated theme in a custom routes directory', async () => {
+  const css = '.custom { color: var(--pm-color-fg) }'
+  const layout = "import '@prismora/elements/css/foundation-core.css'\nimport '../brand.css'\n"
+  const { read, add } = app("export default {srcDir:'app',routesDir:'pages'}", {
+    'app/pages/+layout.tsx': layout,
+    'app/app.css': css,
+  })
+  await add('prismora')
+  await add('prismora')
+  expect(read('app/app.css')).toBe(css)
+  expect(read('app/pages/+layout.tsx')).toBe(layout)
+  expect(read('package.json')).toContain('@prismora/elements')
+})
+
+test('switching an unmodified starter to a generated theme keeps token rules without a second palette', async () => {
+  const parts = await starterParts()
+  for (const themed of [false, true]) {
+    const { read, add } = app('export default {}', {
+      'src/routes/+layout.tsx': "import '../prismora.theme.css'",
+      'src/app.css': parts.appStyles(themed),
+    })
+    await add('prismora')
+    const css = read('src/app.css')
+    expect(css).not.toContain('@import')
+    expect(css).toContain('--pm-color-accent-on-solid')
+    expect(css).toContain('button:focus-visible')
+    await add('prismora')
+    expect(read('src/app.css')).toBe(css)
+  }
+})
+
+test('only real theme imports count, including ordered layers and quoted URLs', async () => {
+  for (const suffix of ['', '/foundation.css', '/foundation-core.css', '/core.css', '/theme.css']) {
+    const css = `@layer base, page;\n@import url("@prismora/elements/css${suffix}") layer(base);`
+    const { read, add } = app('export default {}', { 'src/app.css': css })
+    await add('prismora')
+    expect(read('src/app.css')).toBe(css)
+  }
+  const css = `/* @import '@prismora/elements/css'; */\n@import '@prismora/elements/css/components/button.css';\na::before {content:"@import '@prismora/elements/css/theme.css';"}`
+  const { read, add } = app('export default {}', {
+    'src/routes/+layout.tsx': "// import '@prismora/elements/css/foundation-core.css'",
+    'src/app.css': css,
+  })
+  await add('prismora')
+  expect(read('src/app.css')).toBe('@import "@prismora/elements/css/theme.css";\n' + css)
 })
 
 test('safe additions respect existing styles and dependency pins, and keep adapter choices', async () => {

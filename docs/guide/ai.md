@@ -38,7 +38,9 @@ service's include and exclude lists. `check` visits every service. Pass the `ser
 
 ## Build a screen with Prismora
 
-From a new Fyrqo app with Bun installed, preview the integration before writing any files.
+Start with a plain Fyrqo app for a generated theme. The separate `--with prismora` option
+supplies the default palette. For an existing app, see [how to switch themes](/docs/styling#using-a-design-system-prismora).
+Preview the integration before writing any files.
 For a non-interactive shell, use `--yes` after reviewing the dry run.
 
 ```sh
@@ -61,5 +63,5 @@ bun run typecheck
 bun run build
 ```
 
-Use Prismora 0.12.1 or later for TSX previews. Replace the template's sample data before shipping.
+Use Prismora 0.13 or later for the theme-free foundation with this setup. Replace the template's sample data before shipping.
 The [styling guide](/docs/styling) covers CSS and controls.

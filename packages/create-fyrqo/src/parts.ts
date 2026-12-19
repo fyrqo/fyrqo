@@ -32,7 +32,7 @@ export const libraries: Record<Schema | 'prismora', Record<string, string>> = {
   valibot: { valibot: '^1', '@valibot/to-json-schema': '^1' },
   arktype: { arktype: '^2' },
   typebox: { '@sinclair/typebox': '^0.34' },
-  prismora: { '@prismora/elements': '^0.12.8' },
+  prismora: { '@prismora/elements': '^0.13.0' },
 }
 
 export function adapterName(host: Options['adapter']) {

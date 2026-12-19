@@ -47,6 +47,26 @@ describe('bundleCss', () => {
     expect(inputs).toHaveLength(4)
   })
 
+  test('layer order statements can precede and separate local imports in nested sheets', () => {
+    put('ordered/base.css', '.base{color:red}')
+    put('ordered/local.css', '@import url(./base.css) layer(base);.local{color:blue}')
+    put('ordered/high.css', '.high{color:green}')
+    const entry = put(
+      'ordered.css',
+      '@layer base,theme;@import "./ordered/local.css" layer(theme);@layer high;@import "./ordered/high.css" layer(high);',
+    )
+    const { css, inputs } = bundleCss([entry], true)
+    expect(css).toBe(
+      '@layer base,theme;@layer theme{@layer base{.base{color:red}}.local{color:blue}}@layer high;@layer high{.high{color:green}}',
+    )
+    expect(inputs).toHaveLength(4)
+  })
+
+  test('unquoted remote imports stay untouched and import examples in rule strings stay text', () => {
+    const css = `@import url(https://example.com/external.css);\na::before{content:'@import "./absent.css";'}`
+    expect(bundleCss([put('import-text.css', css)], false).css).toBe(css)
+  })
+
   test('a url() asset is read beside the sheet that names it; other urls stay', () => {
     put('fonts/x.woff2', new Uint8Array([1, 2, 3]))
     put('fonts/face.css', '@font-face{font-family:X;src:url(./x.woff2)format("woff2")}')

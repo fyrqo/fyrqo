@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs, scaffold, setup } from '../src/index.ts'
 import { projectOptions } from '../src/options.ts'
+import { libraries } from '../src/parts.ts'
 import { preset, template } from '../src/templates.ts'
 import { ADAPTERS, EXTRAS, SCHEMAS } from '../src/versions.ts'
 
@@ -190,6 +191,9 @@ test('theme selection keeps the layout and focus indicator with no component scr
     expect(css.includes('--pm-color-accent-on-solid')).toBe(themed)
     expect(css.includes('#ff6a00')).toBe(!themed)
     expect(css.includes('@import')).toBe(themed)
+    const pkg = readFileSync(join(root, 'package.json'), 'utf8')
+    for (const [name, version] of Object.entries(libraries.prismora))
+      expect(pkg.includes(`"${name}": "${version}"`)).toBe(themed)
     expect(readFileSync(join(root, 'src/components/Counter.tsx'), 'utf8')).not.toContain(
       '@prismora',
     )

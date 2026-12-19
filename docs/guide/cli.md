@@ -199,7 +199,7 @@ at the project root.
 | `api-docs` | Enable the OpenAPI document and API reference. Check who should have access before deployment |
 | `sessions` | Sessions and a guarded endpoint at `/private`. Follow the [session guide](/docs/sessions) to provide the secret |
 | `store <name>`, `channel <name>` | Generate a named store or realtime channel |
-| `prismora` | Add `@prismora/elements` and the theme stylesheet. Existing CSS keeps its rules. Register only the controls your feature uses |
+| `prismora` | Add `@prismora/elements` and use the [existing theme or default tokens](/docs/styling#using-a-design-system-prismora). Register only the controls your feature uses |
 | `adapter <name>` | Set a deployment adapter. The Cloudflare adapter also checks Wrangler files and adds the development packages |
 
 Use `--no-install` to edit dependencies without installing them. The CLI otherwise runs `bun install`
