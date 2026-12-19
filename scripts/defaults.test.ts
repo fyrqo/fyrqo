@@ -38,7 +38,8 @@ const isOption = (name: string): boolean => new RegExp(`\\bd\\.${name}\\b`).test
  * Defaults that should be options and are not yet. Only lower this. It rose once, from 1 to 3, when the client
  * router's prefetched pages were bounded (audit finding 09): the two bounds wait for an RFC to become options.
  */
-const PLANNED = 3
+// RFC 0019 delivered application endpoint discovery and i18n.unlocalized. Only protocol paths are fixed.
+const PLANNED = 2
 
 test('every default is a config option, set where it is used, or fixed with a reason', () => {
   const unclassified = names.filter((n) => !isOption(n) && CLASSES[n] === undefined)

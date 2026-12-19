@@ -141,7 +141,7 @@
         },
         "islands": {
           "$ref": "#/$defs/IslandOptions",
-          "description": "Islands: the size of props that gets a warning in dev."
+          "description": "Island loading, lifecycle reporting and development warnings."
         },
         "routes": {
           "$ref": "#/$defs/RouteLists",
@@ -425,7 +425,7 @@
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/RouteCss",
-            "description": "A route's own stylesheet (`css.split`), after the shared one."
+            "description": "A route's stylesheets (`css.split`), after the shared one."
           },
           "default": {},
           "description": "With `css.split`: route pattern → its own stylesheet. A route without one has only the shared sheet."
@@ -1097,6 +1097,10 @@
     "IslandOptions": {
       "type": "object",
       "properties": {
+        "lifecycle": {
+          "type": "boolean",
+          "description": "Expose `data-fyrqo-state` and bubbling `fyrqo:island-state` events on each island host. Read by the build."
+        },
         "propsWarn": {
           "type": "integer",
           "minimum": 0,
@@ -1124,7 +1128,7 @@
           "description": "A `modulepreload` in `<head>` for each `client:load` island. Default `true`."
         }
       },
-      "description": "Islands: the size of props that gets a warning in dev."
+      "description": "Island loading, lifecycle reporting and development warnings."
     },
     "Issue": {
       "type": "object",
@@ -1646,17 +1650,25 @@
         "css": {
           "$ref": "#/$defs/Css"
         },
+        "layouts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Css"
+          },
+          "default": [],
+          "description": "Layout sheets in cascade order, after the shared sheet and before `css`."
+        },
         "fonts": {
           "type": "array",
           "items": {
             "type": "string"
           },
           "default": [],
-          "description": "Font files its sheet adds to preload, after the shared sheet's."
+          "description": "Font files these sheets add to preload, after the shared sheet's."
         }
       },
       "required": ["css"],
-      "description": "A route's own stylesheet (`css.split`), after the shared one."
+      "description": "A route's stylesheets (`css.split`), after the shared one."
     },
     "RouteLists": {
       "type": "object",

@@ -18,7 +18,9 @@ const MIME: Record<string, string> = {
 }
 
 /** One `@import` at the top of a sheet: what it names and its conditions (`layer(x) supports(y) screen`). */
-const IMPORT = /@import\s+(?:url\(\s*)?(["'])([^"']+)\1\s*\)?\s*([^;]*);/y
+const IMPORT =
+  /@import\s+(?:(["'])([^"']+)\1|url\(\s*(?:(["'])([^"']+)\3|([^\s"')]+))\s*\))([^;]*);/iy
+const ORDER = /@layer(?=\s)[^;{}]+;/iy
 
 /** Quoted strings and comments, skipped or dropped as one piece wherever the text is scanned. */
 const STRING_OR_COMMENT = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\/\*[\s\S]*?\*\//y
@@ -88,22 +90,44 @@ export async function transpileCss(
   return { css, inputs }
 }
 
-function inline(file: string, seen: Set<string>): string {
-  if (seen.has(file)) return ''
-  seen.add(file)
-  const text = withAssets(readFileSync(file, 'utf8'), dirname(file), seen)
+/**
+ * Imports may be interleaved with layer order declarations before the first rule. Read the
+ * header once before descending into imports so a child cannot reset the parent's regex cursor.
+ */
+export function cssHeader(text: string) {
+  const rules: (string | { spec: string; conditions: string })[] = []
   let at = skipBlank(text, 0)
-  let out = ''
+  if (text.startsWith('@charset', at)) at = skipBlank(text, text.indexOf(';', at) + 1)
   for (;;) {
-    if (text.startsWith('@charset', at)) at = skipBlank(text, text.indexOf(';', at) + 1)
+    ORDER.lastIndex = at
+    const order = ORDER.exec(text)
+    if (order) {
+      rules.push(order[0])
+      at = skipBlank(text, ORDER.lastIndex)
+      continue
+    }
     IMPORT.lastIndex = at
     const m = IMPORT.exec(text)
     if (!m) break
-    const [, , spec = '', conditions = ''] = m
-    out += wrap(inline(locate(spec, file), seen), conditions.trim())
+    const [, , quoted, , url, bare, conditions = ''] = m
+    // Preserve an unquoted remote URL verbatim. Only local URLs go through the resolver.
+    if (bare && /^(?:[a-z][\w+.-]*:|\/\/)/i.test(bare)) break
+    rules.push({ spec: quoted ?? url ?? bare ?? '', conditions: conditions.trim() })
     at = skipBlank(text, IMPORT.lastIndex)
   }
-  return out + text.slice(at)
+  return { rules, body: text.slice(at) }
+}
+
+function inline(file: string, seen: Set<string>): string {
+  if (seen.has(file)) return ''
+  seen.add(file)
+  const dir = dirname(file)
+  const { rules, body } = cssHeader(readFileSync(file, 'utf8'))
+  let out = ''
+  for (const rule of rules)
+    out +=
+      typeof rule === 'string' ? rule : wrap(inline(locate(rule.spec, file), seen), rule.conditions)
+  return out + withAssets(body, dir, seen)
 }
 
 /** Past whitespace and comments. */

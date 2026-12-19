@@ -1183,13 +1183,15 @@ fn document_start(
     if let Some(Css::Href { href }) = &m.css {
         h.push_str(&stylesheet(href));
     }
-    // The route's own sheet comes after the shared one: its rules win over shared rules of equal specificity.
-    match own.map(|c| &c.css) {
-        Some(Css::Inline { inline }) => {
-            h.push_str(&format!("<style>{}</style>", replace_ci(inline, "</style", "<\\/style")));
+    if let Some(route) = own {
+        for sheet in route.layouts.iter().chain(std::iter::once(&route.css)) {
+            match sheet {
+                Css::Inline { inline } => {
+                    h.push_str(&format!("<style>{}</style>", replace_ci(inline, "</style", "<\\/style")));
+                }
+                Css::Href { href } => h.push_str(&stylesheet(href)),
+            }
         }
-        Some(Css::Href { href }) => h.push_str(&stylesheet(href)),
-        None => {}
     }
     let mut preload: Vec<&str> = Vec::new();
     let preloads = o.islands.as_ref().and_then(|i| i.preload).unwrap_or(d::ISLAND_PRELOAD);

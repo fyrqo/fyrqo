@@ -50,7 +50,7 @@ export interface AppOptions {
   revalidate?: RevalidateDefaults
   /** The response cache of routes with `revalidate`. */
   cache?: CacheOptions
-  /** Islands: the size of props that gets a warning in dev. */
+  /** Island loading, lifecycle reporting and development warnings. */
   islands?: IslandOptions
   /** Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time. */
   routes?: RouteLists
@@ -419,8 +419,10 @@ export interface InventoryScript {
   why?: string
 }
 
-/** Islands: the size of props that gets a warning in dev. */
+/** Island loading, lifecycle reporting and development warnings. */
 export interface IslandOptions {
+  /** Expose `data-fyrqo-state` and bubbling `fyrqo:island-state` events on each island host. Read by the build. */
+  lifecycle?: boolean
   /** Bytes of an island's props, as JSON, past which the dev server warns: they are in the HTML of every page that renders the island. `0`: never. Default 16 384. */
   propsWarn?: number
   /** How far outside the viewport a `client:visible` island starts loading: an IntersectionObserver `rootMargin` (`200px`, `50%`). Read by the build, which writes it into the island loader. */
@@ -651,10 +653,12 @@ export interface RevalidateDefaults {
   stale?: number | false
 }
 
-/** A route's own stylesheet (`css.split`), after the shared one. */
+/** A route's stylesheets (`css.split`), after the shared one. */
 export interface RouteCss {
   css: Css
-  /** Font files its sheet adds to preload, after the shared sheet's. */
+  /** Layout sheets in cascade order, after the shared sheet and before `css`. */
+  layouts?: Css[]
+  /** Font files these sheets add to preload, after the shared sheet's. */
   fonts?: string[]
 }
 

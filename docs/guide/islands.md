@@ -72,7 +72,7 @@ without importing the selected provider.
 
 - Set `app.islands.visibleMargin` to one to four pixel or percentage values, such as `'0px 0px 100px'`. Idle delays and prop warning sizes must be nonnegative.
 - Document navigation is the default. For client routing without speculative requests use `app.navigation: { mode: 'client', prefetch: 'none' }`. Island preload hints are independent.
-- Put family-specific styles in a nested layout and use `css: { split: true, shared: 1 }` to prevent promotion by route count. The sharing threshold ranges from zero to one.
+- Import section styles from a nested layout and use [`css: { split: 'layout' }`](/docs/styling#reusing-layout-styles) to reuse them across pages with different CSS.
 - The nonnegative JavaScript budget covers the entire emitted graph, including lazy chunks. The CSS budget covers the shared sheet plus the largest route sheet. Raising a budget changes the check without reducing traffic.
 - Portability checks are independent of loading. Keep them for Rust compatibility. Only use `portable: false` for an intentionally TypeScript-only application.
 
@@ -122,6 +122,47 @@ export function Tools() {
 
 Render `<Tools client:load />` on the page. In `editor.ts`, export `show()` and open a labelled dialog with a close button. If exporting needs a large library, put `await import('./format.ts')` inside the Export handler. A static import from the launcher or another eager module would bring that code forward. Keep DOM and request state scoped to the mounted UI. For launchers in separate islands, share the open intent through a [store](/docs/state-management) and let one mounted host own the import and cancellation.
 
+
+## Observe an island before it mounts
+
+Enable `app.islands.lifecycle` to drive a progress indicator or recovery message outside an
+island. The default loader omits this code. The option changes neither the loading strategy nor
+the server HTML.
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({ app: { islands: { lifecycle: true } } })
+```
+
+Each `<fyrqo-island>` writes `data-fyrqo-state` before dispatching `fyrqo:island-state`.
+This bubbling, non-cancelable event carries only `{ state }`. Its typed state comes from
+`import type { IslandState } from 'fyrqo'`. A listener on a parent can distinguish nested
+islands by `event.target`.
+
+| State | What happened |
+| --- | --- |
+| `waiting` | The host connected, including an immediate `client:load` host. |
+| `loading` | One import has started for this host, including its locale when present. |
+| `ready` | Hydration or a client-only render finished. Queued actions replay next. |
+| `error` | Import, props parsing or mounting failed. Native controls work again. |
+
+```ts title="Client module"
+document.addEventListener('fyrqo:island-state', (event) => {
+  const host = event.target
+  if (!(host instanceof HTMLElement)) return
+  if (event.detail.state === 'loading') host.setAttribute('aria-busy', 'true')
+  else host.removeAttribute('aria-busy')
+})
+```
+
+An observer installed after the event can read `host.dataset.fyrqoState`. Use
+`fyrqo-island[data-fyrqo-state="loading"]` in CSS to show a nearby indicator. Keep the
+server content accessible for slow networks and visitors without JavaScript. The existing
+[`fyrqo:island-error` event](/docs/error-handling) still carries the original error.
+A failed connection never retries automatically. Moving a host in the same turn keeps its
+state. Removing it clears the snapshot and cancels pending work for that connection.
+Reconnecting starts at `waiting`.
 
 ## Hydration
 

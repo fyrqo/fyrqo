@@ -86,6 +86,7 @@ const html = { accept: 'text/html' }
 const basic = dir.endsWith(join('examples', 'basic'))
 const rustAppCases: Case[] = [
   { path: '/', headers: html },
+  { path: '/greet', headers: html },
   { path: '/greet/Ada', headers: html },
   { path: '/greet/Ada%20Lovelace', headers: html },
   { path: '/greet/%20', headers: html },
@@ -430,6 +431,11 @@ async function buildFiles(): Promise<void> {
   const urls = [
     ...Object.values(manifest.islands),
     ...(manifest.css && 'href' in manifest.css ? [manifest.css.href] : []),
+    ...new Set(
+      Object.values(manifest.routeCss ?? {}).flatMap((route) =>
+        [...(route.layouts ?? []), route.css].flatMap((css) => ('href' in css ? [css.href] : [])),
+      ),
+    ),
     ...(manifest.router ? [manifest.router] : []),
     ...(manifest.loading ? [manifest.loading] : []),
     ...Object.values(manifest.i18n ?? {}).flatMap((byLocale) => Object.values(byLocale)),

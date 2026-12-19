@@ -17,6 +17,8 @@ export interface CssPlan {
   shared: string[]
   /** Route pattern → its own files, in its import order. A route with none is not listed. */
   routes: Map<string, string[]>
+  /** Ordered boundaries in each route's own files. Only reusable layout prefixes get a boundary. */
+  cuts?: Map<string, number[]>
   /** The order one stylesheet would have them in: what a page's order is compared with. */
   order: string[]
 }
@@ -128,6 +130,7 @@ export function planCss(
   first: string[],
   order: string[],
   threshold: number,
+  layout = false,
 ): CssPlan {
   const shared = new Set([...first, ...reachedCss(graph, sources.everywhere)])
   const reached = sources.routes.map((r) => ({
@@ -144,7 +147,70 @@ export function planCss(
     const own = r.css.filter((f) => !shared.has(f))
     if (own.length > 0) routes.set(r.pattern, own)
   }
-  return { shared: [...shared].sort((a, b) => rank(a) - rank(b)), routes, order }
+  const plan: CssPlan = { shared: [...shared].sort((a, b) => rank(a) - rank(b)), routes, order }
+  if (layout) plan.cuts = layoutCuts(graph, sources.routes, routes, shared)
+  return plan
+}
+
+interface Prefix {
+  end: number
+  consumers: number
+  first: string
+  varies: boolean
+}
+
+/**
+ * A layout can be shared only where the scanner supplies the same ancestry and the same ordered
+ * CSS prefix. Keep the full routes intact for conflict diagnostics. No second route matcher.
+ */
+function layoutCuts(
+  graph: Map<string, string[]>,
+  sources: RouteSources[],
+  routes: Map<string, string[]>,
+  shared: Set<string>,
+): Map<string, number[]> {
+  const cache = new Map<string, string[]>()
+  const prefixes = new Map<string, Prefix>()
+  const candidates = new Map<string, Prefix[]>()
+  for (const { pattern, files } of sources) {
+    const own = routes.get(pattern)
+    if (!own) continue
+    const signature = JSON.stringify(own)
+    const seen = new Set<string>()
+    const sequence: Prefix[] = []
+    const ancestry: string[] = []
+    for (const layout of files.slice(0, -1)) {
+      ancestry.push(layout)
+      let local = cache.get(layout)
+      if (!local) {
+        local = reachedCss(graph, [layout]).filter((file) => !shared.has(file))
+        cache.set(layout, local)
+      }
+      const start = seen.size
+      for (const file of local) seen.add(file)
+      if (seen.size === start) continue
+      const key = JSON.stringify([ancestry, [...seen]])
+      let prefix = prefixes.get(key)
+      if (!prefix) {
+        prefix = { end: seen.size, consumers: 0, first: signature, varies: false }
+        prefixes.set(key, prefix)
+      }
+      prefix.consumers++
+      if (signature !== prefix.first) prefix.varies = true
+      sequence.push(prefix)
+    }
+    if (sequence.length) candidates.set(pattern, sequence)
+  }
+  const cuts = new Map<string, number[]>()
+  for (const [pattern, sequence] of candidates) {
+    // Adjacent layouts that always travel together cost only one request. A layout-only page
+    // still contributes to reuse even though its last boundary is already the end of the sheet.
+    const ends = sequence
+      .filter((prefix, i) => prefix.varies && prefix.consumers !== sequence[i + 1]?.consumers)
+      .map((prefix) => prefix.end)
+    if (ends.length) cuts.set(pattern, ends)
+  }
+  return cuts
 }
 
 /** Opaque at-rules: what is inside them is not a style rule's selector (`@keyframes` steps, `@font-face`). */

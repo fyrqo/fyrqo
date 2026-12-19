@@ -18,6 +18,7 @@ import {
   For,
   type ForProps,
   getOwner,
+  type IslandState,
   isSignal,
   isThenable,
   type JSX,
@@ -232,3 +233,11 @@ expectTypeOf<JSX.Element>().toExtend<Node | string | number | boolean | null | u
 expectTypeOf<'text'>().toExtend<JSX.Element>()
 // @ts-expect-error a symbol is not an element
 expectTypeOf<symbol>().toExtend<JSX.Element>()
+
+expectTypeOf<IslandState>().toEqualTypeOf<'waiting' | 'loading' | 'ready' | 'error'>()
+document.addEventListener('fyrqo:island-state', (event) => {
+  expectTypeOf(event).toEqualTypeOf<CustomEvent<{ state: IslandState }>>()
+})
+document.body.addEventListener('fyrqo:island-state', (event) => {
+  expectTypeOf(event.detail.state).toEqualTypeOf<IslandState>()
+})

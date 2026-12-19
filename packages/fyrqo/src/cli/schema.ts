@@ -227,6 +227,10 @@ export const appSpec: Spec = {
       type: 'object',
       doc: 'Islands.',
       keys: {
+        lifecycle: bool(
+          'Set `data-fyrqo-state` and dispatch a bubbling `fyrqo:island-state` event for waiting, loading, ready and error on each island host.',
+          d.ISLAND_LIFECYCLE,
+        ),
         propsWarn: num(
           "Bytes of an island's props, as JSON, past which `fyrqo dev` warns: they are in the HTML of every page that renders it. `0`: never.",
           d.ISLAND_PROPS_WARN_BYTES,
@@ -1817,7 +1821,7 @@ export const configSpec: Spec = {
       d.INLINE_CSS_LIMIT,
     ),
     cssAssetInlineLimit: num(
-      'Fonts and images referenced from CSS under this many bytes stay inline.',
+      'Fonts and raster images referenced from CSS under this many bytes stay inline. SVG data URLs stay inline at any size.',
       d.CSS_ASSET_INLINE_LIMIT,
     ),
     fontPreloads: num('Latin font files preloaded from CSS.', d.FONT_PRELOADS),
@@ -1825,12 +1829,14 @@ export const configSpec: Spec = {
       type: 'object',
       doc: 'How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified.',
       keys: {
-        split: bool(
-          "`false`: one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route, so a page loads only the CSS its layouts, page and components import; the client router loads the next page's sheet before it swaps (RFC 0009).",
-          d.CSS_SPLIT,
-        ),
+        split: {
+          type: 'enum',
+          values: [false, true, 'layout'],
+          doc: "`false` links one app stylesheet. `true` shares common styles and adds a sheet per route. `'layout'` also reuses ordered layout styles across pages with different CSS. The client router loads new sheets before swapping.",
+          default: d.CSS_SPLIT,
+        },
         shared: num(
-          'With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout, `+error`, `+404` and `+loading` files always do. `1`: only those; `0`: every file.',
+          `Files used by more than this fraction of routes become shared. App, root layout, boundary and loading styles always stay shared. Layout mode defaults to ${d.CSS_LAYOUT_SHARED}, which shares only those. Set 0 to share every file.`,
           d.CSS_SHARED,
         ),
         warnConflicts: bool(
@@ -1856,7 +1862,7 @@ export const configSpec: Spec = {
           d.BUDGET_CLIENT_JS,
         ),
         css: num(
-          'Brotli KB for the CSS one page loads: the stylesheet, or with `css.split` the shared one and the largest route sheet.',
+          'Brotli KB for the CSS one page loads: the stylesheet, or with `css.split` the shared sheet plus the largest total for a single route.',
           d.BUDGET_CSS,
         ),
       },

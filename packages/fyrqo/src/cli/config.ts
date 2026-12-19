@@ -178,7 +178,7 @@ export interface DevPlatform {
 export interface Budgets {
   /** Max brotli-compressed KB for all emitted client JS together, including lazy chunks. */
   clientJs?: number
-  /** Max brotli-compressed KB for the CSS one page loads (with `css.split`: the shared sheet and the largest route sheet). */
+  /** Max brotli-compressed KB for the CSS one page loads (with `css.split`: the shared sheet plus the largest total for one route). */
   css?: number
 }
 
@@ -186,12 +186,13 @@ export interface Budgets {
 export interface CssOptions {
   /**
    * `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per
-   * route, so a page loads only the CSS its layouts, page and components import (RFC 0009).
+   * route (RFC 0009). `'layout'` also reuses ordered layout styles across pages with different CSS (RFC 0033).
    */
-  split?: boolean
+  split?: boolean | 'layout'
   /**
    * With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and
-   * the CSS of the root layout and of the boundary pages always do. Default `0.5`; `1`: only those; `0`: every file.
+   * the CSS of the root layout and of the boundary pages always do. The default is `0.5` for `true` and
+   * `1` for `'layout'`. Set `0` to share every file.
    */
   shared?: number
   /** With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. */
@@ -393,7 +394,7 @@ export interface FyrqoConfig {
   workDir?: string
   /** Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. */
   inlineCssLimit?: number
-  /** Fonts and images referenced from CSS under this many bytes stay inline as data URLs. */
+  /** Fonts and raster images under this many bytes stay inline in CSS. SVG data URLs always stay inline. */
   cssAssetInlineLimit?: number
   /** Latin font files preloaded from CSS. */
   fontPreloads?: number
@@ -1388,7 +1389,8 @@ async function resolveConfig(
     fontPreloads: config.fontPreloads ?? d.FONT_PRELOADS,
     css: {
       split: config.css?.split ?? d.CSS_SPLIT,
-      shared: config.css?.shared ?? d.CSS_SHARED,
+      shared:
+        config.css?.shared ?? (config.css?.split === 'layout' ? d.CSS_LAYOUT_SHARED : d.CSS_SHARED),
       warnConflicts: config.css?.warnConflicts ?? d.CSS_WARN_CONFLICTS,
       transpile: config.css?.transpile ?? d.CSS_TRANSPILE,
       minify: config.css?.minify ?? d.CSS_MINIFY,

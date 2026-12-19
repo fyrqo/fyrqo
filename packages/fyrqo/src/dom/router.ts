@@ -83,6 +83,7 @@ const meta = (doc: Document): Config => {
     return {}
   }
 }
+const parsePage = (html: string) => new DOMParser().parseFromString(trustedHTML(html), 'text/html')
 const config = meta(document)
 const SHOW_AFTER = config.showAfter ?? NAV_SHOW_AFTER
 const PREFETCH_TTL = config.prefetchTtl ?? NAV_PREFETCH_TTL
@@ -118,61 +119,62 @@ const keyOf = (url: URL): string => url.pathname + url.search
  */
 declare const __FYRQO_CSS_SPLIT__: boolean | undefined
 
-/**
- * The stylesheets of `doc` this page has no link to (`css.split`: the next page's own): no stylesheet, or with
- * `any` no link of any kind (a preload).
- */
-function newSheets(doc: Document, any?: boolean): HTMLLinkElement[] {
-  const selector = 'link[rel=stylesheet]'
-  // Compare the written URLs. Relative links in a parsed page may have a different base.
-  const present = new Set(
-    [...document.head.querySelectorAll(any ? 'link' : selector)].map((l) => attr(l, 'href')),
-  )
-  return [...doc.head.querySelectorAll<HTMLLinkElement>(selector)].filter(
-    (l) => !present.has(attr(l, 'href')),
-  )
-}
+const stylesheets = (doc: Document) => [
+  ...doc.head.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]'),
+]
 
 /** Sheets loading for the next page, and the media each had: off (`not all`) until the swap. */
 let loadingSheets: [HTMLLinkElement, string | null][] = []
 
 /** The next page's sheets apply now, with the page: as they are in it, so the merge keeps them in place. */
-function sheetsOn(): void {
+function settleSheets(discard?: boolean): void {
   for (const [el, media] of loadingSheets)
-    if (media === null) el.removeAttribute('media')
+    if (discard) el.remove()
+    else if (media === null) el.removeAttribute('media')
     else el.media = media
   loadingSheets = []
 }
 
 /**
- * Loads the next page's new stylesheets before the swap, so it never shows unstyled: each is added where it goes,
- * applying to nothing until the swap (`media="not all"`), and waited for until it loads or fails, at most
- * `cssTimeout`.
+ * Stage missing links without changing the current cascade. Wait for each load or failure up to
+ * cssTimeout. An aborted navigation must release its links before the next checks the head.
  */
-function loadSheets(next: Document): Promise<unknown> | undefined {
-  const wanted = newSheets(next)
-  if (wanted.length === 0) return
-  return Promise.race([
-    Promise.all(
-      wanted.map((want) => {
-        const el = document.importNode(want, true)
-        loadingSheets.push([el, want.getAttribute('media')])
-        el.media = 'not all'
-        // Listened to before it is added: a sheet in the cache may answer at once.
-        const loaded = new Promise((done) => {
-          el.onload = el.onerror = done
-        })
-        const before = want.previousElementSibling
-        const at = before
-          ? [...document.head.children].find((e) => e.outerHTML === before.outerHTML)
-          : undefined
-        if (at) at.after(el)
-        else document.head.append(el)
-        return loaded
-      }),
-    ),
-    new Promise((done) => setTimeout(done, config.cssTimeout ?? NAV_CSS_TIMEOUT)),
-  ])
+function loadSheets(next: Document, signal: AbortSignal): Promise<void> {
+  // Match mergeHead's keys, including media and integrity, without serializing unrelated scripts.
+  const links = new Map(stylesheets(document).map((link) => [link.outerHTML, link]))
+  let remaining = 0
+  let previous: HTMLLinkElement | undefined
+  return new Promise<void>((done) => {
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    const finish = () => {
+      clearTimeout(timeout)
+      done()
+    }
+    signal.onabort = () => {
+      settleSheets(true)
+      finish()
+    }
+    for (const want of stylesheets(next)) {
+      const kept = links.get(want.outerHTML)
+      if (kept) {
+        previous = kept
+        continue
+      }
+      remaining++
+      const el = document.importNode(want, true)
+      loadingSheets.push([el, attr(want, 'media')])
+      el.media = 'not all'
+      el.onload = el.onerror = () => {
+        el.onload = el.onerror = null
+        if (!--remaining) finish()
+      }
+      if (previous) previous.after(el)
+      else document.head.append(el)
+      previous = el
+    }
+    if (remaining) timeout = setTimeout(done, config.cssTimeout ?? NAV_CSS_TIMEOUT)
+    else done()
+  })
 }
 
 /* ---------------------------------------------------------------- state */
@@ -371,8 +373,12 @@ function prefetch(url: URL): void {
 function preloadSheets(html: string): void {
   const end = html.indexOf('</head>')
   if (end < 0) return
-  const head = new DOMParser().parseFromString(trustedHTML(html.slice(0, end)), 'text/html')
-  for (const sheet of newSheets(head, true)) {
+  const head = parsePage(html.slice(0, end))
+  const present = new Set(
+    [...document.head.querySelectorAll('link')].map((link) => attr(link, 'href')),
+  )
+  for (const sheet of stylesheets(head)) {
+    if (present.has(attr(sheet, 'href'))) continue
     const link = document.importNode(sheet, true)
     link.rel = 'preload'
     link.as = 'style'
@@ -394,11 +400,11 @@ function swap(next: Document): void {
   for (const el of document.querySelectorAll<HTMLElement>(':popover-open')) el.hidePopover()
   for (const el of document.querySelectorAll<HTMLDialogElement>('dialog[open]'))
     if (!served.get(el)) el.close()
-  if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) sheetsOn()
+  if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) settleSheets()
   mergeHead(next)
   // The language and its direction (`fyrqo/i18n`): a page in another locale brings both.
   for (const a of ['lang', 'dir']) {
-    const v = next.documentElement.getAttribute(a)
+    const v = attr(next.documentElement, a)
     if (v) root.setAttribute(a, v)
     else if (a === 'dir') root.removeAttribute(a)
   }
@@ -536,15 +542,16 @@ async function go(href: string, options: GoOptions): Promise<void> {
   const nav: Navigation = { from, to, type: options.type, cancel: () => (cancelled = true) }
   controller?.abort()
   const ctl = new AbortController()
+  const { signal } = ctl
   controller = ctl
   start(options.form ? 'submitting' : 'loading', to)
   emit('navigate-start', nav)
   try {
     for (const guard of [...shared.before]) {
       if ((await guard(nav)) === false) cancelled = true
-      if (cancelled || ctl.signal.aborted) break
+      if (cancelled || signal.aborted) break
     }
-    if (ctl.signal.aborted) return
+    if (signal.aborted) return
     if (cancelled) {
       if (options.pop) {
         // Back/forward already moved to another entry: walk back to the one on screen, as many entries as it
@@ -562,13 +569,11 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // islands, and a guard that says no (an editor with unsaved changes) must find it as the visitor left it.
     if (!options.form) skeleton = setTimeout(() => showLoading(to), SHOW_AFTER)
     const page = options.form
-      ? load(to, options.form, ctl.signal)
-      : (drop(keyOf(to), true) ?? load(to, {}, ctl.signal))
+      ? load(to, options.form, signal)
+      : (drop(keyOf(to), true) ?? load(to, {}, signal))
     const loaded = await page
-    if (ctl !== controller) return
-    const next = loaded.type.includes('text/html')
-      ? new DOMParser().parseFromString(trustedHTML(loaded.html), 'text/html')
-      : null
+    if (signal.aborted) return
+    const next = loaded.type.includes('text/html') ? parsePage(loaded.html) : null
     if (options.form && !next) {
       // A form answered with something that is not a page (JSON, a file). Asking the browser to load its URL
       // would be a second request, and a GET where the form had posted: show the answer that is here, as the
@@ -582,7 +587,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       )
       if (loaded.res.status !== 204) {
         const file = URL.createObjectURL(await loaded.res.blob())
-        if (ctl !== controller) return
+        if (signal.aborted) return
         if (show && !/^attachment/i.test(keep)) {
           location.assign(file)
           return
@@ -605,15 +610,15 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // Nothing changes on screen until what the new page needs is here (a locale's catalogs, its stylesheets).
     // (Written twice so that without `css.split` it is the one call it always was.)
     await (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__
-      ? Promise.all([swapHooks()?.prepare(next), loadSheets(next)])
+      ? Promise.all([swapHooks()?.prepare(next), loadSheets(next, signal)])
       : swapHooks()?.prepare(next))
-    if (ctl !== controller) return
+    if (signal.aborted) return
     const final = new URL(loaded.url)
     if (!final.hash) final.hash = to.hash
     // Overlays belong to the page being left, and so do their history entries: this page gets its own, on top
     // of the entry of the page it was chosen on.
     await leaveLayers(options.pop)
-    if (ctl !== controller) return
+    if (signal.aborted) return
     const here = entry()
     // A form answered on the page it was sent from (an error next to a field, or a redirect back): the visitor
     // has not gone anywhere.
@@ -635,6 +640,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     at = entry().fyrqoIndex ?? at
     current = pageUrl()
     const run = (): void => {
+      if (signal.aborted) return
       swap(next)
       swapHooks()?.apply(next)
     }
@@ -650,6 +656,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       t.ready.catch(() => {})
       t.finished.catch(() => {})
       await t.updateCallbackDone
+      if (signal.aborted) return
     } else run()
     scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)
     if (inPlace) {
@@ -666,7 +673,8 @@ async function go(href: string, options: GoOptions): Promise<void> {
     for (const fn of [...shared.after]) fn(done)
     emit('navigate-end', { ...done, status: loaded.res.status })
   } catch (error) {
-    if (ctl.signal.aborted) return
+    if (signal.aborted) return
+    if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) settleSheets(true)
     shared.error.value = error
     finish()
     if (emit('navigate-error', { ...nav, error })) location.assign(to.href)
@@ -750,23 +758,21 @@ window.addEventListener('submit', (e) => {
   // Read from the attributes, never from the form's properties: those are its fields' (`form.action` is the
   // field named `action`). The button's own `formaction` and the rest come first, as in HTML.
   const read = (name: string): string =>
-    ((submitter && attr(submitter, `form${name}`)) ?? attr(form, name) ?? '').toLowerCase()
-  // HTML's keywords: anything else is GET.
-  const method = /^(post|dialog)$/.test(read('method')) ? read('method') : 'get'
-  const target = read('target')
+    (submitter && attr(submitter, `form${name}`)) ?? attr(form, name) ?? ''
+  const keyword = (name: string) => read(name).toLowerCase()
+  const method = keyword('method')
+  const target = keyword('target')
   if (method === 'dialog' || (target && target !== '_self')) return
   // An empty or missing action is the page itself; any other is read against the document's base URL.
-  const action = new URL(
-    ((submitter && attr(submitter, 'formaction')) ?? attr(form, 'action')) || location.href,
-    document.baseURI,
-  )
+  const action = new URL(read('action') || location.href, document.baseURI)
   if (action.origin !== location.origin) return
-  const enctype = read('enctype')
+  const enctype = keyword('enctype')
   // text/plain: left to the browser, whose encoding a fetch can't reproduce.
   if (enctype === 'text/plain') return
   const data = new FormData(form, submitter)
   e.preventDefault()
-  if (method === 'get') {
+  // HTML treats unknown methods as GET. Only POST reaches the submission path.
+  if (method !== 'post') {
     action.search = pairs(data).toString()
     void go(action.href, { type: 'form' })
     return
@@ -781,7 +787,7 @@ window.addEventListener('submit', (e) => {
   void go(action.href, {
     type: 'form',
     form: {
-      method: method.toUpperCase(),
+      method: 'POST',
       // The content type as a form sends it (a fetch would add a charset to it).
       ...(enctype === 'multipart/form-data'
         ? { body: data, headers: key }

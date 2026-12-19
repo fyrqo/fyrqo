@@ -231,10 +231,11 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`.',
   ),
 
-  // Should be changeable, and are not yet (RFC 0020, step 2)
-  I18N_UNLOCALIZED: planned(
-    '`i18n.unlocalized`, and endpoint folders found by the build (RFC 0019)',
+  I18N_UNLOCALIZED: fixed(
+    "Fyrqo's reserved protocol routes keep their URLs in every locale. The build detects endpoint folders and `i18n.unlocalized` adds application prefixes (RFC 0019).",
   ),
+
+  // Should be changeable, and are not yet (RFC 0020, step 2)
   // The client router's bounds on prefetched pages (audit finding 09). They are fixed numbers until an RFC adds
   // the options: a public option is not added by a bug fix.
   NAV_PREFETCH_MAX_ENTRIES: planned('`navigation.prefetchMaxEntries` (needs an RFC)'),

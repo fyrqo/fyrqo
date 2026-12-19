@@ -61,21 +61,28 @@ export const __fr = mount('render')
   await import('../../src/dom/loader.ts')
 })
 
-/** Connects an island and returns it with the timers its connection scheduled. */
-function connect(html: string): { island: HTMLElement; timers: { run: () => void; ms: number }[] } {
+function captureTimers(action: () => void): { run: () => void; ms: number }[] {
   const timers: { run: () => void; ms: number }[] = []
   const real = globalThis.setTimeout
   globalThis.setTimeout = ((run: () => void, ms: number) => {
     timers.push({ run, ms })
     return 0
   }) as unknown as typeof setTimeout
-  const host = document.createElement('div')
   try {
-    host.innerHTML = `<fyrqo-island data-c="${chunk}" data-e="Chrome" data-p="{}"${html}</fyrqo-island>`
-    document.body.append(host)
+    action()
   } finally {
     globalThis.setTimeout = real
   }
+  return timers
+}
+
+/** Connects an island and returns it with the timers its connection scheduled. */
+function connect(html: string): { island: HTMLElement; timers: { run: () => void; ms: number }[] } {
+  const host = document.createElement('div')
+  const timers = captureTimers(() => {
+    host.innerHTML = `<fyrqo-island data-c="${chunk}" data-e="Chrome" data-p="{}"${html}</fyrqo-island>`
+    document.body.append(host)
+  })
   return { island: host.firstElementChild as HTMLElement, timers }
 }
 
@@ -97,19 +104,9 @@ test('a visible island whose content has no box (hidden until defined) still hyd
   const drawer = island.firstElementChild as Element
   expect(observed.has(drawer)).toBe(true)
   drawer.getClientRects = () => [] as unknown as DOMRectList
-  const real = globalThis.setTimeout
-  const timers: (() => void)[] = []
-  globalThis.setTimeout = ((run: () => void) => {
-    timers.push(run)
-    return 0
-  }) as unknown as typeof setTimeout
-  try {
-    observe?.([{ target: drawer, isIntersecting: false }])
-  } finally {
-    globalThis.setTimeout = real
-  }
+  const timers = captureTimers(() => observe?.([{ target: drawer, isIntersecting: false }]))
   expect(timers).toHaveLength(1)
-  for (const run of timers) run()
+  for (const timer of timers) timer.run()
   await settle()
   expect(isMounted(island)).toBe('hydrate')
 })
@@ -122,18 +119,8 @@ test('a visible island below the fold waits until it is near the viewport', asyn
   await settle()
   expect(isMounted(island)).toBeUndefined()
   // Scrolled near: hydrates when idle, within the timeout at the latest.
-  const real = globalThis.setTimeout
-  const timers: (() => void)[] = []
-  globalThis.setTimeout = ((run: () => void) => {
-    timers.push(run)
-    return 0
-  }) as unknown as typeof setTimeout
-  try {
-    observe?.([{ target: nav, isIntersecting: true }])
-  } finally {
-    globalThis.setTimeout = real
-  }
-  for (const run of timers) run()
+  const timers = captureTimers(() => observe?.([{ target: nav, isIntersecting: true }]))
+  for (const timer of timers) timer.run()
   await settle()
   expect(isMounted(island)).toBe('hydrate')
 })
@@ -300,4 +287,36 @@ export const __fr = render
   } finally {
     delete g.__leak
   }
+})
+
+test('idle work from a previous connection cannot claim a new interaction-only island', async () => {
+  const { island, timers } = connect(' data-s="idle"><button>Run</button>')
+  island.remove()
+  await Promise.resolve()
+  island.dataset.s = 'interaction'
+  document.body.append(island)
+  try {
+    for (const timer of timers) timer.run()
+    await settle()
+    expect(mounts(island)).toBe(0)
+    island.querySelector('button')?.click()
+    await settle()
+    expect(mounts(island)).toBe(1)
+    expect(island.hasAttribute('data-fyrqo-state')).toBe(false)
+  } finally {
+    island.remove()
+  }
+})
+
+test('an old visibility notification cannot activate a reconnected interaction island', async () => {
+  const { island } = connect('><strong>First</strong>')
+  const target = island.firstElementChild
+  if (!target) throw new Error('missing target')
+  island.remove()
+  await Promise.resolve()
+  island.dataset.s = 'interaction'
+  document.body.append(island)
+  const timers = captureTimers(() => observe?.([{ target, isIntersecting: true }]))
+  island.remove()
+  expect(timers).toHaveLength(0)
 })

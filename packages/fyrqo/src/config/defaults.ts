@@ -228,7 +228,7 @@ export const INLINE_CSS_LIMIT = 14_000
 export const CSS_ASSET_INLINE_LIMIT = 2048
 /** Latin font files preloaded from CSS. */
 export const FONT_PRELOADS = 3
-/** `css.split`: one stylesheet for the whole app (`false`), or a shared one plus one per route (`true`, RFC 0009). */
+/** `css.split`: one app sheet (`false`), one per route plus shared (`true`), or reusable layout sheets. */
 export const CSS_SPLIT = false
 /**
  * `css.shared`: with `css.split`, a CSS file used by more than this fraction of the routes goes into the shared sheet
@@ -236,6 +236,8 @@ export const CSS_SPLIT = false
  * shared; `0`: every file is.
  */
 export const CSS_SHARED = 0.5
+/** In layout mode even a popular layout stays with its routes unless the app sets `css.shared`. */
+export const CSS_LAYOUT_SHARED = 1
 /** `css.warnConflicts`: with `css.split`, warn when two files style the same selector in another order than before. */
 export const CSS_WARN_CONFLICTS = true
 /**
@@ -344,6 +346,8 @@ export const ISLAND_IDLE_TIMEOUT = 2000
 export const ISLAND_IDLE_FALLBACK = 200
 /** `client:load` islands get a `modulepreload` in `<head>` (`app.islands.preload`). */
 export const ISLAND_PRELOAD = true
+/** Include the optional state attribute and events in the generated island loader. */
+export const ISLAND_LIFECYCLE = false
 
 // The response cache (`export const revalidate`)
 /** Responses the in-memory cache keeps (`app.cache.maxEntries`); also bounds the tags and `every` timers. */

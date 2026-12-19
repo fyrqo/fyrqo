@@ -53,6 +53,7 @@ const ONE_SIDED: Record<string, string> = {
     "the Rust server's connection pool; Bun, Node and Deno keep their own, which their `fetch` doesn't let an app size",
   'FetchOptions.idleMs':
     "the Rust server's connection pool; Bun, Node and Deno keep their own, which their `fetch` doesn't let an app size",
+  'IslandOptions.lifecycle': 'the build includes the same event reporter in both runtimes’ loader',
   'IslandOptions.visibleMargin': 'the browser loader’s, inlined by the build',
   'IslandOptions.idleTimeout': 'the browser loader’s, inlined by the build',
   'IslandOptions.idleFallback': 'the browser loader’s, inlined by the build',

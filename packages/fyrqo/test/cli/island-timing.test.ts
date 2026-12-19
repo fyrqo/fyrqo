@@ -132,3 +132,14 @@ test('`app.islands` sets when islands start loading: the built loader waits as c
     timings(await loader("export default { app: { islands: { visibleMargin: '0px' } } }")),
   ).toEqual({ margin: '0px', timeout: 2000, fallback: 200 })
 }, 90_000)
+
+test('only the opted-in loader emits lifecycle events and records the host state', async () => {
+  const defaults = await loader('export default {}')
+  const disabled = await loader('export default {app:{islands:{lifecycle:false}}}')
+  expect(disabled).toBe(defaults)
+  expect(defaults).not.toMatch(/fyrqo:island-state|fyrqoState|data-fyrqo-state/)
+  const enabled = await loader('export default {app:{islands:{lifecycle:true}}}')
+  expect(enabled).toContain('fyrqo:island-state')
+  expect(enabled).toMatch(/fyrqoState|data-fyrqo-state/)
+  expect(enabled).toContain('fyrqo:island-error')
+}, 90_000)
