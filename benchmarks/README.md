@@ -28,6 +28,10 @@ run sequentially, first with one worker, then with automatic worker selection.
 - Each row starts a fresh server on a new port. This keeps connections from one route's surge from
   concentrating the next route's normal requests on a subset of workers. Both revisions use this same
   procedure. The normal and surge measurements for a row share one server.
+- The clients reuse HTTP connections and send `Connection: close` on every 100th request in each
+  window, including warmups. Linux assigns a connection to one worker for its lifetime. Opening new
+  connections throughout the test lets workers that started later receive traffic. Connection setup
+  counts toward elapsed time on both sides of the comparison.
 - Each row has a warmup, 12 concurrent clients under normal load, another warmup, and 144 clients under
   pressure. Each measurement lasts two seconds. A `BUN_CONFIG_MAX_HTTP_REQUESTS` limit below the
   requested concurrency stops the run before it reports a misleading result. The benchmark uses a private

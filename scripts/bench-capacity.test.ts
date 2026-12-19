@@ -62,6 +62,31 @@ test('only 503s with a numeric Retry-After count as overload, failed requests ma
   }
 })
 
+test('a long run reuses connections but gives new workers a chance to accept traffic', async () => {
+  const sockets = new Set<number>()
+  const closed: number[] = []
+  let requests = 0
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(req, host) {
+      const peer = host.requestIP(req)
+      if (peer) sockets.add(peer.port)
+      requests++
+      if (req.headers.get('connection') === 'close') closed.push(requests)
+      // End the window at a fixed request count, independent of machine speed.
+      return new Response('ok', { status: requests === 201 ? 409 : 200 })
+    },
+  })
+  try {
+    await expect(windowOf(server.url.href, 1, 5000)).rejects.toThrow('409')
+    expect(closed).toEqual([100, 200])
+    expect(sockets.size).toBeGreaterThanOrEqual(3)
+  } finally {
+    server.stop(true)
+  }
+})
+
 test('the client must be able to issue the specified load', () => {
   expect(surgeConnections(12, undefined)).toBe(144)
   expect(surgeConnections(12, '144')).toBe(144)

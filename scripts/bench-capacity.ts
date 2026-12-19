@@ -33,6 +33,8 @@ interface Snapshot {
 const TARGET = 1 - SERVER_RESERVE
 const TIMEOUT = 3000
 const P99_LIMIT = 1000
+const HEADERS = { 'accept-encoding': 'identity' }
+const CLOSE = { ...HEADERS, connection: 'close' }
 const paths = {
   static: '/favicon.svg',
   html: '/',
@@ -71,15 +73,19 @@ export async function windowOf(url: string, connections: number, ms: number): Pr
   const hist = new Uint32Array(TIMEOUT + 1)
   let ok = 0
   let busy = 0
+  let issued = 0
   const start = performance.now()
   await Promise.all(
     Array.from({ length: connections }, async () => {
       const signal = AbortSignal.timeout(Math.ceil(ms) + TIMEOUT)
       while (performance.now() - start < ms) {
         const t = performance.now()
+        // Linux assigns a connection to one worker for its lifetime. Rotate a small fraction so
+        // the first few sockets (possibly all on the first worker up) don't decide the whole run.
+        issued++
         const res = await fetch(url, {
           signal,
-          headers: { 'accept-encoding': 'identity' },
+          headers: issued % 100 === 0 ? CLOSE : HEADERS,
           redirect: 'manual',
         })
         const body = await res.arrayBuffer()
