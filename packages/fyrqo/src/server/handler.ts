@@ -47,6 +47,7 @@ import {
   canonicalPath,
   deployLists,
   type RouteLists,
+  routeKept,
   servedByAll,
   trailingSlash,
 } from '#config/paths'
@@ -1165,7 +1166,9 @@ export function createAppHandler(app: App): Handler {
   const pagesServed = (platform: unknown): boolean => {
     const deployed = listsFor(platform)
     if (!anyLists && deployed === undefined) return true
-    return app.routes.some((r) => r.page !== undefined && servedByAll([built, deployed], r.pattern))
+    return app.routes.some(
+      (r) => r.page !== undefined && routeKept(built, r.pattern) && routeKept(deployed, r.pattern),
+    )
   }
 
   const fallbacks = (app.fallbacks ?? []).map((f) => ({
@@ -1623,7 +1626,7 @@ export function createAppHandler(app: App): Handler {
       : dev && e instanceof Error
         ? e.message
         : 'Something went wrong'
-    if (!wantsHtml(ctx.request) || !pagesServed(ctx.platform))
+    if (!wantsHtml(ctx.request) || (!route?.page && !pagesServed(ctx.platform)))
       return withHeaders(json({ status, message }, { status }), headers)
     const stack = !known && dev && e instanceof Error ? e.stack : undefined
     return renderError(status, message, ctx, headers, route, stack)

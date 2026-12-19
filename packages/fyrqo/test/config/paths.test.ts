@@ -16,6 +16,14 @@ const cases: { pattern: string; path: string; exact?: boolean; matches: boolean 
   readFileSync(join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures/paths.json'), 'utf8'),
 )
 
+const filters: { route: string; pattern: string; exact?: boolean; some: boolean; all: boolean }[] =
+  JSON.parse(
+    readFileSync(
+      join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures/route-filters.json'),
+      'utf8',
+    ),
+  )
+
 const slashes: {
   path: string
   mode: TrailingSlash
@@ -38,16 +46,19 @@ describe('one path rule for every option (crates/fyrqo/src/paths.rs takes the sa
   test.each(cases)('$pattern $path exact=$exact', (c) => {
     expect(pathMatches(c.pattern, c.path, c.exact)).toBe(c.matches)
   })
-  test('a host regex matches what the rule matches', () => {
-    for (const c of cases.filter((c) => !c.pattern.includes('*') || c.pattern === '/*')) {
-      const re = new RegExp(pathRegex({ path: c.pattern, exact: c.exact ?? false }))
-      expect(re.test(c.path === '' ? '/' : c.path), `${c.pattern} ${c.path}`).toBe(c.matches)
-    }
+  test.each(cases)('build and host: $pattern $path exact=$exact', (c) => {
+    const rule = { path: c.pattern, exact: c.exact ?? false }
+    const include = { include: [rule] }
+    expect(routeKept(include, c.path)).toBe(c.matches)
+    expect(routeKept({ exclude: [rule] }, c.path)).toBe(!c.matches)
+    expect(unmatched(include, [c.path])).toEqual(c.matches ? [] : [c.pattern])
+    expect(new RegExp(pathRegex(rule)).test(c.path)).toBe(c.matches)
   })
   test('`_headers` paths: a base and its splat; a `*` segment is a placeholder', () => {
     expect(hostPaths('/api')).toEqual(['/api', '/api/*'])
     expect(hostPaths('/docs/*')).toEqual(['/docs/*'])
     expect(hostPaths('/')).toEqual(['/*'])
+    expect(hostPaths({ path: '/api/**', exact: true })).toEqual(['/api', '/api/*'])
     expect(hostPaths('/users/*/posts')).toEqual(['/users/:p1/posts', '/users/:p1/posts/*'])
     expect(hostPaths({ path: '/about', exact: true })).toEqual(['/about'])
   })
@@ -76,6 +87,14 @@ describe('route lists', () => {
     expect(routeKept({ exclude: ['/blog/draft'] }, '/blog/[slug]')).toBe(true)
     expect(routeKept({ exclude: [{ path: '/', exact: true }] }, '/')).toBe(false)
   })
+  test.each(filters)('dynamic route $route with $pattern exact=$exact', (c) => {
+    const rule = { path: c.pattern, exact: c.exact ?? false }
+    const include = { include: [rule] }
+    expect(routeKept(include, c.route)).toBe(c.some)
+    expect(routeKept({ exclude: [rule] }, c.route)).toBe(!c.all)
+    expect(unmatched(include, [c.route])).toEqual(c.some ? [] : [c.pattern])
+  })
+
   test('a pattern that reaches no route is reported', () => {
     expect(unmatched({ include: ['/api', '/apii'] }, ['/api/users', '/'])).toEqual(['/apii'])
   })

@@ -1,0 +1,19 @@
+[
+  { "route": "/api/v1/status", "pattern": "/api/*/status", "some": true, "all": true },
+  { "route": "/api/v1/items/[id]", "pattern": "/api/*/items", "some": true, "all": true },
+  { "route": "/api/v1/items/[id]", "pattern": "/api/**/items", "some": true, "all": true },
+  { "route": "/api/v1/items/[id]", "pattern": "/api/**/other/edit", "some": false, "all": false },
+  { "route": "/api/v1/items/[id]", "pattern": "/api/v1/items/2*", "some": true, "all": false },
+  { "route": "/[[lang]]/guides/[slug]", "pattern": "/guides/*", "exact": true, "some": true, "all": false },
+  { "route": "/[[lang]]/guides/[slug]", "pattern": "/en/guides", "some": true, "all": false },
+  { "route": "/[[lang]]/guides/[slug]", "pattern": "/en/other", "some": false, "all": false },
+  { "route": "/[[lang]]/guides/[slug]", "pattern": "/*/guides", "some": true, "all": false },
+  { "route": "/[[lang]]/guides/[slug]", "pattern": "/**/guides", "some": true, "all": true },
+  { "route": "/shop/[[category]]/[[item]]", "pattern": "/shop", "exact": true, "some": true, "all": false },
+  { "route": "/api/v1/items/[...rest]", "pattern": "/api/*/items", "some": true, "all": true },
+  { "route": "/api/v1/[...rest]", "pattern": "/api", "exact": true, "some": false, "all": false },
+  { "route": "/api/v1/[...rest]", "pattern": "/api/*/items", "some": true, "all": false },
+  { "route": "/api/[...rest]", "pattern": "/api/*", "some": true, "all": false },
+  { "route": "/api/[...rest]", "pattern": "/api/**", "exact": true, "some": true, "all": true },
+  { "route": "/[...rest]/edit", "pattern": "/**/edit", "exact": true, "some": true, "all": true }
+]

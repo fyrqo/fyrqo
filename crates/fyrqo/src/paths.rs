@@ -8,18 +8,24 @@
 
 use crate::spec::{PathRule, RouteLists};
 
-/// A pattern's segments; `/*` is the root, so every path.
+/// Trailing slashes do not add a segment. Keep the separators between path components.
 fn segments(path: &str) -> Vec<&str> {
-    if path == "/*" {
+    let path = path.trim_end_matches('/');
+    if path.is_empty() {
         return Vec::new();
     }
-    path.split('/').filter(|s| !s.is_empty()).collect()
+    path.strip_prefix('/').unwrap_or(path).split('/').collect()
+}
+
+/// Only the complete rule `/*` aliases the root.
+pub(crate) fn rule_segments(pattern: &str) -> Vec<&str> {
+    if pattern == "/*" { Vec::new() } else { segments(pattern) }
 }
 
 /// One segment against one pattern segment: equal, `*`, or a glob whose `*`s stand for any run of characters.
-fn segment_matches(want: &str, got: &str) -> bool {
+pub(crate) fn segment_matches(want: &str, got: &str) -> bool {
     if want == "*" {
-        return true;
+        return !got.is_empty();
     }
     if !want.contains('*') {
         return want == got;
@@ -43,7 +49,7 @@ fn segment_matches(want: &str, got: &str) -> bool {
 /// True if `path` is the pattern's path or under it; with `exact`, that path alone.
 pub fn path_matches(pattern: &str, path: &str, exact: bool) -> bool {
     // `**` takes any number of segments: a last one is the base and everything under it, `exact` or not.
-    matches_from(&segments(pattern), &segments(path), exact)
+    matches_from(&rule_segments(pattern), &segments(path), exact)
 }
 
 /// The pattern's segments from here against the path's: `**` takes any number of them.
@@ -129,6 +135,32 @@ pub fn slash_mode(mode: Option<crate::spec::TrailingSlash>) -> &'static str {
 mod tests {
     use super::*;
 
+    fn check_route(route: &str, pattern: &str, exact: bool, some: bool, all: bool) {
+        let matcher = crate::router::Matcher::new([(route.to_owned(), ())]);
+        let rules = || Some(vec![PathRule { path: pattern.to_owned(), exact }]);
+        let include = RouteLists { include: rules(), exclude: None };
+        let exclude = RouteLists { include: None, exclude: rules() };
+        assert_eq!(matcher.any_selected(&[Some(&include)], |_| true), some, "include {pattern} on {route}");
+        assert_eq!(matcher.any_selected(&[Some(&exclude)], |_| true), !all, "exclude {pattern} on {route}");
+    }
+
+    #[test]
+    fn dynamic_route_filters() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            route: String,
+            pattern: String,
+            #[serde(default)]
+            exact: bool,
+            some: bool,
+            all: bool,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../tests/fixtures/route-filters.json")).unwrap();
+        for c in cases {
+            check_route(&c.route, &c.pattern, c.exact, c.some, c.all);
+        }
+    }
+
     #[test]
     fn the_shared_cases() {
         #[derive(serde::Deserialize)]
@@ -141,6 +173,11 @@ mod tests {
         }
         let cases: Vec<Case> = serde_json::from_str(include_str!("../tests/fixtures/paths.json")).unwrap();
         for c in cases {
+            // Only canonical paths can also be route declarations. Repeated separators occur
+            // in incoming URLs and cannot name nested route folders.
+            if !c.path.contains("//") {
+                check_route(&c.path, &c.pattern, c.exact, c.matches, c.matches);
+            }
             assert_eq!(
                 path_matches(&c.pattern, &c.path, c.exact),
                 c.matches,

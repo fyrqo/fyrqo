@@ -28,6 +28,30 @@ export default defineConfig({
 - **A route left out is not built.** It isn't bundled or prerendered, and its URL answers 404 like any unknown URL. The build lists how many routes it left out, and warns about a pattern that matches no route (most likely a typo).
 - **No page served, JSON errors.** When the lists leave no page, every error is JSON, browsers included.
 
+## Check the routes before deployment
+
+Run `fyrqo routes` to see the pages and endpoints each [service](/docs/services) will serve.
+Put the lists in `backend.routes` for one app or `services.<name>.routes` for a specific service.
+The build and `fyrqo sync` use the same selection for the route modules and their generated types.
+
+| Rule | Matches |
+| --- | --- |
+| `/api/*/status` | `/api/v1/status` and its descendants. The star takes one nonempty segment. |
+| `/api/**/status` | `/api/status` and `/api/v1/jobs/status`, including their descendants. The double star takes zero or more segments. |
+| `{ path: '/api/*/status', exact: true }` | `/api/v1/status` alone for version `v1`. A further segment such as `/log` falls outside this rule. |
+| `/api/**` | `/api` and everything under it, even with `exact: true`. |
+
+The pattern `/*` by itself is an alias for the root base `/`. Inside a longer pattern, `*` needs a
+segment. For instance, `/docs/*` matches `/docs/start` and leaves out `/docs` and `/docs/`.
+
+A dynamic route can match only part of a list. For example, `include: ['/guides']` keeps the
+`/[[lang]]/guides/[slug]` module because `/guides/intro` is reachable. The server still checks
+each URL and returns 404 for `/fr/guides/intro`. Use both `/guides` and `/*/guides` to allow
+the unprefixed and localized URLs. While a page remains available, HTML requests keep their
+error pages. If only endpoints remain, errors use JSON.
+
+## Narrow a deployment
+
 At deploy time, `--include` and `--exclude` (or `FYRQO_ROUTES_INCLUDE` and `FYRQO_ROUTES_EXCLUDE`, comma-separated, a platform variable on Cloudflare) narrow what the build serves. They never widen it, since a route the build left out isn't in it:
 
 ```bash

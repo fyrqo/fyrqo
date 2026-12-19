@@ -39,6 +39,13 @@ test('fyrqo routes: every route, whether the lists serve it, and the paths that 
   expect(text).toContain('! "/apii" matches no route')
 })
 
+test('a single-segment wildcard includes literal endpoints before exclusions', async () => {
+  const lists = { include: ['/api/*'], exclude: ['/api/internal'] }
+  const report = await routeReport(app(), lists)
+  expect(report.routes.filter((r) => r.served).map((r) => r.pattern)).toEqual(['/api/users'])
+  expect(report.unmatched).toEqual([])
+})
+
 test('the deploy-time lists narrow the report as they narrow the server', async () => {
   process.env.FYRQO_ROUTES_EXCLUDE = '/about'
   const report = await routeReport(app(), undefined)

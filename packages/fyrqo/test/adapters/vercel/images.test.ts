@@ -65,7 +65,7 @@ test('files served from the CDN get the header rules the function applies', asyn
   ) as { routes: Record<string, unknown>[] }
   expect(routes).toEqual([
     {
-      src: '^/assets\\.v2/.*$',
+      src: '^/assets\\.v2/.+$',
       headers: { 'Cache-Control': 'public, max-age=600' },
       continue: true,
     },
