@@ -1,9 +1,4 @@
-/**
- * Extension points for machine translation (RFC 0007 §8, Phase 2). Types only: nothing here runs
- * yet, and no build or request ever calls a model. They fix the shapes the queue, the providers
- * and the runtime store will use, so catalogs written now carry everything they need.
- */
-
+/** Types shared with optional, explicitly invoked catalog drafting tools. */
 /** One message to translate, with the context a model is given. */
 export interface TranslationRequest {
   /** `msgctxt` and `msgid`, as in the catalog. */
@@ -13,7 +8,7 @@ export interface TranslationRequest {
   plural?: string
   /** Translator notes (`#.`) and the element it is rendered in (`button`, `h1`, `alt`). */
   notes: string[]
-  /** `file:line` references. */
+  /** Empty in provider requests. Source locations stay in the local review report. */
   references: string[]
 }
 
@@ -22,7 +17,9 @@ export interface TranslationBatch {
   locale: string
   from: string
   messages: TranslationRequest[]
-  /** `glossary.json` and `instructions.md`, when present. */
+  /** CLDR order required for plural results. */
+  categories?: string[]
+  /** Project glossary and instructions, when configured. */
   glossary?: Record<string, string | false>
   instructions?: string
 }
@@ -30,17 +27,17 @@ export interface TranslationBatch {
 /** What a provider returns: one translation per message, plural forms by CLDR category order. */
 export interface TranslationResult {
   translations: (string | string[] | null)[]
-  /** Tokens the provider reported, for the usage ledger. */
+  /** Optional provider-reported token counts. The CLI limits batches by estimate. */
   usage?: { input: number; output: number }
 }
 
-/** A provider: `openai-compatible`, `gemini`, `anthropic`, `command`, or a function in the config. */
+/** Function provider for an explicit CLI job. The command and HTTPS adapters use the same batch format. */
 export type TranslationProvider = (
   batch: TranslationBatch,
   ctx: { signal: AbortSignal },
 ) => Promise<TranslationResult>
 
-/** Where translations made at runtime are kept until `fyrqo i18n pull` merges them (`ctx.kv` by default). */
+/** Optional staging store for `fyrqo i18n pull`. No automatic runtime translation runs. */
 export interface TranslationStore {
   get(locale: string, key: string): Promise<string | string[] | null>
   set(locale: string, key: string, value: string | string[]): Promise<void>

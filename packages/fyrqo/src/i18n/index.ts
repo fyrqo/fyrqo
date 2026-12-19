@@ -5,18 +5,21 @@
  * the browser from a signal, so islands re-render their text when it changes.
  */
 import { I18N_KEY, SWAP_KEY } from '#config/keys'
+import { escapeMessage } from '#config/text'
 import { currentScope, Signal } from '#core'
 import type { I18nCookie, I18nRouting } from '#spec'
-import { type LinkOptions, localizeHref } from './link.ts'
+import { type LinkOptions, localizeHref, splitPrefix } from './link.ts'
 import { parts, plain, pluralCategories, pluralCategory, type Tag } from './message.ts'
 
 export type { Tag } from './message.ts'
-
 /** A locale and its own name (`Español`), for language pickers. */
 export interface LocaleInfo {
   code: string
   name: string
   dir: 'ltr' | 'rtl'
+  script?: string
+  formatLocale?: string
+  pluralLocale?: string
 }
 
 /** What the build defines in server and client bundles: the `i18n` options the runtime needs. */
@@ -26,7 +29,7 @@ export interface I18nConfig {
   routing: I18nRouting
   domains: Record<string, string>
   queryParam: string
-  detect: ('url' | 'cookie' | 'header')[]
+  detect: ('url' | 'cookie' | 'header' | 'country')[]
   cookie: I18nCookie | false
   switch: 'swap' | 'reload'
   /** Path prefixes links never localize (the app's API folders). */
@@ -96,6 +99,33 @@ function entry(id: number): Entry | null | undefined {
   return loaded.__fyrqo_i18n?.[l]?.[id]
 }
 
+/** Plain static data. The compiler supplies the compact id, never a request's translation. */
+export interface DeferredMessage {
+  readonly key: string
+  readonly source: string
+  readonly id?: number
+}
+
+/** A per-locale dictionary from `fyrqo i18n export --locale <code>` for offline indexing. */
+export interface MessageCatalog {
+  locale: string
+  messages: Readonly<Record<string, Entry>>
+}
+
+/** Declare a literal in static data. Call `resolveMessage` while rendering or with an explicit catalog. */
+export function message(text: string, context?: string): DeferredMessage {
+  const source = escapeMessage(text)
+  return { source, key: context ? `${context}\u0004${source}` : source }
+}
+
+/** Resolve in the current render scope, or independently against one exported catalog. */
+export function resolveMessage(value: DeferredMessage, catalog?: MessageCatalog): string {
+  if (!catalog && value.id !== undefined) return t(value.id, value.source)
+  const text =
+    catalog && Object.hasOwn(catalog.messages, value.key) ? catalog.messages[value.key] : undefined
+  return plain(parts(typeof text === 'string' ? text : value.source))
+}
+
 /** A message as children, in the current locale (compiled; not written by hand). */
 export function m(
   id: number,
@@ -123,7 +153,8 @@ export function plural(
   lang?: string,
 ): string {
   const e = id === undefined ? undefined : entry(id)
-  const own = Array.isArray(e) ? locale() : lang || source || 'en'
+  const code = Array.isArray(e) ? locale() : lang || source || 'en'
+  const own = locales.find((l) => l.code === code)?.pluralLocale ?? code
   const cat = pluralCategory(own, n)
   const msg = Array.isArray(e)
     ? (e[pluralCategories(own).indexOf(cat)] ?? (e[e.length - 1] as string))
@@ -181,9 +212,53 @@ if (browser && config) {
  * locale, then swaps it in, islands' text included, in one frame. Falls back to a page load.
  * The switch itself loads on first use.
  */
-export async function setLocale(code: string): Promise<void> {
-  if (!config || !links || !codes.includes(code) || code === locale()) return
+export function setLocale(code: string): Promise<void> {
+  return changeLocale(code, true)
+}
+
+/** Remember an explicit choice, including the current locale, without navigating. */
+export function rememberLocale(code: string): void {
+  if (codes.includes(code)) writePreference(code)
+}
+
+/** Clear the locale cookie so the next neutral request uses automatic detection. */
+export function clearLocale(): void {
+  writePreference('')
+}
+
+function writePreference(code: string) {
+  const c = config?.cookie
+  if (browser && c)
+    // biome-ignore lint/suspicious/noDocumentCookie: functional preference read on the next request
+    document.cookie = `${c.name}=${code};path=/;max-age=${code ? c.maxAge : -1};samesite=lax`
+}
+
+/** Navigate without persisting a choice. With URL-less routing the cookie selects the response. */
+export function navigateLocale(code: string): Promise<void> {
+  return changeLocale(code, false)
+}
+
+async function changeLocale(code: string, remember: boolean) {
+  if (!browser || !config || !links || !codes.includes(code)) return
+  if (remember) writePreference(code)
+  if (code === locale()) return
   return (await import('./swap.ts')).switchLocale(config, links, code, locale())
+}
+
+/** The locale-neutral pathname (id) and the same path with search and fragment for a link. */
+export function localeRoute(href: string): { id: string; path: string } {
+  const url = new URL(href, 'https://route.invalid')
+  const o = server()?.links ?? links
+  const name = o?.routing.startsWith('prefix') ? splitPrefix(o, url.pathname)[1] : url.pathname
+  const path = '/' + name.replace(/^[/\\]+/, '')
+  if (o?.routing === 'query' && url.searchParams.has(o.queryParam))
+    url.searchParams.delete(o.queryParam)
+  return { id: path.replace(/\/+$/, '') || '/', path: path + url.search + url.hash }
+}
+
+/** Locale to pass to Intl formatters with the current language's optional override. */
+export function formatLocale(code = locale()): string {
+  return locales.find((l) => l.code === code)?.formatLocale ?? code
 }
 
 export type {

@@ -1469,6 +1469,430 @@
         "redirect": "/pricing",
         "status": 308
       }
+    },
+    {
+      "name": "no cross-script region",
+      "options": {
+        "source": "en",
+        "routing": "prefix",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "zh-CN"
+          },
+          {
+            "code": "pnb"
+          },
+          {
+            "code": "fil"
+          }
+        ],
+        "queryParam": "lang",
+        "detect": ["url", "header"],
+        "cookie": false,
+        "scripts": {
+          "zh": "Hans",
+          "zh-tw": "Hant",
+          "zh-hk": "Hant"
+        }
+      },
+      "request": {
+        "url": "https://example.org/items/1?q=x",
+        "acceptLanguage": "zh-TW"
+      },
+      "expect": {
+        "path": "/items/1",
+        "locale": "en",
+        "redirect": "/en/items/1?q=x",
+        "status": 302,
+        "vary": ["Accept-Language"]
+      }
+    },
+    {
+      "name": "no cross-script explicit",
+      "options": {
+        "source": "en",
+        "routing": "prefix",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "zh-CN"
+          },
+          {
+            "code": "pnb"
+          },
+          {
+            "code": "fil"
+          }
+        ],
+        "queryParam": "lang",
+        "detect": ["url", "header"],
+        "cookie": false,
+        "scripts": {
+          "zh": "Hans",
+          "zh-tw": "Hant",
+          "zh-hk": "Hant"
+        }
+      },
+      "request": {
+        "url": "https://example.org/items/1?q=x",
+        "acceptLanguage": "zh-Hant-HK"
+      },
+      "expect": {
+        "path": "/items/1",
+        "locale": "en",
+        "redirect": "/en/items/1?q=x",
+        "status": 302,
+        "vary": ["Accept-Language"]
+      }
+    },
+    {
+      "name": "opt in to another script",
+      "options": {
+        "source": "en",
+        "routing": "prefix",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "zh-CN"
+          },
+          {
+            "code": "pnb"
+          },
+          {
+            "code": "fil"
+          }
+        ],
+        "queryParam": "lang",
+        "detect": ["url", "header"],
+        "cookie": false,
+        "scripts": {
+          "zh": "Hans",
+          "zh-tw": "Hant",
+          "zh-hk": "Hant"
+        },
+        "crossScript": true
+      },
+      "request": {
+        "url": "https://example.org/items/1?q=x",
+        "acceptLanguage": "zh-TW"
+      },
+      "expect": {
+        "path": "/items/1",
+        "locale": "zh-CN",
+        "redirect": "/zh-CN/items/1?q=x",
+        "status": 302,
+        "vary": ["Accept-Language"]
+      }
+    },
+    {
+      "name": "same writing system",
+      "options": {
+        "source": "en",
+        "routing": "prefix",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "zh-CN"
+          },
+          {
+            "code": "pnb"
+          },
+          {
+            "code": "fil"
+          }
+        ],
+        "queryParam": "lang",
+        "detect": ["url", "header"],
+        "cookie": false,
+        "scripts": {
+          "zh": "Hans",
+          "zh-tw": "Hant",
+          "zh-hk": "Hant"
+        }
+      },
+      "request": {
+        "url": "https://example.org/items/1?q=x",
+        "acceptLanguage": "zh-SG"
+      },
+      "expect": {
+        "path": "/items/1",
+        "locale": "zh-CN",
+        "redirect": "/zh-CN/items/1?q=x",
+        "status": 302,
+        "vary": ["Accept-Language"]
+      }
+    },
+    {
+      "name": "honour explicit language aliases",
+      "options": {
+        "source": "en",
+        "routing": "prefix",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "zh-CN"
+          },
+          {
+            "code": "pnb"
+          },
+          {
+            "code": "fil"
+          }
+        ],
+        "queryParam": "lang",
+        "detect": ["url", "header"],
+        "cookie": false,
+        "scripts": {
+          "zh": "Hans",
+          "zh-tw": "Hant",
+          "zh-hk": "Hant"
+        },
+        "aliases": {
+          "tl-ph": "fil"
+        }
+      },
+      "request": {
+        "url": "https://example.org/items/1?q=x",
+        "acceptLanguage": "tl-PH, zh;q=0.8"
+      },
+      "expect": {
+        "path": "/items/1",
+        "locale": "fil",
+        "redirect": "/fil/items/1?q=x",
+        "status": 302,
+        "vary": ["Accept-Language"]
+      }
+    },
+    {
+      "name": "exact alias before base language",
+      "options": {
+        "source": "en",
+        "routing": "prefix",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "zh-CN"
+          },
+          {
+            "code": "pnb"
+          },
+          {
+            "code": "fil"
+          }
+        ],
+        "queryParam": "lang",
+        "detect": ["url", "header"],
+        "cookie": false,
+        "scripts": {
+          "zh": "Hans",
+          "zh-tw": "Hant",
+          "zh-hk": "Hant"
+        },
+        "aliases": {
+          "pa-pk": "pnb"
+        }
+      },
+      "request": {
+        "url": "https://example.org/items/1?q=x",
+        "acceptLanguage": "pa-PK"
+      },
+      "expect": {
+        "path": "/items/1",
+        "locale": "pnb",
+        "redirect": "/pnb/items/1?q=x",
+        "status": 302,
+        "vary": ["Accept-Language"]
+      }
+    },
+    {
+      "name": "use published languages only",
+      "options": {
+        "source": "en",
+        "routing": "prefix",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "zh-CN"
+          },
+          {
+            "code": "pnb"
+          },
+          {
+            "code": "fil"
+          }
+        ],
+        "queryParam": "lang",
+        "detect": ["url", "header"],
+        "cookie": false,
+        "scripts": {
+          "zh": "Hans",
+          "zh-tw": "Hant",
+          "zh-hk": "Hant"
+        },
+        "pages": [
+          {
+            "path": "/items/**",
+            "locales": ["en", "zh-CN"]
+          }
+        ]
+      },
+      "request": {
+        "url": "https://example.org/items/1?q=x",
+        "acceptLanguage": "fil, zh;q=0.7"
+      },
+      "expect": {
+        "path": "/items/1",
+        "locale": "zh-CN",
+        "redirect": "/zh-CN/items/1?q=x",
+        "status": 302,
+        "vary": ["Accept-Language"]
+      }
+    },
+    {
+      "name": "trusted country first",
+      "options": {
+        "source": "en",
+        "routing": "prefix",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "zh-CN"
+          },
+          {
+            "code": "pnb"
+          },
+          {
+            "code": "fil"
+          }
+        ],
+        "queryParam": "lang",
+        "detect": ["country", "header"],
+        "cookie": false,
+        "scripts": {
+          "zh": "Hans",
+          "zh-tw": "Hant",
+          "zh-hk": "Hant"
+        },
+        "countries": {
+          "PK": "pnb"
+        }
+      },
+      "request": {
+        "url": "https://example.org/items/1?q=x",
+        "acceptLanguage": "fil",
+        "country": "pk"
+      },
+      "expect": {
+        "path": "/items/1",
+        "locale": "pnb",
+        "redirect": "/pnb/items/1?q=x",
+        "status": 302,
+        "vary": ["*"]
+      }
+    },
+    {
+      "name": "unknown country uses source",
+      "options": {
+        "source": "en",
+        "routing": "prefix",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "zh-CN"
+          },
+          {
+            "code": "pnb"
+          },
+          {
+            "code": "fil"
+          }
+        ],
+        "queryParam": "lang",
+        "detect": ["country"],
+        "cookie": false,
+        "scripts": {
+          "zh": "Hans",
+          "zh-tw": "Hant",
+          "zh-hk": "Hant"
+        },
+        "countries": {
+          "DE": "fil"
+        }
+      },
+      "request": {
+        "url": "https://example.org/items/1?q=x",
+        "acceptLanguage": "fil",
+        "country": "pk"
+      },
+      "expect": {
+        "path": "/items/1",
+        "locale": "en",
+        "redirect": "/en/items/1?q=x",
+        "status": 302,
+        "vary": ["*"]
+      }
+    },
+    {
+      "name": "reject unpublished language",
+      "options": {
+        "source": "en",
+        "routing": "prefix",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "zh-CN"
+          },
+          {
+            "code": "pnb"
+          },
+          {
+            "code": "fil"
+          }
+        ],
+        "queryParam": "lang",
+        "detect": ["url", "header"],
+        "cookie": false,
+        "scripts": {
+          "zh": "Hans",
+          "zh-tw": "Hant",
+          "zh-hk": "Hant"
+        },
+        "pages": [
+          {
+            "path": "/limited",
+            "locales": ["en", "fil"]
+          }
+        ]
+      },
+      "request": {
+        "url": "http://test/zh-CN/limited"
+      },
+      "expect": {
+        "locale": "zh-CN",
+        "path": "/limited",
+        "notFound": true
+      }
     }
   ],
   "links": [
@@ -2395,6 +2819,52 @@
           "headers": {
             "accept-language": "es"
           }
+        }
+      ]
+    },
+    {
+      "name": "only published alternatives",
+      "options": {
+        "source": "en",
+        "routing": "prefix",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "zh-CN"
+          },
+          {
+            "code": "pnb"
+          },
+          {
+            "code": "fil"
+          }
+        ],
+        "queryParam": "lang",
+        "detect": ["url", "header"],
+        "cookie": false,
+        "scripts": {
+          "zh": "Hans",
+          "zh-tw": "Hant",
+          "zh-hk": "Hant"
+        },
+        "pages": [
+          {
+            "path": "/limited",
+            "locales": ["en", "fil"]
+          }
+        ]
+      },
+      "path": "/limited",
+      "expect": [
+        {
+          "url": "/en/limited",
+          "file": "en/limited.html"
+        },
+        {
+          "url": "/fil/limited",
+          "file": "fil/limited.html"
         }
       ]
     }

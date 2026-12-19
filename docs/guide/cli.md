@@ -15,8 +15,8 @@ fyrqo <command> [options]
 | --- | --- |
 | `fyrqo init` | Preview with `--dry-run`, then add missing starter files in the current folder or `--root <dir>`. Existing files stay untouched. |
 | `fyrqo generate <kind> <name>` | [Generate files](#generate-files) for routes, contracts, islands, stores and channels. Alias `fyrqo g`. Use `--dry-run` to preview the path. In projects with services, choose one with `--service <name>`. |
-| `fyrqo dev [name]` | Dev server with live updates. Rebuilds on save and updates open pages in place (see [Live updates](#live-updates)); build errors show in the terminal and as an overlay in the browser. With [`services`](/docs/services#fyrqo-dev), every service |
-| `fyrqo build` | Production build with a [route report](#build-reports), server bundle, island chunks, CSS, size report and budgets, then the adapter. With [`services`](/docs/services), each one into `dist/<name>/`; `fyrqo build billing` builds that one |
+| `fyrqo dev [name]` | Dev server with live updates. Rebuilds on save and updates open pages in place (see [Live updates](#live-updates)); build errors show in the terminal and as an overlay in the browser. See [app selection](/docs/services#selecting-apps) for named services |
+| `fyrqo build` | Production build with a [route report](#build-reports), server bundle, island chunks, CSS, size report and budgets, then the adapter. With [`services`](/docs/services), each selected app into `dist/<name>/`; `fyrqo build billing` builds that one |
 | `fyrqo preview [name]` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust`. A static build is served as a static host serves it: compressed unless `server.compression` says otherwise (`false` serves it uncompressed, settings are used as given), so a local Lighthouse run measures what visitors download |
 | `fyrqo start` | Runs the build as production does: the TS server, or the Rust binary it was built for. `fyrqo start billing` runs that [service](/docs/services#fyrqo-build-and-fyrqo-start); without a name, every service, a process each |
 | `fyrqo routes [service]` | Lists every route (page, endpoint or both), whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, and its effective [route rules](/docs/routing#route-rules) for its page and each method, with where each value came from; warns about a path that matches no route |
@@ -35,9 +35,14 @@ fyrqo <command> [options]
 | `fyrqo migrate typed-routes` | Rewrites `PageProps<T>`, `LayoutProps` and `RequestContext` in route files to their route ids (`PageProps<'/blog/[slug]'>`). Review the diff; the generic forms keep working |
 | `fyrqo migrate one-package` | Moves an app from the `@fyrqo/*` packages to `fyrqo` alone (0.7): rewrites imports such as `@fyrqo/adapter-node` to `fyrqo/adapters/node` in code and tsconfig, removes `@fyrqo/*` from package.json and depends on `fyrqo`. Then run your install. An import with no public path now is reported, not changed |
 | `fyrqo i18n extract` | Brings every translation catalog in step with the code ([Translation](/docs/i18n)) |
-| `fyrqo i18n status` | Translated, fuzzy and missing messages per locale |
-| `fyrqo i18n check` | Fails on broken translations, or a locale under `--min <percent>`; `--no-fuzzy`, `--no-ai` (for CI) |
-| `fyrqo i18n add <locale>` | A new catalog, and the locale in the config; `--from <locale>` copies one |
+| `fyrqo i18n inspect <phrase>` | Find source references and reasons for inclusion or exclusion |
+| `fyrqo i18n status`, `fyrqo i18n diff` | Compare verified and shipped coverage or show source changes. Filter by `--locale` and `--route`, use `--json` for tools |
+| `fyrqo i18n check` | Enforce shipped coverage with `--min <percent>` and reject broken entries. Use `--ci --no-fuzzy --no-ai` for [strict checks](/docs/i18n#release-checks) |
+| `fyrqo i18n add <locale>` | Create a catalog and update a literal locale list. `--from <locale>` shows how to configure a source language |
+| `fyrqo i18n export --locale <code>` | Print a compiled JSON dictionary |
+| `fyrqo i18n import --locale <code> --file <path>`, `fyrqo i18n pull --locale <code>` | Stage drafts from a file or a configured store |
+| `fyrqo i18n translate --locale <code> --dry-run` | Estimate a [drafting job](/docs/i18n#optional-drafts) before sending any approved text |
+| `fyrqo i18n review --locale <code>`, `fyrqo i18n approve --locale <code> --key <id>` | Inspect proposals or clear review flags on a reviewed key |
 | `fyrqo i18n prune` | Drops obsolete messages |
 | `fyrqo add <feature>` | [Add a feature](#add-a-project-feature) in the current app or a named service. Preview with `--dry-run`. |
 | `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add <feature>` installs what a feature needs (see [below](#feature-packages)); `fyrqo add cloudflare` also sets the app up for [Cloudflare](/docs/cloudflare) |
@@ -48,6 +53,8 @@ fyrqo <command> [options]
 | `--runtime <ts\|rust>` | Build for this runtime (env `FYRQO_RUNTIME`; default `backend.runtime`) |
 | `--include <paths>` | Serve only the routes under these comma-separated paths (env `FYRQO_ROUTES_INCLUDE`) |
 | `--exclude <paths>` | Leave out the routes under these paths (env `FYRQO_ROUTES_EXCLUDE`) |
+| `--service <name>`, `--all` | Select named apps for `dev`, `build` and `preview`. Use `--service` for a single app in translation commands |
+| `--parallel[=N]` | Run selected apps concurrently, or all apps when no names are given. Defaults to two at a time when present |
 | `--port <n>` | Port for `dev` and `preview`. Default 3977 for dev and 3978 for preview |
 | `--workers <auto\|n>` | The built server (`bun dist/index.js`, `node dist/node/index.js`, `dist/server/app`): how many run requests in parallel (env `FYRQO_WORKERS`; default `server.workers`). See [Capacity](/docs/deployment#capacity) |
 | `--jobs <on\|off\|only>` | The built server: run the [jobs](/docs/jobs#where-jobs-run) next to HTTP (`on`), not at all (`off`, HTTP only), or alone with no HTTP (`only`) (env `FYRQO_JOBS`; default `server.jobs`) |
@@ -93,6 +100,8 @@ For an analysis of the HTML actually emitted, run `fyrqo build --report files`. 
 - Each document lists script preload hints in `preloads`. A hint may initiate an early request. Execution groups follow the actual script and island entries. Each production build clears any previous loading report.
 - Initial JavaScript combines `immediate` (including the router) and `load`. The other groups are `idle`, `visible` (the default), `interaction`, `dynamic` and `inventoryOnly`. Each file belongs to its first matching group in that order. Shared dependencies count once. Dynamic imports can run at any time. The inventory can include conditional islands absent from the HTML.
 - Each group's `brotli` is in bytes. Look up a file in `chunks` for its size, static imports and dynamic edges. Follow `from` in the profile back to an entry to see an import chain. An inventory-only file has no path from this document. Measure actual traffic with a cold browser visit and a deep link. The build cannot predict the viewport, browser cache, user actions or external scripts.
+- `chunks[].kind` distinguishes `javascript` from translation `catalog` data. `totals.javascriptBrotli` and `totals.catalogBrotli` count unique emitted chunks. `maps` lists source maps separately and `totals.mapBytes` is their uncompressed size.
+- `documents[].visit` estimates transfers for this document. `initialBrotli` is the immediate and load groups. `reachableBrotli` also includes deferred and dynamic dependencies. `catalogBrotli` is the catalog subset of those reachable bytes. The latter two skip inventory-only chunks. Actual requests depend on the visitor and cache.
 - `css.sheets` explains source imports, route coverage and promotion to shared CSS. `css.bundles` lists the actual outputs with a content ID, Brotli bytes, `href` for a linked sheet and the route patterns that use each local sheet. A shared output applies everywhere. Inline CSS text stays out of the report. `css.brotli.routes` adds the sizes of the local sheets for each pattern. Add `css.brotli.shared` for the page total. Use [layout splitting](/docs/styling#reusing-layout-styles) to reuse a layout across pages with different styles.
 - `css.brotli.shared` measures the shared sheet, or the whole sheet with splitting off.
   `css.brotli.routes[pattern]` measures the additional sheet for that route. A missing key means

@@ -746,10 +746,17 @@ export async function dev(
   strict = false,
   overrides: ConfigOverrides = {},
   service?: string,
+  selection?: { names: readonly string[]; parallel: number; config?: ResolvedConfig },
 ): Promise<void> {
-  const config = await loadConfig(root, 'dev', overrides, service)
+  const config = selection?.config ?? (await loadConfig(root, 'dev', overrides, service))
   if (!service && Object.keys(config.services).length > 0)
-    return (await import('./dev-services.ts')).devServices(config, port, strict, overrides)
+    return (await import('./dev-services.ts')).devServices(
+      config,
+      port,
+      strict,
+      overrides,
+      selection,
+    )
   const app = await devApp({ root, overrides, ...(service ? { service } : {}) })
   stopOnSignals([app])
   const wanted = port ?? config.service?.port ?? app.port

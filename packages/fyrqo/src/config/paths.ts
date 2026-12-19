@@ -14,6 +14,7 @@ import { type PathPattern, pathMatches, patternOf, type RouteLists, served } fro
 export {
   matchesAny,
   type PathPattern,
+  pathExpression,
   pathMatches,
   patternOf,
   type RouteLists,

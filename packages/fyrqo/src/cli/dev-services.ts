@@ -10,7 +10,7 @@ import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type DevApp, devApp, serveDev, stopOnSignals } from './dev.ts'
 import { candidate, movedNote } from './listen.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
-import { resolveService } from './services.ts'
+import { resolveService, runApps } from './services.ts'
 import { typeGenerators } from './type-generators.ts'
 
 /** Reserve each prefix and host so requests cannot fall through to another service during startup. */
@@ -59,16 +59,17 @@ export async function devServices(
   port: number | undefined,
   strict: boolean,
   overrides: ConfigOverrides,
+  selection?: { names: readonly string[]; parallel: number },
 ): Promise<void> {
   const { root } = config
-  const names = Object.keys(config.services)
+  const names = selection?.names.length ? selection.names : Object.keys(config.services)
   const generate = typeGenerators()
   // The types of all of them, first and after each rebuild: an editor open on one service sees the others' routes.
   const writeTypes = async (): Promise<void> => {
     try {
-      const all = await loadServices(root, 'dev', overrides)
+      const all = await loadServices(root, 'dev', overrides, selection?.names)
       await generate(all.app)
-      await writeServicesTypes(all.app, all.services)
+      await writeServicesTypes(all.app, all.services, !selection?.names.length)
     } catch (e) {
       console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -91,7 +92,11 @@ export async function devServices(
       const hosts = config.services[name]?.hosts ?? []
       apps[at] = unavailable(name, `did not start: ${message}`, hosts)
       // Tried again when its folder changes (the start file, its routes): the others never stop for it.
-      const dir = resolveService(root, { services: config.services }, name).dir
+      const dir = resolveService(
+        root,
+        { services: config.services, srcDir: config.srcDir },
+        name,
+      ).dir
       try {
         const w = watch(dir, { recursive: true }, () => {
           w.close()
@@ -147,11 +152,11 @@ export async function devServices(
     }
   }
   console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m dev: ${names.length} services\n`)
-  // Keep builds sequential. A ready service can handle requests during a later native compile.
-  for (const [i, name] of names.entries()) {
+  // Reserve in declaration order even when a later app finishes first.
+  await runApps(names, selection?.parallel ?? 1, async (name, i) => {
     await start(name, i)
     served(i)
     console.log(`    ${lines[i]}`)
-  }
+  })
   console.log('')
 }

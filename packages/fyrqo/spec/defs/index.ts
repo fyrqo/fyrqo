@@ -610,6 +610,10 @@ const I18nLocale = s
     name: s.string().describe('Its own name (`Español`, `العربية`), from `Intl.DisplayNames`.'),
     dir: s.enum(['ltr', 'rtl']).describe('Writing direction, for `<html dir>`.'),
     og: s.string().describe('`og:locale` form (`es_ES`).'),
+    script: s.string().optional(),
+    hreflang: s.string().optional(),
+    formatLocale: s.string().optional(),
+    pluralLocale: s.string().optional(),
     plural: I18nPlural,
   })
   .named('I18nLocale')
@@ -640,6 +644,15 @@ const I18nCatalogs = s
     'Locale → message id → its translation (`null`: render the source). A plural is an array of forms, by `plural.categories`.',
   )
 
+const I18nPage = s
+  .object({
+    path: s.string(),
+    locales: s.array(s.string()).optional(),
+    index: s.boolean().optional(),
+    alternates: s.boolean().optional(),
+  })
+  .named('I18nPage')
+
 const I18nOptions = s
   .object({
     source: s.string().describe('The language the code is written in.'),
@@ -654,7 +667,7 @@ const I18nOptions = s
         'Path prefixes links never localize: the folders that hold endpoints only (found by the build), and `i18n.unlocalized`.',
       ),
     detect: s
-      .array(s.enum(['url', 'cookie', 'header']))
+      .array(s.enum(['url', 'cookie', 'header', 'country']))
       .describe('How a request whose URL names no locale is matched, in order.'),
     cookie: s
       .union([I18nCookie, s.literal(false)])
@@ -674,6 +687,11 @@ const I18nOptions = s
     redirectStatus: u32()
       .optional()
       .describe('Status of the redirect to the detected locale. Default 302.'),
+    aliases: s.record(s.string()).optional(),
+    countries: s.record(s.string()).optional(),
+    scripts: s.record(s.string()).optional(),
+    crossScript: s.boolean().optional(),
+    pages: s.array(I18nPage).optional(),
     catalogs: I18nCatalogs,
     head: s
       .record(u32())
@@ -1706,6 +1724,7 @@ export const NAMED = [
   I18nCatalogs,
   I18nCookie,
   I18nLocale,
+  I18nPage,
   I18nOptions,
   I18nPlural,
   I18nRouting,

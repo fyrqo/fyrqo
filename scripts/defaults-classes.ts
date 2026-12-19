@@ -224,6 +224,14 @@ export const CLASSES: Record<string, DefaultClass> = {
   ICON_MIN_SOURCE: fixed(
     'The largest icon drawn is 512 pixels, and a smaller PNG source would be blurred.',
   ),
+  SERVICE_PARALLEL: option('`--parallel=N` on dev, preview and build'),
+  I18N_MIN_COVERAGE: option('`fyrqo i18n check --min <percent>`'),
+  I18N_RETRY_DELAY_MS: fixed(
+    'Initial pause between translation provider requests. Configure retries on i18n.ai.',
+  ),
+  I18N_RETRY_MAX_MS: fixed(
+    'Upper bound on the exponential pause between translation provider requests.',
+  ),
   I18N_PO_WIDTH: fixed(
     "The width gettext's own tools wrap at, so catalogs don't change when they rewrite them.",
   ),

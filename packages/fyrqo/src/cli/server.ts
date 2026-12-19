@@ -11,6 +11,16 @@ export type {
   StoredFile,
 } from '#data'
 export { memoryPubSub } from '#data'
+export {
+  bestFit,
+  type LocaleManifest,
+  type LocaleRequest,
+  type LocaleResolution,
+  localePage,
+  localeRedirect,
+  type ResolveOptions,
+  resolveLocale,
+} from '#i18n/resolve'
 export type {
   After,
   ApiStatus,

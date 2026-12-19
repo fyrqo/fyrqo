@@ -98,8 +98,12 @@ function configFile(o: Project, template: string, shared?: string): string {
   }
   if (o.kind === 'api') config = config.replace(/ {2}app: \{[\s\S]*?\n {2}\},\n/, '')
   if (o.layout === 'services') {
+    const locale = o.extras.includes('i18n') ? extraOptions('i18n') : undefined
     lines.push(
-      render('services/config.ts', { front: o.kind === 'api' ? 'status' : 'web' }).trimEnd(),
+      render('services/config.ts', {
+        front: o.kind === 'api' ? 'status' : 'web',
+        localization: locale ? `, i18n: ${locale.value}` : '',
+      }).trimEnd(),
     )
   }
   if (hasApi(o.kind)) {
@@ -119,6 +123,7 @@ function configFile(o: Project, template: string, shared?: string): string {
         `preset: 'strict' }), ${plugins.map((name) => name + '()').join(', ')}]`,
       )
   for (const extra of o.extras) {
+    if (extra === 'i18n' && o.layout === 'services') continue
     const setting = extraOptions(extra)
     if (setting) lines.push(`  ${setting.name}: ${setting.value},`)
   }
@@ -145,8 +150,16 @@ export function agentsSetup(o: Options, app: string): string {
   }
   if (project.layout === 'services')
     lines.push(
-      'Use --service when adding files. Each service owns the routes next to its server entry.',
+      '- Use `bunx fyrqo dev --all` for the gateway and `bunx fyrqo build --all` for both outputs. Add `--parallel=2` for concurrent builds.',
+      '- Use `--service <name>` when adding files. Each service owns the routes next to its server entry. See https://www.fyrqo.com/docs/services.',
     )
+  if (project.extras.includes('i18n')) {
+    const target = project.layout === 'services' ? ' --service web' : ''
+    lines.push(
+      '- Mark shared labels with `message()` and call `resolveMessage()` during render. See https://www.fyrqo.com/docs/i18n.',
+      `- Run \`bunx fyrqo i18n extract${target}\`, review and commit catalogs in src/locales, then run \`bunx fyrqo i18n check${target} --ci --no-ai --no-fuzzy\`.`,
+    )
+  }
   if (project.extras.length)
     lines.push('- Enabled extras include ' + project.extras.join(', ') + '.')
   if (!['bun', 'static', 'cloudflare', 'rust'].includes(o.adapter))

@@ -36,7 +36,19 @@ function inspect(text: string) {
 /** Insert at syntax nodes only. Retain original comments, indentation and line endings. */
 export class ConfigEdit {
   readonly changes: string[] = []
-  constructor(public text: string) {}
+  constructor(
+    public text: string,
+    private readonly service?: string,
+  ) {}
+
+  private object() {
+    const root = inspect(this.text).object
+    if (!this.service) return root
+    const named = property(root, 'services')
+    const own = named && property(named, this.service)
+    if (!own) throw new Error(`Missing services.${this.service} in the config`)
+    return own
+  }
 
   private insert(at: number, value: string) {
     const lineEnd = this.text.includes('\r\n') ? '\r\n' : '\n'
@@ -74,12 +86,31 @@ export class ConfigEdit {
     } else this.insert(last.end, ', ' + entry)
   }
 
+  /** Append only to an explicit language list, or override an inherited one on this named app. */
+  locale(code: string, inherited: readonly string[]): boolean {
+    const section = property(this.object(), 'i18n')
+    const list = section && property(section, 'locales')
+    if (!list) {
+      if (!this.service) return false
+      this.add('locales', JSON.stringify([...inherited, code]), 'i18n')
+      return true
+    }
+    if (list.type !== 'ArrayExpression') return false
+    const items = children(list, 'elements')
+    if (!items.every((n) => n.type === 'Literal' && typeof n.value === 'string')) return false
+    if (items.some((n) => n.value === code)) return false
+    const first = items[0]
+    const entry = first && this.text[first.start] === "'" ? `'${code}'` : JSON.stringify(code)
+    this.append(list, items, entry)
+    return true
+  }
+
   has(name: string) {
-    return !!property(inspect(this.text).object, name)
+    return !!property(this.object(), name)
   }
 
   add(name: string, value: string, section?: string) {
-    const root = inspect(this.text).object
+    const root = this.object()
     const object = section ? property(root, section) : root
     const key = /^[a-zA-Z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)
     const entry = `${key}: ${value}`
@@ -98,7 +129,7 @@ export class ConfigEdit {
 
   /** Only the selected generator preference may change. Preserve all sibling config. */
   choose(name: string, value: string) {
-    const create = property(inspect(this.text).object, 'create')
+    const create = property(this.object(), 'create')
     const existing = create && property(create, name)
     if (!existing) return this.add(name, JSON.stringify(value), 'create')
     if (existing.type !== 'Literal') throw new Error(`Set create.${name} explicitly`)
@@ -146,7 +177,7 @@ export class ConfigEdit {
 
   plugin(name: string) {
     const local = this.use(name, 'fyrqo/plugins')
-    const node = property(inspect(this.text).object, 'plugins')
+    const node = property(this.object(), 'plugins')
     if (!node) return this.add('plugins', `[${local}()]`)
     if (node.type !== 'ArrayExpression') throw new Error('Set plugins to an array literal first')
     const items = children(node, 'elements')

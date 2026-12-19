@@ -1412,13 +1412,16 @@ impl App {
         // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
         match &inner.i18n {
             Some(i18n) => {
-                let loc = i18n.resolve(
+                let country = i18n.options.countries.as_ref().and_then(|_| ctx.platform.country());
+                let loc = crate::i18n::resolve_with_country(
+                    &i18n.options,
                     &ctx.url,
                     crate::i18n::LocaleRequest {
                         cookie: header_str(&req_headers, "cookie"),
                         accept_language: header_str(&req_headers, "accept-language"),
                         user_agent: header_str(&req_headers, "user-agent"),
                     },
+                    country.as_deref(),
                 );
                 ctx.locale.clone_from(&loc.locale);
                 ctx.resolution = Some(Arc::new(loc));
@@ -1888,6 +1891,26 @@ impl Inner {
         Some(r)
     }
 
+    fn locale_response(&self, ctx: &Ctx) -> Result<Option<Response>> {
+        let Some(loc) = &ctx.resolution else { return Ok(None) };
+        if loc.not_found
+            && self.i18n.as_ref().is_some_and(|i| {
+                i.options.pages.is_some()
+                    && (loc.path != ctx.url.pathname || !i.options.routing.as_str().starts_with("prefix"))
+            })
+        {
+            return Err(crate::not_found());
+        }
+        Ok(loc.redirect.as_ref().map(|to| {
+            let mut response = crate::response::redirect(to, loc.status.unwrap_or(302));
+            set_header(response.headers_mut(), "cache-control", "no-store");
+            for v in &loc.vary {
+                response.headers_mut().append(header::VARY, HeaderValue::from_static(v));
+            }
+            response
+        }))
+    }
+
     async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, by_version: bool) -> Result<Response> {
         if let Some(r) = self.parse_search(route, ctx) {
             return Ok(r);
@@ -1897,17 +1920,8 @@ impl Inner {
         // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
         let negotiated = get && route.page.is_some() && route.endpoint.is_some();
         let answer = |r: Response| if negotiated { vary_on(r, "Accept") } else { r };
-        // A page at a URL without its locale: to the reader's locale's URL.
-        if wants_page
-            && let Some(loc) = &ctx.resolution
-            && let Some(to) = &loc.redirect
-        {
-            let mut r = crate::response::redirect(to, loc.status.unwrap_or(302));
-            set_header(r.headers_mut(), "cache-control", "no-store");
-            for v in &loc.vary {
-                r.headers_mut().append(header::VARY, HeaderValue::from_static(v));
-            }
-            return Ok(answer(r));
+        if wants_page && let Some(response) = self.locale_response(ctx)? {
+            return Ok(answer(response));
         }
         let Leaf { guard: leaf, idempotent, before, .. } = Leaf::of(route, wants_page);
         let rules = self.rules_of(route, ctx);

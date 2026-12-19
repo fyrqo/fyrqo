@@ -329,6 +329,10 @@ export interface I18nLocale {
   dir: 'ltr' | 'rtl'
   /** `og:locale` form (`es_ES`). */
   og: string
+  script?: string
+  hreflang?: string
+  formatLocale?: string
+  pluralLocale?: string
   plural: I18nPlural
 }
 
@@ -346,7 +350,7 @@ export interface I18nOptions {
   /** Path prefixes links never localize: the folders that hold endpoints only (found by the build), and `i18n.unlocalized`. */
   unlocalized?: string[]
   /** How a request whose URL names no locale is matched, in order. */
-  detect: ('url' | 'cookie' | 'header')[]
+  detect: ('url' | 'cookie' | 'header' | 'country')[]
   /** The cookie that keeps the reader's choice, or `false` for none. */
   cookie: I18nCookie | false
   /** Absolute origin for alternate and canonical links (`https://acme.dev`). Default: the request's. */
@@ -355,11 +359,23 @@ export interface I18nOptions {
   crawlers?: string[]
   /** Status of the redirect to the detected locale. Default 302. */
   redirectStatus?: number
+  aliases?: Record<string, string>
+  countries?: Record<string, string>
+  scripts?: Record<string, string>
+  crossScript?: boolean
+  pages?: I18nPage[]
   catalogs: I18nCatalogs
   /** `head` strings (title, description, meta content) → message id. */
   head?: Record<string, number>
   /** `query` and `none` routing: body of the head script of prerendered pages that opens the reader's locale's file. */
   script?: string
+}
+
+export interface I18nPage {
+  path: string
+  locales?: string[]
+  index?: boolean
+  alternates?: boolean
 }
 
 export interface I18nPlural {

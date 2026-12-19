@@ -1,13 +1,72 @@
 ---
 title: APIs and services
-description: Several services in one repository, each with its own start file, port, host, TLS, runtime and route lists; dev, build and start each, typed calls between them, and an isolation check.
+description: Several services in one repository, with shared defaults, optional start files and per-app routing, plugins, CORS and localization. Select apps for development, preview and production.
 section: Data & server
 order: 17
 ---
 
 # APIs and services
 
-An app is one service by default. `services` splits one repository into several: each has its own routes, hooks and plugins, listens on its own port, builds into a folder of its own and deploys alone. Code they share stays shared; a service may read another's types, never its runtime code.
+An app is one service by default. Use `services` to define several named apps. Each has its own routes, hooks, plugins, production port and build output. Code they share stays shared; a service may read another's types, never its runtime code.
+
+## Named apps in one config
+
+Set common options once. Select routes and override the options that differ inside each app.
+This example shares `src/routes` and builds three independent deployments.
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  defaultService: 'web',
+  i18n: { source: 'en', locales: ['en', 'fr'] },
+  services: {
+    web: { routes: { exclude: ['/admin', '/api'] } },
+    admin: {
+      routes: { include: ['/admin'], exclude: ['/admin/internal'] },
+      i18n: { locales: ['en'] },
+    },
+    api: {
+      routes: { include: ['/api'] },
+      backend: { cors: { origins: ['https://app.example.com'] } },
+      i18n: false,
+    },
+  },
+})
+```
+
+The short `routes` form and `backend.routes` configure the same [route filter](/docs/api-mode).
+Use one form per app. Each supplied list replaces the inherited list of that name.
+Global plugins run first. Put app-specific `plugins` alongside `routes`.
+An inline app inherits the root source directory. Its catalogs default to a subdirectory
+named for the app under the shared catalog directory. Set `i18n.dir` on an app to choose
+a path explicitly. Use `fyrqo i18n status --service web` to inspect just that app.
+
+## Selecting apps
+
+```sh
+fyrqo dev                       # defaultService if configured
+fyrqo dev --all                 # gateway for all apps
+fyrqo build web admin           # selected outputs in series
+fyrqo build --all --parallel=2  # at most two active builds
+fyrqo preview --service admin   # one built app
+fyrqo preview web api --parallel
+```
+
+`dev`, `build` and `preview` accept names or repeated `--service name`. With no selection,
+they use `defaultService`. Without a default, an interactive terminal offers the names,
+numbers and an all-apps choice. Enter selects the first app. CI and redirected input or
+output select all apps without prompting. A single app needs no selection.
+Use `--all` to override a default explicitly. Startup and builds run one at a time unless
+you request `--parallel` (two at a time) or `--parallel=N` (a positive integer).
+With no names, `--parallel` selects all apps. Once started, servers run together.
+Use serial builds on a memory-constrained machine. Each app still has its own output
+in `dist/<name>` and scratch files in `.fyrqo/services/<name>`.
+
+## Separate source trees
+
+Supply `entry` when a service has its own source directory. The following alternative
+keeps billing and search next to their own routes.
 
 ```ts title="fyrqo.config.ts"
 export default defineConfig({
@@ -40,7 +99,7 @@ Without `services`, nothing changes: the app builds into `dist/`, `fyrqo dev` se
 
 ## A service's options
 
-A service is its start file. `defineService()` takes any option of `fyrqo.config.ts` a single app has (`app`, `api`, `server`, `security`, `plugins`, `backend`…), plus its folders:
+An optional start file exports `defineService()`. This function takes any option of `fyrqo.config.ts` a single app has (`app`, `api`, `server`, `security`, `plugins`, `backend`…), plus its folders:
 
 - **`routes`**, **`hooks`**, **`channels`**, **`jobs`**: from the start file's folder, `./routes`, `./hooks.ts`, `./channels` and `./jobs` by default. `routes` is a folder or `{ dir, ...routes }`, `jobs` is `{ dir, ...jobs }`. `backend.crate` is from there too.
 - **Deployment** settings in the config entry take precedence. Set `entry` (the start file), `port`, `host`, `tls`, `runtime`, `routes` (its [include and exclude lists](/docs/api-mode)), `env` (the variables it needs, as [`env`](/docs/server-and-browser-code#env-files)), `hosts` and `isolation` there. The root config owns `services`, `outDir` and `workDir`.
@@ -53,7 +112,7 @@ import { defineService } from 'fyrqo/server'
 export default defineService({ adapter: staticAdapter() })
 ```
 
-Each service's options are the app's (`fyrqo.config.ts`), its start file's over them, and its config entry's over both. Objects merge one level deep: `app: { head }` in a start file keeps the config's `app.lang`. `plugins` add up: the config's run first, then the start file's. At deploy time `--port`, `--host`, `--include`, `--exclude`, `PORT`, `HOST` and the other [server variables](/docs/deployment#where-it-listens) win, as for one app.
+Each service's options are the app's (`fyrqo.config.ts`), its start file's over them, and its config entry's over both. Objects merge one level deep: `app: { head }` in a start file keeps the config's `app.lang`. `plugins` add up: root first, then the optional start file, then the named entry. At deploy time `--port`, `--host`, `--include`, `--exclude`, `PORT`, `HOST` and the other [server variables](/docs/deployment#where-it-listens) win, as for one app.
 
 Set `backend.crate` in a service entry file when only that service uses a native crate.
 `fyrqo sync` collects the service's Rust module declarations and public environment types for
@@ -67,7 +126,7 @@ a route. The service's route lists still decide whether the build serves it.
 
 ## `fyrqo dev`
 
-`fyrqo dev` builds and serves every service, each with its own rebuilds, live updates and error overlay. Services start in declaration order. Put the service you want to use first at the top of the list. It can serve requests while a later service compiles native code. Each service reserves its own host and prefix or port during startup and answers 503 until it starts. A build error opens the error overlay. A service that cannot start responds with 503 while the others keep serving. Each log line starts with the service's name.
+`fyrqo dev --all` builds and serves every service, each with its own rebuilds, live updates and error overlay. By default services start in declaration order. Put the service you want to use first at the top of the list. It can serve requests while a later service compiles native code. Each service reserves its own host and prefix or port during startup and answers 503 until it starts. A build error opens the error overlay. A service that cannot start responds with 503 while the others keep serving. Each log line starts with the service's name.
 
 By default they share the dev port, one prefix each:
 
@@ -87,11 +146,11 @@ By default they share the dev port, one prefix each:
 
 ## `fyrqo build` and `fyrqo start`
 
-`fyrqo build` writes each service into `dist/<name>/`, a build of its own: its server, client files, its adapter's output and a `service.json` naming its runtime. `fyrqo build billing search` builds those. A build is the one-app build: budgets, checks, the Rust compile with `runtime: 'rust'`, the adapter.
+`fyrqo build --all` writes each service into `dist/<name>/`, a build of its own: its server, client files, its adapter's output and a `service.json` naming its runtime. `fyrqo build billing search` builds those. A build is the one-app build: budgets, checks, the Rust compile with `runtime: 'rust'`, the adapter.
 
 `fyrqo start billing` runs a built service, on the TypeScript server or its Rust binary, with the port, host and TLS of its config entry. `fyrqo start` runs every built service, a process each, so one that stops leaves the others running (`--port` is left out there: each keeps its own). `fyrqo routes billing` lists one service's routes.
 
-`fyrqo preview` serves all builds locally, including static ones. `fyrqo preview billing` runs just that service.
+`fyrqo preview --all` serves all builds locally, including static ones. `fyrqo preview billing` runs just that service.
 A service starts at its configured port, or at the preview port plus its position in the list.
 `--port` sets a new starting point for the list. Each listener can move if its port is occupied.
 See [ports](/docs/cli#ports) for strict mode and automatic assignment.
@@ -200,17 +259,17 @@ runtime, route lists and environment.
 
 ### `ServiceConfig`
 
-One entry of `services` in the config: the start file, and what the deployment decides.
+A named app. Inherits the root options and can run directly from the shared source tree.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `entry` | `string` | The start file, from the root (`services/billing/server.ts`): it default-exports `defineService()`. |
+| `entry?` | `string` | Optional start file, from the root. Its folder becomes the source directory. |
+| `i18n?` | `Partial<I18nConfig> \| false` | Override inherited localization settings or disable localization for this target. |
 | `port?` | `number` | The production server's port. `--port` and `PORT` win at deploy time. |
 | `host?` | `string` | The production server's interface. `--host` and `HOST` win at deploy time. |
 | `tls?` | `ServerOptions['tls']` | HTTPS, as `server.tls` takes it. |
 | `runtime?` | `Runtime` | `ts` or `rust`. `--runtime` and `FYRQO_RUNTIME` win. |
 | `routes?` | `RouteLists` | Which of its routes the service serves, as `backend.routes`; `--include` / `--exclude` narrow it at deploy time. |
-| `env?` | `EnvConfig` | The variables it reads and needs, as `env` (RFC 0015): set, it replaces the app's per key. |
 | `hosts?` | `string[]` | `fyrqo dev` on one port: requests whose `Host` is one of these go to this service, whatever their path. |
 | `isolation?` | `Isolation` | This service's isolation check, over the config's `isolation`. |
 

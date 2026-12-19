@@ -41,7 +41,7 @@ export function describe(spec: Spec): string {
     case 'array':
       return `${describe(spec.of)}[]`
     case 'union':
-      return spec.of.map(describe).join(' | ')
+      return [...new Set(spec.of.map(describe))].join(' | ')
     case 'env':
       return `${describe(spec.of)} (or per stage)`
     case 'record':
@@ -178,7 +178,11 @@ export function assertValid(value: unknown, spec: Spec, what: string): void {
 function keyed(spec: Spec): Extract<Spec, { type: 'object' }> | undefined {
   if (spec.type === 'object') return spec
   if (spec.type === 'env') return keyed(spec.of)
-  if (spec.type === 'union') return spec.of.map(keyed).find((s) => s !== undefined)
+  if (spec.type === 'union') {
+    // Each object alternative can contribute keys, for instance a local command or HTTPS endpoint.
+    const keys = Object.fromEntries(spec.of.flatMap((s) => Object.entries(keyed(s)?.keys ?? {})))
+    if (Object.keys(keys).length) return { type: 'object', keys }
+  }
   return undefined
 }
 

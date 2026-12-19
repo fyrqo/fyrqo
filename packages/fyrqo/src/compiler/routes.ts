@@ -191,7 +191,7 @@ function varNames(node: AnyNode, out: string[]): void {
 }
 
 /** The names a node binds for its own subtree: a function's, block's, loop's or catch's scope. */
-function scopeNames(node: AnyNode): string[] {
+export function scopeNames(node: AnyNode): string[] {
   const out: string[] = []
   if (FUNCTIONS.has(node.type)) {
     // A function expression's own name is visible inside it only.

@@ -2,16 +2,25 @@
 import { expectTypeOf } from 'bun:test'
 import type * as config from 'fyrqo/config'
 import {
+  clearLocale,
+  type DeferredMessage,
   type Entry,
+  formatLocale,
   I18N_KEY,
   type I18nConfig,
   type I18nState,
   type LocaleInfo,
   l,
   locale,
+  localeRoute,
   locales,
+  type MessageCatalog,
   m,
+  message,
+  navigateLocale,
   plural,
+  rememberLocale,
+  resolveMessage,
   type SwapHooks,
   select,
   setLocale,
@@ -23,10 +32,27 @@ import {
   type TranslationStore,
   t,
 } from 'fyrqo/i18n'
+import {
+  bestFit,
+  type LocaleManifest,
+  type LocaleRequest,
+  type LocaleResolution,
+  localePage,
+  localeRedirect,
+  type ResolveOptions,
+  resolveLocale,
+} from 'fyrqo/server'
 
 // The locales, with their own names, and the current one.
 expectTypeOf(locales).toEqualTypeOf<readonly LocaleInfo[]>()
-expectTypeOf<LocaleInfo>().toEqualTypeOf<{ code: string; name: string; dir: 'ltr' | 'rtl' }>()
+expectTypeOf<LocaleInfo>().toEqualTypeOf<{
+  code: string
+  name: string
+  dir: 'ltr' | 'rtl'
+  formatLocale?: string
+  pluralLocale?: string
+  script?: string
+}>()
 expectTypeOf(locale).toEqualTypeOf<() => string>()
 expectTypeOf(setLocale).toEqualTypeOf<(code: string) => Promise<void>>()
 
@@ -74,3 +100,36 @@ expectTypeOf<TranslationResult['translations']>().toEqualTypeOf<(string | string
 expectTypeOf<TranslationStore['get']>().returns.toEqualTypeOf<Promise<string | string[] | null>>()
 // @ts-expect-error a provider answers asynchronously
 export const syncProvider: TranslationProvider = () => ({ translations: [] })
+
+const descriptor = message('Help', 'nav')
+expectTypeOf(descriptor).toEqualTypeOf<DeferredMessage>()
+const offline: MessageCatalog = { locale: 'fr', messages: { Help: 'Aide' } }
+expectTypeOf(resolveMessage(descriptor, offline)).toBeString()
+// @ts-expect-error an already resolved string is not a descriptor
+resolveMessage('literal')
+
+expectTypeOf(message).returns.toEqualTypeOf<DeferredMessage>()
+expectTypeOf<DeferredMessage>().toHaveProperty('source')
+expectTypeOf<MessageCatalog>().toHaveProperty('locale')
+
+expectTypeOf(localeRedirect).returns.toEqualTypeOf<
+  (request: Request, country?: string) => Response | undefined
+>()
+expectTypeOf(localePage).returns.toMatchTypeOf<{
+  index: boolean
+  alternates: boolean
+  languages: { code: string; href: string }[]
+}>()
+expectTypeOf(bestFit).returns.toEqualTypeOf<string | undefined>()
+expectTypeOf(resolveLocale).parameters.toEqualTypeOf<[ResolveOptions, LocaleRequest]>()
+expectTypeOf(resolveLocale).returns.toEqualTypeOf<LocaleResolution>()
+expectTypeOf<LocaleManifest>().toMatchTypeOf<ResolveOptions>()
+expectTypeOf(rememberLocale).toEqualTypeOf<(code: string) => void>()
+expectTypeOf(clearLocale).toEqualTypeOf<() => void>()
+expectTypeOf(navigateLocale).toEqualTypeOf<typeof setLocale>()
+expectTypeOf(localeRoute).returns.toEqualTypeOf<{ id: string; path: string }>()
+expectTypeOf(formatLocale).returns.toEqualTypeOf<string>()
+
+expectTypeOf<LocaleRequest>().toMatchTypeOf<{ url: string; country?: string | null }>()
+expectTypeOf<LocaleResolution>().toMatchTypeOf<{ locale: string; path: string }>()
+expectTypeOf<ResolveOptions>().toMatchTypeOf<{ source: string; crossScript?: boolean }>()

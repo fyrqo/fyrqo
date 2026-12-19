@@ -51,6 +51,7 @@ export type Binding =
       kind: 'value'
       rust: string
       mutable?: boolean
+      localized?: boolean
       error?: string
       /** Holds `await ctx.request.formData()`: an object of fields in Rust, which nothing iterates. */
       form?: boolean
@@ -536,6 +537,7 @@ export class Emitter {
         )
       return this.fail(e, `\`${name}\` is not defined in portable code.`)
     }
+    if (b.kind === 'value' && b.localized) this.page(e, name)
     switch (b.kind) {
       case 'value':
       case 'signal':
@@ -1178,6 +1180,8 @@ export class Emitter {
         return this.message(e, scope)
       case 't':
         return `fyrqo::i18n::t(${this.page(e, f)}, ${lit(args[0], 'number')}, ${lit(args[1], 'string')}, &${value(args[2])})`
+      case 'resolveMessage':
+        return `fyrqo::i18n::resolve_message(${args[1] ? 'None' : this.page(e, f)}, &${value(args[0])}, &${value(args[1])})`
       case 'plural': {
         const id = lit(args[2], 'number')
         const lang = lit(args[3], 'string')
@@ -1187,6 +1191,10 @@ export class Emitter {
         return `fyrqo::i18n::select(&${value(args[0])}, &${value(args[1])})`
       case 'l':
         return `fyrqo::i18n::l(${this.page(e, f)}, &${value(args[0])}, &${value(args[1])})`
+      case 'formatLocale':
+        return `fyrqo::i18n::format_locale(${this.page(e, f)}, &${value(args[0])})`
+      case 'localeRoute':
+        return `fyrqo::i18n::locale_route(${this.page(e, f)}, &${value(args[0])})`
       case 'locale':
         return `fyrqo::i18n::locale(${this.page(e, f)})`
       default:

@@ -8,9 +8,10 @@
  */
 import { I18N_CRAWLERS, I18N_REDIRECT_STATUS } from '#config/defaults-i18n'
 import { readCookie } from '#config/http'
-import { fileFor } from '#router'
-import type { I18nCookie, I18nRouting } from '#spec'
-import { type LinkOptions, splitPrefix } from './link.ts'
+import { pathMatches } from '#config/paths'
+import { compilePattern, fileFor } from '#router/match'
+import type { I18nCookie, I18nOptions, I18nPage, I18nRouting } from '#spec'
+import { type LinkOptions, localizeHref, splitPrefix, unlocalized } from './link.ts'
 
 export type { LinkOptions } from './link.ts'
 export { localizeHref, splitPrefix, unlocalized } from './link.ts'
@@ -24,7 +25,12 @@ export interface ResolveOptions {
   queryParam: string
   /** Path prefixes links never localize (the app's API folders, found by the build). */
   unlocalized?: readonly string[]
-  detect: readonly ('url' | 'cookie' | 'header')[]
+  detect: readonly ('url' | 'cookie' | 'header' | 'country')[]
+  aliases?: Record<string, string>
+  countries?: Record<string, string>
+  scripts?: Record<string, string>
+  crossScript?: boolean
+  pages?: readonly I18nPage[]
   cookie: I18nCookie | false
   /** User agents never redirected by `Accept-Language` (lowercase substrings). Default: `I18N_CRAWLERS`. */
   crawlers?: readonly string[]
@@ -38,6 +44,8 @@ export interface LocaleRequest {
   cookie?: string | null
   acceptLanguage?: string | null
   userAgent?: string | null
+  /** Trusted host metadata, never a raw request header. */
+  country?: string | null
 }
 
 export interface LocaleResolution {
@@ -79,8 +87,106 @@ export function isCrawler(
   return crawlers.some((s) => ua.includes(s))
 }
 
+/** The build's portable language policy, free of message text and server config. */
+export type LocaleManifest = Omit<I18nOptions, 'catalogs' | 'script' | 'head'> & {
+  /** Included page patterns only. Endpoints are handled by the origin. */
+  routes?: readonly string[]
+}
+
+type MatchOptions = Pick<ResolveOptions, 'scripts' | 'aliases' | 'crossScript'>
+
+/** Match one language range. Kept self-contained for the inline static detector. */
+export function matchRange(tag: string, codes: readonly string[], policy: MatchOptions) {
+  const key = tag.toLowerCase()
+  if (!/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/.test(key)) return
+  const exact = codes.find((c) => c.toLowerCase() === key)
+  if (exact) return exact
+  const alias = policy.aliases?.[key]
+  if (alias && codes.includes(alias)) return alias
+  const base = key.split('-')[0]
+  function script(code: string) {
+    const [, part] = code.split('-')
+    const hints = policy.scripts
+    if (hints?.[code]) return hints[code]?.toLowerCase()
+    if (part?.length === 4) return part
+    if (hints && base) return (hints[base + '-' + part] ?? hints[base])?.toLowerCase()
+    try {
+      return new Intl.Locale(code).maximize().script?.toLowerCase()
+    } catch {
+      return
+    }
+  }
+  const wanted = script(key)
+  let sibling: string | undefined
+  for (const code of codes) {
+    const candidate = code.toLowerCase()
+    if (candidate.split('-')[0] !== base) continue
+    if (!policy.crossScript && wanted !== script(candidate)) continue
+    if (candidate === base) return code
+    sibling ??= code
+  }
+  return sibling
+}
+
+/** Publication policy for a locale-neutral path. The first matching rule wins. */
+export function pagePolicy(o: Pick<ResolveOptions, 'pages'>, path: string) {
+  return o.pages?.find((p) => pathMatches(p.path, path, true))
+}
+
+/** Published languages in configuration order, independent of link exclusions. */
+export function publishedLocales<T extends { code: string }>(
+  o: Pick<ResolveOptions, 'pages'> & { locales: readonly T[] },
+  path: string,
+) {
+  const only = pagePolicy(o, path)?.locales
+  return only ? o.locales.filter((l) => only.includes(l.code)) : o.locales
+}
+
+/** Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools. */
+export function localePage(
+  o: LocaleManifest,
+  path: string,
+  origin = '',
+  search = '',
+  protocol = 'https:',
+) {
+  const policy = pagePolicy(o, path)
+  const query = new URLSearchParams(search)
+  if (o.routing === 'query') query.delete(o.queryParam)
+  const href = path + (query.size ? '?' + query : '')
+  // unlocalized controls link rewriting, independently of which pages are published.
+  const links = { ...linkOptions(o), unlocalized: [] }
+  const base = (o.site ?? origin).replace(/\/$/, '')
+  const languages = publishedLocales(o, path).map((l) => {
+    const local = localizeHref(
+      links,
+      href,
+      l.code,
+      '',
+      o.site?.startsWith('https:') ? 'https:' : protocol,
+    )
+    return {
+      code: l.code,
+      og: l.og,
+      hreflang: l.hreflang ?? l.code,
+      href: /^https?:/.test(local) ? local : base + local,
+    }
+  })
+  const fallback = languages.find((l) => l.code === o.source) ?? languages[0]
+  return {
+    languages,
+    index: policy?.index !== false,
+    alternates: policy?.alternates !== false,
+    defaultHref: fallback?.href,
+  }
+}
+
 /** The configured locale that best fits an `Accept-Language` header (`es-AR` → `es`), if any. */
-export function bestFit(header: string, codes: readonly string[]): string | undefined {
+export function bestFit(
+  header: string,
+  codes: readonly string[],
+  policy: MatchOptions = {},
+): string | undefined {
   const ranges = header
     .split(',')
     .map((part, i) => {
@@ -88,17 +194,11 @@ export function bestFit(header: string, codes: readonly string[]): string | unde
       const q = params.map((p) => p.trim()).find((p) => p.startsWith('q='))
       return { tag: tag.trim().toLowerCase(), q: q ? Number(q.slice(2)) : 1, i }
     })
-    .filter((r) => r.tag && r.tag !== '*' && r.q > 0)
+    .filter((r) => r.tag && r.tag !== '*' && r.q > 0 && r.q <= 1)
     .sort((a, b) => b.q - a.q || a.i - b.i)
-  const lower = codes.map((c) => c.toLowerCase())
-  const base = (tag: string): string => tag.split('-')[0] as string
   for (const { tag } of ranges) {
-    const exact = lower.indexOf(tag)
-    if (exact >= 0) return codes[exact]
-    const language = lower.indexOf(base(tag))
-    if (language >= 0) return codes[language]
-    const sibling = lower.findIndex((c) => base(c) === base(tag))
-    if (sibling >= 0) return codes[sibling]
+    const match = matchRange(tag, codes, policy)
+    if (match) return match
   }
   return undefined
 }
@@ -107,7 +207,6 @@ export { readCookie }
 
 /** The request's locale and the path its routes are matched against. */
 export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleResolution {
-  const codes = o.locales.map((l) => l.code)
   const url = new URL(req.url)
   const path = url.pathname
   const prefixed = o.routing === 'prefix' || o.routing === 'prefix-except-source'
@@ -115,6 +214,8 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
   if (prefixed) {
     const [code, stripped] = splitPrefix(linkOptions(o), path)
     if (code) {
+      const only = pagePolicy(o, stripped)?.locales
+      if (only && !only.includes(code)) return { locale: code, path: stripped, notFound: true }
       // The source's own prefix is not its URL: send it to the canonical one.
       // Leading slashes collapse to one: `/en//evil.example` must not send anyone to
       // the protocol-relative `//evil.example`.
@@ -131,9 +232,11 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
     named = o.domains?.[url.host] ?? o.domains?.[url.hostname]
   } else if (o.routing === 'query') {
     const q = url.searchParams.get(o.queryParam)
-    if (q !== null && codes.includes(q)) named = q
+    if (q !== null && o.locales.some((l) => l.code === q)) named = q
   }
-  if (named) return { locale: named, path }
+  const codes = publishedLocales(o, path).map((l) => l.code)
+  if (named)
+    return codes.includes(named) ? { locale: named, path } : { locale: named, path, notFound: true }
 
   const crawler = isCrawler(req.userAgent, req.acceptLanguage, o.crawlers)
   const vary: string[] = []
@@ -146,10 +249,17 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
       if (c && codes.includes(c)) detected = c
     } else if (d === 'header') {
       vary.push('Accept-Language')
-      if (!crawler && req.acceptLanguage) detected = bestFit(req.acceptLanguage, codes)
+      if (!crawler && req.acceptLanguage) detected = bestFit(req.acceptLanguage, codes, o)
+    } else if (d === 'country') {
+      // Shared caches have no request header to key a trusted platform value on.
+      vary.splice(0, vary.length, '*')
+      const code = o.countries?.[req.country?.toUpperCase() ?? '']
+      if (code && codes.includes(code) && !isCrawler(req.userAgent, '*', o.crawlers))
+        detected = code
     }
   }
-  const locale = detected ?? o.source
+  if (vary.includes('*')) vary.splice(0, vary.length, '*')
+  const locale = detected ?? (codes.includes(o.source) ? o.source : (codes[0] ?? o.source))
   const out: LocaleResolution = { locale, path }
   if (vary.length > 0) out.vary = vary
   if (o.routing === 'prefix' || (o.routing === 'prefix-except-source' && locale !== o.source)) {
@@ -175,7 +285,7 @@ export interface StaticPage {
  * none, which the head script opens).
  */
 export function staticPages(o: ResolveOptions, path: string): StaticPage[] {
-  const codes = o.locales.map((l) => l.code)
+  const codes = publishedLocales(o, path).map((l) => l.code)
   const prefixed = (code: string): string => `/${code}${path === '/' ? '' : path}`
   const beside = (code: string): string => fileFor(path).replace(/\.html$/, `.${code}.html`)
   switch (o.routing) {
@@ -188,10 +298,12 @@ export function staticPages(o: ResolveOptions, path: string): StaticPage[] {
           : { url: prefixed(c), file: fileFor(prefixed(c)) },
       )
     case 'domain':
-      return Object.entries(o.domains ?? {}).map(([host]) => ({
-        url: `http://${host}${path}`,
-        file: `${host}/${fileFor(path)}`,
-      }))
+      return Object.entries(o.domains ?? {})
+        .filter(([, code]) => codes.includes(code))
+        .map(([host]) => ({
+          url: `http://${host}${path}`,
+          file: `${host}/${fileFor(path)}`,
+        }))
     case 'query':
       return codes.map((c) =>
         c === o.source
@@ -209,5 +321,37 @@ export function staticPages(o: ResolveOptions, path: string): StaticPage[] {
       }
       return out
     }
+  }
+}
+
+/** Create an edge handler once. An undefined result forwards the request to the static host. */
+export function localeRedirect(manifest: LocaleManifest) {
+  const rules = manifest.routes?.map((path) => compilePattern(path).regex)
+  return (request: Request, country?: string): Response | undefined => {
+    if (
+      (request.method !== 'GET' && request.method !== 'HEAD') ||
+      !manifest.routing.startsWith('prefix')
+    )
+      return
+    const accept = request.headers.get('accept')
+    if (accept && !accept.includes('text/html') && !accept.includes('*/*')) return
+    const result = resolveLocale(manifest, {
+      url: request.url,
+      cookie: request.headers.get('cookie'),
+      acceptLanguage: request.headers.get('accept-language'),
+      userAgent: request.headers.get('user-agent'),
+      country: country ?? null,
+    })
+    if (!result.redirect && !result.notFound) return
+    if (
+      unlocalized(result.path, manifest.unlocalized) ||
+      (rules && !rules.some((re) => re.test(result.path)))
+    )
+      return
+    if (result.notFound) return new Response(null, { status: 404 })
+    if (!result.redirect || !result.status) return
+    const headers = new Headers({ location: result.redirect, 'cache-control': 'no-store' })
+    if (result.vary?.length) headers.set('vary', result.vary.join(', '))
+    return new Response(null, { status: result.status, headers })
   }
 }

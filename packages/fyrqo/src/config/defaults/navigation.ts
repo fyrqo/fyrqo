@@ -1,0 +1,21 @@
+// Client navigation
+export const NAV_PREFETCH = 'hover' as const
+export const NAV_VIEW_TRANSITION = true
+/** Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. */
+export const NAV_SHOW_AFTER = 120
+/** Milliseconds a prefetched page stays fresh. */
+export const NAV_PREFETCH_TTL = 30_000
+/** Prefetched pages the client router holds at once: past it, the oldest go first. */
+export const NAV_PREFETCH_MAX_ENTRIES = 32
+/** Bytes of prefetched HTML the client router holds at once (two a character, as the browser keeps text). */
+export const NAV_PREFETCH_MAX_BYTES = 8_000_000
+/** Milliseconds the client router waits for its own step out of an overlay's history entry before going on without it. */
+export const NAV_STEP_TIMEOUT = 1000
+/**
+ * Milliseconds the client router waits for the next page's new stylesheets (`css.split`) before it swaps anyway: a
+ * sheet that is slow or fails never holds a navigation for longer.
+ */
+export const NAV_CSS_TIMEOUT = 3000
+
+/** On the client router's and the locale switch's page fetches: an in-place navigation, not a document load. */
+export const NAV_HEADER = 'x-fyrqo-nav'

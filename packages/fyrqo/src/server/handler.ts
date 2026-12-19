@@ -1383,7 +1383,6 @@ export function createAppHandler(app: App): Handler {
         const path = rt.splitPrefix(rt.linkOptions(o) as never, ctx.url.pathname)[1]
         extras.seo = seoTags(
           o,
-          rt,
           {
             locale,
             path: o.routing.startsWith('prefix') ? path : ctx.url.pathname,
@@ -1651,12 +1650,16 @@ export function createAppHandler(app: App): Handler {
     if (slash) url.pathname = slash.path
     const headers = new Headers()
     // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
+    const country = i18n?.o.countries
+      ? (field(platform, 'country') ?? field(field(platform, 'cf'), 'country'))
+      : null
     const loc = i18n
       ? i18n.rt.resolveLocale(i18n.o, {
           url: url.href,
           cookie: request.headers.get('cookie'),
           acceptLanguage: request.headers.get('accept-language'),
           userAgent: request.headers.get('user-agent'),
+          country: typeof country === 'string' ? country : null,
         })
       : undefined
     // The jar is made when `ctx.cookies` is read; the session needs only its own cookie, found without it.
@@ -1937,6 +1940,13 @@ export function createAppHandler(app: App): Handler {
         const answer = (response: Response): Response =>
           negotiated ? varyOn(response, 'Accept') : response
         // A page at a URL without its locale: to the reader's locale's URL.
+        if (
+          wantsPage &&
+          loc?.notFound &&
+          i18n?.o.pages &&
+          (loc.path !== url.pathname || !i18n.o.routing.startsWith('prefix'))
+        )
+          return answer(await fromThrown(notFound(), unrouted(base), headers, null))
         if (wantsPage && loc?.redirect) {
           const to = new Response(null, {
             status: loc.status ?? 302,

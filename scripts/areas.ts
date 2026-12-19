@@ -17,6 +17,7 @@ export const AREAS = {
     'defaults-hosts': 'defaults/hosts.ts',
     'defaults-i18n': 'defaults/i18n.ts',
     'defaults-media': 'defaults/media.ts',
+    'defaults-navigation': 'defaults/navigation.ts',
     'defaults-services': 'defaults/services.ts',
     'all-defaults': 'all-defaults.ts',
     'deps-map.json': 'deps-map.json',

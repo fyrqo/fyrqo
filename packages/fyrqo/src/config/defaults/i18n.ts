@@ -10,7 +10,7 @@ export const I18N_ROUTING = 'prefix-except-source' as const
 export const I18N_QUERY_PARAM = 'lang'
 /** How a request whose URL names no locale is matched, in order. A URL that names one always wins. */
 export const I18N_DETECT = ['url', 'cookie', 'header']
-/** The cookie that keeps the reader's explicit choice (strictly functional: set only by `setLocale`). */
+/** The cookie that keeps the reader's explicit choice (strictly functional: set by `setLocale` or `rememberLocale`). */
 export const I18N_COOKIE = 'fyrqo-locale'
 /** Seconds the locale cookie is kept: one year. */
 export const I18N_COOKIE_MAX_AGE = 31_536_000
@@ -43,6 +43,7 @@ export const I18N_RTL = [
   'he',
   'khw',
   'ks',
+  'pnb',
   'ps',
   'sd',
   'syr',
@@ -69,3 +70,23 @@ export const I18N_CRAWLERS = [
 export const I18N_UNLOCALIZED = ['/_fyrqo']
 /** Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale. */
 export const I18N_REDIRECT_STATUS = 302
+
+/** Optional CLI-only drafting. Batches run one at a time. */
+export const I18N_BATCH = 40
+/** Estimated input and output tokens per translation batch. */
+export const I18N_BATCH_TOKENS = 4000
+/** Per-attempt timeout of a draft provider. */
+export const I18N_TIMEOUT_MS = 60000
+/** Retry a transient translation provider failure this many times. */
+export const I18N_RETRIES = 4
+
+/** A visitor's language preference should keep its writing system. */
+export const I18N_CROSS_SCRIPT = false
+/** Emit an optional neutral-path worker alongside the build's locale manifest. */
+export const I18N_EDGE = false
+
+/** Minimum shipped percentage in a catalog check. */
+export const I18N_MIN_COVERAGE = 100
+/** Initial and longest wait between translation provider attempts. */
+export const I18N_RETRY_DELAY_MS = 250
+export const I18N_RETRY_MAX_MS = 8000

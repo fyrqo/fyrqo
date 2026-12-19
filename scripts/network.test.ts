@@ -39,6 +39,8 @@ const ALLOWED: Record<string, string> = {
   // Development and tests only
   'packages/fyrqo/src/cli/clients.ts':
     '`fyrqo sync` fetches the OpenAPI document of each client the config names by URL (never a build), and `fyrqo api diff` a document given as a URL',
+  'packages/fyrqo/src/cli/i18n/drafts.ts':
+    'Only explicit i18n translate jobs may POST approved static messages to a configured HTTPS provider. No redirects, dry runs or build requests.',
   'packages/fyrqo/src/cli/dev-client.ts': '`fyrqo dev`: the page reloads from the dev server',
   'packages/fyrqo/src/adapters/cloudflare/dev.ts':
     '`fyrqo dev` on Cloudflare: cron runs on the local Worker',

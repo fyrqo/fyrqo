@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
 import { DEV_PORT, ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, WORKSPACE_TYPES } from '#config/defaults'
+import { SERVICE_PARALLEL } from '#config/defaults-services'
 import { FEATURE_PACKAGES } from '#config/packages'
 import { add } from './add.ts'
 import { apiCommand } from './api-command.ts'
@@ -29,6 +30,7 @@ import { preview } from './preview.ts'
 import { formatRouteReport, routeReport } from './routes.ts'
 import { cargoBin, fyrqoDep, localCrates, writeRustTypes } from './rust.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
+import { chooseApps } from './services.ts'
 import { startCommand } from './start.ts'
 import { typeGenerators } from './type-generators.ts'
 
@@ -109,11 +111,42 @@ export async function run(args: string[]): Promise<void> {
     console.log(VERSION)
     return
   }
-  if (command === 'dev' || command === 'preview') {
-    const names = positionals(args.slice(1))
-    if (names.length > 1)
-      throw new Error(`Choose one service for fyrqo ${command} or omit the name to run all.`)
-    return (command === 'dev' ? dev : preview)(root, port, strict, overrides, names[0])
+  if (command === 'dev' || command === 'preview' || command === 'build' || command === 'start') {
+    const selection = appArguments(args.slice(1))
+    const { names: given, parallel, all } = selection
+    if (command === 'start') return startCommand(root, given, selection.flags)
+    const stage = command === 'build' ? 'production' : command
+    if (command === 'build') console.log('  loading build configuration…')
+    const single = given.length === 1 ? given[0] : undefined
+    const config = await loadConfig(
+      root,
+      stage,
+      overrides,
+      command === 'build' ? undefined : single,
+    )
+    const names = given.length || all ? given : chooseApps(config.services, config.defaultService)
+    if (!names) return
+    for (const name of names)
+      if (!Object.hasOwn(config.services, name))
+        throw new Error(
+          `[fyrqo] No service "${name}": the config has ${Object.keys(config.services).join(', ') || 'no services'}.`,
+        )
+    if (command === 'build') {
+      const options = {
+        sbom: args.includes('--sbom'),
+        version: VERSION,
+        report: reportMode(args),
+        parallel,
+      }
+      if (!Object.keys(config.services).length) return buildApp(config, options)
+      return buildServices(root, overrides, names, options)
+    }
+    const service = names.length === 1 ? names[0] : undefined
+    return (command === 'dev' ? dev : preview)(root, port, strict, overrides, service, {
+      names,
+      parallel,
+      ...(single === service ? { config } : {}),
+    })
   }
   if (command === 'mcp') {
     const { mcp } = await import('./mcp.ts')
@@ -244,8 +277,11 @@ export async function run(args: string[]): Promise<void> {
     return
   }
   if (command === 'i18n') {
-    const config = await loadConfig(root, 'dev', overrides)
-    await i18nCommand(config, args.slice(1), (m) => console.log(`  ${m}`))
+    const { projectTarget } = await import('./project.ts')
+    const config = await projectTarget(root, flag(args, '--service'))
+    await i18nCommand(config, args.slice(1), (m) =>
+      console.log(args.includes('--json') ? m : `  ${m}`),
+    )
     return
   }
   if (command === 'migrate') {
@@ -379,17 +415,45 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
     const config = await loadConfig(root, 'production', overrides)
     return jobsCommand(config, args.slice(1))
   }
-  if (command === 'build') {
-    const options = { sbom: args.includes('--sbom'), version: VERSION, report: reportMode(args) }
-    console.log('  loading build configuration…')
-    const names = positionals(args.slice(1))
-    const config = await loadConfig(root, 'production', overrides)
-    if (names.length === 0 && Object.keys(config.services).length === 0)
-      return buildApp(config, options)
-    return buildServices(root, overrides, names, options)
-  }
-  if (command === 'start') return startCommand(root, positionals(args.slice(1)), args.slice(1))
   console.error(`Unknown command "${command}".\n`)
   console.log(`fyrqo ${VERSION}\n\n${HELP}`)
   process.exitCode = 1
+}
+
+/** Shared CLI selection. A bare --parallel selects all apps unless a subset was named. */
+export function appArguments(args: string[]) {
+  let parallel = 1,
+    all = false
+  const picked: string[] = [],
+    flags: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? ''
+    if (arg === '--parallel' || arg.startsWith('--parallel=')) {
+      const amount = arg.includes('=')
+        ? arg.slice('--parallel='.length)
+        : /^-?\d+$/.test(args[i + 1] ?? '')
+          ? args[++i]
+          : undefined
+      parallel = amount === undefined ? SERVICE_PARALLEL : Number(amount)
+      if (!Number.isSafeInteger(parallel) || parallel < 1)
+        throw new Error('--parallel needs a positive whole number')
+    } else if (arg === '--all') all = true
+    else if (arg === '--service') {
+      const name = args[++i]
+      if (!name || name.startsWith('-')) throw new Error('--service needs a name')
+      picked.push(name)
+    } else if (!arg.startsWith('-')) picked.push(arg)
+    else {
+      flags.push(arg)
+      if (VALUE_FLAGS.has(arg) && i + 1 < args.length) flags.push(args[++i] ?? '')
+    }
+  }
+  if (all && picked.length) throw new Error('Choose a list of app names or --all.')
+  const names = [...new Set(picked)]
+  return {
+    names,
+    parallel,
+    all: all || args.some((a) => a === '--parallel' || a.startsWith('--parallel=')),
+    flags,
+  }
 }

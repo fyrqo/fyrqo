@@ -366,9 +366,15 @@ export const appSpec: Spec = {
               open: true,
               doc: 'A `CacheStore` of your own (`get`, `set`, `delete`, `keys`), for a handler made in code. TS runtime.',
               keys: {
-                get: { type: 'function' },
-                set: { type: 'function' },
-                delete: { type: 'function' },
+                get: {
+                  type: 'function',
+                  doc: 'Read a cached response by key from a custom store.',
+                },
+                set: { type: 'function', doc: 'Write a cached response to a custom store.' },
+                delete: {
+                  type: 'function',
+                  doc: 'Remove a cached response by key from a custom store.',
+                },
               },
             },
           ],
@@ -1643,7 +1649,7 @@ export const configSpec: Spec = {
         },
         detect: {
           type: 'array',
-          of: { type: 'enum', values: ['url', 'cookie', 'header'] },
+          of: { type: 'enum', values: ['url', 'cookie', 'header', 'country'] },
           doc: 'How a request whose URL names no locale is matched, in order. A URL that names one always wins.',
           default: d.I18N_DETECT,
         },
@@ -1660,6 +1666,119 @@ export const configSpec: Spec = {
             },
           ],
           doc: "The cookie that keeps the reader's choice (set only when they pick one), or `false` for none.",
+        },
+        metadata: {
+          type: 'record',
+          doc: 'Locale overrides for the picker, writing system, number/date formatting, plural rules, Open Graph and hreflang.',
+          of: {
+            type: 'object',
+            keys: {
+              name: str('Display name.'),
+              dir: { type: 'enum', values: ['ltr', 'rtl'] },
+              script: str('Four-letter script code.'),
+              formatLocale: str('Locale used for formatting.'),
+              pluralLocale: str('Locale used for CLDR plural categories.'),
+              og: str('Open Graph locale.'),
+              hreflang: str('Language of an alternate link.'),
+            },
+          },
+        },
+        aliases: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: 'Browser language tag to configured locale after exact matches.',
+        },
+        countries: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: 'Trusted host country (two letters) to locale, used only with country in detect.',
+        },
+        crossScript: bool('Allow automatic matching across scripts.', d.I18N_CROSS_SCRIPT),
+        edge: bool(
+          'Write an optional static edge worker next to the locale manifest.',
+          d.I18N_EDGE,
+        ),
+        pages: {
+          type: 'record',
+          doc: 'First matching neutral path rule. locales selects output languages. index and alternates control annotations independently.',
+          of: {
+            type: 'object',
+            keys: {
+              locales: { type: 'array', of: { type: 'string' } },
+              index: { type: 'boolean' },
+              alternates: { type: 'boolean' },
+            },
+          },
+        },
+        ai: {
+          type: 'object',
+          doc: 'Optional drafting. Only an explicit i18n translate or pull command contacts a provider or store.',
+          keys: {
+            include: {
+              type: 'array',
+              of: { type: 'string' },
+              doc: 'Required source file allowlist for provider requests.',
+            },
+            provider: {
+              type: 'union',
+              of: [
+                { type: 'function' },
+                {
+                  type: 'object',
+                  keys: {
+                    command: {
+                      type: 'array',
+                      of: { type: 'string' },
+                      doc: 'Executable and arguments. Reads a JSON batch on stdin and writes translations to stdout.',
+                    },
+                  },
+                },
+                {
+                  type: 'object',
+                  keys: {
+                    endpoint: str('HTTPS batch endpoint.'),
+                    tokenEnv: str('Name of a private token environment variable.'),
+                  },
+                },
+              ],
+              doc: 'Function, executable and literal arguments, or HTTPS batch endpoint.',
+            },
+            store: {
+              type: 'object',
+              keys: {
+                get: {
+                  type: 'function',
+                  doc: 'Read one staged translation by locale and catalog key.',
+                },
+                set: {
+                  type: 'function',
+                  doc: 'Stage a translation from an external application. The pull command only reads.',
+                },
+                pending: { type: 'function', doc: 'List pending keys for the requested locale.' },
+              },
+              doc: 'Optional review store for i18n pull.',
+            },
+            batch: {
+              type: 'object',
+              keys: {
+                maxMessages: whole('Messages per batch.', d.I18N_BATCH, 1),
+                maxTokens: whole('Estimated tokens per batch.', d.I18N_BATCH_TOKENS, 1),
+              },
+            },
+            timeoutMs: whole('Provider timeout per attempt.', d.I18N_TIMEOUT_MS, 1),
+            retries: whole('Retries after a provider error.', d.I18N_RETRIES, 0),
+            costPerMillion: {
+              type: 'number',
+              min: 0,
+              doc: 'Optional blended price per million tokens for cost estimates.',
+            },
+            glossary: {
+              type: 'record',
+              of: { type: 'union', of: [{ type: 'string' }, { type: 'enum', values: [false] }] },
+              doc: 'Terms to keep unchanged (false) or translate exactly.',
+            },
+            instructions: str('Style notes sent with each batch.'),
+          },
         },
         authored: {
           type: 'array',
@@ -1715,10 +1834,27 @@ export const configSpec: Spec = {
           of: { type: 'string' },
           doc: 'Attributes to extract besides the built-in list.',
         },
+        manifests: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Custom Elements Manifest paths. Only translatable string attributes of the named tag are added.',
+        },
+        content: {
+          type: 'array',
+          of: {
+            type: 'object',
+            keys: {
+              include: str('Project-relative document glob.'),
+              fields: { type: 'array', of: { type: 'string' } },
+              extract: { type: 'function' },
+            },
+          },
+          doc: 'Text fields to extract from JSON and Markdown, or from a build-only extractor.',
+        },
         scripts: {
           type: 'array',
           of: { type: 'string' },
-          doc: 'Globs of files whose script strings are extracted by the heuristic.',
+          doc: 'Globs enabling TS and JS source extraction and the script heuristic in render functions.',
         },
         translatePaths: bool(
           'Translated route segments (`/es/precios`). Not available yet.',
@@ -1880,9 +2016,12 @@ export const configSpec: Spec = {
     navigation: { ...navigation, doc: 'Same as `app.navigation`.' },
     port: num('Dev server port; preview uses the next one.', d.DEV_PORT),
     portAttempts: num('Ports dev/preview try when the port is taken.', d.PORT_ATTEMPTS),
+    defaultService: str(
+      'Named app that dev, preview and build select without arguments. An explicit name or --all wins.',
+    ),
     services: {
       type: 'record',
-      doc: "Several APIs in one repository, by name (letters, digits, `-`, `_`). Each is a start file that default-exports `defineService()` from `fyrqo/server`: its routes, hooks, plugins and any other option of an app, over the app's. `fyrqo build` writes `dist/<name>/` for each (`fyrqo build <name>` one), `fyrqo dev` runs them all, `fyrqo start <name>` runs a built one. Off unless set: the app is one service.",
+      doc: 'Named apps in one repository. Each inherits root settings and can override app options directly, including `routes`, `backend.cors`, `plugins`, `i18n` and `adapter`. A `defineService()` start file is optional. `fyrqo build` writes `dist/<name>/` for each (`fyrqo build <name>` one), `fyrqo dev` runs them all, `fyrqo start <name>` runs a built one. Off unless set: the app is one service.',
       of: {
         type: 'object',
         keys: {
@@ -1935,4 +2074,27 @@ export const configSpec: Spec = {
       },
     },
   },
+}
+
+// Derive the named app surface from the same schema as a single app. Keep the deployment
+// shorthands and never recurse into services or expose repository-only output options.
+if (configSpec.type === 'object') {
+  const services = configSpec.keys.services
+  if (services?.type === 'record' && services.of.type === 'object') {
+    const named = services.of.keys
+    const global = new Set([
+      'services',
+      'defaultService',
+      'dev',
+      'types',
+      'outDir',
+      'workDir',
+      'portAttempts',
+    ])
+    for (const [key, spec] of Object.entries(configSpec.keys)) {
+      if (global.has(key) || Object.hasOwn(named, key)) continue
+      named[key] =
+        key === 'i18n' ? { type: 'union', of: [spec, { type: 'enum', values: [false] }] } : spec
+    }
+  }
 }

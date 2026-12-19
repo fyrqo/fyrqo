@@ -13,6 +13,11 @@ const compiled = new Map<string, RegExp>()
 
 /** True if `path` is the pattern's path or under it (see the module's comment); with `exact`, that path alone. */
 export function pathMatches(pattern: string, path: string, exact = false): boolean {
+  return pathExpression(pattern, exact).test(path)
+}
+
+/** The compiled path rule for serialized static detection. */
+export function pathExpression(pattern: string, exact: boolean): RegExp {
   const key = exact ? '=' + pattern : pattern
   let re = compiled.get(key)
   if (!re) {
@@ -29,7 +34,7 @@ export function pathMatches(pattern: string, path: string, exact = false): boole
     re = new RegExp(`^${base}${exact ? '/?$' : '(/|$)'}`)
     compiled.set(key, re)
   }
-  return re.test(path)
+  return re
 }
 
 /** A pattern's path and whether it is exact. */

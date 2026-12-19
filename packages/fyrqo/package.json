@@ -306,6 +306,10 @@
       "types": "./dist/config/defaults/media.d.ts",
       "default": "./src/config/defaults/media.ts"
     },
+    "#config/defaults-navigation": {
+      "types": "./dist/config/defaults/navigation.d.ts",
+      "default": "./src/config/defaults/navigation.ts"
+    },
     "#config/defaults-services": {
       "types": "./dist/config/defaults/services.d.ts",
       "default": "./src/config/defaults/services.ts"

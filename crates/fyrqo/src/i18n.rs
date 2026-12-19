@@ -6,7 +6,7 @@
 use crate::defaults as d;
 use crate::html::escape;
 use crate::js::Value;
-use crate::spec::{I18nLocaleDir, I18nOptions, I18nOptionsDetectItem, I18nRouting, PreferencesOptions};
+use crate::spec::{I18nLocaleDir, I18nOptions, I18nOptionsDetectItem, I18nPage, I18nRouting, PreferencesOptions};
 use crate::url::{Url, query_pairs};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -74,13 +74,16 @@ fn parse_params(s: &str) -> Vec<(String, String)> {
 /// `href` in `target`, from a page in `current`. Only root-relative URLs change; external links,
 /// API routes, files and URLs that already name a locale are left alone.
 pub fn localize_href(o: &I18nOptions, href: &str, target: &str, current: &str, protocol: &str) -> String {
+    localized(o, href, target, current, protocol, &o.unlocalized)
+}
+fn localized(o: &I18nOptions, href: &str, target: &str, current: &str, protocol: &str, excluded: &[String]) -> String {
     let b = href.as_bytes();
     if b.first() != Some(&b'/') || matches!(b.get(1), Some(b'/' | b'\\')) {
         return href.to_string();
     }
     let cut = href.find(['?', '#']);
     let (path, rest) = href.split_at(cut.unwrap_or(href.len()));
-    if unlocalized(path, &o.unlocalized) {
+    if unlocalized(path, excluded) {
         return href.to_string();
     }
     match o.routing {
@@ -139,6 +142,28 @@ fn js_number(s: &str) -> f64 {
 
 /// The configured locale that best fits an `Accept-Language` header (`es-AR` → `es`), if any.
 pub fn best_fit<'a>(header: &str, codes: &[&'a str]) -> Option<&'a str> {
+    match_language(header, codes, None)
+}
+
+fn script_of(tag: &str, options: Option<&I18nOptions>) -> Option<String> {
+    let hints = options?.scripts.as_ref();
+    if let Some(script) = hints.and_then(|map| map.get(tag)) {
+        return Some(script.to_ascii_lowercase());
+    }
+    let mut fields = tag.split('-');
+    let base = fields.next()?;
+    if let Some(part) = fields.next() {
+        if part.len() == 4 {
+            return Some(part.to_string());
+        }
+        if let Some(script) = hints.and_then(|map| map.get(&format!("{base}-{part}"))) {
+            return Some(script.to_ascii_lowercase());
+        }
+    }
+    hints?.get(base).map(|s| s.to_ascii_lowercase())
+}
+
+fn match_language<'a>(header: &str, codes: &[&'a str], options: Option<&I18nOptions>) -> Option<&'a str> {
     let mut ranges: Vec<(String, f64, usize)> = header
         .split(',')
         .enumerate()
@@ -146,22 +171,47 @@ pub fn best_fit<'a>(header: &str, codes: &[&'a str]) -> Option<&'a str> {
             let mut it = part.trim().split(';');
             let tag = it.next().unwrap_or("").trim().to_lowercase();
             let q = it.map(str::trim).find(|p| p.starts_with("q=")).map_or(1.0, |p| js_number(&p[2..]));
-            (!tag.is_empty() && tag != "*" && q > 0.0).then_some((tag, q, i))
+            (q > 0.0
+                && q <= 1.0
+                && tag.split('-').enumerate().all(|(k, s)| {
+                    if k == 0 {
+                        (2..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphabetic())
+                    } else {
+                        (1..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric())
+                    }
+                }))
+            .then_some((tag, q, i))
         })
         .collect();
     ranges.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.2.cmp(&b.2)));
     let lower: Vec<String> = codes.iter().map(|c| c.to_lowercase()).collect();
-    let base = |t: &str| t.split('-').next().unwrap_or("").to_string();
+
     for (tag, _, _) in &ranges {
         if let Some(i) = lower.iter().position(|c| c == tag) {
             return Some(codes[i]);
         }
-        let b = base(tag);
-        if let Some(i) = lower.iter().position(|c| *c == b) {
+        if let Some(alias) = options.and_then(|o| o.aliases.as_ref()).and_then(|aliases| aliases.get(tag))
+            && let Some(i) = codes.iter().position(|c| *c == alias)
+        {
             return Some(codes[i]);
         }
-        if let Some(i) = lower.iter().position(|c| base(c) == b) {
-            return Some(codes[i]);
+        let base = tag.split('-').next();
+        let wanted = script_of(tag, options);
+        let mut sibling = None;
+        for (i, candidate) in lower.iter().enumerate() {
+            if candidate.split('-').next() != base {
+                continue;
+            }
+            if options.and_then(|o| o.cross_script) != Some(true) && wanted != script_of(candidate, options) {
+                continue;
+            }
+            if Some(candidate.as_str()) == base {
+                return Some(codes[i]);
+            }
+            sibling.get_or_insert(codes[i]);
+        }
+        if sibling.is_some() {
+            return sibling;
         }
     }
     None
@@ -186,12 +236,33 @@ fn hostname(host: &str) -> &str {
 
 /// The request's locale and the path its routes are matched against.
 pub fn resolve(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>) -> Resolution {
+    resolve_with_country(o, url, req, None)
+}
+
+fn page_policy<'a>(o: &'a I18nOptions, path: &str) -> Option<&'a I18nPage> {
+    o.pages.as_ref()?.iter().find(|p| crate::paths::path_matches(&p.path, path, true))
+}
+
+fn published(rule: Option<&I18nPage>, code: &str) -> bool {
+    rule.and_then(|p| p.locales.as_ref()).is_none_or(|languages| languages.iter().any(|l| l == code))
+}
+
+/// Like [`resolve`] with trusted platform metadata. No HTTP country header is interpreted.
+pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, country: Option<&str>) -> Resolution {
     let path = url.pathname.as_str();
     let prefixed = matches!(o.routing, I18nRouting::Prefix | I18nRouting::PrefixExceptSource);
     let mut named: Option<String> = None;
     if prefixed {
         let (code, stripped) = split_prefix(o, path);
         if let Some(code) = code {
+            if !published(page_policy(o, &stripped), code) {
+                return Resolution {
+                    locale: code.to_string(),
+                    path: stripped,
+                    not_found: true,
+                    ..Resolution::default()
+                };
+            }
             // The source's own prefix is not its URL: send it to the canonical one.
             // Leading slashes collapse to one: `/en//evil.example` must not send anyone to the
             // protocol-relative `//evil.example`.
@@ -223,11 +294,17 @@ pub fn resolve(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>) -> Resolution
     } else if o.routing == I18nRouting::Query {
         named = url.query(&o.query_param).filter(|q| has_code(o, q));
     }
+    let policy = page_policy(o, path);
     if let Some(locale) = named {
-        return Resolution { locale, path: path.to_string(), ..Resolution::default() };
+        return Resolution {
+            not_found: !published(policy, &locale),
+            locale,
+            path: path.to_string(),
+            ..Resolution::default()
+        };
     }
 
-    let all: Vec<&str> = codes(o).collect();
+    let all: Vec<&str> = codes(o).filter(|c| published(policy, c)).collect();
     let crawler = crawler_among(o.crawlers.as_deref(), req.user_agent, req.accept_language);
     let mut vary = Vec::new();
     let mut detected: Option<String> = None;
@@ -239,18 +316,36 @@ pub fn resolve(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>) -> Resolution
             I18nOptionsDetectItem::Cookie => {
                 let Some(cookie) = o.cookie.on() else { continue };
                 vary.push("Cookie");
-                detected = read_cookie(req.cookie, &cookie.name).filter(|c| has_code(o, c));
+                detected = read_cookie(req.cookie, &cookie.name).filter(|c| all.contains(&c.as_str()));
             }
             I18nOptionsDetectItem::Header => {
                 vary.push("Accept-Language");
                 if !crawler && let Some(h) = req.accept_language.filter(|h| !h.is_empty()) {
-                    detected = best_fit(h, &all).map(str::to_string);
+                    detected = match_language(h, &all, Some(o)).map(str::to_string);
+                }
+            }
+            I18nOptionsDetectItem::Country => {
+                vary.push("*");
+                if !crawler_among(o.crawlers.as_deref(), req.user_agent, Some("*"))
+                    && let (Some(country), Some(map)) = (country, &o.countries)
+                {
+                    detected =
+                        map.get(&country.to_ascii_uppercase()).filter(|code| all.contains(&code.as_str())).cloned();
                 }
             }
             I18nOptionsDetectItem::Url => {}
         }
     }
-    let locale = detected.unwrap_or_else(|| o.source.clone());
+    if vary.contains(&"*") {
+        vary = vec!["*"];
+    }
+    let locale = detected.unwrap_or_else(|| {
+        if published(policy, &o.source) {
+            o.source.clone()
+        } else {
+            all.first().copied().unwrap_or(&o.source).to_string()
+        }
+    });
     let mut out = Resolution { path: path.to_string(), vary, ..Resolution::default() };
     if o.routing == I18nRouting::Prefix || (o.routing == I18nRouting::PrefixExceptSource && locale != o.source) {
         out.redirect = Some(format!("/{locale}{}{}", if path == "/" { "" } else { path }, url.search));
@@ -283,9 +378,11 @@ pub fn static_pages(o: &I18nOptions, path: &str) -> Vec<StaticPage> {
         let f = file_for(path);
         format!("{}.{code}.html", f.strip_suffix(".html").unwrap_or(&f))
     };
+    let policy = page_policy(o, path);
+    let locales = codes(o).filter(|l| published(policy, l));
     match o.routing {
-        I18nRouting::Prefix => codes(o).map(|c| page(prefixed(c), file_for(&prefixed(c)))).collect(),
-        I18nRouting::PrefixExceptSource => codes(o)
+        I18nRouting::Prefix => locales.map(|c| page(prefixed(c), file_for(&prefixed(c)))).collect(),
+        I18nRouting::PrefixExceptSource => locales
             .map(|c| {
                 if c == o.source {
                     page(path.to_string(), file_for(path))
@@ -296,10 +393,12 @@ pub fn static_pages(o: &I18nOptions, path: &str) -> Vec<StaticPage> {
             .collect(),
         I18nRouting::Domain => o
             .domains
-            .keys()
+            .iter()
+            .filter(|(_, code)| published(policy, code))
+            .map(|(host, _)| host)
             .map(|host| page(format!("http://{host}{path}"), format!("{host}/{}", file_for(path))))
             .collect(),
-        I18nRouting::Query => codes(o)
+        I18nRouting::Query => locales
             .map(|c| {
                 if c == o.source {
                     page(path.to_string(), file_for(path))
@@ -310,7 +409,7 @@ pub fn static_pages(o: &I18nOptions, path: &str) -> Vec<StaticPage> {
             .collect(),
         I18nRouting::None => {
             let mut out = vec![page(path.to_string(), file_for(path))];
-            for c in codes(o).filter(|c| *c != o.source) {
+            for c in locales.filter(|c| *c != o.source) {
                 let cookie = o.cookie.on().filter(|_| o.detect.contains(&I18nOptionsDetectItem::Cookie));
                 let header = if let Some(k) = cookie {
                     ("cookie".to_string(), format!("{}={c}", k.name))
@@ -782,25 +881,45 @@ impl I18n {
         }
         let query = if params.is_empty() { String::new() } else { format!("?{}", search_params(&params)) };
         let href = |code: &str| {
-            let local = localize_href(o, &format!("{}{query}", page.path), code, page.locale, page.protocol);
+            let local = localized(
+                o,
+                &format!("{}{query}", page.path),
+                code,
+                "",
+                if o.site.as_deref().is_some_and(|s| s.starts_with("https:")) { "https:" } else { page.protocol },
+                &[],
+            );
             if local.starts_with("http:") || local.starts_with("https:") { local } else { format!("{base}{local}") }
         };
+        let policy = page_policy(o, page.path);
         let mut h = String::new();
-        for l in &o.locales {
+        if policy.and_then(|p| p.index) == Some(false) {
+            h.push_str("<meta name=\"robots\" content=\"noindex\">");
+        }
+        let languages = || {
+            o.locales.iter().filter(|l| policy.and_then(|p| p.alternates) != Some(false) && published(policy, &l.code))
+        };
+        for l in languages() {
             h.push_str(&format!(
                 "<link rel=\"alternate\" hreflang=\"{}\" href=\"{}\">",
-                escape(&l.code),
+                escape(l.hreflang.as_deref().unwrap_or(&l.code)),
                 escape(&href(&l.code))
             ));
         }
-        h.push_str(&format!("<link rel=\"alternate\" hreflang=\"x-default\" href=\"{}\">", escape(&href(&o.source))));
+        if let Some(first) = languages().next() {
+            let fallback = if published(policy, &o.source) { &o.source } else { &first.code };
+            h.push_str(&format!(
+                "<link rel=\"alternate\" hreflang=\"x-default\" href=\"{}\">",
+                escape(&href(fallback))
+            ));
+        }
         if !has_canonical {
             h.push_str(&format!("<link rel=\"canonical\" href=\"{}\">", escape(&href(page.locale))));
         }
         if let Some(own) = o.locales.iter().find(|l| l.code == page.locale) {
             h.push_str(&format!("<meta property=\"og:locale\" content=\"{}\">", escape(&own.og)));
         }
-        for l in o.locales.iter().filter(|l| l.code != page.locale) {
+        for l in languages().filter(|l| l.code != page.locale) {
             h.push_str(&format!("<meta property=\"og:locale:alternate\" content=\"{}\">", escape(&l.og)));
         }
         h
@@ -852,6 +971,20 @@ pub fn t(page: Option<&Page>, id: u32, src: &str, slots: &Value) -> Value {
     Value::str(render_plain(text, slots, None))
 }
 
+/// A static message descriptor. Resolve against one explicit catalog or the current render.
+pub fn resolve_message(page: Option<&Page>, value: &Value, catalog: &Value) -> Value {
+    let source = value.get("source").to_js_string();
+    if !catalog.is_nullish() {
+        let text = catalog.get("messages").get(&value.get("key").to_js_string());
+        return Value::str(render_plain(text.as_str().unwrap_or(&source), &Value::Undefined, None));
+    }
+    let id = value.get("id");
+    if id.is_nullish() {
+        return Value::str(render_plain(&source, &Value::Undefined, None));
+    }
+    t(page, id.to_number() as u32, &source, &Value::Undefined)
+}
+
 /// `plural(n, forms, id, lang)`: the form for `n`, with `#` replaced by it.
 pub fn plural(page: Option<&Page>, n: &Value, forms: &Value, id: Option<u32>, lang: Option<&str>) -> Value {
     let count = n.to_js_string();
@@ -899,6 +1032,40 @@ pub fn locale(page: Option<&Page>) -> Value {
     Value::str(page.map_or("", |p| p.locale.as_str()))
 }
 
+/// The configured Intl locale, without altering the language of the content.
+pub fn format_locale(page: Option<&Page>, code: &Value) -> Value {
+    let code = code.as_str().unwrap_or_else(|| page.map_or("", |p| &p.locale));
+    let mapped = page.and_then(|p| p.i18n.options.locales.iter().find(|l| l.code == code)?.format_locale.as_deref());
+    Value::str(mapped.unwrap_or(code))
+}
+
+/// An unprefixed path and its navigation id. Query values and the fragment stay on the link.
+pub fn locale_route(page: Option<&Page>, href: &Value) -> Value {
+    let text = href.to_js_string();
+    let (target, hash) = text.split_at(text.find('#').unwrap_or(text.len()));
+    let mut url = Url::parse(target).unwrap_or_else(|| Url::new("https", "route.invalid", target));
+    if let Some(p) = page {
+        let o = &p.i18n.options;
+        match o.routing {
+            I18nRouting::Prefix | I18nRouting::PrefixExceptSource => url.pathname = split_prefix(o, &url.pathname).1,
+            I18nRouting::Query => {
+                let mut params = parse_params(&url.search);
+                if params.iter().any(|(k, _)| *k == o.query_param) {
+                    params.retain(|(k, _)| *k != o.query_param);
+                    url.search = if params.is_empty() { String::new() } else { format!("?{}", search_params(&params)) };
+                }
+            }
+            _ => {}
+        }
+    }
+    let path = crate::url::local_path(&url.pathname);
+    let id = path.trim_end_matches('/');
+    Value::object([
+        ("id", Value::str(if id.is_empty() { "/" } else { id })),
+        ("path", Value::str(format!("{path}{}{hash}", url.search))),
+    ])
+}
+
 /// `locales`: each locale's code, own name and direction, in config order.
 pub fn locales(page: Option<&Page>) -> Value {
     let Some(p) = page else { return Value::array(Vec::new()) };
@@ -908,11 +1075,19 @@ pub fn locales(page: Option<&Page>) -> Value {
             .locales
             .iter()
             .map(|l| {
-                Value::object([
+                let mut fields = vec![
                     ("code", Value::str(l.code.as_str())),
                     ("name", Value::str(l.name.as_str())),
                     ("dir", Value::str(l.dir.as_str())),
-                ])
+                ];
+                for (key, value) in
+                    [("formatLocale", &l.format_locale), ("pluralLocale", &l.plural_locale), ("script", &l.script)]
+                {
+                    if let Some(value) = value {
+                        fields.push((key, Value::str(value.as_str())));
+                    }
+                }
+                Value::object(fields)
             })
             .collect(),
     )

@@ -199,3 +199,15 @@ test('theme selection keeps the layout and focus indicator with no component scr
     )
   }
 })
+
+test('service starters keep catalogs with the UI and document the matching commands', () => {
+  const root = temp()
+  scaffold(parse('--kind', 'app-api', '--layout', 'services', '--with', 'i18n'), root, '1.0.0')
+  const config = readFileSync(join(root, 'fyrqo.config.ts'), 'utf8')
+  expect(config).toContain(`web: { entry: 'src/server.ts', port: 3100, i18n:`)
+  expect(config.match(/i18n:/g)).toHaveLength(1)
+  expect(existsSync(join(root, 'src/locales/es.po'))).toBe(true)
+  const guide = readFileSync(join(root, 'AGENTS.md'), 'utf8')
+  expect(guide).toContain(`fyrqo i18n extract --service web`)
+  expect(guide).toContain('fyrqo dev --all')
+})

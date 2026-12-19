@@ -79,13 +79,14 @@ ${entries.join('\n')}
 export async function writeServicesTypes(
   app: ResolvedConfig,
   services: readonly ResolvedConfig[],
+  workspace = true,
 ): Promise<{ routes: number }> {
   const scans = await Promise.all(services.map(scanOf))
   for (const [i, target] of services.entries()) {
     const scan = scans[i]
     if (target.service && scan) writeProject(app, target, scan)
   }
-  writeRegistry(app, services, scans)
+  if (workspace) writeRegistry(app, services, scans)
   return { routes: scans.reduce((n, s) => n + s.routes.length, 0) }
 }
 
@@ -94,7 +95,7 @@ function writeProject(app: ResolvedConfig, target: ResolvedConfig, scan: ScanRes
   const rel = (file: string) => relative(target.workDir, file).replaceAll('\\', '/')
   const base = join(app.root, 'tsconfig.json')
   const include = ['types/**/*.d.ts', rel(join(app.workDir, 'types', 'services.d.ts'))]
-  if (target.service) include.push(rel(target.service.entry))
+  if (target.service?.entry) include.push(rel(target.service.entry))
   for (const dir of [target.routesDir, target.channelsDir, target.jobsDir])
     include.push(`${rel(dir)}/**/*`)
   const hooks = hooksModule(target.hooksFile)
@@ -141,7 +142,8 @@ function writeRegistry(
     app.workDir,
     app.root,
     services.flatMap((s) => s.plugins),
-    services.flatMap((s) => (s.service ? [s.service.entry] : [])),
+    services.flatMap((s) => (s.service?.entry ? [s.service.entry] : [])),
+    services.flatMap((s) => (s.service ? [s.service.name] : [])),
   )
   writeEnvTypes(app.workDir, {
     ...app.env,
@@ -185,7 +187,7 @@ export function ownership(
   services: readonly ResolvedConfig[],
 ): ServiceOwnership[] {
   const entries = Object.keys(app.services).map((name) =>
-    resolveService(app.root, { services: app.services }, name),
+    resolveService(app.root, { services: app.services, srcDir: app.srcDir }, name),
   )
   return entries.map((own) => {
     const dir = own.dir
@@ -193,7 +195,7 @@ export function ownership(
     const shared =
       dir === app.root ||
       dir === app.srcDir ||
-      entries.some((other) => other.dir !== dir && within(dir, other.dir))
+      entries.some((other) => other.name !== own.name && within(dir, other.dir))
     const hooks = hooksModule(target?.hooksFile ?? join(dir, d.HOOKS_FILE))
     const dirs = target
       ? [target.routesDir, target.channelsDir, target.jobsDir]
@@ -202,7 +204,7 @@ export function ownership(
     return {
       name: own.name,
       dirs: dirs.map(realPath),
-      files: [own.entry, ...(hooks ? [hooks] : [])].map(realPath),
+      files: [...(own.entry ? [own.entry] : []), ...(hooks ? [hooks] : [])].map(realPath),
     }
   })
 }

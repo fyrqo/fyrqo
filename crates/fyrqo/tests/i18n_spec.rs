@@ -36,7 +36,7 @@ fn resolve() {
         let o = options(&c["options"]);
         let req = &c["request"];
         let url = Url::parse(str_of(req, "url").unwrap()).unwrap();
-        let r = i18n::resolve(
+        let r = i18n::resolve_with_country(
             &o,
             &url,
             LocaleRequest {
@@ -44,6 +44,7 @@ fn resolve() {
                 accept_language: str_of(req, "acceptLanguage"),
                 user_agent: str_of(req, "userAgent"),
             },
+            str_of(req, "country"),
         );
         let e = &c["expect"];
         assert_eq!(r.locale, str_of(e, "locale").unwrap(), "{name}: locale");
@@ -150,7 +151,18 @@ fn tokens() {
 #[test]
 fn source_prefix_redirect_stays_on_this_site() {
     let v = vectors();
-    let o = options(&v["resolve"][4]["options"]);
+    let o = options(
+        &v["resolve"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| {
+                c["options"]["routing"] == "prefix-except-source"
+                    && c["options"]["source"] == "en"
+                    && c["options"].get("pages").is_none()
+            })
+            .unwrap()["options"],
+    );
     for (target, to) in [
         ("/en//evil.example/x?y=1", "/evil.example/x?y=1"),
         ("/en/\\evil.example", "/evil.example"),

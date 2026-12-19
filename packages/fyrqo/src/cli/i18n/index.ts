@@ -7,10 +7,14 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, relative } from 'node:path'
 import { type ExtractedMessage, type LocalizeOptions, localize } from '#compiler'
 import { I18N_CHUNK_PREFIX } from '#config/defaults-assets'
-import { I18N_RTL } from '#config/defaults-i18n'
+import { pathExpression, pathMatches } from '#config/paths'
 import { scriptJson } from '#config/text'
-import type { I18nLocale, I18nOptions } from '#spec'
+import { matchRange } from '#i18n/resolve'
+import { type ScanResult, scanRoutes } from '#router/scan'
+import type { I18nOptions } from '#spec'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
+import { componentAttributes, contentMessages, pathMatcher, sourceLanguage } from './content.ts'
+import { localeInfo, scriptHints } from './locale-info.ts'
 import { pluralRule } from './plural.ts'
 import {
   entryKey,
@@ -31,6 +35,8 @@ export interface AppMessage extends SourceMessage {
   /** The language it is written in (`sourceByPath`), when not the source. */
   lang?: string
   head?: boolean
+  /** Only set when every source is restricted to specific published routes. */
+  locales?: string[]
 }
 
 /** What a build knows about the app's messages. */
@@ -38,109 +44,188 @@ export interface Extraction {
   messages: AppMessage[]
   /** Message key → id (its index in `messages`). */
   ids: Map<string, number>
+  attributes: Map<string, Set<string>>
+  deferred: Map<string, Map<string, string>>
 }
 
 /** Absolute file → its globbed options, for the compiler. */
 export function localizeOptions(
   config: ResolvedConfig,
   i18n: ResolvedI18n,
-  ids?: Map<string, number>,
+  extraction?: Extraction,
+  attributes = extraction?.attributes ?? componentAttributes(config.root, i18n.manifests),
 ): (file: string) => LocalizeOptions | undefined {
-  const scripts = i18n.scripts.map((g) => new Bun.Glob(g))
-  const langs = Object.entries(i18n.sourceByPath).map(([g, l]) => [new Bun.Glob(g), l] as const)
+  const imports = new Map<string, Map<string, string> | undefined>()
+  const scripts = i18n.scripts.map(pathMatcher)
+  const language = sourceLanguage(i18n)
   return (file) => {
-    if (!file.startsWith(config.srcDir) || file.includes('/node_modules/')) return undefined
+    if (
+      relative(config.srcDir, file).startsWith('..') ||
+      file.includes('/node_modules/') ||
+      /\.(test|spec|d)\.[cm]?[jt]sx?$/.test(file)
+    )
+      return undefined
     const rel = relative(config.root, file).split('\\').join('/')
-    const lang = langs.find(([g]) => g.match(rel))?.[1]
+    const declared = scripts.some((test) => test(rel))
+    if (!declared && !/\.[jt]sx$/.test(file)) return undefined
+    const lang = language(rel)
     return {
-      ...(ids ? { id: (key: string) => ids.get(key) } : {}),
+      ...(extraction ? { id: (key: string) => extraction.ids.get(key) } : {}),
+      ...(extraction?.deferred.size
+        ? {
+            imported(from: string, name: string) {
+              const dir = dirname(file)
+              const key = dir + '\0' + from
+              if (!imports.has(key)) {
+                try {
+                  imports.set(key, extraction.deferred.get(Bun.resolveSync(from, dir)))
+                } catch {
+                  imports.set(key, undefined)
+                }
+              }
+              return imports.get(key)?.get(name)
+            },
+          }
+        : {}),
       attributes: i18n.attributes,
-      scripts: scripts.some((g) => g.match(rel)),
+      componentAttributes: attributes,
+      scripts: declared,
       ...(lang && lang !== i18n.source ? { lang } : {}),
     }
   }
 }
 
-/** The `.tsx`/`.jsx` files of the app, sorted: extraction reads them in this order. */
-function sourceFiles(dir: string): string[] {
+/** The app's view files and candidate scripts, sorted: extraction reads them in this order. */
+export function sourceFiles(dir: string): string[] {
   const out: string[] = []
   const walk = (d: string): void => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       const p = join(d, e.name)
       if (e.isDirectory()) {
         if (e.name !== 'node_modules' && !e.name.startsWith('.')) walk(p)
-      } else if (/\.[jt]sx$/.test(e.name) && !/\.(test|spec)\.[jt]sx$/.test(e.name)) out.push(p)
+      } else if (e.isFile() && /\.[cm]?[jt]sx?$/.test(e.name)) out.push(p)
     }
   }
   if (existsSync(dir)) walk(dir)
   return out.sort()
 }
 
+export type Routes = Map<string, string[]>
+
+/** File → routed pages that reach it, including shared layouts and lazy imports. */
+export async function pages(
+  config: ResolvedConfig,
+  filter?: string,
+  scanned?: ScanResult,
+): Promise<Routes> {
+  const result: Routes = new Map()
+  if (!existsSync(config.routesDir) && !filter) return result
+  const { routes } =
+    scanned ??
+    (await scanRoutes(config.routesDir, {
+      routes: config.backend.routes,
+      apiBase: config.api.base,
+    }))
+  const match = filter && pathMatcher(filter)
+  const files = new Map<string, string[]>()
+  for (const route of routes) {
+    if (!route.page || (match && route.id !== filter && !match(route.pattern))) continue
+    for (const entry of [
+      route.page,
+      ...route.layouts,
+      route.loading,
+      route.notFound?.file,
+      route.error?.file,
+    ]) {
+      if (!entry) continue
+      const closure = files.get(entry) ?? importClosure(entry, config.root)
+      files.set(entry, closure)
+      for (const file of closure) {
+        const path = relative(config.root, file).split('\\').join('/')
+        const ids = result.get(path) ?? []
+        if (!ids.includes(route.pattern)) ids.push(route.pattern)
+        result.set(path, ids)
+      }
+    }
+  }
+  if (match && !result.size) throw new Error(`[fyrqo] No page matches --route ${filter}`)
+  return result
+}
+
+export const fileOf = (ref: string): string => ref.replace(/:\d+$/, '')
+
+/** Scope extraction to the selected app and apply the same publication rules as the runtime. */
+export async function extractProject(
+  config: ResolvedConfig,
+  i: ResolvedI18n,
+  known?: Routes,
+  scanned?: ScanResult,
+) {
+  const rules = Object.entries(i.pages)
+  const filtered =
+    config.service !== undefined &&
+    !!(config.backend.routes?.include || config.backend.routes?.exclude)
+  if (!filtered && !rules.length) return extract(config, i)
+  const paths = known ?? (await pages(config, undefined, scanned))
+  const result = extract(config, i, filtered ? paths : undefined)
+  if (!rules.length) return result
+  const targets = new Map<string, string[]>()
+  for (const [file, routes] of paths) {
+    const codes = new Set<string>()
+    for (const pattern of routes) {
+      const page = rules.find(([key]) => pathMatches(key, pattern, true))?.[1]
+      for (const code of page?.locales ?? i.locales) codes.add(code)
+    }
+    targets.set(file, [...codes])
+  }
+  for (const m of result.messages) {
+    const codes = new Set(m.references.flatMap((ref) => targets.get(fileOf(ref)) ?? i.locales))
+    if (codes.size < i.locales.length) m.locales = [...codes]
+  }
+  return result
+}
+
 /** Every message of the app, merged by key, in the order of their first reference. */
-export function extract(config: ResolvedConfig, i18n: ResolvedI18n): Extraction {
-  const options = localizeOptions(config, i18n)
+export function extract(config: ResolvedConfig, i18n: ResolvedI18n, only?: Routes): Extraction {
+  const attributes = componentAttributes(config.root, i18n.manifests)
+  const options = localizeOptions(config, i18n, undefined, attributes)
   const byKey = new Map<string, AppMessage>()
+  const deferred = new Map<string, Map<string, string>>()
+  function add(ref: string, m: ExtractedMessage): void {
+    const at = `${ref}:${m.line}`
+    const known = byKey.get(m.key)
+    if (known) {
+      if (!known.references.includes(at)) known.references.push(at)
+      for (const n of m.notes) if (!known.notes.includes(n)) known.notes.push(n)
+      if (m.head) known.head = true
+      return
+    }
+    byKey.set(m.key, {
+      key: m.key,
+      msgid: m.msgid,
+      ...(m.plural !== undefined ? { plural: m.plural } : {}),
+      ...(m.context !== undefined ? { context: m.context } : {}),
+      notes: [...m.notes],
+      references: [at],
+      ...(m.lang ? { lang: m.lang } : {}),
+      ...(m.head ? { head: true } : {}),
+    })
+  }
   for (const file of sourceFiles(config.srcDir)) {
     const o = options(file)
     if (!o) continue
     const ref = relative(config.root, file).split('\\').join('/')
-    let found: ExtractedMessage[]
-    try {
-      found = localize(readFileSync(file, 'utf8'), file, o).messages
-    } catch {
-      // A file that doesn't parse: the bundler reports it.
-      continue
-    }
-    for (const m of found) {
-      const at = `${ref}:${m.line}`
-      const known = byKey.get(m.key)
-      if (known) {
-        if (!known.references.includes(at)) known.references.push(at)
-        for (const n of m.notes) if (!known.notes.includes(n)) known.notes.push(n)
-        if (m.head) known.head = true
-        continue
-      }
-      byKey.set(m.key, {
-        key: m.key,
-        msgid: m.msgid,
-        ...(m.plural !== undefined ? { plural: m.plural } : {}),
-        ...(m.context !== undefined ? { context: m.context } : {}),
-        notes: [...m.notes],
-        references: [at],
-        ...(m.lang ? { lang: m.lang } : {}),
-        ...(m.head ? { head: true } : {}),
-      })
-    }
+    if (only && !only.has(ref)) continue
+    const found = localize(readFileSync(file, 'utf8'), ref, o)
+    if (found.deferred) deferred.set(file, found.deferred)
+    for (const message of found.messages) add(ref, message)
   }
+  for (const { file, message } of contentMessages(config, i18n)) add(file, message)
   const messages = [...byKey.values()]
-  return { messages, ids: new Map(messages.map((m, i) => [m.key, i])) }
+  return { messages, attributes, deferred, ids: new Map(messages.map((m, i) => [m.key, i])) }
 }
 
-/** A locale's own name, direction, `og:locale` and plural rule. */
-export function localeInfo(code: string): I18nLocale {
-  let name = code
-  try {
-    const own = new Intl.DisplayNames([code], { type: 'language' }).of(code)
-    if (own) name = own.charAt(0).toLocaleUpperCase(code) + own.slice(1)
-  } catch {
-    // an engine without the name: the code
-  }
-  const locale = new Intl.Locale(code)
-  const info =
-    (locale as { getTextInfo?: () => { direction?: string } }).getTextInfo?.() ??
-    (locale as { textInfo?: { direction?: string } }).textInfo
-  const rtl = info?.direction
-    ? info.direction === 'rtl'
-    : I18N_RTL.includes(code) || I18N_RTL.includes(locale.language)
-  const max = locale.maximize()
-  return {
-    code,
-    name,
-    dir: rtl ? 'rtl' : 'ltr',
-    og: `${max.language}_${max.region ?? max.language.toUpperCase()}`,
-    plural: pluralRule(code),
-  }
-}
+export { localeInfo, localeWarnings } from './locale-info.ts'
 
 /** The catalog file of a locale. */
 export const catalogFile = (i18n: ResolvedI18n, locale: string): string =>
@@ -155,8 +240,12 @@ export function readCatalog(i18n: ResolvedI18n, locale: string): PoFile {
 }
 
 /** The header of a locale's catalog. */
-export function catalogHeader(locale: string, old: [string, string][] = []): [string, string][] {
-  const rule = pluralRule(locale)
+export function catalogHeader(
+  locale: string,
+  old: [string, string][] = [],
+  pluralLocale = locale,
+): [string, string][] {
+  const rule = pluralRule(pluralLocale)
   const fixed: [string, string][] = [
     ['Content-Type', 'text/plain; charset=UTF-8'],
     ['Language', locale],
@@ -167,8 +256,9 @@ export function catalogHeader(locale: string, old: [string, string][] = []): [st
 }
 
 /** The locales whose catalogs hold `m`: every locale but the one it is written in. */
-const needs = (i18n: ResolvedI18n, m: AppMessage, locale: string): boolean =>
-  locale !== (m.lang ?? i18n.source)
+/** Whether this locale ever publishes a page needing this translation. */
+export const needs = (i18n: ResolvedI18n, m: AppMessage, locale: string): boolean =>
+  locale !== (m.lang ?? i18n.source) && (!m.locales || m.locales.includes(locale))
 
 /** Brings every catalog in step with the code; writes the files that changed. */
 export function syncCatalogs(
@@ -182,8 +272,13 @@ export function syncCatalogs(
     const path = catalogFile(i18n, locale)
     if (own.length === 0 && !existsSync(path)) continue
     const old = readCatalog(i18n, locale)
-    const merged = mergeCatalog(old, own, pluralRule(locale).categories.length, i18n.fuzzyMatch)
-    merged.header = catalogHeader(locale, old.header)
+    const merged = mergeCatalog(
+      old,
+      own,
+      pluralRule(i18n.metadata[locale]?.pluralLocale ?? locale).categories.length,
+      i18n.fuzzyMatch,
+    )
+    merged.header = catalogHeader(locale, old.header, i18n.metadata[locale]?.pluralLocale)
     const text = i18n.format === 'json' ? writeJsonCatalog(merged) : writePo(merged)
     const changed = !existsSync(path) || readFileSync(path, 'utf8') !== text
     if (write && changed) {
@@ -198,10 +293,19 @@ export function syncCatalogs(
 const TOKEN = /\\[\s\S]|\{([\w$]+)\}|<(\/?\d+\/?)>/g
 
 /** Slots and tags of a message, sorted: a translation must have the same. */
-function shape(message: string): string {
+function shape(message: string): string | undefined {
   const out: string[] = []
-  for (const m of message.matchAll(TOKEN))
-    if (m[1] ?? m[2]) out.push(m[1] ? `{${m[1]}}` : `<${m[2]}>`)
+  const stack: string[] = []
+  for (const m of message.matchAll(TOKEN)) {
+    const tag = m[2]
+    if (m[1]) out.push(`{${m[1]}}`)
+    if (!tag) continue
+    out.push(`<${tag}>`)
+    if (tag.startsWith('/')) {
+      if (stack.pop() !== tag.slice(1)) return undefined
+    } else if (!tag.endsWith('/')) stack.push(tag)
+  }
+  if (stack.length) return undefined
   return out.sort().join(' ')
 }
 
@@ -209,7 +313,8 @@ function shape(message: string): string {
 export function brokenTranslation(m: AppMessage, entry: PoEntry): string | undefined {
   const want = shape(m.msgid)
   for (const s of entry.msgstr) {
-    if (s && shape(s) !== want) return `placeholders or tags differ from the source ("${s}")`
+    if (s && (want === undefined || shape(s) !== want))
+      return `placeholders or tags differ from the source ("${s}")`
   }
   if ((m.plural !== undefined) !== (entry.msgid_plural !== undefined)) return 'plural shape differs'
   return undefined
@@ -225,7 +330,10 @@ export interface CompileReport {
 /** The parent language of a regional variant (`es-MX` → `es`), when it is a locale too. */
 function parentOf(i18n: ResolvedI18n, locale: string): string | undefined {
   const lang = new Intl.Locale(locale).language
-  return lang !== locale && i18n.locales.includes(lang) ? lang : undefined
+  if (lang === locale || !i18n.locales.includes(lang)) return undefined
+  const script = (tag: string) =>
+    i18n.metadata[tag]?.script ?? new Intl.Locale(tag).maximize().script
+  return i18n.crossScript || script(lang) === script(locale) ? lang : undefined
 }
 
 /**
@@ -237,19 +345,24 @@ export function compileCatalogs(
   messages: AppMessage[],
   files: Map<string, PoFile>,
   dev: boolean,
+  /** Optional deployment report. Builds do not retain a second matrix. */
+  origin?: Map<string, (string | null)[]>,
 ): { catalogs: Record<string, (Entry | null)[]>; report: CompileReport } {
   const report: CompileReport = { problems: [], missing: {} }
   const own = new Map<string, (Entry | null | undefined)[]>()
+  const categories = (code: string) =>
+    pluralRule(i18n.metadata[code]?.pluralLocale ?? code).categories
   // A locale's own translations (`undefined`: none usable).
   for (const locale of i18n.locales) {
     const entries = new Map((files.get(locale)?.entries ?? []).map((e) => [entryKey(e), e]))
-    const nforms = pluralRule(locale).categories.length
+    const nforms = categories(locale).length
     own.set(
       locale,
       messages.map((m) => {
         if (!needs(i18n, m, locale)) return null
         const e = entries.get(m.key)
-        if (!e || e.obsolete || e.msgstr.length === 0 || e.msgstr.some((s) => !s)) return undefined
+        if (!e || e.obsolete || e.msgstr.length === 0 || e.msgstr.some((s) => !s.trim()))
+          return undefined
         if (e.flags.includes('fuzzy') && i18n.fuzzy === 'source') return undefined
         if (e.flags.includes('ai') && i18n.ship === 'approved') return undefined
         const broken = brokenTranslation(m, e)
@@ -257,8 +370,11 @@ export function compileCatalogs(
           report.problems.push(`${m.references[0]} [${locale}] "${m.msgid}": ${broken}`)
           return undefined
         }
-        if (m.plural === undefined) return e.msgstr[0] as string
-        return Array.from({ length: nforms }, (_, i) => e.msgstr[i] ?? (e.msgstr.at(-1) as string))
+        if (e.msgstr.length !== (m.plural === undefined ? 1 : nforms)) {
+          report.problems.push(`${m.references[0]} [${locale}] "${m.msgid}": wrong number of forms`)
+          return undefined
+        }
+        return m.plural === undefined ? e.msgstr[0] : e.msgstr
       }),
     )
   }
@@ -266,7 +382,7 @@ export function compileCatalogs(
   const resolve = (locale: string, seen: Set<string>): (Entry | null)[] => {
     const done = catalogs[locale]
     if (done) return done
-    const mine = own.get(locale) as (Entry | null | undefined)[]
+    const mine = own.get(locale) ?? []
     // Where an untranslated message looks next: the explicit fallback, then the region's language.
     const chain: string[] = []
     const explicit = i18n.fallback[locale]
@@ -275,20 +391,38 @@ export function compileCatalogs(
     if (parent && !chain.includes(parent)) chain.push(parent)
     const next = chain
       .filter((l) => !seen.has(l))
-      .map((l) => resolve(l, new Set([...seen, locale])))
+      .map((l) => {
+        // PO indices are relative to a language's own set of CLDR categories.
+        const from = categories(l)
+        const indices = categories(locale).map((key) =>
+          from.indexOf(from.includes(key) ? key : 'other'),
+        )
+        return { code: l, indices, values: resolve(l, new Set([...seen, locale])) }
+      })
+    const sources: (string | null)[] | undefined = origin && []
+    if (sources) origin?.set(locale, sources)
     let missing = 0
     const out = mine.map((v, id) => {
-      if (v !== undefined) return v
-      for (const c of next) {
-        const f = c[id]
-        if (f !== null && f !== undefined) return f
+      if (v !== undefined) {
+        sources?.push(v === null ? null : locale)
+        return v
       }
+      for (const c of next) {
+        const f = c.values[id]
+        if (f !== null && f !== undefined) {
+          sources?.push(origin?.get(c.code)?.[id] ?? c.code)
+          return Array.isArray(f) ? c.indices.map((i) => f[i] ?? '') : f
+        }
+      }
+      sources?.push(null)
       missing++
       const m = messages[id] as AppMessage
       if (i18n.missing === 'key' && dev)
         return m.plural === undefined
           ? `[${m.msgid}]`
-          : pluralRule(locale).categories.map(() => `[${m.plural}]`)
+          : pluralRule(i18n.metadata[locale]?.pluralLocale ?? locale).categories.map(
+              () => `[${m.plural}]`,
+            )
       return null
     })
     if (missing > 0) report.missing[locale] = missing
@@ -318,7 +452,17 @@ export function appI18nOptions(
 ): I18nOptions {
   return {
     source: i18n.source,
-    locales: i18n.locales.map(localeInfo),
+    locales: i18n.locales.map((code) => localeInfo(code, i18n.metadata[code])),
+    ...(Object.keys(i18n.aliases).length ? { aliases: i18n.aliases } : {}),
+    ...(Object.keys(i18n.countries).length ? { countries: i18n.countries } : {}),
+    ...(i18n.crossScript
+      ? { crossScript: true }
+      : i18n.detect.includes('header')
+        ? { scripts: scriptHints(i18n) }
+        : {}),
+    ...(Object.keys(i18n.pages).length
+      ? { pages: Object.entries(i18n.pages).map(([path, page]) => ({ ...page, path })) }
+      : {}),
     routing: i18n.routing,
     domains: i18n.domains,
     queryParam: i18n.queryParam,
@@ -342,16 +486,22 @@ export function runtimeConfig(
   return {
     source: i18n.source,
     locales: i18n.locales.map((code) => {
-      const l = localeInfo(code)
-      return { code, name: l.name, dir: l.dir }
+      const l = localeInfo(code, i18n.metadata[code])
+      return {
+        code,
+        name: l.name,
+        dir: l.dir,
+        formatLocale: l.formatLocale,
+        pluralLocale: l.pluralLocale,
+        script: l.script,
+      }
     }),
     routing: i18n.routing,
-    domains: i18n.domains,
-    queryParam: i18n.queryParam,
-    detect: i18n.detect,
-    cookie: i18n.cookie,
+    ...(i18n.routing === 'domain' ? { domains: i18n.domains } : {}),
+    ...(i18n.routing === 'query' ? { queryParam: i18n.queryParam } : {}),
+    ...(i18n.cookie && i18n.detect.includes('cookie') ? { cookie: i18n.cookie } : {}),
     switch: i18n.switch,
-    unlocalized,
+    ...(unlocalized.length ? { unlocalized } : {}),
   }
 }
 
@@ -360,9 +510,10 @@ export function importClosure(entry: string, root: string): string[] {
   const seen = new Set<string>()
   const transpiler = new Bun.Transpiler({ loader: 'tsx' })
   const visit = (file: string): void => {
-    if (seen.has(file) || !file.startsWith(root) || file.includes('/node_modules/')) return
+    if (seen.has(file) || relative(root, file).startsWith('..') || file.includes('/node_modules/'))
+      return
     seen.add(file)
-    if (!/\.[jt]sx?$/.test(file)) return
+    if (!/\.[cm]?[jt]sx?$/.test(file)) return
     let imports: { path: string }[]
     try {
       imports = transpiler.scanImports(readFileSync(file, 'utf8'))
@@ -370,7 +521,7 @@ export function importClosure(entry: string, root: string): string[] {
       return
     }
     for (const i of imports) {
-      if (!i.path.startsWith('.') && !i.path.startsWith('/')) continue
+      // Package imports and tsconfig paths can lead to app code too.
       try {
         visit(Bun.resolveSync(i.path, dirname(file)))
       } catch {
@@ -394,8 +545,11 @@ export function writeIslandChunks(
   ids: Map<string, number>,
   catalogs: Record<string, (Entry | null)[]>,
   prefix: string = I18N_CHUNK_PREFIX,
+  onChunk?: (url: string, code: string, locale: string) => void,
 ): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {}
+  // Islands can use the very same catalog. One cache key keeps the browser from fetching it twice.
+  const emitted = new Map<string, string>()
   for (const [id, file] of islands) {
     const keys = new Set<string>()
     for (const f of importClosure(file, root)) for (const k of used.get(f) ?? []) keys.add(k)
@@ -409,13 +563,19 @@ export function writeIslandChunks(
       if (entries.length === 0) continue
       const body = entries.map(([n, v]) => `${n}:${JSON.stringify(v)}`).join(',')
       const code = `const c=globalThis.__fyrqo_i18n??={};Object.assign(c[${JSON.stringify(locale)}]??={},{${body}});export{}\n`
-      const hash = Bun.hash(code).toString(36).slice(0, 8)
-      const url = `${prefix}${locale}/${name}-${hash}.js`
-      const path = join(clientDir, url)
-      mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, code)
-      out[id] ??= {}
-      ;(out[id] as Record<string, string>)[locale] = url
+      const hash = new Bun.CryptoHasher('sha256').update(code).digest('hex')
+      let url = emitted.get(hash)
+      if (!url) {
+        url = `${prefix}${locale}/${name}-${hash.slice(0, 16)}.js`
+        const path = join(clientDir, url)
+        mkdirSync(dirname(path), { recursive: true })
+        writeFileSync(path, code)
+        emitted.set(hash, url)
+        onChunk?.(url, code, locale)
+      }
+      const table = out[id] ?? {}
+      table[locale] = url
+      out[id] = table
     }
   }
   return out
@@ -428,9 +588,33 @@ export function writeIslandChunks(
 export function staticLocaleScript(i18n: ResolvedI18n, guard: number): string {
   const codes = scriptJson(i18n.locales)
   const cookie = i18n.cookie && i18n.detect.includes('cookie') ? scriptJson(i18n.cookie.name) : '0'
-  const header = i18n.detect.includes('header') ? 1 : 0
   const param = i18n.routing === 'query' ? scriptJson(i18n.queryParam) : '0'
-  return `(()=>{var d=document.documentElement,L=${codes},w,p=${param},k=${cookie};if(p)w=new URLSearchParams(location.search).get(p);if(!L.includes(w)&&k){var m=document.cookie.match(new RegExp("(?:^|; )"+k+"=([^;]*)"));w=m&&decodeURIComponent(m[1])}if(!L.includes(w)&&${header})for(var n of navigator.languages){var b=n.split("-")[0];w=L.find(c=>c.toLowerCase()==n.toLowerCase())||L.find(c=>c==b)||L.find(c=>c.split("-")[0]==b);if(w)break}if(!L.includes(w)||w==d.lang)return;var u=location.pathname.replace(/\\/$/,"/index");d.style.visibility="hidden";setTimeout(()=>d.style.visibility="",${guard});location.replace(u+"."+w+".html"+location.search+location.hash)})()`
+  const rules = Object.entries(i18n.pages).map(([key, page]) => [
+    pathExpression(key, true).source,
+    page.locales,
+  ])
+  const restrict = rules.length
+    ? `for(var [re,codes]of ${scriptJson(rules)})if(new RegExp(re).test(location.pathname)){if(codes)L=L.filter(c=>codes.includes(c));break}`
+    : ''
+  const policy = scriptJson({
+    aliases: i18n.aliases,
+    crossScript: i18n.crossScript,
+    scripts: scriptHints(i18n),
+  })
+  const steps = i18n.detect
+    .map((detector) => {
+      if (detector === 'cookie' && cookie !== '0')
+        return 'if(!L.includes(w)&&k)try{w=decodeURIComponent((document.cookie.split(/;\\s*/).find(v=>v.startsWith(k+"="))||"").slice(k.length+1))}catch{}'
+      if (detector !== 'header') return ''
+      // The static page runs the same pure matcher, without loading the server module.
+      const match = new Bun.Transpiler({
+        loader: 'js',
+        minifyWhitespace: true,
+      }).transformSync(`const fit=${matchRange.toString()};`)
+      return `if(!L.includes(w)){${match}for(var n of navigator.languages){w=fit(n,L,${policy});if(w)break}}`
+    })
+    .join('')
+  return `(()=>{var d=document.documentElement,L=${codes},w,p=${param},k=${cookie};${restrict}if(p)w=new URLSearchParams(location.search).get(p);${steps}if(!L.includes(w)||w==d.lang)return;var u=location.pathname.replace(/\\/$/,"/index");d.style.visibility="hidden";setTimeout(()=>d.style.visibility="",${guard});location.replace(u+"."+w+".html"+location.search+location.hash)})()`
 }
 
 /**

@@ -530,6 +530,14 @@ pub struct I18nLocale {
     /// `og:locale` form (`es_ES`).
     #[serde(default)]
     pub og: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hreflang: Option<String>,
+    #[serde(rename = "formatLocale", default, skip_serializing_if = "Option::is_none")]
+    pub format_locale: Option<String>,
+    #[serde(rename = "pluralLocale", default, skip_serializing_if = "Option::is_none")]
+    pub plural_locale: Option<String>,
     pub plural: I18nPlural,
 }
 
@@ -585,6 +593,16 @@ pub struct I18nOptions {
     /// Status of the redirect to the detected locale. Default 302.
     #[serde(rename = "redirectStatus", default, skip_serializing_if = "Option::is_none")]
     pub redirect_status: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aliases: Option<IndexMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countries: Option<IndexMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scripts: Option<IndexMap<String, String>>,
+    #[serde(rename = "crossScript", default, skip_serializing_if = "Option::is_none")]
+    pub cross_script: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<Vec<I18nPage>>,
     pub catalogs: serde_json::Value,
     /// `head` strings (title, description, meta content) → message id.
     #[serde(default)]
@@ -602,6 +620,8 @@ pub enum I18nOptionsDetectItem {
     Cookie,
     #[serde(rename = "header")]
     Header,
+    #[serde(rename = "country")]
+    Country,
 }
 
 impl I18nOptionsDetectItem {
@@ -611,8 +631,21 @@ impl I18nOptionsDetectItem {
             I18nOptionsDetectItem::Url => "url",
             I18nOptionsDetectItem::Cookie => "cookie",
             I18nOptionsDetectItem::Header => "header",
+            I18nOptionsDetectItem::Country => "country",
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct I18nPage {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locales: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternates: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]

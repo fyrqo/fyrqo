@@ -83,7 +83,7 @@ export default defineConfig({
 | Island code and shared chunks | `/assets/src/components/Cart-84wm9819.js`, `/assets/c-xrcz670c.js` |
 | The stylesheet, and the fonts and images it names | `/assets/styles-qntz3yt8.css`, `/assets/a-1qntz2kvnx.woff2` |
 | Images encoded by [`<Image>`](/docs/images) | `/assets/img/hero.3f9a12c0.640.avif` |
-| Catalog chunks of translated islands ([i18n](/docs/i18n)) | `/assets/i18n/es/Cart-2e6po1l2.js` |
+| Catalog chunks of translated islands ([i18n](/docs/i18n)) | `/assets/i18n/es/Cart-71db83c025ba3fa0.js` |
 | The client router and its loading pages ([navigation](/docs/navigation)) | `/assets/fyrqo-router-hcmm7vzm.js` |
 
 Everything that reads these URLs follows the option on both runtimes: the pages, the server's `Cache-Control` for files that never change (`server.static.immutablePrefix` defaults to it), the service worker, and the `_headers` file and the routing rules the adapters write. In a translated app these files keep their URL in every locale, as every file does.

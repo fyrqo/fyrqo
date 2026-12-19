@@ -5,6 +5,13 @@
 - Status: accepted
 - Tracking issue:
 
+## Implementation scope
+
+A named service can share the app's source tree and specify its options inline. An entry
+file is optional. Root defaults, optional start file and inline settings apply in that order.
+`defaultService`, the terminal picker and explicit bounded parallelism select deployments without
+changing their runtime model. See [named apps](../guide/services.md).
+
 ## Summary
 
 Fyrqo's server answers a request with whatever the route returns:

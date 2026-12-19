@@ -7,6 +7,7 @@ import { type Program, parseSync } from 'oxc-parser'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import type { RevalidateOptions, Rules } from '#router'
 import type { RateLimit } from '#router/rules'
+import { isNode } from '../ast.ts'
 import { findIslands } from '../islands.ts'
 import { isCodecLiteral } from './codecs.ts'
 import {
@@ -274,6 +275,15 @@ export const declRust = (d: Decl): string => {
   return `S_${safe}`
 }
 
+/** A translated data initializer needs the request's locale, including through an import. */
+function localizedValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(localizedValue)
+  if (!isNode(value)) return false
+  if (value.type === 'CallExpression' && isNode(value.callee) && value.callee.name === '__fq_t')
+    return true
+  return Object.entries(value).some(([key, child]) => key !== 'parent' && localizedValue(child))
+}
+
 /** The binding another module (or this one) sees for a declaration. */
 export function bindingFor(scan: ModuleScan, d: Decl): Binding {
   const pref = preferenceName(scan, d)
@@ -296,6 +306,7 @@ export function bindingFor(scan: ModuleScan, d: Decl): Binding {
     case 'fn':
       return { kind: 'fn', path, async: !!d.async, params: d.params ?? 0 }
     case 'const':
+      if (localizedValue(d.init)) return { kind: 'value', rust: `${path}(&r)?`, localized: true }
       return { kind: 'value', rust: `${path}()?` }
     case 'state':
       return {
@@ -535,9 +546,12 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       continue
     }
     if (d.kind === 'const') {
-      const em = new Emitter(ctx, { async: false, ret: [{ kind: 'fn' }], island: false })
+      const render = localizedValue(d.init)
+      const em = new Emitter(ctx, { async: false, ret: [{ kind: 'fn' }], island: false, render })
       const value = d.init ? em.expr(d.init, scope.child()) : 'fyrqo::Value::Undefined'
-      out.push(`pub fn ${rustName}() -> fyrqo::Result<fyrqo::Value> { Ok(${value}) }`)
+      out.push(
+        `pub fn ${rustName}(${render ? 'r: &fyrqo::Render' : ''}) -> fyrqo::Result<fyrqo::Value> { Ok(${value}) }`,
+      )
       continue
     }
     if (d.kind === 'state') {

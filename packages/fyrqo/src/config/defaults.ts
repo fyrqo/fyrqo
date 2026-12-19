@@ -360,25 +360,6 @@ export const CACHE_MAX_HOSTS = 256
  */
 export const REVALIDATE_STALE = 86_400
 
-// Client navigation
-export const NAV_PREFETCH = 'hover' as const
-export const NAV_VIEW_TRANSITION = true
-/** Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. */
-export const NAV_SHOW_AFTER = 120
-/** Milliseconds a prefetched page stays fresh. */
-export const NAV_PREFETCH_TTL = 30_000
-/** Prefetched pages the client router holds at once: past it, the oldest go first. */
-export const NAV_PREFETCH_MAX_ENTRIES = 32
-/** Bytes of prefetched HTML the client router holds at once (two a character, as the browser keeps text). */
-export const NAV_PREFETCH_MAX_BYTES = 8_000_000
-/** Milliseconds the client router waits for its own step out of an overlay's history entry before going on without it. */
-export const NAV_STEP_TIMEOUT = 1000
-/**
- * Milliseconds the client router waits for the next page's new stylesheets (`css.split`) before it swaps anyway: a
- * sheet that is slow or fails never holds a navigation for longer.
- */
-export const NAV_CSS_TIMEOUT = 3000
-
 // Security headers (`security` in fyrqo.config.ts): none is sent unless asked for, or `preset: 'strict'` sets it.
 export const CONTENT_TYPE_OPTIONS = 'nosniff'
 export const REFERRER_POLICY = 'strict-origin-when-cross-origin'
@@ -598,8 +579,6 @@ export const SERVER_TIMING_PHASES = [
   'handler',
   'total',
 ] as const
-/** On the client router's and the locale switch's page fetches: an in-place navigation, not a document load. */
-export const NAV_HEADER = 'x-fyrqo-nav'
 /** Set and removed again to learn whether a response's headers can still change (CORS on an immutable answer). */
 export const CORS_PROBE_HEADER = 'x-fyrqo-probe'
 /** `Cache-Control` of the documents the build hands both runtimes (the OpenAPI document, the API reference). */

@@ -8,6 +8,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import { chromium } from 'playwright-core'
+import { resolveI18n } from '../packages/fyrqo/src/cli/config.ts'
+import { staticLocaleScript } from '../packages/fyrqo/src/cli/i18n/index.ts'
 import { freePort } from '../scripts/local-server.ts'
 
 const example = join(import.meta.dir, '..', 'examples', 'i18n')
@@ -187,6 +189,7 @@ test('prerendered pages: one file per locale, each complete in its language', as
     ['index.html', 'en', 'Simple pricing'],
     ['es.html', 'es', 'Precios sencillos'],
     ['ar.html', 'ar', 'أسعار بسيطة'],
+    ['fr.html', 'fr', 'Tarifs simples'],
   ] as const) {
     const html = readFileSync(join(client, file), 'utf8')
     expect(html).toContain(`<html lang="${lang}"`)
@@ -200,4 +203,70 @@ test('prerendered pages: one file per locale, each complete in its language', as
   await page.goto(`${origin}/es`)
   expect(await page.textContent('h1')).toBe('Precios sencillos')
   await page.close()
+})
+
+test('translated data stays request-local in HTML, during hydration and across swaps', async () => {
+  const fr = ['Réseau de l’équipe', 'Adhésion', 'Membres de l’équipe']
+  const en = ['Team network', 'Membership', 'Team members']
+  const html = readFileSync(join(example, 'dist/client/fr.html'), 'utf8')
+  for (const label of fr) expect(html).toContain(`>${label}<`)
+  for (const order of [
+    ['fr', 'en'],
+    ['en', 'fr'],
+  ])
+    await Promise.all(
+      order.map(async (code) => {
+        const response = await fetch(origin + (code === 'fr' ? '/fr/about' : '/about'))
+        const body = await response.text()
+        expect(body).toContain(code === 'fr' ? 'Disponible maintenant' : 'Available now')
+        for (const i of [0, 2]) expect(body).toContain(`>${(code === 'fr' ? fr : en)[i]}<`)
+      }),
+    )
+  const page = await browser.newPage()
+  await page.goto(origin + '/fr')
+  await page.click('.counter button')
+  const labels = page.locator('.labels span')
+  expect(await labels.allTextContents()).toEqual(fr)
+  for (const code of ['en', 'fr']) {
+    await page.selectOption('select', code)
+    await page.waitForFunction((lang) => document.documentElement.lang === lang, code)
+    expect(await labels.allTextContents()).toEqual(code === 'fr' ? fr : en)
+    expect(await page.textContent('.counter output')).toContain('2')
+  }
+  await page.close()
+})
+
+test('static negotiation keeps script, detector order, route policy, query and fragment', async () => {
+  const i = resolveI18n(example, {
+    source: 'en',
+    locales: ['en', 'fil', 'zh-CN'],
+    aliases: { 'tl-PH': 'fil' },
+    routing: 'query',
+    detect: ['url', 'header', 'cookie'],
+    pages: { '/private': { locales: ['en'] } },
+  })
+  const script = staticLocaleScript(i, 300)
+  const page = await browser.newPage({ locale: 'tl-PH' })
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.context().addCookies([{ url: origin, name: 'fyrqo-locale', value: 'zh-CN' }])
+  await page.route(origin + '/**', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: route.request().url().includes('.html')
+        ? '<p>Published</p>'
+        : `<html lang="en"><head><script>${script}</script></head><body>Source</body></html>`,
+    }),
+  )
+  try {
+    await page.goto(origin + '/private')
+    expect(await page.textContent('body')).toBe('Source')
+    await page.goto(origin + '/guide?x=1#part')
+    await page.waitForURL(origin + '/guide.fil.html?x=1#part', { timeout: 3000 })
+    await page.goto(origin + '/guide?lang=zh-CN')
+    await page.waitForURL(origin + '/guide.zh-CN.html?lang=zh-CN', { timeout: 3000 })
+    expect(errors).toEqual([])
+  } finally {
+    await page.close()
+  }
 })

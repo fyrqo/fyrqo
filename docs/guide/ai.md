@@ -18,6 +18,17 @@ to see the exact output paths. Select a service with `--service`. In a workspace
 `bunx fyrqo sync --workspace` at the root. Preview [feature additions](/docs/cli#add-a-project-feature)
 with `bunx fyrqo add <feature> --dry-run`.
 
+## Pick an app and check translations
+
+Read `services` and `defaultService` in the project config. For repeatable commands name the
+[app](/docs/services#selecting-apps), for example `bunx fyrqo build web --report files`.
+Use `--all` to select every app. Use `--parallel=2` only when the host has sufficient memory.
+For [localized apps](/docs/i18n), use `bunx fyrqo i18n status --service web --json`,
+`bunx fyrqo i18n inspect "Save" --service web` and `bunx fyrqo i18n check --service web --ci --no-ai --no-fuzzy`.
+These commands leave catalogs unchanged. Render an actual page in each target language.
+Keep provider credentials out of source and browser code. Drafting requires an explicit decision
+about which text may leave the project. Keep human review separate from translation generation.
+
 ## Connect an assistant
 
 In a trusted app, configure an MCP stdio server named **fyrqo** with the command
