@@ -1,5 +1,14 @@
 # fyrqo
 
+## 0.20.1
+
+### Patch Changes
+
+- 62e6a6c: Keep links and language menus on published pages with `localesFor(path)`. Avoid advertising error pages and duplicate sharing locales, and flag conflicting page metadata.
+  
+  Use `i18n extract --route` and `--locale` to update a subset of a catalog without removing other translations. Assign shared content to pages and optionally protect tokens during review and builds. The detailed report describes the source map policy for JavaScript and generated catalogs.
+- 36c521a: Release the renderer and image buffers after each link preview or SVG icon, including failed renders. This reduces peak memory during large static builds and preserves the generated PNGs.
+
 ## 0.20.0
 
 ### Minor Changes
