@@ -61,6 +61,12 @@
     "0031": {
       "title": "Plugins, services and the server",
       "adds": "every server capability as an opt-in plugin on one public API (Fyrqo's own included), services with their own start file, port and host, self-signed and mutual TLS, an admin port, lifecycle hooks, body codecs, and an API reference page with groups, lifecycle dates, versions and live environments"
+    },
+    "0032": {
+      "adds": "Optional loading states on each island with a typed event and a snapshot for late observers"
+    },
+    "0033": {
+      "adds": "Share layout styles across pages with different CSS while preserving import order"
     }
   },
   "features": [
@@ -1033,6 +1039,18 @@
       "status": "done",
       "commit": "dfff199",
       "date": "2026-12-15"
+    },
+    {
+      "rfc": "0032",
+      "id": "island-lifecycle",
+      "feature": "Observe waiting, loading, ready and error states without starting an import",
+      "status": "todo"
+    },
+    {
+      "rfc": "0033",
+      "id": "layout-css",
+      "feature": "Reuse nested layout stylesheets with `css.split` set to `layout` on both runtimes",
+      "status": "todo"
     }
   ]
 }
