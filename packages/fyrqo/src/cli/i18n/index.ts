@@ -37,6 +37,8 @@ export interface AppMessage extends SourceMessage {
   head?: boolean
   /** Only set when every source is restricted to specific published routes. */
   locales?: string[]
+  /** Content with an explicit page scope takes precedence over module reachability. */
+  routes?: string[]
 }
 
 /** What a build knows about the app's messages. */
@@ -165,24 +167,57 @@ export async function extractProject(
   const filtered =
     config.service !== undefined &&
     !!(config.backend.routes?.include || config.backend.routes?.exclude)
-  if (!filtered && !rules.length) return extract(config, i)
+  if (!filtered && !rules.length && !i.content.length) return extract(config, i)
   const paths = known ?? (await pages(config, undefined, scanned))
   const result = extract(config, i, filtered ? paths : undefined)
-  if (!rules.length) return result
-  const targets = new Map<string, string[]>()
-  for (const [file, routes] of paths) {
-    const codes = new Set<string>()
-    for (const pattern of routes) {
-      const page = rules.find(([key]) => pathMatches(key, pattern, true))?.[1]
-      for (const code of page?.locales ?? i.locales) codes.add(code)
-    }
-    targets.set(file, [...codes])
-  }
+  if (!rules.length && !i.content.length) return result
+  const scope = publicationScope(i, paths)
   for (const m of result.messages) {
-    const codes = new Set(m.references.flatMap((ref) => targets.get(fileOf(ref)) ?? i.locales))
-    if (codes.size < i.locales.length) m.locales = [...codes]
+    const routes = scope.routes(m)
+    if (m.routes) m.routes = routes
+    if (routes.length || m.routes) scope.limit(m, routes)
   }
   return result
+}
+
+/** Resolve a shared module or an explicitly scoped document against the same set of pages. */
+function publicationScope(i: ResolvedI18n, paths: Routes) {
+  const rules = Object.entries(i.pages)
+  const targets = new Map<string, string[]>()
+  for (const routes of paths.values())
+    for (const route of routes) {
+      if (targets.has(route)) continue
+      const policy = rules.find(([key]) => pathMatches(key, route, true))?.[1]
+      targets.set(route, policy?.locales ?? i.locales)
+    }
+  const patterns = [...targets.keys()]
+  return {
+    routes(m: AppMessage) {
+      const selected = m.routes
+      return selected
+        ? patterns.filter((p) => selected.some((key) => pathMatches(key, p, true)))
+        : m.references.flatMap((r) => paths.get(fileOf(r)) ?? [])
+    },
+    limit(m: AppMessage, routes: string[]) {
+      const codes = new Set(routes.flatMap((p) => targets.get(p) ?? []))
+      if (codes.size < i.locales.length) m.locales = [...codes]
+    },
+  }
+}
+
+/** Select messages for a route without removing other references from a shared catalog entry. */
+export function forRoutes(i: ResolvedI18n, messages: AppMessage[], paths: Routes, report: boolean) {
+  const scope = publicationScope(i, paths)
+  const selected: AppMessage[] = []
+  for (const m of messages) {
+    const routes = scope.routes(m)
+    if (!routes.length) continue
+    const copy = { ...m, routes }
+    if (report && !m.routes) copy.references = m.references.filter((r) => paths.has(fileOf(r)))
+    scope.limit(copy, routes)
+    selected.push(copy)
+  }
+  return selected
 }
 
 /** Every message of the app, merged by key, in the order of their first reference. */
@@ -191,13 +226,15 @@ export function extract(config: ResolvedConfig, i18n: ResolvedI18n, only?: Route
   const options = localizeOptions(config, i18n, undefined, attributes)
   const byKey = new Map<string, AppMessage>()
   const deferred = new Map<string, Map<string, string>>()
-  function add(ref: string, m: ExtractedMessage): void {
+  function add(ref: string, m: ExtractedMessage, routes?: readonly string[]): void {
     const at = `${ref}:${m.line}`
     const known = byKey.get(m.key)
     if (known) {
       if (!known.references.includes(at)) known.references.push(at)
       for (const n of m.notes) if (!known.notes.includes(n)) known.notes.push(n)
       if (m.head) known.head = true
+      if (!routes) delete known.routes
+      else if (known.routes) known.routes = [...new Set([...known.routes, ...routes])]
       return
     }
     byKey.set(m.key, {
@@ -207,6 +244,7 @@ export function extract(config: ResolvedConfig, i18n: ResolvedI18n, only?: Route
       ...(m.context !== undefined ? { context: m.context } : {}),
       notes: [...m.notes],
       references: [at],
+      ...(routes ? { routes: [...routes] } : {}),
       ...(m.lang ? { lang: m.lang } : {}),
       ...(m.head ? { head: true } : {}),
     })
@@ -220,7 +258,7 @@ export function extract(config: ResolvedConfig, i18n: ResolvedI18n, only?: Route
     if (found.deferred) deferred.set(file, found.deferred)
     for (const message of found.messages) add(ref, message)
   }
-  for (const { file, message } of contentMessages(config, i18n)) add(file, message)
+  for (const { file, message, routes } of contentMessages(config, i18n)) add(file, message, routes)
   const messages = [...byKey.values()]
   return { messages, attributes, deferred, ids: new Map(messages.map((m, i) => [m.key, i])) }
 }
@@ -265,10 +303,13 @@ export function syncCatalogs(
   i18n: ResolvedI18n,
   messages: AppMessage[],
   write = true,
+  scope?: { locale: string | undefined; partial: boolean },
 ): { locale: string; file: PoFile; changed: boolean }[] {
   const out: { locale: string; file: PoFile; changed: boolean }[] = []
   for (const locale of i18n.locales) {
+    if (scope?.locale && scope.locale !== locale) continue
     const own = messages.filter((m) => needs(i18n, m, locale))
+    if (!own.length && scope?.partial) continue
     const path = catalogFile(i18n, locale)
     if (own.length === 0 && !existsSync(path)) continue
     const old = readCatalog(i18n, locale)
@@ -277,6 +318,7 @@ export function syncCatalogs(
       own,
       pluralRule(i18n.metadata[locale]?.pluralLocale ?? locale).categories.length,
       i18n.fuzzyMatch,
+      scope?.partial,
     )
     merged.header = catalogHeader(locale, old.header, i18n.metadata[locale]?.pluralLocale)
     const text = i18n.format === 'json' ? writeJsonCatalog(merged) : writePo(merged)
@@ -310,11 +352,22 @@ function shape(message: string): string | undefined {
 }
 
 /** Why a translation can't be used (a slot or tag lost or added), or nothing. */
-export function brokenTranslation(m: AppMessage, entry: PoEntry): string | undefined {
+export function brokenTranslation(
+  m: AppMessage,
+  entry: PoEntry,
+  protect?: ResolvedI18n['protect'],
+): string | undefined {
   const want = shape(m.msgid)
+  const tokens = (text: string) => protect && JSON.stringify([...protect(text)].sort())
+  const original = tokens(m.msgid)
+  const plural = m.plural && tokens(m.plural)
   for (const s of entry.msgstr) {
     if (s && (want === undefined || shape(s) !== want))
       return `placeholders or tags differ from the source ("${s}")`
+    if (s && protect) {
+      const found = tokens(s)
+      if (found !== original && found !== plural) return 'protected tokens differ from the source'
+    }
   }
   if ((m.plural !== undefined) !== (entry.msgid_plural !== undefined)) return 'plural shape differs'
   return undefined
@@ -365,7 +418,7 @@ export function compileCatalogs(
           return undefined
         if (e.flags.includes('fuzzy') && i18n.fuzzy === 'source') return undefined
         if (e.flags.includes('ai') && i18n.ship === 'approved') return undefined
-        const broken = brokenTranslation(m, e)
+        const broken = brokenTranslation(m, e, i18n.protect)
         if (broken) {
           report.problems.push(`${m.references[0]} [${locale}] "${m.msgid}": ${broken}`)
           return undefined
@@ -442,6 +495,11 @@ export function headIds(messages: AppMessage[]): Record<string, number> {
   return out
 }
 
+function publication(i18n: ResolvedI18n) {
+  const pages = Object.entries(i18n.pages)
+  return pages.length ? { pages: pages.map(([path, page]) => ({ ...page, path })) } : {}
+}
+
 /** The `i18n` part of the app options (both runtimes). */
 export function appI18nOptions(
   i18n: ResolvedI18n,
@@ -460,9 +518,7 @@ export function appI18nOptions(
       : i18n.detect.includes('header')
         ? { scripts: scriptHints(i18n) }
         : {}),
-    ...(Object.keys(i18n.pages).length
-      ? { pages: Object.entries(i18n.pages).map(([path, page]) => ({ ...page, path })) }
-      : {}),
+    ...publication(i18n),
     routing: i18n.routing,
     domains: i18n.domains,
     queryParam: i18n.queryParam,
@@ -501,6 +557,7 @@ export function runtimeConfig(
     ...(i18n.routing === 'query' ? { queryParam: i18n.queryParam } : {}),
     ...(i18n.cookie && i18n.detect.includes('cookie') ? { cookie: i18n.cookie } : {}),
     switch: i18n.switch,
+    ...publication(i18n),
     ...(unlocalized.length ? { unlocalized } : {}),
   }
 }

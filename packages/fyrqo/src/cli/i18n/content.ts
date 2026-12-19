@@ -142,7 +142,7 @@ function document(file: string, rule: Rule, source: string): readonly Field[] {
 export function* contentMessages(
   config: ResolvedConfig,
   i18n: ResolvedI18n,
-): Generator<{ file: string; message: ExtractedMessage }> {
+): Generator<{ file: string; message: ExtractedMessage; routes?: readonly string[] }> {
   const language = sourceLanguage(i18n)
   for (const rule of i18n.content) {
     if (
@@ -181,8 +181,12 @@ export function* contentMessages(
           if (!/\p{L}/u.test(f.text) || /^(?:\/|(?:https?|mailto|tel|data):)/i.test(f.text))
             continue
           const msgid = escapeMessage(f.text)
+          const routes = f.routes ?? rule.routes
+          if (routes && (!routes.length || routes.some((r) => !r.startsWith('/'))))
+            throw new Error(`expected route patterns beginning with / for ${f.field}`)
           yield {
             file,
+            ...(routes ? { routes } : {}),
             message: {
               key: messageKey(msgid, f.context),
               msgid,

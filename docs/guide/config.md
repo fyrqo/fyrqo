@@ -429,6 +429,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.format` | `"po" \| "json"` | `"po"` | Catalog file format. |
 | `i18n.attributes` | `string[]` | — | Attributes to extract besides the built-in list. |
 | `i18n.manifests` | `string[]` | — | Custom Elements Manifest paths. Only translatable string attributes of the named tag are added. |
+| `i18n.protect` | `function` | — | Build-only token extractor. Each translation must preserve these strings and their counts. |
 | `i18n.content` | `object[]` | — | Text fields to extract from JSON and Markdown, or from a build-only extractor. |
 | `i18n.scripts` | `string[]` | — | Globs enabling TS and JS source extraction and the script heuristic in render functions. |
 | `i18n.translatePaths` | `boolean` | `false` | Translated route segments (`/es/precios`). Not available yet. |

@@ -6,7 +6,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { ConfigEdit } from '../config-edit.ts'
-import { catalogFile, catalogHeader, extractProject, readCatalog, syncCatalogs } from './index.ts'
+import {
+  catalogFile,
+  catalogHeader,
+  extractProject,
+  forRoutes,
+  needs,
+  pages,
+  readCatalog,
+  syncCatalogs,
+} from './index.ts'
 import { pluralRule } from './plural.ts'
 import { pruneCatalog, writeJsonCatalog, writePo } from './po.ts'
 
@@ -32,11 +41,39 @@ export async function i18nCommand(
   if (sub === 'export') return exportCatalog(config, i18n, args, log)
   const rel = (f: string): string => relative(config.root, f)
   if (sub === 'extract') {
+    const locale = flag(args, '--locale')
+    if (locale && !i18n.locales.includes(locale))
+      throw new Error(`[fyrqo] Unknown locale ${locale}`)
+    const route = flag(args, '--route')
+    const selected = route ? await pages(config, route) : undefined
     const { messages } = await extractProject(config, i18n)
-    const synced = syncCatalogs(i18n, messages)
-    log(`${messages.length} message${messages.length === 1 ? '' : 's'}`)
-    for (const s of synced)
-      log(`${rel(catalogFile(i18n, s.locale))}: ${s.changed ? 'updated' : 'unchanged'}`)
+    const scoped = selected ? forRoutes(i18n, messages, selected, false) : messages
+    const synced = syncCatalogs(i18n, scoped, true, { locale, partial: !!route })
+    const targets = synced.map((s) => ({
+      locale: s.locale,
+      file: rel(catalogFile(i18n, s.locale)),
+      changed: s.changed,
+      required: scoped.filter((m) => needs(i18n, m, s.locale)).length,
+    }))
+    if (args.includes('--json')) {
+      log(
+        JSON.stringify({
+          version: 1,
+          route: route ?? null,
+          source: messages.length,
+          selected: scoped.length,
+          targets,
+        }),
+      )
+      return
+    }
+    log(
+      `${messages.length} message${messages.length === 1 ? '' : 's'}${route ? ` (${scoped.length} selected)` : ''}`,
+    )
+    for (const s of targets)
+      log(
+        `${s.file}: ${s.changed ? 'updated' : 'unchanged'}${route || locale || s.required !== messages.length ? ` (${s.required} required)` : ''}`,
+      )
     return
   }
   if (sub === 'status' || sub === 'check' || sub === 'diff') return report(config, i18n, args, log)

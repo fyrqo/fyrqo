@@ -538,15 +538,21 @@ export interface I18nConfig {
   attributes?: string[]
   /** Custom Elements Manifests with translatable attributes, by package path or file. */
   manifests?: string[]
+  /** Build-only extractor for tokens that must keep identical spelling and counts after translation. */
+  protect?: (text: string) => readonly string[]
   /** Explicit text fields in JSON, Markdown or a custom document format. */
   content?: readonly {
     include: string
     fields: readonly string[]
+    /** Neutral page patterns that use these fields, independent of shared module imports. */
+    routes?: readonly string[]
     extract?: (
       source: string,
       file: string,
     ) => readonly {
       field: string
+      /** Overrides the rule's pages for this field. */
+      routes?: readonly string[]
       text: string
       line: number
       context?: string
@@ -598,6 +604,7 @@ export interface ResolvedI18n {
   format: 'po' | 'json'
   attributes: string[]
   manifests: string[]
+  protect?: NonNullable<I18nConfig['protect']>
   content: NonNullable<I18nConfig['content']>
   scripts: string[]
   switch: 'swap' | 'reload'
@@ -759,6 +766,7 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
     format: i.format ?? d.I18N_FORMAT,
     attributes: i.attributes ?? [],
     manifests: i.manifests ?? [],
+    ...(i.protect ? { protect: i.protect } : {}),
     content: i.content ?? [],
     scripts: i.scripts ?? [],
     switch: i.switch ?? d.I18N_SWITCH,

@@ -10,6 +10,7 @@ g.__FYRQO_I18N__ = {
     { code: 'es', name: 'Español', dir: 'ltr' },
   ],
   routing: 'prefix-except-source',
+  pages: [{ path: '/guide/**', locales: ['en'] }],
   domains: {},
   queryParam: 'lang',
   detect: ['url', 'cookie'],
@@ -64,6 +65,24 @@ describe('in the browser', () => {
     expect(i18n.locale()).toBe('en')
     expect(i18n.t(0, 'Hello')).toBe('Hello')
     hooks.apply(page('es'))
+  })
+
+  test('a language menu and links honor publication without changing the reader’s choice', async () => {
+    expect(i18n.localesFor('/es/guide/setup/?q=1#intro').map((l) => l.code)).toEqual(['en'])
+    expect(i18n.localesFor('/es/page')).toBe(i18n.locales)
+    expect(i18n.l('/guide/setup?q=1#intro', 'es')).toBe('/guide/setup?q=1#intro')
+    expect(i18n.l('/page#back', 'es')).toBe('/es/page#back')
+    const saved = location.href
+    history.replaceState(null, '', '/guide/setup')
+    try {
+      i18n.rememberLocale('en')
+      await i18n.setLocale('es')
+      expect(document.cookie).toContain('fyrqo-locale=en')
+      expect(location.pathname).toBe('/guide/setup')
+    } finally {
+      history.replaceState(null, '', saved)
+      i18n.clearLocale()
+    }
   })
 
   test('setLocale: the cookie, then the page in the other locale through the router', async () => {

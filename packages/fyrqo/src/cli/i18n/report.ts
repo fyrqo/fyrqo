@@ -10,6 +10,7 @@ import {
   compileCatalogs,
   extractProject,
   fileOf,
+  forRoutes,
   localizeOptions,
   needs,
   pages,
@@ -82,7 +83,7 @@ export function coverage(
         reasons.push('missing')
       else {
         c.populated++
-        const bad = brokenTranslation(m, e)
+        const bad = brokenTranslation(m, e, i18n.protect)
         if (bad) {
           c.malformed++
           reasons.push(bad)
@@ -98,7 +99,7 @@ export function coverage(
         if (!reasons.length && from === locale) c.verified++
       }
       if (!reasons.length && from === locale) return
-      const ids = new Set(m.references.flatMap((r) => routes.get(fileOf(r)) ?? []))
+      const ids = new Set(m.routes ?? m.references.flatMap((r) => routes.get(fileOf(r)) ?? []))
       c.findings.push({
         source: m.msgid,
         ...(m.context ? { context: m.context } : {}),
@@ -114,9 +115,9 @@ export function coverage(
 }
 
 export function flag(args: string[], name: string): string | undefined {
-  const i = args.indexOf(name)
+  const i = args.findIndex((a) => a === name || a.startsWith(name + '='))
   if (i < 0) return undefined
-  const value = args[i + 1]
+  const value = args[i] === name ? args[i + 1] : args[i]?.slice(name.length + 1)
   if (!value || value.startsWith('--')) throw new Error(`[fyrqo] ${name} needs a value`)
   return value
 }
@@ -189,11 +190,7 @@ export async function report(
   const allRoutes = await pages(config)
   const { messages } = await extractProject(config, i18n, allRoutes)
   const routes = route ? await pages(config, route) : allRoutes
-  const scoped = route
-    ? messages
-        .map((m) => ({ ...m, references: m.references.filter((r) => routes.has(fileOf(r))) }))
-        .filter((m) => m.references.length)
-    : messages
+  const scoped = route ? forRoutes(i18n, messages, routes, true) : messages
   const synced = syncCatalogs(i18n, messages, false)
   const files = new Map(synced.map((s) => [s.locale, s.file]))
   const rows = coverage(i18n, scoped, routes, files).filter((r) => !locale || r.locale === locale)

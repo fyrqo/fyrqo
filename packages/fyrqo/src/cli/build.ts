@@ -754,6 +754,7 @@ export async function build(
     writeIfChanged(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
   const i18nDefine = {
+    __FYRQO_I18N_PAGES__: String(!!i18n && Object.keys(i18n.pages).length > 0),
     ...(i18n ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized)) } : {}),
     // Where `preference()` keeps its values in the browser (the server reads the same cookie).
     __FYRQO_PREFERENCES__: JSON.stringify([

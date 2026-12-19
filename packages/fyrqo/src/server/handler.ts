@@ -1344,7 +1344,12 @@ export function createAppHandler(app: App): Handler {
     const prerender = ctx.request.headers.get(PRERENDER_HEADER) === '1'
     // `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names `/about` as the one to index (with
     // `i18n`, its own canonical link does).
-    if (slashes === 'ignore' && !i18n && !(head.links ?? []).some((l) => l.rel === 'canonical'))
+    if (
+      status < 400 &&
+      slashes === 'ignore' &&
+      !i18n &&
+      !(head.links ?? []).some((l) => l.rel === 'canonical')
+    )
       head.links = [
         ...(head.links ?? []),
         {
@@ -1381,17 +1386,18 @@ export function createAppHandler(app: App): Handler {
           )
         extras.html = ` ${htmlLang(o, locale)}`
         const path = rt.splitPrefix(rt.linkOptions(o) as never, ctx.url.pathname)[1]
-        extras.seo = seoTags(
-          o,
-          {
-            locale,
-            path: o.routing.startsWith('prefix') ? path : ctx.url.pathname,
-            search: ctx.url.search,
-            origin: prerender ? null : ctx.url.origin,
-            protocol: ctx.url.protocol,
-          },
-          (head.links ?? []).some((l) => l.rel === 'canonical'),
-        )
+        if (status < 400)
+          extras.seo = seoTags(
+            o,
+            {
+              locale,
+              path: o.routing.startsWith('prefix') ? path : ctx.url.pathname,
+              search: ctx.url.search,
+              origin: prerender ? null : ctx.url.origin,
+              protocol: ctx.url.protocol,
+            },
+            (head.links ?? []).some((l) => l.rel === 'canonical'),
+          )
         if (prerender && o.script) extras.scripts += `<script>${o.script}</script>`
       } else extras.html = ` lang="${escapeHtml(app.options?.lang ?? LANG)}"`
       if (prefs) {

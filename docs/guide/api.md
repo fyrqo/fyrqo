@@ -3540,7 +3540,8 @@ A running dev platform (see `Adapter.devPlatform`).
 | `format?` | `'po' \| 'json'` |  |
 | `attributes?` | `string[]` |  |
 | `manifests?` | `string[]` | Custom Elements Manifests with translatable attributes, by package path or file. |
-| `content?` | `readonly { include: string; fields: readonly string[]; extract?: (source: string, file: string) => readonly { field: string; text: string; line: number; context?: string; notes?: string[]; }[]; }[]` | Explicit text fields in JSON, Markdown or a custom document format. |
+| `protect?` | `(text: string) => readonly string[]` | Build-only extractor for tokens that must keep identical spelling and counts after translation. |
+| `content?` | `readonly { include: string; fields: readonly string[]; /** Neutral page patterns that use these fields, independent of shared module imports. */ routes?: readonly string[]; extract?: (source: string, file: string) => readonly { field: string; /** Overrides the rule's pages for this field. */ routes?: readonly string[]; text: string; line: number; context?: string; notes?: string[]; }[]; }[]` | Explicit text fields in JSON, Markdown or a custom document format. |
 | `scripts?` | `string[]` |  |
 | `translatePaths?` | `boolean` |  |
 | `switch?` | `'swap' \| 'reload'` |  |
@@ -3662,6 +3663,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `format` | `'po' \| 'json'` |  |
 | `attributes` | `string[]` |  |
 | `manifests` | `string[]` |  |
+| `protect?` | `NonNullable<I18nConfig['protect']>` |  |
 | `content` | `NonNullable<I18nConfig['content']>` |  |
 | `scripts` | `string[]` |  |
 | `switch` | `'swap' \| 'reload'` |  |
@@ -5862,6 +5864,7 @@ Translation and localized routes. See [Internationalization](/docs/i18n).
 | `locale` | The current locale. |
 | `localeRoute` | The locale-neutral pathname (id) and the same path with search and fragment for a link. |
 | `locales` | Every locale with its own name, in config order. |
+| `localesFor` | Languages published for this path, in configuration order. |
 | `m` | A message as children, in the current locale (compiled; not written by hand). |
 | `message` | Declare a literal in static data. |
 | `navigateLocale` | Navigate without persisting a choice. |
@@ -5921,6 +5924,14 @@ Every locale with its own name, in config order.
 
 ```ts
 const locales: readonly LocaleInfo[]
+```
+
+#### `localesFor`
+
+Languages published for this path, in configuration order. Accepts a localized URL too.
+
+```ts
+function localesFor(href: string): readonly LocaleInfo[]
 ```
 
 #### `m`
@@ -6048,6 +6059,7 @@ What the build defines in server and client bundles: the `i18n` options the runt
 | --- | --- | --- |
 | `source` | `string` |  |
 | `locales` | `LocaleInfo[]` |  |
+| `pages?` | `I18nPage[]` |  |
 | `routing` | `I18nRouting` |  |
 | `domains` | `Record<string, string>` |  |
 | `queryParam` | `string` |  |

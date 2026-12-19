@@ -168,7 +168,7 @@ export async function buildApp(
   })
   report.finish()
   if (loading) {
-    loading.write(config.workDir)
+    loading.write(config.workDir, config.sourcemap)
     log(`loading details · ${relative(root, join(config.workDir, 'loading.json'))}`)
   }
   if (config.sbom || options.sbom) {

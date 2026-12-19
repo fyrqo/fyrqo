@@ -1839,6 +1839,10 @@ export const configSpec: Spec = {
           of: { type: 'string' },
           doc: 'Custom Elements Manifest paths. Only translatable string attributes of the named tag are added.',
         },
+        protect: {
+          type: 'function',
+          doc: 'Build-only token extractor. Each translation must preserve these strings and their counts.',
+        },
         content: {
           type: 'array',
           of: {
@@ -1846,6 +1850,11 @@ export const configSpec: Spec = {
             keys: {
               include: str('Project-relative document glob.'),
               fields: { type: 'array', of: { type: 'string' } },
+              routes: {
+                type: 'array',
+                of: { type: 'string' },
+                doc: 'Neutral page patterns that use these fields.',
+              },
               extract: { type: 'function' },
             },
           },

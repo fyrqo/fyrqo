@@ -259,7 +259,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       // Before writing anything: a file two inputs (or an input and `public/`) would both write.
       checkOutputFiles(root ? [...all, root] : all, out)
       for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
-      const { report, excluded } = indexingReport(i18n, ctx.report)
+      const { report, excluded } = indexingReport(i18n, ctx.report, ctx.log)
       await renderFiles(report ? { ...ctx, report } : ctx, out, all, handler, origin)
       if (ctx.previews) await ctx.previews(out, written)
       if (i18n) {

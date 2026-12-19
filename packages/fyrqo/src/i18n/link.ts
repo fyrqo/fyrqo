@@ -4,18 +4,27 @@
  * (`fyrqo::i18n::localize`) applies the same ones.
  */
 import { I18N_UNLOCALIZED } from '#config/defaults-i18n'
-import type { I18nRouting } from '#spec'
+import { pathMatches } from '#config/paths'
+import type { I18nPage, I18nRouting } from '#spec'
+
+declare const __FYRQO_I18N_PAGES__: boolean
 
 /** What link localization needs from the `i18n` options. */
 export interface LinkOptions {
   source: string
   /** Every locale code. */
   codes: readonly string[]
+  pages?: readonly I18nPage[]
   routing: I18nRouting
   domains: Record<string, string>
   queryParam: string
   /** Path prefixes never localized besides Fyrqo's own: the app's API folders. */
   unlocalized?: readonly string[] | undefined
+}
+
+// The same first-match policy drives links, request handling, language pickers and static output.
+export function pagePolicy(o: Pick<LinkOptions, 'pages'>, path: string) {
+  return o.pages?.find((p) => pathMatches(p.path, path, true))
 }
 
 const under = (path: string, p: string): boolean => path === p || path.startsWith(`${p}/`)
@@ -53,6 +62,13 @@ export function localizeHref(
   const path = cut < 0 ? href : href.slice(0, cut)
   const rest = cut < 0 ? '' : href.slice(cut)
   if (unlocalized(path, o.unlocalized)) return href
+  if (typeof __FYRQO_I18N_PAGES__ === 'undefined' || __FYRQO_I18N_PAGES__) {
+    const only = pagePolicy(o, path)?.locales
+    if (only && !only.includes(target))
+      target = only.includes(o.source)
+        ? o.source
+        : (o.codes.find((c) => only.includes(c)) ?? o.source)
+  }
   switch (o.routing) {
     case 'prefix':
     case 'prefix-except-source':

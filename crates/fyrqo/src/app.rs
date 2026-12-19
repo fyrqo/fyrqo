@@ -2276,7 +2276,7 @@ impl Inner {
             head.merge(&h(&with_data(&cv, &leaf_data)));
         }
         let prerender = ctx.header(crate::defaults::PRERENDER_HEADER) == Some("1");
-        let (extras, page, prefs) = self.page_extras(ctx, &mut head, prerender);
+        let (extras, page, prefs) = self.page_extras(ctx, &mut head, prerender, status);
         let render = Render::new(self.manifest.clone(), self.dev(), !prerender)
             .with_props_warn(self.options.islands.as_ref().and_then(|i| i.props_warn))
             .with_image_options(self.image_options.clone())
@@ -2365,10 +2365,12 @@ impl Inner {
         ctx: &Ctx,
         head: &mut HeadData,
         prerender: bool,
+        status: u16,
     ) -> (Option<PageExtras>, Option<crate::i18n::Page>, Vec<(String, String)>) {
         // `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names `/about` as the one to index (with
         // `i18n`, its own canonical link does).
-        if self.i18n.is_none()
+        if status < 400
+            && self.i18n.is_none()
             && crate::paths::slash_mode(self.options.trailing_slash) == "ignore"
             && !head.links.iter().any(|l| l.iter().any(|(k, v)| k == "rel" && v == "canonical"))
         {
@@ -2395,22 +2397,26 @@ impl Inner {
                 }
             }
             x.html = format!(" {}", i18n.html_lang(locale));
-            let prefixed =
-                matches!(o.routing, crate::spec::I18nRouting::Prefix | crate::spec::I18nRouting::PrefixExceptSource);
-            let path =
-                if prefixed { crate::i18n::split_prefix(o, &ctx.url.pathname).1 } else { ctx.url.pathname.clone() };
-            let origin = ctx.url.origin();
-            let canonical = head.links.iter().any(|l| l.iter().any(|(k, v)| k == "rel" && v == "canonical"));
-            x.seo = i18n.seo_tags(
-                &crate::i18n::SeoPage {
-                    locale,
-                    path: &path,
-                    search: &ctx.url.search,
-                    origin: (!prerender).then_some(origin.as_str()),
-                    protocol: &ctx.url.protocol,
-                },
-                canonical,
-            );
+            if status < 400 {
+                let prefixed = matches!(
+                    o.routing,
+                    crate::spec::I18nRouting::Prefix | crate::spec::I18nRouting::PrefixExceptSource
+                );
+                let path =
+                    if prefixed { crate::i18n::split_prefix(o, &ctx.url.pathname).1 } else { ctx.url.pathname.clone() };
+                let origin = ctx.url.origin();
+                let canonical = head.links.iter().any(|l| l.iter().any(|(k, v)| k == "rel" && v == "canonical"));
+                x.seo = i18n.seo_tags(
+                    &crate::i18n::SeoPage {
+                        locale,
+                        path: &path,
+                        search: &ctx.url.search,
+                        origin: (!prerender).then_some(origin.as_str()),
+                        protocol: &ctx.url.protocol,
+                    },
+                    canonical,
+                );
+            }
             if prerender && let Some(s) = &o.script {
                 x.scripts = format!("<script>{s}</script>");
             }

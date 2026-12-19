@@ -7,8 +7,8 @@
 import { I18N_KEY, SWAP_KEY } from '#config/keys'
 import { escapeMessage } from '#config/text'
 import { currentScope, Signal } from '#core'
-import type { I18nCookie, I18nRouting } from '#spec'
-import { type LinkOptions, localizeHref, splitPrefix } from './link.ts'
+import type { I18nCookie, I18nPage, I18nRouting } from '#spec'
+import { type LinkOptions, localizeHref, pagePolicy, splitPrefix } from './link.ts'
 import { parts, plain, pluralCategories, pluralCategory, type Tag } from './message.ts'
 
 export type { Tag } from './message.ts'
@@ -26,6 +26,7 @@ export interface LocaleInfo {
 export interface I18nConfig {
   source: string
   locales: LocaleInfo[]
+  pages?: I18nPage[]
   routing: I18nRouting
   domains: Record<string, string>
   queryParam: string
@@ -53,6 +54,7 @@ export interface I18nState {
 /** Key of the request's `I18nState` in the render scope. */
 export { I18N_KEY }
 
+declare const __FYRQO_I18N_PAGES__: boolean
 declare const __FYRQO_I18N__: I18nConfig | undefined
 // Read once (a `typeof` check would repeat the defined object): undefined outside a translated build.
 const config: I18nConfig | undefined = (() => {
@@ -240,6 +242,9 @@ export function navigateLocale(code: string): Promise<void> {
 
 async function changeLocale(code: string, remember: boolean) {
   if (!browser || !config || !links || !codes.includes(code)) return
+  if (typeof __FYRQO_I18N_PAGES__ === 'undefined' || __FYRQO_I18N_PAGES__) {
+    if (config.pages && !localesFor(location.pathname).some((l) => l.code === code)) return
+  }
   if (remember) writePreference(code)
   if (code === locale()) return
   return (await import('./swap.ts')).switchLocale(config, links, code, locale())
@@ -254,6 +259,13 @@ export function localeRoute(href: string): { id: string; path: string } {
   if (o?.routing === 'query' && url.searchParams.has(o.queryParam))
     url.searchParams.delete(o.queryParam)
   return { id: path.replace(/\/+$/, '') || '/', path: path + url.search + url.hash }
+}
+
+/** Languages published for this path, in configuration order. Accepts a localized URL too. */
+export function localesFor(href: string): readonly LocaleInfo[] {
+  const o = server()?.links ?? links
+  const only = o?.pages && pagePolicy(o, localeRoute(href).id)?.locales
+  return only ? locales.filter((l) => only.includes(l.code)) : locales
 }
 
 /** Locale to pass to Intl formatters with the current language's optional override. */

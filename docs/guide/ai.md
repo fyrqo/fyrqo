@@ -26,6 +26,8 @@ Use `--all` to select every app. Use `--parallel=2` only when the host has suffi
 For [localized apps](/docs/i18n), use `bunx fyrqo i18n status --service web --json`,
 `bunx fyrqo i18n inspect "Save" --service web` and `bunx fyrqo i18n check --service web --ci --no-ai --no-fuzzy`.
 These commands leave catalogs unchanged. Render an actual page in each target language.
+Use `localesFor(path)` from `fyrqo/i18n` for a page's language menu. Read the first matching
+`i18n.pages` rule before changing which languages ship. For one page, `fyrqo i18n extract --route /about --locale fr --json` updates its French messages while keeping other entries.
 Keep provider credentials out of source and browser code. Drafting requires an explicit decision
 about which text may leave the project. Keep human review separate from translation generation.
 

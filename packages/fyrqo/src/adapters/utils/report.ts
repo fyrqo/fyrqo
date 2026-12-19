@@ -42,7 +42,11 @@ export async function renderNativeFiles(
 }
 
 /** Record robots exclusions while rendering. No second file pass or extra parsing on ordinary sites. */
-export function indexingReport(i: I18nOptions | undefined, base?: RenderReport) {
+export function indexingReport(
+  i: I18nOptions | undefined,
+  base?: RenderReport,
+  warn?: (message: string) => void,
+) {
   const excluded = new Set<string>()
   if (!i?.site || i.routing === 'none') return { report: base, excluded }
   const decoder = new TextDecoder()
@@ -54,16 +58,40 @@ export function indexingReport(i: I18nOptions | undefined, base?: RenderReport) 
       const html = typeof body === 'string' ? body : decoder.decode(body)
       const end = html.indexOf('</head>')
       const head = end < 0 ? html : html.slice(0, end)
-      if (!/\b(?:noindex|none)\b/i.test(head)) return
+      if (path === '404.html' || !/\b(?:noindex|none|canonical|og:url)\b/i.test(head)) return
+      const expected = new URL(path, i.site)
+      const check = (kind: string, text: string | null) => {
+        if (!warn || !text) return
+        const actual = URL.parse(text, expected)
+        if (
+          actual &&
+          actual.origin === expected.origin &&
+          actual.pathname.replace(/\/+$/, '') === expected.pathname.replace(/\/+$/, '') &&
+          (i.routing !== 'query' ||
+            actual.searchParams.get(i.queryParam) === expected.searchParams.get(i.queryParam))
+        )
+          return
+        warn(
+          `[fyrqo] i18n: ${kind} differs from the published URL for ${expected.pathname}. Check shared page metadata.`,
+        )
+      }
       new HTMLRewriter()
+        .on('link', {
+          element(el) {
+            if (el.getAttribute('rel')?.toLowerCase() === 'canonical')
+              check('canonical', el.getAttribute('href'))
+          },
+        })
         .on('meta', {
           element(el) {
+            if (el.getAttribute('property')?.toLowerCase() === 'og:url')
+              check('og:url', el.getAttribute('content'))
             if (
               el.getAttribute('name')?.toLowerCase() !== 'robots' ||
               !/(?:^|[\s,])(?:noindex|none)(?:$|[\s,])/i.test(el.getAttribute('content') ?? '')
             )
               return
-            const loc = resolveLocale(i, { url: new URL(path, 'https://build.invalid').href })
+            const loc = resolveLocale(i, { url: expected.href })
             excluded.add(indexKey(loc.locale, loc.path))
           },
         })

@@ -81,9 +81,13 @@ export function seoTags(
     if (!hasCanonical) h += `<link rel="canonical" href="${escapeHtml(own.href)}">`
     h += `<meta property="og:locale" content="${escapeHtml(own.og)}">`
   }
-  for (const l of alternatives)
-    if (l.code !== page.locale)
-      h += `<meta property="og:locale:alternate" content="${escapeHtml(l.og)}">`
+  const seen = new Set([own?.og.toLowerCase()])
+  for (const l of alternatives) {
+    const key = l.og.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    h += `<meta property="og:locale:alternate" content="${escapeHtml(l.og)}">`
+  }
   return h
 }
 
