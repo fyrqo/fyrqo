@@ -1044,13 +1044,17 @@
       "rfc": "0032",
       "id": "island-lifecycle",
       "feature": "Observe waiting, loading, ready and error states without starting an import",
-      "status": "todo"
+      "status": "done",
+      "commit": "080115af",
+      "date": "2026-12-19"
     },
     {
       "rfc": "0033",
       "id": "layout-css",
       "feature": "Reuse nested layout stylesheets with `css.split` set to `layout` on both runtimes",
-      "status": "todo"
+      "status": "done",
+      "commit": "080115af",
+      "date": "2026-12-19"
     }
   ]
 }

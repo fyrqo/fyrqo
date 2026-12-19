@@ -36,6 +36,23 @@ For [services](/docs/services), `routes` lists the service name on each route an
 service's include and exclude lists. `check` visits every service. Pass the `service` name to
 `size` or `create_route` to select the right build or routes directory.
 
+## Check loading before changing an app
+
+Run `bunx fyrqo build --report files` and find the page in `.fyrqo/loading.json`.
+Check its initial, deferred and dynamic imports, then confirm the requests in a cold browser
+session. The [page budget example](/docs/cli#checking-individual-pages-in-ci) checks those
+groups separately.
+
+- For an expensive import that must wait for a click or key press, keep the native control
+  usable and [load the feature on activation](/docs/islands#load-only-after-activation).
+  Test the first action with a slow connection and a failed import.
+- If the shell shows progress or recovery UI, enable `app.islands.lifecycle`. Read
+  `data-fyrqo-state` on the host for its current state and listen for
+  [`fyrqo:island-state`](/docs/islands#observe-an-island-before-it-mounts) for updates.
+- If sibling pages repeat layout CSS, compare [`css.split: 'layout'`](/docs/styling#reusing-layout-styles)
+  with the existing setting. Check stylesheet order and bytes on a direct visit, navigation
+  between siblings, and Back. A shared layout can save repeat transfers and add a cold request.
+
 ## Build a screen with Prismora
 
 Start with a plain Fyrqo app for a generated theme. The separate `--with prismora` option

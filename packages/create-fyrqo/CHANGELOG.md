@@ -4,8 +4,8 @@
 
 ### Patch Changes
 
-- dc69f0c: Keep endpoints such as `/api/v1/status` when a build includes `/api/*/status`. The route report, generated service types and both runtime builds now account for literal, optional and rest segments when applying wildcard filters. Selecting a specific URL on a dynamic page keeps HTML errors available on both servers. A trailing `/**` covers descendants even with `exact: true`. Single-segment wildcards now require a nonempty segment on both runtimes, including for the root path. The starter uses the same rule when it decides which examples to generate.
-- 080115a: The optional Prismora setup uses the 0.13 line for new dependencies and preserves existing pins. `fyrqo add prismora` recognizes a theme or foundation imported directly in app CSS or the root layout. It can remove the redundant default palette from unchanged starter CSS after theme generation. Local CSS imports after layer order declarations now bundle in order, including nested sheets and unquoted local URLs.
+- dc69f0c: The starter checks route filters with the same rules as Fyrqo. A star inside a longer path needs a nonempty segment. For example, `/api/*` matches the sample endpoint `/api/hello` and leaves out `/api`.
+- 080115a: New projects use Fyrqo `^0.19.0`. Choose `--with prismora` for the default palette and `@prismora/elements` `^0.13.0`. If you generate a complete theme later, `fyrqo add prismora --dry-run` shows how to remove the extra palette from an unchanged starter.
 
 ## 0.11.0
 
