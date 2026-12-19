@@ -14,7 +14,7 @@ import { OG_DIR, OG_HEIGHT, OG_TEMPLATE, OG_WIDTH } from '#config/defaults-media
 import { missingPackages } from '#config/packages'
 import { escapeHtml } from '#config/text'
 import { fileFor } from '#router'
-import { loadResvg } from './icons.ts'
+import { loadResvg, renderPng } from './icons.ts'
 import { requirePackages, resolveFrom } from './packages.ts'
 import { areaSpecifier } from './resolve.ts'
 
@@ -420,7 +420,7 @@ export async function generatePreviews(opts: {
     if (!existsSync(cached)) {
       const markup = String(render(card))
       const svg = await satori(toNodes(markup), { width, height, fonts })
-      const png = new resvg.Resvg(svg, { fitTo: { mode: 'original' } }).render().asPng()
+      const png = renderPng(new resvg.Resvg(svg, { fitTo: { mode: 'original' } }))
       writeFileSync(cached, png)
       drawn++
     }

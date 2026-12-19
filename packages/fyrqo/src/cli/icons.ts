@@ -96,7 +96,7 @@ export interface Resvg {
   ) => {
     readonly width: number
     readonly height: number
-    render(): { asPng(): Uint8Array }
+    render(): { asPng(): Uint8Array; free(): void }
     free(): void
   }
 }
@@ -126,6 +126,20 @@ export async function loadResvg(root: string, feature: 'icons' | 'og'): Promise<
   return resvg
 }
 
+/** Release both WASM allocations per PNG, even when rendering or encoding fails. */
+export function renderPng(renderer: InstanceType<Resvg['Resvg']>): Uint8Array {
+  try {
+    const image = renderer.render()
+    try {
+      return image.asPng()
+    } finally {
+      image.free()
+    }
+  } finally {
+    renderer.free()
+  }
+}
+
 /** A function that draws the source to fit inside a `box × box` square, keeping its proportions. */
 async function source(icon: ResolvedIcon, root: string): Promise<Draw> {
   if (!existsSync(icon.src)) throw new Error(`icon: ${icon.src} not found`)
@@ -141,9 +155,7 @@ async function source(icon: ResolvedIcon, root: string): Promise<Draw> {
       const r = new Resvg(svg, {
         fitTo: w >= h ? { mode: 'width', value: w } : { mode: 'height', value: h },
       })
-      const png = r.render().asPng()
-      r.free()
-      return decodePng(png)
+      return decodePng(renderPng(r))
     }
   }
   if (ext === '.png') {
