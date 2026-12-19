@@ -1,5 +1,20 @@
 # fyrqo
 
+## 0.19.0
+
+### Minor Changes
+
+- 080115a: Set `app.islands.lifecycle: true` for a typed `fyrqo:island-state` event and `data-fyrqo-state` snapshot as each island waits, loads, mounts or fails. The default loader omits reporting. Reconnecting an island discards stale work from its previous connection.
+  
+  Choose `css.split: 'layout'` to reuse layout styles across pages with different CSS. Both runtimes apply shared, layout and leaf sheets in order. This mode defaults to `css.shared: 1`. Existing boolean settings keep their behavior. The detailed build report lists the emitted stylesheets and the CSS budget includes every sheet on a route. Client navigation discards superseded styles and waits for links with the correct media and integrity attributes.
+
+### Patch Changes
+
+- db8aaea: Keep the older browser targets for `css.transpile` on Bun 1.5. Use a fallback declaration for properties such as `light-dark()` that the bundler can leave intact. Reduce repeated work in DOM bindings, route stylesheet loading and request authentication. Restore a saved preference without writing it back and handle a cleared preference record.
+- dc69f0c: Keep endpoints such as `/api/v1/status` when a build includes `/api/*/status`. The route report, generated service types and both runtime builds now account for literal, optional and rest segments when applying wildcard filters. Selecting a specific URL on a dynamic page keeps HTML errors available on both servers. A trailing `/**` covers descendants even with `exact: true`. Single-segment wildcards now require a nonempty segment on both runtimes, including for the root path. The starter uses the same rule when it decides which examples to generate.
+- 2b3115b: Keep browser entry points in a stable order when island source files finish loading at different times. This avoids needless changes to shared chunk names and the client navigation build ID.
+- 080115a: The optional Prismora setup uses the 0.13 line for new dependencies and preserves existing pins. `fyrqo add prismora` recognizes a theme or foundation imported directly in app CSS or the root layout. It can remove the redundant default palette from unchanged starter CSS after theme generation. Local CSS imports after layer order declarations now bundle in order, including nested sheets and unquoted local URLs.
+
 ## 0.18.0
 
 ### Minor Changes

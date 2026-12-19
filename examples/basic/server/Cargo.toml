@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 # Without the built-in plugins' features: `fyrqo build` turns on those the app lists (RFC 0031).
-fyrqo = { version = "0.18", default-features = false }
+fyrqo = { version = "0.19", default-features = false }
 serde = { version = "1", features = ["derive"] }
 
 [workspace]
