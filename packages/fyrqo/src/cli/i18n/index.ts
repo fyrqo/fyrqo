@@ -13,7 +13,7 @@ import { matchRange } from '#i18n/resolve'
 import { type ScanResult, scanRoutes } from '#router/scan'
 import type { I18nOptions } from '#spec'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
-import { componentAttributes, contentMessages } from './content.ts'
+import { componentAttributes, contentMessages, pathMatcher, sourceLanguage } from './content.ts'
 import { localeInfo, scriptHints } from './locale-info.ts'
 import { pluralRule } from './plural.ts'
 import {
@@ -56,8 +56,8 @@ export function localizeOptions(
   attributes = extraction?.attributes ?? componentAttributes(config.root, i18n.manifests),
 ): (file: string) => LocalizeOptions | undefined {
   const imports = new Map<string, Map<string, string> | undefined>()
-  const scripts = i18n.scripts.map((g) => new Bun.Glob(g))
-  const langs = Object.entries(i18n.sourceByPath).map(([g, l]) => [new Bun.Glob(g), l] as const)
+  const scripts = i18n.scripts.map(pathMatcher)
+  const language = sourceLanguage(i18n)
   return (file) => {
     if (
       relative(config.srcDir, file).startsWith('..') ||
@@ -66,9 +66,9 @@ export function localizeOptions(
     )
       return undefined
     const rel = relative(config.root, file).split('\\').join('/')
-    const declared = scripts.some((g) => g.match(rel))
+    const declared = scripts.some((test) => test(rel))
     if (!declared && !/\.[jt]sx$/.test(file)) return undefined
-    const lang = langs.find(([g]) => g.match(rel))?.[1]
+    const lang = language(rel)
     return {
       ...(extraction ? { id: (key: string) => extraction.ids.get(key) } : {}),
       ...(extraction?.deferred.size
@@ -126,10 +126,10 @@ export async function pages(
       routes: config.backend.routes,
       apiBase: config.api.base,
     }))
-  const match = filter && new Bun.Glob(filter)
+  const match = filter && pathMatcher(filter)
   const files = new Map<string, string[]>()
   for (const route of routes) {
-    if (!route.page || (match && route.id !== filter && !match.match(route.pattern))) continue
+    if (!route.page || (match && route.id !== filter && !match(route.pattern))) continue
     for (const entry of [
       route.page,
       ...route.layouts,

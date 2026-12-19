@@ -12,6 +12,23 @@ import { within } from '../services.ts'
 type Rule = ResolvedI18n['content'][number]
 type Field = ReturnType<NonNullable<Rule['extract']>>[number]
 
+/**
+ * Bind each configured pattern once. Paths such as `[slug]` are literal inputs,
+ * including when they came from a CLI root or an external content directory.
+ */
+export function pathMatcher(pattern: string): (path: string) => boolean {
+  const glob = new Bun.Glob(pattern)
+  return glob.match.bind(glob)
+}
+
+export function sourceLanguage(i18n: ResolvedI18n) {
+  const rules = Object.entries(i18n.sourceByPath).map(([pattern, locale]) => ({
+    test: pathMatcher(pattern),
+    locale,
+  }))
+  return (file: string) => rules.find((rule) => rule.test(file))?.locale
+}
+
 const records = (values: unknown) => (Array.isArray(values) ? values.filter(isRecord) : [])
 const protectedAttribute =
   /^(?:on.*|data-.*|id|class|style|slot|part|role|type|lang|dir|name|for|value|src|srcset|href|url|action|form|key|path|pattern|autocomplete|aria-(?:controls|owns|describedby|labelledby))$/i
@@ -126,6 +143,7 @@ export function* contentMessages(
   config: ResolvedConfig,
   i18n: ResolvedI18n,
 ): Generator<{ file: string; message: ExtractedMessage }> {
+  const language = sourceLanguage(i18n)
   for (const rule of i18n.content) {
     if (
       !rule.include ||
@@ -153,9 +171,7 @@ export function* contentMessages(
         continue
       try {
         const source = readFileSync(absolute, 'utf8')
-        const lang = Object.entries(i18n.sourceByPath).find(([glob]) =>
-          new Bun.Glob(glob).match(file),
-        )?.[1]
+        const lang = language(file)
         let seen = false
         for (const f of document(file, rule, source)) {
           if (!rule.fields.includes(f.field)) continue

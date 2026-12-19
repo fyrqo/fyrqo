@@ -5,6 +5,7 @@ import * as d from '#config/defaults-i18n'
 import { isRecord } from '#config/guards'
 import type { TranslationBatch, TranslationRequest } from '#i18n'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
+import { pathMatcher } from './content.ts'
 import {
   type AppMessage,
   brokenTranslation,
@@ -340,14 +341,14 @@ export async function drafts(
   }
   if (i18n.authored.includes(locale)) throw new Error(`${locale} is an authored locale`)
   const from = i18n.from[locale] ?? i18n.source
-  const allow = ai?.include?.map((g) => new Bun.Glob(g)) ?? []
+  const allow = ai?.include?.map(pathMatcher) ?? []
   const pulling = args[0] === 'pull' || args[0] === 'import'
   const eligible = all.filter(
     (i) =>
       candidate(i.entry, i.previous) &&
       (pulling ||
         (i.message.references.length > 0 &&
-          i.message.references.every((r) => allow.some((g) => g.match(r.replace(/:\d+$/, '')))))),
+          i.message.references.every((r) => allow.some((test) => test(r.replace(/:\d+$/, '')))))),
   )
   if (!pulling && !allow.length)
     throw new Error('Set i18n.ai.include to the approved source globs before translating')

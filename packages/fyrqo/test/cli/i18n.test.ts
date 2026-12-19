@@ -754,3 +754,19 @@ test('fallback plural categories follow the target and script variants need expl
     ],
   ).toBe('Añadir uno')
 })
+
+test('globs only interpret configured patterns and keep path punctuation literal', async () => {
+  const { config, root } = app({
+    scripts: ['src/components/*.ts'],
+    sourceByPath: { 'src/components/*.ts': 'es' },
+  })
+  const { i18n } = config
+  if (!i18n) throw new Error('expected i18n')
+  writeFileSync(
+    join(root, 'src/components/[id]+(.ts'),
+    "export const note = /* @i18n */ 'Buenas tardes'",
+  )
+  const m = extract(config, i18n).messages.find((m) => m.msgid === 'Buenas tardes')
+  expect(m?.lang).toBe('es')
+  expect(m?.references).toEqual(['src/components/[id]+(.ts:1'])
+})
