@@ -151,6 +151,9 @@ An island that leaves the document drops its pending interactions. If it returns
 mount owns its events. A late result or error from the previous load is ignored. Moving the same
 element within a turn keeps its mount.
 
+Enable [island lifecycle events](/docs/islands#observe-an-island-before-it-mounts) to observe
+loading and show a recovery message. The optional `error` state precedes the error event below.
+
 If an island's code fails to download or throws while mounting, its server-rendered HTML **stays on the page**, links and forms inside it keep working natively, and a `fyrqo:island-error` event bubbles from the island:
 
 ```ts

@@ -1,0 +1,281 @@
+/** Real production loader and router for RFCs 0032 and 0033, including native fallbacks. */
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { type Browser, chromium, type Page } from 'playwright-core'
+import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
+import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
+import { buildApp, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
+
+const projectsUnderTest = projects()
+let server: ReturnType<typeof Bun.serve> | undefined
+let browser: Browser
+const section = 'src/routes/(section)'
+const fixture = {
+  'fyrqo.config.ts': `import {securityHeaders} from ${JSON.stringify(Bun.resolveSync('../packages/fyrqo/src/cli/builtin-plugins.ts', import.meta.dir))}
+  export default {
+    app: { islands: {lifecycle:true,idleTimeout:250}, navigation: {prefetch:'none',viewTransition:false} },
+    css: {split:'layout'},inlineCssLimit:0, plugins:[securityHeaders({sri:true})]
+  }`,
+  'src/app.css': 'h1{color:blue}',
+  'src/routes/+page.tsx': `export default function Home() {return <main><h1>Home</h1><a href="/one">Enter</a></main>}`,
+  'src/components/Action.tsx': `export function Action({name}){
+    if(name==='broken' && typeof window!=='undefined') throw new Error('mount failed')
+    return <button id={name} onClick={(event) => {
+      const host=event.target.closest('fyrqo-island')
+      host.dataset.clicks=(host.dataset.clicks || '') + host.dataset.fyrqoState
+    }}>Run</button>
+  }`,
+  'src/components/Search.tsx': `export function Search(){
+    return <form id="search" data-reload="" onSubmit={event=>{
+      event.preventDefault()
+      const host=event.target.closest('fyrqo-island')
+      host.dataset.submission=host.dataset.fyrqoState+' '+event.target.querySelector('input').value
+    }}><input id="query" onKeyDown={event=>{
+      event.target.dataset.key=event.key
+    }}/></form>
+  }`,
+  'src/routes/form/+page.tsx': `import {Search} from '../../components/Search.tsx'
+    export default function Form(){return <Search client:interaction/>}`,
+  [`${section}/+layout.tsx`]: `import './group.css'
+    export default function Layout({children}){return <main>{children}<a href="/">Home</a></main>}`,
+  [`${section}/group.css`]: 'h1{color:green;border-top:2px solid}',
+  [`${section}/one/+page.tsx`]: `import './one.css'
+    import {Action} from '../../../components/Action.tsx'
+    export default function One(){return <>
+      <h1>One</h1><a href="/two">Next</a>
+      <Action name="click" client:interaction/><Action name="early" client:load/>
+      <Action name="later" client:idle/><Action name="seen" client:visible/>
+      <Action name="broken" client:interaction/>
+    </>}`,
+  [`${section}/one/one.css`]: 'h1{color:red}',
+  [`${section}/two/+page.tsx`]: `import './two.css'
+    export default function Two(){return <><h1>Two</h1><a href="/one">First</a></>}`,
+  [`${section}/two/two.css`]: 'h1{color:purple}',
+  'src/routes/client/+page.tsx': `export const ssr=false
+    export default function Client(){return <p>Rendered</p>}`,
+}
+
+beforeAll(async () => {
+  const result = await buildApp(projectsUnderTest.create(fixture))
+  const app: { handler: (request: Request) => Promise<Response> } = await import(result.serverEntry)
+  const files = { dir: result.clientDir, headers: result.headers }
+  server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(request) {
+      return (await serveStatic(request, files, bunFiles)) ?? app.handler(request)
+    },
+  })
+  browser = await chromium.launch({
+    executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
+  })
+}, 90000)
+afterAll(async () => {
+  await browser?.close()
+  server?.stop(true)
+  projectsUnderTest.remove()
+})
+
+async function observing(): Promise<Page> {
+  const page = await browser.newPage({ baseURL: `http://127.0.0.1:${server?.port}` })
+  page.setDefaultTimeout(5000)
+  await page.addInitScript(() => {
+    document.addEventListener('fyrqo:island-state', (event) => {
+      const host = event.target
+      if (!(host instanceof HTMLElement)) return
+      const state = event.detail.state
+      const valid =
+        host.dataset.fyrqoState === state &&
+        Object.keys(event.detail).join() === 'state' &&
+        !event.cancelable
+      host.dataset.events = [host.dataset.events, valid ? state : 'invalid'].filter(Boolean).join()
+      if (state === 'loading' && host.querySelector('#click'))
+        host.dispatchEvent(new Event('focusin', { bubbles: true }))
+    })
+    document.addEventListener('fyrqo:island-error', (event) => {
+      if (event instanceof CustomEvent && event.target instanceof HTMLElement)
+        event.target.dataset.failed = event.detail instanceof Error ? event.detail.message : 'error'
+    })
+  })
+  return page
+}
+
+test('connection state precedes each event and ready precedes replay, including reentrant intent', async () => {
+  const page = await observing()
+  try {
+    await page.goto('/one')
+    for (const name of ['early', 'later', 'seen']) {
+      await page.waitForSelector(`fyrqo-island[data-events="waiting,loading,ready"] #${name}`)
+    }
+    const click = page.locator('fyrqo-island:has(#click)')
+    expect(await click.getAttribute('data-events')).toBe('waiting')
+    await page.evaluate(() => document.getElementById('click')?.click())
+    await page.waitForSelector('fyrqo-island[data-clicks="ready"] #click')
+    expect(await click.getAttribute('data-events')).toBe('waiting,loading,ready')
+    const result = await click.evaluate(async (host) => {
+      document.body.append(host)
+      await Promise.resolve()
+      const moved = host.getAttribute('data-events')
+      host.remove()
+      await Promise.resolve()
+      const cleared = host.hasAttribute('data-fyrqo-state')
+      document.body.append(host)
+      return { moved, cleared, state: host.getAttribute('data-fyrqo-state') }
+    })
+    expect(result).toEqual({ moved: 'waiting,loading,ready', cleared: false, state: 'waiting' })
+    await page.goto('/client')
+    await page.waitForSelector('fyrqo-island[data-events="waiting,loading,ready"] p')
+  } finally {
+    await page.close()
+  }
+}, 20000)
+
+test('the first key and submit share one load, preserving the input and replay order', async () => {
+  const page = await observing()
+  try {
+    await page.goto('/form')
+    const intercepted = await page.evaluate(() => {
+      const input = document.querySelector('input')
+      if (!input?.form) throw new Error('a form must be available before hydration')
+      input.value = 'hello'
+      const key = input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      )
+      const submit = input.form.dispatchEvent(
+        new SubmitEvent('submit', { bubbles: true, cancelable: true }),
+      )
+      return [key, submit]
+    })
+    expect(intercepted).toEqual([false, false])
+    await page.waitForSelector(
+      'fyrqo-island[data-submission="ready hello"] input[data-key="Enter"]',
+    )
+    expect(await page.locator('fyrqo-island').getAttribute('data-events')).toBe(
+      'waiting,loading,ready',
+    )
+  } finally {
+    await page.close()
+  }
+}, 15000)
+
+test('bad props and locale failures both leave the server form usable', async () => {
+  const page = await observing()
+  try {
+    await page.route('**/missing-locale.js', (route) => route.abort())
+    for (const { name, value } of [
+      { name: 'data-p', value: '{' },
+      { name: 'data-l', value: '/missing-locale.js' },
+    ]) {
+      await page.goto('/form')
+      await page.locator('fyrqo-island').evaluate(
+        (host, args) => {
+          host.setAttribute(args.name, args.value)
+          host.dispatchEvent(new Event('pointerover', { bubbles: true }))
+        },
+        { name, value },
+      )
+      await page.waitForSelector(
+        'fyrqo-island[data-events="waiting,loading,error"][data-failed] input',
+      )
+      expect(
+        await page.evaluate(() =>
+          document
+            .querySelector('form')
+            ?.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })),
+        ),
+      ).toBe(true)
+    }
+  } finally {
+    await page.close()
+  }
+}, 15000)
+
+test('a failed mount emits the original error once, then releases the native control', async () => {
+  const page = await observing()
+  try {
+    await page.goto('/one')
+    await page.evaluate(() => document.getElementById('broken')?.click())
+    await page.waitForSelector('fyrqo-island[data-failed="mount failed"] #broken')
+    expect(
+      await page.evaluate(() =>
+        document
+          .getElementById('broken')
+          ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })),
+      ),
+    ).toBe(true)
+    expect(await page.locator('fyrqo-island:has(#broken)').getAttribute('data-events')).toBe(
+      'waiting,loading,error',
+    )
+  } finally {
+    await page.close()
+  }
+}, 15000)
+
+test('a later import failure releases the HTML without replay or a leaked URL in state detail', async () => {
+  const page = await observing()
+  try {
+    await page.route('**/unavailable.js', (route) => route.abort())
+    await page.goto('/one')
+    await page.evaluate(() => {
+      const host = document.getElementById('click')?.closest('fyrqo-island')
+      host?.setAttribute('data-c', '/unavailable.js')
+      document.getElementById('click')?.click()
+    })
+    await page.waitForSelector(
+      'fyrqo-island[data-events="waiting,loading,error"][data-failed] #click',
+    )
+    expect(await page.locator('fyrqo-island:has(#click)').getAttribute('data-clicks')).toBeNull()
+  } finally {
+    await page.close()
+  }
+}, 15000)
+
+test('soft navigation and history keep shared links and reconcile the ordered destination styles', async () => {
+  const page = await observing()
+  try {
+    const styles: string[] = []
+    page.on('request', (req) => {
+      if (req.resourceType() === 'stylesheet') styles.push(req.url())
+    })
+    await page.goto('/')
+    await page.evaluate(() => {
+      window.name = 'same document'
+    })
+    expect(styles).toHaveLength(1)
+    const verify = async (title: string, color: string, count: number) => {
+      await page.waitForFunction(
+        (value) => document.querySelector('h1')?.textContent === value,
+        title,
+      )
+      const actual = await page.locator('h1').evaluate((h) => {
+        const style = getComputedStyle(h)
+        return [
+          window.name,
+          style.color,
+          style.borderTopWidth,
+          document.querySelectorAll('link[rel="stylesheet"][integrity]').length,
+        ]
+      })
+      expect(actual).toEqual(['same document', color, count === 1 ? '0px' : '2px', count])
+    }
+    await page.click('a[href="/one"]')
+    await verify('One', 'rgb(255, 0, 0)', 3)
+    await page.waitForSelector('fyrqo-island[data-events="waiting,loading,ready"] #early')
+    const group = await page.locator('link[rel="stylesheet"]').nth(1).elementHandle()
+    await page.click('a[href="/two"]')
+    await verify('Two', 'rgb(128, 0, 128)', 3)
+    expect(
+      await group.evaluate(
+        (link) => link === document.querySelectorAll('link[rel="stylesheet"]')[1],
+      ),
+    ).toBe(true)
+    expect(styles).toHaveLength(4)
+    await page.goBack()
+    await verify('One', 'rgb(255, 0, 0)', 3)
+    await page.goForward()
+    await verify('Two', 'rgb(128, 0, 128)', 3)
+    await page.click('a[href="/"]')
+    await verify('Home', 'rgb(0, 0, 255)', 1)
+  } finally {
+    await page.close()
+  }
+}, 25000)

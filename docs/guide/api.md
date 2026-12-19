@@ -362,6 +362,7 @@ function useContext<T>(ctx: Context<T>): T
 | `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together. |
 | `HrefArgs` | `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`. |
 | `HrefOptions` | The query string and fragment of a link. |
+| `IslandState` | The current state of one connected island when `app.islands.lifecycle` is enabled. |
 | `KeyedForProps` | `For` with a `key`. |
 | `LayoutId` | Ids of layouts (`+layout` files). |
 | `LayoutProps` | Props of a layout. |
@@ -562,6 +563,14 @@ The query string and fragment of a link.
 | --- | --- | --- |
 | `search?` | `SearchInput<R>` | Query parameters; arrays repeat the key, `undefined` and `null` are left out. |
 | `hash?` | `string` | The fragment, without `#`. |
+
+#### `IslandState`
+
+The current state of one connected island when `app.islands.lifecycle` is enabled.
+
+```ts
+type IslandState = 'waiting' | 'loading' | 'ready' | 'error'
+```
 
 #### `KeyedForProps`
 
@@ -3293,7 +3302,7 @@ What `types` and `devPlatform` receive.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `clientJs?` | `number` | Max brotli-compressed KB for all emitted client JS together, including lazy chunks. |
-| `css?` | `number` | Max brotli-compressed KB for the CSS one page loads (with `css.split`: the shared sheet and the largest route sheet). |
+| `css?` | `number` | Max brotli-compressed KB for the CSS one page loads (with `css.split`: the shared sheet plus the largest total for one route). |
 
 #### `ClientConfig`
 
@@ -3318,8 +3327,8 @@ How `fyrqo build` writes the stylesheets (the dev server always writes one, unmi
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `split?` | `boolean` | `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route, so a page loads only the CSS its layouts, page and components import (RFC 0009). |
-| `shared?` | `number` | With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout and of the boundary pages always do. Default `0.5`; `1`: only those; `0`: every file. |
+| `split?` | `boolean \| 'layout'` | `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route (RFC 0009). `'layout'` also reuses ordered layout styles across pages with different CSS (RFC 0033). |
+| `shared?` | `number` | With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout and of the boundary pages always do. The default is `0.5` for `true` and `1` for `'layout'`. Set `0` to share every file. |
 | `warnConflicts?` | `boolean` | With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. |
 | `transpile?` | `boolean` | Ask Bun to target Chrome 80 and Safari 14. Support varies by CSS feature. Default `false` keeps modern syntax. |
 | `minify?` | `boolean` | Drop comments and spare whitespace from production stylesheets. Default `true`. |
@@ -3376,7 +3385,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `assetsPrefix?` | `string` | URL prefix of the files the build writes: island code, CSS, fonts and images from CSS, encoded images (`img/`) and catalog chunks (`i18n/`). Also their folder in the client output. Starts and ends with `/`. Default `/_fyrqo/`. Hosts cache everything under it for good (`server.static.immutablePrefix` follows it). |
 | `workDir?` | `string` | Fyrqo's work folder, relative to the root: generated types (`types/`), generated Rust, caches and the dev server's files. Default `.fyrqo`. Your tsconfig's `include` and `.gitignore` name it too. |
 | `inlineCssLimit?` | `number` | Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. |
-| `cssAssetInlineLimit?` | `number` | Fonts and images referenced from CSS under this many bytes stay inline as data URLs. |
+| `cssAssetInlineLimit?` | `number` | Fonts and raster images under this many bytes stay inline in CSS. SVG data URLs always stay inline. |
 | `fontPreloads?` | `number` | Latin font files preloaded from CSS. |
 | `css?` | `CssOptions` | How `fyrqo build` writes the stylesheets: one for the app or one per route, as written or lowered, minified. |
 | `budgets?` | `Budgets` | Size budgets enforced by `fyrqo build`. |

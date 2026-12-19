@@ -125,7 +125,7 @@ pub struct AppOptions {
     /// The response cache of routes with `revalidate`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<CacheOptions>,
-    /// Islands: the size of props that gets a warning in dev.
+    /// Island loading, lifecycle reporting and development warnings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub islands: Option<IslandOptions>,
     /// Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time.
@@ -747,9 +747,12 @@ pub struct InventoryScript {
     pub why: Option<String>,
 }
 
-/// Islands: the size of props that gets a warning in dev.
+/// Island loading, lifecycle reporting and development warnings.
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct IslandOptions {
+    /// Expose `data-fyrqo-state` and bubbling `fyrqo:island-state` events on each island host. Read by the build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<bool>,
     /// Bytes of an island's props, as JSON, past which the dev server warns: they are in the HTML of every page that renders the island. `0`: never. Default 16 384.
     #[serde(rename = "propsWarn", default, skip_serializing_if = "Option::is_none")]
     pub props_warn: Option<u64>,
@@ -1069,11 +1072,14 @@ pub struct RevalidateDefaults {
     pub stale: Option<Toggle<u64>>,
 }
 
-/// A route's own stylesheet (`css.split`), after the shared one.
+/// A route's stylesheets (`css.split`), after the shared one.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct RouteCss {
     pub css: Css,
-    /// Font files its sheet adds to preload, after the shared sheet's.
+    /// Layout sheets in cascade order, after the shared sheet and before `css`.
+    #[serde(default)]
+    pub layouts: Vec<Css>,
+    /// Font files these sheets add to preload, after the shared sheet's.
     #[serde(default)]
     pub fonts: Vec<String>,
 }

@@ -51,7 +51,7 @@ expectTypeOf<FyrqoConfig['serverOnly']>().toEqualTypeOf<ServerOnlyConfig | undef
 expectTypeOf<FyrqoConfig['budgets']>().toEqualTypeOf<Budgets | undefined>()
 expectTypeOf<FyrqoConfig['css']>().toEqualTypeOf<CssOptions | undefined>()
 expectTypeOf<CssOptions>().toEqualTypeOf<{
-  split?: boolean
+  split?: boolean | 'layout'
   shared?: number
   warnConflicts?: boolean
   transpile?: boolean
@@ -61,7 +61,8 @@ expectTypeOf<CssOptions>().toEqualTypeOf<{
 defineConfig({
   css: { split: true, shared: 0.5, warnConflicts: false, transpile: true, minify: false },
 })
-// @ts-expect-error `split` is on or off
+defineConfig({ css: { split: 'layout' }, app: { islands: { lifecycle: true } } })
+// @ts-expect-error only boolean or the layout mode
 defineConfig({ css: { split: 'routes' } })
 
 // Runtime and the backend.

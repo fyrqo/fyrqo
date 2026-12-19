@@ -9,7 +9,7 @@ order: 1
 
 `fyrqo build` reports the Brotli size of each browser JavaScript file. The JavaScript budget counts
 all generated chunks once, including dynamic imports. The CSS budget counts the shared stylesheet plus
-the largest route stylesheet when [CSS splitting](/docs/styling#one-stylesheet-or-one-per-page) is enabled.
+the largest sum of local sheets used by any one route when [CSS splitting](/docs/styling#one-stylesheet-or-one-per-page) is enabled.
 
 ## What one route can load
 
@@ -40,6 +40,7 @@ export default defineConfig({
 | Piece | Brotli | Ships on |
 | --- | --- | --- |
 | Island loader | {{size:loader}} | pages with islands (inlined) |
+| Island loader with [lifecycle events](/docs/islands#observe-an-island-before-it-mounts) | {{size:loader-lifecycle}} | replaces the default loader when `app.islands.lifecycle` is enabled |
 | Runtime (signals + DOM) | {{size:runtime}} | the first island on a page |
 | A counter island | ≈0.2 KB | when it's needed |
 | `defineStore` + persistence | {{size:store}} | pages whose islands use stores |
@@ -61,6 +62,7 @@ The Fyrqo repository checks its own bundles on every pull request (`bun run size
 | --- | --- | --- |
 | Runtime | {{size:runtime}} | {{budget:runtime}} |
 | Island loader | {{size:loader}} | {{budget:loader}} |
+| Island loader with lifecycle events | {{size:loader-lifecycle}} | {{budget:loader-lifecycle}} |
 | Store | {{size:store}} | {{budget:store}} |
 | Store, every export | {{size:store-full}} | {{budget:store-full}} |
 | Client router | {{size:router}} | {{budget:router}} |

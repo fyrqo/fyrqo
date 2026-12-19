@@ -1,5 +1,5 @@
 /**
- * The build's stylesheets: one for the app, or with `css.split` a shared one and one per route (RFC 0009). Each is
+ * The build's stylesheets: one for the app, or with `css.split` a shared sheet followed by a route's sheets (RFCs 0009 and 0033). Each is
  * bundled as written (`bundleCss`) or lowered by Bun (`css.transpile`), its large assets moved out, then inlined
  * when small or written under a hash of its contents.
  */
@@ -11,11 +11,12 @@ import type { ResolvedConfig } from './config.ts'
 import { extractDataUrls, latinFonts } from './css-assets.ts'
 import { bundleCss, type CssBundle, transpileCss } from './css-bundle.ts'
 import { type CssPlan, cssConflicts, selectors } from './css-split.ts'
+import type { CssOutput, LoadingReport } from './loading-report.ts'
 
 /** What the styles step needs from the build. */
 export interface StylesInput {
   /** Optional route report. Use the budget's measurements for inline and linked sheets alike. */
-  brotli?: { shared: number; routes: Record<string, number> }
+  report?: LoadingReport['css']
   measure?: (text: string) => number | Promise<number>
   config: Pick<
     ResolvedConfig,
@@ -38,7 +39,7 @@ export interface StylesInput {
 export interface Styles {
   /** The sheet every page links (the shared one with `css.split`). */
   css?: Css
-  /** With `css.split`: each route's own sheet. */
+  /** With `css.split`: each route's own sheets. */
   routeCss: Record<string, RouteCss>
   /** Fonts to preload with `css`. */
   fonts: string[]
@@ -55,11 +56,78 @@ export interface Styles {
 /** A sheet as the build writes it: inlined or linked, its fonts and its brotli size. */
 interface Sheet {
   css: Css
-  text: string
+  id: string
+  detail?: CssOutput
+  fonts: string[]
   bytes: number
 }
 
 const brotli = (text: string): number => brotliCompressSync(text).byteLength
+
+type Bundle = (files: string[], already: Iterable<string>) => Promise<CssBundle> | CssBundle
+type Emit = (bundle: CssBundle, link?: boolean) => Promise<Sheet | null>
+
+/** A part can be reused only with the same earlier inputs. A preceding @import can own one of its files. */
+interface Part {
+  pending?: CssBundle
+  inputs: string[]
+  localScope: boolean
+  sheet?: Sheet | null
+}
+
+function routeSheets(bundle: Bundle, emit: Emit, shared: string[], link: boolean | undefined) {
+  const parts = new Map<string, Part>()
+  const part = async (
+    files: string[],
+    start: number,
+    end: number,
+    seen: Iterable<string>,
+  ): Promise<Part> => {
+    const key = JSON.stringify([start, files.slice(0, end)])
+    let result = parts.get(key)
+    if (!result) {
+      const pending = await bundle(files.slice(start, end), seen)
+      result = {
+        pending,
+        inputs: pending.inputs,
+        localScope: /@(?:namespace|import)\b/i.test(pending.css),
+      }
+      parts.set(key, result)
+    }
+    return result
+  }
+  return async (files: string[], cuts: number[] = []): Promise<Sheet[]> => {
+    const segments: Part[] = []
+    if (cuts.length && cuts[0] !== files.length) {
+      const seen = new Set(shared)
+      let start = 0
+      for (const end of [...cuts, files.length]) {
+        if (end === start) continue
+        const group = await part(files, start, end, seen)
+        // Namespaces are scoped to a stylesheet. A legacy transpiler can also pull in an
+        // already bundled dependency. In either case let the page bundler handle the whole set.
+        if (group.localScope || group.inputs.some((f) => f.endsWith('.css') && seen.has(f))) {
+          segments.length = 0
+          break
+        }
+        segments.push(group)
+        for (const file of group.inputs) seen.add(file)
+        start = end
+      }
+    }
+    if (!segments.length) segments.push(await part(files, 0, files.length, shared))
+    const sheets: Sheet[] = []
+    for (const segment of segments) {
+      if (segment.pending) {
+        segment.sheet = await emit(segment.pending, link)
+        // Keep the measurements and dependency names. Base64 source assets may dwarf the sheet.
+        delete segment.pending
+      }
+      if (segment.sheet) sheets.push(segment.sheet)
+    }
+    return sheets
+  }
+}
 
 /** Writes the build's stylesheets. */
 export async function buildStyles(input: StylesInput): Promise<Styles> {
@@ -70,17 +138,12 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
   mkdirSync(dir, { recursive: true })
   const emitted = new Set<string>()
   const minify = config.css.minify && !input.dev
-  const bundle = (files: string[], already: Iterable<string>): Promise<CssBundle> | CssBundle =>
+  const bundle: Bundle = (files, already) =>
     config.css.transpile
       ? transpileCss(files, dir, join(config.workDir, 'cache', 'css'), minify)
       : bundleCss(files, minify, already)
-  /** Bundles `files` and writes the sheet (`null` when there is no CSS in them). */
-  const sheet = async (
-    files: string[],
-    already: Iterable<string>,
-    link = false,
-  ): Promise<Sheet | null> => {
-    const bundled = await bundle(files, already)
+  const outputs = new Map<string, Sheet>()
+  const emit: Emit = async (bundled, link = false) => {
     out.inputs.push(...bundled.inputs)
     const text = extractDataUrls(
       bundled.css,
@@ -90,10 +153,15 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
       emitted,
     )
     if (!text.trim()) return null
-    const file = join(dir, `styles-${Bun.hash(text).toString(36).slice(0, 8)}.css`)
-    // Scanned for secrets either way; written only when it is linked.
+    const id = Bun.hash(text).toString(36)
+    const small =
+      !link && Buffer.byteLength(text) <= config.inlineCssLimit && !text.includes('url(')
+    const key = (small ? 'inline-' : 'styles-') + id
+    const known = outputs.get(key)
+    if (known) return known
+    const file = join(dir, `styles-${id.slice(0, 8)}.css`)
+    // Secrets are scanned in both inline and linked styles.
     out.written.push({ file: relative(input.clientDir, file), text })
-    const small = !link && text.length <= config.inlineCssLimit && !text.includes('url(')
     if (!small && !emitted.has(file)) {
       writeFileSync(file, text)
       emitted.add(file)
@@ -101,30 +169,60 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
     const css: Css = small
       ? { inline: text }
       : { href: `/${relative(input.clientDir, file).split('\\').join('/')}` }
-    return { css, text, bytes: input.dev ? 0 : await (input.measure ?? brotli)(text) }
+    const sheet = {
+      css,
+      id: key,
+      fonts: latinFonts(text, config.fontPreloads),
+      bytes: input.dev ? 0 : await (input.measure ?? brotli)(text),
+    }
+    outputs.set(key, sheet)
+    return sheet
   }
-  const shared = await sheet(plan?.shared ?? input.files, [])
-  const sharedInputs = plan ? [...out.inputs] : []
+  const record = (sheet: Sheet, pattern?: string) => {
+    if (!input.report) return
+    let output = sheet.detail
+    if (!output) {
+      output = {
+        id: sheet.id,
+        ...('href' in sheet.css ? { href: sheet.css.href } : {}),
+        shared: pattern === undefined,
+        brotli: sheet.bytes,
+        routes: [],
+      }
+      sheet.detail = output
+      input.report.bundles.push(output)
+    }
+    if (pattern !== undefined && output.routes.at(-1) !== pattern) output.routes.push(pattern)
+  }
+  const common = await bundle(plan?.shared ?? input.files, [])
+  const shared = await emit(common)
   if (shared) {
-    if (input.brotli) input.brotli.shared = shared.bytes
+    if (input.report) input.report.brotli.shared = shared.bytes
+    record(shared)
     out.css = shared.css
-    out.fonts = latinFonts(shared.text, config.fontPreloads)
+    out.fonts = shared.fonts
   }
-  // Routes with the same files share one sheet, built once.
-  const built = new Map<string, Sheet | null>()
+  const buildRoute = routeSheets(bundle, emit, common.inputs, input.linkRoutes)
   let largest = 0
   for (const [pattern, files] of plan?.routes ?? []) {
-    const key = files.join('\n')
-    if (!built.has(key)) built.set(key, await sheet(files, sharedInputs, input.linkRoutes))
-    const own = built.get(key)
-    if (!own) continue
-    if (input.brotli) input.brotli.routes[pattern] = own.bytes
-    largest = Math.max(largest, own.bytes)
-    const room = Math.max(0, config.fontPreloads - out.fonts.length)
-    const fonts = latinFonts(own.text, config.fontPreloads)
-      .filter((f) => !out.fonts.includes(f))
-      .slice(0, room)
-    out.routeCss[pattern] = { css: own.css, fonts }
+    const sheets = await buildRoute(files, plan?.cuts?.get(pattern))
+    const last = sheets.at(-1)
+    if (!last) continue
+    const fonts = new Set(out.fonts)
+    let bytes = 0
+    for (const sheet of sheets) {
+      bytes += sheet.bytes
+      record(sheet, pattern)
+      for (const font of sheet.fonts) if (fonts.size < config.fontPreloads) fonts.add(font)
+    }
+    if (input.report) input.report.brotli.routes[pattern] = bytes
+    largest = Math.max(largest, bytes)
+    const layouts = sheets.slice(0, -1).map((sheet) => sheet.css)
+    out.routeCss[pattern] = {
+      ...(layouts.length ? { layouts } : {}),
+      css: last.css,
+      fonts: [...fonts].slice(out.fonts.length),
+    }
   }
   out.outputs = [...emitted].map((file) => relative(input.clientDir, file))
   out.bytes = (shared?.bytes ?? 0) + largest

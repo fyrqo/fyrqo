@@ -1,3 +1,13 @@
+import type { IslandState } from '#dom'
+
+export type { IslandState } from '#dom'
+
+declare global {
+  interface GlobalEventHandlersEventMap {
+    'fyrqo:island-state': CustomEvent<{ state: IslandState }>
+  }
+}
+
 export * from '#core'
 export type {
   ActionData,

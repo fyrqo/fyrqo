@@ -86,6 +86,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.csrf` | `boolean` | `true` | Refuse form posts from other sites with 403. `false` lets every site post (`trustedOrigins` lets some). |
 | `app.trustedOrigins` | `string[]` | — | Other origins allowed to submit forms here. |
 | `app.islands` | `object` | — | Islands. |
+| `app.islands.lifecycle` | `boolean` | `false` | Set `data-fyrqo-state` and dispatch a bubbling `fyrqo:island-state` event for waiting, loading, ready and error on each island host. |
 | `app.islands.propsWarn` | `number` | `16384` | Bytes of an island's props, as JSON, past which `fyrqo dev` warns: they are in the HTML of every page that renders it. `0`: never. |
 | `app.islands.visibleMargin` | `string` | `"200px"` | How far outside the viewport a `client:visible` island starts loading: an IntersectionObserver `rootMargin` (`200px`, `50%`, `0px` for only once it shows). |
 | `app.islands.idleTimeout` | `number` | `2000` | Milliseconds an island waiting for an idle browser (`client:idle`, and `client:visible` once in view) waits at most: a busy page or a hidden tab may never be idle. |
@@ -433,17 +434,17 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |
 | `assetsPrefix` | `string` | `"/_fyrqo/"` | URL prefix of the files the build writes (island code, CSS, fonts, images, catalog chunks), and their folder in the client output. Starts and ends with `/`. |
 | `inlineCssLimit` | `number` | `14000` | Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. |
-| `cssAssetInlineLimit` | `number` | `2048` | Fonts and images referenced from CSS under this many bytes stay inline. |
+| `cssAssetInlineLimit` | `number` | `2048` | Fonts and raster images referenced from CSS under this many bytes stay inline. SVG data URLs stay inline at any size. |
 | `fontPreloads` | `number` | `3` | Latin font files preloaded from CSS. |
 | `css` | `object` | — | How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified. |
-| `css.split` | `boolean` | `false` | `false`: one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route, so a page loads only the CSS its layouts, page and components import; the client router loads the next page's sheet before it swaps (RFC 0009). |
-| `css.shared` | `number` | `0.5` | With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout, `+error`, `+404` and `+loading` files always do. `1`: only those; `0`: every file. |
+| `css.split` | `false \| true \| "layout"` | `false` | `false` links one app stylesheet. `true` shares common styles and adds a sheet per route. `'layout'` also reuses ordered layout styles across pages with different CSS. The client router loads new sheets before swapping. |
+| `css.shared` | `number` | `0.5` | Files used by more than this fraction of routes become shared. App, root layout, boundary and loading styles always stay shared. Layout mode defaults to 1, which shares only those. Set 0 to share every file. |
 | `css.warnConflicts` | `boolean` | `true` | With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them. |
 | `css.transpile` | `boolean` | `false` | `false` keeps modern CSS syntax. `true` asks Bun to target Chrome 80 and Safari 14. Available transforms depend on the Bun version. See the styling guide for fallbacks. |
 | `css.minify` | `boolean` | `true` | Drop comments and spare whitespace from production stylesheets. |
 | `budgets` | `object` | — | Size budgets enforced by `fyrqo build`. |
 | `budgets.clientJs` | `number` | `30` | Brotli KB for all island JS together (every page and shared chunk). |
-| `budgets.css` | `number` | `20` | Brotli KB for the CSS one page loads: the stylesheet, or with `css.split` the shared one and the largest route sheet. |
+| `budgets.css` | `number` | `20` | Brotli KB for the CSS one page loads: the stylesheet, or with `css.split` the shared sheet plus the largest total for a single route. |
 | `sourcemap` | `boolean \| "hidden"` | `false` | Source maps of a production build: `'hidden'` writes them to `dist/sourcemaps/`, never served or linked, for an error reporter; `true` puts them next to the files, linked. The dev server always has them. |
 | `sbom` | `boolean` | `false` | Write the app's SBOM (CycloneDX JSON) to `dist/sbom.cdx.json`: its npm packages as installed, the ones bundled into the browser build (marked `fyrqo:bundle: client`), and the crates of the Rust server binary. `fyrqo build --sbom` turns it on for one build. |
 | `navigation` | `"document" \| "client" \| object` | `"document"` | Same as `app.navigation`. |
@@ -650,6 +651,7 @@ These can't be changed, and this is why.
 | `ICON_MIN_SOURCE` | `512` | The largest icon drawn is 512 pixels, and a smaller PNG source would be blurred. |
 | `I18N_PO_WIDTH` | `79` | The width gettext's own tools wrap at, so catalogs don't change when they rewrite them. |
 | `I18N_RTL` | `["ar","arc","ckb","dv","fa","ha-Arab","he","khw","ks","ps…` | A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`. |
+| `I18N_UNLOCALIZED` | `["/_fyrqo"]` | Fyrqo's reserved protocol routes keep their URLs in every locale. The build detects endpoint folders and `i18n.unlocalized` adds application prefixes (RFC 0019). |
 | `ENV_JOBS` | `"FYRQO_JOBS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `JOBS_LEASE_MARGIN` | `30000` | Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job. |
 | `JOBS_TABLE` | `"fyrqo_jobs"` | The `database` driver's table: every instance and both runtimes must find the same one. An app that wants another layout writes its own `JobQueue`. |
@@ -667,7 +669,6 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 
 | Default | Value | Planned option |
 | --- | --- | --- |
-| `I18N_UNLOCALIZED` | `["/_fyrqo"]` | `i18n.unlocalized`, and endpoint folders found by the build (RFC 0019) |
 | `NAV_PREFETCH_MAX_ENTRIES` | `32` | `navigation.prefetchMaxEntries` (needs an RFC) |
 | `NAV_PREFETCH_MAX_BYTES` | `8000000` | `navigation.prefetchMaxBytes` (needs an RFC) |
 

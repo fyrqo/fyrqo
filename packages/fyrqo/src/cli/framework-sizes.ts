@@ -45,6 +45,8 @@ export const BUDGETS = {
   // (`setScopeLookup`, set by the server runtime): +35 B, 4,022 → 4,057 B.
   runtime: 3.97 * 1024,
   loader: 1 * 1024,
+  // RFC 0032. Only sites that opt in ship state reporting.
+  'loader-lifecycle': 1.15 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).
@@ -267,7 +269,10 @@ export async function measureSizes(): Promise<Size[]> {
     const { SWAP_SCRIPT } = await import('#server/runtime')
     return [
       await measure('runtime', `export * from ${q('#core')}\nexport * from ${q('#dom')}`),
-      await measure('loader', `import ${q('#dom/loader')}`),
+      await measure('loader', '', [], at('#dom/loader'), { __FYRQO_ISLAND_LIFECYCLE__: 'false' }),
+      await measure('loader-lifecycle', '', [], at('#dom/loader'), {
+        __FYRQO_ISLAND_LIFECYCLE__: 'true',
+      }),
       await measure('store', `export { defineStore, useStore } from ${q('#store')}`, ['#core']),
       await measure('store-full', `export * from ${q('#store')}`, ['#core']),
       // As an app's build defines it: without `css.split`, then with it (the code for pages' own stylesheets).

@@ -1,3 +1,6 @@
+/** The current state of one connected island when `app.islands.lifecycle` is enabled. */
+export type IslandState = 'waiting' | 'loading' | 'ready' | 'error'
+
 export { mergeProps } from '#core'
 export {
   attr,

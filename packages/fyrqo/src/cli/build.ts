@@ -13,7 +13,12 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BuildArtifact, BuildConfig, BuildMetafile, BunPlugin } from 'bun'
 import type { DevTransforms } from '#compiler'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
-import { API_SECURITY_CHECK, CACHE_IMMUTABLE, SOURCEMAP_DIR } from '#config/defaults'
+import {
+  API_SECURITY_CHECK,
+  CACHE_IMMUTABLE,
+  ISLAND_LIFECYCLE,
+  SOURCEMAP_DIR,
+} from '#config/defaults'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { SERVICE_DOCUMENT_FILE } from '#config/defaults-services'
 import { writeIfChanged } from '#config/fs'
@@ -627,6 +632,9 @@ async function islandLoader(config: ResolvedConfig): Promise<string> {
     format: 'esm',
     minify: true,
     plugins: [loaderTiming(config.app.islands ?? {})],
+    define: {
+      __FYRQO_ISLAND_LIFECYCLE__: String(config.app.islands?.lifecycle ?? ISLAND_LIFECYCLE),
+    },
     throw: false,
   })
   if (!loaderBuild.success) fail('Loader build', loaderBuild.logs)
@@ -1040,7 +1048,14 @@ export async function build(
     } else {
       const plan =
         !apiOnly && config.css.split && !dev
-          ? planCss(cssGraph, sources, first, allCss, config.css.shared)
+          ? planCss(
+              cssGraph,
+              sources,
+              first,
+              allCss,
+              config.css.shared,
+              config.css.split === 'layout',
+            )
           : undefined
       if (options.loading)
         options.loading.css = cssCoverage(
@@ -1054,7 +1069,7 @@ export async function build(
         )
       styles = await buildStyles({
         ...(compressed ? { measure: compressed.size } : {}),
-        ...(options.loading?.css ? { brotli: options.loading.css.brotli } : {}),
+        ...(options.loading?.css ? { report: options.loading.css } : {}),
         config,
         dev,
         clientDir,

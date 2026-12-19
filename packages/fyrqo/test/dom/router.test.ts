@@ -1505,4 +1505,54 @@ describe('each page its own stylesheet (`css.split`)', () => {
     expect(linked('d')?.hasAttribute('media')).toBe(false)
     expect(document.head.querySelector('link[rel="preload"][href="/s/d.css"]')).toBeNull()
   })
+
+  test('a superseded navigation leaves no staged links and its late loads cannot release the next page', async () => {
+    for (const name of ['early', 'final']) {
+      pages[`/pending-${name}`] = {
+        html: doc_(name, `<h1>${name}</h1>`, sheet('shared') + sheet('group') + sheet(name)),
+      }
+    }
+    const before = document.title
+    holding = true
+    const early = navigate('/pending-early')
+    const old = await added('group')
+    const final = navigate('/pending-final')
+    try {
+      const leaf = await added('final')
+      const current = linked('group')
+      expect(old.isConnected).toBe(false)
+      expect(linked('early')).toBeNull()
+      expect(current).not.toBe(old)
+      expect(current?.media).toBe('not all')
+      expect(leaf.media).toBe('not all')
+      expect(document.title).toBe(before)
+    } finally {
+      release()
+      await Promise.all([early, final])
+    }
+    expect(document.title).toBe('final')
+    expect(linked('final')?.previousElementSibling).toBe(linked('group'))
+    expect(document.head.querySelector('[media="not all"]')).toBeNull()
+  })
+
+  test('media changes on the same URL still wait for an applicable stylesheet', async () => {
+    const name = 'limited'
+    pages['/limited-print'] = {
+      html: doc_('Print', '<p>Print</p>', sheet(name).replace('<link', '<link media="print"')),
+    }
+    pages['/limited-all'] = { html: doc_('All', '<p>All</p>', sheet(name)) }
+    await navigate('/limited-print')
+    holding = true
+    const done = navigate('/limited-all')
+    try {
+      await Bun.sleep(20)
+      expect(document.title).toBe('Print')
+      expect(document.head.querySelector('[media="not all"]')).not.toBeNull()
+    } finally {
+      release()
+      await done
+    }
+    expect(document.title).toBe('All')
+    expect(linked(name)?.hasAttribute('media')).toBe(false)
+  })
 })

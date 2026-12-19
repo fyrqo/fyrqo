@@ -203,10 +203,14 @@ describe('handler', () => {
         css: { href: '/_fyrqo/shared.css' },
         fonts: ['/_fyrqo/a-1.woff2'],
         routeCss: {
-          '/docs': { css: { href: '/_fyrqo/docs.css' }, fonts: ['/_fyrqo/a-2.woff2'] },
+          '/docs': {
+            layouts: [{ href: '/_fyrqo/group.css' }, { inline: '.group{margin:0}</STYLE>' }],
+            css: { href: '/_fyrqo/docs.css' },
+            fonts: ['/_fyrqo/a-2.woff2'],
+          },
           '/blog/[slug]': { css: { inline: '.post{margin:0}</style>' }, fonts: [] },
         },
-        integrity: { '/_fyrqo/docs.css': 'sha384-DOCS' },
+        integrity: { '/_fyrqo/docs.css': 'sha384-DOCS', '/_fyrqo/group.css': 'sha384-GROUP' },
       },
     })
     const font = (n: number): string =>
@@ -220,7 +224,7 @@ describe('handler', () => {
     // Its own sheet after the shared one, its fonts after the shared ones, with its integrity.
     const docs = await (await handle(get('/docs'))).text()
     expect(docs).toContain(
-      `${font(1)}${font(2)}${shared}<link rel="stylesheet" href="/_fyrqo/docs.css" integrity="sha384-DOCS">`,
+      `${font(1)}${font(2)}${shared}<link rel="stylesheet" href="/_fyrqo/group.css" integrity="sha384-GROUP"><style>.group{margin:0}<\\/style></style><link rel="stylesheet" href="/_fyrqo/docs.css" integrity="sha384-DOCS">`,
     )
     // Inlined by the route's pattern, after the shared sheet, its text unable to close the element.
     const post = await (await handle(get('/blog/hello'))).text()

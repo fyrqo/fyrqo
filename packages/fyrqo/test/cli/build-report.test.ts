@@ -139,6 +139,7 @@ test('the files report uses a page pattern for CSS and omits that estimate for u
     threshold: 1,
     routeCount: 1,
     sheets: [],
+    bundles: [],
     brotli: { shared: 1024, routes: { '/[name]': 512 } },
   }
   const rows: string[] = []

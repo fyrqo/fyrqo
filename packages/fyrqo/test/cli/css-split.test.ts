@@ -431,3 +431,185 @@ describe('the plan', () => {
     ]).toEqual(['.a', '.b:is(.c,.d)', '.e', 'a[x="{"]'])
   })
 })
+
+describe('layout sheets (RFC 0033)', () => {
+  const layout = (file: string) => `import './${file}.css'
+export default function Layout({children}) { return <section>{children}</section> }`
+  const group = 'src/routes/(tools)'
+  const files = (options = ''): Record<string, string> => ({
+    'fyrqo.config.ts': `import {securityHeaders} from ${JSON.stringify(Bun.resolveSync('../../src/cli/builtin-plugins.ts', import.meta.dir))}
+      export default { inlineCssLimit: 100, css: {split:'layout'}, ...{${options}} }`,
+    'src/app.css': 'body{margin:0}',
+    'src/routes/+page.tsx': page('Home'),
+    [`${group}/+layout.tsx`]: layout('base'),
+    [`${group}/base.css`]: `@import './tokens.css' layer(tokens); ${long('.base')}`,
+    [`${group}/tokens.css`]: '.token{color:blue}',
+    [`${group}/start/+page.tsx`]: page('Start'),
+    [`${group}/edit/+layout.tsx`]: layout('edit'),
+    [`${group}/edit/edit.css`]: '@scope (.editor) { h2{display:block} }',
+    [`${group}/edit/+page.tsx`]: page('Edit', './a.css'),
+    [`${group}/edit/a.css`]: '@import "../tokens.css"; .first {display:flex}',
+    [`${group}/edit/new/+page.tsx`]: page('New', './b.css'),
+    [`${group}/edit/new/b.css`]: '.second{display:grid}',
+    [`${group}/edit/again/+page.tsx`]: page('Again', '../a.css'),
+  })
+
+  test('reuses nested prefixes, preserves imports and accounts for every output used by a page', async () => {
+    const root = create(files())
+    const loading = new LoadingReport()
+    const result = await build(await loadConfig(root, 'production'), { env: {}, loading })
+    const { clientDir } = result
+    const { css, routeCss } = manifestOf(clientDir)
+    expect(textOf(clientDir, css)).toBe('body{margin:0}')
+    expect(routeCss?.['/']).toBeUndefined()
+    const start = routeCss?.['/start']
+    const edit = routeCss?.['/edit']
+    const second = routeCss?.['/edit/new']
+    expect(start?.layouts).toBeUndefined()
+    expect(edit?.layouts).toHaveLength(2)
+    expect(edit?.layouts?.[0]).toEqual(start?.css)
+    expect(second?.layouts).toEqual(edit?.layouts)
+    expect(routeCss?.['/edit/again']).toEqual(edit)
+    const base = textOf(clientDir, start?.css)
+    expect(base).toContain('@layer tokens{.token{color:blue}}')
+    expect(base).toContain('.base{')
+    const scoped = textOf(clientDir, edit?.layouts?.[1])
+    expect(scoped).toContain('@scope')
+    expect(textOf(clientDir, edit?.css)).toBe('.first{display:flex}')
+    expect(textOf(clientDir, second?.css)).toBe('.second{display:grid}')
+    const server: { default: { fetch(req: Request): Promise<Response> } } = await import(
+      result.serverEntry
+    )
+    const html = await (await server.default.fetch(new Request('http://localhost/edit'))).text()
+    expect(html).toMatch(
+      /body\{margin:0\}.*<link rel="stylesheet".*<style>@scope.*<style>\.first\{/s,
+    )
+    expect(html).not.toContain('.second{')
+    const bytes = (text: string) => brotliCompressSync(text).byteLength
+    const prefix = bytes(base) + bytes(scoped)
+    const first = prefix + bytes(textOf(clientDir, edit?.css))
+    const other = prefix + bytes(textOf(clientDir, second?.css))
+    expect(loading.css?.threshold).toBe(1)
+    expect(loading.css?.brotli.routes).toEqual({
+      '/start': bytes(base),
+      '/edit': first,
+      '/edit/again': first,
+      '/edit/new': other,
+    })
+    expect(result.cssBytes).toBe(bytes(textOf(clientDir, css)) + Math.max(first, other))
+    const bundles = loading.css?.bundles
+    expect(bundles).toHaveLength(5)
+    expect(bundles?.find((b) => b.brotli === bytes(base))?.routes.sort()).toEqual([
+      '/edit',
+      '/edit/again',
+      '/edit/new',
+      '/start',
+    ])
+    expect(JSON.stringify(bundles)).not.toContain('.token{')
+  })
+
+  test('an explicit sharing fraction wins and identical pages add no requests', async () => {
+    const root = create(files("css:{split:'layout',shared:0.5}"))
+    const { clientDir } = await buildApp(root)
+    const { css, routeCss } = manifestOf(clientDir)
+    const common = textOf(clientDir, css)
+    expect(common).toContain('.base{')
+    expect(common).toContain('@scope')
+    expect(routeCss?.['/start']).toBeUndefined()
+    expect(routeCss?.['/edit']?.layouts).toBeUndefined()
+    expect(textOf(clientDir, routeCss?.['/edit']?.css)).toBe('.first{display:flex}')
+  })
+
+  test('keeps adjacent layouts with the same consumers together and omits empty segments', async () => {
+    const nested = files()
+    delete nested[`${group}/start/+page.tsx`]
+    const root = create({
+      ...nested,
+      [`${group}/edit/empty/+page.tsx`]: page('Empty', './empty.css'),
+      [`${group}/edit/empty/empty.css`]: '/* shared only */',
+    })
+    const { clientDir } = await buildApp(root)
+    const { routeCss } = manifestOf(clientDir)
+    const sheets = routeCss?.['/edit']?.layouts
+    expect(sheets).toHaveLength(1)
+    expect(textOf(clientDir, sheets?.[0])).toMatch(/\.base\{.*@scope/s)
+    expect(routeCss?.['/edit/empty']?.css).toEqual(sheets?.[0])
+    expect(routeCss?.['/edit/empty']?.layouts).toBeUndefined()
+  })
+
+  test('a stylesheet namespace keeps the entire ordered page together', async () => {
+    const root = create({
+      ...files(),
+      [`${group}/base.css`]: '@namespace svg url("http://www.w3.org/2000/svg");svg|a{color:red}',
+      [`${group}/edit/a.css`]: 'svg|circle{color:blue}',
+    })
+    const { clientDir } = await buildApp(root)
+    const own = manifestOf(clientDir).routeCss?.['/edit']
+    expect(own?.layouts).toBeUndefined()
+    expect(textOf(clientDir, own?.css)).toMatch(/@namespace.*svg\|a.*@scope.*svg\|circle/s)
+  })
+
+  test('legacy transpilation reuses independent sheets and combines overlapping imports', async () => {
+    const root = create({
+      ...files("css:{split:'layout',transpile:true}"),
+      [`${group}/base.css`]: '@import "./tokens.css";.base{color:green}',
+      [`${group}/edit/edit.css`]: '.edit{color:purple}',
+    })
+    const { clientDir } = await buildApp(root)
+    const routes = manifestOf(clientDir).routeCss
+    expect(routes?.['/edit/new']?.layouts).toHaveLength(2)
+    expect(routes?.['/edit']?.layouts).toBeUndefined()
+    expect(textOf(clientDir, routes?.['/edit']?.css)).toMatch(/\.base.*\.edit.*\.first/s)
+  })
+
+  test('reused CSS with extracted assets uses the configured URL prefix once', async () => {
+    const root = create({
+      ...files("assetsPrefix:'/static/v1/', cssAssetInlineLimit:0"),
+      [`${group}/base.css`]:
+        '.base{mask-image:url(./badge.svg);background-image:url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)}',
+      [`${group}/badge.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    })
+    const { clientDir } = await buildApp(root)
+    const routes = manifestOf(clientDir).routeCss
+    const sheet = routes?.['/start']?.css
+    expect(sheet).toEqual(routes?.['/edit/new']?.layouts?.[0])
+    expect(sheet && 'href' in sheet && sheet.href.startsWith('/static/v1/')).toBe(true)
+    const css = textOf(clientDir, sheet)
+    expect(css).toContain('url(data:image/svg+xml;base64,')
+    const asset = css.match(/url\((\/static\/v1\/a-\w+\.gif)\)/)?.[1]
+    if (!asset) throw new Error('Expected an extracted asset')
+    expect(readFileSync(join(clientDir, asset), 'utf8')).toStartWith('GIF89a')
+  })
+
+  test('inline limits measure UTF-8 bytes for each layout sheet', async () => {
+    const text = '.base::after{content:"世界"}'
+    const root = create({ ...files(`inlineCssLimit:${text.length}`), [`${group}/base.css`]: text })
+    const { clientDir } = await buildApp(root)
+    const sheet = manifestOf(clientDir).routeCss?.['/start']?.css
+    expect(sheet && 'href' in sheet).toBe(true)
+    expect(textOf(clientDir, sheet)).toBe(text)
+  })
+
+  test('linked layout sheets have integrity, and preloads are unique within the per-page limit', async () => {
+    const font = (id: string) =>
+      `@font-face{font-family:f;src:url(/${id}.woff2);unicode-range:U+0000-00FF}`
+    const root = create({
+      ...files(`plugins:[securityHeaders({sri:true,csp:{'style-src':["'self'"]}})],fontPreloads:3`),
+      'src/app.css': font('one'),
+      [`${group}/base.css`]: font('one') + font('two'),
+      [`${group}/edit/edit.css`]: font('two') + font('three'),
+      [`${group}/edit/a.css`]: '.first{display:flex}',
+      [`${group}/edit/new/b.css`]: font('four'),
+    })
+    const result = await buildApp(root)
+    const { routeCss } = manifestOf(result.clientDir)
+    expect(routeCss?.['/edit/new']?.fonts).toEqual(['/two.woff2', '/three.woff2'])
+    const server: { default: { fetch(req: Request): Promise<Response> } } = await import(
+      result.serverEntry
+    )
+    const html = await (await server.default.fetch(new Request('http://localhost/edit'))).text()
+    expect(html.match(/<link rel="stylesheet"[^>]*integrity=/g)).toHaveLength(4)
+    expect(html.match(/as="font"/g)).toHaveLength(3)
+    expect(html).not.toContain('<style>.first')
+  })
+})

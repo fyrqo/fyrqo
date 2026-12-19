@@ -39,19 +39,51 @@ By default every page links the same stylesheet: the whole app's CSS, cached onc
 - Each route gets **its own** sheet with the rest of the CSS its layouts, page and components import, in their import order. Routes with the same CSS share one file. A route with nothing of its own links only the shared sheet.
 - `inlineCssLimit` applies to each sheet. A small route sheet is inlined in that route's pages unless the [style policy](/docs/security#content-security-policy) requires hashes. In that case the page links its own sheet.
 - A page links the shared sheet first and its own after it, so its own rules still win over shared ones of equal specificity. Both runtimes write the same links.
-- With client navigation, the router loads the next page's sheet before it swaps the page (at most `navigation.cssTimeout`, 3 seconds by default), so a page never shows unstyled. A hovered or visible link's page has its sheet fetched ahead with the page.
+- With client navigation, the router stages missing sheets without applying them. It swaps after they load, fail or reach `navigation.cssTimeout` (3 seconds by default). A failed or slow stylesheet may still leave a page unstyled. A new navigation discards pending links. Prefetching a page can also preload its sheets.
 
 What can change is the order of two files that only some routes import: one stylesheet had them in one global order, and now each page has them in its own import order. When two such files style the same selector and a page now gets them the other way round, the build warns and names the pages. Import both from one shared component, or give them distinct `@scope` boundaries. The check compares a selector within its enclosing scopes, including inside `@media` rules. It cannot tell whether different selectors or scopes overlap at runtime. `css.warnConflicts: false` turns the warning off.
 
-For independent sections, set `css: { split: true, shared: 1 }` and import section CSS from a
-nested `(group)/+layout.tsx`. Two pages with that layout and no other CSS reuse one route sheet.
-A page with extra CSS gets a combined route sheet in import order. The layout rules then occur in
-both outputs. To keep the cascade predictable, put a common layer order such as
-`@layer reset, base, components, pages;` in `src/app.css` and put rules inside the corresponding
+## Reusing layout styles
+
+When pages under a layout import different CSS, `split: true` repeats the layout rules in
+each combined page sheet. Use `split: 'layout'` for independent sections that visitors move
+between frequently.
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  css: { split: 'layout' },
+  inlineCssLimit: 0, // optional, give even small sheets a cacheable URL
+})
+```
+
+Import `./section.css` in `src/routes/(tools)/+layout.tsx`. Give the pages below it
+different styles. The route scanner already knows the layout chain, including pathless groups
+and parameterized routes. No URL rules are needed.
+
+| Page | Applied styles in order |
+| --- | --- |
+| `/` outside the group | Shared |
+| `/list` under `(tools)` | Shared, section, list |
+| `/edit` under `(tools)` | Shared, section, edit |
+| `/help` under `(tools)` with no page CSS | Shared, section |
+
+Nested layouts that always travel together use one sheet. A single page or a group with
+identical imports keeps a combined sheet. When splitting would change stylesheet scope or
+duplicate a dependency during transpilation, the build keeps the combined page sheet.
+The same inline limit and style policy apply to each sheet on both server runtimes.
+
+In layout mode `css.shared` defaults to `1` so even popular sections stay local. Set it
+explicitly to promote common files by usage. App, root layout, loading and boundary styles
+stay shared. To keep the cascade predictable, put a common layer order such as
+`@layer reset, base, components, pages;` in `src/app.css` and put rules in the corresponding
 layers. Check the affected pages before silencing an order warning.
 
-The size budget (`budgets.css`) measures the shared sheet plus the largest route sheet.
-[Check individual routes](/docs/cli#checking-individual-pages-in-ci) with `--report files`.
+Extra requests and separate compression dictionaries can cost more on a first visit.
+Compare cold and repeat visits. The CSS budget uses the shared Brotli bytes plus the largest
+sum of individually compressed sheets for one route. [Check individual routes](/docs/cli#checking-individual-pages-in-ci)
+with `--report files`. Development continues to use one sheet.
 
 ## Lowering for older browsers
 

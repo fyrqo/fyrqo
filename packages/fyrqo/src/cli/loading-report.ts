@@ -51,6 +51,15 @@ function profile(
   return { immediate, load, idle, visible, interaction, dynamic, inventoryOnly }
 }
 
+export interface CssOutput {
+  /** Content ID. Inline styles have no href, and their source is never written to a report. */
+  id: string
+  href?: string
+  brotli: number
+  shared: boolean
+  routes: string[]
+}
+
 /** Explain the actual split using the same route traversal and sharing decision as the CSS planner. */
 export function cssCoverage(
   root: string,
@@ -73,7 +82,9 @@ export function cssCoverage(
     }
   }
   const bytes: Record<string, number> = {}
+  const bundles: CssOutput[] = []
   return {
+    bundles,
     brotli: { shared: 0, routes: bytes },
     split: !!shared,
     threshold,

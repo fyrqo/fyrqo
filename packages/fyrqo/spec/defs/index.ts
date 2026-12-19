@@ -377,6 +377,12 @@ const SessionOptions = s
 
 const IslandOptions = s
   .object({
+    lifecycle: s
+      .boolean()
+      .optional()
+      .describe(
+        'Expose `data-fyrqo-state` and bubbling `fyrqo:island-state` events on each island host. Read by the build.',
+      ),
     propsWarn: u64()
       .optional()
       .describe(
@@ -404,7 +410,7 @@ const IslandOptions = s
       .describe('A `modulepreload` in `<head>` for each `client:load` island. Default `true`.'),
   })
   .named('IslandOptions')
-  .describe('Islands: the size of props that gets a warning in dev.')
+  .describe('Island loading, lifecycle reporting and development warnings.')
 
 const CacheStoreOptions = s
   .object({
@@ -1023,13 +1029,17 @@ const Css = s
 const RouteCss = s
   .object({
     css: Css,
+    layouts: s
+      .array(Css)
+      .default([])
+      .describe('Layout sheets in cascade order, after the shared sheet and before `css`.'),
     fonts: s
       .array(s.string())
       .default([])
-      .describe("Font files its sheet adds to preload, after the shared sheet's."),
+      .describe("Font files these sheets add to preload, after the shared sheet's."),
   })
   .named('RouteCss')
-  .describe("A route's own stylesheet (`css.split`), after the shared one.")
+  .describe("A route's stylesheets (`css.split`), after the shared one.")
 
 const ClientManifest = s
   .object({

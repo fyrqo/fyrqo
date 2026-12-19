@@ -570,11 +570,14 @@ function documentStart(
     h += tag('link', { rel: 'preload', href, as: 'font', type: 'font/woff2', crossorigin: '' })
   if (css && 'href' in css)
     h += tag('link', { rel: 'stylesheet', href: css.href, ...checked(css.href) })
-  // The route's own sheet comes after the shared one: its rules win over shared rules of equal specificity.
-  const sheet = own?.css
-  if (sheet && 'inline' in sheet)
-    h += `<style>${sheet.inline.replace(/<\/style/gi, '<\\/style')}</style>`
-  else if (sheet) h += tag('link', { rel: 'stylesheet', href: sheet.href, ...checked(sheet.href) })
+  // Layouts in scanner order, then the page. Old manifests have only the last sheet.
+  if (own) {
+    for (const sheet of [...(own.layouts ?? []), own.css]) {
+      if ('inline' in sheet)
+        h += `<style>${sheet.inline.replace(/<\/style/gi, '<\\/style')}</style>`
+      else h += tag('link', { rel: 'stylesheet', href: sheet.href, ...checked(sheet.href) })
+    }
+  }
   const preload = new Set<string>()
   for (const i of islands) {
     if (i.strategy !== 'load' || !(o.islands?.preload ?? ISLAND_PRELOAD)) continue
