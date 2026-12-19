@@ -89,6 +89,19 @@ describe('request scope', () => {
     expect(handed(html)[def.id]).toEqual({ n: 11, secret: '' })
   })
 
+  test('client navigation wakes islands after the store state without waiting for the router', async () => {
+    const def = counter(uid('router'))
+    const handler = createHandler({
+      routes: [page(def)],
+      manifest: { ...manifest, router: '/router.js', loader: 'L' },
+      options: { navigation: 'client' },
+    })
+    const html = await (await get(handler, '/page')).text()
+    expect(handed(html)[def.id]).toEqual({ n: 10, secret: '' })
+    expect(html).toContain('<script type="module" src="/router.js"></script>')
+    expect(html).toContain('</script><script type="module" async>L</script></body>')
+  })
+
   test('concurrent requests never see each other’s instance', async () => {
     const def = counter(uid('isolated'))
     const handler = app([page(def)], async (ctx) => {

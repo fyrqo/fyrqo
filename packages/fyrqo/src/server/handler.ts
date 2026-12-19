@@ -459,8 +459,11 @@ const stateScript = (state: Record<string, unknown>, first: boolean): string =>
 const loaderBody = (manifest: ClientManifest): string =>
   manifest.loader.replace(/<\/script/gi, '<\\/script')
 
-const loaderScript = (app: App, async: boolean): string =>
-  `<script type="module"${async ? ' async' : ''}>${loaderBody(app.manifest)}</script>`
+function loaderScript(app: App, streaming: boolean): string {
+  // The state and island HTML are already parsed. An earlier router module can still be downloading.
+  const early = streaming || (app.manifest.router && clientNavigation(app.options ?? {}))
+  return `<script type="module"${early ? ' async' : ''}>${loaderBody(app.manifest)}</script>`
+}
 
 /** The Speculation Rules of every page, or `undefined` when there are none (client navigation, dev, `prerender: false`). */
 function speculationRules(o: AppOptions): string | undefined {

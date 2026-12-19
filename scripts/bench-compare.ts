@@ -252,8 +252,8 @@ export function capacityTable(rows: readonly Row[], ref: string): string {
   const table = [
     `### Server capacity against \`${ref}\``,
     '',
-    '| Server / workers / route | Release req/s | PR req/s | Normal p99 ms | Load req/s | Load p99 ms | 503s | CPU % | RSS MiB | Growth MiB | Check |',
-    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+    '| Server / workers / route | Release req/s | PR req/s | Normal p99 ms | Normal 503s | Load req/s | Load p99 ms | Load 503s | CPU % | RSS MiB | Growth MiB | Check |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
   ]
   for (const row of rows) {
     if (!row.name.endsWith(': ms per request')) continue
@@ -261,7 +261,7 @@ export function capacityTable(rows: readonly Row[], ref: string): string {
     const stat = (s: string) => index.get(`${label}: ${s}`)?.head
     const show = (s: string, places = 0) => stat(s)?.toFixed(places) ?? '–'
     table.push(
-      `| ${label} | ${rate(row.base)} | ${rate(row.head)} | ${show('normal p99 ms')} | ${rate(stat('load ms per request'))} | ${show('load p99 ms')} | ${show('load 503')} | ${show('load CPU %', 1)} | ${show('load RSS MiB', 1)} | ${show('load RSS growth MiB', 1)} | ${row.verdict} |`,
+      `| ${label} | ${rate(row.base)} | ${rate(row.head)} | ${show('normal p99 ms')} | ${show('normal 503')} | ${rate(stat('load ms per request'))} | ${show('load p99 ms')} | ${show('load 503')} | ${show('load CPU %', 1)} | ${show('load RSS MiB', 1)} | ${show('load RSS growth MiB', 1)} | ${row.verdict} |`,
     )
   }
   return (

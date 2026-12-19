@@ -25,15 +25,24 @@ run sequentially, first with one worker, then with automatic worker selection.
 
 - The loads are `/favicon.svg`, `/` and a validated JSON endpoint in `examples/basic`. The capacity run uses
   identity encoding to measure serving. The separate server comparison asks both hosts for Brotli.
+- Each row starts a fresh server on a new port. This keeps connections from one route's surge from
+  concentrating the next route's normal requests on a subset of workers. Both revisions use this same
+  procedure. The normal and surge measurements for a row share one server.
+- The clients reuse HTTP connections and send `Connection: close` on every 100th request in each
+  window, including warmups. Linux assigns a connection to one worker for its lifetime. Opening new
+  connections throughout the test lets workers that started later receive traffic. Connection setup
+  counts toward elapsed time on both sides of the comparison.
 - Each row has a warmup, 12 concurrent clients under normal load, another warmup, and 144 clients under
-  pressure. Each measurement lasts two seconds. The benchmark uses a private view of the build with an
-  eight-request queue, the default CPU reserve and a 125 ms sampling interval.
+  pressure. Each measurement lasts two seconds. A `BUN_CONFIG_MAX_HTTP_REQUESTS` limit below the
+  requested concurrency stops the run before it reports a misleading result. The benchmark uses a private
+  copy of the server settings with an eight-request queue, the default CPU reserve and a 125 ms sampling
+  interval.
 - The comparison uses the median of three rounds. A rise above 15% in time per successful normal request
   triggers another three rounds for confirmation. A missing measure also fails.
 - The p99 of successful requests must remain at or below one second. An individual request exceeding three
   seconds, a timeout, an empty success, an unexpected status, a 503 without a numeric `Retry-After` or a
-  window with no successful response fails the check. Rejected requests are counted separately. Zero
-  rejections can mean the host kept up with this load.
+  window with no successful response fails the check. The CI table counts 503s separately for normal and
+  surge traffic. Zero rejections can mean the host kept up with this load.
 - Linux `/proc` samples cover the host and child processes. CPU time divided by wall time and available
   CPUs must stay within five percentage points of the reserve target. Worker count must remain stable.
   End-of-window RSS growth above 48 MiB per process fails. The longer [soak test](../e2e/soak.test.ts)

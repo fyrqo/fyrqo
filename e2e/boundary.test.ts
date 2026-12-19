@@ -18,6 +18,7 @@ import { buildRust } from '../packages/fyrqo/src/cli/rust.ts'
 import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 import { freePort } from '../scripts/local-server.ts'
+import { withPendingRouter } from './pending-router.ts'
 
 const fixture = join(import.meta.dir, 'fixtures', 'workflow')
 // Inside the repository, so the app resolves `fyrqo` as the fixture does.
@@ -36,6 +37,10 @@ beforeAll(async () => {
     cpSync(join(fixture, 'src', 'routes', name), join(app, 'src', 'routes', name), {
       recursive: true,
     })
+  // Exercise the same visible island on both servers with the default loader.
+  const basic = join(import.meta.dir, '..', 'examples', 'basic', 'src')
+  for (const name of ['components/Counter.tsx', 'routes/counter'])
+    cpSync(join(basic, name), join(app, 'src', name), { recursive: true })
   const config = await loadConfig(app, 'production', { runtime: 'rust' })
   const result = await build(config)
   const { binary } = await buildRust(config, () => {})
@@ -182,6 +187,22 @@ const DRAFT_1 = {
 }
 
 for (const runtime of ['ts', 'rust'] as const) {
+  test(`${runtime}: the first counter click works before the router arrives`, async () => {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(5000)
+    try {
+      const output = page.locator('.counter output')
+      await withPendingRouter(page, `${origins[runtime]}/counter`, async () => {
+        await page.getByRole('button', { name: 'Increment' }).click()
+        await output.filter({ hasText: /^\s*4\s*$/ }).waitFor()
+      })
+      expect((await output.textContent())?.trim()).toBe('4')
+      expect(await page.evaluate(() => history.state?.fyrqo)).toBe(1)
+    } finally {
+      await page.close()
+    }
+  })
+
   test(`${runtime}: fields and a file outside the form (form="…") belong to the next order once it is open`, async () => {
     const page = await open(origins[runtime], '/orders/1')
     await edit(page)

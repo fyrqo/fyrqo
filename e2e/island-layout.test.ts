@@ -4,6 +4,7 @@ import { type Browser, chromium, type Page } from 'playwright-core'
 import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 import { buildApp, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
+import { withPendingRouter } from './pending-router.ts'
 
 const projectsUnderTest = projects()
 let server: ReturnType<typeof Bun.serve> | undefined
@@ -98,6 +99,25 @@ async function observing(): Promise<Page> {
   })
   return page
 }
+
+test('a slow client router cannot hold the first island action behind it', async () => {
+  const page = await observing()
+  try {
+    const host = page.locator('fyrqo-island:has(#click)')
+    await withPendingRouter(page, '/one', async () => {
+      await page.locator('#click').click()
+      await page.waitForSelector('fyrqo-island[data-clicks] #click')
+      expect(await host.getAttribute('data-clicks')).toBe('ready')
+      expect(await host.getAttribute('data-events')).toBe('waiting,loading,ready')
+    })
+    expect(await host.getAttribute('data-clicks')).toBe('ready')
+    await page.locator('a[href="/two"]').click()
+    await page.waitForURL('**/two')
+    expect(await page.locator('h1').textContent()).toBe('Two')
+  } finally {
+    await page.close()
+  }
+}, 20000)
 
 test('connection state precedes each event and ready precedes replay, including reentrant intent', async () => {
   const page = await observing()

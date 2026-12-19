@@ -129,7 +129,7 @@ test('a script a host adds before the island loader does not start the islands a
   await page.route('**/counter?host=1', async (route) => {
     const response = await route.fetch()
     const html = await response.text()
-    const at = html.lastIndexOf('<script type="module">')
+    const at = html.lastIndexOf('<script type="module" async>')
     expect(at).toBeGreaterThan(0)
     await route.fulfill({
       response,

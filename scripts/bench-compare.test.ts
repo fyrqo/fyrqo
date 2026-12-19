@@ -77,17 +77,22 @@ test('capacity gates normal throughput and reports saturation separately against
       'rust auto json: ms per request': [0.125],
       'rust auto json: load ms per request': [0.33],
       'rust auto json: load 503': [101],
+      'rust auto json: normal 503': [4],
     },
     {
       'rust auto json: ms per request': [0.1],
       'rust auto json: load ms per request': [0.2],
       'rust auto json: load 503': [5],
+      'rust auto json: normal 503': [1],
     },
     capacity,
   )
-  expect(rows.map((r) => r.verdict)).toEqual(['fails', 'worse', 'worse'])
+  expect(rows.map((r) => r.verdict)).toEqual(['fails', 'worse', 'worse', 'worse'])
   const table = capacityTable(rows, 'release')
   expect(table).toContain('rust auto json | 10000 | 8000')
+  expect(table).toContain('Normal 503s')
+  expect(table).toContain('Load 503s')
+  expect(table).toContain('| 4 |')
   expect(table).toContain('| 101 |')
   expect(capacity.command('base', false)).toContain('--no-build')
 })
