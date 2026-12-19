@@ -127,6 +127,7 @@ export function assess(
   return {
     'ms per request': normal.elapsed / normal.ok,
     'normal p99 ms': normal.p99,
+    'normal 503': normal.busy,
     'load ms per request': stress.elapsed / stress.ok,
     'load p99 ms': stress.p99,
     'load 503': stress.busy,
@@ -151,6 +152,44 @@ function stage(dist: string, root: string) {
   )
 }
 
+/** Refuse a client-side concurrency cap that would silently throttle the load generator. */
+export function surgeConnections(connections: number, limit: string | undefined): number {
+  const surge = Math.min(256, Math.max(64, connections * 12))
+  const max = Number(limit)
+  if (max > 0 && max < surge)
+    throw new Error(
+      `Capacity needs ${surge} concurrent requests. BUN_CONFIG_MAX_HTTP_REQUESTS is ${max}.`,
+    )
+  return surge
+}
+
+/** A fresh host per row keeps pooled connections from a surge out of the next route's normal sample. */
+export async function* capacityCases(servers: readonly BenchServer[], sandbox: string) {
+  for (const server of servers) {
+    for (const workers of ['1', 'auto']) {
+      for (const [kind, path] of Object.entries(paths)) {
+        const { proc, origin } = await startLocal(
+          server.name,
+          (p) => server.start(p, workers, sandbox),
+          '/',
+        )
+        try {
+          yield {
+            key: `${server.name} ${workers} ${kind}`,
+            url: origin + path,
+            pid: proc.pid,
+            clustered: server.name === 'ts (bun)' && workers === 'auto',
+          }
+        } finally {
+          proc.kill()
+          await proc.exited
+        }
+      }
+    }
+  }
+}
+
+/** Measure normal and surge traffic on each route using the same bounds for both revisions. */
 export async function capacityBench(
   servers: readonly BenchServer[],
   dist: string,
@@ -166,6 +205,7 @@ export async function capacityBench(
     connections > 128
   )
     throw new Error('Use at least 1 second and 1 to 128 normal connections')
+  const surge = surgeConnections(connections, process.env.BUN_CONFIG_MAX_HTTP_REQUESTS)
   const clock = Bun.spawnSync(['getconf', 'CLK_TCK'])
   const ticks = Number(clock.stdout.toString())
   if (!Number.isFinite(ticks) || ticks < 1) throw new Error('getconf CLK_TCK failed')
@@ -174,41 +214,17 @@ export async function capacityBench(
   const measures: Record<string, number> = {}
   try {
     stage(dist, sandbox)
-    for (const server of servers) {
-      for (const workers of ['1', 'auto']) {
-        const { proc, origin } = await startLocal(
-          server.name,
-          (p) => server.start(p, workers, sandbox),
-          '/',
-        )
-        try {
-          for (const [kind, path] of Object.entries(paths)) {
-            const url = origin + path
-            const surge = Math.min(256, Math.max(64, connections * 12))
-            await windowOf(url, connections, 500)
-            const normal = await windowOf(url, connections, seconds * 1000)
-            await windowOf(url, surge, 1000)
-            const before = snapshot(proc.pid)
-            const stress = await windowOf(url, surge, seconds * 1000)
-            const after = snapshot(proc.pid)
-            const key = `${server.name} ${workers} ${kind}`
-            if (
-              server.name === 'ts (bun)' &&
-              workers === 'auto' &&
-              cores > 1 &&
-              after.processes < 2
-            )
-              throw new Error('Automatic workers missing from the sample')
-            for (const [stat, v] of Object.entries(
-              assess(normal, stress, before, after, ticks, cores),
-            ))
-              measures[`${key}: ${stat}`] = v
-          }
-        } finally {
-          proc.kill()
-          await proc.exited
-        }
-      }
+    for await (const { key, url, pid, clustered } of capacityCases(servers, sandbox)) {
+      await windowOf(url, connections, 500)
+      const normal = await windowOf(url, connections, seconds * 1000)
+      await windowOf(url, surge, 1000)
+      const before = snapshot(pid)
+      const stress = await windowOf(url, surge, seconds * 1000)
+      const after = snapshot(pid)
+      if (clustered && cores > 1 && after.processes < 2)
+        throw new Error('Automatic workers missing from the sample')
+      for (const [stat, v] of Object.entries(assess(normal, stress, before, after, ticks, cores)))
+        measures[`${key}: ${stat}`] = v
     }
   } finally {
     rmSync(sandbox, { recursive: true, force: true })
