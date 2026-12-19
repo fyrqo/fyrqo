@@ -39,7 +39,13 @@ function candidate(entry: PoEntry, previous?: string[]): boolean {
   )
 }
 
-function check(item: Item, value: unknown, count: number, glossary: Options['glossary']): string[] {
+function check(
+  item: Item,
+  value: unknown,
+  count: number,
+  protect: ResolvedI18n['protect'],
+  glossary?: Options['glossary'],
+): string[] {
   const forms: unknown[] = Array.isArray(value) ? value : [value]
   const source = item.message
   const fail = (why: string): never => {
@@ -49,8 +55,8 @@ function check(item: Item, value: unknown, count: number, glossary: Options['glo
   const strings = forms.map((s) =>
     typeof s === 'string' && s.trim() ? s : fail('empty or non-text value'),
   )
-  const problem = brokenTranslation(source, { ...item.entry, msgstr: strings })
-  if (problem) fail('slots or markup')
+  const problem = brokenTranslation(source, { ...item.entry, msgstr: strings }, protect)
+  if (problem) fail(problem.startsWith('protected') ? problem : 'slots or markup')
   for (const [term, translation] of Object.entries(glossary ?? {})) {
     if (!source.msgid.includes(term) && !source.plural?.includes(term)) continue
     if (strings.some((text) => !text.includes(translation === false ? term : translation)))
@@ -286,7 +292,7 @@ function prepareSource(i18n: ResolvedI18n, from: string, file: PoFile | undefine
       throw new Error(
         `${item.message.references[0]} needs a reviewed ${from} translation before drafting`,
       )
-    const forms = check(item, e.msgstr, categories.length, undefined)
+    const forms = check(item, e.msgstr, categories.length, i18n.protect)
     const other = forms[categories.indexOf('other')] ?? forms[0] ?? ''
     item.request.id = forms[categories.indexOf('one')] ?? other
     if (item.message.plural) item.request.plural = other
@@ -323,7 +329,7 @@ export async function drafts(
       for (const item of all.filter(
         (i) => i.entry.flags.includes('ai') || i.entry.flags.includes('fuzzy'),
       )) {
-        check(item, item.entry.msgstr, categories.length, ai?.glossary)
+        check(item, item.entry.msgstr, categories.length, i18n.protect, ai?.glossary)
         item.entry.flags = item.entry.flags.filter(
           (f) => f !== 'ai' && f !== 'fuzzy' && !f.startsWith('ai-model='),
         )
@@ -369,7 +375,12 @@ export async function drafts(
       const accepted = group.flatMap((item, index) =>
         data[index] === null
           ? []
-          : [{ item, forms: check(item, data[index], categories.length, ai?.glossary) }],
+          : [
+              {
+                item,
+                forms: check(item, data[index], categories.length, i18n.protect, ai?.glossary),
+              },
+            ],
       )
       for (const { item, forms } of accepted) {
         item.entry.msgstr = forms

@@ -8,13 +8,12 @@
  */
 import { I18N_CRAWLERS, I18N_REDIRECT_STATUS } from '#config/defaults-i18n'
 import { readCookie } from '#config/http'
-import { pathMatches } from '#config/paths'
 import { compilePattern, fileFor } from '#router/match'
 import type { I18nCookie, I18nOptions, I18nPage, I18nRouting } from '#spec'
-import { type LinkOptions, localizeHref, splitPrefix, unlocalized } from './link.ts'
+import { type LinkOptions, localizeHref, pagePolicy, splitPrefix, unlocalized } from './link.ts'
 
 export type { LinkOptions } from './link.ts'
-export { localizeHref, splitPrefix, unlocalized } from './link.ts'
+export { localizeHref, pagePolicy, splitPrefix, unlocalized } from './link.ts'
 
 /** What resolution needs from the `i18n` options. */
 export interface ResolveOptions {
@@ -73,6 +72,7 @@ export function linkOptions(o: ResolveOptions): LinkOptions {
     domains: o.domains ?? {},
     queryParam: o.queryParam,
     unlocalized: o.unlocalized ?? [],
+    ...(o.pages ? { pages: o.pages } : {}),
   }
 }
 
@@ -126,11 +126,6 @@ export function matchRange(tag: string, codes: readonly string[], policy: MatchO
     sibling ??= code
   }
   return sibling
-}
-
-/** Publication policy for a locale-neutral path. The first matching rule wins. */
-export function pagePolicy(o: Pick<ResolveOptions, 'pages'>, path: string) {
-  return o.pages?.find((p) => pathMatches(p.path, path, true))
 }
 
 /** Published languages in configuration order, independent of link exclusions. */

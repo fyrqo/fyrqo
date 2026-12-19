@@ -233,7 +233,7 @@ export class LoadingReport {
   }
 
   /** Write outside the deployment directory. */
-  write(workDir: string) {
+  write(workDir: string, sourcemap: boolean | 'hidden') {
     const totals = { javascriptBrotli: 0, catalogBrotli: 0, mapBytes: 0 }
     for (const chunk of this.chunks.values()) {
       if (chunk.kind === 'catalog') totals.catalogBrotli += chunk.brotli
@@ -245,6 +245,10 @@ export class LoadingReport {
       join(workDir, 'loading.json'),
       JSON.stringify({
         version: 1,
+        mapPolicy: {
+          javascript: sourcemap === true ? 'linked' : sourcemap === false ? 'disabled' : 'hidden',
+          catalog: 'generated',
+        },
         chunks: [...this.chunks.values()],
         maps: this.maps,
         totals,

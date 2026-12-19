@@ -278,11 +278,13 @@ export function mergeCatalog(
   messages: SourceMessage[],
   nplurals: number,
   fuzzyMatch: number = I18N_FUZZY_MATCH,
+  partial = false,
 ): PoFile {
   const old = new Map(file.entries.map((e) => [entryKey(e), e]))
   const wanted = new Set(messages.map((m) => m.key))
   // Entries whose message is gone: candidates for a changed text.
-  const gone = file.entries.filter((e) => !wanted.has(entryKey(e)) && translated(e))
+  // Partial extraction cannot infer that any unselected message was removed or renamed.
+  const gone = partial ? [] : file.entries.filter((e) => !wanted.has(entryKey(e)) && translated(e))
   const taken = new Set<PoEntry>()
   const entries: PoEntry[] = []
   for (const m of messages) {
@@ -340,7 +342,12 @@ export function mergeCatalog(
   }
   // Vanished text: obsolete, translation kept (a revert brings it back). Untranslated ones go.
   for (const e of file.entries) {
-    if (wanted.has(entryKey(e)) || !translated(e)) continue
+    if (wanted.has(entryKey(e))) continue
+    if (partial) {
+      entries.push(e)
+      continue
+    }
+    if (!translated(e)) continue
     const { previous: _p, ...rest } = e
     entries.push({ ...rest, obsolete: true, references: [] })
   }

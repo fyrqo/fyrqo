@@ -8,7 +8,7 @@ use crate::html::escape;
 use crate::js::Value;
 use crate::spec::{I18nLocaleDir, I18nOptions, I18nOptionsDetectItem, I18nPage, I18nRouting, PreferencesOptions};
 use crate::url::{Url, query_pairs};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 // ---------------------------------------------------------------------------------------------
@@ -86,6 +86,14 @@ fn localized(o: &I18nOptions, href: &str, target: &str, current: &str, protocol:
     if unlocalized(path, excluded) {
         return href.to_string();
     }
+    let policy = page_policy(o, path);
+    let target = if published(policy, target) {
+        target
+    } else if published(policy, &o.source) {
+        &o.source
+    } else {
+        codes(o).find(|code| published(policy, code)).unwrap_or(&o.source)
+    };
     match o.routing {
         I18nRouting::Prefix | I18nRouting::PrefixExceptSource => {
             if split_prefix(o, path).0.is_some() || (o.routing != I18nRouting::Prefix && target == o.source) {
@@ -916,10 +924,12 @@ impl I18n {
         if !has_canonical {
             h.push_str(&format!("<link rel=\"canonical\" href=\"{}\">", escape(&href(page.locale))));
         }
+        let mut seen = HashSet::new();
         if let Some(own) = o.locales.iter().find(|l| l.code == page.locale) {
+            seen.insert(own.og.to_lowercase());
             h.push_str(&format!("<meta property=\"og:locale\" content=\"{}\">", escape(&own.og)));
         }
-        for l in languages().filter(|l| l.code != page.locale) {
+        for l in languages().filter(|l| seen.insert(l.og.to_lowercase())) {
             h.push_str(&format!("<meta property=\"og:locale:alternate\" content=\"{}\">", escape(&l.og)));
         }
         h
@@ -1068,12 +1078,23 @@ pub fn locale_route(page: Option<&Page>, href: &Value) -> Value {
 
 /// `locales`: each locale's code, own name and direction, in config order.
 pub fn locales(page: Option<&Page>) -> Value {
+    locale_list(page, None)
+}
+
+/// Languages published for a localized or neutral URL in configuration order.
+pub fn locales_for(page: Option<&Page>, href: &Value) -> Value {
+    let route = locale_route(page, href).get("id");
+    locale_list(page, route.as_str())
+}
+
+fn locale_list(page: Option<&Page>, path: Option<&str>) -> Value {
     let Some(p) = page else { return Value::array(Vec::new()) };
+    let o = &p.i18n.options;
+    let policy = path.and_then(|path| page_policy(o, path));
     Value::array(
-        p.i18n
-            .options
-            .locales
+        o.locales
             .iter()
+            .filter(|l| published(policy, &l.code))
             .map(|l| {
                 let mut fields = vec![
                     ("code", Value::str(l.code.as_str())),

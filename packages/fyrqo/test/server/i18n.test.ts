@@ -136,6 +136,31 @@ describe('prefix-except-source', () => {
     )
   })
 
+  test('404s preserve explicit robots metadata without canonical or language links', async () => {
+    const notFound =
+      await load<PageModule>(`export const head={meta:[{name:'robots',content:'noindex'}]}
+      export default function Missing(){return <h1>Unavailable</h1>}`)
+    const response = await handler(options('prefix-except-source'), { notFound })(
+      get('/__fyrqo_404__'),
+    )
+    expect(response.status).toBe(404)
+    const html = await response.text()
+    expect(html).toContain('noindex')
+    expect(html).not.toMatch(/__fyrqo_404__|hreflang|canonical|og:locale/)
+  })
+
+  test('Open Graph alternates are unique even when languages map to the same region', async () => {
+    const o = base('prefix-except-source')
+    o.locales.push(locale('ar-EG', 'rtl', 'ar_EG'))
+    const app = handler(o)
+    const html = await (await app(get('/es/about'))).text()
+    expect(html.match(/property="og:locale:alternate" content="ar_EG"/g)).toHaveLength(1)
+    expect(html).toContain('hreflang="ar-EG"')
+    expect(await (await app(get('/ar/about'))).text()).not.toContain(
+      'og:locale:alternate" content="ar_EG',
+    )
+  })
+
   test('detection sends / to the reader’s locale, never crawlers', async () => {
     const res = await h(get('/', { 'accept-language': 'es-AR,es;q=0.9' }))
     expect(res.status).toBe(302)

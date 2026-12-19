@@ -1897,6 +1897,267 @@
   ],
   "links": [
     {
+      "name": "a reader visits a source-only document",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pages": [
+          {
+            "path": "/guide/setup",
+            "locales": ["en"]
+          },
+          {
+            "path": "/guide/**",
+            "locales": ["en"]
+          }
+        ]
+      },
+      "href": "/guide/setup?v=2#next",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/guide/setup?v=2#next"
+    },
+    {
+      "name": "explicitly prefixed source for an unavailable target",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix",
+        "pages": [
+          {
+            "path": "/guide/setup",
+            "locales": ["en"]
+          },
+          {
+            "path": "/guide/**",
+            "locales": ["en"]
+          }
+        ]
+      },
+      "href": "/guide/setup?v=2#next",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/en/guide/setup?v=2#next"
+    },
+    {
+      "name": "first published in config order without the source",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix",
+        "pages": [
+          {
+            "path": "/guide/setup",
+            "locales": ["ar", "pt-BR"]
+          },
+          {
+            "path": "/guide/**",
+            "locales": ["en"]
+          }
+        ]
+      },
+      "href": "/guide/setup?v=2#next",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/pt-BR/guide/setup?v=2#next"
+    },
+    {
+      "name": "query preserves unrelated values and fragment",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "query",
+        "pages": [
+          {
+            "path": "/guide/setup",
+            "locales": ["en"]
+          },
+          {
+            "path": "/guide/**",
+            "locales": ["en"]
+          }
+        ]
+      },
+      "href": "/guide/setup?v=2#next",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/guide/setup?v=2&lang=en#next"
+    },
+    {
+      "name": "domain follows the language of the document",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {
+          "example.org": "en",
+          "es.example.org": "es"
+        },
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "domain",
+        "pages": [
+          {
+            "path": "/guide/setup",
+            "locales": ["en"]
+          },
+          {
+            "path": "/guide/**",
+            "locales": ["en"]
+          }
+        ]
+      },
+      "href": "/guide/setup?v=2#next",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "https://example.org/guide/setup?v=2#next"
+    },
+    {
+      "name": "a specific rule precedes the wider exclusion",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pages": [
+          {
+            "path": "/guide/setup",
+            "locales": ["en", "es"]
+          },
+          {
+            "path": "/guide/**",
+            "locales": ["en"]
+          }
+        ]
+      },
+      "href": "/guide/setup?v=2#next",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/es/guide/setup?v=2#next"
+    },
+    {
       "name": "pes: source gets no prefix",
       "options": {
         "source": "en",

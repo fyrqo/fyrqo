@@ -21,6 +21,29 @@ const options = (routing: I18nOptions['routing'], site?: string): I18nOptions =>
 })
 
 describe('static output', () => {
+  test('warns on a source URL in localized metadata without printing query values', () => {
+    const warnings: string[] = []
+    const { report } = indexingReport(
+      options('prefix-except-source', 'https://example.org'),
+      undefined,
+      (m) => warnings.push(m),
+    )
+    report?.rendered(
+      '/es/page?key=private',
+      true,
+      '<link href="/page" rel="canonical"><meta property="og:url" content="https://example.org/page"></head>',
+    )
+    report?.rendered(
+      '/es/page',
+      true,
+      '<link rel="canonical" href="/es/page/"><meta property="og:url" content="https://example.org/es/page"></head>',
+    )
+    expect(warnings).toHaveLength(2)
+    expect(warnings[0]).toContain('canonical')
+    expect(warnings[1]).toContain('og:url')
+    expect(warnings.join('')).not.toContain('private')
+  })
+
   test('prefix routing: a root page that opens the source’s', () => {
     expect(prefixRoot(options('prefix'), ['/en', '/es'])?.html).toContain(
       '<meta http-equiv="refresh" content="0;url=/en">',

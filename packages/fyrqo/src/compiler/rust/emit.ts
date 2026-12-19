@@ -1193,6 +1193,8 @@ export class Emitter {
         return `fyrqo::i18n::l(${this.page(e, f)}, &${value(args[0])}, &${value(args[1])})`
       case 'formatLocale':
         return `fyrqo::i18n::format_locale(${this.page(e, f)}, &${value(args[0])})`
+      case 'localesFor':
+        return `fyrqo::i18n::locales_for(${this.page(e, f)}, &${value(args[0])})`
       case 'localeRoute':
         return `fyrqo::i18n::locale_route(${this.page(e, f)}, &${value(args[0])})`
       case 'locale':

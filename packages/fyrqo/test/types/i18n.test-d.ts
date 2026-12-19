@@ -14,6 +14,7 @@ import {
   locale,
   localeRoute,
   locales,
+  localesFor,
   type MessageCatalog,
   m,
   message,
@@ -45,6 +46,7 @@ import {
 
 // The locales, with their own names, and the current one.
 expectTypeOf(locales).toEqualTypeOf<readonly LocaleInfo[]>()
+expectTypeOf(localesFor).toEqualTypeOf<(href: string) => readonly LocaleInfo[]>()
 expectTypeOf<LocaleInfo>().toEqualTypeOf<{
   code: string
   name: string
