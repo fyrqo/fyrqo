@@ -79,8 +79,8 @@ tracker cover future milestones. Neither group is a commitment for the current r
 | [0028 The API framework and its transports](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0028-api-framework-and-transports.md) | Fyrqo's own API framework, inside the one fyrqo package, with route lists choosing what each deployment serves, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect | 3 of 8 |
 | [0029 Profiling and maintainability](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0029-profiling-and-maintainability.md) | Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code | 5 of 6 |
 | [0031 Plugins, services and the server](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0031-plugins-services-and-the-server.md) | every server capability as an opt-in plugin on one public API (Fyrqo's own included), services with their own start file, port and host, self-signed and mutual TLS, an admin port, lifecycle hooks, body codecs, and an API reference page with groups, lifecycle dates, versions and live environments | 15 of 15 |
-| [0032 Island loading events](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0032-island-lifecycle.md) | Optional loading states on each island with a typed event and a snapshot for late observers | 0 of 1 |
-| [0033 Reusable layout stylesheets](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0033-layout-css.md) | Share layout styles across pages with different CSS while preserving import order | 0 of 1 |
+| [0032 Island loading events](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0032-island-lifecycle.md) | Optional loading states on each island with a typed event and a snapshot for late observers | 1 of 1 |
+| [0033 Reusable layout stylesheets](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0033-layout-css.md) | Share layout styles across pages with different CSS while preserving import order | 1 of 1 |
 
 ### Every feature
 
@@ -266,11 +266,11 @@ tracker cover future milestones. Neither group is a commitment for the current r
 
 #### RFC 0032: Island loading events
 
-- Observe waiting, loading, ready and error states without starting an import
+- ✅ Observe waiting, loading, ready and error states without starting an import ([080115a](https://github.com/fyrqo/fyrqo/commit/080115af), 2026-12-19)
 
 #### RFC 0033: Reusable layout stylesheets
 
-- Reuse nested layout stylesheets with `css.split` set to `layout` on both runtimes
+- ✅ Reuse nested layout stylesheets with `css.split` set to `layout` on both runtimes ([080115a](https://github.com/fyrqo/fyrqo/commit/080115af), 2026-12-19)
 
 <!-- tracker:end -->
 

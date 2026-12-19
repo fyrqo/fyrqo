@@ -14,7 +14,7 @@ The tables in each pull request's checks identify the baseline and machine-speci
 | A server under 40,000 requests with streams and aborts, on Bun, Node and the Rust binary | `bun test e2e/soak.test.ts`; `bun run e2e:rust` | CI's e2e and Rust jobs: memory must settle |
 | Server throughput, latency, memory and start-up, TS and Rust, on examples/basic | `bun run bench` (`scripts/bench.ts`); against `main`: `bun run bench:compare --suite server` | CI's `bench-server` job on every PR, against its base: fails throughput or peak memory more than 10% worse; p99 and start-up are reported |
 | Throughput and overload on a static file, a rendered page and a JSON endpoint | `bun run bench:capacity` on Linux | `bench-server` runs `bun run bench:compare --suite capacity --base <release-tag> --record`. See [capacity](#capacity). |
-| Lighthouse on `examples/basic` | CI only (`lighthouserc.json`) | CI's `lighthouse` job: 100 in every category |
+| Lighthouse on `examples/basic` | CI only (`lighthouserc.json`) | At least 98 for performance and 100 for accessibility, best practices and SEO |
 
 ## Capacity
 
@@ -39,23 +39,25 @@ run sequentially, first with one worker, then with automatic worker selection.
   End-of-window RSS growth above 48 MiB per process fails. The longer [soak test](../e2e/soak.test.ts)
   checks memory after repeated streams and aborts.
 
-### Server capacity against `fyrqo@0.17.5`
+### Server capacity against `fyrqo@0.18.0`
 
 | Server / workers / route | Release req/s | PR req/s | Normal p99 ms | Load req/s | Load p99 ms | 503s | CPU % | RSS MiB | Growth MiB | Check |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| ts (bun) 1 static | 6365 | 6464 | 4 | 6528 | 29 | 0 | 32.2 | 73.0 | 0.0 | same |
-| ts (bun) 1 html | 7975 | 8142 | 4 | 9368 | 23 | 0 | 30.7 | 83.3 | 0.5 | same |
-| ts (bun) 1 json | 7712 | 8287 | 4 | 8754 | 24 | 0 | 32.2 | 90.5 | 0.0 | better |
-| ts (bun) auto static | 10803 | 11114 | 3 | 14371 | 24 | 1337 | 72.7 | 333.4 | 2.1 | same |
-| ts (bun) auto html | 10381 | 11038 | 4 | 13527 | 23 | 3115 | 68.3 | 370.3 | 0.0 | better |
-| ts (bun) auto json | 11590 | 10885 | 3 | 14954 | 22 | 2703 | 72.1 | 380.3 | 7.3 | worse |
-| rust 1 static | 16645 | 16997 | 2 | 15790 | 15 | 0 | 41.3 | 18.6 | 0.8 | same |
-| rust 1 html | 8026 | 7988 | 2 | 7981 | 23 | 0 | 27.9 | 19.2 | 0.1 | same |
-| rust 1 json | 9932 | 10161 | 2 | 9874 | 21 | 0 | 31.5 | 19.5 | 0.2 | same |
-| rust auto static | 17339 | 17707 | 2 | 18549 | 15 | 0 | 62.8 | 22.8 | 1.7 | same |
-| rust auto html | 16373 | 16503 | 2 | 19335 | 15 | 0 | 71.4 | 24.0 | 0.4 | same |
-| rust auto json | 15788 | 16332 | 2 | 18566 | 16 | 0 | 70.0 | 25.1 | 0.4 | same |
+| ts (bun) 1 static | 15008 | 15267 | 2 | 15919 | 12 | 0 | 33.5 | 70.9 | 0.7 | same |
+| ts (bun) 1 html | 16193 | 17203 | 3 | 17747 | 13 | 0 | 31.8 | 89.2 | 0.4 | better |
+| ts (bun) 1 json | 17756 | 18873 | 2 | 18622 | 13 | 0 | 33.9 | 96.1 | 0.0 | better |
+| ts (bun) auto static | 24309 | 24745 | 2 | 30222 | 11 | 409 | 67.6 | 287.7 | 0.0 | same |
+| ts (bun) auto html | 19255 | 19277 | 3 | 31366 | 11 | 4766 | 68.3 | 384.0 | 15.1 | same |
+| ts (bun) auto json | 12050 | 19795 | 3 | 31337 | 11 | 3747 | 70.4 | 393.3 | 16.8 | better |
+| rust 1 static | 24563 | 24718 | 1 | 23264 | 8 | 0 | 39.8 | 18.6 | 0.6 | same |
+| rust 1 html | 12006 | 12098 | 2 | 11594 | 16 | 0 | 27.8 | 19.2 | 0.2 | same |
+| rust 1 json | 14859 | 16089 | 2 | 15415 | 14 | 0 | 32.3 | 19.5 | 0.2 | better |
+| rust auto static | 31571 | 30619 | 1 | 30770 | 9 | 0 | 66.8 | 23.3 | 1.6 | same |
+| rust auto html | 27216 | 26913 | 2 | 31322 | 11 | 0 | 75.6 | 24.5 | 0.4 | same |
+| rust auto json | 27105 | 26368 | 2 | 30348 | 10 | 0 | 73.5 | 25.8 | 0.7 | same |
 
-Medians, 12 normal and 144 load connections. A 15% increase in time per successful request at normal load fails. CPU and memory include child workers. Each 503 must supply Retry-After. See the bounds above.
-
-[CI log for the release candidate](https://github.com/fyrqo/fyrqo/actions/runs/50325607158). The PR column is the candidate for 0.18.0. Runner capacity and host load vary between runs.
+Medians, 12 normal and 144 load connections. The [CI run](https://github.com/fyrqo/fyrqo/actions/runs/50447561541/job/155658107252) compares
+the 0.19.0 candidate with 0.18.0 on one runner. The load columns describe the candidate.
+CPU and memory include child workers. Each 503 must supply `Retry-After`. Runner capacity
+and host load vary between runs. The [previous comparison](https://github.com/fyrqo/fyrqo/blob/fyrqo%400.18.0/benchmarks/README.md#capacity)
+covers the 0.18.0 candidate.

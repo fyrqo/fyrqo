@@ -1,5 +1,12 @@
 # create-fyrqo
 
+## 0.11.1
+
+### Patch Changes
+
+- dc69f0c: The starter checks route filters with the same rules as Fyrqo. A star inside a longer path needs a nonempty segment. For example, `/api/*` matches the sample endpoint `/api/hello` and leaves out `/api`.
+- 080115a: New projects use Fyrqo `^0.19.0`. Choose `--with prismora` for the default palette and `@prismora/elements` `^0.13.0`. If you generate a complete theme later, `fyrqo add prismora --dry-run` shows how to remove the extra palette from an unchanged starter.
+
 ## 0.11.0
 
 ### Minor Changes

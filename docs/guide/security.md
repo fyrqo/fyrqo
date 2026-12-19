@@ -387,11 +387,13 @@ steps:
   SBOM of each crate (`fyrqo-server-<version>.crate.cdx.json`, …) and the `.crate` files. `create-fyrqo` releases have
   their tarball and SBOM.
 - **Attestations**: each of those files has a build provenance attestation, signed through Sigstore by the workflow
-  that built it. Check one with the GitHub CLI:
+  that built it. In an app with Fyrqo installed, check the matching release with the GitHub CLI.
+  Use `gh` with the `attestation` command.
 
   ```bash
-  gh release download fyrqo@0.11.0 --repo fyrqo/fyrqo
-  gh attestation verify fyrqo-0.11.0.tgz --repo fyrqo/fyrqo
+  version=$(bun -p "require('./node_modules/fyrqo/package.json').version")
+  gh release download "fyrqo@${version}" --repo fyrqo/fyrqo --pattern "fyrqo-${version}.tgz"
+  gh attestation verify "fyrqo-${version}.tgz" --repo fyrqo/fyrqo
   ```
 
 - **Crates** go to crates.io through its trusted publishing, from the same workflow. Fyrqo publishes no binaries: the
@@ -401,14 +403,15 @@ steps:
 
 The npm tarballs, the `.crate` files and the SBOMs are built twice and compared byte for byte in CI on every change
 (`bun scripts/reproducible.ts`, and `--crates`). A tarball that would record the path it was built in fails the check
-too. To rebuild a release and compare it with the published tarball:
+too. From the directory holding the verified tarball, use the same `version` value to compare
+the rebuilt package with the release.
 
 ```bash
 umask 022   # file modes are part of the tarball: the release's checkout has 644 and 755
-git clone --branch fyrqo@0.11.0 https://github.com/fyrqo/fyrqo && cd fyrqo
+git clone --depth 1 --branch "fyrqo@${version}" https://github.com/fyrqo/fyrqo && cd fyrqo
 bun install --frozen-lockfile
 bun run release:dry           # builds and packs into .publish/tarballs, publishes nothing
-sha256sum .publish/tarballs/fyrqo-0.11.0.tgz
+cmp ".publish/tarballs/fyrqo-${version}.tgz" "../fyrqo-${version}.tgz"
 ```
 
 Use the Bun version the release ran with (its workflow log shows it): another version may compress differently.

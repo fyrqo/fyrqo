@@ -35,6 +35,10 @@ export default defineConfig({
 })
 ```
 
+For different limits on individual pages, use the [CI example](/docs/cli#checking-individual-pages-in-ci)
+with `fyrqo build --report files`. The JavaScript limit in `fyrqo.config.ts` still applies to
+the complete build.
+
 ## What the numbers are
 
 | Piece | Brotli | Ships on |
