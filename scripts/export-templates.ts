@@ -5,7 +5,16 @@
  *   bun scripts/export-templates.ts ../templates          write them
  *   bun scripts/export-templates.ts ../templates --check  fail if the checkout differs
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { type Options, scaffold } from '../packages/create-fyrqo/src/index.ts'
@@ -61,23 +70,30 @@ if (import.meta.main) {
   // What `bun create fyrqo` writes: `^<fyrqo's version>`.
   const version = FYRQO_VERSION
   const check = process.argv.includes('--check')
+  if (!check) mkdirSync(out, { recursive: true })
+  // Stage on the destination filesystem so renaming installs the files without a second copy.
+  // A check also works in a read-only checkout.
+  const tmp = mkdtempSync(join(check ? tmpdir() : out, '.fyrqo-template-'))
   let stale = 0
-  for (const t of TEMPLATES) {
-    const tmp = mkdtempSync(join(tmpdir(), 'fyrqo-template-'))
-    const dir = join(tmp, t.dir)
-    const { dir: name, title: _title, ...options } = t
-    scaffold({ name, ...options }, dir, version)
-    const want = files(dir)
-    const have = files(join(out, t.dir))
-    const same = want.size === have.size && [...want].every(([k, v]) => have.get(k) === v)
-    if (!same && check) {
-      stale++
-      console.error(`stale: ${t.dir}`)
-    } else if (!same) {
-      rmSync(join(out, t.dir), { recursive: true, force: true })
-      Bun.spawnSync(['cp', '-r', dir, join(out, t.dir)])
-      console.log(`wrote ${t.dir}`)
+  try {
+    for (const t of TEMPLATES) {
+      const dir = join(tmp, t.dir)
+      const targetDir = join(out, t.dir)
+      const { dir: name, title: _title, ...options } = t
+      scaffold({ name, ...options }, dir, version)
+      const want = files(dir)
+      const have = files(targetDir)
+      if (want.size === have.size && [...want].every(([k, v]) => have.get(k) === v)) continue
+      if (check) {
+        stale++
+        console.error(`stale: ${t.dir}`)
+      } else {
+        rmSync(targetDir, { recursive: true, force: true })
+        renameSync(dir, targetDir)
+        console.log(`wrote ${t.dir}`)
+      }
     }
+  } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
   if (stale) process.exit(1)
