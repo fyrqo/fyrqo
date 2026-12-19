@@ -63,7 +63,7 @@ fn manifest() -> fyrqo::spec::ClientManifest {
 
 /// A page whose loader adds 2 to the request's cart, and whose render uses every kind of store (an island too, when
 /// `island`).
-fn page_app(island: bool) -> App {
+fn page_builder(island: bool, client: fyrqo::spec::ClientManifest) -> fyrqo::app::AppBuilder {
     let mut route = Route::new("/");
     route.page = Some(PageModule::new(Arc::new(move |r: fyrqo::Render, _props: Value| {
         Box::pin(async move {
@@ -87,20 +87,31 @@ fn page_app(island: bool) -> App {
             .await
         })
     })));
-    App::builder()
-        .manifest(manifest())
-        .route(route)
-        .loader("/", |ctx| async move {
-            add(ctx.use_store(&CART, &Value::Undefined)?, 2.0);
-            Ok(Value::Undefined)
-        })
-        .build()
-        .unwrap()
+    App::builder().manifest(client).route(route).loader("/", |ctx| async move {
+        add(ctx.use_store(&CART, &Value::Undefined)?, 2.0);
+        Ok(Value::Undefined)
+    })
+}
+
+#[test]
+fn client_navigation_wakes_islands_after_the_store_state_without_waiting_for_the_router() {
+    let mut client = manifest();
+    client.router = Some("/router.js".into());
+    let options = serde_json::from_value(serde_json::json!({ "navigation": "client" })).unwrap();
+    let app = page_builder(true, client).options(options).build().unwrap();
+    let (_, body) = send(&app, req("GET", "/", &[("accept", "text/html")]), platform(&[]));
+    assert!(body.contains(r#"<script type="module" src="/router.js"></script>"#), "{body}");
+    let (_, state) = body.split_once(r#"id="fyrqo-state">"#).expect(&body);
+    assert!(state.contains(r#"</script><script type="module" async>L</script></body>"#), "{body}");
 }
 
 #[test]
 fn a_page_hands_the_stores_its_render_used_to_the_browser_before_the_loader() {
-    let (_, body) = send(&page_app(true), req("GET", "/", &[("accept", "text/html")]), platform(&[]));
+    let (_, body) = send(
+        &page_builder(true, manifest()).build().unwrap(),
+        req("GET", "/", &[("accept", "text/html")]),
+        platform(&[]),
+    );
     // The loader's cart is the render's; `flags` sends `n` only, the others nothing.
     assert!(body.contains("<b>2</b>"), "{body}");
     let state = body.find("<script type=\"application/json\" id=\"fyrqo-state\">").expect(&body);
@@ -117,7 +128,11 @@ fn a_page_hands_the_stores_its_render_used_to_the_browser_before_the_loader() {
 
 #[test]
 fn a_page_without_islands_hands_nothing() {
-    let (_, body) = send(&page_app(false), req("GET", "/", &[("accept", "text/html")]), platform(&[]));
+    let (_, body) = send(
+        &page_builder(false, manifest()).build().unwrap(),
+        req("GET", "/", &[("accept", "text/html")]),
+        platform(&[]),
+    );
     assert!(body.contains("<p>2</p>"), "{body}");
     assert!(!body.contains("fyrqo-state"), "{body}");
 }

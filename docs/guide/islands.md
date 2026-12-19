@@ -28,6 +28,10 @@ export function AddToCart(props: { id: string }) {
 
 ## When islands load
 
+With [client navigation](/docs/navigation), the loader starts after the island HTML and store
+state arrive, even while the router is downloading. It can capture and replay an early action
+without waiting for the router. Keep ordinary links and forms usable before any script runs.
+
 The island loader ({{size:loader}}, inlined only on pages that have islands) brings each island to life according to its strategy:
 
 | Directive | Loads |

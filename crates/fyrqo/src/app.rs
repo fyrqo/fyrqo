@@ -2295,7 +2295,10 @@ impl Inner {
                 std::borrow::Cow::Borrowed("")
             } else {
                 let state = render.state_script(true).map_err(|e| Error::Other(e.to_string()))?;
-                std::borrow::Cow::Owned(format!("{state}{}", with_nonce(&self.loaders[0], nonce)))
+                // The inline module can capture the first click while the router is still downloading.
+                let early = outlet && self.manifest.router.is_some();
+                let loader = &self.loaders[usize::from(early)];
+                std::borrow::Cow::Owned(format!("{state}{}", with_nonce(loader, nonce)))
             };
             let doc = format!(
                 "{}{shell}{tail}</body></html>",
