@@ -56,6 +56,23 @@ function app(page: PageModule, extra: Partial<RouteDef> = {}, dev = false) {
 }
 
 describe('error pages', () => {
+  test('a filter that selects a concrete dynamic page preserves HTML errors', async () => {
+    const handler = app({
+      default: () => {
+        throw notFound()
+      },
+    })
+    const platform = { env: { FYRQO_ROUTES_INCLUDE: '/docs/a' } }
+    for (const path of ['/docs/a', '/docs/other']) {
+      const res = await handler(get(path), platform)
+      expect(res.status).toBe(404)
+      expect(res.headers.get('content-type')).toContain('text/html')
+      expect(await res.text()).toContain('docs-404:404')
+    }
+    const res = await handler(get('/docs/a', 'application/json'), platform)
+    expect(res.headers.get('content-type')).toContain('application/json')
+  })
+
   test('a thrown error(…) renders the nearest +error inside its layouts', async () => {
     const res = await app({
       default: () => 'x' as never,

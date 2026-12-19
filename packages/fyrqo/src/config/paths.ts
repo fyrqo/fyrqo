@@ -1,6 +1,6 @@
 /**
  * The one path rule every option that names paths uses (route lists, `headers`, `rateLimit`, a store's `routes`), on
- * both runtimes (crates/fyrqo/src/paths.rs, the same cases in packages/fyrqo/test/spec/fixtures/paths.json).
+ * both runtimes (crates/fyrqo/src/paths.rs, the same cases in crates/fyrqo/tests/fixtures/paths.json).
  *
  * A pattern is a base: `/api` is `/api` and every path under it (`/api/users/1`), by whole segments, so never
  * `/apiary`. `/` and `/*` are every path. Elsewhere `*` is any one segment (`/users/*` is every path under `/users`,
@@ -52,27 +52,26 @@ export function canonicalPath(path: string, mode: TrailingSlash): string {
   return slash && path.endsWith('/') ? slash.redirect : path
 }
 
-/** A pattern without its trailing `/**`: a base covers what is under it already (`/api/**` is `/api`). */
-const canonical = (path: string): string => {
-  const out = path.replace(/(?:\/\*\*)+\/*$/, '')
-  return out === '' ? '/' : out
+/**
+ * A trailing `/**` covers descendants even with `exact`. Represent it as a base for the build
+ * and host rules. Only the entire pattern `/*` is a root alias, never a `*` inside a path.
+ */
+function partsOf(p: PathPattern): { parts: string[]; exact: boolean } {
+  const { path, exact } = patternOf(p)
+  const parts = path === '/*' ? [] : path.split('/')
+  if (parts[0] === '') parts.shift()
+  while (parts.at(-1) === '') parts.pop()
+  const descendants = parts.at(-1) === '**'
+  while (parts.at(-1) === '**') parts.pop()
+  return { parts, exact: exact && !descendants }
 }
 
-/** A pattern's segments; `/*` is the root, so every path. */
-const segments = (path: string): string[] =>
-  path === '/*'
-    ? []
-    : canonical(path)
-        .split('/')
-        .filter((s) => s !== '')
-
 /** A pattern segment as a regex: `**` any number of segments, else the segment with `*` any run but `/`. */
-const segmentRegex = (s: string): string =>
-  s === '**' ? '(?:/[^/]*)*' : `/${s.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}`
-
-/** One segment against one pattern segment, by the same rule. */
-const segmentMatches = (want: string, got: string): boolean =>
-  pathMatches(`/${want}`, `/${got}`, true)
+function segmentRegex(s: string): string {
+  if (s === '**') return '(?:/[^/]+)*'
+  if (s === '*') return '/[^/]+'
+  return `/${s.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}`
+}
 
 /** Both sets of lists, the build's and the deployment's: a path is served when both serve it. */
 export function servedByAll(all: readonly (RouteLists | undefined)[], path: string): boolean {
@@ -81,10 +80,10 @@ export function servedByAll(all: readonly (RouteLists | undefined)[], path: stri
 
 /** Could one path match both patterns? */
 export function overlap(a: PathPattern, b: PathPattern): boolean {
-  const x = patternOf(a)
-  const y = patternOf(b)
-  const xs = segments(x.path)
-  const ys = segments(y.path)
+  const x = partsOf(a)
+  const y = partsOf(b)
+  const xs = x.parts
+  const ys = y.parts
   // `**` stands for any number of segments: either could take the other's path.
   if (xs.includes('**') || ys.includes('**')) return true
   if ((x.exact && xs.length < ys.length) || (y.exact && ys.length < xs.length)) return false
@@ -100,12 +99,11 @@ export function overlap(a: PathPattern, b: PathPattern): boolean {
 
 /** The pattern as a regular expression's source, anchored (`^…$`), for hosts that take routes as regexes. */
 export function pathRegex(p: PathPattern): string {
-  const { path, exact } = patternOf(p)
-  const parts = segments(path)
+  const { parts, exact } = partsOf(p)
   // A last `*` is the paths under the base: one or more segments, the rest of the path.
   const under = !exact && parts.at(-1) === '*'
   const body = (under ? parts.slice(0, -1) : parts).map(segmentRegex).join('')
-  if (under) return `^${body}/.*$`
+  if (under) return `^${body}/.+$`
   if (exact) return `^${body || '/'}$`
   return body ? `^${body}(?:/.*)?$` : '^/.*$'
 }
@@ -115,8 +113,7 @@ export function pathRegex(p: PathPattern): string {
  * `:name` is one segment: a base is its own path and the splat under it; a `*` segment is a placeholder.
  */
 export function hostPaths(p: PathPattern): string[] {
-  const { path, exact } = patternOf(p)
-  const parts = segments(path)
+  const { parts, exact } = partsOf(p)
   // `**` inside: the path without it, and with a splat in its place (`*` takes any run of characters there).
   const deep = parts.indexOf('**')
   if (deep >= 0) {
@@ -170,43 +167,65 @@ export function deployLists(
   return i || e ? { ...(i ? { include: i } : {}), ...(e ? { exclude: e } : {}) } : undefined
 }
 
-/** A route pattern's segment: a literal, one param (`[id]`), or the rest of the path (`[...rest]`, `[[...rest]]`). */
-type RouteSegment = { literal: string } | { param: true } | { rest: true }
-const routeSegments = (pattern: string): RouteSegment[] =>
-  segments(pattern).map((s) =>
-    /^\[\[?\.\.\./.test(s) ? { rest: true } : /^\[.+\]$/.test(s) ? { param: true } : { literal: s },
-  )
+type RouteSegment = { literal: string } | 'param' | 'optional' | 'rest'
+type Route = string | RouteSegment[]
 
-/** Could a path the route serves match this pattern segment? */
-const mayMatch = (want: string, got: RouteSegment): boolean =>
-  !('literal' in got) || segmentMatches(want, got.literal)
-
-/** Does the pattern match every path this route serves? */
-function covers(p: PathPattern, route: RouteSegment[]): boolean {
-  const { path, exact } = patternOf(p)
-  const want = segments(path)
-  // `**` inside: whether it covers depends on the depth; never assumed.
-  if (want.includes('**')) return false
-  if (route.length < want.length || (exact && route.length !== want.length)) return false
-  return want.every((w, i) => {
-    const got = route[i]
-    if (!got || 'rest' in got) return false
-    return w === '*' || ('literal' in got && segmentMatches(w, got.literal))
-  })
+/** Literal routes can use the request matcher directly. Keep the same parameter forms as the router. */
+function routeSegments(pattern: string): Route {
+  if (!pattern.includes('[')) return pattern
+  return pattern
+    .split('/')
+    .filter(Boolean)
+    .map((s): RouteSegment => {
+      if (/^\[\.\.\.\w+\]$/.test(s)) return 'rest'
+      if (/^\[\[\w+\]\]$/.test(s)) return 'optional'
+      if (/^\[\w+\]$/.test(s)) return 'param'
+      return { literal: s }
+    })
 }
 
-/** Could the pattern match some path this route serves? */
-function reaches(p: PathPattern, route: RouteSegment[]): boolean {
-  const { path, exact } = patternOf(p)
-  const want = segments(path)
-  // `**` inside: any depth, so it may reach the route; the request's path decides.
-  if (want.includes('**')) return true
-  const rest = route.findIndex((s) => 'rest' in s)
-  if (rest >= 0)
-    return want.slice(0, rest).every((w, i) => mayMatch(w, route[i] ?? { param: true }))
-  // A route's paths have its length: a base reaches them when it is no longer, an exact pattern when it is as long.
-  if (want.length > route.length || (exact && want.length !== route.length)) return false
-  return want.every((w, i) => mayMatch(w, route[i] ?? { param: true }))
+/**
+ * An include must reach a possible URL. An exclude can remove the module only if it covers
+ * every URL. A partial match is resolved against the actual path on both servers.
+ */
+function matchesRoute(p: PathPattern, route: Route, mode: 'some' | 'all'): boolean {
+  if (typeof route === 'string') {
+    const { path, exact } = patternOf(p)
+    return pathMatches(path, route, exact)
+  }
+  const { parts, exact } = partsOf(p)
+  // Optional segments and ** can meet again at the same pair of positions. Bound the work
+  // by the two pattern lengths instead of expanding all possible URLs.
+  const memo = new Map<number, boolean>()
+  function match(i: number, j: number): boolean {
+    const key = i * (route.length + 1) + j
+    const known = memo.get(key)
+    if (known !== undefined) return known
+    const result = compare(i, j)
+    memo.set(key, result)
+    return result
+  }
+  function compare(i: number, j: number): boolean {
+    const want = parts[i]
+    const got = route[j]
+    if (want === undefined && !exact) return true
+    if (want === '**') return match(i + 1, j) || (got !== undefined && match(i, j + 1))
+    if (got === undefined) return want === undefined
+    if (got === 'rest') {
+      // A rest parameter can be empty or consume another segment. Only a base or ** can cover it.
+      return mode === 'some' && (match(i, j + 1) || (want !== undefined && match(i + 1, j)))
+    }
+    const consumes =
+      want !== undefined &&
+      (want === '*' ||
+        (typeof got === 'string'
+          ? mode === 'some'
+          : pathMatches(`/${want}`, `/${got.literal}`, true))) &&
+      match(i + 1, j + 1)
+    if (got !== 'optional') return consumes
+    return mode === 'all' ? consumes && match(i, j + 1) : consumes || match(i, j + 1)
+  }
+  return match(0, 0)
 }
 
 /**
@@ -214,15 +233,17 @@ function reaches(p: PathPattern, route: RouteSegment[]): boolean {
  * `exclude` does not cover all of them. A route kept in part (`include: ['/blog/hello']`) is narrowed per request.
  */
 export function routeKept(lists: RouteLists | undefined, pattern: string): boolean {
+  if (!lists) return true
   const route = routeSegments(pattern)
-  if (lists?.include && !lists.include.some((p) => reaches(p, route))) return false
-  return !lists?.exclude?.some((p) => covers(p, route))
+  if (lists.include && !lists.include.some((p) => matchesRoute(p, route, 'some'))) return false
+  return !lists.exclude?.some((p) => matchesRoute(p, route, 'all'))
 }
 
 /** The lists' patterns that reach no route: most likely a typo, which would serve everything or nothing. */
 export function unmatched(lists: RouteLists | undefined, patterns: readonly string[]): string[] {
+  if (!lists) return []
   const routes = patterns.map(routeSegments)
-  return [...(lists?.include ?? []), ...(lists?.exclude ?? [])]
-    .filter((p) => !routes.some((r) => reaches(p, r)))
+  return [...(lists.include ?? []), ...(lists.exclude ?? [])]
+    .filter((p) => !routes.some((r) => matchesRoute(p, r, 'some')))
     .map((p) => patternOf(p).path)
 }

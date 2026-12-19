@@ -1604,11 +1604,7 @@ impl Inner {
         if self.options.routes.is_none() && deployed.is_none() {
             return true;
         }
-        self.matcher.values().any(|r| {
-            r.page.is_some()
-                && crate::paths::served(self.options.routes.as_ref(), &r.pattern)
-                && crate::paths::served(deployed.as_ref(), &r.pattern)
-        })
+        self.matcher.any_selected(&[self.options.routes.as_ref(), deployed.as_ref()], |r| r.page.is_some())
     }
 
     /// ETag + 304 for buffered GET/HEAD responses, and no body for HEAD.
@@ -2630,7 +2626,9 @@ impl Inner {
                     (500, if self.dev() { message } else { "Something went wrong".into() }, false)
                 }
             };
-            if !wants_html(&ctx.headers) || !self.pages_served(&*ctx.platform) {
+            if !wants_html(&ctx.headers)
+                || (route.is_none_or(|r| r.page.is_none()) && !self.pages_served(&*ctx.platform))
+            {
                 let body = Value::object([("status", Value::from(status)), ("message", Value::str(message))]);
                 return with_headers(json_status(&body.to_json_value(), status), &Self::out_headers(ctx));
             }

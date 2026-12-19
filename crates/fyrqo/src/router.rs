@@ -1,6 +1,7 @@
 //! Route matching, identical to `@fyrqo/router` (`match.ts`): `/blog/[slug]`, optional
 //! `/[[lang]]/about`, rest `/docs/[...path]`; static segments beat params beat rest params.
 
+use crate::spec::{PathRule, RouteLists};
 use indexmap::IndexMap;
 use std::cmp::Ordering;
 
@@ -138,6 +139,44 @@ fn compile(pattern: &str) -> Compiled {
 }
 
 impl Compiled {
+    /// As in config/paths.ts, an include needs one possible URL. An exclusion needs to cover
+    /// the entire route. Matching the pattern text itself would treat `[slug]` as a literal.
+    fn selected(&self, lists: &RouteLists) -> bool {
+        lists.include.as_ref().is_none_or(|rules| rules.iter().any(|r| self.matches_rule(r, false)))
+            && !lists.exclude.as_ref().is_some_and(|rules| rules.iter().any(|r| self.matches_rule(r, true)))
+    }
+
+    /// Compare suffixes from right to left. Only keep the current row and the next rule
+    /// segment's row, including for consecutive optional parameters and double stars.
+    fn matches_rule(&self, rule: &PathRule, cover: bool) -> bool {
+        let n = self.parts.len();
+        let mut after = vec![!rule.exact; n + 1];
+        after[n] = true;
+        if rule.exact && !cover {
+            for j in (0..n).rev() {
+                after[j] = after[j + 1] && matches!(self.parts[j], Part::Optional | Part::Rest);
+            }
+        }
+        let mut row = vec![false; n + 1];
+        for want in crate::paths::rule_segments(&rule.path).into_iter().rev() {
+            row[n] = want == "**" && after[n];
+            for j in (0..n).rev() {
+                let skip = row[j + 1];
+                let consume = after[j + 1];
+                row[j] = match &self.parts[j] {
+                    _ if want == "**" => after[j] || skip,
+                    Part::Static(s) => consume && crate::paths::segment_matches(want, s),
+                    Part::Param => consume && (!cover || want == "*"),
+                    Part::Optional if cover => skip && consume && want == "*",
+                    Part::Optional => skip || consume,
+                    Part::Rest => !cover && (after[j] || skip),
+                };
+            }
+            std::mem::swap(&mut after, &mut row);
+        }
+        after[0]
+    }
+
     /// Where each param is in `path`, if the route matches it (to its end, or to a segment boundary).
     fn spans(&self, path: &str, end: End) -> Option<Spans> {
         let mut spans = Vec::with_capacity(self.keys.len());
@@ -218,6 +257,11 @@ impl<T> Matcher<T> {
         // Stable, like Array.prototype.sort.
         routes.sort_by(|a, b| compare(&a.0.score, &b.0.score));
         Matcher { routes }
+    }
+
+    /// Whether any selected route passes `test`, using its already compiled parameters.
+    pub(crate) fn any_selected(&self, lists: &[Option<&RouteLists>], test: impl Fn(&T) -> bool) -> bool {
+        self.routes.iter().any(|(c, t)| test(t) && lists.iter().flatten().all(|rules| c.selected(rules)))
     }
 
     /// The best route for `pathname` and its decoded params.

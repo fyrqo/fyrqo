@@ -79,7 +79,15 @@ describe('a header one rule sets and a later one removes', () => {
     { path: '/open', remove: ['X-Robots-Tag', 'X-Frame-Options'] },
   ]
   const files = ['logo.svg', 'embed/widget.html', 'embed/partners/card.html', 'open.html']
-  const paths = ['/logo.svg', '/embed/widget', '/embed/partners/card', '/open', '/embedded']
+  const paths = [
+    '/logo.svg',
+    '/embed/',
+    '/embed/partners/',
+    '/embed/widget',
+    '/embed/partners/card',
+    '/open',
+    '/embedded',
+  ]
 
   test('static files get what the function’s responses get, on every path', async () => {
     const routes = await output(files, ['/embed/widget', '/embed/partners/card', '/open'], rules)
@@ -95,7 +103,7 @@ describe('a header one rule sets and a later one removes', () => {
     const hit = routes.findIndex((r) => r.handle === 'hit')
     expect(routes.slice(hit + 1)).toEqual([
       {
-        src: '^(?!(?:/embed/.*|/open(?:/.*)?)$)/.*$',
+        src: '^(?!(?:/embed/.+|/open(?:/.*)?)$)/.*$',
         headers: { 'X-Frame-Options': 'DENY' },
         continue: true,
       },
@@ -105,7 +113,7 @@ describe('a header one rule sets and a later one removes', () => {
         continue: true,
       },
       {
-        src: '^/embed/partners/.*$',
+        src: '^/embed/partners/.+$',
         headers: { 'X-Frame-Options': 'SAMEORIGIN' },
         continue: true,
       },
@@ -128,14 +136,14 @@ describe('a header one rule sets and a later one removes', () => {
     expect(fromCdn(routes, '/docs/a')).toEqual({ 'x-robots-tag': 'all' })
     // The adapter puts the first route before the filesystem: it must be the hashed files' in any configuration.
     expect(routes[0]).toEqual({
-      src: '^/_fyrqo/.*$',
+      src: '^/_fyrqo/.+$',
       headers: { 'Cache-Control': 'public, max-age=31536000, immutable' },
       continue: true,
     })
     expect(routes[1]).toEqual({ handle: 'filesystem' })
   })
 
-  test('rules without a removal are written as before', async () => {
+  test('a trailing wildcard requires a segment even without a header removal', async () => {
     const plain: HeaderRule[] = [
       { path: '/*', set: { 'X-Robots-Tag': 'noindex' } },
       { path: '/docs/*', set: { 'X-Robots-Tag': 'all' }, remove: ['X-Debug'] },
@@ -144,7 +152,7 @@ describe('a header one rule sets and a later one removes', () => {
     const hit = routes.findIndex((r) => r.handle === 'hit')
     expect(routes.slice(hit + 1)).toEqual([
       { src: '^/.*$', headers: { 'X-Robots-Tag': 'noindex' }, continue: true },
-      { src: '^/docs/.*$', headers: { 'X-Robots-Tag': 'all' }, continue: true },
+      { src: '^/docs/.+$', headers: { 'X-Robots-Tag': 'all' }, continue: true },
     ])
   })
 })

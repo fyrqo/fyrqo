@@ -275,6 +275,31 @@ describe('the types of an app with services', () => {
     )
   })
 
+  test('each service types only the routes its wildcard lists select', async () => {
+    const root = twoServices(
+      `export default {
+      services: {
+        web: { entry: 'src/server.ts', routes: { include: ['/api/*'], exclude: ['/api/omit'] } },
+        billing: { entry: 'services/billing/server.ts', routes: { include: ['/invoices/*'] } },
+      }
+    }`,
+      {
+        'src/routes/api/omit/+server.ts': ENDPOINT('{ unused: true }'),
+        'services/billing/routes/invoices/list/+server.ts': ENDPOINT('{ id: 1 }'),
+      },
+    )
+    const all = await loadServices(root, 'dev')
+    await writeServicesTypes(all.app, all.services)
+    for (const file of ['services.d.ts', 'routes.d.ts']) {
+      const source = readFileSync(join(root, '.fyrqo', 'types', file), 'utf8')
+      expect(source).toContain('"/api/hello"')
+      expect(source).toContain('"/invoices/list"')
+      expect(source).toContain('"/invoices/[id]"')
+      expect(source).not.toContain('/api/omit')
+      expect(source).not.toContain('/internal')
+    }
+  })
+
   test('a shared route id has service-local types and no arbitrary workspace winner', async () => {
     const root = twoServices(CONFIG, {
       'services/billing/routes/api/hello/+server.ts': ENDPOINT("{ service: 'billing' }"),

@@ -322,6 +322,13 @@ fn route_lists_from_options_or_env() {
     assert_eq!(status, 404);
     let (status, _, _) = send_on(&api, req("GET", "/blog/hi", &[HTML], ""), platform(&[("FYRQO_ROUTES_INCLUDE", "/")]));
     assert_eq!(status, 404);
+    // A concrete include selects a dynamic page even though the rule won't match its literal placeholder.
+    for path in ["/blog/missing", "/blog/other"] {
+        let (status, h, _) =
+            send_on(&a, req("GET", path, &[HTML], ""), platform(&[("FYRQO_ROUTES_INCLUDE", "/blog/missing")]));
+        assert_eq!(status, 404);
+        assert!(h["content-type"].to_str().unwrap().starts_with("text/html"));
+    }
     assert!(api.served_with("/api/users", &|_| None));
     assert!(!api.served_with("/", &|_| None));
 }
