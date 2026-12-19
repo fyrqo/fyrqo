@@ -48,25 +48,27 @@ run sequentially, first with one worker, then with automatic worker selection.
   End-of-window RSS growth above 48 MiB per process fails. The longer [soak test](../e2e/soak.test.ts)
   checks memory after repeated streams and aborts.
 
-### Server capacity against `fyrqo@0.18.0`
+### Server capacity against `fyrqo@0.19.0`
 
-| Server / workers / route | Release req/s | PR req/s | Normal p99 ms | Load req/s | Load p99 ms | 503s | CPU % | RSS MiB | Growth MiB | Check |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| ts (bun) 1 static | 15008 | 15267 | 2 | 15919 | 12 | 0 | 33.5 | 70.9 | 0.7 | same |
-| ts (bun) 1 html | 16193 | 17203 | 3 | 17747 | 13 | 0 | 31.8 | 89.2 | 0.4 | better |
-| ts (bun) 1 json | 17756 | 18873 | 2 | 18622 | 13 | 0 | 33.9 | 96.1 | 0.0 | better |
-| ts (bun) auto static | 24309 | 24745 | 2 | 30222 | 11 | 409 | 67.6 | 287.7 | 0.0 | same |
-| ts (bun) auto html | 19255 | 19277 | 3 | 31366 | 11 | 4766 | 68.3 | 384.0 | 15.1 | same |
-| ts (bun) auto json | 12050 | 19795 | 3 | 31337 | 11 | 3747 | 70.4 | 393.3 | 16.8 | better |
-| rust 1 static | 24563 | 24718 | 1 | 23264 | 8 | 0 | 39.8 | 18.6 | 0.6 | same |
-| rust 1 html | 12006 | 12098 | 2 | 11594 | 16 | 0 | 27.8 | 19.2 | 0.2 | same |
-| rust 1 json | 14859 | 16089 | 2 | 15415 | 14 | 0 | 32.3 | 19.5 | 0.2 | better |
-| rust auto static | 31571 | 30619 | 1 | 30770 | 9 | 0 | 66.8 | 23.3 | 1.6 | same |
-| rust auto html | 27216 | 26913 | 2 | 31322 | 11 | 0 | 75.6 | 24.5 | 0.4 | same |
-| rust auto json | 27105 | 26368 | 2 | 30348 | 10 | 0 | 73.5 | 25.8 | 0.7 | same |
+| Server / workers / route | Release req/s | PR req/s | Normal p99 ms | Normal 503s | Load req/s | Load p99 ms | Load 503s | CPU % | RSS MiB | Growth MiB | Check |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| ts (bun) 1 static | 6439 | 6514 | 4 | 0 | 6613 | 32 | 0 | 32.0 | 63.7 | 0.2 | same |
+| ts (bun) 1 html | 8688 | 8999 | 4 | 0 | 9285 | 28 | 0 | 30.5 | 85.4 | 0.4 | same |
+| ts (bun) 1 json | 8699 | 8530 | 4 | 0 | 9170 | 26 | 0 | 32.2 | 84.8 | 0.1 | same |
+| ts (bun) auto static | 12093 | 12358 | 3 | 0 | 14088 | 21 | 2712 | 70.3 | 290.7 | 0.0 | same |
+| ts (bun) auto html | 12469 | 12703 | 3 | 0 | 16525 | 19 | 1023 | 66.4 | 368.7 | 4.7 | same |
+| ts (bun) auto json | 11660 | 11400 | 4 | 0 | 15487 | 20 | 2029 | 69.3 | 333.1 | 0.0 | same |
+| rust 1 static | 16444 | 16202 | 2 | 0 | 15769 | 13 | 0 | 42.2 | 18.7 | 0.5 | same |
+| rust 1 html | 8003 | 8007 | 2 | 0 | 7748 | 23 | 0 | 27.5 | 18.5 | 0.1 | same |
+| rust 1 json | 10325 | 10265 | 2 | 0 | 9832 | 22 | 0 | 31.3 | 18.5 | 0.5 | same |
+| rust auto static | 18938 | 18743 | 2 | 0 | 17945 | 16 | 0 | 63.3 | 22.7 | 1.4 | same |
+| rust auto html | 16651 | 16573 | 2 | 0 | 19041 | 16 | 0 | 72.3 | 20.3 | 0.7 | same |
+| rust auto json | 16071 | 16552 | 2 | 0 | 18576 | 17 | 0 | 70.9 | 22.1 | 0.4 | same |
 
-Medians, 12 normal and 144 load connections. The [CI run](https://github.com/fyrqo/fyrqo/actions/runs/50447561541/job/155658107252) compares
-the 0.19.0 candidate with 0.18.0 on one runner. The load columns describe the candidate.
-CPU and memory include child workers. Each 503 must supply `Retry-After`. Runner capacity
-and host load vary between runs. The [previous comparison](https://github.com/fyrqo/fyrqo/blob/fyrqo%400.18.0/benchmarks/README.md#capacity)
-covers the 0.18.0 candidate.
+Medians from the [CI run](https://github.com/fyrqo/fyrqo/actions/runs/50474496572/job/155742814741) comparing the
+0.19.1 candidate and 0.19.0 on the same machine. Both revisions used a fresh server for each route
+and the connection reuse policy above.
+Throughput counts successful requests. The latency, 503 and resource columns describe the candidate.
+CPU and memory include child workers. Every 503 must supply `Retry-After`. Hosts vary between runs.
+The [previous comparison](https://github.com/fyrqo/fyrqo/blob/fyrqo%400.19.0/benchmarks/README.md#capacity)
+used a single host for consecutive routes and compared the 0.19.0 candidate with 0.18.0.
