@@ -60,6 +60,7 @@ export type NodeRequest = Readable & {
 /** Its response: the methods both `node:http` and `node:http2` have. */
 export type NodeResponse = Writable & {
   readonly headersSent: boolean
+  addTrailers?(headers: OutgoingHttpHeaders): void
   writeHead(status: number, message: string | undefined, headers: OutgoingHttpHeaders): unknown
 }
 
@@ -137,7 +138,25 @@ export async function writeResponse(
   })
   const cookies = response.headers.getSetCookie()
   if (cookies.length) out['set-cookie'] = cookies
+  // gRPC terminates a body with status trailers. Errors with no DATA are trailers-only HEADERS.
+  const trailers: OutgoingHttpHeaders = {}
+  if (
+    http2 &&
+    !head &&
+    response.body &&
+    res.addTrailers &&
+    out['content-type'] === 'application/grpc'
+  ) {
+    for (const key of ['grpc-status', 'grpc-message', 'grpc-status-details-bin']) {
+      const value = out[key]
+      if (value !== undefined) {
+        trailers[key] = value
+        Reflect.deleteProperty(out, key)
+      }
+    }
+  }
   res.writeHead(response.status, response.statusText || undefined, out)
+  if (trailers['grpc-status'] !== undefined) res.addTrailers?.(trailers)
   if (!response.body || head) {
     res.end()
     await response.body?.cancel().catch(() => {})

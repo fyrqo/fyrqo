@@ -89,7 +89,7 @@ const DataOptions = s
     '`ctx.kv`, `ctx.db`, `ctx.files` and the named stores. Drivers of your own are `drivers` in `src/hooks.ts`.',
   )
 
-const Transport = s.enum(['websocket', 'sse']).named('Transport')
+const Transport = s.enum(['websocket', 'sse', 'webtransport']).named('Transport')
 
 const RealtimeOptions = s
   .object({
@@ -100,7 +100,10 @@ const RealtimeOptions = s
       .describe(
         'Bytes of outgoing frames one connection may have waiting: a client further behind is disconnected (it reconnects).',
       ),
-    transports: s.array(Transport).optional().describe('Transports offered: `websocket`, `sse`.'),
+    transports: s
+      .array(Transport)
+      .optional()
+      .describe('Transports offered: `websocket`, `sse`, `webtransport` (explicit host stream).'),
   })
   .named('RealtimeOptions')
   .describe('Realtime channels: heartbeat, message size limit, transports.')
@@ -1272,12 +1275,12 @@ const TlsOptions = s
       .boolean()
       .optional()
       .describe(
-        'HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Off by default; the Rust server has it, other hosts say so at start.',
+        'HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Opt in on Rust or Bun TCP listeners. Other hosts report unsupported settings at startup.',
       ),
     altSvcMaxAge: u64()
       .optional()
       .describe(
-        'Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day.',
+        'Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day. Configurable on Rust. Bun sets its own value.',
       ),
     reload: u64()
       .optional()

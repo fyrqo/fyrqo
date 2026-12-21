@@ -1,0 +1,68 @@
+---
+title: Custom elements
+description: Register web components on the pages that use them, type their events and attributes and keep content readable through startup.
+section: Core concepts
+order: 6
+---
+
+# Custom elements
+
+Put the label, links and other useful content inside the tag. The server sends that HTML.
+Use CSS for the initial layout, including reserved dimensions. An element can upgrade in place
+without replacing the text, changing the dimensions or adding a second copy of its controls.
+
+```tsx
+export function Product() {
+  return <shop-price currency="EUR">€29</shop-price>
+}
+```
+
+## Load definitions only where needed
+
+```ts
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  elements: {
+    'shop-price': './src/elements/price.ts',
+    'shop-notice': { load: './src/elements/notice.ts', when: 'idle' },
+    'shop-toggle': { load: './src/elements/toggle.ts', when: 'load' },
+  },
+})
+```
+
+Each module registers its own tag with `customElements.define`. Use a module name, a path
+relative to the project root, or a literal `() => import('library/feature')`. A string works
+even when a config transformer rewrites import expressions. No browser module runs in the config.
+Keep definition modules on the client side of the server-only boundary.
+
+Fyrqo follows page and layout imports and looks for literal tags in project source, including
+islands. It bundles definition modules separately and shares the loader between routes with the
+same tags. A page with no reachable tags needs no loader. An unused registration produces a
+warning. Dynamic strings, remote HTML and markup created inside a prebuilt dependency cannot be
+inferred reliably. Import the registration in the island that creates such content.
+
+The default `visible` waits for the first matching element near the viewport. It uses
+`app.islands.visibleMargin` and loads immediately when IntersectionObserver is unavailable.
+Choose `idle` to use the island idle timeout and fallback, or `load` for controls needed on
+arrival. Definitions still wait until a matching tag exists. The observer covers late additions
+and disconnects when the route is removed or every tag is handled. An import failure dispatches
+`fyrqo:element-error` on the element with the exception in `detail`. Keep the fallback usable.
+
+## Types and events
+
+Run `fyrqo sync`. When the package declares a local `customElements` manifest, Fyrqo writes
+`.fyrqo/types/elements.d.ts` for its configured tags. It understands primitive and literal unions,
+simple arrays and flat custom event details. Unsupported named types stay `unknown`. Tags without
+a manifest keep their open attributes. TypeScript allows extra hyphenated JSX names, so validate
+runtime data separately.
+
+```tsx
+export function Picker() {
+  return <shop-toggle on:shop-change={(event: CustomEvent) => console.log(event.detail)} />
+}
+```
+
+The compiler treats an event handler as an [island](/docs/islands) and preserves the exact
+case of the event name. Use [size budgets](/docs/budgets) to review dynamic imports and shared
+chunks before shipping.

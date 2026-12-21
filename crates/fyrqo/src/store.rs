@@ -418,6 +418,7 @@ fn warn_once(id: &str, message: &str) {
 }
 
 /// Development: an `app` store used in rendering without `handoff`, once per store, in the TS runtime's words.
+#[cfg(feature = "renderer")]
 pub(crate) fn warn_unset(id: &str) {
     static WARNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut warned = WARNED.lock().unwrap_or_else(PoisonError::into_inner);

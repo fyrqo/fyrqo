@@ -44,6 +44,7 @@ export const AREAS = {
   data: { conformance: 'conformance.ts' },
   dom: {
     loader: 'loader.ts',
+    elements: 'elements.ts',
     router: 'router.ts',
     navigation: 'navigation.ts',
     morph: 'morph.ts',

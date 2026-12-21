@@ -15,7 +15,9 @@ rust-version.workspace = true
 # itself; `fyrqo build` writes `default-features = false` and turns on only the plugins the app lists (or the config
 # keys they replace set), so a binary has none of the others' code.
 [features]
-default = ["cors", "rate-limit", "cache", "etag", "security-headers", "sessions", "idempotency", "openapi", "api-docs"]
+default = ["renderer", "cors", "rate-limit", "cache", "etag", "security-headers", "sessions", "idempotency", "openapi", "api-docs"]
+## HTML pages, islands, Suspense and document rendering. Endpoint-only builds omit this feature.
+renderer = []
 ## `cors()`: CORS preflights and headers (`backend.cors`, `rules.cors`).
 cors = []
 ## `rateLimit()`: fixed windows counted in `ctx.kv` and the 429 (`app.rateLimit`, `rules.rateLimit`). Without it a

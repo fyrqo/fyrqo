@@ -1065,7 +1065,7 @@ pub struct RealtimeOptions {
     /// Bytes of outgoing frames one connection may have waiting: a client further behind is disconnected (it reconnects).
     #[serde(rename = "maxQueuedBytes", default, skip_serializing_if = "Option::is_none")]
     pub max_queued_bytes: Option<u64>,
-    /// Transports offered: `websocket`, `sse`.
+    /// Transports offered: `websocket`, `sse`, `webtransport` (explicit host stream).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transports: Option<Vec<Transport>>,
 }
@@ -1467,6 +1467,8 @@ pub enum Transport {
     Websocket,
     #[serde(rename = "sse")]
     Sse,
+    #[serde(rename = "webtransport")]
+    Webtransport,
 }
 
 impl Transport {
@@ -1475,6 +1477,7 @@ impl Transport {
         match self {
             Transport::Websocket => "websocket",
             Transport::Sse => "sse",
+            Transport::Webtransport => "webtransport",
         }
     }
 }

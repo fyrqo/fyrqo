@@ -48,9 +48,11 @@ pub mod random;
 #[cfg(feature = "rate-limit")]
 pub mod rate_limit;
 pub mod realtime;
+#[cfg(feature = "renderer")]
 pub mod render;
 pub mod response;
 pub mod router;
+pub mod rpc;
 pub mod rules;
 pub mod schema;
 pub mod serial;
@@ -78,7 +80,12 @@ pub use js::Value;
 pub use options::{AppOptions, ClientManifest};
 pub use platform::{Platform, TestPlatform};
 pub use plugin::{Plugin, RunningApp};
+#[cfg(feature = "renderer")]
 pub use render::Render;
+/// Without HTML support, layout hooks still share their ordinary signatures. No render context can be constructed.
+#[cfg(not(feature = "renderer"))]
+#[derive(Clone)]
+pub enum Render {}
 pub use response::{html, json, json_status, text};
 #[doc(hidden)]
 pub use serde;

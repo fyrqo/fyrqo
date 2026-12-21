@@ -11,4 +11,12 @@ export type {
   State,
   Transport,
 } from '#realtime'
-export { ChannelError, channel, connect, peer, setIpcTransport } from '#realtime'
+export {
+  acceptWebTransport,
+  ChannelError,
+  channel,
+  connect,
+  peer,
+  setIpcTransport,
+  webTransport,
+} from '#realtime'

@@ -30,6 +30,7 @@ import type { DepEquivalent } from './add.ts'
 import { type OldKeyUse, withBuiltins } from './builtins.ts'
 import { resolveClients } from './clients.ts'
 import { type CreateOptions, checkCreate } from './create-options.ts'
+import { type Definitions, elementDefinitions } from './elements.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
 import { freshModule } from './fresh.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
@@ -185,6 +186,13 @@ export interface DevPlatform {
 export interface Budgets {
   /** Max brotli-compressed KB for all emitted client JS together, including lazy chunks. */
   clientJs?: number
+  /** Max reachable client JS for each page, including dynamic imports, in Brotli KiB. */
+  pageJs?: number
+  /** Per route pattern. Phase budgets use real prerendered documents. */
+  routes?: Record<
+    string,
+    Partial<Record<'pageJs' | 'initial' | 'deferred' | 'interaction' | 'dynamic' | 'css', number>>
+  >
   /** Max brotli-compressed KB for the CSS one page loads (with `css.split`: the shared sheet plus the largest total for one route). */
   css?: number
 }
@@ -317,7 +325,7 @@ export interface FyrqoConfig {
     maxMessageBytes?: number
     /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */
     maxQueuedBytes?: number
-    transports?: ('websocket' | 'sse')[]
+    transports?: ('websocket' | 'sse' | 'webtransport')[]
   }
   /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. */
   app?: Omit<
@@ -411,6 +419,8 @@ export interface FyrqoConfig {
   fontPreloads?: number
   /** How `fyrqo build` writes the stylesheets: one for the app or one per route, as written or lowered, minified. */
   css?: CssOptions
+  /** Custom elements by tag, imported from the project root on pages that use them. */
+  elements?: Parameters<typeof elementDefinitions>[0]
   /** Size budgets enforced by `fyrqo build`. */
   budgets?: Budgets
   /**
@@ -851,7 +861,8 @@ export interface ResolvedConfig {
   cssAssetInlineLimit: number
   fontPreloads: number
   css: Required<CssOptions>
-  budgets: Required<Budgets>
+  elements?: Definitions
+  budgets: Budgets & Required<Pick<Budgets, 'clientJs' | 'css'>>
   sourcemap: boolean | 'hidden'
   sbom: boolean
   port: number
@@ -1436,6 +1447,7 @@ function checkLoading(config: FyrqoConfig): void {
     'app.islands.idleTimeout': islands?.idleTimeout,
     'app.islands.idleFallback': islands?.idleFallback,
     'css.shared': config.css?.shared,
+    'budgets.pageJs': config.budgets?.pageJs,
     'budgets.clientJs': config.budgets?.clientJs,
     'budgets.css': config.budgets?.css,
   })) {
@@ -1536,6 +1548,7 @@ async function resolveConfig(
     deps: { map: config.deps?.map ?? {} },
     api,
     clients: resolveClients(root, config.clients),
+    ...(config.elements ? { elements: elementDefinitions(config.elements) } : {}),
     ...(rustDrivers ? { rustDrivers } : {}),
     app: {
       ...app,
@@ -1556,12 +1569,7 @@ async function resolveConfig(
     ...(pwa ? { pwa } : {}),
     ...(config.og ? { og: config.og === true ? {} : config.og } : {}),
     ...(config.i18n ? { i18n: resolveI18n(root, config.i18n) } : {}),
-    preferences: {
-      cookie: config.preferences?.cookie ?? d.PREFERENCES_COOKIE,
-      maxAge: config.preferences?.maxAge ?? d.PREFERENCES_MAX_AGE,
-      storageKey: config.preferences?.storageKey ?? d.PREFERENCES_STORAGE_KEY,
-      guardTimeout: config.preferences?.guardTimeout ?? d.PREFERENCES_GUARD_TIMEOUT,
-    },
+    preferences: resolvePreferences(config),
     env: resolveEnvConfig(config.env, service),
     serverOnly: {
       dirs: (config.serverOnly?.dirs ?? [join(config.srcDir ?? d.SRC_DIR, d.SERVER_ONLY_DIR)]).map(
@@ -1593,6 +1601,7 @@ async function resolveConfig(
       minify: config.css?.minify ?? d.CSS_MINIFY,
     },
     budgets: {
+      ...config.budgets,
       clientJs: config.budgets?.clientJs ?? d.BUDGET_CLIENT_JS,
       css: config.budgets?.css ?? d.BUDGET_CSS,
     },
@@ -1631,4 +1640,13 @@ function cdnPurgeFunction(app: FyrqoConfig['app'], file: string): void {
     throw new Error(
       `[fyrqo] ${file}: \`app.cdn.purge\` is a function. The options reach the built server as JSON, where it would be lost: export it from src/hooks.ts instead, \`export const cdn = { purge, tagHeader } satisfies CdnPurge\` (\`import type { CdnPurge } from 'fyrqo/server'\`).`,
     )
+}
+
+function resolvePreferences(config: FyrqoConfig) {
+  return {
+    cookie: config.preferences?.cookie ?? d.PREFERENCES_COOKIE,
+    maxAge: config.preferences?.maxAge ?? d.PREFERENCES_MAX_AGE,
+    storageKey: config.preferences?.storageKey ?? d.PREFERENCES_STORAGE_KEY,
+    guardTimeout: config.preferences?.guardTimeout ?? d.PREFERENCES_GUARD_TIMEOUT,
+  }
 }

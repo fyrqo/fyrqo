@@ -137,6 +137,37 @@ describe('server.tls', () => {
     }
   })
 
+  withOpenssl(
+    'Bun serves HTTP/3 over UDP alongside HTTP/2 and HTTP/1.1 on one TLS port',
+    async () => {
+      const running = await serveBun(echo, {
+        port: 0,
+        host: '127.0.0.1',
+        shutdown: { signals: false },
+        tls: { cert, key, http3: true, reload: 0 },
+      })
+      try {
+        const url = new URL('/quic?test=1', running.url)
+        for (const protocol of ['http1.1', 'http2', 'http3'] as const) {
+          const reply = await fetch(url, {
+            protocol,
+            tls: { rejectUnauthorized: false },
+            signal: AbortSignal.timeout(3000),
+          })
+          expect(reply.status).toBe(200)
+          expect(await reply.text()).toBe(url.href)
+          if (protocol !== 'http3') {
+            const alt = reply.headers.get('alt-svc')
+            expect(alt).toContain('h3=":' + running.port + '"')
+            expect(alt?.split(',')).toHaveLength(1)
+          }
+        }
+      } finally {
+        await running.stop()
+      }
+    },
+  )
+
   withOpenssl('Bun.serve: HTTPS, and the app sees https', async () => {
     const running = await serveBun(echo, {
       port: 0,

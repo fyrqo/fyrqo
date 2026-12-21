@@ -13,7 +13,9 @@ import {
   type ServerFrame,
 } from './protocol.ts'
 
-export type Transport = 'websocket' | 'sse' | 'ipc'
+import type { webTransport } from './webtransport.ts'
+export type Transport = 'websocket' | 'sse' | 'ipc' | 'webtransport'
+type StreamTransport = ReturnType<typeof webTransport>
 
 /**
  * An in-process transport (Tauri IPC in an app that embeds the Rust runtime): opens a channel
@@ -40,7 +42,7 @@ export interface ConnectOptions {
   /** Origin of the server. Default: the page's origin. */
   baseUrl?: string
   /** `auto` (default): the IPC transport when one is set, else WebSocket, then SSE. */
-  transport?: Transport | 'auto'
+  transport?: Exclude<Transport, 'webtransport'> | 'auto' | StreamTransport
   /** An in-process transport for this connection (default: the one `setIpcTransport` set). */
   ipc?: IpcTransport
   /** Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. */
@@ -137,6 +139,9 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
   >()
   /** Frames waiting for an open connection, with the id of the call each carries (0 for an event). */
   const outbox: [text: string, call: number][] = []
+  const stream = typeof options.transport === 'object' ? options.transport : undefined
+  let opening: AbortController | undefined
+  let queued = 0
   let link: Link | null = null
   let state: State = 'connecting'
   let transport: Transport | null = null
@@ -158,7 +163,13 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
    */
   const drain = (): void => {
     if (state !== 'open' || !link) return
+    const current = link
+    queued = 0
     for (const [text, n] of outbox.splice(0)) {
+      if (link !== current) {
+        fail(n, 'Disconnected', 503)
+        continue
+      }
       const p = pending.get(n)
       if (p) p.sent = true
       link.send(text)
@@ -172,7 +183,10 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     pending.delete(n)
     clearTimeout(p.timer)
     const at = outbox.findIndex(([, call]) => call === n)
-    if (at >= 0) outbox.splice(at, 1)
+    if (at >= 0) {
+      const [removed] = outbox.splice(at, 1)
+      if (stream && removed) queued -= stream.size(removed[0])
+    }
     p.reject(new ChannelError({ type: 'about:blank', title, status }))
   }
 
@@ -200,7 +214,27 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
   }
 
   const send = (frame: ClientFrame, call = 0): void => {
-    outbox.push([JSON.stringify(frame), call])
+    if (state === 'closed') {
+      fail(call, 'Disconnected', 503)
+      return
+    }
+    const text = JSON.stringify(frame)
+    if (stream) {
+      const bytes = stream.size(text)
+      if (bytes > stream.maxMessageBytes || queued + bytes > stream.maxQueuedBytes) {
+        if (call) fail(call, 'WebTransport queue or message limit exceeded', 413)
+        else
+          for (const fn of errorFns)
+            fn({
+              type: 'about:blank',
+              title: 'WebTransport queue or message limit exceeded',
+              status: 413,
+            })
+        return
+      }
+      queued += bytes
+    }
+    outbox.push([text, call])
     drain()
   }
 
@@ -214,6 +248,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     for (const [n, p] of pending) if (p.sent || ending) fail(n, 'Disconnected', 503)
     if (ending || options.reconnect === false) {
       outbox.length = 0
+      queued = 0
       setState('closed')
       return
     }
@@ -296,36 +331,40 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     })()
   }
 
-  /** In-process (Tauri IPC): no network, no heartbeat. */
-  const openIpc = (ipc: IpcTransport): void => {
-    transport = 'ipc'
+  const openLink = (ipc: IpcTransport): void => {
+    transport = stream ? 'webtransport' : 'ipc'
+    if (stream) opening = new AbortController()
     let ended = false
     const end = (): void => {
-      if (ended) return
+      if (ended || closedByUser) return
       ended = true
       lost()
     }
-    ipc
-      .open(name, path || `${CHANNEL_PREFIX}${encodeURIComponent(name)}${room}`, onFrame, end)
-      .then((l) => {
-        if (ended || closedByUser) return l.close()
-        link = {
-          send: l.send,
-          close: () => {
-            ended = true
-            l.close()
-          },
-        }
-        drain()
-      }, end)
+    const frame = (text: string) => {
+      if (!ended && !closedByUser) onFrame(text)
+    }
+    const promise = stream
+      ? stream.open(name, path, frame, end, opening?.signal)
+      : ipc.open(name, path, frame, end)
+    promise.then((l) => {
+      if (ended || closedByUser) return l.close()
+      link = {
+        send: l.send,
+        close: () => {
+          ended = true
+          l.close()
+        },
+      }
+      drain()
+    }, end)
   }
 
   function open(): void {
     if (closedByUser) return
     const auto = !options.transport || options.transport === 'auto' || options.transport === 'ipc'
-    const ipc = options.ipc ?? (auto ? ipcTransport : null)
+    const ipc = stream ?? options.ipc ?? (auto ? ipcTransport : null)
     if (ipc) {
-      openIpc(ipc)
+      openLink(ipc)
       return
     }
     const ws = typeof WebSocket !== 'undefined' && !wsFailed
@@ -382,11 +421,13 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     call,
     close() {
       closedByUser = true
+      opening?.abort()
       link?.close()
       clearInterval(ping)
       // Calls still waiting fail now, and what never left stays unsent.
       for (const n of [...pending.keys()]) fail(n, 'Disconnected', 503)
       outbox.length = 0
+      queued = 0
       setState('closed')
     },
   }

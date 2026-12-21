@@ -203,12 +203,13 @@ impl Replay {
             kv.delete(&id).await?;
             return Ok(response);
         }
-        if response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|h| h.to_str().ok())
-            .and_then(|v| v.split(';').next())
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case("text/event-stream"))
+        if matches!(response.body(), Body::Trailers(_))
+            || response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|h| h.to_str().ok())
+                .and_then(|v| v.split(';').next())
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("text/event-stream"))
         {
             let stored = Value::object([
                 ("f", Value::str(f.as_str())),

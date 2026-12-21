@@ -96,6 +96,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   RESOURCE_RETRY: option('`retry` (or `retry.count`) in `resource`'),
   RESOURCE_RETRY_DELAY: option('`retry.delay` in `resource`'),
   RESOURCE_RETRY_MAX_DELAY: option('`retry.delay` in `resource`'),
+  RPC_MAX_VALUES: option('`maxValues` in `unaryRpc()`'),
   CLIENT_RETRY_LIMIT: option('`backoff({ limit })` in `fyrqo/client`'),
   CLIENT_RETRY_DELAY: option('`backoff({ delay })` in `fyrqo/client`'),
   CLIENT_RETRY_MAX_DELAY: option('`backoff({ maxDelay })` in `fyrqo/client`'),

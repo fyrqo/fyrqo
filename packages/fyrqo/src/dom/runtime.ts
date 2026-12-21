@@ -293,8 +293,12 @@ export function spread(el: HTMLElement, props: Record<string, unknown>): void {
       insert(el, () => props.children)
     } else if (key === 'ref') {
       ;(props.ref as (el: Element) => void)(el)
-    } else if (/^on[A-Z]/.test(key)) {
-      on(el, key.slice(2).toLowerCase(), props[key] as EventListener)
+    } else if (/^on[A-Z:]/.test(key)) {
+      on(
+        el,
+        key[2] === ':' ? key.slice(3) : key.slice(2).toLowerCase(),
+        props[key] as EventListener,
+      )
     } else if (!key.startsWith('client:') && !/^on.|[\s"'<>/=\p{Cc}]|^$/iu.test(key)) {
       // Not `onclick: "…"` (script from data) nor a name no attribute has, as on the server (ssrSpread).
       const name = key === 'className' ? 'class' : key === 'htmlFor' ? 'for' : key
@@ -305,8 +309,6 @@ export function spread(el: HTMLElement, props: Record<string, unknown>): void {
     }
   }
 }
-
-const registered = new Set<string>()
 
 function dispatch(e: Event): void {
   // biome-ignore lint/style/useTemplate: the runtime compresses 3 B smaller with it (the size budget).
@@ -326,11 +328,8 @@ function dispatch(e: Event): void {
 /** Installs one document-level listener per event type for compiled `$$event` handlers. */
 export function delegate(events: string[]): void {
   if (typeof document === 'undefined') return
-  for (const name of events) {
-    if (registered.has(name)) continue
-    registered.add(name)
-    document.addEventListener(name, dispatch)
-  }
+  // EventTarget already deduplicates the same listener and capture flag on this document.
+  for (const name of events) document.addEventListener(name, dispatch)
 }
 
 /** Renders `fn()` into `container`, replacing its content. Returns a disposer. */

@@ -7,6 +7,7 @@
 use crate::defaults as d;
 use crate::html::escape;
 use crate::js::{Value, number_to_string};
+#[cfg(feature = "renderer")]
 use crate::render::Render;
 
 /// An image import: the `ImageSource` the build wrote into the compiled app.
@@ -32,6 +33,7 @@ pub fn default_options() -> Value {
 
 /// Renders `<Image>` in a page: the document's automatic priority applies outside islands and
 /// Suspense regions.
+#[cfg(feature = "renderer")]
 pub fn render(r: &Render, props: &Value) -> Value {
     let options = r.image_options();
     let html = if r.image_scope() {

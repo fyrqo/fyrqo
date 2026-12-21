@@ -2,6 +2,7 @@
 import { expectTypeOf } from 'bun:test'
 import { s } from 'fyrqo/openapi'
 import {
+  acceptWebTransport,
   type ChannelContract,
   ChannelError,
   type ChannelId,
@@ -18,6 +19,7 @@ import {
   type State,
   setIpcTransport,
   type Transport,
+  webTransport,
 } from 'fyrqo/realtime'
 
 // channel: a contract of client events, server events and RPCs, each with a schema.
@@ -60,8 +62,17 @@ connect('chat')
 
 // States, transports and options.
 expectTypeOf<State>().toEqualTypeOf<'connecting' | 'open' | 'closed'>()
-expectTypeOf<Transport>().toEqualTypeOf<'websocket' | 'sse' | 'ipc'>()
-expectTypeOf<ConnectOptions['transport']>().toEqualTypeOf<Transport | 'auto' | undefined>()
+expectTypeOf<Transport>().toEqualTypeOf<'websocket' | 'sse' | 'ipc' | 'webtransport'>()
+expectTypeOf<ConnectOptions['transport']>().toEqualTypeOf<
+  Exclude<Transport, 'webtransport'> | ReturnType<typeof webTransport> | 'auto' | undefined
+>()
+expectTypeOf(acceptWebTransport).returns.toEqualTypeOf<Promise<Response>>()
+expectTypeOf(webTransport().maxMessageBytes).toBeNumber()
+expectTypeOf(connect<typeof chat>('chat', { transport: webTransport() })).toEqualTypeOf<
+  Connection<typeof chat>
+>()
+// @ts-expect-error WebTransport requires the opt-in stream implementation
+connect<typeof chat>('chat', { transport: 'webtransport' })
 expectTypeOf<ConnectOptions['reconnect']>().toEqualTypeOf<
   { min?: number; max?: number } | false | undefined
 >()
@@ -88,6 +99,9 @@ expectTypeOf<PeerOptions>().toEqualTypeOf<{
   initiator: boolean
   rtc?: RTCConfiguration
   event?: string
+  signal?: AbortSignal
+  onError?: (error: unknown) => void
+  maxQueuedBytes?: number
 }>()
 // @ts-expect-error a peer needs the other connection's id
 peer(signalling, { initiator: true })

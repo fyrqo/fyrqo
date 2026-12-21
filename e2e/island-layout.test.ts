@@ -14,8 +14,17 @@ const fixture = {
   'fyrqo.config.ts': `import {securityHeaders} from ${JSON.stringify(Bun.resolveSync('../packages/fyrqo/src/cli/builtin-plugins.ts', import.meta.dir))}
   export default {
     app: { islands: {lifecycle:true,idleTimeout:250}, navigation: {prefetch:'none',viewTransition:false} },
+    elements: {'x-price':'./price.ts','x-late':{load:'./late.ts',when:'load'}},
     css: {split:'layout'},inlineCssLimit:0, plugins:[securityHeaders({sri:true})]
   }`,
+  'price.ts':
+    "customElements.define('x-price',class extends HTMLElement{connectedCallback(){this.setAttribute('ready','')}})",
+  'late.ts':
+    "customElements.define('x-late',class extends HTMLElement{connectedCallback(){this.setAttribute('ready','')}})",
+  'src/routes/elements/+page.tsx': `export default function Elements(){
+    return <><a href="/">Home</a><div style="height:400vh"/><x-price>123</x-price>
+    <button onClick={() => document.body.append(document.createElement('x-late'))}>More</button>
+    {false && <x-late/>}</>}`,
   'src/app.css': 'h1{color:blue}',
   'src/routes/+page.tsx': `export default function Home() {return <main><h1>Home</h1><a href="/one">Enter</a></main>}`,
   'src/components/Action.tsx': `export function Action({name}){
@@ -299,3 +308,31 @@ test('soft navigation and history keep shared links and reconcile the ordered de
     await page.close()
   }
 }, 25000)
+
+test('custom elements keep server content, wait for proximity and handle late insertions', async () => {
+  const page = await observing()
+  try {
+    await page.goto('/elements')
+    const price = page.locator('x-price')
+    await page.waitForSelector('fyrqo-island[data-e="Elements"][data-fyrqo-state="ready"]', {
+      state: 'attached',
+    })
+    expect(await price.textContent()).toBe('123')
+    expect(
+      await page.evaluate(() => !!customElements.get('x-price') || !!customElements.get('x-late')),
+    ).toBe(false)
+    const original = await price.elementHandle()
+    await price.scrollIntoViewIfNeeded()
+    await page.waitForSelector('x-price[ready]')
+    expect(await original?.evaluate((node) => node.isConnected && node.textContent === '123')).toBe(
+      true,
+    )
+    await page.getByText('More', { exact: true }).click()
+    await page.waitForSelector('x-late[ready]', { state: 'attached' })
+    await page.getByText('Home', { exact: true }).click()
+    await page.waitForURL('**/')
+    expect(await page.locator('fyrqo-island[data-e="Elements"]').count()).toBe(0)
+  } finally {
+    await page.close()
+  }
+})

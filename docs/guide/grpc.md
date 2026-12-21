@@ -1,0 +1,102 @@
+---
+title: Unary gRPC and Connect
+description: Define a typed POST contract once, call it over Connect, export a proto3 service, and serve the same wire messages over HTTP/2 in Node or Rust.
+section: Data & server
+order: 23
+---
+
+# Unary gRPC and Connect
+
+Use `unaryRpc` from `fyrqo/openapi` for one request and one response. Browser clients can use Connect over ordinary HTTP. Native gRPC clients need HTTP/2 all the way to a host that sends trailers. Fyrqo's Node HTTPS server and native Rust HTTP/2 host support that path. Use Connect on hosts that expose only a Fetch response, including browser-facing edge handlers.
+
+## Define the operation
+
+The [contract](/docs/openapi) supplies the POST path, the body and the success schema. Use a fixed path of the form `/package.Service/Method` or `/Service/Method`. The service name and path are case-sensitive. Avoid a deployment URL prefix for standard gRPC clients.
+
+```ts title="src/echo.ts"
+import { contract, s, unaryRpc } from 'fyrqo/openapi'
+
+const message = s.object({ text: s.string().min(1) })
+
+export const send = unaryRpc(
+  contract({
+    method: 'POST',
+    path: '/demo.Echo/Send',
+    body: message,
+    responses: { 200: message },
+  }),
+  {
+    requestTags: { text: 1 },
+    responseTags: { text: 1 },
+    maxBytes: 64 * 1024,
+    maxValues: 256,
+  },
+)
+```
+
+Export the implementation on the matching endpoint. The handler gets the normal request context and validated input. It returns data matching the 200 schema. The route retains contract metadata for documentation and route rules. Keep authentication, CORS and rate limits on the route or in its enclosing hooks.
+
+```ts title="src/routes/demo.Echo/Send/+server.ts"
+import { send } from '../../../echo.ts'
+
+export const POST = send.implement((_ctx, input) => ({ text: input.text }))
+```
+
+The typed caller sends binary Connect. Supply the server origin, input and optional request headers, abort signal or custom `fetch` function. In server code, use the fetch implementation supplied by your application when it enforces an outbound policy. Redirects are disallowed.
+
+```ts
+const reply = await send.call(location.origin, { text: 'Hello' })
+console.log(reply.text)
+```
+
+For a custom Fetch integration, `send.handle(request, input => input)` accepts a request that the caller has already routed and authorized. Mount it only at the contract path. It does not run the framework's routing hooks itself.
+
+## Export the wire contract
+
+Run this in a build script when distributing the contract. Generate the files from the same revision as the service. No schema compiler runs at request time.
+
+```ts title="export-rpc.ts"
+import { send } from './src/echo.ts'
+
+await Bun.write('echo.proto', send.proto)
+await Bun.write('echo.json', JSON.stringify(send.descriptor))
+```
+
+Use the `.proto` file with a standard proto3 compiler to generate a gRPC client. Each operation emits one stand-alone service definition. The JSON descriptor is a build input for a native Rust endpoint. Only read trusted descriptors bundled with your application.
+
+```rust
+use fyrqo::{App, Method, rpc::UnaryRpc, serde_json};
+use std::sync::Arc;
+
+let rpc: Arc<UnaryRpc> = Arc::new(serde_json::from_str(include_str!("echo.json"))?);
+let path = rpc.path.clone();
+let app = App::builder().api(Method::POST, &path, move |ctx| {
+    let rpc = rpc.clone();
+    async move {
+        Ok(rpc.handle(&ctx, |value: serde_json::Value| async move { Ok(value) }).await)
+    }
+}).build();
+```
+
+A Rust handler can instead take a struct implementing `serde::de::DeserializeOwned` and return a serializable struct inside `Result<_, fyrqo::rpc::Fault>`. Both directions use the descriptor's schemas. Register this handler explicitly in a Rust app.
+
+## Wire format and limits
+
+| Contract schema | Protobuf field |
+| --- | --- |
+| `s.string()` | UTF-8 `string` |
+| `s.boolean()` | `bool` |
+| `s.integer()` | ZigZag `sint32`, from −2,147,483,648 to 2,147,483,647 |
+| `s.number()` | Finite `double` |
+| Fixed `s.object(...)` | Nested message |
+| `s.array(...)` of any of these | Repeated field, accepting packed and unpacked numbers |
+
+Use object schemas for the root messages. Optional scalars preserve the distinction between a missing field and zero, false or an empty string. Missing repeated fields decode to empty arrays. Use an optional wrapper message if a missing list and an empty list mean different things. Unions, maps, raw bytes, 64-bit integers and nested arrays are outside this subset.
+
+By default field numbers start at one in declaration order within each message. For a public wire format, pin field numbers with `requestTags` and `responseTags` before sharing the schema. Supply every field in a pinned message, including dotted nested paths such as `'child.name'`. Never reuse a deleted tag. Duplicate tags, reserved tags 19000–19999 and unknown names fail when the operation is defined. Decoders skip unknown fields for forward compatibility.
+
+`maxBytes` defaults to 10 MiB per message. `maxValues` defaults to 65,536 and counts fields, repeated containers, their elements and unknown fields. Configure both per operation. The host and route body limits also apply to the entire request, including gRPC's five framing bytes. Keep those limits high enough for the largest permitted frame.
+
+Connect clients send `Connect-Protocol-Version: 1` with `application/proto` or `application/json`. JSON uses the contract's field names. Extra object fields are rejected to keep undeclared server data out of responses. Native gRPC uses `application/grpc` or `application/grpc+proto`, with one uncompressed message. Success ends with `grpc-status: 0` in HTTP/2 trailers. Malformed input, oversized messages, unsupported compression and handler failures map to status 3, 8, 12 and 13 respectively. Connect reports those failures as JSON errors with HTTP 400, 429, 501 and 500. The typed caller rejects unsuccessful responses.
+
+This API covers unary calls with identity message encoding. Streaming RPC, gRPC-Web and automatic deadline propagation are outside its scope. For event streams or persistent channels see [Realtime](/docs/realtime).

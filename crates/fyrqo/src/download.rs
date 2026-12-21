@@ -159,7 +159,7 @@ pub fn file(ctx: &Ctx, mut response: Response, options: &Value) -> Response {
     let data = match response.body() {
         Body::Empty => Bytes::new(),
         Body::Full(bytes) => bytes.clone(),
-        Body::Stream(_) => return response,
+        Body::Stream(_) | Body::Trailers(_) => return response,
     };
     let size = data.len() as u64;
     let headers = response.headers_mut();

@@ -273,10 +273,10 @@ pub struct TlsOptions {
     /// Its private key: a PEM file (path), or the PEM itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Off by default; the Rust server has it, other hosts say so at start.
+    /// HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Opt in on Rust or Bun TCP listeners. Other hosts report unsupported settings at startup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http3: Option<bool>,
-    /// Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day.
+    /// Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day. Configurable on Rust. Bun sets its own value.
     #[serde(rename = "altSvcMaxAge", default, skip_serializing_if = "Option::is_none")]
     pub alt_svc_max_age: Option<u64>,
     /// Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never.

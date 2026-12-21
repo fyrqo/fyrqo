@@ -5,20 +5,30 @@ mod cached;
 mod ruled;
 pub use ruled::rule_set;
 
+use crate::Render;
 use crate::builtins::{is_preflight, preflight, with_cors};
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
 use crate::defaults as d;
-use crate::html::{SWAP_SCRIPT, escape, tag, with_nonce};
+use crate::html::escape;
+#[cfg(feature = "renderer")]
+use crate::html::{SWAP_SCRIPT, tag, with_nonce};
 use crate::http_rules::none_match;
 use crate::js::Value;
-use crate::options::{AppOptions, ClientManifest, Css, RouteCss};
-use crate::render::{IslandUse, Render};
+use crate::options::{AppOptions, ClientManifest};
+#[cfg(feature = "renderer")]
+use crate::options::{Css, RouteCss};
+#[cfg(feature = "renderer")]
+use crate::render::IslandUse;
 use crate::response::{Buffered, html, json_status, redirect, text};
-use crate::router::{Matcher, Params, PrefixMatcher};
+#[cfg(feature = "renderer")]
+use crate::router::PrefixMatcher;
+use crate::router::{Matcher, Params};
 use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
+#[cfg(feature = "renderer")]
 use bytes::Bytes;
 use futures_util::future::{FutureExt, Shared};
+#[cfg(feature = "renderer")]
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use indexmap::IndexMap;
@@ -205,6 +215,13 @@ pub struct Fallback {
     pub not_found: Option<Arc<Boundary>>,
 }
 
+/// Deepest folder first, like the TypeScript build.
+#[cfg(feature = "renderer")]
+fn sorted_fallbacks(mut fallbacks: Vec<Fallback>) -> Vec<(PrefixMatcher, Fallback)> {
+    fallbacks.sort_by_key(|f| std::cmp::Reverse(f.pattern.split('/').filter(|s| !s.is_empty()).count()));
+    fallbacks.into_iter().map(|f| (PrefixMatcher::new(&f.pattern), f)).collect()
+}
+
 /// Continues a request past `handle` in hooks.
 pub struct Next {
     app: Arc<Inner>,
@@ -225,6 +242,7 @@ pub struct HeadData {
     pub links: Vec<Vec<(String, String)>>,
 }
 
+#[cfg(feature = "renderer")]
 impl HeadData {
     fn merge(&mut self, h: &Value) {
         if !matches!(h, Value::Object(_)) {
@@ -260,10 +278,14 @@ struct Inner {
     /// `init` from `src/hooks.ts`, and its one run once started (every caller awaits the same one).
     init: Option<InitFn>,
     started: std::sync::OnceLock<Shared<BoxFuture<'static, std::result::Result<(), String>>>>,
+    #[cfg(feature = "renderer")]
     fallbacks: Vec<(PrefixMatcher, Fallback)>,
+    #[cfg(feature = "renderer")]
     not_found: Option<PageModule>,
+    #[cfg(feature = "renderer")]
     manifest: Arc<ClientManifest>,
     /// The island loader's `<script>`, `[in order, async]`: made once, not on every page that has islands.
+    #[cfg(feature = "renderer")]
     loaders: [Arc<str>; 2],
     options: AppOptions,
     trusted: Vec<String>,
@@ -297,6 +319,7 @@ struct Inner {
     /// `cache.maxEntries`: bounds the store, the tags and the timers.
     max_entries: usize,
     /// `images` as a JS value, for `<Image>` (`fyrqo::image`).
+    #[cfg(feature = "renderer")]
     image_options: Arc<Value>,
     /// `i18n`: catalogs and locale rules, read once.
     i18n: Option<Arc<crate::i18n::I18n>>,
@@ -828,6 +851,16 @@ impl AppBuilder {
     }
 
     fn check_builtins(&self) -> std::result::Result<(), String> {
+        #[cfg(not(feature = "renderer"))]
+        if self
+            .routes
+            .iter()
+            .any(|r| r.page.is_some() || r.error.is_some() || r.not_found.is_some() || r.loading.is_some())
+            || !self.fallbacks.is_empty()
+            || self.not_found.is_some()
+        {
+            return Err("HTML routes require fyrqo's renderer Cargo feature".into());
+        }
         if !cfg!(feature = "sessions") && self.options.session.is_some() {
             return Err("sessions() requires the sessions Cargo feature".into());
         }
@@ -872,9 +905,6 @@ impl AppBuilder {
             .as_ref()
             .and_then(|c| c.max_entries)
             .map_or(usize::try_from(d::CACHE_MAX_ENTRIES).unwrap_or(500), |n| usize::try_from(n).unwrap_or(usize::MAX));
-        // Deepest folder first, like the TS build's fallbacks.
-        let mut fallbacks = self.fallbacks;
-        fallbacks.sort_by_key(|f| std::cmp::Reverse(f.pattern.split('/').filter(|s| !s.is_empty()).count()));
         let kv = self.kv.unwrap_or_else(|| Arc::new(crate::data::MemoryKv::new()));
         let kv_sessions =
             self.options.session.as_ref().and_then(|s| s.store.as_ref()).map(|s| s.as_str()) == Some("kv");
@@ -915,10 +945,15 @@ impl AppBuilder {
                 audit: self.audit,
                 init: self.init,
                 started: std::sync::OnceLock::new(),
-                fallbacks: fallbacks.into_iter().map(|f| (PrefixMatcher::new(&f.pattern), f)).collect(),
+                #[cfg(feature = "renderer")]
+                fallbacks: sorted_fallbacks(self.fallbacks),
+                #[cfg(feature = "renderer")]
                 not_found: self.not_found,
+                #[cfg(feature = "renderer")]
                 loaders: [loader_script(&self.manifest, false).into(), loader_script(&self.manifest, true).into()],
+                #[cfg(feature = "renderer")]
                 manifest: Arc::new(self.manifest),
+                #[cfg(feature = "renderer")]
                 image_options: Arc::new(
                     self.options.images.as_ref().map(Value::from_serde).unwrap_or_else(crate::image::default_options),
                 ),
@@ -1063,6 +1098,7 @@ fn plain_error(status: u16, message: &str, headers: HeaderMap) -> Response {
     )
 }
 
+#[cfg(feature = "renderer")]
 fn loader_script(m: &ClientManifest, is_async: bool) -> String {
     format!(
         "<script type=\"module\"{}>{}</script>",
@@ -1071,6 +1107,7 @@ fn loader_script(m: &ClientManifest, is_async: bool) -> String {
     )
 }
 
+#[cfg(feature = "renderer")]
 fn replace_ci(s: &str, needle: &str, with: &str) -> String {
     let lower = s.to_ascii_lowercase();
     let mut out = String::with_capacity(s.len());
@@ -1086,6 +1123,7 @@ fn replace_ci(s: &str, needle: &str, with: &str) -> String {
 
 /// What a page adds to the document for its locale and the reader's preferences.
 #[derive(Clone, Debug, Default)]
+#[cfg(feature = "renderer")]
 struct PageExtras {
     /// Attributes of `<html>`, with their leading space.
     html: String,
@@ -1098,6 +1136,7 @@ struct PageExtras {
 /// Everything up to and including `<body>`. `streaming`: regions will follow the shell. `own`: the route's own
 /// stylesheet (`css.split`), after the shared one.
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "renderer")]
 fn document_start(
     o: &AppOptions,
     m: &ClientManifest,
@@ -1602,6 +1641,7 @@ impl Inner {
     }
 
     /// Whether a page is served at all: when the lists leave none, every error is JSON.
+    #[cfg(feature = "renderer")]
     fn pages_served(&self, platform: &dyn Platform) -> bool {
         let deployed = Self::deployed(&|name| platform.env(name));
         if self.options.routes.is_none() && deployed.is_none() {
@@ -2110,6 +2150,7 @@ impl Inner {
             || crate::cache::not_shared(headers.get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()))
     }
 
+    #[cfg(feature = "renderer")]
     async fn render_page(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, _h: HeaderMap) -> Result<Response> {
         let page = route.page.as_ref().ok_or_else(crate::not_found)?;
         let mut form = Value::Undefined;
@@ -2215,6 +2256,7 @@ impl Inner {
     /// Runs layout loaders and the leaf's in parallel, then renders the document. `leaf_loads`: the leaf has a
     /// loader of its own (an error page's data is its props), so that `load` is timed only when a loader ran.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "renderer")]
     async fn render_tree<L, V>(
         self: &Arc<Self>,
         leaf_head: Option<HeadFn>,
@@ -2251,6 +2293,7 @@ impl Inner {
 
     /// The document of a page whose loaders have run (`results`: the layouts' data, then the leaf's).
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "renderer")]
     async fn render_document<V>(
         self: &Arc<Self>,
         leaf_head: Option<HeadFn>,
@@ -2298,7 +2341,15 @@ impl Inner {
             ]);
             node = (layout.render)(render.clone(), props).await?;
         }
-        let shell = crate::html::esc(&node);
+        let mut shell = crate::html::esc(&node);
+        if let Some(route) = ctx.route_id() {
+            let id = format!(":elements:{route}");
+            if self.manifest.islands.contains_key(&id) {
+                let props = Value::object([("client:load", Value::Bool(true))]);
+                let marker = render.island(&id, "Elements", props, |_| async { Ok(Value::Null) }, None).await?;
+                shell.push_str(&crate::html::esc(&marker));
+            }
+        }
         let islands = render.islands();
         let pending = render.take_deferred();
         let headers = Self::out_headers(ctx);
@@ -2354,12 +2405,14 @@ impl Inner {
     }
 
     /// `css.split`: the stylesheet of the route the request matched (an error page under a route links it too).
+    #[cfg(feature = "renderer")]
     fn route_css(&self, ctx: &Ctx) -> Option<&RouteCss> {
         ctx.route_id().and_then(|id| self.manifest.route_css.get(id))
     }
 
     /// What a page adds to the document for its locale and the reader's preferences (`None`:
     /// neither, and the document is what it always was), its head translated.
+    #[cfg(feature = "renderer")]
     fn page_extras(
         &self,
         ctx: &Ctx,
@@ -2440,6 +2493,7 @@ impl Inner {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "renderer")]
     fn stream_response(
         &self,
         head: &HeadData,
@@ -2545,6 +2599,7 @@ impl Inner {
         r
     }
 
+    #[cfg(feature = "renderer")]
     fn boundary_for(&self, status: u16, route: Option<&Route>, pathname: &str) -> Option<Arc<Boundary>> {
         let pick = |e: &Option<Arc<Boundary>>, n: &Option<Arc<Boundary>>| {
             if status == 404 { n.clone().or_else(|| e.clone()) } else { e.clone() }
@@ -2570,6 +2625,7 @@ impl Inner {
         None
     }
 
+    #[cfg(feature = "renderer")]
     async fn render_error(
         self: &Arc<Self>,
         status: u16,
@@ -2625,6 +2681,12 @@ impl Inner {
         plain_error(status, message, Self::out_headers(ctx))
     }
 
+    // Endpoint caching shares the revalidation path with pages. No page passes build() without the renderer.
+    #[cfg(not(feature = "renderer"))]
+    async fn render_page(self: &Arc<Self>, _: &Arc<Route>, _: &Arc<Ctx>, _: HeaderMap) -> Result<Response> {
+        Err(crate::not_found())
+    }
+
     fn from_thrown<'a>(
         self: &'a Arc<Self>,
         e: Error,
@@ -2649,14 +2711,15 @@ impl Inner {
                     (500, if self.dev() { message } else { "Something went wrong".into() }, false)
                 }
             };
-            if !wants_html(&ctx.headers)
-                || (route.is_none_or(|r| r.page.is_none()) && !self.pages_served(&*ctx.platform))
-            {
-                let body = Value::object([("status", Value::from(status)), ("message", Value::str(message))]);
-                return with_headers(json_status(&body.to_json_value(), status), &Self::out_headers(ctx));
-            }
             let _ = known;
-            self.render_error(status, &message, ctx, route, None).await
+            #[cfg(feature = "renderer")]
+            if wants_html(&ctx.headers)
+                && (route.is_some_and(|r| r.page.is_some()) || self.pages_served(&*ctx.platform))
+            {
+                return self.render_error(status, &message, ctx, route, None).await;
+            }
+            let body = Value::object([("status", Value::from(status)), ("message", Value::str(message))]);
+            with_headers(json_status(&body.to_json_value(), status), &Self::out_headers(ctx))
         })
     }
 
@@ -2705,6 +2768,7 @@ fn to_value<T: serde::Serialize + 'static>(t: &T) -> Value {
     Value::from_serde(t)
 }
 
+#[cfg(feature = "renderer")]
 fn with_data(ctx: &Value, data: &Value) -> Value {
     let mut entries = ctx.entries();
     entries.push(("data".into(), data.clone()));

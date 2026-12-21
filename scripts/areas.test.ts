@@ -83,6 +83,8 @@ test('an area imports another only through #<area> or its entries, never its fil
         wrong.push(`${at}: ${spec} names no area`)
         continue
       }
+      if (own === 'openapi' && (area === 'dom' || area === 'compiler' || area === 'store'))
+        wrong.push(`${at}: the API cannot depend on page code (${spec})`)
       if (area === own) wrong.push(`${at}: ${spec} is its own area; use a relative import`)
       if (UNIMPORTED.includes(area)) wrong.push(`${at}: ${spec}: no area imports ${area}`)
       const entry = name.slice(area.length + 1)

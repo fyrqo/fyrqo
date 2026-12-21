@@ -1,0 +1,199 @@
+/** Request, hook and application contracts shared by the server's runtime modules. */
+import type { Drivers } from '#data'
+import type { JobContext, JobInfo, JobsConfig, JobsHost } from '#jobs'
+import type { ChannelModule } from '#realtime/server'
+import type {
+  After,
+  AuditEvent,
+  Before,
+  Fallback,
+  PageModule,
+  PluginContext,
+  RouteDef,
+} from '#router'
+import type { Codec } from '#router/codecs'
+import type * as Spec from '#spec'
+import type { ClientManifest } from '#spec'
+import type { BuiltinCode } from './builtins.ts'
+import type { CacheEntry, CacheStore } from './cache.ts'
+import type { CdnPurge } from './cdn.ts'
+import type { I18nRuntime } from './i18n.ts'
+import type { SecurityReporter } from './inventory.ts'
+import type { AppJobs } from './jobs.ts'
+import type { PluginHost, RunningApp, serverLifecycle } from './plugins.ts'
+import type { SessionSettings } from './session.ts'
+
+export interface AppOptions extends Omit<Spec.AppOptions, 'cache' | 'jobs' | 'session'> {
+  /**
+   * The response cache of routes with `revalidate`: `store` is a driver (`memory`, `cloudflare-kv`) or, on the TS
+   * runtime, the app's own `CacheStore`; `maxEntries`, `maxHosts`.
+   */
+  cache?: Omit<Spec.CacheOptions, 'store'> & { store?: Spec.CacheStoreOptions | CacheStore }
+  /** Background jobs (`src/jobs`): the driver by name or, on the TS runtime, the app's own `JobQueue`. */
+  jobs?: JobsConfig
+  /** `ctx.session`: `store` is `cookie`, `kv` or, on the TS runtime, the app's own `SessionStore`. */
+  session?: SessionSettings
+}
+
+/**
+ * Checks an endpoint's answer against the schema its `route()` declares for the status (`checkResponse` from
+ * `@fyrqo/openapi`). The generated server entry passes it in `fyrqo dev`, tests and with `api.validateResponses`.
+ */
+export type ResponseChecker = (
+  handler: unknown,
+  operation: string,
+  response: Response,
+) => Response | Promise<Response>
+
+/** What `handle` in `src/hooks.ts` receives: the request, before routing. */
+// The context of `handle`, which runs before routing and the plugins: none of their values yet.
+export type HookContext = Omit<PluginContext, 'params' | 'search' | 'route'>
+
+/**
+ * Parses a query string with a route module's `search` schema: the value for `ctx.search`, or
+ * the response for an invalid one. The generated server entry passes `parseSearch` from
+ * `@fyrqo/openapi` when a route exports `search`.
+ */
+export type SearchParser = (
+  search: unknown,
+  params: URLSearchParams,
+  strict: boolean,
+) =>
+  | { value: Record<string, unknown> }
+  | { response: Response }
+  | Promise<{ value: Record<string, unknown> } | { response: Response }>
+
+/**
+ * Middleware, exported as `handle` from `src/hooks.ts`. Runs for every request (pages,
+ * endpoints, errors): set `ctx.locals`, check auth, redirect, or change the response.
+ *
+ *   export const handle: Handle = async ({ ctx, resolve }) => {
+ *     ctx.locals.user = await userFrom(ctx.request)
+ *     const response = await resolve(ctx)
+ *     response.headers.set('x-frame-options', 'DENY')
+ *     return response
+ *   }
+ */
+/**
+ * `handleError` in `src/hooks.ts`: told of every unexpected error on the server (loaders, actions, endpoints,
+ * rendering, streaming, regeneration, error pages), to report it (Sentry, your own system). What it returns is not
+ * used, and an error it throws is logged, never shown.
+ */
+export type HandleError = (
+  input:
+    | {
+        error: unknown
+        ctx: HookContext
+        /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
+        status: number
+        /** Where it happened. */
+        where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background'
+      }
+    | {
+        error: unknown
+        /** The job's context (`src/jobs`): its last attempt failed, and it is a dead letter now. */
+        ctx: JobContext
+        status: 500
+        where: 'job'
+        job: JobInfo
+      },
+) => unknown
+
+export type Handle = (input: {
+  ctx: HookContext
+  resolve: (ctx: HookContext) => Promise<Response>
+}) => Response | Promise<Response>
+
+/**
+ * `init` in `src/hooks.ts`: runs once before the first request is answered (connections, caches, checks). The
+ * server's readiness check is 503 until it has finished; one that throws keeps the instance out of rotation.
+ */
+export type Init = (input: { env: Record<string, unknown> }) => unknown
+
+/** `audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). */
+export type AuditSink = (event: AuditEvent) => unknown
+
+export interface Hooks {
+  handle?: Handle
+  /** Run for every route after routing, before the layouts' and the route's own (RFC 0019 §6). */
+  before?: readonly Before[]
+  /** Run on every route's response, after the route's and the layouts' own. */
+  after?: readonly After[]
+  handleError?: HandleError
+  audit?: AuditSink
+  /** Where `security.report` sends change reports (pages whose scripts or security headers left the inventory). */
+  securityReport?: SecurityReporter
+  init?: Init
+  /**
+   * Runs before the server accepts connections, after the plugins' own (RFC 0031 §5); a throw stops the start. On
+   * hosts without a start (Workers, functions), before the first request is answered.
+   */
+  onStart?: (app: RunningApp) => unknown
+  /** Runs after the server stops accepting, before the plugins' own, within `server.shutdown.timeout`. */
+  onStop?: (app: RunningApp) => unknown
+  /** The app's own data drivers, in place of the `data` options of the same name (RFC 0023). */
+  drivers?: Drivers
+  /** The app's own CDN purge by tag, for any CDN: in place of `app.cdn` (RFC 0019 §7). TypeScript runtime only. */
+  cdn?: CdnPurge
+  /**
+   * More body types than JSON, forms, text and bytes (RFC 0031 §6): a request body is read by its `Content-Type`,
+   * and the data an endpoint returns (rather than a `Response`) is written by `Accept`.
+   */
+  codecs?: readonly Codec[]
+}
+
+export interface App {
+  routes: RouteDef[]
+  /** `src/hooks.ts`. */
+  hooks?: Hooks
+  /** Error pages for URLs that match no route, deepest folder first. */
+  fallbacks?: Fallback[]
+  /** Root not-found page without layouts. Prefer `+404` files (`fallbacks`). */
+  notFound?: PageModule
+  manifest: ClientManifest
+  options?: AppOptions
+  /** `src/channels/<name>.ts` modules, served at `/_fyrqo/ch/<name>`. */
+  channels?: Record<string, ChannelModule>
+  /** Parses `search` schemas of route modules into `ctx.search`. */
+  parseSearch?: SearchParser
+  /** Checks endpoint answers against their declared schemas (`api.validateResponses`). */
+  checkResponse?: ResponseChecker
+  /** Locale resolution and links (`@fyrqo/i18n/resolve`), when the app has `i18n`. */
+  i18n?: I18nRuntime
+  /** Copies the build rendered of routes with `prerender` and `revalidate`, by path: the cache starts with them. */
+  seed?: Record<string, CacheEntry>
+  /** `src/jobs/<name>.ts` modules and the code that runs them (RFC 0023). */
+  jobs?: AppJobs
+  /**
+   * `plugins` of the config (RFC 0031), around `src/hooks.ts`, the layouts and the routes, in order:
+   * `pluginHost(plugins, routes)`, whose `routes` the caller adds to `routes`. Made by the caller, so an app without
+   * plugins bundles none of their code.
+   */
+  plugins?: PluginHost | undefined
+  /**
+   * `serverLifecycle`, for an app with `onStart` or `onStop` (in its plugins or `src/hooks.ts`): the handler then
+   * has `start` and `stop`. Passed in, so an app without them bundles none of it.
+   */
+  lifecycle?: typeof serverLifecycle | undefined
+  /**
+   * The built-in plugins' code (RFC 0031 §1) for `createAppHandler`: each part only when the app uses it, so an app
+   * without them bundles none of it. `createHandler` passes every part.
+   */
+  builtins?: BuiltinCode | undefined
+}
+
+export type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
+  /** Runs `init` from `src/hooks.ts` once (later calls get the same promise); servers call it at start. */
+  init?(env?: Record<string, unknown>): Promise<void>
+  /**
+   * Runs `onStart` of the plugins, then of `src/hooks.ts` (once; later calls get the same promise). Servers call it
+   * before they accept connections; it rejects when one throws. Set only when something has `onStart` or `onStop`.
+   */
+  start?(env?: Record<string, unknown>): Promise<void>
+  /** Runs `onStop` of `src/hooks.ts`, then of the plugins, last first. Servers call it once they stop accepting. */
+  stop?(): Promise<void>
+  /** Whether this deployment serves `path` (its route lists); servers ask it before a prerendered page. */
+  served(path: string, platform?: unknown): boolean
+  /** The app's jobs (`src/jobs`): servers start their runner, Workers hand them queue batches and cron ticks. */
+  jobs?: JobsHost
+}

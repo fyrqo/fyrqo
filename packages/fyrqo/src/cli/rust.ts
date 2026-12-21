@@ -74,6 +74,13 @@ export function localCrates(option?: string): string | undefined {
 /** What the Rust translator writes for a `fetch` call (`compiler/rust/fetch.ts`). */
 const FETCH_CALL = 'fyrqo::fetch::fetch('
 
+/** The native and Worker manifests depend on the same emitted module, even when a page was filtered out. */
+function runtimeFeatures(config: ResolvedConfig, code: string): BuiltinFeatures {
+  const features = builtinFeatures(builtinUse(config))
+  if (!code.includes('fyrqo::PageModule::new(') && !code.includes('fyrqo::Render')) return features
+  return { ...features, fyrqo: [...features.fyrqo, 'renderer'] }
+}
+
 /**
  * `fyrqo-server`'s cargo features for this app, each only when the app asks for it: `memory-profile` (dhat as the
  * allocator) for heap profiles (`server.profile: { heap: true }`), `cpu-profile` (pprof's sampling profiler) for CPU
@@ -271,7 +278,7 @@ export async function writeRustCrate(
       localCrates(config.rust.fyrqo),
       crates,
       [...serverFeatures(config.server, app.code), ...features],
-      builtinFeatures(builtinUse(config)),
+      runtimeFeatures(config, app.code),
     ),
   )
   writeFileSync(join(dir, 'src', 'main.rs'), MAIN_RS)
@@ -468,6 +475,7 @@ export async function buildWorker(
   const has = (f: string): string | undefined =>
     existsSync(join(server, f)) ? join(server, f) : undefined
   const dir = `${config.rust.genDir}-worker`
+  const code = readFileSync(join(config.rust.genDir, 'src', 'app.rs'), 'utf8')
   writeFiles(
     dir,
     workerCrate(
@@ -483,12 +491,12 @@ export async function buildWorker(
       {
         channels: !!options.channels,
         ...(options.jobs ? { jobs: options.jobs } : {}),
-        builtins: builtinFeatures(builtinUse(config)),
+        builtins: runtimeFeatures(config, code),
       },
     ),
   )
   const exported = rustWorkerEntries(crates, !!options.channels, options.jobs)
-  writeFiles(dir, { 'src/app.rs': readFileSync(join(config.rust.genDir, 'src', 'app.rs'), 'utf8') })
+  writeFiles(dir, { 'src/app.rs': code })
   const { targetDir, jobs } = config.rust
   const target = 'wasm32-unknown-unknown'
   log(`rust: cargo build --target ${target} (Cloudflare Worker, ${jobs} jobs)`)

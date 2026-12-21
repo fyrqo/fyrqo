@@ -641,7 +641,7 @@ export interface RealtimeOptions {
   maxMessageBytes?: number
   /** Bytes of outgoing frames one connection may have waiting: a client further behind is disconnected (it reconnects). */
   maxQueuedBytes?: number
-  /** Transports offered: `websocket`, `sse`. */
+  /** Transports offered: `websocket`, `sse`, `webtransport` (explicit host stream). */
   transports?: Transport[]
 }
 
@@ -1019,9 +1019,9 @@ export interface TlsOptions {
   cert?: string
   /** Its private key: a PEM file (path), or the PEM itself. */
   key?: string
-  /** HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Off by default; the Rust server has it, other hosts say so at start. */
+  /** HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Opt in on Rust or Bun TCP listeners. Other hosts report unsupported settings at startup. */
   http3?: boolean
-  /** Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day. */
+  /** Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day. Configurable on Rust. Bun sets its own value. */
   altSvcMaxAge?: number
   /** Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never. */
   reload?: number
@@ -1048,7 +1048,7 @@ export interface TlsPeer {
 /** `never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (files and channels aside). `ignore`: both serve the page, whose canonical link is the URL without the slash. */
 export type TrailingSlash = 'never' | 'always' | 'ignore'
 
-export type Transport = 'websocket' | 'sse'
+export type Transport = 'websocket' | 'sse' | 'webtransport'
 
 export interface UnlistedScript {
   /** The script, as a selector. */

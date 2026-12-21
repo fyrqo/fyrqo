@@ -2,7 +2,7 @@
  * Nothing calls home (RFC 0018, docs/guide/air-gapped.md): every place in the `fyrqo` package and the crates that
  * can open a connection is listed here, with why. The TS sources are parsed, so a `fetch` in a string or a comment,
  * a method named `fetch` or a property key is not one; a reference to the global `fetch`, `WebSocket`,
- * `EventSource`, `XMLHttpRequest`, `RTCPeerConnection` or `navigator.sendBeacon`, or an import of a Node network
+ * `WebTransport`, `EventSource`, `XMLHttpRequest`, `RTCPeerConnection` or `navigator.sendBeacon`, or an import of a Node network
  * module, is. A new one fails until it is reviewed and added; one that goes away fails until it is removed here.
  *
  * Code the build writes out as text is not parsed here: the PWA service worker (`cli/pwa.ts`, which fetches the
@@ -32,10 +32,13 @@ const ALLOWED: Record<string, string> = {
   // The browser, to the app's own server
   'packages/fyrqo/src/dom/router.ts': 'client navigation and prefetching',
   'packages/fyrqo/src/i18n/swap.ts': 'the same page in another locale',
+  'packages/fyrqo/src/realtime/webtransport.ts':
+    'explicit WebTransport sessions to the configured channel origin',
   'packages/fyrqo/src/realtime/client.ts': 'realtime channels (WebSocket, then SSE)',
   'packages/fyrqo/src/realtime/rtc.ts':
     "`peer()`: WebRTC between the app's visitors, through the ICE servers the app passes (none by default)",
   'packages/fyrqo/src/openapi/client.ts': 'the typed API client, to the base URL the app gives it',
+  'packages/fyrqo/src/openapi/rpc.ts': 'the typed Connect client, to the origin the app gives it',
   'packages/fyrqo/src/cli/deploy/peers.ts':
     'Opt-in app handoff sends metadata to just the two private local app sockets.',
   'packages/fyrqo/src/cli/deploy/proxy.ts':
@@ -64,6 +67,7 @@ const ALLOWED: Record<string, string> = {
 const GLOBALS = new Set([
   'fetch',
   'WebSocket',
+  'WebTransport',
   'EventSource',
   'XMLHttpRequest',
   'RTCPeerConnection',
@@ -154,6 +158,7 @@ test('the parser sees references, not names', () => {
     'globalThis.fetch(url)',
     'navigator.sendBeacon(url, body)',
     'new WebSocket(url)',
+    'new WebTransport(url)',
     "import { request } from 'node:https'",
     "const net = await import('node:net')",
   ]

@@ -46,7 +46,8 @@ hyper-rustls = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
 
 [features]
-default = ["sqlite", "compression", "health", "metrics", "profile", "telemetry", "logs", "request-id"]
+# Applications that select features explicitly add the renderer only when their route set needs it.
+default = ["fyrqo/renderer", "sqlite", "compression", "health", "metrics", "profile", "telemetry", "logs", "request-id"]
 health = []
 metrics = []
 profile = []

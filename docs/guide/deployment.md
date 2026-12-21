@@ -233,7 +233,14 @@ HTTP/1.1, whichever the client asks for (ALPN), on the one port; WebSockets and 
 | `server.tls.clientCert` | `'require'` | With `clientCa`: `'require'` or `'request'` |
 | `server.tls.selfSignedDays` | `90` | How long a self-signed certificate lasts |
 
-HTTP/3 is off unless asked for: `tls: { cert, key, http3: true }` turns it on (Rust only).
+Use `tls: { cert, key, http3: true }` to enable HTTP/3 on Rust or Bun. Allow both TCP and
+UDP on the configured port. The built-in blue-green TCP proxy cannot forward UDP. Keep HTTP/3
+off behind it unless your ingress terminates QUIC separately.
+
+Bun's experimental HTTP/3 listener also accepts HTTP/2 and HTTP/1.1 on TCP. Bun sets the
+advertisement lifetime itself. Use Rust to customize `altSvcMaxAge`. Fyrqo uses a single Bun
+process for this listener so a QUIC connection keeps its owner. Unix sockets, client certificate
+authentication and PROXY headers use listeners without QUIC. Check startup diagnostics.
 
 What each host serves:
 
@@ -242,7 +249,7 @@ What each host serves:
 | Rust | yes | yes | with `http3: true` | yes | yes |
 | Node | yes | yes | no | yes | yes |
 | Deno | yes | yes | no | no | no |
-| Bun | yes | no (`Bun.serve`) | no | no | yes, through `node:http2` |
+| Bun | yes | with HTTP/3 or the Node listener | with `http3: true` on native TCP listeners | no | yes, through `node:http2` |
 
 A host without something the options ask for says so when it starts. The Rust server uses rustls with post-quantum
 hybrid key exchange first, TLS 1.2 and 1.3. It is built in when the config sets `server.tls` (the binary is larger,

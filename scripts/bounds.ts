@@ -54,7 +54,6 @@ export const BOUNDS: Record<string, Bound> = {
     "The next page's new stylesheets (`css.split`), added before its swap and dropped at the swap.",
   ),
   'dom/router.ts:prefetched': limit('NAV_PREFETCH_MAX_ENTRIES', 'NAV_PREFETCH_MAX_BYTES'),
-  'dom/runtime.ts:registered': keys('The custom element names the app defines.'),
   'openapi/validate.ts:patterns': limit('SCHEMA_PATTERN_CACHE'),
   'jobs/zone.ts:formats': keys(
     'One date formatter per time zone the schedules of `src/jobs` name.',
@@ -65,7 +64,7 @@ export const BOUNDS: Record<string, Bound> = {
   'realtime/server.ts:subscriptions': keys(
     "One pub/sub subscription per channel module's hub (`drivers.pubsub`), the hub's own; dropped with it.",
   ),
-  'server/handler.ts:channelInfos': keys(
+  'server/route-handler.ts:channelInfos': keys(
     'One `ctx.route` per channel module (`src/channels/`); a name that is no channel never gets one.',
   ),
   'server/cache.ts:apps': keys(

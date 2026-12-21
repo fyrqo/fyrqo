@@ -117,7 +117,15 @@ expectTypeOf<DevPlatform>().toExtend<{
 expectTypeOf(checkAdapter).toEqualTypeOf<(adapter: Adapter | undefined, runtime: Runtime) => void>()
 
 // Smaller option groups.
-expectTypeOf<Budgets>().toEqualTypeOf<{ clientJs?: number; css?: number }>()
+expectTypeOf<Budgets>().toEqualTypeOf<{
+  clientJs?: number
+  css?: number
+  pageJs?: number
+  routes?: Record<
+    string,
+    Partial<Record<'pageJs' | 'initial' | 'deferred' | 'interaction' | 'dynamic' | 'css', number>>
+  >
+}>()
 expectTypeOf<RustOptions['release']>().toEqualTypeOf<boolean | undefined>()
 expectTypeOf<ServerOptions>().toHaveProperty('logs')
 expectTypeOf<ServerOnlyConfig>().toEqualTypeOf<{ dirs?: string[] }>()
@@ -162,7 +170,9 @@ expectTypeOf<ResolvedI18n['cookie']>().toEqualTypeOf<{ name: string; maxAge: num
 expectTypeOf(loadConfig('.')).toEqualTypeOf<Promise<ResolvedConfig>>()
 expectTypeOf<ResolvedConfig['backend']['runtime']>().toEqualTypeOf<Runtime>()
 expectTypeOf<ResolvedConfig['port']>().toEqualTypeOf<number>()
-expectTypeOf<ResolvedConfig['budgets']>().toEqualTypeOf<Required<Budgets>>()
+expectTypeOf<ResolvedConfig['budgets']>().toEqualTypeOf<
+  Budgets & Required<Pick<Budgets, 'clientJs' | 'css'>>
+>()
 expectTypeOf<ResolvedConfig['css']>().toEqualTypeOf<Required<CssOptions>>()
 expectTypeOf<ResolvedConfig['i18n']>().toEqualTypeOf<ResolvedI18n | undefined>()
 expectTypeOf<ResolvedConfig['api']>().toEqualTypeOf<ResolvedApi>()

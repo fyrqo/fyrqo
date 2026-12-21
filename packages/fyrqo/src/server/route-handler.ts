@@ -1,0 +1,237 @@
+/** Route metadata and execution of layout guards, hooks and endpoint handlers. */
+import {
+  CHANNEL_PREFIX,
+  REALTIME_HEARTBEAT,
+  REALTIME_MAX_MESSAGE_BYTES,
+  REALTIME_TRANSPORTS,
+} from '#config/defaults'
+import { CLOUDFLARE_CHANNELS_BINDING } from '#config/defaults-hosts'
+import type { PubSub } from '#data'
+import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
+import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realtime/server'
+import {
+  type After,
+  type Before,
+  type EndpointModule,
+  type Guard,
+  type HookRequestContext,
+  type LayoutModule,
+  type RequestContext,
+  type RouteDef,
+  type RouteInfo,
+  runBefore,
+  withPluginValues,
+} from '#router'
+import { answerFor, codecsOf } from '#router/codecs'
+import type { App, HookContext } from './app-types.ts'
+import { timed } from './observe.ts'
+import { fromThrown, type PageContext } from './pages.ts'
+import { platformEnv } from './platform.ts'
+import { crossSite } from './request-context.ts'
+import { HttpError, withHeaders } from './responses.ts'
+
+const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
+
+/** The context of a request no route matched (an error page for it): no params, `ctx.route.id` is `null`. */
+const NO_ROUTE: RouteInfo = Object.freeze({ id: null })
+export const unrouted = (base: HookContext): RequestContext =>
+  withPluginValues({ ...base, params: {}, search: {}, route: NO_ROUTE })
+
+/** `ctx.route` of a channel connection: the channel's path. */
+const channelInfos = new Map<string, HookRequestContext['route']>()
+function channelInfo(name: string): HookRequestContext['route'] {
+  let info = channelInfos.get(name)
+  if (!info) {
+    info = Object.freeze({ id: `${CHANNEL_PREFIX}${name}` })
+    channelInfos.set(name, info)
+  }
+  return info
+}
+
+/** The route a request matched, for `security.report`. */
+export const routeOfRequest = new WeakMap<Request, string>()
+
+/** `ctx.route` of a route: one object per route, made when first matched. */
+const routeInfos = new WeakMap<RouteDef, HookRequestContext['route']>()
+export function routeInfo(route: RouteDef): HookRequestContext['route'] {
+  let info = routeInfos.get(route)
+  if (!info) {
+    info = Object.freeze({ id: route.pattern })
+    routeInfos.set(route, info)
+  }
+  return info
+}
+
+/** `decodeURIComponent(s)`, or `s` itself when its escapes are malformed. */
+export function decodedOr(s: string): string {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
+
+/**
+ * The route's guards, outermost layout first, then the page's or endpoint's own: the first that refuses answers.
+ * A returned `Response` is the answer; `false` is a 403 (thrown, so the error page renders).
+ */
+const NO_HOOKS: readonly never[] = []
+export const layoutBefore = (l: LayoutModule): readonly Before[] | undefined => l.before
+export const layoutAfter = (l: LayoutModule): readonly After[] | undefined => l.after
+
+/** The app's hooks, its layouts' (outermost first), then the route's; nothing made per request when there are none. */
+export function hooksOf<T>(
+  app: readonly T[] | undefined,
+  layouts: readonly LayoutModule[],
+  of: (l: LayoutModule) => readonly T[] | undefined,
+  own: readonly T[] | undefined,
+): readonly T[] {
+  let out: T[] | undefined
+  const add = (list: readonly T[] | undefined): void => {
+    if (!list?.length) return
+    if (out) out.push(...list)
+    else out = [...list]
+  }
+  add(app)
+  for (const l of layouts) add(of(l))
+  add(own)
+  return out ?? NO_HOOKS
+}
+
+/** Runs the route's guards, layouts' first; `undefined` (not a promise) when it has none, the common case. */
+export function guard(
+  route: RouteDef,
+  ctx: RequestContext,
+  leaf: { guard?: Guard } | undefined,
+): Promise<Response | undefined> | undefined {
+  const guards: Guard[] = []
+  for (const l of route.layouts) if (l.guard) guards.push(l.guard)
+  if (leaf?.guard) guards.push(leaf.guard)
+  return guards.length > 0
+    ? timed(ctx.request, 'guard', () => runGuards(route, ctx, guards))
+    : undefined
+}
+
+async function runGuards(
+  route: RouteDef,
+  ctx: RequestContext,
+  guards: Guard[],
+): Promise<Response | undefined> {
+  for (const g of guards) {
+    const result = await g(ctx)
+    if (result instanceof Response || result === false)
+      ctx.audit('guard.denied', { route: route.id, status: result === false ? 403 : result.status })
+    if (result instanceof Response) return result
+    if (result === false) throw new HttpError(403, 'Forbidden')
+  }
+  return undefined
+}
+
+/** An endpoint's answer, with the `cache` of its rules when the handler set no `Cache-Control`. */
+async function answerEndpoint(
+  mod: EndpointModule,
+  ctx: RequestContext,
+  cache: string | undefined,
+): Promise<Response> {
+  const response = await callEndpoint(mod, ctx)
+  if (cache === undefined || response.headers.has('cache-control')) return response
+  try {
+    response.headers.set('cache-control', cache)
+    return response
+  } catch {
+    // An immutable response (a `fetch()` passed on): a copy takes the header.
+    const copy = new Response(response.body, response)
+    copy.headers.set('cache-control', cache)
+    return copy
+  }
+}
+
+/** An endpoint's answer, checked against the schema it declares when the app checks responses (in dev, say). */
+export async function checkedAnswer(
+  app: App,
+  route: RouteDef,
+  mod: EndpointModule,
+  ctx: RequestContext,
+  cache: string | undefined,
+  call: typeof answerEndpoint = answerEndpoint,
+): Promise<Response> {
+  const response = await call(mod, ctx, cache)
+  const method = ctx.request.method
+  return app.checkResponse && method !== 'HEAD'
+    ? app.checkResponse(Reflect.get(mod, method), `${method} ${route.pattern}`, response)
+    : response
+}
+
+export async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
+  const method = ctx.request.method as (typeof ENDPOINT_METHODS)[number] | 'HEAD'
+  const fn = method === 'HEAD' ? mod.GET : mod[method]
+  if (!fn) {
+    const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
+    return new Response('Method Not Allowed', { status: 405, headers: { allow } })
+  }
+  const out = await timed(ctx.request, 'handler', async () => fn(ctx))
+  // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
+  const codecs = out instanceof Response ? undefined : codecsOf(ctx)
+  return codecs ? codecs.respond(out) : answerFor(out, ctx.request)
+}
+
+/** A channel connection's `before` hooks: the answer of one that refused it, else `undefined`. */
+async function channelHooks(
+  pages: PageContext,
+  ctx: HookRequestContext,
+  mod: ChannelModule,
+  headers: Headers,
+): Promise<Response | undefined> {
+  const before = hooksOf(pages.app.hooks?.before, [], layoutBefore, mod.before)
+  if (before.length === 0) return undefined
+  try {
+    const early = await timed(ctx.request, 'hooks', () => runBefore(before, ctx))
+    return early && withHeaders(early, headers)
+  } catch (e) {
+    return fromThrown(pages, e, ctx, headers, null)
+  }
+}
+
+/** Open a realtime channel after the origin check and both levels of request hooks. */
+export async function channelResponse(
+  pages: PageContext,
+  base: HookContext,
+  headers: Headers,
+  pubsub: () => PubSub | undefined,
+  name: string,
+  mod: ChannelModule,
+): Promise<Response> {
+  const { app, trusted } = pages
+  const { request, url } = base
+  // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
+  const ctx: HookRequestContext = withPluginValues(
+    Object.assign(base, { params: {}, search: {}, route: channelInfo(name) }),
+  )
+  if (crossSite(ctx, trusted)) return new Response('Cross-site channel connection', { status: 403 })
+  // Opening a connection runs the hooks a route would: `src/hooks.ts`'s `before`, then the channel's own. An
+  // SSE session's frames (POST) belong to a connection they let through.
+  const refused =
+    request.method === 'GET' ? await channelHooks(pages, ctx, mod, headers) : undefined
+  if (refused) return refused
+  // Cloudflare Workers with the channels Durable Object: the room's object serves it.
+  const ns = channelsNamespace(platformEnv(base.platform), CLOUDFLARE_CHANNELS_BINDING)
+  if (ns) return forwardChannel(ns, name, request, url, ctx.locals)
+  const upgrade = (base.platform as { upgradeWebSocket?: UpgradeWebSocket } | undefined)
+    ?.upgradeWebSocket
+  return serveChannel({
+    name,
+    mod,
+    request,
+    url,
+    locals: ctx.locals,
+    platform: ctx.platform,
+    upgrade,
+    pubsub,
+    ...(app.options?.realtime ? { options: app.options.realtime } : {}),
+    defaults: {
+      heartbeat: REALTIME_HEARTBEAT,
+      maxMessageBytes: REALTIME_MAX_MESSAGE_BYTES,
+      transports: REALTIME_TRANSPORTS,
+    },
+  })
+}

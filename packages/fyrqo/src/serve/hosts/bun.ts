@@ -1,5 +1,5 @@
 import cluster from 'node:cluster'
-import { KEEP_ALIVE_TIMEOUT } from '#config/defaults'
+import { ALT_SVC_MAX_AGE, KEEP_ALIVE_TIMEOUT } from '#config/defaults'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import type { Files } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
@@ -117,6 +117,8 @@ function openAll(
         ? { unix: address.path }
         : {
             port: address.port,
+            // Bun announces QUIC itself. A second Alt-Svc header would advertise the port twice.
+            ...(tls?.http3 ? { http3: true, http2: true } : {}),
             hostname: address.host,
             ipv6Only: address.v6Only ?? false,
             idleTimeout: opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT,
@@ -205,15 +207,29 @@ export async function serveBun(
   }
   // Each Bun process binds a Unix socket's path itself, so a second would take it from the first.
   const unix = opts.addresses.some((a) => a.kind === 'unix')
-  const role = plan(opts, unix ? 'Bun binds a Unix socket in one process only' : noSharedPort)
+  // QUIC connection IDs need a stable owner even if the client's source address changes.
+  const role = plan(
+    opts,
+    unix
+      ? 'Bun binds a Unix socket in one process only'
+      : opts.tls?.http3
+        ? 'Bun HTTP/3 uses a single UDP listener per port'
+        : noSharedPort,
+  )
   const worker = role.role === 'worker'
   if (!worker) for (const note of opts.notes) console.warn(note)
   // Made (or read) before any worker starts, so they all find the same self-signed certificate.
   const tls = opts.tls
     ? await loadTls(opts.tls, certificateNames(opts.addresses), opts.env)
     : undefined
-  // Said once, by the process that starts: `Bun.serve` speaks HTTP/1.1 over TLS and reads the files at start.
-  if (tls && !worker) tlsNotes(tls, 'Bun', { http2: false, reload: false, clientCert: false })
+  if (tls && !worker) {
+    const quic = tls.http3 && opts.addresses.some((a) => a.kind === 'tcp')
+    tlsNotes(tls, 'Bun', { http2: quic, http3: quic, reload: false, clientCert: false })
+    if (quic && unix) console.warn('[fyrqo] HTTP/3 runs only on TCP addresses with a UDP port')
+    const age = opts.tls?.altSvcMaxAge
+    if (quic && age !== undefined && age !== ALT_SVC_MAX_AGE)
+      console.warn(`[fyrqo] Bun controls Alt-Svc and ignores server.tls.altSvcMaxAge (${age})`)
+  }
   if (role.role === 'primary') {
     const { running, ready } = supervise(role.count, opts)
     // A worker that can't start is said, and stops the supervisor.

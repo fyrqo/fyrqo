@@ -15,6 +15,7 @@ import { findCrates } from './crates.ts'
 import { EXTRAS } from './create-options.ts'
 import { dev } from './dev.ts'
 import { doctor, info, projectInfo } from './doctor.ts'
+import { writeElementTypes } from './element-types.ts'
 import { appEnv, writeEnvTypes } from './env.ts'
 import { HELP } from './help.ts'
 import { i18nCommand } from './i18n/command.ts'
@@ -253,6 +254,7 @@ export async function run(args: string[]): Promise<void> {
       )
     } else {
       const crates = findCrates(root, config.backend.crate)
+      writeElementTypes(config)
       writeAppTypes(
         config.workDir,
         {

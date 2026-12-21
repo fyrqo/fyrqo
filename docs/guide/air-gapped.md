@@ -131,16 +131,16 @@ The server connects out in three cases, all yours to configure:
 
 Nothing else connects anywhere. No telemetry, no update checks, no license checks, no fonts or scripts from a CDN.
 
-What Fyrqo runs in the browser only talks to the app's own server:
+By default, the browser only contacts the app’s server for the following features.
 
 - client navigation and prefetching;
-- realtime channels;
+- realtime channels, including [WebTransport](/docs/realtime#webtransport) when selected,
 - switching to the same page in another locale;
 - the service worker of a [PWA](/docs/pwa).
 
-Two go where you point them: the typed API client (`createClient` from
-[`fyrqo/client`](/docs/openapi#typed-client)), to the base URL you give it, and `peer()` (WebRTC), between
-visitors' browsers through the ICE servers you pass (none by default).
+The [typed API client](/docs/openapi#typed-client) and the [Connect client](/docs/grpc)
+call the origin you give them. WebRTC peers can use the ICE servers you pass to `peer()`.
+The default list is empty.
 
 A test (`scripts/network.test.ts`) keeps this true. It parses the source of the `fyrqo` package and the server
 crates, and lists every place that can open a connection. A new one fails the test until it is reviewed and added

@@ -3,6 +3,7 @@ import { buildReport, reportMode } from '../../src/cli/build-report.ts'
 import { positionals } from '../../src/cli/cli.ts'
 import { planCss } from '../../src/cli/css-split.ts'
 import { cssCoverage, LoadingReport } from '../../src/cli/loading-report.ts'
+import { checkPageBudgets } from '../../src/cli/page-budgets.ts'
 
 test('build reports accept one mode without consuming service names', () => {
   expect(reportMode([])).toBe('routes')
@@ -227,4 +228,37 @@ test('per-visit catalog bytes only include the active language', async () => {
   })
   expect(report.chunks.get('/a.js')?.kind).toBe('catalog')
   expect(report.documents[0]?.unmeasured).toEqual(['/app.js'])
+})
+
+test('phase limits check every rendered variant, even with a summary report', () => {
+  const loading = new LoadingReport()
+  const sizes = {
+    '/news/[id]': { files: ['/summary.js', '/full.js'], brotli: 3072, lazyFiles: 0, lazyBrotli: 0 },
+  }
+  loading.scripts({ all: new Map(), direct: new Map() }, [
+    { file: 'summary.js', brotli: 1024 },
+    { file: 'full.js', brotli: 2048 },
+  ])
+  const rows: string[] = []
+  const report = buildReport('summary', (line) => rows.push(line), sizes, loading)
+  report.rendered('/news/1', true, '<script src="/summary.js"></script>', false, '/news/[id]')
+  report.rendered('/news/2', true, '<script src="/full.js"></script>', false, '/news/[id]')
+  expect(rows).toEqual([])
+  expect(() => checkPageBudgets({ pageJs: 2 }, sizes, loading)).toThrow('/news/[id] pageJs')
+  expect(() =>
+    checkPageBudgets(
+      { pageJs: 2, routes: { '/news/[id]': { pageJs: 3, initial: 2 } } },
+      sizes,
+      loading,
+    ),
+  ).not.toThrow()
+  expect(() =>
+    checkPageBudgets({ routes: { '/news/[id]': { initial: 1 } } }, sizes, loading),
+  ).toThrow('/news/2 initial')
+  expect(() => checkPageBudgets({ routes: { '/news/[id]': { dynamic: 5 } } }, sizes)).toThrow(
+    'no prerendered HTML',
+  )
+  expect(() => checkPageBudgets({ routes: { '/missing': { css: 1 } } }, sizes)).toThrow(
+    'No page matches',
+  )
 })

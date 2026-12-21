@@ -9,7 +9,7 @@ order: 5
 
 An island is a component that needs JavaScript in the browser. Fyrqo finds them for you. A top-level component is an island if it:
 
-- binds an event (`onClick`, `onInput`, …) or a `ref`,
+- binds an event (`onClick`, `onInput`, [`on:custom-event`](/docs/elements)) or a `ref`,
 - calls `signal`, `computed`, `effect`, `onCleanup`, `onMount` or `useStore`, or
 - contains a `'use island'` directive (or the file starts with one).
 

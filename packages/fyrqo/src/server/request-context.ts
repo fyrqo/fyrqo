@@ -1,0 +1,188 @@
+/** Request identity, origin checks, deployment visibility and reporting hooks. */
+import { parseTraceparent, readEnv } from '#config'
+import { ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, REQUEST_ID_HEADER } from '#config/defaults'
+import { isRequestId } from '#config/http'
+import { deployLists, type RouteLists, routeKept, servedByAll } from '#config/paths'
+import type { AuditEvent, RequestContext } from '#router'
+import type { App, HookContext } from './app-types.ts'
+import { missingBuiltin } from './builtins.ts'
+import { waitUntil } from './cache.ts'
+import { clientGone } from './disconnect.ts'
+import type { idempotencyCode } from './idempotency.ts'
+import { field, platformEnv } from './platform.ts'
+
+/** The client's address: the host's (through trusted proxies), else Cloudflare's header on Cloudflare. */
+export function clientAddress(request: Request, platform: unknown): string | undefined {
+  const own = field(platform, 'clientAddress')
+  if (typeof own === 'string') return own
+  // `request.cf` exists only on Cloudflare, which sets this header itself.
+  return Reflect.has(request, 'cf')
+    ? (request.headers.get('cf-connecting-ip') ?? undefined)
+    : undefined
+}
+
+/**
+ * `ctx.session.id` of a session the visitor already has, or `undefined` (sessions off, or a new one: its id would be
+ * different on each request until the cookie comes back).
+ */
+export function sessionId(ctx: RequestContext): string | undefined {
+  try {
+    return ctx.session.isNew ? undefined : ctx.session.id
+  } catch {
+    return undefined
+  }
+}
+
+/** A retry is scoped to the route and visitor. The route may override the plugin's retention. */
+export function runOnce(
+  retry: ReturnType<typeof idempotencyCode> | undefined,
+  ctx: RequestContext,
+  routeId: string,
+  setting: import('#router').EndpointModule['idempotent'],
+  run: () => Promise<Response>,
+): Promise<Response> {
+  if (!setting) return run()
+  if (!retry) throw missingBuiltin('idempotency', 'idempotent')
+  const visitor = sessionId(ctx) ?? clientAddress(ctx.request, ctx.platform) ?? ''
+  return retry(ctx, `${routeId}:${visitor}`, setting, run)
+}
+
+/** `ctx` without its nonce. */
+export function withoutNonce(ctx: RequestContext): RequestContext {
+  const { nonce: _nonce, ...rest } = ctx
+  return rest
+}
+
+/** The trace id the server gave the request (`server.telemetry`), if any. */
+export function traceIdOf(platform: unknown): string | undefined {
+  const id = field(field(platform, 'trace'), 'traceId')
+  return typeof id === 'string' ? id : undefined
+}
+
+/** The request's id: the host's, a valid `X-Request-Id`, the trace id of `traceparent`, or a new one. */
+export function requestIdOf(request: Request, platform: unknown): string {
+  const own = field(platform, 'requestId')
+  if (typeof own === 'string' && own) return own
+  const given = request.headers.get(REQUEST_ID_HEADER)
+  if (given && isRequestId(given)) return given
+  return parseTraceparent(request.headers.get('traceparent'))?.traceId ?? crypto.randomUUID()
+}
+
+/** A request a plain HTML `<form>` could send from another site. */
+export function isForm(request: Request): boolean {
+  if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS')
+    return false
+  const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase()
+  return (
+    !type ||
+    type === 'application/x-www-form-urlencoded' ||
+    type === 'multipart/form-data' ||
+    type === 'text/plain'
+  )
+}
+
+/** Sent from another site: by `Origin`, or by `Sec-Fetch-Site` when there's no `Origin`. */
+export function crossSite(ctx: RequestContext, trusted: string[] = []): boolean {
+  const origin = ctx.request.headers.get('origin')
+  if (origin !== null) return origin !== ctx.url.origin && !trusted.includes(origin)
+  return ctx.request.headers.get('sec-fetch-site') === 'cross-site'
+}
+
+export const wantsHtml = (request: Request): boolean =>
+  (request.headers.get('accept') ?? '').includes('text/html')
+
+/** The host's `env` bindings on a platform object, if it has them. */
+export function envOf(platform: unknown): Record<string, unknown> {
+  return { ...platformEnv(platform) }
+}
+
+export function requestObservers(app: App) {
+  /** An audit event to `audit` in the hooks, else one JSON line on the console. */
+  const writeAudit = (
+    event: string,
+    details: Record<string, unknown>,
+    requestId: string,
+    ip: string | null,
+    locals: Record<string, unknown>,
+    traceId: string | undefined,
+  ): void => {
+    const u = locals.user
+    const id: unknown = u && typeof u === 'object' ? Reflect.get(u, 'id') : u
+    const entry: AuditEvent = {
+      event,
+      at: new Date().toISOString(),
+      requestId,
+      ip,
+      user: typeof id === 'string' || typeof id === 'number' ? id : null,
+      details,
+      ...(traceId ? { traceId } : {}),
+    }
+    const sink = app.hooks?.audit
+    if (!sink) {
+      console.info(JSON.stringify({ audit: entry }))
+      return
+    }
+    try {
+      const out = sink(entry)
+      if (out instanceof Promise) out.catch((e) => console.error('[fyrqo] audit failed:', e))
+    } catch (e) {
+      console.error('[fyrqo] audit failed:', e)
+    }
+  }
+  /** Logs an unexpected error and tells `handleError`, which can't break the answer. */
+  const report = (
+    error: unknown,
+    ctx: HookContext,
+    where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background',
+    status: number,
+    label: string,
+  ): void => {
+    // A stream cut short by its client: not the app's error (a request's is answered in `fromThrown`).
+    if (where === 'stream' && clientGone(error, ctx.request)) return
+    console.error(`[fyrqo] ${label} (request ${ctx.requestId}):`, error)
+    const hook = app.hooks?.handleError
+    if (!hook) return
+    const failed = (e: unknown) => console.error('[fyrqo] handleError failed:', e)
+    try {
+      const out = hook({ error, ctx, status, where })
+      if (out instanceof Promise) waitUntil(ctx.platform, out.catch(failed))
+    } catch (e) {
+      failed(e)
+    }
+  }
+
+  return { report, writeAudit }
+}
+
+export function routeAvailability(app: App) {
+  // What this deployment serves: the build's lists (`backend.routes`), narrowed by `FYRQO_ROUTES_INCLUDE` /
+  // `FYRQO_ROUTES_EXCLUDE` (a platform binding, else the process env). Read once; a binding per platform.
+  const built = app.options?.routes
+  const fromProcess = deployLists(readEnv(ENV_ROUTES_INCLUDE), readEnv(ENV_ROUTES_EXCLUDE))
+  const listsFor = (platform: unknown): RouteLists | undefined => {
+    const env = platformEnv(platform)
+    const include = env?.[ENV_ROUTES_INCLUDE]
+    const exclude = env?.[ENV_ROUTES_EXCLUDE]
+    if (typeof include !== 'string' && typeof exclude !== 'string') return fromProcess
+    return deployLists(
+      typeof include === 'string' ? include : undefined,
+      typeof exclude === 'string' ? exclude : undefined,
+    )
+  }
+  const anyLists = built !== undefined || fromProcess !== undefined
+  /** True if this deployment serves `path`. */
+  const isServed = (path: string, platform: unknown): boolean => {
+    const deployed = listsFor(platform)
+    return (!anyLists && deployed === undefined) || servedByAll([built, deployed], path)
+  }
+  /** Whether a page is served at all: when the lists leave none, every error is JSON. */
+  const pagesServed = (platform: unknown): boolean => {
+    const deployed = listsFor(platform)
+    if (!anyLists && deployed === undefined) return true
+    return app.routes.some(
+      (r) => r.page !== undefined && routeKept(built, r.pattern) && routeKept(deployed, r.pattern),
+    )
+  }
+
+  return { isServed, pagesServed }
+}

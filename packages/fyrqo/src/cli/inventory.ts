@@ -115,7 +115,9 @@ function routeIslands(
     route.loading,
   ].flatMap((f) => (f === undefined ? [] : [resolve(f)]))
   const reached = reach(files, graph)
-  return [...islands].flatMap(([id, file]) => (reached.has(resolve(file)) ? [id] : []))
+  return [...islands].flatMap(([id, file]) =>
+    reached.has(resolve(file)) || id === `:elements:${route.pattern}` ? [id] : [],
+  )
 }
 
 /** Adds scripts to a route's list, each once (by URL, else by hash). */

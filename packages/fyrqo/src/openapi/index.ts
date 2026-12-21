@@ -65,6 +65,7 @@ export {
   searchSchema,
   type TypedRouteHandler,
 } from './route.ts'
+export { unaryRpc } from './rpc.ts'
 export {
   type ArraySchema,
   type BooleanSchema,
