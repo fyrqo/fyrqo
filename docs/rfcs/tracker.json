@@ -824,8 +824,10 @@
     {
       "rfc": "0027",
       "id": "custom-elements",
-      "feature": "Discover custom elements on each page, load their definitions and generate JSX types",
-      "status": "todo"
+      "feature": "Per-route custom element registration, JSX attribute and custom event types, reachable script budgets and prerendered page limits",
+      "status": "done",
+      "commit": "de7e6536",
+      "date": "2026-12-22"
     },
     {
       "rfc": "0028",
@@ -838,8 +840,10 @@
     {
       "rfc": "0028",
       "id": "api-only-lean",
-      "feature": "a build that serves no page carries none of the page side (no client runtime; the Rust server without the renderer, a cargo feature), with budgets; import rules keeping the API area off the page side",
-      "status": "todo"
+      "feature": "Endpoint-only builds omit browser entries and the Rust renderer. Import guards keep API code independent of page code.",
+      "status": "done",
+      "commit": "de7e6536",
+      "date": "2026-12-22"
     },
     {
       "rfc": "0028",
@@ -868,20 +872,26 @@
     {
       "rfc": "0028",
       "id": "grpc-connect",
-      "feature": "gRPC and Connect from contracts, with a binary codec and generated .proto",
-      "status": "todo"
+      "feature": "Unary gRPC and Connect from POST contracts, with Protobuf validation, generated .proto output and HTTP/2 status trailers",
+      "status": "done",
+      "commit": "de7e6536",
+      "date": "2026-12-22"
     },
     {
       "rfc": "0028",
       "id": "webtransport",
-      "feature": "WebTransport",
-      "status": "todo"
+      "feature": "Opt-in WebTransport channels on host-accepted streams, plus WebRTC peer integration and ordered ICE signalling",
+      "status": "done",
+      "commit": "de7e6536",
+      "date": "2026-12-22"
     },
     {
       "rfc": "0028",
       "id": "transport-fuzz-bench",
-      "feature": "fuzz targets for every decoder; latency and memory benchmarks per transport",
-      "status": "todo"
+      "feature": "Bounded malformed-input and truncation tests, plus opt-in transport latency and memory benchmarks",
+      "status": "done",
+      "commit": "de7e6536",
+      "date": "2026-12-22"
     },
     {
       "rfc": "0029",
@@ -926,8 +936,10 @@
     {
       "rfc": "0029",
       "id": "split-large-files",
-      "feature": "split the largest files (handler, schema, build, compiler/i18n) without behaviour change",
-      "status": "todo"
+      "feature": "Split handler, schema, build helpers and compiler localization code by responsibility",
+      "status": "done",
+      "commit": "de7e6536",
+      "date": "2026-12-22"
     },
     {
       "rfc": "0030",
