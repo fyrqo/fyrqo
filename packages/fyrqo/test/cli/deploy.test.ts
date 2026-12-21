@@ -228,3 +228,18 @@ test('launchers address two fixed operator slots without accepting application c
     expect(() => runtimeCommands(profile)).toThrow()
   }
 })
+
+test('operator profiles must stay outside the app even when a parent directory is an alias', async () => {
+  const { plan, root } = await rollout()
+  const { deploymentDir } = await import('../../src/cli/deploy/host.ts')
+  const { mkdirSync, symlinkSync } = await import('node:fs')
+  const privateDir = join(root, 'profiles')
+  mkdirSync(join(privateDir, plan.target, plan.service), { recursive: true, mode: 0o700 })
+  const base = create({})
+  symlinkSync(root, join(base, 'checkout'), 'dir')
+  const alias = join(base, 'checkout', 'profiles')
+  expect(() => deploymentDir(root, alias, plan)).toThrow('outside the project')
+  expect(() => deploymentDir(join(base, 'checkout'), privateDir, plan)).toThrow(
+    'outside the project',
+  )
+})

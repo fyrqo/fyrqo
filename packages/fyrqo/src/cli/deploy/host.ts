@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
-import { lstatSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { lstatSync, realpathSync } from 'node:fs'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { isRecord } from '#config/guards'
 import { type Action, type Change, type Control, type Plan, remainingDrain } from './engine.ts'
@@ -55,15 +55,20 @@ export async function requestHost(
 }
 
 export function deploymentDir(root: string, home: string | undefined, plan: Plan) {
-  if (!home || !isAbsolute(home) || !relative(root, home).startsWith(`..${sep}`))
-    throw new Error('Set FYRQO_DEPLOY_HOME to an absolute operator directory outside the project')
-  const dir = join(home, plan.target, plan.service)
-  for (const path of [home, dirname(dir), dir]) {
+  const outside = 'Set FYRQO_DEPLOY_HOME to an absolute operator directory outside the project'
+  if (!home || !isAbsolute(home)) throw new Error(outside)
+  const project = realpathSync(root)
+  // An ancestor of either path can be a symlink. Use the verified physical paths for all later operations.
+  let path = home
+  for (const part of ['', plan.target, plan.service]) {
+    if (part) path = join(path, part)
     const st = lstatSync(path)
     if (!st.isDirectory() || (st.mode & 0o022) !== 0)
       throw new Error('Deployment directories must be private and cannot be symlinks')
+    path = realpathSync(path)
+    if (!relative(project, path).startsWith(`..${sep}`)) throw new Error(outside)
   }
-  return dir
+  return path
 }
 
 /** Proxy operations replace just the traffic phases. The app and operator own state and fencing. */
