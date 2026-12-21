@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { cgroupPaths, cpuAllowance } from '#config'
 import { parseArgs, withDeployArgs } from '../../src/serve/args.ts'
 import { Capacity } from '../../src/serve/capacity.ts'
 import { createServer } from '../../src/serve/server.ts'
@@ -13,6 +14,30 @@ import {
 } from '../../src/serve/workers.ts'
 
 describe('admission (RFC 0026)', () => {
+  test('admission uses fractional CPU time even when a parent sets the only quota', () => {
+    const files = new Map([
+      ['/sys/fs/cgroup/team/cpu.max', '50000 100000\n'],
+      ['/sys/fs/cgroup/team/api/cpu.max', 'max 100000\n'],
+    ])
+    const paths = cgroupPaths('2:cpu:/legacy\n0::/team/api\n')
+    const available = () => cpuAllowance(4, paths, (path) => files.get(path))
+    expect(available()).toBe(0.5)
+    files.set('/sys/fs/cgroup/team/api/cpu.max', '25000 100000')
+    expect(available()).toBe(0.25)
+    files.set('/sys/fs/cgroup/team/api/cpu.max', '1000 0')
+    expect(available()).toBe(0.5)
+  })
+
+  test('missing or unlimited CPU quotas preserve the host limit and paths stay in the mount', () => {
+    expect(cgroupPaths(undefined)).toEqual([])
+    expect(cgroupPaths('1:cpu:/legacy')).toEqual([])
+    expect(cgroupPaths('0::/../host')).toEqual(['/sys/fs/cgroup'])
+    const root = cgroupPaths('0::/')
+    expect(cpuAllowance(1, root, () => '200000 100000')).toBe(1)
+    expect(cpuAllowance(2, root, () => 'max 100000')).toBe(2)
+    expect(cpuAllowance(2, root, () => undefined)).toBe(2)
+  })
+
   test('below the limit nothing waits; at it, requests queue up to `queue`, then are refused', async () => {
     const c = new Capacity(0.1, 1)
     expect(c.admit()).toBe(true)

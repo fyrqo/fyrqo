@@ -16,6 +16,7 @@ import { tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { SocketShim } from '../websocket.ts'
 import { perProcessWarning, restartDelay, workerCount } from '../workers.ts'
+import { availableCpu } from './allowance.ts'
 import { loadTls } from './certs.ts'
 import { inspectorProfiler } from './inspector.ts'
 import { clearSocketFile } from './listeners.ts'
@@ -202,11 +203,11 @@ export async function serveDeno(
       "[fyrqo] server.proxyProtocol: Deno.serve can't read PROXY protocol headers. Run on Bun, Node or the Rust server.",
     )
   const inThread = threadCount()
-  const cores = Math.max(1, navigator.hardwareConcurrency || 1)
+  const cores = availableCpu(Math.max(1, navigator.hardwareConcurrency || 1))
   let count = inThread ?? 1
   if (inThread === undefined) {
     const plan = workerCount(opts.workers, opts.port, {
-      cores,
+      cores: Math.max(1, Math.ceil(cores)),
       noSharedPort:
         deno.build.os === 'linux'
           ? null
