@@ -140,8 +140,12 @@ For a static link, import `@prismora/elements/css/components/button.css` and use
 <a class="pm-button" data-variant="solid" href="/docs">Get started</a>
 ```
 
-For an interactive control, register the element in the island that uses it. Put the directive
-at the top of a component module such as `src/components/Counter.tsx`.
+If the same tag appears on several pages, [configure its registration](/docs/elements)
+once with `elements: { 'pm-button': '@prismora/elements/button' }`. Fyrqo loads it where
+a matching element appears. Keep the label in the markup so it displays before registration.
+
+For a control used only inside one island, the island can own the import instead. Put the
+directive at the top of a component module such as `src/components/Counter.tsx`.
 
 ```tsx
 'use island'

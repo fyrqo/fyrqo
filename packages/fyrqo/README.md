@@ -42,7 +42,10 @@
 | **Errors, contained** | Nested `+error` / `+404` pages render inside your layouts with the right status; `ErrorBoundary` for parts of a page; a dev error overlay. |
 | **Safe and correct HTTP** | Server code never reaches client bundles. Middleware in `src/hooks.ts`, ETag / 304, correct `HEAD`, security headers, same-origin form actions. |
 | **Runs anywhere** | The server is `(Request) => Response`. Adapters: Bun, Node, Deno, Cloudflare Workers/Pages, Vercel, Netlify, AWS Lambda, static (SSG). |
-| **Budgets in CI** | `fyrqo build` reports brotli sizes and fails when you exceed your JS/CSS budget. |
+| **[Custom elements](https://www.fyrqo.com/docs/elements)** | Register web components on the pages that use them and listen to typed events in TSX. |
+| **[Named services](https://www.fyrqo.com/docs/services)** | Share defaults and override routes, plugins and hosts per service. Switch traffic with the built-in [blue-green proxy](https://www.fyrqo.com/docs/blue-green). |
+| **[Typed APIs](https://www.fyrqo.com/docs/grpc)** | Serve unary gRPC and Connect from POST contracts. Use [realtime channels](https://www.fyrqo.com/docs/realtime) for events, rooms and presence. |
+| **[Budgets in CI](https://www.fyrqo.com/docs/budgets)** | `fyrqo build` checks compressed JS and CSS sizes. Set limits by route and loading phase. |
 
 ## Quick start
 
@@ -147,7 +150,9 @@ Every adapter runs the same 14 checks (pages, islands, prerender, ISR, streaming
 
 ### Two runtimes: TypeScript or native Rust
 
-Write TypeScript; `fyrqo build --runtime rust` compiles pages, loaders, endpoints, hooks and channels into **pure Rust** (no JS engine), with byte-identical HTML. Dev always runs the TS. `--mode api` serves only the API from either build. Rust crates are one import away in both runtimes:
+Write TypeScript. `fyrqo build --runtime rust` compiles pages, loaders, endpoints, hooks and channels into **pure Rust** (no JS engine), with byte-identical HTML. Development always uses TypeScript. To build an API under `/api` on either runtime, set `backend.routes.include` to `['/api']`. A [build with no pages](https://www.fyrqo.com/docs/api-mode) leaves out the page renderer and island scripts.
+
+You can also import Rust crates in either runtime.
 
 ```rust
 // server/src/lib.rs

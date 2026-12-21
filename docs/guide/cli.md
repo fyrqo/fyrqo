@@ -126,13 +126,15 @@ For an analysis of the HTML actually emitted, run `fyrqo build --report files`. 
 The CLI caches Brotli measurements for the last production build under the service's work directory.
 It reuses a measurement only for identical bytes with the same compression runtime. A changed file
 is measured again, even when it has the same name and length. Development skips size checks.
-Use `--report summary` to skip HTML analysis on large exports. During long measurements the CLI reports how many JavaScript files it has processed. It measures at most two at once.
+Use `--report summary` to skip HTML analysis on large exports unless `budgets.routes` requires it. During long measurements the CLI reports how many JavaScript files it has processed. It measures at most two at once.
 
 The static adapter prints the number of files in its output directory after writing previews and host metadata. This includes copied public files and the 404 page. The rendered total covers response bodies only. A postbuild script can add more files after the CLI exits.
 
 ### Checking individual pages in CI
 
-Run `fyrqo build --report files` first. This optional script checks the emitted home page in
+Set [per-page limits](/docs/budgets#per-page-limits) with `budgets.pageJs` or `budgets.routes`.
+For checks on a specific URL within a route pattern, run `fyrqo build --report files`.
+This optional script checks the emitted home page in
 `.fyrqo/loading.json`. Change the limits (KiB) and select other documents by `path` or `pattern`.
 Use it alongside the build's overall budgets. Server-only URLs without emitted HTML need a
 separate visit in a browser.
