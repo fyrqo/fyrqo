@@ -42,7 +42,9 @@ test('an endpoint-only deployment strips page boundaries and loading modules eve
   expect(code).not.toMatch(
     /fyrqo::(?:PageModule|Render)|mustNotShipPanel|app::render_fn|page failed/,
   )
-  expect(readFileSync(join(dir, 'Cargo.toml'), 'utf8')).not.toContain('"renderer"')
+  const manifest = readFileSync(join(dir, 'Cargo.toml'), 'utf8')
+  expect(manifest).not.toContain('"renderer"')
+  expect(manifest).toMatch(/^fyrqo-server = .*default-features = false/m)
 })
 
 test('a mixed build retains the Rust renderer and page boundaries', async () => {

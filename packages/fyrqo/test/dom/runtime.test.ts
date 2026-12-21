@@ -165,6 +165,15 @@ describe('runtime primitives', () => {
     expect(ref as Element | null).toBe(el)
   })
 
+  test('spread preserves custom event names, including case', () => {
+    const el = document.createElement('x-card')
+    let calls = 0
+    spread(el, { 'on:item-Select': () => calls++ })
+    el.dispatchEvent(new CustomEvent('item-select'))
+    el.dispatchEvent(new CustomEvent('item-Select'))
+    expect(calls).toBe(1)
+  })
+
   test('spread sets no handler from a string and skips names no attribute has', () => {
     const el = document.createElement('div')
     spread(el, { title: 't', onclick: 'alert(1)', '"><b>': 1, 'a b': 1 })
@@ -225,7 +234,8 @@ describe('compiled components', () => {
     expect(root.querySelectorAll('li')[1] ?? null).toBe(first)
   })
 
-  test('delegate stops at stopPropagation', () => {
+  test('duplicate delegates fire once and stop at stopPropagation', () => {
+    delegate(['click'])
     delegate(['click'])
     const outer = document.createElement('div') as HTMLDivElement & Record<string, unknown>
     const inner = document.createElement('button') as HTMLButtonElement & Record<string, unknown>
