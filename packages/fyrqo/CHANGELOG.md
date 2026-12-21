@@ -1,5 +1,25 @@
 # fyrqo
 
+## 0.21.0
+
+### Minor Changes
+
+- e267eb8: Enable HTTP/3 and HTTP/2 alongside HTTP/1.1 on native Bun TLS listeners with
+  `server.tls.http3: true`. Allow UDP on the same port. Bun manages its own Alt-Svc lifetime.
+- de7e653: Register custom elements per page with `elements`, generate JSX attributes from a local custom
+  elements manifest and subscribe with `on:event-name`. Set `budgets.pageJs` or `budgets.routes`
+  for reachable JavaScript, loading phases and CSS. These options are opt-in.
+- de7e653: Drop excluded HTML boundaries and loading modules when the route list keeps only endpoints. Compile layout rules without their UI in endpoint-only Rust builds. The Rust renderer is now a default Cargo feature that generated endpoint builds can omit.
+- 257b76e: Resolve named apps independently with nested overrides, configurable inheritance and per-service
+  resource controls. Review overrides that previously replaced a whole nested object. Use
+  `inherit: { server: false }` to start with fresh server options. See the services guide.
+  
+  Declare each named app's public variables explicitly. Review existing service plugins for
+  same-name replacements. Opt into blue-green releases, the built-in TCP proxy and private
+  application handoff with the deployment guide. Existing single-app builds need no operator.
+- de7e653: Add opt-in WebTransport channels over host-accepted bidirectional streams in TypeScript and Rust, with ordered framing and bounded queues. WebRTC signalling now accepts native peers, orders early ICE candidates after remote SDP and supports cancellation and error handling. The default transports remain unchanged.
+- de7e653: Derive opt-in unary gRPC and Connect endpoints, a typed Connect client, proto3 definitions and portable Rust descriptors from POST contracts. Both runtimes validate bounded Protobuf messages. Native HTTP/2 responses send gRPC status trailers.
+
 ## 0.20.3
 
 ### Patch Changes
