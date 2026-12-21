@@ -36,7 +36,7 @@ about which text may leave the project. Keep human review separate from translat
 In a trusted app, configure an MCP stdio server named **fyrqo** with the command
 **bunx --no-install fyrqo mcp**. Set its working directory to the app root.
 Project tools load your configuration as code. The installed package includes the matching guide,
-so reading it works offline. No account or model API key is needed.
+so reading it works offline. Its [bundle sizes and budgets](/docs/budgets) are measured when the package is built. Use the size tool for your own app. No account or model API key is needed.
 
 - Use **docs_search** with a query, then **docs_read** with the page name and optional heading.
 - Use **routes** to see the page, layouts and endpoint for a route. Supply a path to filter results.

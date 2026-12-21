@@ -1,7 +1,7 @@
-# RFC 0000: Isolated app configuration, capacity and blue-green releases
+# RFC 0034: Isolated app configuration, capacity and blue-green releases
 
 - Start date: 2026-12-21
-- Status: draft
+- Status: accepted by the maintainer on 2026-12-22
 
 ## Summary
 

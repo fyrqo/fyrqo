@@ -9,8 +9,10 @@
  *   bun scripts/build-types.ts          # build
  *   bun scripts/build-types.ts --check  # also verify every export has its declaration
  */
-import { cpSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+
+import { measureSizes, type Size } from './size-check.ts'
 
 const root = join(import.meta.dir, '..')
 const out = join(root, '.fyrqo', 'types')
@@ -75,4 +77,23 @@ for (const part of ['src', 'template', 'templates']) {
 }
 
 // Installed tools read the matching version of the guide, including when offline.
-cpSync(join(root, 'docs/guide'), join(root, 'packages/fyrqo/dist/docs'), { recursive: true })
+const guide = join(root, 'docs/guide')
+const offline = join(root, 'packages/fyrqo/dist/docs')
+cpSync(guide, offline, { recursive: true })
+// Resolve the site's placeholders once when packing. Installed readers need no bundler or network.
+const sizes = new Map<string, Size>()
+for (const entry of await measureSizes()) sizes.set(entry.name, entry)
+for (const name of readdirSync(guide)) {
+  if (!name.endsWith('.md')) continue
+  const source = readFileSync(join(guide, name), 'utf8')
+  const text = source.replace(
+    /\{\{(size|budget):([\w-]+)\}\}/g,
+    (marker, kind: string, key: string) => {
+      const entry = sizes.get(key)
+      if (!entry) throw new Error(`Unknown size placeholder ${marker} in ${name}`)
+      const bytes = kind === 'size' ? entry.brotli : entry.budget
+      return `${(bytes / 1024).toFixed(2)} KB`
+    },
+  )
+  if (text !== source) writeFileSync(join(offline, name), text)
+}

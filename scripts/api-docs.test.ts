@@ -71,3 +71,12 @@ test('a reference of chosen exports names exports the entry point has', () => {
     expect(r.names.filter((n) => !all.has(n)).map((n) => `${r.page}: ${r.entry} ${n}`)).toEqual([])
   }
 })
+
+test('the offline guide contains resolved bundle sizes and budgets for this build', () => {
+  const path = join(root, 'packages/fyrqo/dist/docs')
+  for (const name of readdirSync(guide).filter((name) => name.endsWith('.md'))) {
+    const contents = readFileSync(join(path, name), 'utf8')
+    expect(contents.match(/\{\{(?:size|budget):[^}]+\}\}/g), name).toBeNull()
+    if (name === 'budgets.md') expect(contents).toMatch(/Runtime \(signals \+ DOM\) \| \d+\.\d+ KB/)
+  }
+})

@@ -75,6 +75,19 @@ function flag(args: string[], name: string): string | undefined {
 
 export async function run(args: string[]): Promise<void> {
   const [command] = args
+  // Help must precede scaffolding, environment overrides, config evaluation and port selection.
+  const end = args.indexOf('--')
+  if (
+    !command ||
+    args.some((arg, i) => (end < 0 || i < end) && (arg === '--help' || arg === '-h'))
+  ) {
+    console.log(`fyrqo ${VERSION}\n\n${HELP}`)
+    return
+  }
+  if (command === '-v' || command === '--version') {
+    console.log(VERSION)
+    return
+  }
   const root = resolve(flag(args, '--root') ?? process.cwd())
   const requested = positionals(args.slice(1))
   const scaffold =
@@ -113,14 +126,6 @@ export async function run(args: string[]): Promise<void> {
   const cfEnv = flag(args, '--cf-env')
   if (cfEnv) process.env.CLOUDFLARE_ENV = cfEnv
 
-  if (!command || command === '-h' || command === '--help') {
-    console.log(`fyrqo ${VERSION}\n\n${HELP}`)
-    return
-  }
-  if (command === '-v' || command === '--version') {
-    console.log(VERSION)
-    return
-  }
   if (command === 'deploy') {
     const { deployCommand } = await import('./deploy/command.ts')
     const options = appArguments(args.slice(2))

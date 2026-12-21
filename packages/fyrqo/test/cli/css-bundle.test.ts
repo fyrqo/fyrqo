@@ -96,3 +96,12 @@ describe('minifyCss', () => {
     expect(minifyCss('.a /* one */ .b { color: red }')).toBe('.a .b{color:red}')
   })
 })
+
+test('minification keeps escapes and opaque embedded bytes intact across comments and rules', () => {
+  const url = `url(data:font/woff2;base64,${'aZ09+/'.repeat(50000)})`
+  const text = `@font-face { src: ${url}; /* font */ } .a { content: " } /*"; }`
+  expect(minifyCss(text)).toBe(`@font-face{src:${url}}.a{content:" } /*"}`)
+  expect(minifyCss(String.raw`.a\; { --x: \;; } .b { --y: \; }`)).toBe(
+    String.raw`.a\;{--x:\;}.b{--y:\;}`,
+  )
+})
