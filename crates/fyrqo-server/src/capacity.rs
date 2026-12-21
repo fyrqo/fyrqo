@@ -311,6 +311,8 @@ mod tests {
     fn fractional_and_unlimited_quota() {
         assert_eq!(cpu_limit(4.0, "25000 100000"), 0.25);
         assert_eq!(cpu_limit(0.25, "max 100000"), 0.25);
+        assert_eq!(cpu_limit(cpu_limit(4.0, "50000 100000"), "25000 100000"), 0.25);
+        assert_eq!(cpu_limit(1.0, "200000 100000"), 1.0);
         assert_eq!(cpu_limit(2.0, "1000 0"), 2.0);
     }
 
