@@ -27,20 +27,21 @@ export interface TlsMaterial {
 /** What a host can do with `server.tls`. */
 export interface TlsAbilities {
   http2: boolean
+  http3?: boolean
   reload: boolean
   /** Ask for a client certificate and read it (`clientCa`). */
   clientCert: boolean
 }
 
 /**
- * Says at start what `server.tls` asks for that this host can't give: HTTP/3 (the Rust server has it), and HTTP/2,
+ * Says at start what `server.tls` asks for that this host can't give: HTTP/3, HTTP/2,
  * certificate reload or client certificates where the host lacks them. A client certificate the app requires and the
  * host can't check stops the start: serving without it would let anyone in.
  */
 export function tlsNotes(tls: TlsMaterial, host: string, has: TlsAbilities): void {
-  if (tls.http3)
+  if (tls.http3 && !has.http3)
     console.warn(
-      `[fyrqo] HTTP/3 needs the Rust server; ${host} serves ${has.http2 ? 'HTTP/2 and ' : ''}HTTP/1.1 over TLS (server.tls.http3: false to say so)`,
+      `[fyrqo] HTTP/3 is unavailable on this ${host} listener. Serving ${has.http2 ? 'HTTP/2 and ' : ''}HTTP/1.1 over TLS (server.tls.http3: false to say so)`,
     )
   else if (!has.http2) console.warn(`[fyrqo] ${host} serves HTTP/1.1 over TLS, without HTTP/2`)
   if (!has.reload && tls.files && tls.reload > 0)

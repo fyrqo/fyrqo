@@ -413,11 +413,11 @@ const tlsSpec: Spec = {
         ),
         key: str('Its private key: a PEM file, or the PEM itself.'),
         http3: bool(
-          'HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start.',
+          'HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. Available on Rust and on Bun TCP listeners without client certificates or PROXY headers.',
           d.TLS_HTTP3,
         ),
         altSvcMaxAge: whole(
-          'With `http3`: seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`).',
+          'With `http3`: seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Rust honors this setting. Bun controls its own value.',
           d.ALT_SVC_MAX_AGE,
           0,
         ),

@@ -196,8 +196,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.tls` | `boolean \| object` | `false` | HTTPS: TLS 1.2 and 1.3, with HTTP/2 or HTTP/1.1 chosen per connection. Off unless set: plain HTTP and WebSocket (a proxy or the platform usually ends TLS). `true` (or no `cert` and `key`): a self-signed certificate for `localhost`, the host names and the listen addresses, which clients will not trust. `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) set the files at deploy time, and with `tls` unset turn it on; `false` keeps plain HTTP whatever they say, with a warning. |
 | `server.tls.cert` | `string` | — | The certificate chain: a PEM file, or the PEM itself. With neither `cert` nor `key`, a self-signed certificate is made. |
 | `server.tls.key` | `string` | — | Its private key: a PEM file, or the PEM itself. |
-| `server.tls.http3` | `boolean` | `false` | HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start. |
-| `server.tls.altSvcMaxAge` | `number` | `86400` | With `http3`: seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). |
+| `server.tls.http3` | `boolean` | `false` | HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. Available on Rust and on Bun TCP listeners without client certificates or PROXY headers. |
+| `server.tls.altSvcMaxAge` | `number` | `86400` | With `http3`: seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Rust honors this setting. Bun controls its own value. |
 | `server.tls.reload` | `number` | `60` | Seconds between checks for a renewed certificate, used without a restart. `0`: never. |
 | `server.tls.clientCa` | `string` | — | Mutual TLS: the CA certificates (a PEM file, or the PEM) a client certificate must be signed by. The verified one is `ctx.tls.peer`. Off unless set. |
 | `server.tls.clientCert` | `"require" \| "request"` | `"require"` | With `clientCa`: `'require'` refuses a handshake without a certificate it signed; `'request'` lets the request through without one (`ctx.tls.peer` is `undefined`). |

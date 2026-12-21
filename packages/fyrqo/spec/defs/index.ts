@@ -1272,12 +1272,12 @@ const TlsOptions = s
       .boolean()
       .optional()
       .describe(
-        'HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Off by default; the Rust server has it, other hosts say so at start.',
+        'HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Opt in on Rust or Bun TCP listeners. Other hosts report unsupported settings at startup.',
       ),
     altSvcMaxAge: u64()
       .optional()
       .describe(
-        'Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day.',
+        'Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day. Configurable on Rust. Bun sets its own value.',
       ),
     reload: u64()
       .optional()
