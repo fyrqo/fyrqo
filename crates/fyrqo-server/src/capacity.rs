@@ -33,6 +33,30 @@ pub fn cores() -> usize {
     std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 }
 
+/// Measure admission against actual CPU time, including sub-core cgroup v2 quotas.
+fn cpu_allowance(cores: f64) -> f64 {
+    let Ok(membership) = std::fs::read_to_string("/proc/self/cgroup") else { return cores };
+    let Some(relative) = membership.lines().find_map(|s| s.strip_prefix("0::/")) else { return cores };
+    let root = std::path::Path::new("/sys/fs/cgroup");
+    let mut path = root.to_owned();
+    if relative.split('/').all(|p| p != ".." && p != ".") {
+        path.push(relative.trim_start_matches('/'));
+    }
+    path.ancestors().take_while(|p| p.starts_with(root)).fold(cores, |available, dir| {
+        let Ok(limit) = std::fs::read_to_string(dir.join("cpu.max")) else { return available };
+        cpu_limit(available, &limit)
+    })
+}
+
+fn cpu_limit(cores: f64, text: &str) -> f64 {
+    let mut fields = text.split_whitespace();
+    let mut number = || fields.next().and_then(|s| s.parse::<f64>().ok()).filter(|n| *n > 0.0);
+    match (number(), number()) {
+        (Some(quota), Some(period)) => cores.min(quota / period),
+        _ => cores,
+    }
+}
+
 /// Worker threads: `--workers`, then `FYRQO_WORKERS`, then `server.workers`, then `'auto'`. A variable that is not
 /// a count is said, and skipped.
 pub fn worker_threads(options: &ServeOptions, args: &Args) -> usize {
@@ -230,7 +254,7 @@ pub fn watch(capacity: &Arc<Capacity>, every: std::time::Duration) {
         return;
     };
     let weak: Weak<Capacity> = Arc::downgrade(capacity);
-    let cores = cores() as f64;
+    let cores = cpu_allowance(cores() as f64);
     tokio::spawn(async move {
         let mut last = (first, std::time::Instant::now());
         let mut tick = tokio::time::interval(every);
@@ -281,6 +305,15 @@ mod tests {
         drop(held);
         c.adjust(0.6);
         assert_eq!(c.limit(), usize::MAX, "nothing waits");
+    }
+
+    #[test]
+    fn fractional_and_unlimited_quota() {
+        assert_eq!(cpu_limit(4.0, "25000 100000"), 0.25);
+        assert_eq!(cpu_limit(0.25, "max 100000"), 0.25);
+        assert_eq!(cpu_limit(cpu_limit(4.0, "50000 100000"), "25000 100000"), 0.25);
+        assert_eq!(cpu_limit(1.0, "200000 100000"), 1.0);
+        assert_eq!(cpu_limit(2.0, "1000 0"), 2.0);
     }
 
     #[test]

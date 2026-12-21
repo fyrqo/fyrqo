@@ -276,6 +276,11 @@ The requests above are examples, not measurements. Measure your app instead: tur
 - **Rust:** a thread per core. The count follows the container's CPU limit.
 - **TypeScript:** a process per core, sharing the port. Each process loads the app and uses its own memory.
 
+On Linux with cgroup v2, the TypeScript and Rust servers check the visible CPU quotas at startup.
+The tightest readable quota limits the CPU time used to calculate `server.reserve`. For a pod
+limited to 500 millicores, using 250 millicores counts as 50% of its allocation. Worker counts
+remain whole numbers. If the quota files are unavailable, the runtime's CPU count applies.
+
 Without a CPU limit, a pod may see every core of the node. Set `FYRQO_WORKERS` to the CPU you request, as above, so
 the count doesn't depend on the node. On the TypeScript runtime, `1` with more replicas is the simplest choice:
 memory per pod stays predictable, and each pod's state (below) stays in one process.
