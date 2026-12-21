@@ -10,7 +10,7 @@
 Two things an app's server needs on every host, with nothing fixed by the framework:
 1. **Data drivers are pluggable.** `ctx.kv`, `ctx.db` and `ctx.files` take any driver that implements their
    public interface, not only the built-in list. That covers the app's own driver, a package, or a database such as
-   Postgres, Redis or Qirava.
+   Postgres, Redis or another database.
 2. **Jobs and schedules work everywhere.** Background jobs with typed payloads and retries, and scheduled tasks,
    on every host and both runtimes. Today queues and crons exist on Cloudflare only (`src/worker.ts`).
 
@@ -151,7 +151,7 @@ Step 1 lands in 0.9, because RFCs 0016, 0018 and 0019 build on the store model. 
 
 - **Fyrqo ships driver interfaces, not drivers for other products** (maintainer, 2026-12-14). The S3 and
   Redis/Valkey drivers, and Redis for jobs, sessions and rate limits, are out: storage products are their own
-  projects' work (and Qirava's). Fyrqo keeps the interfaces (`KvStore`, `Database`, `FileStore`, `SessionStore`,
+  projects' work. Fyrqo keeps the interfaces (`KvStore`, `Database`, `FileStore`, `SessionStore`,
   the job queue, and their Rust traits), the conformance suite a driver proves itself with, the built-in memory and
   SQLite drivers, and the host's own bindings (Cloudflare KV, D1, R2, Queues).
 

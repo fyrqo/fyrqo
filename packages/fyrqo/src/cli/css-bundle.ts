@@ -193,27 +193,26 @@ function withAssets(css: string, dir: string, inputs: Set<string>): string {
  * (a descendant selector, `a :hover`, `calc(1px + 2px)`), none beside `{`, `}`, `;` and `,`, nor after `:` (a space there never means anything).
  */
 export function minifyCss(css: string): string {
-  let out = ''
+  // Keep long runs (especially base64) as slices. Inspecting the end of a growing
+  // concatenated string repeatedly flattens it, copying earlier font data for every rule.
+  const spans = /\\[^\r\n]|[^"'\s\\;}/]+|\/(?!\*)|\s+|[\s\S]/y
+  const out: string[] = []
   let i = 0
   while (i < css.length) {
-    STRING_OR_COMMENT.lastIndex = i
-    const piece = STRING_OR_COMMENT.exec(css)
-    if (piece) {
-      if (!piece[0].startsWith('/*')) out += piece[0]
-      i = STRING_OR_COMMENT.lastIndex
-      continue
-    }
-    const c = css.charAt(i)
-    if (/\s/.test(c)) {
-      while (i < css.length && /\s/.test(css.charAt(i))) i++
-      const prev = out.at(-1) ?? ''
+    STRING_OR_COMMENT.lastIndex = spans.lastIndex = i
+    const piece = STRING_OR_COMMENT.exec(css)?.[0] ?? spans.exec(css)?.[0]
+    if (!piece) break
+    i += piece.length
+    if (piece.startsWith('/*')) continue
+    const last = out.at(-1)
+    if (/^\s/.test(piece)) {
+      const prev = last?.at(-1)
       const next = css.charAt(i)
-      if (prev && !' {};,:'.includes(prev) && next && !'{};,'.includes(next)) out += ' '
+      if (prev && !' {};,:'.includes(prev) && next && !'{};,'.includes(next)) out.push(' ')
       continue
     }
-    if (c === '}' && out.endsWith(';')) out = out.slice(0, -1)
-    out += c
-    i++
+    if (piece === '}' && last === ';') out.pop()
+    out.push(piece)
   }
-  return out.trim()
+  return out.join('').trim()
 }

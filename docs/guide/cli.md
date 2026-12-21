@@ -11,6 +11,10 @@ order: 1
 fyrqo <command> [options]
 ```
 
+Use `fyrqo --help` or append `-h` or `--help` to a command, including nested commands such as
+`fyrqo i18n extract --help`. Help prints the command list and flags without running the command or
+loading project configuration. Arguments after `--` do not request help.
+
 | Command | What it does |
 | --- | --- |
 | `fyrqo init` | Preview with `--dry-run`, then add missing starter files in the current folder or `--root <dir>`. Existing files stay untouched. |
