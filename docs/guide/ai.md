@@ -31,6 +31,18 @@ Use `localesFor(path)` from `fyrqo/i18n` for a page's language menu. Read the fi
 Keep provider credentials out of source and browser code. Drafting requires an explicit decision
 about which text may leave the project. Keep human review separate from translation generation.
 
+## Check the deployment before choosing a transport
+
+Run `bunx fyrqo routes` to verify [route filters](/docs/api-mode). For a named app, inspect
+`bunx fyrqo resources web --json`. When the project uses [blue-green deployment](/docs/blue-green),
+`bunx fyrqo deploy plan web --json` shows the plan without changing the target. Verify readiness,
+application state ownership and rollback before switching traffic.
+
+For a typed request and response, [Connect or unary gRPC](/docs/grpc) can use the same POST
+contract. Check end-to-end HTTP/2 and trailer support for gRPC. For a [realtime channel](/docs/realtime),
+check which transports the host accepts. Enabling HTTP/3 alone does not create a WebTransport
+endpoint.
+
 ## Connect an assistant
 
 In a trusted app, configure an MCP stdio server named **fyrqo** with the command
@@ -42,7 +54,8 @@ so reading it works offline. Its [bundle sizes and budgets](/docs/budgets) are m
 - Use **routes** to see the page, layouts and endpoint for a route. Supply a path to filter results.
 - Use **config** to check a key and its default. **check** has the same diagnostics as the CLI.
 - **size** reads the last production build's [compressed JS sizes](/docs/budgets#what-one-route-can-load).
-  A route's total includes reachable lazy imports. The configured budget covers the whole application.
+  A route's total includes reachable lazy imports. Check the application budget and any
+  [per-page limits](/docs/budgets#per-page-limits) in the project's configuration.
 - **create_route** uses the same [generators](/docs/cli#generate-files) as `fyrqo g`. Pass `dryRun: true` to preview all paths. For example, use `{"kind":"route","id":"/users/[id]","methods":"GET,PATCH","dryRun":true}`. A store, channel or island uses a name for `id`. The tool refuses existing files and symlinks.
 
 For [services](/docs/services), `routes` lists the service name on each route and respects each
@@ -52,13 +65,15 @@ service's include and exclude lists. `check` visits every service. Pass the `ser
 ## Check loading before changing an app
 
 Run `bunx fyrqo build --report files` and find the page in `.fyrqo/loading.json`.
-Check its initial, deferred and dynamic imports, then confirm the requests in a cold browser
-session. The [page budget example](/docs/cli#checking-individual-pages-in-ci) checks those
-groups separately.
+Compare initial, deferred, interaction and dynamic imports, then confirm the requests in a cold
+browser session. Set `budgets.routes` for the route pattern or [inspect individual documents](/docs/cli#checking-individual-pages-in-ci).
 
 - For an expensive import that must wait for a click or key press, keep the native control
   usable and [load the feature on activation](/docs/islands#load-only-after-activation).
   Test the first action with a slow connection and a failed import.
+- For [custom elements](/docs/elements), put readable content in the server HTML and list
+  registrations in `elements` for tags that appear in project source. Use a direct import in
+  the owning island for dynamically created tags. Run `fyrqo sync` before checking types.
 - If the shell shows progress or recovery UI, enable `app.islands.lifecycle`. Read
   `data-fyrqo-state` on the host for its current state and listen for
   [`fyrqo:island-state`](/docs/islands#observe-an-island-before-it-mounts) for updates.
