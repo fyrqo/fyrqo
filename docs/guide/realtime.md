@@ -1,6 +1,6 @@
 ---
 title: Realtime
-description: Typed channels with events, RPC, rooms and presence over WebSocket or SSE, the same on both runtimes, plus WebRTC signalling.
+description: Typed channels with events, RPC, rooms and presence over WebSocket, SSE or host-provided WebTransport on both runtimes, plus WebRTC signalling.
 section: Data & server
 order: 11
 ---
@@ -68,6 +68,97 @@ With `drivers.pubsub` in `src/hooks.ts` (the same broker as [`sync` stores](/doc
 
 **On Cloudflare Workers** channels run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding and the `FyrqoChannels` class to the Worker. A connection lives in the object of the room it connected with (`connect(name, { room })`; without one, the channel's own object). There, rooms, presence and `to()` work as on any host, and idle sockets hibernate, so a quiet room costs nothing. Across objects, `to(room)` reaches the members that connected with that room, and `broadcast` reaches every room; `presence(room)` and `join(room)` see only the connection's own object. `ctx.locals` cross into the object as JSON, so keep them serializable. The Rust runtime does the same with its own `FyrqoChannels` class, compiled into the Worker. `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate instead (as on Pages; SSE only with the Rust runtime), and `fyrqo dev` runs them in-process.
 
+## WebTransport
+
+Use one reliable, ordered bidirectional stream per channel when your host accepts WebTransport
+sessions. The default client still chooses IPC, WebSocket or SSE. Enabling HTTP/3 alone does
+not create a WebTransport endpoint. WebTransport needs a secure origin and a host that accepts
+the extended CONNECT handshake.
+
+1. In the app's configuration set `realtime: { transports: ['websocket', 'sse', 'webtransport'] }`.
+   Omit WebSocket or SSE only if every client has another way to reach this channel.
+2. In a supported browser pass `webTransport()` explicitly. A browser without WebTransport can
+   use the ordinary client. If a selected WebTransport connection fails, retries stay on that
+   transport. Use `reconnect: false` to handle failure yourself.
+3. On the host bind the accepted stream to the same channel handler. Preserve the original
+   HTTPS URL, query, Origin and verified identity. Enforce connection quotas, idle timeouts
+   and origin and authentication checks at the handshake. Never accept a client-supplied
+   request object as proof of an authenticated handshake.
+
+```ts title="Browser"
+import { connect, webTransport } from 'fyrqo/realtime'
+
+const chat = connect('chat', {
+  room: 'lobby',
+  transport: typeof WebTransport === 'undefined' ? 'auto' : webTransport(),
+})
+```
+
+The client accepts `webTransport({ create, maxMessageBytes, maxQueuedBytes, timeout })`.
+`create(url)` can construct a host-native session. The default calls `new WebTransport(url)`.
+The default connection deadline is 60 seconds. The default message and outgoing queue limits
+are 64 KiB and 1 MiB. Configure both sides if changing those limits. A client call that exceeds
+the queue before sending fails with 413. A stalled stream closes when its write queue fills.
+
+```ts title="TypeScript host with an accepted session"
+import { acceptWebTransport } from 'fyrqo/realtime'
+
+// The host supplies the app handler, a trusted HTTPS channel GET and an accepted session.
+await session.ready
+const reader = session.incomingBidirectionalStreams.getReader()
+try {
+  const { value: stream, done } = await reader.read()
+  if (!done) {
+    const result = await acceptWebTransport(handler, request, stream)
+    if (result.status !== 204) await result.body?.cancel()
+  }
+} finally {
+  reader.releaseLock()
+  session.close()
+}
+```
+
+A Deno QUIC host can pass a session from `Deno.upgradeWebTransport` where that API is available.
+`acceptWebTransport(handler, request, stream, platform?)` runs the normal channel hooks and
+`join`. It resolves to the refusal response or to 204 when the accepted stream ends. Abort
+`request.signal` on host shutdown. Restrict the host to a single stream per session and bound
+the initial wait for a stream.
+
+A Rust host inserts `fyrqo::realtime::WebTransport` into the trusted channel GET's request
+extensions, runs `app.fetch`, then calls
+`fyrqo_server::webtransport::serve(&mut response, recv, send, timeout).await` with Tokio
+`AsyncRead` and `AsyncWrite` halves. The timeout bounds the client preface. A header cannot
+request this upgrade. Both hosts expect four zero bytes to open the stream, then a four-byte
+big-endian length followed by the UTF-8 JSON bytes of each channel frame in either direction.
+Invalid lengths and malformed UTF-8 end the stream. Datagram and unordered delivery are outside
+this channel protocol.
+
 ## WebRTC
 
-`peer(chat, { to: otherId, initiator: true })` returns an `RTCPeerConnection` whose offers, answers and ICE candidates travel over the channel; add data channels or media tracks to it as usual. Relay the `signal` event in your channel, as `examples/basic` does. Servers only signal; media and data go browser to browser.
+`peer(signalling, { to: otherId, initiator: true })` returns a browser `RTCPeerConnection`.
+Add data channels or media tracks as usual. Relay the `signal` event in your channel, as
+`examples/basic` does. Authorize both participants and set `from` to the sender's server-assigned
+`conn.id`. Only one peer should initiate.
+
+```ts
+import { connect, peer } from 'fyrqo/realtime'
+
+const signalling = connect<unknown>('rtc')
+const stop = new AbortController()
+const pc = peer(signalling, {
+  to: otherId,
+  initiator: true,
+  signal: stop.signal,
+  onError: (error) => console.error(error),
+})
+const data = pc.createDataChannel('updates')
+// On teardown, stop.abort() removes the signal listener and closes this peer.
+```
+
+For a server process with a native WebRTC engine, pass
+`peer(signalling, { to, initiator: false, connection: nativePeer, signal })`. The return
+value retains that engine's concrete type. The host supplies ICE and media support. The
+framework relays offers, answers and candidates and includes no media server. Signalling
+is serialized, with early ICE candidates held until the remote description is applied.
+`maxQueuedBytes` bounds pending signalling (1 MiB by default). An overflow or negotiation
+failure closes the peer and calls `onError`.

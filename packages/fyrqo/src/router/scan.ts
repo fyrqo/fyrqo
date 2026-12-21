@@ -163,9 +163,18 @@ export async function scanRoutes(dir: string, options: ScanOptions = {}): Promis
     .map(([dir, file]) => ({ pattern: urlPattern(dir), file }))
     .sort((a, b) => depth(b.pattern) - depth(a.pattern) || a.pattern.localeCompare(b.pattern))
   const kept = options.routes ? routes.filter((r) => routeKept(options.routes, r.pattern)) : routes
-  const result: ScanResult = { routes: kept, fallbacks, loading: loadingFiles }
+  // A route list with no HTML page answers every error as JSON. Never pull an excluded page's
+  // boundary or loading component (and all its imports) back into that API build.
+  const withoutPages = !kept.some((r) => r.page)
+  const apiOnly = options.routes && withoutPages
+  const selected = apiOnly ? kept.map(({ error: _e, notFound: _n, ...route }) => route) : kept
+  const result: ScanResult = {
+    routes: selected,
+    fallbacks: apiOnly ? [] : fallbacks,
+    loading: withoutPages ? [] : loadingFiles,
+  }
   if (kept.length !== routes.length) result.left = routes.filter((r) => !kept.includes(r))
-  if (notFound) result.notFound = notFound
+  if (notFound && !apiOnly) result.notFound = notFound
   return result
 }
 

@@ -327,7 +327,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `realtime.heartbeat` | `number` | `25000` | Milliseconds between SSE keep-alive comments. |
 | `realtime.maxMessageBytes` | `number` | `65536` | Largest accepted message, in bytes. |
 | `realtime.maxQueuedBytes` | `number` | `1048576` | Bytes of outgoing frames one connection may have waiting. A client further behind (a phone in a tunnel, a stalled tab) is disconnected and reconnects: it is not buffered without end. |
-| `realtime.transports` | `"websocket" \| "sse"[]` | `["websocket","sse"]` | Transports offered (clients fall back from WebSocket to SSE). |
+| `realtime.transports` | `"websocket" \| "sse" \| "webtransport"[]` | `["websocket","sse"]` | Transports offered. WebTransport requires an explicit client and host stream. Automatic clients use WebSocket then SSE. |
 | `data` | `object` | — | `ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers or a native factory such as `driver: { rust: "my_store::driver" }`. Supply TypeScript counterparts in `drivers` in your hooks module. |
 | `data.kv` | `object` | — | Key-value store. Default: in memory. |
 | `data.kv.driver` | `"memory" \| "sqlite" \| "cloudflare-kv" \| object` | `"memory"` | Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare). |
@@ -378,6 +378,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `types.workspace` | `boolean` | `true` | Participate in `fyrqo sync --workspace`. |
 | `types.generate` | `string[][]` | — | Ordered commands for `fyrqo sync` and `fyrqo dev`. Each array starts with an executable followed by literal arguments. Runs in the project root without a shell. |
 | `types.inputs` | `string[]` | — | Input files relative to the root. A change reruns the generators during development. Leave out generated outputs. |
+| `elements` | `object of string \| function \| object` | — | Register custom elements on pages where their tags appear. Give a module path or an object with load and when. Relative imports start at the project root. |
 | `clients` | `object of object` | — | Other services' APIs, by name, from their OpenAPI 3.x documents: `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, which types `createClient<Clients['<name>']>()`. |
 | `api` | `object` | — | OpenAPI document and API reference page (both off unless enabled). |
 | `api.base` | `string` | — | Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them. |
@@ -511,6 +512,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `css.transpile` | `boolean` | `false` | `false` keeps modern CSS syntax. `true` asks Bun to target Chrome 80 and Safari 14. Available transforms depend on the Bun version. See the styling guide for fallbacks. |
 | `css.minify` | `boolean` | `true` | Drop comments and spare whitespace from production stylesheets. |
 | `budgets` | `object` | — | Size budgets enforced by `fyrqo build`. |
+| `budgets.pageJs` | `number` | — | Reachable JS for any page in Brotli KiB, including dynamic imports. |
+| `budgets.routes` | `object of object` | — | Override by page route pattern. Phase budgets require prerendered HTML. Values are Brotli KiB. |
 | `budgets.clientJs` | `number` | `30` | Brotli KB for all island JS together (every page and shared chunk). |
 | `budgets.css` | `number` | `20` | Brotli KB for the CSS one page loads: the stylesheet, or with `css.split` the shared sheet plus the largest total for a single route. |
 | `sourcemap` | `boolean \| "hidden"` | `false` | Source maps of a production build: `'hidden'` writes them to `dist/sourcemaps/`, never served or linked, for an error reporter; `true` puts them next to the files, linked. The dev server always has them. |
@@ -620,6 +623,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `RESOURCE_RETRY` | `0` | `retry` (or `retry.count`) in `resource` |
 | `RESOURCE_RETRY_DELAY` | `250` | `retry.delay` in `resource` |
 | `RESOURCE_RETRY_MAX_DELAY` | `30000` | `retry.delay` in `resource` |
+| `RPC_MAX_VALUES` | `65536` | `maxValues` in `unaryRpc()` |
 | `CLIENT_RETRY_LIMIT` | `2` | `backoff({ limit })` in `fyrqo/client` |
 | `CLIENT_RETRY_DELAY` | `300` | `backoff({ delay })` in `fyrqo/client` |
 | `CLIENT_RETRY_MAX_DELAY` | `10000` | `backoff({ maxDelay })` in `fyrqo/client` |

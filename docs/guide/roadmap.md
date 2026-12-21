@@ -79,8 +79,9 @@ For production deployments, see [named services](/docs/services) and the
 | [0025 Outbound HTTP in portable code](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0025-outbound-http.md) | `fetch()` in loaders, actions and endpoints on both runtimes, as the Fetch standard describes it for servers, with pooled connections, HTTP/2 and limits | 1 of 1 |
 | [0026 Server capacity: every core, with room left to breathe](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0026-server-capacity.md) | Every core used on both runtimes (worker threads in Rust, worker processes in TypeScript), 10% of the machine left free by default, and a `503` instead of a freeze when full | 3 of 3 |
 | [0027 Custom elements: defined when a page has them, typed in JSX](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0027-custom-elements.md) | Custom elements: their definitions load only on the pages that have them, and their attributes and events are typed in JSX | 0 of 1 |
-| [0028 The API framework and its transports](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0028-api-framework-and-transports.md) | Fyrqo's own API framework, inside the one fyrqo package, with route lists choosing what each deployment serves, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect | 3 of 8 |
+| [0028 The API framework and its transports](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0028-api-framework-and-transports.md) | Fyrqo's own API framework, inside the one fyrqo package, with route lists choosing what each deployment serves, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect | 4 of 8 |
 | [0029 Profiling and maintainability](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0029-profiling-and-maintainability.md) | Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code | 5 of 6 |
+| [0030 Server language targets](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0030-language-targets.md) | Future server targets after TypeScript and Rust. Desktop and mobile stay on Tauri. | 0 of 3 |
 | [0031 Plugins, services and the server](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0031-plugins-services-and-the-server.md) | every server capability as an opt-in plugin on one public API (Fyrqo's own included), services with their own start file, port and host, self-signed and mutual TLS, an admin port, lifecycle hooks, body codecs, and an API reference page with groups, lifecycle dates, versions and live environments | 15 of 15 |
 | [0032 Island loading events](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0032-island-lifecycle.md) | Optional loading states on each island with a typed event and a snapshot for late observers | 1 of 1 |
 | [0033 Reusable layout stylesheets](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0033-layout-css.md) | Share layout styles across pages with different CSS while preserving import order | 1 of 1 |
@@ -236,7 +237,7 @@ For production deployments, see [named services](/docs/services) and the
 - a build that serves no page carries none of the page side (no client runtime; the Rust server without the renderer, a cargo feature), with budgets; import rules keeping the API area off the page side
 - ✅ TLS on the Rust server (rustls, ALPN, certificate reload) ([e6bc209](https://github.com/fyrqo/fyrqo/commit/e6bc209), 2026-12-14)
 - ✅ HTTP/3 over QUIC on the Rust server (quinn, h3, Alt-Svc on the same port) ([e6bc209](https://github.com/fyrqo/fyrqo/commit/e6bc209), 2026-12-14)
-- HTTP/3 on TypeScript hosts, where the host offers it
+- ✅ HTTP/3 on TypeScript hosts, where the host offers it ([e267eb8](https://github.com/fyrqo/fyrqo/commit/e267eb8c), 2026-12-22)
 - gRPC and Connect from contracts, with a binary codec and generated .proto
 - WebTransport
 - fuzz targets for every decoder; latency and memory benchmarks per transport
@@ -249,6 +250,12 @@ For production deployments, see [named services](/docs/services) and the
 - ✅ slow-request logs with their phases (server.profile.slow), both runtimes ([affdf29](https://github.com/fyrqo/fyrqo/commit/affdf29), 2026-12-14)
 - ✅ CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile) ([d260dd5](https://github.com/fyrqo/fyrqo/commit/d260dd5), 2026-12-15)
 - split the largest files (handler, schema, build, compiler/i18n) without behaviour change
+
+#### RFC 0030: Server language targets
+
+- Go server target (future milestone)
+- Python server target (future milestone)
+- Duoryn server target (future milestone)
 
 #### RFC 0031: Plugins, services and the server
 
@@ -286,6 +293,9 @@ For production deployments, see [named services](/docs/services) and the
 <!-- tracker:end -->
 
 ## Next for runtimes
+
+TypeScript and Rust are supported today. Go, Python and Duoryn are planned server targets.
+Keep using Tauri for desktop, Android and iOS. See [runtime selection](/docs/services).
 
 - WebTransport, and a server-side WebRTC peer on the Rust runtime
 - `#[fyrqo::api]` for Rust-first endpoints; AsyncAPI for channels

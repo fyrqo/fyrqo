@@ -1,0 +1,51 @@
+{
+  "descriptor": {
+    "path": "/test.Echo/Send",
+    "maxBytes": 1024,
+    "maxValues": 32,
+    "request": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string" },
+          "flag": { "type": "boolean" },
+          "scores": { "type": "array", "items": { "type": "integer" } },
+          "child": { "type": "object", "properties": { "scale": { "type": "number" } }, "required": ["scale"] }
+        },
+        "required": ["text", "flag", "scores", "child"]
+      },
+      "fields": [
+        { "name": "text", "tag": 1, "repeated": false, "kind": "string" },
+        { "name": "flag", "tag": 2, "repeated": false, "kind": "bool" },
+        { "name": "scores", "tag": 3, "repeated": true, "kind": "sint32" },
+        { "name": "child", "tag": 4, "repeated": false, "kind": [
+          { "name": "scale", "tag": 1, "repeated": false, "kind": "double" }
+        ] }
+      ]
+    },
+    "response": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string" },
+          "flag": { "type": "boolean" },
+          "scores": { "type": "array", "items": { "type": "integer" } },
+          "child": { "type": "object", "properties": { "scale": { "type": "number" } }, "required": ["scale"] }
+        },
+        "required": ["text", "flag", "scores", "child"]
+      },
+      "fields": [
+        { "name": "text", "tag": 1, "repeated": false, "kind": "string" },
+        { "name": "flag", "tag": 2, "repeated": false, "kind": "bool" },
+        { "name": "scores", "tag": 3, "repeated": true, "kind": "sint32" },
+        { "name": "child", "tag": 4, "repeated": false, "kind": [
+          { "name": "scale", "tag": 1, "repeated": false, "kind": "double" }
+        ] }
+      ]
+    }
+  },
+  "value": {"text":"hi","flag":true,"scores":[-1,0,5],"child":{"scale":1.75}},
+  "packed":[10,2,104,105,16,1,26,3,1,0,10,34,9,9,0,0,0,0,0,0,252,63],
+  "unpacked":[10,2,104,105,16,1,24,1,24,0,24,10,34,9,9,0,0,0,0,0,0,252,63],
+  "malformed":[[0],[8,0],[18],[10,1,255],[34,3,9,1,2],[255,255,255,255,255],[26,1,128],[26,5,255,255,255,255,16],[127],[106,240,240,240,240,15]]
+}

@@ -8,6 +8,7 @@
 import { statusTitle } from '#config/http'
 import type { ClientFrame, Issue, Problem } from '#spec'
 
+export const webTransportHost = Symbol('fyrqo.webtransport')
 export { CHANNEL_PREFIX, CHANNEL_TOKEN_HEADER } from '#config/defaults'
 
 export type { ClientFrame, Problem, ServerFrame } from '#spec'

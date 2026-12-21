@@ -187,3 +187,10 @@ describe('ssr mode', () => {
 test('reports syntax errors', () => {
   expect(() => dom('const a = <div>')).toThrow(CompileError)
 })
+
+test('custom events retain their exact names and stay off the server', () => {
+  const src = 'export function Panel(p){return <x-panel on:item-Select={p.choose}/>}'
+  expect(dom(src).code).toContain('"item-Select", p.choose')
+  expect(dom(src).code).toContain('__fi_Panel')
+  expect(ssr(src).code).not.toContain('on:item-Select')
+})

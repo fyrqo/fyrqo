@@ -56,6 +56,7 @@ pub mod x509;
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
 pub mod trace;
+pub mod webtransport;
 mod ws;
 
 pub use host::{Running, serve};

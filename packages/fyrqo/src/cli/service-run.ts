@@ -14,6 +14,7 @@ import { importReaches } from './boundary.ts'
 import { channelFiles } from './build.ts'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { type CrateInfo, findCrates } from './crates.ts'
+import { writeElementTypes } from './element-types.ts'
 import { writeEnvTypes } from './env.ts'
 import { jobFiles } from './jobs-build.ts'
 import { dataForTypes } from './native-data.ts'
@@ -123,6 +124,7 @@ function writeRegistry(
   services: readonly ResolvedConfig[],
   scans: ScanResult[],
 ) {
+  writeElementTypes(app, services)
   const outDir = join(app.workDir, 'types')
   // Share declarations across the project without making one service link another's crate.
   const crates = new Map<string, CrateInfo>()

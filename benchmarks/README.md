@@ -72,3 +72,29 @@ Throughput counts successful requests. The latency, 503 and resource columns des
 CPU and memory include child workers. Every 503 must supply `Retry-After`. Hosts vary between runs.
 The [previous comparison](https://github.com/fyrqo/fyrqo/blob/fyrqo%400.19.0/benchmarks/README.md#capacity)
 used a single host for consecutive routes and compared the 0.19.0 candidate with 0.18.0.
+
+## Transport checks
+
+`bun benchmarks/transports.ts 256` reports p50 and p99 milliseconds and the highest sampled
+process RSS in bytes. Run one variant in a fresh process for memory comparisons, for example
+`bun benchmarks/transports.ts 256 webtransport`. Choose 1–10000 sequential requests. Each
+variant checks every response and excludes the first round trip from its timings.
+
+| Variant | Measured work |
+| --- | --- |
+| `json`, `proto`, `grpc` | Connect JSON, Connect Protobuf and unary gRPC request handling in process, including validation and response bytes |
+| `websocket`, `sse` | Typed client RPC over a Bun loopback server, including SSE's separate POST |
+| `webtransport` | Typed client RPC through an accepted bidirectional Web Stream and the app handler |
+
+Rust's corresponding opt-in tests run once per process with
+`cargo test --release -p fyrqo-server --test transports measure_transports -- --ignored --nocapture`
+and `cargo test --release -p fyrqo-server --lib measure_webtransport -- --ignored --nocapture`.
+They report nanoseconds and, on Linux, process peak RSS. The Rust measurements cover the
+channel JSON dispatcher shared by WebSocket and SSE, unary handlers and a duplex WebTransport
+stream. The TS and Rust harnesses use different payloads. Compare the same command on the same
+machine and runtime across revisions. Stream measurements exclude DNS, TLS, QUIC and the
+WebTransport handshake. For full HTTP server comparisons use the server suite above.
+
+Ordinary tests on both runtimes check bounded malformed and valid messages, including
+truncation at byte boundaries. These fixtures are deterministic and dependency-free.
+Coverage-guided `cargo fuzz` and network-level performance budgets are separate work.

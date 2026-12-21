@@ -1,6 +1,7 @@
 //! Route matching, identical to `@fyrqo/router` (`match.ts`): `/blog/[slug]`, optional
 //! `/[[lang]]/about`, rest `/docs/[...path]`; static segments beat params beat rest params.
 
+#[cfg(any(feature = "renderer", test))]
 use crate::spec::{PathRule, RouteLists};
 use indexmap::IndexMap;
 use std::cmp::Ordering;
@@ -141,6 +142,7 @@ fn compile(pattern: &str) -> Compiled {
 impl Compiled {
     /// As in config/paths.ts, an include needs one possible URL. An exclusion needs to cover
     /// the entire route. Matching the pattern text itself would treat `[slug]` as a literal.
+    #[cfg(any(feature = "renderer", test))]
     fn selected(&self, lists: &RouteLists) -> bool {
         lists.include.as_ref().is_none_or(|rules| rules.iter().any(|r| self.matches_rule(r, false)))
             && !lists.exclude.as_ref().is_some_and(|rules| rules.iter().any(|r| self.matches_rule(r, true)))
@@ -148,6 +150,7 @@ impl Compiled {
 
     /// Compare suffixes from right to left. Only keep the current row and the next rule
     /// segment's row, including for consecutive optional parameters and double stars.
+    #[cfg(any(feature = "renderer", test))]
     fn matches_rule(&self, rule: &PathRule, cover: bool) -> bool {
         let n = self.parts.len();
         let mut after = vec![!rule.exact; n + 1];
@@ -260,6 +263,7 @@ impl<T> Matcher<T> {
     }
 
     /// Whether any selected route passes `test`, using its already compiled parameters.
+    #[cfg(any(feature = "renderer", test))]
     pub(crate) fn any_selected(&self, lists: &[Option<&RouteLists>], test: impl Fn(&T) -> bool) -> bool {
         self.routes.iter().any(|(c, t)| test(t) && lists.iter().flatten().all(|rules| c.selected(rules)))
     }

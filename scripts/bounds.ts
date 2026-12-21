@@ -65,7 +65,7 @@ export const BOUNDS: Record<string, Bound> = {
   'realtime/server.ts:subscriptions': keys(
     "One pub/sub subscription per channel module's hub (`drivers.pubsub`), the hub's own; dropped with it.",
   ),
-  'server/handler.ts:channelInfos': keys(
+  'server/route-handler.ts:channelInfos': keys(
     'One `ctx.route` per channel module (`src/channels/`); a name that is no channel never gets one.',
   ),
   'server/cache.ts:apps': keys(

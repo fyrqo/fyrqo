@@ -107,6 +107,9 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const registration = driverLines(drivers, options.crates ?? [])
   const routesDir = options.routesDir ?? join(options.srcDir, ROUTES_DIR)
   const scan = await scanRoutes(routesDir, { apiBase: options.apiBase, routes: options.routes })
+  // A layout referenced only for an endpoint's rules contributes metadata. Its component,
+  // browser imports and island code must never enter the native translation graph.
+  const metadata = new Map<string, ModuleScan>()
   const modules = new Map<string, ModuleScan>()
   const id = (file: string): string => relative(options.root, file).split('\\').join('/')
   const imports = new Map<ModuleScan, Map<string, ModuleScan>>()
@@ -139,7 +142,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   for (const r of scan.routes) {
     if (r.page) load(r.page)
     if (r.endpoint) load(r.endpoint)
-    for (const l of r.ruleLayouts ?? r.layouts) load(l)
+    for (const l of r.layouts) load(l)
     if (r.loading) load(r.loading)
     for (const b of [r.error, r.notFound]) if (b) [b.file, ...b.layouts].forEach(load)
   }
@@ -298,7 +301,12 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
 
   /** What a module says of the route rules: `export const rules`, the shorthands, its methods' `route({ rules })`. */
   const fileRules = (file: string): FileRules => {
-    const m = mod(file)
+    let m = modules.get(file) ?? metadata.get(file)
+    if (!m) {
+      const source = readFileSync(file, 'utf8')
+      m = scanModule(file, id(file), options.transform?.(file, source) ?? source)
+      metadata.set(file, m)
+    }
     const o = m.options
     // A page's `action` is the method of a POST to it.
     const methods = [...ENDPOINT_METHODS, ACTION]
@@ -473,7 +481,7 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registratio
 `)
   return {
     code: parts.join('\n') + (options.validators ?? ''),
-    files: [...modules.keys()],
+    files: [...modules.keys(), ...metadata.keys()],
     clientOnlyIslands,
     prerenderSkipped: skipped,
     tsOnly: [

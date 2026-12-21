@@ -28,6 +28,22 @@ export default defineConfig({
 - **A route left out is not built.** It isn't bundled or prerendered, and its URL answers 404 like any unknown URL. The build lists how many routes it left out, and warns about a pattern that matches no route (most likely a typo).
 - **No page served, JSON errors.** When the lists leave no page, every error is JSON, browsers included.
 
+## Endpoint-only builds
+
+To ship only a service under `/api`, set `backend.routes.include` to `['/api']` before building.
+When the selection contains no HTML page, the build drops page loading and error components,
+client navigation, islands and page CSS. An endpoint can still inherit its layout's rules. Files
+you explicitly put in the public directory and separate API reference assets remain available.
+
+Generated Rust servers and Workers omit the `renderer` Cargo feature when the compiled application
+uses no page rendering. This leaves out the document renderer, its per-app loader scripts and its
+render state. A direct Rust dependency enables `renderer` by default. If you disable default features
+in your own crate, enable `renderer` for HTML routes. A hand-written app registering pages without
+that feature fails at startup.
+
+A runtime route override narrows access to an existing binary. Rebuild with the appropriate lists
+to remove the page code. See [unary gRPC and Connect](/docs/grpc) for typed service endpoints.
+
 ## Check the routes before deployment
 
 Run `fyrqo routes` to see the pages and endpoints each [service](/docs/services) will serve.

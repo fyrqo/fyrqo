@@ -1,0 +1,231 @@
+/** HTTP responses and header handling shared by endpoints, pages and error boundaries. */
+import { LANG, REDIRECT_STATUS, VIEWPORT } from '#config/defaults'
+import { applyHeaderRules } from '#config/headers'
+import { noneMatch, varyWith } from '#config/http'
+import { bodies, buffered } from '#router/codecs'
+import type * as Spec from '#spec'
+import { lifecycleOf, type Operation } from './contract.ts'
+import { escapeHtml } from './runtime.ts'
+import { isUpgrade } from './upgrade.ts'
+
+/** Throw from a loader, action or endpoint to respond with an HTTP error. */
+export class HttpError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+/** Creates an `HttpError` to throw. */
+export function error(status: number, message = 'Error'): HttpError {
+  return new HttpError(status, message)
+}
+
+/** Creates a 404 `HttpError` to throw: renders the nearest `+404` page. */
+export function notFound(message = 'Not found'): HttpError {
+  return new HttpError(404, message)
+}
+
+/**
+ * Returns a loader value that streams: the page is sent without waiting for it, and
+ * `<Await value={data.x}>` inside a `<Suspense>` (or with a fallback) renders it when it arrives.
+ */
+export function defer<T>(promise: PromiseLike<T>): Promise<T> {
+  return Promise.resolve(promise)
+}
+
+/**
+ * Resolves with `value` after `ms` milliseconds. Portable: the Rust build uses the host's
+ * timers, so demos and retries behave the same on both runtimes.
+ */
+export function sleep<T = undefined>(ms: number, value?: T): Promise<T> {
+  return new Promise((resolve) => setTimeout(() => resolve(value as T), ms))
+}
+
+/**
+ * One function, two implementations: `ts` runs on the TS runtime (it may use npm packages),
+ * `rust` names a `#[fyrqo::export]` function the Rust build calls instead.
+ * `export const hash = runtime({ ts: (s: string) => bcrypt(s), rust: 'server::hash' })`
+ */
+export function runtime<F extends (...args: never[]) => unknown>(impls: {
+  ts: F
+  rust: string
+}): F {
+  return impls.ts
+}
+
+/** Creates a redirect `Response` to throw or return. */
+export function redirect(
+  location: string,
+  status: 301 | 302 | 303 | 307 | 308 = REDIRECT_STATUS,
+): Response {
+  return new Response(null, { status, headers: { location } })
+}
+
+/**
+ * A `Response` that remembers the type of its JSON body, for the typed API client
+ * (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). Types only.
+ */
+export interface TypedResponse<T> extends Response {
+  readonly '~data'?: () => T
+}
+
+/** Creates a JSON `Response`; its body's type reaches the typed API client. */
+export function json<T>(data: T, init: ResponseInit = {}): TypedResponse<T> {
+  const headers = new Headers(init.headers)
+  if (!headers.has('content-type')) headers.set('content-type', 'application/json; charset=utf-8')
+  // Buffered: GET endpoints get an ETag and 304s too.
+  return buffered(JSON.stringify(data), { ...init, headers })
+}
+
+export function htmlResponse(html: string, status: number, headers: Headers): Response {
+  headers.set('content-type', 'text/html; charset=utf-8')
+  return buffered(html, { status, headers })
+}
+
+/** Headers the framework set as defaults on a response, which `headers` rules may replace. */
+export const defaulted = new WeakMap<Response, Set<string>>()
+
+/** The config's `headers` and `security` rules (see @fyrqo/config/headers), on a response. */
+export function withHeaderRules(
+  request: Request,
+  response: Response,
+  rules: readonly Spec.HeaderRule[],
+  nonce?: { value: string; apply: (headers: Headers, nonce: string) => void },
+): Response {
+  const path = new URL(request.url).pathname
+  const own = defaulted.get(response)
+  const apply = (headers: Headers): void => {
+    applyHeaderRules(headers, path, rules, own)
+    if (nonce) nonce.apply(headers, nonce.value)
+  }
+  try {
+    apply(response.headers)
+    return response
+  } catch {
+    // Headers of a `fetch` response or `Response.redirect` cannot change: copy them (not an upgrade's).
+    if (isUpgrade(response)) return response
+    const copy = new Response(response.body, response)
+    apply(copy.headers)
+    return copy
+  }
+}
+
+/** ETag + 304 for pages when `app.etag` is on (`tag`), and no body for HEAD, whatever the runtime does with it. */
+export function finish(
+  request: Request,
+  response: Response,
+  tag: ((body: string | Uint8Array) => string) | undefined,
+): Response {
+  const method = request.method
+  if (method !== 'GET' && method !== 'HEAD') return response
+  const body = bodies.get(response)
+  if (
+    tag &&
+    body !== undefined &&
+    response.status === 200 &&
+    !response.headers.has('etag') &&
+    !response.headers.get('cache-control')?.includes('no-store')
+  ) {
+    const value = tag(body)
+    response.headers.set('etag', value)
+    if (noneMatch(request.headers.get('if-none-match'), value)) {
+      const headers = new Headers(response.headers)
+      headers.delete('content-length')
+      return new Response(null, { status: 304, headers })
+    }
+  }
+  if (method === 'HEAD' && response.body) {
+    void response.body.cancel().catch(() => {})
+    return new Response(null, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    })
+  }
+  return response
+}
+
+/** `response` with a `Set-Cookie` added (on a copy when its headers can't change: `Response.redirect`'s). */
+export function withCookie(response: Response, cookie: string): Response {
+  try {
+    response.headers.append('set-cookie', cookie)
+    return response
+  } catch {
+    const copy = new Response(response.body, response)
+    copy.headers.append('set-cookie', cookie)
+    return copy
+  }
+}
+
+export function plainError(status: number, message: string, headers = new Headers()): Response {
+  return htmlResponse(
+    `<!doctype html><html lang="${LANG}"><head><meta charset="utf-8"><meta name="viewport" content="${VIEWPORT}"><title>${status}</title></head><body><h1>${status}</h1><p>${escapeHtml(message)}</p></body></html>`,
+    status,
+    headers,
+  )
+}
+
+/** Adds `field` to the response's `Vary` unless it's there (or `*`). */
+export function varyOn(response: Response, field: string): Response {
+  const vary = varyWith(response.headers.get('vary'), field)
+  if (vary === null) return response
+  return editHeaders(response, (h) => h.set('vary', vary))
+}
+
+/** `edit` applied to the response's headers, or to a copy's when they are immutable (a fetched response). */
+function editHeaders(response: Response, edit: (headers: Headers) => void): Response {
+  try {
+    edit(response.headers)
+    return response
+  } catch {
+    if (isUpgrade(response)) return response
+    const out = new Response(response.body, response)
+    edit(out.headers)
+    const body = bodies.get(response)
+    if (body !== undefined) bodies.set(out, body)
+    return out
+  }
+}
+
+/**
+ * An endpoint's answer, whatever gave it (the handler, a hook, a guard, an error): its operation's `Deprecation`
+ * and `Sunset` where it set none, and `Vary` on the version header when `api.version` picks endpoints by it.
+ * `operation` is `null` for a page's answer, which gets neither.
+ */
+export function endpointAnswer(
+  response: Response,
+  operation: Operation | undefined | null,
+  versionHeader: string | undefined,
+): Response {
+  if (operation === null) return response
+  const missing = lifecycleOf(operation).filter(([k]) => !response.headers.has(k))
+  const out = missing.length
+    ? editHeaders(response, (h) => {
+        for (const [k, v] of missing) h.set(k, v)
+      })
+    : response
+  return versionHeader ? varyOn(out, versionHeader) : out
+}
+
+/** Copies headers set during the request (cookies, etc.) onto a response thrown or returned early. */
+export function withHeaders(response: Response, headers: Headers): Response {
+  if ([...headers].length === 0) return response
+  if (isUpgrade(response)) {
+    try {
+      for (const [k, v] of headers)
+        if (!response.headers.has(k) || k === 'set-cookie') response.headers.append(k, v)
+    } catch {
+      // immutable headers: the upgrade goes as is
+    }
+    return response
+  }
+  const merged = new Headers(response.headers)
+  for (const [k, v] of headers) if (!merged.has(k) || k === 'set-cookie') merged.append(k, v)
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: merged,
+  })
+}

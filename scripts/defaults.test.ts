@@ -29,7 +29,10 @@ const DEFAULTS_FILES = [
   ...readdirSync(join(SRC, 'config', 'defaults')).map((f) => join('config', 'defaults', f)),
 ]
 const defaultsSource = DEFAULTS_FILES.map((f) => readFileSync(join(SRC, f), 'utf8')).join('\n')
-const schemaSource = readFileSync(join(SRC, 'cli', 'schema.ts'), 'utf8')
+const schemaSource = readdirSync(join(SRC, 'cli'))
+  .filter((file) => /^schema(?:-[a-z0-9]+)?\.ts$/.test(file))
+  .map((file) => readFileSync(join(SRC, 'cli', file), 'utf8'))
+  .join('\n')
 const names = [...defaultsSource.matchAll(/^export const ([A-Z0-9_]+)\b/gm)].flatMap((m) =>
   m[1] === undefined ? [] : [m[1]],
 )

@@ -58,6 +58,10 @@
       "title": "Profiling and maintainability",
       "adds": "Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code"
     },
+    "0030": {
+      "title": "Server language targets",
+      "adds": "Future server targets after TypeScript and Rust. Desktop and mobile stay on Tauri."
+    },
     "0031": {
       "title": "Plugins, services and the server",
       "adds": "every server capability as an opt-in plugin on one public API (Fyrqo's own included), services with their own start file, port and host, self-signed and mutual TLS, an admin port, lifecycle hooks, body codecs, and an API reference page with groups, lifecycle dates, versions and live environments"
@@ -857,7 +861,9 @@
       "rfc": "0028",
       "id": "http3-ts",
       "feature": "HTTP/3 on TypeScript hosts, where the host offers it",
-      "status": "todo"
+      "status": "done",
+      "date": "2026-12-22",
+      "commit": "e267eb8c"
     },
     {
       "rfc": "0028",
@@ -921,6 +927,24 @@
       "rfc": "0029",
       "id": "split-large-files",
       "feature": "split the largest files (handler, schema, build, compiler/i18n) without behaviour change",
+      "status": "todo"
+    },
+    {
+      "rfc": "0030",
+      "id": "server-go",
+      "feature": "Go server target (future milestone)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0030",
+      "id": "server-python",
+      "feature": "Python server target (future milestone)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0030",
+      "id": "server-duoryn",
+      "feature": "Duoryn server target (future milestone)",
       "status": "todo"
     },
     {

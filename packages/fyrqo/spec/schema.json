@@ -1644,7 +1644,7 @@
           "items": {
             "$ref": "#/$defs/Transport"
           },
-          "description": "Transports offered: `websocket`, `sse`."
+          "description": "Transports offered: `websocket`, `sse`, `webtransport` (explicit host stream)."
         }
       },
       "description": "Realtime channels: heartbeat, message size limit, transports."
@@ -2742,7 +2742,7 @@
     },
     "Transport": {
       "type": "string",
-      "enum": ["websocket", "sse"]
+      "enum": ["websocket", "sse", "webtransport"]
     },
     "UnlistedScript": {
       "type": "object",

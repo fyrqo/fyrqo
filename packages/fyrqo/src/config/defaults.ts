@@ -93,6 +93,8 @@ export const SERVER_HOST = '0.0.0.0'
 // Fyrqo Server (@fyrqo/serve and the Rust fyrqo-server)
 /** Largest request body accepted, in bytes (413 above it). */
 export const BODY_LIMIT = 10 * 1024 * 1024
+/** Count decoded fields, including packed values, independently of the unary RPC byte limit. */
+export const RPC_MAX_VALUES = 65_536
 /** Maximum bytes of headers per file or text field in a typed multipart form. */
 export const MULTIPART_HEADERS = 16 * 1024
 /** Milliseconds a client may take to send the request headers (slowloris protection). */
@@ -338,6 +340,8 @@ export const WEBHOOK_ID_PREFIX = 'msg_'
 export const REDIRECT_STATUS = 303
 
 // Islands
+/** Strategy for defining the first matching custom element on a page. */
+export const ELEMENT_WHEN = 'visible'
 /** How far outside the viewport a `client:visible` island starts loading (IntersectionObserver `rootMargin`). */
 export const ISLAND_VISIBLE_MARGIN = '200px'
 /** Most ms an island waits for an idle moment: `requestIdleCallback` may not run on a busy page or a hidden tab. */

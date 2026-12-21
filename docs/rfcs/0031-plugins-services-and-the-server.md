@@ -192,7 +192,7 @@ export default defineService({ routes: './routes', plugins: [cors(), rateLimit()
   is the app's choice: `isolation: 'error' | 'warn' | 'off'`, `warn` by default. It names the import chain.
 - **Typed calls between services:** `fyrqo sync` writes one type per service.
   `createClient<Services['billing']>({ baseUrl })` is typed from the same schemas the service validates with.
-- **Build naming:** the runtime of each service is RFC 0030's `runtime` value.
+- **Runtime selection** stays on each service. [RFC 0030](0030-language-targets.md) limits future server targets.
 
 ### 4. Listening, TLS and the admin port
 

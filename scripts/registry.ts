@@ -876,6 +876,13 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'test', '--test', 'test_hooks'],
       roots: ['crate:fyrqo-server'],
     }
+  if (crateList.some((c) => c.name === 'fyrqo'))
+    out['api-only-runtime'] = {
+      kind: 'step',
+      job: 'rust',
+      cmd: ['cargo', 'test', '-p', 'fyrqo', '--no-default-features', '--test', 'rpc'],
+      roots: ['crate:fyrqo'],
+    }
   const wasm = 'wasm32-unknown-unknown'
   if (crateList.some((c) => c.name === 'fyrqo'))
     out.wasm32 = {

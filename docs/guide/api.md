@@ -172,7 +172,7 @@ namespace JSX {
     interface IntrinsicAttributes {
         [attr: `client:${string}`]: unknown;
     }
-    type IntrinsicElements = {
+    type IntrinsicElements = KnownElements & {
         [K in keyof HTMLElementTagNameMap]: K extends `${string}-${string}` ? CustomElementAttributes : HTMLAttributes;
     } & {
         [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes;
@@ -3512,6 +3512,8 @@ What `types` and `devPlatform` receive.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `clientJs?` | `number` | Max brotli-compressed KB for all emitted client JS together, including lazy chunks. |
+| `pageJs?` | `number` | Max reachable client JS for each page, including dynamic imports, in Brotli KiB. |
+| `routes?` | `Record<string, Partial<Record<'pageJs' \| 'initial' \| 'deferred' \| 'interaction' \| 'dynamic' \| 'css', number>>>` | Per route pattern. Phase budgets use real prerendered documents. |
 | `css?` | `number` | Max brotli-compressed KB for the CSS one page loads (with `css.split`: the shared sheet plus the largest total for one route). |
 
 #### `ClientConfig`
@@ -3575,7 +3577,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `rust?` | `RustOptions` | Building the Rust runtime (`--runtime rust`). |
 | `data?` | `DataConfig` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
 | `jobs?` | `JobsOptions & { dir?: string; }` | Background jobs and schedules (`src/jobs/<name>.ts`, RFC 0023): their folder (`dir`, in `srcDir`), the queue driver (`memory`, `database` on `ctx.db`, `cloudflare-queues`) and its bounds. |
-| `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
+| `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse' \| 'webtransport')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
 | `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers' \| 'jobs' \| 'api' \| 'rules' \| 'cdn'> & { /** * Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too, with * the credentials from the environment variables `env` names. For another CDN, export `cdn` from src/hooks.ts. */ cdn?: CdnOptions; /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
 | `headers?` | `HeadersConfig` | Response headers by path, on every host and both runtimes: `{ '/*': { 'X-Robots-Tag': 'noindex' } }`. An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`. |
 | `rules?` | `Record<string, Rules>` | Route rules by path (RFC 0019 §7): `{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`. Applied in order; a layout's, a route's and a method's own `rules` go over them, and `null` turns a key off. |
@@ -3601,6 +3603,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `cssAssetInlineLimit?` | `number` | Fonts and raster images under this many bytes stay inline in CSS. SVG data URLs always stay inline. |
 | `fontPreloads?` | `number` | Latin font files preloaded from CSS. |
 | `css?` | `CssOptions` | How `fyrqo build` writes the stylesheets: one for the app or one per route, as written or lowered, minified. |
+| `elements?` | `Parameters<typeof elementDefinitions>[0]` | Custom elements by tag, imported from the project root on pages that use them. |
 | `budgets?` | `Budgets` | Size budgets enforced by `fyrqo build`. |
 | `sourcemap?` | `boolean \| 'hidden'` | Source maps of a production build. `'hidden'`: written to `dist/sourcemaps/`, never served or linked, for an error reporter to read stacks with; `true`: next to the files, linked, so anyone can read the source. The dev server always has them. |
 | `sbom?` | `boolean` | Write the app's SBOM (CycloneDX JSON) to `dist/sbom.cdx.json` on every production build: its npm packages, those bundled into the browser build, and the crates of the Rust server binary. `fyrqo build --sbom` turns it on for one build. |
@@ -3726,7 +3729,8 @@ type Isolation = 'error' | 'warn' | 'off'
 | `cssAssetInlineLimit` | `number` |  |
 | `fontPreloads` | `number` |  |
 | `css` | `Required<CssOptions>` |  |
-| `budgets` | `Required<Budgets>` |  |
+| `elements?` | `Definitions` |  |
+| `budgets` | `Budgets & Required<Pick<Budgets, 'clientJs' \| 'css'>>` |  |
 | `sourcemap` | `boolean \| 'hidden'` |  |
 | `sbom` | `boolean` |  |
 | `port` | `number` |  |
@@ -4415,6 +4419,7 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `stream` | Stream JSON events with backpressure. |
 | `StringSchema` | A string schema with length, format and pattern checks. |
 | `type` | A type for `route()`, `search` and the rest, with no validation. |
+| `unaryRpc` | Derives a unary gRPC and Connect endpoint, typed Connect caller, .proto and portable Rust descriptor from one POST contract. |
 | `undeclaredSchemes` | Endpoints whose `route({ security })` names a scheme `schemes` lacks (`"GET /api/me. |
 | `UnionSchema` | One of several alternative schemas, created by `s.union(options)`. |
 | `UnknownSchema` | Any value without type narrowing, created by `s.unknown()`. |
@@ -4946,6 +4951,29 @@ A type for `route()`, `search` and the rest, with no validation: the input is tr
 
 ```ts
 function type<T>(): TypeOnly<T>
+```
+
+#### `unaryRpc`
+
+Derives a unary gRPC and Connect endpoint, typed Connect caller, .proto and portable Rust descriptor from one POST contract.
+
+```ts
+function unaryRpc<I, O, const P extends string>(spec: Contract<'POST', P, undefined, undefined, Schema<I>, {
+    200: Schema<O>;
+}>, options?: RpcOptions): {
+    proto: string;
+    descriptor: Descriptor;
+    handle: (request: Request, handler: (input: I) => Reply<O>) => Promise<Response>;
+    implement(handler: (ctx: RequestContext, input: I) => Reply<O>): ((ctx: RequestContext) => Promise<Response>) & {
+        contract: Contract<"POST", P, undefined, undefined, Schema<I>, {
+            200: Schema<O>;
+        }>;
+        openapi: Contract<"POST", P, undefined, undefined, Schema<I>, {
+            200: Schema<O>;
+        }>;
+    };
+    call(baseUrl: string, value: I, call?: RpcCall): Promise<O>;
+}
 ```
 
 #### `undeclaredSchemes`
@@ -5480,11 +5508,21 @@ Channels over WebSocket and SSE, and WebRTC signalling. See [Realtime](/docs/rea
 
 | Export | What it does |
 | --- | --- |
+| `acceptWebTransport` | Serve an accepted WebTransport stream through the normal HTTPS channel handler and its authorization hooks. |
 | `channel` | Declares a channel's messages. |
 | `ChannelError` | A failed RPC or a refused message. |
 | `connect` | Connects to a channel. |
-| `peer` | Opens a WebRTC connection to another connection of the channel. |
+| `peer` | Signal an existing browser or host-native WebRTC engine, preserving its concrete type. |
 | `setIpcTransport` | Routes every `connect()` over `transport` (`null` restores WebSocket/SSE). |
+| `webTransport` | Opt in to one reliable, ordered WebTransport stream per channel via connect(name, { transport. |
+
+#### `acceptWebTransport`
+
+Serve an accepted WebTransport stream through the normal HTTPS channel handler and its authorization hooks. Resolves when the stream ends or the handler refuses it.
+
+```ts
+function acceptWebTransport(handler: (request: Request, platform: unknown) => Promise<Response>, request: Request, stream: Stream, platform?: Record<string, unknown>): Promise<Response>
+```
 
 #### `channel`
 
@@ -5521,11 +5559,12 @@ function connect<T = Unnamed, const N extends string = string>(name: N & (Given<
 
 #### `peer`
 
-Opens a WebRTC connection to another connection of the channel. Offers, answers and ICE candidates travel as
-the channel's `signal` events.
+Signal an existing browser or host-native WebRTC engine, preserving its concrete type.
 
 ```ts
-function peer(conn: Signalling, options: PeerOptions): RTCPeerConnection
+function peer<T extends PeerEngine>(conn: Signalling, options: PeerOptions & {
+    connection: T;
+}): T
 ```
 
 #### `setIpcTransport`
@@ -5534,6 +5573,22 @@ Routes every `connect()` over `transport` (`null` restores WebSocket/SSE).
 
 ```ts
 function setIpcTransport(transport: IpcTransport | null): void
+```
+
+#### `webTransport`
+
+Opt in to one reliable, ordered WebTransport stream per channel via connect(name, { transport: webTransport() }).
+
+```ts
+function webTransport(options?: Options): {
+    maxMessageBytes: number;
+    maxQueuedBytes: number;
+    size: (text: string) => number;
+    open(_name: string, url: string, onFrame: (text: string) => void, onClose: () => void, signal?: AbortSignal): Promise<{
+        send: (text: string) => void;
+        close: () => void;
+    }>;
+}
 ```
 
 ### Types of `fyrqo/realtime`
@@ -5614,7 +5669,7 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `baseUrl?` | `string` | Origin of the server. Default: the page's origin. |
-| `transport?` | `Transport \| 'auto'` | `auto` (default): the IPC transport when one is set, else WebSocket, then SSE. |
+| `transport?` | `Exclude<Transport, 'webtransport'> \| 'auto' \| StreamTransport` | `auto` (default): the IPC transport when one is set, else WebSocket, then SSE. |
 | `ipc?` | `IpcTransport` | An in-process transport for this connection (default: the one `setIpcTransport` set). |
 | `reconnect?` | `{ min?: number; max?: number; } \| false` | Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. |
 | `heartbeat?` | `number` | Milliseconds between pings (WebSocket). |
@@ -5640,6 +5695,9 @@ Where `peer` connects to, and how.
 | `initiator` | `boolean` | This side starts the offer. |
 | `rtc?` | `RTCConfiguration` |  |
 | `event?` | `string` | Event name used for signalling. Default `signal`. |
+| `signal?` | `AbortSignal` | Abort to detach signalling and close the peer, also when leaving a page or shutting down a host. |
+| `onError?` | `(error: unknown) => void` | Negotiation failures close this peer and are reported here. |
+| `maxQueuedBytes?` | `number` | Maximum bytes of pending signalling, including ICE received before SDP. |
 
 #### `Problem`
 

@@ -2369,7 +2369,7 @@ export class Emitter {
           continue
         }
         let name = jsxAttrName(attr)
-        if (name === 'ref' || name.startsWith('client:') || /^on[A-Z]/.test(name)) continue
+        if (name === 'ref' || name.startsWith('client:') || /^on[A-Z:]/.test(name)) continue
         if (name === 'className') name = 'class'
         if (name === 'htmlFor') name = 'for'
         const v = attr.value as Node | null
@@ -2442,7 +2442,7 @@ export class Emitter {
       else {
         const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
         if (expr.type === 'JSXEmptyExpression') value = 'fyrqo::Value::Undefined'
-        else if (/^on[A-Z]/.test(name) || name === 'ref') continue
+        else if (/^on[A-Z:]/.test(name) || name === 'ref') continue
         else value = this.expr(expr, scope)
       }
       entries.push(`(${rustStr(name)}.to_string(), ${value})`)

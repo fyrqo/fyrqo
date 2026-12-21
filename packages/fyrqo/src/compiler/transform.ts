@@ -393,8 +393,8 @@ class Transformer {
       ops.push(`(${code})(${el()})`)
       return ''
     }
-    if (/^on[A-Z]/.test(name)) {
-      const event = name.slice(2).toLowerCase()
+    if (/^on[A-Z:]/.test(name)) {
+      const event = name.startsWith('on:') ? name.slice(3) : name.slice(2).toLowerCase()
       if (DELEGATED_EVENTS.has(event)) {
         this.delegated.add(event)
         ops.push(`${el()}.$$${event} = ${code}`)
@@ -440,7 +440,7 @@ class Transformer {
           continue
         }
         let name = jsxAttrName(attr)
-        if (name === 'ref' || name.startsWith('client:') || /^on[A-Z]/.test(name)) continue
+        if (name === 'ref' || name.startsWith('client:') || /^on[A-Z:]/.test(name)) continue
         if (name === 'className') name = 'class'
         if (name === 'htmlFor') name = 'for'
         const v = attr.value as AnyNode | null

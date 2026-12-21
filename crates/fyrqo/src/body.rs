@@ -20,6 +20,8 @@ pub enum Body {
     Empty,
     Full(Bytes),
     Stream(ChunkStream),
+    /// A buffered payload followed by HTTP/2 trailers, as used by unary gRPC.
+    Trailers(Box<(Bytes, http::HeaderMap)>),
 }
 
 impl std::fmt::Debug for Body {
@@ -28,6 +30,7 @@ impl std::fmt::Debug for Body {
             Body::Empty => f.write_str("Body::Empty"),
             Body::Full(b) => write!(f, "Body::Full({} bytes)", b.len()),
             Body::Stream(_) => f.write_str("Body::Stream"),
+            Body::Trailers(_) => f.write_str("Body::Trailers"),
         }
     }
 }
@@ -63,6 +66,14 @@ impl Body {
                 }
                 inspect(&b);
                 Ok(b)
+            }
+            Body::Trailers(pair) => {
+                let (data, _) = *pair;
+                if limit.is_some_and(|l| data.len() > l) {
+                    return Err(TOO_LARGE.into());
+                }
+                inspect(&data);
+                Ok(data)
             }
             Body::Stream(mut s) => {
                 let mut out = Vec::new();
@@ -139,6 +150,14 @@ impl http_body::Body for Body {
                 *this = Body::Empty;
                 if data.is_empty() { Poll::Ready(None) } else { Poll::Ready(Some(Ok(http_body::Frame::data(data)))) }
             }
+            Body::Trailers(pair) if !pair.0.is_empty() => {
+                Poll::Ready(Some(Ok(http_body::Frame::data(std::mem::take(&mut pair.0)))))
+            }
+            Body::Trailers(pair) => {
+                let trailers = std::mem::take(&mut pair.1);
+                *this = Body::Empty;
+                Poll::Ready(Some(Ok(http_body::Frame::trailers(trailers))))
+            }
             Body::Stream(s) => s.as_mut().poll_next(cx).map(|o| o.map(|r| r.map(http_body::Frame::data))),
         }
     }
@@ -147,7 +166,7 @@ impl http_body::Body for Body {
         match self {
             Body::Empty => true,
             Body::Full(b) => b.is_empty(),
-            Body::Stream(_) => false,
+            Body::Stream(_) | Body::Trailers(_) => false,
         }
     }
 
@@ -155,7 +174,7 @@ impl http_body::Body for Body {
         match self {
             Body::Empty => http_body::SizeHint::with_exact(0),
             Body::Full(b) => http_body::SizeHint::with_exact(b.len() as u64),
-            Body::Stream(_) => http_body::SizeHint::default(),
+            Body::Stream(_) | Body::Trailers(_) => http_body::SizeHint::default(),
         }
     }
 }

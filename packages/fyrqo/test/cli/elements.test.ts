@@ -1,0 +1,75 @@
+import { afterAll, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { elementDefinitions } from '../../src/cli/elements.ts'
+import { buildApp, projects } from './fixtures/app.ts'
+
+const { create, remove } = projects()
+afterAll(remove)
+
+test('element modules are reachable only through matching pages and never evaluated by the server', async () => {
+  const root = create({
+    'fyrqo.config.ts': `export default {elements: {'x-card': () => import('./card.ts'), 'x-list': {load: './list.ts', when:'idle'}}}`,
+    'card.ts': "customElements.define('x-card',class extends HTMLElement{})",
+    'list.ts': "customElements.define('x-list',class extends HTMLElement{})",
+    'src/routes/+page.tsx': 'export default function Home(){return <x-card>Visible</x-card>}',
+    'src/routes/more/+page.tsx': 'export default function More(){return <x-card/>}',
+    'src/routes/other/+page.tsx': 'export default function Other(){return <x-list/>}',
+    'src/routes/plain/+page.tsx': 'export default function Plain(){return <p>Page</p>}',
+  })
+  const result = await buildApp(root)
+  const app: { handler: (r: Request) => Promise<Response> } = await import(result.serverEntry)
+  const html = async (path: string) =>
+    (await app.handler(new Request(`https://example.org${path}`))).text()
+  const home = await html('/')
+  expect(home).toContain('<x-card>Visible</x-card>')
+  expect(home).toContain('data-e="Elements"')
+  const src = (body: string) => body.match(/<fyrqo-island data-c="([^"]+)"/)?.[1] ?? ''
+  expect(src(home)).toBeTruthy()
+  expect(src(await html('/more'))).toBe(src(home))
+  expect(src(await html('/other'))).not.toBe(src(home))
+  expect(await html('/plain')).not.toContain('<fyrqo-island')
+  const script = readFileSync(join(root, 'dist/client', src(home)), 'utf8')
+  expect(script).toContain('x-card')
+  expect(script).not.toContain('x-list')
+})
+
+test('element config rejects invalid tags and computed loaders before bundling', () => {
+  expect(() => elementDefinitions({ button: 'ui' })).toThrow('custom element name')
+  expect(() => elementDefinitions({ 'x-card': async () => undefined })).toThrow('package')
+  expect(() => elementDefinitions({ 'x-card': 'https://example.org/ui' })).toThrow('package')
+})
+
+test('generate manifest attributes and event detail without copying arbitrary type expressions', async () => {
+  const declaration = {
+    tagName: 'x-button',
+    attributes: [
+      { name: 'mode', type: { text: "'quiet' | 'loud'" } },
+      { name: 'bad', type: { text: 'string; injected: never' } },
+    ],
+    events: [
+      { name: 'change-mode', type: { text: 'CustomEvent<{next: number; source: Widget}>' } },
+    ],
+  }
+  const root = create({
+    'fyrqo.config.ts': "export default {elements:{'x-button':'widgets/button'}}",
+    'src/routes/+page.tsx': 'export default function Page(){return <x-button/>}',
+    'node_modules/widgets/package.json': JSON.stringify({
+      name: 'widgets',
+      exports: { './button': './button.js' },
+      customElements: 'elements.json',
+    }),
+    'node_modules/widgets/button.js':
+      "customElements.define('x-button',class extends HTMLElement{})",
+    'node_modules/widgets/elements.json': JSON.stringify({
+      modules: [{ declarations: [declaration] }],
+    }),
+  })
+  await buildApp(root)
+  const types = readFileSync(join(root, '.fyrqo/types/elements.d.ts'), 'utf8')
+  expect(types).toContain(`"mode"?: 'quiet' | 'loud'`)
+  expect(types).toContain(
+    '"on:change-mode"?: (event: CustomEvent<{ "next": number; "source": unknown }>)',
+  )
+  expect(types).not.toContain('injected')
+})

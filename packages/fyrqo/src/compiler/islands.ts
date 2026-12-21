@@ -1,5 +1,5 @@
 import type { Program } from 'oxc-parser'
-import { type AnyNode, asNode, asNodes, isNode } from './ast.ts'
+import { type AnyNode, asNode, asNodes, isNode, jsxName } from './ast.ts'
 
 export type IslandSite =
   | { kind: 'declaration'; name: string; end: number }
@@ -76,10 +76,8 @@ export function findIslands(program: Program, _source: string, clientPage = fals
     if (fileWide || hasDirective(fn.body as AnyNode, 'use island')) return true
     return some(fn, (n) => {
       if (n.type === 'JSXAttribute') {
-        const name = n.name as AnyNode
-        if (name.type !== 'JSXIdentifier') return false
-        const attr = name.name as string
-        return attr === 'ref' || /^on[A-Z]/.test(attr)
+        const attr = jsxName(n.name)
+        return attr === 'ref' || /^on[A-Z:]/.test(attr)
       }
       if (n.type === 'CallExpression') {
         const callee = n.callee as AnyNode

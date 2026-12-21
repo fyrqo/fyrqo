@@ -40,3 +40,4 @@ export {
   type UpgradedSocket,
   type UpgradeWebSocket,
 } from './server.ts'
+export { acceptWebTransport, webTransport } from './webtransport.ts'

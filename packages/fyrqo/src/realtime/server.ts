@@ -20,6 +20,7 @@ import {
   parseFrame,
   problemOf,
   type ServerFrame,
+  webTransportHost,
 } from './protocol.ts'
 import { pubsubRelay } from './relay.ts'
 
@@ -163,7 +164,7 @@ export class Session {
     const contract = this.mod.contract
     const schemas = frame.t === 'rpc' ? contract?.rpc : contract?.client
     const reserved = name === 'join' || name === 'leave' || name === 'contract'
-    const fn = reserved ? undefined : this.mod[name]
+    const fn = !reserved && Object.hasOwn(this.mod, name) ? this.mod[name] : undefined
     if ((contract && !(schemas && Object.hasOwn(schemas, name))) || typeof fn !== 'function')
       return this.fail(
         problemOf(404, `Unknown ${frame.t === 'rpc' ? 'call' : 'event'} "${name}"`),
@@ -366,7 +367,7 @@ export const problemResponse = (status: number, detail: string): Response =>
 /** The hub a request's connection joins: the one it brings (a Durable Object's), else the process's. */
 const hubOf = (r: ChannelRequest): Hub => r.hub ?? hubFor(r.name, r.pubsub)
 
-/** Serves one channel request: a WebSocket upgrade, an SSE stream, or a POSTed frame. */
+/** Serves one channel request: a WebTransport stream, a WebSocket upgrade, an SSE stream, or a POSTed frame. */
 export async function serveChannel(r: ChannelRequest): Promise<Response> {
   const transports = r.options?.transports ?? r.defaults.transports
   const max = r.options?.maxMessageBytes ?? r.defaults.maxMessageBytes
@@ -387,6 +388,16 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
   }
   if (method !== 'GET')
     return new Response('Method Not Allowed', { status: 405, headers: { allow: 'GET, POST' } })
+  if (r.platform && typeof r.platform === 'object' && webTransportHost in r.platform) {
+    if (!transports.includes('webtransport'))
+      return problemResponse(400, 'WebTransport is not offered')
+    const attach = r.platform[webTransportHost]
+    if (typeof attach !== 'function') return problemResponse(400, 'Invalid WebTransport host')
+    const opened = await open(r.name, r.mod, r.locals, r.url, r.platform, hubOf(r))
+    if (opened instanceof Response) return opened
+    attach(opened, max, maxQueued)
+    return new Response(null, { status: 204 })
+  }
   const wantsWs = (r.request.headers.get('upgrade') ?? '').toLowerCase() === 'websocket'
   if (wantsWs) {
     if (!transports.includes('websocket')) return problemResponse(400, 'WebSocket is not offered')

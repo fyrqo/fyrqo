@@ -1,6 +1,7 @@
 //! Realtime channels: the Rust side of `src/channels/<name>.ts`. Same protocol, frames, rooms,
 //! presence and problem messages as `@fyrqo/realtime`, over SSE + POST here and over WebSocket
 //! when the host upgrades (fyrqo-server does, through [`WsUpgrade`]).
+#![forbid(unsafe_code)]
 
 use crate::js::{Object, Value};
 use crate::schema::{Issue, validate};
@@ -393,8 +394,11 @@ impl Session {
         if let Ok(mut sink) = self.sink.lock() {
             if let Sink::Buffer(b) = &mut *sink {
                 for t in b.drain(..) {
-                    if let Some(q) = &queued {
-                        q.bytes.fetch_add(t.len(), Ordering::SeqCst);
+                    if let Some(q) = &queued
+                        && q.bytes.fetch_add(t.len(), Ordering::SeqCst) + t.len() > q.limit
+                    {
+                        tx.close_channel();
+                        break;
                     }
                     let _ = tx.unbounded_send(t);
                 }
@@ -619,7 +623,7 @@ pub async fn connect(
     Ok((s, rx))
 }
 
-/// Whether the app's options offer a transport (`"websocket"`, `"sse"`).
+/// Whether the app's options offer a transport (`"websocket"`, `"sse"`, `"webtransport"`).
 pub fn offers(options: Option<&RealtimeOptions>, transport: &str) -> bool {
     options.and_then(|o| o.transports.as_ref()).map_or_else(
         || crate::defaults::REALTIME_TRANSPORTS.contains(&transport),
@@ -719,7 +723,21 @@ async fn open_with(
 #[derive(Clone)]
 pub struct WsUpgrade(pub Arc<WsSession>);
 
-/// A WebSocket-bound session: feed it messages, send what `outgoing` yields, `close` at the end.
+/// A host inserts this request extension only for an accepted WebTransport stream.
+/// A request header alone cannot switch transports.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct WebTransport;
+
+/// A channel opened over WebTransport. Dropping the upgrade also closes an abandoned session.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct WebTransportUpgrade {
+    pub stream: Arc<WsSession>,
+    _cleanup: Arc<CloseOnDrop>,
+}
+
+/// A stream-bound session: feed it messages, send what `outgoing` yields, `close` at the end.
 pub struct WsSession {
     pub session: Arc<Session>,
     pub outgoing: Mutex<Option<UnboundedReceiver<String>>>,
@@ -756,18 +774,13 @@ pub async fn serve_in(
     options: Option<&RealtimeOptions>,
     can_upgrade: bool,
 ) -> Response {
-    let d = crate::defaults::REALTIME_TRANSPORTS;
-    let transports: Vec<String> = options.and_then(|o| o.transports.as_ref()).map_or_else(
-        || d.iter().map(|s| (*s).to_string()).collect(),
-        |t| t.iter().map(|t| t.as_str().to_string()).collect(),
-    );
     let max = max_message_bytes(options);
     let heartbeat = options.and_then(|o| o.heartbeat).unwrap_or(crate::defaults::REALTIME_HEARTBEAT);
     let method = ctx.method.clone();
     // A frame for an SSE session, from the client that opened it: the session's id is no secret
     // (handlers may share `conn.id`), its token is (only that client got it, in `hello`).
     if method == http::Method::POST {
-        if !transports.iter().any(|t| t == "sse") {
+        if !offers(options, "sse") {
             return problem_response(400, "SSE is not offered");
         }
         let sid = ctx.url.query("sid").unwrap_or_default();
@@ -793,14 +806,21 @@ pub async fn serve_in(
     let locals = Value::Object(Arc::new(ctx.locals.lock().map(|l| l.clone()).unwrap_or_else(|_| Object::new())));
     let now = ctx.platform.now_ms();
     let wants_ws = ctx.header("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
-    if wants_ws {
-        if !transports.iter().any(|t| t == "websocket") {
+    #[cfg(not(target_arch = "wasm32"))]
+    let webtransport = ctx.extensions.lock().is_ok_and(|e| e.get::<WebTransport>().is_some());
+    #[cfg(target_arch = "wasm32")]
+    let webtransport = false;
+    if wants_ws || webtransport {
+        if webtransport && !offers(options, "webtransport") {
+            return problem_response(400, "WebTransport is not offered");
+        }
+        if !webtransport && !offers(options, "websocket") {
             return problem_response(400, "WebSocket is not offered");
         }
         // The host finishes the handshake through a response extension, which must be `Send`:
         // native hosts only (Workers get WebSockets through fyrqo-worker).
         #[cfg(not(target_arch = "wasm32"))]
-        if can_upgrade {
+        if can_upgrade || webtransport {
             let s = match open_in(channel, hub, locals, ctx.url.clone(), now).await {
                 Ok(s) => s,
                 Err(r) => return r,
@@ -809,18 +829,21 @@ pub async fn serve_in(
             // The host reports each frame it sends (`Session::delivered`).
             s.attach(tx, Some(Queued { bytes: Arc::new(AtomicUsize::new(0)), limit: max_queued_bytes(options) }));
             let mut r = http::Response::new(crate::Body::Empty);
-            *r.status_mut() = http::StatusCode::SWITCHING_PROTOCOLS;
-            r.extensions_mut().insert(WsUpgrade(Arc::new(WsSession {
-                session: s,
-                outgoing: Mutex::new(Some(rx)),
-                max_bytes: max,
-            })));
+            let stream = Arc::new(WsSession { session: s, outgoing: Mutex::new(Some(rx)), max_bytes: max });
+            if webtransport {
+                *r.status_mut() = http::StatusCode::NO_CONTENT;
+                let cleanup = CloseOnDrop { session: stream.session.clone(), platform: ctx.platform.clone() };
+                r.extensions_mut().insert(WebTransportUpgrade { stream, _cleanup: Arc::new(cleanup) });
+            } else {
+                *r.status_mut() = http::StatusCode::SWITCHING_PROTOCOLS;
+                r.extensions_mut().insert(WsUpgrade(stream));
+            }
             return r;
         }
         let _ = can_upgrade;
         return problem_response(426, "This host cannot upgrade to WebSocket; use SSE");
     }
-    if !transports.iter().any(|t| t == "sse") {
+    if !offers(options, "sse") {
         return problem_response(400, "SSE is not offered");
     }
     let s = match open_with(channel, hub, locals, ctx.url.clone(), now, true).await {

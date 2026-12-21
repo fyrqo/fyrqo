@@ -286,6 +286,15 @@ export type CustomElementAttributes = Pick<
   | 'textContent'
 > & { [attribute: string]: unknown }
 
+declare global {
+  // Populated by fyrqo sync for custom elements with a manifest.
+  interface FyrqoElementAttributes {}
+}
+type KnownElements = {
+  [K in keyof FyrqoElementAttributes]: Omit<HTMLAttributes, keyof FyrqoElementAttributes[K]> &
+    FyrqoElementAttributes[K]
+}
+
 export declare namespace JSX {
   type Element = Node | string | number | boolean | null | undefined | (() => Element) | Element[]
   interface ElementChildrenAttribute {
@@ -297,7 +306,7 @@ export declare namespace JSX {
   interface IntrinsicAttributes {
     [attr: `client:${string}`]: unknown
   }
-  type IntrinsicElements = {
+  type IntrinsicElements = KnownElements & {
     // A custom element registered in HTMLElementTagNameMap (as element libraries do) keeps its own attributes.
     [K in keyof HTMLElementTagNameMap]: K extends `${string}-${string}`
       ? CustomElementAttributes

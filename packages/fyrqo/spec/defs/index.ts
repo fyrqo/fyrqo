@@ -89,7 +89,7 @@ const DataOptions = s
     '`ctx.kv`, `ctx.db`, `ctx.files` and the named stores. Drivers of your own are `drivers` in `src/hooks.ts`.',
   )
 
-const Transport = s.enum(['websocket', 'sse']).named('Transport')
+const Transport = s.enum(['websocket', 'sse', 'webtransport']).named('Transport')
 
 const RealtimeOptions = s
   .object({
@@ -100,7 +100,10 @@ const RealtimeOptions = s
       .describe(
         'Bytes of outgoing frames one connection may have waiting: a client further behind is disconnected (it reconnects).',
       ),
-    transports: s.array(Transport).optional().describe('Transports offered: `websocket`, `sse`.'),
+    transports: s
+      .array(Transport)
+      .optional()
+      .describe('Transports offered: `websocket`, `sse`, `webtransport` (explicit host stream).'),
   })
   .named('RealtimeOptions')
   .describe('Realtime channels: heartbeat, message size limit, transports.')

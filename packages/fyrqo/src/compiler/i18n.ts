@@ -15,205 +15,51 @@ import { escapeMessage } from '#config/text'
 import { type AnyNode, asNode, asNodes, isNode, jsxAttrName, jsxName } from './ast.ts'
 import { cleanJsxText, decodeEntities } from './html.ts'
 import { deferredData } from './i18n-data.ts'
+import {
+  ATTRIBUTES,
+  attrLiteral,
+  attrs,
+  collapse,
+  headExport,
+  heuristic,
+  inline,
+  isComponent,
+  LETTER,
+  LINKS,
+  letters,
+  META_NAME,
+  NOT_TEXT,
+  type Piece,
+  SKIPPED,
+  Slots,
+  sentencePieces,
+  TEXT_ONLY,
+  tagHasContent,
+  trimmed,
+  unwrap,
+} from './i18n-nodes.ts'
+import {
+  type Directives,
+  type LocalizeOptions,
+  type LocalizeResult,
+  MessageSource,
+  merge,
+  messageKey,
+} from './i18n-source.ts'
+
+export {
+  type ExtractedMessage,
+  type LocalizeOptions,
+  type LocalizeResult,
+  messageKey,
+} from './i18n-source.ts'
 
 type Node = AnyNode
-
-/** A message found in a module. */
-export interface ExtractedMessage {
-  /** `context \u0004 msgid`, or the msgid: what catalogs and ids are keyed by. */
-  key: string
-  msgid: string
-  /** `msgid_plural` (`plural()`'s `other` form). */
-  plural?: string
-  context?: string
-  /** Translator notes (`@i18n-note`). */
-  notes: string[]
-  /** 1-based line of the message in the module. */
-  line: number
-  /** `head` strings are translated by the server from their text; nothing is rewritten. */
-  head?: boolean
-  /** The language of the file, when `sourceByPath` sets one. */
-  lang?: string
-}
-
-export interface LocalizeOptions {
-  /** A message's id in the build's catalogs. Without it (or for an unknown key), nothing is rewritten. */
-  id?: (key: string) => number | undefined
-  /** Attributes to extract besides the built-in list (`i18n.attributes`). */
-  attributes?: readonly string[]
-  componentAttributes?: ReadonlyMap<string, ReadonlySet<string>>
-  /** This file's script strings use the heuristic (`i18n.scripts`). */
-  scripts?: boolean
-  /** This file's language, when it is not the source (`i18n.sourceByPath`). */
-  lang?: string
-  /** Module the lookups are imported from. */
-  runtime?: string
-  /** A marked scalar exported from another source module, by catalog key. */
-  imported?: (from: string, name: string) => string | undefined
-  /** The native compiler already evaluates module data at each use. */
-  native?: boolean
-}
-
-export interface LocalizeResult {
-  /** The module with its messages compiled to lookups (the source when nothing changed). */
-  code: string
-  messages: ExtractedMessage[]
-  deferred?: Map<string, string>
-}
-
-/** The key of a message: gettext's `msgctxt \u0004 msgid`. */
-export const messageKey = (msgid: string, context?: string): string =>
-  context ? `${context}\u0004${msgid}` : msgid
-
-const LETTER = /\p{L}/u
-
-/** Elements whose content is never extracted (and that stay as they are inside a sentence). */
-const SKIPPED = new Set([
-  'code',
-  'pre',
-  'kbd',
-  'samp',
-  'var',
-  'script',
-  'style',
-  'template',
-  'math',
-])
-
-/** Elements that are part of a sentence: they become numbered tags in its message. */
-const INLINE = new Set([
-  'a',
-  'abbr',
-  'b',
-  'bdi',
-  'bdo',
-  'br',
-  'cite',
-  'code',
-  'data',
-  'del',
-  'dfn',
-  'em',
-  'i',
-  'img',
-  'ins',
-  'kbd',
-  'mark',
-  'q',
-  's',
-  'samp',
-  'small',
-  'span',
-  'strong',
-  'sub',
-  'sup',
-  'time',
-  'u',
-  'var',
-  'wbr',
-])
-
-/** Elements whose content is text only (`<title>`): one string message. */
-const TEXT_ONLY = new Set(['title', 'textarea', 'option'])
-
-/** Attributes extracted on every element and component. */
-const ATTRIBUTES = new Set([
-  'title',
-  'alt',
-  'placeholder',
-  'aria-label',
-  'aria-description',
-  'aria-placeholder',
-  'aria-roledescription',
-  'aria-valuetext',
-])
-
-/** Attributes that are links, localized to the current locale (`data-locale="off"` opts out). */
-const LINKS: Record<string, string> = {
-  a: 'href',
-  area: 'href',
-  form: 'action',
-  button: 'formaction',
-  input: 'formaction',
-}
-
-const META_NAME = /^(description|og:.+|twitter:.+)$/
-/** URLs, paths, emails: not language. */
-const NOT_TEXT = /^(\w+:|\/|\.\.?\/|#|www\.|[\w.+-]+@[\w-]+\.)/
-
-const unwrap = (n: Node): Node => {
-  let e = n
-  while (
-    e.type === 'TSAsExpression' ||
-    e.type === 'TSSatisfiesExpression' ||
-    e.type === 'TSNonNullExpression' ||
-    e.type === 'ParenthesizedExpression'
-  )
-    e = e.expression as Node
-  return e
-}
-
-const isComponent = (el: Node): boolean => {
-  const name = (el.openingElement as Node).name as Node
-  if (name.type === 'JSXMemberExpression') return true
-  const n = jsxName(name)
-  return /^[A-Z]/.test(n)
-}
-
-function attrs(el: Node): Node[] {
-  return ((el.openingElement as Node).attributes as Node[]).filter((a) => a.type === 'JSXAttribute')
-}
-
-function attrLiteral(el: Node, name: string): string | undefined {
-  const a = attrs(el).find((x) => jsxAttrName(x) === name)
-  const v = a?.value as Node | null | undefined
-  if (!v) return undefined
-  if (v.type === 'Literal') return String(v.value)
-  if (v.type === 'JSXExpressionContainer') {
-    const e = unwrap(v.expression as Node)
-    if (e.type === 'Literal' && typeof e.value === 'string') return e.value
-  }
-  return undefined
-}
-
-/** Collapses whitespace runs (not `&nbsp;`, which is kept as the character it stands for). */
-const collapse = (s: string): string => s.replace(/[ \t\n\r\f]+/g, ' ')
-
-interface Edit {
-  start: number
-  end: number
-  text: string
-}
-
-interface Directives {
-  ignore?: boolean
-  context?: string
-  notes: string[]
-  unit?: boolean
-  force?: boolean
-}
-
-const merge = (a: Directives, b: Directives): Directives => ({
-  notes: [...a.notes, ...b.notes],
-  ...(b.context || a.context ? { context: (b.context ?? a.context) as string } : {}),
-  ...(a.ignore || b.ignore ? { ignore: true } : {}),
-})
-
-/** A part of a sentence: text, a slot (expression) or an element (tag). */
-type Piece =
-  | { kind: 'text'; node: Node; text: string }
-  | { kind: 'expr'; node: Node }
-  | { kind: 'element'; node: Node }
-
-class Localizer {
-  readonly messages: ExtractedMessage[] = []
-  private edits: Edit[] = []
+class Localizer extends MessageSource {
   private protectedScript = false
   readonly deferred = new Map<string, string>()
   private scalars = new Set<number>()
   private fields = new Map<number, Node>()
-  private lines: number[] = [0]
-  private comments: { value: string; start: number; end: number }[]
   /** Local names of `plural` and `select` from fyrqo/i18n. */
   private plurals = new Set<string>()
   private selects = new Set<string>()
@@ -221,18 +67,14 @@ class Localizer {
   private readers = new Map<string, string>()
   private attributes: Set<string>
   used = new Set<'m' | 't' | 'l'>()
-  /** Whether anything was rewritten (a `plural` id needs no import). */
-  changed = false
-
   constructor(
-    readonly src: string,
+    src: string,
     readonly file: string,
     body: Node[],
-    readonly options: LocalizeOptions,
+    options: LocalizeOptions,
     comments: { value: string; start: number; end: number }[],
   ) {
-    for (let i = 0; i < src.length; i++) if (src.charCodeAt(i) === 10) this.lines.push(i + 1)
-    this.comments = comments
+    super(src, options, comments)
     this.attributes = new Set([...ATTRIBUTES, ...(options.attributes ?? [])])
     for (const stmt of body) {
       if (stmt.type !== 'ImportDeclaration') continue
@@ -252,91 +94,6 @@ class Localizer {
           this.readers.set(local, imported)
       }
     }
-  }
-
-  line(pos: number): number {
-    let lo = 0
-    let hi = this.lines.length - 1
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1
-      if ((this.lines[mid] as number) <= pos) lo = mid
-      else hi = mid - 1
-    }
-    return lo + 1
-  }
-
-  /** Directives in comments between `from` and `to`. */
-  directives(from: number, to: number): Directives {
-    const d: Directives = { notes: [] }
-    for (const c of this.comments) {
-      if (c.start < from || c.end > to) continue
-      const v = c.value.trim()
-      if (v === '@i18n-ignore') d.ignore = true
-      else if (v === '@i18n-unit') d.unit = true
-      else if (v === '@i18n') d.force = true
-      else if (v.startsWith('@i18n-context:')) d.context = v.slice(14).trim()
-      else if (v.startsWith('@i18n-note:')) d.notes.push(v.slice(11).trim())
-    }
-    return d
-  }
-
-  /** Directives in the comments right before `pos` (only whitespace and comments in between). */
-  leading(pos: number): Directives {
-    let from = pos
-    for (let i = this.comments.length - 1; i >= 0; i--) {
-      const c = this.comments[i] as { start: number; end: number }
-      if (c.end > from) continue
-      if (this.src.slice(c.end, from).trim() !== '') break
-      from = c.start
-    }
-    return this.directives(from, pos)
-  }
-
-  edit(start: number, end: number, text: string): void {
-    this.changed = true
-    this.edits.push({ start, end, text })
-  }
-
-  /** Source of `[start, end)` with the edits inside it applied (and taken). */
-  code(start: number, end: number): string {
-    const inside = this.edits
-      .filter((e) => e.start >= start && e.end <= end)
-      .sort((a, b) => a.start - b.start)
-    this.edits = this.edits.filter((e) => !inside.includes(e))
-    let out = ''
-    let pos = start
-    for (const e of inside) {
-      if (e.start < pos) continue
-      out += this.src.slice(pos, e.start) + e.text
-      pos = e.end
-    }
-    return out + this.src.slice(pos, end)
-  }
-
-  result(): string {
-    return this.code(0, this.src.length)
-  }
-
-  /** Records a message; returns its id when the build has one. */
-  add(
-    msgid: string,
-    start: number,
-    d: Directives,
-    extra: Partial<ExtractedMessage> = {},
-  ): number | undefined {
-    const context = d.context
-    const key = messageKey(msgid, context)
-    const message: ExtractedMessage = {
-      key,
-      msgid,
-      notes: d.notes,
-      line: this.line(start),
-      ...(context ? { context } : {}),
-      ...(this.options.lang ? { lang: this.options.lang } : {}),
-      ...extra,
-    }
-    this.messages.push(message)
-    return this.options.id?.(key)
   }
 
   private frozen(node: Node): never {
@@ -370,7 +127,7 @@ class Localizer {
         const text = k.slice(k.indexOf('\u0004') + 1)
         const arg = this.options.native || /\\/.test(text) ? JSON.stringify(text) : name
         this.used.add('t')
-        this.edit(node.start, node.end, `${shorthand ? name + ': ' : ''}__fq_t(${id}, ${arg})`)
+        this.edit(node.start, node.end, `${shorthand ? `${name}: ` : ''}__fq_t(${id}, ${arg})`)
       },
     })
   }
@@ -827,7 +584,7 @@ class Localizer {
     const id = this.add(msg, first.start, d)
     if (id === undefined) return
     this.used.add('t')
-    const [start, end] = this.trimmed(first, last)
+    const [start, end] = trimmed(first, last)
     this.edit(start, end, `{__fq_t(${id}, ${JSON.stringify(msg)}${slots.object()})}`)
   }
 
@@ -867,7 +624,7 @@ class Localizer {
         flush()
         continue
       }
-      const block = c.type === 'JSXFragment' || (c.type === 'JSXElement' && !this.inline(c, unit))
+      const block = c.type === 'JSXFragment' || (c.type === 'JSXElement' && !inline(c, unit))
       if ((d.context || d.notes.length) && !block) sentenceDirectives = merge(sentenceDirectives, d)
       if (c.type === 'JSXText') {
         sentence.push({ kind: 'text', node: c, text: c.raw as string })
@@ -887,77 +644,6 @@ class Localizer {
     flush()
   }
 
-  /** Whether an element is part of the sentence around it (a tag) rather than a boundary. */
-  private inline(el: Node, unit: boolean): boolean {
-    if (isComponent(el)) return false
-    const tag = jsxName((el.openingElement as Node).name as Node)
-    if (SKIPPED.has(tag) || attrLiteral(el, 'translate') === 'no') return INLINE.has(tag) || unit
-    if (!unit && !INLINE.has(tag)) return false
-    // Everything inside must be part of the sentence too.
-    for (const c of el.children as Node[])
-      if (c.type === 'JSXElement' && !this.inline(c, unit)) return false
-    for (const c of el.children as Node[]) if (c.type === 'JSXFragment') return false
-    return true
-  }
-
-  /** Whether a piece holds text a reader sees (letters), tags' content included. */
-  private letters(pieces: Piece[]): boolean {
-    for (const p of pieces) {
-      if (p.kind === 'text' && LETTER.test(decodeEntities(cleanJsxText(p.text)))) return true
-      if (p.kind === 'expr') {
-        const e = unwrap((p.node.expression as Node) ?? p.node)
-        if (
-          e.type === 'Literal' &&
-          typeof e.value === 'string' &&
-          LETTER.test(e.value) &&
-          !NOT_TEXT.test(e.value)
-        )
-          return true
-      }
-      if (p.kind === 'element' && this.tagHasText(p.node)) return true
-    }
-    return false
-  }
-
-  private tagHasText(el: Node): boolean {
-    const tag = jsxName((el.openingElement as Node).name as Node)
-    if (SKIPPED.has(tag) || attrLiteral(el, 'translate') === 'no') return false
-    return this.letters(this.pieces(el.children as Node[]))
-  }
-
-  /** A tag with content (`<0>…</0>`): text or slots inside; else it is `<0/>`. */
-  private tagHasContent(el: Node): boolean {
-    const tag = jsxName((el.openingElement as Node).name as Node)
-    if (SKIPPED.has(tag) || attrLiteral(el, 'translate') === 'no') return false
-    return this.pieces(el.children as Node[]).some(
-      (p) => p.kind !== 'text' || /[^ \t\n\r]/.test(p.text),
-    )
-  }
-
-  private pieces(children: Node[]): Piece[] {
-    const out: Piece[] = []
-    for (const c of children) {
-      if (c.type === 'JSXText') out.push({ kind: 'text', node: c, text: c.raw as string })
-      else if (c.type === 'JSXExpressionContainer') {
-        if ((c.expression as Node).type !== 'JSXEmptyExpression')
-          out.push({ kind: 'expr', node: c })
-      } else if (c.type === 'JSXElement') out.push({ kind: 'element', node: c })
-    }
-    return out
-  }
-
-  /** Where a sentence starts and ends in the source, without the whitespace around it. */
-  private trimmed(first: Node, last: Node): [number, number] {
-    let start = first.start
-    let end = last.end
-    if (first.type === 'JSXText') start += (first.raw as string).search(/[^ \t\n\r]/)
-    if (last.type === 'JSXText') {
-      const raw = last.raw as string
-      end = last.start + raw.replace(/[ \t\n\r]+$/, '').length
-    }
-    return [start, end]
-  }
-
   /** One sentence: a message with slots and tags, compiled to `m()`. */
   private sentence(all: Piece[], d: Directives): void {
     // Whitespace-only text at the edges stays where it is.
@@ -967,7 +653,7 @@ class Localizer {
     while (blank(pieces[0])) pieces.shift()
     while (blank(pieces[pieces.length - 1])) pieces.pop()
     if (pieces.length === 0) return
-    if (!this.letters(pieces)) {
+    if (!letters(pieces)) {
       for (const p of pieces) this.plain(p)
       return
     }
@@ -982,7 +668,7 @@ class Localizer {
     const between = pieces.some(
       (p) =>
         (p.kind === 'text' && LETTER.test(decodeEntities(cleanJsxText(p.text)))) ||
-        (p.kind === 'expr' && this.letters([p])),
+        (p.kind === 'expr' && letters([p])),
     )
     if (!between && pieces.filter((p) => p.kind === 'element').length > 1) {
       for (const p of pieces) this.plain(p)
@@ -1013,10 +699,10 @@ class Localizer {
         const tag = jsxName((el.openingElement as Node).name as Node)
         const i = tags.length
         tags.push('')
-        if (this.tagHasContent(el)) {
+        if (tagHasContent(el)) {
           this.attributes_(el, tag, false)
           const opening = el.openingElement as Node
-          const inner = build(this.pieces(el.children as Node[]))
+          const inner = build(sentencePieces(el.children as Node[]))
           const open = this.code(opening.start, opening.end)
           tags[i] = `(__c) => ${open}{__c}</${tag}>`
           msg += `<${i}>${inner}</${i}>`
@@ -1041,7 +727,7 @@ class Localizer {
     const last = pieces[pieces.length - 1] as Piece
     const id = this.add(msg, first.node.start, d)
     if (id === undefined) return
-    const [start, end] = this.trimmed(first.node, last.node)
+    const [start, end] = trimmed(first.node, last.node)
     // The pieces' own edits were taken into the slots and tags; drop anything left inside.
     this.code(start, end)
     this.used.add('m')
@@ -1057,49 +743,6 @@ class Localizer {
     if (p.kind === 'expr') this.value(p.node.expression as Node, { notes: [] })
     else if (p.kind === 'element') this.element(p.node)
   }
-}
-
-/** Slots of one message: simple names keep their last name (`{seats}`), anything else is numbered. */
-class Slots {
-  private names = new Map<string, string>()
-  private n = 0
-  get size(): number {
-    return this.names.size
-  }
-  add(expr: Node, code: string): string {
-    let e = unwrap(expr)
-    while (e.type === 'ChainExpression') e = unwrap(e.expression as Node)
-    let name: string | undefined
-    if (e.type === 'Identifier') name = e.name as string
-    else if (e.type === 'MemberExpression' && !e.computed)
-      name = (e.property as Node).name as string
-    if (name && (!this.names.has(name) || this.names.get(name) === code)) {
-      this.names.set(name, code)
-      return name
-    }
-    const key = String(this.n++)
-    this.names.set(key, code)
-    return key
-  }
-  /** `, { name: code, … }`, or nothing. */
-  object(): string {
-    if (this.names.size === 0) return ''
-    return `, { ${[...this.names].map(([k, v]) => `${/^\d/.test(k) ? k : k}: ${v}`).join(', ')} }`
-  }
-}
-
-/** The heuristic for script strings (`i18n.scripts`, RFC 0007 §2). */
-function heuristic(node: Node): boolean {
-  if (node.type !== 'Literal' || typeof node.value !== 'string') return false
-  const s = node.value
-  if (!LETTER.test(s)) return false
-  if (!(/\p{L}.*\s|\s.*\p{L}/u.test(s.trim()) || /^\p{Lu}/u.test(s))) return false
-  if (NOT_TEXT.test(s)) return false
-  // Identifiers, CSS, selectors, MIME types, date formats.
-  if (/^[\w$-]+$/.test(s) && !/^\p{Lu}\p{Ll}+$/u.test(s)) return false
-  if (/^[.#[][\w-]|[{};]|^[\w-]+\/[\w.+-]+$|^(YYYY|yyyy|MM|DD|dd|HH|hh|mm|ss)\b/.test(s))
-    return false
-  return true
 }
 
 /** Finds the messages of a module and, with `options.id`, compiles them to lookups. */
@@ -1135,53 +778,4 @@ export function localize(
     ? `${l.result()}\nimport { ${names.join(', ')} } from ${runtime};\n`
     : l.result()
   return { code, messages: l.messages, ...data }
-}
-
-/** `export const head = { title, description, meta }` (or a function returning one): its text. */
-function headExport(stmt: Node, l: Localizer): boolean {
-  if (stmt.type !== 'ExportNamedDeclaration') return false
-  const decl = stmt.declaration as Node | null
-  let body: Node | undefined
-  if (decl?.type === 'FunctionDeclaration' && (decl.id as Node | null)?.name === 'head') body = decl
-  if (decl?.type === 'VariableDeclaration')
-    for (const v of decl.declarations as Node[])
-      if ((v.id as Node).name === 'head' && v.init) body = v.init as Node
-  if (!body) return false
-  const objects: Node[] = []
-  const find = (n: Node): void => {
-    if (n.type === 'ObjectExpression') objects.push(n)
-    for (const key in n) {
-      if (key === 'parent') continue
-      const v = n[key]
-      if (Array.isArray(v)) for (const item of v) isNode(item) && find(item)
-      else if (isNode(v)) find(v)
-    }
-  }
-  find(body)
-  const text = (v: Node | undefined): v is Node =>
-    !!v &&
-    v.type === 'Literal' &&
-    typeof v.value === 'string' &&
-    LETTER.test(v.value) &&
-    !NOT_TEXT.test(v.value)
-  for (const o of objects) {
-    const props = new Map<string, Node>()
-    for (const p of o.properties as Node[]) {
-      const k = (p.key as Node | undefined)?.name ?? (p.key as Node | undefined)?.value
-      if (typeof k === 'string' && p.value) props.set(k, unwrap(p.value as Node))
-    }
-    for (const key of ['title', 'description']) {
-      const v = props.get(key)
-      if (text(v))
-        l.add(escapeMessage(v.value as string), v.start, l.leading(v.start), { head: true })
-    }
-    const name = props.get('name') ?? props.get('property')
-    const content = props.get('content')
-    if (name?.type === 'Literal' && META_NAME.test(String(name.value)) && text(content))
-      l.add(escapeMessage(content.value as string), content.start, l.leading(content.start), {
-        head: true,
-      })
-    // Nested objects (`meta: [{ … }]`) were found by `find` too.
-  }
-  return true
 }

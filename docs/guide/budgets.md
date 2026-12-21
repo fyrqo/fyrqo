@@ -76,3 +76,31 @@ The Fyrqo repository checks its own bundles on every pull request (`bun run size
 | Typed client with `credentials()` | {{size:client-auth}} | {{budget:client-auth}} |
 
 These numbers are measured when this site is built, by the same script.
+
+## Per-page limits
+
+Use `budgets.pageJs` to cap reachable JavaScript on each page, including conditional and
+dynamic imports. The site-wide limits still apply. In `budgets.routes` use the exact route
+pattern printed by the build. A page can override the per-page limit and set a CSS limit for
+the shared and local styles it loads.
+
+```ts
+export default defineConfig({
+  budgets: {
+    clientJs: 180,
+    pageJs: 75,
+    routes: {
+      '/': { initial: 12, deferred: 18, interaction: 24, dynamic: 20, css: 12 },
+      '/articles/[slug]': { pageJs: 48 },
+    },
+  },
+})
+```
+
+All values are Brotli KiB. Phase limits use the generated HTML of **each** prerendered variant.
+They count immediate and load scripts as `initial`, idle and visible as `deferred`, interaction
+roots as `interaction`, and later import edges as `dynamic`. A shared chunk counts at its first
+phase. These are local bundle costs. They exclude external scripts, HTML and inline code.
+If a pattern is absent or a phase has no generated HTML to measure, the build fails with the
+route name. For request-only pages use `pageJs` and `css`. A summary build can enforce the same
+limits without writing a detailed report.

@@ -13,6 +13,7 @@ import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { tauriIcons } from './icons.ts'
 import { LoadingReport } from './loading-report.ts'
 import { generatePreviews } from './og.ts'
+import { checkPageBudgets } from './page-budgets.ts'
 import { prerenderPages } from './prerender.ts'
 import { checkRenderOptions, storeObjectNote } from './render-options.ts'
 import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
@@ -61,7 +62,7 @@ async function compile(
   // \`portable: true\` (the default): the app must stay translatable to the Rust runtime.
   const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null
   if (problem) throw new Error(problem)
-  const loading = mode === 'files' ? new LoadingReport() : undefined
+  const loading = mode === 'files' || config.budgets.routes ? new LoadingReport() : undefined
   const result = await build(config, { progress, ...(loading ? { loading } : {}) })
   return { result, loading }
 }
@@ -167,10 +168,8 @@ export async function buildApp(
     log,
   })
   report.finish()
-  if (loading) {
-    loading.write(config.workDir, config.sourcemap)
-    log(`loading details · ${relative(root, join(config.workDir, 'loading.json'))}`)
-  }
+  checkPageBudgets(config.budgets, result.routeSizes, loading)
+  if (mode === 'files') writeReport(config, loading, log)
   if (config.sbom || options.sbom) {
     const file = join(config.outDir, SBOM_FILE)
     const client = writeAppSbom({
@@ -224,4 +223,15 @@ export async function buildServices(
       )
       await buildApp(config, options)
     }
+}
+
+function writeReport(
+  config: ResolvedConfig,
+  loading: LoadingReport | undefined,
+  log: (m: string) => void,
+) {
+  if (loading) {
+    loading.write(config.workDir, config.sourcemap)
+    log(`loading details · ${relative(config.root, join(config.workDir, 'loading.json'))}`)
+  }
 }

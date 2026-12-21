@@ -209,7 +209,7 @@ export function buildReport(
     if (seed) seeds++
     else files++
     bytes += size
-    if (!detailed) return
+    if (!detailed && !loading) return
     const kind = page ? 'HTML' : 'API GET'
     const refs =
       page && typeof body !== 'number'
@@ -220,7 +220,8 @@ export function buildReport(
             !!loading,
           )
         : undefined
-    row(seed ? 'cache' : 'static', kind, path, size, refs?.count, page ? pattern : undefined)
+    if (detailed)
+      row(seed ? 'cache' : 'static', kind, path, size, refs?.count, page ? pattern : undefined)
     if (loading && refs) {
       const line = loading.document(
         label(path),
@@ -230,12 +231,12 @@ export function buildReport(
         refs.images,
         refs.preload,
       )
-      log(`    ${line}`)
+      if (mode === 'files') log(`    ${line}`)
     }
   }
   return {
     rendered,
-    detail: detailed,
+    detail: detailed || !!loading,
     routes(
       routes: readonly RouteDef[],
       rules: readonly RulesByPath[] | undefined,

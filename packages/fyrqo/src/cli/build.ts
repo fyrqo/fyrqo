@@ -1,24 +1,9 @@
-import {
-  copyFileSync,
-  cpSync,
-  existsSync,
-  linkSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import type { BuildArtifact, BuildConfig, BuildMetafile, BunPlugin } from 'bun'
+import type { BuildConfig, BuildMetafile, BunPlugin } from 'bun'
 import type { DevTransforms } from '#compiler'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
-import {
-  API_SECURITY_CHECK,
-  CACHE_IMMUTABLE,
-  ISLAND_LIFECYCLE,
-  SOURCEMAP_DIR,
-} from '#config/defaults'
+import { API_SECURITY_CHECK, CACHE_IMMUTABLE, SOURCEMAP_DIR } from '#config/defaults'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { SERVICE_DOCUMENT_FILE } from '#config/defaults-services'
 import { writeIfChanged } from '#config/fs'
@@ -54,6 +39,7 @@ import { apiDocsPages } from './api-docs-pages.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from './boundary.ts'
 import { serverEntryBuiltins } from './builtins.ts'
+import { hideMaps, integrityOf, islandLoader, reuseFiles } from './client-build.ts'
 import { syncClients } from './clients.ts'
 import { compressedSizes } from './compressed-size.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
@@ -71,6 +57,8 @@ import { buildStyles, type Styles, type StylesInput } from './css-build.ts'
 import { cssOrder, cssSources, importGraph, planCss } from './css-split.ts'
 import { affectedPages, type DevModules } from './dev-modules.ts'
 import type { DevPackages } from './dev-packages.ts'
+import { writeElementTypes } from './element-types.ts'
+import { elementEntries } from './elements.ts'
 import {
   assertPublicEnv,
   type BuildEnv,
@@ -619,61 +607,13 @@ async function registered(entry: string) {
   return { preferences, reflected }
 }
 
-/**
- * The island loader with the app's timing (`app.islands`): the loader reads its three values from the defaults,
- * and here that import resolves to the defaults with the app's values over them. The values are written into the
- * loader as literals, so an option costs no bytes and no lookup in the browser.
- */
-function loaderTiming(islands: NonNullable<ResolvedConfig['app']['islands']>): BunPlugin {
-  const defaults = Bun.resolveSync('#config/defaults', here)
-  const values = {
-    ISLAND_VISIBLE_MARGIN: islands.visibleMargin,
-    ISLAND_IDLE_TIMEOUT: islands.idleTimeout,
-    ISLAND_IDLE_FALLBACK: islands.idleFallback,
-  }
-  const set = Object.entries(values).filter(([, value]) => value !== undefined)
-  return {
-    name: 'fyrqo:loader-timing',
-    setup(build) {
-      if (set.length === 0) return
-      build.onResolve({ filter: /^#config\/defaults$/ }, () => ({
-        path: 'loader-timing',
-        namespace: 'fyrqo',
-      }))
-      // A module's own export wins over the same name from `export *`.
-      build.onLoad({ filter: /^loader-timing$/, namespace: 'fyrqo' }, () => ({
-        contents: [
-          `export * from ${JSON.stringify(defaults)}`,
-          ...set.map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}`),
-        ].join('\n'),
-        loader: 'js',
-      }))
-    },
-  }
-}
-
-async function islandLoader(config: ResolvedConfig): Promise<string> {
-  const loaderBuild = await Bun.build({
-    entrypoints: [Bun.resolveSync('#dom/loader', here)],
-    target: 'browser',
-    format: 'esm',
-    minify: true,
-    plugins: [loaderTiming(config.app.islands ?? {})],
-    define: {
-      __FYRQO_ISLAND_LIFECYCLE__: String(config.app.islands?.lifecycle ?? ISLAND_LIFECYCLE),
-    },
-    throw: false,
-  })
-  if (!loaderBuild.success) fail('Loader build', loaderBuild.logs)
-  return (await loaderBuild.outputs[0]?.text())?.trim() ?? ''
-}
-
 /** Builds server and client bundles into `outDir/server` and `outDir/client`. */
 export async function build(
   config: ResolvedConfig,
   options: BuildOptions = {},
 ): Promise<BuildResult> {
   assertSources(config.root, config.srcDir, config.typescript, config.workDir)
+  writeElementTypes(config)
   writeAppTypes(
     config.workDir,
     {
@@ -862,6 +802,9 @@ export async function build(
     apiOnly ? [] : discovered.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   )
 
+  const cssGraph = importGraph(server.metafile, process.cwd())
+  const sources = cssSources(routeScan, config.routesDir)
+  const elements = apiOnly ? undefined : elementEntries(config, cssGraph, sources, islands)
   options.progress?.('bundling browser modules')
   // 2. Client islands: one entry per island module, shared chunks split out.
   const manifestIslands: Record<string, string> = {}
@@ -906,7 +849,7 @@ export async function build(
     /** Variables only the server has, read by modules of the browser build. */
     const serverEnv = new Map<string, string[]>()
     const client = await Bun.build({
-      entrypoints: [...islands.values(), ...(router ? [router.entry] : [])],
+      entrypoints: [...new Set(islands.values()), ...(router ? [router.entry] : [])],
       root: config.root,
       outdir: clientDir,
       // The compiler substitutes only the explicit public values.
@@ -938,6 +881,7 @@ export async function build(
         __FYRQO_CSS_SPLIT__: String(config.css.split && !dev),
       },
       plugins: [
+        ...(elements ? [elements] : []),
         frameworkResolver(config.root, router),
         images.plugin(),
         rustClientGuard(),
@@ -1062,8 +1006,6 @@ export async function build(
   // In import order, the same on every build (not as the bundler happened to load the files).
   const appCss = join(config.srcDir, 'app.css')
   const first = existsSync(appCss) ? [appCss] : []
-  const cssGraph = importGraph(server.metafile, process.cwd())
-  const sources = cssSources(routeScan, config.routesDir)
   const allCss = apiOnly ? [] : cssOrder(cssGraph, sources, first, cssFiles)
   let styles: Styles
   try {
@@ -1204,6 +1146,7 @@ export async function build(
   // 8. Translation and reader preferences: what both runtimes render them with.
   const baseOptions = {
     ...config.app,
+    ...(apiOnly && !config.app.routes ? { routes: {} } : {}),
     ...(head ? { head } : {}),
     images: imageOptions,
     dev,
@@ -1471,37 +1414,6 @@ export function ensureDir(file: string): void {
   mkdirSync(dirname(file), { recursive: true })
 }
 
-/** Moves the browser build's source maps out of what is served (`sourcemap: 'hidden'`), keeping their paths. */
-function hideMaps(outputs: readonly BuildArtifact[], from: string, to: string): void {
-  for (const { path } of outputs) {
-    if (!path.endsWith('.map')) continue
-    const target = join(to, relative(from, path))
-    mkdirSync(dirname(target), { recursive: true })
-    renameSync(path, target)
-  }
-}
-
-/** `sha384-…` of every JS and CSS file under `clientDir`, by URL, and the import map that checks modules. */
-function integrityOf(
-  clientDir: string,
-  assetsPrefix: string,
-): Pick<ClientManifest, 'integrity' | 'importMap'> {
-  const integrity: Record<string, string> = {}
-  const files = [...new Bun.Glob('**/*.{js,css}').scanSync({ cwd: clientDir })].sort()
-  for (const file of files) {
-    const url = `/${file.split('\\').join('/')}`
-    if (!url.startsWith(assetsPrefix)) continue
-    const digest = new Bun.CryptoHasher('sha384')
-      .update(readFileSync(join(clientDir, file)))
-      .digest('base64')
-    integrity[url] = `sha384-${digest}`
-  }
-  const modules = Object.fromEntries(
-    Object.entries(integrity).filter(([url]) => url.endsWith('.js')),
-  )
-  return { integrity, importMap: JSON.stringify({ integrity: modules }) }
-}
-
 /** What the route lists left out, and the patterns that reach no route (a typo serves everything or nothing). */
 function reportLists(lists: RouteLists | undefined, scan: ScanResult, service?: string): void {
   if (!lists) return
@@ -1512,29 +1424,6 @@ function reportLists(lists: RouteLists | undefined, scan: ScanResult, service?: 
     console.log(
       `  ${service ? `${service}: ` : ''}routes: ${scan.routes.length} served, ${scan.left.length} left out (${describeLists(lists)})`,
     )
-}
-
-/** Immutable outputs can share storage unless a plugin can later overwrite them. */
-function reuseFiles(files: string[], from: string, to: string, shared: boolean): void {
-  const created = new Set<string>()
-  for (const file of files) {
-    const source = join(from, file)
-    const target = join(to, file)
-    const dir = dirname(target)
-    if (!created.has(dir)) {
-      mkdirSync(dir, { recursive: true })
-      created.add(dir)
-    }
-    if (shared) {
-      try {
-        linkSync(source, target)
-        continue
-      } catch {
-        // Some volumes and network shares do not support hard links.
-      }
-    }
-    copyFileSync(source, target)
-  }
 }
 
 /** Stage changed styles outside the served tree until they pass the same leak check as a full build. */
