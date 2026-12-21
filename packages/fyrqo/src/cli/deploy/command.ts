@@ -107,6 +107,9 @@ function restore(plan: Plan, record: ReturnType<typeof readStatus>): Journal {
   return {
     change: { ...change, id: c.id, digest: c.digest },
     steps: record.steps,
+    ...(record.pending && record.steps.some((s) => s.phase === 'drain')
+      ? { pending: record.pending }
+      : {}),
     status: 'pending',
   }
 }
@@ -215,7 +218,7 @@ async function execute(
     }
     await switchRelease(
       journal,
-      managedRuntime(dir, withPeers(dir, hostDriver(dir, plan), journal)),
+      managedRuntime(dir, withPeers(dir, hostDriver(dir, plan), journal, save)),
       save,
       op === 'recover',
     )

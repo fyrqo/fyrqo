@@ -77,8 +77,8 @@ export function hostDriver(dir: string, plan: Plan): Control {
     if (plan.proxy) {
       if (phase === 'route' || phase === 'promote' || phase === 'activate' || phase === 'abort') {
         const route = await proxyRequest(dir, plan, phase === 'promote' ? change : undefined)
-        const promoted = checkRoute(route, change)
         if (phase === 'route') return route
+        const promoted = checkRoute(route, change)
         if (promoted !== (phase !== 'abort')) throw new Error('Unexpected proxy owner')
         if (phase === 'promote') return route
       }

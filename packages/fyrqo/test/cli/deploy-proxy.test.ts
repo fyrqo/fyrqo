@@ -215,7 +215,11 @@ function applicationPeers(dir: string, events: string[]) {
       },
     }),
   })
-  return { data: () => staged, stop: () => Promise.all([blue.stop(true), green.stop(true)]) }
+  return {
+    stopSource: () => blue.stop(true),
+    data: () => staged,
+    stop: () => Promise.all([blue.stop(true), green.stop(true)]),
+  }
 }
 
 test('apps transfer their own data directly, confirm the live switch and report pending transfers before stop', async () => {
@@ -258,7 +262,11 @@ test('apps transfer their own data directly, confirm the live switch and report 
     expect(await request()).toBe('blue')
     const samples: string[] = []
     await Promise.all([
-      switchRelease(journal, withPeers(dir, control, journal), () => {}),
+      switchRelease(
+        journal,
+        withPeers(dir, control, journal, () => {}),
+        () => {},
+      ),
       (async () => {
         for (let i = 0; i < 24; i++) samples.push(await request())
       })(),
@@ -283,6 +291,58 @@ test('apps transfer their own data directly, confirm the live switch and report 
     expect(journal.pending).toEqual({ requests: 0, jobs: 0, transfers: 0 })
     expect(peers.data()).toBe('snapshot delta')
     expect(JSON.stringify(journal)).not.toContain('snapshot')
+  } finally {
+    await peers.stop()
+    await stop()
+  }
+})
+
+test('recovery after a lost drain reply can finish after the source has shut down', async () => {
+  const { change, plan, dir, stop } = await setup()
+  const events: string[] = []
+  const peers = applicationPeers(dir, events)
+  const journal: Journal = { change, status: 'pending', steps: [] }
+  const traffic = hostDriver(dir, plan)
+  let drains = 0
+  const control: Control = async (phase, c) => {
+    if (phase === 'route' || phase === 'promote') return traffic(phase, c)
+    if (phase === 'drain') {
+      if (++drains === 1) {
+        await peers.stopSource()
+        throw new Error('operator reply lost')
+      }
+      return { idle: true }
+    }
+    return {
+      revision: c.revision,
+      digest: 'sha256:' + 'b'.repeat(64),
+      standby: true,
+      compatible: true,
+      provenance: true,
+      capacity: true,
+      ready: true,
+      backend: true,
+      workers: true,
+      generation: c.generation,
+      fenced: true,
+      owner: c.to,
+      healthy: true,
+    }
+  }
+  try {
+    const saved: Journal[] = []
+    const save = (j: Journal) => {
+      saved.push(structuredClone(j))
+    }
+    const run = withPeers(dir, control, journal, save)
+    await expect(switchRelease(journal, run, save)).rejects.toThrow('operator reply lost')
+    expect(journal.status).toBe('incomplete')
+    const checkpoint = saved.find((j) => j.pending?.transfers === 0 && j.status === 'pending')
+    if (!checkpoint) throw new Error('Missing durable peer drain acknowledgement')
+    await switchRelease(checkpoint, withPeers(dir, control, checkpoint, save), save, true)
+    expect(checkpoint.status).toBe('live')
+    expect(drains).toBe(2)
+    expect(events.filter((event) => event === 'blue retire')).toHaveLength(1)
   } finally {
     await peers.stop()
     await stop()

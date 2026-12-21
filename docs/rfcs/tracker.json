@@ -67,6 +67,9 @@
     },
     "0033": {
       "adds": "Share layout styles across pages with different CSS while preserving import order"
+    },
+    "0034": {
+      "adds": "Resolve service settings independently, set per-app resource limits and coordinate blue-green deployments with a built-in proxy and application state transfer"
     }
   },
   "features": [
@@ -817,7 +820,7 @@
     {
       "rfc": "0027",
       "id": "custom-elements",
-      "feature": "custom elements support (RFC draft)",
+      "feature": "Discover custom elements on each page, load their definitions and generate JSX types",
       "status": "todo"
     },
     {
@@ -1055,6 +1058,38 @@
       "status": "done",
       "commit": "080115af",
       "date": "2026-12-19"
+    },
+    {
+      "rfc": "0034",
+      "id": "service-inheritance",
+      "feature": "Resolve nested overrides and selected defaults, plugins and bindings for each named service",
+      "status": "done",
+      "commit": "ae7eb2ee",
+      "date": "2026-12-22"
+    },
+    {
+      "rfc": "0034",
+      "id": "service-resources",
+      "feature": "Inspect effective CPU and memory budgets and apply supported resource limits",
+      "status": "done",
+      "commit": "ae7eb2ee",
+      "date": "2026-12-22"
+    },
+    {
+      "rfc": "0034",
+      "id": "blue-green",
+      "feature": "Switch new TCP connections, verify ownership and recover interrupted deployments",
+      "status": "done",
+      "commit": "ae7eb2ee",
+      "date": "2026-12-22"
+    },
+    {
+      "rfc": "0034",
+      "id": "deployment-peers",
+      "feature": "Transfer bounded checkpoints between application peers and wait for pending work before shutdown",
+      "status": "done",
+      "commit": "ae7eb2ee",
+      "date": "2026-12-22"
     }
   ]
 }

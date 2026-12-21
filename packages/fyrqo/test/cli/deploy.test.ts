@@ -28,7 +28,11 @@ async function rollout() {
     history.push(action)
     switch (action) {
       case 'route':
-        return { slot }
+        return {
+          slot,
+          generation: slot === c.from ? c.generation - 1 : c.generation,
+          revision: slot === c.from ? c.previous : c.revision,
+        }
       case 'check':
         return {
           revision: c.revision,
@@ -100,6 +104,24 @@ test('reject stale evidence and incomplete state before promotion', async () => 
   }
 })
 
+test('a stale operator route cannot authorize an activation or an abort', async () => {
+  for (const field of ['revision', 'generation']) {
+    const { journal, driver, history } = await rollout()
+    const stale: Control = async (action, change) => {
+      const reply = await driver(action, change)
+      if (action === 'route' && reply.slot === change.to)
+        return { ...reply, [field]: field === 'revision' ? change.previous : change.generation - 1 }
+      return reply
+    }
+    await expect(switchRelease(journal, stale, () => {})).rejects.toThrow('generation or revision')
+    expect(history).not.toContain('activate')
+    expect(history).not.toContain('abort')
+    expect(journal.status).toBe('incomplete')
+    await switchRelease(journal, driver, () => {}, true)
+    expect(journal.status).toBe('live')
+  }
+})
+
 test('a lost switch reply never kills the new owner, recovery finishes the same generation', async () => {
   const { journal, history, driver } = await rollout()
   const lost: Control = async (a, c) => {
@@ -120,7 +142,13 @@ test('recovery never guesses ownership after an unexpected route change', async 
   const routeOnly =
     (slot: string): Control =>
     async (a, c) =>
-      a === 'route' ? { slot } : driver(a, c)
+      a === 'route'
+        ? {
+            slot,
+            generation: slot === c.from ? c.generation - 1 : c.generation,
+            revision: slot === c.from ? c.previous : c.revision,
+          }
+        : driver(a, c)
   await expect(switchRelease(journal, routeOnly('green'), () => {}, true)).rejects.toThrow(
     'Unexpected live',
   )
@@ -157,9 +185,9 @@ test('deployment CLI locks and records one service, inspects and rolls back a ve
    writeFileSync('state',JSON.stringify(active))
  }
  console.log(JSON.stringify({ok:true,service:c.service,id:c.id,version:1,...active,
-  revision:action==='inspect'?active.revision:c.revision,provenance:true,capacity:true,compatible:true,standby:true,
+  revision:['inspect','route'].includes(action)?active.revision:c.revision,provenance:true,capacity:true,compatible:true,standby:true,
   digest:'sha256:'+'d'.repeat(64),nonce:c.id,isolation:c.isolation,verified:true,ready:true,workers:true,backend:true,
-  generation:action==='inspect'?active.generation:c.generation,fenced:true,sequence:42,validated:true,durable:true,
+  generation:['inspect','route'].includes(action)?active.generation:c.generation,fenced:true,sequence:42,validated:true,durable:true,
   owner:c.to,healthy:true,idle:true}))
  `,
   )

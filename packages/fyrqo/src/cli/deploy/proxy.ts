@@ -38,7 +38,7 @@ interface Route {
   generation: number
 }
 
-function parseRoute(value: unknown): Route {
+export function parseRoute(value: unknown): Route {
   if (
     !isRecord(value) ||
     (value.slot !== 'blue' && value.slot !== 'green') ||

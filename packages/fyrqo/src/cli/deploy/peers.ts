@@ -3,7 +3,14 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isRecord } from '#config/guards'
 import type { DeploymentEvent } from '#server'
-import { type Change, type Control, type Journal, remainingDrain, type Slot } from './engine.ts'
+import {
+  type Change,
+  type Control,
+  type Journal,
+  type RecordStep,
+  remainingDrain,
+  type Slot,
+} from './engine.ts'
 
 type Phase = DeploymentEvent['phase']
 
@@ -93,8 +100,15 @@ async function drained(dir: string, c: Change, journal: Journal) {
 }
 
 /** Notify app-owned peers without relaying their contents or changing the operator's fencing authority. */
-export function withPeers(dir: string, control: Control, journal: Journal): Control {
+export function withPeers(
+  dir: string,
+  control: Control,
+  journal: Journal,
+  save: RecordStep,
+): Control {
   if (!journal.change.peers) return control
+  // An operator may already have stopped a fully drained source before its reply was lost.
+  const retired = () => journal.pending && Object.values(journal.pending).every((n) => n === 0)
   return async (action, c) => {
     const send = (slot: Slot, phase: Phase) => notify(dir, c, slot, phase)
     switch (action) {
@@ -127,10 +141,13 @@ export function withPeers(dir: string, control: Control, journal: Journal): Cont
         return active
       }
       case 'retire':
-        return send(c.from, 'retire')
+        return retired() ? {} : send(c.from, 'retire')
       case 'drain': {
         const started = performance.now()
-        await drained(dir, c, journal)
+        if (!retired()) {
+          await drained(dir, c, journal)
+          save(journal)
+        }
         return control(action, remainingDrain(c, started))
       }
       case 'abort': {

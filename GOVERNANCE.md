@@ -10,7 +10,9 @@
 ## Decisions
 
 - Day-to-day: lazy consensus on PRs (one maintainer approval; two for `core`, `compiler` and `dom`).
-- Public APIs and defaults: an RFC with a 7-day final comment period, accepted by the core team.
+- The core team decides public APIs and defaults after a 7-day RFC comment period. During 0.x,
+  when the founder explicitly commissions and approves a change, the RFC records that decision
+  and its scope directly. New proposals outside that decision follow the normal review process.
 - Disagreements are escalated to the core team. If consensus fails, the core team votes by simple majority, and the lead breaks ties.
 
 ## Stability promise

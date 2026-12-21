@@ -4,7 +4,7 @@ import * as d from '#config/all-defaults'
 import type { ResolvedConfig } from '../config.ts'
 import { jobFiles } from '../jobs-build.ts'
 import type { Deployment, Resources } from '../resource-options.ts'
-import { proxyOptions } from './proxy.ts'
+import { checkRoute, parseRoute, proxyOptions } from './proxy.ts'
 
 export type Slot = 'blue' | 'green'
 const actions = [
@@ -230,9 +230,8 @@ export async function switchRelease(
     return driver(step, change)
   }
   const route = async () => {
-    const reply = await driver('route', change)
-    if (reply.slot !== change.from && reply.slot !== change.to)
-      throw new Error('Uncertain routing state')
+    const reply = parseRoute(await driver('route', change))
+    checkRoute(reply, change)
     return reply.slot
   }
   const attempted = (step: Action) => journal.steps.some((s) => s.phase === step)

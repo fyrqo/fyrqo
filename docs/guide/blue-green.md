@@ -107,7 +107,7 @@ the service identity, prevent stale generations, and make retries of an id and p
 | `sync` | For transfer mode, stream the snapshot directly between authenticated peers |
 | `freeze` | Pause old owners and finish outstanding mutations. Return `fenced: true`, the new `generation` and the last `sequence` for transfer mode |
 | `seal` | For transfer mode, apply final changes and acknowledge matching `sequence`, `validated: true` and `durable: true` |
-| `route`, `promote` | Return the actual `slot` and switch traffic with a generation check respectively |
+| `route`, `promote` | Report the actual `slot`, `generation` and `revision` for `route`. Switch traffic with a generation check for `promote` |
 | `activate` | Grant only the new instance write ownership. Report `owner` and `generation` |
 | `verify`, `drain` | Verify live `revision` and `healthy`, then wait for requests, jobs and streams to finish and report `idle` |
 | `abort` | Restore the old owner after a confirmed pre-switch failure. Report `staged` when the candidate should stop |
@@ -206,6 +206,11 @@ deduplicate by id, generation and phase. Repeated drain requests report current 
 | `retire` | Source. Stop accepting new work, retire persistent connections and finish pending requests and transfers. |
 | `drain` | Source. Return `pending: { requests, jobs, transfers }` with nonnegative integer counts. All three must reach zero before checking proxy connections and operator idleness. |
 | `abort` | Source after a failed preparation and confirmed restoration by the operator. Resume normal processing. |
+
+The source must keep refusing new work once it reports zero pending requests, jobs and transfers.
+The controller saves this acknowledgement before allowing the operator to stop the old app.
+After an interruption, `deploy recover` checks the actual release and generation, verifies ownership
+and health, and repeats the proxy and operator checks even if the drained app is already offline.
 
 With peers enabled, the app supplies snapshot and delta acknowledgements in place of operator
 `sync` and `seal`. The operator still enforces fencing and activation. For uninterrupted writes
