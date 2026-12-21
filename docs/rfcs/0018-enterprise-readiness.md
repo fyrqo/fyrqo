@@ -283,4 +283,4 @@ Each part lands in TS and Rust, with docs, tests and changesets, and within RFC 
 ## Decided
 
 - **Sessions** default to the encrypted cookie. A store is opt-in.
-- **A third-party security audit** is decided at 1.0 by the maintainer. Nothing is planned before then.
+- **Security checks** run throughout development. See the [security guide](../guide/security.md) for the checks and release evidence.

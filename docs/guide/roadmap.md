@@ -1,6 +1,6 @@
 ---
 title: Roadmap
-description: Where Fyrqo is going, from hosting and DX to PWAs, browser extensions, desktop and mobile apps.
+description: Track shipped features, server runtime plans, hosting improvements and the milestones for 1.0.
 section: Project
 order: 1
 ---
@@ -312,16 +312,7 @@ Keep using Tauri for desktop, Android and iOS. See [runtime selection](/docs/ser
 - State-preserving HMR and source-mapped stacks in dev
 - A Vite plugin for Node-only toolchains
 
-## App targets
-
-- **Browser extensions**: MV3 popup, options, side panel, content scripts; Chrome, Edge, Firefox, Safari
-- **Tauri**: desktop builds in CI, and Android and iOS builds
-
-PWAs shipped in 0.3, and desktop and mobile apps (Tauri 2) in 0.1; see [PWA](/docs/pwa) and [Apps](/docs/apps).
-
 ## 1.0
 
-- A VS Code extension and a devtools panel for signals and stores
 - Reproducible public benchmarks, written by CI (RFC 0017)
-- A third-party security audit
 - The stability policy: 18 months of LTS per major version, with security fixes (RFC 0018)
