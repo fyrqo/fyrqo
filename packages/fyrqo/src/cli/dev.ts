@@ -2,6 +2,7 @@ import { existsSync, type FSWatcher, realpathSync, rmSync, watch } from 'node:fs
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DevTransforms } from '#compiler'
 import { DEV_BATCH_MS, DEV_PATH_PREFIX, PROFILE_TOKEN_ENV } from '#config/defaults'
+import { isRecord } from '#config/guards'
 import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
 import { isUpgraded, profileOf, profileResponse, serveStatic } from '#serve'
@@ -17,6 +18,7 @@ import { findCrates } from './crates.ts'
 import { type DevChange, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
 import { DevModules } from './dev-modules.ts'
 import { DevPackages } from './dev-packages.ts'
+import { bindingsFor } from './env.ts'
 import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
 import { buildAddon, checkPortable } from './rust.ts'
@@ -202,6 +204,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const say = options.label ? `${options.label}: ` : ''
   const load = (): Promise<ResolvedConfig> => loadConfig(root, 'dev', overrides, options.service)
   let config: ResolvedConfig = await load()
+  let bindings = bindingsFor(config.env, process.env)
   // Kept across rebuilds: it encodes the files under `/_fyrqo/img/` (`img/` in `assetsPrefix`) when they are first requested.
   let images = new ImagePipeline(config.images, config.publicDir)
   let handler: Handler | null = null
@@ -240,6 +243,12 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   // The adapter's platform (Cloudflare: local KV, D1, R2… through wrangler). One per dev server,
   // kept across rebuilds; replaced when its config file changes, the old one disposed after the swap.
   let platform: DevPlatform | undefined
+  const servicePlatform = () => {
+    const env = platform?.platform?.env
+    return config.service
+      ? { ...platform?.platform, env: { ...bindings, ...(isRecord(env) ? env : {}) } }
+      : platform?.platform
+  }
   const platformFiles = new Set<string>()
   let stopped = false
   const watchedDirs = new Map<string, FSWatcher>()
@@ -377,18 +386,20 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       const invalid = rustError ?? (await checkPortable(config, process.env, true))
       if (invalid) throw new Error(invalid)
       const next = createApp(result.devStyles.manifest, result.devStyles.options)
+      const current = bindingsFor(config.env, process.env)
       // `onStop` of the last build's plugins and hooks, then `onStart` of this one's (RFC 0031 §5): one copy runs.
       await handler?.stop?.()
       try {
-        await next.start?.(process.env)
+        await next.start?.(config.service ? current : process.env)
       } catch (error) {
-        await handler?.start?.(process.env)
+        await handler?.start?.(config.service ? bindings : process.env)
         throw error
       }
       // Jobs (`src/jobs`): this build's runner takes over from the last one's (a memory queue starts empty).
       await jobsRunner?.stop(0)
       await platformChain
-      jobsRunner = next.jobs?.start(platform?.platform ?? { env: {} })
+      bindings = current
+      jobsRunner = next.jobs?.start(servicePlatform() ?? { env: {} })
       // Commit the handler and its assets together. Keep one generation for pages already sent.
       const expired = retired
       retired = activeBuild
@@ -507,7 +518,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       await platformChain
       // Channels can upgrade to WebSocket in dev too.
       const response = await handler(request, {
-        ...platform?.platform,
+        ...servicePlatform(),
         upgradeWebSocket: bunUpgrader(srv),
       })
       return isUpgraded(response) ? undefined : response

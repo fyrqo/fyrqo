@@ -112,7 +112,56 @@ import { defineService } from 'fyrqo/server'
 export default defineService({ adapter: staticAdapter() })
 ```
 
-Each service's options are the app's (`fyrqo.config.ts`), its start file's over them, and its config entry's over both. Objects merge one level deep: `app: { head }` in a start file keeps the config's `app.lang`. `plugins` add up: root first, then the optional start file, then the named entry. At deploy time `--port`, `--host`, `--include`, `--exclude`, `PORT`, `HOST` and the other [server variables](/docs/deployment#where-it-listens) win, as for one app.
+## Inheritance and overrides
+
+The project supplies defaults. The optional start file overrides those defaults. The named block
+overrides both. Deployment variables and CLI flags have the last word on settings they support.
+Use `fyrqo config show web` or `fyrqo config diff web api --json` to inspect safe values.
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { compression, health } from 'fyrqo/plugins'
+
+export default defineConfig({
+  server: { limits: { bodyBytes: 1048576, requestTimeout: 10000 } },
+  plugins: [compression(), health()],
+  resources: { usage: '90%' },
+  services: {
+    web: {},
+    api: {
+      server: { limits: { requestTimeout: 30000 } },
+      resources: { workers: 2 },
+      excludePlugins: ['compression'],
+    },
+    jobs: { inherit: { plugins: false }, deploy: false },
+    standalone: { inherit: false },
+  },
+})
+```
+
+Here `api` still has the 1 MiB body limit and the 90% utilization target. Plain nested options inherit
+sibling fields. Lists replace the previous list, including `[]`. Adapters and driver implementations
+are complete values. Explicit `false` and zero count where their option supports them.
+Older versions replaced objects below the first level. Use `inherit: { server: false }`
+to discard the whole root server group before applying local values.
+
+Plugins normally run in project, start-file and named order. A later plugin with the same name
+replaces the earlier instance and runs in the later layer. Duplicates within a layer fail.
+Use `excludePlugins` to remove individual inherited plugins. Write a literal array for partial
+replacement so the compiler can omit unused imports. Use `inherit: { plugins: false }` to skip
+the entire project list. A local empty plugin list adds nothing.
+`inherit: false` keeps workspace paths, registry, source isolation and selection. It removes all
+inherited application settings, including application security plugins. Review the result before deploying.
+
+Named services declare every browser variable in `env.public`. The configured public prefix is
+also required. A single app without `services` keeps prefix-based discovery. Declare private names
+in `env.server`. The CLI checks `FYRQO_SERVICE_web__DATABASE_URL` before `DATABASE_URL` for the
+declared key in `web`. Use the exact service name. Bindings are scoped to the app. JavaScript that
+reads the operating system environment directly can still see process-wide variables. Isolate
+untrusted code in separate processes with separate credentials. A standalone adapter or native
+binary should receive its own environment from its host.
+
+See [resource controls and blue-green releases](/docs/blue-green) for per-app deployment options.
 
 Set `backend.crate` in a service entry file when only that service uses a native crate.
 `fyrqo sync` collects the service's Rust module declarations and public environment types for
@@ -263,6 +312,8 @@ A named app. Inherits the root options and can run directly from the shared sour
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `inherit?` | `false \| Partial<Record<Exclude<keyof FyrqoConfig, 'services' \| 'defaultService' \| 'srcDir' \| 'outDir' \| 'workDir' \| 'dev' \| 'types' \| 'isolation' \| 'port' \| 'portAttempts'>, false>>` | Use project options by default. Disable all inherited app settings or selected option groups. |
+| `excludePlugins?` | `readonly string[]` | Omit inherited plugins by name, before writing generated types and bundles. |
 | `entry?` | `string` | Optional start file, from the root. Its folder becomes the source directory. |
 | `i18n?` | `Partial<I18nConfig> \| false` | Override inherited localization settings or disable localization for this target. |
 | `port?` | `number` | The production server's port. `--port` and `PORT` win at deploy time. |
@@ -351,6 +402,7 @@ Where `start()` finds the service, and how it is deployed.
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `env?` | `Record<string, string>` | Server bindings for this instance only. |
 | `dist?` | `string` | The build output holding each service's folder (`dist`), from the working directory. Default `dist`. |
 | `argv?` | `readonly string[]` | Deploy-time flags (`--port`, `--host`, `--workers`, `--include`…): they win over the config. Default: none. |
 

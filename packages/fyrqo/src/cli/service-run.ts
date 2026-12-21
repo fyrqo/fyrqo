@@ -144,6 +144,7 @@ function writeRegistry(
     services.flatMap((s) => s.plugins),
     services.flatMap((s) => (s.service?.entry ? [s.service.entry] : [])),
     services.flatMap((s) => (s.service ? [s.service.name] : [])),
+    app.service?.pluginSelection,
   )
   writeEnvTypes(app.workDir, {
     ...app.env,

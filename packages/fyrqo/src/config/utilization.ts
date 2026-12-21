@@ -1,3 +1,16 @@
+/** Positive share of the effective allocation. */
+export function percentage(input: string): number {
+  if (!/^\d+(?:\.\d+)?%$/.test(input)) throw new Error('expected a percentage such as 90%')
+  const n = Number(input.slice(0, -1))
+  if (!(n > 0 && n <= 100)) throw new Error('percentage must be greater than 0 and at most 100')
+  return n / 100
+}
+
+export function reserveFor(value: string): number | undefined {
+  if (value === 'inherit') return undefined
+  return value === 'full' ? 0 : 1 - percentage(value)
+}
+
 /** Paths from a Linux v2 cgroup through every enclosing limit, even in a cgroup namespace. */
 export function cgroupPaths(membership: string | undefined): string[] {
   const own = membership

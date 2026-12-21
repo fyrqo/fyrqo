@@ -26,6 +26,29 @@ export interface ServiceConfig
     | 'routes'
     | 'i18n'
   > {
+  /** Use project options by default. Disable all inherited app settings or selected option groups. */
+  inherit?:
+    | false
+    | Partial<
+        Record<
+          Exclude<
+            keyof FyrqoConfig,
+            | 'services'
+            | 'defaultService'
+            | 'srcDir'
+            | 'outDir'
+            | 'workDir'
+            | 'dev'
+            | 'types'
+            | 'isolation'
+            | 'port'
+            | 'portAttempts'
+          >,
+          false
+        >
+      >
+  /** Omit inherited plugins by name, before writing generated types and bundles. */
+  excludePlugins?: readonly string[]
   /** Optional start file, from the root. Its folder becomes the source directory. */
   entry?: string
   /** Override inherited localization settings or disable localization for this target. */

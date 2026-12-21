@@ -7,18 +7,21 @@ import cluster from 'node:cluster'
 import { join } from 'node:path'
 import { START_PARENT_ENV } from '#config/defaults-services'
 import { loadConfig } from './config.ts'
+import { bindingsFor } from './env.ts'
+import { runLimited } from './resource-host.ts'
+import { resourceArgs } from './resource-options.ts'
 import { start, startBuild } from './run-build.ts'
 
 /** Flags that name one server's address: with several services they would collide, so each keeps its own. */
 const ONE_SERVER = new Set(['--port', '--strict-port'])
 
 /** The flags the server reads: the command's own, without the service names and the CLI's `--root <dir>`. */
-function serverFlags(argv: readonly string[], names: readonly string[]): string[] {
+function serverFlags(argv: readonly string[]): string[] {
   const out: string[] = []
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? ''
     if (a === '--root') i++
-    else if (!a.startsWith('--root=') && !names.includes(a)) out.push(a)
+    else if (!a.startsWith('--root=')) out.push(a)
   }
   return out
 }
@@ -44,7 +47,23 @@ export async function startCommand(
 ): Promise<void> {
   const config = await loadConfig(root, 'production')
   const services = Object.keys(config.services)
-  const flags = serverFlags(argv, names)
+  const flags = serverFlags(argv)
+  const selected = names.length ? names : services
+  let env: Record<string, string> = {}
+  if (selected.length <= 1) {
+    const name = selected[0]
+    const target = name ? await loadConfig(root, 'production', {}, name) : config
+    env = bindingsFor(target.env, process.env)
+    const resources = { ...target.resources, ...resourceArgs(flags, process.env, name) }
+    if (
+      !cluster.isWorker &&
+      (await runLimited(root, resources, ['start', ...selected, ...flags, '--root', root]))
+    )
+      return
+    if (resources.usage !== undefined) flags.push(`--usage=${resources.usage}`)
+    if (resources.workers !== undefined && !process.env.FYRQO_WORKERS)
+      flags.push(`--workers=${resources.workers}`)
+  }
   if (services.length === 0) {
     if (names.length > 0)
       throw new Error(`[fyrqo] No service "${names[0]}": the config has no \`services\`.`)
@@ -62,7 +81,7 @@ export async function startCommand(
   const wanted = names.length > 0 ? names : services
   const [only] = wanted
   if (wanted.length === 1 && only !== undefined) {
-    const running = await start(only, { dist: config.outDir, argv: flags })
+    const running = await start(only, { dist: config.outDir, argv: flags, env })
     // Each worker process (`server.workers`) runs this too: the line is said once.
     if (cluster.isWorker) return
     console.log(`\n  fyrqo start ${only} at ${running.url}\n`)
@@ -73,7 +92,7 @@ export async function startCommand(
   const shared: string[] = []
   for (let i = 0; i < flags.length; i++) {
     const f = flags[i] ?? ''
-    if (ONE_SERVER.has(f)) {
+    if (ONE_SERVER.has(f) || f.startsWith('--port=')) {
       console.warn(
         `  [fyrqo] ${f} names one server: each of ${wanted.join(', ')} keeps its own port`,
       )

@@ -1,4 +1,4 @@
-import { readEnv } from '#config'
+import { readEnv, reserveFor } from '#config'
 import {
   ENV_HOST,
   ENV_JOBS,
@@ -31,6 +31,7 @@ export interface Args {
   include?: string
   exclude?: string
   workers?: Workers
+  reserve?: number
   jobs?: JobsMode
 }
 
@@ -61,7 +62,11 @@ export function parseArgs(argv: readonly string[]): Args {
       throw new Error(
         '[fyrqo] --mode is gone: --include <paths> or --exclude <paths> narrow the routes this server serves',
       )
-    else if (name === '--workers') {
+    else if (name === '--usage') {
+      const reserve = reserveFor(value())
+      if (reserve === undefined) delete out.reserve
+      else out.reserve = reserve
+    } else if (name === '--workers') {
       const workers = parseWorkers(value())
       if (workers === undefined)
         throw new Error('[fyrqo] --workers must be auto or a whole number from 1')
@@ -140,6 +145,7 @@ export function withDeployArgs(options: ServeOptions, argv: readonly string[] = 
   if (ignored) notes.push(ignored)
   return {
     ...rest,
+    ...(args.reserve === undefined ? {} : { reserve: args.reserve }),
     port,
     host,
     workers,

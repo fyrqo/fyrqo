@@ -81,7 +81,14 @@ export type {
   WebhookHeaders,
 } from '#server'
 export {
+  type DeploymentCheckpoint,
+  type DeploymentEvent,
+  type DeploymentReport,
+  type DeploymentStage,
+  type DeploymentState,
   defer,
+  defineDeploymentPeer,
+  defineDeploymentState,
   definePlugin,
   error,
   HttpError,

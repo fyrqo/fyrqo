@@ -13,6 +13,10 @@ Commands:
             dev, preview and build accept <name>, --service <name> or --all.
             Without a name: defaultService, a terminal picker, or all apps in CI.
             --parallel[=N] starts all or the named apps concurrently, ${SERVICE_PARALLEL} at a time by default.
+  deploy    Plan, apply or roll back named app releases (--release <revision>, --all, --json)
+            deploy proxy <service> runs the built-in TCP proxy for one named app.
+  config    Show effective settings (config show [names]) or compare two apps (config diff <a> <b>)
+  resources Inspect the current host allocation and requested resource limits for each app
   start     Run the build (the TS server or the Rust binary, as built); start <service>…: those services
   routes    List every route, page or endpoint, and whether \`backend.routes\` (or --include/--exclude) serves it;
             routes <service>: that service's
@@ -42,6 +46,11 @@ Commands:
   tauri init  Scaffold src-tauri for desktop and mobile [--service name] [--identifier com.example.app]
 
 Options:
+  --usage <target>     CPU admission target (inherit, full or a percentage)
+  --cpu <allocation>   Cores or a percentage of available CPU time
+  --memory <size>      Limit the command's process tree, e.g. 2GiB
+  --workers <count>    Server workers (auto or a positive whole number)
+  --build-jobs <n>     Bound the image and Rust build pools
   --runtime <ts|rust>  Backend runtime (default: config \`backend.runtime\`, env FYRQO_RUNTIME, else ts)
   --include <paths>    Serve only the routes under these comma-separated paths (env FYRQO_ROUTES_INCLUDE)
   --exclude <paths>    Leave out the routes under these paths (env FYRQO_ROUTES_EXCLUDE)

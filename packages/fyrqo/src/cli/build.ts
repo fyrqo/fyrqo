@@ -421,7 +421,13 @@ function pluginImports(
 ): { plugins: string | undefined; lifecycle: boolean } {
   const plugins =
     config.plugins.length > 0
-      ? writePluginsModule(config.root, genDir, config.service?.entry, config.service?.name)
+      ? writePluginsModule(
+          config.root,
+          genDir,
+          config.service?.entry,
+          config.service?.name,
+          config.service?.pluginSelection,
+        )
       : undefined
   if (plugins)
     imports.push(
@@ -682,6 +688,7 @@ export async function build(
     config.plugins,
     config.service?.entry ? [config.service.entry] : [],
     config.service ? [config.service.name] : [],
+    config.service?.pluginSelection,
   )
   // Public variables are part of the build: both bundles inline them, so a required one must be set now.
   const buildEnv = options.env ?? process.env
@@ -1017,7 +1024,7 @@ export async function build(
         for (const file of client.outputs) {
           if (file.path.endsWith('.map'))
             options.loading.maps.push({
-              file: '/' + relative(clientDir, file.path).split('\\').join('/'),
+              file: `/${relative(clientDir, file.path).split('\\').join('/')}`,
               bytes: file.size,
               private: config.sourcemap === 'hidden',
             })

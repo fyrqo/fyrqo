@@ -22,6 +22,10 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo dev [name]` | Dev server with live updates. Rebuilds on save and updates open pages in place (see [Live updates](#live-updates)); build errors show in the terminal and as an overlay in the browser. See [app selection](/docs/services#selecting-apps) for named services |
 | `fyrqo build` | Production build with a [route report](#build-reports), server bundle, island chunks, CSS, size report and budgets, then the adapter. With [`services`](/docs/services), each selected app into `dist/<name>/`; `fyrqo build billing` builds that one |
 | `fyrqo preview [name]` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust`. A static build is served as a static host serves it: compressed unless `server.compression` says otherwise (`false` serves it uncompressed, settings are used as given), so a local Lighthouse run measures what visitors download |
+| `fyrqo config show [name]` | Inspect effective options and their sources with private values redacted. Use `fyrqo config diff first second` to compare apps |
+| `fyrqo resources [name]` | Inspect enclosing CPU, memory and filesystem capacity, requested limits and utilization targets |
+| `fyrqo deploy proxy <name>` | Serve the [built-in TCP proxy](/docs/blue-green#built-in-tcp-proxy) independently of the two application slots |
+| `fyrqo deploy plan [name]` | Resolve [deployment plans](/docs/blue-green). Use `fyrqo deploy apply name --release <revision>` with a prepared target |
 | `fyrqo start` | Runs the build as production does: the TS server, or the Rust binary it was built for. `fyrqo start billing` runs that [service](/docs/services#fyrqo-build-and-fyrqo-start); without a name, every service, a process each |
 | `fyrqo routes [service]` | Lists every route (page, endpoint or both), whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, and its effective [route rules](/docs/routing#route-rules) for its page and each method, with where each value came from; warns about a path that matches no route |
 | `fyrqo jobs [list] [--service name]` | Lists the [jobs](/docs/jobs) of the last build: their options, schedule and next run |
@@ -68,6 +72,13 @@ loading project configuration. Arguments after `--` do not request help.
 | `--sbom` | `build`: also write the app's SBOM, CycloneDX JSON, to `dist/sbom.cdx.json` (config `sbom`). See [Supply chain](/docs/security#supply-chain) |
 | `-v`, `--version` | Prints the version |
 | `-h`, `--help` | Prints usage |
+
+## Resource controls
+
+Use `--usage` with `inherit`, `full` or a percentage such as `95%`. Use `--cpu`, `--memory`, `--workers` and
+`--build-jobs` for explicit allocations and pool sizes. See [resource controls](/docs/blue-green#resource-controls)
+for scope, units, platform enforcement and storage limits. Inspection commands accept `--json`.
+
 
 ## Build reports
 

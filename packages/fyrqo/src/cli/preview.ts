@@ -5,7 +5,7 @@ import { PREVIEW_HOST } from '#config/defaults'
 import { compressor, createServer, type ServeOptions } from '#serve'
 import { bunFiles, serveBun } from '#serve/bun'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
-import { requiredServerEnv } from './env.ts'
+import { bindingsFor, requiredServerEnv } from './env.ts'
 import { candidate, listen, listenAsync, movedNote, portAttempts } from './listen.ts'
 import { runApps } from './services.ts'
 
@@ -53,6 +53,7 @@ export async function preview(
   const base: ServeOptions = {
     ...(served as ServeOptions),
     host: PREVIEW_HOST,
+    env: bindingsFor(config.env, process.env),
     // One process: preview moves to the next port when one is taken, which a supervisor of several can't see.
     // The Rust preview runs `server.workers` threads, as production does.
     workers: 1,
@@ -147,15 +148,27 @@ function previewRust(config: ResolvedConfig, wanted: number, attempts: number): 
   // The real build output: the native binary, on the same options as production.
   if (!existsSync(binary))
     throw new Error('No Rust build found. Run `fyrqo build --runtime rust` first.')
-  const proc = Bun.spawn([binary, '--port', String(wanted), '--host', PREVIEW_HOST], {
-    env: {
-      ...process.env,
-      FYRQO_DIST: config.outDir,
-      FYRQO_PREVIEW_PORT_ATTEMPTS: String(attempts),
+  const proc = Bun.spawn(
+    [
+      binary,
+      '--port',
+      String(wanted),
+      '--host',
+      PREVIEW_HOST,
+      ...(config.resources?.usage ? ['--usage', config.resources.usage] : []),
+      ...(config.resources?.workers ? ['--workers', String(config.resources.workers)] : []),
+    ],
+    {
+      env: {
+        ...process.env,
+        ...bindingsFor(config.env, process.env),
+        FYRQO_DIST: config.outDir,
+        FYRQO_PREVIEW_PORT_ATTEMPTS: String(attempts),
+      },
+      stdout: 'inherit',
+      stderr: 'inherit',
     },
-    stdout: 'inherit',
-    stderr: 'inherit',
-  })
+  )
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => proc.kill(signal))
   // The binary reports the URL only after binding, including TLS and the actual port.
   const stop = () => proc.kill()

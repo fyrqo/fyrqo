@@ -28,6 +28,7 @@ import {
 } from './config-ast.ts'
 import type { CrateInfo } from './crates.ts'
 import { CONFIG_FILE } from './out-dir.ts'
+import type { PluginSelection } from './service-options.ts'
 
 /** Keys of a node that are types or names of properties, not references to bindings. */
 const TYPE_KEYS = new Set(['typeAnnotation', 'typeParameters', 'typeArguments', 'returnType'])
@@ -77,7 +78,9 @@ export function pluginsModule(
   configFile: string,
   toDir: string,
   service?: string,
+  selection?: PluginSelection,
 ): string | undefined {
+  if (selection?.indices.length === 0) return undefined
   if (!existsSync(configFile)) return undefined
   const source = readFileSync(configFile, 'utf8')
   const { program } = parseSync(configFile, source)
@@ -103,13 +106,28 @@ export function pluginsModule(
   const config = configObject(body)
   const value = get(service ? get(get(config, 'services'), service) : config, 'plugins')
   if (!value) return undefined
+  let expression = source.slice(value.start, value.end)
+  let used: Node[] = [value]
+  if (selection && selection.indices.length !== selection.total) {
+    const items = children(value, 'elements')
+    if (
+      value.type !== 'ArrayExpression' ||
+      items.length !== selection.total ||
+      items.some((item) => item.type === 'SpreadElement')
+    )
+      throw new Error(
+        `[fyrqo] ${configFile}: use a literal plugins array to replace or exclude individual inherited plugins`,
+      )
+    used = items.filter((_, i) => selection.indices.includes(i))
+    expression = `[${used.map((item) => source.slice(item.start, item.end)).join(', ')}]`
+  }
   // Parents of import specifiers, to write their sources.
   const parents = new Map<Node, Node>()
   for (const stmt of body)
     if (stmt.type === 'ImportDeclaration')
       for (const s of children(stmt, 'specifiers')) parents.set(s, stmt)
   const needed = new Set<Node>()
-  const pending = [...references(value)]
+  const pending = [...references(used)]
   for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
     const found = top.get(name)
     if (!found || needed.has(found.stmt)) continue
@@ -127,7 +145,7 @@ export function pluginsModule(
     .map((s) => (s.type === 'ExportNamedDeclaration' ? child(s, 'declaration') : s))
     .filter((d): d is Node => d !== undefined && needed.has(d))
   for (const d of decls) lines.push(source.slice(d.start, d.end))
-  lines.push(`export const plugins = ${source.slice(value.start, value.end)}`)
+  lines.push(`export const plugins = ${expression}`)
   return `${lines.join('\n')}\n`
 }
 
@@ -156,10 +174,13 @@ export function writePluginsModule(
   genDir: string,
   serviceEntry?: string,
   service?: string,
+  selection?: readonly PluginSelection[],
 ): string | undefined {
-  const files = [join(root, CONFIG_FILE), ...(serviceEntry ? [serviceEntry] : [])]
-  const modules = files.flatMap((f) => pluginsModule(f, genDir) ?? [])
-  const inline = service && pluginsModule(join(root, CONFIG_FILE), genDir, service)
+  const file = join(root, CONFIG_FILE)
+  const modules = [file, serviceEntry].flatMap((f, i) =>
+    f ? (pluginsModule(f, genDir, undefined, selection?.[i]) ?? []) : [],
+  )
+  const inline = service && pluginsModule(file, genDir, service, selection?.[2])
   if (inline) modules.push(inline)
   if (modules.length === 0) return undefined
   mkdirSync(genDir, { recursive: true })
@@ -275,12 +296,30 @@ export function writePluginTypes(
   plugins: readonly Plugin[],
   serviceEntries: readonly string[] = [],
   names: readonly string[] = [],
+  selection?: readonly PluginSelection[],
 ): void {
   const outDir = join(workDir, 'types')
   const configFile = join(root, CONFIG_FILE)
   const lists = (f: string): boolean => pluginsModule(f, outDir) !== undefined
   const more = serviceEntries.filter(lists)
   const targets = `NonNullable<(typeof import(${JSON.stringify(importPath(outDir, configFile))}))['default']['services']>`
+  if (selection) {
+    const source = (file: string) =>
+      `NonNullable<(typeof import(${JSON.stringify(importPath(outDir, file))}))['default']['plugins']>`
+    const types = [
+      source(configFile),
+      serviceEntries[0] ? source(serviceEntries[0]) : '',
+      `NonNullable<${targets}[${JSON.stringify(names[0])}]['plugins']>`,
+    ]
+    const tuple = selection.flatMap((selected, i) =>
+      selected.indices.map((index) => `${types[i]}[${index}]`),
+    )
+    writeIfChanged(
+      join(outDir, 'plugins.d.ts'),
+      pluginTypes(outDir, '', tuple.length > 0, [], [`[${tuple.join(', ')}]`]),
+    )
+    return
+  }
   const named = names
     .filter((name) => pluginsModule(configFile, outDir, name))
     .map((name) => `NonNullable<${targets}[${JSON.stringify(name)}]['plugins']>`)

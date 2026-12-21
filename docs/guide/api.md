@@ -1871,6 +1871,8 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `background` | Runs a hook after the response has been sent, never delaying it. |
 | `bestFit` | The configured locale that best fits an `Accept-Language` header (`es-AR` → `es`), if any. |
 | `defer` | Returns a loader value that streams. |
+| `defineDeploymentPeer` | Handle private handoff notifications. |
+| `defineDeploymentState` | Restore one bounded snapshot or delta into standby storage after authenticating the sender. |
 | `definePlugin` | Makes a plugin. |
 | `defineService` | Identity helper that types a service's start file; it keeps each plugin's own types, for `fyrqo sync`. |
 | `error` | Creates an `HttpError` to throw. |
@@ -1918,6 +1920,35 @@ Returns a loader value that streams: the page is sent without waiting for it, an
 
 ```ts
 function defer<T>(promise: PromiseLike<T>): Promise<T>
+```
+
+#### `defineDeploymentPeer`
+
+Handle private handoff notifications. Mount on a separate authenticated listener, never a public route.
+
+```ts
+function defineDeploymentPeer(options: {
+    service: string;
+    slot: Slot;
+    authorize(request: Request): boolean | Promise<boolean>;
+    handle(event: Readonly<DeploymentEvent>, signal: AbortSignal): Promise<DeploymentReport>;
+}): (request: Request) => Promise<Response>
+```
+
+#### `defineDeploymentState`
+
+Restore one bounded snapshot or delta into standby storage after authenticating the sender.
+
+```ts
+function defineDeploymentState(options: DeploymentState): {
+    restore(checkpoint: DeploymentCheckpoint, body: AsyncIterable<Uint8Array>, expected: {
+        generation: number;
+        sequence: number | null;
+    }, signal?: AbortSignal): Promise<{
+        generation: number;
+        sequence: number;
+    }>;
+}
 ```
 
 #### `definePlugin`
@@ -2151,6 +2182,11 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `CdnPurge` | `cdn` in src/hooks.ts. |
 | `Codec` | A body type. |
 | `Database` | SQL with `?` placeholders; rows come back as objects, columns in the order of the query. |
+| `DeploymentCheckpoint` | Metadata exchanged by authenticated peers. |
+| `DeploymentEvent` | An authenticated, retryable notification. |
+| `DeploymentReport` | Acknowledgement metadata only. |
+| `DeploymentStage` | A private staging transaction. |
+| `DeploymentState` | Application-provided storage. |
 | `DriverInput` | What a driver function in `drivers` is given. |
 | `Drivers` | `drivers` in `src/hooks.ts`. |
 | `DriverSource` | A driver, or a function that makes it. |
@@ -2343,6 +2379,69 @@ and `dialect` are optional: check before use (`if (ctx.db.transaction)`), as a q
 | `dialect?` | `string` | The SQL it speaks (`sqlite`, `postgres`, `mysql`…), so a query builder or an ORM on top can adapt. |
 | `transaction?` | `<T>(fn: (tx: Database) => Promise<T>): Promise<T>` | Runs `fn` in a transaction: committed when it resolves, rolled back when it throws (and the error goes on). Statements inside go through `tx`, not `ctx.db`: on the built-in SQLite driver, `ctx.db` waits until the transaction ends. Not on D1, which has `batch`. |
 | `batch?` | `(statements: readonly SqlStatement[]): Promise<RunResult[]>` | Runs statements in order, atomically: all of them, or none when one fails. |
+
+#### `DeploymentCheckpoint`
+
+Metadata exchanged by authenticated peers. A null base starts a snapshot. A delta must
+continue the exact checkpoint already durable in the standby.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `version` | `string` |  |
+| `generation` | `number` |  |
+| `base` | `number \| null` |  |
+| `sequence` | `number` |  |
+| `bytes` | `number` |  |
+
+#### `DeploymentEvent`
+
+An authenticated, retryable notification. Use the id, generation and phase to deduplicate work.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `version` | `1` |  |
+| `service` | `string` |  |
+| `id` | `string` |  |
+| `generation` | `number` |  |
+| `slot` | `Slot` |  |
+| `peer` | `Slot` |  |
+| `role` | `'source' \| 'candidate'` |  |
+| `phase` | `Phase` |  |
+| `state` | `'shared' \| 'stateless' \| 'transfer'` |  |
+| `revision` | `string` |  |
+| `previous` | `string` |  |
+
+#### `DeploymentReport`
+
+Acknowledgement metadata only. Send application data directly between authenticated peers.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `ready?` | `boolean` |  |
+| `sequence?` | `number` |  |
+| `durable?` | `boolean` |  |
+| `validated?` | `boolean` |  |
+| `pending?` | `{ requests: number; jobs: number; transfers: number; }` |  |
+
+#### `DeploymentStage`
+
+A private staging transaction. Sealing it never enables writes on this instance.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `write` | `(chunk: Uint8Array): Promise<void>` |  |
+| `seal` | `(): Promise<void>` |  |
+| `abort` | `(): Promise<void>` |  |
+
+#### `DeploymentState`
+
+Application-provided storage. The transaction must verify generation and base again at seal.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `version` | `string` |  |
+| `maxBytes` | `number` |  |
+| `begin` | `(checkpoint: Readonly<DeploymentCheckpoint>): Promise<DeploymentStage>` |  |
 
 #### `DriverInput`
 
@@ -3184,6 +3283,7 @@ Where `start()` finds the service, and how it is deployed.
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `env?` | `Record<string, string>` | Server bindings for this instance only. |
 | `dist?` | `string` | The build output holding each service's folder (`dist`), from the working directory. Default `dist`. |
 | `argv?` | `readonly string[]` | Deploy-time flags (`--port`, `--host`, `--workers`, `--include`…): they win over the config. Default: none. |
 
@@ -3236,7 +3336,9 @@ function defineConfig<const P extends readonly Plugin[] = readonly [], const S e
 Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage.
 
 ```ts
-function loadConfig(root: string, stage?: Stage, overrides?: ConfigOverrides, service?: string): Promise<ResolvedConfig>
+function loadConfig(root: string, stage?: Stage, overrides?: ConfigOverrides & {
+    trace?: (source: string, settings: object) => void;
+}, service?: string): Promise<ResolvedConfig>
 ```
 
 #### `resolveAssetsPrefix`
@@ -3427,6 +3529,7 @@ Overrides from the command line; they win over the environment and the config fi
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `resources?` | `Resources` |  |
 | `runtime?` | `string \| undefined` |  |
 
 #### `CssOptions`
@@ -3456,6 +3559,8 @@ A running dev platform (see `Adapter.devPlatform`).
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `resources?` | `Resources` | Optional resource limits, scoped to the app. |
+| `deploy?` | `Deployment \| false` | Named deployment profile. False disables inherited deployment. |
 | `adapter?` | `Adapter` | Deployment adapter. Default: `fyrqo/adapters/bun`. |
 | `plugins?` | `readonly Plugin[]` | Plugins (RFC 0031), around `src/hooks.ts`, the layouts and the routes: `derive` and `before` in this order, `after` in reverse. None unless listed. |
 | `backend?` | `BackendOptions` | Which runtime serves the app, and what it serves. |
@@ -3575,6 +3680,8 @@ type Isolation = 'error' | 'warn' | 'off'
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `resources?` | `Resources` |  |
+| `deploy?` | `Deployment \| false` |  |
 | `root` | `string` |  |
 | `stage` | `Stage` |  |
 | `adapter` | `Adapter \| undefined` |  |
@@ -3725,6 +3832,8 @@ A named app. Inherits the root options and can run directly from the shared sour
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `inherit?` | `false \| Partial<Record<Exclude<keyof FyrqoConfig, 'services' \| 'defaultService' \| 'srcDir' \| 'outDir' \| 'workDir' \| 'dev' \| 'types' \| 'isolation' \| 'port' \| 'portAttempts'>, false>>` | Use project options by default. Disable all inherited app settings or selected option groups. |
+| `excludePlugins?` | `readonly string[]` | Omit inherited plugins by name, before writing generated types and bundles. |
 | `entry?` | `string` | Optional start file, from the root. Its folder becomes the source directory. |
 | `i18n?` | `Partial<I18nConfig> \| false` | Override inherited localization settings or disable localization for this target. |
 | `port?` | `number` | The production server's port. `--port` and `PORT` win at deploy time. |

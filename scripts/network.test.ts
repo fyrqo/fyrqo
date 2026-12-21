@@ -36,6 +36,10 @@ const ALLOWED: Record<string, string> = {
   'packages/fyrqo/src/realtime/rtc.ts':
     "`peer()`: WebRTC between the app's visitors, through the ICE servers the app passes (none by default)",
   'packages/fyrqo/src/openapi/client.ts': 'the typed API client, to the base URL the app gives it',
+  'packages/fyrqo/src/cli/deploy/peers.ts':
+    'Opt-in app handoff sends metadata to just the two private local app sockets.',
+  'packages/fyrqo/src/cli/deploy/proxy.ts':
+    'Opt-in TCP proxy to two fixed app endpoints with a local Unix control socket for the selected service.',
   // Development and tests only
   'packages/fyrqo/src/cli/clients.ts':
     '`fyrqo sync` fetches the OpenAPI document of each client the config names by URL (never a build), and `fyrqo api diff` a document given as a URL',

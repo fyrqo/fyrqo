@@ -23,3 +23,17 @@ export const START_PARENT_ENV = 'FYRQO_START_PARENT'
 
 /** Concurrent service builds explicitly requested with --parallel, bounded by the selected count. */
 export const SERVICE_PARALLEL = 2
+
+/** Consecutive successful checks before a new service slot can take traffic. */
+export const DEPLOY_SUCCESSES = 3
+/** Milliseconds allowed for the candidate's readiness checks. */
+export const DEPLOY_READINESS = 30000
+/** Release artifacts kept for each service including rollback and the active release. */
+export const DEPLOY_RETAIN = 3
+/** A service must opt in to application-level state transfer. */
+export const DEPLOY_STATE = 'shared' as const
+/** A deployment without a confidential workload requirement. */
+export const DEPLOY_ISOLATION = 'standard' as const
+
+/** Private bind and backend address when a proxy endpoint is given as a port. */
+export const PROXY_HOST = '127.0.0.1'
