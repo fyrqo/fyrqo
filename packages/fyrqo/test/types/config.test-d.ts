@@ -70,7 +70,16 @@ expectTypeOf<Runtime>().toEqualTypeOf<'ts' | 'rust'>()
 expectTypeOf<BackendOptions['runtime']>().toEqualTypeOf<Runtime | undefined>()
 expectTypeOf(resolveBackend).returns.toEqualTypeOf<{ runtime: Runtime }>()
 expectTypeOf(resolveBackend).parameter(1).toEqualTypeOf<ConfigOverrides | undefined>()
-expectTypeOf<ConfigOverrides>().toEqualTypeOf<{ runtime?: string | undefined }>()
+expectTypeOf<ConfigOverrides['runtime']>().toEqualTypeOf<string | undefined>()
+defineConfig({
+  resources: { usage: '95%', memory: '2GiB' },
+  services: {
+    api: { inherit: { plugins: false }, deploy: { isolation: 'sev-snp' } },
+    web: { inherit: false, deploy: false },
+  },
+})
+// @ts-expect-error no workspace registry inside a named app
+defineConfig({ services: { api: { inherit: { services: false } } } })
 expectTypeOf(routeLists(undefined)).toBeNullable()
 expectTypeOf(routeLists).parameter(0).toEqualTypeOf<BackendOptions['routes']>()
 

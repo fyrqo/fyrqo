@@ -11,6 +11,8 @@ import { type AppLike, type Running, type ServeOptions, serve, withDeployArgs } 
 
 /** Where `start()` finds the service, and how it is deployed. */
 export interface StartOptions {
+  /** Server bindings for this instance only. */
+  env?: Record<string, string>
   /** The build output holding each service's folder (`dist`), from the working directory. Default `dist`. */
   dist?: string
   /** Deploy-time flags (`--port`, `--host`, `--workers`, `--include`…): they win over the config. Default: none. */
@@ -53,8 +55,9 @@ export async function startBuild(
   dir: string,
   built: Built,
   argv: readonly string[] = [],
+  env: Record<string, string> = {},
 ): Promise<Running> {
-  if (built.runtime === 'rust') return startRust(dir, built.binary, argv)
+  if (built.runtime === 'rust') return startRust(dir, built.binary, argv, env)
   const entry = join(dir, 'server', 'entry.js')
   if (!existsSync(entry))
     throw new Error(`[fyrqo] No server build in ${dir}: run \`fyrqo build\` first.`)
@@ -64,11 +67,24 @@ export async function startBuild(
   if (!isHandler(handler) || !isOptions(served))
     throw new Error(`[fyrqo] ${entry} is not a Fyrqo server build: run \`fyrqo build\` again.`)
   // As the Bun adapter's entry does: the build's options, its client files beside it.
-  return serve(handler, { ...served, static: { ...served.static, dir: join(dir, 'client') } }, argv)
+  return serve(
+    handler,
+    {
+      ...served,
+      env: { ...served.env, ...env },
+      static: { ...served.static, dir: join(dir, 'client') },
+    },
+    argv,
+  )
 }
 
 /** The Rust server binary of a build, run with the flags given; it reads the build in `dir`. */
-async function startRust(dir: string, binary: string, argv: readonly string[]): Promise<Running> {
+async function startRust(
+  dir: string,
+  binary: string,
+  argv: readonly string[],
+  env: Record<string, string>,
+): Promise<Running> {
   const file = join(dir, 'server', process.platform === 'win32' ? `${binary}.exe` : binary)
   if (!existsSync(file))
     throw new Error(`[fyrqo] No Rust server in ${dir}: run \`fyrqo build --runtime rust\` first.`)
@@ -76,7 +92,7 @@ async function startRust(dir: string, binary: string, argv: readonly string[]): 
   const deployed = withDeployArgs(isOptions(written) ? written : {}, argv)
   const { spawn } = await import('node:child_process')
   const child = spawn(file, [...argv], {
-    env: { ...process.env, FYRQO_DIST: dir },
+    env: { ...process.env, ...env, FYRQO_DIST: dir },
     stdio: 'inherit',
   })
   const exited = new Promise<void>((done) => child.once('exit', () => done()))
@@ -99,5 +115,5 @@ async function startRust(dir: string, binary: string, argv: readonly string[]): 
  */
 export async function start(name: string, options: StartOptions = {}): Promise<Running> {
   const dir = resolve(options.dist ?? OUT_DIR, name)
-  return startBuild(dir, builtService(dir, name), options.argv ?? [])
+  return startBuild(dir, builtService(dir, name), options.argv ?? [], options.env)
 }

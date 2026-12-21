@@ -18,6 +18,7 @@ pub mod args;
 pub mod capacity;
 #[cfg(feature = "compression")]
 pub mod compress;
+pub mod deployment;
 pub mod file_store;
 pub mod files;
 #[cfg(feature = "tls")]

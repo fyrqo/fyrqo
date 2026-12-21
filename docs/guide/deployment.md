@@ -7,6 +7,8 @@ order: 1
 
 # Deployment
 
+For named apps on dedicated infrastructure see [resource controls and blue-green releases](/docs/blue-green).
+
 A Fyrqo app compiles to one function, `(Request) => Promise<Response>`, plus a folder of static files. Adapters wrap that function for each host. They are part of `fyrqo`: import one from `fyrqo/adapters/<name>`, nothing else to install.
 
 ```ts title="fyrqo.config.ts"

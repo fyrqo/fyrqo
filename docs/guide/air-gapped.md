@@ -19,6 +19,7 @@ packages does need one, and so do Rust builds. Each can come from a mirror insid
 | `fyrqo build --runtime rust`, `rust:` imports, the Rust Worker | crates.io, through Cargo | vendored crates or a crates mirror ([below](#rust-crates)) |
 | Rust Worker and `rust:` imports on edge hosts | the `wasm32-unknown-unknown` target and `wasm-bindgen-cli`, installed once | install them from your mirror of the Rust toolchain |
 | Deploying to Cloudflare, Vercel or Netlify | that host | not an air-gapped target |
+| [`fyrqo deploy`](/docs/blue-green) | Explicit deployments can invoke the operator program or container CLI. The opt-in TCP proxy connects to two configured endpoints. Control and handoff use private Unix sockets | Use `deploy plan` offline. Keep operator assets, verification services and runtime images local |
 | [`fyrqo i18n translate` and `pull`](/docs/i18n#optional-drafts) | Only the provider or store you configure for an explicit job | Edit catalogs directly, use `import --file`, or supply a local command. `translate --dry-run` runs locally |
 | `fyrqo build` itself | nothing | |
 | The built server | nothing, unless you configure it ([below](#at-run-time)) | |

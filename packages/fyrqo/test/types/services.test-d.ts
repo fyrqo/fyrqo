@@ -105,3 +105,24 @@ expectTypeOf(
   start('billing', { dist: 'dist', argv: ['--port', '4000'] }),
 ).resolves.toEqualTypeOf<Running>()
 expectTypeOf<Running['stop']>().toEqualTypeOf<() => Promise<void>>()
+
+import {
+  type DeploymentCheckpoint,
+  type DeploymentStage,
+  type DeploymentState,
+  defineDeploymentState,
+} from 'fyrqo/server'
+
+expectTypeOf(defineDeploymentState).parameter(0).toEqualTypeOf<DeploymentState>()
+expectTypeOf<DeploymentState['begin']>()
+  .parameter(0)
+  .toEqualTypeOf<Readonly<DeploymentCheckpoint>>()
+expectTypeOf<DeploymentState['begin']>().returns.toEqualTypeOf<Promise<DeploymentStage>>()
+expectTypeOf<DeploymentStage['seal']>().returns.toEqualTypeOf<Promise<void>>()
+expectTypeOf<DeploymentCheckpoint['bytes']>().toBeNumber()
+
+import { type DeploymentEvent, type DeploymentReport, defineDeploymentPeer } from 'fyrqo/server'
+
+expectTypeOf<DeploymentEvent['slot']>().toEqualTypeOf<'blue' | 'green'>()
+expectTypeOf<DeploymentReport['sequence']>().toEqualTypeOf<number | undefined>()
+expectTypeOf(defineDeploymentPeer).returns.toEqualTypeOf<(request: Request) => Promise<Response>>()

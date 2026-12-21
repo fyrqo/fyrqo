@@ -207,6 +207,45 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.admin.port` | `number` | — | Port. `0` picks a free one. |
 | `server.admin.host` | `string` | `"0.0.0.0"` | Interface. |
 | `server.proxyProtocol` | `boolean` | `false` | Every connection starts with a PROXY protocol v1 or v2 header (from a layer-4 load balancer): its source address is the client address, and a connection without one is refused. |
+| `resources` | `object` | — | Optional budgets for this app. Unset options inherit the enclosing allocation. |
+| `resources.usage` | `string` | — | Target utilization within the allocation, e.g. 90%, full or inherit. |
+| `resources.cpu` | `number \| string` | — | Cores (including fractions), percentage or full. |
+| `resources.cpuSet` | `string` | — | Logical CPU ids, e.g. 0,2-3. |
+| `resources.memory` | `string` | — | A byte size, percentage of the enclosing allocation or full. |
+| `resources.disk` | `string` | — | A byte size, percentage of the enclosing allocation or full. |
+| `resources.swap` | `string` | — | Size, off or full. |
+| `resources.workers` | `number \| "auto"` | — | Server processes on TypeScript or threads on Rust. |
+| `resources.buildJobs` | `number` | — | Maximum parallel jobs for each build pool. |
+| `resources.tasks` | `number` | — | OS task ceiling, including threads. |
+| `resources.readRate` | `string` | — | Device reads per second, e.g. 10MiB/s. |
+| `resources.writeRate` | `string` | — | Device writes per second. |
+| `resources.readIops` | `number` | — | Device read operations per second. |
+| `resources.writeIops` | `number` | — | Device write operations per second. |
+| `resources.ingressRate` | `string` | — | Inbound bytes per second on a capable target. |
+| `resources.egressRate` | `string` | — | Outbound bytes per second on a capable target. |
+| `deploy` | `false \| object` | — | Opt in to deployment on a configured target. Set false to disable inherited deployment. |
+| `deploy.strategy` | `"blue-green"` | — | Prepare one slot while the other serves traffic. |
+| `deploy.target` | `string` | — | Operator profile under FYRQO_DEPLOY_HOME. |
+| `deploy.peers` | `boolean` | — | Notify both application instances on their private sockets during handoff. |
+| `deploy.proxy` | `false \| object` | — | Serve TCP traffic through Fyrqo. False delegates routing to the target. |
+| `deploy.proxy.listen` | `number \| object` | — | Stable frontend port or IP and port. |
+| `deploy.proxy.listen.host` | `string` | `"127.0.0.1"` | Numeric IP address. |
+| `deploy.proxy.listen.port` | `number` | — | TCP port. |
+| `deploy.proxy.blue` | `number \| object` | — | Private blue endpoint. |
+| `deploy.proxy.blue.host` | `string` | `"127.0.0.1"` | Numeric IP address. |
+| `deploy.proxy.blue.port` | `number` | — | TCP port. |
+| `deploy.proxy.green` | `number \| object` | — | Private green endpoint. |
+| `deploy.proxy.green.host` | `string` | `"127.0.0.1"` | Numeric IP address. |
+| `deploy.proxy.green.port` | `number` | — | TCP port. |
+| `deploy.proxy.connectTimeout` | `number` | — | Backend connection timeout in milliseconds. Uses the readiness timeout when omitted. |
+| `deploy.proxy.idleTimeout` | `number` | — | Optional idle connection timeout in milliseconds. |
+| `deploy.proxy.maxConnections` | `number` | — | Maximum concurrent connections at this frontend. |
+| `deploy.isolation` | `"standard" \| "sev-snp" \| "confidential-container"` | `"standard"` | Required workload isolation. Protected targets require a verified attestation receipt. |
+| `deploy.state` | `"stateless" \| "shared" \| "transfer"` | `"shared"` | How the app keeps data across releases. |
+| `deploy.retain` | `number` | `3` | Number of active and rollback releases to retain. |
+| `deploy.drainTimeout` | `number` | `10000` | Milliseconds for active work to finish. Inherits server.shutdown.timeout. |
+| `deploy.readiness.timeout` | `number` | `30000` | Milliseconds for candidate readiness and the timeout for each control operation. |
+| `deploy.readiness.successes` | `number` | `3` | Consecutive successful application and backend probes before switching. |
 | `rules` | `object of object` | — | Route rules by path (`{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`), in order: `cache`, `rateLimit`, `headers`, `cors`, `bodyLimit`, `timeout`, `revalidate`, `prerender`. A layout's, a route's and a method's `rules` go over them; the most specific wins per key, `null` turns one off. `**` is any depth. Both runtimes. |
 | `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one): the same as the `headers` of `rules`. A base path (`/docs` and what is under it), `*` for one segment, `**` for any number. Rules apply in order, after `security`, on every host and both runtimes. |
 | `icon` | `string \| object` | — | The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own). |

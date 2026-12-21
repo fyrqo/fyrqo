@@ -39,6 +39,12 @@ import type { OgOptions } from './og.ts'
 import { CONFIG_FILE, checkOutDir } from './out-dir.ts'
 import { checkPlugins } from './plugins.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
+import {
+  type Deployment,
+  type Resources,
+  resolveResources,
+  resourceArgs,
+} from './resource-options.ts'
 import { configSpec } from './schema.ts'
 import {
   type Isolation,
@@ -254,6 +260,10 @@ export type ServerOptions = Omit<
 }
 
 export interface FyrqoConfig {
+  /** Optional resource limits, scoped to the app. */
+  resources?: Resources
+  /** Named deployment profile. False disables inherited deployment. */
+  deploy?: Deployment | false
   /** Deployment adapter. Default: `fyrqo/adapters/bun`. */
   adapter?: Adapter
   /**
@@ -777,6 +787,8 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
 }
 
 export interface ResolvedConfig {
+  resources?: Resources
+  deploy?: Deployment | false
   root: string
   stage: Stage
   adapter: Adapter | undefined
@@ -855,6 +867,7 @@ export interface ResolvedConfig {
 
 /** Overrides from the command line; they win over the environment and the config file. */
 export interface ConfigOverrides {
+  resources?: Resources
   runtime?: string | undefined
 }
 
@@ -1351,7 +1364,7 @@ async function readConfigFile(root: string): Promise<FyrqoConfig> {
 export async function loadConfig(
   root: string,
   stage: Stage = 'production',
-  overrides: ConfigOverrides = {},
+  overrides: ConfigOverrides & { trace?: (source: string, settings: object) => void } = {},
   service?: string,
 ): Promise<ResolvedConfig> {
   const written = await readConfigFile(root)
@@ -1361,6 +1374,7 @@ export async function loadConfig(
       `[fyrqo] defaultService must name one of: ${names.join(', ') || '(no services configured)'}.`,
     )
   // The workspace supplies defaults. Runtime overrides belong to the selected targets alone.
+  if (service === undefined) overrides.trace?.('project', written)
   if (service === undefined)
     return resolveConfig(
       root,
@@ -1376,9 +1390,13 @@ export async function loadConfig(
       written,
       resolved,
       resolved.entry ? await readServiceFile(resolved.entry) : {},
+      overrides.trace,
     )
     appChecks(own, `services.${service}`)
-    return { ...(await resolveConfig(root, stage, overrides, own, written)), service: resolved }
+    return {
+      ...(await resolveConfig(root, stage, overrides, own, written, service)),
+      service: resolved,
+    }
   } catch (cause) {
     throw new Error(
       `[fyrqo] Service ${service} (${resolved.entry ?? CONFIG_FILE}): ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -1441,6 +1459,35 @@ function resolvePlugins(input: FyrqoConfig, root: string) {
   return resolved
 }
 
+function serviceResources(
+  config: FyrqoConfig,
+  root: string,
+  workDir: string,
+  assetsPrefix: string,
+  overrides: ConfigOverrides,
+  service?: string,
+) {
+  const resources = {
+    ...config.resources,
+    ...resourceArgs([], process.env, service),
+    ...overrides.resources,
+  }
+  const server = resolveResources(resources, config.server ?? {})
+  const rust = resolveRust(root, workDir, config.rust)
+  const images = resolveImages(root, config.images, workDir, assetsPrefix)
+  if (resources.buildJobs) {
+    rust.jobs = Math.min(config.rust?.jobs ?? resources.buildJobs, resources.buildJobs)
+    images.jobs = Math.min(config.images?.jobs ?? resources.buildJobs, resources.buildJobs)
+  }
+  return {
+    server,
+    rust,
+    images,
+    ...(Object.keys(resources).length ? { resources } : {}),
+    ...(config.deploy !== undefined ? { deploy: config.deploy } : {}),
+  }
+}
+
 /** `config` with every default filled in; `written` is the config file as written (its `services`). */
 async function resolveConfig(
   root: string,
@@ -1448,6 +1495,7 @@ async function resolveConfig(
   overrides: ConfigOverrides,
   input: FyrqoConfig,
   written: FyrqoConfig,
+  service?: string,
 ): Promise<ResolvedConfig> {
   const { config, plugins, oldKeys, idempotency } = resolvePlugins(input, root)
   const { runtime } = resolveBackend(config.backend, overrides)
@@ -1480,7 +1528,7 @@ async function resolveConfig(
     ...(idempotency ? { idempotency } : {}),
     ...(oldKeys.length > 0 ? { oldKeys } : {}),
     backend: { runtime, routes, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
-    server: config.server ?? {},
+    ...serviceResources(config, root, workDir, assetsPrefix, overrides, service),
     typescript: config.typescript ?? {},
     ...(config.create ? { create: config.create } : {}),
     ...(written.types ? { types: written.types } : {}),
@@ -1488,7 +1536,6 @@ async function resolveConfig(
     deps: { map: config.deps?.map ?? {} },
     api,
     clients: resolveClients(root, config.clients),
-    rust: resolveRust(root, workDir, config.rust),
     ...(rustDrivers ? { rustDrivers } : {}),
     app: {
       ...app,
@@ -1507,7 +1554,6 @@ async function resolveConfig(
     security: config.security ?? {},
     ...(icon ? { icon } : {}),
     ...(pwa ? { pwa } : {}),
-    images: resolveImages(root, config.images, workDir, assetsPrefix),
     ...(config.og ? { og: config.og === true ? {} : config.og } : {}),
     ...(config.i18n ? { i18n: resolveI18n(root, config.i18n) } : {}),
     preferences: {
@@ -1516,7 +1562,7 @@ async function resolveConfig(
       storageKey: config.preferences?.storageKey ?? d.PREFERENCES_STORAGE_KEY,
       guardTimeout: config.preferences?.guardTimeout ?? d.PREFERENCES_GUARD_TIMEOUT,
     },
-    env: resolveEnvConfig(config.env),
+    env: resolveEnvConfig(config.env, service),
     serverOnly: {
       dirs: (config.serverOnly?.dirs ?? [join(config.srcDir ?? d.SRC_DIR, d.SERVER_ONLY_DIR)]).map(
         (dir) => resolve(root, dir),

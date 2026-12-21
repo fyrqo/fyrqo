@@ -4,7 +4,7 @@ use crate::capacity::{Workers, parse_workers};
 use crate::options::ServeOptions;
 use fyrqo::defaults as d;
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Args {
     pub port: Option<u16>,
     pub host: Option<String>,
@@ -14,6 +14,7 @@ pub struct Args {
     pub exclude: Option<String>,
     /// `--workers`: worker threads (read before the runtime starts, by `capacity::runtime`).
     pub workers: Option<Workers>,
+    pub reserve: Option<f64>,
     /// `--jobs on|off|only`: where the app's jobs run.
     pub jobs: Option<crate::spec::JobsMode>,
 }
@@ -53,6 +54,14 @@ pub fn parse_args<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, Strin
                         .ok_or_else(|| "[fyrqo] --jobs must be on, off or only".to_string())?,
                 );
             }
+            "--usage" => {
+                let usage = value()?;
+                out.reserve = match usage.as_str() {
+                    "inherit" => None,
+                    "full" => Some(0.0),
+                    _ => Some(1.0 - utilization(&usage)?),
+                };
+            }
             "--workers" => {
                 out.workers = Some(
                     parse_workers(&value()?)
@@ -66,8 +75,23 @@ pub fn parse_args<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, Strin
     Ok(out)
 }
 
+fn utilization(value: &str) -> Result<f64, String> {
+    let pct = value.strip_suffix('%').unwrap_or_default();
+    let decimal = pct.split('.').count() <= 2
+        && pct.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    if decimal
+        && let Ok(n) = pct.parse::<f64>()
+        && n > 0.0
+        && n <= 100.0
+    {
+        return Ok(n / 100.0);
+    }
+    Err("[fyrqo] --usage expects inherit, full, or a percentage greater than 0 and at most 100".to_owned())
+}
+
 /// Flags beat env, env beats options, options beat defaults; `--include` / `--exclude` become env bindings.
 pub fn with_deploy_args(mut options: ServeOptions, args: &Args) -> (ServeOptions, u16, String) {
+    options.reserve = args.reserve.or(options.reserve);
     let (deploy_port, deploy_host) = deploy_address(args);
     let port = deploy_port.or(options.port).unwrap_or(u16::try_from(d::SERVER_PORT).unwrap_or(3000));
     let host = deploy_host.or_else(|| options.host.clone()).unwrap_or_else(|| d::SERVER_HOST.to_string());
@@ -95,6 +119,16 @@ mod tests {
         v.iter().map(|s| (*s).to_string()).collect()
     }
     #[test]
+    fn usage() {
+        for invalid in ["-1%", "0%", "100.1%", "1e1%", "NaN%", "12"] {
+            assert!(parse_args(s(&["--usage", invalid])).is_err());
+        }
+        let args = parse_args(s(&["--usage=12.5%"])).unwrap();
+        assert_eq!(with_deploy_args(ServeOptions::default(), &args).0.reserve, Some(0.875));
+        assert_eq!(parse_args(s(&["--usage", "full"])).unwrap().reserve, Some(0.0));
+        assert_eq!(parse_args(s(&["--usage", "inherit"])).unwrap().reserve, None);
+    }
+    #[test]
     fn flags() {
         assert_eq!(
             parse_args(s(&["--port", "8080", "--host=127.0.0.1", "--include", "/api", "--exclude=/api/x", "x"]))
@@ -105,6 +139,7 @@ mod tests {
                 include: Some("/api".into()),
                 exclude: Some("/api/x".into()),
                 workers: None,
+                reserve: None,
                 jobs: None
             }
         );

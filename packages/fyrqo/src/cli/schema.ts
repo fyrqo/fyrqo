@@ -1,6 +1,7 @@
 import type { Spec } from '#config'
 import * as d from '#config/all-defaults'
 import { SCHEMAS, TYPE_SOURCES } from './create-options.ts'
+import { resourceSpec } from './resource-options.ts'
 
 const str = (doc: string, def?: unknown): Spec => ({ type: 'string', doc, default: def })
 const num = (doc: string, def?: unknown): Spec => ({ type: 'number', doc, default: def })
@@ -883,6 +884,105 @@ const database: Spec = {
   },
 }
 
+const deployCount: Spec = { type: 'number', min: 1, integer: true }
+const proxyEndpoint: Spec = {
+  type: 'union',
+  of: [
+    { ...deployCount },
+    {
+      type: 'object',
+      keys: {
+        host: str('Numeric IP address.', d.PROXY_HOST),
+        port: { ...deployCount, doc: 'TCP port.' },
+      },
+    },
+  ],
+}
+const deploymentSpec: Spec = {
+  type: 'union',
+  doc: 'Opt in to deployment on a configured target. Set false to disable inherited deployment.',
+  of: [
+    { type: 'enum', values: [false] },
+    {
+      type: 'object',
+      keys: {
+        strategy: {
+          type: 'enum',
+          values: ['blue-green'],
+          doc: 'Prepare one slot while the other serves traffic.',
+        },
+        target: { type: 'string', doc: 'Operator profile under FYRQO_DEPLOY_HOME.' },
+        peers: bool('Notify both application instances on their private sockets during handoff.'),
+        proxy: {
+          type: 'union',
+          doc: 'Serve TCP traffic through Fyrqo. False delegates routing to the target.',
+          of: [
+            { type: 'enum', values: [false] },
+            {
+              type: 'object',
+              keys: {
+                listen: { ...proxyEndpoint, doc: 'Stable frontend port or IP and port.' },
+                blue: { ...proxyEndpoint, doc: 'Private blue endpoint.' },
+                green: { ...proxyEndpoint, doc: 'Private green endpoint.' },
+                connectTimeout: {
+                  ...deployCount,
+                  doc: 'Backend connection timeout in milliseconds. Uses the readiness timeout when omitted.',
+                },
+                idleTimeout: {
+                  ...deployCount,
+                  doc: 'Optional idle connection timeout in milliseconds.',
+                },
+                maxConnections: {
+                  ...deployCount,
+                  doc: 'Maximum concurrent connections at this frontend.',
+                },
+              },
+            },
+          ],
+        },
+        isolation: {
+          doc: 'Required workload isolation. Protected targets require a verified attestation receipt.',
+          default: d.DEPLOY_ISOLATION,
+          type: 'enum',
+          values: ['standard', 'sev-snp', 'confidential-container'],
+        },
+        state: {
+          doc: 'How the app keeps data across releases.',
+          default: d.DEPLOY_STATE,
+          type: 'enum',
+          values: ['stateless', 'shared', 'transfer'],
+        },
+        retain: {
+          ...deployCount,
+          min: 2,
+          doc: 'Number of active and rollback releases to retain.',
+          default: d.DEPLOY_RETAIN,
+        },
+        drainTimeout: {
+          ...deployCount,
+          doc: 'Milliseconds for active work to finish. Inherits server.shutdown.timeout.',
+          default: d.SHUTDOWN_TIMEOUT,
+        },
+        readiness: {
+          type: 'object',
+          keys: {
+            timeout: {
+              ...deployCount,
+              doc: 'Milliseconds for candidate readiness and the timeout for each control operation.',
+              default: d.DEPLOY_READINESS,
+            },
+            successes: {
+              ...deployCount,
+              doc: 'Consecutive successful application and backend probes before switching.',
+              default: d.DEPLOY_SUCCESSES,
+            },
+          },
+        },
+      },
+    },
+  ],
+}
+
 export const configSpec: Spec = {
   type: 'object',
   keys: {
@@ -912,6 +1012,8 @@ export const configSpec: Spec = {
     },
     app: appSpec,
     server: serverSpec,
+    resources: resourceSpec,
+    deploy: deploymentSpec,
     rules: {
       type: 'record',
       of: routeRules,
@@ -2034,6 +2136,19 @@ export const configSpec: Spec = {
       of: {
         type: 'object',
         keys: {
+          inherit: {
+            type: 'union',
+            doc: 'Inherit project app settings unless disabled for all or selected groups.',
+            of: [
+              { type: 'enum', values: [false] },
+              { type: 'record', of: { type: 'enum', values: [false] } },
+            ],
+          },
+          excludePlugins: {
+            type: 'array',
+            of: { type: 'string' },
+            doc: 'Omit these inherited plugin names.',
+          },
           entry: str(
             "The start file, from the root (`services/billing/server.ts`). Its folder is the service's `srcDir`: its `routes`, `hooks.ts`, `channels` and `jobs` are found there.",
           ),
@@ -2051,7 +2166,7 @@ export const configSpec: Spec = {
           },
           env: {
             ...envSpec,
-            doc: "The variables this service reads and needs, as `env`: each key set here replaces the app's.",
+            doc: 'The variables this service reads and needs, as `env`: declarations inherit by name.',
           },
           hosts: {
             type: 'array',
@@ -2100,6 +2215,11 @@ if (configSpec.type === 'object') {
       'workDir',
       'portAttempts',
     ])
+    const groups: Record<string, Spec> = {}
+    for (const key of Object.keys(configSpec.keys))
+      if (!global.has(key) && !['srcDir', 'port', 'isolation'].includes(key))
+        groups[key] = { type: 'enum', values: [false] }
+    if (named.inherit?.type === 'union') named.inherit.of[1] = { type: 'object', keys: groups }
     for (const [key, spec] of Object.entries(configSpec.keys)) {
       if (global.has(key) || Object.hasOwn(named, key)) continue
       named[key] =

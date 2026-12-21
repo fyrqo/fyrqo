@@ -30,6 +30,7 @@ export interface EnvConfig {
 
 /** `env` with every option resolved and checked. */
 export interface ResolvedEnv {
+  service?: string
   publicPrefix: string
   public: Record<string, Required<EnvVariable>>
   server: Record<string, Required<EnvVariable>>
@@ -59,7 +60,7 @@ const resolved = (vars: Record<string, EnvVariable> = {}): Record<string, Requir
   )
 
 /** `env`: defaults from `defaults.ts`, and every declared name on the side of the prefix it was declared on. */
-export function resolveEnvConfig(env: EnvConfig = {}): ResolvedEnv {
+export function resolveEnvConfig(env: EnvConfig = {}, service?: string): ResolvedEnv {
   const publicPrefix = env.publicPrefix ?? d.ENV_PUBLIC_PREFIX
   const fail = (m: string): never => {
     throw new Error(`[fyrqo] env: ${m}`)
@@ -86,6 +87,7 @@ export function resolveEnvConfig(env: EnvConfig = {}): ResolvedEnv {
   if (!Number.isInteger(scanMinLength) || scanMinLength < 1)
     fail('scanMinLength must be a whole number, 1 or more. `scan: false` turns the scan off.')
   return {
+    ...(service ? { service } : {}),
     publicPrefix,
     public: resolved(env.public),
     server: resolved(env.server),
@@ -94,8 +96,22 @@ export function resolveEnvConfig(env: EnvConfig = {}): ResolvedEnv {
   }
 }
 
+// Restrict scoped values to keys the selected app declares. An app cannot expose its
+// sibling's public variables by enumerating import.meta.env.
+export function bindingsFor(config: ResolvedEnv, env: BuildEnv, keys = config.server) {
+  const bindings: Record<string, string> = {}
+  if (config.service)
+    for (const key of Object.keys(keys)) {
+      const value = env[`FYRQO_SERVICE_${config.service}__${key}`] ?? env[key]
+      if (value !== undefined) Object.defineProperty(bindings, key, { value, enumerable: true })
+    }
+  return bindings
+}
+
 /** The public variables set in `env`, as the compiler inlines them into both bundles. */
 export function publicEnv(config: ResolvedEnv, env: BuildEnv): EnvOptions {
+  if (config.service)
+    return { publicPrefix: config.publicPrefix, values: bindingsFor(config, env, config.public) }
   const values: Record<string, string> = {}
   for (const [name, value] of Object.entries(env))
     if (name.startsWith(config.publicPrefix) && value !== undefined) values[name] = value
@@ -112,7 +128,7 @@ export function missingEnv(
 
 /** Fails the build when a required public variable is not set: its value is part of the build. */
 export function assertPublicEnv(config: ResolvedEnv, env: BuildEnv): void {
-  const missing = missingEnv(config.public, env)
+  const missing = missingEnv(config.public, publicEnv(config, env).values)
   if (missing.length > 0)
     throw new Error(
       `Missing required public environment variables: ${missing.join(', ')}. Their values are inlined into the build: set them when you run the build, or remove \`required\` from \`env.public\` in fyrqo.config.ts.`,
@@ -228,9 +244,10 @@ export interface Secret {
  */
 export function secrets(config: ResolvedEnv, root: string, env: BuildEnv): Secret[] {
   const publicValues = Object.values(publicEnv(config, env).values)
+  const bindings = bindingsFor(config, env)
   const out: Secret[] = []
   for (const name of new Set([...Object.keys(config.server), ...dotenvNames(root)])) {
-    const value = env[name]
+    const value = Object.hasOwn(bindings, name) ? bindings[name] : env[name]
     if (value === undefined || value.length < config.scanMinLength) continue
     if (name.startsWith(config.publicPrefix) || NOT_SECRET.has(name)) continue
     if (publicValues.some((v) => v.includes(value))) continue

@@ -27,6 +27,7 @@ import { dataForTypes } from './native-data.ts'
 import { migrateOnePackage } from './one-package.ts'
 import { writePluginTypes } from './plugins.ts'
 import { preview } from './preview.ts'
+import { resourceArgs, resourceFlags } from './resource-options.ts'
 import { formatRouteReport, routeReport } from './routes.ts'
 import { cargoBin, fyrqoDep, localCrates, writeRustTypes } from './rust.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
@@ -46,6 +47,8 @@ function field(value: unknown, key: string): string | undefined {
 
 /** The flags that take a value: the word after one is never a positional argument. */
 const VALUE_FLAGS = new Set([
+  ...resourceFlags,
+  '--release',
   '--report',
   '--service',
   '--root',
@@ -67,7 +70,7 @@ export function positionals(args: readonly string[]): string[] {
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name)
-  return i >= 0 ? args[i + 1] : undefined
+  return i >= 0 ? args[i + 1] : args.find((s) => s.startsWith(`${name}=`))?.slice(name.length + 1)
 }
 
 export async function run(args: string[]): Promise<void> {
@@ -93,7 +96,14 @@ export async function run(args: string[]): Promise<void> {
   const portArg = flag(args, '--port')
   const port = portArg ? Number(portArg) : undefined
   const strict = args.includes('--strict-port')
-  const overrides = { runtime: flag(args, '--runtime') }
+  const overrides = {
+    runtime: flag(args, '--runtime'),
+    ...(['dev', 'build', 'preview', 'start', 'resources', 'deploy', 'config'].includes(
+      command ?? '',
+    )
+      ? { resources: resourceArgs(args.slice(1)) }
+      : {}),
+  }
   // Deploy-time route lists, as a built server takes them: they narrow what `backend.routes` serves.
   const include = flag(args, '--include')
   const exclude = flag(args, '--exclude')
@@ -111,10 +121,31 @@ export async function run(args: string[]): Promise<void> {
     console.log(VERSION)
     return
   }
+  if (command === 'deploy') {
+    const { deployCommand } = await import('./deploy/command.ts')
+    const options = appArguments(args.slice(2))
+    if (args.includes('--all')) options.flags.push('--all')
+    return deployCommand(root, args[1] ?? 'plan', options, overrides)
+  }
+  if (command === 'config' || command === 'resources') {
+    const { inspectCommand } = await import('./config-view.ts')
+    const { names } = appArguments(args.slice(command === 'config' ? 2 : 1))
+    return inspectCommand(
+      root,
+      command === 'config' ? (args[1] ?? 'show') : command,
+      names,
+      overrides,
+      args.includes('--json'),
+    )
+  }
   if (command === 'dev' || command === 'preview' || command === 'build' || command === 'start') {
     const selection = appArguments(args.slice(1))
     const { names: given, parallel, all } = selection
     if (command === 'start') return startCommand(root, given, selection.flags)
+    if (overrides.resources && Object.keys(overrides.resources).length) {
+      const { runLimited } = await import('./resource-host.ts')
+      if (await runLimited(root, overrides.resources, args)) return
+    }
     const stage = command === 'build' ? 'production' : command
     if (command === 'build') console.log('  loading build configuration…')
     const single = given.length === 1 ? given[0] : undefined
@@ -438,8 +469,8 @@ export function appArguments(args: string[]) {
       if (!Number.isSafeInteger(parallel) || parallel < 1)
         throw new Error('--parallel needs a positive whole number')
     } else if (arg === '--all') all = true
-    else if (arg === '--service') {
-      const name = args[++i]
+    else if (arg === '--service' || arg.startsWith('--service=')) {
+      const name = arg === '--service' ? args[++i] : arg.slice('--service='.length)
       if (!name || name.startsWith('-')) throw new Error('--service needs a name')
       picked.push(name)
     } else if (!arg.startsWith('-')) picked.push(arg)

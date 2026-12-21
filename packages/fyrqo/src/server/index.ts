@@ -10,6 +10,15 @@ export type { CdnPurge } from './cdn.ts'
 export { cdnCode } from './cdn.ts'
 export type { CorsOptions } from './cors.ts'
 export { corsCode } from './cors.ts'
+export {
+  type DeploymentCheckpoint,
+  type DeploymentEvent,
+  type DeploymentReport,
+  type DeploymentStage,
+  type DeploymentState,
+  defineDeploymentPeer,
+  defineDeploymentState,
+} from './deployment.ts'
 export { etagCode } from './etag.ts'
 export type {
   App,

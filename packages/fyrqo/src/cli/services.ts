@@ -13,6 +13,12 @@ import { isRecord } from '#config/guards'
 import type { FyrqoConfig } from './config.ts'
 import { freshModule } from './fresh.ts'
 import { configSpec } from './schema.ts'
+import {
+  inheritedOptions,
+  overlay,
+  type PluginSelection,
+  selectPlugins,
+} from './service-options.ts'
 import type { Isolation, ServiceConfig, ServiceOptions } from './service-types.ts'
 
 export {
@@ -71,6 +77,7 @@ export interface ResolvedService {
   entry?: string
   /** The start file's folder (absolute): the service's `srcDir`. */
   dir: string
+  pluginSelection?: PluginSelection[]
   hosts: string[]
   isolation: Isolation
   /** `port` of its entry, when set. */
@@ -121,7 +128,7 @@ export function resolveService(root: string, config: FyrqoConfig, name: string):
     name,
     ...(file ? { entry: file } : {}),
     dir: file ? dirname(file) : resolve(root, entry.srcDir ?? config.srcDir ?? d.SRC_DIR),
-    hosts: entry.hosts ?? [],
+    hosts: [...(entry.hosts ?? [])],
     isolation: entry.isolation ?? config.isolation ?? d.SERVICE_ISOLATION,
     ...(entry.port === undefined ? {} : { port: entry.port }),
   }
@@ -139,11 +146,6 @@ export async function readServiceFile(file: string): Promise<ServiceOptions> {
   return value
 }
 
-/** Two option groups, one level deep: the second's keys over the first's. */
-function over<T extends object>(a: T | undefined, b: T | undefined): T | undefined {
-  return a && b ? { ...a, ...b } : (b ?? a)
-}
-
 /** A path in the start file's folder, as the config takes it from `srcDir` (no extension for the hooks module). */
 function inService(dir: string, value: string, strip = false): string {
   const to = resolve(dir, value)
@@ -151,19 +153,32 @@ function inService(dir: string, value: string, strip = false): string {
   return rel === '' ? '.' : rel
 }
 
-/** Arrays and adapters are values. Ordinary option groups inherit sibling keys one level deep. */
-function overlay(base: FyrqoConfig, local: FyrqoConfig): FyrqoConfig {
-  const groups: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(local)) {
-    const before: unknown = Reflect.get(base, key)
-    if (key !== 'adapter' && isRecord(before) && isRecord(value))
-      groups[key] = { ...before, ...value }
+function applyLocale(config: FyrqoConfig, service: ResolvedService, i18n: ServiceConfig['i18n']) {
+  if (i18n === false) delete config.i18n
+  else if (i18n) {
+    const source = i18n.source ?? config.i18n?.source
+    const locales = i18n.locales ?? config.i18n?.locales
+    if (!source || !locales)
+      throw new Error('i18n requires source and locales on the app or at the root')
+    config.i18n = overlay(
+      { i18n: config.i18n ?? { source, locales } },
+      { i18n: { ...i18n, source, locales } },
+    ).i18n ?? { source, locales }
   }
-  return {
-    ...base,
-    ...local,
-    ...groups,
-    plugins: [...(base.plugins ?? []), ...(local.plugins ?? [])],
+  // Two named apps sharing a source tree can publish different languages and routes.
+  // Never let a parallel merge obsolete a sibling's translations.
+  if (config.i18n && !service.entry && (!i18n || i18n.dir === undefined)) {
+    config.i18n = { ...config.i18n, dir: join(config.i18n.dir ?? d.I18N_DIR, service.name) }
+  }
+}
+
+function checkAliases({ port, host, tls, runtime, routes, backend, server }: ServiceConfig) {
+  if (routes && backend?.routes) throw new Error('Set routes or backend.routes once per named app')
+  if (runtime !== undefined && backend?.runtime !== undefined)
+    throw new Error('Set runtime or backend.runtime once per named app')
+  for (const [key, value] of Object.entries({ port, host, tls })) {
+    if (value !== undefined && server && Object.hasOwn(server, key))
+      throw new Error(`Set ${key} or server.${key} once per named app`)
   }
 }
 
@@ -173,15 +188,13 @@ export function serviceConfig(
   app: FyrqoConfig,
   service: ResolvedService,
   file: ServiceOptions,
+  trace?: (source: string, settings: object) => void,
 ): FyrqoConfig {
+  const entry = serviceEntry(app, service.name)
+  const base = inheritedOptions(app, entry)
   const {
-    services: _services,
-    defaultService: _default,
-    isolation: _isolation,
-    dev: _dev,
-    ...base
-  } = app
-  const {
+    inherit: _inherit,
+    excludePlugins,
     entry: _entry,
     hosts: _hosts,
     isolation: _local,
@@ -192,30 +205,46 @@ export function serviceConfig(
     routes: filter,
     i18n,
     ...named
-  } = serviceEntry(app, service.name)
+  } = entry
   const { routes, hooks, channels, ...start } = file
   const { dir, ...typed } = typeof routes === 'string' ? { dir: routes } : (routes ?? {})
+  checkAliases(entry)
   const first = overlay(base, { ...start, routes: typed })
-  const config = overlay(first, named)
-  if (i18n === false) delete config.i18n
-  else if (i18n) {
-    const source = i18n.source ?? first.i18n?.source
-    const locales = i18n.locales ?? first.i18n?.locales
-    if (!source || !locales)
-      throw new Error('i18n requires source and locales on the app or at the root')
-    config.i18n = { ...first.i18n, ...i18n, source, locales }
+  const local = overlay(named, {
+    backend: { ...(runtime ? { runtime } : {}), ...(filter ? { routes: filter } : {}) },
+    server: {
+      ...(port === undefined ? {} : { port }),
+      ...(host === undefined ? {} : { host }),
+      ...(tls === undefined ? {} : { tls }),
+    },
+  })
+  if (local.server?.port !== undefined || local.server?.host !== undefined) {
+    if (local.server.listen !== undefined)
+      throw new Error('Set server.listen or port/host once per named app')
+    if (first.server) delete first.server.listen
   }
-  // Two named apps sharing a source tree can publish different languages and routes.
-  // Never let a parallel merge obsolete a sibling's translations.
-  if (config.i18n && !service.entry && (!i18n || i18n.dir === undefined)) {
-    config.i18n = { ...config.i18n, dir: join(config.i18n.dir ?? d.I18N_DIR, service.name) }
-  }
-  if (filter && named.backend?.routes)
-    throw new Error('Set routes or backend.routes once per named app')
-  const lists = over(
-    over(base.backend?.routes, start.backend?.routes),
-    filter ?? named.backend?.routes,
+  trace?.('project', base)
+  trace?.('start file', file)
+  trace?.(`services.${service.name}`, {
+    ...local,
+    ...(i18n !== undefined ? { i18n } : {}),
+    plugins: named.plugins,
+  })
+  const config = overlay(first, local)
+  const { plugins, selection } = selectPlugins(
+    base.plugins,
+    file.plugins,
+    named.plugins,
+    excludePlugins,
   )
+  config.plugins = plugins
+  if (
+    entry.inherit === false ||
+    entry.inherit?.plugins === false ||
+    selection.some((s) => s.total !== s.indices.length)
+  )
+    service.pluginSelection = selection
+  applyLocale(config, service, i18n)
   const crate = start.backend?.crate
   const shared = service.dir === resolve(root, base.srcDir ?? d.SRC_DIR)
   return {
@@ -225,14 +254,6 @@ export function serviceConfig(
       ...(crate !== undefined && !named.backend?.crate
         ? { crate: relative(root, resolve(service.dir, crate)) || '.' }
         : {}),
-      ...(runtime ? { runtime } : {}),
-      ...(lists ? { routes: lists } : {}),
-    },
-    server: {
-      ...config.server,
-      ...(port === undefined ? {} : { port }),
-      ...(host === undefined ? {} : { host }),
-      ...(tls === undefined ? {} : { tls }),
     },
     srcDir: relative(root, service.dir) || '.',
     routesDir: inService(
