@@ -5,8 +5,8 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
-import { record } from '../packages/fyrqo/src/config/guards.ts'
+import { basename, dirname, join, relative } from 'node:path'
+import { record, records } from '../packages/fyrqo/src/config/guards.ts'
 import {
   evaluate,
   fill,
@@ -257,5 +257,40 @@ describe('CI', () => {
     const pull = { 'github.event.pull_request.base.sha': 'base', 'github.sha': 'merge' }
     expect(fill(ref, scope(pull))).toBe('base')
     expect(fill(ref, scope({ 'github.sha': 'pushed' }))).toBe('pushed')
+  })
+})
+
+describe('Dependabot', () => {
+  const file = record(Bun.YAML.parse(readFileSync(join(ROOT, '.github/dependabot.yml'), 'utf8')))
+  const updates = records(file?.updates)
+
+  test('updates every lock file with the tool that wrote it, and the actions', () => {
+    const tools = new Map([
+      ['bun.lock', 'bun'],
+      ['Cargo.lock', 'cargo'],
+      ['package-lock.json', 'npm'],
+      ['pnpm-lock.yaml', 'npm'],
+      ['yarn.lock', 'npm'],
+    ])
+    // The test registry names every file of the repository.
+    const registry = record(JSON.parse(readFileSync(join(ROOT, 'scripts/registry.json'), 'utf8')))
+    const locked = Object.keys(record(registry?.files) ?? {}).flatMap((path) => {
+      const tool = tools.get(basename(path))
+      return tool ? `${tool} ${join('/', dirname(path))}` : []
+    })
+    expect(locked).toContain('bun /')
+    const covered = updates.flatMap((update) =>
+      [update.directories ?? update.directory]
+        .flat()
+        .map((d) => `${update['package-ecosystem']} ${d}`),
+    )
+    expect(covered.sort()).toEqual([...locked, 'github-actions /'].sort())
+  })
+
+  test('lets a new version wait, and puts the small ones into one pull request', () => {
+    for (const { cooldown, groups } of updates) {
+      expect(record(cooldown)?.['default-days']).toBeGreaterThan(0)
+      expect(Object.keys(record(groups) ?? {})).not.toEqual([])
+    }
   })
 })
