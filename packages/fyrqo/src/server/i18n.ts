@@ -6,29 +6,14 @@
 
 import { readCookie } from '#config/http'
 import { escapeMessage, unescapeMessage } from '#config/text'
-import { localePage, routeSpelling } from '#i18n/resolve'
+import { localePage, type localeResponse, type resolveLocale, routeSpelling } from '#i18n/resolve'
 import type * as Spec from '#spec'
 import { escapeHtml } from './runtime.ts'
 
 /** What `@fyrqo/i18n/resolve` gives the handler (passed in by the generated server entry). */
 export interface I18nRuntime {
-  resolveLocale(
-    o: Spec.I18nOptions,
-    req: {
-      url: string
-      cookie?: string | null
-      acceptLanguage?: string | null
-      userAgent?: string | null
-      country?: string | null
-    },
-  ): {
-    locale: string
-    path: string
-    redirect?: string
-    status?: number
-    notFound?: boolean
-    vary?: string[]
-  }
+  resolveLocale: typeof resolveLocale
+  localeResponse: typeof localeResponse
   linkOptions(o: Spec.I18nOptions): unknown
   localizeHref(o: never, href: string, target: string, current: string, protocol: string): string
   splitPrefix(o: never, path: string): [string | undefined, string]

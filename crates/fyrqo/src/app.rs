@@ -1548,6 +1548,9 @@ impl App {
         }
         let rules = ruled::route_header_rules(rules, own.as_deref());
         crate::headers::apply_header_rules(response.headers_mut(), &path, &rules, &defaulted);
+        if let Some(i) = &inner.i18n {
+            crate::i18n::finish_page(&i.options, &mut response);
+        }
         if let Some(n) = &nonce {
             crate::builtins::apply_nonce(response.headers_mut(), n);
         }
@@ -1803,6 +1806,11 @@ impl Inner {
         // The plugins' `after` hooks (RFC 0031), outside the app's: those that entered, last first.
         if !self.plugins.is_empty() {
             response = self.leave_plugins(&route, &ctx, response).await;
+        }
+        if let Some(i) = &self.i18n
+            && wants_page(&route, &ctx)
+        {
+            crate::i18n::mark_page(&i.options, &ctx, &mut response);
         }
         // `security.report`: which route's inventory the page is compared with, on whatever response the hooks gave.
         #[cfg(feature = "security-headers")]

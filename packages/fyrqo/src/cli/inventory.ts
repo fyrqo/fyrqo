@@ -71,7 +71,7 @@ export interface InventoryInput {
 }
 
 /** Every file `from` reaches through imports (static or dynamic), itself included. */
-function reach(
+export function reach(
   from: readonly string[],
   edges: ReadonlyMap<string, readonly string[]>,
 ): Set<string> {
@@ -105,7 +105,15 @@ function routeIslands(
   islands: ReadonlyMap<string, string>,
 ): string[] {
   if (!graph) return [...islands.keys()]
-  const files = [
+  const reached = reach(routeFiles(route), graph)
+  return [...islands].flatMap(([id, file]) =>
+    reached.has(resolve(file)) || id === `:elements:${route.pattern}` ? [id] : [],
+  )
+}
+
+/** Only the layouts and boundaries that can render on this route. */
+export function routeFiles(route: RouteFile) {
+  return [
     route.page,
     ...route.layouts,
     route.error?.file,
@@ -114,10 +122,6 @@ function routeIslands(
     ...(route.notFound?.layouts ?? []),
     route.loading,
   ].flatMap((f) => (f === undefined ? [] : [resolve(f)]))
-  const reached = reach(files, graph)
-  return [...islands].flatMap(([id, file]) =>
-    reached.has(resolve(file)) || id === `:elements:${route.pattern}` ? [id] : [],
-  )
 }
 
 /** Adds scripts to a route's list, each once (by URL, else by hash). */

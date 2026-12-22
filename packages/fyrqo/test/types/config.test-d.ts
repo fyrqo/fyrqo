@@ -35,6 +35,19 @@ import {
 
 // defineConfig: the config as written, checked; its plugins keep their own types (for `fyrqo sync`).
 expectTypeOf(defineConfig({})).toExtend<FyrqoConfig>()
+expectTypeOf(
+  defineConfig({
+    publicAssets: { exclude: ['**/*.psd'] },
+    services: {
+      site: { publicAssets: { include: ['og/**'] }, og: { mode: 'files', missing: 'warn' } },
+      api: { inherit: { publicAssets: false }, publicAssets: { include: [] } },
+    },
+  }),
+).toExtend<FyrqoConfig>()
+// @ts-expect-error file mode is spelled files
+defineConfig({ og: { mode: 'file' } })
+// @ts-expect-error public filters take arrays of globs
+defineConfig({ publicAssets: { exclude: '**/*.psd' } })
 export const config = defineConfig({ backend: { runtime: 'rust' }, port: 3000 })
 // @ts-expect-error the runtimes are ts and rust
 defineConfig({ backend: { runtime: 'go' } })

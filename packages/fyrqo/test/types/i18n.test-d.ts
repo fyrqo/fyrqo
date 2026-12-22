@@ -40,6 +40,7 @@ import {
   type LocaleManifest,
   type LocaleRequest,
   type LocaleResolution,
+  localeHandler,
   localePage,
   localeRedirect,
   type ResolveOptions,
@@ -121,6 +122,10 @@ expectTypeOf<MessageCatalog>().toHaveProperty('locale')
 
 expectTypeOf(localeRedirect).returns.toEqualTypeOf<
   (request: Request, country?: string) => Response | undefined
+>()
+expectTypeOf(localeHandler).returns.returns.toEqualTypeOf<Promise<Response>>()
+expectTypeOf<LocaleResolution['matched']>().toEqualTypeOf<
+  'url' | 'cookie' | 'country' | 'header' | 'fallback'
 >()
 expectTypeOf(localePage).returns.toMatchTypeOf<{
   index: boolean

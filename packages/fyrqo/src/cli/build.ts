@@ -101,6 +101,7 @@ import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
 import { hasLifecycle, writePluginFiles, writePluginsModule, writePluginTypes } from './plugins.ts'
 import { writeSeed } from './prerender.ts'
+import { copyPublic } from './public-assets.ts'
 import { mergeHead, writePwa } from './pwa.ts'
 import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
@@ -737,7 +738,7 @@ export async function build(
   // Images: imported ones are measured while bundling; `images.public` ones now. Both bundles get
   // the render options, so islands render the markup the server rendered.
   const images = options.images ?? new ImagePipeline(config.images, config.publicDir)
-  const imageOptions = images.renderOptions(images.publicSources())
+  const imageOptions = images.renderOptions(images.publicSources(config.publicAssets))
   const imageDefine = { __FYRQO_IMAGES__: JSON.stringify(imageOptions) }
 
   options.progress?.('bundling server modules')
@@ -828,7 +829,7 @@ export async function build(
 
   const cssGraph = importGraph(server.metafile, process.cwd())
   const sources = cssSources(routeScan, config.routesDir)
-  const elements = apiOnly ? undefined : elementEntries(config, cssGraph, sources, islands)
+  const elements = apiOnly ? undefined : elementEntries(config, cssGraph, routeScan.routes, islands)
   options.progress?.('bundling browser modules')
   // 2. Client islands: one entry per island module, shared chunks split out.
   const manifestIslands: Record<string, string> = {}
@@ -905,7 +906,7 @@ export async function build(
         __FYRQO_CSS_SPLIT__: String(config.css.split && !dev),
       },
       plugins: [
-        ...(elements ? [elements] : []),
+        ...(elements ? [elements.plugin] : []),
         frameworkResolver(config.root, router),
         images.plugin(),
         rustClientGuard(),
@@ -985,6 +986,7 @@ export async function build(
         router: routerUrl,
         files: client.outputs.map((o) => relative(clientDir, o.path)),
       }
+    elements?.analyze(client.metafile, manifestIslands, options.loading)
     if (!dev) clientGraph = clientImports(client.metafile)
     if (compressed) {
       options.progress?.('measuring compressed JavaScript')
@@ -1110,6 +1112,7 @@ export async function build(
         if (scan.length) browserFiles.push({ file, text: code })
         options.loading?.catalog(file, code, locale)
       },
+      extraction.islandLocales,
     )
     if (Object.keys(chunks).length > 0) manifest.i18n = chunks
   }
@@ -1280,7 +1283,8 @@ export async function build(
   options.progress?.('writing public assets')
   // 9. Public files, then the plugins' own (their build steps).
   // The dev server already serves public/ directly. Avoid cloning its contents on every save.
-  if (!dev && existsSync(config.publicDir)) cpSync(config.publicDir, clientDir, { recursive: true })
+  if (!dev)
+    copyPublic(config.publicDir, clientDir, config.publicAssets, options.loading?.publicAssets)
   await writePluginFiles(config.plugins, clientDir, {
     root: config.root,
     runtime: config.backend.runtime,

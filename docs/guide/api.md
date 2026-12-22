@@ -1880,8 +1880,9 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `HttpError` | Throw from a loader, action or endpoint to respond with an HTTP error. |
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
 | `kvSessionStore` | A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id. |
+| `localeHandler` | Forward non-redirects to the host and apply locale policy after a successful page response. |
 | `localePage` | Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools. |
-| `localeRedirect` | Create an edge handler once. |
+| `localeRedirect` | Create a read-only edge redirect helper. |
 | `memoryCache` | An in-memory store holding up to `max` responses, least recently used dropped first. |
 | `memoryPubSub` | A `PubSub` within one process. |
 | `memorySessionStore` | Sessions in this process's memory, for tests and one-instance servers. |
@@ -2016,6 +2017,17 @@ A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id
 function kvSessionStore(kv: KvStore, prefix?: string): SessionStore
 ```
 
+#### `localeHandler`
+
+Forward non-redirects to the host and apply locale policy after a successful page response.
+
+```ts
+function localeHandler(manifest: LocaleManifest): (request: Request, next: (request: Request) => Response | Promise<Response>, host?: {
+    country?: string | undefined;
+    allowLocaleCookie?: boolean | undefined;
+}) => Promise<Response>
+```
+
 #### `localePage`
 
 Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools.
@@ -2036,7 +2048,7 @@ function localePage(o: LocaleManifest, path: string, origin?: string, search?: s
 
 #### `localeRedirect`
 
-Create an edge handler once. An undefined result forwards the request to the static host.
+Create a read-only edge redirect helper. An undefined result forwards the request to the static host.
 
 ```ts
 function localeRedirect(manifest: LocaleManifest): (request: Request, country?: string) => Response | undefined
@@ -2614,6 +2626,7 @@ The request, as resolution reads it.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `locale` | `string` |  |
+| `matched` | `'url' \| 'cookie' \| 'country' \| 'header' \| 'fallback'` | The winning detector, or fallback when none matched. |
 | `path` | `string` | The path routes are matched against: the locale prefix removed. |
 | `redirect?` | `string` | Where a page request goes instead (root-relative), with `status`. |
 | `status?` | `number` |  |
@@ -2783,6 +2796,8 @@ What resolution needs from the `i18n` options.
 | `detect` | `readonly ('url' \| 'cookie' \| 'header' \| 'country')[]` |  |
 | `aliases?` | `Record<string, string>` |  |
 | `countries?` | `Record<string, string>` |  |
+| `neutralPaths?` | `readonly string[]` | Under prefix-except-source, the unprefixed paths that do not explicitly name the source. |
+| `persistCountry?` | `boolean` | Allow successful country matches to be remembered on document visits. |
 | `scripts?` | `Record<string, string>` |  |
 | `crossScript?` | `boolean` |  |
 | `pages?` | `readonly I18nPage[]` |  |
@@ -3609,6 +3624,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `hooksFile?` | `string` | The middleware module in `srcDir`, without its extension. Default `hooks` (`hooks.ts` or `hooks.js`). |
 | `outDir?` | `string` |  |
 | `publicDir?` | `string` |  |
+| `publicAssets?` | `PublicAssetsConfig` | Select files under publicDir for this app, including its images.public sources. |
 | `assetsPrefix?` | `string` | URL prefix of the files the build writes: island code, CSS, fonts and images from CSS, encoded images (`img/`) and catalog chunks (`i18n/`). Also their folder in the client output. Starts and ends with `/`. Default `/_fyrqo/`. Hosts cache everything under it for good (`server.static.immutablePrefix` follows it). |
 | `workDir?` | `string` | Fyrqo's work folder, relative to the root: generated types (`types/`), generated Rust, caches and the dev server's files. Default `.fyrqo`. Your tsconfig's `include` and `.gitignore` name it too. |
 | `inlineCssLimit?` | `number` | Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. |
@@ -3643,6 +3659,8 @@ A running dev platform (see `Adapter.devPlatform`).
 | `metadata?` | `Record<string, { name?: string; dir?: 'ltr' \| 'rtl'; script?: string; formatLocale?: string; pluralLocale?: string; og?: string; hreflang?: string; }>` | Per-tag display, direction, ICU, plural and search/social metadata. |
 | `aliases?` | `Record<string, string>` | Browser language tag to configured locale, after an exact match. |
 | `countries?` | `Record<string, string>` | Trusted host country to configured locale. Applies only with country in detect. |
+| `neutralPaths?` | `string[]` | Unprefixed paths eligible for detection under prefix-except-source. Defaults to the root only. |
+| `persistCountry?` | `boolean` | Save a successful country match in the locale cookie on a document visit. |
 | `crossScript?` | `boolean` | Allow approximate matches across writing systems. |
 | `pages?` | `Record<string, { locales?: string[]; index?: boolean; alternates?: boolean; }>` | First matching neutral path rule. Link and indexing rules do not change generation. |
 | `edge?` | `boolean` | Generate optional static-host worker source in the work directory. |
@@ -3737,6 +3755,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `hooksFile` | `string` | The middleware module, without its extension (absolute). |
 | `outDir` | `string` |  |
 | `publicDir` | `string` |  |
+| `publicAssets?` | `PublicAssets` | Match a slash-separated path relative to publicDir. |
 | `assetsPrefix` | `string` | URL prefix of the build's files, with both slashes (`/_fyrqo/`). |
 | `workDir` | `string` | Fyrqo's work folder (absolute). |
 | `inlineCssLimit` | `number` |  |
@@ -3771,6 +3790,8 @@ type Isolation = 'error' | 'warn' | 'off'
 | `metadata` | `NonNullable<I18nConfig['metadata']>` |  |
 | `aliases` | `Record<string, string>` |  |
 | `countries` | `Record<string, string>` |  |
+| `neutralPaths?` | `string[]` |  |
+| `persistCountry` | `boolean` |  |
 | `crossScript` | `boolean` |  |
 | `translatePaths` | `boolean` |  |
 | `pages` | `NonNullable<I18nConfig['pages']>` |  |
@@ -8779,6 +8800,7 @@ function staticAdapter(options?: StaticAdapterOptions): {
 | `dir?` | `string` | Output directory, relative to `outDir`. Default `static`. |
 | `origin?` | `string` | Origin used for prerender requests. Default `http://localhost`. |
 | `paths?` | `string[]` | Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. |
+| `localeWorker?` | `boolean` | Bundle the locale Worker and concrete page rules for Cloudflare Pages. Off by default. |
 
 <!-- api:end -->
 

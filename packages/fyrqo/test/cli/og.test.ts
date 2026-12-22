@@ -1,5 +1,12 @@
-import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { afterAll, describe, expect, test } from 'bun:test'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -11,6 +18,7 @@ import {
   splitTitle,
   toNodes,
 } from '../../src/cli/og.ts'
+import { projects } from './fixtures/app.ts'
 
 const page = (head: string) =>
   `<!doctype html><html lang="es"><head><meta charset="utf-8">${head}</head><body><h1>x</h1></body></html>`
@@ -149,4 +157,110 @@ test("a missing og package fails with the command that installs og's packages", 
   )
   // A font of the app's own is not one of og's packages.
   expect(() => checkOgPackages(root, [{ path: 'static/brand.woff', name: 'Brand' }])).not.toThrow()
+})
+
+describe('prebuilt previews', () => {
+  const { create, remove } = projects()
+  afterAll(remove)
+  const gif = readFileSync(join(import.meta.dir, 'fixtures/images/anim.gif'))
+  const files = (root: string, paths: string[], missing?: 'error' | 'warn', logs: string[] = []) =>
+    generatePreviews({
+      root,
+      clientDir: join(root, 'out'),
+      paths,
+      options: {
+        mode: 'files',
+        ...(missing ? { missing } : {}),
+        logo: 'no-logo.svg',
+        template: 'broken.tsx',
+        width: 777,
+      },
+      log: (m) => logs.push(m),
+    })
+
+  test('reads variable and fixed headers for same-origin image URLs and keeps explicit dimensions', async () => {
+    for (const { file, format, width } of [
+      { file: 'photo.jpg', format: 'jpeg', width: 40 },
+      { file: 'photo.webp', format: 'webp', width: 20 },
+      { file: 'photo.avif', format: 'avif', width: 16 },
+    ]) {
+      const root = create({
+        'out/index.html': page(
+          `<link rel=canonical href="https://example.org/"><meta property="og:image:url" content="https://example.org/${file}"><meta property="og:image:height" content="123">`,
+        ),
+      })
+      writeFileSync(
+        join(root, 'out', file),
+        readFileSync(join(import.meta.dir, 'fixtures/images', file)),
+      )
+      await files(root, ['/'])
+      const html = readFileSync(join(root, 'out/index.html'), 'utf8')
+      expect(html).toContain(`property="og:image:type" content="image/${format}"`)
+      expect(html).toContain(`property="og:image:width" content="${width}"`)
+      expect(html.match(/og:image:height/g)).toHaveLength(1)
+      expect(html).not.toContain('property="og:image"')
+    }
+  })
+
+  test('preserves explicit tags and image bytes, probes local headers once, skips drawing and remote reads', async () => {
+    const root = create({
+      'out/index.html': page(
+        `<title>Home</title><link rel="canonical" href="https://example.org/"><meta property='og:image' content='/art/card.gif?v=1&amp;x=2'><meta property='og:image:alt' content="Custom"><meta name="twitter:card" content="summary">`,
+      ),
+      'out/info.html': page(
+        '<title>Info</title><meta name="twitter:image" content="art/card.gif">',
+      ),
+      'out/remote.html': page(
+        '<title>Remote</title><meta property="og:image" content="https://example.invalid/remote.png">',
+      ),
+      'out/art/card.gif': '',
+      'broken.tsx': 'this is not valid code',
+    })
+    const logs: string[] = []
+    writeFileSync(join(root, 'out/art/card.gif'), gif)
+    expect(await files(root, ['/', '/info', '/remote'], undefined, logs)).toBe(0)
+    const home = readFileSync(join(root, 'out/index.html'), 'utf8')
+    expect(home).toContain(`property='og:image' content='/art/card.gif?v=1&amp;x=2'`)
+    expect(home).not.toContain('property="og:image"')
+    expect(home).toContain(
+      'name="twitter:image" content="https://example.org/art/card.gif?v=1&amp;x=2"',
+    )
+    expect(home).not.toContain('summary_large_image')
+    expect(home).not.toContain('property="og:image:alt"')
+    expect(home).toContain('property="og:image:type" content="image/gif"')
+    expect(home).toContain('property="og:image:width" content="3"')
+    expect(home).toContain('property="og:image:height" content="2"')
+    expect(readFileSync(join(root, 'out/info.html'), 'utf8')).toContain(
+      'property="og:image" content="/art/card.gif"',
+    )
+    const remote = readFileSync(join(root, 'out/remote.html'), 'utf8')
+    expect(remote).toContain('name="twitter:image" content="https://example.invalid/remote.png"')
+    expect(remote).not.toContain('og:image:width')
+    expect(remote).not.toContain('og:image:type')
+    expect(readFileSync(join(root, 'out/art/card.gif')).equals(gif)).toBe(true)
+    expect(existsSync(join(root, '.fyrqo'))).toBe(false)
+    expect(logs.at(-1)).toContain('local files verified 1')
+  })
+
+  test('aggregates missing, invalid, escaping and secondary local previews, or warns and skips', async () => {
+    const first = page('<title>Missing</title>')
+    const root = create({
+      'out/index.html': first,
+      'out/bad.html': page('<title>Corrupt</title>'),
+      'out/og/bad.png': 'broken',
+      'out/other.html': page(
+        '<meta property="og:image" content="/outside.png"><meta name="twitter:image" content="/also.png">',
+      ),
+      'outside.png': 'outside',
+    })
+    symlinkSync(join(root, 'outside.png'), join(root, 'out/outside.png'))
+    const paths = ['/', '/bad', '/other']
+    await expect(files(root, paths)).rejects.toThrow(
+      /missing \/og\/index.png[\s\S]*\/og\/bad.png[\s\S]*outside output[\s\S]*missing \/also.png/,
+    )
+    const logs: string[] = []
+    expect(await files(root, paths, 'warn', logs)).toBe(0)
+    expect(logs.join(' ')).toContain('invalid preview files')
+    expect(readFileSync(join(root, 'out/index.html'), 'utf8')).toBe(first)
+  })
 })

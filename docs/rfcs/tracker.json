@@ -89,6 +89,15 @@
     },
     "0039": {
       "adds": "Compile and hydrate Fyrqo components in Vite on Node."
+    },
+    "0040": {
+      "adds": "Select neutral entry paths, identify the winning detector and optionally save a first country match."
+    },
+    "0041": {
+      "adds": "Filter public files for each app and serve existing social images without the renderer."
+    },
+    "0042": {
+      "adds": "Use page reachability for island dictionaries and custom element diagnostics."
     }
   },
   "features": [
@@ -1230,6 +1239,36 @@
       "rfc": "0039",
       "id": "vite",
       "feature": "Use the Vite plugin and Node-compatible server and client entries",
+      "status": "todo"
+    },
+    {
+      "rfc": "0040",
+      "id": "locale-entrances",
+      "feature": "Apply opt-in language policy and consent on the server, at the edge and in a packaged static worker",
+      "status": "todo"
+    },
+    {
+      "rfc": "0041",
+      "id": "public-assets",
+      "feature": "Choose public assets per service and report included and excluded files",
+      "status": "todo"
+    },
+    {
+      "rfc": "0041",
+      "id": "prebuilt-graphics",
+      "feature": "Validate prebuilt previews and supply missing metadata without overwriting images",
+      "status": "todo"
+    },
+    {
+      "rfc": "0042",
+      "id": "island-dictionaries",
+      "feature": "Limit browser dictionaries to languages published by pages that reach an island",
+      "status": "todo"
+    },
+    {
+      "rfc": "0042",
+      "id": "registration-reports",
+      "feature": "Report registration costs and duplicate eager imports per route",
       "status": "todo"
     }
   ]

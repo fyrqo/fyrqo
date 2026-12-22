@@ -2,12 +2,13 @@
  * Locale resolution (RFC 0007 §5), specified once: `packages/fyrqo/spec/fixtures/i18n.json`
  * holds the test vectors both runtimes are checked against (`fyrqo::i18n::resolve` in Rust).
  *
- * A URL that names a locale always wins. Detection (cookie, then `Accept-Language`, in `detect`
- * order) only chooses where `/` sends someone, or the language on `query` / `none` routing.
+ * A URL that names a locale always wins. Detection applies only to neutral URLs.
  * Crawlers (a known bot, or no `Accept-Language`) are never redirected by header.
  */
-import { I18N_CRAWLERS, I18N_REDIRECT_STATUS } from '#config/defaults-i18n'
-import { readCookie } from '#config/http'
+import { PRERENDER_HEADER } from '#config/defaults'
+import { I18N_CRAWLERS, I18N_NEUTRAL_PATHS, I18N_REDIRECT_STATUS } from '#config/defaults-i18n'
+import { isCookieName, mediaType, negotiate, readCookie, varyWith } from '#config/http'
+import { pathMatches } from '#config/paths'
 import { compilePattern, fileFor } from '#router/match'
 import type { I18nCookie, I18nOptions, I18nPage, I18nRouting } from '#spec'
 import {
@@ -34,6 +35,10 @@ export interface ResolveOptions {
   detect: readonly ('url' | 'cookie' | 'header' | 'country')[]
   aliases?: Record<string, string>
   countries?: Record<string, string>
+  /** Under prefix-except-source, the unprefixed paths that do not explicitly name the source. */
+  neutralPaths?: readonly string[]
+  /** Allow successful country matches to be remembered on document visits. */
+  persistCountry?: boolean
   scripts?: Record<string, string>
   crossScript?: boolean
   pages?: readonly I18nPage[]
@@ -57,6 +62,8 @@ export interface LocaleRequest {
 
 export interface LocaleResolution {
   locale: string
+  /** The winning detector, or fallback when none matched. */
+  matched: 'url' | 'cookie' | 'country' | 'header' | 'fallback'
   /** The path routes are matched against: the locale prefix removed. */
   path: string
   /** Where a page request goes instead (root-relative), with `status`. */
@@ -209,6 +216,16 @@ export function bestFit(
 
 export { readCookie }
 
+/** Which unprefixed pages may be negotiated, before imposing the route's language list. */
+export function neutralPath(o: ResolveOptions, path: string): boolean {
+  if (unlocalized(path, o.unlocalized)) return false
+  return (
+    o.routing === 'prefix' ||
+    (o.routing === 'prefix-except-source' &&
+      (o.neutralPaths ?? I18N_NEUTRAL_PATHS).some((pattern) => pathMatches(pattern, path, true)))
+  )
+}
+
 /** The request's locale and the path its routes are matched against. */
 export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleResolution {
   const url = new URL(req.url)
@@ -220,19 +237,20 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
     if (code) {
       const stripped = routeSpelling(o, raw, code, true)
       const only = pagePolicy(o, stripped)?.locales
-      if (only && !only.includes(code)) return { locale: code, path: stripped, notFound: true }
+      if (only && !only.includes(code))
+        return { locale: code, matched: 'url', path: stripped, notFound: true }
       // The source's own prefix is not its URL: send it to the canonical one.
       // Leading slashes collapse to one: `/en//evil.example` must not send anyone to
       // the protocol-relative `//evil.example`.
       if (o.routing === 'prefix-except-source' && code === o.source) {
         const to = `/${stripped.replace(/^[/\\]+/, '')}${url.search}`
-        return { locale: code, path: stripped, redirect: to, status: 308 }
+        return { locale: code, matched: 'url', path: stripped, redirect: to, status: 308 }
       }
-      return { locale: code, path: stripped }
+      return { locale: code, matched: 'url', path: stripped }
     }
     const first = path.split('/')[1] ?? ''
-    if (LOCALE_LIKE.test(first)) return { locale: o.source, path, notFound: true }
-    if (o.routing === 'prefix-except-source' && path !== '/') named = o.source
+    if (LOCALE_LIKE.test(first)) return { locale: o.source, matched: 'url', path, notFound: true }
+    if (o.routing === 'prefix-except-source' && !neutralPath(o, path)) named = o.source
   } else if (o.routing === 'domain') {
     named = o.domains?.[url.host] ?? o.domains?.[url.hostname]
     if (named) path = routeSpelling(o, path, named, true)
@@ -242,11 +260,14 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
   }
   const codes = publishedLocales(o, path).map((l) => l.code)
   if (named)
-    return codes.includes(named) ? { locale: named, path } : { locale: named, path, notFound: true }
+    return codes.includes(named)
+      ? { locale: named, matched: 'url', path }
+      : { locale: named, matched: 'url', path, notFound: true }
 
   const crawler = isCrawler(req.userAgent, req.acceptLanguage, o.crawlers)
   const vary: string[] = []
   let detected: string | undefined
+  let matched: LocaleResolution['matched'] = 'fallback'
   for (const d of o.detect) {
     if (detected) break
     if (d === 'cookie' && o.cookie) {
@@ -263,10 +284,11 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
       if (code && codes.includes(code) && !isCrawler(req.userAgent, '*', o.crawlers))
         detected = code
     }
+    if (detected) matched = d
   }
   if (vary.includes('*')) vary.splice(0, vary.length, '*')
   const locale = detected ?? (codes.includes(o.source) ? o.source : (codes[0] ?? o.source))
-  const out: LocaleResolution = { locale, path }
+  const out: LocaleResolution = { locale, matched, path }
   if (vary.length > 0) out.vary = vary
   if (o.routing === 'prefix' || (o.routing === 'prefix-except-source' && locale !== o.source)) {
     out.redirect = `/${locale}${path === '/' ? '' : routeSpelling(o, path, locale)}${url.search}`
@@ -331,17 +353,26 @@ export function staticPages(o: ResolveOptions, path: string): StaticPage[] {
   }
 }
 
-/** Create an edge handler once. An undefined result forwards the request to the static host. */
-export function localeRedirect(manifest: LocaleManifest) {
+function acceptsPage(request: Request): boolean {
+  const accept = request.headers.get('accept')
+  return (
+    !accept ||
+    accept === '*/*' ||
+    accept === 'text/html' ||
+    negotiate(accept, ['text/html', 'application/json']) === 0
+  )
+}
+
+/** Resolve only negotiated page requests. Explicit localized links and unpublished paths stay distinct. */
+function edgePage(manifest: LocaleManifest) {
   const rules = manifest.routes?.map((path) => compilePattern(path).regex)
-  return (request: Request, country?: string): Response | undefined => {
+  return (request: Request, country?: string): LocaleResolution | undefined => {
     if (
       (request.method !== 'GET' && request.method !== 'HEAD') ||
       !manifest.routing.startsWith('prefix')
     )
       return
-    const accept = request.headers.get('accept')
-    if (accept && !accept.includes('text/html') && !accept.includes('*/*')) return
+    if (!acceptsPage(request)) return
     const result = resolveLocale(manifest, {
       url: request.url,
       cookie: request.headers.get('cookie'),
@@ -349,16 +380,116 @@ export function localeRedirect(manifest: LocaleManifest) {
       userAgent: request.headers.get('user-agent'),
       country: country ?? null,
     })
-    if (!result.redirect && !result.notFound) return
     if (
       unlocalized(result.path, manifest.unlocalized) ||
       (rules && !rules.some((re) => re.test(result.path)))
     )
       return
-    if (result.notFound) return new Response(null, { status: 404 })
-    if (!result.redirect || !result.status) return
-    const headers = new Headers({ location: result.redirect, 'cache-control': 'no-store' })
-    if (result.vary?.length) headers.set('vary', result.vary.join(', '))
-    return new Response(null, { status: result.status, headers })
+    return result
+  }
+}
+
+function edgeResponse(result: LocaleResolution): Response | undefined {
+  if (result.notFound) return new Response(null, { status: 404 })
+  if (!result.redirect || !result.status) return
+  const headers = new Headers({ location: result.redirect, 'cache-control': 'no-store' })
+  if (result.vary?.length) headers.set('vary', result.vary.join(', '))
+  return new Response(null, { status: result.status, headers })
+}
+
+/** Create a read-only edge redirect helper. An undefined result forwards the request to the static host. */
+export function localeRedirect(manifest: LocaleManifest) {
+  const page = edgePage(manifest)
+  return (request: Request, country?: string): Response | undefined => {
+    const result = page(request, country)
+    return result && edgeResponse(result)
+  }
+}
+
+function visit(request: Request, o: ResolveOptions): boolean {
+  const h = request.headers
+  const dest = h.get('sec-fetch-dest')
+  return (
+    request.method === 'GET' &&
+    (!dest || dest === 'document') &&
+    acceptsPage(request) &&
+    !h.has(PRERENDER_HEADER) &&
+    !isCrawler(h.get('user-agent'), '*', o.crawlers) &&
+    !['purpose', 'sec-purpose', 'x-moz'].some((k) => /prefetch|prerender/i.test(h.get(k) ?? ''))
+  )
+}
+
+/** Apply the preference only to the final page response, outside application and shared response caches. */
+export function localeResponse(
+  o: ResolveOptions,
+  request: Request,
+  result: LocaleResolution,
+  response: Response,
+  allowCookie: boolean,
+): Response {
+  if (
+    !(o.neutralPaths || o.persistCountry) ||
+    !result.vary?.length ||
+    result.notFound ||
+    unlocalized(result.path, o.unlocalized) ||
+    response.status === 101
+  )
+    return response
+  const headers = new Headers(response.headers)
+  headers.set('cache-control', 'private, no-store')
+  if (result.vary.includes('*')) headers.set('vary', '*')
+  else {
+    for (const name of result.vary) {
+      const vary = varyWith(headers.get('vary'), name)
+      if (vary) headers.set('vary', vary)
+    }
+  }
+  const cookie = o.cookie
+  const success = result.redirect
+    ? result.status === response.status && headers.get('location') === result.redirect
+    : response.status === 200 && mediaType(headers.get('content-type')) === 'text/html'
+  if (
+    success &&
+    result.matched === 'country' &&
+    o.persistCountry &&
+    cookie &&
+    allowCookie &&
+    visit(request, o) &&
+    cookie.maxAge > 0 &&
+    Number.isSafeInteger(cookie.maxAge) &&
+    isCookieName(cookie.name) &&
+    /^[\w-]+$/.test(result.locale)
+  ) {
+    const saved = readCookie(request.headers.get('cookie'), cookie.name)
+    if (
+      !o.locales.some(({ code }) => code === saved) &&
+      !headers.getSetCookie().some((line) => line.startsWith(cookie.name + '='))
+    ) {
+      const secure = request.url.startsWith('https:') ? '; Secure' : ''
+      headers.append(
+        'set-cookie',
+        `${cookie.name}=${result.locale}; Path=/; Max-Age=${cookie.maxAge}; SameSite=Lax${secure}`,
+      )
+    }
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
+
+/** Forward non-redirects to the host and apply locale policy after a successful page response. */
+export function localeHandler(manifest: LocaleManifest) {
+  const page = edgePage(manifest)
+  return async (
+    request: Request,
+    next: (request: Request) => Response | Promise<Response>,
+    host?: { country?: string | undefined; allowLocaleCookie?: boolean | undefined },
+  ): Promise<Response> => {
+    const result = page(request, host?.country)
+    if (!result) return next(request)
+    const response = edgeResponse(result) ?? (await next(request))
+    return localeResponse(manifest, request, result, response, host?.allowLocaleCookie !== false)
   }
 }

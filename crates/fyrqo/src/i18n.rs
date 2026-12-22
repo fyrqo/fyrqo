@@ -11,6 +11,9 @@ use crate::url::{Url, query_pairs};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod visit;
+pub(crate) use visit::{finish_page, mark_page};
+
 // ---------------------------------------------------------------------------------------------
 // Locale resolution and links.
 
@@ -26,6 +29,8 @@ pub struct LocaleRequest<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resolution {
     pub locale: String,
+    /// The winning detector: url, cookie, header, country or fallback.
+    pub matched: &'static str,
     /// The path without its locale prefix.
     pub path: String,
     /// Where a page request goes instead (root-relative), with `status`.
@@ -269,6 +274,16 @@ fn published(rule: Option<&I18nPage>, code: &str) -> bool {
     rule.and_then(|p| p.locales.as_ref()).is_none_or(|languages| languages.iter().any(|l| l == code))
 }
 
+fn neutral_path(o: &I18nOptions, path: &str) -> bool {
+    if unlocalized(path, &o.unlocalized) {
+        return false;
+    }
+    match &o.neutral_paths {
+        Some(patterns) => patterns.iter().any(|p| crate::paths::path_matches(p, path, true)),
+        None => d::I18N_NEUTRAL_PATHS.contains(&path),
+    }
+}
+
 /// Like [`resolve`] with trusted platform metadata. No HTTP country header is interpreted.
 pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, country: Option<&str>) -> Resolution {
     let path = url.pathname.as_str();
@@ -281,6 +296,7 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
             if !published(page_policy(o, &stripped), code) {
                 return Resolution {
                     locale: code.to_string(),
+                    matched: "url",
                     path: stripped,
                     not_found: true,
                     ..Resolution::default()
@@ -292,24 +308,26 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
             if o.routing == I18nRouting::PrefixExceptSource && code == o.source {
                 return Resolution {
                     locale: code.to_string(),
+                    matched: "url",
                     redirect: Some(format!("{}{}", crate::url::local_path(&stripped), url.search)),
                     path: stripped,
                     status: Some(308),
                     ..Resolution::default()
                 };
             }
-            return Resolution { locale: code.to_string(), path: stripped, ..Resolution::default() };
+            return Resolution { locale: code.to_string(), matched: "url", path: stripped, ..Resolution::default() };
         }
         let first = path.split('/').nth(1).unwrap_or("");
         if locale_like(first) {
             return Resolution {
                 locale: o.source.clone(),
+                matched: "url",
                 path: path.to_string(),
                 not_found: true,
                 ..Resolution::default()
             };
         }
-        if o.routing == I18nRouting::PrefixExceptSource && path != "/" {
+        if o.routing == I18nRouting::PrefixExceptSource && !neutral_path(o, path) {
             named = Some(o.source.clone());
         }
     } else if o.routing == I18nRouting::Domain {
@@ -322,6 +340,7 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
         let policy = page_policy(o, &path);
         return Resolution {
             not_found: !published(policy, &locale),
+            matched: "url",
             locale,
             path: path.to_string(),
             ..Resolution::default()
@@ -333,6 +352,7 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
     let crawler = crawler_among(o.crawlers.as_deref(), req.user_agent, req.accept_language);
     let mut vary = Vec::new();
     let mut detected: Option<String> = None;
+    let mut matched = "fallback";
     for item in &o.detect {
         if detected.is_some() {
             break;
@@ -360,6 +380,9 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
             }
             I18nOptionsDetectItem::Url => {}
         }
+        if detected.is_some() {
+            matched = item.as_str();
+        }
     }
     if vary.contains(&"*") {
         vary = vec!["*"];
@@ -371,7 +394,7 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
             all.first().copied().unwrap_or(&o.source).to_string()
         }
     });
-    let mut out = Resolution { path: path.to_string(), vary, ..Resolution::default() };
+    let mut out = Resolution { path: path.to_string(), vary, matched, ..Resolution::default() };
     if o.routing == I18nRouting::Prefix || (o.routing == I18nRouting::PrefixExceptSource && locale != o.source) {
         let local = spelling(o, path, &locale, false);
         out.redirect = Some(format!("/{locale}{}{}", if path == "/" { "" } else { &local }, url.search));

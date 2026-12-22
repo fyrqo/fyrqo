@@ -1,20 +1,8 @@
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeIfChanged } from '#config/fs'
-import type { LocaleManifest } from '#i18n/resolve'
+import { localeManifest, workerSource } from '#i18n/static'
 import type { I18nOptions } from '#spec'
-
-// This file is an optional entry for a Worker with an ASSETS binding. Keep it outside static assets.
-const worker = (policy: LocaleManifest) => `import {localeRedirect} from 'fyrqo/server'
-const redirect=localeRedirect(${JSON.stringify(policy)})
-type Host = { ASSETS: { fetch(request: Request): Promise<Response> } }
-
-export default {
-  fetch(request: Request & { cf?: { country?: string } }, env: Host) {
-    return redirect(request, request.cf?.country) ?? env.ASSETS.fetch(request)
-  },
-}
-`
 
 /** The same data the server uses, without any translations, credentials, file paths or embedded code. */
 export function writeLocaleManifest(
@@ -31,9 +19,8 @@ export function writeLocaleManifest(
     rmSync(file, { force: true })
     return
   }
-  const { catalogs: _, script: __, head: ___, ...policy } = options
-  const manifest: LocaleManifest = { ...policy, routes }
+  const manifest = localeManifest(options, routes)
   mkdirSync(dir, { recursive: true })
   writeIfChanged(file, JSON.stringify(manifest, null, 2) + '\n')
-  if (edge) writeIfChanged(entry, worker(manifest))
+  if (edge) writeIfChanged(entry, workerSource(manifest, 'fyrqo/server'))
 }

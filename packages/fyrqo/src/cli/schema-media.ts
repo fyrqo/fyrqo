@@ -3,6 +3,22 @@ import * as d from '#config/all-defaults'
 import { bool, num, str } from './schema-fields.ts'
 
 export const mediaOptions: Record<string, Spec> = {
+  publicAssets: {
+    type: 'object',
+    keys: {
+      include: {
+        type: 'array',
+        of: { type: 'string' },
+        doc: 'Globs relative to publicDir. Omit for all files, use [] for none.',
+      },
+      exclude: {
+        type: 'array',
+        of: { type: 'string' },
+        doc: 'Omit matching files even when included.',
+      },
+    },
+    doc: 'Select public files for this app in dev and build, including images.public sources. Inspect the selection with --report files.',
+  },
   icon: {
     type: 'union',
     of: [
@@ -39,6 +55,18 @@ export const mediaOptions: Record<string, Spec> = {
       {
         type: 'object',
         keys: {
+          mode: {
+            type: 'enum',
+            values: ['render', 'files'],
+            default: d.OG_MODE,
+            doc: 'Draw cards or read existing local images and fill missing tags without rendering.',
+          },
+          missing: {
+            type: 'enum',
+            values: ['error', 'warn'],
+            default: d.OG_MISSING,
+            doc: 'Fail or warn and skip pages with missing or invalid files in files mode.',
+          },
           template: str(
             'The card component (a default export taking `{ title, description, path, site, lang, width, height }`).',
             d.OG_TEMPLATE,
@@ -75,7 +103,7 @@ export const mediaOptions: Record<string, Spec> = {
         },
       },
     ],
-    doc: 'Link preview images: a PNG card for every prerendered page from its title and description, and its `og:` and `twitter:` tags. `true` for the built-in card.',
+    doc: 'Social previews and tags for prerendered pages. Use `true` to draw PNG cards or `{ mode: "files" }` to check existing images.',
   },
   pwa: {
     type: 'union',

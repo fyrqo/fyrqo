@@ -346,6 +346,23 @@ describe('the build', () => {
     )
   })
 
+  test('neutral paths and automatic storage are separate, validated opt-ins', () => {
+    const base = { source: 'en', locales: ['en', 'es'] }
+    const config = (i: Partial<I18nConfig>) => resolveI18n('/app', { ...base, ...i })
+    expect(config({}).persistCountry).toBe(false)
+    expect(config({}).neutralPaths).toBeUndefined()
+    expect(() => config({ neutralPaths: ['/a?b'] })).toThrow('neutralPaths')
+    expect(() => config({ routing: 'prefix', neutralPaths: ['/'] })).toThrow('prefix-except-source')
+    expect(() => config({ persistCountry: true, cookie: { maxAge: -1 } })).toThrow('maxAge')
+    const policy = appI18nOptions(
+      config({ neutralPaths: [], persistCountry: true, cookie: false }),
+      {},
+      {},
+      undefined,
+    )
+    expect(policy).toMatchObject({ neutralPaths: [], persistCountry: true, cookie: false })
+  })
+
   test('`i18n.crawlers` and `i18n.redirectStatus` reach the runtime, which redirects by them', () => {
     const plain = resolveI18n('/app', { source: 'en', locales: ['en', 'es'] })
     expect(plain.redirectStatus).toBe(302)
@@ -701,7 +718,7 @@ test('portable locale policy and optional worker include no server config or mes
   const text = readFileSync(file, 'utf8')
   expect(text).not.toMatch(/catalog text|source text|private\(\)/)
   expect(JSON.parse(text).routes).toEqual(options.routes)
-  expect(readFileSync(entry, 'utf8')).toContain('localeRedirect')
+  expect(readFileSync(entry, 'utf8')).toContain('localeHandler')
   writeLocaleManifest(dir, o, options.routes, false)
   expect(existsSync(entry)).toBe(false)
   writeLocaleManifest(dir, undefined, [], false)

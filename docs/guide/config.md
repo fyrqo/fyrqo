@@ -250,13 +250,18 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `deploy.readiness.successes` | `number` | `3` | Consecutive successful application and backend probes before switching. |
 | `rules` | `object of object` | — | Route rules by path (`{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`), in order: `cache`, `rateLimit`, `headers`, `cors`, `bodyLimit`, `timeout`, `revalidate`, `prerender`. A layout's, a route's and a method's `rules` go over them; the most specific wins per key, `null` turns one off. `**` is any depth. Both runtimes. |
 | `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one): the same as the `headers` of `rules`. A base path (`/docs` and what is under it), `*` for one segment, `**` for any number. Rules apply in order, after `security`, on every host and both runtimes. |
+| `publicAssets` | `object` | — | Select public files for this app in dev and build, including images.public sources. Inspect the selection with --report files. |
+| `publicAssets.include` | `string[]` | — | Globs relative to publicDir. Omit for all files, use [] for none. |
+| `publicAssets.exclude` | `string[]` | — | Omit matching files even when included. |
 | `icon` | `string \| object` | — | The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own). |
 | `icon.src` | `string` | — | The source image: an SVG, or a PNG of at least 512×512. |
 | `icon.background` | `string` | `"#ffffff"` | Hex color behind the icon where it must be opaque (Apple touch, maskable and iOS icons). |
 | `icon.maskablePadding` | `number` | `0.1` | Space around a maskable icon, per side, as a share of its size (keeps it in the safe zone). |
 | `icon.appleTouchPadding` | `number` | `0` | Space around the Apple touch icon, per side, as a share of its size. |
 | `icon.prefix` | `string` | `"/icons/"` | URL folder the icons are served from (`favicon.ico` stays at the root, where browsers look for it). |
-| `og` | `boolean \| object` | — | Link preview images: a PNG card for every prerendered page from its title and description, and its `og:` and `twitter:` tags. `true` for the built-in card. |
+| `og` | `boolean \| object` | — | Social previews and tags for prerendered pages. Use `true` to draw PNG cards or `{ mode: "files" }` to check existing images. |
+| `og.mode` | `"render" \| "files"` | `"render"` | Draw cards or read existing local images and fill missing tags without rendering. |
+| `og.missing` | `"error" \| "warn"` | `"error"` | Fail or warn and skip pages with missing or invalid files in files mode. |
 | `og.template` | `string` | `"src/og.tsx"` | The card component (a default export taking `{ title, description, path, site, lang, width, height }`). |
 | `og.site` | `string` | — | Origin the image URLs are made absolute with (`https://acme.dev`). Default: each page's canonical link. |
 | `og.name` | `string` | — | Site name on the built-in card; also cut from the end of page titles. Default: what follows the last `\|`, `–` or `—` of the title. |
@@ -433,12 +438,14 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.queryParam` | `string` | `"lang"` | `query` routing: the parameter naming the locale. |
 | `i18n.unlocalized` | `string[]` | `[]` | Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and `/_fyrqo`. |
 | `i18n.detect` | `"url" \| "cookie" \| "header" \| "country"[]` | `["url","cookie","header"]` | How a request whose URL names no locale is matched, in order. A URL that names one always wins. |
-| `i18n.cookie` | `false \| object` | — | The cookie that keeps the reader's choice (set only when they pick one), or `false` for none. |
+| `i18n.cookie` | `false \| object` | — | The cookie that keeps the reader's choice or an opted-in country match. Set to `false` to disable writes. |
 | `i18n.cookie.name` | `string` | `"fyrqo-locale"` | Cookie name. |
 | `i18n.cookie.maxAge` | `number` | `31536000` | Seconds the choice is kept. |
 | `i18n.metadata` | `object of object` | — | Locale overrides for the picker, writing system, number/date formatting, plural rules, Open Graph and hreflang. |
 | `i18n.aliases` | `object of string` | — | Browser language tag to configured locale after exact matches. |
 | `i18n.countries` | `object of string` | — | Trusted host country (two letters) to locale, used only with country in detect. |
+| `i18n.neutralPaths` | `string[]` | `["/"]` | Unprefixed paths eligible for detection with prefix-except-source routing. Exact paths, * and ** are supported. |
+| `i18n.persistCountry` | `boolean` | `false` | Save a successful country match on eligible page visits. |
 | `i18n.crossScript` | `boolean` | `false` | Allow automatic matching across scripts. |
 | `i18n.edge` | `boolean` | `false` | Write an optional static edge worker next to the locale manifest. |
 | `i18n.pages` | `object of object` | — | First matching neutral path rule. locales selects output languages. index and alternates control annotations independently. |

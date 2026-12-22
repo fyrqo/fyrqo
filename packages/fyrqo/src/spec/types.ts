@@ -365,6 +365,10 @@ export interface I18nOptions {
   redirectStatus?: number
   aliases?: Record<string, string>
   countries?: Record<string, string>
+  /** Unprefixed paths eligible for detection with prefix-except-source routing. */
+  neutralPaths?: string[]
+  /** Save a country match on eligible page visits. */
+  persistCountry?: boolean
   scripts?: Record<string, string>
   crossScript?: boolean
   pages?: I18nPage[]

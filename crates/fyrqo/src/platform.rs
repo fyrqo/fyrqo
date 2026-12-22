@@ -42,6 +42,10 @@ pub trait Platform: MaybeSend + MaybeSync {
     fn country(&self) -> Option<String> {
         None
     }
+    /// Veto automatic locale persistence for this request, for example until the visitor grants consent.
+    fn allow_locale_cookie(&self) -> bool {
+        true
+    }
     /// The client certificate of a mutual-TLS connection, verified against `server.tls.clientCa`: `ctx.tls.peer`.
     /// `None` without one, and on hosts that don't terminate TLS themselves (the default).
     fn tls_peer(&self) -> Option<Arc<crate::spec::TlsPeer>> {

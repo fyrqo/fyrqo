@@ -102,7 +102,11 @@ expectTypeOf<RustAdapterOptions>().toEqualTypeOf<{
   docker?: false | { image?: string; port?: number; user?: string }
 }>()
 expectTypeOf<RustContext>().toExtend<{ outDir: string; log: (message: string) => void }>()
-expectTypeOf<StaticAdapterOptions>().toExtend<{ dir?: string; origin?: string }>()
+expectTypeOf<StaticAdapterOptions>().toExtend<{
+  dir?: string
+  origin?: string
+  localeWorker?: boolean
+}>()
 expectTypeOf<TauriOptions>().toEqualTypeOf<{ dir?: string; tauriDir?: string }>()
 // @ts-expect-error the Docker port is a number
 rustAdapter({ docker: { port: '8080' } })

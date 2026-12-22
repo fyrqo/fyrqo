@@ -66,6 +66,10 @@ export const SERVICE_WORKER_PATH = '/sw.js'
 export const SERVICE_WORKER_CACHE = 'fyrqo-'
 
 // Link preview images (`og` in the config; RFC 0008)
+/** Draw previews when enabled unless the app supplies prebuilt files. */
+export const OG_MODE = 'render'
+/** Fail on missing or invalid local previews in file mode. */
+export const OG_MISSING = 'error'
 /** Width and height of a preview image: the size Open Graph and X/Twitter large cards show without cropping. */
 export const OG_WIDTH = 1200
 export const OG_HEIGHT = 630

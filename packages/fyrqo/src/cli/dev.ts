@@ -23,6 +23,7 @@ import { bindingsFor } from './env.ts'
 import { developmentDrafts } from './i18n/background.ts'
 import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
+import { publicFiles } from './public-assets.ts'
 import { buildAddon, checkPortable } from './rust.ts'
 import { releaseBuildModules, removeStaleSessions } from './sessions.ts'
 import { typeGenerators } from './type-generators.ts'
@@ -208,6 +209,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const say = options.label ? `${options.label}: ` : ''
   const load = (): Promise<ResolvedConfig> => loadConfig(root, 'dev', overrides, options.service)
   let config: ResolvedConfig = await load()
+  let assets = publicFiles(config, bunFiles)
   const translations = developmentDrafts((message) => console.warn(say + message))
   let bindings = bindingsFor(config.env, process.env)
   // Kept across rebuilds: it encodes the files under `/_fyrqo/img/` (`img/` in `assetsPrefix`) when they are first requested.
@@ -505,7 +507,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         (prior && url.pathname.startsWith(config.assetsPrefix)
           ? await serveStatic(request, { dir: join(prior, 'client'), ...files }, bunFiles)
           : null) ??
-        (await serveStatic(request, { dir: config.publicDir, ...files }, bunFiles))
+        (await serveStatic(request, { dir: config.publicDir, ...files }, assets))
       if (file) return file
       const page = (request.headers.get('accept') ?? '').includes('text/html')
       // Keep prior pages available for the overlay. API requests must never silently run stale code.
@@ -603,6 +605,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           if (config.backend.crate !== next.backend.crate) rustDirty = true
           translations.cancel()
           config = next
+          assets = publicFiles(config, bunFiles)
           closeSources()
           closeSources = watchSources(config, schedule, markRust)
         } catch (e) {

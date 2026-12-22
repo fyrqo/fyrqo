@@ -62,7 +62,8 @@ async function compile(
   // \`portable: true\` (the default): the app must stay translatable to the Rust runtime.
   const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null
   if (problem) throw new Error(problem)
-  const loading = mode === 'files' || config.budgets.routes ? new LoadingReport() : undefined
+  const loading =
+    mode === 'files' || config.budgets.routes ? new LoadingReport(mode === 'files') : undefined
   const result = await build(config, { progress, ...(loading ? { loading } : {}) })
   return { result, loading }
 }

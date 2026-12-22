@@ -47,6 +47,7 @@ fn resolve() {
             str_of(req, "country"),
         );
         let e = &c["expect"];
+        assert_eq!(r.matched, str_of(e, "matched").unwrap(), "{name}: matched");
         assert_eq!(r.locale, str_of(e, "locale").unwrap(), "{name}: locale");
         assert_eq!(r.path, str_of(e, "path").unwrap(), "{name}: path");
         assert_eq!(r.redirect.as_deref(), str_of(e, "redirect"), "{name}: redirect");

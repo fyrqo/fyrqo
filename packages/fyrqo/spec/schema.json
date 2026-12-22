@@ -957,6 +957,17 @@
             "type": "string"
           }
         },
+        "neutralPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Unprefixed paths eligible for detection with prefix-except-source routing."
+        },
+        "persistCountry": {
+          "type": "boolean",
+          "description": "Save a country match on eligible page visits."
+        },
         "scripts": {
           "type": "object",
           "additionalProperties": {

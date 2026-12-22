@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type CssSources, reachedCss } from './css-split.ts'
-import type { clientImports } from './inventory.ts'
+import { type clientImports, reach } from './inventory.ts'
+import type { PublicAssetEntry } from './public-assets.ts'
 
 type Graph = ReturnType<typeof clientImports>
 type Entry = 'immediate' | 'load' | 'idle' | 'visible' | 'interaction'
@@ -120,7 +121,17 @@ export function cssCoverage(
 
 /** Local diagnostics for --report files. Keep HTML, props, URL queries and inline script contents out. */
 export class LoadingReport {
+  readonly publicAssets: PublicAssetEntry[] | undefined
   css?: ReturnType<typeof cssCoverage>
+  readonly elements = new Map<
+    string,
+    {
+      url: string
+      tags: { tag: string; when: string; owner?: string }[]
+      bootstrapBrotli?: number
+      dynamicBrotli?: number
+    }
+  >()
   readonly chunks = new Map<string, Chunk>()
   readonly profiles: ReturnType<typeof profile>[] = []
   readonly documents: {
@@ -135,6 +146,11 @@ export class LoadingReport {
   readonly #keys = new Map<string, number>()
   readonly maps: { file: string; bytes: number; private: boolean }[] = []
   readonly #catalogs = new Map<string, string>()
+
+  constructor(collectFiles = true) {
+    // Route budgets use the loading graph without walking the public tree.
+    if (collectFiles) this.publicAssets = []
+  }
 
   /** Catalog code is measured only for a files report, separate from executable JS budgets. */
   catalog(file: string, code: string, locale: string) {
@@ -166,6 +182,20 @@ export class LoadingReport {
       const imports = graph.direct.get(file) ?? []
       const dynamic = (graph.all.get(file) ?? []).filter((child) => !imports.includes(child))
       this.chunks.set(file, { ...size, file, kind: 'javascript', imports, dynamic })
+    }
+    // Registration is an overlapping view of the same chunks, never added to the page budget.
+    for (const registration of this.elements.values()) {
+      const { url } = registration
+      const initial = reach([url], graph.direct)
+      let bootstrap = 0
+      let later = 0
+      for (const file of reach([url], graph.all)) {
+        const bytes = this.chunks.get(file)?.brotli ?? 0
+        if (initial.has(file)) bootstrap += bytes
+        else later += bytes
+      }
+      registration.bootstrapBrotli = bootstrap
+      registration.dynamicBrotli = later
     }
   }
 
@@ -218,6 +248,7 @@ export class LoadingReport {
       unmeasured,
     })
 
+    const elements = pattern && this.elements.get(pattern)
     const css = this.css?.brotli
     const kib = (bytes: number) => (bytes / 1024).toFixed(2)
     return (
@@ -228,6 +259,9 @@ export class LoadingReport {
         .map(([name, group]) => `${name} ${kib(group.brotli)}`)
         .join(' · ') +
       (css && pattern ? ` · CSS ${kib(css.shared + (css.routes[pattern] ?? 0))} KiB` : '') +
+      (elements
+        ? ` · ${elements.tags.length} elements · registration ${kib(elements.bootstrapBrotli ?? 0)} KiB + up to ${kib(elements.dynamicBrotli ?? 0)} KiB dynamic`
+        : '') +
       (unmeasured.length ? ` · unmeasured ${unmeasured.length}` : '')
     )
   }
@@ -251,8 +285,10 @@ export class LoadingReport {
         },
         chunks: [...this.chunks.values()],
         maps: this.maps,
+        publicAssets: this.publicAssets,
         totals,
         profiles: this.profiles,
+        elements: Object.fromEntries(this.elements),
         documents: this.documents,
         css: this.css,
       }),

@@ -42,6 +42,7 @@ import { type DataConfig, resolveData } from './native-data.ts'
 import type { OgOptions } from './og.ts'
 import { CONFIG_FILE, checkOutDir } from './out-dir.ts'
 import { checkPlugins } from './plugins.ts'
+import { type PublicAssets, type PublicAssetsConfig, publicAssets } from './public-assets.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
 import {
   type Deployment,
@@ -418,6 +419,8 @@ export interface FyrqoConfig {
   hooksFile?: string
   outDir?: string
   publicDir?: string
+  /** Select files under publicDir for this app, including its images.public sources. */
+  publicAssets?: PublicAssetsConfig
   /**
    * URL prefix of the files the build writes: island code, CSS, fonts and images from CSS, encoded images (`img/`)
    * and catalog chunks (`i18n/`). Also their folder in the client output. Starts and ends with `/`. Default
@@ -533,6 +536,10 @@ export interface I18nConfig {
   aliases?: Record<string, string>
   /** Trusted host country to configured locale. Applies only with country in detect. */
   countries?: Record<string, string>
+  /** Unprefixed paths eligible for detection under prefix-except-source. Defaults to the root only. */
+  neutralPaths?: string[]
+  /** Save a successful country match in the locale cookie on a document visit. */
+  persistCountry?: boolean
   /** Allow approximate matches across writing systems. */
   crossScript?: boolean
   /** First matching neutral path rule. Link and indexing rules do not change generation. */
@@ -636,6 +643,8 @@ export interface ResolvedI18n {
   metadata: NonNullable<I18nConfig['metadata']>
   aliases: Record<string, string>
   countries: Record<string, string>
+  neutralPaths?: string[]
+  persistCountry: boolean
   crossScript: boolean
   translatePaths: boolean
   pages: NonNullable<I18nConfig['pages']>
@@ -728,6 +737,14 @@ function checkLocaleOptions(i: I18nConfig) {
     if (!/^[a-z]{2}$/i.test(country)) invalid('country keys need two letters')
     known(code)
   }
+  for (const path of i.neutralPaths ?? [])
+    if (!path.startsWith('/') || path.includes('//') || /[?#\\]/.test(path))
+      invalid('neutralPaths needs root-relative paths without a query or fragment')
+  if (i.persistCountry && i.cookie) {
+    const { maxAge } = i.cookie
+    if (maxAge !== undefined && (!Number.isSafeInteger(maxAge) || maxAge < 0))
+      invalid('invalid locale cookie maxAge')
+  }
   for (const [path, page] of Object.entries(i.pages ?? {})) {
     if (!path.startsWith('/') || path.includes('?') || path.includes('#'))
       invalid('pages match neutral paths beginning with /')
@@ -776,6 +793,8 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
     fail('translatePaths needs prefix, prefix-except-source or domain routing.')
   if (i.edge && !routing.startsWith('prefix'))
     fail('edge requires prefix or prefix-except-source routing.')
+  if (i.neutralPaths && routing !== 'prefix-except-source')
+    fail('neutralPaths requires prefix-except-source routing.')
   const domains = i.domains ?? {}
   if (routing === 'domain')
     for (const l of i.locales)
@@ -800,6 +819,8 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
     queryParam: i.queryParam ?? d.I18N_QUERY_PARAM,
     unlocalized: i.unlocalized ?? [],
     detect: i.detect ?? (d.I18N_DETECT as ResolvedI18n['detect']),
+    ...(i.neutralPaths ? { neutralPaths: i.neutralPaths } : {}),
+    persistCountry: i.persistCountry ?? d.I18N_PERSIST_COUNTRY,
     metadata: i.metadata ?? {},
     aliases: Object.fromEntries(
       Object.entries(i.aliases ?? {}).map(([key, v]) => [key.toLowerCase(), v]),
@@ -894,6 +915,8 @@ export interface ResolvedConfig {
   hooksFile: string
   outDir: string
   publicDir: string
+  /** Match a slash-separated path relative to publicDir. */
+  publicAssets?: PublicAssets
   /** URL prefix of the build's files, with both slashes (`/_fyrqo/`). */
   assetsPrefix: string
   /** Fyrqo's work folder (absolute). */
@@ -1628,6 +1651,7 @@ async function resolveConfig(
     hooksFile: inSrc(srcDir, 'hooksFile', config.hooksFile ?? d.HOOKS_FILE),
     outDir: join(root, config.outDir ?? d.OUT_DIR),
     publicDir: join(root, config.publicDir ?? d.PUBLIC_DIR),
+    ...(config.publicAssets ? { publicAssets: publicAssets(config.publicAssets) } : {}),
     assetsPrefix,
     workDir,
     inlineCssLimit: config.inlineCssLimit ?? d.INLINE_CSS_LIMIT,

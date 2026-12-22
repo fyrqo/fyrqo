@@ -10,6 +10,10 @@ export const I18N_ROUTING = 'prefix-except-source' as const
 export const I18N_QUERY_PARAM = 'lang'
 /** How a request whose URL names no locale is matched, in order. A URL that names one always wins. */
 export const I18N_DETECT = ['url', 'cookie', 'header']
+/** With prefix-except-source, all other unprefixed paths explicitly name the source language. */
+export const I18N_NEUTRAL_PATHS = ['/']
+/** Automatically save a successful country match on a document visit. */
+export const I18N_PERSIST_COUNTRY = false
 /** The cookie that keeps the reader's explicit choice (strictly functional: set by `setLocale` or `rememberLocale`). */
 export const I18N_COOKIE = 'fyrqo-locale'
 /** Seconds the locale cookie is kept: one year. */

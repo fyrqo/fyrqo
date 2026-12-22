@@ -49,7 +49,7 @@ export const i18nOptions: Record<string, Spec> = {
             },
           },
         ],
-        doc: "The cookie that keeps the reader's choice (set only when they pick one), or `false` for none.",
+        doc: "The cookie that keeps the reader's choice or an opted-in country match. Set to `false` to disable writes.",
       },
       metadata: {
         type: 'record',
@@ -77,6 +77,16 @@ export const i18nOptions: Record<string, Spec> = {
         of: { type: 'string' },
         doc: 'Trusted host country (two letters) to locale, used only with country in detect.',
       },
+      neutralPaths: {
+        type: 'array',
+        of: { type: 'string' },
+        doc: 'Unprefixed paths eligible for detection with prefix-except-source routing. Exact paths, * and ** are supported.',
+        default: d.I18N_NEUTRAL_PATHS,
+      },
+      persistCountry: bool(
+        'Save a successful country match on eligible page visits.',
+        d.I18N_PERSIST_COUNTRY,
+      ),
       crossScript: bool('Allow automatic matching across scripts.', d.I18N_CROSS_SCRIPT),
       edge: bool('Write an optional static edge worker next to the locale manifest.', d.I18N_EDGE),
       pages: {

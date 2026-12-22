@@ -16,6 +16,7 @@ export {
   type LocaleManifest,
   type LocaleRequest,
   type LocaleResolution,
+  localeHandler,
   localePage,
   localeRedirect,
   type ResolveOptions,

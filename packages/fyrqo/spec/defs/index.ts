@@ -698,6 +698,14 @@ const I18nOptions = s
       .describe('Status of the redirect to the detected locale. Default 302.'),
     aliases: s.record(s.string()).optional(),
     countries: s.record(s.string()).optional(),
+    neutralPaths: s
+      .array(s.string())
+      .optional()
+      .describe('Unprefixed paths eligible for detection with prefix-except-source routing.'),
+    persistCountry: s
+      .boolean()
+      .optional()
+      .describe('Save a country match on eligible page visits.'),
     scripts: s.record(s.string()).optional(),
     crossScript: s.boolean().optional(),
     pages: s.array(I18nPage).optional(),

@@ -219,6 +219,11 @@ export function createAppHandler(app: App): Handler {
     ...(cors?.origins.filter((o) => o !== '*') ?? []),
   ]
   const i18n = app.options?.i18n && app.i18n ? { o: app.options.i18n, rt: app.i18n } : null
+  // Only page responses participate. Apply preferences after hooks, the cache, conditional requests and header rules.
+  const localePages =
+    i18n && (i18n.o.neutralPaths || i18n.o.persistCountry)
+      ? new WeakMap<Request, Resolution>()
+      : undefined
   const prefs = app.options?.preferences?.declared?.length ? app.options.preferences : null
   const { isServed, pagesServed } = routeAvailability(app)
 
@@ -403,6 +408,7 @@ export function createAppHandler(app: App): Handler {
         ),
       )
     if (vary) for (const v of loc.vary ?? []) out.headers.append('vary', v)
+    if (vary && localePages?.has(ctx.request)) out.headers.set('cache-control', 'private, no-store')
     const body = bodies.get(response)
     if (body !== undefined) bodies.set(out, body)
     return out
@@ -465,6 +471,7 @@ export function createAppHandler(app: App): Handler {
     let leafAfter: readonly After[] | undefined
     const read = request.method === 'GET' || request.method === 'HEAD'
     const wantsPage = route.page !== undefined && read && wantsHtml(request)
+    if (wantsPage && loc?.vary) localePages?.set(request, loc)
     // The route's rules (RFC 0019 §7): the config's path rules, its layouts', its own, its method's. An endpoint
     // picked by its version header has its version's route, so its rules.
     const own = rulesFor(route, targetOf(route, request.method, wantsPage), url.pathname)
@@ -686,6 +693,17 @@ export function createAppHandler(app: App): Handler {
           rules,
           nonce && nonces ? { value: nonce, apply: nonces.applyNonce } : undefined,
         )
+      const page = localePages?.get(request)
+      if (i18n && page) {
+        localePages?.delete(request)
+        response = i18n.rt.localeResponse(
+          i18n.o,
+          request,
+          page,
+          response,
+          field(platform, 'allowLocaleCookie') !== false,
+        )
+      }
       if (reports && checkPage) reportChanges(reports, checkPage, request, response, platform)
       // The route's CORS, else its path's (a request no route answered).
       const allowed = own

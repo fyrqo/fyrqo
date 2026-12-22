@@ -93,6 +93,9 @@ For production deployments, see [named services](/docs/services) and the
 | [0037 Page delivery and resource controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0037-page-delivery.md) | Adopt static island content and control route URLs, media, navigation and hosting. | 0 of 8 |
 | [0038 Preserve compatible signals and map development errors](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0038-live-signals-and-stacks.md) | Keep compatible local signals through module edits and map browser errors to source lines. | 0 of 2 |
 | [0039 Fyrqo components in Vite on Node](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0039-vite.md) | Compile and hydrate Fyrqo components in Vite on Node. | 0 of 1 |
+| [0040 Negotiated entry paths and country preferences](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0040-locale-entry-paths.md) | Select neutral entry paths, identify the winning detector and optionally save a first country match. | 0 of 1 |
+| [0041 Select public assets and reuse prebuilt social images](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0041-static-assets.md) | Filter public files for each app and serve existing social images without the renderer. | 0 of 2 |
+| [0042 Route-scoped dictionaries and registration costs](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0042-page-reachability.md) | Use page reachability for island dictionaries and custom element diagnostics. | 0 of 2 |
 
 ### Every feature
 
@@ -326,6 +329,20 @@ For production deployments, see [named services](/docs/services) and the
 #### RFC 0039: Fyrqo components in Vite on Node
 
 - Use the Vite plugin and Node-compatible server and client entries
+
+#### RFC 0040: Negotiated entry paths and country preferences
+
+- Apply opt-in language policy and consent on the server, at the edge and in a packaged static worker
+
+#### RFC 0041: Select public assets and reuse prebuilt social images
+
+- Choose public assets per service and report included and excluded files
+- Validate prebuilt previews and supply missing metadata without overwriting images
+
+#### RFC 0042: Route-scoped dictionaries and registration costs
+
+- Limit browser dictionaries to languages published by pages that reach an island
+- Report registration costs and duplicate eager imports per route
 
 <!-- tracker:end -->
 

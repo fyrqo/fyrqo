@@ -597,6 +597,12 @@ pub struct I18nOptions {
     pub aliases: Option<IndexMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub countries: Option<IndexMap<String, String>>,
+    /// Unprefixed paths eligible for detection with prefix-except-source routing.
+    #[serde(rename = "neutralPaths", default, skip_serializing_if = "Option::is_none")]
+    pub neutral_paths: Option<Vec<String>>,
+    /// Save a country match on eligible page visits.
+    #[serde(rename = "persistCountry", default, skip_serializing_if = "Option::is_none")]
+    pub persist_country: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scripts: Option<IndexMap<String, String>>,
     #[serde(rename = "crossScript", default, skip_serializing_if = "Option::is_none")]

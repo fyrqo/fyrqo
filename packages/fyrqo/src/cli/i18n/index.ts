@@ -45,6 +45,8 @@ export interface AppMessage extends SourceMessage {
 /** What a build knows about the app's messages. */
 export interface Extraction {
   messages: AppMessage[]
+  /** Project file → union of its pages' locales. Unknown and unrestricted files are omitted. */
+  islandLocales?: ReadonlyMap<string, ReadonlySet<string>>
   /** Message key → id (its index in `messages`). */
   ids: Map<string, number>
   attributes: Map<string, Set<string>>
@@ -175,6 +177,14 @@ export async function extractProject(
   if (i.translatePaths) addPathMessages(result, paths)
   if (!rules.length && !i.content.length) return result
   const scope = publicationScope(i, paths)
+  if (rules.length) {
+    const limits = new Map<string, ReadonlySet<string>>()
+    for (const [file, routes] of paths) {
+      const allowed = scope.codes(routes)
+      if (allowed.size < i.locales.length) limits.set(file, allowed)
+    }
+    if (limits.size) result.islandLocales = limits
+  }
   for (const m of result.messages) {
     const routes = scope.routes(m)
     if (m.routes) m.routes = routes
@@ -194,7 +204,9 @@ function publicationScope(i: ResolvedI18n, paths: Routes) {
       targets.set(route, policy?.locales ?? i.locales)
     }
   const patterns = [...targets.keys()]
+  const codes = (routes: string[]) => new Set(routes.flatMap((p) => targets.get(p) ?? []))
   return {
+    codes,
     routes(m: AppMessage) {
       const selected = m.routes
       return selected
@@ -202,8 +214,8 @@ function publicationScope(i: ResolvedI18n, paths: Routes) {
         : m.references.flatMap((r) => paths.get(fileOf(r)) ?? [])
     },
     limit(m: AppMessage, routes: string[]) {
-      const codes = new Set(routes.flatMap((p) => targets.get(p) ?? []))
-      if (codes.size < i.locales.length) m.locales = [...codes]
+      const allowed = codes(routes)
+      if (allowed.size < i.locales.length) m.locales = [...allowed]
     },
   }
 }
@@ -546,6 +558,8 @@ export function appI18nOptions(
     locales: i18n.locales.map((code) => localeInfo(code, i18n.metadata[code])),
     ...(Object.keys(i18n.aliases).length ? { aliases: i18n.aliases } : {}),
     ...(Object.keys(i18n.countries).length ? { countries: i18n.countries } : {}),
+    ...(i18n.neutralPaths ? { neutralPaths: i18n.neutralPaths } : {}),
+    ...(i18n.persistCountry ? { persistCountry: true } : {}),
     ...(i18n.crossScript
       ? { crossScript: true }
       : i18n.detect.includes('header')
@@ -639,17 +653,22 @@ export function writeIslandChunks(
   catalogs: Record<string, (Entry | null)[]>,
   prefix: string = I18N_CHUNK_PREFIX,
   onChunk?: (url: string, code: string, locale: string) => void,
+  islandLocales?: Extraction['islandLocales'],
 ): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {}
   // Islands can use the very same catalog. One cache key keeps the browser from fetching it twice.
   const emitted = new Map<string, string>()
   for (const [id, file] of islands) {
+    // Scope by island entry, before deduplicating shared translations. The same key can
+    // also occur on a different, translated page or in a separately published header.
+    const allowed = islandLocales?.get(relative(root, file).split('\\').join('/'))
     const keys = new Set<string>()
     for (const f of importClosure(file, root)) for (const k of used.get(f) ?? []) keys.add(k)
     const msgIds = [...keys].map((k) => ids.get(k)).filter((n): n is number => n !== undefined)
     msgIds.sort((a, b) => a - b)
     const name = (file.split('/').pop() as string).replace(/\.[jt]sx?$/, '')
     for (const [locale, catalog] of Object.entries(catalogs)) {
+      if (allowed && !allowed.has(locale)) continue
       const entries = msgIds
         .map((n) => [n, catalog[n]] as const)
         .filter((e): e is readonly [number, Entry] => e[1] !== null && e[1] !== undefined)
