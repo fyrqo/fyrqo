@@ -1,5 +1,38 @@
 # fyrqo
 
+## 0.22.0
+
+### Minor Changes
+
+- 92fe56f: Keep browser hydration and both server renderers consistent for prop spreads, form values, boolean attributes, raw text and reactive imports. Type event targets per element, isolate render state, recover store writes, and bound navigation waits with `app.navigation.fetchTimeout`.
+  
+  Reject unsupported portable code before deployment. Harden native request cancellation, forwarded headers, transaction rollback, telemetry export, cookie handling, cache regeneration and ordered realtime delivery.
+  
+  Drain HTTP/3 requests under the server shutdown deadline. Isolate unwinding job handlers so later attempts and scheduled jobs still run.
+  
+  On TypeScript, set `portable: true` to keep Rust compatibility checks. Rust builds still require them. Local servers bind to loopback unless given `--host`. Trusted proxies use only `X-Forwarded-*` by default. Set `server.forwardedHeaders: 'forwarded'` for RFC 7239. Validate hook arrays and plugin options at build time. Authorize requested rooms and call `conn.join(room)` explicitly. Drain keyed jobs before migrating storage.
+  
+  Report initial dependency chains per route and allow shared module hints through `app.islands.sharedPreloadBytes`. Start route styles when navigating. Add optional atomic KV counters and identify replayed responses.
+- 92fe56f: Keep compatible local signal values when editing an island in development. Resolve browser
+  errors to source locations in the dev overlay using the generated scripts' inline source maps.
+- 92fe56f: Choose unprefixed language entry points with `i18n.neutralPaths`, inspect the winning
+  detector with `resolveLocale(...).matched` and optionally save country matches with
+  `i18n.persistCountry`. Use `localeHandler` for an edge host or opt into a bundled
+  Cloudflare Pages Worker and route list with `staticAdapter({ localeWorker: true })`.
+- 92fe56f: Generate AsyncAPI 3 from selected realtime channel contracts. Rust servers can opt into a
+  dedicated WebTransport listener or a WebRTC peer for data channels and encoded media. Both
+  native engines are disabled by default.
+- 92fe56f: Keep server-rendered children in islands, translate literal route segments with `i18n.translatePaths` and control prefetch memory with `navigation.prefetchMaxEntries` and `navigation.prefetchMaxBytes`. Add `css.fontFallbacks`, Cloudflare image transformations and opt-in Vercel ISR for public pages. Validate element module names and activation modes before generating browser imports. Update starter guidance for static slots and support Prismora 0.15 and 0.16 in themed starters.
+- 92fe56f: Use `og.mode: 'files'` to validate prebuilt social images and fill missing tags without installing the renderer. Select public files per app with `publicAssets.include` and `publicAssets.exclude`, then inspect each decision in `loading.json` with `--report files`.
+- 92fe56f: Publish Rust functions as typed JSON endpoints with `#[fyrqo::api(GET, "/items/[id]")]`. Fyrqo generates the route, request validation, OpenAPI contract and client types for the app's backend crate. The same endpoint runs through the development addon and the native compiler.
+- 92fe56f: Add a local translation editor, dev-only pseudo-locale previews, opt-in background drafting with live updates, shared rolling quotas and CLI watch mode. Queue known catalog keys by demand in KV or SQLite, process them with leased workers and pull results for review. Support explicit dynamic translations and language directories for Markdown.
+- 92fe56f: Compile Fyrqo JSX and TSX in Vite on Node with `fyrqo/vite`. Mount or hydrate a component with
+  `fyrqo/vite/client` and render its HTML with `fyrqo/vite/server`. Vite stays an optional build tool.
+
+### Patch Changes
+
+- 92fe56f: Skip browser dictionaries for languages an island's pages do not publish. Preserve shared labels on other routes. Identify static registration overlap and report each route's element loader and dynamic dependencies in `--report files`. Ignore JSX comments and unrelated error boundaries.
+
 ## 0.21.0
 
 ### Minor Changes
