@@ -146,31 +146,43 @@ A type that two entry points share is tested once for what it does, and in the o
 
 Two npm packages are published, `fyrqo` and `create-fyrqo`, each versioned on its own ([RFC 0010](docs/rfcs/0010-one-package.md)). The Rust crates follow `fyrqo`'s version (the CLI pins them exactly), and `create-fyrqo` writes `^<fyrqo's version>` into new apps: `bun run version` moves both (`packages/create-fyrqo/src/versions.ts`). A change under `crates/` needs a changeset for `fyrqo`.
 
-`scripts/publish.ts` builds the `.d.ts` declarations, packs the two public packages with `bun pm pack` (which pins `workspace:*`) into `.publish/tarballs/`, writes the dependency order to `.publish/order.json`, then publishes the tarballs in that order. Versions already on npm are skipped, so a run that stopped half way can be run again. It uses `npm` from the PATH, or `bunx npm@latest` when there is none. `e2e/package.test.ts` installs the packed packages into a fresh app, so a broken package fails CI before it reaches npm.
+`scripts/publish.ts` builds the `.d.ts` declarations, packs the two public packages with `bun pm pack` (which pins `workspace:*`) into `.publish/tarballs/`, and writes the dependency order to `.publish/order.json`. `e2e/package.test.ts` installs the packed packages into a fresh app, so a broken package fails CI before it reaches npm.
 
 | Command | Does |
 | --- | --- |
 | `bun run release:dry` | build and pack only; nothing is sent |
-| `bun run release:npm` | from your machine: opens the npm login in the browser if you aren't logged in, then publishes |
-| `bun run release` | what the release workflow runs: trusted publishing (OIDC) with provenance |
+| `bun run release:npm` | from your machine: opens the npm login in the browser if you aren't logged in, then publishes what npm does not have. It uses `npm` from the PATH, or `bunx npm@latest` when there is none |
+
+### A release
+
+1. The [Release workflow](.github/workflows/release.yml) keeps the pull request `chore: version packages` up to date while changesets wait on `main`. Its text says what each new version brings, and its CI starts by itself. The branch is made anew from `main` each time, so other changes belong in `main`, not on it.
+2. Merge it. There is no other step: once CI has passed on that commit, the workflow publishes the two packages to npm and the crates to crates.io, and makes the GitHub releases.
+
+| Job | Does |
+| --- | --- |
+| `plan` | finds what is missing: waiting changesets, versions that are not on npm or crates.io, GitHub releases or files of them. Most runs end here |
+| `verified` | waits for CI on this very commit. Anything but a green run stops the release |
+| `version`, `version-pr` | while changesets wait. The first works out the version change (`bun run version`) with a token that only reads; the second refuses anything a version change does not consist of, and puts it on the pull request |
+| `assemble` | packs the npm archives and the crates, with their SBOMs, release texts and checksums |
+| `starters`, `crates-check` | make new apps from exactly these archives, and compile the crates from exactly these files |
+| `publish` | publishes to npm |
+| `crates` | publishes to crates.io, once `fyrqo` at their version is on npm |
+| `announce` | makes the tags, the attestations and the GitHub releases with their files |
+
+npm and crates.io take the packages from this workflow without a stored token (trusted publishing). The jobs that may write or publish install nothing and run no code of a dependency: they take the files the other jobs made, and only those whose checksum `assemble` reported.
+
+- **A run failed:** run its failed jobs again (Actions → the run → Re-run failed jobs). Each job does only what is missing, and nothing is published twice. Finish a release that has begun with the run it began in: a newer commit packs other files, and its run stops when npm or crates.io already has the version with different ones. When nothing of the version is out yet, a later push to `main` that brings no changeset releases it too.
+- **To try it:** Actions → Release → Run workflow, on any branch, with `dry-run` ticked (it is by default). The run goes through everything, has no right to write, and publishes nothing. Do this after a change to the workflow or its scripts.
+
+Every workflow uses the Bun that `packageManager` in `package.json` names. Raise it in a pull request of its own when a new stable version is out.
 
 ### SBOMs, attestations and reproducible builds
 
-After a release run publishes, `bun scripts/sbom.ts` writes the CycloneDX SBOM of each npm package and crate into `.publish/sbom/`; `actions/attest` makes a build provenance attestation for the tarballs and the SBOMs, and they are attached to each package's GitHub release (the crates' SBOMs to `fyrqo@<version>`). The `crates` job attests the `.crate` files it published and attaches them to the same release. These steps run after npm accepted the packages, so a failure there is reported on the step without stopping the crates: run `bun scripts/sbom.ts` and `gh release upload` by hand to attach what is missing (an attestation can only be made by the workflow). CI's `reproducible` job builds the tarballs (`bun scripts/reproducible.ts`) and the crates (`--crates`) twice and compares the bytes; see [Supply chain](docs/guide/security.md#supply-chain).
+`scripts/sbom.ts` writes the CycloneDX SBOM of each npm package and crate. It names the Bun or the Cargo that packed the files, which a rebuild needs for the same bytes. The files of the crates belong to the release `fyrqo@<version>`. CI's `reproducible` job builds the tarballs (`bun scripts/reproducible.ts`) and the crates (`--crates`) twice and compares the bytes; see [Supply chain](docs/guide/security.md#supply-chain).
 
 ### First release (by hand, once)
 
 1. `bun run release:npm`. Log in on the page it opens. If the account stages publishes, approve each version at npmjs.com → Staged Packages (or `npm stage approve`).
 2. For each package on npmjs.com → Settings → Trusted publishing → GitHub Actions: repository `fyrqo/fyrqo`, workflow `release.yml`, environment `npm`, and tick "Allow npm publish" (without it the workflow can only stage). Then set "Require two-factor authentication and disallow tokens".
-3. GitHub → repository Settings → Environments → create `npm` (optionally with a required reviewer).
+3. GitHub → repository Settings → Environments → create `npm` and `crates`, each with `main` as its only deployment branch, so that no other branch can publish.
 4. The crates: `cargo login` with a crates.io token (scopes publish-new and publish-update, crates `fyrqo*`), then `cargo publish --workspace` from the release commit, then `cargo logout` and revoke the token. For each crate on crates.io → Settings → Trusted Publishing → GitHub: repository `fyrqo/fyrqo`, workflow `release.yml`, environment `crates`.
-
-### Every release after that
-
-Changesets opens a `chore: version packages` PR on `main`. After merge, the [Release workflow](.github/workflows/release.yml) waits for CI to pass on that commit. If `main` has advanced, the newer push handles the release.
-
-The workflow runs `bun run release` for npm. Once npm has accepted that version of `fyrqo`, the `crates` job publishes the matching crates in dependency order (`fyrqo-macros`, `fyrqo`, `fyrqo-server`, `fyrqo-worker`, `fyrqo-tauri`). Both jobs use trusted publishing and skip versions already on the registry. If publishing stops partway through, rerun the failed workflow. The next push to `main` can also publish missing crates.
-
-### The packages that moved into `fyrqo` (once)
-
-The 26 packages that were published before RFC 0010 (`@fyrqo/core`, `@fyrqo/adapter-node`, …) get one last release, after the first one-package release of `fyrqo`: `bun scripts/publish-moved.ts` writes them into `.publish/moved/` (each depends on `fyrqo` alone and re-exports its new import path) with `deprecations.json`, the message for `npm deprecate`. To publish them, run the Release workflow by hand with **moved** ticked (Actions → Release → Run workflow): it writes them at `fyrqo`'s version and publishes them through trusted publishing, once that `fyrqo` is on npm, skipping any already there. `npm deprecate` needs a maintainer's login, so it stays a manual step.

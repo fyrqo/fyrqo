@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Release starts it on the branch of the version pull request, whose own run would wait for an approval.
+  workflow_dispatch:
 
 # A newer push to a pull request replaces its run. On main every commit has its own run to the end: Release waits
 # for it, and the next push is compared with the last commit whose run was green.

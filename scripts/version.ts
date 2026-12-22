@@ -37,6 +37,18 @@ export function addPatchEntry(changelog: string, version: string, entry: string)
   return [title, '', `## ${version}`, '', '### Patch Changes', '', `- ${entry}`, ...rest].join('\n')
 }
 
+/** What a changelog says about a version: the text between its heading and the next version's. */
+export function changelogSection(changelog: string, version: string): string {
+  const lines = changelog.split('\n')
+  const from = lines.indexOf(`## ${version}`)
+  if (from < 0) throw new Error(`The changelog has no section for ${version}`)
+  const next = lines.findIndex((line, i) => i > from && line.startsWith('## '))
+  return lines
+    .slice(from + 1, next < 0 ? undefined : next)
+    .join('\n')
+    .trim()
+}
+
 /**
  * create-fyrqo's release when it has none of its own: new apps get `^<fyrqo's version>` from it, so when that
  * changes, the published create-fyrqo must change too (0.7.1 shipped without one: `bun create fyrqo` kept writing

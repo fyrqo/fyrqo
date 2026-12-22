@@ -384,7 +384,8 @@ steps:
 ### What Fyrqo publishes
 
 - **npm**: `fyrqo` and `create-fyrqo` are published by the release workflow through npm trusted publishing, with npm
-  provenance. `npm audit signatures` in your app checks it.
+  provenance. `npm audit signatures` in your app checks it. The job that may publish installs and builds nothing: it
+  takes the files a job without that right has packed, and checks their checksums.
 - **GitHub releases**: each `fyrqo@<version>` release has the npm tarball, its SBOM (`fyrqo-<version>.cdx.json`), the
   SBOM of each crate (`fyrqo-server-<version>.crate.cdx.json`, …) and the `.crate` files. `create-fyrqo` releases have
   their tarball and SBOM.
