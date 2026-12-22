@@ -300,13 +300,10 @@ export function batch<T>(fn: () => T): T {
   try {
     return fn()
   } finally {
-    if (--batchDepth === 0) {
-      batchDepth++
-      try {
-        flush()
-      } finally {
-        batchDepth--
-      }
+    try {
+      if (batchDepth === 1) flush()
+    } finally {
+      batchDepth--
     }
   }
 }
@@ -324,9 +321,13 @@ export function untrack<T>(fn: () => T): T {
 
 /** Registers a cleanup that runs when the current owner re-runs or is disposed. */
 export function onCleanup(fn: Cleanup): void {
-  if (!currentOwner) return
-  currentOwner.cleanups ??= []
-  currentOwner.cleanups.push(fn)
+  register(currentOwner, fn)
+}
+
+function register(owner: Owner | null, fn: Cleanup): void {
+  if (!owner) return
+  owner.cleanups ??= []
+  owner.cleanups.push(fn)
 }
 
 /** Creates a detached ownership scope. Everything created inside lives until `dispose`. */
@@ -336,16 +337,7 @@ export function createRoot<T>(
 ): T {
   const root = new Owner(null)
   root.owner = owner
-  const prevOwner = currentOwner
-  const prevObserver = currentObserver
-  currentOwner = root
-  currentObserver = null
-  try {
-    return fn(() => root.dispose())
-  } finally {
-    currentOwner = prevOwner
-    currentObserver = prevObserver
-  }
+  return runWithOwner(root, () => untrack(() => fn(() => root.dispose())))
 }
 
 /** Returns the active owner, for libraries that need to re-enter it later. */
@@ -442,9 +434,6 @@ export function onMount(fn: () => undefined | (() => void)): void {
   queueMicrotask(() => {
     if (owner?.disposed) return
     const cleanup = untrack(fn)
-    if (typeof cleanup === 'function' && owner) {
-      owner.cleanups ??= []
-      owner.cleanups.push(cleanup)
-    }
+    if (typeof cleanup === 'function') register(owner, cleanup)
   })
 }

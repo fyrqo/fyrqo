@@ -1308,6 +1308,20 @@ describe('prefetched pages are bounded', () => {
     return fetches(path) === before
   }
 
+  test('viewport and focus prefetch both honor a parent opt-out', async () => {
+    const group = document.createElement('div')
+    group.dataset.noPrefetch = ''
+    const anchor = document.createElement('a')
+    anchor.href = '/skip-this-link'
+    group.append(anchor)
+    document.body.append(group)
+    notify([{ isIntersecting: true, target: anchor }])
+    anchor.dispatchEvent(new Event('focusin', { bubbles: true }))
+    await Bun.sleep(0)
+    expect(fetches('/skip-this-link')).toBe(0)
+    group.remove()
+  })
+
   test('by their number: past the limit the oldest go, and a request still on its way is stopped', async () => {
     pages['/kept-first'] = { html: doc_('First', '<h1>first</h1>') }
     delays['/kept-first'] = 400

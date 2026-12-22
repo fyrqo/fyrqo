@@ -190,6 +190,7 @@ mod tests {
     use tokio::io::AsyncWriteExt;
     use wtransport::ClientConfig;
     use wtransport::endpoint::ConnectOptions;
+    use wtransport::error::ConnectingError;
     use wtransport::tls::{Certificate, CertificateChain, PrivateKey};
 
     #[tokio::test]
@@ -198,7 +199,8 @@ mod tests {
         let now = SystemTime::now();
         params.not_before = (now - Duration::from_secs(60)).into();
         params.not_after = (now + Duration::from_secs(3600)).into();
-        let key = rcgen::KeyPair::generate().unwrap();
+        // WebTransport certificate hashes require P-256. rcgen's default key is P-384.
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let cert = Certificate::from_der(params.self_signed(&key).unwrap().der().to_vec()).unwrap();
         let pin = cert.hash();
         let identity = Identity::new(CertificateChain::single(cert), PrivateKey::from_der_pkcs8(key.serialize_der()));
@@ -242,8 +244,9 @@ mod tests {
         };
         timeout(Duration::from_secs(15), async {
             let path = format!("{CHANNEL_PREFIX}chat?room=demo");
-            assert!(client.connect(connect(&path, "https://other.test")).await.is_err());
-            assert!(client.connect(connect("/admin", origin)).await.is_err());
+            for refused in [connect(&path, "https://other.test"), connect("/admin", origin)] {
+                assert!(matches!(client.connect(refused).await, Err(ConnectingError::SessionRejected)));
+            }
             let connection = client.connect(connect(&path, origin)).await.unwrap();
             let (mut tx, mut rx) = connection.open_bi().await.unwrap().await.unwrap();
             tx.write_u32(0).await.unwrap();

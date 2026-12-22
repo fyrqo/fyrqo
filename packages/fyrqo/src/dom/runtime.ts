@@ -131,17 +131,9 @@ export function c<P>(component: (props: P) => Value, props: P): Value {
   return untrack(() => component(props))
 }
 
-/** An island's static slot owns the existing nodes between the surrounding hydration marks. */
-export function staticSlot(): () => Node[] {
-  const nodes: Node[] = []
-  return () => {
-    const c = cursor
-    while (c?.next && c.next !== c.stop) {
-      nodes.push(c.next)
-      c.next = c.next.nextSibling
-    }
-    return nodes
-  }
+/** A static slot already owns its complete region. Claim it without visiting or retaining its nodes. */
+export function staticSlot(): void {
+  if (cursor) cursor.next = cursor.stop
 }
 
 function toNodes(value: Value, out: Node[], prev: Node[]): void {

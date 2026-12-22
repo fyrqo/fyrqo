@@ -18,7 +18,7 @@ afterAll(remove)
 const source = `
 #[derive(serde::Deserialize, serde::Serialize, fyrqo::Data)]
 #[serde(rename_all = "camelCase")]
-pub struct Item { item_id: u32, #[serde(rename = "display")] label: Option<String> }
+pub struct Item { item_id: u32, #[serde(rename = "display")] label: Option<std::string::String> }
 
 #[fyrqo::api(GET, "/items/[id]")]
 pub async fn item(id: u32, detail: Option<bool>) -> Result<Vec<Item>, String> { todo!() }

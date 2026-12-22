@@ -44,6 +44,7 @@ test('only project JSX is compiled and the caller may select a subset', () => {
     'Other.tsx',
     'widgets/a.css',
     'widgets/b.tsx?raw',
+    'widgets/b.tsx?raw#part',
     'widgets/a.jsx?url',
     'widgets/node_modules/dep/a.tsx',
     '../a.tsx',

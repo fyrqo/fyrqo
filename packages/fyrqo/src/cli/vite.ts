@@ -27,7 +27,7 @@ interface TransformContext {
 const DOM = 'virtual:fyrqo/dom'
 const SSR = 'virtual:fyrqo/ssr'
 const SERVER = /^fyrqo\/(?:server(?:-only)?|openapi|serve|vite(?:\/server)?|adapters\/.+)(?:[?#]|$)/
-const ASSET = /[?&](?:raw|url|worker|sharedworker|inline)(?:[=&]|$)/
+const ASSET = /[?&](?:raw|url|worker|sharedworker|inline)(?:[=&#]|$)/
 
 function checkEnv(file: string, code: string, config: ViteConfig): void {
   if (!mayReadEnv(code)) return
@@ -82,7 +82,8 @@ export function fyrqo(options: FyrqoViteOptions = {}) {
       return null
     },
     transform(source: string, id: string, context?: TransformContext) {
-      const file = id.replace(/[?#].*$/, '')
+      const suffix = id.search(/[?#]/)
+      const file = suffix < 0 ? id : id.slice(0, suffix)
       if (!isAbsolute(file)) return null
       const mode = context?.ssr ? 'ssr' : 'dom'
       if (

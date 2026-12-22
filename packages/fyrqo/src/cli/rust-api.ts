@@ -31,7 +31,7 @@ function schema(crate: CrateInfo, rust: string, source: Source, stack: string[] 
   const type = rust
     .trim()
     .replace(/^&\s*(?:'\w+\s+)?/, '')
-    .replace(/^(?:[\w:]+::)+(?=\w)/, '')
+    .replace(/^(?:::)?(?:\w+::)+(?=\w)/, '')
   const primitive = scalar(type)
   if (primitive) return primitive
   const option = /^Option\s*<([\s\S]+)>$/.exec(type)?.[1]

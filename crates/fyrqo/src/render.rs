@@ -303,7 +303,7 @@ fn serialize_props(props: &Value, html: &str, only: bool, name: &str, warn: Opti
         }
         if key == "children" {
             if !only {
-                out.push((key, Value::from(crate::html::etag(html))));
+                out.push((key, Value::from(crate::download::etag(html))));
             }
             continue;
         }

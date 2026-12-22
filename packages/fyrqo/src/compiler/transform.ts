@@ -618,7 +618,7 @@ export function compile(input: string, filename: string, options: CompileOptions
       ? islands
           .map(
             ({ name }) =>
-              `export const __fi_${name}=p=>${name}(p.children?{...p,children:${t.helper('staticSlot')}()}:p)`,
+              `export const __fi_${name}=p=>${name}(p.children?{...p,children:${t.helper('staticSlot')}}:p)`,
           )
           .join('\n')
       : `export { ${islands.map((i) => `${i.name} as __fi_${i.name}`).join(', ')} }`

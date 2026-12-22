@@ -123,9 +123,8 @@ const keyOf = (url: URL): string => url.pathname + url.search
  */
 declare const __FYRQO_CSS_SPLIT__: boolean | undefined
 
-const headLinks = (doc: Document, selector = 'link[rel=stylesheet]') => [
-  ...doc.head.querySelectorAll<HTMLLinkElement>(selector),
-]
+const headLinks = (doc: Document, selector = 'link[rel=stylesheet]') =>
+  doc.head.querySelectorAll<HTMLLinkElement>(selector)
 
 /** Sheets loading for the next page, and the media each had: off (`not all`) until the swap. */
 let loadingSheets: [HTMLLinkElement, string | null][] = []
@@ -145,7 +144,8 @@ function settleSheets(discard?: boolean): void {
  */
 function loadSheets(next: Document, signal: AbortSignal): Promise<void> {
   // Match mergeHead's keys, including media and integrity, without serializing unrelated scripts.
-  const links = new Map(headLinks(document).map((link) => [link.outerHTML, link]))
+  const links = new Map<string, HTMLLinkElement>()
+  for (const link of headLinks(document)) links.set(link.outerHTML, link)
   let remaining = 0
   let previous: HTMLLinkElement | undefined
   return new Promise<void>((done) => {
@@ -232,12 +232,12 @@ const SLOT = 'fyrqo-loading'
 function showLoading(to: URL): void {
   // Only within the same section: the skeleton is designed for the layout already on screen.
   const page = loadingPages.find((p) => p.test.test(to.pathname))
-  if (page && !page.test.test(current.pathname)) return
+  if (!page || stashed || !page.test.test(current.pathname)) return
   const outlets = document.querySelectorAll('fyrqo-outlet')
   const outlet = outlets[outlets.length - 1]
-  if (!page || !outlet || stashed) return
+  if (!outlet) return
   const skeleton = document.createElement('div')
-  skeleton.setAttribute('slot', SLOT)
+  skeleton.slot = SLOT
   skeleton.style.display = 'contents'
   skeleton.innerHTML = trustedHTML(page.html)
   outlet.append(skeleton)
@@ -377,13 +377,14 @@ function preloadSheets(html: string): void {
   const end = html.indexOf('</head>')
   if (end < 0) return
   const head = parsePage(html.slice(0, end))
-  const present = new Set(headLinks(document, 'link').map((link) => attr(link, 'href')))
+  const present = new Set<string>()
+  for (const link of headLinks(document, 'link')) present.add(link.href)
   for (const sheet of headLinks(head)) {
-    if (present.has(attr(sheet, 'href'))) continue
-    const link = document.importNode(sheet, true)
-    link.rel = 'preload'
-    link.as = 'style'
-    document.head.append(link)
+    if (present.has(sheet.href)) continue
+    // The temporary head is discarded. Appending adopts the link into this document.
+    sheet.rel = 'preload'
+    sheet.as = 'style'
+    document.head.append(sheet)
   }
 }
 
@@ -437,8 +438,7 @@ const find = (selector: string): HTMLElement | null => document.querySelector<HT
 /** Moves the focus to `target`, and the page with it unless `preventScroll`. */
 function placeFocus(target: HTMLElement | null, preventScroll: boolean): void {
   if (!target) return
-  if (!target.hasAttribute('tabindex') && !target.matches('a, button, input, select, textarea'))
-    target.setAttribute('tabindex', '-1')
+  if (!target.matches('[tabindex],a,button,input,select,textarea')) target.tabIndex = -1
   target.focus({ preventScroll })
 }
 
@@ -688,18 +688,19 @@ shared.go = go
 
 /* ---------------------------------------------------------------- events */
 
-function linkTarget(e: Event | Element): URL | null {
+function linkTarget(e: Event | Element, ahead = false): URL | null {
+  const skip = ahead ? '[data-reload],[data-no-prefetch]' : '[data-reload]'
   // Composed clicks originate inside the shadow root. A host can still opt out.
   let a: HTMLAnchorElement | undefined
   for (const node of e instanceof Element ? [e] : e.composedPath()) {
     if (!(node instanceof Element)) continue
-    if (node.hasAttribute('data-reload')) return null
+    if (e instanceof Element ? node.closest(skip) : node.matches(skip)) return null
     if (!a && node instanceof HTMLAnchorElement && node.hasAttribute('href')) a = node
   }
   if (!a || a.hasAttribute('download')) return null
   if (a.target && a.target !== '_self') return null
   const url = new URL(a.href, location.href)
-  if (url.origin !== location.origin) return null
+  if (url.origin !== location.origin || (ahead && keyOf(url) === keyOf(current))) return null
   // Files (images, PDFs, feeds) load natively.
   if (/\.\w+$/.test(url.pathname) && !/\.html?$/.test(url.pathname)) return null
   return url
@@ -892,32 +893,25 @@ const saveData = (navigator as Navigator & { connection?: { saveData?: boolean }
   ?.saveData
 if (maxPages && maxBytes && config.prefetch !== 'none' && !saveData) {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const intent = (e: Event, delay: number): void => {
-    const url = linkTarget(e)
-    if (
-      !url ||
-      keyOf(url) === keyOf(current) ||
-      (e.target as Element).closest('[data-no-prefetch]')
-    )
-      return
+  const intent = (e: Event): void => {
     clearTimeout(timer)
-    timer = setTimeout(() => prefetch(url), delay)
+    const url = linkTarget(e, true)
+    if (url) timer = setTimeout(() => prefetch(url), e.type === 'pointerover' ? 60 : 0)
   }
-  document.addEventListener('pointerover', (e) => intent(e, 60), { passive: true })
-  document.addEventListener('touchstart', (e) => intent(e, 0), { passive: true })
-  document.addEventListener('focusin', (e) => intent(e, 0))
+  for (const event of ['pointerover', 'touchstart', 'focusin'])
+    document.addEventListener(event, intent, { passive: true })
   if (config.prefetch === 'viewport' && 'IntersectionObserver' in window) {
     const seen = new WeakSet<Element>()
     const io = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue
         io.unobserve(entry.target)
-        const url = entry.target.closest('[data-reload]') ? null : linkTarget(entry.target)
-        if (url && keyOf(url) !== keyOf(current)) prefetch(url)
+        const url = linkTarget(entry.target, true)
+        if (url) prefetch(url)
       }
     })
     const watch = (): void => {
-      for (const a of document.querySelectorAll('a[href]:not([data-no-prefetch])'))
+      for (const a of document.querySelectorAll('a[href]'))
         if (!seen.has(a)) {
           seen.add(a)
           io.observe(a)
