@@ -36,17 +36,17 @@
     "sync": "bun packages/fyrqo/bin/fyrqo.ts sync --root examples/basic && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/rust-app && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/blog && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/i18n && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/services"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
-    "@changesets/cli": "^3.1.0",
-    "@cloudflare/workers-types": "^5.20261214.1",
-    "@types/bun": "^1.4.5",
+    "@biomejs/biome": "^2.6.11",
+    "@changesets/cli": "^3.2.0",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/bun": "^1.5.0",
     "ajv": "8",
     "axe-core": "^4.14.1",
     "fyrqo": "workspace:*",
-    "lefthook": "^2.3.2",
-    "oxc-parser": "^0.162.0",
-    "playwright-core": "^1.65.2",
-    "typescript": "^7.0.2"
+    "lefthook": "^2.3.3",
+    "oxc-parser": "^0.163.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2"
   },
   "engines": {
     "bun": ">=1.4.0"
