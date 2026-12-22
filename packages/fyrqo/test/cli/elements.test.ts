@@ -90,7 +90,7 @@ test('generate manifest attributes and event detail without copying arbitrary ty
 test('route registrations exclude comments and unrelated boundaries, and identify eager owners', async () => {
   const root = create({
     'fyrqo.config.ts': `export default {elements:{'x-meter':'./src/meter.ts'}}`,
-    'src/meter.ts': `if(typeof customElements!=='undefined')customElements.define('x-meter',class extends HTMLElement{})`,
+    'src/meter.ts': `if(typeof customElements!=='undefined' && !customElements.get('x-meter'))customElements.define('x-meter',class extends HTMLElement{})`,
     'src/widgets.ts': `import './meter.ts'`,
     'src/Panel.tsx': `import './widgets.ts'
       export function Panel(){return <button onClick={()=>{}}>{[1].map(()=> <x-meter/>)}</button>}`,
