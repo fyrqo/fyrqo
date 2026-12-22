@@ -2158,7 +2158,7 @@
     "scripts/rust-services-parity.ts": {"module":"scripts","imports":["scripts/local-server.ts"],"lazy":["packages/fyrqo/src/cli/config.ts"],"reads":["examples/services/","packages/fyrqo/bin/fyrqo.ts"]},
     "scripts/rust-static-parity.ts": {"module":"scripts","cargo":true,"reads":["examples/blog/","packages/fyrqo/bin/fyrqo.ts"]},
     "scripts/sbom.test.ts": {"module":"scripts","imports":["packages/fyrqo/src/config/guards.ts","scripts/publish.ts","scripts/sbom.ts"]},
-    "scripts/sbom.ts": {"module":"scripts","rust":true,"imports":["packages/fyrqo/src/cli/sbom.ts","packages/fyrqo/src/config/guards.ts","scripts/publish.ts"],"reads":["Cargo.toml"]},
+    "scripts/sbom.ts": {"module":"scripts","cargo":true,"rust":true,"imports":["packages/fyrqo/src/cli/sbom.ts","packages/fyrqo/src/config/guards.ts","scripts/publish.ts"],"reads":["Cargo.toml"]},
     "scripts/size-check.ts": {"module":"scripts","imports":["packages/fyrqo/src/cli/framework-sizes.ts"]},
     "scripts/soak.test.ts": {"module":"scripts","imports":["scripts/soak.ts"]},
     "scripts/soak.ts": {"module":"scripts"},

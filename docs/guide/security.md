@@ -416,4 +416,6 @@ bun run release:dry           # builds and packs into .publish/tarballs, publish
 cmp ".publish/tarballs/fyrqo-${version}.tgz" "../fyrqo-${version}.tgz"
 ```
 
-Use the Bun version the release ran with (its workflow log shows it): another version may compress differently.
+Use the Bun version the release was packed with: another version may compress differently. `packageManager` in the
+`package.json` of the release's tag names it, and so does the release's SBOM, under `metadata.tools`. A crate's SBOM
+names the Cargo version in the same place. Older releases, without `packageManager`, do not record them.

@@ -252,7 +252,7 @@ describe('the document', () => {
     const input = {
       component: subject,
       graphs: [npmGraph(root, { dev: true })],
-      tool: { name: 'fyrqo', version: '9.9.9' },
+      tools: [{ name: 'fyrqo', version: '9.9.9' }],
       timestamp: sbomTime({ SOURCE_DATE_EPOCH: '1700000000' }),
     }
     const doc = cycloneDx(input)

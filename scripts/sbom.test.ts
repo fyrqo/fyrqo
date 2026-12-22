@@ -35,6 +35,8 @@ test('one SBOM per public npm package, named like its tarball, the same bytes on
   if (!isRecord(doc)) throw new Error('not an object')
   expect(doc.metadata).toMatchObject({
     timestamp: '2026-01-01T00:00:00Z',
+    // The Bun a rebuild needs for the same bytes.
+    tools: { components: [{ name: 'fyrqo' }, { name: 'bun', version: Bun.version }] },
     component: {
       name: 'fyrqo',
       version: fyrqo.version,

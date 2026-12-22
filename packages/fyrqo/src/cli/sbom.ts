@@ -414,7 +414,8 @@ export interface SbomInput {
   graphs: Graph[]
   /** Components the subject contains besides its dependencies (an app's server binary), and theirs. */
   parts?: { component: Component; dependsOn: string[] }[]
-  tool: { name: string; version: string }
+  /** What made the document and the subject. */
+  tools: { name: string; version: string }[]
   timestamp: string
 }
 
@@ -455,7 +456,7 @@ export function cycloneDx(input: SbomInput): Record<string, unknown> {
   const body = {
     metadata: {
       timestamp: input.timestamp,
-      tools: { components: [{ type: 'application', ...input.tool }] },
+      tools: { components: input.tools.map((tool) => ({ type: 'application', ...tool })) },
       component: input.component,
     },
     components: refs.flatMap((r) => components.get(r) ?? []),
@@ -526,7 +527,7 @@ export function writeAppSbom(input: AppSbomInput): string[] {
     component: subject,
     graphs,
     parts,
-    tool: { name: 'fyrqo', version: input.fyrqoVersion },
+    tools: [{ name: 'fyrqo', version: input.fyrqoVersion }],
     timestamp: input.timestamp ?? sbomTime(),
   })
   writeFileSync(input.file, `${JSON.stringify(doc, null, 2)}\n`)
