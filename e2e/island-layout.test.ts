@@ -38,9 +38,10 @@ const fixture = {
     return <form id="search" data-reload="" onSubmit={event=>{
       event.preventDefault()
       const host=event.target.closest('fyrqo-island')
-      host.dataset.submission=host.dataset.fyrqoState+' '+event.target.querySelector('input').value
+      const input=event.target.querySelector('input')
+      host.dataset.submission=[host.dataset.fyrqoState,input.dataset.key,input.value].join(' ')
     }}><input id="query" onKeyDown={event=>{
-      event.target.dataset.key=event.key
+      event.target.dataset.key=(event.target.dataset.key||'')+event.key
     }}/></form>
   }`,
   'src/routes/form/+page.tsx': `import {Search} from '../../components/Search.tsx'
@@ -174,14 +175,40 @@ test('the first key and submit share one load, preserving the input and replay o
       )
       return [key, submit]
     })
-    expect(intercepted).toEqual([false, false])
+    // The browser can still edit text. The deferred handler sees the key before the queued submit.
+    expect(intercepted).toEqual([true, false])
     await page.waitForSelector(
-      'fyrqo-island[data-submission="ready hello"] input[data-key="Enter"]',
+      'fyrqo-island[data-submission="ready Enter hello"] input[data-key="Enter"]',
     )
     expect(await page.locator('fyrqo-island').getAttribute('data-events')).toBe(
       'waiting,loading,ready',
     )
   } finally {
+    await page.close()
+  }
+}, 15000)
+
+test('native keystrokes edit a focused input while its module is in flight', async () => {
+  const page = await observing()
+  const gate = Promise.withResolvers<void>()
+  try {
+    await page.goto('/form')
+    await page.route('**/*.js', async (route) => {
+      await gate.promise
+      await route.continue()
+    })
+    const field = page.locator('#query')
+    await field.focus()
+    await page.keyboard.type('abc')
+    expect(await field.inputValue()).toBe('abc')
+    expect(await field.getAttribute('data-key')).toBeNull()
+    await page.keyboard.press('Enter')
+    gate.resolve()
+    await page.waitForSelector('fyrqo-island[data-submission="ready abcEnter abc"]')
+    expect(await field.inputValue()).toBe('abc')
+    expect(await field.getAttribute('data-key')).toBe('abcEnter')
+  } finally {
+    gate.resolve()
     await page.close()
   }
 }, 15000)

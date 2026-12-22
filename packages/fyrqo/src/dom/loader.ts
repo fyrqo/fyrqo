@@ -52,7 +52,7 @@ const idle = (island: HTMLElement): void => {
 
 function hydrate(island: HTMLElement, entry: Connection): Promise<void> {
   if (!entry.loading) {
-    const { c, e, p: props, l } = island.dataset
+    const { c, e, p: props, l, u } = island.dataset
     // `data-l`: the island's catalog chunk for the page's locale (`fyrqo/i18n`), loaded alongside.
     entry.loading = Promise.all([import(c as string), l && import(l)]).then(
       ([mod]: [IslandModule, unknown]) => {
@@ -62,7 +62,7 @@ function hydrate(island: HTMLElement, entry: Connection): Promise<void> {
         const component = mod[`__fi_${e}`] as (props: unknown) => unknown
         const parsed: Record<string, unknown> = JSON.parse(props || '{}')
         // A client-only page (`ssr = false`) gets the page URL as a real URL, and renders.
-        const only = island.hasAttribute('data-u')
+        const only = u !== undefined
         if (only) parsed.url = new URL(location.href)
         entry.dispose = (only ? mod.__fr : mod.__fh)(() => component(parsed), island)
         if (typeof __FYRQO_ISLAND_LIFECYCLE__ !== 'undefined' && __FYRQO_ISLAND_LIFECYCLE__)
@@ -93,8 +93,8 @@ function path(root: Element, el: Element): number[] {
 }
 
 function replay(island: HTMLElement, e: Event, p: number[], value: unknown): void {
-  let target: Element | null = island
-  for (const i of p) target = target?.children[i] ?? null
+  let target: Element | undefined = island
+  for (const i of p) target = target?.children[i]
   if (!target) return
   if (value !== undefined && 'value' in target) target.value = value
   if (e.type === 'submit') (target as HTMLFormElement).requestSubmit()
@@ -103,27 +103,26 @@ function replay(island: HTMLElement, e: Event, p: number[], value: unknown): voi
   } else target.dispatchEvent(new (e.constructor as typeof Event)(e.type, e))
 }
 
-const REPLAY = ['click', 'input', 'change', 'submit', 'focusin']
-const INTENT = ['pointerover', 'touchstart', 'keydown']
+const INTENT = ['pointerover', 'touchstart']
 
 function capture(e: Event): void {
-  const target = e.target
+  const { target, type } = e
   if (!(target instanceof Element)) return
   const island = target.closest<HTMLElement>(ISLAND)
   const entry = island && active.get(island)
   if (!entry || entry.dispose !== undefined) return
   // Let the browser edit text, drive focus and activate plain links even if the import never arrives.
-  if (INTENT.includes(e.type) || (e.type === 'click' && target.closest('a[href]'))) {
+  if (INTENT.includes(type) || (type === 'click' && target.closest('a[href]'))) {
     hydrate(island, entry)
     return
   }
-  if (e.type === 'click' || e.type === 'submit') {
-    e.preventDefault()
-    e.stopPropagation()
-  }
+  if (type === 'click' || type === 'submit') e.preventDefault()
+  // Keep native editing and focus traversal, then deliver the key to the mounted handler once.
+  if (type !== 'focusin') e.stopPropagation()
   // A synchronous loading listener can replace the control. Capture its path and value first.
   const p = path(island, target)
-  const value = 'value' in target ? target.value : undefined
+  const value =
+    (type === 'input' || type === 'change') && 'value' in target ? target.value : undefined
   hydrate(island, entry).then(
     () => current(island, entry) && replay(island, e, p, value),
     () => {},
@@ -134,7 +133,8 @@ function capture(e: Event): void {
 // that adds a script of its own before it moves it): a second copy would listen again with an empty record
 // of what is live, and hydrate islands that already are, each one drawing into the same elements.
 if (!customElements.get(ISLAND)) {
-  for (const type of [...REPLAY, ...INTENT]) document.addEventListener(type, capture, true)
+  for (const type of ['click', 'input', 'change', 'submit', 'focusin', 'keydown', ...INTENT])
+    document.addEventListener(type, capture, true)
 
   const observer = new IntersectionObserver(
     (entries) => {

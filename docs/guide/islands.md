@@ -68,7 +68,10 @@ The build writes the values into the loader, so they cost no bytes and no lookup
 
 A page (`+page.tsx`, `+error.tsx`, `+404.tsx`) that is itself an island is the page's content, on screen from the start: it loads as `client:load`.
 
-Pointing, focusing or touching an island starts loading it early. A click, input, change, submit or key press that arrives **before** the island is ready is captured, then replayed once it is live. Users never lose an interaction.
+Pointing, focusing or touching an island starts loading it early. While the module loads, typing,
+focus traversal and links keep their native behavior. The loader queues key presses, input changes,
+button clicks and form submissions for the mounted handlers. A replayed key cannot cancel an earlier
+browser action. Use `client:load` for shortcuts that must intercept the first key immediately.
 
 ### Tune loading for a whole application
 
