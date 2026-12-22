@@ -151,6 +151,25 @@ function defaultLog(dev: boolean): (e: JobEvent) => void {
 const jsonBytes = (value: unknown): number =>
   value === undefined ? 0 : new TextEncoder().encode(JSON.stringify(value)).byteLength
 
+function runContext(
+  o: JobsRuntimeOptions,
+  job: JobRecord,
+  platform: unknown,
+  signal: AbortSignal,
+  spec: JobSpec | undefined,
+  client: JobsRuntime['client'],
+): JobContext {
+  const requestId = job.requestId ?? job.id
+  return {
+    job: jobInfo(job, spec),
+    requestId,
+    platform: hostPlatform(platform),
+    ...contextStores(o.data),
+    jobs: client(platform, requestId),
+    signal,
+  }
+}
+
 /** The jobs runtime of an app. */
 export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
   const warn = o.warn ?? ((m: string) => console.warn(m))
@@ -199,18 +218,6 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     },
   })
 
-  const contextOf = (job: JobRecord, platform: unknown, signal: AbortSignal): JobContext => {
-    const requestId = job.requestId ?? job.id
-    return {
-      job: jobInfo(job, specs[job.name]),
-      requestId,
-      platform: hostPlatform(platform),
-      ...contextStores(o.data),
-      jobs: client(platform, requestId),
-      signal,
-    }
-  }
-
   const contexts = new WeakMap<JobRecord, JobContext>()
   const execute = async (
     job: JobRecord,
@@ -220,14 +227,18 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     const spec = specs[job.name]
     if (!def || !spec) return { error: new Error(`no job named "${job.name}" in this build`) }
     const controller = new AbortController()
-    const ctx = contextOf(job, platform, controller.signal)
+    const ctx = runContext(o, job, platform, controller.signal, spec, client)
     contexts.set(job, ctx)
     return timed(() => def.run(ctx, job.payload), spec.timeout, controller)
   }
 
   const run = async (job: JobRecord, platform: unknown): Promise<RunResult> => {
     const started = Date.now()
-    const failure = await execute(job, platform)
+    const spec = specs[job.name]
+    const failure =
+      spec && job.attempts > spec.attempts
+        ? { error: new Error('Attempt limit exhausted after an expired lease') }
+        : await execute(job, platform)
     const now = Date.now()
     const base = {
       name: job.name,
@@ -243,7 +254,6 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
       return { ...result, outcome: 'done' }
     }
     const error = text(failure.error)
-    const spec = specs[job.name]
     if (spec && job.attempts < spec.attempts) {
       const runAt = now + backoffDelay(spec, job.attempts)
       await queue.fail(job, error, runAt, now)

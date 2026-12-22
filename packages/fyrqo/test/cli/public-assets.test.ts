@@ -87,6 +87,7 @@ test('dev filters the actual public file after decoding and pretty URL lookup, i
   expect(await read('/other')).toBeNull()
   expect(await (await read('/shown'))?.text()).toBe('public')
   expect(await (await read('/hidden', all))?.text()).toBe('private')
+  expect(() => copyPublic(dir, join(root, 'default'))).toThrow(/other.html must be a regular file/)
   expect(() => copyPublic(dir, join(root, 'filtered'), site.publicAssets)).toThrow(
     /other.html must be a regular file/,
   )

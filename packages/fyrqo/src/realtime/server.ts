@@ -78,6 +78,7 @@ export class Session {
   readonly rooms = new Set<string>()
   data: unknown = null
   private buffer: string[] | null = []
+  private bytes = 0
   private sink: ((text: string) => void) | null = null
   private queue: Promise<void> = Promise.resolve()
   closed = false
@@ -93,6 +94,7 @@ export class Session {
     readonly locals: Record<string, unknown>,
     readonly url: URL,
     platform: unknown,
+    private readonly maxQueued: number = REALTIME_MAX_QUEUED_BYTES,
   ) {
     // Whatever the host passed (or nothing): its shape is the app's generated `Platform`, which Fyrqo can't see.
     // The one place a channel says so, as the request handler does for `ctx.platform`.
@@ -106,13 +108,21 @@ export class Session {
   /** Sends a frame already written as JSON text (one relayed from another instance). */
   write(text: string): void {
     if (this.closed) return
-    if (this.buffer) this.buffer.push(text)
-    else this.sink?.(text)
+    if (this.buffer) {
+      this.bytes += new TextEncoder().encode(text).byteLength
+      if (this.bytes > this.maxQueued) {
+        this.buffer = null
+        void this.hub.close(this)
+      } else this.buffer.push(text)
+    } else this.sink?.(text)
   }
 
   attach(sink: (text: string) => void): void {
     this.sink = sink
-    for (const text of this.buffer ?? []) sink(text)
+    for (const text of this.buffer ?? []) {
+      if (this.closed) break
+      sink(text)
+    }
     this.buffer = null
   }
 
@@ -141,8 +151,13 @@ export class Session {
   /** Frames are handled one at a time, in order. */
   receive(text: string, max: number): Promise<void> {
     this.queue = this.queue.then(async () => {
-      await this.handle(text, max)
-      this.afterFrame?.()
+      try {
+        await this.handle(text, max)
+        if (!this.closed) this.afterFrame?.()
+      } catch (e) {
+        console.error('[fyrqo] channel delivery:', e)
+        await this.hub.close(this)
+      }
     })
     return this.queue
   }
@@ -170,15 +185,15 @@ export class Session {
         problemOf(404, `Unknown ${frame.t === 'rpc' ? 'call' : 'event'} "${name}"`),
         id,
       )
-    let data: unknown = frame.d
-    const schema = frame.t === 'rpc' ? contract?.rpc[name]?.input : contract?.client[name]
-    if (schema) {
-      // Resolved once per schema: a message no longer rebuilds its JSON Schema (RFC 0021).
-      const r = await resolveSchema(schema).check(frame.d, '', false)
-      if (r.issues.length > 0) return this.fail(problemOf(400, 'Invalid message', r.issues), id)
-      data = r.value
-    }
     try {
+      let data: unknown = frame.d
+      const schema = frame.t === 'rpc' ? contract?.rpc[name]?.input : contract?.client[name]
+      if (schema) {
+        // Resolved once per schema: a message no longer rebuilds its JSON Schema (RFC 0021).
+        const r = await resolveSchema(schema).check(frame.d, '', false)
+        if (r.issues.length > 0) return this.fail(problemOf(400, 'Invalid message', r.issues), id)
+        data = r.value
+      }
       const out = await (fn as (c: Conn, d: unknown) => unknown)(this.conn(), data)
       if (frame.t === 'rpc') this.send({ t: 'rpc', id: frame.id, d: out ?? null })
     } catch (e) {
@@ -195,6 +210,7 @@ export class Session {
  * the other instances.
  */
 export interface Relay {
+  empty?(): void
   room(room: string, frame: ServerFrame): void
   all(frame: ServerFrame): void
   /** Whether `to('conn:<id>')` for a connection this hub doesn't have goes through it too. */
@@ -208,6 +224,7 @@ export class Hub {
   constructor(readonly relay: Relay | null = null) {}
 
   join(s: Session, room: string): void {
+    if (s.closed || (room.startsWith('conn:') && room !== `conn:${s.id}`)) return
     let set = this.rooms.get(room)
     if (!set) {
       set = new Set()
@@ -265,6 +282,7 @@ export class Hub {
     this.sessions.delete(s.id)
     // Out of every room first, so `leave` sees the presence without this connection.
     for (const room of [...s.rooms]) this.leave(s, room)
+    if (!this.sessions.size) this.relay?.empty?.()
     try {
       if (runLeave) await s.mod.leave?.(s.conn())
     } catch (e) {
@@ -277,11 +295,11 @@ const hubs = new Map<string, Hub>()
 /** The pub/sub subscription of each channel's hub, by channel name. */
 const subscriptions = new Map<string, () => void>()
 
-/** The room a connection asked for (`connect(name, { room })`), joined before `join` runs. */
+/** The room a connection asked for (`connect(name, { room })`), never proof of membership. */
 export const ROOM_PARAM = 'room'
 
 /**
- * @internal Opens a session: joins `conn:<id>` and the requested room, then runs `join`; a thrown
+ * @internal Opens a session: joins only `conn:<id>`, then runs `join`; a thrown
  * HTTP error refuses the connection. `sse`: the session gets a token for its POSTs.
  */
 export async function open(
@@ -292,22 +310,28 @@ export async function open(
   platform: unknown,
   hub: Hub = hubFor(name),
   sse = false,
+  maxQueued: number = REALTIME_MAX_QUEUED_BYTES,
+  signal?: AbortSignal,
 ): Promise<Session | Response> {
   const id = crypto.randomUUID()
-  const s = new Session(id, hub, mod, locals, url, platform)
+  const s = new Session(id, hub, mod, locals, url, platform, maxQueued)
   if (sse) s.token = randomHex(CHANNEL_TOKEN_BYTES)
   hub.sessions.set(id, s)
   hub.join(s, `conn:${id}`)
-  const room = url.searchParams.get(ROOM_PARAM)
-  if (room && !room.startsWith('conn:')) hub.join(s, room)
   s.send(s.token ? { t: 'hello', id, token: s.token } : { t: 'hello', id })
+  const abort = () => void hub.close(s, false)
+  if (signal?.aborted) abort()
+  else signal?.addEventListener('abort', abort, { once: true })
   try {
-    await mod.join?.(s.conn())
+    if (!s.closed) await mod.join?.(s.conn())
+    if (s.closed) return problemResponse(503, 'Connection closed before upgrade')
   } catch (e) {
     await hub.close(s, false)
     if (!isHttp(e)) console.error(`[fyrqo] channel ${name} join:`, e)
     const p = isHttp(e) ? problemOf(e.status, e.message) : problemOf(500)
     return problemJson(p, p.status)
+  } finally {
+    signal?.removeEventListener('abort', abort)
   }
   return s
 }
@@ -329,6 +353,7 @@ function hubFor(name: string, pubsub?: () => PubSub | undefined): Hub {
 
 /** A WebSocket-like socket a host hands over after an upgrade. */
 export interface UpgradedSocket {
+  readonly bufferedAmount?: number
   send(text: string): void
   close(code?: number, reason?: string): void
   addEventListener(type: 'message', fn: (e: { data: unknown }) => void): void
@@ -367,6 +392,73 @@ export const problemResponse = (status: number, detail: string): Response =>
 /** The hub a request's connection joins: the one it brings (a Durable Object's), else the process's. */
 const hubOf = (r: ChannelRequest): Hub => r.hub ?? hubFor(r.name, r.pubsub)
 
+async function upgradeChannel(
+  r: ChannelRequest,
+  max: number,
+  maxQueued: number,
+): Promise<Response> {
+  const pair = (
+    globalThis as {
+      WebSocketPair?: new () => Record<number, UpgradedSocket & { accept(): void }>
+    }
+  ).WebSocketPair
+  if (!r.upgrade && !pair)
+    return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
+  const opened = await open(
+    r.name,
+    r.mod,
+    r.locals,
+    r.url,
+    r.platform,
+    hubOf(r),
+    false,
+    maxQueued,
+    r.request.signal,
+  )
+  if (opened instanceof Response) return opened
+  const s = opened
+  try {
+    if (pair && r.hibernate) {
+      const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
+      r.hibernate(p[1] as UpgradedSocket, s)
+      return new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
+    }
+    let socket: UpgradedSocket
+    let response: Response
+    if (r.upgrade) ({ socket, response } = r.upgrade(r.request))
+    else {
+      const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
+      const server = p[1] as UpgradedSocket & { accept(): void }
+      server.accept()
+      socket = server
+      response = new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
+    }
+    socket.addEventListener('message', (e) =>
+      s.receive(typeof e.data === 'string' ? e.data : '', max),
+    )
+    socket.addEventListener('close', () => void s.hub.close(s))
+    s.attach((text) => {
+      // A client that can't keep up (hosts that report what's still unsent): disconnected, not
+      // buffered without end. It reconnects.
+      if ((socket.bufferedAmount ?? 0) + new TextEncoder().encode(text).byteLength > maxQueued) {
+        void s.hub.close(s)
+        socket.close(1013, 'Too far behind')
+        return
+      }
+      try {
+        socket.send(text)
+      } catch {
+        void s.hub.close(s)
+        socket.close()
+      }
+    })
+    return response
+  } catch {
+    await s.hub.close(s)
+    return problemResponse(400, 'WebSocket upgrade failed')
+  }
+}
+
 /** Serves one channel request: a WebTransport stream, a WebSocket upgrade, an SSE stream, or a POSTed frame. */
 export async function serveChannel(r: ChannelRequest): Promise<Response> {
   const transports = r.options?.transports ?? r.defaults.transports
@@ -393,57 +485,42 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
       return problemResponse(400, 'WebTransport is not offered')
     const attach = r.platform[webTransportHost]
     if (typeof attach !== 'function') return problemResponse(400, 'Invalid WebTransport host')
-    const opened = await open(r.name, r.mod, r.locals, r.url, r.platform, hubOf(r))
+    const opened = await open(
+      r.name,
+      r.mod,
+      r.locals,
+      r.url,
+      r.platform,
+      hubOf(r),
+      false,
+      maxQueued,
+    )
     if (opened instanceof Response) return opened
-    attach(opened, max, maxQueued)
+    try {
+      attach(opened, max, maxQueued)
+    } catch (e) {
+      await opened.hub.close(opened)
+      throw e
+    }
     return new Response(null, { status: 204 })
   }
   const wantsWs = (r.request.headers.get('upgrade') ?? '').toLowerCase() === 'websocket'
   if (wantsWs) {
     if (!transports.includes('websocket')) return problemResponse(400, 'WebSocket is not offered')
-    const pair = (
-      globalThis as {
-        WebSocketPair?: new () => Record<number, UpgradedSocket & { accept(): void }>
-      }
-    ).WebSocketPair
-    if (!r.upgrade && !pair)
-      return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
-    const opened = await open(r.name, r.mod, r.locals, r.url, r.platform, hubOf(r))
-    if (opened instanceof Response) return opened
-    const s = opened
-    if (pair && r.hibernate) {
-      const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
-      r.hibernate(p[1] as UpgradedSocket, s)
-      return new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
-    }
-    let socket: UpgradedSocket
-    let response: Response
-    if (r.upgrade) ({ socket, response } = r.upgrade(r.request))
-    else {
-      const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
-      const server = p[1] as UpgradedSocket & { accept(): void }
-      server.accept()
-      socket = server
-      response = new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
-    }
-    socket.addEventListener('message', (e) =>
-      s.receive(typeof e.data === 'string' ? e.data : '', max),
-    )
-    socket.addEventListener('close', () => void s.hub.close(s))
-    s.attach((text) => {
-      // A client that can't keep up (hosts that report what's still unsent): disconnected, not
-      // buffered without end. It reconnects.
-      const behind = 'bufferedAmount' in socket ? socket.bufferedAmount : undefined
-      if (typeof behind === 'number' && behind > maxQueued) {
-        socket.close(1013, 'Too far behind')
-        return
-      }
-      socket.send(text)
-    })
-    return response
+    return upgradeChannel(r, max, maxQueued)
   }
   if (!transports.includes('sse')) return problemResponse(400, 'SSE is not offered')
-  const opened = await open(r.name, r.mod, r.locals, r.url, r.platform, hubOf(r), true)
+  const opened = await open(
+    r.name,
+    r.mod,
+    r.locals,
+    r.url,
+    r.platform,
+    hubOf(r),
+    true,
+    maxQueued,
+    r.request.signal,
+  )
   if (opened instanceof Response) return opened
   const s = opened
   const enc = new TextEncoder()
@@ -466,7 +543,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
           }
         }
         s.attach((text) => push(enc.encode(`data: ${text}\n\n`)))
-        timer = setInterval(() => push(enc.encode(': ping\n\n')), heartbeat)
+        if (!s.closed) timer = setInterval(() => push(enc.encode(': ping\n\n')), heartbeat)
       },
       cancel() {
         clearInterval(timer)

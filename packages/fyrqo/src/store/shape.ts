@@ -23,3 +23,15 @@ export const FIELDS = new WeakMap<object, Field>()
 /** The field a store value offers (a `reactive` object), if it offers one. */
 export const fieldOf = (v: unknown): Field | undefined =>
   v && typeof v === 'object' ? FIELDS.get(v) : undefined
+
+/** Write a data field even if it has the name of a legacy prototype setter. */
+export function putField(target: object, key: PropertyKey, value: unknown): boolean {
+  return key === '__proto__' && !Object.hasOwn(target, key)
+    ? Reflect.defineProperty(target, key, {
+        value,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      })
+    : Reflect.set(target, key, value)
+}

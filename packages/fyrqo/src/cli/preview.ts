@@ -21,38 +21,14 @@ export function hostCompression(
   return set ?? true
 }
 
-/** Serves the production build locally, with the same server and options as production. */
-export async function preview(
-  root: string,
-  port?: number,
-  strict = false,
-  overrides: ConfigOverrides = {},
-  service?: string,
-  selection?: { names: readonly string[]; parallel: number; config?: ResolvedConfig },
-): Promise<void> {
-  const config = selection?.config ?? (await loadConfig(root, 'preview', overrides, service))
-  // Use the preview host for every service, including static builds. Production start binds fixed ports.
-  const names = selection?.names.length ? selection.names : Object.keys(config.services)
-  if (!service && names.length) {
-    await runApps(names, selection?.parallel ?? 1, async (name, i) => {
-      const next =
-        port === undefined
-          ? (config.services[name]?.port ?? candidate(config.port, i + 1))
-          : candidate(port, i)
-      await preview(root, next, strict, overrides, name)
-    })
-    return
-  }
-  const preferred = port ?? config.service?.port
-  const wanted = preferred === undefined ? candidate(config.port, 1) : candidate(preferred, 0)
-  const label = service ? `fyrqo preview ${service}` : 'fyrqo preview'
-  const policy = { strict, attempts: config.portAttempts }
+/** The local listener uses the same asset rules and security headers as the production build. */
+function previewOptions(config: ResolvedConfig, host: string) {
   // Preview listens on localhost at its own port, with no load balancer in front: not `listen`'s addresses, and
   // no PROXY headers to read.
   const { listen: _listen, proxyProtocol: _proxied, ...served } = config.server
   const base: ServeOptions = {
     ...(served as ServeOptions),
-    host: PREVIEW_HOST,
+    host,
     env: bindingsFor(config.env, process.env),
     // One process: preview moves to the next port when one is taken, which a supervisor of several can't see.
     // The Rust preview runs `server.workers` threads, as production does.
@@ -75,6 +51,42 @@ export async function preview(
     immutablePrefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
     ...(built ? { headers: built } : {}),
   }
+  return { base, files }
+}
+
+/** Serves the production build locally, with the same server and options as production. */
+export async function preview(
+  root: string,
+  port?: number,
+  strict = false,
+  overrides: ConfigOverrides = {},
+  service?: string,
+  selection?: {
+    host?: string | undefined
+    names: readonly string[]
+    parallel: number
+    config?: ResolvedConfig
+  },
+): Promise<void> {
+  const host = selection?.host ?? PREVIEW_HOST
+  const config = selection?.config ?? (await loadConfig(root, 'preview', overrides, service))
+  // Use the preview host for every service, including static builds. Production start binds fixed ports.
+  const names = selection?.names.length ? selection.names : Object.keys(config.services)
+  if (!service && names.length) {
+    await runApps(names, selection?.parallel ?? 1, async (name, i) => {
+      const next =
+        port === undefined
+          ? (config.services[name]?.port ?? candidate(config.port, i + 1))
+          : candidate(port, i)
+      await preview(root, next, strict, overrides, name, { host, names: [], parallel: 1 })
+    })
+    return
+  }
+  const preferred = port ?? config.service?.port
+  const wanted = preferred === undefined ? candidate(config.port, 1) : candidate(preferred, 0)
+  const label = service ? `fyrqo preview ${service}` : 'fyrqo preview'
+  const policy = { strict, attempts: config.portAttempts }
+  const { base, files } = previewOptions(config, host)
   if (config.adapter?.name === 'fyrqo/adapters/static') {
     const staticDir = staticFolder(config.outDir, config.adapter)
     if (!existsSync(staticDir))
@@ -101,7 +113,7 @@ export async function preview(
           },
           { files: bunFiles, host: 'bun' },
         )
-        return Bun.serve({ port: p, hostname: PREVIEW_HOST, fetch: (r) => s.fetch(r) })
+        return Bun.serve({ port: p, hostname: host, fetch: (r) => s.fetch(r) })
       },
       wanted,
       policy,
@@ -111,7 +123,7 @@ export async function preview(
     return
   }
   if (config.backend.runtime === 'rust')
-    return previewRust(config, wanted, portAttempts(wanted, policy))
+    return previewRust(config, wanted, portAttempts(wanted, policy), host)
   const entry = join(config.outDir, 'server', 'entry.js')
   if (!existsSync(entry)) throw new Error('No build found. Run `fyrqo build` first.')
   const { handler } = (await import(entry)) as {
@@ -130,7 +142,7 @@ export async function preview(
           port: p,
           static: { ...files, dir: join(config.outDir, 'client') },
         },
-        ['--host', PREVIEW_HOST, '--port', String(p)],
+        ['--host', host, '--port', String(p)],
       ),
     wanted,
     policy,
@@ -139,7 +151,7 @@ export async function preview(
   console.log(`\n  ${label} at ${server.url}\n`)
 }
 
-function previewRust(config: ResolvedConfig, wanted: number, attempts: number): void {
+function previewRust(config: ResolvedConfig, wanted: number, attempts: number, host: string): void {
   const binary = join(
     config.outDir,
     'server',
@@ -154,7 +166,7 @@ function previewRust(config: ResolvedConfig, wanted: number, attempts: number): 
       '--port',
       String(wanted),
       '--host',
-      PREVIEW_HOST,
+      host,
       ...(config.resources?.usage ? ['--usage', config.resources.usage] : []),
       ...(config.resources?.workers ? ['--workers', String(config.resources.workers)] : []),
     ],

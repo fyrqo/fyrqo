@@ -4,7 +4,7 @@
  */
 import { trust } from '#config/guards'
 import { reconcile } from './reconcile.ts'
-import { isPlainObject, isTree, keyOf } from './shape.ts'
+import { isPlainObject, isTree, keyOf, putField } from './shape.ts'
 
 /** A value that can be read and written: a `signal`, a `linked` value. */
 export interface Writable<T> {
@@ -114,7 +114,12 @@ function mergeValue(old: unknown, patch: unknown, options: Required<MergeOptions
   if (Array.isArray(old)) warn('an object over an array; the object wins')
   const base = isPlainObject(old) ? old : {}
   const out: Record<PropertyKey, unknown> = { ...base }
-  for (const key of Reflect.ownKeys(patch)) out[key] = mergeValue(base[key], patch[key], options)
+  for (const key of Reflect.ownKeys(patch))
+    putField(
+      out,
+      key,
+      mergeValue(Object.hasOwn(base, key) ? base[key] : undefined, patch[key], options),
+    )
   return out
 }
 

@@ -3,10 +3,12 @@ import { readEnv } from '#config'
 import { CACHE_MAX_ENTRIES, PRERENDER_HEADER, REVALIDATE_STALE } from '#config/defaults'
 import {
   type EndpointModule,
+  hostPlatform,
   type RequestContext,
   type RouteDef,
   requestLocals,
   revalidateRule,
+  withPluginValues,
 } from '#router'
 import { buffered } from '#router/codecs'
 import type * as Spec from '#spec'
@@ -17,7 +19,8 @@ import { purgeOwn } from './cdn.ts'
 import { type checkCodecs, responseType } from './codecs.ts'
 import { createCookies } from './cookies.ts'
 import { type PageContext, renderPage } from './pages.ts'
-import { withoutNonce } from './request-context.ts'
+import { platformEnv, platformTls } from './platform.ts'
+import { requestIdOf } from './request-context.ts'
 import { type CachedRoute, responseCache } from './response-cache.ts'
 import { withHeaders } from './responses.ts'
 import { callEndpoint, checkedAnswer } from './route-handler.ts'
@@ -38,15 +41,37 @@ function storeOf(cache: AppOptions['cache'], bindings: () => Record<string, unkn
  * remains is what the cache key names: the URL, its params and typed query, and the locale.
  */
 function shared(ctx: RequestContext, request: Request, headers: Headers): RequestContext {
-  return {
-    // Not the visitor's nonce either: the copy serves requests with nonces of their own.
-    ...withoutNonce(ctx),
+  // Never spread a visitor's context. Plugin-derived values, TLS peers and host metadata
+  // belong to a single request. Only the application's bindings can cross this boundary.
+  let id: string | undefined
+  return withPluginValues({
     request,
+    url: new URL(request.url),
+    params: ctx.params,
+    search: ctx.search,
+    route: ctx.route,
+    locale: ctx.locale,
+    platform: hostPlatform({ env: platformEnv(ctx.platform) }),
+    tls: platformTls(undefined),
+    get requestId() {
+      id ??= requestIdOf(request, undefined)
+      return id
+    },
+    audit: ctx.audit,
+    defer: ctx.defer,
+    kv: ctx.kv,
+    db: ctx.db,
+    files: ctx.files,
+    kvs: ctx.kvs,
+    dbs: ctx.dbs,
+    get jobs() {
+      return ctx.jobs
+    },
     locals: requestLocals(),
     setHeader: (k, v) => headers.set(k, v),
     cookies: createCookies(request, headers),
     session: noSession,
-  }
+  })
 }
 
 /** Resolve cache policy once for this app and build per-request entries only when eligible. */

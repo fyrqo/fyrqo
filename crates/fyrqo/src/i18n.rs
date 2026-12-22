@@ -318,7 +318,12 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
             return Resolution { locale: code.to_string(), matched: "url", path: stripped, ..Resolution::default() };
         }
         let first = path.split('/').nth(1).unwrap_or("");
-        if locale_like(first) {
+        if locale_like(first)
+            && codes(o).any(|code| {
+                let language = |s: &str| s.split('-').next().unwrap_or_default().to_ascii_lowercase();
+                language(code) == language(first)
+            })
+        {
             return Resolution {
                 locale: o.source.clone(),
                 matched: "url",

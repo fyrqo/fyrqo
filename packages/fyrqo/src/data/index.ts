@@ -327,6 +327,19 @@ export function kvCache<T = CachedPage>(
 /** KV in memory, per process. */
 export function memoryKv(): KvStore {
   const map = new Map<string, { text: string; expires: number | null }>()
+  // Advance faster than insertions, including keys no client ever reads again. No global timer.
+  let sweep = map.entries()
+  function prune() {
+    for (let n = 0; n < 2; n++) {
+      const item = sweep.next()
+      if (item.done) {
+        sweep = map.entries()
+        continue
+      }
+      const [key, entry] = item.value
+      if (expired(entry.expires)) map.delete(key)
+    }
+  }
   return {
     async get(key) {
       const e = map.get(key)
@@ -338,7 +351,16 @@ export function memoryKv(): KvStore {
       return JSON.parse(e.text)
     },
     async set(key, value, options) {
+      prune()
       map.set(key, { text: encode(value), expires: expiresAt(options?.ttl) })
+    },
+    async increment(key, { ttl }) {
+      prune()
+      const old = map.get(key)
+      const count = (old && !expired(old.expires) ? Number(old.text) : 0) + 1
+      if (!Number.isSafeInteger(count)) throw new TypeError('Expected an integer counter')
+      map.set(key, { text: String(count), expires: expiresAt(ttl) })
+      return count
     },
     async delete(key) {
       map.delete(key)

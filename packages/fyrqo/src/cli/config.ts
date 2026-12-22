@@ -316,8 +316,9 @@ export interface FyrqoConfig {
     inputs?: readonly string[]
   }
   /**
-   * Keep server-side TS translatable to Rust, so \`--runtime rust\` always builds. Default
-   * \`true\`. \`false\` allows npm packages and all of TS on the server (TS runtime only).
+   * Check that server code translates to Rust. Enabled automatically for the Rust runtime.
+   * On the TypeScript runtime, set \`true\` to check compatibility during dev and build.
+   * Explicit \`false\` restricts the app to the TypeScript runtime.
    */
   portable?: boolean
   /** OpenAPI document and API reference page. Both off unless enabled. */
@@ -1409,10 +1410,10 @@ function appChecks(config: FyrqoConfig, file: string): void {
 }
 
 /** `fyrqo.config.ts` in `root` as written, checked against the options; `{}` without one. */
-async function readConfigFile(root: string): Promise<FyrqoConfig> {
+async function readConfigFile(root: string, prepare: typeof freshModule): Promise<FyrqoConfig> {
   const file = join(root, CONFIG_FILE)
   if (!existsSync(file)) return {}
-  const mod = (await import(freshModule(file))) as { default?: FyrqoConfig }
+  const mod = (await import(prepare(file))) as { default?: FyrqoConfig }
   const config = mod.default ?? {}
   if (config.backend && 'mode' in config.backend)
     throw new Error(
@@ -1441,8 +1442,9 @@ export async function loadConfig(
   stage: Stage = 'production',
   overrides: ConfigOverrides & { trace?: (source: string, settings: object) => void } = {},
   service?: string,
+  prepare = freshModule,
 ): Promise<ResolvedConfig> {
-  const written = await readConfigFile(root)
+  const written = await readConfigFile(root, prepare)
   const names = serviceNames(root, written.services)
   if (written.defaultService !== undefined && !names.includes(written.defaultService))
     throw new Error(
@@ -1464,7 +1466,7 @@ export async function loadConfig(
       root,
       written,
       resolved,
-      resolved.entry ? await readServiceFile(resolved.entry) : {},
+      resolved.entry ? await readServiceFile(resolved.entry, prepare) : {},
       overrides.trace,
     )
     appChecks(own, `services.${service}`)
@@ -1494,6 +1496,11 @@ function resolveApp(config: FyrqoConfig) {
 /** Catch unusable settings before the browser constructs its shared observer. */
 function checkLoading(config: FyrqoConfig): void {
   const islands = config.app?.islands
+  if (
+    islands?.sharedPreloadBytes !== undefined &&
+    !Number.isSafeInteger(islands.sharedPreloadBytes)
+  )
+    throw new Error('[fyrqo] app.islands.sharedPreloadBytes needs a safe whole number of bytes.')
   if (islands?.visibleMargin !== undefined) {
     const parts = islands.visibleMargin.trim().split(/\s+/)
     if (
@@ -1608,7 +1615,7 @@ async function resolveConfig(
     typescript: config.typescript ?? {},
     ...(config.create ? { create: config.create } : {}),
     ...(written.types ? { types: written.types } : {}),
-    portable: config.portable ?? d.PORTABLE,
+    portable: config.portable ?? (runtime === 'rust' || d.PORTABLE),
     deps: { map: config.deps?.map ?? {} },
     api,
     clients: resolveClients(root, config.clients),

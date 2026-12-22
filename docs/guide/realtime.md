@@ -26,6 +26,7 @@ export async function join(conn: Conn) {
 }
 
 export async function send(conn: Conn, msg: { room: string; text: string }) {
+  if (msg.room !== 'lobby') throw error(403)
   conn.to(msg.room).emit('message', { from: conn.id, text: msg.text })
 }
 
@@ -48,11 +49,15 @@ Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `conne
 - **Hooks:** opening a connection runs `src/hooks.ts`'s `before` hooks, then the `before` the channel exports (`export const before = [member]`). One can refuse the connection (return a `Response`, `throw error(401)`) before `join` runs, or add to `locals`. See [channel connections](/docs/middleware#channel-connections).
 - **`conn`:** `id`, `locals` (from the `before` hooks), `url`, `platform` (the host's bindings, as `ctx.platform`), `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
 - **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`).
-- **Rooms on connect:** `connect('chat', { room: 'lobby' })` joins `lobby` before your `join` runs.
+- **Room authorization** happens in the channel. `connect('chat', { room: 'lobby' })` sends a request for a room. Read `conn.url.searchParams.get('room')`, check it against the authenticated user’s allowed rooms and call `conn.join(room)`. A URL alone grants no membership. Only the connection’s own `conn:<id>` room is automatic. Check the destination of each send and history request as well.
 - **Transports:** WebSocket, falling back to SSE + POST through any proxy. The client reconnects with backoff, sends heartbeats and times out RPCs. `realtime.transports`, `heartbeat`, `maxMessageBytes` and `maxQueuedBytes` are [options](/docs/config).
 - **Calls and retries:** a call or event made before the connection is open waits for it, through reconnections, and leaves once the server's `hello` has come (on any transport, IPC included, whatever order the link and the `hello` arrive in). A call that times out (`timeout`, 15 s by default) or meets `close()` before it left is never sent: retrying it cannot run it twice. A call that was sent and then timed out or lost its connection fails too, but the server may have run it: give a mutation an id of your own (`enqueue({ job, key: crypto.randomUUID() })`, kept across retries) and have the channel skip a key it has seen.
 - **Slow clients:** a connection with more than 1 MiB of frames waiting to be sent (`realtime.maxQueuedBytes`; a stalled tab, a bad network) is closed instead of growing the server's memory. The client reconnects and `join` runs again; events sent while it was away are not replayed, so send state that matters again on `join`.
 - **Security:** cross-site connections are refused (403), like cross-site forms. `conn.id` is not a secret, so you can show it to others (as `from` above): over SSE, the client's POSTs carry a separate token that only it received, in its `hello` frame, and the server takes frames only with that token, only for SSE sessions, and only when `sse` is among `realtime.transports`.
+
+**Migrating an existing app** requires adding the membership check above wherever clients used the URL to subscribe. Reconnect established clients, including hibernating sockets, to apply the new checks. Restrict `broadcast` to information every connected client may see.
+
+**SSE requires affinity.** Each POST must reach the process holding that stream. An automatic TypeScript worker count selects one process when the built app offers SSE channels. Explicit worker counts still apply. Run one worker per sticky upstream, or configure `realtime: { transports: ['websocket'] }` for a non-sticky pool. Room pub/sub does not route SSE POSTs. The client reports refused POSTs to `onError` and reconnects according to its policy. Automatic connections retry WebSocket after an SSE disconnect. After WebSocket has opened they keep retrying WebSocket during outages.
 
 | Host | WebSocket | SSE |
 | --- | --- | --- |

@@ -1,5 +1,5 @@
 import type { Program } from 'oxc-parser'
-import { type AnyNode, asNode, asNodes, isNode, jsxName } from './ast.ts'
+import { type AnyNode, anyNode, asNode, asNodes, isNode, jsxName, unwrapTs } from './ast.ts'
 
 export type IslandSite =
   | { kind: 'declaration'; name: string; end: number }
@@ -12,6 +12,16 @@ const REACTIVE_IMPORTS = new Set([
   'onCleanup',
   'onMount',
   'useStore',
+  'resource',
+  'mutation',
+  'persisted',
+  'searchParam',
+  'reactive',
+  'linked',
+  'select',
+  'history',
+  'peer',
+  'connect',
   'useNavigation',
   'beforeNavigate',
   'afterNavigate',
@@ -21,6 +31,8 @@ const REACTIVE_SOURCES = new Set([
   '@fyrqo/core',
   'fyrqo/store',
   '@fyrqo/store',
+  'fyrqo/realtime',
+  '@fyrqo/realtime',
   'fyrqo/navigation',
   '@fyrqo/dom/navigation',
 ])
@@ -53,21 +65,56 @@ function hasDirective(body: AnyNode | undefined, directive: string): boolean {
   return false
 }
 
+/** Give a JSX default the same stable binding in the browser and both server compilers. */
+export function nameDefault(program: Program, source: string): string {
+  for (const stmt of program.body) {
+    if (stmt.type !== 'ExportDefaultDeclaration') continue
+    const decl = unwrapTs(stmt.declaration)
+    if (
+      decl.type !== 'ArrowFunctionExpression' &&
+      decl.type !== 'FunctionExpression' &&
+      !(decl.type === 'FunctionDeclaration' && !decl.id)
+    )
+      continue
+    if (!some(anyNode(decl), (n) => n.type === 'JSXElement' || n.type === 'JSXFragment')) continue
+    let name = 'DefaultIsland'
+    while (source.includes(name)) name += '_'
+    return (
+      source.slice(0, stmt.start) +
+      `const ${name} = ${source.slice(stmt.declaration.start, stmt.declaration.end)}; export default ${name};` +
+      source.slice(stmt.end)
+    )
+  }
+  return source
+}
+
 /**
  * Finds top-level components that need client JavaScript: those that bind DOM events or refs,
  * create reactive state (`signal`, `computed`, `effect`, `onCleanup` from fyrqo), or opt in with a
  * `'use island'` directive (per function or for the whole file).
  */
-export function findIslands(program: Program, _source: string, clientPage = false): IslandSite[] {
+export function findIslands(
+  program: Program,
+  source: string,
+  clientPage = false,
+  file = 'module',
+): IslandSite[] {
   const fileWide = hasDirective(asNode(program), 'use island')
   const reactiveLocals = new Set<string>()
   for (const stmt of program.body) {
-    if (stmt.type !== 'ImportDeclaration' || !REACTIVE_SOURCES.has(stmt.source.value)) continue
+    if (stmt.type !== 'ImportDeclaration') continue
     for (const spec of stmt.specifiers) {
       if (spec.type === 'ImportSpecifier') {
         const imported =
           spec.imported.type === 'Identifier' ? spec.imported.name : spec.imported.value
-        if (REACTIVE_IMPORTS.has(imported)) reactiveLocals.add(spec.local.name)
+        if (
+          REACTIVE_SOURCES.has(stmt.source.value)
+            ? REACTIVE_IMPORTS.has(imported)
+            : /^use[A-Z]/.test(imported)
+        )
+          reactiveLocals.add(spec.local.name)
+      } else if (spec.type === 'ImportDefaultSpecifier' && /^use[A-Z]/.test(spec.local.name)) {
+        reactiveLocals.add(spec.local.name)
       }
     }
   }
@@ -87,6 +134,12 @@ export function findIslands(program: Program, _source: string, clientPage = fals
     })
   }
 
+  const unsupported = (n: AnyNode): void => {
+    if (some(n, (a) => a.type === 'JSXElement') && needsClient(n))
+      throw new Error(
+        `${file}:${source.slice(0, n.start).split('\n').length}: Declare interactive components as named top-level functions or arrows so they can load as islands.`,
+      )
+  }
   const sites: IslandSite[] = []
   const consider = (stmt: AnyNode): void => {
     if (stmt.type === 'FunctionDeclaration') {
@@ -99,9 +152,12 @@ export function findIslands(program: Program, _source: string, clientPage = fals
     if (stmt.type === 'VariableDeclaration') {
       for (const decl of stmt.declarations as AnyNode[]) {
         const id = decl.id as AnyNode
-        const init = decl.init as AnyNode | null
+        const init = isNode(decl.init) ? unwrapTs(decl.init) : null
         if (id.type !== 'Identifier' || !init || !isComponentIdent(id.name as string)) continue
-        if (init.type !== 'ArrowFunctionExpression' && init.type !== 'FunctionExpression') continue
+        if (init.type !== 'ArrowFunctionExpression' && init.type !== 'FunctionExpression') {
+          unsupported(init)
+          continue
+        }
         if (needsClient(init)) {
           sites.push({
             kind: 'initializer',
@@ -127,6 +183,8 @@ export function findIslands(program: Program, _source: string, clientPage = fals
         sites.push({ kind: 'declaration', name, end: decl.end })
         continue
       }
+      if (stmt.type === 'ExportDefaultDeclaration' && decl?.type === 'CallExpression')
+        unsupported(decl)
       if (decl) consider(decl)
     } else {
       consider(stmt)

@@ -235,6 +235,12 @@ function sourceTransform(
   }
 }
 
+// Cargo releases the target-directory lock before the CLI can copy the resulting binary.
+// Give independent projects and service work directories distinct output names.
+function cargoBinary(config: ResolvedConfig) {
+  return `${config.rust.binary}-${Bun.hash(config.rust.genDir).toString(36)}`
+}
+
 /**
  * Writes the crate to `rust.genDir`; returns its directory. `features`: more of `fyrqo-server`'s, past the ones the
  * config asks for (`test`, for `fyrqo/test`).
@@ -276,7 +282,7 @@ export async function writeRustCrate(
   writeFileSync(
     join(dir, 'Cargo.toml'),
     cargoToml(
-      config.rust.binary,
+      cargoBinary(config),
       localCrates(config.rust.fyrqo),
       crates,
       [...serverFeatures(config.server, app.code), ...features],
@@ -305,7 +311,11 @@ export async function buildRust(
   if (release) args.push('--release')
   await run(args, cargoEnv(config), 'cargo build')
   const exe = process.platform === 'win32' ? `${binary}.exe` : binary
-  const built = join(targetDir, release ? 'release' : 'debug', exe)
+  const built = join(
+    targetDir,
+    release ? 'release' : 'debug',
+    cargoBinary(config) + (process.platform === 'win32' ? '.exe' : ''),
+  )
   const out = join(config.outDir, 'server', exe)
   mkdirSync(dirname(out), { recursive: true })
   copyFileSync(built, out)

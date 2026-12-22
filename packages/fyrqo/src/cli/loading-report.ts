@@ -18,11 +18,56 @@ type Chunk = {
   dynamic: string[]
 }
 
+/** A breadth-first walk gives the earliest round each module could be discovered from HTML.
+ * Keep one predecessor per URL, even across cycles and overlapping entries. */
+function initialRequests(entries: DocumentScripts, chunks: Map<string, Chunk>, hints: Set<string>) {
+  const roots = new Set([...entries.immediate, ...entries.load])
+  function trace() {
+    const paths = new Map<string, { depth: number; from?: string }>()
+    for (const root of roots) if (chunks.has(root)) paths.set(root, { depth: 1 })
+    for (const [file, path] of paths)
+      for (const child of chunks.get(file)?.imports ?? [])
+        if (!paths.has(child) && chunks.has(child))
+          paths.set(child, { depth: path.depth + 1, from: file })
+    return paths
+  }
+  const paths = trace()
+  const before = roots.size
+  // Hints can shorten an initial chain. A preload of a deferred file never makes it
+  // part of this group. Keep it visible in the document's own preload list instead.
+  for (const hint of hints) if (paths.has(hint)) roots.add(hint)
+  const hinted = before === roots.size ? paths : trace()
+  let depth = 0
+  let requestDepth = 0
+  let bytes = 0
+  let brotli = 0
+  const files = []
+  for (const [file, path] of paths) {
+    const chunk = chunks.get(file)
+    if (!chunk) continue
+    const request = hinted.get(file) ?? path
+    depth = Math.max(depth, path.depth)
+    requestDepth = Math.max(requestDepth, request.depth)
+    bytes += chunk.bytes ?? 0
+    brotli += chunk.brotli
+    files.push({
+      file,
+      ...path,
+      requestDepth: request.depth,
+      ...(request.from ? { requestFrom: request.from } : {}),
+      bytes: chunk.bytes,
+      brotli: chunk.brotli,
+    })
+  }
+  return { depth, requestDepth, bytes, brotli, files }
+}
+
 /** Walk static edges first. One predecessor per chunk gives a path even through cycles and shared code. */
 function profile(
   entries: DocumentScripts,
   inventory: readonly string[],
   chunks: Map<string, Chunk>,
+  hints?: Set<string>,
 ) {
   const assigned = new Set<string>()
   const later = new Map<string, string>()
@@ -57,7 +102,8 @@ function profile(
     files: omitted,
     brotli: omitted.reduce((sum, file) => sum + (chunks.get(file)?.brotli ?? 0), 0),
   }
-  return { immediate, load, idle, visible, interaction, dynamic, inventoryOnly }
+  const initial = hints ? initialRequests(entries, chunks, hints) : undefined
+  return { immediate, load, idle, visible, interaction, dynamic, inventoryOnly, initial }
 }
 
 export interface CssOutput {
@@ -209,10 +255,11 @@ export class LoadingReport {
     preloads: Set<string>,
   ) {
     const roots = Object.values(entries).map((files) => [...files])
-    const key = JSON.stringify([pattern, roots])
+    const hints = this.publicAssets ? preloads : undefined
+    const key = JSON.stringify([pattern, roots, hints ? [...hints] : undefined])
     const index = this.#keys.get(key) ?? this.profiles.length
     if (index === this.profiles.length) {
-      this.profiles.push(profile(entries, inventory, this.chunks))
+      this.profiles.push(profile(entries, inventory, this.chunks, hints))
       this.#keys.set(key, index)
     }
     const unmeasured = [...new Set(roots.flat())].filter((file) => !this.chunks.has(file))
@@ -251,11 +298,15 @@ export class LoadingReport {
     const elements = pattern && this.elements.get(pattern)
     const css = this.css?.brotli
     const kib = (bytes: number) => (bytes / 1024).toFixed(2)
+    const { initial, ...phases } = result
     return (
       'initial ' +
-      kib(result.immediate.brotli + result.load.brotli) +
+      kib(visit.initialBrotli) +
       ' KiB · ' +
-      Object.entries(result)
+      (initial
+        ? `request depth ${initial.requestDepth} (static ${initial.depth}, ${kib(initial.bytes)} KiB raw) · `
+        : '') +
+      Object.entries(phases)
         .map(([name, group]) => `${name} ${kib(group.brotli)}`)
         .join(' · ') +
       (css && pattern ? ` · CSS ${kib(css.shared + (css.routes[pattern] ?? 0))} KiB` : '') +

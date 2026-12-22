@@ -121,7 +121,7 @@ test('a Cloudflare app gets wrangler.jsonc, the adapter and wrangler, on either 
   expect(pkg.dependencies).toEqual({ fyrqo: '^0.1.0' })
   expect(Object.keys(pkg.devDependencies)).toContain('wrangler')
   expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe(
-    'node_modules\ndist\n.fyrqo\n.env*\n!.env.example\n.wrangler\n.dev.vars\n',
+    'node_modules\ndist\n.fyrqo\n.env*\n!.env.example\n.wrangler\n.dev.vars\n.dev.vars.*\n',
   )
   expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('src/worker.ts')
   // `fyrqo add cloudflare` writes the same file.

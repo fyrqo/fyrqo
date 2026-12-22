@@ -98,7 +98,19 @@ impl UnaryRpc {
             self.write(value, grpc, media == JSON)
         }
         .await;
-        result.unwrap_or_else(|fault: Fault| fault.response(grpc))
+        result.unwrap_or_else(|fault: Fault| {
+            if matches!(fault, Fault::Internal) {
+                crate::app::report_error(
+                    ctx.on_error.as_ref(),
+                    "Internal RPC failure",
+                    ctx,
+                    "request",
+                    500,
+                    "RPC handler failed",
+                );
+            }
+            fault.response(grpc)
+        })
     }
 
     async fn read(&self, ctx: &Ctx, grpc: bool, json: bool) -> Result<Json, Fault> {
@@ -128,8 +140,9 @@ impl UnaryRpc {
             payload = rest;
         }
         if json {
-            let value =
+            let mut value =
                 serde_json::from_slice(crate::body::without_bom(payload)).map_err(|_| Fault::InvalidArgument)?;
+            self.request.fill_lists(&mut value, self.max_values)?;
             let value = self.request.validate(value)?;
             self.request.encode(&value, self.max_bytes, self.max_values)?;
             return Ok(value);

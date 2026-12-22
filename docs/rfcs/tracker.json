@@ -1270,6 +1270,24 @@
       "id": "registration-reports",
       "feature": "Report registration costs and duplicate eager imports per route",
       "status": "todo"
+    },
+    {
+      "rfc": "0043",
+      "id": "request-parity",
+      "feature": "Apply portable request validation, explicit channel membership and bounded job recovery",
+      "status": "todo"
+    },
+    {
+      "rfc": "0044",
+      "id": "app-boundaries",
+      "feature": "Select Rust compatibility checks, network interfaces, trusted headers and atomic KV counters",
+      "status": "todo"
+    },
+    {
+      "rfc": "0044",
+      "id": "route-delivery",
+      "feature": "Report request chains, bound navigation waits and opt in to shared module hints",
+      "status": "todo"
     }
   ]
 }

@@ -10,10 +10,13 @@ order: 5
 An island is a component that needs JavaScript in the browser. Fyrqo finds them for you. A top-level component is an island if it:
 
 - binds an event (`onClick`, `onInput`, [`on:custom-event`](/docs/elements)) or a `ref`,
-- calls `signal`, `computed`, `effect`, `onCleanup`, `onMount` or `useStore`, or
+- calls a reactive helper such as `signal`, `computed`, `effect`, `onCleanup`, `onMount`, `useStore`, `resource`, `persisted`, `searchParam`, `linked`, `reactive` or `connect`,
+- calls an imported application hook named `use` followed by a capital letter, or
 - contains a `'use island'` directive (or the file starts with one).
 
-Everything else renders to HTML on the server and ships nothing.
+Use a top-level function or arrow for each interactive component. TypeScript `as` and `satisfies` wrappers are supported. The compiler gives anonymous JSX defaults a stable name. A client-only route with `ssr = false` still requires a named default function. For a helper that hides its state or handlers from static analysis, add `'use island'` to the component that calls it.
+
+Purely static components render to HTML on the server and ship no component JavaScript.
 
 ```tsx
 export function Price(props: { amount: number }) {
@@ -78,10 +81,37 @@ without importing the selected provider.
 - Document navigation is the default. For client routing without speculative requests use `app.navigation: { mode: 'client', prefetch: 'none' }`. Island preload hints are independent.
 - Import section styles from a nested layout and use [`css: { split: 'layout' }`](/docs/styling#reusing-layout-styles) to reuse them across pages with different CSS.
 - The nonnegative JavaScript budget covers the entire emitted graph, including lazy chunks. The CSS budget covers the shared sheet plus the largest route sheet. Raising a budget changes the check without reducing traffic.
-- Portability checks are independent of loading. Keep them for Rust compatibility. Only use `portable: false` for an intentionally TypeScript-only application.
+- Island loading is independent of portability. Set `portable: true` on the TypeScript runtime to check server code for Rust compatibility. Rust builds always check it.
 
 Compare [build reports](/docs/cli#build-reports) with cold visits and deep links. A version upgrade
 preserves your explicit directives. Test with a saved preference as well as a fresh session.
+
+### Preload shared static imports
+
+Use [the files report](/docs/cli#build-reports) to find a shared dependency that arrives late
+on cold loads. Give a production build a per-document limit in **uncompressed JavaScript bytes**.
+The default is zero, which adds no hints or manifest data.
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  app: { islands: { preload: true, sharedPreloadBytes: 8192 } },
+})
+```
+
+A chunk qualifies once two distinct entry modules on this page statically import it, directly
+or transitively. Only `client:load` islands and the enabled client router count. Multiple
+instances of one island count once. Dynamic imports, idle, visible and interaction-only paths
+do not promote files. A streamed page uses only the islands known when its head is sent.
+
+The TypeScript and Rust renderers consider the islands in document order, then the router.
+They skip a shared chunk if it exceeds the remaining limit and try the next one. Existing
+island and catalog hints stay outside this extra allowance. With `preload: false`, both kinds
+of hints are off. With `securityHeaders({ sri: true })`, each extra link carries integrity data.
+
+Check a throttled visit before and after enabling hints. Earlier module requests can compete
+with a hero image. Compare the request chain, LCP and first interaction on the routes you serve.
 
 ### Load only after activation
 

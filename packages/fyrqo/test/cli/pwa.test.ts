@@ -170,3 +170,12 @@ test('a path in the registration script cannot end the script tag', () => {
   for (const value of ['/sw.js', '/a</script>b', '<!--', 'line\u2028sep'])
     expect(new Function(`return ${scriptJson(value)}`)()).toBe(value)
 })
+
+test('a worker in a folder defaults to that folder and preserves explicit scopes', () => {
+  const nested = { serviceWorker: '/shop/sw.js', name: 'Shop' }
+  expect(resolvePwa(nested, {})).toMatchObject({
+    manifest: { scope: '/shop/', start_url: '/shop/' },
+    offline: { path: '/shop/sw.js', scope: '/shop/' },
+  })
+  expect(resolvePwa({ ...nested, scope: '/' }, {})?.offline).toMatchObject({ scope: '/' })
+})

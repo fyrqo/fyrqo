@@ -10,9 +10,11 @@ pub mod queue;
 mod runner;
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
+use futures_util::FutureExt;
 use futures_util::future::{Either, select};
 use indexmap::IndexMap;
 
@@ -21,7 +23,7 @@ use crate::spec::{Backoff, JobDriver, JobRecord, JobSpec, JobsManifest, JobsOpti
 use crate::{BoxFuture, Ctx, MaybeSend, MaybeSync, Platform, Result, Value};
 
 pub use database::DatabaseQueue;
-pub use queue::{JobQueue, MemoryQueue};
+pub use queue::{JobQueue, MemoryQueue, scoped_key};
 pub use runner::{Runner, runner};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -428,7 +430,11 @@ impl Jobs {
     /// Runs one claimed job and records what happened (done, retry, dead letter).
     pub async fn run(self: &Arc<Self>, job: JobRecord, platform: &Arc<dyn Platform>) -> RunResult {
         let started = platform.now_ms();
-        let (failure, ctx) = self.execute(&job, platform).await;
+        let (failure, ctx) = if self.specs.get(&job.name).is_some_and(|spec| job.attempts > u64::from(spec.attempts)) {
+            (Some("Attempt limit exhausted after an expired lease".to_owned()), None)
+        } else {
+            self.execute(&job, platform).await
+        };
         let now = platform.now_ms().floor();
         let took = Some(now - started.floor());
         let result = |outcome: Outcome, error: Option<&str>| RunResult {
@@ -474,10 +480,14 @@ impl Jobs {
         };
         let ctx = Arc::new(self.context(job, spec, platform));
         let payload = job.payload.clone().map_or(Value::Undefined, Value::from);
-        let run = handler(ctx.clone(), payload);
+        // An application handler can unwind while creating its future or while polling it.
+        // Only this attempt fails. Other jobs and the scheduler share the runner's task.
+        let run_ctx = ctx.clone();
+        let run = std::pin::pin!(AssertUnwindSafe(async move { handler(run_ctx, payload).await }).catch_unwind());
         let failure = match select(run, platform.sleep(spec.timeout)).await {
-            Either::Left((Ok(_), _)) => None,
-            Either::Left((Err(e), _)) => Some(e.to_string()),
+            Either::Left((Ok(Ok(_)), _)) => None,
+            Either::Left((Ok(Err(e)), _)) => Some(e.to_string()),
+            Either::Left((Err(_), _)) => Some("Job handler panicked".into()),
             Either::Right(_) => Some(format!("timed out after {} ms", spec.timeout)),
         };
         (failure, Some(ctx))
@@ -516,10 +526,15 @@ impl Jobs {
             ("where", Value::str("job")),
             ("job", job),
         ]);
-        let task = hook(input);
+        let Ok(task) = std::panic::catch_unwind(AssertUnwindSafe(|| hook(input))) else {
+            eprintln!("[fyrqo] handleError panicked");
+            return;
+        };
         ctx.platform.wait_until(Box::pin(async move {
-            if let Err(e) = task.await {
-                eprintln!("[fyrqo] handleError failed: {e}");
+            match AssertUnwindSafe(task).catch_unwind().await {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => eprintln!("[fyrqo] handleError failed: {e}"),
+                Err(_) => eprintln!("[fyrqo] handleError panicked"),
             }
         }));
     }
@@ -566,7 +581,8 @@ impl Jobs {
     #[allow(clippy::cast_precision_loss)]
     async fn enqueue_tick(&self, name: &str, tick: i64, now: f64) -> Result<bool> {
         let until = tick as f64 + d::JOBS_LOCK_TTL as f64;
-        if !self.queue.lock(&format!("{name}@{tick}"), now, until).await? {
+        let key = format!("{name}@{tick}");
+        if !self.queue.lock(&key, now, until).await? {
             return Ok(false);
         }
         let job = JobRecord {
@@ -576,18 +592,25 @@ impl Jobs {
             created_at: now,
             ..JobRecord::default()
         };
-        self.queue.push(job.clone()).await?;
+        if let Err(e) = self.queue.push(job.clone()).await {
+            self.queue.unlock(&key, until).await?;
+            return Err(e);
+        }
         self.log("queued", &job, None, None);
         Ok(true)
     }
 
-    /// A host's cron fired at `time` (ms): queues the schedules due that minute. Returns how many it queued.
+    /// A host's cron fired at `time` (ms): recovers the latest due run within the bounded lookback. Returns how many it queued.
     #[allow(clippy::cast_possible_truncation)]
     pub async fn tick(&self, time: f64) -> Result<usize> {
         let minute = (time as i64).div_euclid(60_000) * 60_000;
         let mut queued = 0;
         for s in &self.schedules {
-            if s.next(minute - 60_000) == Some(minute) && self.enqueue_tick(&s.name, minute, time).await? {
+            let lookback = i64::try_from(d::JOBS_CRON_CATCHUP).unwrap_or(1) * 60_000;
+            if let Some(due) = s.next(minute - lookback)
+                && due <= minute
+                && self.enqueue_tick(&s.name, s.latest(due, minute), time).await?
+            {
                 queued += 1;
             }
         }

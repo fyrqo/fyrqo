@@ -3,7 +3,13 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BuildConfig, BuildMetafile, BunPlugin } from 'bun'
 import type { DevTransforms } from '#compiler'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
-import { API_SECURITY_CHECK, CACHE_IMMUTABLE, SOURCEMAP_DIR } from '#config/defaults'
+import {
+  API_SECURITY_CHECK,
+  CACHE_IMMUTABLE,
+  ISLAND_PRELOAD,
+  ISLAND_SHARED_PRELOAD_BYTES,
+  SOURCEMAP_DIR,
+} from '#config/defaults'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { SERVICE_DOCUMENT_FILE } from '#config/defaults-services'
 import { writeIfChanged } from '#config/fs'
@@ -25,7 +31,7 @@ import {
 import { patternsError } from '#openapi/portable'
 import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
 import type { RouteDef } from '#router'
-import { buildRules, layoutSource } from '#router/rules'
+import { buildRules, layoutSource, verifyHookLists } from '#router/rules'
 import {
   type BoundaryFile,
   endpointPrefixes,
@@ -92,14 +98,26 @@ import { writeLocaleManifest } from './i18n/manifest.ts'
 import { translatedPatterns } from './i18n/paths.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
-import { clientImports, scriptInventory, writeInventory, writeSizes } from './inventory.ts'
+import {
+  clientImports,
+  scriptInventory,
+  sharedImports,
+  writeInventory,
+  writeSizes,
+} from './inventory.ts'
 import { jobFiles, jobsEntry, writeJobsManifest } from './jobs-build.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles } from './modules.ts'
 import { dataForTypes, driverSource } from './native-data.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
-import { hasLifecycle, writePluginFiles, writePluginsModule, writePluginTypes } from './plugins.ts'
+import {
+  hasLifecycle,
+  verifyServerPlugins,
+  writePluginFiles,
+  writePluginsModule,
+  writePluginTypes,
+} from './plugins.ts'
 import { writeSeed } from './prerender.ts'
 import { copyPublic } from './public-assets.ts'
 import { mergeHead, writePwa } from './pwa.ts'
@@ -377,6 +395,7 @@ ${channels.length ? `export const channels = { ${channelMap} }\n` : ''}${jobs.ex
 /** \`drivers\` in src/hooks.ts: the app's own data drivers (RFC 0023). */
 ${driverSource(config.rustDrivers, !!hooks)}
 /** \`codecs\` in src/hooks.ts: their media types go in the OpenAPI document (RFC 0031 §6). */
+export const serverHooks = ${hooks ? 'hooks' : 'undefined'}
 export const codecs = ${hooks ? 'hooks.codecs' : 'undefined'}
 ${builtins.compressor}
 export const loading = [
@@ -422,8 +441,10 @@ function pluginImports(
           config.service?.pluginSelection,
         )
       : undefined
+  if (config.plugins.length && !plugins) verifyServerPlugins(config.plugins, undefined)
   if (plugins)
     imports.push(
+      'export { plugins as serverPlugins }',
       `import { plugins } from ${JSON.stringify(plugins)}`,
       "import { pluginHost } from '@fyrqo/server'",
     )
@@ -1014,6 +1035,14 @@ export async function build(
   const entryModule =
     join(serverDir, 'app.js') + (dev && options.outDir ? '' : `?build=${performance.now()}`)
   const { preferences, reflected } = await declarations(server.outputs, entryModule)
+  const built: {
+    serverPlugins?: unknown
+    serverHooks?: object
+    routes: RouteDef[]
+    channels?: Record<string, object>
+  } = await import(entryModule)
+  if (config.plugins.length) verifyServerPlugins(config.plugins, built.serverPlugins)
+  verifyHookLists(built.routes, built.serverHooks, built.channels)
   const reflection = reflectModule(reflected)
   const painted = await beforePaintScripts({
     ...config.beforePaint,
@@ -1147,6 +1176,12 @@ export async function build(
       ...(manifest.i18n ? [manifest.i18n] : []),
     ]
     manifest.build = Bun.hash(JSON.stringify(parts)).toString(36)
+  }
+  const islandOptions = config.app.islands
+  const budget = islandOptions?.sharedPreloadBytes ?? ISLAND_SHARED_PRELOAD_BYTES
+  if (!dev && budget > 0 && (islandOptions?.preload ?? ISLAND_PRELOAD)) {
+    const imports = sharedImports(manifest, clientGraph.direct, sizes, budget)
+    if (imports) manifest.sharedImports = imports
   }
   // Subresource Integrity: a hash of every script and stylesheet, for the tags and for `import()` (an import map).
   // The script inventory lists the same hashes.

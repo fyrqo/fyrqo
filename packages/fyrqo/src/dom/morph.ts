@@ -185,24 +185,31 @@ function syncAttributes(a: Element, b: Element, skip = ''): void {
     if (name !== skip && a.getAttribute(name) !== value) a.setAttribute(name, value)
 }
 
-/**
- * Puts `fresh` in the place of `a`: a custom element is new, and starts from what the server sent. The boxes it sits
- * in keep their scroll position: until the new element draws its content, a box around it may have nothing to scroll
- * and go back to its start (a sidebar would jump to its top on every page).
- */
-function replace(a: Element, b: Element): Node {
+/** Snapshot scrollers in one read phase. Never force a fresh layout after each custom element replacement. */
+function scrolls(parent: Element): () => void {
   const kept: [Element, number, number][] = []
-  for (let box = a.parentElement; box && box !== document.scrollingElement; box = box.parentElement)
-    if (box.scrollTop || box.scrollLeft) kept.push([box, box.scrollLeft, box.scrollTop])
+  const seen = new Set<Element>()
+  for (const el of parent.querySelectorAll('*')) {
+    if (!own(el)) continue
+    for (
+      let box = el.parentElement;
+      box && box !== document.scrollingElement && !seen.has(box);
+      box = box.parentElement
+    ) {
+      seen.add(box)
+      const { scrollLeft, scrollTop } = box
+      if (scrollLeft || scrollTop) kept.push([box, scrollLeft, scrollTop])
+    }
+  }
+  return () => {
+    for (const [box, left, top] of kept)
+      if (box.isConnected) box.scrollTo({ left, top, behavior: 'instant' })
+  }
+}
+
+function replace(a: Element, b: Element): Node {
   const fresh = adopt(b)
   a.replaceWith(fresh)
-  // Again once the element has drawn (a component library renders in a microtask), and before the next paint.
-  const put = () => {
-    for (const [box, left, top] of kept) box.scrollTo({ left, top, behavior: 'instant' })
-  }
-  put()
-  queueMicrotask(put)
-  requestAnimationFrame(put)
   return fresh
 }
 
@@ -320,6 +327,7 @@ export function morphChildren(parent: Node, next: Node): void {
 
 /** Morphs `current` (an element in the page) into `next` (from a fetched document). */
 export function morph(current: Element, next: Element): void {
+  const restore = scrolls(current)
   changed = new WeakSet()
   tied = []
   syncAttributes(current, next)
@@ -334,6 +342,9 @@ export function morph(current: Element, next: Element): void {
   }
   tied = []
   remember()
+  restore()
+  queueMicrotask(restore)
+  requestAnimationFrame(restore)
 }
 
 /**
@@ -344,16 +355,22 @@ export function mergeHead(next: Document): void {
   const head = document.head
   // Tags the next page has: `null` until one in the page is kept for it.
   const kept = new Map<string, Element | null>()
-  for (const el of next.head.children) kept.set(el.outerHTML, null)
+  // Browsers hide nonce content attributes after insertion. Compare only scripts with equal effective nonces.
+  const identity = (el: Element) =>
+    el instanceof HTMLScriptElement && el.hasAttribute('nonce')
+      ? el.outerHTML.replace(/ nonce="[^"]*"/, ' nonce=""') + (el.nonce || el.getAttribute('nonce'))
+      : el.outerHTML
+  for (const el of next.head.children) kept.set(identity(el), null)
   for (const el of [...head.children]) {
-    const key = el.outerHTML
+    const key = identity(el)
     if (kept.get(key) === null) kept.set(key, el)
     else if (!el.hasAttribute('data-fyrqo-keep')) el.remove()
   }
   let prev: Element | null = null
   for (const want of next.head.children) {
-    let el = kept.get(want.outerHTML)
-    kept.delete(want.outerHTML)
+    const key = identity(want)
+    let el = kept.get(key)
+    kept.delete(key)
     if (!el) {
       if (want.tagName === 'SCRIPT' && !ranBefore(want)) {
         el = document.createElement('script')

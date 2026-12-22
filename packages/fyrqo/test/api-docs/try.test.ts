@@ -94,7 +94,10 @@ const saveCredentials = (values: Record<string, string>) => {
   $<HTMLButtonElement>('button[value="save"]', dialog).click()
 }
 
+let initialUrl = ''
 beforeAll(() => {
+  initialUrl = location.href
+  history.replaceState({}, '', '/page?x=1')
   const html = renderApiDocs(doc)
   sessionStorage.clear()
   localStorage.clear()
@@ -117,6 +120,7 @@ beforeAll(() => {
 })
 
 afterAll(() => {
+  history.replaceState({}, '', initialUrl)
   globalThis.fetch = native
   navigator.sendBeacon = nativeBeacon
   sessionStorage.clear()

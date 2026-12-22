@@ -54,6 +54,7 @@ Options:
   --runtime <ts|rust>  Backend runtime (default: config \`backend.runtime\`, env FYRQO_RUNTIME, else ts)
   --include <paths>    Serve only the routes under these comma-separated paths (env FYRQO_ROUTES_INCLUDE)
   --exclude <paths>    Leave out the routes under these paths (env FYRQO_ROUTES_EXCLUDE)
+  --host <address>     Bind dev or preview to a specific interface (default: loopback)
   --port <n>           Port (default: config \`port\`; preview uses the next one; the next free port if taken)
   --strict-port        Fail instead of moving to the next free port
   --root <dir>         Project root (default: current directory)

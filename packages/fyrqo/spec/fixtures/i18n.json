@@ -574,6 +574,20 @@
       }
     },
     {
+      "name": "prefix-except-source: a slug is not a locale prefix",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "request": { "url": "http://localhost/get-started" },
+      "expect": { "locale": "en", "matched": "url", "path": "/get-started" }
+    },
+    {
       "name": "prefix-except-source: an unknown locale-like prefix is not found",
       "options": {
         "source": "en",

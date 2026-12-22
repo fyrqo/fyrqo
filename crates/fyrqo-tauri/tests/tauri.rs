@@ -78,7 +78,7 @@ async fn bridges_channels_in_process() {
 }
 
 #[tokio::test]
-async fn a_room_in_the_url_is_joined_on_connect() {
+async fn a_room_in_the_url_needs_channel_authorization() {
     let h = handler(&std::env::temp_dir());
     let bridge = Bridge::new();
     let frames = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -94,6 +94,6 @@ async fn a_room_in_the_url_is_joined_on_connect() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    assert_eq!(frames.lock().unwrap()[1], r#"{"t":"rpc","id":1,"d":[null]}"#);
+    assert_eq!(frames.lock().unwrap()[1], r#"{"t":"rpc","id":1,"d":[]}"#);
     bridge.close(id).await;
 }

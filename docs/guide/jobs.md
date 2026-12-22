@@ -38,7 +38,7 @@ export async function POST(ctx) {
 ```
 
 - **Typed.** `fyrqo sync` (and `fyrqo dev`) writes the job names and payloads into `.fyrqo/types`, so a wrong name or payload is a type error. The payload's schema is also checked when it is sent: a payload that doesn't match rejects `send()` with `JobPayloadError`, and nothing is queued.
-- **`delay`** is milliseconds or `'90s'`, `'15m'`, `'1h'`, `'2d'`. **`key`** keeps one waiting or running job per key: sending again while one is gives back its id.
+- **`delay`** is milliseconds or `'90s'`, `'15m'`, `'1h'`, `'2d'`. **`key`** deduplicates waiting or running jobs with the same job name and key. Repeating a send returns that job’s id. Different job names can reuse a key. Drain pending keyed jobs before upgrading a persistent queue to avoid duplicates across the change in key format.
 - **Bounded.** A payload is JSON of at most `jobs.maxPayloadBytes` (64 KiB). The memory driver holds `jobs.maxQueued` jobs (10 000); past that `send()` throws.
 - `run(ctx, payload)` gets `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.jobs`, `ctx.platform`, `ctx.job` (`id`, `name`, `attempt` from 1, `attempts`), the `requestId` of the request that sent it, and `ctx.signal`, aborted when the `timeout` passes.
 
@@ -57,6 +57,9 @@ export async function POST(ctx) {
 ## Retries and dead letters
 
 Delivery is at least once: a run that throws, or passes its `timeout`, runs again after the backoff, until its attempts are spent. Make a job safe to run twice (check what it already did, or use `key`).
+
+Each expired lease counts as an attempt, including when a worker stops abruptly. After the limit,
+the next worker records a dead letter without invoking the job again.
 
 After the last attempt the job is a dead letter, and [`handleError`](/docs/error-handling#reporting-errors) is called with `where: 'job'` and `job` (`id`, `name`, `attempt`, `attempts`):
 
@@ -109,7 +112,7 @@ export default job({
 - **Cron syntax:** five fields (minute, hour, day of month, month, day of week) with `*`, lists, ranges and steps (`*/15`, `1-5`, `MON-FRI`, `JAN`), or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. As in cron, a schedule that restricts both day fields runs when either matches. A schedule that can't be parsed is a warning, and the job is not scheduled.
 - **Once across instances.** Each tick takes a lock in the queue's store, so three servers on the `database` driver run the nightly report once, not three times.
 - **Time zones and clock changes.** A schedule in a time zone follows its local time. A job at a fixed time that a clock change skips (02:30 on the night the clock goes forward) runs right after the jump; one at a time that happens twice (when the clock goes back) runs once. Wildcard schedules (`*/15 * * * *`) run on real minutes.
-- **Missed ticks.** A runner that falls behind (a busy process) makes up a missed tick once, not once per missed minute. Ticks while no server runs are not made up.
+- **Missed ticks** on a busy runner coalesce into its latest due tick. A host cron looks back at most one hour and queues the latest matching minute. A failed enqueue releases the lock on built-in queues. A custom queue can implement `unlock(key, until)` to release that specific lease when its push fails.
 
 ## Where jobs run
 
@@ -119,7 +122,7 @@ export default job({
 | Cloudflare Workers | The queue consumer Fyrqo generates (`cloudflare-queues`), or in the background of the request that sent them | Cron triggers Fyrqo adds to the Worker's config |
 | Vercel | In the background of the request that sent them | Vercel crons, written to the build |
 | Netlify | In the background of the request that sent them | Scheduled functions, written to the build |
-| AWS Lambda | In the background of the request that sent them | An EventBridge rule you add, calling the cron path |
+| AWS Lambda | In the background of the request that sent them | Deploy the generated EventBridge Scheduler template |
 | Static | Not run (the build says which jobs) | Not run |
 
 **Splitting HTTP from jobs.** The built server takes `--jobs` (or `FYRQO_JOBS`, or `server.jobs` in the config):
@@ -133,6 +136,10 @@ With the `database` driver, run as many of each as you need. `--jobs off` on the
 
 **Shutdown.** On a stop signal the runner takes no new jobs; running ones get the shutdown timeout (`server.shutdown.timeout`) to finish, then go back to the queue for another instance.
 
+On native Rust builds that unwind on panic, a panic in a job handler counts as a failed attempt.
+Retries and dead letters follow the job's usual policy. Other jobs and schedules keep running.
+The queue records a generic error and leaves the panic details out of the dead letter.
+
 ### Cloudflare Workers
 
 Schedules become [cron triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/) in the generated Wrangler config, next to your own. A schedule in a time zone becomes an hourly trigger at its minutes, and the job runs when its local time comes. Your own `scheduled` handler in `src/worker.ts` keeps its crons; the ones Fyrqo added never reach it.
@@ -143,9 +150,18 @@ Pages Functions run only `fetch`: there, jobs run after the request that sent th
 
 ### Serverless hosts
 
-Vercel's crons and an EventBridge rule call `GET /_fyrqo/jobs/cron`, which ticks the schedules and runs what is due. It answers only with `CRON_SECRET` set in the environment and sent as `Authorization: Bearer <secret>` (Vercel sends it); without the variable the path does not exist. Any outside scheduler can call it the same way.
+Use a shared durable queue on serverless hosts. A `database` queue preserves delayed jobs and
+retries between invocations. It still needs a scheduler to wake the runner. Execution can be
+late by the polling interval plus the host’s own delay.
 
-On a serverless host the `memory` driver keeps a job in one instance's memory, so a retry or a delayed job is lost when the instance stops: the build says so. Use `database`.
+- Vercel and Netlify builds with jobs schedule a one-minute poll even without a user cron.
+  Choose a plan supporting that frequency. Vercel calls `GET /_fyrqo/jobs/cron` with the
+  configured `CRON_SECRET`. The endpoint requires `Authorization: Bearer <secret>` and
+  remains disabled without that variable. An external scheduler can use the same endpoint.
+- Lambda builds with jobs write `dist/lambda/jobs-schedule.json`. Deploy this CloudFormation
+  template with `FunctionArn` and `SchedulerRoleArn`. Use a role that EventBridge Scheduler
+  can assume to invoke only the target function. Its one-minute schedule invokes Lambda directly.
+  The HTTP handler keeps its normal route and authentication checks.
 
 ## The Rust runtime
 

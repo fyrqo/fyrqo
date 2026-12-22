@@ -134,7 +134,9 @@ export default defineConfig({
 ```
 
 The origins of [`cors`](/docs/api-mode) may post too. Realtime channels refuse cross-site connections whatever `csrf`
-says: a WebSocket carries the visitor's cookies.
+says because a WebSocket carries the visitor's cookies. Treat the room query parameter as untrusted input.
+Authorize room membership in the channel’s `join` and check each send, RPC and history read. See
+[Realtime](/docs/realtime) for the room migration and SSE affinity requirements.
 
 ## Content Security Policy
 

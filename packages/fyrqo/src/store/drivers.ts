@@ -65,29 +65,46 @@ export function indexedDBStorage(dbName = 'fyrqo'): StorageDriver {
   if (typeof indexedDB === 'undefined') return memoryStorage()
   let db: Promise<IDBDatabase> | undefined
   const open = (): Promise<IDBDatabase> => {
-    db ??= new Promise((resolve, reject) => {
+    if (db) return db
+    const connection = new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open(dbName, 1)
       req.onupgradeneeded = () => req.result.createObjectStore('kv')
-      req.onsuccess = () => resolve(req.result)
       req.onerror = () => reject(req.error)
+      req.onsuccess = () => {
+        const handle = req.result
+        handle.onclose = handle.onversionchange = () => {
+          if (db === connection) db = undefined
+          handle.close()
+        }
+        resolve(handle)
+      }
     })
-    return db
+    db = connection
+    return connection
   }
-  const run = <T>(
+  const run = async <T>(
     mode: IDBTransactionMode,
     fn: (store: IDBObjectStore) => IDBRequest<T>,
-  ): Promise<T | undefined> =>
-    open()
-      .then(
-        (d) =>
-          new Promise<T>((resolve, reject) => {
-            const tx = d.transaction('kv', mode)
-            const req = fn(tx.objectStore('kv'))
-            tx.oncomplete = () => resolve(req.result)
-            tx.onerror = () => reject(tx.error)
-          }),
-      )
-      .catch(() => undefined)
+    retry = true,
+  ): Promise<T> => {
+    const connection = open()
+    let tx: IDBTransaction
+    try {
+      tx = (await connection).transaction('kv', mode)
+    } catch (error) {
+      if (db === connection) db = undefined
+      // No transaction started. Reopen once if this handle was closed in another tab.
+      if (retry && error instanceof Error && error.name === 'InvalidStateError')
+        return run(mode, fn, false)
+      throw error
+    }
+    return new Promise<T>((resolve, reject) => {
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
+      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'))
+      const req = fn(tx.objectStore('kv'))
+      tx.oncomplete = () => resolve(req.result)
+    })
+  }
   return {
     get: (key) => run('readonly', (s) => s.get(key)),
     set: async (key, value) => {

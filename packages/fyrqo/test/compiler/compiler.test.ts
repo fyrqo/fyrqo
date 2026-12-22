@@ -49,7 +49,7 @@ describe('dom mode', () => {
     expect(code).toContain('_$on(_el$0, "scroll", p.s)')
     expect(code).toContain('_$insert(_el$0, () => p.name, _el$0_0)')
     expect(code).toContain('_$prop(_el$0_1, "value", () => p.v)')
-    expect(code).toContain('(p.r)(_el$0_1)')
+    expect(code).toContain('(p.r)?.(_el$0_1)')
     expect(code).toContain('_$insert(_el$0, () => p.after)')
     expect(code).toContain('_$delegate(["click"])')
   })
@@ -156,8 +156,9 @@ describe('ssr mode', () => {
 
   test('handles innerHTML, spread and self-closing elements', () => {
     const { code } = ssr('export const A = (p) => <div {...p} innerHTML={p.html} />')
-    expect(code).toContain('_$ssrSpread(p)')
-    expect(code).toContain('_$raw(p.html)')
+    expect(code).toContain(
+      '_$ssrTag("div", _$mergeProps(p, { get innerHTML() { return p.html } }))',
+    )
   })
 
   test('wraps island declarations and initializers', () => {
@@ -193,4 +194,32 @@ test('custom events retain their exact names and stay off the server', () => {
   expect(dom(src).code).toContain('"item-Select", p.choose')
   expect(dom(src).code).toContain('__fi_Panel')
   expect(ssr(src).code).not.toContain('on:item-Select')
+})
+
+test('automatic islands include store helpers, named hooks and typed and anonymous defaults', () => {
+  expect(
+    ssr(`import {resource as data, persisted, reactive, searchParam, linked} from 'fyrqo/store'
+    import {useAccount} from './hooks'
+    const Weather=(()=> <p>{data()}</p>) satisfies Component
+    const Login=()=> <p>{useAccount()}</p>
+    function List(){return <p>{persisted()}</p>}
+    function Panel(){return <p>{reactive()}</p>}
+    function Search(){return <p>{searchParam()}</p>}
+    function Box(){return <p>{linked()}</p>}
+    export default ()=> <button onClick={()=>0}/>
+    `).islands,
+  ).toEqual(['Weather', 'Login', 'List', 'Panel', 'Search', 'Box', 'DefaultIsland'])
+  expect(() => ssr('const Widgets={Save:()=> <button onClick={go}/>}')).toThrow('named top-level')
+})
+test('invalid nesting and async props identify the source line before compilation', () => {
+  for (const compile of [dom, ssr]) {
+    expect(() => compile('const A=()=>\n<table><tr><td>value</td></tr></table>')).toThrow(
+      'x.tsx:2: Wrap <tr>',
+    )
+    expect(() => compile('const A=()=> <p><div/></p>')).toThrow('Invalid HTML nesting')
+    expect(() => compile('const A=async ()=> <Card title={await getTitle()}/>')).toThrow(
+      'Move await',
+    )
+    expect(() => compile('const A=()=> <button onClick={async ()=>await submit()}/>')).not.toThrow()
+  }
 })

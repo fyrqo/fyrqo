@@ -161,6 +161,11 @@ export class ConfigEdit {
         child(stmt, 'source')?.value !== source
       )
         continue
+      const namespace = children(stmt, 'specifiers').find(
+        (s) => s.type === 'ImportNamespaceSpecifier',
+      )
+      const binding = namespace && nameOf(namespace.local)
+      if (binding) return `${binding}.${name}`
       const named = children(stmt, 'specifiers').filter((s) => s.type === 'ImportSpecifier')
       const existing = named.find((s) => s.importKind !== 'type' && nameOf(s.imported) === name)
       if (existing && nameOf(existing.local)) return nameOf(existing.local) ?? local
@@ -181,7 +186,15 @@ export class ConfigEdit {
     if (!node) return this.add('plugins', `[${local}()]`)
     if (node.type !== 'ArrayExpression') throw new Error('Set plugins to an array literal first')
     const items = children(node, 'elements')
-    if (items.some((item) => nameOf(item.callee) === local)) return
+    if (
+      items.some((item) => {
+        const callee = child(item, 'callee')
+        if (callee?.type === 'MemberExpression' && !callee.computed)
+          return `${nameOf(callee.object)}.${nameOf(callee.property)}` === local
+        return nameOf(callee) === local
+      })
+    )
+      return
     if (items.some((item) => item.type === 'SpreadElement'))
       throw new Error('Cannot edit a plugin list with a spread')
     this.append(node, items, `${local}()`)

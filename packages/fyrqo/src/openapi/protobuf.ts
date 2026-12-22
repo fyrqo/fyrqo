@@ -1,4 +1,5 @@
 /** The unary wire format. A descriptor names every tag explicitly so another runtime never infers its order. */
+import { SCHEMA_MAX_DEPTH } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { JsonSchema } from './schema.ts'
 
@@ -216,7 +217,21 @@ class Reader {
     }
     return malformed()
   }
-  skip(type: number) {
+  skip(key: number, budget: { remaining: number }, depth = 0) {
+    const type = key & 7
+    if (type === 3) {
+      if (depth >= SCHEMA_MAX_DEPTH) malformed()
+      for (;;) {
+        const member = this.uint()
+        if (member < 8) malformed()
+        if ((member & 7) === 4) {
+          if (member >>> 3 !== key >>> 3) malformed()
+          return
+        }
+        if (--budget.remaining < 0) throw new TooLarge()
+        this.skip(member, budget, depth + 1)
+      }
+    }
     if (type === 2) this.take(this.uint())
     else if (type === 1 || type === 5) this.take(type === 1 ? 8 : 4)
     else if (type === 0) {
@@ -240,9 +255,30 @@ class Reader {
   }
 }
 
+// Protobuf JSON omits empty repeated fields, including inside nested messages.
+export function fillLists(fields: Field[], value: unknown, budget: { remaining: number }): void {
+  if (!isRecord(value)) return
+  for (const f of fields) {
+    if (f.repeated) {
+      if (--budget.remaining < 0) throw new TooLarge()
+      if (!Object.hasOwn(value, f.name)) value[f.name] = []
+    }
+    const item = value[f.name]
+    if (typeof f.kind === 'string' || item === undefined) continue
+    for (const obj of f.repeated && Array.isArray(item) ? item : [item]) {
+      if (--budget.remaining < 0) throw new TooLarge()
+      fillLists(f.kind, obj, budget)
+    }
+  }
+}
+
 // Index once per schema, outside the message loop. Unknown fields are skipped for forward compatibility.
 export function decoder(fields: Field[], limits: Limits) {
-  type Decoder = (bytes: Uint8Array, budget: { remaining: number }) => Record<string, unknown>
+  type Decoder = (
+    bytes: Uint8Array,
+    budget: { remaining: number },
+    record?: Record<string, unknown>,
+  ) => Record<string, unknown>
   function make(list: Field[]): Decoder {
     const lookup = new Map(
       list.map((f) => [
@@ -250,11 +286,10 @@ export function decoder(fields: Field[], limits: Limits) {
         { field: f, nested: typeof f.kind === 'string' ? undefined : make(f.kind) },
       ]),
     )
-    return (bytes, budget) => {
+    return (bytes, budget, record = {}) => {
       const r = new Reader(bytes)
-      const record: Record<string, unknown> = {}
       for (const f of list)
-        if (f.repeated) {
+        if (f.repeated && !Array.isArray(record[f.name])) {
           if (--budget.remaining < 0) throw new TooLarge()
           record[f.name] = []
         }
@@ -265,7 +300,7 @@ export function decoder(fields: Field[], limits: Limits) {
         const type = key & 7
         if (!entry) {
           if (--budget.remaining < 0) throw new TooLarge()
-          r.skip(type)
+          r.skip(key, budget)
           continue
         }
         const { field: f, nested } = entry
@@ -275,11 +310,15 @@ export function decoder(fields: Field[], limits: Limits) {
         if (packed && !source.more && --budget.remaining < 0) throw new TooLarge()
         while (!packed || source.more) {
           if (--budget.remaining < 0) throw new TooLarge()
+          const previous = record[f.name]
           const value =
             typeof f.kind === 'string'
               ? source.scalar(f.kind)
-              : nested?.(source.take(source.uint()), budget)
-          const previous = record[f.name]
+              : nested?.(
+                  source.take(source.uint()),
+                  budget,
+                  !f.repeated && isRecord(previous) ? previous : undefined,
+                )
           if (f.repeated && Array.isArray(previous)) previous.push(value)
           else record[f.name] = value
           if (!packed) break

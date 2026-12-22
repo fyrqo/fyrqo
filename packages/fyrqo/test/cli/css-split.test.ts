@@ -589,7 +589,7 @@ export default function Layout({children}) { return <section>{children}</section
     expect(sheet).toEqual(routes?.['/edit/new']?.layouts?.[0])
     expect(sheet && 'href' in sheet && sheet.href.startsWith('/static/v1/')).toBe(true)
     const css = textOf(clientDir, sheet)
-    expect(css).toContain('url(data:image/svg+xml;base64,')
+    expect(css).toMatch(/url\(\/static\/v1\/a-\w+\.svg\)/)
     const asset = css.match(/url\((\/static\/v1\/a-\w+\.gif)\)/)?.[1]
     if (!asset) throw new Error('Expected an extracted asset')
     expect(readFileSync(join(clientDir, asset), 'utf8')).toStartWith('GIF89a')

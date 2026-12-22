@@ -4,9 +4,12 @@
  * Algorithm: a write marks direct observers DIRTY and their transitive observers CHECK.
  * Before reading or running, a CHECK node asks its sources to update first and only
  * re-runs if one of them actually changed. Effects are queued and flushed after the
- * outermost batch, so every effect sees a consistent graph and runs at most once per flush.
+ * outermost batch, so every effect sees a consistent graph. A write during an effect can queue it again.
  */
 
+import { STATE_KEY } from '#config/keys'
+
+const CYCLE = 'Reactive cycle: a computation depends on itself'
 const CLEAN = 0
 const CHECK = 1
 const DIRTY = 2
@@ -50,7 +53,7 @@ export class Owner {
 let currentOwner: Owner | null = null
 let currentObserver: Computation<unknown> | null = null
 let batchDepth = 0
-let queue: Computation<unknown>[] = []
+const queue: Computation<unknown>[] = []
 
 interface Source {
   observers: Set<Computation<unknown>>
@@ -143,11 +146,17 @@ export class Computation<T> extends Owner implements Source {
   observers: Set<Computation<unknown>> = new Set()
   sources: Set<Source> = new Set()
   state: State = DIRTY
+  // Only queued effects use this count. Reuse the queue to reset it without a map on every write.
+  runs = 0
   readonly fn: (prev: T | undefined) => T
   readonly effect: boolean
   // Assigned on the first successful run. A first result of undefined is still a real value.
   declare private _value: T
   private initialized = false
+  // A render-local snapshot is evaluated once, without attaching to process-wide sources.
+  private readonly snapshot = rendering()
+  private running = false
+  private failure: { error: unknown } | undefined
   private readonly eq: (a: T, b: T) => boolean
 
   constructor(fn: (prev: T | undefined) => T, effect: boolean, equals?: Equals<T>) {
@@ -159,13 +168,21 @@ export class Computation<T> extends Owner implements Source {
 
   get value(): T {
     if (this.disposed) return this._value
-    track(this)
+    if (!this.snapshot && rendering()) return this.peek()
     this.update()
-    return this._value
+    track(this)
+    return this.read()
   }
 
   peek(): T {
+    // SSR must neither retain dependencies on shared signals nor cache request-specific results.
+    if (!this.snapshot && rendering()) return untrack(() => this.fn(undefined))
     this.update()
+    return this.read()
+  }
+
+  private read(): T {
+    if (this.failure) throw this.failure.error
     return this._value
   }
 
@@ -179,21 +196,16 @@ export class Computation<T> extends Owner implements Source {
   }
 
   update(): void {
+    if (this.running) throw new Error(CYCLE)
     if (this.state === CHECK) {
       for (const source of this.sources) {
-        if (source instanceof Computation) {
-          // A derived value that fails goes to the error boundary it was created under.
-          try {
-            source.update()
-          } catch (e) {
-            handleError(source, e)
-          }
-          if ((this.state as State) === DIRTY) break
-        }
+        if (source instanceof Computation) source.update()
+        if ((this.state as State) === DIRTY) break
       }
     }
-    if (this.state === DIRTY) this.run()
+    const run = this.state === DIRTY
     this.state = CLEAN
+    if (run) this.run()
   }
 
   private detach(): void {
@@ -207,15 +219,24 @@ export class Computation<T> extends Owner implements Source {
     const prevOwner = currentOwner
     const prevObserver = currentObserver
     currentOwner = this
-    currentObserver = this as Computation<unknown>
+    currentObserver = this.snapshot ? null : (this as Computation<unknown>)
     let next: T
+    this.running = true
     try {
       next = this.fn(this._value)
+    } catch (error) {
+      if (this.effect) throw error
+      // Notify dependants, but throw only when read, inside the caller's try/catch or boundary.
+      this.failure = { error }
+      for (const o of this.observers) o.state = DIRTY
+      return
     } finally {
+      this.running = false
       currentOwner = prevOwner
       currentObserver = prevObserver
     }
-    if (!this.initialized || !this.eq(next, this._value)) {
+    if (this.failure || !this.initialized || !this.eq(next, this._value)) {
+      this.failure = undefined
       this.initialized = true
       this._value = next
       for (const o of this.observers) o.state = DIRTY
@@ -246,6 +267,7 @@ export function handleError(owner: Owner | null, e: unknown): void {
 }
 
 function flush(): void {
+  if (!queue.length) return
   // An error no boundary takes is thrown once every queued effect has run: one failing effect
   // must not leave the others stale. (`flush` itself marks "none yet".)
   // Effects queued while it runs are appended, and this loop reaches them too.
@@ -253,6 +275,7 @@ function flush(): void {
   for (const c of queue) {
     if (c.disposed) continue
     try {
+      if (++c.runs > 100) throw new Error(CYCLE)
       c.update()
     } catch (e) {
       // Clean again, so the next change to what it read runs it again.
@@ -264,7 +287,8 @@ function flush(): void {
       }
     }
   }
-  queue = []
+  for (const c of queue) c.runs = 0
+  queue.length = 0
   if (error !== flush) throw error
 }
 
@@ -289,8 +313,14 @@ export function computed<T>(
 
 /** Runs `fn` now and again whenever a signal it read changes. Returns a disposer. */
 export function effect(fn: () => void): () => void {
+  if (rendering()) return () => {}
   const c = new Computation<void>(fn, true)
-  c.update()
+  try {
+    batch(() => c.update())
+  } catch (error) {
+    c.dispose()
+    throw error
+  }
   return () => c.dispose()
 }
 
@@ -368,12 +398,14 @@ export function isSignal(v: unknown): v is ReadonlySignal<unknown> {
 export function mergeProps<T extends object[]>(...sources: T): UnionToIntersection<T[number]> {
   const target: Record<PropertyKey, unknown> = {}
   for (const source of sources) {
+    if (source == null) continue
     for (const key of Reflect.ownKeys(source)) {
       Object.defineProperty(target, key, {
         enumerable: true,
         configurable: true,
         get() {
-          for (const s of sources) if (key in s) return Reflect.get(s, key)
+          for (const s of sources)
+            if (s != null && Object.hasOwn(s, key)) return Reflect.get(s, key)
           return undefined
         },
       })
@@ -419,6 +451,9 @@ export function setScopeLookup(fn: () => Scope | undefined): void {
   lookup = fn
 }
 
+/** A request may set up durable store observers. Only its render is a non-reactive snapshot. */
+const rendering = (): boolean => scope !== null || lookup?.()?.data.has(STATE_KEY) === true
+
 /** The active request or render scope (server only), or `null` in the browser. */
 export function currentScope(): Scope | null {
   return scope ?? lookup?.() ?? null
@@ -429,11 +464,15 @@ export function currentScope(): Scope | null {
  * function to clean up when the owner is disposed. Does nothing during server rendering.
  */
 export function onMount(fn: () => undefined | (() => void)): void {
-  if (scope || typeof document === 'undefined') return
+  if (currentScope() || typeof document === 'undefined') return
   const owner = currentOwner
   queueMicrotask(() => {
     if (owner?.disposed) return
-    const cleanup = untrack(fn)
-    if (typeof cleanup === 'function') register(owner, cleanup)
+    try {
+      const cleanup = runWithOwner(owner, () => untrack(fn))
+      if (typeof cleanup === 'function') register(owner, cleanup)
+    } catch (error) {
+      handleError(owner, error)
+    }
   })
 }

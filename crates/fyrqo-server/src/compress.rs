@@ -118,9 +118,7 @@ impl Compressor {
         let h = r.headers();
         let status = r.status().as_u16();
         let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok());
-        if r.body().is_empty()
-            || method == Method::HEAD
-            || matches!(status, 206 | 204 | 304)
+        if matches!(status, 206 | 204)
             || h.contains_key(header::CONTENT_ENCODING)
             || no_transform(h)
             || no_transform(req)
@@ -133,9 +131,14 @@ impl Compressor {
         if get("content-length").and_then(|l| l.parse::<u64>().ok()).is_some_and(|l| l < self.min_bytes) {
             return with_vary(r);
         }
-        let streaming = matches!(r.body(), Body::Stream(_))
-            && get("content-length").is_none()
-            && get("x-accel-buffering") == Some("no");
+        if *method == Method::HEAD || status == 304 {
+            *r.body_mut() = Body::default();
+            return encoded(r, enc);
+        }
+        if r.body().is_empty() {
+            return r;
+        }
+        let streaming = matches!(r.body(), Body::Stream(_)) && get("content-length").is_none();
         if streaming {
             let body = std::mem::take(r.body_mut());
             let Body::Stream(s) = body else { return r };
@@ -201,7 +204,10 @@ impl Compressor {
 /// The cache key of a response that may be shared, or `None`: a GET answered 200 with an ETag, and
 /// nothing private to one client (no `Set-Cookie`, no `no-store` or `private`).
 fn cache_key(method: &Method, r: &Response, enc: Encoding, path: &str) -> Option<String> {
-    let tag = r.headers().get(header::ETAG)?.to_str().ok()?;
+    let tag = r.headers().get(header::ETAG).and_then(|v| v.to_str().ok()).or_else(|| {
+        let policy = r.headers().get(header::CACHE_CONTROL)?.to_str().ok()?;
+        policy.split(',').any(|part| part.trim().eq_ignore_ascii_case("immutable")).then_some("")
+    })?;
     shareable(method, r).then(|| format!("{}:{path}:{tag}", enc.name()))
 }
 

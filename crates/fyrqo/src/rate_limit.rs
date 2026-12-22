@@ -2,7 +2,6 @@
 //! same counts, keys and headers as the TypeScript runtime (`packages/fyrqo/src/server/rate-limit.ts`).
 
 use crate::data::KvStore;
-use crate::js::Value;
 use crate::spec::{RateLimitKey, RateLimitRule};
 use crate::{Response, Result};
 use http::{HeaderValue, header};
@@ -47,11 +46,17 @@ pub async fn check(
             RateLimitKey::Global => "*".to_string(),
             _ => who(&key).unwrap_or_else(|| "?".to_string()),
         };
+        if matches!(key, RateLimitKey::Ip) && client == "?" {
+            static MISSING: std::sync::Once = std::sync::Once::new();
+            MISSING.call_once(|| {
+                eprintln!(
+                    "[fyrqo] IP rate limit has no trusted clientAddress. Requests without an address share a counter."
+                )
+            });
+        }
         let slot = now / window;
         let id = format!("fyrqo:rate:{name}:{client}:{slot}");
-        let count = kv.get(&id).await?.to_number();
-        let count = if count.is_finite() && count > 0.0 { count as u64 + 1 } else { 1 };
-        kv.set(&id, &Value::Number(count as f64), Some(window as f64)).await?;
+        let count = kv.increment(&id, window).await?;
         let reset = (slot + 1) * window - now;
         let remaining = rule.limit.saturating_sub(count);
         let n = sf_string(name);

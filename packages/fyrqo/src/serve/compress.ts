@@ -17,6 +17,7 @@ import {
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { varyWith } from '#config/http'
+import { bodies } from '#router/codecs'
 import type { CompressionOptions } from './types.ts'
 
 type Encoding = 'br' | 'gzip'
@@ -75,11 +76,8 @@ export function compressor(options: CompressionOptions = {}): Compressor {
   return {
     async compress(request, response, immutablePrefix = ASSETS_PREFIX) {
       if (
-        !response.body ||
-        request.method === 'HEAD' ||
         response.status === 206 ||
         response.status === 204 ||
-        response.status === 304 ||
         response.headers.has('content-encoding') ||
         noTransform(request.headers) ||
         noTransform(response.headers) ||
@@ -90,19 +88,22 @@ export function compressor(options: CompressionOptions = {}): Compressor {
       if (!encoding) return withVary(response)
       const length = response.headers.get('content-length')
       if (length !== null && Number(length) < minBytes) return withVary(response)
-      // Streamed pages: compress as they flow, flushing each chunk so nothing is held back.
-      if (length === null && response.headers.get('x-accel-buffering') === 'no')
+      if (response.status === 304 || request.method === 'HEAD') {
+        if (response.body) void response.body.cancel().catch(() => {})
+        return encoded(response, null, encoding)
+      }
+      if (!response.body) return response
+      const path = new URL(request.url).pathname
+      const key = path.startsWith(immutablePrefix)
+        ? cacheKey(request, response, encoding, path)
+        : null
+      // Do not wait for an unknown-length stream to end, even without a proxy buffering hint.
+      if (length === null && key === null && !bodies.has(response))
         return encoded(
           response,
           streamCompress(response.body, encoding, brDynamic, gzDynamic),
           encoding,
         )
-      const path = new URL(request.url).pathname
-      // Only a shareable copy of a file (the static server's: a GET, 200, with an ETag naming its
-      // bytes) is cached, and under that ETag: a hit can never stand in for another response.
-      const key = path.startsWith(immutablePrefix)
-        ? cacheKey(request, response, encoding, path)
-        : null
       const cached = key ? cache.get(key) : undefined
       if (cached) {
         await response.body.cancel().catch(() => {})
@@ -122,7 +123,7 @@ export function compressor(options: CompressionOptions = {}): Compressor {
 }
 
 /**
- * The cache key of a response that may be shared, or `null`: a GET answered 200 with an ETag, and
+ * The cache key of a response that may be shared, or `null`: a versioned or explicitly immutable GET, and
  * nothing private to one client (no `Set-Cookie`, no `no-store` or `private`).
  */
 function cacheKey(
@@ -135,7 +136,7 @@ function cacheKey(
   if (
     request.method !== 'GET' ||
     response.status !== 200 ||
-    !tag ||
+    (!tag && !/\bimmutable\b/i.test(response.headers.get('cache-control') ?? '')) ||
     response.headers.has('set-cookie') ||
     /\b(?:no-store|private)\b/i.test(response.headers.get('cache-control') ?? '')
   )
@@ -156,7 +157,7 @@ function withVary(response: Response): Response {
   }
 }
 
-function encoded(response: Response, body: BodyInit, encoding: Encoding): Response {
+function encoded(response: Response, body: BodyInit | null, encoding: Encoding): Response {
   const headers = new Headers(response.headers)
   headers.set('content-encoding', encoding)
   headers.delete('content-length')
@@ -185,20 +186,26 @@ export function streamCompress(
     start(controller) {
       // After the client goes away, nothing may touch the controller again.
       z.on('data', (d: Buffer) => open && controller.enqueue(new Uint8Array(d)))
-      z.on('end', () => open && controller.close())
-      z.on('error', (e) => open && controller.error(e))
-      void (async () => {
-        try {
-          for (;;) {
-            const { done, value } = await reader.read()
-            if (done || !open) break
-            z.write(value)
-            await new Promise<void>((resolve) => z.flush(() => resolve()))
-          }
-        } finally {
-          z.end()
-        }
-      })().catch((e) => open && controller.error(e))
+      z.on('end', () => {
+        if (open) controller.close()
+        open = false
+      })
+      z.on('error', (e) => {
+        if (open) controller.error(e)
+        open = false
+        void reader.cancel(e).catch(() => {})
+      })
+    },
+    async pull() {
+      if (!open) return
+      const { done, value } = await reader.read()
+      if (!open) return
+      if (done) {
+        await new Promise<void>((resolve) => z.end(() => resolve()))
+        return
+      }
+      z.write(value)
+      await new Promise<void>((resolve) => z.flush(() => resolve()))
     },
     cancel(reason) {
       open = false

@@ -83,6 +83,8 @@ export async function serveStatic(
     return null
   }
   // A NUL byte can't be in a file name (and makes file APIs throw); `\` is a separator on Windows.
+  if (pathname.includes('//') || pathname.split('/').some((p) => p === '..' || p === '.'))
+    return null
   if (pathname.includes('\0') || pathname.includes('\\')) return null
   // `app.trailingSlash`: a slash the app redirects goes to it; `always` and `ignore` find `/about/`'s page by
   // `/about`, and `always` sends a page asked for without its slash to the URL with it.
@@ -112,7 +114,8 @@ export async function serveStatic(
     const path = normalize(join(root, candidate))
     if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return null
     // A prerendered page is a route: one the deployment's lists leave out is not served (the app answers 404).
-    if (candidate.endsWith('.html') && !served(pagePath(candidate, index))) return null
+    const pageUrl = candidate.endsWith('.html') ? pagePath(candidate, index) : undefined
+    if (pageUrl !== undefined && !served(pageUrl)) return null
     const info = await files.stat(path)
     if (!info) continue
     // `always`: a page asked for without its slash goes to the URL with it (the files themselves stay where they are),
@@ -124,7 +127,7 @@ export async function serveStatic(
         headers: { location: `/${url.pathname.replace(/^[/\\]+/, '')}/${url.search}` },
       })
     }
-    return respond(request, path, info, pathname, options, files)
+    return respond(request, path, info, pageUrl ?? pathname, options, files)
   }
   return null
 }

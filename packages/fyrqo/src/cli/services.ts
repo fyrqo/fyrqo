@@ -135,8 +135,11 @@ export function resolveService(root: string, config: FyrqoConfig, name: string):
 }
 
 /** Reads a start file: its default export, which `defineService()` made. */
-export async function readServiceFile(file: string): Promise<ServiceOptions> {
-  const mod: unknown = await import(freshModule(file))
+export async function readServiceFile(
+  file: string,
+  prepare = freshModule,
+): Promise<ServiceOptions> {
+  const mod: unknown = await import(prepare(file))
   const value: unknown = isRecord(mod) ? mod.default : undefined
   if (!isRecord(value))
     throw new Error(

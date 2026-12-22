@@ -27,6 +27,15 @@ const drivers: [string, () => JobQueue][] = [
 
 for (const [driver, make] of drivers)
   describe(`${driver} driver`, () => {
+    test('a deduplication key is scoped to its job name', async () => {
+      const q = make()
+      const a = record('mail', { key: 'shared' })
+      const b = record('digest', { key: 'shared' })
+      expect(await q.push(a)).toBe(a.id)
+      expect(await q.push(b)).toBe(b.id)
+      expect(await q.push(record('digest', { key: 'shared' }))).toBe(b.id)
+      expect(await q.claim('digest', 1, 2000, 9000)).toMatchObject([{ key: 'shared' }])
+    })
     test('push, claim (counting the attempt), complete', async () => {
       const q = make()
       const job = record('mail', { payload: { to: 'a@b.c' }, requestId: 'r1' })

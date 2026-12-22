@@ -63,6 +63,7 @@ loading project configuration. Arguments after `--` do not request help.
 | `--exclude <paths>` | Leave out the routes under these paths (env `FYRQO_ROUTES_EXCLUDE`) |
 | `--service <name>`, `--all` | Select named apps for `dev`, `build` and `preview`. Use `--service` for a single app in translation commands |
 | `--parallel[=N]` | Run selected apps concurrently, or all apps when no names are given. Defaults to two at a time when present |
+| `--host <address>` | Bind dev or preview to an interface. Defaults to `127.0.0.1`. Use a LAN IP only on a network you trust. |
 | `--port <n>` | Port for `dev` and `preview`. Default 3977 for dev and 3978 for preview |
 | `--workers <auto\|n>` | The built server (`bun dist/index.js`, `node dist/node/index.js`, `dist/server/app`): how many run requests in parallel (env `FYRQO_WORKERS`; default `server.workers`). See [Capacity](/docs/deployment#capacity) |
 | `--jobs <on\|off\|only>` | The built server: run the [jobs](/docs/jobs#where-jobs-run) next to HTTP (`on`), not at all (`off`, HTTP only), or alone with no HTTP (`only`) (env `FYRQO_JOBS`; default `server.jobs`) |
@@ -115,6 +116,8 @@ For an analysis of the HTML actually emitted, run `fyrqo build --report files`. 
 - Match a path in `documents` to its `profile` index in `profiles`. Variants sharing a route can emit different islands. The document also lists responsive image alternatives and local script references without measured sizes.
 - Each document lists script preload hints in `preloads`. A hint may initiate an early request. Execution groups follow the actual script and island entries. Each production build clears any previous loading report.
 - Initial JavaScript combines `immediate` (including the router) and `load`. The other groups are `idle`, `visible` (the default), `interaction`, `dynamic` and `inventoryOnly`. Each file belongs to its first matching group in that order. Shared dependencies count once. Dynamic imports can run at any time. The inventory can include conditional islands absent from the HTML.
+- `profiles[document.profile].initial` summarizes the measured initial modules once, with raw `bytes` and estimated `brotli` bytes. `depth` counts the deepest static dependency chain using each file's shortest path from HTML. Entry modules are round 1, their imports round 2, and so on. `requestDepth` treats initial modules with emitted preload hints as round 1. Both values are zero without measured initial files.
+- Follow `initial.files[].from` for a static chain or `requestFrom` for the chain after hints. Each file records both depths and sizes. A chunk shared by several roots appears once. Deferred roots, dynamic edges and hints to files outside the initial graph do not increase these counts. This models discovery rounds, without predicting cache hits, scheduling, time to paint or actual network timings. Compare a browser trace before enabling [shared preloads](/docs/islands#preload-shared-static-imports).
 - Each group's `brotli` is in bytes. Look up a file in `chunks` for its size, static imports and dynamic edges. Follow `from` in the profile back to an entry to see an import chain. An inventory-only file has no path from this document. Measure actual traffic with a cold browser visit and a deep link. The build cannot predict the viewport, browser cache, user actions or external scripts.
 - `chunks[].kind` distinguishes `javascript` from translation `catalog` data. `totals.javascriptBrotli` and `totals.catalogBrotli` count unique emitted chunks. `maps` lists source maps separately and `totals.mapBytes` is their uncompressed size. `mapPolicy.javascript` reports `linked`, `hidden` or `disabled`. `mapPolicy.catalog` is `generated`. Exempt only the generated catalogs when checking executable bundles for missing maps.
 - `documents[].visit` estimates transfers for this document. `initialBrotli` is the immediate and load groups. `reachableBrotli` also includes deferred and dynamic dependencies. `catalogBrotli` is the catalog subset of those reachable bytes. The latter two skip inventory-only chunks. Actual requests depend on the visitor and cache.
@@ -294,7 +297,7 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
   props did not change keeps its state, and stores keep their values. A changed island binds the
   new code with compatible local signal values.
 - **Only CSS:** the stylesheets are swapped; nothing else in the page is touched.
-- **`fyrqo.config.ts`:** the page reloads. The watcher switches to the configured source and public folders and releases the old ones.
+- **Configuration changes** reload the page. Dev follows `fyrqo.config.ts`, the selected service’s start file and their statically resolved local imports, including nested settings and JSON files. It switches to new source and public folders and releases the old watchers. A broken config leaves the last good build running. Restart after changing installed packages or computed dynamic imports.
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
 
 For example, editing the button label or click handler in a component with

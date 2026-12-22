@@ -18,6 +18,8 @@ const ROOT = join(import.meta.dir, '..')
 /** The files that can connect, and to what. The air-gapped page says the same in prose. */
 const ALLOWED: Record<string, string> = {
   // Servers: they accept connections, and import the Node modules to do so.
+  'packages/fyrqo/src/serve/hosts/node.ts':
+    'the Node request and upgrade bridge imports node:http status codes for the listening server',
   'packages/fyrqo/src/serve/hosts/listeners.ts':
     'the Node server (`node:http`, `node:http2`, `node:net`; Bun too for client certificates and PROXY headers)',
   // Run time, opt-in
@@ -30,6 +32,8 @@ const ALLOWED: Record<string, string> = {
   'packages/fyrqo/src/server/cdn.ts':
     "`revalidateTag()` purges the host's CDN (`app.cdn`: on with the Cloudflare, Vercel and Netlify adapters), through the outbound `fetch`",
   // The browser, to the app's own server
+  'packages/fyrqo/src/cli/dev.ts':
+    'Bun serves the development app on loopback or the configured host',
   'packages/fyrqo/src/cli/dev-stack.ts':
     'the development error overlay maps same-origin asset positions through the local dev server',
   'packages/fyrqo/src/dom/router.ts': 'client navigation and prefetching',

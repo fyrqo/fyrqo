@@ -4,9 +4,18 @@ import { join } from 'node:path'
 import { compile } from '#compiler'
 import type { JSX } from '#core'
 import type { LayoutModule, PageModule } from '#router'
+import { document } from '../../src/server/document.ts'
 import type { App } from '../../src/server/index.ts'
 import { createHandler, error, inlineScriptBodies, json, redirect } from '../../src/server/index.ts'
-import { c, esc, raw, SSRNode, ssrAttr, ssrSpread } from '../../src/server/runtime.ts'
+import {
+  c,
+  esc,
+  type IslandUse,
+  raw,
+  SSRNode,
+  ssrAttr,
+  ssrSpread,
+} from '../../src/server/runtime.ts'
 
 let seq = 0
 const out = join(import.meta.dir, '.compiled')
@@ -67,6 +76,59 @@ describe('ssr runtime', () => {
     expect(`${new SSRNode('<i>')}`).toBe('<i>')
     expect(c((p: { n: number }) => p.n + 1, { n: 1 })).toBe(2)
   })
+})
+
+test('static hints require two distinct active roots, obey the raw cap and retain integrity', () => {
+  const extra = {
+    '/first.js': { '/big.js': 24, '/shared.js': 16, '/tail.js': 4, '/deferred.js': 1 },
+    '/router.js': { '/big.js': 24, '/shared.js': 16, '/tail.js': 4 },
+    '/later.js': { '/deferred.js': 1 },
+  }
+  function render(
+    sharedPreloadBytes: number,
+    preload = true,
+    navigation: 'client' | 'document' = 'client',
+  ) {
+    const app: App = {
+      manifest: {
+        islands: {},
+        loader: '',
+        router: '/router.js',
+        sharedImports: extra,
+        integrity: { '/shared.js': 'sha384-ABC' },
+      },
+      routes: [],
+      options: { navigation, islands: { preload, sharedPreloadBytes } },
+    }
+    const first: IslandUse = { id: 'first', strategy: 'load', url: '/first.js', catalog: '/en.js' }
+    return document(
+      app,
+      {},
+      '',
+      [
+        first,
+        first,
+        { id: 'lazy', strategy: 'visible', url: '/later.js' },
+        { id: 'idle', strategy: 'idle', url: '/later.js' },
+        { id: 'click', strategy: 'interaction', url: '/later.js' },
+      ],
+      null,
+      undefined,
+      '/',
+      undefined,
+      undefined,
+    )
+  }
+  const initial =
+    '<link rel="modulepreload" href="/first.js"><link rel="modulepreload" href="/en.js">'
+  const shared = '<link rel="modulepreload" href="/shared.js" integrity="sha384-ABC">'
+  expect(render(16)).toContain(initial + shared)
+  expect(render(16).match(/modulepreload/g)).toHaveLength(3)
+  expect(render(4)).toContain('href="/tail.js"')
+  expect(render(100)).not.toContain('href="/deferred.js"')
+  expect(render(0)).not.toContain(shared)
+  expect(render(16, false)).not.toContain('modulepreload')
+  expect(render(16, true, 'document')).not.toContain(shared)
 })
 
 describe('handler', () => {

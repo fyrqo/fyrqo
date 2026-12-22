@@ -111,11 +111,10 @@ export function Ticker() {
 
 ## Portable server code (Rust subset)
 
-`portable` is `true` by default: server-side code (loaders, actions, endpoints, server-rendered
-components) must stay translatable to the Rust runtime. `fyrqo dev` flags anything else and
-`fyrqo build` fails, naming the line (e.g. `Date.now()` arithmetic: use `fyrqo/fmt` or a `rust:`
-function). Islands are never restricted. For a TS-only app that uses any npm package or Node/Bun
-API on the server, set `portable: false` in `fyrqo.config.ts`. See https://www.fyrqo.com/docs/rust-backend.
+TypeScript allows npm packages and runtime-specific APIs by default. Set `portable: true` to
+check server code for Rust compatibility in `fyrqo dev` and `fyrqo build`. Rust always checks
+loaders, actions, endpoints and server-rendered components. Browser islands are unrestricted.
+Explicit `portable: false` prevents selecting Rust. See https://www.fyrqo.com/docs/rust-backend.
 
 ## Common mistakes
 

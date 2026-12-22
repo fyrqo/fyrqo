@@ -7,6 +7,8 @@ import {
   backoffDelay,
   CronError,
   hostCrons,
+  job,
+  jobsManifest,
   knownZone,
   nextRun,
   offsetIn,
@@ -158,4 +160,15 @@ describe('hostCrons', () => {
       }),
     ).toEqual(['0 * * * *', '0 2 * * *', '45 * * * *'])
   })
+})
+
+test('serverless polls cover unscheduled jobs and skipped local times', () => {
+  const build = (schedule?: string) =>
+    jobsManifest(
+      { mail: job({ run() {}, ...(schedule ? { schedule, timezone: 'Europe/Berlin' } : {}) }) },
+      Date.UTC(2026, 0, 1),
+      () => {},
+    )
+  expect(hostCrons(build(), true)).toEqual(['* * * * *'])
+  expect(hostCrons(build('30 2 * * *'))).toEqual(['0,30 * * * *'])
 })

@@ -411,6 +411,11 @@ const IslandOptions = s
       .boolean()
       .optional()
       .describe('A `modulepreload` in `<head>` for each `client:load` island. Default `true`.'),
+    sharedPreloadBytes: u64()
+      .optional()
+      .describe(
+        'Extra raw bytes per document to preload shared static imports of load-time islands and the active router. Requires `preload`. Disabled by default.',
+      ),
   })
   .named('IslandOptions')
   .describe('Island loading, lifecycle reporting and development warnings.')
@@ -498,6 +503,11 @@ const ClientNavigation = s
     prefetchTtl: u64()
       .optional()
       .describe('Milliseconds a prefetched page stays fresh. Default 30 000.'),
+    fetchTimeout: u64()
+      .optional()
+      .describe(
+        'Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables the deadline.',
+      ),
     cssTimeout: u64()
       .optional()
       .describe(
@@ -1100,6 +1110,12 @@ const ClientManifest = s
       .default([])
       .describe('Font files to preload (the basic-Latin subsets of the fonts in the stylesheet).'),
     router: s.string().optional().describe('Client router chunk, when `navigation` is `client`.'),
+    sharedImports: s
+      .record(s.record(u64()))
+      .optional()
+      .describe(
+        'When `sharedPreloadBytes` is enabled, entry URL → shared static JavaScript URL → raw bytes. Only roots rendered in this document count.',
+      ),
     build: s
       .string()
       .optional()
@@ -1360,6 +1376,7 @@ const TlsPeer = s
 
 const JobsMode = s.enum(['on', 'off', 'only']).named('JobsMode')
 
+const ForwardedHeaders = s.enum(['x-forwarded', 'forwarded']).named('ForwardedHeaders')
 const ServeOptions = s
   .object({
     port: nonNeg()
@@ -1417,6 +1434,9 @@ const ServeOptions = s
     limits: LimitOptions.default({}),
     fetch: FetchOptions.optional().describe(
       "`fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool.",
+    ),
+    forwardedHeaders: ForwardedHeaders.optional().describe(
+      'Header family written by the trusted proxy.',
     ),
     trustProxy: s
       .union([s.boolean(), nonNeg()])
@@ -1792,6 +1812,7 @@ export const NAMED = [
   ScriptReason,
   SecurityReport,
   SecurityReportOptions,
+  ForwardedHeaders,
   ServeOptions,
   ServerFrame,
   ShutdownOptions,

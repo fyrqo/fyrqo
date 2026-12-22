@@ -18,7 +18,8 @@ export interface VercelAdapterOptions {
 const FUNCTION = `import { handler } from __SERVER_ENTRY__
 
 export default function (request, context) {
-  return handler(request, context)
+  const ip = request.headers.get('x-vercel-forwarded-for')?.split(',').at(-1)?.trim()
+  return handler(request, ip ? Object.assign(Object.create(context ?? null), { clientAddress: ip }) : context)
 }
 `
 
@@ -84,7 +85,10 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
       )
       await writePrerenders(ctx, output, pages, options.isr?.runtime)
       // Schedules (`src/jobs`): Vercel's crons call the cron path, which ticks them (with CRON_SECRET set).
-      const crons = hostCrons(jobsManifest(await builtJobs(ctx.serverEntry), Date.now(), () => {}))
+      const crons = hostCrons(
+        jobsManifest(await builtJobs(ctx.serverEntry), Date.now(), () => {}),
+        true,
+      )
       writeFileSync(
         join(output, 'config.json'),
         JSON.stringify(

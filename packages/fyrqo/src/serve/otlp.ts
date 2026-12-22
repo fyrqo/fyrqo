@@ -5,6 +5,7 @@
  */
 
 import type { TraceContext } from '#config'
+import { OTLP_SEND_TIMEOUT } from '#config/defaults'
 import type { MetricsSnapshot } from './metrics.ts'
 
 /** One finished server span. */
@@ -192,6 +193,7 @@ export class Exporter {
         method: 'POST',
         headers: { ...this.o.headers, 'content-type': 'application/json' },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(OTLP_SEND_TIMEOUT),
       })
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
       // The body is drained so the connection can be reused.
@@ -207,9 +209,17 @@ export class Exporter {
   /** Sends what is queued and the metrics. One send at a time: a flush waits for the one before. */
   flush(): Promise<void> {
     this.sending = this.sending.then(async () => {
-      while (this.queue.length > 0) {
-        const batch = this.queue.splice(0, this.o.batch)
+      let remaining = this.queue.length
+      while (this.queue.length > 0 && remaining > 0) {
+        const batch = this.queue.splice(0, Math.min(remaining, this.o.batch))
+        remaining -= batch.length
         await this.post('/v1/traces', this.tracesBody(batch))
+        if (this.failing) {
+          const skip = Math.max(0, batch.length + this.queue.length - this.o.queue)
+          this.dropped += skip
+          this.queue = batch.slice(skip).concat(this.queue)
+          return
+        }
       }
       const m = this.o.metrics?.()
       if (m) await this.post('/v1/metrics', this.metricsBody(m))

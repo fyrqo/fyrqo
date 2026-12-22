@@ -7,7 +7,7 @@ use crate::compress::Compressor;
 use crate::files::serve_static;
 use crate::options::{ServeOptions, feature};
 pub use crate::platform::ServerPlatform;
-use crate::proxy::{Trust, client_address, read_forwarded, valid_host};
+use crate::proxy::{Trust, client_address, trusted_forwarded, valid_host};
 use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
 use fyrqo::defaults as d;
@@ -170,7 +170,7 @@ pub struct Server {
     /// `reserve` and `queue` (RFC 0026): admission before the app; `None` with `reserve: 0`.
     capacity: Option<Arc<crate::capacity::Capacity>>,
     /// `telemetry`: the exporter, the share of new traces recorded, the send interval, and when counting began.
-    pub(crate) telemetry: Option<Telemetry>,
+    pub(crate) telemetry: Option<Arc<Telemetry>>,
     state: std::sync::atomic::AtomicU8,
     /// `onStart` (RFC 0031 §5) is running: readiness says `starting`, and requests wait for `life_done`.
     life_starting: AtomicBool,
@@ -189,6 +189,17 @@ pub struct Server {
     /// `FYRQO_TEST_KEY`: the test kit started this server, and its hooks answer this key.
     #[cfg(feature = "test")]
     pub(crate) test_key: Option<String>,
+}
+
+/// Cancelling a request must make the same progress toward shutdown as answering it.
+struct Inflight<'a>(&'a Server);
+
+impl Drop for Inflight<'_> {
+    fn drop(&mut self) {
+        if self.0.inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.idle.notify_waiters();
+        }
+    }
 }
 
 /// `telemetry` as the server runs it.
@@ -352,7 +363,7 @@ impl Server {
             profile,
             admin: options.admin.is_some(),
             capacity: crate::capacity::Capacity::from_options(&options).map(Arc::new),
-            telemetry,
+            telemetry: telemetry.map(Arc::new),
             state: std::sync::atomic::AtomicU8::new(state),
             life_starting: AtomicBool::new(false),
             life_done: tokio::sync::Notify::new(),
@@ -491,6 +502,7 @@ impl Server {
     pub async fn fetch_on(&self, request: Request, conn: Conn) -> Response {
         let started = std::time::Instant::now();
         self.inflight.fetch_add(1, Ordering::SeqCst);
+        let _inflight = Inflight(self);
         let method = request.method().clone();
         let req_headers = request.headers().clone();
         let trace = self.telemetry.as_ref().map(|t| {
@@ -545,8 +557,12 @@ impl Server {
                 attributes,
                 error: status >= 500,
             });
-            if full {
-                self.flush_telemetry().await;
+            if full && let Some(permit) = t.exporter.try_send() {
+                let exporter = t.clone();
+                self.tasks.spawn(async move {
+                    let _permit = permit;
+                    exporter.exporter.send_queued().await;
+                });
             }
         }
         #[cfg(feature = "compression")]
@@ -600,9 +616,6 @@ impl Server {
                 span_id: trace.as_ref().map(|t| t.span_id.clone()),
             });
         }
-        if self.inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.idle.notify_waiters();
-        }
         response
     }
 
@@ -629,7 +642,8 @@ impl Server {
             .or_else(|| parts.headers.get(header::HOST).map(|h| h.to_str().unwrap_or_default().to_string()))
             .unwrap_or_else(|| "localhost".into());
         if self.trust != Trust::None {
-            let fwd = read_forwarded(&parts.headers);
+            let standard = self.options.forwarded_headers.as_ref().is_some_and(|mode| mode.as_str() == "forwarded");
+            let fwd = trusted_forwarded(&parts.headers, self.trust, standard);
             ip = client_address(&fwd, remote.as_deref(), self.trust);
             if let Some(p) = fwd.proto.filter(|p| p == "http" || p == "https") {
                 scheme = p;

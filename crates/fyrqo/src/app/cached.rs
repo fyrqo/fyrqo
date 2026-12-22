@@ -71,7 +71,7 @@ impl Inner {
             set_header(headers, "age", &(((now - entry.time) / 1000.0).floor().max(0.0) as i64).to_string());
             // CDNs (Vercel, Netlify, Cloudflare...) keep a copy at the edge with the same rules.
             set_header(headers, "cache-control", &cache.clone().unwrap_or_else(|| rule.cache_control()));
-            r
+            super::with_headers(r, &Self::out_headers(ctx))
         };
         let stored = match self.store.get(&key).await {
             Some(e) => Some(e),
@@ -79,7 +79,10 @@ impl Inner {
             None if typed.is_none() => self.seeded(&key, ctx, endpoint, &rule).await,
             None => None,
         };
+        let bypass = stored.is_none()
+            && self.index.lock().is_ok_and(|i| i.uncacheable.get(&key).is_some_and(|until| *until > now));
         if let Some(entry) = stored {
+            self.remember_tags(&key, &rule.tags);
             let age = now - entry.time;
             if age < rule.fresh * 1000.0 {
                 // A copy the build made, or another instance stored: this instance's timer takes it over.
@@ -94,7 +97,7 @@ impl Inner {
                 return Ok(send(&entry, "STALE"));
             }
         }
-        if let Some(fresh) = self.regenerate(key, route.clone(), ctx.clone(), endpoint).await {
+        if !bypass && let Some(fresh) = self.regenerate(key, route.clone(), ctx.clone(), endpoint).await {
             return Ok(send(&fresh, "MISS"));
         }
         // Not cacheable (an error, a cookie was set, a binary body): answered for this visitor alone.
@@ -106,6 +109,18 @@ impl Inner {
     }
 
     /// The build's copy of this URL, once: the store keeps it from then on, and an invalidation drops it.
+    fn remember_tags(&self, key: &str, tags: &[String]) {
+        if !tags.is_empty()
+            && let Ok(mut index) = self.index.lock()
+        {
+            index.tagged.shift_remove(key);
+            index.tagged.insert(key.to_owned(), tags.to_vec());
+            while index.tagged.len() > self.max_entries {
+                index.tagged.shift_remove_index(0);
+            }
+        }
+    }
+
     async fn seeded(&self, key: &str, ctx: &Ctx, endpoint: bool, rule: &Rule) -> Option<CacheEntry> {
         if !ctx.url.search.is_empty() {
             return None;
@@ -179,15 +194,10 @@ impl Inner {
             return r.clone();
         }
         let id = self.renders.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if let Some((rule, _)) = self.cached_rule(&route, &ctx).filter(|(r, _)| !r.tags.is_empty())
-            && let Ok(mut index) = self.index.lock()
-        {
-            index.tagged.shift_remove(&key);
-            index.tagged.insert(key.clone(), rule.tags);
-            while index.tagged.len() > self.max_entries {
-                index.tagged.shift_remove_index(0);
-            }
-        }
+        let ttl = self.cached_rule(&route, &ctx).map_or(0.0, |(rule, _)| {
+            self.remember_tags(&key, &rule.tags);
+            rule.fresh * 1000.0
+        });
         let this = self.clone();
         let k = key.clone();
         let fut: BoxFuture<'static, Option<CacheEntry>> = Box::pin(async move {
@@ -199,8 +209,11 @@ impl Inner {
                 this.render_page(&route, &fresh, HeaderMap::new()).await
             };
             let out = match res {
-                Ok(r) => this.keep(&k, id, r, fresh.platform.now_ms()).await,
-                Err(_) => None,
+                Ok(r) => this.keep(&k, id, r, fresh.platform.now_ms(), ttl).await,
+                Err(error) => {
+                    this.report(&error.to_string(), &fresh, "regenerate", 200, "regenerating page failed");
+                    None
+                }
             };
             if out.is_some() {
                 this.arm(&k, &route, &ctx, endpoint);
@@ -220,7 +233,7 @@ impl Inner {
 
     /// The copy of a render, stored while render `id` is still the one on its way for `key`; `None` when it must
     /// not be shared between visitors (not a 200, a cookie, `private` or `no-store`, a binary body).
-    async fn keep(self: &Arc<Self>, key: &str, id: u64, r: Response, now: f64) -> Option<CacheEntry> {
+    async fn keep(self: &Arc<Self>, key: &str, id: u64, r: Response, now: f64, ttl: f64) -> Option<CacheEntry> {
         let h = r.headers();
         let text = |name: header::HeaderName| h.get(name).and_then(|v| v.to_str().ok());
         if r.status() != StatusCode::OK
@@ -228,7 +241,20 @@ impl Inner {
             || crate::cache::not_shared(text(header::CACHE_CONTROL))
             || !crate::cache::textual(text(header::CONTENT_TYPE))
         {
+            if r.status() == StatusCode::OK
+                && self.renders_still(key, id)
+                && let Ok(mut index) = self.index.lock()
+            {
+                index.uncacheable.shift_remove(key);
+                index.uncacheable.insert(key.to_owned(), now + ttl);
+                while index.uncacheable.len() > self.max_entries {
+                    index.uncacheable.shift_remove_index(0);
+                }
+            }
             return None;
+        }
+        if let Ok(mut index) = self.index.lock() {
+            index.uncacheable.shift_remove(key);
         }
         let headers: Vec<(String, String)> = h
             .iter()
@@ -266,6 +292,9 @@ fn shared_ctx(ctx: &Arc<Ctx>, endpoint: bool, ty: Option<&str>) -> Arc<Ctx> {
     fresh.kv = ctx.kv.clone();
     fresh.db = ctx.db.clone();
     fresh.files = ctx.files.clone();
+    fresh.named = ctx.named.clone();
+    fresh.jobs = ctx.jobs.clone();
+    fresh.route_id = ctx.route_id.clone();
     fresh.locale.clone_from(&ctx.locale);
     fresh.resolution.clone_from(&ctx.resolution);
     fresh.search = ctx.search.clone();

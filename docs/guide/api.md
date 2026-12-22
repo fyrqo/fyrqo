@@ -173,9 +173,9 @@ namespace JSX {
         [attr: `client:${string}`]: unknown;
     }
     type IntrinsicElements = KnownElements & {
-        [K in keyof HTMLElementTagNameMap]: K extends `${string}-${string}` ? CustomElementAttributes : HTMLAttributes;
+        [K in keyof HTMLElementTagNameMap]: K extends `${string}-${string}` ? CustomElementAttributes : HTMLAttributes<HTMLElementTagNameMap[K]>;
     } & {
-        [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes;
+        [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes<SVGElementTagNameMap[K]>;
     } & {
         [tag: `${string}-${string}`]: CustomElementAttributes;
     };
@@ -1357,7 +1357,7 @@ type Path<T, D extends number = 8> = [D] extends [never] ? never : T extends rea
 | `migrate?` | `(data: Data, fromVersion: number) => Data` |  |
 | `pick?` | `(keyof T & string)[]` | Only persist these signal fields (default: all writable signals). |
 | `omit?` | `(keyof T & string)[]` | Never persist these signal fields. |
-| `sync?` | `boolean` | Keep other tabs in sync (BroadcastChannel). Default `true`. |
+| `sync?` | `boolean` | Keep other tabs in sync (BroadcastChannel). Defaults to false for session storage, true otherwise. |
 | `debounce?` | `number` | Delay writes by this many ms to coalesce bursts. Default 0 (next tick). |
 | `enabled?` | `boolean \| (() => boolean)` | Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every write: while it's `false` nothing is read or written. Turning it off removes the saved copy; a store that starts off leaves it alone, and merges what changed meanwhile with it once allowed. Default `true`. |
 | `maxAge?` | `number` | Drops a saved copy older than this (ms), counted from when it was written. One written "in the future" (the clock was changed) counts as expired too, and so does one saved before write times were kept. |
@@ -2595,6 +2595,7 @@ JSON values, with an optional time to live in seconds.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `get` | `<T = unknown>(key: string): Promise<T \| null>` | The value stored at `key` (a copy), or `null` when there is none or it expired. |
+| `increment?` | `(key: string, options: { ttl: number; }): Promise<number>` | Atomically adds one to a counter, starting at zero if absent. Enables limits across workers. |
 | `set` | `(key: string, value: unknown, options?: { ttl?: number; }): Promise<void>` | Stores `value` as JSON; it expires after `ttl` seconds when given. A value that isn't JSON rejects. |
 | `delete` | `(key: string): Promise<void>` | Removes `key`; a key that isn't there is no error. |
 
@@ -3363,7 +3364,7 @@ Reads `fyrqo.config.ts` in `root` and returns the config with every default fill
 ```ts
 function loadConfig(root: string, stage?: Stage, overrides?: ConfigOverrides & {
     trace?: (source: string, settings: object) => void;
-}, service?: string): Promise<ResolvedConfig>
+}, service?: string, prepare?: typeof freshModule): Promise<ResolvedConfig>
 ```
 
 #### `resolveAssetsPrefix`
@@ -3597,7 +3598,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `typescript?` | `TypeScriptOptions` | Fyrqo apps are TypeScript: which tsconfig to check and how strict it must be. |
 | `create?` | `CreateOptions` | Project setup choices used by init, add and generate. |
 | `types?` | `{ /** Each command is an executable followed by its literal arguments. */ generate?: readonly (readonly [string, ...string[]])[]; /** Participate when `fyrqo sync --workspace` visits this project. */ workspace?: boolean; /** Input files watched by dev, relative to the project root. */ inputs?: readonly string[]; }` | Repository generators run by sync and dev before writing the framework declarations. |
-| `portable?` | `boolean` | Keep server-side TS translatable to Rust, so \`--runtime rust\` always builds. Default \`true\`. \`false\` allows npm packages and all of TS on the server (TS runtime only). |
+| `portable?` | `boolean` | Check that server code translates to Rust. Enabled automatically for the Rust runtime. On the TypeScript runtime, set \`true\` to check compatibility during dev and build. Explicit \`false\` restricts the app to the TypeScript runtime. |
 | `api?` | `ApiConfig` | OpenAPI document and API reference page. Both off unless enabled. |
 | `clients?` | `Record<string, ClientConfig>` | Other services' APIs, by name, from their OpenAPI documents (RFC 0019 §4): `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none. |
 | `deps?` | `{ map?: Record<string, DepEquivalent>; }` | `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). |
@@ -5028,6 +5029,18 @@ abstract class Schema<T> implements StandardSchemaV1<T> {
     optional(): Schema<T | undefined> & {
         isOptional: true;
     };
+    nullable(this: Schema<T> & {
+        isOptional: true;
+        readonly hasDefault: true;
+    }): Schema<T | null> & {
+        isOptional: true;
+        readonly hasDefault: true;
+    };
+    nullable(this: Schema<T> & {
+        isOptional: true;
+    }): Schema<T | null> & {
+        isOptional: true;
+    };
     nullable(): Schema<T | null>;
     /** Validates and returns the value (defaults filled in), or throws a `SchemaError`. */
     parse(value: unknown): T;
@@ -5856,7 +5869,7 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `reconnect?` | `{ min?: number; max?: number; } \| false` | Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. |
 | `heartbeat?` | `number` | Milliseconds between pings (WebSocket). |
 | `timeout?` | `number` | Milliseconds an RPC may take. A call that times out (or meets `close()`) before it was sent is never sent. One that was sent may still run on the server: retry a mutation with an id of your own that the server checks. |
-| `room?` | `string` | A room to join on connect, before the channel's `join` runs. On Cloudflare each room is its own Durable Object, and a connection lives in the one of the room it connected with. |
+| `room?` | `string` | A room to request. The channel must authorize and join it. On Cloudflare each room is its own Durable Object, and a connection lives in the one of the room it connected with. |
 
 #### `IpcTransport`
 
@@ -6121,6 +6134,7 @@ claimed again once that has passed. `claim` counts the attempt, so a job that ki
 | `failed` | `(limit: number): Promise<JobRecord[]>` | The dead letters, newest first. |
 | `retry` | `(id: string, now: number): Promise<boolean>` | A dead letter queued again, due now, its attempts from zero. False when there is none with that id. |
 | `lock` | `(key: string, now: number, until: number): Promise<boolean>` | Takes `key` until `until` (ms): true for the first caller only. One run per schedule tick across instances. |
+| `unlock?` | `(key: string, until: number): Promise<void>` | Undo a schedule reservation when storing its job failed. |
 
 #### `JobRecord`
 

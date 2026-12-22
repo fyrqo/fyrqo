@@ -4,7 +4,9 @@
 
 #[doc(hidden)]
 pub mod compiled;
+mod fields;
 mod uploads;
+mod validation;
 use crate::js::{Object, Value};
 use compiled::{Program, run};
 use regex_lite::Regex;
@@ -20,6 +22,9 @@ pub struct Issue {
 }
 
 fn issue(issues: &mut Vec<Issue>, path: &str, message: impl Into<String>) {
+    if compiled::full(issues) {
+        return;
+    }
     issues.push(Issue { path: path.to_string(), message: message.into() });
 }
 
@@ -78,6 +83,11 @@ fn type_of(v: &Value) -> &'static str {
 }
 
 fn matches(want: &str, v: &Value) -> bool {
+    if let Value::Number(n) = v
+        && (!n.is_finite() || (want == "integer" && n.abs() > 9_007_199_254_740_991.0))
+    {
+        return false;
+    }
     let t = type_of(v);
     want == t || (want == "number" && t == "integer")
 }
@@ -103,7 +113,25 @@ fn plural(n: f64, word: &str) -> String {
 }
 
 fn same(a: &Json, b: &Value) -> bool {
-    Value::from(a.clone()).to_json() == b.to_json()
+    fn eq(a: &Json, b: &Value, depth: u64) -> bool {
+        if depth > crate::defaults::SCHEMA_MAX_DEPTH {
+            return false;
+        }
+        match (a, b) {
+            (Json::Null, Value::Null) => true,
+            (Json::Bool(x), Value::Bool(y)) => x == y,
+            (Json::String(x), Value::String(y)) => x.as_str() == y.as_ref(),
+            (Json::Number(x), Value::Number(y)) => x.as_f64() == Some(*y),
+            (Json::Array(xs), Value::Array(ys)) => {
+                xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| eq(x, y, depth + 1))
+            }
+            (Json::Object(xs), Value::Object(ys)) => {
+                xs.len() == ys.len() && xs.iter().all(|(k, x)| ys.get(k).is_some_and(|y| eq(x, y, depth + 1)))
+            }
+            _ => false,
+        }
+    }
+    eq(a, b, 0)
 }
 
 fn coerce(s: &Json, v: &Value) -> Value {
@@ -111,141 +139,11 @@ fn coerce(s: &Json, v: &Value) -> Value {
     compiled::coerce(&t.iter().map(String::as_str).collect::<Vec<_>>(), v)
 }
 
-fn check(s: &Json, input: &Value, path: &str, issues: &mut Vec<Issue>, strings: bool) -> Value {
-    if let Some(v) = uploads::check(s, input, path, issues) {
-        return v;
-    }
-    let v = if strings { coerce(s, input) } else { input.clone() };
-    if let Some(t) = types(s)
-        && !t.iter().any(|x| matches(x, &v))
-    {
-        issue(issues, path, format!("Expected {}", t.join(" or ")));
-        return v;
-    }
-    if let Some(c) = s.get("const")
-        && !same(c, &v)
-    {
-        issue(issues, path, format!("Expected {}", show(c)));
-        return v;
-    }
-    if let Some(Json::Array(options)) = s.get("enum")
-        && !options.iter().any(|e| same(e, &v))
-    {
-        let list: Vec<String> = options.iter().map(show).collect();
-        issue(issues, path, format!("Expected one of: {}", list.join(", ")));
-        return v;
-    }
-    if let Some(Json::Array(options)) = s.get("anyOf") {
-        for option in options {
-            let mut sub = Vec::new();
-            let out = check(option, input, path, &mut sub, strings);
-            if sub.is_empty() {
-                return out;
-            }
-        }
-        issue(issues, path, "Does not match any allowed schema");
-        return v;
-    }
-    let n = |k: &str| s.get(k).and_then(Json::as_f64);
-    if let Value::String(text) = &v {
-        let len = text.chars().count() as f64;
-        if let Some(m) = n("minLength").filter(|m| len < *m) {
-            issue(issues, path, format!("At least {}", plural(m, "character")));
-        }
-        if let Some(m) = n("maxLength").filter(|m| len > *m) {
-            issue(issues, path, format!("At most {}", plural(m, "character")));
-        }
-        if let Some(p) = s.get("pattern").and_then(Json::as_str)
-            && !matches_pattern(p, text)
-        {
-            issue(issues, path, format!("Does not match {p}"));
-        }
-        if let Some(f) = s.get("format").and_then(Json::as_str)
-            && format_re(f).is_some_and(|r| !r.is_match(text))
-        {
-            issue(issues, path, format!("Invalid {f}"));
-        }
-    }
-    if let Value::Number(x) = &v {
-        let x = *x;
-        if let Some(m) = n("minimum").filter(|m| x < *m) {
-            issue(issues, path, format!("At least {}", num(m)));
-        }
-        if let Some(m) = n("maximum").filter(|m| x > *m) {
-            issue(issues, path, format!("At most {}", num(m)));
-        }
-        if let Some(m) = n("exclusiveMinimum").filter(|m| x <= *m) {
-            issue(issues, path, format!("Greater than {}", num(m)));
-        }
-        if let Some(m) = n("exclusiveMaximum").filter(|m| x >= *m) {
-            issue(issues, path, format!("Less than {}", num(m)));
-        }
-    }
-    if let Value::Array(items) = &v {
-        let len = items.len() as f64;
-        if let Some(m) = n("minItems").filter(|m| len < *m) {
-            issue(issues, path, format!("At least {}", plural(m, "item")));
-        }
-        if let Some(m) = n("maxItems").filter(|m| len > *m) {
-            issue(issues, path, format!("At most {}", plural(m, "item")));
-        }
-        if let Some(item) = s.get("items").filter(|i| i.is_object()) {
-            let out = items
-                .iter()
-                .enumerate()
-                .map(|(i, x)| check(item, x, &format!("{path}/{i}"), issues, strings))
-                .collect();
-            return Value::array(out);
-        }
-    }
-    if let Value::Object(obj) = &v {
-        let empty = serde_json::Map::new();
-        let props = s.get("properties").and_then(Json::as_object).unwrap_or(&empty);
-        let required: Vec<&str> = s
-            .get("required")
-            .and_then(Json::as_array)
-            .map(|a| a.iter().filter_map(Json::as_str).collect())
-            .unwrap_or_default();
-        let mut out = Object::new();
-        for (k, p) in props {
-            let at = format!("{path}/{k}");
-            match obj.get(k).filter(|x| !matches!(x, Value::Undefined)) {
-                None => {
-                    if let Some(d) = p.get("default") {
-                        out.insert(k.clone(), Value::from(d.clone()));
-                    } else if required.contains(&k.as_str()) {
-                        issue(issues, &at, "Required");
-                    }
-                }
-                Some(x) => {
-                    out.insert(k.clone(), check(p, x, &at, issues, strings));
-                }
-            }
-        }
-        for (k, x) in crate::js::own_properties(obj) {
-            if props.contains_key(k) || matches!(x, Value::Undefined) {
-                continue;
-            }
-            match s.get("additionalProperties") {
-                Some(Json::Bool(false)) => issue(issues, &format!("{path}/{k}"), "Unknown property"),
-                Some(extra @ Json::Object(_)) => {
-                    out.insert(k.clone(), check(extra, x, &format!("{path}/{k}"), issues, strings));
-                }
-                _ => {
-                    out.insert(k.clone(), x.clone());
-                }
-            }
-        }
-        return Value::Object(std::sync::Arc::new(out));
-    }
-    v
-}
-
 /// Validates `value`; returns it with defaults filled in, plus any issues. `strings` coerces
 /// URL strings to the types the schema asks for (path params, query, forms).
 pub fn validate(schema: &Json, value: &Value, path: &str, strings: bool) -> (Value, Vec<Issue>) {
     let mut issues = Vec::new();
-    let out = check(schema, value, path, &mut issues, strings);
+    let out = validation::check(schema, schema, value, path, &mut issues, strings, 0);
     (out, issues)
 }
 
@@ -259,26 +157,6 @@ fn is_array_prop(p: &Json) -> bool {
     }
 }
 
-/// The query values a schema declares: arrays where it wants one, else the first value.
-fn raw_query(schema: &Json, ctx: &crate::Ctx) -> Object {
-    let pairs = crate::url::query_pairs(ctx.url.search.trim_start_matches('?'));
-    let mut raw = Object::new();
-    if let Some(props) = schema.get("properties").and_then(Json::as_object) {
-        for (k, p) in props {
-            let all: Vec<Value> = pairs.iter().filter(|(n, _)| n == k).map(|(_, v)| Value::str(v.as_str())).collect();
-            if all.is_empty() {
-                continue;
-            }
-            let v = if is_array_prop(p) { Value::array(all) } else { all[0].clone() };
-            raw.insert(k.clone(), v);
-        }
-    }
-    raw
-}
-
-/// Parses the query string with a route's `search` schema (`ctx.search`), like `parseSearch` in
-/// `@fyrqo/openapi`: with `strict`, invalid values are issues (a 400); otherwise the bad keys
-/// are dropped and their defaults applied.
 pub fn parse_search(op: &Operation, ctx: &crate::Ctx, strict: bool) -> std::result::Result<Value, Vec<Issue>> {
     search_with(op, ctx, strict, None)
 }
@@ -290,7 +168,7 @@ pub(crate) fn search_with(
     query: Option<compiled::Check>,
 ) -> std::result::Result<Value, Vec<Issue>> {
     let Some(schema) = &op.query else { return Ok(Value::object(Vec::<(String, Value)>::new())) };
-    let mut raw = raw_query(schema, ctx);
+    let mut raw = fields::query(schema, ctx);
     let (mut value, mut issues) = run(query, schema, &Value::Object(std::sync::Arc::new(raw.clone())), "/search", true);
     if !issues.is_empty() && !strict {
         for i in &issues {
@@ -403,7 +281,7 @@ pub(crate) async fn read_input_coded(
     };
     let mut query = Value::object(Vec::<(String, Value)>::new());
     if let Some(s) = &op.query {
-        let raw = raw_query(s, ctx);
+        let raw = fields::query(s, ctx);
         let (v, i) = run(program.query, s, &Value::Object(std::sync::Arc::new(raw)), "/query", true);
         issues.extend(i);
         query = v;
@@ -411,6 +289,7 @@ pub(crate) async fn read_input_coded(
     let mut body = Value::Undefined;
     let mut raw = Value::Undefined;
     if let Some(s) = &op.body {
+        let before = issues.len();
         let (value, strings, bad) = match coded_body(ctx, codecs).await? {
             Some(Ok(v)) => (v, false, None),
             Some(Err(message)) => (Value::Undefined, false, Some(message)),
@@ -420,8 +299,11 @@ pub(crate) async fn read_input_coded(
                     return Ok((Value::object([("params", params), ("query", query), ("body", body)]), issues, raw));
                 }
             },
-            None => built_in_body(ctx).await?,
+            None => built_in_body(s, ctx, &mut issues).await?,
         };
+        if issues.len() > before {
+            return Ok((Value::object([("params", params), ("query", query), ("body", body)]), issues, raw));
+        }
         raw = value.clone();
         if let Some(message) = bad {
             issue(&mut issues, "/body", message);
@@ -441,17 +323,18 @@ pub(crate) async fn read_input_coded(
 /// A body of a built-in type, as `readBody` in `@fyrqo/openapi` reads it: form fields as text, anything else as
 /// JSON. The value, whether it is text fields, and why it is not JSON; `Err` the 413 of a body over `bodyLimit`, as
 /// the TS runtime answers one before the handler runs.
-async fn built_in_body(ctx: &crate::Ctx) -> std::result::Result<(Value, bool, Option<String>), crate::Response> {
+async fn built_in_body(
+    s: &Json,
+    ctx: &crate::Ctx,
+    issues: &mut Vec<Issue>,
+) -> std::result::Result<(Value, bool, Option<String>), crate::Response> {
     let ty = ctx.header("content-type").unwrap_or_default().to_string();
     let form = ty.contains("application/x-www-form-urlencoded") || ty.contains("multipart/form-data");
     if form {
         return match ctx.form().await {
             Ok(pairs) => {
-                let mut o = Object::new();
-                for (k, v) in pairs {
-                    o.insert(k, Value::str(v));
-                }
-                Ok((Value::Object(std::sync::Arc::new(o)), true, None))
+                let value = fields::form(s, pairs.into_iter().map(|(k, v)| (k, Value::str(v))), issues);
+                Ok((value, true, None))
             }
             Err(e) => over_limit(&e).map_or(Ok((Value::Undefined, true, None)), Err),
         };
@@ -642,6 +525,21 @@ pub(crate) async fn response_with(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn compound_schemas_and_limits() {
+        let schema = json!({"anyOf":[{"type":"integer"},{"type":"string"}],"not":{"const":0},"minimum":2});
+        assert!(!issues(schema.clone(), json!(0), false).is_empty());
+        assert!(!issues(schema.clone(), json!(1), false).is_empty());
+        assert!(issues(schema, json!(2), false).is_empty());
+        let local = json!({"$defs":{"name":{"type":"string"}},"allOf":[{"$ref":"#/$defs/name"},{"minLength":2}]});
+        assert!(!issues(local, json!("x"), false).is_empty());
+        assert!(!issues(json!({"oneOf":[true,true]}), json!(1), false).is_empty());
+        assert!(!issues(json!({"type":"integer"}), json!("9007199254740993"), true).is_empty());
+        let array = json!(vec![0; 1000]);
+        assert_eq!(issues(json!({"items":false}), array.clone(), false).len(), 100);
+        assert_eq!(issues(json!({"items":false,"maxItems":2}), array, false).len(), 1);
+    }
 
     fn issues(schema: Json, v: Json, strings: bool) -> Vec<(String, String)> {
         validate(&schema, &Value::from(v), "", strings).1.into_iter().map(|i| (i.path, i.message)).collect()

@@ -8,6 +8,8 @@
 export interface KvStore {
   /** The value stored at `key` (a copy), or `null` when there is none or it expired. */
   get<T = unknown>(key: string): Promise<T | null>
+  /** Atomically adds one to a counter, starting at zero if absent. Enables limits across workers. */
+  increment?(key: string, options: { ttl: number }): Promise<number>
   /** Stores `value` as JSON; it expires after `ttl` seconds when given. A value that isn't JSON rejects. */
   set(key: string, value: unknown, options?: { ttl?: number }): Promise<void>
   /** Removes `key`; a key that isn't there is no error. */

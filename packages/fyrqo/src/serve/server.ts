@@ -6,6 +6,7 @@ import {
   CAPACITY_RETRY_AFTER,
   COMPRESSION,
   ENV_STAGE,
+  FORWARDED_HEADERS,
   HEALTH_PATH,
   JOBS_MODE,
   METRICS_PATH,
@@ -415,8 +416,12 @@ export function serverWith(
     const upgrade = connection?.upgradeWebSocket
     let ip = connection?.remoteAddress
     let id: string | undefined
-    if (trust !== false) {
-      const fwd = readForwarded(request.headers)
+    if (trust !== false && trust !== 0) {
+      const fwd = readForwarded(
+        request.headers,
+        trust,
+        options.forwardedHeaders ?? FORWARDED_HEADERS,
+      )
       ip = clientAddress(fwd, connection?.remoteAddress, trust)
       if (fwd.proto === 'http' || fwd.proto === 'https') url.protocol = `${fwd.proto}:`
       if (fwd.host && validHost(fwd.host)) {
@@ -427,7 +432,7 @@ export function serverWith(
       if (url.href !== request.url) request = new Request(url, request)
     }
     if (import.meta.fyrqoHostRequestId !== false && idHeader) {
-      const incoming = trust !== false ? request.headers.get(idHeader) : null
+      const incoming = trust !== false && trust !== 0 ? request.headers.get(idHeader) : null
       id = incoming && isRequestId(incoming) ? incoming : crypto.randomUUID()
     }
     const read = request.method === 'GET' || request.method === 'HEAD'

@@ -116,6 +116,17 @@ struct ObjectRelay {
 }
 
 impl Relay for ObjectRelay {
+    fn empty(&self) {
+        if !self.room.is_empty() {
+            post(
+                &self.state,
+                &self.env,
+                &self.channel,
+                "",
+                &Internal::Unregister { channel: self.channel.clone(), room: self.room.clone() },
+            );
+        }
+    }
     fn room(&self, target: &str, frame: &str) {
         // The room's own object delivers to its members; this one already delivered to its own.
         if target != self.room {
@@ -300,17 +311,27 @@ impl ChannelsObject {
             if !realtime::offers(options, "websocket") {
                 return to_worker(realtime::problem_response(400, "WebSocket is not offered"));
             }
-            let now = worker::js_sys::Date::now();
-            let s = match realtime::open_in(&place.channel, &place.hub, locals, fyrqo_url, now).await {
+            let s = match realtime::open_with(&place.channel, &place.hub, locals, fyrqo_url, options, false).await {
                 Ok(s) => s,
                 Err(r) => return to_worker(r),
             };
-            let pair = worker::WebSocketPair::new()?;
+            let pair = match worker::WebSocketPair::new() {
+                Ok(pair) => pair,
+                Err(error) => {
+                    s.close().await;
+                    return Err(error);
+                }
+            };
             self.state.accept_web_socket(&pair.server);
             Self::attach(&s, &pair.server);
             self.save(&s, &pair.server);
-            self.register(|channel, room| Internal::Register { channel, room });
-            return worker::Response::from_websocket(pair.client);
+            let response = worker::Response::from_websocket(pair.client);
+            if response.is_ok() {
+                self.register(|channel, room| Internal::Register { channel, room });
+            } else {
+                s.close().await;
+            }
+            return response;
         }
         // SSE + POST: served here too; an open stream keeps the object awake.
         let http: worker::HttpRequest = req.try_into()?;
@@ -399,10 +420,6 @@ impl ChannelsObject {
         }
         // Already closed is fine.
         let _ = ws.close(Some(u16::try_from(code).unwrap_or(1000)), Some(reason));
-        let empty = self.place.borrow().as_ref().is_some_and(|p| p.hub.is_empty());
-        if empty {
-            self.register(|channel, room| Internal::Unregister { channel, room });
-        }
         Ok(())
     }
 }

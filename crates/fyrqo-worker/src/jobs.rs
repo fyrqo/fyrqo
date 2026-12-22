@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use fyrqo::data::{DriverOptions, KvStore};
-use fyrqo::jobs::{DatabaseQueue, JobQueue, MemoryQueue};
+use fyrqo::jobs::{DatabaseQueue, JobQueue, MemoryQueue, scoped_key};
 use fyrqo::spec::JobRecord;
 use fyrqo::{AppBuilder, BoxFuture, Platform, Value};
 use worker::MessageExt;
@@ -66,7 +66,7 @@ impl JobQueue for CloudflareQueue {
         Box::pin(async move {
             if let Some(key) = &job.key {
                 // Queues has no lookup: the key's job is remembered in `ctx.kv` until it finishes.
-                let name = format!("{}{key}", fyrqo::defaults::JOBS_KEY_PREFIX);
+                let name = format!("{}{}", fyrqo::defaults::JOBS_KEY_PREFIX, scoped_key(&job.name, key));
                 if let Some(held) = self.kv.get(&name).await?.as_str() {
                     return Ok(held.to_string());
                 }
@@ -74,7 +74,15 @@ impl JobQueue for CloudflareQueue {
                 let ttl = (fyrqo::defaults::JOBS_LOCK_TTL / 1000) as f64;
                 self.kv.set(&name, &Value::str(job.id.as_str()), Some(ttl)).await?;
             }
-            self.send(&job, seconds(job.run_at - worker::js_sys::Date::now())).await?;
+            if let Err(e) = self.send(&job, seconds(job.run_at - worker::js_sys::Date::now())).await {
+                if let Some(key) = job.key.as_deref() {
+                    let name = format!("{}{}", fyrqo::defaults::JOBS_KEY_PREFIX, scoped_key(&job.name, key));
+                    if self.kv.get(&name).await?.as_str() == Some(job.id.as_str()) {
+                        self.kv.delete(&name).await?;
+                    }
+                }
+                return Err(e);
+            }
             Ok(job.id)
         })
     }
@@ -143,6 +151,9 @@ impl JobQueue for CloudflareQueue {
             Ok(true)
         })
     }
+    fn unlock<'a>(&'a self, key: &'a str, until: f64) -> BoxFuture<'a, fyrqo::Result<()>> {
+        self.store.unlock(key, until)
+    }
     fn lock<'a>(&'a self, key: &'a str, now: f64, until: f64) -> BoxFuture<'a, fyrqo::Result<bool>> {
         self.store.lock(key, now, until)
     }
@@ -181,7 +192,10 @@ pub async fn queue(
             continue;
         };
         job.attempts = u64::from(message.attempts());
-        queue.in_flight.borrow_mut().insert(job.id.clone(), (message, job.key.clone()));
+        queue
+            .in_flight
+            .borrow_mut()
+            .insert(job.id.clone(), (message, job.key.as_deref().map(|k| scoped_key(&job.name, k))));
         runs.push(jobs.run(job, &platform));
     }
     futures_util::future::join_all(runs).await;

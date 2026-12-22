@@ -172,7 +172,8 @@ export function select(
   value: unknown,
   forms: { [key: string]: string | undefined; other: string },
 ): string {
-  return forms[String(value)] ?? forms.other
+  const key = String(value)
+  return Object.hasOwn(forms, key) ? (forms[key] ?? forms.other) : forms.other
 }
 
 /** A link in the current locale, or in `target` (`<a hreflang>`): compiled for `href` and `action`. */
@@ -193,7 +194,14 @@ export interface SwapHooks {
 }
 
 if (browser && config) {
-  const hooks: SwapHooks = {
+  const hooks: SwapHooks & { path: (pathname: string) => string } = {
+    path: (path) => {
+      if (!links?.routing.startsWith('prefix')) return path
+      const [code, bare] = splitPrefix(links, path)
+      return (typeof __FYRQO_I18N_PATHS__ === 'undefined' || __FYRQO_I18N_PATHS__) && code
+        ? routeSpelling(links, bare, code, true)
+        : bare
+    },
     // The islands' catalog chunks of the next page load before anything changes on screen.
     prepare: (next) =>
       next.documentElement.lang === locale()

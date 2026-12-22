@@ -1,6 +1,7 @@
-import { cpSync } from 'node:fs'
+import { cpSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type AdapterContext, bundle } from '#adapters/utils'
+import { builtJobs } from '#jobs'
 import { HANDLER } from './handler.ts'
 
 /**
@@ -19,6 +20,39 @@ export function awsLambdaAdapter(): {
     async build(ctx) {
       const out = join(ctx.outDir, 'lambda')
       await bundle(ctx, HANDLER, out, 'index.mjs', 'node')
+      if (Object.keys(await builtJobs(ctx.serverEntry)).length) {
+        const path = join(out, 'jobs-schedule.json')
+        writeFileSync(
+          path,
+          JSON.stringify(
+            {
+              Parameters: { FunctionArn: { Type: 'String' }, SchedulerRoleArn: { Type: 'String' } },
+              Resources: {
+                QueueTick: {
+                  Type: 'AWS::Scheduler::Schedule',
+                  Properties: {
+                    ScheduleExpression: 'rate(1 minute)',
+                    FlexibleTimeWindow: { Mode: 'OFF' },
+                    Target: {
+                      Arn: { Ref: 'FunctionArn' },
+                      RoleArn: { Ref: 'SchedulerRoleArn' },
+                      Input: JSON.stringify({
+                        source: 'aws.events',
+                        'detail-type': 'Scheduled Event',
+                      }),
+                    },
+                  },
+                },
+              },
+            },
+            null,
+            2,
+          ),
+        )
+        ctx.log(
+          `aws lambda jobs: deploy ${path} with FunctionArn and SchedulerRoleArn to run retries and schedules`,
+        )
+      }
       cpSync(ctx.clientDir, join(out, 'client'), { recursive: true })
       ctx.log(
         `aws lambda: ${join(out, 'index.mjs')} (handler index.handler); static files: ${join(out, 'client')}`,

@@ -5,7 +5,7 @@
  */
 import { trust } from '#config/guards'
 import { batch, computed, createRoot, type Signal, signal, untrack } from '#core'
-import { FIELDS, isPlainObject, keyOf } from './shape.ts'
+import { FIELDS, isPlainObject, keyOf, putField } from './shape.ts'
 
 /** What reads all of an object's keys (or a collection's entries) depends on. */
 const ALL: unique symbol = Symbol('fyrqo.all')
@@ -86,9 +86,9 @@ const objects: ProxyHandler<object> = {
   set(target, key, value: unknown) {
     const raw = toRaw(value)
     const had = Object.hasOwn(target, key)
-    const old: unknown = Reflect.get(target, key)
+    const old: unknown = Object.hasOwn(target, key) ? Reflect.get(target, key) : undefined
     const length = Array.isArray(target) ? target.length : 0
-    Reflect.set(target, key, raw)
+    if (!putField(target, key, raw)) return false
     batch(() => {
       if (!had) trigger(target, ALL)
       if (!had || !Object.is(old, raw)) trigger(target, key)
@@ -223,7 +223,7 @@ function plain(value: unknown): unknown {
   if (value instanceof Set) return new Set([...value].map(plain))
   if (!isPlainObject(value)) return value
   const out: Record<PropertyKey, unknown> = {}
-  for (const key of Reflect.ownKeys(value)) out[key] = plain(value[key])
+  for (const key of Reflect.ownKeys(value)) putField(out, key, plain(value[key]))
   return out
 }
 
@@ -266,7 +266,7 @@ const same = (a: unknown, b: unknown): boolean => keyOf(a, 'id') === keyOf(b, 'i
 
 function write(target: object, value: unknown): void {
   const into = (key: PropertyKey, next: unknown): void => {
-    const old: unknown = Reflect.get(target, key)
+    const old: unknown = Object.hasOwn(target, key) ? Reflect.get(target, key) : undefined
     const raw = toRaw(old)
     if (Object.is(raw, next)) return
     const nested =
@@ -277,7 +277,8 @@ function write(target: object, value: unknown): void {
       same(raw, next) &&
       ((Array.isArray(raw) && Array.isArray(next)) || (isPlainObject(raw) && isPlainObject(next)))
     if (nested) write(old, next)
-    else Reflect.set(target, key, next)
+    else if (raws.has(target)) Reflect.set(target, key, next)
+    else putField(target, key, next)
   }
   if (Array.isArray(value)) {
     for (const [i, item] of value.entries()) into(String(i), item)

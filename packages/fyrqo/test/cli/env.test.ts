@@ -222,6 +222,7 @@ describe('public variables on the Rust runtime', () => {
 describe('the build flags in portable code', () => {
   // The guide: `import.meta.env.DEV` and `process.env.NODE_ENV` stay available everywhere.
   const files = {
+    'fyrqo.config.ts': 'export default {portable:true}',
     'src/routes/+page.tsx': `export function loader() {
   return { stage: process.env.NODE_ENV, dev: import.meta.env.DEV }
 }
@@ -261,6 +262,7 @@ export default function Home(props: { data: ReturnType<typeof loader> }) {
 
   test('any other read of them names the way that is portable', async () => {
     const page = (read: string): Record<string, string> => ({
+      'fyrqo.config.ts': files['fyrqo.config.ts'],
       'src/routes/+page.tsx': `export function loader() {\n  return { v: ${read} }\n}\nexport default function Home() {\n  return <p />\n}\n`,
     })
     const problem = async (read: string): Promise<string> =>
@@ -578,4 +580,17 @@ process.stdout.write(await response.text())`,
       set: { APP_ONLY: 'shell-2' },
     })
   })
+})
+
+test('mixed escapes in single-quoted and template literals are checked without executing the file', () => {
+  const list = [{ name: 'KEY', value: 'abc"def\\ghi\njk!' }]
+  const files = [
+    { file: 'a.js', text: "const a='abc\"def\\\\ghi\\njk\\x21'" },
+    { file: 'b.js', text: 'throw `abc\\u0022def\\\\ghi\\njk\\u{21}`' },
+    { file: 'c.js', text: 'unrelated abcdefghijk!' },
+  ]
+  expect(findSecrets(files, list)).toEqual([
+    { name: 'KEY', file: 'a.js' },
+    { name: 'KEY', file: 'b.js' },
+  ])
 })

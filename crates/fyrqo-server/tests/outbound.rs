@@ -464,6 +464,8 @@ async fn a_client_that_disconnects_aborts_the_handler_and_its_outbound_call() {
         .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(*reported.lock().unwrap(), Vec::<String>::new(), "a client that left is not the app's error");
+    assert_eq!(srv.server.inflight(), 0);
+    assert_eq!(up.server.inflight(), 0);
     srv.stop().await;
     up.stop().await;
 }
@@ -514,6 +516,8 @@ async fn a_client_that_leaves_during_a_timeout_race_is_not_the_apps_error() {
     // Past the timeout: had the race gone on, its 504 would be made now.
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(*reported.lock().unwrap(), Vec::<String>::new(), "a client that left is not the app's error");
+    assert_eq!(srv.server.inflight(), 0);
+    assert_eq!(up.server.inflight(), 0);
     srv.stop().await;
 }
 

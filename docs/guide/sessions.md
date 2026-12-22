@@ -122,7 +122,7 @@ cookie carries only the encrypted id:
 ```ts
 export default defineConfig({
   plugins: [sessions({ store: 'kv' })],
-  data: { kv: { driver: 'sqlite' } },
+  data: { kv: { driver: 'sqlite', path: 'state.db' } },
 })
 ```
 
@@ -131,8 +131,12 @@ export default defineConfig({
 - `regenerate()` and `destroy()` delete the old key themselves.
 - The key lives as long as the session can: it is written again with the cookie, at most the idle timeout ahead.
 
-Use a shared driver (`sqlite` on one server, `cloudflare-kv` on Workers) when more than one process serves the app.
+Use a shared driver (`sqlite` with a shared file path on one server, `cloudflare-kv` on Workers) when more than one process serves the app.
 Both runtimes read and write the same keys.
+
+For server-stored sessions, a write rechecks the original record before committing. If another
+request changed or removed it, the delayed request discards its update. Concurrent processes need
+a store with conditional writes or transaction isolation for a cross-worker guarantee.
 
 ### Your own session store
 
@@ -320,6 +324,11 @@ the one opaque account ID for the authenticated method. Reject conflicting heade
 
 ## Rate limits
 
+The built-in memory and SQLite drivers increment counters atomically. A custom `KvStore` can
+implement `increment(key, { ttl })`, returning the new count and setting the expiry in seconds
+when creating a counter. With only `get` and `set`, updates serialize within one worker. Use
+an atomic shared driver to enforce a common limit across workers.
+
 Limit requests by path with the [`rateLimit()` plugin](/docs/plugins#built-in-plugins) (`app.rateLimit` before), or
 in the route itself:
 
@@ -367,7 +376,8 @@ on each participating route. A route's own `ttl` wins. The plugin alone leaves a
 A client sends an `Idempotency-Key` header (a fresh random value per operation). Then:
 
 - **A repeat** with the same key and the same request gets the first answer again, without running the handler.
-  Set-Cookie headers are not replayed.
+  Replayed responses carry `Idempotency-Replayed: true` and omit `Set-Cookie`.
+  A thrown 4xx is raised again through error handling. A returned redirect keeps its status and location.
 - **While the first still runs,** a repeat gets a `409`.
 - **The same key with a changed fingerprint** gets a `422`. The fingerprint covers the visitor scope, method,
   host, path, query, body bytes, `Content-Type`, `Accept`, `Authorization`, configured version and API key
@@ -383,7 +393,8 @@ authenticate in a guard before replay. Declare custom credential headers or cook
 An address can be shared by several visitors. See the [IETF draft's security considerations](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-idempotency-key-header#section-5).
 
 **Concurrency and rollout.** A handler reserves a key before reading storage and releases the reservation even
-when the handler fails. A KV read followed by a write cannot guarantee exclusivity across processes. For critical
+when the handler fails. A pending storage marker expires after the shorter of the route TTL and
+300 seconds. The in-process reservation lasts until the operation ends. A KV read followed by a write cannot guarantee exclusivity across processes. For critical
 writes use a transaction with a unique operation key at the database, including when workers share a store.
 Persist the key and the operation together. A key saved before the fingerprint change can give `422` until it
 expires. Check the operation's status before issuing another key. A `205` replay has [no content](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.6).

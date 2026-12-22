@@ -1,7 +1,8 @@
-import { existsSync, type FSWatcher, realpathSync, rmSync, watch } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { type FSWatcher, rmSync, watch } from 'node:fs'
+import { isIP } from 'node:net'
+import { basename, dirname, join, resolve } from 'node:path'
 import { DevTransforms } from '#compiler'
-import { DEV_BATCH_MS, DEV_PATH_PREFIX, PROFILE_TOKEN_ENV } from '#config/defaults'
+import { DEV_BATCH_MS, DEV_PATH_PREFIX, PREVIEW_HOST, PROFILE_TOKEN_ENV } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
@@ -15,10 +16,18 @@ import {
   type ResolvedConfig,
 } from './config.ts'
 import { findCrates } from './crates.ts'
-import { buildMorph, type DevChange, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
+import { buildMorph, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
 import { DevModules } from './dev-modules.ts'
 import { DevPackages } from './dev-packages.ts'
 import { DevStack, STACK_PATH } from './dev-stack.ts'
+import {
+  changeKind,
+  DevConfig,
+  inputWatches,
+  inside,
+  type Schedule,
+  watchSources,
+} from './dev-watch.ts'
 import { bindingsFor } from './env.ts'
 import { developmentDrafts } from './i18n/background.ts'
 import { ImagePipeline } from './images/index.ts'
@@ -35,63 +44,7 @@ type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
   stop?(): Promise<void>
 }
 
-/**
- * Whether a change the watcher of `dir` reports is the app's. A file in `workDir` is Fyrqo's own:
- * each build writes there, so when the folder is inside a watched one (`workDir: 'src/generated'`)
- * rebuilding for it would never end.
- */
-export function isAppChange(workDir: string, dir: string, file: string | null): boolean {
-  if (!file) return true
-  const inWork = relative(workDir, join(dir, file))
-  return inWork.startsWith('..') || isAbsolute(inWork)
-}
-
-const inside = (root: string, file: string): boolean => {
-  const rel = relative(root, file)
-  return rel === '' || !(rel.startsWith('..') || isAbsolute(rel))
-}
-
-/**
- * The files a build read that the dev server's folder watchers do not cover, by folder: a linked package
- * (`file:`, `link:`, a workspace), content imported from outside `src/`. Installed packages are left out:
- * they change only with an install.
- */
-export function inputWatches(
-  inputs: readonly string[],
-  roots: readonly string[],
-): Map<string, Set<string>> {
-  const real = (f: string): string | null => {
-    try {
-      return realpathSync(f)
-    } catch {
-      return null
-    }
-  }
-  const covered = roots.flatMap((r) => real(r) ?? [])
-  const out = new Map<string, Set<string>>()
-  for (const input of inputs) {
-    const file = real(input)
-    if (!file || file.split(sep).includes('node_modules')) continue
-    if (covered.some((r) => inside(r, file))) continue
-    const dir = dirname(file)
-    const names = out.get(dir) ?? new Set<string>()
-    names.add(basename(file))
-    out.set(dir, names)
-  }
-  return out
-}
-
-/**
- * What open pages do after a rebuild for `files`: swap the stylesheets when only CSS changed, otherwise
- * update the page in place (islands whose code is the same keep their state). A config change reloads.
- */
-export function changeKind(files: readonly (string | null)[], startFile?: string): DevChange {
-  if (files.some((f) => f !== null && /(^|[\\/])fyrqo\.config\.[jt]s$/.test(f))) return 'reload'
-  // A service's start file is its config.
-  if (startFile !== undefined && files.includes(startFile)) return 'reload'
-  if (files.length > 0 && files.every((f) => f?.endsWith('.css'))) return 'css'
-  return 'update'
-}
+export { changeKind, inputWatches, isAppChange } from './dev-watch.ts'
 
 /** What a dev app's requests need of the server they came through: upgrades and per-request timeouts. */
 export interface DevSocketServer {
@@ -123,6 +76,7 @@ export interface DevApp {
 export interface DevAppOptions {
   root: string
   overrides: ConfigOverrides
+  initial?: ResolvedConfig
   generate?: ReturnType<typeof typeGenerators>
   /** A service of `services`: its config instead of the app's. */
   service?: string
@@ -130,73 +84,6 @@ export interface DevAppOptions {
   label?: string
   /** After each good rebuild (the routes may have changed). */
   onBuilt?: () => void
-}
-
-type Schedule = (file: string | null) => void
-
-/** Watch the nearest existing parent too. Replacing a directory can leave a watcher on its old inode. */
-function watchRoot(dir: string, workDir: string, schedule: Schedule): () => void {
-  let parent: FSWatcher | undefined
-  let contents: FSWatcher | undefined
-  let closed = false
-  function connect() {
-    parent?.close()
-    contents?.close()
-    let target = dir
-    while (!existsSync(dirname(target)) && target !== dirname(target)) target = dirname(target)
-    try {
-      parent = watch(dirname(target), (_event, file) => {
-        if (closed || file !== basename(target)) return
-        connect()
-        schedule(null)
-      })
-    } catch {
-      // An ancestor may be inaccessible even though the source itself is readable.
-    }
-    try {
-      contents = watch(dir, { recursive: true }, (_event, file) => {
-        if (!closed && isAppChange(workDir, dir, file)) schedule(file ? join(dir, file) : null)
-      })
-    } catch {
-      // The parent watcher will reconnect when the directory appears.
-    }
-  }
-  connect()
-  return () => {
-    closed = true
-    parent?.close()
-    contents?.close()
-  }
-}
-
-/** A config reload can move the roots, including the service's Rust workspace. */
-function watchSources(
-  config: ResolvedConfig,
-  schedule: Schedule,
-  rustChanged: () => void,
-): () => void {
-  const watchers: FSWatcher[] = []
-  const roots = new Set([config.srcDir, config.publicDir])
-  if (config.i18n && !inside(config.srcDir, config.i18n.dir)) roots.add(config.i18n.dir)
-  const closeRoots = [...roots].map((dir) => watchRoot(dir, config.workDir, schedule))
-  for (const c of findCrates(config.root, config.backend.crate)) {
-    try {
-      watchers.push(
-        watch(c.dir, { recursive: true }, (_event, file) => {
-          if (file && /(\.rs|Cargo\.toml)$/.test(file) && !file.startsWith('target')) {
-            rustChanged()
-            schedule(join(c.dir, file))
-          }
-        }),
-      )
-    } catch {
-      // Not watchable: changes need a restart.
-    }
-  }
-  return () => {
-    for (const close of closeRoots) close()
-    for (const watcher of watchers) watcher.close()
-  }
 }
 
 /**
@@ -207,8 +94,8 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const { root, overrides } = options
   const generate = options.generate ?? typeGenerators()
   const say = options.label ? `${options.label}: ` : ''
-  const load = (): Promise<ResolvedConfig> => loadConfig(root, 'dev', overrides, options.service)
-  let config: ResolvedConfig = await load()
+  const settings = new DevConfig(root, overrides, options.service)
+  let config = await settings.read(options.initial)
   let assets = publicFiles(config, bunFiles)
   const translations = developmentDrafts((message) => console.warn(say + message))
   let bindings = bindingsFor(config.env, process.env)
@@ -366,7 +253,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
             inside(config.srcDir, file) &&
             /\.[cm]?[jt]sx?$/.test(file) &&
             !generatorInput(file) &&
-            changeKind([file], config.service?.entry) !== 'reload'
+            changeKind([file], config.service?.entry, settings.files) !== 'reload'
           )
             changed.delete(file)
         }
@@ -524,7 +411,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       // Channels can upgrade to WebSocket in dev too.
       const response = await handler(request, {
         ...servicePlatform(),
-        upgradeWebSocket: bunUpgrader(srv),
+        upgradeWebSocket: bunUpgrader(srv, request),
       })
       return isUpgraded(response) ? undefined : response
     },
@@ -559,9 +446,10 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       config.workDir,
     ])
     // Watch the parent even when an input is temporarily absent during a save.
-    for (const input of config.types?.inputs ?? []) {
+    for (const input of [...settings.files, ...(config.types?.inputs ?? [])]) {
       const file = resolve(root, input)
       const dir = dirname(file)
+      if (dir === root && /^fyrqo\.config\.[jt]s$/.test(basename(file))) continue
       if (inside(config.srcDir, file) || inside(config.publicDir, file)) continue
       const names = wanted.get(dir) ?? new Set<string>()
       names.add(basename(file))
@@ -597,10 +485,10 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     try {
       const files = [...changed]
       changed.clear()
-      let kind = changeKind(files, config.service?.entry)
+      let kind = changeKind(files, config.service?.entry, settings.files)
       if (kind === 'reload') {
         try {
-          const next = await load()
+          const next = await settings.read()
           if (stopped) return
           if (config.backend.crate !== next.backend.crate) rustDirty = true
           translations.cancel()
@@ -609,6 +497,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           closeSources()
           closeSources = watchSources(config, schedule, markRust)
         } catch (e) {
+          watchInputs()
           // The config (or the start file) is broken: the last good one runs on until it is fixed.
           buildError = fail(e)
           app.publish(JSON.stringify({ type: 'error', message: buildError }))
@@ -716,19 +605,43 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
 /** The data of a dev server's WebSocket: a page's live updates (`reload`, its topic) or a channel's socket. */
 export type DevSocket = { fyrqo?: unknown; reload?: string; error?: string } | undefined
 
+/** Restrict the development server to the selected interface and the app's declared hosts. */
+function devRequestAllowed(request: Request, app: DevApp, listenHost: string): boolean {
+  const raw = request.headers.get('host') ?? new URL(request.url).host
+  if (!raw || /[/@?#\s\\]/.test(raw) || !URL.canParse(`http://${raw}`)) return false
+  const host = new URL(`http://${raw}`).hostname.toLowerCase()
+  if (
+    host !== 'localhost' &&
+    !isIP(host.replace(/^\[|\]$/g, '')) &&
+    host !== listenHost.toLowerCase() &&
+    !app.hosts.some((name) => name.toLowerCase() === host)
+  )
+    return false
+  const path = new URL(request.url).pathname
+  if (!path.startsWith(DEV_PATH_PREFIX) && path !== RELOAD_PATH && path !== MORPH_PATH) return true
+  const origin = request.headers.get('origin')
+  return origin === null
+    ? request.headers.get('sec-fetch-site') !== 'cross-site'
+    : origin === new URL(request.url).origin
+}
+
 /** Serves dev apps on one port: `pick` chooses the app of each request (and the request it gets). */
 export function serveDev(
   pick: (request: Request) => { app: DevApp; request: Request } | undefined,
   port: number,
-  options: { strict: boolean; attempts: number },
+  options: { strict: boolean; attempts: number; host?: string | undefined },
 ): { server: ReturnType<typeof Bun.serve<DevSocket>>; port: number; moved: boolean } {
   return listen(
     (p) =>
       Bun.serve<DevSocket>({
         port: p,
+        hostname: options.host ?? PREVIEW_HOST,
         async fetch(request, srv) {
           const to = pick(request)
           if (!to) return new Response('Not found', { status: 404 })
+          if (!devRequestAllowed(to.request, to.app, options.host ?? PREVIEW_HOST))
+            return new Response('Forbidden', { status: 403 })
+          srv.timeout(request, 0)
           // The server upgrades and times out the request it was given, whatever the app was handed.
           return to.app.fetch(to.request, {
             remoteAddress: srv.requestIP(request)?.address,
@@ -773,7 +686,12 @@ export async function dev(
   strict = false,
   overrides: ConfigOverrides = {},
   service?: string,
-  selection?: { names: readonly string[]; parallel: number; config?: ResolvedConfig },
+  selection?: {
+    host?: string | undefined
+    names: readonly string[]
+    parallel: number
+    config?: ResolvedConfig
+  },
 ): Promise<void> {
   const config = selection?.config ?? (await loadConfig(root, 'dev', overrides, service))
   if (!service && Object.keys(config.services).length > 0)
@@ -784,10 +702,11 @@ export async function dev(
       overrides,
       selection,
     )
-  const app = await devApp({ root, overrides, ...(service ? { service } : {}) })
+  const app = await devApp({ root, overrides, initial: config, ...(service ? { service } : {}) })
   stopOnSignals([app])
   const wanted = port ?? config.service?.port ?? app.port
   const listening = serveDev((request) => ({ app, request }), wanted, {
+    host: selection?.host,
     strict,
     attempts: app.portAttempts,
   })

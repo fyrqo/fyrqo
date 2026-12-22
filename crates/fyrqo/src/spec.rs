@@ -342,6 +342,9 @@ pub struct ClientManifest {
     /// Client router chunk, when `navigation` is `client`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub router: Option<String>,
+    /// When `sharedPreloadBytes` is enabled, entry URL → shared static JavaScript URL → raw bytes. Only roots rendered in this document count.
+    #[serde(rename = "sharedImports", default, skip_serializing_if = "Option::is_none")]
+    pub shared_imports: Option<IndexMap<String, IndexMap<String, u64>>>,
     /// Changes whenever client code changes; the router reloads fully across builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
@@ -810,6 +813,9 @@ pub struct IslandOptions {
     /// A `modulepreload` in `<head>` for each `client:load` island. Default `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preload: Option<bool>,
+    /// Extra raw bytes per document to preload shared static imports of load-time islands and the active router. Requires `preload`. Disabled by default.
+    #[serde(rename = "sharedPreloadBytes", default, skip_serializing_if = "Option::is_none")]
+    pub shared_preload_bytes: Option<u64>,
 }
 
 /// `memory` (default: per process, lost on restart), `database` (a table in `ctx.db`, shared by every instance), or `cloudflare-queues` (the Worker's queue binding).

@@ -1,5 +1,11 @@
 /** Build the same document, script inventory and styles for static, buffered and streamed rendering. */
-import { ISLAND_PRELOAD, LANG, SPECULATION_EAGERNESS, VIEWPORT } from '#config/defaults'
+import {
+  ISLAND_PRELOAD,
+  ISLAND_SHARED_PRELOAD_BYTES,
+  LANG,
+  SPECULATION_EAGERNESS,
+  VIEWPORT,
+} from '#config/defaults'
 import { type HeaderRule, inlineScripts, policyKey, withNonce } from '#config/headers'
 import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
@@ -45,6 +51,33 @@ function resourceLink(
 ): string {
   const integrity = sri?.[href]
   return tag('link', integrity ? { rel, href, integrity } : { rel, href })
+}
+
+// The second distinct load-time owner makes a shared chunk eligible. An entry repeated
+// on the page counts once, and a disabled router or deferred island cannot promote a file.
+function appendShared(
+  preload: Set<string>,
+  router: string | undefined,
+  shared: NonNullable<ClientManifest['sharedImports']>,
+  remaining: number,
+): void {
+  const seen = new Set<string>()
+  const roots = [...preload]
+  if (router && !preload.has(router)) roots.push(router)
+  for (const root of roots) {
+    const imports = shared[root]
+    if (!imports) continue
+    for (const [file, bytes] of Object.entries(imports)) {
+      if (file === router || preload.has(file) || bytes > remaining) continue
+      if (!seen.has(file)) {
+        seen.add(file)
+        continue
+      }
+      preload.add(file)
+      remaining -= bytes
+      if (remaining === 0) return
+    }
+  }
 }
 
 function sheetLink(sheet: RouteCss['css'], sri: ClientManifest['integrity']): string {
@@ -213,6 +246,9 @@ function documentStart(
     // The island's catalog chunk loads with it (`fyrqo/i18n`).
     if (i.catalog) preload.add(i.catalog)
   }
+  const budget = o.islands?.sharedPreloadBytes ?? ISLAND_SHARED_PRELOAD_BYTES
+  if (preload && budget > 0 && app.manifest.sharedImports)
+    appendShared(preload, nav ? app.manifest.router : undefined, app.manifest.sharedImports, budget)
   if (preload) for (const href of preload) h += resourceLink('modulepreload', href, sri)
   if (nav && app.manifest.router) {
     const { mode: _mode, ...settings } = nav

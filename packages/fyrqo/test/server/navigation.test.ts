@@ -76,3 +76,32 @@ describe('navigation modes in the document', () => {
     )
   })
 })
+
+test('only a navigation POST hands an external redirect to the browser, preserving cookies', async () => {
+  const handler = createHandler({
+    manifest,
+    routes: [
+      {
+        id: '/',
+        pattern: '/',
+        layouts: [],
+        endpoint: {
+          POST: () =>
+            new Response(null, {
+              status: 303,
+              headers: { location: 'https://pay.example/order', 'set-cookie': 'cart=ok' },
+            }),
+        },
+      },
+    ],
+  })
+  for (const nav of ['0', '1']) {
+    const res = await handler(
+      new Request('https://app.example/', { method: 'POST', headers: { 'x-fyrqo-nav': nav } }),
+    )
+    expect(res.status).toBe(nav === '1' ? 204 : 303)
+    expect(res.headers.get('location')).toBe('https://pay.example/order')
+    expect(res.headers.get('x-fyrqo-nav')).toBe(nav === '1' ? 'redirect' : null)
+    expect(res.headers.get('set-cookie')).toContain('cart=ok')
+  }
+})

@@ -18,7 +18,7 @@ const server = {
   'src/routes/api/lookup/+server.ts': `import {json} from 'fyrqo/server'
 export async function GET(ctx) {return json({value:await ctx.kvs.lookup.get('example')})}`,
 }
-const config = `export default {data:{kvs:{lookup:{driver:{rust:'local_data::store'}}, other:{driver:'memory'}}}}`
+const config = `export default {portable:true,data:{kvs:{lookup:{driver:{rust:'local_data::store'}}, other:{driver:'memory'}}}}`
 const custom = {
   'fyrqo.config.ts': config,
   ...server,

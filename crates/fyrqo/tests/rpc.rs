@@ -55,7 +55,9 @@ fn frame(data: &[u8]) -> Vec<u8> {
 fn typed_connect_round_trips_and_skips_unknown_fields() {
     block_on(async {
         let Example { descriptor, mut packed, unpacked, value, .. } = example();
-        packed.extend_from_slice(&[88, 1, 98, 1, 0, 105, 0, 0, 0, 0, 0, 0, 0, 0, 117, 0, 0, 0, 0]);
+        packed.extend_from_slice(&[
+            34, 0, 91, 99, 8, 1, 100, 92, 88, 1, 98, 1, 0, 105, 0, 0, 0, 0, 0, 0, 0, 0, 117, 0, 0, 0, 0,
+        ]);
         let ctx = request(packed, "application/proto");
         let answer = descriptor
             .handle(&ctx, |msg: Message| async {
@@ -65,6 +67,16 @@ fn typed_connect_round_trips_and_skips_unknown_fields() {
             .await;
         assert_eq!(answer.status(), 200);
         assert_eq!(answer.into_body().bytes(None).await.unwrap(), unpacked);
+        let mut without_scores = serde_json::to_value(&value).unwrap();
+        without_scores.as_object_mut().unwrap().remove("scores");
+        let omitted = request(serde_json::to_vec(&without_scores).unwrap(), "application/json");
+        let answer = descriptor
+            .handle(&omitted, |msg: Message| async move {
+                assert!(msg.scores.is_empty());
+                Ok(msg)
+            })
+            .await;
+        assert_eq!(answer.status(), 200);
         let bytes = serde_json::to_vec(&value).unwrap();
         let ctx = request(bytes.clone(), "application/json; charset=utf-8");
         let answer = descriptor.handle(&ctx, |msg: Message| async move { Ok(msg) }).await;

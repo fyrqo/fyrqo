@@ -8,16 +8,26 @@ export const HANDLER = `import { handler as app } from __SERVER_ENTRY__
 const TEXT = /^(text\\/|application\\/(json|xml|javascript|rss\\+xml|manifest\\+json)|image\\/svg)/
 
 export async function handler(event, context) {
+  if(!event.requestContext && event.source==='aws.events' && event['detail-type']==='Scheduled Event'){
+    await app.jobs?.scheduled(Date.now(),{event,context})
+    return
+  }
   const http = event.requestContext?.http ?? {}
   const host = event.headers?.host ?? event.requestContext?.domainName ?? 'localhost'
-  const url = 'https://' + host + (event.rawPath ?? '/') + (event.rawQueryString ? '?' + event.rawQueryString : '')
+  const stage = event.requestContext?.stage
+  let path = event.rawPath ?? '/'
+  if (stage && stage !== '$default') {
+    const prefix = '/' + stage
+    if (path === prefix || path.startsWith(prefix + '/')) path = path.slice(prefix.length) || '/'
+  }
+  const url = 'https://' + host + path + (event.rawQueryString ? '?' + event.rawQueryString : '')
   const headers = new Headers(event.headers ?? {})
   if (event.cookies?.length) headers.set('cookie', event.cookies.join('; '))
   const method = http.method ?? 'GET'
   const body = event.body == null || method === 'GET' || method === 'HEAD'
     ? undefined
     : event.isBase64Encoded ? Buffer.from(event.body, 'base64') : event.body
-  const response = await app(new Request(url, { method, headers, body }), { event, context })
+  const response = await app(new Request(url, { method, headers, body }), { event, context, clientAddress: http.sourceIp })
   const outHeaders = {}
   response.headers.forEach((v, k) => { if (k !== 'set-cookie') outHeaders[k] = v })
   const type = response.headers.get('content-type') ?? ''

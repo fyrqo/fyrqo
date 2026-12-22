@@ -50,13 +50,22 @@ const union = (types: string[]): string => {
   return unique.includes('unknown') ? 'unknown' : unique.length ? unique.join(' | ') : 'never'
 }
 
+export function pointerName(name: string): string {
+  try {
+    return decodeURIComponent(name).replaceAll('~1', '/').replaceAll('~0', '~')
+  } catch {
+    return name
+  }
+}
+
 /** What a local JSON Pointer (`#/components/parameters/Id`) points at in `doc`. */
 export function pointer(doc: Json, ref: string): unknown {
   if (!ref.startsWith('#')) return undefined
   let at: unknown = doc
   for (const raw of ref.slice(1).split('/').slice(1)) {
-    const part = decodeURIComponent(raw).replaceAll('~1', '/').replaceAll('~0', '~')
-    at = Array.isArray(at) ? at[Number(part)] : record(at)?.[part]
+    const part = pointerName(raw)
+    if (!at || typeof at !== 'object' || !Object.hasOwn(at, part)) return undefined
+    at = Reflect.get(at, part)
     if (at === undefined) return undefined
   }
   return at
@@ -106,7 +115,7 @@ export function toTs(s: unknown, indent: string, ctx: TsContext): string {
 function refTs(ref: string, indent: string, ctx: TsContext): string {
   const name = ref.startsWith(SCHEMAS) ? ref.slice(SCHEMAS.length) : undefined
   // A named schema is declared once and referred to by name, so recursion is fine.
-  if (name !== undefined && !name.includes('/')) return ctx.named(decodeURIComponent(name))
+  if (name !== undefined && !name.includes('/')) return ctx.named(pointerName(name))
   if (ctx.open.has(ref)) return 'unknown'
   const target = pointer(ctx.doc, ref)
   // Another file's schema: not read (the document is meant to be bundled).

@@ -165,6 +165,12 @@ against the actual route. Restart checks the stored route against the operator a
 A single proxy process is a single point of failure. Availability across host failures needs
 redundant infrastructure and a shared ownership authority.
 
+During proxy shutdown the listener stops accepting connections and established connections
+have up to `drainTimeout` to finish. At the deadline the proxy closes remaining sockets.
+Use a supervisor to keep the proxy alive across backend changes. A second process refuses
+to replace a live control socket. On restart it can reclaim a refused socket only if the file
+still identifies the same socket.
+
 ## Application handoff
 
 Set `deploy.peers: true` for direct notifications to both instances. The operator exposes private

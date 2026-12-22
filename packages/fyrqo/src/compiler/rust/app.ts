@@ -20,7 +20,7 @@ import { type BoundaryFile, type RouteFile, scanRoutes } from '#router/scan'
 import type { RouteRuleSet, RulesByPath } from '#spec'
 import { codecsLine, codecWarnings, hooksCodecs, type RustCodec } from './codecs.ts'
 import { driverLines, nativeHooks, type RustDriver } from './drivers.ts'
-import { rustStr } from './emit.ts'
+import { type Node, namesIn, rustStr } from './emit.ts'
 import {
   crateHookPath,
   declRust,
@@ -104,6 +104,26 @@ function resolveFile(from: string, spec: string): string | undefined {
   return undefined
 }
 
+/** An endpoint inherits layout guards and hooks, but never executes a layout's loader, head or component. */
+function retainLayoutHooks(m: ModuleScan): boolean {
+  const used = new Set<string>()
+  for (const name of ['guard', 'before', 'after']) {
+    const local = m.exports.get(name)
+    if (local) used.add(local)
+  }
+  if (!used.size) return false
+  // Iteration also visits dependencies added while traversing each declaration.
+  for (const name of used) {
+    const decl = m.locals.get(name)
+    if (decl) namesIn(decl.node, used)
+  }
+  for (const name of m.locals.keys()) if (!used.has(name)) m.locals.delete(name)
+  m.imports = m.imports.filter(({ node }) =>
+    node.specifiers.some((specifier: Node) => used.has(specifier.local.name)),
+  )
+  return true
+}
+
 export async function compileRustApp(options: RustAppOptions): Promise<RustApp> {
   const drivers = options.drivers ?? []
   const registration = driverLines(drivers, options.crates ?? [])
@@ -116,11 +136,12 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   // A layout referenced only for an endpoint's rules contributes metadata. Its component,
   // browser imports and island code must never enter the native translation graph.
   const metadata = new Map<string, ModuleScan>()
+  const hookLayouts = new Set<string>()
   const modules = new Map<string, ModuleScan>()
   const id = (file: string): string => relative(options.root, file).split('\\').join('/')
   const imports = new Map<ModuleScan, Map<string, ModuleScan>>()
   const resolveModule = (from: ModuleScan, spec: string) => imports.get(from)?.get(spec)
-  const load = (file: string): ModuleScan => {
+  const load = (file: string, hooksOnly = false): ModuleScan => {
     let m = modules.get(file)
     if (m) return m
     const raw = readFileSync(file, 'utf8')
@@ -131,6 +152,13 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       options.transform ? options.transform(file, source) : source,
       moduleKind(file, { hooks: hooksFile, channels: channelDir, jobs: jobDir }),
     )
+    if (hooksOnly) {
+      if (!retainLayoutHooks(m)) {
+        metadata.set(file, m)
+        return m
+      }
+      hookLayouts.add(file)
+    }
     modules.set(file, m)
     const linked = new Map<string, ModuleScan>()
     imports.set(m, linked)
@@ -150,10 +178,12 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     if (r.endpoint) load(r.endpoint)
     for (const l of r.layouts) load(l)
     if (r.loading) load(r.loading)
-    for (const b of [r.error, r.notFound]) if (b) [b.file, ...b.layouts].forEach(load)
+    for (const b of [r.error, r.notFound])
+      if (b) for (const file of [b.file, ...b.layouts]) load(file)
   }
   for (const f of scan.fallbacks)
-    for (const b of [f.error, f.notFound]) if (b) [b.file, ...b.layouts].forEach(load)
+    for (const b of [f.error, f.notFound])
+      if (b) for (const file of [b.file, ...b.layouts]) load(file)
   if (existsSync(hooksFile)) load(hooksFile)
   // Realtime channels: src/channels/<name>.ts.
   const channelFiles = conventionFiles(channelDir)
@@ -161,6 +191,9 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   // Jobs: src/jobs/<name>.ts.
   const jobFiles = conventionFiles(jobDir)
   for (const f of jobFiles) load(f)
+  // Visit these last so a layout also used by a page or error boundary is always compiled in full.
+  for (const r of scan.routes)
+    for (const file of r.ruleLayouts ?? []) if (!metadata.has(file)) load(file, true)
 
   const clientOnlyIslands: string[] = []
   const rustExports = options.crates
@@ -283,7 +316,10 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   }
   const layout = (file: string): string => {
     const m = mod(file)
-    return `std::sync::Arc::new(fyrqo::LayoutModule { render: ${renderOf(m)}, load: ${loadOf(m, 'loader')}, head: ${headOf(m)}, guard: ${loadOf(m, 'guard')}, before: vec![${hooksOf(m, 'before').join(', ')}], after: vec![${hooksOf(m, 'after').join(', ')}] })`
+    const view = hookLayouts.has(file)
+      ? 'render: std::sync::Arc::new(|_, _| Box::pin(async { Err(fyrqo::other("Endpoint layouts cannot render")) })), load: None, head: None'
+      : `render: ${renderOf(m)}, load: ${loadOf(m, 'loader')}, head: ${headOf(m)}`
+    return `std::sync::Arc::new(fyrqo::LayoutModule { ${view}, guard: ${loadOf(m, 'guard')}, before: vec![${hooksOf(m, 'before').join(', ')}], after: vec![${hooksOf(m, 'after').join(', ')}] })`
   }
   const boundary = (b: BoundaryFile): string =>
     `std::sync::Arc::new(fyrqo::Boundary { page: ${page(b.file)}, layouts: vec![${b.layouts.map(layout).join(', ')}] })`
@@ -354,7 +390,8 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     ]
     if (r.page) lines.push(`r.page = Some(${page(r.page)});`)
     if (r.endpoint) lines.push(`r.endpoint = Some(${endpoint(r.endpoint)});`)
-    lines.push(`r.layouts = vec![${r.layouts.map(layout).join(', ')}];`)
+    const layouts = r.ruleLayouts?.filter((file) => modules.has(file)) ?? r.layouts
+    lines.push(`r.layouts = vec![${layouts.map(layout).join(', ')}];`)
     if (r.loading) lines.push(`r.loading = Some(${renderOf(mod(r.loading))});`)
     if (r.error) lines.push(`r.error = Some(${boundary(r.error)});`)
     if (r.notFound) lines.push(`r.not_found = Some(${boundary(r.notFound)});`)

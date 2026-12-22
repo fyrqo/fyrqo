@@ -3,7 +3,7 @@
  * schedules once across instances, and stops gracefully), and the calls hosts with their own scheduler or no long
  * life make instead (`tick` for a host's cron, `drain` in the background of a request).
  */
-import { JOBS_LOCK_TTL, JOBS_POLL } from '#config/defaults'
+import { JOBS_CRON_CATCHUP, JOBS_LOCK_TTL, JOBS_POLL } from '#config/defaults'
 import type { JobRecord } from '#spec'
 import { type Cron, nextRun, type OffsetAt, parseCron, utc } from './cron.ts'
 import type { JobsRuntime, RunResult } from './runtime.ts'
@@ -40,22 +40,35 @@ export async function enqueueTick(
   tick: number,
   now: number,
 ): Promise<boolean> {
-  if (!(await rt.queue.lock(`${name}@${tick}`, now, tick + JOBS_LOCK_TTL))) return false
+  const key = `${name}@${tick}`
+  const until = tick + JOBS_LOCK_TTL
+  if (!(await rt.queue.lock(key, now, until))) return false
   const job: JobRecord = { id: crypto.randomUUID(), name, attempts: 0, runAt: tick, createdAt: now }
-  await rt.queue.push(job)
+  try {
+    await rt.queue.push(job)
+  } catch (e) {
+    await rt.queue.unlock?.(key, until)
+    throw e
+  }
   rt.log({ event: 'queued', name, id: job.id, attempt: 0, runAt: tick })
   return true
 }
 
 const MINUTE = 60_000
 
-/** A host's cron fired at `time`: queues each scheduled job whose schedule has this minute. Returns how many. */
+/** A host's cron fired at `time`: recovers the latest due tick within the bounded lookback. Returns how many. */
 export async function tick(rt: JobsRuntime, time: number): Promise<number> {
   const minute = Math.floor(time / MINUTE) * MINUTE
   let queued = 0
-  for (const s of schedules(rt))
-    if (nextRun(s.cron, minute - MINUTE, s.offsetAt) === minute)
-      if (await enqueueTick(rt, s.name, minute, time)) queued++
+  for (const s of schedules(rt)) {
+    const due = nextRun(s.cron, minute - JOBS_CRON_CATCHUP * MINUTE, s.offsetAt)
+    if (
+      due !== undefined &&
+      due <= minute &&
+      (await enqueueTick(rt, s.name, latestDue(s, due, minute), time))
+    )
+      queued++
+  }
   return queued
 }
 
@@ -154,8 +167,8 @@ export function startRunner(
     for (const s of scheduled) {
       const due = next.get(s.name)
       if (due === undefined || due > now) continue
-      next.set(s.name, nextRun(s.cron, now, s.offsetAt))
       await enqueueTick(rt, s.name, latestDue(s, due, now), now)
+      next.set(s.name, nextRun(s.cron, now, s.offsetAt))
     }
   }
 
@@ -175,7 +188,8 @@ export function startRunner(
     if (stopping) return
     const now = Date.now()
     let wait = poll
-    for (const t of next.values()) if (t !== undefined) wait = Math.min(wait, t - now)
+    if (!lastError)
+      for (const t of next.values()) if (t !== undefined) wait = Math.min(wait, t - now)
     clearTimeout(timer)
     timer = setTimeout(() => void cycle(), Math.max(0, wait))
   }

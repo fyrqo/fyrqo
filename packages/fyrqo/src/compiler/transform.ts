@@ -8,6 +8,7 @@ import type {
   Program,
 } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
+import { booleanText } from '#config/text'
 import { type AnyNode, isNode, jsxAttrName, jsxName, type Spanned, unwrapTs } from './ast.ts'
 import { DEV_SIGNALS, devSignals } from './dev-signals.ts'
 import { SourceEdits } from './edits.ts'
@@ -24,7 +25,7 @@ import {
   VOID_ELEMENTS,
 } from './html.ts'
 import { type ExtractedMessage, type LocalizeOptions, localize } from './i18n.ts'
-import { findIslands } from './islands.ts'
+import { findIslands, nameDefault } from './islands.ts'
 import { inlineHref, type RouteFileId, type RouteIdIssue, routeIdIssues } from './routes.ts'
 import { stripServerExports } from './server-exports.ts'
 
@@ -231,7 +232,10 @@ class Transformer {
   /** A child as a standalone JS value: text as a string, dynamic expressions as functions. */
   childValue(part: ChildPart): string {
     if (part.kind === 'text') return JSON.stringify(decodeEntities(part.text ?? ''))
-    if (part.kind === 'expr' && part.node.type === 'JSXExpressionContainer') {
+    if (
+      part.kind === 'expr' &&
+      (part.node.type === 'JSXExpressionContainer' || part.node.type === 'JSXSpreadChild')
+    ) {
       const expr = part.node.expression
       const code = this.code(expr)
       return isDynamic(expr) && !isJsx(unwrapTs(expr)) ? thunk(code) : code
@@ -317,13 +321,28 @@ class Transformer {
       let html = `<${tag}`
       // A <select>'s value picks one of its options: it is set once they are in (a dynamic list of them included).
       const own: string[] = tag === 'select' ? [] : ops
-      for (const attr of el.openingElement.attributes)
-        html += this.domAttr(attr, () => ref(path), own)
+      const attrs = el.openingElement.attributes
+      const kids = meaningfulChildren(el.children)
+      if (attrs.some((a) => a.type === 'JSXSpreadAttribute')) {
+        const props = this.componentProps(attrs, [])
+        own.push(
+          `${this.helper('spread')}(${ref(path)}, ${props}${kids.length || VOID_ELEMENTS.has(tag) ? ', true' : ''})`,
+        )
+      } else {
+        for (const attr of attrs) html += this.domAttr(attr, () => ref(path), own, tag)
+      }
       const selfClosing = el.openingElement.selfClosing || el.children.length === 0
       if (VOID_ELEMENTS.has(tag)) return `${html}>`
       html += '>'
       if (!selfClosing) {
-        const kids = meaningfulChildren(el.children)
+        if (RAW_TEXT_ELEMENTS.has(tag) && kids.some((k) => k.kind !== 'text')) {
+          const prop = tag === 'textarea' ? 'value' : 'textContent'
+          const parts = kids.map((k) => this.childValue(k)).join(', ')
+          own.push(
+            `${this.helper('prop')}(${ref(path)}, "${prop}", () => ${this.helper('text')}([${parts}]))`,
+          )
+          return `${html}</${tag}>`
+        }
         let index = 0
         let lastText = false
         const last = kids.length - 1
@@ -375,17 +394,20 @@ class Transformer {
     return `${tmpl}((${root}) => { ${[...decls, ...ops].join('; ')} })`
   }
 
-  domAttr(attr: JSXAttributeItem, el: () => string, ops: string[]): string {
-    if (attr.type === 'JSXSpreadAttribute') {
-      ops.push(`${this.helper('spread')}(${el()}, ${this.code(attr.argument)})`)
-      return ''
-    }
+  domAttr(attr: JSXAttributeItem, el: () => string, ops: string[], tag: string): string {
+    if (attr.type === 'JSXSpreadAttribute') return ''
     let name = jsxAttrName(attr)
     if (name.startsWith('client:')) return ''
     if (name === 'className') name = 'class'
     if (name === 'htmlFor') name = 'for'
     const value = attr.value as AnyNode | null
-    if (value === null) return ` ${name}`
+    if (value === null) return booleanText(name) ? ` ${name}="true"` : ` ${name}`
+    if (value.type === 'Literal' && name === 'value' && (tag === 'select' || tag === 'textarea')) {
+      ops.push(
+        `${this.helper('prop')}(${el()}, "value", ${JSON.stringify(decodeEntities(String(value.value)))})`,
+      )
+      return ''
+    }
     if (value.type === 'Literal')
       return ` ${name}="${escapeAttr(decodeEntities(String(value.value)))}"`
     const expr = value.type === 'JSXExpressionContainer' ? (value.expression as AnyNode) : value
@@ -393,7 +415,7 @@ class Transformer {
     const code = this.code(expr)
 
     if (name === 'ref') {
-      ops.push(`(${code})(${el()})`)
+      ops.push(`(${code})?.(${el()})`)
       return ''
     }
     if (/^on[A-Z:]/.test(name)) {
@@ -408,6 +430,7 @@ class Transformer {
     }
     const lit = name === 'style' || DOM_PROPERTIES.has(name) ? undefined : literalValue(expr)
     if (lit) {
+      if (typeof lit.value === 'boolean' && booleanText(name)) return ` ${name}="${lit.value}"`
       if (lit.value === false || lit.value === null) return ''
       if (lit.value === true) return ` ${name}`
       return ` ${name}="${escapeAttr(String(lit.value))}"`
@@ -422,6 +445,35 @@ class Transformer {
 
   // ---------------------------------------------------------------- ssr mode
 
+  /** A lazy body preserves the select's context even through nested components and optgroups. */
+  ssrTag(el: JSXElement, tag: string): string {
+    const attrs = el.openingElement.attributes.filter(
+      (a) => a.type === 'JSXSpreadAttribute' || !/^(?:ref$|client:|on[A-Z:])/.test(jsxAttrName(a)),
+    )
+    const args = [JSON.stringify(tag), this.componentProps(attrs, [])]
+    const kids = meaningfulChildren(el.children)
+    if (VOID_ELEMENTS.has(tag)) args.push('false')
+    else if (kids.length) {
+      const literal = tag === 'style' || tag === 'script'
+      const parts = kids.map((k) => {
+        if (k.kind === 'text')
+          return JSON.stringify(
+            literal
+              ? decodeEntities(k.text ?? '')
+              : escapeText(k.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'),
+          )
+        const helper = literal
+          ? 'raw'
+          : k.kind === 'element' || RAW_TEXT_ELEMENTS.has(tag)
+            ? 'esc'
+            : 'hole'
+        return `${this.helper(helper)}(${this.childValue(k)})`
+      })
+      args.push(`() => ${parts.join(' + ')}`)
+    }
+    return `${this.helper('ssrTag')}(${args.join(', ')})`
+  }
+
   ssrElement(node: JSXElement): string {
     const strings: string[] = ['']
     const values: string[] = []
@@ -435,20 +487,30 @@ class Transformer {
 
     const build = (el: JSXElement): void => {
       const tag = jsxName(el.openingElement.name)
+      if (
+        tag === 'option' ||
+        tag === 'style' ||
+        (tag === 'script' && meaningfulChildren(el.children).length > 0) ||
+        el.openingElement.attributes.some(
+          (a) =>
+            a.type === 'JSXSpreadAttribute' ||
+            ((tag === 'select' || tag === 'textarea') && jsxAttrName(a) === 'value'),
+        )
+      ) {
+        value(this.ssrTag(el, tag))
+        return
+      }
       push(`<${tag}`)
       let raw: string | undefined
       for (const attr of el.openingElement.attributes) {
-        if (attr.type === 'JSXSpreadAttribute') {
-          value(`${this.helper('ssrSpread')}(${this.code(attr.argument)})`)
-          continue
-        }
+        if (attr.type === 'JSXSpreadAttribute') continue
         let name = jsxAttrName(attr)
         if (name === 'ref' || name.startsWith('client:') || /^on[A-Z:]/.test(name)) continue
         if (name === 'className') name = 'class'
         if (name === 'htmlFor') name = 'for'
         const v = attr.value as AnyNode | null
         if (v === null) {
-          push(` ${name}`)
+          push(booleanText(name) ? ` ${name}="true"` : ` ${name}`)
           continue
         }
         if (v.type === 'Literal') {
@@ -466,7 +528,8 @@ class Transformer {
         }
         const lit = name === 'style' ? undefined : literalValue(expr)
         if (lit) {
-          if (lit.value === true) push(` ${name}`)
+          if (typeof lit.value === 'boolean' && booleanText(name)) push(` ${name}="${lit.value}"`)
+          else if (lit.value === true) push(` ${name}`)
           else if (lit.value !== false && lit.value !== null)
             push(` ${name}="${escapeAttr(String(lit.value))}"`)
           continue
@@ -495,6 +558,56 @@ class Transformer {
     if (values.length === 0) return `${this.helper('ssr')}([${JSON.stringify(strings[0])}])`
     return `${this.helper('ssr')}([${strings.map((s) => JSON.stringify(s)).join(',')}], ${values.join(', ')})`
   }
+}
+
+/** Reject structures that the HTML parser implicitly rewrites before hydration. */
+function validateJsx(root: JSXRoot, filename: string, source: string): void {
+  const fail = (node: Spanned, message: string): never => {
+    throw new CompileError(
+      `${filename}:${source.slice(0, node.start).split('\n').length}: ${message}`,
+    )
+  }
+  const check = (el: JSXElement): void => {
+    const tag = jsxName(el.openingElement.name)
+    if (
+      tag === 'script' &&
+      el.children.some(
+        (c) => c.type === 'JSXExpressionContainer' && c.expression.type !== 'JSXEmptyExpression',
+      ) &&
+      !el.openingElement.attributes.some(
+        (a) =>
+          a.type === 'JSXAttribute' &&
+          jsxAttrName(a) === 'type' &&
+          a.value?.type === 'Literal' &&
+          /^application\/(?:ld\+)?json$/i.test(String(a.value.value)),
+      )
+    )
+      fail(
+        el,
+        'Use a static JSON script type for dynamic script children. For trusted executable code use explicit innerHTML.',
+      )
+    for (const child of el.children) {
+      if (child.type !== 'JSXElement') continue
+      const name = jsxName(child.openingElement.name)
+      if (tag === 'table' && name === 'tr')
+        fail(child, 'Wrap <tr> in an explicit <tbody>, <thead> or <tfoot> inside <table>.')
+      if (
+        (tag === 'a' && name === 'a') ||
+        (tag === 'button' && name === 'button') ||
+        (tag === 'p' &&
+          /^(?:div|p|table|section|article|h[1-6]|ul|ol|form|header|footer|nav|main)$/.test(name))
+      )
+        fail(child, `Invalid HTML nesting, <${name}> cannot be a child of <${tag}>.`)
+    }
+  }
+  if (root.type === 'JSXElement') check(root)
+  walk(root, (n) => {
+    if (isJsx(n) && n.type === 'JSXElement') check(n)
+    if (n.type === 'AwaitExpression')
+      fail(n, 'Move await above the JSX and pass its result as a value.')
+    if (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') return false
+    return undefined
+  })
 }
 
 /** Compiles the JSX in a TS/TSX module. Non-JSX code is left untouched (types included). */
@@ -533,6 +646,13 @@ export function compile(input: string, filename: string, options: CompileOptions
   const issues = idIssues.length > 0 ? { routeIdIssues: idIssues } : {}
   const route = isRouteModule(filename)
   const page = route && clientOnly(program)
+  if (!page) {
+    const named = nameDefault(program, source)
+    if (named !== source) {
+      source = named
+      program = parse(filename, source)
+    }
+  }
   if (route && options.mode === 'dom') {
     // Loaders, actions and whatever only they import never reach the browser.
     const stripped = stripServerExports(source, program, undefined, options.live)
@@ -582,10 +702,11 @@ export function compile(input: string, filename: string, options: CompileOptions
     return undefined
   })
 
-  const islands = findIslands(program, source, page)
+  const islands = findIslands(program, source, page, filename)
   if (roots.length === 0 && islands.length === 0) return { code: source, islands: [], ...extra }
 
   for (const root of roots) {
+    validateJsx(root, filename, source)
     let jsx = t.jsx(root)
     if (options.live) {
       const lines = source.slice(root.start, root.end).split('\n').length - jsx.split('\n').length

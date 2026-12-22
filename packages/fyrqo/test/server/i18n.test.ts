@@ -466,3 +466,17 @@ describe('opt-in neutral pages and country preferences', () => {
     expect((await handle(get('/api/where'), next, { country: 'ES' })).status).toBe(200)
   })
 })
+
+test('localized and encoded paths share route rules, header rules and rate counters', async () => {
+  const h = handler(undefined, {
+    options: {
+      i18n: options('prefix-except-source'),
+      rateLimit: { '/about': { limit: 1, window: 60, key: 'global' } },
+      headers: [{ path: '/about', set: { 'x-level': 'common' } }],
+    },
+  })
+  const first = await h(get('/es/ab%6fut'))
+  expect(first.status).toBe(200)
+  expect(first.headers.get('x-level')).toBe('common')
+  expect((await h(get('/about'))).status).toBe(429)
+})

@@ -222,3 +222,50 @@ describe('plural rules (spec vectors)', () => {
       expect(c.n.map((n) => evalPlural(c.expr, n))).toEqual(c.expect)
     })
 })
+
+test('catalog conflicts fail with the file and line, including repeated or malformed translation fields', () => {
+  for (const bad of [
+    '<<<<<<< HEAD',
+    '=======',
+    '>>>>>>> other',
+    'msgstr "again"',
+    'msgstr[0] "again"',
+    '"unclosed',
+    'msgstr[99999999] "value"',
+  ]) {
+    expect(() => parsePo(`msgid "Save"\nmsgstr "Guardar"\n${bad}\n`, 'es.po')).toThrow('es.po:3')
+  }
+  expect(parsePo('msgid "Save"\nmsgstr "Guar"\n"dar"').entries[0]?.msgstr).toEqual(['Guardar'])
+})
+
+test('bounded fuzzy matching preserves exact distance decisions and always keeps exact translations', () => {
+  const words = ['a', 'bc', 'axbc', 'abcde', 'kitten', 'sitting', 'x'.repeat(100)]
+  for (const a of words)
+    for (const b of words)
+      for (const limit of [0.2, 0.6, 0.9, 1]) {
+        const exact = similarity(a, b)
+        const limited = similarity(a, b, limit)
+        expect(limited >= limit).toBe(exact >= limit)
+        if (exact >= limit) expect(limited).toBe(exact)
+      }
+  const entries = Array.from({ length: 600 }, (_, i) => ({
+    msgid: `${i}${'a'.repeat(96)}`,
+    msgstr: ['translated'],
+    comments: [],
+    flags: [],
+    references: [],
+    notes: [],
+  }))
+  const messages = entries.map((_, i) => ({
+    key: `${i}${'z'.repeat(96)}`,
+    msgid: `${i}${'z'.repeat(96)}`,
+    references: [],
+    notes: [],
+  }))
+  const exact = entries[0]?.msgid ?? 'first'
+  messages.push({ key: exact, msgid: exact, references: [], notes: [] })
+  const merged = mergeCatalog({ entries, header: [] }, messages, 2)
+  expect(merged.entries.find((e) => e.msgid === exact)?.msgstr).toEqual(['translated'])
+  expect(merged.entries.filter((e) => e.obsolete)).toHaveLength(599)
+  expect(merged.entries.some((e) => e.flags.includes('fuzzy'))).toBe(false)
+})

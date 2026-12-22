@@ -157,7 +157,10 @@ export const mediaOptions: Record<string, Spec> = {
             default: d.PWA_OFFLINE,
           },
           manifestPath: str('Where the manifest is served.', d.PWA_MANIFEST_PATH),
-          serviceWorker: str('Where the service worker is served.', d.SERVICE_WORKER_PATH),
+          serviceWorker: str(
+            'Where the service worker is served. A nested worker defaults to its directory for scope and start URL.',
+            d.SERVICE_WORKER_PATH,
+          ),
         },
       },
     ],

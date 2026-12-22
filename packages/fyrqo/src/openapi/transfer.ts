@@ -2,7 +2,7 @@ import { isRecord } from '#config/guards'
 
 /** Let fetch choose the multipart boundary. Plain API calls still use the JSON encoder. */
 export function upload(value: unknown, headers: Headers): FormData | undefined {
-  headers.set('accept', 'application/json, text/event-stream')
+  if (!headers.has('accept')) headers.set('accept', 'application/json, text/event-stream')
   if (value instanceof FormData) {
     headers.delete('content-type')
     return value
@@ -28,6 +28,7 @@ export async function* events(response: Response): AsyncGenerator<unknown> {
   let pending = ''
   const lines: string[] = []
   let scanned = 0
+  let failed = false
   try {
     for (;;) {
       const { done, value } = await reader.read()
@@ -40,9 +41,12 @@ export async function* events(response: Response): AsyncGenerator<unknown> {
         const line = pending.slice(start, i)
         if (c === 13 && pending.charCodeAt(i + 1) === 10) i++
         start = i + 1
-        if (line === 'data') lines.push('')
+        if (line.startsWith('event:')) failed = line.slice(6).trim() === 'error'
+        else if (line === 'data') lines.push('')
         else if (line.startsWith('data:')) lines.push(line.slice(line[5] === ' ' ? 6 : 5))
-        else if (!line && lines.length) {
+        else if (!line && !lines.length) failed = false
+        else if (!line) {
+          if (failed) throw new Error('Event stream failed')
           const text = lines.join('\n')
           lines.length = 0
           yield JSON.parse(text)

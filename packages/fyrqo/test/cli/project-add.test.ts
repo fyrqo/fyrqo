@@ -199,3 +199,11 @@ test('adding API and contracts updates explicit generator choices without modify
   expect(() => writePlan(root, [{ file, before: 'old', source: 'edited' }], false)).toThrow()
   expect(read('other')).toBe('new')
 })
+
+test('add reuses namespace plugin calls and keeps their options', async () => {
+  const config = `import * as features from 'fyrqo/plugins'
+export default {plugins:[features.sessions({maxAge:60})]}`
+  const { read, add } = app(config)
+  await add('sessions')
+  expect(read()).toBe(config)
+})

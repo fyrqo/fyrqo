@@ -43,6 +43,8 @@ Fyrqo uses a push-pull algorithm. A write marks the direct dependants *dirty* an
 - In a diamond (`a → b, c → d`), `d` runs once, never with half-updated inputs.
 - If a computed value comes out the same (`count % 2` is still `1`), nothing downstream runs.
 
+Rendering on the server reads a snapshot. It does not subscribe to browser effects or keep a request's computed value in a shared module. A computed that throws reports the error on read and retries after an input changes. Keep computations acyclic. An effect that repeatedly writes its own dependencies is stopped with a cycle error.
+
 ## When a value counts as changed
 
 A write that is equal to the value already there tells no one. Equal means `Object.is` by default, so `NaN` equals
@@ -155,8 +157,8 @@ export function Clock() {
     const id = setInterval(() => (el.textContent = new Date().toLocaleTimeString()), 1000)
     return () => clearInterval(id) // cleanup when the island is removed
   })
-  return <time ref={(e) => (el = e as HTMLTimeElement)} />
+  return <time ref={(e) => (el = e)} />
 }
 ```
 
-`onMount` never runs during server rendering, so it's the place for browser APIs such as `IntersectionObserver`, timers and `localStorage`.
+`onMount` runs with its component's owner. Effects and cleanup callbacks created inside it are disposed when the component leaves, and errors reach the nearest boundary. It never runs during server rendering, so it's the place for browser APIs such as `IntersectionObserver`, timers and `localStorage`.

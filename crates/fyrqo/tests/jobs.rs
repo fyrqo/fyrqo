@@ -98,6 +98,9 @@ fn memory_queue_contract() {
         let mut b = record("mail", Some("k"));
         b.id = "other".into();
         assert_eq!(q.push(b).await.unwrap(), a.id, "a key holds one job");
+        let mut other = record("notify", Some("k"));
+        other.id = "notify".into();
+        assert_eq!(q.push(other).await.unwrap(), "notify");
         let claimed = q.claim("mail", 5, 2000.0, 9000.0).await.unwrap();
         assert_eq!(claimed.len(), 1);
         assert_eq!(claimed[0].attempts, 1);
@@ -175,6 +178,44 @@ fn a_failing_job_is_retried_then_becomes_a_reported_dead_letter() {
 }
 
 #[test]
+fn a_panicking_job_cannot_stop_other_jobs_or_expose_its_panic_payload() {
+    block_on(async {
+        let mut handlers = HashMap::new();
+        handlers.insert(
+            "flaky".to_string(),
+            jobs::job_fn(|ctx, _| {
+                let attempt = ctx.job.as_ref().unwrap().attempt;
+                assert_ne!(attempt, 1, "private detail before polling");
+                async move {
+                    assert_ne!(attempt, 2, "private detail while polling");
+                    Ok(Value::Undefined)
+                }
+            }),
+        );
+        handlers.insert("next".to_string(), jobs::job_fn(|_, _| async { Ok(Value::Undefined) }));
+        let s = spec(Backoff::Fixed, 0, 0);
+        let jobs = Arc::new(Jobs::new(
+            manifest(&[("flaky", s.clone()), ("next", s)]),
+            handlers,
+            None,
+            jobs::Stores::default(),
+            None,
+        ));
+        let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+        for name in ["flaky", "next"] {
+            jobs.send(&platform, None, name, &Value::Undefined, &Value::Undefined).await.unwrap();
+        }
+        let runs = jobs.drain(&platform).await;
+        assert!(runs.iter().any(|r| r.name == "next" && r.outcome == Outcome::Done));
+        let mut failed = runs.iter().filter(|r| r.name == "flaky");
+        assert_eq!(failed.next().unwrap().outcome, Outcome::Retry);
+        let last = failed.next().unwrap();
+        assert_eq!(last.outcome, Outcome::Failed);
+        assert_eq!(last.error.as_deref(), Some("Job handler panicked"));
+    });
+}
+
+#[test]
 fn a_schedule_ticks_once_across_instances() {
     block_on(async {
         let queue: Arc<dyn JobQueue> = Arc::new(MemoryQueue::new(10, 10));
@@ -186,7 +227,7 @@ fn a_schedule_ticks_once_across_instances() {
             Jobs::new(manifest(&[("daily", s.clone())]), handlers, None, jobs::Stores::default(), Some(queue.clone()))
         };
         let (a, b) = (make(), make());
-        let at = ms("2026-03-01T02:00:20Z") as f64;
+        let at = ms("2026-03-01T02:05:20Z") as f64;
         assert_eq!(a.tick(at).await.unwrap(), 1);
         assert_eq!(b.tick(at).await.unwrap(), 0);
         assert_eq!(a.tick(ms("2026-03-01T02:01:00Z") as f64).await.unwrap(), 0);

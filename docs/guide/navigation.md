@@ -11,7 +11,7 @@ Fyrqo has two navigation modes. Pick one per app in `fyrqo.config.ts`.
 
 | What changes | `document` (default) | `client` |
 | --- | --- | --- |
-| JavaScript | 0 KB | about 6 KB, loaded once |
+| JavaScript | 0 KB | about 7 KB with Brotli, loaded once |
 | A link click | Loads the next document (prerendered on hover) | Fetches the next page and updates only what changed |
 | Islands and global stores | Start fresh on each page (stores reload from storage) | **Stay live** across pages |
 | Loading state you can style | No | `navigation.state`, `data-nav`, `+loading` pages |
@@ -22,7 +22,7 @@ Both work without JavaScript: links and forms are real links and forms.
 
 ## Document mode
 
-Every page includes Speculation Rules. When a user hovers over a link (or touches it), the browser prerenders the page in the background, and the click shows it in **under 50 ms**. Cross-document View Transitions animate the change.
+A supporting browser can use Speculation Rules to prerender a page when someone hovers over or touches a link. The browser decides when to start and may skip speculation on a constrained device. Cross-document View Transitions animate the change where supported.
 
 ```ts
 export default defineConfig({
@@ -81,6 +81,16 @@ A field's record is its form's, wherever the field is: one outside the form, tie
 A form that sends different records to one address, with nothing in its markup to tell them apart, needs an `id` that names the record (`<form id={`note-${note.id}`}>`): elements with different ids are never taken for each other. To keep a field whatever the server sends, put `data-persist` on it.
 
 **An open `<details>` stays open while the server sends the same.** `open` is where the server writes its default and where the visitor's click lands, so the router remembers what the server last sent. A `<details>` in a shared layout that the visitor opened stays open from page to page, and one they closed stays closed, for as long as the server sends the same `open` (or none) as before; once the server sends the other, it follows the server. A `<dialog open>` the server sends (a notice) is treated the same way: dismissed, it stays dismissed. A dialog or popover the visitor opened is an overlay of the page being left, and [navigation closes it](#mobile-and-the-back-button).
+
+A successful empty response (204) leaves the current page visible and resets the progress state. Attachment responses use the existing response body. After a POST, a cross-origin redirect is handed to the browser as a document navigation, preserving a single submission.
+
+A navigation waits up to 30 seconds for headers or the next HTML chunk, including when it takes over a pending prefetch. Set `app.navigation.fetchTimeout` in milliseconds to change this deadline or use `0` to disable it. On a stalled GET the browser takes over. A failed POST stays on the current page and reports `fyrqo:navigate-error`, so the router never retries a mutation or fetches its action as a GET.
+
+With split CSS, speculation fetches only the page HTML. Hovering or focusing a link does
+not preload its stylesheets. Once a visitor navigates, the router reuses the prefetched
+response, stages the missing stylesheets with their integrity and media attributes, and
+keeps the current styles applied until the swap. Moving to a different page cancels the
+staged links. The `cssTimeout` bound also applies when traversing browser history.
 
 **Prefetched pages are short-lived and few.** A prefetched page is reused for `prefetchTtl` (30 s by default) and let go the moment that has passed, whether or not anything else is prefetched. Use `navigation.prefetchMaxEntries` (default 32) and `navigation.prefetchMaxBytes` (default 8,000,000) to bound pages in flight and retained HTML. Each UTF-16 code unit counts as two bytes. The oldest entries go first, including requests still in flight. Set either limit to zero to disable prefetch requests. A page sent with `Cache-Control: no-store` is never kept for later, and every prefetched page is dropped when a form is posted, since signing in or out changes what pages show.
 

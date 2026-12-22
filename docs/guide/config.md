@@ -81,6 +81,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
 | `app.navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
+| `app.navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. |
 | `app.navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
 | `app.deferMaxTasks` | `number` | `1024` | `ctx.defer` tasks running at once per instance. Past it a response waits for its own deferred work: back-pressure, nothing dropped. `0`: every response waits for its own. |
@@ -94,6 +95,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.islands.idleTimeout` | `number` | `2000` | Milliseconds an island waiting for an idle browser (`client:idle`, and `client:visible` once in view) waits at most: a busy page or a hidden tab may never be idle. |
 | `app.islands.idleFallback` | `number` | `200` | Milliseconds before such an island starts in a browser without `requestIdleCallback`. |
 | `app.islands.preload` | `boolean` | `true` | A `modulepreload` in `<head>` for each `client:load` island. |
+| `app.islands.sharedPreloadBytes` | `number` | `0` | Extra raw bytes per page for preloading static JavaScript shared by at least two `client:load` modules or the active router and a load module. Requires `preload`. Zero disables extra hints. |
 | `app.session` | `object` | — | `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM, both runtimes). Use `sessions()` from `fyrqo/plugins`. This key works until 1.0. |
 | `app.session.cookie` | `string` | `"__Host-fyrqo-session"` | The session cookie's name. `__Host-` makes browsers require Secure, Path=/ and no Domain; it is dropped in `fyrqo dev`. |
 | `app.session.maxAge` | `number` | `86400` | Seconds a session lasts from when it starts (absolute timeout). |
@@ -154,8 +156,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.compression.cacheEntries` | `number` | `1000` | Hashed assets kept compressed in memory. |
 | `server.limits` | `object` | — | Request limits. |
 | `server.limits.bodyBytes` | `number` | `10485760` | Largest request body (413 above). |
-| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. |
-| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request. |
+| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers on the Node listener. Bun and Deno use their native listener policies. |
+| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request on the Node listener. Bun and Deno use their native listener policies. |
 | `server.limits.keepAliveTimeout` | `number` | `5` | Seconds an idle connection stays open. |
 | `server.fetch` | `object` | — | `fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes. |
 | `server.fetch.timeoutMs` | `number` | `10000` | Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner. |
@@ -165,6 +167,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.fetch.idlePerHost` | `number` | `16` | Idle connections to one origin kept for reuse. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.idleMs` | `number` | `90000` | Milliseconds an idle connection is kept. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.allow` | `string[]` | — | Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com` for its subdomains), checked on every redirect too. Any host when unset; set it when URLs are built from input. |
+| `server.forwardedHeaders` | `"x-forwarded" \| "forwarded"` | `"x-forwarded"` | Use only the header family written by your trusted proxy. Requires trustProxy. |
 | `server.trustProxy` | `boolean \| number` | `false` | Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies. |
 | `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. Use `requestId()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.requestId.header` | `string` | `"x-request-id"` | Header name. |
@@ -289,7 +292,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `pwa.offline.precache` | `string[]` | — | Pages fetched at install, to open offline before a visit. Default: the start URL. |
 | `pwa.offline.cachePrefix` | `string` | `"fyrqo-"` | Name prefix of the service worker's caches. A new build deletes older caches with it, so two apps on one origin need a prefix each. |
 | `pwa.manifestPath` | `string` | `"/manifest.webmanifest"` | Where the manifest is served. |
-| `pwa.serviceWorker` | `string` | `"/sw.js"` | Where the service worker is served. |
+| `pwa.serviceWorker` | `string` | `"/sw.js"` | Where the service worker is served. A nested worker defaults to its directory for scope and start URL. |
 | `images` | `object` | — | `fyrqo/image`: how imported images are encoded, and how `<Image>` renders. |
 | `images.widths` | `number[]` | `[640,960,1280,1920,2560]` | Widths (px) images are encoded at; never above the source width. |
 | `images.densities` | `number[]` | `[1,2]` | Pixel densities offered for an image with a display `width` and no `sizes`. |
@@ -373,7 +376,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `typescript.tsconfig` | `string` | `"tsconfig.json"` | The tsconfig to check. |
 | `typescript.strict` | `boolean` | `true` | Require a strict tsconfig. |
 | `typescript.require` | `string[]` | `["strict","exactOptionalPropertyTypes"]` | Compiler options that must be true. |
-| `portable` | `boolean` | `true` | Keep server-side TS translatable to Rust. |
+| `portable` | `boolean` | `false` | Check server code for Rust compatibility. Always enabled on Rust. |
 | `create` | `object` | — | Choices for project setup and code generation. They never filter a deployment. |
 | `create.types` | `"contracts" \| "routes" \| "none"` | — | Contract files, route-local schemas or plain handlers. |
 | `create.schema` | `"fyrqo" \| "zod" \| "valibot" \| "arktype" \| "typebox" \| "none"` | — | Library for generated API schemas. |
@@ -549,6 +552,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
 | `navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
+| `navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. |
 | `navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `port` | `number` | `3977` | Dev server port; preview uses the next one. |
 | `portAttempts` | `number` | `20` | Ports dev/preview try when the port is taken. |
@@ -689,6 +693,11 @@ These can't be changed, and this is why.
 | `MULTIPART_HEADERS` | `16384` | Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately. |
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
+| `OTLP_SEND_TIMEOUT` | `10000` | Bound the lifetime of a telemetry export when the collector stops responding. |
+| `ACCEPT_RETRY_MS` | `100` | Back off after a socket accept error to avoid a busy loop. |
+| `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
+| `WEBSOCKET_FRAGMENTS` | `1024` | WebSocket message fragment safety limit |
+| `IDEMPOTENCY_PENDING_TTL` | `300` | maximum age in seconds of a pending idempotency marker |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
@@ -731,6 +740,11 @@ These can't be changed, and this is why.
 | `DEV_BATCH_MS` | `8` | The dev watcher groups notifications for one save without delaying continuous edits indefinitely. |
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `EXPORT_WRAPPER_PREFIX` | `"__fyrqo_export_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
+| `SQLITE_KV_SWEEP_WRITES` | `64` | Amortize indexed cleanup of expired keys in both runtimes. |
+| `SQLITE_BUSY_TIMEOUT` | `5000` | The SQLite connection busy wait shared by both runtimes. |
+| `SCHEMA_MAX_ISSUES` | `100` | Bounded error response on both runtimes. |
+| `SCHEMA_MAX_DEPTH` | `64` | Bounded validator recursion on both runtimes. |
+| `JOBS_CRON_CATCHUP` | `60` | Bounded host scheduler recovery interval. |
 | `SCHEMA_FORMAT_EMAIL` | `"^[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_UUID` | `"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_URI` | `"^[a-zA-Z][a-zA-Z0-9+.-]*:[^\\t\\n\\v\\f\\r \\u00a0\\u168…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
@@ -755,6 +769,8 @@ These can't be changed, and this is why.
 | `I18N_EDIT_BYTES` | `65536` | The loopback dev editor accepts one bounded URL-encoded message per form. Larger edits use the catalog file. |
 | `I18N_RETRY_DELAY_MS` | `250` | Initial pause between translation provider requests. Configure retries on i18n.ai. |
 | `I18N_RETRY_MAX_MS` | `8000` | Upper bound on the exponential pause between translation provider requests. |
+| `I18N_FUZZY_PAIRS` | `16384` | Caps candidate pairs during optional fuzzy matching of changed catalog text. |
+| `I18N_FUZZY_CELLS` | `4000000` | Caps edit-distance work during optional fuzzy matching of changed catalog text. |
 | `I18N_PO_WIDTH` | `79` | The width gettext's own tools wrap at, so catalogs don't change when they rewrite them. |
 | `I18N_RTL` | `["ar","arc","ckb","dv","fa","ha-Arab","he","khw","ks","pn…` | A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`. |
 | `I18N_UNLOCALIZED` | `["/_fyrqo"]` | Fyrqo's reserved protocol routes keep their URLs in every locale. The build detects endpoint folders and `i18n.unlocalized` adds application prefixes (RFC 0019). |

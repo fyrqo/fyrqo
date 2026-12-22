@@ -1,7 +1,5 @@
 import { currentScope, effect, onCleanup, type Signal, signal } from '#core'
-import { defineStore, type PersistOptions, type StoreDefinition, useStore } from './store.ts'
-
-const persistedDefs = new Map<string, StoreDefinition<{ value: Signal<unknown> }>>()
+import { defineStore, type PersistOptions, useStore } from './store.ts'
 
 /**
  * A single persisted value shared across the page (and tabs, with `sync`).
@@ -12,14 +10,11 @@ export function persisted<T>(
   initial: T,
   options: Omit<PersistOptions<never>, 'key' | 'pick' | 'omit'> = {},
 ): Signal<T> {
-  let def = persistedDefs.get(key)
-  if (!def) {
-    def = defineStore(`persisted:${key}`, () => ({ value: signal<unknown>(initial) }), {
-      persist: { key, ...options },
-    })
-    persistedDefs.set(key, def)
-  }
-  return useStore(def).value as Signal<T>
+  // useStore already shares instances by id in the current request or browser.
+  const def = defineStore(`persisted:${key}`, () => ({ value: signal(initial) }), {
+    persist: { key, ...options },
+  })
+  return useStore(def).value
 }
 
 /** In a browser, outside a server request's scope. */

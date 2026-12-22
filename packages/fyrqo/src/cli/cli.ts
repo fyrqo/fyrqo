@@ -180,7 +180,14 @@ export async function run(args: string[]): Promise<void> {
       return buildServices(root, overrides, names, options)
     }
     const service = names.length === 1 ? names[0] : undefined
+    const host = flag(args, '--host')
+    if (
+      (host !== undefined && (!host || host.startsWith('-') || /[\s\\/@?#]/.test(host))) ||
+      (args.includes('--host') && !host)
+    )
+      throw new Error('--host needs a hostname or IP address')
     return (command === 'dev' ? dev : preview)(root, port, strict, overrides, service, {
+      host,
       names,
       parallel,
       ...(single === service ? { config } : {}),

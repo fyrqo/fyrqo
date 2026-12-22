@@ -18,6 +18,12 @@ Pages marked `prerender` are rendered by the binary at build time, the `prerende
 
 ## Portable TS
 
+The TypeScript runtime accepts server-side packages and unrestricted TypeScript by default. For an app that must work on both runtimes, set `portable: true` to check translation in development and production. Rust builds check automatically. Remove an explicit `portable: false` before selecting Rust.
+
+Await each request or storage operation where you call it. Passing an opaque request context, saving an unresolved storage operation for later or exporting an unsupported policy fails compilation with a source location. Keep policy exports directly in their route module. Module-level numeric increments are atomic within a process. Use transactional storage for multi-step updates across requests or replicas.
+
+For portable JSON input use finite numbers, well-formed Unicode strings and fewer than 128 levels of nesting. A malformed JSON body should carry the JSON content type so either server can return a 400 on decoding. For binary SQLite results use a stable projection such as `hex(column)`. The Rust WebSocket host enforces its message cap before allocating the full payload and closes oversized frames with code 1009. A frame accepted by the transport can still receive a 413 error from the channel.
+
 The compiler translates the TypeScript you'd write in loaders, endpoints and components anyway:
 
 - `const`/`let`, `if`, `for…of`, `switch` (with fall-through and `break`), `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`

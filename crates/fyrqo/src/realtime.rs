@@ -76,6 +76,8 @@ pub trait Relay: MaybeSend + MaybeSync {
     fn room(&self, room: &str, frame: &str);
     /// `conn.broadcast(...)`: every other place the channel has sessions.
     fn all(&self, frame: &str);
+    /// The last session closed, over any transport.
+    fn empty(&self) {}
     /// Whether `to("conn:<id>")` for a connection this hub doesn't have goes through it too.
     fn conns(&self) -> bool {
         false
@@ -114,7 +116,10 @@ struct Queued {
 }
 
 enum Sink {
-    Buffer(Vec<String>),
+    Buffer {
+        frames: Vec<String>,
+        left: Option<usize>,
+    },
     /// A queue, and for network clients the bytes waiting in it (bounded: [`Session::delivered`]).
     Open(UnboundedSender<String>, Option<Queued>),
     Func(FrameSink),
@@ -279,16 +284,18 @@ impl Hub {
         self.sessions.lock().map(|s| s.is_empty()).unwrap_or(true)
     }
     fn join(&self, s: &Arc<Session>, room: &str) {
+        let Ok(mut membership) = s.rooms.lock() else { return };
+        if s.closed.load(Ordering::SeqCst) || room.strip_prefix("conn:").is_some_and(|id| id != s.id) {
+            return;
+        }
         if let Ok(mut rooms) = self.rooms.lock() {
             let list = rooms.entry(room.to_string()).or_default();
             if !list.iter().any(|x| Arc::ptr_eq(x, s)) {
                 list.push(s.clone());
             }
         }
-        if let Ok(mut r) = s.rooms.lock()
-            && !r.iter().any(|x| x == room)
-        {
-            r.push(room.to_string());
+        if !membership.iter().any(|x| x == room) {
+            membership.push(room.to_string());
         }
     }
     fn leave(&self, s: &Arc<Session>, room: &str) {
@@ -373,7 +380,10 @@ impl Session {
         }
         if let Ok(mut sink) = self.sink.lock() {
             match &mut *sink {
-                Sink::Buffer(b) => b.push(text),
+                Sink::Buffer { frames, left } => {
+                    *left = left.and_then(|remaining| remaining.checked_sub(text.len()));
+                    if left.is_some() { frames.push(text) } else { frames.clear() }
+                }
                 Sink::Open(tx, queued) => {
                     // A client that can't keep up: disconnected (the queue ends), not buffered
                     // without end. It reconnects.
@@ -392,8 +402,8 @@ impl Session {
 
     fn attach(&self, tx: UnboundedSender<String>, queued: Option<Queued>) {
         if let Ok(mut sink) = self.sink.lock() {
-            if let Sink::Buffer(b) = &mut *sink {
-                for t in b.drain(..) {
+            if let Sink::Buffer { frames, .. } = &mut *sink {
+                for t in frames.drain(..) {
                     if let Some(q) = &queued
                         && q.bytes.fetch_add(t.len(), Ordering::SeqCst) + t.len() > q.limit
                     {
@@ -419,8 +429,8 @@ impl Session {
     /// Sends frames to `f` from now on (the buffered ones first).
     pub fn attach_fn(&self, f: FrameSink) {
         if let Ok(mut sink) = self.sink.lock() {
-            if let Sink::Buffer(b) = &mut *sink {
-                for t in b.drain(..) {
+            if let Sink::Buffer { frames, .. } = &mut *sink {
+                for t in frames.drain(..) {
                     f(t);
                 }
             }
@@ -439,7 +449,7 @@ impl Session {
         data: Value,
         rooms: &[String],
     ) -> Arc<Session> {
-        let s = Session::create(channel, hub, id.to_string(), locals, url, None);
+        let s = Session::create(channel, hub, id.to_string(), locals, url, None, max_queued_bytes(None));
         if let Ok(mut d) = s.data.lock() {
             *d = data;
         }
@@ -459,6 +469,7 @@ impl Session {
         locals: Value,
         url: crate::Url,
         token: Option<String>,
+        limit: usize,
     ) -> Arc<Session> {
         Arc::new(Session {
             id,
@@ -468,7 +479,7 @@ impl Session {
             url,
             data: Mutex::new(Value::Null),
             rooms: Mutex::new(Vec::new()),
-            sink: Mutex::new(Sink::Buffer(Vec::new())),
+            sink: Mutex::new(Sink::Buffer { frames: Vec::new(), left: Some(limit) }),
             closed: AtomicBool::new(false),
             order: futures_util::lock::Mutex::new(()),
             token,
@@ -576,9 +587,9 @@ impl Session {
         self.end(true).await;
     }
 
-    async fn end(self: &Arc<Self>, run_leave: bool) {
+    fn detach(self: &Arc<Self>) -> bool {
         if self.closed.swap(true, Ordering::SeqCst) {
-            return;
+            return false;
         }
         let hub = self.hub.clone();
         if let Ok(mut s) = hub.sessions.lock() {
@@ -587,6 +598,18 @@ impl Session {
         let rooms: Vec<String> = self.rooms.lock().map(|r| r.clone()).unwrap_or_default();
         for room in rooms {
             hub.leave(self, &room);
+        }
+        if let Some(relay) = &hub.relay
+            && hub.is_empty()
+        {
+            relay.empty();
+        }
+        true
+    }
+
+    async fn end(self: &Arc<Self>, run_leave: bool) {
+        if !self.detach() {
+            return;
         }
         if let Some(leave) = self.channel.handlers.get("leave").cloned().filter(|_| run_leave)
             && let Err(e) = leave(Conn(self.clone()), Value::Undefined).await
@@ -659,19 +682,29 @@ pub async fn open_in(
     hub: &Arc<Hub>,
     locals: Value,
     url: crate::Url,
-    now_ms: f64,
+    _now_ms: f64,
 ) -> std::result::Result<Arc<Session>, Response> {
-    open_with(channel, hub, locals, url, now_ms, false).await
+    open_with(channel, hub, locals, url, None, false).await
 }
 
-/// [`open_in`]; `sse`: the session gets a token for its POSTs, sent in its `hello` frame. Ids and
+// The host may cancel while the application is awaiting authorization.
+struct Opening(Option<Arc<Session>>);
+impl Drop for Opening {
+    fn drop(&mut self) {
+        if let Some(s) = &self.0 {
+            s.detach();
+        }
+    }
+}
+
+/// [`open_in`] with queue settings; `sse`: the session gets a token for its POSTs, sent in its `hello` frame. Ids and
 /// tokens come from a CSPRNG (without one, the connection is refused).
-async fn open_with(
+pub async fn open_with(
     channel: &Arc<Channel>,
     hub: &Arc<Hub>,
     locals: Value,
     url: crate::Url,
-    _now_ms: f64,
+    options: Option<&RealtimeOptions>,
     sse: bool,
 ) -> std::result::Result<Arc<Session>, Response> {
     let token = if sse {
@@ -683,15 +716,13 @@ async fn open_with(
         eprintln!("[fyrqo] channel {}: no secure random source", channel.name);
         return Err(problem_response(500, "No secure random source"));
     };
-    let s = Session::create(channel, hub, id.clone(), locals, url, token);
+    let s = Session::create(channel, hub, id.clone(), locals, url, token, max_queued_bytes(options));
+    let mut guard = Opening(Some(s.clone()));
     if let Ok(mut all) = hub.sessions.lock() {
         all.insert(id.clone(), s.clone());
     }
     hub.join(&s, &format!("conn:{id}"));
-    // `connect(name, { room })`: the room is joined before `join` runs (as on the TS runtime).
-    if let Some(room) = s.url.query("room").filter(|r| !r.is_empty() && !r.starts_with("conn:")) {
-        hub.join(&s, &room);
-    }
+    // A URL room selects a shard. Only the channel handler can grant membership.
     let mut hello = vec![("t", Value::str("hello")), ("id", Value::str(id.as_str()))];
     if let Some(token) = &s.token {
         hello.push(("token", Value::str(token.as_str())));
@@ -715,6 +746,11 @@ async fn open_with(
         r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
         return Err(r);
     }
+    if s.sink.lock().is_ok_and(|sink| matches!(*sink, Sink::Buffer { left: None, .. })) {
+        s.close().await;
+        return Err(problem_response(503, "Connection closed before upgrade"));
+    }
+    guard.0 = None;
     Ok(s)
 }
 
@@ -804,7 +840,6 @@ pub async fn serve_in(
         return r;
     }
     let locals = Value::Object(Arc::new(ctx.locals.lock().map(|l| l.clone()).unwrap_or_else(|_| Object::new())));
-    let now = ctx.platform.now_ms();
     let wants_ws = ctx.header("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
     #[cfg(not(target_arch = "wasm32"))]
     let webtransport = ctx.extensions.lock().is_ok_and(|e| e.get::<WebTransport>().is_some());
@@ -821,7 +856,7 @@ pub async fn serve_in(
         // native hosts only (Workers get WebSockets through fyrqo-worker).
         #[cfg(not(target_arch = "wasm32"))]
         if can_upgrade || webtransport {
-            let s = match open_in(channel, hub, locals, ctx.url.clone(), now).await {
+            let s = match open_with(channel, hub, locals, ctx.url.clone(), options, false).await {
                 Ok(s) => s,
                 Err(r) => return r,
             };
@@ -846,7 +881,7 @@ pub async fn serve_in(
     if !offers(options, "sse") {
         return problem_response(400, "SSE is not offered");
     }
-    let s = match open_with(channel, hub, locals, ctx.url.clone(), now, true).await {
+    let s = match open_with(channel, hub, locals, ctx.url.clone(), options, true).await {
         Ok(s) => s,
         Err(r) => return r,
     };

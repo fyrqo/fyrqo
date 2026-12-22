@@ -44,6 +44,11 @@ const DATA_URL_EXT: Record<string, string> = {
   'image/gif': 'gif',
   'image/webp': 'webp',
   'image/avif': 'avif',
+  'image/svg+xml': 'svg',
+  'image/x-icon': 'ico',
+  'image/bmp': 'bmp',
+  'image/apng': 'apng',
+  'application/vnd.ms-fontobject': 'eot',
 }
 
 /**
@@ -59,8 +64,8 @@ export function extractDataUrls(
   emitted?: Set<string>,
 ): string {
   return css.replace(
-    /url\(\s*(["']?)data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)\1\s*\)/g,
-    (match, _q, mime: string, b64: string) => {
+    /url\(\s*(["']?)data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)(#[^'")\s]*)?\1\s*\)/g,
+    (match, _q, mime: string, b64: string, fragment = '') => {
       const ext = DATA_URL_EXT[mime]
       if (!ext || (b64.length * 3) / 4 < minBytes) return match
       const bytes = Buffer.from(b64, 'base64')
@@ -68,7 +73,7 @@ export function extractDataUrls(
       const file = join(assetDir, name)
       if (!emitted?.has(file)) writeFileSync(file, bytes)
       emitted?.add(file)
-      return `url(${publicPrefix}${name})`
+      return `url(${publicPrefix}${name}${fragment})`
     },
   )
 }

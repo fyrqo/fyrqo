@@ -1,4 +1,5 @@
 import { MULTIPART_HEADERS } from '#config/defaults'
+import { fields, formField } from './fields.ts'
 import { uploadIssue } from './upload.ts'
 import type { Issue } from './validate.ts'
 
@@ -25,7 +26,7 @@ function header(lines: string[], key: string): string | undefined {
 /** Parameters are split only outside a quoted string. A semicolon in a filename is data. */
 function parameter(value: string, key: string): string | undefined {
   for (const m of value.matchAll(/;\s*([^\s=;]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;\s]*))/g)) {
-    if (m[1]?.toLowerCase() === key) return m[2]?.replace(/\\(.)/g, '$1') ?? m[3]
+    if (m[1]?.toLowerCase() === key) return m[2]?.replace(/\\(")/g, '$1') ?? m[3]
   }
   return undefined
 }
@@ -74,13 +75,16 @@ class Cursor {
     }
     const len = marker.length + (delimiter ? 2 : 0)
     for (;;) {
-      const first = this.chunk.indexOf(13)
-      if (first === -1) {
-        append(this.chunk.length)
+      // Find a full CRLF first. Retain only a partial delimiter across reads.
+      let first = this.chunk.indexOf(10)
+      while (first >= 0 && (first === 0 || this.chunk[first - 1] !== 13))
+        first = this.chunk.indexOf(10, first + 1)
+      if (first < 0) {
+        append(this.chunk.length - (this.chunk.at(-1) === 13 ? 1 : 0))
         await this.more()
         continue
       }
-      append(first)
+      append(first - 1)
       const match = marker.every((b, i) => i >= this.chunk.length || this.chunk[i] === b)
       if (match && this.chunk.length < len) {
         await this.more()
@@ -105,6 +109,7 @@ const boundedHeaders = (n: number) => {
 export async function multipart(
   request: Request,
   files: Map<string, Record<string, unknown>>,
+  schema?: Record<string, unknown>,
 ): Promise<{ value: unknown; error?: Issue }> {
   const boundary = parameter(request.headers.get('content-type') ?? '', 'boundary')
   if (!boundary || boundary.length > 70 || /[^\x20-\x7e]/.test(boundary) || !request.body)
@@ -112,6 +117,7 @@ export async function multipart(
   const marker = new TextEncoder().encode(`\r\n--${boundary}`)
   const reader = request.body.getReader()
   const cursor = new Cursor(reader)
+  const plan = fields(schema)
   const out: Record<string, unknown> = {}
   try {
     let { last } = await cursor.until(marker, true, boundedHeaders)
@@ -129,23 +135,20 @@ export async function multipart(
         throw new Invalid('Expected one file', `/body/${key}`)
       if (!rules && name !== undefined) throw new Invalid('Unexpected file', `/body/${key}`)
       const check = (n: number) => {
+        if (name === '' && n === 0) return
         const why = rules && uploadIssue(rules, n, type)
         if (why) throw new Invalid(why, `/body/${key}`)
       }
-      check(0)
+      if (name !== '') check(0)
       const part = await cursor.until(marker, true, check)
       last = part.last
+      if (name === '' && !part.bytes.length) continue
       const value =
         name === undefined ? decoder.decode(part.bytes) : new File([part.bytes], name, { type })
       // Some File constructors append a charset, changing the type the sender declared.
       if (typeof value !== 'string' && value.type !== type && /^[\x20-\x7e]*$/.test(type))
         Object.defineProperty(value, 'type', { value: type, enumerable: true })
-      Object.defineProperty(out, key, {
-        value,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      })
+      if (!formField(out, plan, key, value)) throw new Invalid('Expected one value', `/body/${key}`)
     }
     // Drain a valid epilogue so the platform still enforces its total body limit.
     while (!(await reader.read()).done) {

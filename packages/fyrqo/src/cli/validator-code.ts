@@ -92,7 +92,8 @@ function js(n: Node): string {
       n.types.map((k) => `!h.matches(${quote(k)},v)`).join('&&'),
       `Expected ${n.types.join(' or ')}`,
     )
-  for (const c of n.choices) fail(`!${quote(c.values)}.includes(JSON.stringify(v))`, c.message)
+  for (const c of n.choices)
+    fail(`!${quote(c.values.map((x) => JSON.parse(x)))}.some(x=>h.same(x,v))`, c.message)
   if (n.union) {
     for (const sub of n.union)
       out.push(`{const err=[],a=${sub}(x,p,err,t);if(!err.length)return a}`)
@@ -125,7 +126,11 @@ function js(n: Node): string {
   if (n.sizes.length || n.item) {
     out.push('if(Array.isArray(v)){')
     bounds(n.sizes, 'v.length')
-    if (n.item) out.push(`return v.map((a,i)=>${n.item}(a,p+"/"+i,e,t))`)
+    for (const l of n.sizes) if (l.op === '>') out.push(`if(v.length>${l.value})return v;`)
+    if (n.item)
+      out.push(
+        `const a=[];for(let i=0;i<v.length&&e.length<h.limit;i++)a.push(${n.item}(v[i],p+"/"+i,e,t));return a`,
+      )
     out.push('}')
   }
   if (!n.types.length || n.types.includes('object')) {
@@ -134,14 +139,14 @@ function js(n: Node): string {
       const k = quote(f.name),
         at = `p+${quote(`/${f.name}`)}`
       out.push(
-        `if(Object.hasOwn(v,${k})&&v[${k}]!==undefined)h.put(o,${k},${f.check}(v[${k}],${at},e,t));`,
+        `if(e.length>=h.limit)return o;if(Object.hasOwn(v,${k})&&v[${k}]!==undefined)h.put(o,${k},${f.check}(v[${k}],${at},e,t));`,
       )
       if (f.fallback !== undefined) out.push(`else h.put(o,${k},JSON.parse(${quote(f.fallback)}));`)
       else if (f.required) out.push(`else e.push({path:${at},message:"Required"});`)
     }
     const skip = n.fields.map((f) => `k===${quote(f.name)}`).join('||')
     out.push(
-      `for(const k of Object.keys(v)){if(${skip ? `${skip}||` : ''}v[k]===undefined)continue;`,
+      `for(const k of Object.keys(v)){if(e.length>=h.limit)break;if(${skip ? `${skip}||` : ''}v[k]===undefined)continue;`,
     )
     out.push(
       n.extra === false
@@ -196,9 +201,11 @@ function rust(n: Node): string {
   if (n.sizes.length || n.item) {
     out.push('if let Value::Array(a)=&v{')
     bounds(n.sizes, '(a.len() as f64)')
+    for (const l of n.sizes)
+      if (l.op === '>') out.push(`if (a.len() as f64)>${l.value}_f64{return v;}`)
     if (n.item)
       out.push(
-        `return Value::array(a.iter().enumerate().map(|(i,a)|${n.item}(a,&format!("{p}/{i}"),e,t)).collect());`,
+        `let mut out=Vec::new();for(i,a)in a.iter().enumerate(){if h::full(e){break;}out.push(${n.item}(a,&format!("{p}/{i}"),e,t));}return Value::array(out);`,
       )
     out.push('}')
   }
@@ -212,6 +219,27 @@ function rust(n: Node): string {
     )
   }
   return `${out.join('')}v}`
+}
+
+// Complex branches and local references use the same checked interpreter in both runtimes.
+function compiled(s: unknown): boolean {
+  if (!isRecord(s)) return false
+  if (s.$ref || s.oneOf || s.allOf || s.not !== undefined || s.$defs || s.definitions) return false
+  if (
+    Array.isArray(s.anyOf) &&
+    (Object.keys(s).some(
+      (k) => !['anyOf', 'title', 'description', 'examples', 'default', 'deprecated'].includes(k),
+    ) ||
+      !s.anyOf.every(compiled))
+  )
+    return false
+  const props = record(s.properties) ?? {}
+  if (list(s.required).some((k) => !Object.hasOwn(props, k))) return false
+  return (
+    Object.values(props).every(compiled) &&
+    (s.items === undefined || compiled(s.items)) &&
+    (!isRecord(s.additionalProperties) || compiled(s.additionalProperties))
+  )
 }
 
 /** Produce the entry registration from the actual operation schemas of the selected service. */
@@ -237,7 +265,7 @@ export function validatorCode(operations: Json, target: 'js' | 'rust'): string {
       op.body,
       ...Object.values(record(op.responses) ?? {}),
     ]) {
-      if (!isRecord(raw) || !Object.keys(raw).length) continue
+      if (!isRecord(raw) || !Object.keys(raw).length || !compiled(raw)) continue
       roots.set(quote(raw), visit(raw))
     }
   }

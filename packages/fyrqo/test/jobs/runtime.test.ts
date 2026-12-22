@@ -266,6 +266,22 @@ describe('jobsHost', () => {
     expect(daily?.next).toBe(Date.parse('2026-03-02T00:00:00Z'))
   })
 
+  test('cloudflare-queues releases the deduplication key if the producer refuses a send', async () => {
+    let attempts = 0
+    const h = host('cloudflare-queues', {
+      FYRQO_JOBS_QUEUE: {
+        async send() {
+          if (++attempts === 1) throw new Error('temporary')
+        },
+      },
+    })
+    const jobs = h.client({})
+    await expect(jobs.send('ok', null, { key: '1' })).rejects.toThrow('temporary')
+    const id = await jobs.send('ok', null, { key: '1' })
+    expect(await jobs.send('ok', null, { key: '1' })).toBe(id)
+    expect(attempts).toBe(2)
+  })
+
   test('cloudflare-queues: send goes to the producer, a batch acks, retries after the backoff, dead-letters', async () => {
     const sent: { body: unknown; options: unknown }[] = []
     const producer = {
@@ -296,4 +312,50 @@ describe('jobsHost', () => {
     expect(outcome).toEqual(['ack'])
     expect(await h.client({}).failed()).toHaveLength(1)
   })
+})
+
+test('late scheduled ticks retry an interrupted enqueue exactly once', async () => {
+  const queue = memoryQueue()
+  const push = queue.push
+  let fail = true
+  const { rt } = runtime(
+    { daily: job({ schedule: '0 1 * * *', run() {} }) },
+    {
+      queue: {
+        ...queue,
+        async push(record) {
+          if (fail) {
+            fail = false
+            throw new Error('offline')
+          }
+          return push(record)
+        },
+      },
+    },
+  )
+  const time = Date.UTC(2026, 0, 1, 1, 5)
+  await expect(tick(rt, time)).rejects.toThrow('offline')
+  expect(await tick(rt, time)).toBe(1)
+  expect(await tick(rt, time + 60000)).toBe(0)
+})
+
+test('expired leases count toward the declared run limit', async () => {
+  let calls = 0
+  const { rt } = runtime({
+    mail: job({
+      ...quick,
+      run() {
+        calls++
+      },
+    }),
+  })
+  await rt.client({}).send('mail')
+  const now = Date.now() + 10
+  for (let i = 0; i < 2; i++)
+    expect(await rt.queue.claim('mail', 1, now + i, now + i + 1)).toHaveLength(1)
+  const [jobRecord] = await rt.queue.claim('mail', 1, now + 2, now + 100)
+  if (!jobRecord) throw new Error('missing job')
+  await rt.run(jobRecord, {})
+  expect(calls).toBe(0)
+  expect(await rt.queue.failed(10)).toHaveLength(1)
 })

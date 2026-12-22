@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from 'bun:test'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { loadConfig } from '../../src/cli/config.ts'
 import {
@@ -361,6 +362,61 @@ test('proxy refuses a different service or backend configuration before changing
     )
     expect(await request()).toBe('blue')
   } finally {
+    await stop()
+  }
+})
+
+test('stale control sockets recover, live sockets and ordinary files stay intact', async () => {
+  const { dir, plan, initial, proxy, request, stop } = await setup()
+  const path = join(dir, 'proxy.sock')
+  try {
+    await expect(serveProxy(dir, plan, initial)).rejects.toThrow('already exists')
+    expect(await request()).toBe('blue')
+    await proxy.stop()
+    writeFileSync(path, 'keep')
+    await expect(serveProxy(dir, plan, initial)).rejects.toThrow('already exists')
+    expect(readFileSync(path, 'utf8')).toBe('keep')
+    unlinkSync(path)
+    // _exit deliberately skips the listener's normal socket cleanup.
+    const child = Bun.spawnSync([
+      process.execPath,
+      '-e',
+      `Bun.serve({unix:process.argv[1],fetch(){return new Response()}});process.kill(process.pid,'SIGKILL')`,
+      path,
+    ])
+    expect(child.signalCode).toBe('SIGKILL')
+    expect(existsSync(path)).toBe(true)
+    const restarted = await serveProxy(dir, plan, initial)
+    try {
+      expect(await request()).toBe('blue')
+    } finally {
+      await restarted.stop()
+    }
+  } finally {
+    await stop()
+  }
+})
+
+test('proxy shutdown has a deadline for clients that never finish', async () => {
+  const { dir, plan, initial, proxy, url, stop } = await setup()
+  await proxy.stop()
+  const bounded = await serveProxy(dir, { ...plan, drainTimeout: 50 }, initial)
+  const client = createConnection({
+    port: Number(new URL(url).port),
+    host: '127.0.0.1',
+    allowHalfOpen: true,
+  })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      client.once('connect', resolve)
+      client.once('error', reject)
+    })
+    expect((await proxyRequest(dir, plan)).counts.blue).toBe(1)
+    await Promise.all([bounded.stop(), bounded.stop()])
+    expect(existsSync(join(dir, 'proxy.sock'))).toBe(false)
+  } finally {
+    client.destroy()
+    await bounded.stop()
     await stop()
   }
 })

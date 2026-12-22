@@ -61,10 +61,31 @@ pub fn empty(status: u16) -> Response {
     r
 }
 
+/// Fetch response headers are byte strings. URI headers encode non-ASCII bytes separately.
+pub(crate) fn header_value(name: &str, value: &str) -> Option<HeaderValue> {
+    if name.eq_ignore_ascii_case("location") && !value.is_ascii() {
+        use std::fmt::Write;
+        let mut escaped = String::with_capacity(value.len());
+        for b in value.bytes() {
+            if b.is_ascii() {
+                escaped.push(char::from(b));
+            } else {
+                write!(&mut escaped, "%{b:02X}").ok()?;
+            }
+        }
+        return HeaderValue::from_str(&escaped).ok();
+    }
+    if value.is_ascii() {
+        return HeaderValue::from_str(value).ok();
+    }
+    let bytes = value.chars().map(|ch| u8::try_from(ch).ok()).collect::<Option<Vec<_>>>()?;
+    HeaderValue::from_bytes(&bytes).ok()
+}
+
 /// A redirect response.
 pub fn redirect(location: &str, status: u16) -> Response {
     let mut r = empty(status);
-    if let Ok(v) = HeaderValue::from_str(location) {
+    if let Some(v) = header_value("location", location) {
         r.headers_mut().insert(header::LOCATION, v);
     }
     r
@@ -111,4 +132,53 @@ pub fn stream(events: &crate::Value) -> crate::Result<Response> {
     response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream; charset=utf-8"));
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-transform"));
     Ok(response)
+}
+
+pub(crate) fn navigation_redirect(
+    method: &http::Method,
+    headers: &http::HeaderMap,
+    origin: &str,
+    response: &mut Response,
+) {
+    let name = crate::defaults::NAV_HEADER;
+    if method != http::Method::POST
+        || !matches!(response.status().as_u16(), 301..=303)
+        || !headers.get(name).is_some_and(|v| v == "1")
+    {
+        return;
+    }
+    let Some(raw) = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()) else { return };
+    let target = if raw.starts_with("//") {
+        format!("{}:{raw}", origin.split(':').next().unwrap_or("https"))
+    } else {
+        raw.to_string()
+    };
+    let Some(to) = crate::Url::parse(&target) else { return };
+    if !matches!(to.protocol.as_str(), "http:" | "https:") || to.origin() == origin {
+        return;
+    }
+    let Ok(location) = HeaderValue::from_str(&target) else { return };
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    *response.body_mut() = Body::Empty;
+    let h = response.headers_mut();
+    h.remove(header::CONTENT_LENGTH);
+    h.insert(header::LOCATION, location);
+    h.insert(name, HeaderValue::from_static("redirect"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+}
+
+#[cfg(test)]
+mod navigation {
+    use super::*;
+    #[test]
+    fn only_external_navigation_posts_are_handed_to_the_document() {
+        let mut h = http::HeaderMap::new();
+        h.insert(crate::defaults::NAV_HEADER, HeaderValue::from_static("1"));
+        for (url, code) in [("/ok", 303), ("https://one.test/done", 303), ("https://two.test/checkout", 204)] {
+            let mut response = redirect(url, 303);
+            navigation_redirect(&http::Method::POST, &h, "https://one.test", &mut response);
+            assert_eq!(response.status().as_u16(), code);
+            assert_eq!(response.headers()["location"], url);
+        }
+    }
 }

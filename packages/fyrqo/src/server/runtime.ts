@@ -1,7 +1,7 @@
 import { ISLAND_PROPS_WARN_BYTES, RENDER_TIMEOUT } from '#config/defaults'
 import { etag } from '#config/download'
 import { STATE_KEY } from '#config/keys'
-import { cssProperty, escapeHtml } from '#config/text'
+import { booleanText, cssProperty, escapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
  * the per-render context can live in a module variable for the duration of one render call.
@@ -100,7 +100,7 @@ export function ssrAttr(name: string, value: unknown): string {
       .join(';')
   }
   // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.
-  if (typeof v === 'boolean' && name.startsWith('aria-')) v = String(v)
+  if (typeof v === 'boolean' && booleanText(name)) v = String(v)
   if (v == null || v === false) return ''
   if (v === true) return ` ${name}`
   // An object for any other attribute is a custom element's property, set in the browser: no attribute for it.
@@ -116,14 +116,62 @@ export function ssrAttr(name: string, value: unknown): string {
 const NOT_ATTRIBUTE = /^on.|[\s"'<>/=\p{Cc}]|^$/iu
 
 /** Renders a props object as attributes, skipping events, refs, children and names that aren't attributes. */
-export function ssrSpread(props: Record<string, unknown>): string {
+export function ssrSpread(props: Record<string, unknown> | null | undefined, tag?: string): string {
   let out = ''
+  if (!props) return out
   for (const key of Object.keys(props)) {
-    if (key === 'children' || key === 'ref' || key.startsWith('client:') || NOT_ATTRIBUTE.test(key))
+    if (
+      /^(?:children|innerHTML|textContent|innerText|ref)$/.test(key) ||
+      key.startsWith('client:') ||
+      NOT_ATTRIBUTE.test(key)
+    )
       continue
+    if (key === 'value' && (tag === 'select' || tag === 'textarea')) continue
+    if (key === 'selected' && tag === 'option' && selection) continue
     out += ssrAttr(key === 'htmlFor' ? 'for' : key, props[key])
   }
   return out
+}
+
+// Like islandDepth, this is scoped to one synchronous render. The callback covers nested optgroups.
+let selection: Set<string> | undefined
+
+/** Renders an intrinsic element with merged props or special HTML content rules. */
+export function ssrTag(
+  tag: string,
+  props: Record<string, unknown> | null | undefined,
+  children?: (() => string) | false,
+): string {
+  const attrs = props ?? {}
+  let start = '<' + tag + ssrSpread(attrs, tag)
+  if (children === false) return start + '>'
+  const value = tag === 'textarea' || tag === 'select' ? read(attrs.value) : undefined
+  const previous = selection
+  if (tag === 'select')
+    selection =
+      value == null ? undefined : new Set((Array.isArray(value) ? value : [value]).map(String))
+  let text = ''
+  try {
+    if (tag === 'textarea' && value != null) text = escapeHtml(String(value))
+    else if (children) text = children()
+    else if (Object.hasOwn(attrs, 'innerHTML')) text = raw(attrs.innerHTML)
+    else if (Object.hasOwn(attrs, 'textContent')) text = esc(attrs.textContent)
+    else if (Object.hasOwn(attrs, 'innerText')) text = esc(Reflect.get(attrs, 'innerText'))
+    else if (Object.hasOwn(attrs, 'children'))
+      text = tag === 'textarea' || tag === 'title' ? esc(attrs.children) : hole(attrs.children)
+    if (
+      tag === 'option' &&
+      selection?.has(String(read(attrs.value) ?? text.replace(/<!--[[\]]-->/g, '').trim()))
+    )
+      start += ' selected'
+    if (tag === 'style') text = text.replaceAll('</', '<\\/')
+    if (tag === 'script' && /^application\/(?:ld\+)?json$/i.test(String(attrs.type)))
+      text = text.replaceAll('<', '\\u003c')
+    if (tag === 'textarea' && text.startsWith('\n')) text = '\n' + text
+    return start + '>' + text + '</' + tag + '>'
+  } finally {
+    selection = previous
+  }
 }
 
 /** Calls a component without tracking. */
@@ -385,6 +433,8 @@ async function completeLoop(
 export interface RenderOptions {
   /** Milliseconds to wait for data before giving up. Default 10 000. */
   timeout?: number
+  /** Report a delayed region without discarding the already delivered shell. */
+  onError?: (cause: unknown, id: number) => void
 }
 
 /** Renders everything, waiting for all data: complete HTML (for prerendering and crawlers). */
@@ -434,7 +484,8 @@ export async function renderToStream(
         .then(
           (html) => ({ id: d.id, html }),
           (e) => {
-            console.error(`[fyrqo] streamed region ${d.id} failed:`, e)
+            if (options.onError) options.onError(e, d.id)
+            else console.error(`[fyrqo] streamed region ${d.id} failed:`, e)
             return { id: d.id, html: null }
           },
         )

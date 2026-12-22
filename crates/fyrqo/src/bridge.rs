@@ -24,7 +24,7 @@ pub async fn call_export(
 
 /// `response.headers.set(name, value)`.
 pub fn set_header(res: &mut Response, name: &str, value: &str) {
-    if let (Ok(k), Ok(v)) = (HeaderName::try_from(name), HeaderValue::from_str(value)) {
+    if let (Ok(k), Some(v)) = (HeaderName::try_from(name), crate::response::header_value(name, value)) {
         res.headers_mut().insert(k, v);
     }
 }

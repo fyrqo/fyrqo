@@ -249,7 +249,13 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
       return { locale: code, matched: 'url', path: stripped }
     }
     const first = path.split('/')[1] ?? ''
-    if (LOCALE_LIKE.test(first)) return { locale: o.source, matched: 'url', path, notFound: true }
+    if (
+      LOCALE_LIKE.test(first) &&
+      o.locales.some(
+        ({ code }) => code.split('-')[0]?.toLowerCase() === first.split('-')[0]?.toLowerCase(),
+      )
+    )
+      return { locale: o.source, matched: 'url', path, notFound: true }
     if (o.routing === 'prefix-except-source' && !neutralPath(o, path)) named = o.source
   } else if (o.routing === 'domain') {
     named = o.domains?.[url.host] ?? o.domains?.[url.hostname]

@@ -145,6 +145,23 @@ describe('withBuiltins', () => {
 })
 
 describe('in an app', () => {
+  test('invalid CORS options name the plugin that supplied them', async () => {
+    const dir = create({
+      'fyrqo.config.ts': `export default { plugins: [{ name: 'cors', options: { origin: '*' } }] }`,
+      'src/routes/api/x/+server.ts': ROUTE,
+    })
+    await expect(loadConfig(dir)).rejects.toThrow(/cors\(\) plugin/)
+  })
+
+  test('a non-list hook fails the build with a route and a correction', async () => {
+    const dir = create({
+      'src/routes/api/x/+server.ts': `${ROUTE}\nexport const before = () => {}`,
+    })
+    await expect(build(await loadConfig(dir), { env: {} })).rejects.toThrow(
+      /api\/x.*before as an array/,
+    )
+  })
+
   test('loadConfig and fyrqo doctor: the plugin form resolves as the old key did, and doctor lists old keys', async () => {
     const pluginForm = create({
       'fyrqo.config.ts': `export default { plugins: [{ name: 'cors', options: { origins: ['https://a.example'] } }, { name: 'etag', options: {} }] }`,

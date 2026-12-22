@@ -390,3 +390,15 @@ describe('linked', () => {
     expect(view.value).toBe('X!')
   })
 })
+
+test('data fields with prototype names are own properties, never inherited write targets', () => {
+  const inherited = { old: true }
+  const target = reactive(Object.create({ nested: inherited }))
+  const input = JSON.parse('{"nested":{"new":true},"__proto__":{"field":true}}')
+  const prototype = Object.getPrototypeOf(target)
+  set(target, input)
+  expect(inherited).toEqual({ old: true })
+  expect(Object.getPrototypeOf(target)).toBe(prototype)
+  expect(Object.hasOwn(target, '__proto__')).toBe(true)
+  expect(Object.hasOwn(reconcile({}, input), '__proto__')).toBe(true)
+})

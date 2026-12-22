@@ -5,7 +5,9 @@ import { builtJobs, hostCrons, jobsManifest } from '#jobs'
 
 const FUNCTION = `import { handler } from __SERVER_ENTRY__
 
-export default (request, context) => handler(request, context)
+export default (request, context) => handler(request, context?.ip
+  ? Object.assign(Object.create(context), { clientAddress: context.ip })
+  : context)
 
 export const config = { path: '/*', preferStatic: true }
 `
@@ -37,7 +39,10 @@ export function netlifyAdapter(): {
       mkdirSync(fnDir, { recursive: true })
       await bundle(ctx, FUNCTION, fnDir, 'fyrqo-server.mjs', 'node')
       // Schedules (`src/jobs`): one scheduled function per cron, each a tick.
-      const crons = hostCrons(jobsManifest(await builtJobs(ctx.serverEntry), Date.now(), () => {}))
+      const crons = hostCrons(
+        jobsManifest(await builtJobs(ctx.serverEntry), Date.now(), () => {}),
+        true,
+      )
       for (const [i, cron] of crons.entries())
         await bundle(ctx, scheduled(cron), fnDir, `fyrqo-jobs-${i}.mjs`, 'node')
       writeHeaders(ctx.clientDir, ctx)

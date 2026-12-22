@@ -5,7 +5,7 @@
  * Anything outside the portable subset is a `PortableError` with a code frame.
  */
 
-import { escapeHtml } from '#config/text'
+import { booleanText, escapeHtml } from '#config/text'
 import { jsxAttrName, jsxName, unwrapTs } from '../ast.ts'
 import {
   cleanJsxText,
@@ -120,6 +120,19 @@ export interface FnState {
 
 const BUILTIN_FLOW = new Set(['Suspense', 'Await', 'Show', 'For', 'ErrorBoundary'])
 const REACTIVE = new Set(['signal', 'computed'])
+export const CTX_OPAQUE = new Set([
+  'session',
+  'cookies',
+  'request',
+  'kv',
+  'db',
+  'kvs',
+  'dbs',
+  'files',
+  'jobs',
+  'platform',
+  'url',
+])
 const IGNORED_CALLS = new Set(['effect', 'onMount', 'onCleanup', 'batch', 'untrack'])
 
 /** A Rust string literal. */
@@ -201,7 +214,7 @@ function literal(node: Node): { value: string | number | boolean | null } | unde
 }
 
 /** Names used anywhere inside `node` (to clone captured locals into closures). */
-function namesIn(node: Node, out = new Set<string>()): Set<string> {
+export function namesIn(node: Node, out = new Set<string>()): Set<string> {
   const visit = (n: unknown): void => {
     if (!n || typeof n !== 'object') return
     if (Array.isArray(n)) {
@@ -289,10 +302,10 @@ const METHODS_SIMPLE: Record<
     emit: (r, a) => `fyrqo::js::split(&${r}, &${a[0] ?? U}, &${a[1] ?? U})?`,
   },
   replaceAll: { max: 2, emit: (r, a) => `${r}.replace_all(&${a[0] ?? U}, &${a[1] ?? U})` },
-  padStart: { max: 2, emit: (r, a) => `${r}.pad_start(&${a[0] ?? U}, &${a[1] ?? U})` },
-  padEnd: { max: 2, emit: (r, a) => `${r}.pad_end(&${a[0] ?? U}, &${a[1] ?? U})` },
-  repeat: { max: 1, emit: (r, a) => `${r}.repeat(&${a[0] ?? U})` },
-  toFixed: { max: 1, emit: (r, a) => `${r}.to_fixed(&${a[0] ?? U})` },
+  padStart: { max: 2, emit: (r, a) => `${r}.try_pad_start(&${a[0] ?? U}, &${a[1] ?? U})?` },
+  padEnd: { max: 2, emit: (r, a) => `${r}.try_pad_end(&${a[0] ?? U}, &${a[1] ?? U})?` },
+  repeat: { max: 1, emit: (r, a) => `${r}.try_repeat(&${a[0] ?? U})?` },
+  toFixed: { max: 1, emit: (r, a) => `${r}.try_to_fixed(&${a[0] ?? U})?` },
   toString: { max: 0, emit: (r: string) => `fyrqo::js::string(&${r})` },
   get: { max: 1, emit: (r, a) => `fyrqo::js::get_or_null(&${r}, &${a[0] ?? U})` },
 }
@@ -543,7 +556,10 @@ export class Emitter {
       case 'signal':
         return `${b.rust}.clone()`
       case 'ctx':
-        return `${b.rust}.to_value()`
+        return this.fail(
+          e,
+          'The request context cannot be copied. Read fields on ctx directly and pass their values to helpers.',
+        )
       case 'state':
         return `${b.rust}.get(${b.init})`
       case 'npm':
@@ -588,8 +604,8 @@ export class Emitter {
     const key = `&${a[0] ?? u}.to_js_string()`
     const calls: Record<string, string> = {
       'cookies.get': `${c}.cookie(${key}).map_or(${u}, fyrqo::Value::from)`,
-      'cookies.set': `{ ${c}.set_cookie(${key}, &${a[1] ?? u}.to_js_string(), &${a[2] ?? u}); ${u} }`,
-      'cookies.delete': `{ ${c}.delete_cookie(${key}, &${a[1] ?? u}); ${u} }`,
+      'cookies.set': `{ ${c}.try_set_cookie(${key}, &${a[1] ?? u}.to_js_string(), &${a[2] ?? u})?; ${u} }`,
+      'cookies.delete': `{ ${c}.try_delete_cookie(${key}, &${a[1] ?? u})?; ${u} }`,
       'session.get': `${c}.session_get(${key})?`,
       'session.has': `${c}.session_has(${key})?`,
       'session.set': `${c}.session_set(${key}, &${a[1] ?? u})?`,
@@ -678,13 +694,23 @@ export class Emitter {
     if (a === 'db' && field === 'dialect') return `${c}.db_dialect()?`
     if (a === 'dbs' && k && path[2] === 'dialect' && path.length === 3)
       return `${c}.dbs(${rustStr(k)})?.dialect()`
-    if (path.length === 1 && a) return `${c}.to_value().get(${rustStr(a)})`
+    if (path.length === 1 && a) {
+      if (CTX_OPAQUE.has(a))
+        this.fail(
+          e,
+          `Read \`ctx.${a}\` directly on ctx. Await asynchronous operations at the call site.`,
+        )
+      return `${c}.to_value().get(${rustStr(a)})`
+    }
     // Iterable in JavaScript, with `has`, `getAll` and `size`; a read of anything but one name would be
     // `undefined` here, and a loop over it would run zero times.
     if (a === 'url' && k === 'searchParams')
       this.fail(e, 'Only `ctx.url.searchParams.get(name)` is portable.')
-    if (a === 'url' && k && path.length === 2)
+    if (a === 'url' && k && path.length === 2) {
+      if (!['href', 'pathname', 'search', 'origin', 'host'].includes(k))
+        this.fail(e, `\`ctx.url.${k}\` is not portable. Read ctx.url.href instead.`)
       return `${c}.to_value().get("url").get(${rustStr(k)})`
+    }
     return undefined
   }
 
@@ -913,7 +939,7 @@ export class Emitter {
           const root = unwrapTs(base.object)
           const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
           if (b?.kind === 'ctx')
-            return `${b.rust}.header(&${this.args(e, scope)[0]}.to_js_string()).map_or(fyrqo::Value::Null, fyrqo::Value::str)`
+            return `${b.rust}.header_value(&${this.args(e, scope)[0]}.to_js_string()).unwrap_or(fyrqo::Value::Null)`
         }
       }
       if (
@@ -1106,7 +1132,9 @@ export class Emitter {
       return this.fnBodyValue(f, scope, [])
     }
     if (IGNORED_CALLS.has(name))
-      return this.fn.store ? this.storeInline(e, name, scope) : 'fyrqo::Value::Undefined'
+      return this.fn.store || name === 'batch' || name === 'untrack'
+        ? this.storeInline(e, name, scope)
+        : 'fyrqo::Value::Undefined'
     if (name.startsWith('i18n.')) return this.i18nCall(name.slice(5), e, scope)
     if (name.startsWith('fmt.')) {
       const f = name.slice(4)
@@ -2123,7 +2151,7 @@ export class Emitter {
       const t = unwrapTs(e.argument)
       const b = t.type === 'Identifier' ? scope.get(t.name) : undefined
       if (b?.kind === 'state')
-        return `${b.rust}.set(${b.init}, fyrqo::js::${e.operator === '++' ? 'add' : 'sub'}(&${b.rust}.get(${b.init}), &fyrqo::Value::Number(1.0)));`
+        return `${b.rust}.update(${b.init}, fyrqo::js::${e.operator === '++' ? 'add' : 'sub'}, &fyrqo::Value::Number(1.0));`
       if (b?.kind !== 'value' || !b.mutable) this.fail(e, 'Only `let` variables can be updated.')
       return `${b.rust} = fyrqo::js::${e.operator === '++' ? 'add' : 'sub'}(&${b.rust}, &fyrqo::Value::Number(1.0));`
     }
@@ -2133,7 +2161,9 @@ export class Emitter {
       if (callee.type === 'Identifier') {
         const b = scope.get(callee.name)
         if (b?.kind === 'builtin' && IGNORED_CALLS.has(b.name))
-          return this.fn.store ? `let _ = ${this.storeInline(e, b.name, scope)};` : ''
+          return this.fn.store || b.name === 'batch' || b.name === 'untrack'
+            ? `let _ = ${this.storeInline(e, b.name, scope)};`
+            : ''
         if (!b && callee.name === 'console') return ''
       }
       if (callee.type === 'MemberExpression' && !callee.computed) {
@@ -2210,11 +2240,17 @@ export class Emitter {
         '/=': 'div',
         '%=': 'rem',
       }
-      const v = this.expr(e.right, scope)
-      if (e.operator === '=') return `${b.rust}.set(${b.init}, ${v});`
-      const op = ops[e.operator as string]
+      const right = unwrapTs(e.right)
+      const left = right.type === 'BinaryExpression' ? unwrapTs(right.left) : undefined
+      const increment =
+        e.operator === '=' && left?.type === 'Identifier' && left.name === target.name
+      const v = this.expr(increment ? right.right : right, scope)
+      if (v.includes(`${b.rust}.get(`))
+        this.fail(e, 'Use a simple increment or an app store for a read-modify-write operation.')
+      if (!increment && e.operator === '=') return `${b.rust}.set(${b.init}, ${v});`
+      const op = ops[increment ? right.operator + '=' : e.operator]
       if (!op) this.fail(e, `\`${e.operator}\` is not portable on module state.`)
-      return `${b.rust}.set(${b.init}, fyrqo::js::${op}(&${b.rust}.get(${b.init}), &${v}));`
+      return `${b.rust}.update(${b.init}, fyrqo::js::${op}, &${v});`
     }
     if (b?.kind !== 'value' || !b.mutable)
       this.fail(e, `\`${target.name}\` can't be assigned (declare it with \`let\`).`)
@@ -2340,8 +2376,44 @@ export class Emitter {
   /** A child as a value: text as a string, everything else compiled. */
   childValue(p: Child, scope: Scope): string {
     if (p.kind === 'text') return `fyrqo::Value::str(${rustStr(decodeEntities(p.text ?? ''))})`
-    if (p.node.type === 'JSXExpressionContainer') return this.expr(p.node.expression, scope)
+    if (p.node.type === 'JSXExpressionContainer' || p.node.type === 'JSXSpreadChild')
+      return this.expr(p.node.expression, scope)
     return this.jsx(p.node, scope)
+  }
+
+  /** A control or spread collects props once, then evaluates its body in the same rendering scope. */
+  private elementTag(el: Node, scope: Scope, tag: string, attrs: Node[]): string {
+    const skip = new Set(
+      attrs.map(jsxAttrName).filter((name) => /^(?:ref$|client:|on[A-Z:])/.test(name)),
+    )
+    const props = this.props({ ...el, children: [] }, scope, skip)
+    const kids = children(el.children)
+    let code = `{ let __attrs = ${props};`
+    if (tag === 'select') code += ' let r = r.with_selection(&__attrs);'
+    if (kids.length > 0) {
+      const literal = tag === 'style' || tag === 'script'
+      code += ' let __children={ let mut __h=String::new();'
+      for (const kid of kids) {
+        if (kid.kind === 'text') {
+          const text = literal
+            ? decodeEntities(kid.text ?? '')
+            : escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&')
+          code += `__h.push_str(${rustStr(text)});`
+        } else {
+          const child = this.childValue(kid, scope)
+          if (literal) code += `__h.push_str(&fyrqo::html::raw(&${child}));`
+          else {
+            const helper =
+              kid.kind === 'element' || RAW_TEXT_ELEMENTS.has(tag)
+                ? 'fyrqo::html::esc_into'
+                : 'r.hole'
+            code += `${helper}(&mut __h, &${child});`
+          }
+        }
+      }
+      code += ' __h };'
+    }
+    return `${code} __h.push_str(&r.element(${rustStr(tag)}, &__attrs, ${kids.length ? 'Some(__children)' : 'None'}, ${VOID_ELEMENTS.has(tag)})); }`
   }
 
   /** An intrinsic element tree, written into one string. */
@@ -2361,20 +2433,30 @@ export class Emitter {
     }
     const build = (el: Node): void => {
       const tag = jsxName(el.openingElement.name)
+      const attrs: Node[] = el.openingElement.attributes
+      if (
+        tag === 'option' ||
+        tag === 'style' ||
+        (tag === 'script' && children(el.children).length > 0) ||
+        attrs.some(
+          (a) =>
+            a.type === 'JSXSpreadAttribute' ||
+            ((tag === 'select' || tag === 'textarea') && jsxAttrName(a) === 'value'),
+        )
+      ) {
+        op(this.elementTag(el, scope, tag, attrs))
+        return
+      }
       push(`<${tag}`)
       let raw: string | undefined
-      for (const attr of el.openingElement.attributes as Node[]) {
-        if (attr.type === 'JSXSpreadAttribute') {
-          op(`__h.push_str(&fyrqo::html::spread(&${this.expr(attr.argument, scope)}));`)
-          continue
-        }
+      for (const attr of attrs) {
         let name = jsxAttrName(attr)
         if (name === 'ref' || name.startsWith('client:') || /^on[A-Z:]/.test(name)) continue
         if (name === 'className') name = 'class'
         if (name === 'htmlFor') name = 'for'
         const v = attr.value as Node | null
         if (v === null) {
-          push(` ${name}`)
+          push(booleanText(name) ? ` ${name}="true"` : ` ${name}`)
           continue
         }
         if (v.type === 'Literal') {
@@ -2392,7 +2474,8 @@ export class Emitter {
         }
         const lit = name === 'style' ? undefined : literal(expr)
         if (lit) {
-          if (lit.value === true) push(` ${name}`)
+          if (typeof lit.value === 'boolean' && booleanText(name)) push(` ${name}="${lit.value}"`)
+          else if (lit.value === true) push(` ${name}`)
           else if (lit.value !== false && lit.value !== null)
             push(` ${name}="${escapeAttr(String(lit.value))}"`)
           continue
@@ -2442,7 +2525,8 @@ export class Emitter {
       else {
         const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
         if (expr.type === 'JSXEmptyExpression') value = 'fyrqo::Value::Undefined'
-        else if (/^on[A-Z:]/.test(name) || name === 'ref') continue
+        else if (name === 'ref') continue
+        else if (/^on[A-Z:]/.test(name) && this.callbackProp(expr, scope)) continue
         else value = this.expr(expr, scope)
       }
       entries.push(`(${rustStr(name)}.to_string(), ${value})`)
@@ -2458,6 +2542,13 @@ export class Emitter {
     if (groups.length === 0) return 'fyrqo::Value::object(Vec::<(String, fyrqo::Value)>::new())'
     if (groups.length === 1) return groups[0] as string
     return `fyrqo::js::merge(vec![${groups.join(', ')}])`
+  }
+
+  private callbackProp(expr: Node, scope: Scope): boolean {
+    const prop = unwrapTs(expr)
+    if (isFn(prop)) return true
+    const b = prop.type === 'Identifier' ? scope.get(prop.name) : undefined
+    return b?.kind === 'closure' || b?.kind === 'fn' || b?.kind === 'rust'
   }
 
   private attr(node: Node, name: string): Node | null | undefined {

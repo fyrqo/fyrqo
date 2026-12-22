@@ -144,6 +144,10 @@ class Call {
   async exchange(url: URL, input: URL | Request, init: RequestInit): Promise<Response> {
     await acquire(url.origin, this.perHost, this.signal)
     this.origin = url.origin
+    if (this.ended) {
+      this.free()
+      throw this.signal.reason
+    }
     try {
       return await globalThis.fetch(input, { ...init, redirect: 'manual', signal: this.signal })
     } catch (e) {

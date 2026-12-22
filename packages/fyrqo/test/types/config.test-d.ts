@@ -86,7 +86,10 @@ expectTypeOf<CssOptions>().toEqualTypeOf<{
 defineConfig({
   css: { split: true, shared: 0.5, warnConflicts: false, transpile: true, minify: false },
 })
-defineConfig({ css: { split: 'layout' }, app: { islands: { lifecycle: true } } })
+defineConfig({
+  css: { split: 'layout' },
+  app: { islands: { lifecycle: true, preload: true, sharedPreloadBytes: 8192 } },
+})
 // @ts-expect-error only boolean or the layout mode
 defineConfig({ css: { split: 'routes' } })
 

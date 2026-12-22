@@ -320,3 +320,16 @@ test('an old visibility notification cannot activate a reconnected interaction i
   island.remove()
   expect(timers).toHaveLength(0)
 })
+
+test('typing and links keep their native defaults while the island module is loading', () => {
+  const { island } = connect(' data-s="interaction"><input><a href="#now">Link</a>')
+  for (const key of ['x', 'Tab', 'Enter', 'F5']) {
+    const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    island.querySelector('input')?.dispatchEvent(e)
+    expect(e.defaultPrevented).toBe(false)
+  }
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+  island.querySelector('a')?.dispatchEvent(click)
+  expect(click.defaultPrevented).toBe(false)
+  island.remove()
+})

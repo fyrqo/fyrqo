@@ -291,3 +291,112 @@ describe('CDN purge by tag', () => {
     expect(logged).toEqual(['[fyrqo] CDN purge (cloudflare) of news failed: 500 nope'])
   })
 })
+
+test('endpoint layout hooks enclose permitted requests and a denied guard stops the endpoint', async () => {
+  const order: string[] = []
+  const h = createHandler({
+    manifest,
+    routes: [
+      {
+        id: 'nested',
+        pattern: '/nested/read',
+        layouts: [],
+        ruleLayouts: [
+          {
+            default: () => null,
+            guard: ({ request }) => request.headers.has('x-accepted'),
+            before: [
+              () => {
+                order.push('before')
+              },
+            ],
+            after: [
+              () => {
+                order.push('after')
+              },
+            ],
+          },
+        ],
+        endpoint: {
+          GET: () => {
+            order.push('get')
+            return Response.json(1)
+          },
+        },
+      },
+    ],
+  })
+  expect((await h(call('GET', '/nested/read'))).status).toBe(403)
+  expect(order).not.toContain('get')
+  order.length = 0
+  expect((await h(call('GET', '/nested/read', { headers: { 'x-accepted': '1' } }))).status).toBe(
+    200,
+  )
+  expect(order).toEqual(['before', 'get', 'after'])
+})
+
+test('only POST selects the action and a GET endpoint alongside it does not hide it', async () => {
+  let writes = 0
+  const page = {
+    default: () => null,
+    action: () => {
+      writes++
+      return null
+    },
+  }
+  const h = createHandler({
+    manifest,
+    routes: [
+      { id: 'edit', pattern: '/edit', layouts: [], page },
+      {
+        id: 'read',
+        pattern: '/read',
+        layouts: [],
+        page,
+        endpoint: { GET: () => Response.json(1) },
+      },
+    ],
+  })
+  for (const method of ['DELETE', 'PUT', 'PATCH', 'OPTIONS']) {
+    const r = await h(call(method, '/edit'))
+    expect(r.status).toBe(405)
+    expect(r.headers.get('allow')).toBe('GET, HEAD, POST')
+  }
+  expect(writes).toBe(0)
+  await h(call('POST', '/read'))
+  expect(writes).toBe(1)
+})
+
+test('seed and hot copy keep tags and rate metadata', async () => {
+  let calls = 0
+  const h = createHandler({
+    manifest,
+    options: {
+      cache: { maxEntries: 2 },
+      rateLimit: { '/feed/**': { limit: 30, window: 60, key: 'global' } },
+    },
+    seed: { 'GET /feed/a': { body: 'seed', headers: [], time: Date.now(), status: 200 } },
+    routes: [
+      {
+        id: 'feed',
+        pattern: '/feed/[id]',
+        layouts: [],
+        endpoint: {
+          revalidate: { after: 60, tags: ['feed-test'] },
+          GET: () => new Response(String(++calls)),
+        },
+      },
+    ],
+  })
+  const load = (id: string) => h(call('GET', '/feed/' + id))
+  const first = await load('a')
+  expect(first.headers.has('ratelimit')).toBe(true)
+  expect(await first.text()).toBe('seed')
+  await revalidateTag('feed-test')
+  expect(await (await load('a')).text()).toBe('1')
+  await load('b')
+  await load('a')
+  await load('c')
+  await revalidateTag('feed-test')
+  expect((await load('a')).headers.get('x-fyrqo-cache')).toBe('MISS')
+})

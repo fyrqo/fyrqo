@@ -63,13 +63,26 @@ describe('compressor', () => {
     const gz = await c.compress(req('gzip'), res(big, 'application/json'))
     expect(gunzipSync(Buffer.from(await gz.arrayBuffer())).toString()).toBe(big)
   })
-  test('leaves alone: small, binary, HEAD, 206/304, already encoded, no-transform, no accept', async () => {
+  test('leaves alone: small, binary, 206, already encoded, no-transform, no accept', async () => {
     const same = async (r: Request, s: Response): Promise<void> => {
       expect((await c.compress(r, s)).headers.get('content-encoding')).toBeNull()
     }
-    await same(req('br'), res('tiny'))
+    await same(req('br'), res('tiny', 'text/html', { 'content-length': '4' }))
     await same(req('br'), res(big, 'image/png'))
-    await same(req('br', '/page', 'HEAD'), res(big))
+    for (const method of ['HEAD', 'GET']) {
+      const status = method === 'GET' ? 304 : 200
+      const answer = await c.compress(
+        req('br', '/page', method),
+        new Response(null, {
+          status,
+          headers: { 'content-type': 'text/html', 'content-length': '2400' },
+        }),
+      )
+      expect(answer.body).toBeNull()
+      expect(answer.headers.get('content-encoding')).toBe('br')
+      expect(answer.headers.get('content-length')).toBeNull()
+      expect(answer.headers.get('vary')).toContain('accept-encoding')
+    }
     await same(
       req('br'),
       new Response(big, { status: 206, headers: { 'content-type': 'text/html' } }),

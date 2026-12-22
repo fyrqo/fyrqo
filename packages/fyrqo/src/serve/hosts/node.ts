@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from 'node:fs'
-import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http'
+import { type IncomingHttpHeaders, type OutgoingHttpHeaders, STATUS_CODES } from 'node:http'
 import type { Server as NetServer } from 'node:net'
 import type { Duplex, Writable } from 'node:stream'
 import { Readable } from 'node:stream'
@@ -178,7 +178,12 @@ export async function writeResponse(
         await new Promise<void>((resolve) => {
           // `close` may have fired already: waiting for it then would hold the body forever.
           if (res.destroyed) return resolve()
-          res.once('drain', resolve).once('close', resolve)
+          const proceed = () => {
+            res.off('drain', proceed)
+            res.off('close', proceed)
+            resolve()
+          }
+          res.once('drain', proceed).once('close', proceed)
         })
     }
     if (res.destroyed) await reader.cancel()
@@ -201,6 +206,11 @@ export function nodeListener(
   return (req, res) => {
     void (async () => {
       try {
+        if (req.method === 'TRACE' || req.method === 'TRACK' || req.method === 'CONNECT') {
+          res.writeHead(405, undefined, { 'content-length': '0' })
+          res.end()
+          return
+        }
         const request = toRequest(req, res)
         if (!request) {
           res.writeHead(400, undefined, { 'content-type': 'text/plain; charset=utf-8' })
@@ -227,22 +237,35 @@ export function nodeUpgradeListener(
   connection: ConnectionOf = plainConnection,
 ): (req: NodeRequest, socket: Duplex, head: Buffer) => void {
   return (req, socket, head) => {
+    socket.on('error', () => socket.destroy())
     void (async () => {
       const url = requestUrl(req)
-      if (!url) {
+      const headers = headersOf(req)
+      const key = headers.get('sec-websocket-key')
+      if (
+        !url ||
+        req.method !== 'GET' ||
+        headers.get('upgrade')?.toLowerCase() !== 'websocket' ||
+        !key ||
+        !/^[A-Za-z0-9+/]{21}[AQgw]==$/.test(key)
+      ) {
         socket.end('HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n')
         return
       }
-      const headers = headersOf(req)
+      if (headers.get('sec-websocket-version') !== '13') {
+        socket.end(
+          'HTTP/1.1 426 Upgrade Required\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\ncontent-length: 0\r\nconnection: close\r\n\r\n',
+        )
+        return
+      }
       const request = new Request(url, { method: req.method ?? 'GET', headers })
       let upgraded = false
       const facts = connection(req)
       const response = await server.fetch(request, {
         ...(facts instanceof Promise ? await facts : facts),
-        upgradeWebSocket: (r) => {
-          const key = r.headers.get('sec-websocket-key')
-          if (!key || r.headers.get('sec-websocket-version') !== '13')
-            throw new Error('Bad WebSocket handshake')
+        upgradeWebSocket: () => {
+          if (socket.destroyed || !socket.writable)
+            throw new Error('Connection closed during upgrade')
           upgraded = true
           socket.write(
             `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
@@ -253,8 +276,9 @@ export function nodeUpgradeListener(
       if (upgraded) return
       // Not upgraded: answer over the raw socket and close it.
       const body = Buffer.from(await response.arrayBuffer())
-      let out = `HTTP/1.1 ${response.status} ${response.statusText || 'Error'}\r\n`
+      let out = `HTTP/1.1 ${response.status} ${response.statusText || STATUS_CODES[response.status] || 'Error'}\r\n`
       response.headers.forEach((v, k) => {
+        if (['connection', 'content-length', 'transfer-encoding', 'upgrade'].includes(k)) return
         out += `${k}: ${v}\r\n`
       })
       out += `content-length: ${body.length}\r\nconnection: close\r\n\r\n`

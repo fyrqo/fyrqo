@@ -26,13 +26,13 @@ pub fn number(args: &[Value]) -> Result<Value> {
     let text = if matches!(decimals, Value::Undefined) {
         number_to_string(n)
     } else {
-        Value::Number(n).to_fixed(&decimals).to_js_string()
+        Value::Number(n).try_to_fixed(&decimals)?.to_js_string()
     };
     if text.contains(['e', 'E']) {
         return Ok(Value::str(text));
     }
     let (negative, body) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
+        Some(rest) => (rest.bytes().any(|b| b != b'.' && b != b'0'), rest),
         None => (false, text.as_str()),
     };
     let (int, frac) = match body.split_once('.') {
@@ -216,7 +216,7 @@ const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
 pub fn bytes(args: &[Value]) -> Result<Value> {
     let mut v = arg(args, 0).to_number();
     let mut u = 0;
-    while v.abs() >= 1024.0 && u < UNITS.len() - 1 {
+    while math::round(&Value::Number(v)).to_number().abs() >= 1024.0 && u < UNITS.len() - 1 {
         v /= 1024.0;
         u += 1;
     }

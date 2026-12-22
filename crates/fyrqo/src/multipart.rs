@@ -53,7 +53,7 @@ fn param(disposition: &str, key: &str) -> Option<String> {
             chars.next();
             loop {
                 match chars.next()? {
-                    '\\' => text.push(chars.next()?),
+                    '\\' if chars.as_str().starts_with('"') => text.push(chars.next()?),
                     '"' => break,
                     c => text.push(c),
                 }

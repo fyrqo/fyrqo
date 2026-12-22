@@ -39,6 +39,7 @@ describe('lookups on the server', () => {
 
   test('select', () => {
     expect(select('female', { female: 'She', other: 'They' })).toBe('She')
+    expect(select('constructor', { other: 'Other' })).toBe('Other')
     expect(select('x', { female: 'She', other: 'They' })).toBe('They')
   })
 })

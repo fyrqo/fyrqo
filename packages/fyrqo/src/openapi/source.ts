@@ -3,7 +3,9 @@
  * JSON Schema (TypeBox, a generated file, a plain object), or `type<T>()`. Each resolves once to what validation,
  * the OpenAPI document and the Rust runtime need.
  */
+import { SCHEMA_MAX_ISSUES } from '#config/defaults'
 import type { StandardIssue, StandardSchemaV1 } from '#config/standard-schema'
+import { checkRules } from './fields.ts'
 import type { FromSchema } from './from-schema.ts'
 import { built, type Infer, type JsonSchema, type Schema } from './schema.ts'
 import { type Issue, validate } from './validate.ts'
@@ -143,6 +145,7 @@ function resolveUncached(source: SchemaSource | object): Resolved {
   if (isStandard(source)) {
     const typeOnly = Reflect.get(source, '~typeOnly') === true
     const json = typeOnly ? undefined : (standardJson(source) ?? converter?.(source))
+    if (json) checkRules(json)
     const origin: JsonSchemaOrigin =
       json === undefined ? 'none' : standardJson(source) ? 'standard' : 'converter'
     const library = async (
@@ -153,7 +156,9 @@ function resolveUncached(source: SchemaSource | object): Resolved {
       if (r.issues)
         return {
           value,
-          issues: r.issues.map((i) => ({ path: pointer(at, i), message: i.message })),
+          issues: r.issues
+            .slice(0, SCHEMA_MAX_ISSUES)
+            .map((i) => ({ path: pointer(at, i), message: i.message })),
         }
       return { value: r.value, issues: [] }
     }
@@ -175,6 +180,7 @@ function resolveUncached(source: SchemaSource | object): Resolved {
     }
   }
   const json: JsonSchema = { ...source }
+  checkRules(json)
   return {
     json,
     origin: 'json-schema',

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { createHandler } from '#server'
 import fixture from '../../../../crates/fyrqo/tests/fixtures/rpc.json'
 import { contract, s, unaryRpc } from '../../src/openapi/index.ts'
 
@@ -59,7 +60,36 @@ test('the portable descriptor preserves names, tags and constraints', () => {
 
 test('Connect accepts packed arrays and skips new fields, output matches Rust byte for byte', async () => {
   const response = await rpc.handle(
-    request([...fixture.packed, 88, 1, 98, 1, 0, 105, 0, 0, 0, 0, 0, 0, 0, 0, 117, 0, 0, 0, 0]),
+    request([
+      ...fixture.packed,
+      34,
+      0,
+      91,
+      99,
+      8,
+      1,
+      100,
+      92,
+      88,
+      1,
+      98,
+      1,
+      0,
+      105,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      117,
+      0,
+      0,
+      0,
+      0,
+    ]),
     (v) => {
       expect(v).toEqual(fixture.value)
       return v
@@ -147,4 +177,37 @@ test('Connect JSON cannot leak extra fields from a service object', async () => 
   }))
   expect(answer.status).toBe(500)
   expect(await answer.text()).not.toContain('secret')
+})
+
+test('Connect defaults omitted repeated values and reports unexpected handler failures', async () => {
+  const { text, flag, child } = fixture.value
+  const data = Array.from(new TextEncoder().encode(JSON.stringify({ text, flag, child })))
+  const reply = await rpc.handle(request(data, 'application/json'), (v) => v)
+  expect(await reply.json()).toMatchObject({ scores: [] })
+  const error = new Error('sensitive')
+  const reported: unknown[] = []
+  const handle = createHandler({
+    manifest: { loader: '', islands: {} },
+    hooks: {
+      handleError(e) {
+        reported.push(e.error)
+      },
+    },
+    routes: [
+      {
+        id: 'rpc',
+        pattern: spec.path,
+        layouts: [],
+        endpoint: {
+          POST: rpc.implement(() => {
+            throw error
+          }),
+        },
+      },
+    ],
+  })
+  const failure = await handle(request(data, 'application/json'))
+  expect(failure.status).toBe(500)
+  expect(await failure.text()).not.toContain(error.message)
+  expect(reported).toEqual([error])
 })

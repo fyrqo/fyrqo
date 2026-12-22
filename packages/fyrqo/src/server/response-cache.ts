@@ -1,5 +1,6 @@
 import type { ISR_STATES } from '#config/defaults'
 import { CACHE_STATE_HEADER } from '#config/defaults'
+import { STORES_KEY, URL_KEY } from '#config/keys'
 import { derivedCacheControl, type RequestContext, type RevalidateRule } from '#router'
 import {
   type AppCache,
@@ -11,6 +12,8 @@ import {
   variantKey,
   waitUntil,
 } from './cache.ts'
+import { withHeaders } from './responses.ts'
+import { runInRequest } from './runtime.ts'
 
 /** One app's response cache: what `createHandler` makes it with. */
 export interface ResponseCacheOptions {
@@ -153,7 +156,7 @@ async function seeded(
  * copy in the background.
  */
 export function responseCache(o: ResponseCacheOptions): {
-  serve(route: CachedRoute, ctx: RequestContext): Promise<Response>
+  serve(route: CachedRoute, ctx: RequestContext, requestHeaders: Headers): Promise<Response>
 } {
   const { store } = o
   /**
@@ -162,8 +165,22 @@ export function responseCache(o: ResponseCacheOptions): {
    */
   const regenerating = new Map<string, Promise<CacheEntry | null>>()
   const tagged = new Map<string, readonly string[]>()
+  const uncacheable = new Map<string, number>()
+  function rememberTags(key: string, route: CachedRoute) {
+    if (!route.rule.tags.length) return
+    tagged.delete(key)
+    tagged.set(key, route.rule.tags)
+    bound(tagged, o.maxEntries)
+  }
   const seed = new Map(Object.entries(o.seed ?? {}))
-  const cache: AppCache = { store, renders: regenerating, tagged, seed, purge: o.purge }
+  const cache: AppCache = {
+    store,
+    renders: regenerating,
+    tagged,
+    uncacheable,
+    seed,
+    purge: o.purge,
+  }
   registerCache(cache)
   /**
    * The write to the store on its way for a copy, with the delete that follows it when an invalidation came
@@ -196,13 +213,13 @@ export function responseCache(o: ResponseCacheOptions): {
   ): Promise<CacheEntry | null> {
     let running = regenerating.get(key)
     if (running) return running
-    if (route.rule.tags.length > 0) {
-      tagged.delete(key)
-      tagged.set(key, route.rule.tags)
-      bound(tagged, o.maxEntries)
-    }
+    rememberTags(key, route)
     running = (async () => {
-      const res = await route.render()
+      // Both cold fills and background refreshes get independent request stores.
+      const data = new Map<unknown, unknown>()
+      data.set(URL_KEY, new URL(ctx.request.url))
+      data.set(STORES_KEY, new Map())
+      const res = await runInRequest({ data }, route.render)
       // Only successful, non-personal answers are shared between visitors: no cookie, and no `private` or
       // `no-store` from the route or its loaders; and text, which is how a copy is kept.
       if (
@@ -210,8 +227,15 @@ export function responseCache(o: ResponseCacheOptions): {
         res.headers.has('set-cookie') ||
         notShared(res.headers.get('cache-control')) ||
         !textual(res.headers.get('content-type'))
-      )
+      ) {
+        if (res.status === 200 && regenerating.get(key) === running) {
+          uncacheable.set(key, Date.now() + route.rule.fresh * 1000)
+          bound(uncacheable, o.maxEntries)
+        }
+        void res.body?.cancel().catch(() => {})
         return null
+      }
+      uncacheable.delete(key)
       const entry: CacheEntry = {
         body: await res.text(),
         status: res.status,
@@ -233,7 +257,7 @@ export function responseCache(o: ResponseCacheOptions): {
   }
 
   return {
-    async serve(route, ctx) {
+    async serve(route, ctx, requestHeaders) {
       // The host is part of the key: a request with a forged `Host` header can't fill the cache with a page
       // whose links point elsewhere and have it served to everyone. Translated: one entry per locale (`query`
       // and `none` routing serve them at one URL).
@@ -246,9 +270,14 @@ export function responseCache(o: ResponseCacheOptions): {
         headers.set('age', String(Math.max(0, Math.floor((Date.now() - entry.time) / 1000))))
         // CDNs (Vercel, Netlify, Cloudflare...) keep a copy at the edge with the same rules.
         headers.set('cache-control', route.cacheControl ?? derivedCacheControl(rule))
-        return o.buffered(entry.body, { status: entry.status, headers })
+        return withHeaders(
+          o.buffered(entry.body, { status: entry.status, headers }),
+          requestHeaders,
+        )
       }
       const entry = (await store.get(key)) ?? (await seeded(state, key, ctx, route))
+      if (entry) rememberTags(key, route)
+      else if ((uncacheable.get(key) ?? 0) > Date.now()) return route.alone()
       const age = entry ? Date.now() - entry.time : Number.POSITIVE_INFINITY
       if (entry && age < rule.fresh * 1000) {
         // A copy the build made, or another instance stored: this instance's timer takes it over.

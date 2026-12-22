@@ -30,6 +30,9 @@ for (const [name, make] of [
 test('reading an expired sqlite key never erases a refresh written meanwhile', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-kv-'))
   const file = join(dir, 'kv.db')
+  const disk = sqlite(file)
+  expect(await disk.query('PRAGMA journal_mode')).toMatchObject([{ journal_mode: 'wal' }])
+  expect(await disk.query('PRAGMA busy_timeout')).toMatchObject([{ timeout: 5000 }])
   const reader = sqliteKv(file)
   const writer = sqliteKv(file)
   for (let i = 0; i < 10; i++) {
@@ -181,4 +184,27 @@ test('kvCache: prefixed entries, the KV TTL floor, keys() across pages', async (
   expect((await cache.keys()).sort()).toEqual(['a.test/about', 'a.test/blog', 'a.test/blog?page=2'])
   await cache.delete('a.test/about')
   expect(ISR.map.has('isr:a.test/about')).toBe(false)
+})
+
+test('SQLite rejects nested bind parameters instead of silently storing a coerced value', async () => {
+  const db = sqlite()
+  for (const value of [[1, 2], { x: 1 }])
+    await expect(db.run('SELECT ?', [value])).rejects.toThrow('scalar')
+  expect(await db.query('SELECT hex(?) AS data', [new Uint8Array([1, 2])])).toEqual([
+    { data: '0102' },
+  ])
+})
+
+test('ongoing sqlite writes sweep expired keys that no one reads again', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-sweep-'))
+  const file = join(dir, 'cleanup.db')
+  const kv = sqliteKv(file)
+  await kv.set('old', 0, { ttl: 0.001 })
+  await Bun.sleep(4)
+  await kv.set('permanent', true)
+  for (let n = 0; n < 100; n++) await kv.increment?.('count', { ttl: 60 })
+  expect(await sqlite(file).query('SELECT key FROM fyrqo_kv ORDER BY key')).toEqual([
+    { key: 'count' },
+    { key: 'permanent' },
+  ])
 })

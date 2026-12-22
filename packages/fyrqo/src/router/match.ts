@@ -1,8 +1,14 @@
 import type { Params, RouteDef } from './types.ts'
 
+// Static folder names are URL path components. Keep existing URL escapes and path punctuation.
+const staticPath = (s: string): string => s.replace(/[^!-~]|[?#]/gu, encodeURIComponent)
+
 /** A route folder's URL pattern: route groups (`(app)`) add nothing to the URL. */
 export const urlPattern = (dir: string): string =>
-  `/${(dir ? dir.split('/') : []).filter((p) => !/^\(.*\)$/.test(p)).join('/')}`
+  `/${(dir ? dir.split('/') : [])
+    .filter((p) => !/^\(.*\)$/.test(p))
+    .map(staticPath)
+    .join('/')}`
 
 interface Compiled {
   route: RouteDef
@@ -47,7 +53,7 @@ export function compilePattern(pattern: string): {
       source += '/([^/]+)'
       score.push(2)
     } else {
-      source += `/${seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`
+      source += `/${staticPath(seg).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`
       score.push(3)
     }
   }
@@ -112,7 +118,7 @@ export function createMatcher(routes: readonly RouteDef[]): (pathname: string) =
 
 /** Fills a pattern with params: `/blog/[slug]` + `{ slug: 'a' }` → `/blog/a`; `/docs/[...path]` + `{ path: 'a/b' }` → `/docs/a/b`. */
 export function buildPath(pattern: string, params: Params): string {
-  const path = pattern
+  const path = staticPath(pattern)
     .replace(/\/\[\[(\w+)\]\]/g, (_m, key: string) => {
       const value = params[key]
       return value ? `/${encodeURIComponent(value)}` : ''

@@ -1,6 +1,11 @@
 import './setup.ts'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { NAV_CSS_TIMEOUT, NAV_PREFETCH_TTL, NAV_STEP_TIMEOUT } from '#config/defaults-navigation'
+import {
+  NAV_CSS_TIMEOUT,
+  NAV_FETCH_TIMEOUT,
+  NAV_PREFETCH_TTL,
+  NAV_STEP_TIMEOUT,
+} from '#config/defaults-navigation'
 import {
   afterNavigate,
   beforeNavigate,
@@ -431,6 +436,30 @@ describe('client router', () => {
     dispatchEvent(new PopStateEvent('popstate', { state: { fyrqo: 1, fyrqoScroll: [0, 0] } }))
     await done
     expect(document.title).toBe('Page A')
+  })
+
+  test('returning to the on-screen entry cancels an earlier slow history navigation', async () => {
+    pages['/older'] = { html: doc_('Older', '<h1>Older</h1>') }
+    delays['/older'] = 40
+    const path = location.href
+    const title = document.title
+    const state = history.state
+    try {
+      history.replaceState({ fyrqo: 1 }, '', '/older')
+      dispatchEvent(new PopStateEvent('popstate', { state: history.state }))
+      await Bun.sleep(5)
+      history.replaceState(state, '', path)
+      dispatchEvent(new PopStateEvent('popstate', { state }))
+      expect(signals['/older']?.aborted).toBe(true)
+      await Bun.sleep(60)
+      expect(document.title).toBe(title)
+      expect(location.href).toBe(path)
+      expect(navigation.state.value).toBe('idle')
+      expect(document.querySelector('.skeleton')).toBeNull()
+    } finally {
+      delete delays['/older']
+      delete pages['/older']
+    }
   })
 
   test('a refused back/forward walks back by traversal: no entry is added, no guard asked twice', async () => {
@@ -1381,9 +1410,40 @@ describe('prefetched pages are bounded', () => {
     expect(held('/aging')).toBe(true)
     // The page's own clock: when `prefetchTtl` has passed, it goes without anything else happening.
     const expiry = timers.filter((t) => t.ms === NAV_PREFETCH_TTL)
-    expect(expiry).toHaveLength(1)
-    expiry[0]?.run()
+    expect(expiry).toHaveLength(Number(NAV_FETCH_TIMEOUT) === NAV_PREFETCH_TTL ? 2 : 1)
+    for (const timer of expiry) timer.run()
     expect(held('/aging')).toBe(false)
+  })
+
+  test('a click inherits a pending prefetch deadline even after the cache timer is removed', async () => {
+    const path = '/prefetch-deadline'
+    delays[path] = 50
+    const prior = globalThis.setTimeout
+    const expiry: Array<() => void> = []
+    Object.defineProperty(globalThis, 'setTimeout', {
+      configurable: true,
+      writable: true,
+      value: (run: () => void, ms: number, ...rest: unknown[]) => {
+        if (ms === NAV_FETCH_TIMEOUT) expiry.push(run)
+        return prior(run, ms, ...rest)
+      },
+    })
+    try {
+      see(path)
+      document.addEventListener('fyrqo:navigate-error', (e) => e.preventDefault(), { once: true })
+      const done = navigate(path)
+      await Bun.sleep(5)
+      // One callback may also be the cache TTL. That callback now sees an empty cache.
+      for (const expire of expiry) expire()
+      expect(signals[path]?.aborted).toBe(true)
+      await done
+      expect(navigation.state.value).toBe('idle')
+      expect(navigation.error.value).toBeTruthy()
+      expect(fetches(path)).toBe(1)
+    } finally {
+      globalThis.setTimeout = prior
+      delete delays[path]
+    }
   })
 
   test('a page a navigation took is not stopped or counted any more', async () => {
@@ -1495,7 +1555,7 @@ describe('each page its own stylesheet (`css.split`)', () => {
     }
   })
 
-  test("a prefetched page's new stylesheets are fetched ahead too", async () => {
+  test('prefetch keeps only HTML and the confirmed navigation applies the target stylesheet', async () => {
     pages['/styled-d'] = {
       html: doc_('Styled D', '<h1>Styled D</h1>', sheet('shared') + sheet('d')),
     }
@@ -1505,10 +1565,12 @@ describe('each page its own stylesheet (`css.split`)', () => {
     notify([{ isIntersecting: true, target: document.getElementById('to-d') as Element }])
     await read['/styled-d']
     await Bun.sleep(5)
-    const preloads = [...document.head.querySelectorAll('link[rel="preload"][as="style"]')]
-    // Only the sheet this page does not link already.
-    expect(preloads.map((l) => l.getAttribute('href'))).toEqual(['/s/d.css'])
-    // A preload can fetch a file but cannot replace the stylesheet when the visitor follows the link.
+    const link = document.getElementById('to-d')
+    for (const type of ['focusin', 'mouseover', 'mouseout', 'mouseover'])
+      link?.dispatchEvent(new Event(type, { bubbles: true }))
+    await Promise.resolve()
+    expect(document.head.querySelector('link[rel=preload][as=style]')).toBeNull()
+    expect(linked('d')).toBeNull()
     const shared = linked('shared')
     await navigate('/styled-d')
     expect(linked('shared')).toBe(shared)

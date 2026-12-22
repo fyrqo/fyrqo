@@ -8,7 +8,7 @@ import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import type { RevalidateOptions, Rules } from '#router'
 import type { RateLimit } from '#router/rules'
 import { isNode } from '../ast.ts'
-import { findIslands } from '../islands.ts'
+import { findIslands, nameDefault } from '../islands.ts'
 import { isCodecLiteral } from './codecs.ts'
 import {
   type Binding,
@@ -21,6 +21,7 @@ import {
   unwrapTs,
 } from './emit.ts'
 import { HINT, PortableError } from './errors.ts'
+import { handler } from './handler.ts'
 import { jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
 import {
   describesApi,
@@ -103,6 +104,10 @@ export function scanModule(
   const fatal = parsed.errors.filter((e) => e.severity === 'Error')
   if (fatal.length > 0) throw new PortableError(fatal[0]?.message ?? 'parse error', file, source, 0)
   const program = parsed.program
+  if (!/\bssr\s*=\s*false\b/.test(source)) {
+    const named = nameDefault(program, source)
+    if (named !== source) return scanModule(file, id, named, kind)
+  }
   const scan: ModuleScan = {
     file,
     id,
@@ -203,24 +208,36 @@ export function scanModule(
         d.start,
       )
   }
+  const aliases = new Map<string, Node>()
   for (const stmt of program.body as Node[]) {
     switch (stmt.type) {
       case 'ImportDeclaration':
         scan.imports.push({ source: stmt.source.value, node: stmt })
         break
+      case 'ExportAllDeclaration':
+        if (stmt.exportKind === 'type') break
+        throw new PortableError(
+          'Re-exports are not portable. Declare each export in this module.',
+          file,
+          source,
+          stmt.start,
+        )
       case 'ExportNamedDeclaration':
+        if (stmt.exportKind === 'type') break
         if (stmt.declaration) declare(stmt.declaration, true)
         else if (stmt.source)
           throw new PortableError(
-            'Re-exports (`export … from`) are not portable yet: import, then export.',
+            'Re-exports (`export … from`) are not portable. Declare the export in this module.',
             file,
             source,
             stmt.start,
           )
         else
           for (const spec of stmt.specifiers as Node[]) {
+            if (spec.exportKind === 'type') continue
             const local = spec.local.name ?? spec.local.value
             const exported = spec.exported.name ?? spec.exported.value
+            aliases.set(exported, spec)
             scan.exports.set(exported, local)
           }
         break
@@ -240,8 +257,10 @@ export function scanModule(
           })
           scan.exports.set('default', 'default')
         } else if (d.type === 'FunctionDeclaration') declare(d, true, true)
-        else if (d.type === 'Identifier') scan.exports.set('default', d.name)
-        else if (isFnNode(unwrapTs(d))) {
+        else if (d.type === 'Identifier') {
+          aliases.set('default', d)
+          scan.exports.set('default', d.name)
+        } else if (isFnNode(unwrapTs(d))) {
           const fn = unwrapTs(d)
           scan.locals.set('default', {
             name: 'default',
@@ -260,8 +279,21 @@ export function scanModule(
         declare(stmt, false)
     }
   }
+  // Resolve aliases after the declarations. Missing hooks must never become an unguarded route.
+  for (const [name, at] of aliases) {
+    const local = scan.locals.get(scan.exports.get(name) ?? '')
+    if (!local)
+      throw new PortableError(
+        `Re-export of \`${name}\` is not portable. Declare it in this module.`,
+        file,
+        source,
+        at.start,
+      )
+    if (local.kind === 'const')
+      readOption(scan.options, name, local.init ?? null, kind, file, source)
+  }
   scan.clientOnly = kind === 'page' && scan.options.ssr === false
-  scan.islands = findIslands(program, source, scan.clientOnly).map((i) => i.name)
+  scan.islands = findIslands(program, source, scan.clientOnly, file).map((i) => i.name)
   return scan
 }
 
@@ -683,116 +715,6 @@ function component(ctx: EmitContext, fn: Node, scope: Scope, island: boolean): s
   const inner = scope.child()
   const binds = fn.params[0] ? em.bindPattern(fn.params[0], 'props', inner) : ''
   return `${binds} ${fnBody(em, fn, inner)}`
-}
-
-/** Loaders, actions and endpoints take `ctx`; `handle` takes `{ ctx, resolve }`; `after` hooks `{ ctx, response }`. */
-function handler(
-  ctx: EmitContext,
-  fn: Node,
-  scope: Scope,
-  kind: 'data' | 'response' | 'hook' | 'before' | 'after' | 'job',
-): string {
-  const em = new Emitter(ctx, {
-    async: true,
-    ret: [
-      {
-        kind: kind === 'data' || kind === 'job' ? 'fn' : kind === 'before' ? 'before' : 'endpoint',
-      },
-    ],
-    island: false,
-  })
-  const inner = scope.child()
-  inner.set('\0ctx', { kind: 'ctx', rust: 'ctx' })
-  const p = fn.params[0] as Node | undefined
-  let binds = ''
-  /** In an `after` hook: the response it was given, which it returns when it returns nothing else. */
-  let given = 'response'
-  if (p && kind === 'after') {
-    const pat = p.type === 'TSParameterProperty' ? p.parameter : p
-    if (pat.type !== 'ObjectPattern')
-      throw new PortableError(
-        'Write an `after` hook as `({ ctx, response }) => …` to be portable.',
-        ctx.file,
-        ctx.source,
-        pat.start,
-      )
-    const props: Node[] = pat.properties
-    for (const prop of props) {
-      const key = prop.key?.name
-      const local = prop.value?.type === 'Identifier' ? prop.value.name : undefined
-      if (key === 'ctx' && local) inner.set(local, { kind: 'ctx', rust: 'ctx' })
-      else if (key === 'response' && local) {
-        given = `res_${local}`
-        inner.set(local, { kind: 'response', rust: given })
-        binds += `let mut ${given} = response;`
-      } else
-        throw new PortableError(
-          'An `after` hook receives `{ ctx, response }`.',
-          ctx.file,
-          ctx.source,
-          prop.start,
-        )
-    }
-  } else if (p) {
-    const pat = p.type === 'TSParameterProperty' ? p.parameter : p
-    if (kind === 'hook') {
-      if (pat.type !== 'ObjectPattern')
-        throw new PortableError(
-          'Write `handle` as `async ({ ctx, resolve }) => …` to be portable.',
-          ctx.file,
-          ctx.source,
-          pat.start,
-        )
-      for (const prop of pat.properties as Node[]) {
-        const key = prop.key?.name
-        const local = prop.value?.type === 'Identifier' ? prop.value.name : undefined
-        if (key === 'ctx' && local) inner.set(local, { kind: 'ctx', rust: 'ctx' })
-        else if (key === 'resolve' && local) inner.set(local, { kind: 'resolve' })
-        else
-          throw new PortableError(
-            '`handle` receives `{ ctx, resolve }`.',
-            ctx.file,
-            ctx.source,
-            prop.start,
-          )
-      }
-    } else if (pat.type === 'Identifier') inner.set(pat.name, { kind: 'ctx', rust: 'ctx' })
-    else binds = em.bindPattern(pat, 'ctx.to_value()', inner)
-  }
-  // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` and a page
-  // action made with `implement()` or `route()` get it too); a job's payload.
-  const input = fn.params[1] as Node | undefined
-  if (input && kind !== 'hook' && kind !== 'after') {
-    const existing = new Set(inner.vars.keys())
-    binds += em.bindPattern(
-      input.type === 'TSParameterProperty' ? input.parameter : input,
-      kind === 'job' ? 'payload' : 'ctx.input()',
-      inner,
-    )
-    // A validated multipart input may hold files. The runtime verifies the value on file.text().
-    if (kind !== 'job')
-      for (const [name, binding] of inner.vars)
-        if (!existing.has(name) && binding.kind === 'value') binding.field = true
-  }
-  if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
-    if (kind === 'data' || kind === 'job') return `${binds} Ok(${em.expr(fn.body, inner)})`
-    if (kind === 'before')
-      return em.isResponse(fn.body, inner)
-        ? `${binds} Ok(fyrqo::app::Before::Answer(${em.response(fn.body, inner)}))`
-        : `${binds} Ok(fyrqo::app::Before::Next(${em.expr(fn.body, inner)}))`
-    // An `after` arrow without a block returns what its expression is only when that is a response.
-    if (kind === 'after') return `${binds} { let _ = ${em.expr(fn.body, inner)}; } Ok(${given})`
-    return `${binds} Ok(${em.response(fn.body, inner)})`
-  }
-  const tail =
-    kind === 'data' || kind === 'job'
-      ? 'Ok(fyrqo::Value::Undefined)'
-      : kind === 'before'
-        ? 'Ok(fyrqo::app::Before::Next(fyrqo::Value::Undefined))'
-        : kind === 'after'
-          ? `Ok(${given})`
-          : 'Err(fyrqo::other("The handler returned no response"))'
-  return `${binds} ${em.block(fn.body.body, inner)}\n#[allow(unreachable_code)] ${tail}`
 }
 
 export { ident }

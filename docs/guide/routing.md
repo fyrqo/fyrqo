@@ -7,7 +7,7 @@ order: 1
 
 # Routing
 
-Routes are folders under `src/routes`. Files whose names start with `+` define what a folder does.
+Routes are folders under `src/routes`. Files whose names start with `+` define what a folder does. Static folder names can use Unicode. The matcher accepts the encoded URL a browser sends. Use a whole segment for each parameter, with a distinct name made of letters, digits or underscores. A literal like `[name].txt` is a static filename. Route scanning rejects unmatched brackets, repeated names and ambiguous pairs such as `/posts/[id]` and `/posts/[slug]`.
 
 | File | Purpose |
 | --- | --- |

@@ -72,6 +72,22 @@ async fn over_tls(port: u16, trusted: &CertificateDer<'static>, alpn: &[u8]) -> 
     (status, alt, body, chosen)
 }
 
+async fn http3_client(
+    port: u16,
+    der: &CertificateDer<'static>,
+) -> (quinn::Endpoint, h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>) {
+    let mut quic = client_config(der, b"h3");
+    quic.enable_early_data = false;
+    let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(
+        quinn::crypto::rustls::QuicClientConfig::try_from(quic).unwrap(),
+    )));
+    let conn = endpoint.connect(format!("127.0.0.1:{port}").parse().unwrap(), "localhost").unwrap().await.unwrap();
+    let (mut driver, send) = h3::client::new(h3_quinn::Connection::new(conn)).await.unwrap();
+    tokio::spawn(async move { driver.wait_idle().await });
+    (endpoint, send)
+}
+
 #[tokio::test]
 async fn https_with_http2_http1_and_http3_on_one_port() {
     let dir = tempdir("both");
@@ -97,15 +113,7 @@ async fn https_with_http2_http1_and_http3_on_one_port() {
     assert_eq!(body, format!("https://localhost:{port}/hello?x=1"));
 
     // HTTP/3 over QUIC, on the same port.
-    let mut quic = client_config(&der, b"h3");
-    quic.enable_early_data = false;
-    let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
-    endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(
-        quinn::crypto::rustls::QuicClientConfig::try_from(quic).unwrap(),
-    )));
-    let conn = endpoint.connect(format!("127.0.0.1:{port}").parse().unwrap(), "localhost").unwrap().await.unwrap();
-    let (mut driver, mut send) = h3::client::new(h3_quinn::Connection::new(conn)).await.unwrap();
-    tokio::spawn(async move { driver.wait_idle().await });
+    let (_endpoint, mut send) = http3_client(port, &der).await;
     let mut stream = send
         .send_request(http::Request::get(format!("https://localhost:{port}/hello?x=1")).body(()).unwrap())
         .await
@@ -119,6 +127,56 @@ async fn https_with_http2_http1_and_http3_on_one_port() {
     }
     assert_eq!(String::from_utf8(body).unwrap(), format!("https://localhost:{port}/hello?x=1"));
     running.stop().await;
+}
+
+#[tokio::test]
+async fn stopping_drains_an_accepted_http3_response() {
+    let dir = tempdir("h3-drain");
+    let (cert, key, der) = certificate(&dir, "a");
+    let options = ServeOptions::from_json(&format!(
+        r#"{{ "tls": {{ "cert": {:?}, "key": {:?}, "http3": true }}, "shutdown": {{ "signals": false }} }}"#,
+        cert.to_str().unwrap(),
+        key.to_str().unwrap()
+    ))
+    .unwrap();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (start, wait) = (entered.clone(), release.clone());
+    let app = FetchFn(move |_: Request, _: Arc<dyn Platform>| {
+        let wait = wait.clone();
+        start.notify_one();
+        async move {
+            wait.notified().await;
+            fyrqo::text("final".repeat(8192), 200)
+        }
+    });
+    let running = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    let port = running.addr.port();
+    let (peer, mut send) = http3_client(port, &der).await;
+    let mut stream = send
+        .send_request(http::Request::get(format!("https://localhost:{port}/pending")).body(()).unwrap())
+        .await
+        .unwrap();
+    stream.finish().await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        entered.notified().await;
+        let server = running.server.clone();
+        let stopped = tokio::spawn(running.stop());
+        while !server.draining() {
+            tokio::task::yield_now().await;
+        }
+        release.notify_one();
+        assert_eq!(stream.recv_response().await.unwrap().status(), 200);
+        let mut body = Vec::new();
+        while let Some(mut chunk) = stream.recv_data().await.unwrap() {
+            body.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
+        }
+        assert_eq!(body, b"final".repeat(8192));
+        peer.close(0u32.into(), b"read");
+        stopped.await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

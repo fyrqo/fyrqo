@@ -34,6 +34,9 @@ export const I18N_TRANSLATE_PATHS = false
 export const I18N_SWITCH = 'swap' as const
 /** A changed message keeps its old translation (as `fuzzy`) when the texts are at least this similar (Levenshtein ratio). */
 export const I18N_FUZZY_MATCH = 0.6
+/** Deterministic work ceilings per catalog, for optional rename suggestions only. */
+export const I18N_FUZZY_PAIRS = 16_384
+export const I18N_FUZZY_CELLS = 4_000_000
 /** Width `.po` lines are wrapped at, as gettext's own tools do. */
 export const I18N_PO_WIDTH = 79
 /** Languages written right to left, for runtimes without `Intl.Locale#getTextInfo`. */

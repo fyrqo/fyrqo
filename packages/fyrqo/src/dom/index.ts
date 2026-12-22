@@ -16,4 +16,5 @@ export {
   staticSlot,
   style,
   template,
+  text,
 } from './runtime.ts'

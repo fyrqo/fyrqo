@@ -54,6 +54,7 @@ pub const SQL: &[(&str, &str)] = &[
         "retry",
         "UPDATE fyrqo_jobs SET state = 'queued', attempts = 0, run_at = ?, held_until = 0, error = NULL, failed_at = NULL WHERE id = ? AND state = 'failed'",
     ),
+    ("unlockTick", "DELETE FROM fyrqo_job_locks WHERE lock_key = ? AND held_until = ?"),
     ("unlock", "DELETE FROM fyrqo_job_locks WHERE held_until <= ?"),
     ("lock", "INSERT INTO fyrqo_job_locks (lock_key, held_until) VALUES (?, ?) ON CONFLICT DO NOTHING"),
 ];
@@ -76,7 +77,8 @@ fn record(row: &Value) -> JobRecord {
         attempts: row.get("attempts").to_number().max(0.0) as u64,
         run_at: row.get("run_at").to_number(),
         created_at: row.get("created_at").to_number(),
-        key: text(&row.get("job_key")),
+        key: text(&row.get("job_key"))
+            .map(|k| k.strip_prefix(&super::scoped_key(&row.get("name").to_js_string(), "")).unwrap_or(&k).to_owned()),
         request_id: text(&row.get("request_id")),
         error: text(&row.get("error")),
         failed_at: match row.get("failed_at") {
@@ -125,7 +127,7 @@ impl DatabaseQueue {
             payload,
             Value::Number(job.attempts as f64),
             ms(job.run_at),
-            opt(&job.key),
+            opt(&job.key.as_deref().map(|k| super::scoped_key(&job.name, k))),
             opt(&job.request_id),
             ms(job.created_at),
         ];
@@ -146,7 +148,9 @@ impl JobQueue for DatabaseQueue {
                 if self.insert(&job).await? > 0.0 {
                     return Ok(job.id);
                 }
-                if let Some(held) = self.db.query(sql("byKey"), &[Value::str(key.as_str())]).await?.first() {
+                if let Some(held) =
+                    self.db.query(sql("byKey"), &[Value::str(super::scoped_key(&job.name, key))]).await?.first()
+                {
                     return Ok(held.get("id").to_js_string());
                 }
             }
@@ -217,6 +221,13 @@ impl JobQueue for DatabaseQueue {
         Box::pin(async move {
             self.init().await?;
             Ok(changes(&self.db.run(sql("retry"), &[ms(now), Value::str(id)]).await?) == 1.0)
+        })
+    }
+    fn unlock<'a>(&'a self, key: &'a str, until: f64) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.init().await?;
+            self.db.run(sql("unlockTick"), &[Value::str(key), ms(until)]).await?;
+            Ok(())
         })
     }
     fn lock<'a>(&'a self, key: &'a str, now: f64, until: f64) -> BoxFuture<'a, Result<bool>> {

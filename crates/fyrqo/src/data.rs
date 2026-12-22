@@ -17,6 +17,27 @@ pub trait KvStore: MaybeSend + MaybeSync {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Value>>;
     fn set<'a>(&'a self, key: &'a str, value: &'a Value, ttl: Option<f64>) -> BoxFuture<'a, Result<()>>;
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>>;
+    /// Drivers shared across processes can override this with one atomic storage operation.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn increment<'a>(&'a self, key: &'a str, ttl: u64) -> BoxFuture<'a, Result<u64>> {
+        Box::pin(async move {
+            let _guard = write_lock(key).await;
+            let n = self.get(key).await?.to_number();
+            let count = if n.is_finite() && n > 0.0 { (n as u64).saturating_add(1) } else { 1 };
+            self.set(key, &Value::Number(count as f64), Some(ttl as f64)).await?;
+            Ok(count)
+        })
+    }
+}
+
+/// Bound lock memory independently of the number of visitors. No lock on ordinary KV reads.
+pub(crate) async fn write_lock(key: &str) -> futures_util::lock::MutexGuard<'static, ()> {
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::OnceLock;
+    static KEYS: OnceLock<RandomState> = OnceLock::new();
+    static LOCKS: OnceLock<[futures_util::lock::Mutex<()>; 256]> = OnceLock::new();
+    let slot = KEYS.get_or_init(RandomState::new).hash_one(key).to_le_bytes()[0];
+    LOCKS.get_or_init(|| std::array::from_fn(|_| futures_util::lock::Mutex::new(())))[usize::from(slot)].lock().await
 }
 
 /// One statement of a [`Database::batch`]: SQL with `?` placeholders, and its values.
@@ -123,6 +144,7 @@ pub fn decode(text: &str) -> Result<Value> {
 #[derive(Default)]
 pub struct MemoryKv {
     map: Mutex<HashMap<String, (String, Option<f64>)>>,
+    sweep_at: std::sync::atomic::AtomicUsize,
 }
 
 impl MemoryKv {
@@ -146,6 +168,13 @@ impl KvStore for MemoryKv {
     fn set<'a>(&'a self, key: &'a str, value: &'a Value, ttl: Option<f64>) -> BoxFuture<'a, Result<()>> {
         let r = encode(value).map(|text| {
             if let Ok(mut m) = self.map.lock() {
+                // Amortize the sweep across insertions without a timer or an unbounded expiry queue.
+                use std::sync::atomic::Ordering;
+                if m.len() >= self.sweep_at.load(Ordering::Relaxed) {
+                    let now = now_ms();
+                    m.retain(|_, (_, expiry)| expiry.is_none_or(|t| t > now));
+                    self.sweep_at.store(m.len().saturating_mul(2).max(1), Ordering::Relaxed);
+                }
                 m.insert(key.to_string(), (text, expires_at(ttl)));
             }
         });

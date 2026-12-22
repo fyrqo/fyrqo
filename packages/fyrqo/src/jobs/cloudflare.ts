@@ -6,7 +6,7 @@
 import { JOBS_KEY_PREFIX, JOBS_LOCK_TTL, JOBS_MAX_FAILED } from '#config/defaults'
 import type { KvStore } from '#data'
 import type { JobRecord } from '#spec'
-import type { JobQueue } from './queue.ts'
+import { type JobQueue, scopedKey } from './queue.ts'
 import type { JobsRuntime } from './runtime.ts'
 
 /** A Queues producer binding (`env.FYRQO_JOBS_QUEUE`). */
@@ -90,7 +90,7 @@ export function cloudflareQueue(options: {
     return b
   }
   const unkey = async (job: JobRecord): Promise<void> => {
-    if (job.key !== undefined) await kv.delete(JOBS_KEY_PREFIX + job.key)
+    if (job.key !== undefined) await kv.delete(JOBS_KEY_PREFIX + scopedKey(job.name, job.key))
   }
   return {
     settle(id, message, job) {
@@ -99,14 +99,25 @@ export function cloudflareQueue(options: {
     async push(job) {
       if (job.key !== undefined) {
         // Queues has no lookup: the key's job is remembered in `ctx.kv` until it finishes (eventually consistent).
-        const held = await kv.get<string>(JOBS_KEY_PREFIX + job.key)
+        const held = await kv.get<string>(JOBS_KEY_PREFIX + scopedKey(job.name, job.key))
         if (typeof held === 'string') return held
-        await kv.set(JOBS_KEY_PREFIX + job.key, job.id, { ttl: JOBS_LOCK_TTL / 1000 })
+        await kv.set(JOBS_KEY_PREFIX + scopedKey(job.name, job.key), job.id, {
+          ttl: JOBS_LOCK_TTL / 1000,
+        })
       }
-      await producer().send(job, {
-        contentType: 'json',
-        delaySeconds: seconds(job.runAt - Date.now()),
-      })
+      try {
+        await producer().send(job, {
+          contentType: 'json',
+          delaySeconds: seconds(job.runAt - Date.now()),
+        })
+      } catch (e) {
+        if (
+          job.key !== undefined &&
+          (await kv.get(JOBS_KEY_PREFIX + scopedKey(job.name, job.key))) === job.id
+        )
+          await unkey(job)
+        throw e
+      }
       return job.id
     },
     // Cloudflare pushes batches to the consumer: there is nothing to poll.
@@ -145,6 +156,9 @@ export function cloudflareQueue(options: {
       const { error: _error, failedAt: _failedAt, ...rest } = dead
       await producer().send({ ...rest, attempts: 0, runAt: now }, { contentType: 'json' })
       return true
+    },
+    async unlock(key, until) {
+      await store.unlock?.(key, until)
     },
     lock: (key, now, until) => store.lock(key, now, until),
   }

@@ -1,5 +1,5 @@
 /**
- * Island loader, inlined into pages that contain islands (about 1 KB minified).
+ * Island loader, inlined into pages that contain islands (about 1 KB with Brotli).
  *
  * Each `<fyrqo-island>` names its client chunk (`data-c`), component export (`data-e`),
  * serialized props (`data-p`) and strategy (`data-s`): `load`, `idle`, `visible` (default) or
@@ -98,12 +98,13 @@ function replay(island: HTMLElement, e: Event, p: number[], value: unknown): voi
   if (!target) return
   if (value !== undefined && 'value' in target) target.value = value
   if (e.type === 'submit') (target as HTMLFormElement).requestSubmit()
-  else if (e.type === 'focusin') (target as HTMLElement).focus()
-  else target.dispatchEvent(new (e.constructor as typeof Event)(e.type, e))
+  else if (e.type === 'focusin') {
+    if (document.activeElement === document.body) (target as HTMLElement).focus()
+  } else target.dispatchEvent(new (e.constructor as typeof Event)(e.type, e))
 }
 
-const REPLAY = ['click', 'input', 'change', 'submit', 'keydown', 'focusin']
-const INTENT = ['pointerover', 'touchstart']
+const REPLAY = ['click', 'input', 'change', 'submit', 'focusin']
+const INTENT = ['pointerover', 'touchstart', 'keydown']
 
 function capture(e: Event): void {
   const target = e.target
@@ -111,11 +112,12 @@ function capture(e: Event): void {
   const island = target.closest<HTMLElement>(ISLAND)
   const entry = island && active.get(island)
   if (!entry || entry.dispose !== undefined) return
-  if (INTENT.includes(e.type)) {
+  // Let the browser edit text, drive focus and activate plain links even if the import never arrives.
+  if (INTENT.includes(e.type) || (e.type === 'click' && target.closest('a[href]'))) {
     hydrate(island, entry)
     return
   }
-  if (e.type !== 'focusin') {
+  if (e.type === 'click' || e.type === 'submit') {
     e.preventDefault()
     e.stopPropagation()
   }

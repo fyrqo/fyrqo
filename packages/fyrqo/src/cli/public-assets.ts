@@ -1,7 +1,7 @@
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { realPath, within } from '#config/fs'
-import type { Files } from '#serve'
+import type { Files } from '#serve/types'
 
 export interface PublicAssetsConfig {
   /** Globs relative to publicDir. Omit for all files, use [] for none. */
@@ -73,10 +73,6 @@ export function copyPublic(
   report?: PublicAssetEntry[],
 ): void {
   if (!existsSync(dir)) return
-  if (!allowed) {
-    cpSync(dir, clientDir, { recursive: true })
-    if (!report) return
-  }
   if (within(realPath(dir), realPath(clientDir)))
     throw new Error('publicDir cannot contain the build output')
   function visit(root: string) {
@@ -89,7 +85,7 @@ export function copyPublic(
       const path = relative(dir, file).split(sep).join('/')
       const included = !allowed || allowed.matches(path)
       report?.push({ path: `/${path}`, bytes: lstatSync(file).size, included })
-      if (!allowed || !included) continue
+      if (!included) continue
       // A link can bypass an exclusion or point outside the deployed tree.
       if (!entry.isFile()) throw new Error(`publicAssets: ${path} must be a regular file`)
       const target = join(clientDir, path)

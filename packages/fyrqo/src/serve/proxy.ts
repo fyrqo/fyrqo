@@ -15,7 +15,10 @@ const unquote = (v: string): string => v.replace(/^"(.*)"$/, '$1')
  * with an optional port, and nothing else (no path, user info or spaces).
  */
 export function validHost(host: string): boolean {
-  return /^[\w.-]+(:\d{1,5})?$|^\[[\da-f:.]+\](:\d{1,5})?$/i.test(host)
+  return (
+    URL.canParse('http://' + host + '/') &&
+    /^[\w.-]+(:\d{1,5})?$|^\[[\da-f:.]+\](:\d{1,5})?$/i.test(host)
+  )
 }
 
 /** Strips the port and the IPv6 brackets: `"[2001:db8::1]:4711"` → `2001:db8::1`. */
@@ -27,35 +30,46 @@ function address(value: string): string {
   return v4 ? (v4[1] as string) : v
 }
 
-export function readForwarded(headers: Headers): Forwarded {
-  const standard = headers.get('forwarded')
-  if (standard) {
+export function readForwarded(
+  headers: Headers,
+  trust: boolean | number = true,
+  family?: 'forwarded' | 'x-forwarded',
+): Forwarded {
+  const pick = (list: string[]) =>
+    typeof trust === 'number' ? Math.max(0, list.length - trust) : 0
+  if (family === 'forwarded' || (!family && headers.has('forwarded'))) {
     const out: Forwarded = { for: [], proto: undefined, host: undefined }
-    for (const element of standard.split(',')) {
+    const hops = (headers.get('forwarded') ?? '').split(',')
+    const selected = pick(hops)
+    for (const [i, element] of hops.entries()) {
+      let ip: string | undefined
       for (const pair of element.split(';')) {
         const eq = pair.indexOf('=')
         if (eq < 0) continue
         const key = pair.slice(0, eq).trim().toLowerCase()
         const value = pair.slice(eq + 1).trim()
-        if (key === 'for') out.for.push(address(value))
-        // The outermost proxy (the first element) saw the client's protocol and host.
-        else if (key === 'proto' && out.proto === undefined)
-          out.proto = unquote(value).toLowerCase()
-        else if (key === 'host' && out.host === undefined) out.host = unquote(value)
+        if (key === 'for') ip ??= address(value)
+        if (i !== selected) continue
+        if (key === 'proto') out.proto ??= unquote(value).toLowerCase()
+        if (key === 'host') out.host ??= unquote(value)
       }
+      if (ip) out.for.push(ip)
+      else if (i === selected) out.for.length = 0
     }
     return out
   }
-  const first = (name: string): string | undefined =>
-    headers.get(name)?.split(',')[0]?.trim() || undefined
+  const value = (name: string) => {
+    const list = headers.get(name)?.split(',')
+    return list?.[pick(list)]?.trim() || undefined
+  }
   return {
     for: (headers.get('x-forwarded-for') ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
       .map(address),
-    proto: first('x-forwarded-proto')?.toLowerCase(),
-    host: first('x-forwarded-host'),
+    proto: value('x-forwarded-proto')?.toLowerCase(),
+    host: value('x-forwarded-host'),
   }
 }
 

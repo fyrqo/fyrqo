@@ -174,3 +174,51 @@ test('IPC: a call that expires while the link is set up is never sent', async ()
   expect(link.sent).toEqual([])
   c.close()
 })
+
+test('a refused SSE post reports the failure and the next automatic connection can upgrade', async () => {
+  let attempts = 0
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(request, srv) {
+      if (request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+        if (++attempts > 1 && srv.upgrade(request)) return
+        return new Response(null, { status: 426 })
+      }
+      if (request.method === 'POST') return new Response(null, { status: 404 })
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              new TextEncoder().encode('data: {"t":"hello","id":"s","token":"test"}\n\n'),
+            )
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      )
+    },
+    websocket: {
+      open(ws) {
+        ws.send('{"t":"hello","id":"ws"}')
+      },
+      message() {},
+    },
+  })
+  const client = connect<never>('feed', {
+    baseUrl: server.url.origin,
+    reconnect: { min: 5, max: 10 },
+    timeout: 2000,
+  })
+  const errors: number[] = []
+  client.onError((e) => errors.push(e.status))
+  try {
+    expect(await outcome(client.call('send', 1))).toBe(503)
+    for (let i = 0; i < 100 && client.id !== 'ws'; i++) await Bun.sleep(10)
+    expect(errors).toEqual([404])
+    expect(client.transport).toBe('websocket')
+    expect(client.id).toBe('ws')
+  } finally {
+    client.close()
+    await server.stop(true)
+  }
+})

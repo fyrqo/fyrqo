@@ -144,6 +144,7 @@ pub struct State {
     pub stored: bool,
     /// Ids whose stored data goes on commit: replaced by `regenerate`, or ended by `destroy`.
     gone: Vec<String>,
+    original: Option<(String, SessionData)>,
 }
 
 /// A session's values, by key.
@@ -242,7 +243,7 @@ pub async fn load(
     // A cookie without `"s":1` (written before the store) carries data the store never held: it is not trusted.
     let data = if state.stored { store.get(&state.id).await.map_err(|e| failed("get", &e))? } else { None };
     Ok(match data {
-        Some(data) => State { data, ..state },
+        Some(data) => State { original: Some((state.id.clone(), data.clone())), data, ..state },
         None => State::fresh(now, raw.is_some()),
     })
 }
@@ -256,8 +257,23 @@ pub async fn save(
     store: Option<&dyn SessionStore>,
     now: i64,
 ) -> crate::Result<Option<String>> {
-    let commit = state.lock().unwrap_or_else(PoisonError::into_inner).commit(cfg, now);
+    let (commit, original) = {
+        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        (state.commit(cfg, now), state.original.take())
+    };
     if let Some(store) = store {
+        if commit.set.is_none() && commit.delete.is_empty() {
+            return Ok(commit.cookie);
+        }
+        let _guard = if let Some((id, values)) = original {
+            let guard = crate::data::write_lock(&id).await;
+            if commit.set.is_some() && store.get(&id).await.map_err(|e| failed("get", &e))?.as_ref() != Some(&values) {
+                return Ok(None);
+            }
+            Some(guard)
+        } else {
+            None
+        };
         for id in &commit.delete {
             store.delete(id).await.map_err(|e| failed("delete", &e))?;
         }
@@ -293,6 +309,7 @@ impl State {
             Some((id, data, created, active, regenerated, stored)) => State {
                 stored,
                 gone: Vec::new(),
+                original: None,
                 id,
                 data,
                 created,
@@ -312,6 +329,7 @@ impl State {
         State {
             stored: false,
             gone: Vec::new(),
+            original: None,
             id: String::new(),
             data: serde_json::Map::new(),
             created: now,

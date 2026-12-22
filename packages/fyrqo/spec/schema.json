@@ -446,6 +446,18 @@
           "type": "string",
           "description": "Client router chunk, when `navigation` is `client`."
         },
+        "sharedImports": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "description": "When `sharedPreloadBytes` is enabled, entry URL → shared static JavaScript URL → raw bytes. Only roots rendered in this document count."
+        },
         "build": {
           "type": "string",
           "description": "Changes whenever client code changes; the router reloads fully across builds."
@@ -527,6 +539,12 @@
           "minimum": 0,
           "maximum": 9007199254740991,
           "description": "Milliseconds a prefetched page stays fresh. Default 30 000."
+        },
+        "fetchTimeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables the deadline."
         },
         "cssTimeout": {
           "type": "integer",
@@ -777,6 +795,10 @@
         }
       },
       "description": "`server.fetch`: the limits of `fetch` in server code (RFC 0025)."
+    },
+    "ForwardedHeaders": {
+      "type": "string",
+      "enum": ["x-forwarded", "forwarded"]
     },
     "HeaderRule": {
       "type": "object",
@@ -1219,6 +1241,12 @@
         "preload": {
           "type": "boolean",
           "description": "A `modulepreload` in `<head>` for each `client:load` island. Default `true`."
+        },
+        "sharedPreloadBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Extra raw bytes per document to preload shared static imports of load-time islands and the active router. Requires `preload`. Disabled by default."
         }
       },
       "description": "Island loading, lifecycle reporting and development warnings."
@@ -2183,6 +2211,10 @@
         "fetch": {
           "$ref": "#/$defs/FetchOptions",
           "description": "`fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool."
+        },
+        "forwardedHeaders": {
+          "$ref": "#/$defs/ForwardedHeaders",
+          "description": "Header family written by the trusted proxy."
         },
         "trustProxy": {
           "anyOf": [

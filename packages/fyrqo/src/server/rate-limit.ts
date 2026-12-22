@@ -5,6 +5,9 @@
 import { RATE_LIMIT_KEY } from '#config/defaults'
 import { pathMatches } from '#config/headers'
 import type { KvStore } from '#data'
+import { keyedWrite } from './keyed-write.ts'
+
+let warnedNoIp = false
 
 /** A limit: `limit` requests per `window` seconds, counted per `key`. */
 export interface RateLimitRule {
@@ -47,10 +50,21 @@ export async function checkRateLimits(
     const window = Math.max(1, Math.floor(rule.window))
     const key = rule.key ?? RATE_LIMIT_KEY
     const client = key === 'global' ? '*' : (who(key) ?? '?')
+    if (key === 'ip' && client === '?' && !warnedNoIp) {
+      warnedNoIp = true
+      console.warn(
+        '[fyrqo] IP rate limit has no trusted clientAddress. Requests without an address share a counter.',
+      )
+    }
     const slot = Math.floor(now / window)
     const id = `fyrqo:rate:${name}:${client}:${slot}`
-    const count = ((await kv.get<number>(id)) ?? 0) + 1
-    await kv.set(id, count, { ttl: window })
+    const count = kv.increment
+      ? await kv.increment(id, { ttl: window })
+      : await keyedWrite(kv, id, async () => {
+          const n = ((await kv.get<number>(id)) ?? 0) + 1
+          await kv.set(id, n, { ttl: window })
+          return n
+        })
     const reset = (slot + 1) * window - now
     const remaining = Math.max(0, rule.limit - count)
     out.headers.push(

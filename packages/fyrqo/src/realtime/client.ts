@@ -55,7 +55,7 @@ export interface ConnectOptions {
    */
   timeout?: number
   /**
-   * A room to join on connect, before the channel's `join` runs. On Cloudflare each room is its
+   * A room to request. The channel must authorize and join it. On Cloudflare each room is its
    * own Durable Object, and a connection lives in the one of the room it connected with.
    */
   room?: string
@@ -150,7 +150,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
   let closedByUser = false
   let delay = options.reconnect === false ? 0 : (options.reconnect?.min ?? DEFAULTS.min)
   let ping: ReturnType<typeof setInterval> | undefined
-  let wsFailed = options.transport === 'sse'
+  let wsWorked = false
 
   const setState = (s: State): void => {
     state = s
@@ -263,7 +263,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     const ws = new WebSocket(url)
     let opened = false
     ws.onopen = () => {
-      opened = true
+      opened = wsWorked = true
       transport = 'websocket'
       link = { send: (t) => ws.send(t), close: () => ws.close() }
       ping = setInterval(
@@ -273,10 +273,8 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     }
     ws.onmessage = (e) => onFrame(String(e.data))
     ws.onclose = () => {
-      if (!opened && options.transport !== 'websocket') {
-        wsFailed = true
-        return open()
-      }
+      if (!opened && !closedByUser && !wsWorked && options.transport !== 'websocket')
+        return openSse()
       lost()
     }
   }
@@ -293,7 +291,19 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
         method: 'POST',
         headers: { [CHANNEL_TOKEN_HEADER]: token },
         body: text,
-      }).catch(() => {})
+        signal: abort.signal,
+      }).then(
+        (response) => {
+          if (!response.ok) refused(response.status)
+        },
+        () => refused(503),
+      )
+      function refused(status: number) {
+        if (abort.signal.aborted) return
+        abort.abort()
+        for (const fn of errorFns) fn({ type: 'about:blank', title: 'SSE message refused', status })
+        lost()
+      }
     }
     link = { send: post, close: () => abort.abort() }
     void (async () => {
@@ -308,7 +318,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
         let buf = ''
         for (;;) {
           const { value, done } = await reader.read()
-          if (done) break
+          if (done || abort.signal.aborted) break
           buf += dec.decode(value, { stream: true })
           for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
             const event = buf.slice(0, i)
@@ -367,7 +377,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       openLink(ipc)
       return
     }
-    const ws = typeof WebSocket !== 'undefined' && !wsFailed
+    const ws = typeof WebSocket !== 'undefined' && options.transport !== 'sse'
     if (ws) openWs()
     else openSse()
   }

@@ -10,82 +10,82 @@ export type EventHandler<E extends Event, T extends EventTarget = HTMLElement> =
   event: E & { currentTarget: T },
 ) => void
 
-interface EventAttributes {
-  onClick?: EventHandler<MouseEvent> | undefined
-  onDblClick?: EventHandler<MouseEvent> | undefined
-  onContextMenu?: EventHandler<MouseEvent> | undefined
-  onMouseDown?: EventHandler<MouseEvent> | undefined
-  onMouseUp?: EventHandler<MouseEvent> | undefined
-  onMouseEnter?: EventHandler<MouseEvent> | undefined
-  onMouseLeave?: EventHandler<MouseEvent> | undefined
-  onMouseMove?: EventHandler<MouseEvent> | undefined
-  onMouseOver?: EventHandler<MouseEvent> | undefined
-  onMouseOut?: EventHandler<MouseEvent> | undefined
-  onPointerDown?: EventHandler<PointerEvent> | undefined
-  onPointerUp?: EventHandler<PointerEvent> | undefined
-  onPointerMove?: EventHandler<PointerEvent> | undefined
-  onPointerEnter?: EventHandler<PointerEvent> | undefined
-  onPointerLeave?: EventHandler<PointerEvent> | undefined
-  onTouchStart?: EventHandler<TouchEvent> | undefined
-  onTouchEnd?: EventHandler<TouchEvent> | undefined
-  onTouchMove?: EventHandler<TouchEvent> | undefined
-  onKeyDown?: EventHandler<KeyboardEvent> | undefined
-  onKeyUp?: EventHandler<KeyboardEvent> | undefined
-  onFocus?: EventHandler<FocusEvent> | undefined
-  onBlur?: EventHandler<FocusEvent> | undefined
-  onFocusIn?: EventHandler<FocusEvent> | undefined
-  onFocusOut?: EventHandler<FocusEvent> | undefined
-  onInput?: EventHandler<InputEvent> | undefined
-  onChange?: EventHandler<Event> | undefined
-  onSubmit?: EventHandler<SubmitEvent> | undefined
-  onReset?: EventHandler<Event> | undefined
-  onScroll?: EventHandler<Event> | undefined
-  onWheel?: EventHandler<WheelEvent> | undefined
-  onLoad?: EventHandler<Event> | undefined
-  onError?: EventHandler<Event> | undefined
-  onToggle?: EventHandler<ToggleEvent> | undefined
-  onAnimationEnd?: EventHandler<AnimationEvent> | undefined
-  onTransitionEnd?: EventHandler<TransitionEvent> | undefined
-  onAuxClick?: EventHandler<MouseEvent> | undefined
-  onPointerCancel?: EventHandler<PointerEvent> | undefined
-  onPointerOver?: EventHandler<PointerEvent> | undefined
-  onPointerOut?: EventHandler<PointerEvent> | undefined
-  onGotPointerCapture?: EventHandler<PointerEvent> | undefined
-  onLostPointerCapture?: EventHandler<PointerEvent> | undefined
-  onTouchCancel?: EventHandler<TouchEvent> | undefined
-  onBeforeInput?: EventHandler<InputEvent> | undefined
-  onInvalid?: EventHandler<Event> | undefined
-  onSelect?: EventHandler<Event> | undefined
-  onFormData?: EventHandler<FormDataEvent> | undefined
-  onCompositionStart?: EventHandler<CompositionEvent> | undefined
-  onCompositionUpdate?: EventHandler<CompositionEvent> | undefined
-  onCompositionEnd?: EventHandler<CompositionEvent> | undefined
-  onCopy?: EventHandler<ClipboardEvent> | undefined
-  onCut?: EventHandler<ClipboardEvent> | undefined
-  onPaste?: EventHandler<ClipboardEvent> | undefined
-  onDrag?: EventHandler<DragEvent> | undefined
-  onDragStart?: EventHandler<DragEvent> | undefined
-  onDragEnd?: EventHandler<DragEvent> | undefined
-  onDragEnter?: EventHandler<DragEvent> | undefined
-  onDragLeave?: EventHandler<DragEvent> | undefined
-  onDragOver?: EventHandler<DragEvent> | undefined
-  onDrop?: EventHandler<DragEvent> | undefined
-  onScrollEnd?: EventHandler<Event> | undefined
+interface EventAttributes<T extends EventTarget = HTMLElement> {
+  onClick?: EventHandler<MouseEvent, T> | undefined
+  onDblClick?: EventHandler<MouseEvent, T> | undefined
+  onContextMenu?: EventHandler<MouseEvent, T> | undefined
+  onMouseDown?: EventHandler<MouseEvent, T> | undefined
+  onMouseUp?: EventHandler<MouseEvent, T> | undefined
+  onMouseEnter?: EventHandler<MouseEvent, T> | undefined
+  onMouseLeave?: EventHandler<MouseEvent, T> | undefined
+  onMouseMove?: EventHandler<MouseEvent, T> | undefined
+  onMouseOver?: EventHandler<MouseEvent, T> | undefined
+  onMouseOut?: EventHandler<MouseEvent, T> | undefined
+  onPointerDown?: EventHandler<PointerEvent, T> | undefined
+  onPointerUp?: EventHandler<PointerEvent, T> | undefined
+  onPointerMove?: EventHandler<PointerEvent, T> | undefined
+  onPointerEnter?: EventHandler<PointerEvent, T> | undefined
+  onPointerLeave?: EventHandler<PointerEvent, T> | undefined
+  onTouchStart?: EventHandler<TouchEvent, T> | undefined
+  onTouchEnd?: EventHandler<TouchEvent, T> | undefined
+  onTouchMove?: EventHandler<TouchEvent, T> | undefined
+  onKeyDown?: EventHandler<KeyboardEvent, T> | undefined
+  onKeyUp?: EventHandler<KeyboardEvent, T> | undefined
+  onFocus?: EventHandler<FocusEvent, T> | undefined
+  onBlur?: EventHandler<FocusEvent, T> | undefined
+  onFocusIn?: EventHandler<FocusEvent, T> | undefined
+  onFocusOut?: EventHandler<FocusEvent, T> | undefined
+  onInput?: EventHandler<InputEvent, T> | undefined
+  onChange?: EventHandler<Event, T> | undefined
+  onSubmit?: EventHandler<SubmitEvent, T> | undefined
+  onReset?: EventHandler<Event, T> | undefined
+  onScroll?: EventHandler<Event, T> | undefined
+  onWheel?: EventHandler<WheelEvent, T> | undefined
+  onLoad?: EventHandler<Event, T> | undefined
+  onError?: EventHandler<Event, T> | undefined
+  onToggle?: EventHandler<ToggleEvent, T> | undefined
+  onAnimationEnd?: EventHandler<AnimationEvent, T> | undefined
+  onTransitionEnd?: EventHandler<TransitionEvent, T> | undefined
+  onAuxClick?: EventHandler<MouseEvent, T> | undefined
+  onPointerCancel?: EventHandler<PointerEvent, T> | undefined
+  onPointerOver?: EventHandler<PointerEvent, T> | undefined
+  onPointerOut?: EventHandler<PointerEvent, T> | undefined
+  onGotPointerCapture?: EventHandler<PointerEvent, T> | undefined
+  onLostPointerCapture?: EventHandler<PointerEvent, T> | undefined
+  onTouchCancel?: EventHandler<TouchEvent, T> | undefined
+  onBeforeInput?: EventHandler<InputEvent, T> | undefined
+  onInvalid?: EventHandler<Event, T> | undefined
+  onSelect?: EventHandler<Event, T> | undefined
+  onFormData?: EventHandler<FormDataEvent, T> | undefined
+  onCompositionStart?: EventHandler<CompositionEvent, T> | undefined
+  onCompositionUpdate?: EventHandler<CompositionEvent, T> | undefined
+  onCompositionEnd?: EventHandler<CompositionEvent, T> | undefined
+  onCopy?: EventHandler<ClipboardEvent, T> | undefined
+  onCut?: EventHandler<ClipboardEvent, T> | undefined
+  onPaste?: EventHandler<ClipboardEvent, T> | undefined
+  onDrag?: EventHandler<DragEvent, T> | undefined
+  onDragStart?: EventHandler<DragEvent, T> | undefined
+  onDragEnd?: EventHandler<DragEvent, T> | undefined
+  onDragEnter?: EventHandler<DragEvent, T> | undefined
+  onDragLeave?: EventHandler<DragEvent, T> | undefined
+  onDragOver?: EventHandler<DragEvent, T> | undefined
+  onDrop?: EventHandler<DragEvent, T> | undefined
+  onScrollEnd?: EventHandler<Event, T> | undefined
   /** `<dialog>` and popovers. */
-  onBeforeToggle?: EventHandler<ToggleEvent> | undefined
-  onCancel?: EventHandler<Event> | undefined
-  onClose?: EventHandler<Event> | undefined
+  onBeforeToggle?: EventHandler<ToggleEvent, T> | undefined
+  onCancel?: EventHandler<Event, T> | undefined
+  onClose?: EventHandler<Event, T> | undefined
   /** Invoker commands (`command` / `commandfor`). */
-  onCommand?: EventHandler<Event> | undefined
+  onCommand?: EventHandler<Event, T> | undefined
   /** `hidden="until-found"` content found by find-in-page or a fragment link. */
-  onBeforeMatch?: EventHandler<Event> | undefined
-  onContentVisibilityAutoStateChange?: EventHandler<Event> | undefined
-  onAnimationStart?: EventHandler<AnimationEvent> | undefined
-  onAnimationIteration?: EventHandler<AnimationEvent> | undefined
-  onAnimationCancel?: EventHandler<AnimationEvent> | undefined
-  onTransitionStart?: EventHandler<TransitionEvent> | undefined
-  onTransitionRun?: EventHandler<TransitionEvent> | undefined
-  onTransitionCancel?: EventHandler<TransitionEvent> | undefined
+  onBeforeMatch?: EventHandler<Event, T> | undefined
+  onContentVisibilityAutoStateChange?: EventHandler<Event, T> | undefined
+  onAnimationStart?: EventHandler<AnimationEvent, T> | undefined
+  onAnimationIteration?: EventHandler<AnimationEvent, T> | undefined
+  onAnimationCancel?: EventHandler<AnimationEvent, T> | undefined
+  onTransitionStart?: EventHandler<TransitionEvent, T> | undefined
+  onTransitionRun?: EventHandler<TransitionEvent, T> | undefined
+  onTransitionCancel?: EventHandler<TransitionEvent, T> | undefined
 }
 
 export type ClassValue =
@@ -94,9 +94,9 @@ export type ClassValue =
   | (string | false | null | undefined)[]
   | undefined
 
-export interface HTMLAttributes extends EventAttributes {
+export interface HTMLAttributes<T extends Element = HTMLElement> extends EventAttributes<T> {
   children?: JSX.Element | undefined
-  ref?: ((el: HTMLElement) => void) | undefined
+  ref?: ((el: T) => void) | undefined
   /** A string, `{ name: condition }` or a list (falsy entries are skipped). */
   class?: Value<ClassValue> | undefined
   className?: Value<ClassValue> | undefined
@@ -241,7 +241,7 @@ export interface HTMLAttributes extends EventAttributes {
   [attr: `client:${string}`]: unknown
 }
 
-export interface SVGAttributes extends HTMLAttributes {
+export interface SVGAttributes<T extends SVGElement = SVGElement> extends HTMLAttributes<T> {
   viewBox?: string | undefined
   xmlns?: string | undefined
   fill?: string | undefined
@@ -310,9 +310,11 @@ export declare namespace JSX {
     // A custom element registered in HTMLElementTagNameMap (as element libraries do) keeps its own attributes.
     [K in keyof HTMLElementTagNameMap]: K extends `${string}-${string}`
       ? CustomElementAttributes
-      : HTMLAttributes
+      : HTMLAttributes<HTMLElementTagNameMap[K]>
   } & {
-    [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes
+    [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes<
+      SVGElementTagNameMap[K]
+    >
   } & {
     [tag: `${string}-${string}`]: CustomElementAttributes
   }

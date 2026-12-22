@@ -23,7 +23,8 @@ async function modules(name: string, code: string, server = false): Promise<stri
     target: 'browser',
     format: 'esm',
     minify: false,
-    define: builtInEnv(false),
+    // These switches match an app without path translations or per-page locale restrictions.
+    define: { ...builtInEnv(false), __FYRQO_I18N_PATHS__: 'false', __FYRQO_I18N_PAGES__: 'false' },
     plugins: server
       ? [frameworkResolver(tmp)]
       : [frameworkResolver(tmp), fyrqoPlugin({ mode: 'dom', root: tmp })],

@@ -15,7 +15,7 @@ import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import { writeIfChanged } from '#config/fs'
 import { isRecord } from '#config/guards'
 import { importPath } from '#router/scan'
-import type { Plugin, PluginBuildInfo } from '#server'
+import { isBuiltinName, type Plugin, type PluginBuildInfo } from '#server'
 import {
   child,
   children,
@@ -232,6 +232,21 @@ export function checkPlugins(written: object): readonly Plugin[] {
       console.warn(`[fyrqo] plugin ${p.name}: ${String(m)}`)
   }
   return plugins
+}
+
+/** Verify the server's actual custom plugin order even when a config helper changes it. */
+export function verifyServerPlugins(expected: readonly Plugin[], actual: unknown): void {
+  const names = expected.map((p) => p.name)
+  const got = Array.isArray(actual)
+    ? actual
+        .filter(isPlugin)
+        .map((p) => p.name)
+        .filter((name) => !isBuiltinName(name))
+    : []
+  if (names.length !== got.length || names.some((n, i) => n !== got[i]))
+    throw new Error(
+      `[fyrqo] Plugin mismatch in ${CONFIG_FILE}. Expected ${names.join(', ')}, bundled ${got.join(', ') || 'none'}. Declare plugins directly on the config or service using a plugins array.`,
+    )
 }
 
 /** Runs the plugins' build steps: their files go into the client output, served on both runtimes. */

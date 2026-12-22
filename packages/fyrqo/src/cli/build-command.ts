@@ -59,7 +59,7 @@ async function compile(
   // A previous report must not describe a later summary, route-only or failed build.
   rmSync(join(config.workDir, 'loading.json'), { force: true })
   progress('checking routes and runtime compatibility')
-  // \`portable: true\` (the default): the app must stay translatable to the Rust runtime.
+  // \`portable: true\` or a Rust build: the app must stay translatable to the Rust runtime.
   const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null
   if (problem) throw new Error(problem)
   const loading =

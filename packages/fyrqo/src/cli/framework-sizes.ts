@@ -43,8 +43,10 @@ export const BUDGETS = {
   // the same minified bytes (11,131 B), placed elsewhere in the bundle, compress 12 B worse (4,004 → 4,016 B).
   // 3.93 KB until stores on the server (RFC 0016): `currentScope` finds a request's scope after an `await`
   // (`setScopeLookup`, set by the server runtime): +35 B, 4,022 → 4,057 B.
-  runtime: 3.97 * 1024,
-  loader: 1 * 1024,
+  // Recover failed computations, bound reactive cycles and preserve pre-hydration input and selection.
+  runtime: 4.6 * 1024,
+  // Preserve native editing, links and keyboard focus while an island loads.
+  loader: 1.03 * 1024,
   // RFC 0032. Only sites that opt in ship state reporting.
   'loader-lifecycle': 1.15 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
@@ -78,7 +80,8 @@ export const BUDGETS = {
   // would take more out than this adds (followups).
   // 5.31 KB until listening and TLS (RFC 0031): the same code, but the minifier names two helpers the other way round
   // (`I`/`C`), and brotli finds 40 B less to share: 5.28 KB on main, 5.32 KB here, byte for byte the same length.
-  store: 5.33 * 1024,
+  // Order writes and recover interrupted storage without crossing request boundaries.
+  store: 5.57 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -112,7 +115,8 @@ export const BUDGETS = {
   // is the same (33,009 B), but the minifier names things differently, which compresses 68 B worse: 11,407 → 11,475 B.
   // 11.21 KB until route rules' `**` (any number of segments) in path patterns (RFC 0019 §7): `pathMatches`, which
   // a store's `routes` option bundles, matches it: +40 B, 11.18 → 11.22 KB over main's code.
-  'store-full': 11.23 * 1024,
+  // Validate hydrated values, isolate request state and track changes to collections.
+  'store-full': 11.49 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
@@ -161,33 +165,40 @@ export const BUDGETS = {
   // build define: an app without it ships none of it, +4 B brotli, which the new defaults alone add (measured with no
   // router change; 6,584 → 6,588 B).
   // Shadow links and reload opt-outs across host boundaries add 0.04 KB.
-  router: 6.49 * 1024,
+  // Bound pending fetches, release stale replies and retain focus, nonces and nested scroll positions.
+  router: 7.04 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
-  'router-split': 6.8 * 1024,
+  // Load missing route sheets only on navigation, respecting integrity and media.
+  'router-split': 7.27 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,
   // Only translated apps load it (RFC 0007), the app's locale list included.
-  i18n: 1.75 * 1024,
+  // Match loading placeholders against locale-neutral routes. Translated path tables are opt-in.
+  i18n: 1.78 * 1024,
   'i18n-switch': 1 * 1024,
   preference: 0.75 * 1024,
   // Measured from RFC 0019's typed errors on: 821 B before them. Typed errors (`throw: false`), `timeout`, the hooks
   // and the retry loop are in `createClient` (+496 B, 1,317 B); the retry policy is `backoff()`, its own module.
   // 1.3 KB until operations that declare `security` (RFC 0019 step 9): the `auth` hook's two calls and the one
   // try again after a 401 are in `createClient` (+77 B, 1,386 B); `credentials()` is its own module.
-  client: 1.36 * 1024,
+  // Validate path segments, handle non-JSON bodies and release stream deadlines after headers.
+  client: 1.63 * 1024,
   // Opt-in file uploads, cursor pagination and incremental JSON events (RFC 0019).
-  'client-data': 2.05 * 1024,
+  // The same response and cancellation rules apply to data methods.
+  'client-data': 2.31 * 1024,
   // `backoff()`: exponential backoff with full jitter, idempotent methods, `Retry-After` (+387 B, 1,704 B). 1.67 KB
   // until the `auth` hook (+77 B, 1,768 B). 1.73 KB until the rebase onto stores across instances (#160): the same
   // code compresses 5 B worse with main's changes around it (1,773 B). 1.74 KB until the API reference page (RFC
   // 0031): the same code, byte for byte the same length, but the minifier names three helpers the other way round
   // and brotli finds 20 B less to share (1,793 B).
-  'client-retry': 1.76 * 1024,
+  // Includes the base client and its response handling.
+  'client-retry': 2.0 * 1024,
   // `credentials()`: the `WWW-Authenticate` challenges, and the credential where each scheme says (+482 B, 1,868 B).
   // Then only Fyrqo's own missing-credential 401 is sent again, read from the problem's `type` (+38 B, 1,906 B).
-  'client-auth': 1.87 * 1024,
+  // Includes the base client and its response handling.
+  'client-auth': 2.14 * 1024,
 }
 
 export interface Size {

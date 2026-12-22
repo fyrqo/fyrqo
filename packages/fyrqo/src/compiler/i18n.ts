@@ -520,7 +520,8 @@ class Localizer extends MessageSource {
       const e = unwrap(n)
       if (e.type === 'BinaryExpression' && e.operator === '+') {
         flat(e.left as Node)
-        flat(e.right as Node)
+        // The right operand can be a parenthesised sum. JS adds it before coercing to text.
+        operands.push(unwrap(e.right as Node))
       } else operands.push(e)
     }
     flat(node)

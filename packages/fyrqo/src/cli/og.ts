@@ -422,6 +422,7 @@ async function renderer(opts: PreviewOptions) {
   const version = createHash('sha256')
     .update(custom?.source ?? builtInCard.toString())
     .update(JSON.stringify({ o, width, height }))
+    .update(logo ?? '')
     .update(Buffer.concat(fonts.map((f) => f.data)))
     .digest('hex')
   const [satori, resvg] = await Promise.all([loadSatori(root), loadResvg(root, 'og')])

@@ -43,11 +43,21 @@ export function trailingSlash(
   return { redirect: `${bare}/` }
 }
 
+/** Normalize equivalent spellings without decoding reserved path separators or nested escapes. */
+export function normalizedPath(path: string): string {
+  if (!path.includes('%')) return path
+  return path.replace(/%[0-9a-f]{2}/gi, (encoded) => {
+    const c = String.fromCharCode(Number.parseInt(encoded.slice(1), 16))
+    return /^[a-z0-9._~-]$/i.test(c) ? c : encoded.toUpperCase()
+  })
+}
+
 /**
  * The path route rules and versions match: `path` without the trailing slash `trailingSlash` takes off (or redirects
  * away from), so `/api/` and `/api` get the same rules (`canonical_path` in crates/fyrqo/src/paths.rs).
  */
 export function canonicalPath(path: string, mode: TrailingSlash): string {
+  path = normalizedPath(path)
   const slash = trailingSlash(path, mode)
   if (slash && 'path' in slash) return slash.path
   return slash && path.endsWith('/') ? slash.redirect : path

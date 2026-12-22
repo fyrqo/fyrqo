@@ -54,7 +54,33 @@ impl Message {
         Ok(value.to_json_value())
     }
     pub(super) fn decode(&self, bytes: &[u8], mut budget: usize) -> Result<Json, Fault> {
-        decode(&self.fields, bytes, &mut budget)
+        decode(&self.fields, bytes, &mut budget, Map::new())
+    }
+    pub(super) fn fill_lists(&self, value: &mut Json, mut budget: usize) -> Result<(), Fault> {
+        fn fill(fields: &[Field], value: &mut Json, budget: &mut usize) -> Result<(), Fault> {
+            let Some(obj) = value.as_object_mut() else { return Ok(()) };
+            for f in fields {
+                if f.repeated {
+                    count(budget)?;
+                    obj.entry(&f.name).or_insert_with(|| Json::Array(Vec::new()));
+                }
+                let Kind::Nested(nested) = &f.kind else { continue };
+                let Some(item) = obj.get_mut(&f.name) else { continue };
+                if f.repeated {
+                    if let Json::Array(items) = item {
+                        for child in items {
+                            count(budget)?;
+                            fill(nested, child, budget)?;
+                        }
+                    }
+                } else {
+                    count(budget)?;
+                    fill(nested, item, budget)?;
+                }
+            }
+            Ok(())
+        }
+        fill(&self.fields, value, &mut budget)
     }
     pub(super) fn encode(&self, value: &Json, max: usize, mut budget: usize) -> Result<Vec<u8>, Fault> {
         let mut out = Vec::new();
@@ -94,8 +120,8 @@ impl<'a> Reader<'a> {
         let n = self.uint()?;
         self.take(usize::try_from(n).map_err(|_| Invalid)?)
     }
-    fn skip(&mut self, wire: u32) -> Result<(), Fault> {
-        match wire {
+    fn skip(&mut self, key: u32, budget: &mut usize, depth: u64) -> Result<(), Fault> {
+        match key & 7 {
             0 => {
                 for i in 0..10 {
                     let b = self.take(1)?[0];
@@ -113,6 +139,25 @@ impl<'a> Reader<'a> {
             2 => {
                 self.block()?;
             }
+            3 => {
+                if depth >= crate::defaults::SCHEMA_MAX_DEPTH {
+                    return Err(Invalid);
+                }
+                loop {
+                    let member = self.uint()?;
+                    if member < 8 {
+                        return Err(Invalid);
+                    }
+                    if member & 7 == 4 {
+                        if member >> 3 != key >> 3 {
+                            return Err(Invalid);
+                        }
+                        break;
+                    }
+                    count(budget)?;
+                    self.skip(member, budget, depth + 1)?;
+                }
+            }
             5 => {
                 self.take(4)?;
             }
@@ -123,7 +168,7 @@ impl<'a> Reader<'a> {
     fn value(&mut self, kind: &Kind, budget: &mut usize) -> Result<Json, Fault> {
         count(budget)?;
         Ok(match kind {
-            Kind::Nested(fields) => decode(fields, self.block()?, budget)?,
+            Kind::Nested(fields) => decode(fields, self.block()?, budget, Map::new())?,
             Kind::Atom(Scalar::Bool) => Json::from(self.uint()? != 0),
             Kind::Atom(Scalar::Sint32) => {
                 let n = self.uint()?;
@@ -141,10 +186,12 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn decode(fields: &[Field], bytes: &[u8], budget: &mut usize) -> Result<Json, Fault> {
+fn decode(fields: &[Field], bytes: &[u8], budget: &mut usize, mut result: Map<String, Json>) -> Result<Json, Fault> {
     let mut r = Reader(bytes);
-    let mut result = Map::new();
     for f in fields.iter().filter(|f| f.repeated) {
+        if result.contains_key(&f.name) {
+            continue;
+        }
         count(budget)?;
         result.insert(f.name.clone(), Json::Array(Vec::new()));
     }
@@ -159,7 +206,7 @@ fn decode(fields: &[Field], bytes: &[u8], budget: &mut usize) -> Result<Json, Fa
         let Some(f) = fields.get(index).filter(|f| f.tag == tag).or_else(|| fields.iter().find(|f| f.tag == tag))
         else {
             count(budget)?;
-            r.skip(wire)?;
+            r.skip(key, budget, 0)?;
             continue;
         };
         let packed = f.repeated && wire == 2 && f.kind.wire() != 2;
@@ -179,6 +226,13 @@ fn decode(fields: &[Field], bytes: &[u8], budget: &mut usize) -> Result<Json, Fa
             } else {
                 list.push(r.value(&f.kind, budget)?);
             }
+        } else if let Kind::Nested(nested) = &f.kind {
+            count(budget)?;
+            let previous = match result.remove(&f.name) {
+                Some(Json::Object(m)) => m,
+                _ => Map::new(),
+            };
+            result.insert(f.name.clone(), decode(nested, r.block()?, budget, previous)?);
         } else {
             result.insert(f.name.clone(), r.value(&f.kind, budget)?);
         }

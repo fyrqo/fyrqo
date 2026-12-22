@@ -228,8 +228,14 @@ export const serverSpec: Spec = {
       doc: 'Request limits.',
       keys: {
         bodyBytes: num('Largest request body (413 above).', d.BODY_LIMIT),
-        headersTimeout: num('Milliseconds to receive the headers.', d.HEADERS_TIMEOUT),
-        requestTimeout: num('Milliseconds to receive the whole request.', d.REQUEST_TIMEOUT),
+        headersTimeout: num(
+          'Milliseconds to receive the headers on the Node listener. Bun and Deno use their native listener policies.',
+          d.HEADERS_TIMEOUT,
+        ),
+        requestTimeout: num(
+          'Milliseconds to receive the whole request on the Node listener. Bun and Deno use their native listener policies.',
+          d.REQUEST_TIMEOUT,
+        ),
         keepAliveTimeout: num('Seconds an idle connection stays open.', d.KEEP_ALIVE_TIMEOUT),
       },
     },
@@ -264,6 +270,12 @@ export const serverSpec: Spec = {
           doc: 'Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com` for its subdomains), checked on every redirect too. Any host when unset; set it when URLs are built from input.',
         },
       },
+    },
+    forwardedHeaders: {
+      type: 'enum',
+      values: ['x-forwarded', 'forwarded'],
+      default: d.FORWARDED_HEADERS,
+      doc: 'Use only the header family written by your trusted proxy. Requires trustProxy.',
     },
     trustProxy: {
       type: 'union',

@@ -354,3 +354,42 @@ describe('hooks on channel connections (RFC 0019 §6)', () => {
     expect(seen).toEqual([])
   })
 })
+
+test('a route after hook sees guard and rate-limit refusals', async () => {
+  const after: After = ({ response }) => {
+    response.headers.set('x-after', String(response.status))
+  }
+  const h = app({
+    endpoint: {
+      GET: () => new Response('never'),
+      guard: () => false,
+      after: [after],
+      rateLimit: { limit: 1, window: 60 },
+    },
+  })
+  for (const code of [403, 429]) {
+    const r = await get(h)
+    expect(r.status).toBe(code)
+    expect(r.headers.get('x-after')).toBe(String(code))
+  }
+})
+
+test('raw JSON decoding failures are 400 and ordinary syntax errors still reach app error handling', async () => {
+  const handle = app({
+    endpoint: { POST: async ({ request }) => Response.json(await request.json()) },
+  })
+  for (const body of ['', '{']) {
+    const response = await get(handle, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+    })
+    expect(response.status).toBe(400)
+  }
+  const valid = await get(handle, {
+    method: 'POST',
+    headers: { 'content-type': 'application/problem+json; charset=utf-8' },
+    body: '{"ok":true}',
+  })
+  expect(await valid.json()).toEqual({ ok: true })
+})

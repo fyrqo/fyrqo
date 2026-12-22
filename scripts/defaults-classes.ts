@@ -79,6 +79,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   PERMISSIONS_POLICY: option('`security.permissionsPolicy` (the value `true` stands for)'),
   CSP_DIRECTIVES: option('`security.csp` (the policy `true` stands for)'),
+  OTLP_SEND_TIMEOUT: fixed(
+    'Bound the lifetime of a telemetry export when the collector stops responding.',
+  ),
+  ACCEPT_RETRY_MS: fixed('Back off after a socket accept error to avoid a busy loop.'),
+  PORTABLE_STRING_LIMIT: fixed('Bound memory for a single string expansion in portable code.'),
+  WEBSOCKET_FRAGMENTS: fixed('WebSocket message fragment safety limit'),
+  IDEMPOTENCY_PENDING_TTL: fixed('maximum age in seconds of a pending idempotency marker'),
   IDEMPOTENCY_TTL: option('`export const idempotent = { ttl }` in the route'),
   WEBHOOK_TOLERANCE: option('`verifyWebhook(request, secret, { tolerance })`'),
   WEBHOOK_REPLAY_MAX_ENTRIES: option(
@@ -191,6 +198,11 @@ export const CLASSES: Record<string, DefaultClass> = {
   EXPORT_WRAPPER_PREFIX: fixed(
     'A name between the `fyrqo-macros` crate and the build, which ship together.',
   ),
+  SQLITE_KV_SWEEP_WRITES: fixed('Amortize indexed cleanup of expired keys in both runtimes.'),
+  SQLITE_BUSY_TIMEOUT: fixed('The SQLite connection busy wait shared by both runtimes.'),
+  SCHEMA_MAX_ISSUES: fixed('Bounded error response on both runtimes.'),
+  SCHEMA_MAX_DEPTH: fixed('Bounded validator recursion on both runtimes.'),
+  JOBS_CRON_CATCHUP: fixed('Bounded host scheduler recovery interval.'),
   SCHEMA_FORMAT_EMAIL: fixed(SCHEMA_RULE),
   SCHEMA_FORMAT_UUID: fixed(SCHEMA_RULE),
   SCHEMA_FORMAT_URI: fixed(SCHEMA_RULE),
@@ -243,6 +255,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   I18N_RETRY_MAX_MS: fixed(
     'Upper bound on the exponential pause between translation provider requests.',
+  ),
+  I18N_FUZZY_PAIRS: fixed(
+    'Caps candidate pairs during optional fuzzy matching of changed catalog text.',
+  ),
+  I18N_FUZZY_CELLS: fixed(
+    'Caps edit-distance work during optional fuzzy matching of changed catalog text.',
   ),
   I18N_PO_WIDTH: fixed(
     "The width gettext's own tools wrap at, so catalogs don't change when they rewrite them.",

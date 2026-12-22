@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { extractDataUrls } from '../../src/cli/css-assets.ts'
 import { bundleCss, minifyCss } from '../../src/cli/css-bundle.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-css-'))
@@ -42,7 +43,7 @@ describe('bundleCss', () => {
       '@layer app.base{.base{color:red}}' +
         '@media screen and (width > 40rem){.wide{color:blue}}' +
         '@supports (display:grid){@layer{.grid{display:grid}}}' +
-        '.own{color:green}',
+        '.base{color:red}.own{color:green}',
     )
     expect(inputs).toHaveLength(4)
   })
@@ -104,4 +105,42 @@ test('minification keeps escapes and opaque embedded bytes intact across comment
   expect(minifyCss(String.raw`.a\; { --x: \;; } .b { --y: \; }`)).toBe(
     String.raw`.a\;{--x:\;}.b{--y:\;}`,
   )
+})
+
+test('external imports share the header with layer order and keep conditions across entries', () => {
+  put('spare.css', '.extra{color:green}')
+  put('printer.css', '@import "spare.css" print;@import "spare.css" screen;')
+  const sheet = put(
+    'remote.css',
+    '@layer base,theme;@import "https://example.com/theme.css" layer(theme) print;@import url("//example.net/font.css");@import "printer.css";',
+  )
+  const { css } = bundleCss([put('first.css', '.first{display:flex}'), sheet], true)
+  expect(
+    css.startsWith(
+      '@layer base,theme;@import "https://example.com/theme.css" layer(theme) print;@import url("//example.net/font.css");',
+    ),
+  ).toBe(true)
+  expect(css).toContain('@media print{.extra{color:green}}@media screen{.extra{color:green}}')
+})
+
+test('fragments survive asset extraction and image-set resolves only image candidates', () => {
+  put('sprite.svg', '<svg></svg>')
+  put('sample.png', new Uint8Array([10]))
+  const entry = put(
+    'asset.css',
+    `.a{mask:url(sprite.svg#stamp);background:image-set("sample.png" type("image/png") 1x,url(sample.png) 2x);content:"url(missing.png)"}`,
+  )
+  const { css, inputs } = bundleCss([entry], true)
+  const moved = extractDataUrls(css, dir, '/assets/', 0)
+  expect(moved).toMatch(/url\(\/assets\/a-[a-z0-9]+\.svg#stamp\)/)
+  expect(moved.match(/\.png\)/g)).toHaveLength(3)
+  expect(moved).toContain('type("image/png")')
+  expect(moved).toContain('content:"url(missing.png)"')
+  expect(inputs).toHaveLength(3)
+})
+
+test('comments, escaped newlines and opaque url contents preserve token boundaries', () => {
+  const css =
+    'a{margin:1px/**/2px;content:"first\\\nline" "one , two";background:url(https://example.com/*/a.png)}'
+  expect(minifyCss(css)).toBe(css)
 })

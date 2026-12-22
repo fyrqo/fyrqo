@@ -425,7 +425,7 @@ export const configSpec: Spec = {
         },
       },
     },
-    portable: bool('Keep server-side TS translatable to Rust.', d.PORTABLE),
+    portable: bool('Check server code for Rust compatibility. Always enabled on Rust.', d.PORTABLE),
     create: {
       type: 'object',
       doc: 'Choices for project setup and code generation. They never filter a deployment.',

@@ -14,6 +14,7 @@ import {
 import { createHandler, redirect } from '../../src/server/handler.ts'
 import {
   loadSession,
+  memorySessionStore,
   noSession,
   openSession,
   requestSession,
@@ -140,6 +141,24 @@ describe('sessions', () => {
       Date.now = real
     }
   }
+
+  test('a slower write cannot recreate a signed-out session', async () => {
+    const config = sessionConfig({ cookie: 'sid' }, false)
+    const store = memorySessionStore()
+    const load = (cookies: Record<string, string>) =>
+      loadSession(cookies, config, [KEY], undefined, store)
+    const first = await load({})
+    first.session.set('user', 'Ada')
+    const sid = (await first.commit())?.split(';')[0]?.slice(4) ?? ''
+    const slow = await load({ sid })
+    expect(slow.session.get('user')).toBe('Ada')
+    const out = await load({ sid })
+    out.session.destroy()
+    await out.commit()
+    slow.session.set('pending', 1)
+    expect(await slow.commit()).toBeNull()
+    expect((await load({ sid })).session.get('user')).toBeUndefined()
+  })
 
   test('timeouts, changes, regenerate and destroy', async () => {
     let restore = at(1000)

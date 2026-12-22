@@ -523,3 +523,39 @@ export function fileRoute(
     method: (m) => (m === ACTION ? page?.methods[m] : endpoint?.methods[m]),
   }
 }
+
+/** Validate the runtime shape too, including JavaScript projects and generated route modules. */
+export function verifyHookLists(
+  routes: readonly {
+    id: string
+    page?: object
+    endpoint?: object
+    layouts: readonly object[]
+    ruleLayouts?: readonly object[]
+  }[],
+  hooks?: object,
+  channels?: Record<string, object>,
+) {
+  const seen = new Set<object>()
+  function verify(mod: object | undefined, from: string) {
+    if (!mod || seen.has(mod)) return
+    seen.add(mod)
+    for (const key of ['before', 'after']) {
+      const list: unknown = Reflect.get(mod, key)
+      if (
+        list !== undefined &&
+        (!Array.isArray(list) || list.some((hook: unknown) => typeof hook !== 'function'))
+      )
+        throw new Error(
+          `[fyrqo] ${from}: export ${key} as an array of functions, for example ${key} = [check].`,
+        )
+    }
+  }
+  verify(hooks, 'hooks')
+  for (const route of routes) {
+    verify(route.page, route.id + ' page')
+    verify(route.endpoint, route.id + ' endpoint')
+    for (const layout of route.ruleLayouts ?? route.layouts) verify(layout, route.id + ' layout')
+  }
+  if (channels) for (const [name, mod] of Object.entries(channels)) verify(mod, 'channel ' + name)
+}

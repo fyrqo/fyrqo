@@ -211,6 +211,9 @@ export function channelsObject(
       this.channel = channel
       this.room = room
       const relay: Relay = {
+        empty: () => {
+          if (room) this.send('', { op: 'unregister', channel, room })
+        },
         room: (target, frame) => {
           // The room's own object has its members; this object delivered to its own already.
           if (target !== this.room) this.send(target, { op: 'room', channel, room: target, frame })
@@ -320,6 +323,7 @@ export function channelsObject(
         if (had !== rooms.has(m.room)) await this.state.storage.put('rooms', [...rooms])
         return new Response(null, { status: 204 })
       }
+      if (!this.hub && m.op !== 'all') return new Response(null, { status: 204 })
       const hub = this.hubFor(m.channel, this.room)
       if (m.op === 'room') hub.toRoom(m.room, m.frame, false)
       else if (m.op === 'local-all') hub.toAll(m.frame, false)
@@ -347,8 +351,6 @@ export function channelsObject(
       } catch {
         // Already closed.
       }
-      if (this.room !== '' && this.hub && this.hub.sessions.size === 0)
-        this.send('', { op: 'unregister', channel: this.channel, room: this.room })
     }
 
     async webSocketError(ws: HibernatingSocket): Promise<void> {

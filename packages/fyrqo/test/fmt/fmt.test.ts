@@ -38,3 +38,9 @@ test('bytes', () => {
   expect(bytes(1536)).toBe('1.5 KB')
   expect(bytes(10 * 1024 * 1024)).toBe('10 MB')
 })
+
+test('rounding promotes byte units and suppresses negative zero', () => {
+  expect(bytes(1023.9)).toBe('1 KB')
+  expect(bytes(1048575)).toBe('1 MB')
+  expect(number(-0.001, { decimals: 2 })).toBe('0.00')
+})

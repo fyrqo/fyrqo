@@ -30,32 +30,47 @@ fn address(value: &str) -> String {
 }
 
 pub fn read_forwarded(h: &HeaderMap) -> Forwarded {
-    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok());
-    if let Some(standard) = get("forwarded") {
+    trusted_forwarded(h, Trust::All, h.contains_key("forwarded"))
+}
+
+pub fn trusted_forwarded(h: &HeaderMap, trust: Trust, standard_family: bool) -> Forwarded {
+    let pick = |n: usize| match trust {
+        Trust::Hops(hops) => n.saturating_sub(hops),
+        _ => 0,
+    };
+    // A hop can append a field line instead of adding to an existing comma list.
+    let get = |k: &str| h.get_all(k).iter().filter_map(|v| v.to_str().ok()).collect::<Vec<_>>().join(",");
+    if standard_family {
+        let standard = get("forwarded");
         let mut out = Forwarded::default();
-        for element in standard.split(',') {
+        let selected = pick(standard.split(',').count());
+        for (index, element) in standard.split(',').enumerate() {
+            let mut ip = None;
             for pair in element.split(';') {
                 let Some((k, v)) = pair.split_once('=') else { continue };
                 match k.trim().to_ascii_lowercase().as_str() {
-                    "for" => out.for_.push(address(v)),
-                    "proto" if out.proto.is_none() => out.proto = Some(unquote(v.trim()).to_ascii_lowercase()),
-                    "host" if out.host.is_none() => out.host = Some(unquote(v.trim()).to_string()),
+                    "for" if ip.is_none() => ip = Some(address(v)),
+                    "proto" if index == selected && out.proto.is_none() => {
+                        out.proto = Some(unquote(v.trim()).to_ascii_lowercase())
+                    }
+                    "host" if index == selected && out.host.is_none() => out.host = Some(unquote(v.trim()).to_string()),
                     _ => {}
                 }
+            }
+            if let Some(ip) = ip {
+                out.for_.push(ip);
+            } else if index == selected {
+                out.for_.clear();
             }
         }
         return out;
     }
-    let first =
-        |k: &str| get(k).and_then(|v| v.split(',').next()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let first = |k: &str| {
+        let list = get(k);
+        list.split(',').nth(pick(list.split(',').count())).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    };
     Forwarded {
-        for_: get("x-forwarded-for")
-            .unwrap_or("")
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(address)
-            .collect(),
+        for_: get("x-forwarded-for").split(',').map(str::trim).filter(|s| !s.is_empty()).map(address).collect(),
         proto: first("x-forwarded-proto").map(|p| p.to_ascii_lowercase()),
         host: first("x-forwarded-host"),
     }
@@ -126,6 +141,18 @@ mod tests {
             h.insert(http::HeaderName::from_bytes(k.as_bytes()).unwrap(), v.parse().unwrap());
         }
         h
+    }
+    #[test]
+    fn appended_proxy_lines_keep_their_order() {
+        for (field, prefix) in [("forwarded", "for="), ("x-forwarded-for", "")] {
+            let mut fields = HeaderMap::new();
+            for ip in ["192.0.2.1", "203.0.113.2"] {
+                fields.append(field, format!("{prefix}{ip}").parse().unwrap());
+            }
+            let chain = read_forwarded(&fields);
+            assert_eq!(chain.for_, ["192.0.2.1", "203.0.113.2"]);
+            assert_eq!(client_address(&chain, Some("127.0.0.1"), Trust::Hops(1)).as_deref(), Some("203.0.113.2"));
+        }
     }
     #[test]
     fn forwarded_like_the_ts_server() {
