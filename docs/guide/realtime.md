@@ -1,6 +1,6 @@
 ---
 title: Realtime
-description: Typed channels with events, RPC, rooms and presence over WebSocket, SSE or host-provided WebTransport on both runtimes, plus WebRTC signalling.
+description: Typed channels, AsyncAPI 3, WebSocket, SSE, WebTransport, WebRTC signalling and optional native Rust transports.
 section: Data & server
 order: 11
 ---
@@ -68,6 +68,26 @@ With `drivers.pubsub` in `src/hooks.ts` (the same broker as [`sync` stores](/doc
 
 **On Cloudflare Workers** channels run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding and the `FyrqoChannels` class to the Worker. A connection lives in the object of the room it connected with (`connect(name, { room })`; without one, the channel's own object). There, rooms, presence and `to()` work as on any host, and idle sockets hibernate, so a quiet room costs nothing. Across objects, `to(room)` reaches the members that connected with that room, and `broadcast` reaches every room; `presence(room)` and `join(room)` see only the connection's own object. `ctx.locals` cross into the object as JSON, so keep them serializable. The Rust runtime does the same with its own `FyrqoChannels` class, compiled into the Worker. `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate instead (as on Pages; SSE only with the Rust runtime), and `fyrqo dev` runs them in-process.
 
+## Export channel contracts
+
+`asyncapiDocument` describes the channels you select. Run a script before building either runtime
+to publish a static document, or return `Response.json(document)` behind an authenticated endpoint.
+Fyrqo creates no discovery endpoint automatically.
+
+```ts title="scripts/channels.ts"
+import { asyncapiDocument } from 'fyrqo/realtime'
+import { contract as chat } from '../src/channels/chat.ts'
+
+const document = asyncapiDocument({ chat }, { title: 'Messaging', version: '1' })
+await Bun.write('public/asyncapi.json', JSON.stringify(document))
+```
+
+The AsyncAPI 3.0 document uses the server's perspective. Client events are `receive` operations
+and server events are `send` operations. Each RPC has a request and a reply that can carry a
+result or a problem, correlated by the frame's numeric `id`. Payloads describe the JSON frames,
+including event and method names. Transport handshakes, heartbeats and room membership stay
+outside this application contract. Review schema descriptions and examples before publishing.
+
 ## WebTransport
 
 Use one reliable, ordered bidirectional stream per channel when your host accepts WebTransport
@@ -133,6 +153,46 @@ big-endian length followed by the UTF-8 JSON bytes of each channel frame in eith
 Invalid lengths and malformed UTF-8 end the stream. Datagram and unordered delivery are outside
 this channel protocol.
 
+### A dedicated Rust listener
+
+Enable the `webtransport` Cargo feature of `fyrqo-server` to accept HTTPS CONNECT directly.
+Bind a dedicated UDP socket. A conventional HTTP/3 listener cannot share that socket. Use a
+certificate valid for the public authority. List each page origin exactly, without a trailing
+slash. A page on another origin also needs the application's `app.trustedOrigins` entry.
+The values below are deployment examples.
+
+```rust
+use fyrqo_server::{Server, webtransport::{Identity, Listener, Policy}};
+use std::{net::UdpSocket, sync::Arc, time::Duration};
+
+async fn channels(server: Arc<Server>, stop: impl std::future::Future<Output = ()>)
+    -> Result<(), Box<dyn std::error::Error>>
+{
+    let identity = Identity::load_pemfiles("chain.pem", "key.pem").await?;
+    let listener = Listener::new(UdpSocket::bind("0.0.0.0:4433")?, identity, Policy {
+        authority: "stream.example.org:4433".parse()?,
+        origins: vec!["https://app.example.org".into()],
+        max_sessions: 256,
+        handshake_timeout: Duration::from_secs(8),
+        idle_timeout: Duration::from_secs(60),
+    })?;
+    listener.run(server, stop).await?;
+    Ok(())
+}
+```
+
+Pass the same started `Arc<Server>` to your listeners. The host runs `start` and `on_start` once,
+signals shutdown and runs `on_stop` once. The listener validates the remote address, authority,
+page origin and channel path before accepting. Pending handshakes count against the session
+limit. The app's `before` and `join` hooks still authorize each connection. An origin alone does
+not authenticate a user. Browser WebTransport cannot set custom authorization headers.
+Avoid putting bearer tokens in URLs. For protected sessions, authorize a short-lived credential
+in a first channel message and deny protected operations and broadcasts until it succeeds.
+
+```ts
+const chat = connect('chat', { baseUrl: 'https://stream.example.org:4433', transport: webTransport() })
+```
+
 ## WebRTC
 
 `peer(signalling, { to: otherId, initiator: true })` returns a browser `RTCPeerConnection`.
@@ -158,7 +218,48 @@ const data = pc.createDataChannel('updates')
 For a server process with a native WebRTC engine, pass
 `peer(signalling, { to, initiator: false, connection: nativePeer, signal })`. The return
 value retains that engine's concrete type. The host supplies ICE and media support. The
-framework relays offers, answers and candidates and includes no media server. Signalling
+framework relays offers, answers and candidates. Signalling
 is serialized, with early ICE candidates held until the remote description is applied.
 `maxQueuedBytes` bounds pending signalling (1 MiB by default). An overflow or negotiation
 failure closes the peer and calls `onError`.
+
+### A native Rust peer
+
+Enable the separate `webrtc` feature of `fyrqo-server` for a Rust endpoint that exchanges data
+messages and encoded audio or video. It uses str0m for ICE, DTLS, SCTP and SRTP. Each `Peer`
+owns a Tokio UDP socket on a concrete, reachable IP. Authorize both signalling participants
+first. Restrict the network policy to approved remote addresses, including any relay. The
+example permits one previously verified address.
+
+```rust
+use fyrqo_server::webrtc::{Limits, Peer, engine::{Event, RtcConfig}};
+use std::{io, net::SocketAddr};
+use tokio::net::UdpSocket;
+
+async fn receive(socket: UdpSocket, remote: SocketAddr, offer: serde_json::Value,
+                 reply: impl FnOnce(serde_json::Value)) -> io::Result<Vec<u8>> {
+    let limits = Limits { signal_bytes: 65536, pending_items: 256, datagram_bytes: 2500 };
+    let mut peer = Peer::new(socket, RtcConfig::new(), limits, move |addr| addr == remote)?;
+    let answer = peer.signal(&offer)?.ok_or(io::ErrorKind::InvalidData)?;
+    reply(answer);
+    loop {
+        if let Event::ChannelData(frame) = peer.next_event().await? {
+            return Ok(frame.data);
+        }
+    }
+}
+```
+
+This receiver assumes a complete offer. For trickle ICE, drive `peer.next_event()` alongside the
+authenticated channel receiver in `tokio::select!`. Apply each `signal.data` with `peer.signal`
+and deliver any answer to that sender only. To initiate, call `peer.offer` with a closure that
+adds media or a channel, send the returned offer and apply the answer. One side initiates.
+Use `peer.send_data` after `Event::ChannelOpen` and respect `false` for backpressure.
+`Event::MediaData` carries encoded frames. `peer.media` provides a writer for negotiated payloads.
+
+Set an application timeout and a peer count limit. Drop the peer on errors or disconnect.
+The byte limit covers SDP and ICE text over the peer's lifetime. The item limit bounds queued
+events and outgoing datagrams. Configure SCTP limits through `RtcConfig`, leave RTP mode off
+and keep fingerprint verification on. Use numeric UDP candidates reachable by the server.
+The peer ignores trickled mDNS addresses. The host provides any required relay,
+media codecs, recording or conferencing. Both Cargo features are off by default.

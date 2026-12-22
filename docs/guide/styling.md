@@ -179,3 +179,26 @@ Prefer CSS animations and scroll-driven animations over JavaScript. Always respe
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 ```
+
+## Matching a local fallback
+
+Measure your typeface against a locally installed font and use the adjusted family after the web font.
+These example percentages are specific to a font pair. Leave the option unset to emit no extra CSS.
+
+```ts
+export default defineConfig({
+  css: {
+    fontFallbacks: {
+      'Body adjusted': { local: 'Arial', sizeAdjust: 103.5, ascentOverride: 95, descentOverride: 22, lineGapOverride: 0 },
+    },
+  },
+})
+```
+
+```css
+body { font-family: 'Body', 'Body adjusted', sans-serif }
+```
+
+The build includes one local `@font-face` per alias in the shared CSS. The browser uses the next
+family in the stack if the selected local font is missing. Metrics are optional, finite,
+nonnegative percentages. Inspect actual line wraps on devices that have the chosen font.

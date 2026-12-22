@@ -7,7 +7,8 @@ order: 2
 
 # Quick start
 
-Fyrqo's tooling runs on [Bun](https://bun.sh) 1.4 or newer. The apps it builds run anywhere.
+Fyrqo's CLI runs on [Bun](https://bun.sh) 1.4 or newer. The apps it builds run anywhere.
+For an existing Node toolchain, [compile components with Vite](/docs/vite).
 
 ```bash
 bun create fyrqo my-app

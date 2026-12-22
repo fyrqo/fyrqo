@@ -83,6 +83,24 @@ Workers with static assets is the default target, on either runtime. You keep yo
 
 Writes the [Build Output API v3](https://vercel.com/docs/build-output-api/v3) to `.vercel/output`. Rendering runs as an Edge Function, and static files come from Vercel's CDN with the same response headers: `security`, `headers` and `server.static` become routes in `config.json`. A Vercel route can set a header and can't take one away, so a `null` in `headers` is written into the routes before it: the rule that sets the header leaves out the paths where a later rule removes it, and a static file ends up with the headers the function's responses have. One removal can't be written that way: of a header Vercel adds to static files itself (`Cache-Control`, `ETag`, `Last-Modified`, `Accept-Ranges`, `Age`, `Content-Disposition`, `Access-Control-Allow-Origin`), on a path that has a static file or a prerendered page. The build stops and names the rule and the files; set the header to the value you want there, or narrow the rule to URLs the function answers. Choose regions with `vercelAdapter({ regions: ['fra1'] })`. The schedules of [jobs](/docs/jobs#serverless-hosts) become Vercel crons calling `/_fyrqo/jobs/cron` (set `CRON_SECRET`). With `images.loader: 'vercel'`, it also configures Vercel's image optimization for [`<Image>`](/docs/images) with a string `src`: the widths and quality Fyrqo asks for, and `images.remote` as `remotePatterns`.
 
+### Vercel incremental static regeneration
+
+For public pages with no per-visitor content, choose fixed paths and their regeneration intervals in seconds.
+
+```ts
+vercelAdapter({
+  isr: { origin: 'https://www.example.org', pages: { '/': 300, '/news': 60 } },
+})
+```
+
+This writes [Vercel prerender functions](https://vercel.com/docs/build-output-api/primitives#prerender-functions)
+for these paths. They use the Node launcher, a canonical HTTPS origin, and a cache key independent
+of cookies and query strings. The first request fills the cache. Other routes keep the Edge handler. Set `isr.runtime` to a supported Vercel Node runtime to override `nodejs22.x`.
+Use simple segment names containing letters, digits, hyphens or underscores. The build rejects
+dynamic routes, actions, endpoints, prerendered files and the reserved paths `/index` and `/render`.
+A regeneration refuses to publish private responses, non-HTML, cookies and non-200 responses.
+Keep authenticated or personalized pages on the regular handler.
+
 ## Netlify
 
 Writes a Netlify Functions v2 function and prints the `publish` directory to put in `netlify.toml`. The schedules of [jobs](/docs/jobs) become scheduled functions. With `images.loader: 'netlify'`, string sources of [`<Image>`](/docs/images) go through the Netlify Image CDN; it prints the `[images] remote_images` for `images.remote` too.

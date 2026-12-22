@@ -73,6 +73,20 @@ const manifestOf = (clientDir: string): ClientManifest =>
 const textOf = (clientDir: string, css: Css | undefined): string =>
   !css ? '' : 'inline' in css ? css.inline : readFileSync(join(clientDir, css.href), 'utf8')
 
+test('a local font fallback needs no CSS file and is emitted only in the shared sheet', async () => {
+  const root = create({
+    'fyrqo.config.ts': `export default { css: { split:'layout', fontFallbacks:{
+      'Body adjusted': {local:'Arial', sizeAdjust:103.5, ascentOverride:95, descentOverride:22, lineGapOverride:0}
+    }}}`,
+    'src/routes/+page.tsx': page('Home'),
+  })
+  const { clientDir } = await build(await loadConfig(root, 'production'), { env: {} })
+  const manifest = manifestOf(clientDir)
+  expect(textOf(clientDir, manifest.css)).toBe(
+    '@font-face{font-family:"Body adjusted";src:local("Arial");size-adjust:103.5%;ascent-override:95%;descent-override:22%;line-gap-override:0%}',
+  )
+})
+
 describe('css.split (RFC 0009)', () => {
   test('report measures the actual shared and route sheets once per matching layout', async () => {
     const root = create({

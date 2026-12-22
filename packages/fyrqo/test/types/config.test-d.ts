@@ -51,6 +51,18 @@ expectTypeOf<FyrqoConfig['serverOnly']>().toEqualTypeOf<ServerOnlyConfig | undef
 expectTypeOf<FyrqoConfig['budgets']>().toEqualTypeOf<Budgets | undefined>()
 expectTypeOf<FyrqoConfig['css']>().toEqualTypeOf<CssOptions | undefined>()
 expectTypeOf<CssOptions>().toEqualTypeOf<{
+  fontFallbacks?:
+    | false
+    | Record<
+        string,
+        {
+          local: string
+          sizeAdjust?: number
+          ascentOverride?: number
+          descentOverride?: number
+          lineGapOverride?: number
+        }
+      >
   split?: boolean | 'layout'
   shared?: number
   warnConflicts?: boolean

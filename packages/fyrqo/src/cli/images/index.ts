@@ -41,7 +41,7 @@ export interface ImagesConfig {
   priority?: 'first' | false
   /** Display width (CSS px) an image needs to be chosen automatically. */
   priorityMinWidth?: number
-  /** How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'` or a URL template. */
+  /** How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'` or a URL template. */
   loader?: string
   /** URL patterns a runtime loader may fetch (Vercel `remotePatterns`, Netlify `remote_images`). */
   remote?: string[]

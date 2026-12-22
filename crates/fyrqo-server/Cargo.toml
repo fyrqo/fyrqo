@@ -44,6 +44,8 @@ dhat = { workspace = true, optional = true }
 pprof = { workspace = true, optional = true }
 hyper-rustls = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
+wtransport = { version = "0.7.2", default-features = false, features = ["aws-lc-rs"], optional = true }
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"], optional = true }
 
 [features]
 # Applications that select features explicitly add the renderer only when their route set needs it.
@@ -71,6 +73,9 @@ cpu-profile = ["profile", "dep:pprof", "dep:flate2"]
 ## HTTPS and HTTP/3 (`server.tls`): rustls, quinn and h3, and rcgen for a self-signed certificate (`tls: true`).
 ## `fyrqo build` turns it on when the config sets `server.tls`.
 tls = ["dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:quinn", "dep:h3", "dep:h3-quinn", "dep:rcgen"]
+## Independent native realtime engines. Neither HTTP/3 nor the browser client needs these.
+webtransport = ["dep:wtransport"]
+webrtc = ["dep:str0m"]
 ## What `fyrqo/test` reaches on a server it builds for a test run (`loadApp(root, { runtime: 'rust' })`): the jobs
 ## sent and run, and the test's clock. Only that build turns it on; `fyrqo build` never does.
 test = []

@@ -18,6 +18,14 @@ to see the exact output paths. Select a service with `--service`. In a workspace
 `bunx fyrqo sync --workspace` at the root. Preview [feature additions](/docs/cli#add-a-project-feature)
 with `bunx fyrqo add <feature> --dry-run`.
 
+## Choose a rendering boundary
+
+Use the Fyrqo CLI for file routing, server rendering and native builds. For a component root in
+an existing Node application, use [Vite](/docs/vite). Wrap existing server HTML with one
+[static child slot](/docs/islands#static-children) to keep the original nodes during hydration.
+When Rust owns an endpoint, [declare it once](/docs/rust-backend) with `#[fyrqo::api]` and
+run `bunx fyrqo sync` for the client types.
+
 ## Pick an app and check translations
 
 Read `services` and `defaultService` in the project config. For repeatable commands name the
@@ -30,6 +38,9 @@ Use `localesFor(path)` from `fyrqo/i18n` for a page's language menu. Read the fi
 `i18n.pages` rule before changing which languages ship. For one page, `fyrqo i18n extract --route /about --locale fr --json` updates its French messages while keeping other entries.
 Keep provider credentials out of source and browser code. Drafting requires an explicit decision
 about which text may leave the project. Keep human review separate from translation generation.
+
+When `i18n.translatePaths` is enabled, translate route literals in the `route` context.
+Leave parameters intact and use the locale helpers for links. Run `i18n check` before shipping.
 
 ## Check the deployment before choosing a transport
 

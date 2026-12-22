@@ -320,6 +320,8 @@ test('every option has a row in the docs table, with a description', async () =>
     'icon.prefix',
     'pwa.offline.cachePrefix',
     'app.navigation.prefetch',
+    'app.navigation.prefetchMaxEntries',
+    'navigation.prefetchMaxBytes',
     'i18n.ai.provider.command',
     'i18n.ai.provider.endpoint',
     'i18n.ai.provider.tokenEnv',

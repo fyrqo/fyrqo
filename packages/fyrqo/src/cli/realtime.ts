@@ -1,4 +1,5 @@
 export type {
+  AsyncApiDocument,
   ChannelContract,
   ChannelId,
   Channels,
@@ -13,6 +14,7 @@ export type {
 } from '#realtime'
 export {
   acceptWebTransport,
+  asyncapiDocument,
   ChannelError,
   channel,
   connect,

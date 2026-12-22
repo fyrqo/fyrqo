@@ -94,7 +94,10 @@ expectTypeOf<CloudflareAdapterOptions['target']>().toEqualTypeOf<'workers' | 'pa
 cloudflareAdapter({ target: 'lambda' })
 expectTypeOf<DenoAdapterOptions>().toEqualTypeOf<{ dir?: string }>()
 expectTypeOf<NodeAdapterOptions>().toEqualTypeOf<{ dir?: string }>()
-expectTypeOf<VercelAdapterOptions>().toEqualTypeOf<{ regions?: string[] }>()
+expectTypeOf<VercelAdapterOptions>().toEqualTypeOf<{
+  regions?: string[]
+  isr?: { origin: string; pages: Record<string, number>; runtime?: `nodejs${number}.x` }
+}>()
 expectTypeOf<RustAdapterOptions>().toEqualTypeOf<{
   docker?: false | { image?: string; port?: number; user?: string }
 }>()

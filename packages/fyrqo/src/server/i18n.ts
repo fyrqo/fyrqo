@@ -6,7 +6,7 @@
 
 import { readCookie } from '#config/http'
 import { escapeMessage, unescapeMessage } from '#config/text'
-import { localePage } from '#i18n/resolve'
+import { localePage, routeSpelling } from '#i18n/resolve'
 import type * as Spec from '#spec'
 import { escapeHtml } from './runtime.ts'
 
@@ -69,7 +69,13 @@ export function seoTags(
   page: { locale: string; path: string; search: string; origin: string | null; protocol: string },
   hasCanonical: boolean,
 ): string {
-  const policy = localePage(o, page.path, page.origin ?? '', page.search, page.protocol)
+  const policy = localePage(
+    o,
+    routeSpelling(o, page.path, page.locale, true),
+    page.origin ?? '',
+    page.search,
+    page.protocol,
+  )
   const alternatives = policy.alternates ? policy.languages : []
   let h = policy.index ? '' : '<meta name="robots" content="noindex">'
   for (const l of alternatives)

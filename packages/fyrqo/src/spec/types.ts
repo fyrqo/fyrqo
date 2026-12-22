@@ -201,6 +201,10 @@ export interface ClientNavigation {
   viewTransition?: boolean
   /** Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. Default 120. */
   showAfter?: number
+  /** Maximum prefetched pages, including in-flight requests. Zero disables prefetch. */
+  prefetchMaxEntries?: number
+  /** Maximum retained prefetched HTML in bytes. Zero disables prefetch. */
+  prefetchMaxBytes?: number
   /** Milliseconds a prefetched page stays fresh. Default 30 000. */
   prefetchTtl?: number
   /** Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. Default 3000. */
@@ -364,6 +368,8 @@ export interface I18nOptions {
   scripts?: Record<string, string>
   crossScript?: boolean
   pages?: I18nPage[]
+  /** Locale to neutral route pattern to translated pattern. Parameters keep their original names and positions. */
+  pathTranslations?: Record<string, Record<string, string>>
   catalogs: I18nCatalogs
   /** `head` strings (title, description, meta content) → message id. */
   head?: Record<string, number>
@@ -401,7 +407,7 @@ export interface ImageOptions {
   autoPriority: boolean
   /** Display width (CSS px) an image needs to be chosen as the priority image. */
   priorityMinWidth: number
-  /** How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`. */
+  /** How a string `src` gets a srcset: `none`, `vercel`, `netlify`, `cloudflare`, or a URL template with `{src}`, `{w}` and `{q}`. */
   loader: string
   /** The quality a runtime loader asks for. */
   quality: number

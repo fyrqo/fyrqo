@@ -1,6 +1,6 @@
-import { computed, signal } from 'fyrqo'
+import { computed, type ParentProps, signal } from 'fyrqo'
 
-export function Counter(props: { start?: number }) {
+export function Counter(props: ParentProps<{ start?: number }>) {
   const count = signal(props.start ?? 0)
   const double = computed(() => count.value * 2)
   return (
@@ -13,6 +13,7 @@ export function Counter(props: { start?: number }) {
         +
       </button>
       <p class="double">Double: {double.value}</p>
+      {props.children}
     </div>
   )
 }

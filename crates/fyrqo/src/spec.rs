@@ -603,6 +603,9 @@ pub struct I18nOptions {
     pub cross_script: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages: Option<Vec<I18nPage>>,
+    /// Locale to neutral route pattern to translated pattern. Parameters keep their original names and positions.
+    #[serde(rename = "pathTranslations", default, skip_serializing_if = "Option::is_none")]
+    pub path_translations: Option<IndexMap<String, IndexMap<String, String>>>,
     pub catalogs: serde_json::Value,
     /// `head` strings (title, description, meta content) → message id.
     #[serde(default)]
@@ -706,7 +709,7 @@ pub struct ImageOptions {
     /// Display width (CSS px) an image needs to be chosen as the priority image.
     #[serde(rename = "priorityMinWidth")]
     pub priority_min_width: u32,
-    /// How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`.
+    /// How a string `src` gets a srcset: `none`, `vercel`, `netlify`, `cloudflare`, or a URL template with `{src}`, `{w}` and `{q}`.
     #[serde(default)]
     pub loader: String,
     /// The quality a runtime loader asks for.

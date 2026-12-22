@@ -50,6 +50,8 @@ export interface RustAppOptions {
   jobsDir?: string
   /** `api.base`: the prefix every endpoint is served under. */
   apiBase?: string | undefined
+  /** Generated modules which participate in ordinary endpoint compilation. */
+  endpoints?: ReadonlyMap<string, string> | undefined
   /** `backend.routes`: the routes they leave out are not compiled. */
   routes?: RouteLists | undefined
   /** `rules` from the config, resolved: what a route prerenders depends on them too. */
@@ -106,7 +108,11 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const drivers = options.drivers ?? []
   const registration = driverLines(drivers, options.crates ?? [])
   const routesDir = options.routesDir ?? join(options.srcDir, ROUTES_DIR)
-  const scan = await scanRoutes(routesDir, { apiBase: options.apiBase, routes: options.routes })
+  const scan = await scanRoutes(routesDir, {
+    apiBase: options.apiBase,
+    routes: options.routes,
+    endpoints: options.endpoints,
+  })
   // A layout referenced only for an endpoint's rules contributes metadata. Its component,
   // browser imports and island code must never enter the native translation graph.
   const metadata = new Map<string, ModuleScan>()

@@ -1,0 +1,169 @@
+import { afterAll, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { compileRustApp } from '#compiler/rust'
+import { openapiDocument } from '#openapi'
+import { scanRoutes } from '#router/scan'
+import { writeRouteTypes } from '../../src/cli/app-types.ts'
+import { build } from '../../src/cli/build.ts'
+import { loadConfig } from '../../src/cli/config.ts'
+import { findCrates, rustDts } from '../../src/cli/crates.ts'
+import { routeReport } from '../../src/cli/routes.ts'
+import { rustApiFiles } from '../../src/cli/rust-api.ts'
+import { projects } from './fixtures/app.ts'
+
+const { create, remove } = projects()
+afterAll(remove)
+
+const source = `
+#[derive(serde::Deserialize, serde::Serialize, fyrqo::Data)]
+#[serde(rename_all = "camelCase")]
+pub struct Item { item_id: u32, #[serde(rename = "display")] label: Option<String> }
+
+#[fyrqo::api(GET, "/items/[id]")]
+pub async fn item(id: u32, detail: Option<bool>) -> Result<Vec<Item>, String> { todo!() }
+#[fyrqo::api(PUT, "/items/[id]",)]
+pub fn save(body: Item, id: u32) -> Item { todo!() }
+#[fyrqo::api(GET, "/")]
+pub fn ping() -> &'static str { "ok" }
+#[fyrqo::export]
+pub fn local() {}
+// #[fyrqo::api(POST, "/ignored")] pub fn ignored() {}
+const DOC: &str = r#"#[fyrqo::api(POST, "/ignored")] pub fn ignored() {}"#;
+`
+
+async function fixture(code = source) {
+  const root = create({
+    'server/Cargo.toml': '[package]\nname = "test-server"\n',
+    'server/src/lib.rs': code,
+  })
+  const config = await loadConfig(root)
+  const crates = findCrates(root, config.backend.crate)
+  return { config, crates, root, routesDir: config.routesDir }
+}
+
+test('Rust-first endpoints join route discovery, client types, route reports and native compilation', async () => {
+  const { config, crates, root, routesDir } = await fixture()
+  const endpoints = rustApiFiles(config, crates)
+  expect([...endpoints.keys()]).toEqual(['items/[id]', ''])
+  expect(rustDts(crates)).toContain(
+    'function item(id: number, detail: boolean | null): Promise<Item[]>',
+  )
+  const apiBase = '/v1'
+  const scan = await scanRoutes(routesDir, {
+    apiBase,
+    endpoints,
+    routes: { include: ['/v1/items/**'] },
+  })
+  expect(scan.routes.map((r) => r.pattern)).toEqual(['/v1/items/[id]'])
+  expect(scan.left?.map((r) => r.pattern)).toEqual(['/v1'])
+  const report = await routeReport(routesDir, undefined, apiBase, [], endpoints)
+  expect(report.routes.map((r) => r.pattern).sort()).toEqual(['/v1', '/v1/items/[id]'])
+  const result = await writeRouteTypes(config.workDir, routesDir, {
+    apiBase,
+    endpoints,
+    rust: true,
+  })
+  expect(result.routes).toBe(2)
+  expect(readFileSync(join(config.workDir, 'types/routes.d.ts'), 'utf8')).toContain(
+    '/v1/items/[id]',
+  )
+  const native = await compileRustApp({ root, srcDir: config.srcDir, crates, endpoints, apiBase })
+  expect(native.code).toContain('test_server::__fyrqo_export_item')
+  expect(native.code).toContain('test_server::__fyrqo_export_save')
+  expect(native.code).toContain('test_server::__fyrqo_export_ping')
+  expect(native.code).not.toContain('test_server::__fyrqo_export_local')
+})
+
+test('the generated handlers validate HTTP input before dispatch and describe JSON output', async () => {
+  const { config, root } = await fixture()
+  const file = rustApiFiles(config).get('items/[id]')
+  if (!file) throw new Error('missing endpoint')
+  mkdirSync(join(root, 'node_modules'))
+  symlinkSync(resolve(import.meta.dir, '../..'), join(root, 'node_modules/fyrqo'), 'junction')
+  // Replace the native call only. Real HTTP parsing and response validation stay in the generated endpoint.
+  writeFileSync(
+    join(root, 'mock.ts'),
+    `
+    export function item(id: number, detail: boolean | null) { return [{itemId: id, display: detail === null ? null : String(detail)}] }
+    export function save(body: unknown) { return body }
+  `,
+  )
+  writeFileSync(
+    join(root, '+server.ts'),
+    readFileSync(file, 'utf8').replaceAll('rust:test_server', './mock.ts'),
+  )
+  const endpoint = await import(join(root, '+server.ts'))
+  const ctx = (id: string, query = '', body?: unknown) => {
+    const url = new URL(`http://example.test/items/${id}${query}`)
+    const request = new Request(
+      url,
+      body
+        ? {
+            method: 'PUT',
+            body: JSON.stringify(body),
+            headers: { 'content-type': 'application/json' },
+          }
+        : {},
+    )
+    return { request, url, params: { id }, locals: {}, route: { id: 'items/[id]' } }
+  }
+  expect(await (await endpoint.GET(ctx('7'))).json()).toEqual([{ itemId: 7, display: null }])
+  expect(await (await endpoint.GET(ctx('7', '?detail=false'))).json()).toEqual([
+    { itemId: 7, display: 'false' },
+  ])
+  for (const invalid of [ctx('-1'), ctx('4294967296'), ctx('NaN'), ctx('3', '?detail=invalid')])
+    expect((await endpoint.GET(invalid)).status).toBe(400)
+  expect((await endpoint.PUT(ctx('1', '', { itemId: -1 }))).status).toBe(400)
+  expect(await (await endpoint.PUT(ctx('1', '', { itemId: 1 }))).json()).toEqual({ itemId: 1 })
+  const doc = openapiDocument(
+    [{ id: 'items/[id]', pattern: '/items/[id]', layouts: [], endpoint }],
+    { info: { title: 'Example', version: '1' } },
+  )
+  expect(JSON.stringify(doc)).toContain('/items/{id}')
+  expect(JSON.stringify(doc)).toContain('"display"')
+})
+
+test('a Rust-only backend builds without a src folder and passes named arguments across the addon boundary', async () => {
+  const { root, config } = await fixture()
+  const addon = join(root, 'addon.cjs')
+  writeFileSync(
+    addon,
+    'exports.call = (name, args) => JSON.stringify({name, args: JSON.parse(args)})',
+  )
+  const result = await build(config, { env: {}, dev: true, addon })
+  const app: { handler: (request: Request) => Promise<Response> } = await import(result.serverEntry)
+  const response = await app.handler(new Request('http://example.test/items/42?detail=false'))
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({ name: 'test_server.item', args: [42, false] })
+  expect(result.clientInputs).toEqual([])
+})
+
+test('backend isolation and collisions with grouped TS routes', async () => {
+  const { config, crates, routesDir } = await fixture()
+  expect(
+    rustApiFiles({ ...config, backend: { ...config.backend, crate: 'other' } }, crates).size,
+  ).toBe(0)
+  const endpoints = rustApiFiles(config)
+  const dir = join(routesDir, '(private)/items/[slug]')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, '+server.ts'), 'export const GET = () => new Response()')
+  await expect(scanRoutes(routesDir, { endpoints })).rejects.toThrow('Conflicting endpoints')
+})
+
+test('invalid or ambiguous contracts fail before code generation', async () => {
+  for (const [code, message] of [
+    ['#[fyrqo::api(HEAD, "/")] pub fn head() {}', 'HTTP method'],
+    ['#[fyrqo::api(GET, "/../file")] pub fn bad() {}', 'absolute route'],
+    ['#[fyrqo::api(GET, "/[id]")] pub fn bad() {}', 'missing path argument'],
+    ['#[fyrqo::api(GET, "/")] pub fn bad(body: String) {}', 'body requires'],
+    ['#[fyrqo::api(GET, "/")] pub fn bad() -> Secret { todo!() }', 'unsupported response'],
+    [
+      '#[fyrqo::api(GET, "/")] pub fn first() {} #[fyrqo::api(GET, "/")] pub fn second() {}',
+      'duplicate GET',
+    ],
+  ]) {
+    if (!code || !message) throw new Error('missing case')
+    await expect(fixture(code).then(({ config }) => rustApiFiles(config))).rejects.toThrow(message)
+  }
+})

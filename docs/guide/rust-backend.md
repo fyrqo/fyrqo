@@ -1,6 +1,6 @@
 ---
 title: Rust backend
-description: Compile your TypeScript server code to native Rust, call Rust crates from TS, and what "portable TS" allows.
+description: Publish typed endpoints from Rust, call Rust from TypeScript and compile portable server code to native Rust.
 section: Deploy
 order: 3
 ---
@@ -83,6 +83,52 @@ A refused connection or a TLS failure is `TypeError: fetch failed`, its reason i
 **Throughput.** The Rust server has one client per process, shared by every request: connections are kept per origin and reused, so a call to an API the app called a moment ago skips the TCP and TLS handshakes, and HTTP/2 is used where the other side offers it (ALPN), so calls to one origin share a connection. Certificates are checked against Mozilla's root store, bundled, so a binary in a scratch container works the same. On Cloudflare the Worker sends through `worker::Fetch`, Cloudflare's own client (`connectionsPerHost` and the pool settings don't apply there). `fyrqo build` puts the client in the binary only when the app calls `fetch`.
 
 In the TS runtime the call is the platform's `fetch` with these limits added: the build points the free `fetch` of your server modules at it. Tests that replace the global (`mockFetch` from `fyrqo/testing`) still answer.
+
+## Rust-first endpoints
+
+Add an HTTP endpoint in your backend crate with `#[fyrqo::api]`. A public function with this
+attribute becomes reachable over HTTP. Keep private helpers as ordinary functions and use
+`#[fyrqo::export]` for functions only your server code should call.
+
+```rust title="server/src/lib.rs"
+#[derive(serde::Deserialize, serde::Serialize, fyrqo::Data)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub item_id: u32,
+    pub label: Option<String>,
+}
+
+#[fyrqo::api(GET, "/items/[id]")]
+pub fn item(id: u32, detail: Option<bool>) -> Item {
+    Item { item_id: id, label: detail.unwrap_or(false).then(|| format!("Item {id}")) }
+}
+
+#[fyrqo::api(PUT, "/items/[id]")]
+pub async fn replace(id: u32, body: Item) -> Item {
+    Item { item_id: id, ..body }
+}
+```
+
+Use the same release of `fyrqo` in Cargo and npm. With `serde`'s `derive` feature enabled,
+run `fyrqo sync` for typed clients, `fyrqo routes` to check what will be served and `fyrqo dev`
+to try `GET /items/7?detail=true`. It returns `{"itemId":7,"label":"Item 7"}`. An invalid ID
+or boolean returns 400 before the function runs. Run `fyrqo build --runtime rust` for a native binary.
+
+| Declaration | HTTP contract |
+| --- | --- |
+| `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `OPTIONS` | A literal absolute path with static segments and required `[name]` parameters. Give each method and path one owner. |
+| Parameter matching `[name]` | Required path value. Use `String`, `&str`, `bool`, `f32`, `f64`, or a signed or unsigned 8, 16, 32 or 64-bit integer. Use strings for IDs beyond JavaScript's safe integer range. `usize` and `isize` inputs use portable 32-bit bounds. |
+| `body` on POST, PUT or PATCH | JSON payload. Supports the scalar types above, `Vec<T>`, `Option<T>` and public named structs in the same crate. Use public fields or derive `fyrqo::Data`. Simple serde `rename`, `rename_all`, `default` and `skip` are supported. |
+| Other parameters | Scalar query values. `Option<T>` makes one optional. A leading `&fyrqo::Ctx` has the same detached platform context as a Rust export. |
+| Return type | JSON with status 200, using the body types above. A unit result maps to `null`. `Result<T, E>` forwards errors to the server's error handling. |
+
+Use the fully qualified attribute on a public, non-generic function in `backend.crate` or a
+workspace member under it. Function names must be unique per crate. Each named app selects
+its own crate. `api.base`, `backend.routes`, inherited layout rules, hooks, plugins and
+[OpenAPI validation](/docs/openapi) work as for `+server.ts`. Apply authentication there.
+Write a `+server.ts` calling a Rust export for request headers, custom statuses, recursive
+types, flattened structs or custom serialization. A route can have several Rust methods
+or one `+server.ts` module. Mixing the two at one URL is a build error.
 
 ## Calling Rust from TS
 

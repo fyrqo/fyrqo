@@ -10,10 +10,17 @@ import { I18N_CRAWLERS, I18N_REDIRECT_STATUS } from '#config/defaults-i18n'
 import { readCookie } from '#config/http'
 import { compilePattern, fileFor } from '#router/match'
 import type { I18nCookie, I18nOptions, I18nPage, I18nRouting } from '#spec'
-import { type LinkOptions, localizeHref, pagePolicy, splitPrefix, unlocalized } from './link.ts'
+import {
+  type LinkOptions,
+  localizeHref,
+  pagePolicy,
+  routeSpelling,
+  splitPrefix,
+  unlocalized,
+} from './link.ts'
 
 export type { LinkOptions } from './link.ts'
-export { localizeHref, pagePolicy, splitPrefix, unlocalized } from './link.ts'
+export { localizeHref, pagePolicy, routeSpelling, splitPrefix, unlocalized } from './link.ts'
 
 /** What resolution needs from the `i18n` options. */
 export interface ResolveOptions {
@@ -30,6 +37,7 @@ export interface ResolveOptions {
   scripts?: Record<string, string>
   crossScript?: boolean
   pages?: readonly I18nPage[]
+  pathTranslations?: I18nOptions['pathTranslations']
   cookie: I18nCookie | false
   /** User agents never redirected by `Accept-Language` (lowercase substrings). Default: `I18N_CRAWLERS`. */
   crawlers?: readonly string[]
@@ -73,6 +81,7 @@ export function linkOptions(o: ResolveOptions): LinkOptions {
     queryParam: o.queryParam,
     unlocalized: o.unlocalized ?? [],
     ...(o.pages ? { pages: o.pages } : {}),
+    ...(o.pathTranslations ? { pathTranslations: o.pathTranslations } : {}),
   }
 }
 
@@ -203,12 +212,13 @@ export { readCookie }
 /** The request's locale and the path its routes are matched against. */
 export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleResolution {
   const url = new URL(req.url)
-  const path = url.pathname
+  let path = url.pathname
   const prefixed = o.routing === 'prefix' || o.routing === 'prefix-except-source'
   let named: string | undefined
   if (prefixed) {
-    const [code, stripped] = splitPrefix(linkOptions(o), path)
+    const [code, raw] = splitPrefix(linkOptions(o), path)
     if (code) {
+      const stripped = routeSpelling(o, raw, code, true)
       const only = pagePolicy(o, stripped)?.locales
       if (only && !only.includes(code)) return { locale: code, path: stripped, notFound: true }
       // The source's own prefix is not its URL: send it to the canonical one.
@@ -225,6 +235,7 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
     if (o.routing === 'prefix-except-source' && path !== '/') named = o.source
   } else if (o.routing === 'domain') {
     named = o.domains?.[url.host] ?? o.domains?.[url.hostname]
+    if (named) path = routeSpelling(o, path, named, true)
   } else if (o.routing === 'query') {
     const q = url.searchParams.get(o.queryParam)
     if (q !== null && o.locales.some((l) => l.code === q)) named = q
@@ -258,7 +269,7 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
   const out: LocaleResolution = { locale, path }
   if (vary.length > 0) out.vary = vary
   if (o.routing === 'prefix' || (o.routing === 'prefix-except-source' && locale !== o.source)) {
-    out.redirect = `/${locale}${path === '/' ? '' : path}${url.search}`
+    out.redirect = `/${locale}${path === '/' ? '' : routeSpelling(o, path, locale)}${url.search}`
     out.status = o.redirectStatus ?? I18N_REDIRECT_STATUS
   }
   return out
@@ -281,7 +292,8 @@ export interface StaticPage {
  */
 export function staticPages(o: ResolveOptions, path: string): StaticPage[] {
   const codes = publishedLocales(o, path).map((l) => l.code)
-  const prefixed = (code: string): string => `/${code}${path === '/' ? '' : path}`
+  const prefixed = (code: string): string =>
+    `/${code}${path === '/' ? '' : routeSpelling(o, path, code)}`
   const beside = (code: string): string => fileFor(path).replace(/\.html$/, `.${code}.html`)
   switch (o.routing) {
     case 'prefix':
@@ -295,10 +307,10 @@ export function staticPages(o: ResolveOptions, path: string): StaticPage[] {
     case 'domain':
       return Object.entries(o.domains ?? {})
         .filter(([, code]) => codes.includes(code))
-        .map(([host]) => ({
-          url: `http://${host}${path}`,
-          file: `${host}/${fileFor(path)}`,
-        }))
+        .map(([host, code]) => {
+          const local = routeSpelling(o, path, code)
+          return { url: `http://${host}${local}`, file: `${host}/${fileFor(local)}` }
+        })
     case 'query':
       return codes.map((c) =>
         c === o.source

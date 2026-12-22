@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { extractDataUrls, latinFonts } from '../../src/cli/css-assets.ts'
+import { extractDataUrls, fontFallbacks, latinFonts } from '../../src/cli/css-assets.ts'
 
 const b64 = (n: number) => Buffer.alloc(n, 7).toString('base64')
 
@@ -49,4 +49,15 @@ describe('latinFonts', () => {
     expect(latinFonts(css, 0)).toEqual([])
     expect(latinFonts('body{color:red}')).toEqual([])
   })
+})
+
+test('font aliases cannot inject CSS or close an inline style', () => {
+  expect(fontFallbacks(false)).toBe('')
+  for (const name of ['</style>', 'x"}', ' ', 'a\\b', 'a\nb']) {
+    expect(() => fontFallbacks({ [name]: { local: 'Arial' } })).toThrow('css.fontFallbacks')
+    expect(() => fontFallbacks({ Body: { local: name } })).toThrow('css.fontFallbacks')
+  }
+  for (const sizeAdjust of [-1, Infinity, NaN]) {
+    expect(() => fontFallbacks({ Body: { local: 'Arial', sizeAdjust } })).toThrow('percentage')
+  }
 })

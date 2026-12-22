@@ -39,6 +39,7 @@ import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
 import { rustPlugins } from './plugins.ts'
 import { prerenderPages } from './prerender.ts'
+import { rustApiFiles } from './rust-api.ts'
 import {
   RUST_USER_WORKER,
   type RustWorkerExports,
@@ -253,6 +254,7 @@ export async function writeRustCrate(
     ? validatorCode(record(JSON.parse(readFileSync(operations, 'utf8'))) ?? {}, 'rust')
     : ''
   const app = await compileRustApp({
+    endpoints: rustApiFiles(config, crates),
     validators,
     idempotencyTtl: config.idempotency?.ttl,
     drivers: config.rustDrivers,
@@ -335,11 +337,13 @@ export async function checkPortable(
   if (!config.portable) return null
   try {
     const bindings = cloudflareBindings(config.workDir)
+    const crates = findCrates(config.root, config.backend.crate)
     await compileRustApp({
       root: config.root,
       srcDir: config.srcDir,
       ...conventions(config),
-      crates: findCrates(config.root, config.backend.crate),
+      crates,
+      endpoints: rustApiFiles(config, crates),
       drivers: config.rustDrivers,
       ...(bindings ? { bindings } : {}),
       ...sourceTransform(config, env, dev),

@@ -74,7 +74,8 @@ pub use error::{Error, Result, error, not_found, other, redirect};
 pub use fyrqo_macros::bindings as __bindings;
 /// `#[fyrqo::export]`: call this function from TypeScript (see `fyrqo-macros`).
 /// `#[derive(fyrqo::Data)]`: the exact TypeScript type and JSON Schema of a type.
-pub use fyrqo_macros::{Data, after, before, codec, export, plugin, queue, routes, scheduled};
+/// `#[fyrqo::api(GET, "/items/[id]")]` publishes a validated HTTP endpoint.
+pub use fyrqo_macros::{Data, after, api, before, codec, export, plugin, queue, routes, scheduled};
 pub use http::{self, Method, StatusCode};
 pub use js::Value;
 pub use options::{AppOptions, ClientManifest};

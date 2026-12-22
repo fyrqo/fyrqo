@@ -89,6 +89,11 @@ export const apiCases: Case[] = [
  * answers of `/api/lines` (`Cache-Tag: lines`), asked before.
  */
 export const builtinCases: Case[] = [
+  // RFC 0036. The same app plugins and validation wrap a Rust-first JSON endpoint on both runtimes.
+  ...['/api/stats/12', '/api/stats/3?trim=true', '/api/stats/-1', '/api/stats/2?trim=x'].map(
+    (path) => ({ path, method: 'POST', headers: json, body: '"  one two"' }),
+  ),
+  { path: '/api/stats/2', method: 'POST', headers: json, body: 'false' },
   {
     path: '/api/hello',
     method: 'OPTIONS',

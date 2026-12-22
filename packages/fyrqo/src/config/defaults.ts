@@ -249,6 +249,8 @@ export const CSS_WARN_CONFLICTS = true
 export const CSS_TRANSPILE = false
 /** `css.minify`: production stylesheets lose comments and spare whitespace (the dev server never minifies). */
 export const CSS_MINIFY = true
+/** Emit no local font overrides until the app supplies measured metrics. */
+export const CSS_FONT_FALLBACKS = false
 /** Brotli KB budget for all island JS together (every page and shared chunk). */
 export const BUDGET_CLIENT_JS = 30
 /** Production builds write no source maps unless `sourcemap` asks. */

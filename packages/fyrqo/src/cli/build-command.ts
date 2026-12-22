@@ -67,6 +67,12 @@ async function compile(
   return { result, loading }
 }
 
+function publicPages(routes: RouteDef[]): string[] {
+  return routes
+    .filter((r) => r.page && !r.page.action && !r.endpoint && !r.pattern.includes('['))
+    .map((r) => r.pattern)
+}
+
 /** Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. */
 export async function buildApp(
   config: ResolvedConfig,
@@ -150,6 +156,7 @@ export async function buildApp(
     assetsPrefix: config.assetsPrefix,
     ...(config.app.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
     serverEntry: result.serverEntry,
+    pagePaths: publicPages(routes),
     prerendered,
     headers: result.fileHeaders,
     immutable: {

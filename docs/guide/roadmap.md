@@ -88,6 +88,11 @@ For production deployments, see [named services](/docs/services) and the
 | [0032 Island loading events](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0032-island-lifecycle.md) | Optional loading states on each island with a typed event and a snapshot for late observers | 1 of 1 |
 | [0033 Reusable layout stylesheets](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0033-layout-css.md) | Share layout styles across pages with different CSS while preserving import order | 1 of 1 |
 | [0034 Isolated app configuration, capacity and blue-green releases](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0034-service-deployments.md) | Resolve service settings independently, set per-app resource limits and coordinate blue-green deployments with a built-in proxy and application state transfer | 4 of 4 |
+| [0035 Native realtime transports and channel contracts](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0035-native-realtime.md) | Generate AsyncAPI from selected channel contracts and optionally run a native WebTransport listener or WebRTC media peer on a Rust server | 0 of 3 |
+| [0036 Rust-first HTTP endpoints](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0036-rust-endpoints.md) | Expose Rust-first HTTP endpoints through routing, OpenAPI and the client type generator. | 0 of 1 |
+| [0037 Page delivery and resource controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0037-page-delivery.md) | Adopt static island content and control route URLs, media, navigation and hosting. | 0 of 8 |
+| [0038 Preserve compatible signals and map development errors](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0038-live-signals-and-stacks.md) | Keep compatible local signals through module edits and map browser errors to source lines. | 0 of 2 |
+| [0039 Fyrqo components in Vite on Node](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0039-vite.md) | Compile and hydrate Fyrqo components in Vite on Node. | 0 of 1 |
 
 ### Every feature
 
@@ -292,27 +297,57 @@ For production deployments, see [named services](/docs/services) and the
 - ✅ Switch new TCP connections, verify ownership and recover interrupted deployments ([ae7eb2e](https://github.com/fyrqo/fyrqo/commit/ae7eb2ee), 2026-12-22)
 - ✅ Transfer bounded checkpoints between application peers and wait for pending work before shutdown ([ae7eb2e](https://github.com/fyrqo/fyrqo/commit/ae7eb2ee), 2026-12-22)
 
+#### RFC 0035: Native realtime transports and channel contracts
+
+- Terminate WebTransport sessions on a dedicated Rust listener and run the existing channel hooks
+- Negotiate Rust WebRTC peers and exchange data messages and encoded media
+- Generate an AsyncAPI 3 document from selected channel contracts
+
+#### RFC 0036: Rust-first HTTP endpoints
+
+- Declare typed HTTP functions with `#[fyrqo::api]` and validate requests on both runtimes
+
+#### RFC 0037: Page delivery and resource controls
+
+- Preserve server-rendered island children during hydration
+- Translate literal page segments in prefix and domain URLs
+- Edit catalogues in development, review queued translation jobs and load localized Markdown
+- Generate local fallback faces with measured font metrics
+- Render Cloudflare Images URLs on both runtimes
+- Build Vercel prerender functions for explicitly public paths
+- Configure the client prefetch page and byte limits
+- Publish raw benchmark measurements with tool versions and baseline revisions
+
+#### RFC 0038: Preserve compatible signals and map development errors
+
+- Preserve compatible state and avoid duplicate event listeners during development
+- Display mapped browser errors in development
+
+#### RFC 0039: Fyrqo components in Vite on Node
+
+- Use the Vite plugin and Node-compatible server and client entries
+
 <!-- tracker:end -->
 
-## Next for runtimes
+## Delivery and verification
 
-TypeScript and Rust are supported today. Go, Python and Duoryn are planned server targets.
-Keep using Tauri for desktop, Android and iOS. See [runtime selection](/docs/services).
+TypeScript and Rust are the supported server targets. See [runtime selection](/docs/services)
+and [Rust endpoints](/docs/rust-backend). For channels see [realtime transports](/docs/realtime).
+[Development](/docs/cli), [Vite](/docs/vite) and [localization](/docs/i18n) cover authoring and debugging.
+[Islands](/docs/islands), [navigation](/docs/navigation), [styles](/docs/styling) and
+[images](/docs/images) explain which code and assets reach a page.
 
-- Native WebTransport session termination and a built-in Rust WebRTC media engine
-- `#[fyrqo::api]` for Rust-first endpoints; AsyncAPI for channels
+The [deployment guide](/docs/deployment) lists each adapter's output. CI checks generated bundles
+and runtime behavior. A live deployment also depends on the host's account, bindings and runtime.
+The [support policy](/docs/support) describes the benchmark reports and the 18-month security
+support period for each stable major starting with 1.0.
 
-## Hosting and DX
+## On hold
 
-- Stable status for every adapter after real deployments
-- Vercel's native ISR cache out of the box
-- Island children (static slots)
-- Font fallbacks, and the Cloudflare Images loader for `<Image>`
-- Translation, the later phases of RFC 0007
-- State-preserving HMR and source-mapped stacks in dev
-- A Vite plugin for Node-only toolchains
+These items stay on the roadmap until the maintainer restarts them.
 
-## 1.0
-
-- Reproducible public benchmarks, written by CI (RFC 0017)
-- The stability policy: 18 months of LTS per major version, with security fixes (RFC 0018)
+- Go, Python and Duoryn server targets
+- Browser extensions, including Manifest V3 popups, options, side panels and content scripts
+- Additional Tauri desktop, Android and iOS build automation. Existing [Tauri apps](/docs/apps) remain supported.
+- VS Code tooling and its signals and stores panel
+- An independent third-party security audit. Automated code scanning and dependency review continue on releases.

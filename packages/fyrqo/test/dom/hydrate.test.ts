@@ -34,6 +34,7 @@ interface Island {
   el: HTMLElement
   /** The browser module's island export. */
   Comp: Component
+  data: string
   html: string
 }
 
@@ -55,7 +56,12 @@ async function serve(
   const el = document.createElement('x-island')
   el.innerHTML = island.innerHTML
   document.body.append(el)
-  return { el, Comp: browser[`__fi_${name}`] as Component, html: el.innerHTML }
+  return {
+    el,
+    data: island.getAttribute('data-p') ?? '{}',
+    Comp: browser[`__fi_${name}`] as Component,
+    html: el.innerHTML,
+  }
 }
 
 /** Every node below `root`, in document order. */
@@ -347,4 +353,27 @@ export function Safe() {
     expect(el.querySelector('p') === p).toBe(false)
     expect(el.querySelector('p')?.textContent).toBe('Double: 6')
   })
+})
+
+test('a static slot adopts its exact server nodes once and invalidates on navigation', async () => {
+  const source = `'use island'
+    export function Frame({children}) { return <section><i>before</i>{children}<i>after</i></section> }`
+  let reads = 0
+  const { el, Comp, data } = await serve(source, 'Frame', {
+    get children() {
+      reads++
+      return 'server-only text'
+    },
+  })
+  expect(reads).toBe(1)
+  expect(data).not.toContain('server-only text')
+  const before = nodes(el)
+  const dispose = hydrate(() => Comp(JSON.parse(data)), el)
+  expect(el.textContent).toBe('beforeserver-only textafter')
+  expect(identical(nodes(el), before)).toBe(true)
+  const next = await serve(source, 'Frame', { children: 'changed' })
+  expect(data).not.toBe(next.data)
+  dispose()
+  el.remove()
+  next.el.remove()
 })

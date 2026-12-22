@@ -1,5 +1,5 @@
-//! One reliable WebTransport bidirectional stream per channel. The HTTP/3 host owns the
-//! handshake, origin and peer verification, connection quotas and choice of QUIC implementation.
+//! One reliable WebTransport bidirectional stream per channel. Use the optional native
+//! listener or supply an existing HTTP/3 host's accepted streams to [`serve`].
 
 #![forbid(unsafe_code)]
 
@@ -9,6 +9,11 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use fyrqo::realtime::{WebTransportUpgrade, WsSession};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+#[cfg(feature = "webtransport")]
+mod native;
+#[cfg(feature = "webtransport")]
+pub use native::{Identity, Listener, Policy};
 
 fn bad_frame() -> io::Error {
     io::Error::new(ErrorKind::InvalidData, "invalid WebTransport channel frame")

@@ -2,7 +2,7 @@
  * Compares this checkout's runtime with another's (RFC 0017), on the same machine in the same run: the ratio of the
  * two holds from one machine to another where milliseconds do not.
  *
- *   bun scripts/bench-compare.ts [--base main] [--suite reactivity|server] [--rounds 5]
+ *   bun scripts/bench-compare.ts [--base main] [--suite reactivity|server|capacity] [--rounds 5] [--report file.json]
  *
  * The base is checked out under `.bench/base` (inside the repo, so its imports find this checkout's packages), and
  * this checkout's benchmark runs against both in turn, round by round, so a busy moment falls on both. A failure is
@@ -14,7 +14,8 @@
  *   loads its TS and Rust servers. Throughput and peak memory fail over 10% worse; p99 and start-up, noisier on a
  *   shared runner, are reported.
  */
-import { appendFileSync, existsSync } from 'node:fs'
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
+import { arch, availableParallelism, cpus, platform, release, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 
 /** Worse or better than this, as a fraction of the base, is reported; smaller differences are noise. */
@@ -153,6 +154,68 @@ export function compare(
 export const failed = (rows: readonly Row[]): boolean =>
   rows.some((r) => r.verdict === 'fails' || r.verdict === 'missing')
 
+interface Measurements {
+  suite: string
+  baseline: { ref: string; commit: string }
+  candidate: string
+  rounds: number
+  measured: number
+  head: Record<string, number[]>
+  base: Record<string, number[]>
+  rustc?: string
+}
+
+/** Public evidence contains only selected system fields, never a runner's environment or paths. */
+export function comparisonReport(data: Measurements, env: Record<string, string | undefined>) {
+  const suite = SUITES[data.suite]
+  if (!suite || !Object.hasOwn(SUITES, data.suite)) throw new Error('Unknown benchmark suite')
+  const rows = compare(data.head, data.base, suite)
+  return {
+    format: 1,
+    createdAt: new Date().toISOString(),
+    suite: data.suite,
+    baseline: data.baseline,
+    candidate: data.candidate,
+    ...(env.GITHUB_RUN_ID
+      ? {
+          ci: {
+            repository: env.GITHUB_REPOSITORY,
+            run: env.GITHUB_RUN_ID,
+            attempt: env.GITHUB_RUN_ATTEMPT,
+            job: env.GITHUB_JOB,
+            pullRequest: env.BENCH_PR,
+            pullRequestHead: env.BENCH_HEAD_SHA,
+          },
+        }
+      : {}),
+    tools: { bun: Bun.version, bunRevision: Bun.revision, rustc: data.rustc },
+    system: {
+      platform: platform(),
+      release: release(),
+      arch: arch(),
+      cpu: cpus()[0]?.model,
+      parallelism: availableParallelism(),
+      memoryBytes: totalmem(),
+    },
+    rounds: data.rounds,
+    order: Array.from({ length: data.measured }, (_, index) => roundOrder(index)),
+    thresholds: {
+      fail: suite.fail,
+      report: REPORT,
+      reportOnly: rows.filter((row) => suite.reportOnly?.(row.name)).map((row) => row.name),
+    },
+    samples: { head: data.head, base: data.base },
+    rows,
+    passed: !failed(rows),
+  }
+}
+
+function version(cwd: string, command: string[]): string {
+  const result = Bun.spawnSync(command, { cwd, stdout: 'pipe', stderr: 'inherit' })
+  if (result.exitCode !== 0) throw new Error(`Could not identify ${command[0]}`)
+  return result.stdout.toString().trim()
+}
+
 /** The rows as a Markdown table. */
 export function table(rows: readonly Row[], base: string): string {
   const value = (v: number | undefined): string => (v === undefined ? '–' : v.toFixed(3))
@@ -190,7 +253,11 @@ if (import.meta.main) {
   const ref = option('base') ?? 'main'
   const name = option('suite') ?? 'reactivity'
   const suite = SUITES[name]
-  if (!suite) throw new Error(`no suite "${name}": ${Object.keys(SUITES).join(', ')}`)
+  if (!suite || !Object.hasOwn(SUITES, name))
+    throw new Error(`no suite "${name}": ${Object.keys(SUITES).join(', ')}`)
+  const report = option('report')
+  if (argv.includes('--report') && (!report || report.startsWith('--')))
+    throw new Error('Use --report <file.json>')
   const rounds = Number(option('rounds') ?? (name === 'reactivity' ? 5 : 3))
   if (!Number.isSafeInteger(rounds) || rounds < 1)
     throw new Error('Use a positive integer for --rounds')
@@ -202,6 +269,10 @@ if (import.meta.main) {
   if (existsSync(dir)) git('worktree', 'remove', '--force', dir)
   git('worktree', 'add', '--detach', dir, ref)
   try {
+    const commit = ['git', 'rev-parse', 'HEAD']
+    const revisions = report
+      ? { baseline: { ref, commit: version(dir, commit) }, candidate: version(here, commit) }
+      : undefined
     suite.prepare?.(dir)
     const head: Record<string, number[]> = {}
     const base: Record<string, number[]> = {}
@@ -222,12 +293,14 @@ if (import.meta.main) {
       }
     }
     await run(0, rounds)
+    let measured = rounds
     let rows = compare(head, base, suite)
     // A failure is confirmed over as many rounds again, the median taken over all of them: a regression fails
     // both times, a busy moment on a shared runner (one measure 20% off with nothing changed) does not.
     if (failed(rows)) {
       console.error('a measure fails: confirming it over more rounds')
-      await run(rounds, rounds * 2)
+      measured = rounds * 2
+      await run(rounds, measured)
       rows = compare(head, base, suite)
     }
     const out =
@@ -236,9 +309,27 @@ if (import.meta.main) {
         : `### ${suite.title} against \`${ref}\`\n\n${table(rows, ref)}\n\nLower is better. Fails over ${suite.fail * 100}% worse${suite.reportOnly ? ' (but for the measures only reported)' : ''}; reported over ${REPORT * 100}%.\n`
     if (name === 'capacity' && argv.includes('--record'))
       appendFileSync(join(here, 'benchmarks/README.md'), `\n${out}`)
-    console.log(out)
+    let digest = ''
+    if (report && revisions) {
+      const evidence = comparisonReport(
+        {
+          suite: name,
+          ...revisions,
+          rounds,
+          measured,
+          head,
+          base,
+          ...(name === 'reactivity' ? {} : { rustc: version(here, ['rustc', '--version']) }),
+        },
+        process.env,
+      )
+      const contents = `${JSON.stringify(evidence, null, 2)}\n`
+      writeFileSync(report, contents)
+      digest = `\n${name} JSON SHA-256 \`${Bun.SHA256.hash(contents, 'hex')}\`\n`
+    }
+    console.log(out + digest)
     const summary = process.env.GITHUB_STEP_SUMMARY
-    if (summary) appendFileSync(summary, out)
+    if (summary) appendFileSync(summary, out + digest)
     if (failed(rows)) process.exitCode = 1
   } finally {
     git('worktree', 'remove', '--force', dir)

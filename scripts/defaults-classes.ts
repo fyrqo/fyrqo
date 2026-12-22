@@ -18,7 +18,6 @@ export type DefaultClass =
 
 const option = (where: string): DefaultClass => ({ kind: 'option', where })
 const fixed = (why: string): DefaultClass => ({ kind: 'fixed', why })
-const planned = (as: string): DefaultClass => ({ kind: 'planned', as })
 
 const ENV_NAME =
   'The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same.'
@@ -159,6 +158,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A missing file must reach the Worker, which renders your `+404` page.',
   ),
   CLOUDFLARE_ROUTE_RULES_MAX: fixed("Cloudflare's own limit on route rules."),
+  VERCEL_ISR_RUNTIME: option(
+    '`vercelAdapter({ isr: { runtime } })` chooses the Node runtime of public prerender functions.',
+  ),
   VERCEL_STATIC_HEADERS: fixed(
     "What Vercel's CDN sends with a static file on its own. The build stops when `headers` removes one of them from a static file, since a Vercel route cannot.",
   ),
@@ -227,6 +229,15 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   SERVICE_PARALLEL: option('`--parallel=N` on dev, preview and build'),
   I18N_MIN_COVERAGE: option('`fyrqo i18n check --min <percent>`'),
+  I18N_DYNAMIC_BYTES: option(
+    '`translate(text, { maxBytes })` bounds a single explicit dynamic translation.',
+  ),
+  I18N_LEASE_MS: option(
+    '`translationStore({ leaseMs })` and `fileTranslationStore(path, { leaseMs })`.',
+  ),
+  I18N_EDIT_BYTES: fixed(
+    'The loopback dev editor accepts one bounded URL-encoded message per form. Larger edits use the catalog file.',
+  ),
   I18N_RETRY_DELAY_MS: fixed(
     'Initial pause between translation provider requests. Configure retries on i18n.ai.',
   ),
@@ -244,11 +255,6 @@ export const CLASSES: Record<string, DefaultClass> = {
     "Fyrqo's reserved protocol routes keep their URLs in every locale. The build detects endpoint folders and `i18n.unlocalized` adds application prefixes (RFC 0019).",
   ),
 
-  // Should be changeable, and are not yet (RFC 0020, step 2)
-  // The client router's bounds on prefetched pages (audit finding 09). They are fixed numbers until an RFC adds
-  // the options: a public option is not added by a bug fix.
-  NAV_PREFETCH_MAX_ENTRIES: planned('`navigation.prefetchMaxEntries` (needs an RFC)'),
-  NAV_PREFETCH_MAX_BYTES: planned('`navigation.prefetchMaxBytes` (needs an RFC)'),
   // Jobs (RFC 0023)
   JOB_ATTEMPTS: option('`job({ retry: { attempts } })`'),
   JOB_BACKOFF: option('`job({ retry: { backoff } })`'),

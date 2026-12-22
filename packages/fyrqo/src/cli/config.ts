@@ -33,6 +33,9 @@ import { type CreateOptions, checkCreate } from './create-options.ts'
 import { type Definitions, elementDefinitions } from './elements.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
 import { freshModule } from './fresh.ts'
+
+export { fileTranslationStore } from './i18n/file-store.ts'
+
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
 import { type DataConfig, resolveData } from './native-data.ts'
@@ -75,6 +78,8 @@ export interface AdapterContext {
   workDir?: string
   /** ES module exporting `handler: (Request, platform?) => Promise<Response>` and `routes`. */
   serverEntry: string
+  /** Fixed pages without actions or endpoints, before static output is removed from consideration. */
+  pagePaths?: readonly string[]
   /** URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). */
   prerendered: string[]
   /** Response header rules (`security`, with the CSP hashes, and `headers`): for a `_headers` file or the like. */
@@ -199,6 +204,19 @@ export interface Budgets {
 
 /** How `fyrqo build` writes the stylesheets (the dev server always writes one, unminified). */
 export interface CssOptions {
+  /** Local font aliases with measured percentages. Refer to the aliases from your font stack. */
+  fontFallbacks?:
+    | false
+    | Record<
+        string,
+        {
+          local: string
+          sizeAdjust?: number
+          ascentOverride?: number
+          descentOverride?: number
+          lineGapOverride?: number
+        }
+      >
   /**
    * `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per
    * route (RFC 0009). `'layout'` also reuses ordered layout styles across pages with different CSS (RFC 0033).
@@ -522,8 +540,19 @@ export interface I18nConfig {
   /** Generate optional static-host worker source in the work directory. */
   edge?: boolean
   cookie?: { name?: string; maxAge?: number } | false
-  /** Build-time declarations only. A provider runs exclusively during an explicit CLI drafting job. */
+  /** Enable a loopback-only catalog editor on the development server. */
+  editor?: boolean
+  /** Preview an expanded pseudo-translation in this existing locale during development. */
+  pseudo?: string
+  /** Drafting is explicit. A production build never calls a provider. */
   ai?: {
+    /** Draft missing messages after successful development builds. */
+    dev?: boolean
+    requestsPerMinute?: number
+    requestsPerHour?: number
+    requestsPerDay?: number
+    tokensPerMinute?: number
+    tokensPerDay?: number
     /** Only messages in these source globs can leave the project. */
     include: readonly string[]
     provider?:
@@ -580,6 +609,7 @@ export interface I18nConfig {
     }[]
   }[]
   scripts?: string[]
+  /** Collect route segments and publish translated links with prefix or domain routing. */
   translatePaths?: boolean
   switch?: 'swap' | 'reload'
   /** Absolute origin for alternate, canonical and sitemap URLs. */
@@ -607,9 +637,12 @@ export interface ResolvedI18n {
   aliases: Record<string, string>
   countries: Record<string, string>
   crossScript: boolean
+  translatePaths: boolean
   pages: NonNullable<I18nConfig['pages']>
   edge: boolean
   cookie: { name: string; maxAge: number } | false
+  editor?: boolean
+  pseudo?: string
   ai?: NonNullable<I18nConfig['ai']>
   authored: string[]
   from: Record<string, string>
@@ -734,8 +767,13 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
   if (!i.locales.includes(i.source)) fail(`locales must include the source ("${i.source}").`)
   if (new Set(i.locales).size !== i.locales.length) fail('locales are listed twice.')
   checkLocaleOptions(i)
-  if (i.translatePaths) fail('translatePaths is not available yet (RFC 0007, phase 4).')
+  if (i.pseudo !== undefined && (!i.locales.includes(i.pseudo) || i.pseudo === i.source))
+    fail('pseudo needs a configured target locale distinct from the source')
+  if (i.ai?.dev && (!i.ai.provider || !i.ai.include?.length))
+    fail('ai.dev needs a provider and a non-empty ai.include allowlist')
   const routing = i.routing ?? d.I18N_ROUTING
+  if (i.translatePaths && (routing === 'query' || routing === 'none'))
+    fail('translatePaths needs prefix, prefix-except-source or domain routing.')
   if (i.edge && !routing.startsWith('prefix'))
     fail('edge requires prefix or prefix-except-source routing.')
   const domains = i.domains ?? {}
@@ -770,10 +808,13 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
       Object.entries(i.countries ?? {}).map(([key, v]) => [key.toUpperCase(), v]),
     ),
     crossScript: i.crossScript ?? d.I18N_CROSS_SCRIPT,
+    translatePaths: i.translatePaths ?? d.I18N_TRANSLATE_PATHS,
     pages: i.pages ?? {},
     edge: i.edge ?? d.I18N_EDGE,
     cookie,
     ...(i.ai ? { ai: i.ai } : {}),
+    ...(i.pseudo ? { pseudo: i.pseudo } : {}),
+    ...(i.editor ? { editor: true } : {}),
     authored: i.authored ?? [],
     from: i.from ?? {},
     sourceByPath: i.sourceByPath ?? {},
@@ -1593,6 +1634,7 @@ async function resolveConfig(
     cssAssetInlineLimit: config.cssAssetInlineLimit ?? d.CSS_ASSET_INLINE_LIMIT,
     fontPreloads: config.fontPreloads ?? d.FONT_PRELOADS,
     css: {
+      fontFallbacks: config.css?.fontFallbacks ?? d.CSS_FONT_FALLBACKS,
       split: config.css?.split ?? d.CSS_SPLIT,
       shared:
         config.css?.shared ?? (config.css?.split === 'layout' ? d.CSS_LAYOUT_SHARED : d.CSS_SHARED),

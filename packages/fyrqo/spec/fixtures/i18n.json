@@ -2,6 +2,117 @@
   "$comment": "Locale resolution, link localization and per-locale static files (RFC 0007 §5-6): the vectors both runtimes are tested against (packages/fyrqo/test/i18n, crates/fyrqo/tests/i18n_spec.rs).",
   "resolve": [
     {
+      "name": "Localized domain routes are neutralized",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {
+          "one.test": "en",
+          "two.test": "es"
+        },
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "domain",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "request": {
+        "url": "https://two.test/ayuda/abc/pagina"
+      },
+      "expect": {
+        "locale": "es",
+        "path": "/help/abc/page"
+      }
+    },
+    {
+      "name": "Untranslated URL stays routable",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "request": {
+        "url": "https://example.org/es/pricing/6"
+      },
+      "expect": {
+        "locale": "es",
+        "path": "/pricing/6"
+      }
+    },
+    {
+      "name": "Translate literal route segments and preserve encoded params",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "request": {
+        "url": "https://example.org/es/precios/A%2FB/"
+      },
+      "expect": {
+        "locale": "es",
+        "path": "/pricing/A%2FB/"
+      }
+    },
+    {
       "name": "prefix-except-source: unprefixed path is the source",
       "options": {
         "source": "en",
@@ -1897,6 +2008,111 @@
   ],
   "links": [
     {
+      "name": "Same host still translates the path",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {
+          "one.test": "en",
+          "two.test": "es"
+        },
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "domain",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "href": "/pricing/9",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/precios/9"
+    },
+    {
+      "name": "Rest params keep slash and escaping",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "href": "/guide/a/b%20c",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/es/guia/a/b%20c"
+    },
+    {
+      "name": "Omitted optional parameter between translated literals",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "href": "/help/page?a=2#tool",
+      "target": "es",
+      "current": "en",
+      "protocol": "https:",
+      "expect": "/es/ayuda/pagina?a=2#tool"
+    },
+    {
       "name": "a reader visits a source-only document",
       "options": {
         "source": "en",
@@ -2865,6 +3081,46 @@
     }
   ],
   "static": [
+    {
+      "name": "Static filenames use the public slug",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "path": "/pricing/41",
+      "expect": [
+        {
+          "url": "/pricing/41",
+          "file": "pricing/41.html"
+        },
+        {
+          "url": "/es/precios/41",
+          "file": "es/precios/41.html"
+        }
+      ]
+    },
     {
       "name": "pes",
       "options": {

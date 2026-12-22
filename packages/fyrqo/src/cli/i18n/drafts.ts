@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, resolve } from 'node:path'
 import * as d from '#config/defaults-i18n'
 import { isRecord } from '#config/guards'
-import type { TranslationBatch, TranslationRequest } from '#i18n'
+import type { TranslationBatch, TranslationRequest, TranslationStore } from '#i18n'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { pathMatcher } from './content.ts'
 import {
@@ -13,9 +13,11 @@ import {
   extractProject,
   syncCatalogs,
 } from './index.ts'
+import { validSegment } from './paths.ts'
 import { pluralRule } from './plural.ts'
 import { entryKey, type PoEntry, type PoFile, writeJsonCatalog, writePo } from './po.ts'
 import { flag } from './report.ts'
+import { Paused, pause, reserve } from './usage.ts'
 
 type Options = NonNullable<ResolvedI18n['ai']>
 type Provider = NonNullable<Options['provider']>
@@ -28,7 +30,7 @@ interface Item {
 }
 
 function candidate(entry: PoEntry, previous?: string[]): boolean {
-  if (entry.flags.includes('ai')) return false
+  if (entry.flags.includes('ai') || entry.flags.includes('rejected')) return false
   if (entry.msgstr.every((v) => !v)) return true
   // Only the exact carried-over text is eligible. Never send or replace a person's correction.
   return (
@@ -39,8 +41,9 @@ function candidate(entry: PoEntry, previous?: string[]): boolean {
   )
 }
 
-function check(
-  item: Item,
+/** One validation path for provider results, imported drafts and local edits. */
+export function check(
+  item: Pick<Item, 'message' | 'entry'>,
   value: unknown,
   count: number,
   protect: ResolvedI18n['protect'],
@@ -57,6 +60,7 @@ function check(
   )
   const problem = brokenTranslation(source, { ...item.entry, msgstr: strings }, protect)
   if (problem) fail(problem.startsWith('protected') ? problem : 'slots or markup')
+  if (item.entry.msgctxt === 'route' && strings.some((s) => !validSegment(s))) fail('route segment')
   for (const [term, translation] of Object.entries(glossary ?? {})) {
     if (!source.msgid.includes(term) && !source.plural?.includes(term)) continue
     if (strings.some((text) => !text.includes(translation === false ? term : translation)))
@@ -113,36 +117,67 @@ async function send(
     headers.set('Authorization', `Bearer ${token}`)
   }
   const response = await fetch(url, { method: 'POST', headers, body, signal, redirect: 'error' })
+  if (response.status === 429 || response.status === 503) {
+    const retry = response.headers.get('retry-after')
+    if (retry) {
+      const ms = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()
+      if (Number.isFinite(ms) && ms > 0) throw new Paused(ms)
+    }
+  }
   if (!response.ok) throw new Error('provider request failed')
   return response.json()
 }
 
 async function request(
-  root: string,
+  config: ResolvedConfig,
   provider: Provider,
   batch: TranslationBatch,
   ai: Options,
+  watch: boolean,
+  signal?: AbortSignal,
 ): Promise<unknown[]> {
   const retries = ai.retries ?? d.I18N_RETRIES
+  const tokens =
+    estimate({ ...batch, messages: [] }) +
+    batch.messages.reduce((sum, m) => sum + estimatedMessage(m), 0)
   for (let tries = 0; ; tries++) {
+    signal?.throwIfAborted()
+    let delay = reserve(config, ai, tokens)
+    while (delay) {
+      if (!watch) throw new Paused(delay)
+      await pause(delay, signal)
+      delay = reserve(config, ai, tokens)
+    }
     const controller = new AbortController()
     const timeout = Promise.withResolvers<never>()
+    const stop = () => timeout.reject(new Error('Translation job cancelled'))
+    signal?.addEventListener('abort', stop, { once: true })
     const timer = setTimeout(() => {
       controller.abort()
       timeout.reject(new Error('timeout'))
     }, ai.timeoutMs ?? d.I18N_TIMEOUT_MS)
     let result: unknown
     try {
-      result = await Promise.race([send(root, provider, batch, controller.signal), timeout.promise])
-    } catch {
+      const abort = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+      result = await Promise.race([send(config.root, provider, batch, abort), timeout.promise])
+      signal?.throwIfAborted()
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (error instanceof Paused && (!watch || tries >= retries)) throw error
       if (tries >= retries)
         throw new Error(
           '[fyrqo] Draft provider failed. Check its configuration or retry to resume. Provider details withheld.',
         )
-      await Bun.sleep(Math.min(d.I18N_RETRY_DELAY_MS * 2 ** tries, d.I18N_RETRY_MAX_MS))
+      await pause(
+        error instanceof Paused
+          ? error.ms
+          : Math.min(d.I18N_RETRY_DELAY_MS * 2 ** tries, d.I18N_RETRY_MAX_MS),
+        signal,
+      )
       continue
     } finally {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', stop)
     }
     if (
       !isRecord(result) ||
@@ -198,6 +233,11 @@ const review = (items: Item[]) =>
       references: m.references,
     }))
 
+const estimate = (data: unknown) =>
+  Math.ceil(new TextEncoder().encode(JSON.stringify(data)).length / 3)
+const estimatedMessage = (message: TranslationRequest) =>
+  estimate(message) + estimate(message.id) * 2
+
 function batches(
   items: Item[],
   options: Options | undefined,
@@ -210,14 +250,12 @@ function batches(
     throw new Error('Use positive integer message and token limits')
   const max = options?.batch?.maxMessages ?? d.I18N_BATCH
   const ceiling = options?.batch?.maxTokens ?? d.I18N_BATCH_TOKENS
-  const estimate = (data: unknown) =>
-    Math.ceil(new TextEncoder().encode(JSON.stringify(data)).length / 3)
   const overhead = estimate(make([]))
   let tokens = 0
   const groups: Item[][] = []
   let cost = 0
   for (const item of items.slice(0, maxMessages)) {
-    const size = estimate(item.request) + estimate(item.request.id) * 2
+    const size = estimatedMessage(item.request)
     if (size + overhead > ceiling)
       throw new Error(
         `${item.message.references[0]}: increase i18n.ai.batch.maxTokens for this message`,
@@ -262,6 +300,10 @@ function validateDraftArgs(args: string[]) {
   const sub = args[0]
   const values = new Set(['--locale', '--service', '--root', '--key'])
   const flags = new Set(['--dry-run', '--json'])
+  if (sub === 'translate') {
+    flags.add('--watch')
+    flags.add('--queued')
+  }
   if (sub === 'review' || sub === 'approve') {
     flags.add('--all')
     if (sub === 'review') flags.add('--approve')
@@ -279,6 +321,8 @@ function validateDraftArgs(args: string[]) {
     if (!args[++i] || args[i]?.startsWith('--')) throw new Error(`[fyrqo] ${arg} needs a value`)
   }
   if (args.includes('--key') && args.includes('--all')) throw new Error('Choose --key or --all')
+  if (args.includes('--queued') && (args.includes('--watch') || args.includes('--dry-run')))
+    throw new Error('A queued worker runs once. Use --dry-run or --watch without --queued.')
 }
 
 /** Only explicitly approved, current translations may act as an intermediate source. */
@@ -299,21 +343,91 @@ function prepareSource(i18n: ResolvedI18n, from: string, file: PoFile | undefine
   }
 }
 
+type Queue = NonNullable<TranslationStore['queue']>
+
+async function completeBatch(
+  group: Item[],
+  batch: TranslationBatch,
+  config: ResolvedConfig,
+  i: ResolvedI18n,
+  values: Record<string, unknown> | undefined,
+  save: () => void,
+  watch: boolean,
+  queue?: Queue,
+  signal?: AbortSignal,
+): Promise<number> {
+  const { locale } = batch
+  const lease = await queue?.claim(
+    locale,
+    group.map((item) => item.message.key),
+  )
+  if (queue && !lease) return 0
+  let finished = false
+  try {
+    let data: unknown[]
+    if (values)
+      data = group.map((item) =>
+        Object.hasOwn(values, item.message.key) ? values[item.message.key] : null,
+      )
+    else if (i.ai?.provider) data = await request(config, i.ai.provider, batch, i.ai, watch, signal)
+    else throw new Error('Set i18n.ai.provider or use --dry-run')
+    const accepted = group.flatMap((item, index) =>
+      data[index] === null
+        ? []
+        : [
+            {
+              item,
+              forms: check(
+                item,
+                data[index],
+                batch.categories?.length ?? 1,
+                i.protect,
+                i.ai?.glossary,
+              ),
+            },
+          ],
+    )
+    if (queue && lease) {
+      finished = await queue.finish(
+        locale,
+        lease,
+        accepted.map(({ item, forms }) => ({
+          key: item.message.key,
+          value: item.message.plural === undefined ? (forms[0] ?? '') : forms,
+        })),
+      )
+      if (!finished) throw new Error('Translation worker lease expired. The result was discarded.')
+    } else if (accepted.length) {
+      for (const { item, forms } of accepted) {
+        item.entry.msgstr = forms
+        item.entry.flags.push('ai')
+      }
+      save()
+    }
+    return accepted.length
+  } finally {
+    if (queue && lease && !finished) await queue.finish(locale, lease, [])
+  }
+}
+
 /** Validate an entire batch before checkpointing it. A subsequent invocation skips every saved translation. */
 export async function drafts(
   config: ResolvedConfig,
   i18n: ResolvedI18n,
   args: string[],
   log: (s: string) => void,
+  signal?: AbortSignal,
+  known?: AppMessage[],
 ) {
   validateDraftArgs(args)
   const locale = flag(args, '--locale')
   if (!locale || !i18n.locales.includes(locale))
     throw new Error(`Usage: fyrqo i18n ${args[0]} --locale <configured code>`)
   const ai = i18n.ai
-  const { messages } = await extractProject(config, i18n)
-  const synced = syncCatalogs(i18n, messages, false)
-  const file = synced.find((f) => f.locale === locale)?.file
+  const messages = known ?? (await extractProject(config, i18n)).messages
+  const catalog = (locale: string) =>
+    syncCatalogs(i18n, messages, false, { locale, partial: false })[0]?.file
+  const file = catalog(locale)
   if (!file) throw new Error(`No translation catalog for ${locale}`)
   const key = flag(args, '--key')
   const all = itemsFor(i18n, locale, messages, file.entries, key)
@@ -349,7 +463,7 @@ export async function drafts(
   const from = i18n.from[locale] ?? i18n.source
   const allow = ai?.include?.map(pathMatcher) ?? []
   const pulling = args[0] === 'pull' || args[0] === 'import'
-  const eligible = all.filter(
+  let eligible = all.filter(
     (i) =>
       candidate(i.entry, i.previous) &&
       (pulling ||
@@ -358,36 +472,45 @@ export async function drafts(
   )
   if (!pulling && !allow.length)
     throw new Error('Set i18n.ai.include to the approved source globs before translating')
-  if (!pulling) prepareSource(i18n, from, synced.find((s) => s.locale === from)?.file, eligible)
+  const queue = args.includes('--queued') ? ai?.store?.queue : undefined
+  if (args.includes('--queued') && !queue)
+    throw new Error('Configure i18n.ai.store with queue support before --queued')
+  if (queue) {
+    const available = new Map(eligible.map((item) => [item.message.key, item]))
+    eligible = [...new Set(await queue.waiting(locale))].flatMap((key) => available.get(key) ?? [])
+  }
+  if (!pulling)
+    prepareSource(
+      i18n,
+      from,
+      eligible.some((item) => (item.message.lang ?? i18n.source) !== from)
+        ? catalog(from)
+        : undefined,
+      eligible,
+    )
   const make = (subset: Item[]) => batchFor(locale, from, subset, ai, categories)
   const { groups, tokens } = batches(eligible, ai, args, make)
   const values = pulling && !dry ? await imported(config, i18n, locale, args) : undefined
   let written = 0
   if (!dry)
     for (const group of groups) {
-      let data: unknown[]
-      if (values)
-        data = group.map((i) =>
-          Object.hasOwn(values, i.message.key) ? values[i.message.key] : null,
+      try {
+        written += await completeBatch(
+          group,
+          make(group),
+          config,
+          i18n,
+          values,
+          save,
+          args.includes('--watch'),
+          queue,
+          signal,
         )
-      else if (ai?.provider) data = await request(config.root, ai.provider, make(group), ai)
-      else throw new Error('Set i18n.ai.provider or use --dry-run')
-      const accepted = group.flatMap((item, index) =>
-        data[index] === null
-          ? []
-          : [
-              {
-                item,
-                forms: check(item, data[index], categories.length, i18n.protect, ai?.glossary),
-              },
-            ],
-      )
-      for (const { item, forms } of accepted) {
-        item.entry.msgstr = forms
-        item.entry.flags.push('ai')
-        written++
+      } catch (e) {
+        if (!(e instanceof Paused)) throw e
+        log(json ? JSON.stringify({ locale, written, retryAfterMs: e.ms }) : e.message)
+        return
       }
-      if (accepted.length) save()
     }
   const count = groups.reduce((n, g) => n + g.length, 0)
   const result = {
@@ -408,7 +531,7 @@ export async function drafts(
 }
 
 /** Keep the last successful batch and never clobber a simultaneous translator edit. */
-function checkpoint(i18n: ResolvedI18n, locale: string, file: PoFile, dry: boolean) {
+export function checkpoint(i18n: ResolvedI18n, locale: string, file: PoFile, dry: boolean) {
   const writeCatalog = () => (i18n.format === 'json' ? writeJsonCatalog(file) : writePo(file))
   const path = catalogFile(i18n, locale)
   const read = () => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)

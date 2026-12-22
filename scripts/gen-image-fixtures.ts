@@ -141,6 +141,12 @@ export const calls: Case[] = [
   ],
   ['netlify', { src: '/uploads/a.jpg', alt: 'n', width: 300, height: 200 }, 'netlify', true],
   ['template', { src: 'photos/a.jpg', alt: 't' }, 'template', false],
+  [
+    'cloudflare',
+    { src: '/hero a,b.jpg', alt: 'test', loader: 'cloudflare', sizes: '100vw' },
+    'default',
+    false,
+  ],
   ['loader prop', { src: '/a.jpg', alt: 'l', loader: 'netlify', sizes: '50vw' }, 'default', false],
   ['public file', { src: '/photos/shot.png', alt: 'pub' }, 'public', true],
   ['public miss', { src: '/photos/other.png', alt: 'miss' }, 'public', false],
@@ -155,6 +161,7 @@ export function cases(): unknown[] {
   const urls = (
     [
       ['vercel', '/a.jpg', 640, 75],
+      ['cloudflare', 'https://images.example.org/path/a%20b.jpg?x=1&y=2', 640, 75],
       ['netlify', 'https://x.example/ä ö.png?a=1&b=2', 1280, 50],
       ['https://cdn.example/{src}?w={w}&q={q}&w2={w}', 'img/a.jpg', 960, 80],
       ['vercel', "!'()*-._~/:", 1.5, 75],

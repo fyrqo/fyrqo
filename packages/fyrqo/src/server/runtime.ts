@@ -1,4 +1,5 @@
 import { ISLAND_PROPS_WARN_BYTES, RENDER_TIMEOUT } from '#config/defaults'
+import { etag } from '#config/download'
 import { STATE_KEY } from '#config/keys'
 import { cssProperty, escapeHtml } from '#config/text'
 /**
@@ -487,16 +488,22 @@ export function largeProps(
 
 function serializeProps(
   props: Record<string, unknown>,
+  html: string,
   dev: boolean,
   name: string,
   propsWarn?: number,
 ): string {
   const out: Record<string, unknown> = {}
   for (const key of Object.keys(props)) {
-    if (key.startsWith('client:')) continue
+    if (key.startsWith('client:') || (key === 'url' && props['client:only'])) continue
+    if (key === 'children') {
+      // The slot is already HTML. A navigation can compare it without serializing or evaluating it twice.
+      if (!props['client:only']) out.children = etag(html)
+      continue
+    }
     let v = props[key]
     if (isSignal(v)) v = v.value
-    if (key === 'children' || typeof v === 'function') {
+    if (typeof v === 'function') {
       if (dev)
         console.warn(
           `[fyrqo] island <${name}> prop "${key}" is not serializable and is dropped on the client`,
@@ -575,9 +582,7 @@ export function island<P extends object>(
     }
     const catalog = ctx.resolveCatalog?.(id)
     ctx.islands.push(catalog ? { id, url, strategy, catalog } : { id, url, strategy })
-    const data = escapeHtml(
-      serializeProps(only ? { ...record, url: undefined } : record, ctx.dev, name, ctx.propsWarn),
-    )
+    const data = escapeHtml(serializeProps(record, html, ctx.dev, name, ctx.propsWarn))
     const l = catalog ? ` data-l="${escapeHtml(catalog)}"` : ''
     const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${only ? ' data-u' : ''}`
     return new SSRNode(

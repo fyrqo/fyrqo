@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BunPlugin } from 'bun'
 import * as d from '#config/defaults'
+import { scriptJson } from '#config/text'
 import type { ResolvedConfig } from './config.ts'
 import type { CssSources } from './css-split.ts'
 
@@ -26,11 +27,14 @@ export function elementDefinitions(input: Record<string, Input> = {}): Definitio
       typeof load === 'function'
         ? /^\(\s*\)\s*=>\s*import\(\s*(['"])([^'"\\]+)\1\s*\)$/.exec(String(load))?.[2]
         : load
-    if (!from || /[\s\0]|^(?:\/|[a-z]+:)/i.test(from))
+    if (typeof from !== 'string' || !/^(?!\/)[a-zA-Z0-9@#_./+-]+$/.test(from))
       throw new Error(
         `elements.${tag}: use a package or relative module path, or () => import('package/feature')`,
       )
-    definitions[tag] = { from, when: (typeof entry === 'object' && entry.when) || d.ELEMENT_WHEN }
+    const when = (typeof entry === 'object' && entry.when) || d.ELEMENT_WHEN
+    if (when !== 'visible' && when !== 'idle' && when !== 'load')
+      throw new Error(`elements.${tag}: invalid loading strategy`)
+    definitions[tag] = { from, when }
   }
   return definitions
 }
@@ -74,8 +78,9 @@ export function elementEntries(
     if (!tags.size) continue
     const rows = [...tags].sort().map((tag) => {
       const item = entries[tag]
+      if (!item) throw new Error(`Missing definition for ${tag}`)
       used.add(tag)
-      return `${JSON.stringify(tag)}:[()=>import(${JSON.stringify(item?.from)}),${JSON.stringify(item?.when)}]`
+      return `${scriptJson(tag)}:[()=>import(${scriptJson(item.from)}),${scriptJson(item.when)}]`
     })
     const code = `import {watchElements} from ${JSON.stringify(library)}
 export const __fh = start => start()

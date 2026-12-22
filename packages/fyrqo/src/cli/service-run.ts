@@ -20,6 +20,7 @@ import { jobFiles } from './jobs-build.ts'
 import { dataForTypes } from './native-data.ts'
 import { writePluginTypes } from './plugins.ts'
 import { writeRustTypes } from './rust.ts'
+import { rustApiFiles } from './rust-api.ts'
 import { ownerOf, resolveService, type ServiceOwnership, within } from './services.ts'
 
 // Full builds already know all custom folders. Keep these boundaries for the lifetime of that resolution.
@@ -49,9 +50,11 @@ const nameOf = (c: ResolvedConfig): string => c.service?.name ?? ''
 
 /** A service's routes, as its build serves them. */
 const scanOf = (c: ResolvedConfig): Promise<ScanResult> =>
-  existsSync(c.routesDir)
-    ? scanRoutes(c.routesDir, { apiBase: c.api.base, routes: c.backend.routes })
-    : Promise.resolve({ routes: [], fallbacks: [], loading: [] })
+  scanRoutes(c.routesDir, {
+    apiBase: c.api.base,
+    routes: c.backend.routes,
+    endpoints: rustApiFiles(c),
+  })
 
 /** The text of `types/services.d.ts`: each service's endpoints, for `createClient<Services['billing']>()`. */
 export function servicesDts(

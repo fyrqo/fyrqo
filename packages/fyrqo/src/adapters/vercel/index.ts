@@ -6,10 +6,13 @@ import { CHANNEL_PREFIX, JOBS_CRON_PATH } from '#config/defaults'
 import { VERCEL_STATIC_HEADERS } from '#config/defaults-hosts'
 import { builtJobs, hostCrons, jobsManifest } from '#jobs'
 import { fileFor } from '#router'
+import { checkPrerenders, writePrerenders } from './prerenders.ts'
 
 export interface VercelAdapterOptions {
   /** Edge regions, e.g. `['iad1']`. Default: Vercel's default. */
   regions?: string[]
+  /** Vercel ISR for explicitly public, fixed paths. Seconds per page. */
+  isr?: { origin: string; pages: Record<string, number>; runtime?: `nodejs${number}.x` }
 }
 
 const FUNCTION = `import { handler } from __SERVER_ENTRY__
@@ -64,6 +67,7 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
       // Before anything is written: a configuration the CDN's rules cannot express is an error, not a difference
       // between a static file and the function found after the deploy.
       checkRemovals(ctx)
+      const pages = checkPrerenders(ctx, options.isr)
       const output = join(ctx.root, '.vercel', 'output')
       rmSync(output, { recursive: true, force: true })
       cpSync(ctx.clientDir, join(output, 'static'), { recursive: true })
@@ -78,6 +82,7 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
           ...(options.regions ? { regions: options.regions } : {}),
         }),
       )
+      await writePrerenders(ctx, output, pages, options.isr?.runtime)
       // Schedules (`src/jobs`): Vercel's crons call the cron path, which ticks them (with CRON_SECRET set).
       const crons = hostCrons(jobsManifest(await builtJobs(ctx.serverEntry), Date.now(), () => {}))
       writeFileSync(

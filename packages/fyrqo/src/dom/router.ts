@@ -38,6 +38,8 @@ interface Config {
   /** Milliseconds before `data-nav` is set, so fast navigations never flash a loader. */
   showAfter?: number
   prefetchTtl?: number
+  prefetchMaxEntries?: number
+  prefetchMaxBytes?: number
   /** Milliseconds to wait for the next page's new stylesheets before swapping anyway. */
   cssTimeout?: number
   /** Build id: a different one on the next page means new code, so load it fully. */
@@ -78,7 +80,7 @@ const entry = (): HistoryState => history.state ?? {}
 const root = document.documentElement
 const meta = (doc: Document): Config => {
   try {
-    return JSON.parse(doc.querySelector('meta[name="fyrqo-nav"]')?.getAttribute('content') ?? '{}')
+    return JSON.parse(doc.querySelector<HTMLMetaElement>('meta[name="fyrqo-nav"]')?.content ?? '{}')
   } catch {
     return {}
   }
@@ -87,6 +89,8 @@ const parsePage = (html: string) => new DOMParser().parseFromString(trustedHTML(
 const config = meta(document)
 const SHOW_AFTER = config.showAfter ?? NAV_SHOW_AFTER
 const PREFETCH_TTL = config.prefetchTtl ?? NAV_PREFETCH_TTL
+const maxPages = config.prefetchMaxEntries ?? NAV_PREFETCH_MAX_ENTRIES
+const maxBytes = config.prefetchMaxBytes ?? NAV_PREFETCH_MAX_BYTES
 interface Prefetched {
   page: Promise<Loaded>
   /** Bytes its HTML takes once loaded: two a character. */
@@ -119,8 +123,8 @@ const keyOf = (url: URL): string => url.pathname + url.search
  */
 declare const __FYRQO_CSS_SPLIT__: boolean | undefined
 
-const stylesheets = (doc: Document) => [
-  ...doc.head.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]'),
+const headLinks = (doc: Document, selector = 'link[rel=stylesheet]') => [
+  ...doc.head.querySelectorAll<HTMLLinkElement>(selector),
 ]
 
 /** Sheets loading for the next page, and the media each had: off (`not all`) until the swap. */
@@ -141,7 +145,7 @@ function settleSheets(discard?: boolean): void {
  */
 function loadSheets(next: Document, signal: AbortSignal): Promise<void> {
   // Match mergeHead's keys, including media and integrity, without serializing unrelated scripts.
-  const links = new Map(stylesheets(document).map((link) => [link.outerHTML, link]))
+  const links = new Map(headLinks(document).map((link) => [link.outerHTML, link]))
   let remaining = 0
   let previous: HTMLLinkElement | undefined
   return new Promise<void>((done) => {
@@ -154,7 +158,7 @@ function loadSheets(next: Document, signal: AbortSignal): Promise<void> {
       settleSheets(true)
       finish()
     }
-    for (const want of stylesheets(next)) {
+    for (const want of headLinks(next)) {
       const kept = links.get(want.outerHTML)
       if (kept) {
         previous = kept
@@ -336,8 +340,7 @@ function drop(key: string, took?: boolean): Promise<Loaded> | undefined {
 /** Keeps what is held within its limits: the oldest pages go first. */
 function trim(): void {
   for (const key of prefetched.keys()) {
-    if (prefetched.size <= NAV_PREFETCH_MAX_ENTRIES && prefetchedBytes <= NAV_PREFETCH_MAX_BYTES)
-      break
+    if (prefetched.size <= maxPages && prefetchedBytes <= maxBytes) break
     drop(key)
   }
 }
@@ -374,10 +377,8 @@ function preloadSheets(html: string): void {
   const end = html.indexOf('</head>')
   if (end < 0) return
   const head = parsePage(html.slice(0, end))
-  const present = new Set(
-    [...document.head.querySelectorAll('link')].map((link) => attr(link, 'href')),
-  )
-  for (const sheet of stylesheets(head)) {
+  const present = new Set(headLinks(document, 'link').map((link) => attr(link, 'href')))
+  for (const sheet of headLinks(head)) {
     if (present.has(attr(sheet, 'href'))) continue
     const link = document.importNode(sheet, true)
     link.rel = 'preload'
@@ -889,7 +890,7 @@ addEventListener('pageshow', (e) => {
 
 const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
   ?.saveData
-if (config.prefetch !== 'none' && !saveData) {
+if (maxPages && maxBytes && config.prefetch !== 'none' && !saveData) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const intent = (e: Event, delay: number): void => {
     const url = linkTarget(e)

@@ -15,6 +15,7 @@ import type { I18nOptions } from '#spec'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { componentAttributes, contentMessages, pathMatcher, sourceLanguage } from './content.ts'
 import { localeInfo, scriptHints } from './locale-info.ts'
+import { addPathMessages } from './paths.ts'
 import { pluralRule } from './plural.ts'
 import {
   entryKey,
@@ -167,9 +168,11 @@ export async function extractProject(
   const filtered =
     config.service !== undefined &&
     !!(config.backend.routes?.include || config.backend.routes?.exclude)
-  if (!filtered && !rules.length && !i.content.length) return extract(config, i)
+  if (!i.translatePaths && !filtered && !rules.length && !i.content.length)
+    return extract(config, i)
   const paths = known ?? (await pages(config, undefined, scanned))
   const result = extract(config, i, filtered ? paths : undefined)
+  if (i.translatePaths) addPathMessages(result, paths)
   if (!rules.length && !i.content.length) return result
   const scope = publicationScope(i, paths)
   for (const m of result.messages) {
@@ -334,6 +337,27 @@ export function syncCatalogs(
 
 const TOKEN = /\\[\s\S]|\{([\w$]+)\}|<(\/?\d+\/?)>/g
 
+/** Stress layout in dev while keeping placeholders, markup and protected words byte-for-byte. */
+function pseudo(text: string, i: ResolvedI18n): string {
+  const protectedWords = [...(i.protect?.(text) ?? [])].filter(Boolean)
+  const parts = protectedWords.length
+    ? new RegExp(
+        `${TOKEN.source}|${protectedWords.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}`,
+        'g',
+      )
+    : TOKEN
+  const accents = 'áéíóúÁÉÍÓÚ'
+  const change = (s: string) =>
+    s.replace(/[aeiouAEIOU]/g, (c) => accents['aeiouAEIOU'.indexOf(c)] ?? c)
+  let cursor = 0
+  let out = ''
+  for (const token of text.matchAll(parts)) {
+    out += change(text.slice(cursor, token.index)) + token[0]
+    cursor = token.index + token[0].length
+  }
+  return `［${out}${change(text.slice(cursor))}${'~'.repeat(Math.ceil(text.length * 0.3))}］`
+}
+
 /** Slots and tags of a message, sorted: a translation must have the same. */
 function shape(message: string): string | undefined {
   const out: string[] = []
@@ -413,6 +437,14 @@ export function compileCatalogs(
       locale,
       messages.map((m) => {
         if (!needs(i18n, m, locale)) return null
+        if (dev && i18n.pseudo === locale && m.context !== 'route') {
+          const plural = m.plural
+          return plural === undefined
+            ? pseudo(m.msgid, i18n)
+            : categories(locale).map((category) =>
+                pseudo(category === 'one' ? m.msgid : plural, i18n),
+              )
+        }
         const e = entries.get(m.key)
         if (!e || e.obsolete || e.msgstr.length === 0 || e.msgstr.some((s) => !s.trim()))
           return undefined
@@ -507,6 +539,7 @@ export function appI18nOptions(
   head: Record<string, number>,
   script: string | undefined,
   unlocalized: string[] = [],
+  pathTranslations?: I18nOptions['pathTranslations'],
 ): I18nOptions {
   return {
     source: i18n.source,
@@ -519,6 +552,7 @@ export function appI18nOptions(
         ? { scripts: scriptHints(i18n) }
         : {}),
     ...publication(i18n),
+    ...(pathTranslations ? { pathTranslations } : {}),
     routing: i18n.routing,
     domains: i18n.domains,
     queryParam: i18n.queryParam,
@@ -538,6 +572,7 @@ export function appI18nOptions(
 export function runtimeConfig(
   i18n: ResolvedI18n,
   unlocalized: string[] = [],
+  pathTranslations?: I18nOptions['pathTranslations'],
 ): Record<string, unknown> {
   return {
     source: i18n.source,
@@ -558,6 +593,7 @@ export function runtimeConfig(
     ...(i18n.cookie && i18n.detect.includes('cookie') ? { cookie: i18n.cookie } : {}),
     switch: i18n.switch,
     ...publication(i18n),
+    ...(pathTranslations ? { pathTranslations } : {}),
     ...(unlocalized.length ? { unlocalized } : {}),
   }
 }

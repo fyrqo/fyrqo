@@ -47,7 +47,7 @@ export const IMAGE_SIZES_AUTO = true
 export const IMAGE_AUTO_PRIORITY = 'first' as const
 /** Display width (CSS px) an image needs to be chosen automatically as the priority image. */
 export const IMAGE_PRIORITY_MIN_WIDTH = 200
-/** How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'` or a URL template. */
+/** How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'` or a URL template. */
 export const IMAGE_LOADER = 'none'
 /** Encoded images not used by a build for this many days are deleted from the cache. */
 export const IMAGE_CACHE_MAX_AGE_DAYS = 30

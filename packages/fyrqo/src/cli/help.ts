@@ -39,7 +39,7 @@ Commands:
   i18n      extract, inspect <text>, status, diff, check [--locale code] [--route path] [--json],
             check --ci --min 100 --no-fuzzy --no-ai, add <code> [--from code], prune
             export --locale code, import or pull --locale code [--file path],
-            translate --locale code --dry-run, review --locale code, approve --locale code --key id
+            translate --locale code [--dry-run | --watch | --queued], review --locale code, approve --locale code --key id
             Choose the app with --service name.
   migrate typed-routes  Rewrite PageProps<ReturnType<typeof loader>> in route files to PageProps<'/route'>
   migrate one-package   Move from the @fyrqo/* packages to fyrqo alone: imports, tsconfig, package.json

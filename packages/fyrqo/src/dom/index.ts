@@ -13,6 +13,7 @@ export {
   prop,
   render,
   spread,
+  staticSlot,
   style,
   template,
 } from './runtime.ts'

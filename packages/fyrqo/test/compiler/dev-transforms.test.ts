@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { DevTransforms } from '../../src/compiler/dev-transforms.ts'
+import { type CompileMode, compile } from '../../src/compiler/transform.ts'
 
 const path = '/src/Counter.tsx'
 const source = 'export const Counter = () => <button onClick={() => {}}>Count</button>'
@@ -36,4 +37,44 @@ test('public definitions, diagnostics and island discovery survive incremental r
   expect(changed.islands).toEqual(['Counter'])
   expect(changed.serverEnv).toEqual(first.serverEnv)
   expect(changed.serverEnv?.length).toBeGreaterThan(0)
+})
+
+test('only a live browser island remembers direct signals with stable slots, including aliases', () => {
+  const code = `import {signal as local} from 'fyrqo'
+const outside = local(3)
+export const Card = () => {
+  const count = local(0)
+  const task = () => {const hidden = local(4); return hidden}
+  return <button onClick={()=>count.value++}>Count {count.value}</button>
+}`
+  const cache = new DevTransforms()
+  const compiled = (source: string) => cache.begin('dom')(source, path, { mode: 'dom' }).code
+  const slot = (source: string) => compiled(source).match(/"count:[\w]+"/)?.[0]
+  expect(slot(code)).toBeDefined()
+  expect(slot(code.replace('Count', 'Label'))).toBe(slot(code))
+  expect(slot(code.replace('local(0)', 'local(2)'))).not.toBe(slot(code))
+  expect(compiled(code)).not.toContain('"hidden:')
+  expect(compiled(code)).not.toContain('"outside:')
+  expect(cache.begin('ssr')(code, path, { mode: 'ssr' }).code).not.toContain('fyrqo.dev.signals')
+  expect(compile(code, path, { mode: 'dom' }).code).not.toContain('fyrqo.dev.signals')
+})
+
+test('dev transforms preserve source lines following server-only declarations and multiline JSX', () => {
+  const source = `import {signal} from 'fyrqo'
+export function loader() {
+  return 'private'
+}
+export function Card() {
+  const count = signal(1)
+  const body = <div>
+   <p>{count.value}</p>
+  </div>
+  throw Error('probe')
+}`
+  const modes: CompileMode[] = ['dom', 'ssr']
+  for (const mode of modes) {
+    const transformed = new DevTransforms().begin(mode)(source, '+page.tsx', { mode })
+    if (mode === 'dom') expect(transformed.code).not.toContain('private')
+    expect(transformed.code.split('\n').findIndex((line) => line.includes('probe'))).toBe(9)
+  }
 })

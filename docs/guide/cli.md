@@ -289,11 +289,28 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
 
 - **A page, layout, component or server file:** the page is fetched again and morphed into place, the way client
   navigation does it. Scroll, focus, what you typed and open `<details>` stay as they are. An island whose code and
-  props did not change keeps its state, and stores keep their values. An island whose code changed renders again
-  from the new code.
+  props did not change keeps its state, and stores keep their values. A changed island binds the
+  new code with compatible local signal values.
 - **Only CSS:** the stylesheets are swapped; nothing else in the page is touched.
 - **`fyrqo.config.ts`:** the page reloads. The watcher switches to the configured source and public folders and releases the old ones.
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
+
+For example, editing the button label or click handler in a component with
+`const count = signal(0)` keeps the current count. Changing the initializer to `signal(5)`
+or renaming the binding starts a new signal. This applies to direct declarations inside
+the island function, including an imported alias for `signal`. Values are copied into fresh
+signals before the replacement binds its effects. Keep that state to primitives, arrays and
+plain, cloneable data. Functions, DOM handles, class instances and signals created inside
+loops or callbacks start fresh. A different component, changed props, a different number
+of otherwise identical instances or a full reload resets local state. Identical repeated
+instances match by document order. CSS edits never perform a state transfer.
+
+The browser error overlay uses the live build's inline source maps on demand. It sends the
+dev server same-origin script paths and frame positions, excluding messages and query values.
+Fyrqo resolves generated scripts from the current and previous builds only. Unmapped and
+expired frames keep their original locations. Generated JSX expressions can point to the
+start of the enclosing JSX. Development keeps source lines when adding helpers or removing
+server declarations. Production uses your configured `sourcemap` setting.
 
 The watcher groups file notifications from a single save. If you save again during a rebuild, the next build picks up those changes together. The dev server releases
 discarded builds from Bun's module cache. It discards failed builds and continues serving the last successful page.

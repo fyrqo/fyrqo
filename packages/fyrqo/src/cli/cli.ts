@@ -31,6 +31,7 @@ import { preview } from './preview.ts'
 import { resourceArgs, resourceFlags } from './resource-options.ts'
 import { formatRouteReport, routeReport } from './routes.ts'
 import { cargoBin, fyrqoDep, localCrates, writeRustTypes } from './rust.ts'
+import { rustApiFiles } from './rust-api.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { chooseApps } from './services.ts'
 import { startCommand } from './start.ts'
@@ -272,6 +273,7 @@ export async function run(args: string[]): Promise<void> {
         const r = await writeRouteTypes(config.workDir, config.routesDir, {
           channels: channelFiles(config.channelsDir),
           rust: crates.length > 0,
+          endpoints: rustApiFiles(config, crates),
           apiBase: config.api.base,
           jobs: jobFiles(config),
           hooksFile: config.hooksFile,
@@ -442,7 +444,13 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       if (name) console.log(`\n  ${name}:`)
       console.log(
         formatRouteReport(
-          await routeReport(config.routesDir, lists, config.api.base, config.app.rules),
+          await routeReport(
+            config.routesDir,
+            lists,
+            config.api.base,
+            config.app.rules,
+            rustApiFiles(config),
+          ),
           lists,
         ),
       )

@@ -5,7 +5,7 @@
 
 import { escapeHtml } from '#config/text'
 import type { I18nOptions } from '#spec'
-import { linkOptions, localePage, publishedLocales, splitPrefix } from './resolve.ts'
+import { linkOptions, localePage, publishedLocales, routeSpelling, splitPrefix } from './resolve.ts'
 
 export { type StaticPage, staticPages } from './resolve.ts'
 
@@ -53,7 +53,9 @@ export function sitemap(
     ...new Set(
       paths.map((p) => {
         const path = p.split('?')[0] ?? '/'
-        return i18n.routing.startsWith('prefix') ? splitPrefix(links, path)[1] : path
+        if (!i18n.routing.startsWith('prefix')) return path
+        const [code, raw] = splitPrefix(links, path)
+        return code ? routeSpelling(i18n, raw, code, true) : raw
       }),
     ),
   ].sort()

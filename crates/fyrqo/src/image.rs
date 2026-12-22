@@ -66,6 +66,17 @@ pub fn loader_url(loader: &str, src: &str, w: f64, q: f64) -> String {
     match loader {
         "vercel" => format!("/_vercel/image?url={}&w={w}&q={q}", encode_uri_component(src)),
         "netlify" => format!("/.netlify/images?url={}&w={w}&q={q}", encode_uri_component(src)),
+        "cloudflare" => {
+            let mut path = format!("/cdn-cgi/image/width={w},quality={q},format=auto/");
+            for c in src.trim_start_matches('/').chars() {
+                if c <= ' ' || c == ',' {
+                    path.push_str(&format!("%{:02X}", c as u32));
+                } else {
+                    path.push(c);
+                }
+            }
+            path
+        }
         template => template.replace("{src}", src).replace("{w}", &w).replace("{q}", &q),
     }
 }

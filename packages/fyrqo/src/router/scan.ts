@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type RouteLists, routeKept } from '#config/paths'
 import { urlPattern } from './match.ts'
@@ -58,6 +59,8 @@ export interface ScanOptions {
    * of `src/routes/users` answers `/v1/users`). A page in the same folder stays at the folder's URL.
    */
   apiBase?: string | undefined
+  /** Generated endpoints, keyed by their route directory before api.base. */
+  endpoints?: ReadonlyMap<string, string> | undefined
   /** `backend.routes`: the routes they leave out are not scanned (so neither bundled nor prerendered). */
   routes?: RouteLists | undefined
 }
@@ -68,13 +71,34 @@ export function basePrefix(base: string | undefined): string {
   return trimmed ? `/${trimmed}` : ''
 }
 
+function addEndpoints(
+  pages: Map<string, { page?: string; endpoint?: string }>,
+  dirs: Set<string>,
+  endpoints: ReadonlyMap<string, string>,
+) {
+  const signature = (dir: string) => urlPattern(dir).replace(/\[\w+\]/g, '[]')
+  const seen = new Set<string>()
+  for (const [dir, page] of pages) if (page.endpoint) seen.add(signature(dir))
+  for (const [dir, endpoint] of endpoints) {
+    const key = signature(dir)
+    if (seen.has(key))
+      throw new Error(
+        `Conflicting endpoints for ${urlPattern(dir)}. Give one route ownership of all methods.`,
+      )
+    seen.add(key)
+    dirs.add(dir)
+    pages.set(dir, { ...pages.get(dir), endpoint })
+  }
+}
+
 /** Scans a routes directory using `+page`, `+layout`, `+server` and `+404` files. */
 export async function scanRoutes(dir: string, options: ScanOptions = {}): Promise<ScanResult> {
   const base = basePrefix(options.apiBase)
   const files: string[] = []
-  for await (const f of new Bun.Glob('**/+*.{tsx,ts,jsx,js}').scan({ cwd: dir })) {
-    if (FILE.test(f)) files.push(f.split('\\').join('/'))
-  }
+  if (existsSync(dir))
+    for await (const f of new Bun.Glob('**/+*.{tsx,ts,jsx,js}').scan({ cwd: dir })) {
+      if (FILE.test(f)) files.push(f.split('\\').join('/'))
+    }
   files.sort()
   const layouts = new Map<string, string>()
   const errors = new Map<string, string>()
@@ -102,6 +126,7 @@ export async function scanRoutes(dir: string, options: ScanOptions = {}): Promis
       pages.set(routeDir, entry)
     }
   }
+  if (options.endpoints?.size) addEndpoints(pages, dirs, options.endpoints)
   /** Layouts from the root down to `dir`, inclusive. */
   const layoutChain = (dir: string): string[] => {
     const parts = dir ? dir.split('/') : []

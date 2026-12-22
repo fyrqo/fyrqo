@@ -71,7 +71,22 @@ export const I18N_UNLOCALIZED = ['/_fyrqo']
 /** Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale. */
 export const I18N_REDIRECT_STATUS = 302
 
-/** Optional CLI-only drafting. Batches run one at a time. */
+/** Local translation editor, pseudo-locale preview and background drafting are opt-in. */
+export const I18N_EDITOR = false
+export const I18N_DEV_DRAFTS = false
+/** Maximum size of one local editor submission. */
+export const I18N_EDIT_BYTES = 65_536
+/** Per-call byte limit for an explicit, dynamic translation. */
+export const I18N_DYNAMIC_BYTES = 4096
+/** Number of draft requests allowed per rolling window, shared by the CLI and dev server. */
+export const I18N_REQUESTS_MINUTE = 10
+export const I18N_REQUESTS_HOUR = 300
+export const I18N_REQUESTS_DAY = 1000
+/** Estimated input and output tokens allowed in one minute. */
+export const I18N_TOKENS_MINUTE = 100_000
+/** Maximum time a missing translation can be held by one background worker. */
+export const I18N_LEASE_MS = 120_000
+/** Optional drafting. Batches run one at a time. */
 export const I18N_BATCH = 40
 /** Estimated input and output tokens per translation batch. */
 export const I18N_BATCH_TOKENS = 4000

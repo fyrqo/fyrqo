@@ -37,7 +37,17 @@ test('element modules are reachable only through matching pages and never evalua
 test('element config rejects invalid tags and computed loaders before bundling', () => {
   expect(() => elementDefinitions({ button: 'ui' })).toThrow('custom element name')
   expect(() => elementDefinitions({ 'x-card': async () => undefined })).toThrow('package')
-  expect(() => elementDefinitions({ 'x-card': 'https://example.org/ui' })).toThrow('package')
+  for (const path of [
+    'https://example.org/ui',
+    'ui"module',
+    'ui\\widget',
+    'ui\u0001',
+    '//example.org/widget',
+  ])
+    expect(() => elementDefinitions({ 'x-card': path })).toThrow('package')
+  expect(elementDefinitions({ 'x-card': '@design/ui/card' })['x-card']?.from).toBe(
+    '@design/ui/card',
+  )
 })
 
 test('generate manifest attributes and event detail without copying arbitrary type expressions', async () => {

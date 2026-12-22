@@ -2,7 +2,9 @@
 import { expectTypeOf } from 'bun:test'
 import { s } from 'fyrqo/openapi'
 import {
+  type AsyncApiDocument,
   acceptWebTransport,
+  asyncapiDocument,
   type ChannelContract,
   ChannelError,
   type ChannelId,
@@ -28,6 +30,12 @@ const chat = channel({
   server: { said: s.object({ text: s.string(), from: s.string() }) },
   rpc: { count: { input: s.object({ room: s.string() }), output: s.integer() } },
 })
+expectTypeOf(
+  asyncapiDocument({ chat }, { title: 'Messages', version: '1' }),
+).toEqualTypeOf<AsyncApiDocument>()
+expectTypeOf<AsyncApiDocument['asyncapi']>().toEqualTypeOf<'3.0.0'>()
+// @ts-expect-error generate from channel contracts, never from handler modules or JSON
+asyncapiDocument({ chat: { say: 'text' } }, { title: 'Messages', version: '1' })
 expectTypeOf(channel({})).toEqualTypeOf<
   ChannelContract<Record<never, never>, Record<never, never>, Record<never, never>>
 >()

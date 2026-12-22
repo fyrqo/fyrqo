@@ -510,6 +510,18 @@
           "maximum": 9007199254740991,
           "description": "Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. Default 120."
         },
+        "prefetchMaxEntries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Maximum prefetched pages, including in-flight requests. Zero disables prefetch."
+        },
+        "prefetchMaxBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Maximum retained prefetched HTML in bytes. Zero disables prefetch."
+        },
         "prefetchTtl": {
           "type": "integer",
           "minimum": 0,
@@ -960,6 +972,16 @@
             "$ref": "#/$defs/I18nPage"
           }
         },
+        "pathTranslations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "description": "Locale to neutral route pattern to translated pattern. Parameters keep their original names and positions."
+        },
         "catalogs": {
           "$ref": "#/$defs/I18nCatalogs"
         },
@@ -1062,7 +1084,7 @@
         },
         "loader": {
           "type": "string",
-          "description": "How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`."
+          "description": "How a string `src` gets a srcset: `none`, `vercel`, `netlify`, `cloudflare`, or a URL template with `{src}`, `{w}` and `{q}`."
         },
         "quality": {
           "type": "integer",

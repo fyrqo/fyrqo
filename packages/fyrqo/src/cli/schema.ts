@@ -6,7 +6,7 @@ import { apiOptions } from './schema-api.ts'
 import { appSpec, cors, navigation, routeRules } from './schema-app.ts'
 import { bool, num, str, whole } from './schema-fields.ts'
 import { i18nOptions } from './schema-i18n.ts'
-import { mediaOptions } from './schema-media.ts'
+import { cssOptions, mediaOptions } from './schema-media.ts'
 import { envSpec, routeListsSpec, serverSpec, tlsSpec } from './schema-server.ts'
 
 export { appSpec, serverSpec }
@@ -612,34 +612,7 @@ export const configSpec: Spec = {
       d.CSS_ASSET_INLINE_LIMIT,
     ),
     fontPreloads: num('Latin font files preloaded from CSS.', d.FONT_PRELOADS),
-    css: {
-      type: 'object',
-      doc: 'How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified.',
-      keys: {
-        split: {
-          type: 'enum',
-          values: [false, true, 'layout'],
-          doc: "`false` links one app stylesheet. `true` shares common styles and adds a sheet per route. `'layout'` also reuses ordered layout styles across pages with different CSS. The client router loads new sheets before swapping.",
-          default: d.CSS_SPLIT,
-        },
-        shared: num(
-          `Files used by more than this fraction of routes become shared. App, root layout, boundary and loading styles always stay shared. Layout mode defaults to ${d.CSS_LAYOUT_SHARED}, which shares only those. Set 0 to share every file.`,
-          d.CSS_SHARED,
-        ),
-        warnConflicts: bool(
-          'With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them.',
-          d.CSS_WARN_CONFLICTS,
-        ),
-        transpile: bool(
-          '`false` keeps modern CSS syntax. `true` asks Bun to target Chrome 80 and Safari 14. Available transforms depend on the Bun version. See the styling guide for fallbacks.',
-          d.CSS_TRANSPILE,
-        ),
-        minify: bool(
-          'Drop comments and spare whitespace from production stylesheets.',
-          d.CSS_MINIFY,
-        ),
-      },
-    },
+    css: cssOptions,
     budgets: {
       type: 'object',
       doc: 'Size budgets enforced by `fyrqo build`.',

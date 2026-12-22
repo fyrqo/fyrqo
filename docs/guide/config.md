@@ -78,6 +78,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
 | `app.navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
 | `app.navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
+| `app.navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
+| `app.navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
 | `app.navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
@@ -297,7 +299,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `images.sizesAuto` | `boolean` | `true` | Lazy images get `sizes="auto, …"`, so supporting browsers use the laid-out width. |
 | `images.priority` | `"first" \| false` | `"first"` | `first`: the first large image of each document (outside islands and Suspense) gets `fetchpriority="high"`. `false`: only images with `priority`. |
 | `images.priorityMinWidth` | `number` | `200` | Display width (CSS px) an image needs to be chosen as the priority image. |
-| `images.loader` | `string` | `"none"` | How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, or a URL template with `{src}`, `{w}` and `{q}`. |
+| `images.loader` | `string` | `"none"` | How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'`, or a URL template with `{src}`, `{w}` and `{q}`. |
 | `images.remote` | `string[]` | — | Remote URL patterns a runtime loader may fetch (Vercel `remotePatterns`, Netlify `remote_images`). |
 | `images.public` | `string[]` | — | Globs under `public/` encoded at build, for `<Image src="/photos/a.jpg">`. |
 | `images.jobs` | `number` | — | Encoder workers (each holds its codecs in memory). Default: half the CPU cores. |
@@ -440,7 +442,15 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.crossScript` | `boolean` | `false` | Allow automatic matching across scripts. |
 | `i18n.edge` | `boolean` | `false` | Write an optional static edge worker next to the locale manifest. |
 | `i18n.pages` | `object of object` | — | First matching neutral path rule. locales selects output languages. index and alternates control annotations independently. |
-| `i18n.ai` | `object` | — | Optional drafting. Only an explicit i18n translate or pull command contacts a provider or store. |
+| `i18n.editor` | `boolean` | `false` | Enable the loopback-only translation editor in development. |
+| `i18n.pseudo` | `string` | — | Target locale to preview as expanded pseudo-translations in development. |
+| `i18n.ai` | `object` | — | Optional drafting. Production builds stay offline. Use the CLI or enable background development jobs explicitly. |
+| `i18n.ai.dev` | `boolean` | `false` | Draft allowed messages in the background during development. |
+| `i18n.ai.requestsPerMinute` | `number` | `10` | Shared provider requests per rolling minute. |
+| `i18n.ai.requestsPerHour` | `number` | `300` | Shared provider requests per rolling hour. |
+| `i18n.ai.requestsPerDay` | `number` | `1000` | Shared provider requests per rolling day. |
+| `i18n.ai.tokensPerMinute` | `number` | `100000` | Estimated tokens per rolling minute. |
+| `i18n.ai.tokensPerDay` | `number` | — | Optional estimated tokens per rolling day. |
 | `i18n.ai.include` | `string[]` | — | Required source file allowlist for provider requests. |
 | `i18n.ai.provider` | `function \| object` | — | Function, executable and literal arguments, or HTTPS batch endpoint. |
 | `i18n.ai.provider.command` | `string[]` | — | Executable and arguments. Reads a JSON batch on stdin and writes translations to stdout. |
@@ -450,6 +460,11 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.ai.store.get` | `function` | — | Read one staged translation by locale and catalog key. |
 | `i18n.ai.store.set` | `function` | — | Stage a translation from an external application. The pull command only reads. |
 | `i18n.ai.store.pending` | `function` | — | List pending keys for the requested locale. |
+| `i18n.ai.store.queue` | `object` | — | Optional demand and lease operations used by translate --queued. |
+| `i18n.ai.store.queue.request` | `function` | — | Record demand for a known translation key. |
+| `i18n.ai.store.queue.waiting` | `function` | — | List queued keys for a locale. |
+| `i18n.ai.store.queue.claim` | `function` | — | Lease a queued key to a worker. |
+| `i18n.ai.store.queue.finish` | `function` | — | Complete a claim with its lease token. |
 | `i18n.ai.batch.maxMessages` | `number` | `40` | Messages per batch. |
 | `i18n.ai.batch.maxTokens` | `number` | `4000` | Estimated tokens per batch. |
 | `i18n.ai.timeoutMs` | `number` | `60000` | Provider timeout per attempt. |
@@ -472,7 +487,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.protect` | `function` | — | Build-only token extractor. Each translation must preserve these strings and their counts. |
 | `i18n.content` | `object[]` | — | Text fields to extract from JSON and Markdown, or from a build-only extractor. |
 | `i18n.scripts` | `string[]` | — | Globs enabling TS and JS source extraction and the script heuristic in render functions. |
-| `i18n.translatePaths` | `boolean` | `false` | Translated route segments (`/es/precios`). Not available yet. |
+| `i18n.translatePaths` | `boolean` | `false` | Collect literal page segments as `route` messages. Accept either URL and generate translated links for prefix and domain routing. |
 | `i18n.switch` | `"swap" \| "reload"` | `"swap"` | `setLocale()`: swap the page in place, or load it. |
 | `i18n.site` | `string` | — | Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`). Default: the request's; prerendered pages without it get root-relative links. |
 | `i18n.crawlers` | `string[]` | `["bot","crawl","spider","slurp","facebookexternalhit","embedly","lighthouse","preview"]` | User agents never redirected by `Accept-Language`, as parts of the `User-Agent` (any case): crawlers index every locale from its own URL. Replaces the built-in list. A client that sends no `Accept-Language` is never redirected either way. |
@@ -506,6 +521,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `cssAssetInlineLimit` | `number` | `2048` | Fonts and raster images referenced from CSS under this many bytes stay inline. SVG data URLs stay inline at any size. |
 | `fontPreloads` | `number` | `3` | Latin font files preloaded from CSS. |
 | `css` | `object` | — | How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified. |
+| `css.fontFallbacks` | `false \| object of object` | `false` | Local fallback names mapped to { local, sizeAdjust?, ascentOverride?, descentOverride?, lineGapOverride? }. All metrics are percentages. |
 | `css.split` | `false \| true \| "layout"` | `false` | `false` links one app stylesheet. `true` shares common styles and adds a sheet per route. `'layout'` also reuses ordered layout styles across pages with different CSS. The client router loads new sheets before swapping. |
 | `css.shared` | `number` | `0.5` | Files used by more than this fraction of routes become shared. App, root layout, boundary and loading styles always stay shared. Layout mode defaults to 1, which shares only those. Set 0 to share every file. |
 | `css.warnConflicts` | `boolean` | `true` | With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them. |
@@ -523,6 +539,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
 | `navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
 | `navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
+| `navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
+| `navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
 | `navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `port` | `number` | `3977` | Dev server port; preview uses the next one. |
@@ -638,9 +656,12 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `FETCH_ACCEPT_ENCODING` | `"gzip, deflate, br"` | a call's own `Accept-Encoding` header (`fetch(url, { headers })`) |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
 | `PROFILE_CPU_SECONDS` | `5` | the request: `?cpu=<seconds>` (this is `?cpu` alone) |
+| `VERCEL_ISR_RUNTIME` | `"nodejs22.x"` | `vercelAdapter({ isr: { runtime } })` chooses the Node runtime of public prerender functions. |
 | `SERVICES_WORK_DIR` | `"services"` | `workDir`: each service works in `<workDir>/services/<name>`. |
 | `SERVICE_PARALLEL` | `2` | `--parallel=N` on dev, preview and build |
 | `I18N_MIN_COVERAGE` | `100` | `fyrqo i18n check --min <percent>` |
+| `I18N_DYNAMIC_BYTES` | `4096` | `translate(text, { maxBytes })` bounds a single explicit dynamic translation. |
+| `I18N_LEASE_MS` | `120000` | `translationStore({ leaseMs })` and `fileTranslationStore(path, { leaseMs })`. |
 | `JOB_ATTEMPTS` | `3` | `job({ retry: { attempts } })` |
 | `JOB_BACKOFF` | `"exponential"` | `job({ retry: { backoff } })` |
 | `JOB_MIN_DELAY` | `10000` | `job({ retry: { minDelay } })` |
@@ -724,6 +745,7 @@ These can't be changed, and this is why.
 | `TAURI_ICO_SIZES` | `[16,24,32,48,64,256]` | The sizes the platform asks for. |
 | `TAURI_ICNS_SIZES` | `[16,32,64,128,256,512,1024]` | The sizes the platform asks for. |
 | `ICON_MIN_SOURCE` | `512` | The largest icon drawn is 512 pixels, and a smaller PNG source would be blurred. |
+| `I18N_EDIT_BYTES` | `65536` | The loopback dev editor accepts one bounded URL-encoded message per form. Larger edits use the catalog file. |
 | `I18N_RETRY_DELAY_MS` | `250` | Initial pause between translation provider requests. Configure retries on i18n.ai. |
 | `I18N_RETRY_MAX_MS` | `8000` | Upper bound on the exponential pause between translation provider requests. |
 | `I18N_PO_WIDTH` | `79` | The width gettext's own tools wrap at, so catalogs don't change when they rewrite them. |
@@ -739,14 +761,5 @@ These can't be changed, and this is why.
 | `JOBS_CRON_SECRET_ENV` | `"CRON_SECRET"` | The variable Vercel sends as the bearer token of its cron calls. |
 | `JOBS_ZONE_YEARS` | `30` | How far ahead the build writes a time zone's offsets for the Rust runtime; the next build writes them again. |
 | `NAV_STEP_TIMEOUT` | `1000` | How long the client router waits for a history step of its own that the browser never delivered. It only ends a wait that would otherwise never end; a browser delivers the step within a few milliseconds. |
-
-### Not changeable yet
-
-These should be options and will be (RFC 0020). The list only gets shorter.
-
-| Default | Value | Planned option |
-| --- | --- | --- |
-| `NAV_PREFETCH_MAX_ENTRIES` | `32` | `navigation.prefetchMaxEntries` (needs an RFC) |
-| `NAV_PREFETCH_MAX_BYTES` | `8000000` | `navigation.prefetchMaxBytes` (needs an RFC) |
 
 <!-- defaults:end -->

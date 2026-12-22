@@ -145,9 +145,9 @@ export class Computation<T> extends Owner implements Source {
   state: State = DIRTY
   readonly fn: (prev: T | undefined) => T
   readonly effect: boolean
-  _value: T | undefined = undefined
-  /** The value, boxed once it has one: the comparison never sees the missing first one. */
-  private last: { v: T } | null = null
+  // Assigned on the first successful run. A first result of undefined is still a real value.
+  declare private _value: T
+  private initialized = false
   private readonly eq: (a: T, b: T) => boolean
 
   constructor(fn: (prev: T | undefined) => T, effect: boolean, equals?: Equals<T>) {
@@ -158,15 +158,15 @@ export class Computation<T> extends Owner implements Source {
   }
 
   get value(): T {
-    if (this.disposed) return this._value as T
+    if (this.disposed) return this._value
     track(this)
     this.update()
-    return this._value as T
+    return this._value
   }
 
   peek(): T {
     this.update()
-    return this._value as T
+    return this._value
   }
 
   mark(state: State): void {
@@ -196,10 +196,14 @@ export class Computation<T> extends Owner implements Source {
     this.state = CLEAN
   }
 
-  private run(): void {
-    this.reset()
+  private detach(): void {
     for (const source of this.sources) source.observers.delete(this as Computation<unknown>)
     this.sources.clear()
+  }
+
+  private run(): void {
+    this.reset()
+    this.detach()
     const prevOwner = currentOwner
     const prevObserver = currentObserver
     currentOwner = this
@@ -211,9 +215,8 @@ export class Computation<T> extends Owner implements Source {
       currentOwner = prevOwner
       currentObserver = prevObserver
     }
-    if (!this.last || !this.eq(next, this.last.v)) {
-      if (this.last) this.last.v = next
-      else this.last = { v: next }
+    if (!this.initialized || !this.eq(next, this._value)) {
+      this.initialized = true
       this._value = next
       for (const o of this.observers) o.state = DIRTY
     }
@@ -222,8 +225,7 @@ export class Computation<T> extends Owner implements Source {
   override dispose(): void {
     if (this.disposed) return
     super.dispose()
-    for (const source of this.sources) source.observers.delete(this as Computation<unknown>)
-    this.sources.clear()
+    this.detach()
     this.observers.clear()
   }
 }
@@ -372,22 +374,21 @@ export function isSignal(v: unknown): v is ReadonlySignal<unknown> {
  * getters on the sources reactive.
  */
 export function mergeProps<T extends object[]>(...sources: T): UnionToIntersection<T[number]> {
-  const target = {} as Record<PropertyKey, unknown>
+  const target: Record<PropertyKey, unknown> = {}
   for (const source of sources) {
     for (const key of Reflect.ownKeys(source)) {
       Object.defineProperty(target, key, {
         enumerable: true,
         configurable: true,
         get() {
-          for (let i = sources.length - 1; i >= 0; i--) {
-            const s = sources[i] as Record<PropertyKey, unknown>
-            if (key in s) return s[key]
-          }
+          for (const s of sources) if (key in s) return Reflect.get(s, key)
           return undefined
         },
       })
     }
   }
+  // The rest parameter is local. Reverse it once after collecting keys in declaration order.
+  sources.reverse()
   return target as UnionToIntersection<T[number]>
 }
 

@@ -1,5 +1,6 @@
 //! `#[fyrqo::export]`: makes a function callable from TypeScript. `#[fyrqo::before]` and `#[fyrqo::after]` do the
 //! same for hooks, and `#[fyrqo::plugin]` makes a plugin's Rust half (RFC 0031).
+//! `#[fyrqo::api]` also registers a typed JSON endpoint through the app's route scan (RFC 0036).
 //!
 //! The function is kept as written. Next to it, the macro generates
 //! `__fyrqo_export_<name>(args: Vec<serde_json::Value>)`, a JSON-in/JSON-out wrapper that the
@@ -58,9 +59,45 @@ fn is_ctx(ty: &Type) -> bool {
 /// `fyrqo` crate's defaults; `scripts/defaults.test.ts` keeps them the same).
 const EXPORT_WRAPPER_PREFIX: &str = "__fyrqo_export_";
 
+/// Publish a JSON endpoint. Fyrqo reads the verb and path at build time and
+/// generates an ordinary validated route that calls the same wrapper as TS.
+#[proc_macro_attribute]
+pub fn api(attr: TokenStream, item: TokenStream) -> TokenStream {
+    use syn::parse::Parser;
+
+    let parse = |input: syn::parse::ParseStream<'_>| -> syn::Result<()> {
+        let method: syn::Ident = input.parse()?;
+        if !matches!(method.to_string().as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS") {
+            return Err(syn::Error::new(method.span(), "expected GET, POST, PUT, PATCH, DELETE or OPTIONS"));
+        }
+        input.parse::<syn::Token![,]>()?;
+        let path: syn::LitStr = input.parse()?;
+        if !path.value().starts_with('/') {
+            return Err(syn::Error::new(path.span(), "expected an absolute route path such as /items/[id]"));
+        }
+        if input.peek(syn::Token![,]) {
+            input.parse::<syn::Token![,]>()?;
+        }
+        Ok(())
+    };
+    if let Err(e) = parse.parse(attr) {
+        return e.to_compile_error().into();
+    }
+    let f = parse_macro_input!(item as ItemFn);
+    if !matches!(f.vis, syn::Visibility::Public(_)) || !f.sig.generics.params.is_empty() {
+        return syn::Error::new_spanned(&f.sig, "a Fyrqo endpoint must be a public, non-generic function")
+            .to_compile_error()
+            .into();
+    }
+    expand_export(f)
+}
+
 #[proc_macro_attribute]
 pub fn export(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    let f = parse_macro_input!(item as ItemFn);
+    expand_export(parse_macro_input!(item as ItemFn))
+}
+
+fn expand_export(f: ItemFn) -> TokenStream {
     let name = &f.sig.ident;
     let wrapper = format_ident!("{}{}", EXPORT_WRAPPER_PREFIX, name);
     let mut binds = Vec::new();

@@ -190,7 +190,7 @@ export const mediaOptions: Record<string, Spec> = {
         d.IMAGE_PRIORITY_MIN_WIDTH,
       ),
       loader: str(
-        "How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, or a URL template with `{src}`, `{w}` and `{q}`.",
+        "How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'`, or a URL template with `{src}`, `{w}` and `{q}`.",
         d.IMAGE_LOADER,
       ),
       remote: {
@@ -219,5 +219,52 @@ export const mediaOptions: Record<string, Spec> = {
         },
       },
     },
+  },
+}
+
+export const cssOptions: Spec = {
+  type: 'object',
+  doc: 'How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified.',
+  keys: {
+    fontFallbacks: {
+      type: 'union',
+      of: [
+        { type: 'enum', values: [false] },
+        {
+          type: 'record',
+          of: {
+            type: 'object',
+            keys: {
+              local: str('Installed font name.'),
+              sizeAdjust: num('Scale in percent.'),
+              ascentOverride: num('Ascent in percent.'),
+              descentOverride: num('Descent in percent.'),
+              lineGapOverride: num('Line gap in percent.'),
+            },
+          },
+        },
+      ],
+      default: d.CSS_FONT_FALLBACKS,
+      doc: 'Local fallback names mapped to { local, sizeAdjust?, ascentOverride?, descentOverride?, lineGapOverride? }. All metrics are percentages.',
+    },
+    split: {
+      type: 'enum',
+      values: [false, true, 'layout'],
+      doc: "`false` links one app stylesheet. `true` shares common styles and adds a sheet per route. `'layout'` also reuses ordered layout styles across pages with different CSS. The client router loads new sheets before swapping.",
+      default: d.CSS_SPLIT,
+    },
+    shared: num(
+      `Files used by more than this fraction of routes become shared. App, root layout, boundary and loading styles always stay shared. Layout mode defaults to ${d.CSS_LAYOUT_SHARED}, which shares only those. Set 0 to share every file.`,
+      d.CSS_SHARED,
+    ),
+    warnConflicts: bool(
+      'With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them.',
+      d.CSS_WARN_CONFLICTS,
+    ),
+    transpile: bool(
+      '`false` keeps modern CSS syntax. `true` asks Bun to target Chrome 80 and Safari 14. Available transforms depend on the Bun version. See the styling guide for fallbacks.',
+      d.CSS_TRANSPILE,
+    ),
+    minify: bool('Drop comments and spare whitespace from production stylesheets.', d.CSS_MINIFY),
   },
 }

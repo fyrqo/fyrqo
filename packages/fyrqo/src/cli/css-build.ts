@@ -8,7 +8,7 @@ import { join, relative } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
 import type { Css, RouteCss } from '#spec'
 import type { ResolvedConfig } from './config.ts'
-import { extractDataUrls, latinFonts } from './css-assets.ts'
+import { extractDataUrls, fontFallbacks, latinFonts } from './css-assets.ts'
 import { bundleCss, type CssBundle, transpileCss } from './css-bundle.ts'
 import { type CssPlan, cssConflicts, selectors } from './css-split.ts'
 import type { CssOutput, LoadingReport } from './loading-report.ts'
@@ -133,7 +133,8 @@ function routeSheets(bundle: Bundle, emit: Emit, shared: string[], link: boolean
 export async function buildStyles(input: StylesInput): Promise<Styles> {
   const { config, plan } = input
   const out: Styles = { routeCss: {}, fonts: [], bytes: 0, inputs: [], written: [], outputs: [] }
-  if (input.files.length === 0) return out
+  const faces = fontFallbacks(config.css.fontFallbacks)
+  if (input.files.length === 0 && !faces) return out
   const dir = join(input.clientDir, input.assetDir)
   mkdirSync(dir, { recursive: true })
   const emitted = new Set<string>()
@@ -195,6 +196,7 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
     if (pattern !== undefined && output.routes.at(-1) !== pattern) output.routes.push(pattern)
   }
   const common = await bundle(plan?.shared ?? input.files, [])
+  if (faces) common.css += faces
   const shared = await emit(common)
   if (shared) {
     if (input.report) input.report.brotli.shared = shared.bytes

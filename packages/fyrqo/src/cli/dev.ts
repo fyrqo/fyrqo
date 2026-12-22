@@ -15,10 +15,12 @@ import {
   type ResolvedConfig,
 } from './config.ts'
 import { findCrates } from './crates.ts'
-import { type DevChange, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
+import { buildMorph, type DevChange, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
 import { DevModules } from './dev-modules.ts'
 import { DevPackages } from './dev-packages.ts'
+import { DevStack, STACK_PATH } from './dev-stack.ts'
 import { bindingsFor } from './env.ts'
+import { developmentDrafts } from './i18n/background.ts'
 import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
 import { buildAddon, checkPortable } from './rust.ts'
@@ -92,6 +94,7 @@ export function changeKind(files: readonly (string | null)[], startFile?: string
 
 /** What a dev app's requests need of the server they came through: upgrades and per-request timeouts. */
 export interface DevSocketServer {
+  remoteAddress?: string | undefined
   upgrade(request: Request, options: { data: DevSocket }): boolean
   timeout(request: Request, seconds: number): void
 }
@@ -173,6 +176,7 @@ function watchSources(
 ): () => void {
   const watchers: FSWatcher[] = []
   const roots = new Set([config.srcDir, config.publicDir])
+  if (config.i18n && !inside(config.srcDir, config.i18n.dir)) roots.add(config.i18n.dir)
   const closeRoots = [...roots].map((dir) => watchRoot(dir, config.workDir, schedule))
   for (const c of findCrates(config.root, config.backend.crate)) {
     try {
@@ -204,6 +208,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const say = options.label ? `${options.label}: ` : ''
   const load = (): Promise<ResolvedConfig> => loadConfig(root, 'dev', overrides, options.service)
   let config: ResolvedConfig = await load()
+  const translations = developmentDrafts((message) => console.warn(say + message))
   let bindings = bindingsFor(config.env, process.env)
   // Kept across rebuilds: it encodes the files under `/_fyrqo/img/` (`img/` in `assetsPrefix`) when they are first requested.
   let images = new ImagePipeline(config.images, config.publicDir)
@@ -214,6 +219,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   let devHeaders: Required<HeaderRule>[] | undefined
   let buildError: string | null = null
   const transforms = new DevTransforms()
+  const stack = new DevStack()
   let packages = new DevPackages()
   let generation = 0
   let activeBuild: string | undefined
@@ -407,6 +413,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       devHeaders = result.fileHeaders
       activeBuild = outDir
       clientDir = result.clientDir
+      stack.track(clientDir, result.browser?.files ?? [])
       reuse = result.browser
         ? { browser: result.browser, dir: clientDir, inputs: result.clientInputs }
         : undefined
@@ -433,15 +440,6 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
 
   /** The page morph (the client router's), for in-place updates: built once, on the first request. */
   let morphModule: Promise<string> | undefined
-  const buildMorph = async (): Promise<string> => {
-    const out = await Bun.build({
-      entrypoints: [Bun.resolveSync('#dom/morph', import.meta.dir)],
-      target: 'browser',
-      format: 'esm',
-      throw: false,
-    })
-    return (await out.outputs[0]?.text()) ?? ''
-  }
 
   // `server.profile` on in `dev` (`true`, or `{ dev: true }`): the dev process's memory, heap snapshots and CPU profiles.
   const profile = profileOf(config.server.profile, 'dev', process.env[PROFILE_TOKEN_ENV])
@@ -457,6 +455,10 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       const url = new URL(request.url)
       // The platform's dev endpoints (Cloudflare: `/_fyrqo/dev/scheduled` runs a cron).
       if (url.pathname.startsWith(DEV_PATH_PREFIX)) {
+        if (config.i18n?.editor && url.pathname === `${DEV_PATH_PREFIX}translations`) {
+          const { translationEditor } = await import('./i18n/editor.ts')
+          return translationEditor(config.i18n, request, srv.remoteAddress)
+        }
         await platformChain
         const route = platform?.routes?.[url.pathname]
         if (route) return route(request)
@@ -468,6 +470,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           cpu: bunProfiler,
           untimed: () => srv.timeout(request, 0),
         })
+      if (url.pathname === STACK_PATH) return stack.resolve(request, url)
       if (url.pathname === MORPH_PATH) {
         morphModule ??= buildMorph()
         return new Response(await morphModule, {
@@ -525,6 +528,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     },
     async stop() {
       stopped = true
+      translations.cancel()
       clearTimeout(batchTimer)
       clearTimeout(platformTimer)
       rootWatcher.close()
@@ -597,6 +601,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           const next = await load()
           if (stopped) return
           if (config.backend.crate !== next.backend.crate) rustDirty = true
+          translations.cancel()
           config = next
           closeSources()
           closeSources = watchSources(config, schedule, markRust)
@@ -659,6 +664,12 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
               !styles?.sheet.inputs.includes(file),
           )
         await rebuild(codeOnly ? files : [])
+        if (
+          !buildError &&
+          !stopped &&
+          files.some((file) => file === null || !config.i18n || !inside(config.i18n.dir, file))
+        )
+          void translations.start(config)
       }
       if (stopped) return
       watchInputs()
@@ -695,6 +706,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     if (file && /^fyrqo\.config\.[jt]s$/.test(file)) schedule(join(root, file))
   })
   watchInputs()
+  if (!buildError) void translations.start(config)
   return app
 }
 
@@ -716,6 +728,7 @@ export function serveDev(
           if (!to) return new Response('Not found', { status: 404 })
           // The server upgrades and times out the request it was given, whatever the app was handed.
           return to.app.fetch(to.request, {
+            remoteAddress: srv.requestIP(request)?.address,
             upgrade: (_r, o) => srv.upgrade(request, o),
             timeout: (_r, s) => srv.timeout(request, s),
           })

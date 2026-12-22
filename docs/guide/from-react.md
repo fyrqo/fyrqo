@@ -70,11 +70,11 @@ export function Badge(props: ParentProps<{ count: number }>) {
 }
 ```
 
-Islands are the exception: their props are serialized to JSON in the HTML. Pass strings, numbers, booleans, arrays and plain objects. Functions and `children` are dropped (with a warning in dev), and a `Map` or `Set` arrives as `{}`. To share state or actions between islands, use a [store](/docs/state-management) instead of callback props.
+Islands are the exception: their props are serialized to JSON in the HTML. Pass strings, numbers, booleans, arrays and plain objects. Static [island children](/docs/islands#static-children) stay in the HTML. Functions are dropped (with a warning in dev), and a `Map` or `Set` arrives as `{}`. To share state or actions between islands, use a [store](/docs/state-management) instead of callback props.
 
 ## Layouts and islands
 
-A layout (`+layout.tsx`) wraps the page through `props.children`. If a layout binds an event or creates a signal, it becomes an island, and an island's `children` don't reach the browser. Keep layouts static and put the interactive parts (a menu toggle, a theme switch, a cart badge) in small island components that the layout renders:
+A layout (`+layout.tsx`) wraps the page through `props.children`. If a layout binds an event or creates a signal, it becomes an island, so the page itself becomes a static slot during hydration. Keep layouts static and put the interactive parts (a menu toggle, a theme switch, a cart badge) in small island components that the layout renders:
 
 ```tsx title="src/routes/+layout.tsx"
 import type { LayoutProps } from 'fyrqo'

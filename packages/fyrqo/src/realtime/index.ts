@@ -1,3 +1,4 @@
+export { type AsyncApiDocument, asyncapiDocument } from './asyncapi.ts'
 export {
   type ChannelContract,
   type ClientEvents,

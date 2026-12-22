@@ -9,6 +9,9 @@ order: 10
 
 `route(spec, handler)` from `fyrqo/openapi` describes an endpoint. The schemas validate the request before your handler runs, document it, and type both the handler and the client.
 
+[Rust-first endpoints](/docs/rust-backend#rust-first-endpoints) use the same validation, client
+types and document. `#[fyrqo::api]` derives their schemas from the function signature.
+
 ```ts title="src/routes/api/users/[id]/+server.ts"
 import { Problem, problem, route, s } from 'fyrqo/openapi'
 import { json } from 'fyrqo/server'

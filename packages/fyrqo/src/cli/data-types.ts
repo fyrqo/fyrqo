@@ -205,6 +205,30 @@ export function dataRef(
 /** `pub(crate) r#type: Type`: the name and the type. */
 const FIELD = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:r#)?([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/
 
+function namedFields(body: string, rule: string | undefined, allDefault: boolean) {
+  const fields = []
+  for (const field of splitTop(body)) {
+    const { attrs, rest } = leadingAttrs(field)
+    const s = serde(attrs)
+    if (s.skip) continue
+    const m = FIELD.exec(rest)
+    if (!m) continue
+    const rust = m[2] as string
+    const raw = m[1] as string
+    const name = s.rename ?? (rule ? renameField(raw, rule) : raw)
+    const optional =
+      /^(?:(?:::)?(?:std|core)::option::)?Option\s*</.test(rust) || s.optional || allDefault
+    fields.push({ name, rust, optional, flatten: s.flatten, public: /^pub\s/.test(rest) })
+  }
+  return fields
+}
+
+/** Named fields in their JSON form, shared by endpoint schemas and TypeScript declarations. */
+export function dataFields(attrs: string, body: string) {
+  const s = serde(attrs)
+  return namedFields(body, s.renameAll, s.optional)
+}
+
 /** `{ a: string; b?: number }` (with the tag first), `&` flattened fields. */
 function object(
   body: string,
@@ -216,21 +240,11 @@ function object(
   const parts: string[] = []
   const flat: string[] = []
   if (tag) parts.push(`${key(tag[0])}: ${JSON.stringify(tag[1])}`)
-  for (const field of splitTop(body)) {
-    const { attrs, rest } = leadingAttrs(field)
-    const s = serde(attrs)
-    if (s.skip) continue
-    const m = FIELD.exec(rest)
-    if (!m) continue
-    const rust = m[2] as string
-    if (s.flatten) {
+  for (const { name, rust, optional, flatten } of namedFields(body, rule, allDefault)) {
+    if (flatten) {
       flat.push(dataRef(rust, refs))
       continue
     }
-    const raw = m[1] as string
-    const name = s.rename ?? (rule ? renameField(raw, rule) : raw)
-    const optional =
-      /^(?:(?:::)?(?:std|core)::option::)?Option\s*</.test(rust) || s.optional || allDefault
     parts.push(`${key(name)}${optional ? '?' : ''}: ${dataRef(rust, refs)}`)
   }
   const all: string[] = []

@@ -187,6 +187,26 @@ impl Compiled {
     }
 }
 
+/// Substitute literal segments only. Captures are raw slices, so encoded slashes remain encoded.
+pub(crate) fn rewrite_pattern(path: &str, from: &str, to: &str) -> Option<String> {
+    let mut values = compile(from).spans(path, End::Path)?.into_iter();
+    let mut out = String::with_capacity(path.len());
+    for seg in to.split('/').filter(|s| !s.is_empty()) {
+        let part = if segment(seg).0.is_some() {
+            let Some(value) = text(path, values.next()?) else { continue };
+            value
+        } else {
+            seg
+        };
+        out.push('/');
+        out.push_str(part);
+    }
+    if path.ends_with('/') && !out.ends_with('/') {
+        out.push('/');
+    }
+    Some(out)
+}
+
 /// A param's text: `None` when its segment was left out.
 fn text(path: &str, span: Option<(usize, usize)>) -> Option<&str> {
     span.map(|(from, to)| &path[from..to])

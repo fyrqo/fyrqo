@@ -29,6 +29,11 @@ Versions follow [semver](https://semver.org).
 Before 1.0, a fix lands in the next release of the latest minor. Upgrade to the latest minor to get it.
 
 From 1.0, each major gets 18 months of long-term support (LTS) with security fixes.
+The window starts with that major's first stable release. A subsequent minor or patch leaves
+the end date unchanged. During the window, install the latest maintenance release of that
+major to receive its security fixes. The LTS commitment covers security fixes. It does not
+promise feature backports or extend independent support periods for browsers, runtimes or hosts.
+Before the window ends, plan an upgrade to a supported major.
 
 ## Deprecations
 
@@ -64,3 +69,13 @@ Other versions may work (the Node adapter's output runs on Node 20 and later), b
 the crates with their minimum Rust version.
 
 Dropping a runtime version from this table is a breaking change.
+
+## Benchmark evidence
+
+Affected pull requests publish reactivity, server and capacity comparisons in the CI run's
+job summaries. Signed-in readers can download the `bench-reactivity-<attempt>` and
+`bench-server-<attempt>` artifacts while retained. Compare each extracted JSON file's SHA-256
+with its job summary. Reports include the tested commits, tool versions, machine details,
+raw samples and verdicts. Capacity uses a stable release tag as its baseline.
+The [benchmark guide](https://github.com/fyrqo/fyrqo/blob/main/benchmarks/README.md#ci-reports)
+shows how to recalculate results offline or rerun the comparison on the tested checkout.

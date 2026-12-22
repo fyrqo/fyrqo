@@ -89,6 +89,7 @@ import {
   writeIslandChunks,
 } from './i18n/index.ts'
 import { writeLocaleManifest } from './i18n/manifest.ts'
+import { translatedPatterns } from './i18n/paths.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
 import { clientImports, scriptInventory, writeInventory, writeSizes } from './inventory.ts'
@@ -103,6 +104,7 @@ import { writeSeed } from './prerender.ts'
 import { mergeHead, writePwa } from './pwa.ts'
 import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
+import { rustApiFiles } from './rust-api.ts'
 import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
 import { validatorCode } from './validator-code.ts'
@@ -116,8 +118,8 @@ async function prepareRust(
   config: ResolvedConfig,
   serverDir: string,
   options: BuildOptions,
+  crates: CrateInfo[],
 ): Promise<{ crates: CrateInfo[]; loader: RustLoader }> {
-  const crates = findCrates(config.root, config.backend.crate)
   if (!crates.some((c) => c.exports.length > 0))
     return { crates, loader: { kind: 'stub', reason: 'No #[fyrqo::export] functions found.' } }
   writeRustTypes(config.workDir, crates)
@@ -285,10 +287,12 @@ async function writeServerEntry(
   config: ResolvedConfig,
   genDir: string,
   dev: boolean,
+  endpoints: ReadonlyMap<string, string>,
 ): Promise<{ file: string; scan: ScanResult; validators: boolean }> {
   // Translated: locale resolution and links, which the handler is given (apps without `i18n` bundle none).
   const i18n = config.i18n ? "import * as i18n from '@fyrqo/i18n/resolve'" : ''
   const scan = await scanRoutes(config.routesDir, {
+    endpoints,
     apiBase: config.api.base,
     routes: config.backend.routes,
   })
@@ -635,11 +639,14 @@ export async function build(
   writeEnvTypes(config.workDir, config.env)
   assertPublicEnv(config.env, buildEnv)
   const env = publicEnv(config.env, buildEnv)
+  const crates = findCrates(config.root, config.backend.crate)
+  const endpoints = rustApiFiles(config, crates)
   // Before bundling: a build that fails later still updates the route types.
   if (config.routes.types)
     await writeRouteTypes(config.workDir, config.routesDir, {
       channels: channelFiles(config.channelsDir),
-      rust: findCrates(config.root, config.backend.crate).length > 0,
+      rust: crates.length > 0,
+      endpoints,
       apiBase: config.api.base,
       jobs: jobFiles(config),
       hooksFile: config.hooksFile,
@@ -672,12 +679,14 @@ export async function build(
   // Links never localize the app's API folders, wherever they are (`/api`, `/v1`): found here, not assumed.
   const translated = i18n
     ? await scanRoutes(config.routesDir, {
+        endpoints,
         apiBase: config.api.base,
         routes: config.backend.routes,
       })
     : undefined
   const unlocalized =
     i18n && translated ? [...endpointPrefixes(translated.routes), ...i18n.unlocalized] : []
+  let pathTranslations: ReturnType<typeof translatedPatterns>
   let extraction: Extraction | undefined
   let catalogs: Record<string, (Entry | null)[]> = {}
   if (i18n) {
@@ -691,6 +700,14 @@ export async function build(
       dev,
     )
     catalogs = compiled.catalogs
+    if (i18n.translatePaths && translated)
+      pathTranslations = translatedPatterns(
+        i18n,
+        extraction,
+        catalogs,
+        translated.routes.filter((r) => r.page).map((r) => r.pattern),
+        unlocalized,
+      )
     for (const p of compiled.report.problems) console.warn(`  [fyrqo] i18n: ${p}`)
     const missing = Object.entries(compiled.report.missing)
     if (i18n.missing === 'error' && !dev && missing.length > 0)
@@ -701,8 +718,11 @@ export async function build(
     writeIfChanged(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
   const i18nDefine = {
+    __FYRQO_I18N_PATHS__: String(!!pathTranslations),
     __FYRQO_I18N_PAGES__: String(!!i18n && Object.keys(i18n.pages).length > 0),
-    ...(i18n ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized)) } : {}),
+    ...(i18n
+      ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized, pathTranslations)) }
+      : {}),
     // Where `preference()` keeps its values in the browser (the server reads the same cookie).
     __FYRQO_PREFERENCES__: JSON.stringify([
       config.preferences.cookie,
@@ -724,8 +744,12 @@ export async function build(
   // 1. Server bundle. Compiling it also discovers islands and imported CSS.
   const discovered: [id: string, file: string][] = []
   const cssFiles: string[] = []
-  const { file: entry, scan: routeScan, validators } = await writeServerEntry(config, genDir, dev)
-  const rustLoader = await prepareRust(config, serverDir, options)
+  const {
+    file: entry,
+    scan: routeScan,
+    validators,
+  } = await writeServerEntry(config, genDir, dev, endpoints)
+  const rustLoader = await prepareRust(config, serverDir, options, crates)
   const serverConfig: BuildConfig = {
     entrypoints: [entry],
     outdir: serverDir,
@@ -953,7 +977,8 @@ export async function build(
       if (!path) throw new Error('No client output for the router')
       routerUrl = `/${relative(clientDir, path).split('\\').join('/')}`
     }
-    if (key)
+    // Stack lookup needs the generated names even with translations. An empty key still prevents reuse.
+    if (dev)
       browser = {
         key,
         islands: manifestIslands,
@@ -1163,6 +1188,7 @@ export async function build(
               ? staticLocaleScript(i18n, config.preferences.guardTimeout)
               : undefined,
             unlocalized,
+            pathTranslations,
           ),
         }
       : {}),

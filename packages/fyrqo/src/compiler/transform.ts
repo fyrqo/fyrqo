@@ -9,6 +9,7 @@ import type {
 } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
 import { type AnyNode, isNode, jsxAttrName, jsxName, type Spanned, unwrapTs } from './ast.ts'
+import { DEV_SIGNALS, devSignals } from './dev-signals.ts'
 import { SourceEdits } from './edits.ts'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import {
@@ -32,6 +33,8 @@ export type CompileMode = 'dom' | 'ssr'
 export interface CompileOptions {
   /** `dom` emits client code (templates + bindings, which also hydrate); `ssr` emits string rendering. */
   mode: CompileMode
+  /** Only the live dev server instruments local signals and preserves source lines for Bun's maps. */
+  live?: boolean
   /** Stable module id used for island lookup, usually the path relative to the project root. */
   id?: string
   /** Module the dom-mode helpers are imported from. */
@@ -532,7 +535,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   const page = route && clientOnly(program)
   if (route && options.mode === 'dom') {
     // Loaders, actions and whatever only they import never reach the browser.
-    const stripped = stripServerExports(source, program)
+    const stripped = stripServerExports(source, program, undefined, options.live)
     if (stripped !== source) {
       source = stripped
       program = parse(filename, source)
@@ -582,7 +585,14 @@ export function compile(input: string, filename: string, options: CompileOptions
   const islands = findIslands(program, source, page)
   if (roots.length === 0 && islands.length === 0) return { code: source, islands: [], ...extra }
 
-  for (const root of roots) s.overwrite(root.start, root.end, t.jsx(root))
+  for (const root of roots) {
+    let jsx = t.jsx(root)
+    if (options.live) {
+      const lines = source.slice(root.start, root.end).split('\n').length - jsx.split('\n').length
+      if (lines > 0) jsx += '\n'.repeat(lines)
+    }
+    s.overwrite(root.start, root.end, jsx)
+  }
 
   if (islands.length > 0 && options.mode === 'ssr') {
     const id = JSON.stringify(options.id ?? filename)
@@ -590,7 +600,7 @@ export function compile(input: string, filename: string, options: CompileOptions
       if (island.kind === 'declaration') {
         s.appendRight(
           island.end,
-          `\n${island.name} = ${t.helper('island')}(${id}, ${JSON.stringify(island.name)}, ${island.name});`,
+          `${options.live ? ' ' : '\n'}${island.name} = ${t.helper('island')}(${id}, ${JSON.stringify(island.name)}, ${island.name});`,
         )
       } else {
         s.prependRight(
@@ -603,11 +613,27 @@ export function compile(input: string, filename: string, options: CompileOptions
   }
   if (islands.length > 0 && options.mode === 'dom') {
     const domRuntime = options.domRuntime ?? '@fyrqo/dom'
-    s.append(
-      `\nexport { ${islands.map((i) => `${i.name} as __fi_${i.name}`).join(', ')} }\nexport { hydrate as __fh, render as __fr } from ${JSON.stringify(domRuntime)}\n`,
-    )
+    // Only an island that can read or forward children needs the slot helper.
+    const entries = /children|\.\.\./.test(source)
+      ? islands
+          .map(
+            ({ name }) =>
+              `export const __fi_${name}=p=>${name}(p.children?{...p,children:${t.helper('staticSlot')}()}:p)`,
+          )
+          .join('\n')
+      : `export { ${islands.map((i) => `${i.name} as __fi_${i.name}`).join(', ')} }`
+    const live = options.live && devSignals(program, islands, s, domRuntime)
+    const mount =
+      live || `export { hydrate as __fh, render as __fr } from ${JSON.stringify(domRuntime)}`
+    s.append(`\n${entries}\n${mount}\n`)
   }
 
+  const prelude = importsFor(t, options)
+  if (prelude) s.prepend(prelude)
+  return { code: s.toString(), islands: islands.map((i) => i.name), ...extra }
+}
+
+function importsFor(t: Transformer, options: CompileOptions): string {
   let prelude = ''
   if (t.helpers.size > 0) {
     const runtime =
@@ -619,10 +645,15 @@ export function compile(input: string, filename: string, options: CompileOptions
     prelude += `import { ${names.join(', ')} } from ${JSON.stringify(runtime)};\n`
   }
   if (t.hoisted.length > 0) prelude += `${t.hoisted.join(';\n')};\n`
-  if (t.delegated.size > 0) prelude += `_$delegate(${JSON.stringify([...t.delegated].sort())});\n`
-  if (prelude) s.prepend(prelude)
-
-  return { code: s.toString(), islands: islands.map((i) => i.name), ...extra }
+  if (t.delegated.size > 0) {
+    // One document listener across hot copies of the runtime. The dispatcher reads the
+    // current handler from the event target and never closes over a component.
+    const delegate = options.live
+      ? `((globalThis[Symbol.for(${JSON.stringify(DEV_SIGNALS)})] ?? {}).delegate ??= _$delegate)`
+      : '_$delegate'
+    prelude += `${delegate}(${JSON.stringify([...t.delegated].sort())});\n`
+  }
+  return options.live ? prelude.replaceAll('\n', ' ') : prelude
 }
 
 export type { Expression }

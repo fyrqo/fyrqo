@@ -11,7 +11,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { BunPlugin } from 'bun'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import { scriptJson } from '#config/text'
-import { type DataType, dataRef, scanDataTypes, splitTop } from './data-types.ts'
+import { ENDPOINT_METHODS } from '#router/rules'
+import { type DataType, dataFields, dataRef, scanDataTypes, splitTop } from './data-types.ts'
 
 export interface RustParam {
   name: string
@@ -29,6 +30,8 @@ export interface RustExport {
   ret: string
   async: boolean
   file: string
+  /** HTTP endpoints opt in with `#[fyrqo::api(GET, "/items/[id]")]`. */
+  api?: { method: string; path: string }
   /** `#[fyrqo::before]` / `#[fyrqo::after]`: a hook, named in a `before` or `after` list (RFC 0019 §6). */
   hook?: 'before' | 'after'
 }
@@ -36,6 +39,7 @@ export interface RustExport {
 export interface RustStruct {
   name: string
   fields: { name: string; rust: string; optional: boolean }[]
+  customSerde?: boolean
 }
 
 /** Cloudflare Worker entries a crate defines (RFC 0003 §7), as paths from the crate root. */
@@ -106,10 +110,29 @@ function modulePath(srcDir: string, file: string): string {
 /** `&Ctx` / `&fyrqo::Ctx`: the platform context an export may take first. */
 const CTX_PARAM = /^&\s*(?:'\w+\s+)?(?:(?:::)?fyrqo\s*::\s*)?Ctx$/
 
-const stripComments = (src: string): string =>
-  src
-    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+// Only code can publish an endpoint. Exclude raw strings and comments while
+// preserving quoted attribute arguments and ignoring comment markers in them.
+function stripComments(src: string): string {
+  return src.replace(
+    /r(#+)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+    (token) =>
+      token.startsWith('"') && !token.includes('#[') ? token : token.replace(/[^\n]/g, ' '),
+  )
+}
+
+function parseApi(args: string, file: string) {
+  const [, method, path] = /^\s*([A-Z]+)\s*,\s*"([^"\\]+)"\s*,?\s*$/.exec(args) ?? []
+  if (
+    !method ||
+    !ENDPOINT_METHODS.some((verb) => verb === method) ||
+    !path ||
+    (path !== '/' && !/^(?:\/(?:[a-zA-Z0-9_-][\w.-]*|\[[a-zA-Z_]\w*\]))+$/.test(path))
+  )
+    throw new Error(
+      `${file}: expected #[fyrqo::api(GET, "/items/[id]")] with an HTTP method and absolute route path`,
+    )
+  return { method, path }
+}
 
 /** Finds `#[fyrqo::export]` functions and serde structs in one crate. */
 export function scanCrate(dir: string): CrateInfo | undefined {
@@ -168,11 +191,14 @@ export function scanCrate(dir: string): CrateInfo | undefined {
     const plugin = /#\[\s*fyrqo\s*::\s*plugin\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+fn\s+([A-Za-z_]\w*)/g
     for (let m = plugin.exec(code); m; m = plugin.exec(code))
       if (m[1]) plugins.push(path(`${EXPORT_WRAPPER_PREFIX}${m[1]}`))
-    const attr = /#\[\s*(?:fyrqo\s*::\s*)?export\s*\]/g
+    const attr = /#\[\s*(?:(?:fyrqo\s*::\s*)?export|fyrqo\s*::\s*api\s*\(([^)]*)\))\s*\]/g
     for (let m = attr.exec(code); m; m = attr.exec(code)) {
       const rest = code.slice(m.index + m[0].length)
       const sig =
         /^(?:\s*#\[[^\]]*\])*\s*pub\s+(async\s+)?fn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(/.exec(rest)
+      const api = m[1] === undefined ? undefined : parseApi(m[1], file)
+      if (api && (!sig || sig[0].includes('<')))
+        throw new Error(`${file}: #[fyrqo::api] needs a public, non-generic function`)
       if (!sig) continue
       let i = sig[0].length
       let depth = 1
@@ -202,6 +228,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
         wrapper: [ident, mod, `${EXPORT_WRAPPER_PREFIX}${name}`].filter(Boolean).join('::'),
         params,
         ret: tail?.[1]?.trim() ?? '()',
+        ...(api && { api }),
         async: !!sig[1],
         file,
       })
@@ -210,18 +237,15 @@ export function scanCrate(dir: string): CrateInfo | undefined {
     // Other structs with named fields: an approximate TS type (prefer `#[derive(fyrqo::Data)]`).
     const st = /((?:#\[[^\]]*\]\s*)*)pub\s+struct\s+([A-Za-z_]\w*)\s*\{([^}]*)\}/g
     for (let m = st.exec(code); m; m = st.exec(code)) {
-      const camel = /rename_all\s*=\s*"camelCase"/.test(m[1] as string)
-      const fields = splitTop(m[3] as string)
-        .map((f) => f.replace(/#\[[^\]]*\]/g, '').trim())
-        .filter((f) => f.startsWith('pub '))
-        .map((f) => {
-          const at = f.indexOf(':')
-          const raw = f.slice(4, at).trim()
-          const rust = f.slice(at + 1).trim()
-          const name = camel ? raw.replace(/_([a-z])/g, (_x, c: string) => c.toUpperCase()) : raw
-          return { name, rust, optional: /^Option\s*</.test(rust) }
-        })
-      structs.push({ name: m[2] as string, fields })
+      const attrs = m[1] as string
+      const named = dataFields(attrs, m[3] as string)
+      const fields = /\bData\b/.test(attrs) ? named : named.filter((f) => f.public)
+      const customSerde =
+        fields.length !== named.length ||
+        /#\[\s*serde\([^\]]*\b(?:transparent|flatten|with|serialize_with|deserialize_with|skip_serializing|skip_deserializing|from|into|try_from|tag|serialize|deserialize)\b/.test(
+          m[0],
+        )
+      structs.push({ name: m[2] as string, fields, ...(customSerde && { customSerde }) })
     }
   }
   return { package: pkg, ident, dir, exports, structs, data, worker, plugins, codecs }
@@ -262,6 +286,21 @@ export function rustToTs(rust: string, known: Set<string> = new Set()): string {
   return dataRef(t, new Set(), (name) => (known.has(name) ? name : 'unknown'))
 }
 
+/** Include nested structs reachable through a signature, leaving unrelated definitions private. */
+function signatureTypes(c: CrateInfo) {
+  const seen = new Set<string>(c.data.flatMap((d) => d.refs))
+  const structs = new Map(c.structs.map((s) => [s.name, s.fields]))
+  const add = (rust: string) => {
+    for (const name of rust.match(/[a-zA-Z_]\w*/g) ?? []) if (structs.has(name)) seen.add(name)
+  }
+  for (const f of c.exports) {
+    add(f.ret)
+    for (const p of f.params) add(p.rust)
+  }
+  for (const name of seen) for (const field of structs.get(name) ?? []) add(field.rust)
+  return seen
+}
+
 /** `.fyrqo/types/rust.d.ts`: one `declare module 'rust:<crate>'` per crate. */
 export function rustDts(crates: CrateInfo[]): string {
   let out = '// Generated by fyrqo from #[fyrqo::export] functions. Do not edit.\n'
@@ -269,23 +308,21 @@ export function rustDts(crates: CrateInfo[]): string {
     const derived = new Set(c.data.map((d) => d.name))
     const known = new Set([...c.structs.map((s) => s.name), ...derived])
     out += `\ndeclare module 'rust:${c.ident}' {\n`
+    // The validator allows explicit undefined on optional object fields. JSON
+    // drops those keys on the wire, while the result follows serde exactly.
+    if (c.exports.some((e) => e.api && e.params.some((p) => p.name === 'body')))
+      out +=
+        '  type $JsonInput<T> = T extends object ? { [K in keyof T]: $JsonInput<T[K]> | ({} extends Pick<T, K> ? undefined : never) } : T\n'
     // Exact types from `#[derive(fyrqo::Data)]`; names from other crates are opaque here.
     for (const d of c.data) out += `  export type ${d.name} = ${d.ts}\n`
     const missing = new Set(c.data.flatMap((d) => d.refs).filter((r) => !known.has(r)))
     for (const r of missing) out += `  type ${r} = unknown\n`
+    const used = signatureTypes(c)
     for (const s of c.structs) {
-      if (
-        derived.has(s.name) ||
-        !c.exports.some((e) =>
-          [...e.params.map((p) => p.rust), e.ret].some((t) =>
-            new RegExp(`\\b${s.name}\\b`).test(t),
-          ),
-        )
-      )
-        continue
+      if (derived.has(s.name) || !used.has(s.name)) continue
       out += `  export interface ${s.name} {\n`
       for (const f of s.fields)
-        out += `    ${f.name}${f.optional ? '?' : ''}: ${rustToTs(f.rust, known)}\n`
+        out += `    ${/^[a-zA-Z_]\w*$/.test(f.name) ? f.name : JSON.stringify(f.name)}${f.optional ? '?' : ''}: ${rustToTs(f.rust, known)}\n`
       out += '  }\n'
     }
     for (const e of c.exports) {
@@ -294,7 +331,12 @@ export function rustDts(crates: CrateInfo[]): string {
         out += `  export const ${e.name}: import('fyrqo/server').${e.hook === 'before' ? 'Before' : 'After'}\n`
         continue
       }
-      const params = e.params.map((p) => `${p.name}: ${rustToTs(p.rust, known)}`).join(', ')
+      const params = e.params
+        .map((p) => {
+          const type = rustToTs(p.rust, known)
+          return `${p.name}: ${e.api && p.name === 'body' ? `$JsonInput<${type}>` : type}`
+        })
+        .join(', ')
       out += `  /** Rust: \`${basename(e.file)}\` ${e.async ? 'async ' : ''}fn ${e.name}. */\n`
       out += `  export function ${e.name}(${params}): Promise<${rustToTs(e.ret, known)}>\n`
     }

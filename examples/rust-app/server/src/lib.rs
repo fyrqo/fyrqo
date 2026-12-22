@@ -25,6 +25,13 @@ pub async fn stats(text: String) -> Result<Stats, String> {
     Ok(Stats { words: text.split_whitespace().count(), chars: text.chars().count() })
 }
 
+/// A Rust-first JSON endpoint. Both runtimes validate the path, query and body before dispatch.
+#[fyrqo::api(POST, "/api/stats/[limit]")]
+pub async fn count(limit: u16, trim: Option<bool>, body: String) -> Result<Stats, String> {
+    let text = if trim.unwrap_or(false) { body.trim() } else { &body };
+    stats(text.chars().take(usize::from(limit)).collect()).await
+}
+
 /// The tenant plugin's options, as its TS half passes them (`rust.options`).
 #[derive(serde::Deserialize)]
 pub struct TenantOptions {

@@ -166,7 +166,7 @@ import { slugify } from 'rust:my_server' // a native addon in dev, a direct call
 
 Also built in, on both runtimes: **OpenAPI 3.2** with request validation and RFC 9457 errors, an API reference page and a typed client; **realtime channels** (WebSocket/SSE, RPC, rooms, presence, WebRTC signalling); `ctx.kv` / `ctx.db` (SQLite, Workers KV, D1). **Tauri 2** apps can run the whole Rust backend in-process, offline. See [Runtimes](https://github.com/fyrqo/fyrqo/blob/main/docs/guide/runtimes.md).
 
-[PWA support and app icons](https://github.com/fyrqo/fyrqo/blob/main/docs/guide/pwa.md) are built in.
+[PWA support and app icons](https://github.com/fyrqo/fyrqo/blob/main/docs/guide/pwa.md) are built in. The [roadmap](https://www.fyrqo.com/docs/roadmap) tracks paused targets and tooling.
 
 ## How it compares
 

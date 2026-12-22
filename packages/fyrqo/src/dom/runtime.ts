@@ -131,6 +131,19 @@ export function c<P>(component: (props: P) => Value, props: P): Value {
   return untrack(() => component(props))
 }
 
+/** An island's static slot owns the existing nodes between the surrounding hydration marks. */
+export function staticSlot(): () => Node[] {
+  const nodes: Node[] = []
+  return () => {
+    const c = cursor
+    while (c?.next && c.next !== c.stop) {
+      nodes.push(c.next)
+      c.next = c.next.nextSibling
+    }
+    return nodes
+  }
+}
+
 function toNodes(value: Value, out: Node[], prev: Node[]): void {
   value = read(value)
   if (value == null || typeof value === 'boolean') return
@@ -240,11 +253,9 @@ export function prop(el: Element, name: string, value: Value): void {
   // While hydrating, `innerHTML` is already what the server rendered.
   let keep = !!cursor && name === 'innerHTML'
   bindValue(value, (v) => {
-    if (keep) {
-      keep = false
-      return
-    }
-    if (Reflect.get(el, name) !== v) Reflect.set(el, name, name === 'value' && v == null ? '' : v)
+    if (name === 'value' && v == null) v = ''
+    if (!keep && Reflect.get(el, name) !== v) Reflect.set(el, name, v)
+    keep = false
   })
 }
 
@@ -276,15 +287,7 @@ export function on(el: Element, event: string, handler: EventListener): void {
   el.addEventListener(event, handler)
 }
 
-const PROPS = new Set([
-  'value',
-  'checked',
-  'selected',
-  'muted',
-  'indeterminate',
-  'innerHTML',
-  'textContent',
-])
+const PROPS = /^(?:value|checked|selected|muted|indeterminate|innerHTML|textContent)$/
 
 /** Applies a props object to an element: events, refs, styles, properties and attributes. */
 export function spread(el: HTMLElement, props: Record<string, unknown>): void {
@@ -304,7 +307,7 @@ export function spread(el: HTMLElement, props: Record<string, unknown>): void {
       const name = key === 'className' ? 'class' : key === 'htmlFor' ? 'for' : key
       const value = () => props[key]
       if (name === 'style') style(el, value)
-      else if (PROPS.has(name)) prop(el, name, value)
+      else if (PROPS.test(name)) prop(el, name, value)
       else attr(el, name, value)
     }
   }

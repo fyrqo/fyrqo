@@ -489,6 +489,12 @@ const ClientNavigation = s
       .describe(
         'Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. Default 120.',
       ),
+    prefetchMaxEntries: u64()
+      .optional()
+      .describe('Maximum prefetched pages, including in-flight requests. Zero disables prefetch.'),
+    prefetchMaxBytes: u64()
+      .optional()
+      .describe('Maximum retained prefetched HTML in bytes. Zero disables prefetch.'),
     prefetchTtl: u64()
       .optional()
       .describe('Milliseconds a prefetched page stays fresh. Default 30 000.'),
@@ -581,7 +587,7 @@ const ImageOptions = s
     loader: s
       .string()
       .describe(
-        'How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`.',
+        'How a string `src` gets a srcset: `none`, `vercel`, `netlify`, `cloudflare`, or a URL template with `{src}`, `{w}` and `{q}`.',
       ),
     quality: u32().describe('The quality a runtime loader asks for.'),
     public: s
@@ -695,6 +701,12 @@ const I18nOptions = s
     scripts: s.record(s.string()).optional(),
     crossScript: s.boolean().optional(),
     pages: s.array(I18nPage).optional(),
+    pathTranslations: s
+      .record(s.record(s.string()))
+      .optional()
+      .describe(
+        'Locale to neutral route pattern to translated pattern. Parameters keep their original names and positions.',
+      ),
     catalogs: I18nCatalogs,
     head: s
       .record(u32())

@@ -202,6 +202,7 @@ const at = (specifier: string): string => Bun.resolveSync(specifier, import.meta
 
 /** What the build defines in a translated app (two locales). */
 const I18N_DEFINE = {
+  __FYRQO_I18N_PATHS__: 'false',
   __FYRQO_I18N_PAGES__: 'false',
   __FYRQO_I18N__: JSON.stringify({
     source: 'en',

@@ -19,8 +19,8 @@ import type { ImageOptions, ImageSource } from '#spec'
 export { Image } from './image.tsx'
 export type { ImageOptions, ImageSource }
 
-/** `'none'`, `'vercel'`, `'netlify'`, or a URL template with `{src}`, `{w}` and `{q}`. */
-export type ImageLoader = 'none' | 'vercel' | 'netlify' | (string & {})
+/** `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'`, or a URL template with `{src}`, `{w}` and `{q}`. */
+export type ImageLoader = 'none' | 'vercel' | 'netlify' | 'cloudflare' | (string & {})
 
 export interface ImageProps {
   /** An imported image, a path listed in `images.public`, or any URL (through `loader`). */
@@ -91,8 +91,16 @@ export function imageOptions(): ImageOptions {
 
 /** The URL a runtime loader serves `src` at, `w` pixels wide. */
 export function loaderUrl(loader: ImageLoader, src: string, w: number, q: number): string {
-  if (loader === 'vercel') return `/_vercel/image?url=${encodeURIComponent(src)}&w=${w}&q=${q}`
-  if (loader === 'netlify') return `/.netlify/images?url=${encodeURIComponent(src)}&w=${w}&q=${q}`
+  if (loader === 'vercel' || loader === 'netlify') {
+    const path = loader === 'vercel' ? '_vercel/image' : '.netlify/images'
+    return `/${path}?url=${encodeURIComponent(src)}&w=${w}&q=${q}`
+  }
+  if (loader === 'cloudflare') {
+    // The source is a path, not a query parameter. Preserve remote URLs and existing escapes.
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: controls and spaces must be escaped in srcset
+    const source = src.replace(/^\/+/, '').replace(/[\u0000-\u0020,]/g, encodeURIComponent)
+    return `/cdn-cgi/image/width=${w},quality=${q},format=auto/${source}`
+  }
   return loader.replaceAll('{src}', src).replaceAll('{w}', String(w)).replaceAll('{q}', String(q))
 }
 
@@ -125,47 +133,35 @@ export function imageMarkup(
   let width = props.width
   let height = props.height
   if (typeof src !== 'string' && src.width > 0 && src.height > 0) {
-    if (width === undefined && height === undefined) {
-      width = src.width
-      height = src.height
-    } else if (height === undefined)
-      height = Math.round(((width as number) * src.height) / src.width)
-    else if (width === undefined) width = Math.round((height * src.width) / src.height)
+    width ??= height === undefined ? src.width : Math.round((height * src.width) / src.height)
+    height ??= Math.round((width * src.height) / src.width)
   }
-  let high = props.priority === true || props.fetchpriority === 'high'
-  if (high) {
-    if (state) state.auto = false
-  } else if (
-    state?.auto &&
-    options.autoPriority &&
-    props.loading === undefined &&
-    props.fetchpriority === undefined &&
-    width !== undefined &&
-    width >= options.priorityMinWidth
-  ) {
-    high = true
-    state.auto = false
-  }
+  const high =
+    props.priority === true ||
+    props.fetchpriority === 'high' ||
+    (state?.auto &&
+      options.autoPriority &&
+      props.loading === undefined &&
+      props.fetchpriority === undefined &&
+      width !== undefined &&
+      width >= options.priorityMinWidth)
+  if (high && state) state.auto = false
   const lazy = !high && props.loading !== 'eager'
   const fallback = typeof src === 'string' ? '' : src.format
   const sets = candidates(src, props.loader ?? options.loader, options)
   // With `sizes`, or no display width: width descriptors. Else densities of the display width.
   const bySize = props.sizes !== undefined || props.width === undefined
   const sizes = bySize
-    ? lazy && options.sizesAuto
-      ? `auto, ${props.sizes ?? options.sizes}`
-      : (props.sizes ?? options.sizes)
+    ? (lazy && options.sizesAuto ? 'auto, ' : '') + (props.sizes ?? options.sizes)
     : undefined
   const srcset = (files: [number, string][]): [string, string] => {
-    if (bySize) {
-      const last = files[files.length - 1] as [number, string]
-      return [files.map(([w, url]) => `${url} ${w}w`).join(', '), last[1]]
-    }
+    const last = files[files.length - 1] as [number, string]
+    if (bySize) return [files.map(([w, url]) => `${url} ${w}w`).join(', '), last[1]]
     const picked: string[] = []
     const parts: string[] = []
     for (const d of options.densities) {
       const want = (width as number) * d
-      const file = files.find(([w]) => w >= want) ?? (files[files.length - 1] as [number, string])
+      const file = files.find(([w]) => w >= want) ?? last
       if (picked.includes(file[1])) continue
       picked.push(file[1])
       parts.push(`${file[1]} ${d}x`)
@@ -177,25 +173,24 @@ export function imageMarkup(
     src: typeof src === 'string' ? src : src.src,
   }
   for (const [format, files] of sets) {
-    if (files.length === 0) continue
+    if (!files.length) continue
     const [set, first] = srcset(files)
-    if (format === fallback || format === '') {
+    if (!format || format === fallback) {
       img.src = first
       img.srcset = set
       if (sizes !== undefined) img.sizes = sizes
-    } else
-      sources.push({
-        type: `image/${format}`,
-        srcset: set,
-        ...(sizes !== undefined ? { sizes } : {}),
-      })
+    } else {
+      const source: ImageSourceTag = { type: `image/${format}`, srcset: set }
+      if (sizes !== undefined) source.sizes = sizes
+      sources.push(source)
+    }
   }
   if (width !== undefined) img.width = width
   if (height !== undefined) img.height = height
   img.alt = props.alt ?? ''
-  if (props.id !== undefined) img.id = props.id
-  if (props.class !== undefined) img.class = props.class
-  if (props.style !== undefined) img.style = props.style
+  for (const key of ['id', 'class', 'style'] as const) {
+    if (props[key] !== undefined) img[key] = props[key]
+  }
   if (high) img.fetchpriority = 'high'
   else if (lazy) {
     img.loading = 'lazy'

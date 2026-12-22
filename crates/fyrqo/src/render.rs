@@ -277,7 +277,8 @@ impl Render {
                 catalog: catalog.clone(),
             });
         }
-        let data = escape(&serialize_props(&props, only, name, self.dev.then_some(self.props_warn))?).into_owned();
+        let data =
+            escape(&serialize_props(&props, &html, only, name, self.dev.then_some(self.props_warn))?).into_owned();
         let l = catalog.map(|c| format!(" data-l=\"{}\"", escape(&c))).unwrap_or_default();
         let s = format!(
             "{l}{}{}",
@@ -293,14 +294,20 @@ impl Render {
 }
 
 /// `warn`: in dev, the size of props that gets a warning.
-fn serialize_props(props: &Value, only: bool, name: &str, warn: Option<usize>) -> Result<String> {
+fn serialize_props(props: &Value, html: &str, only: bool, name: &str, warn: Option<usize>) -> Result<String> {
     let dev = warn.is_some();
     let mut out = Vec::new();
     for (key, v) in props.entries() {
         if key.starts_with("client:") || (only && key == "url") {
             continue;
         }
-        if key == "children" || matches!(v, Value::Html(_)) {
+        if key == "children" {
+            if !only {
+                out.push((key, Value::from(crate::html::etag(html))));
+            }
+            continue;
+        }
+        if matches!(v, Value::Html(_)) {
             if dev {
                 eprintln!("[fyrqo] island <{name}> prop \"{key}\" is not serializable and is dropped on the client");
             }

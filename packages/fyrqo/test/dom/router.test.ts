@@ -1,12 +1,6 @@
 import './setup.ts'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import {
-  NAV_CSS_TIMEOUT,
-  NAV_PREFETCH_MAX_BYTES,
-  NAV_PREFETCH_MAX_ENTRIES,
-  NAV_PREFETCH_TTL,
-  NAV_STEP_TIMEOUT,
-} from '#config/defaults-navigation'
+import { NAV_CSS_TIMEOUT, NAV_PREFETCH_TTL, NAV_STEP_TIMEOUT } from '#config/defaults-navigation'
 import {
   afterNavigate,
   beforeNavigate,
@@ -47,8 +41,11 @@ const read: Record<string, Promise<void>> = {}
 /** Per-path response delay (ms); an aborted request rejects like a real fetch. */
 const delays: Record<string, number> = {}
 
+// Exercise per-app limits without allocating megabytes of test HTML.
+const maxEntries = 7
+const maxBytes = 80_000
 const doc_ = (title: string, main: string, extraHead = ''): string =>
-  `<!doctype html><html lang="en"><head><title>${title}</title><meta name="fyrqo-nav" content='{"build":"b1","showAfter":0,"prefetch":"viewport","loading":"/_fyrqo/loading.json"}'>${extraHead}</head><body><header id="top"><a href="/a">A</a><a href="/b">B</a></header><main><fyrqo-outlet>${main}</fyrqo-outlet></main></body></html>`
+  `<!doctype html><html lang="en"><head><title>${title}</title><meta name="fyrqo-nav" content='{"build":"b1","showAfter":0,"prefetch":"viewport","prefetchMaxEntries":${maxEntries},"prefetchMaxBytes":${maxBytes},"loading":"/_fyrqo/loading.json"}'>${extraHead}</head><body><header id="top"><a href="/a">A</a><a href="/b">B</a></header><main><fyrqo-outlet>${main}</fyrqo-outlet></main></body></html>`
 
 /** What a browser does on submit; happy-dom's requestSubmit() doesn't dispatch the event. */
 const submit = (form: HTMLFormElement): void => {
@@ -1315,13 +1312,13 @@ describe('prefetched pages are bounded', () => {
     pages['/kept-first'] = { html: doc_('First', '<h1>first</h1>') }
     delays['/kept-first'] = 400
     see('/kept-first')
-    for (let i = 0; i < NAV_PREFETCH_MAX_ENTRIES; i++) {
+    for (let i = 0; i < maxEntries; i++) {
       pages[`/many/${i}`] = { html: doc_(`Page ${i}`, `<h1>${i}</h1>`) }
       see(`/many/${i}`)
     }
     // The first was still loading when the limit was passed: nothing waits for it, so its request ends.
     expect(signals['/kept-first']?.aborted).toBe(true)
-    expect(held(`/many/${NAV_PREFETCH_MAX_ENTRIES - 1}`)).toBe(true)
+    expect(held(`/many/${maxEntries - 1}`)).toBe(true)
     expect(held('/many/1')).toBe(true)
     expect(held('/kept-first')).toBe(false)
     delete delays['/kept-first']
@@ -1335,7 +1332,7 @@ describe('prefetched pages are bounded', () => {
       await Bun.sleep(5)
     }
     // Held as UTF-16: two bytes a character. Each page is 0.6 of the limit.
-    const big = 'x'.repeat(Math.floor(NAV_PREFETCH_MAX_BYTES * 0.3))
+    const big = 'x'.repeat(Math.floor(maxBytes * 0.3))
     for (const path of ['/big/1', '/big/2']) pages[path] = { html: doc_('Big', `<p>${big}</p>`) }
     pages['/small'] = { html: doc_('Small', '<h1>small</h1>') }
     // Pages that are not kept (`no-store`) do not count, however many and however large.
@@ -1381,7 +1378,7 @@ describe('prefetched pages are bounded', () => {
     see('/taken')
     // Clicked while it loads: the navigation waits for the prefetch instead of asking again.
     const done = navigate('/taken')
-    for (let i = 0; i <= NAV_PREFETCH_MAX_ENTRIES; i++) see(`/many/${i}`)
+    for (let i = 0; i <= maxEntries; i++) see(`/many/${i}`)
     await done
     expect(fetches('/taken')).toBe(1)
     expect(signals['/taken']?.aborted).toBe(false)
