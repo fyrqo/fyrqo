@@ -75,7 +75,7 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
     'as unknown as': 0,
     'as never': 5,
     'as any': 0,
-    'cast to a named type': 25,
+    'cast to a named type': 22,
     'non-null assertion': 0,
     'suppressed error': 0,
     trusted: 0,
