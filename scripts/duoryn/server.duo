@@ -1,0 +1,9 @@
+fn apiJson(status: Int, data: Text) -> Response uses none {
+    return Response { status: status, contentType: "application/json; charset=utf-8", body: data }
+}
+
+fn main() uses net, console, args {
+    let port = listen(parseInt(arg(0)))
+    print(port)
+    serveHttp(route, 4)
+}
