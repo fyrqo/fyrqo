@@ -156,9 +156,10 @@ async function replay(
     await kv.set(id, { f, s: response.status, stream: true } satisfies Stored, { ttl })
     return response
   }
-  const bytes = new Uint8Array(await response.arrayBuffer())
+  // Preserve the original body and status text. Only read a copy to populate the replay record.
+  const bytes = new Uint8Array(await response.clone().arrayBuffer())
   // A session cookie is the first caller's, never replayed.
   const h = [...response.headers].filter(([k]) => k !== 'set-cookie')
   await kv.set(id, { f, s: response.status, h, b: base64url(bytes) } satisfies Stored, { ttl })
-  return new Response(empty(response.status) ? null : bytes, response)
+  return response
 }

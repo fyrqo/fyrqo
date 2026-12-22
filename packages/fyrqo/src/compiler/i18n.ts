@@ -11,7 +11,7 @@
  * The same pass runs without ids to extract only (`fyrqo i18n extract`).
  */
 import { parseSync } from 'oxc-parser'
-import { escapeMessage } from '#config/text'
+import { escapeMessage, scriptJson } from '#config/text'
 import { type AnyNode, asNode, asNodes, isNode, jsxAttrName, jsxName } from './ast.ts'
 import { cleanJsxText, decodeEntities } from './html.ts'
 import { deferredData } from './i18n-data.ts'
@@ -774,7 +774,7 @@ export function localize(
   }
   if (!options.id || !l.changed) return { code: source, messages: l.messages, ...data }
   const names = [...l.used].sort().map((n) => `${n} as __fq_${n}`)
-  const runtime = JSON.stringify(options.runtime ?? '@fyrqo/i18n')
+  const runtime = scriptJson(options.runtime ?? '@fyrqo/i18n')
   const code = names.length
     ? `${l.result()}\nimport { ${names.join(', ')} } from ${runtime};\n`
     : l.result()

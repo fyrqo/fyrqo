@@ -27,6 +27,7 @@ import {
   responseNames,
   responseRead,
 } from './fetch.ts'
+import { stateTransform } from './state.ts'
 import {
   type StoreMember,
   type StoreShape,
@@ -2245,10 +2246,12 @@ export class Emitter {
       const increment =
         e.operator === '=' && left?.type === 'Identifier' && left.name === target.name
       const v = this.expr(increment ? right.right : right, scope)
-      if (v.includes(`${b.rust}.get(`))
+      if (v.includes(`${b.rust}.get(`)) {
+        if (e.operator === '=') return stateTransform(this, b, right, scope)
         this.fail(e, 'Use a simple increment or an app store for a read-modify-write operation.')
+      }
       if (!increment && e.operator === '=') return `${b.rust}.set(${b.init}, ${v});`
-      const op = ops[increment ? right.operator + '=' : e.operator]
+      const op = ops[increment ? `${right.operator}=` : e.operator]
       if (!op) this.fail(e, `\`${e.operator}\` is not portable on module state.`)
       return `${b.rust}.update(${b.init}, fyrqo::js::${op}, &${v});`
     }

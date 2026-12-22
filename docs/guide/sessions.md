@@ -116,7 +116,9 @@ declare module 'fyrqo/router' {
 ### Keeping sessions on the server
 
 By default the data is in the cookie: nothing to set up, but a cookie holds about 4 KB, and a session lives until it
-times out. `store: 'kv'` keeps the data in [`ctx.kv`](/docs/storage) instead, under `fyrqo:session:<id>`, and the
+times out. With cookie storage, changing an ID or clearing the browser cookie cannot
+revoke a copy held elsewhere. Choose server storage for immediate revocation.
+`store: 'kv'` keeps the data in [`ctx.kv`](/docs/storage) instead, under `fyrqo:session:<id>`, and the
 cookie carries only the encrypted id:
 
 ```ts

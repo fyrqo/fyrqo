@@ -230,6 +230,48 @@
           }
         ]
       }
+    },
+    {
+      "name": "text-only multipart fields",
+      "contentType": "Multipart/Form-Data; boundary=bound",
+      "payload": "--bound\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\nada@example.org\r\n--bound\r\nContent-Disposition: form-data; name=\"age\"\r\n\r\n34\r\n--bound--\r\n",
+      "status": 200,
+      "form": {
+        "ok": true,
+        "age": 34
+      }
+    },
+    {
+      "name": "missing multipart boundary",
+      "contentType": "multipart/form-data",
+      "payload": "--bound\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\nada@example.org\r\n--bound\r\nContent-Disposition: form-data; name=\"age\"\r\n\r\n34\r\n--bound--\r\n",
+      "status": 400,
+      "form": {
+        "values": {},
+        "errors": {},
+        "issues": [
+          {
+            "path": "/body",
+            "message": "Invalid multipart form"
+          }
+        ]
+      }
+    },
+    {
+      "name": "truncated text-only multipart form",
+      "contentType": "multipart/form-data; boundary=bound",
+      "payload": "--bound\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\nada@example.org\r\n--bound\r\nContent-Disposition: form-data; name=\"age\"\r\n\r\n34\r\n-",
+      "status": 400,
+      "form": {
+        "values": {},
+        "errors": {},
+        "issues": [
+          {
+            "path": "/body",
+            "message": "Invalid multipart form"
+          }
+        ]
+      }
     }
   ]
 }

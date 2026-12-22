@@ -696,6 +696,9 @@ impl Ctx {
             return crate::multipart::text_fields(&bytes, &boundary)
                 .ok_or_else(|| crate::error(400, "Invalid multipart form"));
         }
+        if crate::http_rules::media_type(self.header("content-type")) == "multipart/form-data" {
+            return Err(crate::error(400, "Invalid multipart form"));
+        }
         // Not `text()`: a urlencoded body is parsed from its bytes, and keeps a byte-order mark it starts with.
         Ok(crate::url::query_pairs(&String::from_utf8_lossy(&self.bytes().await?)))
     }

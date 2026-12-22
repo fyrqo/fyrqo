@@ -95,7 +95,10 @@ const isFyrqo = (v: unknown): v is Schema<unknown> =>
   v['~standard'].vendor === 'fyrqo'
 
 const isStandard = (v: unknown): v is StandardSchemaV1 =>
-  isObject(v) && isObject(v['~standard']) && typeof v['~standard'].validate === 'function'
+  (isObject(v) || typeof v === 'function') && hasValidator(Reflect.get(v, '~standard'))
+
+const hasValidator = (standard: unknown) =>
+  isObject(standard) && typeof standard.validate === 'function'
 
 /**
  * Standard JSON Schema (https://standardschema.dev): `~standard.jsonSchema.input({ target })`, where the library
@@ -144,10 +147,11 @@ function resolveUncached(source: SchemaSource | object): Resolved {
   }
   if (isStandard(source)) {
     const typeOnly = Reflect.get(source, '~typeOnly') === true
-    const json = typeOnly ? undefined : (standardJson(source) ?? converter?.(source))
+    const standard = typeOnly ? undefined : standardJson(source)
+    const json = typeOnly ? undefined : (standard ?? converter?.(source))
     if (json) checkRules(json)
     const origin: JsonSchemaOrigin =
-      json === undefined ? 'none' : standardJson(source) ? 'standard' : 'converter'
+      json === undefined ? 'none' : standard ? 'standard' : 'converter'
     const library = async (
       value: unknown,
       at: string,

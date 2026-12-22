@@ -328,14 +328,14 @@ async fn built_in_body(
     ctx: &crate::Ctx,
     issues: &mut Vec<Issue>,
 ) -> std::result::Result<(Value, bool, Option<String>), crate::Response> {
-    let ty = ctx.header("content-type").unwrap_or_default().to_string();
-    let form = ty.contains("application/x-www-form-urlencoded") || ty.contains("multipart/form-data");
-    if form {
+    let ty = crate::http_rules::media_type(ctx.header("content-type"));
+    if matches!(ty.as_str(), "application/x-www-form-urlencoded" | "multipart/form-data") {
         return match ctx.form().await {
             Ok(pairs) => {
                 let value = fields::form(s, pairs.into_iter().map(|(k, v)| (k, Value::str(v))), issues);
                 Ok((value, true, None))
             }
+            Err(crate::Error::Http { status: 400, message }) => Ok((Value::Undefined, true, Some(message))),
             Err(e) => over_limit(&e).map_or(Ok((Value::Undefined, true, None)), Err),
         };
     }

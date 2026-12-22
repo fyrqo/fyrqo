@@ -1270,6 +1270,39 @@ test('module counters use a single update', () => {
   expect(code.match(/S_n\.update\(/g)).toHaveLength(2)
 })
 
+test('module transforms snapshot external values before locking their target', () => {
+  const code = emit(`
+    let events=[]
+    let limit=50
+    let counts={ total: 0 }
+    export function loader() {
+      const event={name:"added"}
+      events=[...events,event].slice(-limit)
+      counts={...counts,total:counts.total+1}
+      events=events.concat([event])
+      return {}
+    }`)
+  expect(code.match(/S_events\.transform\(/g)).toHaveLength(2)
+  expect(code).toContain('S_counts.transform(')
+  expect(code).toContain('fyrqo::js::spread_array(')
+  expect(code).toContain('.slice(')
+  expect(code).not.toContain('S_events.get(')
+  expect(code).not.toContain('S_counts.get(')
+  expect(code.indexOf('S_limit.get(')).toBeGreaterThan(-1)
+  expect(code.indexOf('S_limit.get(')).toBeLessThan(code.indexOf('S_events.transform('))
+})
+
+test('module transforms reject user calls and async work under the state lock', () => {
+  fails(
+    'let rows=[]; function combine(rows){return rows} export function loader(){rows=combine(rows);return rows}',
+    /read-modify-write/,
+  )
+  fails(
+    'let rows=[]; async function next(){return 1} export async function loader(){rows=[...rows, await next()];return rows}',
+    /read-modify-write/,
+  )
+})
+
 test('portable rendering shares form values, spread ordering and hydration markers', () => {
   const code = emit(`export default function Form(p){
     return <form><button type="button" {...p} type="submit"/><textarea value={p.bio}/>

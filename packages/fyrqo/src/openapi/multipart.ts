@@ -108,7 +108,7 @@ const boundedHeaders = (n: number) => {
 /** Read just one part at a time. An invalid file stops the upstream stream before any later part is read. */
 export async function multipart(
   request: Request,
-  files: Map<string, Record<string, unknown>>,
+  files: Map<string, Record<string, unknown>> | undefined,
   schema?: Record<string, unknown>,
 ): Promise<{ value: unknown; error?: Issue }> {
   const boundary = parameter(request.headers.get('content-type') ?? '', 'boundary')
@@ -130,10 +130,11 @@ export async function multipart(
         throw new Invalid(bad)
       const name = parameter(disposition, 'filename')
       const type = header(lines, 'content-type')?.toLowerCase() ?? 'text/plain'
-      const rules = files.get(key)
+      const rules = files?.get(key)
       if (rules && (name === undefined || Object.hasOwn(out, key)))
         throw new Invalid('Expected one file', `/body/${key}`)
-      if (!rules && name !== undefined) throw new Invalid('Unexpected file', `/body/${key}`)
+      if (files && !rules && name !== undefined)
+        throw new Invalid('Unexpected file', `/body/${key}`)
       const check = (n: number) => {
         if (name === '' && n === 0) return
         const why = rules && uploadIssue(rules, n, type)
@@ -142,7 +143,8 @@ export async function multipart(
       if (name !== '') check(0)
       const part = await cursor.until(marker, true, check)
       last = part.last
-      if (name === '' && !part.bytes.length) continue
+      // A text-only form ignores file parts on both runtimes.
+      if ((!files && name !== undefined) || (name === '' && !part.bytes.length)) continue
       const value =
         name === undefined ? decoder.decode(part.bytes) : new File([part.bytes], name, { type })
       // Some File constructors append a charset, changing the type the sender declared.

@@ -75,11 +75,7 @@ pub(super) async fn read(
     issues: &mut Vec<Issue>,
 ) -> Result<Option<Value>, crate::Response> {
     let invalid = || Issue { path: "/body".into(), message: "Invalid multipart form".into() };
-    let Some(boundary) = ctx
-        .header("content-type")
-        .and_then(crate::multipart::boundary)
-        .filter(|b| b.bytes().all(|c| (32..=126).contains(&c)))
-    else {
+    let Some(boundary) = ctx.header("content-type").and_then(crate::multipart::boundary) else {
         issues.push(invalid());
         return Ok(None);
     };

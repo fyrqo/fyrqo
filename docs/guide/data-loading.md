@@ -161,6 +161,14 @@ The typed API client reads these handlers' `json()` types by route id: `createCl
 
 ## Helpers
 
+`redirect()` accepts external destinations. For a return URL from a form or query string,
+select a known local path from an allowlist. Passing an unchecked `next` value can send the
+visitor to another origin, including when the value starts with `//`.
+
+Typed forms return a `400` for a missing multipart boundary or a truncated body, including
+when a schema accepts text fields only. If an action reads the native `request.formData()`
+itself, handle parsing errors before processing the fields.
+
 | Helper (`fyrqo/server`) | What it does |
 | --- | --- |
 | `json(data, init?)` | JSON `Response` |

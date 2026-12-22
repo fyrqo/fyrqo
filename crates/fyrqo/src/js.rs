@@ -1637,6 +1637,18 @@ impl State {
             *v = op(&v, rhs);
         }
     }
+    /// Generated value transforms only. The compiler snapshots all external inputs beforehand,
+    /// so no user callback, await or nested state read can occur while holding the lock.
+    #[doc(hidden)]
+    pub fn transform(
+        &self,
+        init: fn() -> Value,
+        apply: impl FnOnce(&Value) -> crate::Result<Value>,
+    ) -> crate::Result<()> {
+        let mut value = self.cell(init).lock().map_err(|_| crate::other("Module state unavailable"))?;
+        *value = apply(&value)?;
+        Ok(())
+    }
     pub fn set(&self, init: fn() -> Value, value: Value) {
         if let Ok(mut v) = self.cell(init).lock() {
             *v = value;
@@ -2007,6 +2019,33 @@ mod tests {
         assert_eq!(json(values(&object)), "[1]");
         assert_eq!(json(entries(&object)), r#"[["a",1]]"#);
         assert_eq!(json(Value::from(1).keys()), "[]");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn module_transforms_keep_concurrent_appends_and_roll_back_errors() {
+        static S: State = State::new();
+        fn init() -> Value {
+            Value::array(Vec::new())
+        }
+        std::thread::scope(|scope| {
+            for i in 0..4 {
+                scope.spawn(move || {
+                    for n in 0..32 {
+                        let item = Value::from(i * 32 + n);
+                        S.transform(init, |current| {
+                            Ok(spread_array(vec![Item::Many(iterable(current)?), Item::One(item)]))
+                        })
+                        .unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(S.get(init).items().len(), 128);
+        assert!(S.transform(init, |_| Err(crate::other("bad"))).is_err());
+        assert_eq!(S.get(init).items().len(), 128);
+        S.transform(init, |current| Ok(current.slice(&Value::from(-50), &Value::Undefined))).unwrap();
+        assert_eq!(S.get(init).items().len(), 50);
     }
 
     #[test]

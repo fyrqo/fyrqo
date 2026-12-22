@@ -159,9 +159,18 @@ export function ssrTag(
     else if (Object.hasOwn(attrs, 'innerText')) text = esc(Reflect.get(attrs, 'innerText'))
     else if (Object.hasOwn(attrs, 'children'))
       text = tag === 'textarea' || tag === 'title' ? esc(attrs.children) : hole(attrs.children)
+    // Compare option labels without hydration markers. Preserve the original HTML for rendering.
     if (
       tag === 'option' &&
-      selection?.has(String(read(attrs.value) ?? text.replace(/<!--[[\]]-->/g, '').trim()))
+      selection?.has(
+        String(
+          read(attrs.value) ??
+            text
+              .split(/<!--[[\]]-->/)
+              .join('')
+              .trim(),
+        ),
+      )
     )
       start += ' selected'
     if (tag === 'style') text = text.replaceAll('</', '<\\/')

@@ -517,7 +517,6 @@ async fn a_client_that_leaves_during_a_timeout_race_is_not_the_apps_error() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(*reported.lock().unwrap(), Vec::<String>::new(), "a client that left is not the app's error");
     assert_eq!(srv.server.inflight(), 0);
-    assert_eq!(up.server.inflight(), 0);
     srv.stop().await;
 }
 

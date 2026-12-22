@@ -30,7 +30,7 @@ pub fn boundary(content_type: &str) -> Option<String> {
         }
         let v = v.trim();
         let v = v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v);
-        (!v.is_empty() && v.len() <= 70).then(|| v.to_string())
+        (!v.is_empty() && v.len() <= 70 && v.bytes().all(|b| (32..=126).contains(&b))).then(|| v.to_string())
     })
 }
 

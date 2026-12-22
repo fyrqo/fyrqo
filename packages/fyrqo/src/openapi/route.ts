@@ -247,9 +247,6 @@ export function invalid(issues: Issue[]): Response {
   return problem(400, { detail: 'The request is invalid.', errors: issues })
 }
 
-const isForm = (type: string): boolean =>
-  type.includes('application/x-www-form-urlencoded') || type.includes('multipart/form-data')
-
 /** A request body as `route()` reads it: its value, whether its fields are text, and what was wrong with it. */
 interface ReadBody {
   value: unknown
@@ -270,12 +267,10 @@ async function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody
       : 'issue' in coded
         ? { value: undefined, strings: false, issue: coded.issue }
         : { value: undefined, strings: false, unsupported: coded.unsupported }
-  const type = request.headers.get('content-type') ?? ''
-  if (type.split(';', 1)[0]?.trim().toLowerCase() === 'multipart/form-data') {
-    const files = uploads(schema.json)
-    if (files) return { ...(await multipart(request, files, schema.json)), strings: true }
-  }
-  if (isForm(type)) {
+  const type = request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+  if (type === 'multipart/form-data')
+    return { ...(await multipart(request, uploads(schema.json), schema.json)), strings: true }
+  if (type === 'application/x-www-form-urlencoded') {
     const form = await request.formData()
     const out: Record<string, unknown> = {}
     const plan = fields(schema.json)

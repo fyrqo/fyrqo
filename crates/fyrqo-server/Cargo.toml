@@ -82,5 +82,5 @@ test = []
 
 [dev-dependencies]
 # The tests run apps that use the built-in plugins.
-fyrqo = { workspace = true, features = ["cors", "rate-limit", "cache", "etag", "security-headers"] }
+fyrqo = { workspace = true, features = ["cors", "rate-limit", "cache", "etag", "security-headers", "idempotency"] }
 rcgen.workspace = true

@@ -28,8 +28,7 @@ const IMPORT =
 const ORDER = /@layer(?=\s)[^;{}]+;/iy
 
 /** Quoted strings and comments, skipped or dropped as one piece wherever the text is scanned. */
-const STRING_OR_COMMENT =
-  /"(?:[^"\\]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\]|\\(?:\r\n|[\s\S]))*'|\/\*[\s\S]*?\*\//y
+const STRING_OR_COMMENT = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\/\*[\s\S]*?\*\//y
 const REMOTE = /^(?:[a-z][\w+.-]*:|\/\/)/i
 
 /** The bundled stylesheet and every file it was made of (a dev server watches them). */
