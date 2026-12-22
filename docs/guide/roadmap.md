@@ -88,16 +88,16 @@ For production deployments, see [named services](/docs/services) and the
 | [0032 Island loading events](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0032-island-lifecycle.md) | Optional loading states on each island with a typed event and a snapshot for late observers | 1 of 1 |
 | [0033 Reusable layout stylesheets](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0033-layout-css.md) | Share layout styles across pages with different CSS while preserving import order | 1 of 1 |
 | [0034 Isolated app configuration, capacity and blue-green releases](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0034-service-deployments.md) | Resolve service settings independently, set per-app resource limits and coordinate blue-green deployments with a built-in proxy and application state transfer | 4 of 4 |
-| [0035 Native realtime transports and channel contracts](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0035-native-realtime.md) | Generate AsyncAPI from selected channel contracts and optionally run a native WebTransport listener or WebRTC media peer on a Rust server | 0 of 3 |
-| [0036 Rust-first HTTP endpoints](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0036-rust-endpoints.md) | Expose Rust-first HTTP endpoints through routing, OpenAPI and the client type generator. | 0 of 1 |
-| [0037 Page delivery and resource controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0037-page-delivery.md) | Adopt static island content and control route URLs, media, navigation and hosting. | 0 of 8 |
-| [0038 Preserve compatible signals and map development errors](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0038-live-signals-and-stacks.md) | Keep compatible local signals through module edits and map browser errors to source lines. | 0 of 2 |
-| [0039 Fyrqo components in Vite on Node](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0039-vite.md) | Compile and hydrate Fyrqo components in Vite on Node. | 0 of 1 |
-| [0040 Negotiated entry paths and country preferences](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0040-locale-entry-paths.md) | Select neutral entry paths, identify the winning detector and optionally save a first country match. | 0 of 1 |
-| [0041 Select public assets and reuse prebuilt social images](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0041-static-assets.md) | Filter public files for each app and serve existing social images without the renderer. | 0 of 2 |
-| [0042 Route-scoped dictionaries and registration costs](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0042-page-reachability.md) | Use page reachability for island dictionaries and custom element diagnostics. | 0 of 2 |
-| [0043 Portable request validation, channel membership and job recovery](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0043-portable-request-and-channel-safety.md) | Authorize room membership, validate portable requests and bound job recovery. | 0 of 1 |
-| [0044 RFC 0044 — Runtime and loading controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0044-runtime-and-loading-controls.md) | Set runtime and network boundaries, trace dependency chains and control shared module hints. | 0 of 2 |
+| [0035 Native realtime transports and channel contracts](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0035-native-realtime.md) | Generate AsyncAPI from selected channel contracts and optionally run a native WebTransport listener or WebRTC media peer on a Rust server | 3 of 3 |
+| [0036 Rust-first HTTP endpoints](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0036-rust-endpoints.md) | Expose Rust-first HTTP endpoints through routing, OpenAPI and the client type generator. | 1 of 1 |
+| [0037 Page delivery and resource controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0037-page-delivery.md) | Adopt static island content and control route URLs, media, navigation and hosting. | 8 of 8 |
+| [0038 Preserve compatible signals and map development errors](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0038-live-signals-and-stacks.md) | Keep compatible local signals through module edits and map browser errors to source lines. | 2 of 2 |
+| [0039 Fyrqo components in Vite on Node](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0039-vite.md) | Compile and hydrate Fyrqo components in Vite on Node. | 1 of 1 |
+| [0040 Negotiated entry paths and country preferences](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0040-locale-entry-paths.md) | Select neutral entry paths, identify the winning detector and optionally save a first country match. | 1 of 1 |
+| [0041 Select public assets and reuse prebuilt social images](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0041-static-assets.md) | Filter public files for each app and serve existing social images without the renderer. | 2 of 2 |
+| [0042 Route-scoped dictionaries and registration costs](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0042-page-reachability.md) | Use page reachability for island dictionaries and custom element diagnostics. | 2 of 2 |
+| [0043 Portable request validation, channel membership and job recovery](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0043-portable-request-and-channel-safety.md) | Authorize room membership, validate portable requests and bound job recovery. | 1 of 1 |
+| [0044 Runtime and loading controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0044-runtime-and-loading-controls.md) | Set runtime and network boundaries, trace dependency chains and control shared module hints. | 2 of 2 |
 
 ### Every feature
 
@@ -304,56 +304,56 @@ For production deployments, see [named services](/docs/services) and the
 
 #### RFC 0035: Native realtime transports and channel contracts
 
-- Terminate WebTransport sessions on a dedicated Rust listener and run the existing channel hooks
-- Negotiate Rust WebRTC peers and exchange data messages and encoded media
-- Generate an AsyncAPI 3 document from selected channel contracts
+- ✅ Terminate WebTransport sessions on a dedicated Rust listener and run the existing channel hooks ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Negotiate Rust WebRTC peers and exchange data messages and encoded media ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Generate an AsyncAPI 3 document from selected channel contracts ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
 
 #### RFC 0036: Rust-first HTTP endpoints
 
-- Declare typed HTTP functions with `#[fyrqo::api]` and validate requests on both runtimes
+- ✅ Declare typed HTTP functions with `#[fyrqo::api]` and validate requests on both runtimes ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
 
 #### RFC 0037: Page delivery and resource controls
 
-- Preserve server-rendered island children during hydration
-- Translate literal page segments in prefix and domain URLs
-- Edit catalogues in development, review queued translation jobs and load localized Markdown
-- Generate local fallback faces with measured font metrics
-- Render Cloudflare Images URLs on both runtimes
-- Build Vercel prerender functions for explicitly public paths
-- Configure the client prefetch page and byte limits
-- Publish raw benchmark measurements with tool versions and baseline revisions
+- ✅ Preserve server-rendered island children during hydration ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Translate literal page segments in prefix and domain URLs ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Edit catalogues in development, review queued translation jobs and load localized Markdown ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Generate local fallback faces with measured font metrics ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Render Cloudflare Images URLs on both runtimes ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Build Vercel prerender functions for explicitly public paths ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Configure the client prefetch page and byte limits ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Publish raw benchmark measurements with tool versions and baseline revisions ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
 
 #### RFC 0038: Preserve compatible signals and map development errors
 
-- Preserve compatible state and avoid duplicate event listeners during development
-- Display mapped browser errors in development
+- ✅ Preserve compatible state and avoid duplicate event listeners during development ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Display mapped browser errors in development ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
 
 #### RFC 0039: Fyrqo components in Vite on Node
 
-- Use the Vite plugin and Node-compatible server and client entries
+- ✅ Use the Vite plugin and Node-compatible server and client entries ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
 
 #### RFC 0040: Negotiated entry paths and country preferences
 
-- Apply opt-in language policy and consent on the server, at the edge and in a packaged static worker
+- ✅ Apply opt-in language policy and consent on the server, at the edge and in a packaged static worker ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
 
 #### RFC 0041: Select public assets and reuse prebuilt social images
 
-- Choose public assets per service and report included and excluded files
-- Validate prebuilt previews and supply missing metadata without overwriting images
+- ✅ Choose public assets per service and report included and excluded files ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Validate prebuilt previews and supply missing metadata without overwriting images ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
 
 #### RFC 0042: Route-scoped dictionaries and registration costs
 
-- Limit browser dictionaries to languages published by pages that reach an island
-- Report registration costs and duplicate eager imports per route
+- ✅ Limit browser dictionaries to languages published by pages that reach an island ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Report registration costs and duplicate eager imports per route ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
 
 #### RFC 0043: Portable request validation, channel membership and job recovery
 
-- Apply portable request validation, explicit channel membership and bounded job recovery
+- ✅ Apply portable request validation, explicit channel membership and bounded job recovery ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
 
-#### RFC 0044: RFC 0044 — Runtime and loading controls
+#### RFC 0044: Runtime and loading controls
 
-- Select Rust compatibility checks, network interfaces, trusted headers and atomic KV counters
-- Report request chains, bound navigation waits and opt in to shared module hints
+- ✅ Select Rust compatibility checks, network interfaces, trusted headers and atomic KV counters ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
+- ✅ Report request chains, bound navigation waits and opt in to shared module hints ([92fe56f](https://github.com/fyrqo/fyrqo/commit/92fe56f2), 2026-12-22)
 
 <!-- tracker:end -->
 

@@ -1,4 +1,4 @@
-# RFC 0044 — Runtime and loading controls
+# RFC 0044: Runtime and loading controls
 
 - Start date: 2026-12-22
 - Status: accepted
