@@ -10,7 +10,8 @@
     "check": "bun run ../packages/fyrqo/bin/fyrqo.ts sync && tsc --noEmit -p tsconfig.json && bun test ./tests"
   },
   "overrides": {
-    "effect": "3.22.1"
+    "effect": "3.22.1",
+    "mysql2": "3.25.0"
   },
   "devDependencies": {
     "@prisma/client": "7.10.1",
