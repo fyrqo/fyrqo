@@ -13,6 +13,7 @@ export interface TypeScriptOptions {
 
 /** Parses JSON with comments and trailing commas (tsconfig files). */
 export function parseJsonc(text: string): unknown {
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
   let out = ''
   let inString = false
   for (let i = 0; i < text.length; i++) {

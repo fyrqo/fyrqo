@@ -31,16 +31,30 @@ export interface TranslationResult {
   usage?: { input: number; output: number }
 }
 
-/** Function provider for an explicit CLI job. The command and HTTPS adapters use the same batch format. */
+/** Function provider for a translation job. The command and HTTPS adapters use the same batch format. */
 export type TranslationProvider = (
   batch: TranslationBatch,
   ctx: { signal: AbortSignal },
 ) => Promise<TranslationResult>
 
-/** Optional staging store for `fyrqo i18n pull`. No automatic runtime translation runs. */
+/** A staging store for `fyrqo i18n pull`. An optional queue lets a background worker claim missing keys. */
 export interface TranslationStore {
   get(locale: string, key: string): Promise<string | string[] | null>
   set(locale: string, key: string, value: string | string[]): Promise<void>
-  /** Message keys waiting for a worker, oldest first. */
+  /** Staged message keys available to `fyrqo i18n pull`. */
   pending(locale: string): Promise<string[]>
+  queue?: {
+    /** Record demand for a known key. This never contacts a provider. */
+    request(locale: string, key: string): Promise<void>
+    /** Eligible keys in demand order. */
+    waiting(locale: string): Promise<string[]>
+    /** Claim all keys or none. */
+    claim(locale: string, keys: string[]): Promise<string | null>
+    /** Commit only if this worker still holds the lease. An empty list releases all keys. */
+    finish(
+      locale: string,
+      lease: string,
+      results: { key: string; value: string | string[] }[],
+    ): Promise<boolean>
+  }
 }

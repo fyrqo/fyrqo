@@ -45,17 +45,45 @@ export default defineConfig({
 
 ## Link preview images
 
-Shared links show a large image only when the page has `og:image`. Turn on `og` and every prerendered page gets one,
-drawn at build time from its own title and description.
+Turn on `og` to add social tags to prerendered pages. Choose existing files or draw cards at build time.
+Pages rendered per request can set their own `og:image` in `head`.
 
-First install what the images are drawn with: satori (layout), resvg (SVG to PNG) and the Inter font. They are
-your app's dev dependencies, not Fyrqo's, and apps without `og` don't need them (`fyrqo add og` runs the same command):
+### Using prebuilt images
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  og: { mode: 'files', site: 'https://example.org', dir: 'previews' },
+})
+```
+
+Put the home image at `public/previews/index.png` and the image for `/help/start` at
+`public/previews/help/start.png`. The default directory is `og`. Use an explicit `og:image`
+in the page head for another path or format. Without one, an existing `twitter:image`
+takes precedence over the conventional file. Include the files in that app's
+[public assets](/docs/services#public-assets). No drawing packages or fonts are required.
+
+The build preserves the image bytes and existing tags. It fills missing Open Graph and
+Twitter tags from the page and reads local raster headers for type and dimensions
+(PNG, JPEG, WebP, GIF and AVIF). This check does not decode the pixels. The build checks
+each local image, including a separate Twitter image. With multiple `og:image` tags,
+provide per-image dimensions and types explicitly. External HTTP(S) images stay external
+and the build never fetches them. Set `og.site` or an absolute canonical link so the build
+can identify same-origin URLs and make generated links absolute.
+
+By default, a missing or invalid local image fails the build with the affected routes and paths.
+Use `og.missing: 'warn'` to list the problems and leave those pages unchanged.
+
+### Drawing images
+
+`og: true` and `og.mode: 'render'` draw cards from each page's title and description. The renderer
+can replace matching output files. Install satori (layout), resvg (SVG to PNG) and the Inter font
+as dev dependencies in your app. `fyrqo add og` runs the same command.
 
 ```bash
 bun add -d satori @resvg/resvg-wasm @fontsource/inter
 ```
 
-Without them, a build with `og` stops with this command. Then turn it on:
+With the renderer installed, configure the card.
 
 ```ts
 // fyrqo.config.ts
@@ -87,7 +115,6 @@ export default function Card(p: { title: string; description: string; site: stri
 
 Its props are `title`, `description`, `path`, `site`, `lang`, `width` and `height`. Every element with more than one
 child needs `display:flex`. Fonts default to Inter 400 and 700; set `og.fonts` to TTF, OTF or WOFF files for others.
-Pages rendered per request (not prerendered) get no generated image; set `og:image` in their `head`.
 
 ## What Fyrqo adds for you
 

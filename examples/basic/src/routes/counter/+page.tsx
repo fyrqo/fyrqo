@@ -11,7 +11,9 @@ export default function CounterPage() {
     <>
       <h1>Counter island</h1>
       <p>The text around it stays static HTML. Only the counter below is hydrated.</p>
-      <Counter start={3} />
+      <Counter start={3}>
+        <small>The server supplies this note.</small>
+      </Counter>
     </>
   )
 }

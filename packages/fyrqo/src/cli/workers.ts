@@ -1,4 +1,11 @@
-import { CACHE_STORE_DRIVER, JOBS_CRON_SECRET_ENV, JOBS_DRIVER, KV_DRIVER } from '#config/defaults'
+import {
+  CACHE_STORE_DRIVER,
+  JOBS_CRON_SECRET_ENV,
+  JOBS_DRIVER,
+  KV_DRIVER,
+  REALTIME_TRANSPORTS,
+  SQLITE_PATH,
+} from '#config/defaults'
 import type { ResolvedConfig } from './config.ts'
 
 /**
@@ -12,9 +19,17 @@ export function perProcessState(
   jobs = 0,
 ): string[] {
   const app = config.app
+  const local = (store: { driver: string; path?: string } | undefined) =>
+    !store ||
+    store.driver === 'memory' ||
+    (store.driver === 'sqlite' &&
+      (!store.path ||
+        store.path === SQLITE_PATH ||
+        store.path.startsWith('file::memory:') ||
+        /[?&]mode=memory(?:&|$)/.test(store.path)))
   const memoryKv =
     !config.rustDrivers?.some((d) => d.store === 'kv') &&
-    (app.data?.kv?.driver ?? KV_DRIVER) === 'memory'
+    local(app.data?.kv ?? { driver: KV_DRIVER })
   const out: string[] = []
   const store = app.cache?.store
   // `undefined`: the app's own store, shared or not as it says.
@@ -24,8 +39,16 @@ export function perProcessState(
   if (memoryKv && (uses('.kv') || app.session?.store === 'kv')) out.push('kv')
   if (memoryKv && (Object.keys(app.rateLimit ?? {}).length > 0 || uses('rateLimit')))
     out.push('rateLimit')
-  if (channels > 0) out.push('channels')
-  if (jobs > 0 && (app.jobs?.driver ?? JOBS_DRIVER) === 'memory') out.push('jobs')
+  if (channels > 0) {
+    out.push('channels')
+    if ((app.realtime?.transports ?? REALTIME_TRANSPORTS).includes('sse')) out.push('sse')
+  }
+  if (
+    jobs > 0 &&
+    ((app.jobs?.driver ?? JOBS_DRIVER) === 'memory' ||
+      (app.jobs?.driver === 'database' && local(app.data?.db)))
+  )
+    out.push('jobs')
   return out
 }
 
@@ -65,9 +88,13 @@ export function serverlessJobsNotes(
     notes.push(
       `[fyrqo] jobs: the memory driver on ${host} keeps a queued job in one instance's memory: a retry or a delayed job is lost when the instance stops. jobs.driver 'database' keeps them${host === 'cloudflare' ? ", and 'cloudflare-queues' uses the Worker's queue" : ''}.`,
     )
-  if (host === 'vercel' || host === 'aws-lambda')
+  if (host === 'vercel')
     notes.push(
-      `[fyrqo] jobs: schedules tick when ${host === 'vercel' ? "Vercel's crons" : 'an EventBridge rule'} call /_fyrqo/jobs/cron, which answers only with ${JOBS_CRON_SECRET_ENV} set (${host === 'vercel' ? 'Vercel sends it' : 'send it as Authorization: Bearer'}).`,
+      `[fyrqo] jobs: the build schedules /_fyrqo/jobs/cron every minute for delayed jobs and retries. Set ${JOBS_CRON_SECRET_ENV} and use a plan that supports that cadence.`,
+    )
+  if (host === 'aws-lambda')
+    notes.push(
+      '[fyrqo] jobs: deploy the generated jobs-schedule.json for scheduled and delayed jobs and retries.',
     )
   return notes
 }

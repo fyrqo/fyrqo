@@ -8,6 +8,11 @@ use std::sync::Mutex;
 use crate::spec::JobRecord;
 use crate::{BoxFuture, MaybeSend, MaybeSync, Result};
 
+/// Driver key shared by TS and Rust, scoped to a job definition.
+pub fn scoped_key(name: &str, key: &str) -> String {
+    format!("{}:{key}", serde_json::Value::String(name.to_owned()))
+}
+
 /// Where jobs wait. Times are milliseconds since the epoch.
 pub trait JobQueue: MaybeSend + MaybeSync {
     /// Adds a job. With a `key`, the id of the waiting or running job with that key when there is one.
@@ -32,6 +37,10 @@ pub trait JobQueue: MaybeSend + MaybeSync {
     fn retry<'a>(&'a self, id: &'a str, now: f64) -> BoxFuture<'a, Result<bool>>;
     /// Takes `key` until `until`: true for the first caller only. One run per schedule tick across instances.
     fn lock<'a>(&'a self, key: &'a str, now: f64, until: f64) -> BoxFuture<'a, Result<bool>>;
+    /// Undo a reservation whose scheduled job failed to persist.
+    fn unlock<'a>(&'a self, _key: &'a str, _until: f64) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 struct Held {
@@ -76,7 +85,7 @@ impl JobQueue for MemoryQueue {
         ready(
             self.with(|s| {
                 if let Some(key) = &job.key
-                    && let Some(id) = s.keys.get(key)
+                    && let Some(id) = s.keys.get(&scoped_key(&job.name,key))
                 {
                     return Ok(id.clone());
                 }
@@ -86,7 +95,7 @@ impl JobQueue for MemoryQueue {
                     )));
                 }
                 if let Some(key) = &job.key {
-                    s.keys.insert(key.clone(), job.id.clone());
+                    s.keys.insert(scoped_key(&job.name,key), job.id.clone());
                 }
                 let id = job.id.clone();
                 s.held.insert(id.clone(), Held { job, until: 0.0 });
@@ -117,7 +126,7 @@ impl JobQueue for MemoryQueue {
             if let Some(h) = s.held.remove(id)
                 && let Some(key) = &h.job.key
             {
-                s.keys.remove(key);
+                s.keys.remove(&scoped_key(&h.job.name, key));
             }
         }))
     }
@@ -140,7 +149,7 @@ impl JobQueue for MemoryQueue {
                 }
                 None => {
                     if let Some(key) = h.job.key.take() {
-                        s.keys.remove(&key);
+                        s.keys.remove(&scoped_key(&h.job.name, &key));
                     }
                     h.job.failed_at = Some(now);
                     s.dead.insert(0, h.job);
@@ -172,6 +181,13 @@ impl JobQueue for MemoryQueue {
             job.failed_at = None;
             s.held.insert(job.id.clone(), Held { job, until: 0.0 });
             true
+        }))
+    }
+    fn unlock<'a>(&'a self, key: &'a str, until: f64) -> BoxFuture<'a, Result<()>> {
+        ready(self.with(|s| {
+            if s.locks.get(key) == Some(&until) {
+                s.locks.remove(key);
+            }
         }))
     }
     fn lock<'a>(&'a self, key: &'a str, now: f64, until: f64) -> BoxFuture<'a, Result<bool>> {

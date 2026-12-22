@@ -74,6 +74,36 @@
     },
     "0034": {
       "adds": "Resolve service settings independently, set per-app resource limits and coordinate blue-green deployments with a built-in proxy and application state transfer"
+    },
+    "0035": {
+      "adds": "Generate AsyncAPI from selected channel contracts and optionally run a native WebTransport listener or WebRTC media peer on a Rust server"
+    },
+    "0036": {
+      "adds": "Expose Rust-first HTTP endpoints through routing, OpenAPI and the client type generator."
+    },
+    "0037": {
+      "adds": "Adopt static island content and control route URLs, media, navigation and hosting."
+    },
+    "0038": {
+      "adds": "Keep compatible local signals through module edits and map browser errors to source lines."
+    },
+    "0039": {
+      "adds": "Compile and hydrate Fyrqo components in Vite on Node."
+    },
+    "0040": {
+      "adds": "Select neutral entry paths, identify the winning detector and optionally save a first country match."
+    },
+    "0041": {
+      "adds": "Filter public files for each app and serve existing social images without the renderer."
+    },
+    "0042": {
+      "adds": "Use page reachability for island dictionaries and custom element diagnostics."
+    },
+    "0043": {
+      "adds": "Authorize room membership, validate portable requests and bound job recovery."
+    },
+    "0044": {
+      "adds": "Set runtime and network boundaries, trace dependency chains and control shared module hints."
     }
   },
   "features": [
@@ -1126,6 +1156,144 @@
       "status": "done",
       "commit": "ae7eb2ee",
       "date": "2026-12-22"
+    },
+    {
+      "rfc": "0035",
+      "id": "native-webtransport",
+      "feature": "Terminate WebTransport sessions on a dedicated Rust listener and run the existing channel hooks",
+      "status": "todo"
+    },
+    {
+      "rfc": "0035",
+      "id": "native-webrtc",
+      "feature": "Negotiate Rust WebRTC peers and exchange data messages and encoded media",
+      "status": "todo"
+    },
+    {
+      "rfc": "0035",
+      "id": "channel-asyncapi",
+      "feature": "Generate an AsyncAPI 3 document from selected channel contracts",
+      "status": "todo"
+    },
+    {
+      "rfc": "0036",
+      "id": "rust-api",
+      "feature": "Declare typed HTTP functions with `#[fyrqo::api]` and validate requests on both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0037",
+      "id": "static-slot",
+      "feature": "Preserve server-rendered island children during hydration",
+      "status": "todo"
+    },
+    {
+      "rfc": "0037",
+      "id": "localized-paths",
+      "feature": "Translate literal page segments in prefix and domain URLs",
+      "status": "todo"
+    },
+    {
+      "rfc": "0037",
+      "id": "translation-tools",
+      "feature": "Edit catalogues in development, review queued translation jobs and load localized Markdown",
+      "status": "todo"
+    },
+    {
+      "rfc": "0037",
+      "id": "fallback-fonts",
+      "feature": "Generate local fallback faces with measured font metrics",
+      "status": "todo"
+    },
+    {
+      "rfc": "0037",
+      "id": "cloudflare-images",
+      "feature": "Render Cloudflare Images URLs on both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0037",
+      "id": "vercel-isr",
+      "feature": "Build Vercel prerender functions for explicitly public paths",
+      "status": "todo"
+    },
+    {
+      "rfc": "0037",
+      "id": "prefetch-bounds",
+      "feature": "Configure the client prefetch page and byte limits",
+      "status": "todo"
+    },
+    {
+      "rfc": "0037",
+      "id": "bench-reports",
+      "feature": "Publish raw benchmark measurements with tool versions and baseline revisions",
+      "status": "todo"
+    },
+    {
+      "rfc": "0038",
+      "id": "dev-hot-signals",
+      "feature": "Preserve compatible state and avoid duplicate event listeners during development",
+      "status": "todo"
+    },
+    {
+      "rfc": "0038",
+      "id": "dev-overlay-stacks",
+      "feature": "Display mapped browser errors in development",
+      "status": "todo"
+    },
+    {
+      "rfc": "0039",
+      "id": "vite",
+      "feature": "Use the Vite plugin and Node-compatible server and client entries",
+      "status": "todo"
+    },
+    {
+      "rfc": "0040",
+      "id": "locale-entrances",
+      "feature": "Apply opt-in language policy and consent on the server, at the edge and in a packaged static worker",
+      "status": "todo"
+    },
+    {
+      "rfc": "0041",
+      "id": "public-assets",
+      "feature": "Choose public assets per service and report included and excluded files",
+      "status": "todo"
+    },
+    {
+      "rfc": "0041",
+      "id": "prebuilt-graphics",
+      "feature": "Validate prebuilt previews and supply missing metadata without overwriting images",
+      "status": "todo"
+    },
+    {
+      "rfc": "0042",
+      "id": "island-dictionaries",
+      "feature": "Limit browser dictionaries to languages published by pages that reach an island",
+      "status": "todo"
+    },
+    {
+      "rfc": "0042",
+      "id": "registration-reports",
+      "feature": "Report registration costs and duplicate eager imports per route",
+      "status": "todo"
+    },
+    {
+      "rfc": "0043",
+      "id": "request-parity",
+      "feature": "Apply portable request validation, explicit channel membership and bounded job recovery",
+      "status": "todo"
+    },
+    {
+      "rfc": "0044",
+      "id": "app-boundaries",
+      "feature": "Select Rust compatibility checks, network interfaces, trusted headers and atomic KV counters",
+      "status": "todo"
+    },
+    {
+      "rfc": "0044",
+      "id": "route-delivery",
+      "feature": "Report request chains, bound navigation waits and opt in to shared module hints",
+      "status": "todo"
     }
   ]
 }

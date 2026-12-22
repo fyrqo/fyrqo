@@ -3,7 +3,7 @@
  * example value (the schema's own examples first, else one made from its types).
  */
 import { record, records } from '#config/guards'
-import { deref } from '#openapi/types'
+import { deref, pointerName } from '#openapi/types'
 import type { Json } from './model.ts'
 import { slug } from './model.ts'
 import { esc, prose } from './text.ts'
@@ -16,7 +16,7 @@ const MAX_DEPTH = 8
 export function refName(s: unknown): string | undefined {
   const ref = record(s)?.$ref
   if (typeof ref !== 'string' || !ref.startsWith(SCHEMAS)) return undefined
-  return decodeURIComponent(ref.slice(SCHEMAS.length)).replaceAll('~1', '/').replaceAll('~0', '~')
+  return pointerName(ref.slice(SCHEMAS.length))
 }
 
 /** The anchor of a named schema. */
@@ -102,6 +102,7 @@ export function rules(s: Json | undefined): string[] {
 
 /** The object a schema describes, `allOf` parts merged, through arrays to their items. */
 function objectOf(doc: Json, schema: unknown, depth: number): Json | undefined {
+  if (depth > 1 && refName(schema)) return
   const s = deref(doc, schema)
   if (!s || depth > MAX_DEPTH) return undefined
   if (types(s).includes('array')) return objectOf(doc, s.items, depth + 1)
@@ -126,7 +127,7 @@ export function tree(doc: Json, schema: unknown, depth = 0, open = true): string
   const required = new Set(Array.isArray(target.required) ? target.required.map(String) : [])
   const rows = Object.entries(props).map(([name, p]) => {
     const inner = deref(doc, p)
-    const child = refName(p) && depth > 0 ? '' : tree(doc, p, depth + 1, false)
+    const child = refName(p) ? '' : tree(doc, p, depth + 1, false)
     const r = rules(inner)
     const head = `<code class="fq-name">${esc(name)}</code> <span class="fq-type">${typeLabel(doc, p)}</span>${required.has(name) ? ' <span class="fq-req">required</span>' : ''}${inner?.deprecated === true ? ' <span class="fq-badge fq-s-deprecated">deprecated</span>' : ''}${r.length ? ` <span class="fq-rules">${esc(r.join(' · '))}</span>` : ''}${prose(inner?.description, 'fq-desc')}`
     return child
@@ -168,6 +169,7 @@ const FORMATS: Record<string, string> = {
 
 /** An example of a schema: its examples, default, const or first enum value, else one made from its type. */
 export function sample(doc: Json, schema: unknown, depth = 0): unknown {
+  if (depth > 1 && refName(schema)) return null
   const s = deref(doc, schema)
   if (!s || depth > MAX_DEPTH) return null
   if (Array.isArray(s.examples) && s.examples.length > 0) return s.examples[0]

@@ -88,6 +88,7 @@ test('island hydrates and reacts, replaying an early click', async () => {
   await page.click('button[aria-label="Increment"]')
   expect((await output.textContent())?.trim()).toBe('5')
   expect(await page.textContent('fyrqo-island p')).toBe('Double: 10')
+  expect(await page.textContent('fyrqo-island small')).toBe('The server supplies this note.')
   expect(errors).toEqual([])
   await page.close()
 })

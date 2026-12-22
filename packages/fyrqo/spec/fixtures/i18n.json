@@ -2,6 +2,120 @@
   "$comment": "Locale resolution, link localization and per-locale static files (RFC 0007 §5-6): the vectors both runtimes are tested against (packages/fyrqo/test/i18n, crates/fyrqo/tests/i18n_spec.rs).",
   "resolve": [
     {
+      "name": "Localized domain routes are neutralized",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {
+          "one.test": "en",
+          "two.test": "es"
+        },
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "domain",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "request": {
+        "url": "https://two.test/ayuda/abc/pagina"
+      },
+      "expect": {
+        "locale": "es",
+        "path": "/help/abc/page",
+        "matched": "url"
+      }
+    },
+    {
+      "name": "Untranslated URL stays routable",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "request": {
+        "url": "https://example.org/es/pricing/6"
+      },
+      "expect": {
+        "locale": "es",
+        "path": "/pricing/6",
+        "matched": "url"
+      }
+    },
+    {
+      "name": "Translate literal route segments and preserve encoded params",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "request": {
+        "url": "https://example.org/es/precios/A%2FB/"
+      },
+      "expect": {
+        "locale": "es",
+        "path": "/pricing/A%2FB/",
+        "matched": "url"
+      }
+    },
+    {
       "name": "prefix-except-source: unprefixed path is the source",
       "options": {
         "source": "en",
@@ -34,7 +148,8 @@
       },
       "expect": {
         "locale": "en",
-        "path": "/pricing"
+        "path": "/pricing",
+        "matched": "url"
       }
     },
     {
@@ -70,7 +185,8 @@
       },
       "expect": {
         "locale": "es",
-        "path": "/pricing"
+        "path": "/pricing",
+        "matched": "url"
       }
     },
     {
@@ -105,7 +221,8 @@
       },
       "expect": {
         "locale": "es",
-        "path": "/"
+        "path": "/",
+        "matched": "url"
       }
     },
     {
@@ -140,7 +257,8 @@
       },
       "expect": {
         "locale": "pt-BR",
-        "path": "/a/b"
+        "path": "/a/b",
+        "matched": "url"
       }
     },
     {
@@ -177,7 +295,8 @@
         "locale": "en",
         "path": "/pricing",
         "redirect": "/pricing?x=1",
-        "status": 308
+        "status": 308,
+        "matched": "url"
       }
     },
     {
@@ -214,7 +333,8 @@
         "locale": "en",
         "path": "//evil.example/x",
         "redirect": "/evil.example/x?y=1",
-        "status": 308
+        "status": 308,
+        "matched": "url"
       }
     },
     {
@@ -253,7 +373,8 @@
         "path": "/",
         "redirect": "/es",
         "status": 302,
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -293,7 +414,8 @@
         "path": "/",
         "redirect": "/ar",
         "status": 302,
-        "vary": ["Cookie"]
+        "vary": ["Cookie"],
+        "matched": "cookie"
       }
     },
     {
@@ -333,7 +455,8 @@
         "path": "/",
         "redirect": "/pt-BR",
         "status": 302,
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -370,7 +493,8 @@
       "expect": {
         "locale": "en",
         "path": "/",
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -408,7 +532,8 @@
       "expect": {
         "locale": "en",
         "path": "/",
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "fallback"
       }
     },
     {
@@ -444,8 +569,23 @@
       "expect": {
         "locale": "en",
         "path": "/",
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "fallback"
       }
+    },
+    {
+      "name": "prefix-except-source: a slug is not a locale prefix",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "request": { "url": "http://localhost/get-started" },
+      "expect": { "locale": "en", "matched": "url", "path": "/get-started" }
     },
     {
       "name": "prefix-except-source: an unknown locale-like prefix is not found",
@@ -480,7 +620,8 @@
       "expect": {
         "locale": "en",
         "path": "/es-xx/pricing",
-        "notFound": true
+        "notFound": true,
+        "matched": "url"
       }
     },
     {
@@ -515,7 +656,8 @@
       },
       "expect": {
         "locale": "en",
-        "path": "/ES/pricing"
+        "path": "/ES/pricing",
+        "matched": "url"
       }
     },
     {
@@ -554,7 +696,8 @@
         "path": "/pricing",
         "redirect": "/es/pricing?a=b",
         "status": 302,
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -592,7 +735,8 @@
         "path": "/pricing",
         "redirect": "/en/pricing",
         "status": 302,
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "fallback"
       }
     },
     {
@@ -627,7 +771,8 @@
       },
       "expect": {
         "locale": "en",
-        "path": "/pricing"
+        "path": "/pricing",
+        "matched": "url"
       }
     },
     {
@@ -667,7 +812,8 @@
         "path": "/",
         "redirect": "/es",
         "status": 302,
-        "vary": ["Accept-Language"]
+        "vary": ["Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -703,7 +849,8 @@
         "path": "/",
         "redirect": "/en",
         "status": 302,
-        "vary": ["Accept-Language"]
+        "vary": ["Accept-Language"],
+        "matched": "fallback"
       }
     },
     {
@@ -744,7 +891,8 @@
       },
       "expect": {
         "locale": "es",
-        "path": "/pricing"
+        "path": "/pricing",
+        "matched": "url"
       }
     },
     {
@@ -784,7 +932,8 @@
       },
       "expect": {
         "locale": "pt-BR",
-        "path": "/"
+        "path": "/",
+        "matched": "url"
       }
     },
     {
@@ -824,7 +973,8 @@
       },
       "expect": {
         "locale": "ar",
-        "path": "/x"
+        "path": "/x",
+        "matched": "url"
       }
     },
     {
@@ -866,7 +1016,8 @@
       "expect": {
         "locale": "ar",
         "path": "/x",
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -902,7 +1053,8 @@
       },
       "expect": {
         "locale": "es",
-        "path": "/pricing"
+        "path": "/pricing",
+        "matched": "url"
       }
     },
     {
@@ -939,7 +1091,8 @@
       "expect": {
         "locale": "ar",
         "path": "/pricing",
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -976,7 +1129,8 @@
       "expect": {
         "locale": "es",
         "path": "/",
-        "vary": ["Cookie"]
+        "vary": ["Cookie"],
+        "matched": "cookie"
       }
     },
     {
@@ -1011,7 +1165,8 @@
       },
       "expect": {
         "locale": "ar",
-        "path": "/"
+        "path": "/",
+        "matched": "url"
       }
     },
     {
@@ -1048,7 +1203,8 @@
       "expect": {
         "locale": "es",
         "path": "/es/x",
-        "vary": ["Cookie"]
+        "vary": ["Cookie"],
+        "matched": "cookie"
       }
     },
     {
@@ -1085,7 +1241,8 @@
       "expect": {
         "locale": "pt-BR",
         "path": "/",
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -1122,7 +1279,8 @@
       "expect": {
         "locale": "ar",
         "path": "/",
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -1159,7 +1317,8 @@
       "expect": {
         "locale": "pt-BR",
         "path": "/",
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -1196,7 +1355,8 @@
       "expect": {
         "locale": "en",
         "path": "/",
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "fallback"
       }
     },
     {
@@ -1234,7 +1394,8 @@
       "expect": {
         "locale": "es",
         "path": "/",
-        "vary": ["Accept-Language"]
+        "vary": ["Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -1271,7 +1432,8 @@
       },
       "expect": {
         "locale": "en",
-        "path": "/"
+        "path": "/",
+        "matched": "fallback"
       }
     },
     {
@@ -1310,7 +1472,8 @@
       "expect": {
         "locale": "en",
         "path": "/",
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "fallback"
       }
     },
     {
@@ -1351,7 +1514,8 @@
         "path": "/",
         "redirect": "/es",
         "status": 302,
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -1389,7 +1553,8 @@
       "expect": {
         "locale": "en",
         "path": "/",
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "fallback"
       }
     },
     {
@@ -1429,7 +1594,8 @@
         "path": "/",
         "redirect": "/es",
         "status": 307,
-        "vary": ["Cookie", "Accept-Language"]
+        "vary": ["Cookie", "Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -1467,7 +1633,8 @@
         "locale": "en",
         "path": "/pricing",
         "redirect": "/pricing",
-        "status": 308
+        "status": 308,
+        "matched": "url"
       }
     },
     {
@@ -1507,7 +1674,8 @@
         "locale": "en",
         "redirect": "/en/items/1?q=x",
         "status": 302,
-        "vary": ["Accept-Language"]
+        "vary": ["Accept-Language"],
+        "matched": "fallback"
       }
     },
     {
@@ -1547,7 +1715,8 @@
         "locale": "en",
         "redirect": "/en/items/1?q=x",
         "status": 302,
-        "vary": ["Accept-Language"]
+        "vary": ["Accept-Language"],
+        "matched": "fallback"
       }
     },
     {
@@ -1588,7 +1757,8 @@
         "locale": "zh-CN",
         "redirect": "/zh-CN/items/1?q=x",
         "status": 302,
-        "vary": ["Accept-Language"]
+        "vary": ["Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -1628,7 +1798,8 @@
         "locale": "zh-CN",
         "redirect": "/zh-CN/items/1?q=x",
         "status": 302,
-        "vary": ["Accept-Language"]
+        "vary": ["Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -1671,7 +1842,8 @@
         "locale": "fil",
         "redirect": "/fil/items/1?q=x",
         "status": 302,
-        "vary": ["Accept-Language"]
+        "vary": ["Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -1714,7 +1886,8 @@
         "locale": "pnb",
         "redirect": "/pnb/items/1?q=x",
         "status": 302,
-        "vary": ["Accept-Language"]
+        "vary": ["Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -1760,7 +1933,8 @@
         "locale": "zh-CN",
         "redirect": "/zh-CN/items/1?q=x",
         "status": 302,
-        "vary": ["Accept-Language"]
+        "vary": ["Accept-Language"],
+        "matched": "header"
       }
     },
     {
@@ -1804,7 +1978,8 @@
         "locale": "pnb",
         "redirect": "/pnb/items/1?q=x",
         "status": 302,
-        "vary": ["*"]
+        "vary": ["*"],
+        "matched": "country"
       }
     },
     {
@@ -1848,7 +2023,8 @@
         "locale": "en",
         "redirect": "/en/items/1?q=x",
         "status": 302,
-        "vary": ["*"]
+        "vary": ["*"],
+        "matched": "fallback"
       }
     },
     {
@@ -1891,11 +2067,453 @@
       "expect": {
         "locale": "zh-CN",
         "path": "/limited",
-        "notFound": true
+        "notFound": true,
+        "matched": "url"
+      }
+    },
+    {
+      "name": "country matches a neutral page",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "fr"
+          }
+        ],
+        "routing": "prefix-except-source",
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "country"],
+        "countries": {
+          "ES": "es",
+          "US": "en"
+        },
+        "cookie": {
+          "name": "language",
+          "maxAge": 3600
+        },
+        "neutralPaths": ["/", "/about", "/help/**"],
+        "persistCountry": true
+      },
+      "request": {
+        "url": "https://example.org/about?ref=demo",
+        "country": "es"
+      },
+      "expect": {
+        "locale": "es",
+        "path": "/about",
+        "matched": "country",
+        "redirect": "/es/about?ref=demo",
+        "status": 302,
+        "vary": ["*"]
+      }
+    },
+    {
+      "name": "saved source beats country",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "fr"
+          }
+        ],
+        "routing": "prefix-except-source",
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "country"],
+        "countries": {
+          "ES": "es",
+          "US": "en"
+        },
+        "cookie": {
+          "name": "language",
+          "maxAge": 3600
+        },
+        "neutralPaths": ["/", "/about", "/help/**"],
+        "persistCountry": true
+      },
+      "request": {
+        "url": "https://example.org/about",
+        "country": "ES",
+        "cookie": "language=en"
+      },
+      "expect": {
+        "locale": "en",
+        "path": "/about",
+        "matched": "cookie",
+        "vary": ["Cookie"]
+      }
+    },
+    {
+      "name": "invalid choice falls through to mapped source",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "fr"
+          }
+        ],
+        "routing": "prefix-except-source",
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "country"],
+        "countries": {
+          "ES": "es",
+          "US": "en"
+        },
+        "cookie": {
+          "name": "language",
+          "maxAge": 3600
+        },
+        "neutralPaths": ["/", "/about", "/help/**"],
+        "persistCountry": true
+      },
+      "request": {
+        "url": "https://example.org/help/topic",
+        "country": "US",
+        "cookie": "language=xx"
+      },
+      "expect": {
+        "locale": "en",
+        "path": "/help/topic",
+        "matched": "country",
+        "vary": ["*"]
+      }
+    },
+    {
+      "name": "excluded path stays explicit",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "fr"
+          }
+        ],
+        "routing": "prefix-except-source",
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "country"],
+        "countries": {
+          "ES": "es",
+          "US": "en"
+        },
+        "cookie": {
+          "name": "language",
+          "maxAge": 3600
+        },
+        "neutralPaths": ["/", "/about", "/help/**"],
+        "persistCountry": true,
+        "unlocalized": ["/help"]
+      },
+      "request": {
+        "url": "https://example.org/help/topic",
+        "country": "ES"
+      },
+      "expect": {
+        "locale": "en",
+        "path": "/help/topic",
+        "matched": "url"
+      }
+    },
+    {
+      "name": "empty neutral list makes the root explicit",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "fr"
+          }
+        ],
+        "routing": "prefix-except-source",
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "country"],
+        "countries": {
+          "ES": "es",
+          "US": "en"
+        },
+        "cookie": {
+          "name": "language",
+          "maxAge": 3600
+        },
+        "neutralPaths": [],
+        "persistCountry": true
+      },
+      "request": {
+        "url": "https://example.org/",
+        "country": "ES"
+      },
+      "expect": {
+        "locale": "en",
+        "path": "/",
+        "matched": "url"
+      }
+    },
+    {
+      "name": "saved choice precedes location on translated slugs",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "fr"
+          }
+        ],
+        "routing": "prefix-except-source",
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "country"],
+        "countries": {
+          "ES": "es",
+          "US": "en"
+        },
+        "cookie": {
+          "name": "language",
+          "maxAge": 3600
+        },
+        "neutralPaths": ["/", "/about", "/help/**"],
+        "persistCountry": true,
+        "pathTranslations": {
+          "fr": {
+            "/about": "/info"
+          }
+        }
+      },
+      "request": {
+        "url": "https://example.org/about",
+        "country": "ES",
+        "cookie": "language=fr"
+      },
+      "expect": {
+        "locale": "fr",
+        "path": "/about",
+        "matched": "cookie",
+        "redirect": "/fr/info",
+        "status": 302,
+        "vary": ["Cookie"]
+      }
+    },
+    {
+      "name": "unpublished country cannot be selected",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "fr"
+          }
+        ],
+        "routing": "prefix-except-source",
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "country"],
+        "countries": {
+          "ES": "es",
+          "US": "en"
+        },
+        "cookie": {
+          "name": "language",
+          "maxAge": 3600
+        },
+        "neutralPaths": ["/", "/about", "/help/**"],
+        "persistCountry": true,
+        "pages": [
+          {
+            "path": "/help/**",
+            "locales": ["en"]
+          }
+        ]
+      },
+      "request": {
+        "url": "https://example.org/help/new",
+        "country": "ES"
+      },
+      "expect": {
+        "locale": "en",
+        "path": "/help/new",
+        "matched": "fallback",
+        "vary": ["*"]
+      }
+    },
+    {
+      "name": "explicit localized page is authoritative",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "fr"
+          }
+        ],
+        "routing": "prefix-except-source",
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "country"],
+        "countries": {
+          "ES": "es",
+          "US": "en"
+        },
+        "cookie": {
+          "name": "language",
+          "maxAge": 3600
+        },
+        "neutralPaths": ["/", "/about", "/help/**"],
+        "persistCountry": true
+      },
+      "request": {
+        "url": "https://example.org/fr/about",
+        "country": "ES"
+      },
+      "expect": {
+        "locale": "fr",
+        "path": "/about",
+        "matched": "url"
       }
     }
   ],
   "links": [
+    {
+      "name": "Same host still translates the path",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {
+          "one.test": "en",
+          "two.test": "es"
+        },
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "domain",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "href": "/pricing/9",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/precios/9"
+    },
+    {
+      "name": "Rest params keep slash and escaping",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "href": "/guide/a/b%20c",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/es/guia/a/b%20c"
+    },
+    {
+      "name": "Omitted optional parameter between translated literals",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "href": "/help/page?a=2#tool",
+      "target": "es",
+      "current": "en",
+      "protocol": "https:",
+      "expect": "/es/ayuda/pagina?a=2#tool"
+    },
     {
       "name": "a reader visits a source-only document",
       "options": {
@@ -2865,6 +3483,46 @@
     }
   ],
   "static": [
+    {
+      "name": "Static filenames use the public slug",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "path": "/pricing/41",
+      "expect": [
+        {
+          "url": "/pricing/41",
+          "file": "pricing/41.html"
+        },
+        {
+          "url": "/es/precios/41",
+          "file": "es/precios/41.html"
+        }
+      ]
+    },
     {
       "name": "pes",
       "options": {

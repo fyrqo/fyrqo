@@ -202,3 +202,8 @@ test('opted-in scripts skip protocol payloads, identifiers, class names and URLs
     ),
   ).toEqual(['Pick a language', 'Choose a name'])
 })
+
+test('keeps arithmetic grouped inside translated concatenations', () => {
+  const { code } = run("const text = 'Page ' + (index + 1)")
+  expect(code).toContain('index + 1')
+})

@@ -133,6 +133,61 @@ test('SSG variants keep shared, delayed, dynamic and inventory-only code distinc
   expect(two?.load.brotli).toBe(3072)
 })
 
+test('request depth follows the shortest initial static paths and only eligible document hints', () => {
+  const loading = new LoadingReport()
+  const direct = new Map([
+    ['/a.js', ['/common.js']],
+    ['/router.js', ['/common.js', '/also.js']],
+    ['/common.js', ['/leaf.js']],
+    ['/leaf.js', ['/a.js']],
+    ['/also.js', ['/common.js']],
+    ['/lazy.js', ['/late.js']],
+  ])
+  const all = new Map(direct)
+  all.set('/common.js', ['/leaf.js', '/dynamic.js'])
+  const names = ['router', 'a', 'common', 'leaf', 'also', 'lazy', 'late', 'dynamic']
+  const sizes = names.map((name) => ({ file: `${name}.js`, bytes: 100, brotli: 45 }))
+  loading.scripts({ direct, all }, sizes)
+  const logs: string[] = []
+  const report = buildReport('files', (line) => logs.push(line), undefined, loading)
+  const html =
+    '<script type="module" src="/router.js"></script>' +
+    '<fyrqo-island data-c="/a.js" data-s="load"></fyrqo-island>' +
+    '<fyrqo-island data-c="/lazy.js" data-s="visible"></fyrqo-island>' +
+    '<link rel="modulepreload" href="/lazy.js">'
+  report.rendered('/one', true, html, false, '/[id]')
+  report.rendered(
+    '/two',
+    true,
+    `${html}<link rel="modulepreload" href="/common.js">`,
+    false,
+    '/[id]',
+  )
+  const first = loading.profiles[0]?.initial
+  const second = loading.profiles[1]?.initial
+  expect(first).toMatchObject({ depth: 3, requestDepth: 3, bytes: 500, brotli: 225 })
+  expect(second).toMatchObject({ depth: 3, requestDepth: 2, bytes: 500, brotli: 225 })
+  expect(second?.files.find((f) => f.file === '/leaf.js')).toMatchObject({
+    from: '/common.js',
+    depth: 3,
+    requestFrom: '/common.js',
+    requestDepth: 2,
+    bytes: 100,
+    brotli: 45,
+  })
+  expect(second?.files.find((f) => f.file === '/common.js')).toMatchObject({
+    depth: 2,
+    requestDepth: 1,
+    from: '/router.js',
+  })
+  expect(second?.files).toHaveLength(5)
+  expect(logs.join('\n')).toContain('request depth 2 (static 3')
+  const budgets = new LoadingReport(false)
+  budgets.scripts({ direct, all }, sizes)
+  buildReport('summary', () => {}, undefined, budgets).rendered('/one', true, html, false, '/[id]')
+  expect(budgets.profiles[0]?.initial).toBeUndefined()
+})
+
 test('the files report uses a page pattern for CSS and omits that estimate for unowned files', () => {
   const loading = new LoadingReport()
   loading.css = {

@@ -81,6 +81,7 @@ export function connectionOf(
  */
 function acceptProxied(http: { emit(event: 'connection', s: Socket): boolean }, timeout: number) {
   return (socket: Socket): void => {
+    socket.on('error', () => socket.destroy())
     let seen = new Uint8Array(0)
     const timer = setTimeout(() => socket.destroy(), timeout)
     const done = (): void => {
@@ -152,9 +153,15 @@ export interface Front {
 
 /** The HTTP (or HTTPS) server for one listen address, or for every PROXY one. */
 export function makeFront(tls: TlsMaterial | undefined, listener: Listener): Front {
+  // Leave other protocols to HTTP, including requests with a body.
+  const upgrades = {
+    shouldUpgradeCallback: (request: { headers: { upgrade?: string | undefined } }) =>
+      request.headers.upgrade?.toLowerCase() === 'websocket',
+  }
   const secure = tls
     ? createSecureServer(
         {
+          ...upgrades,
           allowHTTP1: true,
           cert: tls.cert,
           key: tls.key,
@@ -170,7 +177,7 @@ export function makeFront(tls: TlsMaterial | undefined, listener: Listener): Fro
         listener,
       )
     : undefined
-  const http = secure ?? createHttpServer(listener)
+  const http = secure ?? createHttpServer(upgrades, listener)
   const front: Front = { http, nets: [], sessions: new Set(), sockets: new Set() }
   if (secure) {
     front.secure = secure

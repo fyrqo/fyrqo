@@ -369,3 +369,114 @@ test('a translated page rendered before revalidatePath is not cached after it, i
     }
   }
 })
+
+describe('opt-in neutral pages and country preferences', () => {
+  const o = options('prefix-except-source', {
+    neutralPaths: ['/', '/about'],
+    persistCountry: true,
+    detect: ['url', 'cookie', 'country'],
+    countries: { ES: 'es', US: 'en' },
+  })
+  const run = handler(o)
+  const visit = (path: string, country: string, headers: Record<string, string> = {}) =>
+    run(get('https://site.test' + path, headers), { country })
+
+  test('only a successful first country match writes, including the source', async () => {
+    const first = await visit('/about?ref=demo', 'ES')
+    expect(first.status).toBe(302)
+    expect(first.headers.get('location')).toBe('/es/about?ref=demo')
+    expect(first.headers.getSetCookie()).toEqual([
+      'fyrqo-locale=es; Path=/; Max-Age=60; SameSite=Lax; Secure',
+    ])
+    expect(first.headers.get('cache-control')).toBe('private, no-store')
+    const again = await visit('/', 'US', { cookie: 'fyrqo-locale=es' })
+    expect(again.headers.get('location')).toBe('/es')
+    expect(again.headers.has('set-cookie')).toBe(false)
+    const source = await visit('/about', 'US', { cookie: 'fyrqo-locale=invalid' })
+    expect(source.status).toBe(200)
+    expect(source.headers.get('set-cookie')).toContain('fyrqo-locale=en;')
+    expect(source.headers.get('vary')).toBe('*')
+    expect(source.headers.get('cache-control')).toBe('private, no-store')
+    const saved = await visit('/about', 'ES', { cookie: 'fyrqo-locale=en' })
+    expect(saved.status).toBe(200)
+    expect(saved.headers.has('set-cookie')).toBe(false)
+    expect(saved.headers.get('cache-control')).toBe('private, no-store')
+  })
+
+  test('preserves explicit URLs, does not write on non-visits or over saved choices', async () => {
+    const off = handler({ ...o, cookie: false })
+    const denied = await run(get('/about'), { cf: { country: 'ES' }, allowLocaleCookie: false })
+    expect(denied.status).toBe(302)
+    const countryFirst = handler({ ...o, detect: ['country', 'cookie'] })
+    for (const response of [
+      denied,
+      await off(get('/'), { country: 'ES' }),
+      await visit('/es/about', 'US'),
+      await visit('/api/where', 'ES'),
+      await visit('/missing', 'US'),
+      await visit('/', 'XX'),
+      await run(get('/', { 'cf-ipcountry': 'ES' })),
+      await run(new Request('https://site.test/', { method: 'HEAD' }), { country: 'ES' }),
+      await visit('/about', 'ES', { purpose: 'prefetch' }),
+      await visit('/about', 'ES', { 'sec-purpose': 'prefetch;prerender' }),
+      await visit('/about', 'ES', { 'sec-fetch-dest': 'empty' }),
+      await visit('/about', 'ES', { accept: 'text/html;q=0, application/json' }),
+      await visit('/about', 'ES', { 'user-agent': 'SearchBot' }),
+      await countryFirst(get('/', { cookie: 'fyrqo-locale=ar' }), { country: 'ES' }),
+    ])
+      expect(response.headers.has('set-cookie')).toBe(false)
+  })
+
+  test('the edge host can veto writes and keeps status, body and existing headers intact', async () => {
+    const handle = resolve.localeHandler({ ...o, routes: ['/', '/about'] })
+    const next = () =>
+      new Response('ok', { headers: { 'content-type': 'text/html', 'set-cookie': 'other=1' } })
+    const result = await handle(get('/about'), next, { country: 'US' })
+    expect(await result.text()).toBe('ok')
+    expect(result.headers.getSetCookie()).toEqual([
+      'other=1',
+      'fyrqo-locale=en; Path=/; Max-Age=60; SameSite=Lax',
+    ])
+    const declined = await handle(get('/about'), next, { country: 'US', allowLocaleCookie: false })
+    expect(declined.headers.getSetCookie()).toEqual(['other=1'])
+    for (const response of [
+      new Response('failed', { status: 500 }),
+      Response.json({}),
+      new Response(null),
+      new Response(null, { status: 304 }),
+    ]) {
+      const actual = await handle(get('/'), () => response, { country: 'US' })
+      expect(actual.status).toBe(response.status)
+      expect(actual.headers.has('set-cookie')).toBe(false)
+    }
+    const manual = await handle(
+      get('/'),
+      () =>
+        new Response(null, {
+          headers: { 'content-type': 'text/html', 'set-cookie': 'fyrqo-locale=ar' },
+        }),
+      { country: 'US' },
+    )
+    expect(manual.headers.getSetCookie()).toEqual(['fyrqo-locale=ar'])
+    for (const accept of ['application/json', 'text/html;q=0, */*', 'application/json,*/*;q=0.5']) {
+      const nonPage = await handle(get('/about', { accept }), next, { country: 'ES' })
+      expect(nonPage.status).toBe(200)
+      expect(nonPage.headers.getSetCookie()).toEqual(['other=1'])
+    }
+    expect((await handle(get('/api/where'), next, { country: 'ES' })).status).toBe(200)
+  })
+})
+
+test('localized and encoded paths share route rules, header rules and rate counters', async () => {
+  const h = handler(undefined, {
+    options: {
+      i18n: options('prefix-except-source'),
+      rateLimit: { '/about': { limit: 1, window: 60, key: 'global' } },
+      headers: [{ path: '/about', set: { 'x-level': 'common' } }],
+    },
+  })
+  const first = await h(get('/es/ab%6fut'))
+  expect(first.status).toBe(200)
+  expect(first.headers.get('x-level')).toBe('common')
+  expect((await h(get('/about'))).status).toBe(429)
+})

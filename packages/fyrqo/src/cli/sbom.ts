@@ -133,16 +133,19 @@ export interface Manifest {
 }
 
 /** The package.json in `dir`, if it names a package. */
-export function readManifest(dir: string): Manifest | undefined {
+export function readManifest(dir: string, root = false): Manifest | undefined {
   const file = join(dir, 'package.json')
   if (!existsSync(file)) return undefined
   const json: unknown = JSON.parse(readFileSync(file, 'utf8'))
-  if (!isRecord(json) || typeof json.name !== 'string' || typeof json.version !== 'string')
+  if (
+    !isRecord(json) ||
+    (!root && (typeof json.name !== 'string' || typeof json.version !== 'string'))
+  )
     return undefined
   const keys = (field: string): string[] => Object.keys(record(json[field]) ?? {})
   return {
-    name: json.name,
-    version: json.version,
+    name: typeof json.name === 'string' ? json.name : basename(dir),
+    version: typeof json.version === 'string' ? json.version : '0.0.0',
     ...(typeof json.license === 'string' ? { license: json.license } : {}),
     // Peers and optional ones are listed when installed; a missing one is skipped by the walk.
     dependencies: [
@@ -195,7 +198,7 @@ export function npmGraph(
   options: { dev?: boolean; integrity?: Map<string, string> } = {},
 ): Graph {
   const g = emptyGraph()
-  const subject = readManifest(dir)
+  const subject = readManifest(dir, true)
   if (!subject) return g
   const integrity = options.integrity ?? findLockIntegrity(dir)
   const seen = new Map<string, string>()
@@ -491,7 +494,7 @@ export interface AppSbomInput {
  * from. Returns the packages in the browser build.
  */
 export function writeAppSbom(input: AppSbomInput): string[] {
-  const app = readManifest(input.root)
+  const app = readManifest(input.root, true)
   const name = app?.name ?? basename(input.root)
   const version = app?.version ?? '0.0.0'
   const subject: Component = {

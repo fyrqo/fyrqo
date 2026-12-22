@@ -152,8 +152,18 @@ export function* contentMessages(
       !within(config.root, resolve(config.root, rule.include))
     )
       throw new Error('[fyrqo] i18n.content needs a project-relative include glob and fields')
+    const local = rule.include.includes('{locale}')
+    const pattern = local ? rule.include.replaceAll('{locale}', '*') : rule.include
+    const localeIndex = rule.include.split('/').indexOf('{locale}')
+    if (
+      local &&
+      (localeIndex === -1 ||
+        !/^(?:[^*?{}[\]]+\/)?\{locale\}\/.+$/.test(rule.include) ||
+        rule.include.split('{locale}').length !== 2)
+    )
+      throw new Error('[fyrqo] i18n.content needs one {locale} directory under a fixed parent')
     const files = [
-      ...new Bun.Glob(rule.include).scanSync({
+      ...new Bun.Glob(pattern).scanSync({
         cwd: config.root,
         onlyFiles: true,
         followSymlinks: false,
@@ -163,6 +173,8 @@ export function* contentMessages(
     for (const path of files) {
       const absolute = join(config.root, path)
       const file = relative(config.root, absolute).split('\\').join('/')
+      const folder = local ? file.split('/')[localeIndex] : undefined
+      if (local && (!folder || !i18n.locales.includes(folder))) continue
       if (
         /(^|\/)(node_modules|\.git|\.env[^/]*)(\/|$)/.test(file) ||
         within(i18n.dir, absolute) ||
@@ -171,7 +183,7 @@ export function* contentMessages(
         continue
       try {
         const source = readFileSync(absolute, 'utf8')
-        const lang = language(file)
+        const lang = folder ?? language(file)
         let seen = false
         for (const f of document(file, rule, source)) {
           if (!rule.fields.includes(f.field)) continue

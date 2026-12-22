@@ -5,9 +5,40 @@
 
 import { escapeHtml } from '#config/text'
 import type { I18nOptions } from '#spec'
-import { linkOptions, localePage, publishedLocales, splitPrefix } from './resolve.ts'
+import {
+  type LocaleManifest,
+  linkOptions,
+  localePage,
+  publishedLocales,
+  routeSpelling,
+  splitPrefix,
+} from './resolve.ts'
 
 export { type StaticPage, staticPages } from './resolve.ts'
+
+/** Keep catalog contents and inline scripts out of deployment manifests and edge bundles. */
+export function localeManifest(options: I18nOptions, routes: readonly string[]): LocaleManifest {
+  const { catalogs: _, script: __, head: ___, ...policy } = options
+  return { ...policy, routes }
+}
+
+/** The same Worker source for the optional standalone entry and a static adapter bundle. */
+export function workerSource(manifest: LocaleManifest, runtime: string): string {
+  return `import { localeHandler } from ${JSON.stringify(runtime)}
+const handle = localeHandler(${JSON.stringify(manifest)})
+type Host = {
+  ASSETS: { fetch(request: Request): Promise<Response> }
+  allowLocaleCookie?: (request: Request) => boolean
+}
+export default {
+  fetch(request: Request & { cf?: { country?: string } }, env: Host) {
+    return handle(request, (input) => env.ASSETS.fetch(input), {
+      country: request.cf?.country, allowLocaleCookie: env.allowLocaleCookie?.(request),
+    })
+  },
+}
+`
+}
 
 /** The page a build writes at `/` with `prefix` routing: its file, its content, and its name in a clash report. */
 export interface PrefixRoot {
@@ -53,7 +84,9 @@ export function sitemap(
     ...new Set(
       paths.map((p) => {
         const path = p.split('?')[0] ?? '/'
-        return i18n.routing.startsWith('prefix') ? splitPrefix(links, path)[1] : path
+        if (!i18n.routing.startsWith('prefix')) return path
+        const [code, raw] = splitPrefix(links, path)
+        return code ? routeSpelling(i18n, raw, code, true) : raw
       }),
     ),
   ].sort()

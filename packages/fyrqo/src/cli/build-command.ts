@@ -59,12 +59,19 @@ async function compile(
   // A previous report must not describe a later summary, route-only or failed build.
   rmSync(join(config.workDir, 'loading.json'), { force: true })
   progress('checking routes and runtime compatibility')
-  // \`portable: true\` (the default): the app must stay translatable to the Rust runtime.
+  // \`portable: true\` or a Rust build: the app must stay translatable to the Rust runtime.
   const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null
   if (problem) throw new Error(problem)
-  const loading = mode === 'files' || config.budgets.routes ? new LoadingReport() : undefined
+  const loading =
+    mode === 'files' || config.budgets.routes ? new LoadingReport(mode === 'files') : undefined
   const result = await build(config, { progress, ...(loading ? { loading } : {}) })
   return { result, loading }
+}
+
+function publicPages(routes: RouteDef[]): string[] {
+  return routes
+    .filter((r) => r.page && !r.page.action && !r.endpoint && !r.pattern.includes('['))
+    .map((r) => r.pattern)
 }
 
 /** Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. */
@@ -150,6 +157,7 @@ export async function buildApp(
     assetsPrefix: config.assetsPrefix,
     ...(config.app.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
     serverEntry: result.serverEntry,
+    pagePaths: publicPages(routes),
     prerendered,
     headers: result.fileHeaders,
     immutable: {

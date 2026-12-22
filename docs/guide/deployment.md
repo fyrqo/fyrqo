@@ -83,6 +83,24 @@ Workers with static assets is the default target, on either runtime. You keep yo
 
 Writes the [Build Output API v3](https://vercel.com/docs/build-output-api/v3) to `.vercel/output`. Rendering runs as an Edge Function, and static files come from Vercel's CDN with the same response headers: `security`, `headers` and `server.static` become routes in `config.json`. A Vercel route can set a header and can't take one away, so a `null` in `headers` is written into the routes before it: the rule that sets the header leaves out the paths where a later rule removes it, and a static file ends up with the headers the function's responses have. One removal can't be written that way: of a header Vercel adds to static files itself (`Cache-Control`, `ETag`, `Last-Modified`, `Accept-Ranges`, `Age`, `Content-Disposition`, `Access-Control-Allow-Origin`), on a path that has a static file or a prerendered page. The build stops and names the rule and the files; set the header to the value you want there, or narrow the rule to URLs the function answers. Choose regions with `vercelAdapter({ regions: ['fra1'] })`. The schedules of [jobs](/docs/jobs#serverless-hosts) become Vercel crons calling `/_fyrqo/jobs/cron` (set `CRON_SECRET`). With `images.loader: 'vercel'`, it also configures Vercel's image optimization for [`<Image>`](/docs/images) with a string `src`: the widths and quality Fyrqo asks for, and `images.remote` as `remotePatterns`.
 
+### Vercel incremental static regeneration
+
+For public pages with no per-visitor content, choose fixed paths and their regeneration intervals in seconds.
+
+```ts
+vercelAdapter({
+  isr: { origin: 'https://www.example.org', pages: { '/': 300, '/news': 60 } },
+})
+```
+
+This writes [Vercel prerender functions](https://vercel.com/docs/build-output-api/primitives#prerender-functions)
+for these paths. They use the Node launcher, a canonical HTTPS origin, and a cache key independent
+of cookies and query strings. The first request fills the cache. Other routes keep the Edge handler. Set `isr.runtime` to a supported Vercel Node runtime to override `nodejs22.x`.
+Use simple segment names containing letters, digits, hyphens or underscores. The build rejects
+dynamic routes, actions, endpoints, prerendered files and the reserved paths `/index` and `/render`.
+A regeneration refuses to publish private responses, non-HTML, cookies and non-200 responses.
+Keep authenticated or personalized pages on the regular handler.
+
 ## Netlify
 
 Writes a Netlify Functions v2 function and prints the `publish` directory to put in `netlify.toml`. The schedules of [jobs](/docs/jobs) become scheduled functions. With `images.loader: 'netlify'`, string sources of [`<Image>`](/docs/images) go through the Netlify Image CDN; it prints the `[images] remote_images` for `images.remote` too.
@@ -119,6 +137,10 @@ TypeScript worker); threads on Rust don't. Bun spreads a shared port over proces
 on more threads on Linux only: elsewhere `'auto'` is 1, and a larger number prints why and runs 1. `fyrqo preview`
 on the TypeScript runtime runs one; port `0` (a free port) runs one.
 
+**SSE channels** require each POST to reach the worker holding the stream. A built TypeScript
+server with SSE channels uses one process on `'auto'`. Explicit counts still apply. For multiple
+workers use [WebSocket-only channels or sticky upstreams](/docs/realtime).
+
 **The reserve.** Once a second (`server.reserveInterval`) the server measures the CPU its process used. While that is above `1 - reserve`
 (90%), a new request waits in the queue; running ones go on, and the queue moves as they finish. Health, readiness,
 metrics and profile endpoints answer at once, so an orchestrator still sees a live server. Below the limit nothing
@@ -131,9 +153,25 @@ something else: the app's `init` failed.
 
 **What each TypeScript worker keeps alone.** The in-memory response cache (`revalidate`), `ctx.kv`'s memory driver, rate limit counts
 and realtime channels live in one process each. With more than one worker the server says which of them the app uses
-when it starts, and starts: share them with a shared driver (`data.kv: { driver: 'sqlite' }`, a `cache({ store })`), or
+when it starts, and starts: share them with a shared driver (`data.kv: { driver: 'sqlite', path: 'state.db' }`, a `cache({ store })`), or
 set `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
 do nothing there, and the build says so when one is set.
+
+For shared SQLite state point each process at the same writable local file. The default
+`:memory:` database stays private. File-backed connections enable WAL and wait up to five
+seconds on a busy database. Keep writable space for the WAL and shared-memory files.
+
+The managed adapters pass the visitor address from the Lambda v2 HTTP event, Netlify context
+or Vercel’s forwarded visitor header. A missing address makes IP limits share a bucket and
+triggers a warning. Lambda strips a matching named stage prefix from API Gateway’s raw path.
+
+### Forwarded request headers
+
+Keep `server.trustProxy` off on a directly reachable host. Behind a trusted proxy that overwrites
+client input, restrict access to that proxy and set the trusted hop count. By default the server
+uses only `X-Forwarded-*`. Select `server.forwardedHeaders: 'forwarded'` when the proxy writes
+RFC 7239 `Forwarded`. Both runtimes ignore the other family. The TCP PROXY protocol has its
+own listener setting.
 
 ### Where it listens
 
@@ -236,6 +274,11 @@ HTTP/1.1, whichever the client asks for (ALPN), on the one port; WebSockets and 
 Use `tls: { cert, key, http3: true }` to enable HTTP/3 on Rust or Bun. Allow both TCP and
 UDP on the configured port. The built-in blue-green TCP proxy cannot forward UDP. Keep HTTP/3
 off behind it unless your ingress terminates QUIC separately.
+
+During graceful shutdown the Rust server stops accepting QUIC connections and sends HTTP/3
+`GOAWAY`. In-flight responses can finish under the same `server.shutdown.timeout` deadline as
+TCP traffic. A client still receiving data should close the connection once it finishes reading.
+The server cancels any requests that remain when the deadline expires.
 
 Bun's experimental HTTP/3 listener also accepts HTTP/2 and HTTP/1.1 on TCP. Bun sets the
 advertisement lifetime itself. Use Rust to customize `altSvcMaxAge`. Fyrqo uses a single Bun

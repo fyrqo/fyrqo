@@ -78,7 +78,7 @@ pub async fn serve_static(
         return None;
     }
     let mut pathname = fyrqo::router::decode_uri_component(path).ok()?;
-    if pathname.contains('\0') || pathname.contains('\\') {
+    if pathname.contains("//") || pathname.contains('\0') || pathname.contains('\\') {
         return None;
     }
     // `app.trailingSlash`: a slash the app redirects goes to it; `always` and `ignore` find `/about/`'s page by
@@ -118,7 +118,9 @@ pub async fn serve_static(
             return None;
         }
         // A prerendered page is a route: one the deployment's lists leave out is not served (the app answers 404).
-        if candidate.ends_with(".html") && !served(&page_path(&candidate, index.as_deref())) {
+        let policy_path =
+            if candidate.ends_with(".html") { Some(page_path(&candidate, index.as_deref())) } else { None };
+        if policy_path.as_deref().is_some_and(|path| !served(path)) {
             return None;
         }
         let full = root.join(rel);
@@ -142,7 +144,10 @@ pub async fn serve_static(
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
-        return Some(respond(method, &full, meta.len(), mtime, &pathname, headers, options).await);
+        return Some(
+            respond(method, &full, meta.len(), mtime, policy_path.as_deref().unwrap_or(&pathname), headers, options)
+                .await,
+        );
     }
     None
 }

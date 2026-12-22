@@ -7,12 +7,15 @@ use futures_util::StreamExt;
 use fyrqo::Body;
 use fyrqo::defaults as d;
 use hyper::body::Incoming;
+use hyper::rt::Timer;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use tokio::task::JoinSet;
 
 /// A running server.
 pub struct Running {
@@ -127,13 +130,15 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     });
     let server = Arc::new(Server::new(app, options));
     if let Some(every) = server.telemetry_interval() {
-        let srv = server.clone();
+        let srv = Arc::downgrade(&server);
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(every);
+            let mut tick = tokio::time::interval(every.max(Duration::from_millis(1)));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             tick.tick().await;
             loop {
                 tick.tick().await;
-                srv.flush_telemetry().await;
+                let Some(server) = srv.upgrade() else { break };
+                server.flush_telemetry().await;
             }
         });
     }
@@ -163,13 +168,14 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let (quit_tx, quit_rx) = tokio::sync::watch::channel(false);
     let mut endpoints = Vec::new();
+    let mut quic = JoinSet::new();
     let secure = match tls {
         Some(t) => Some(secure(&t, &list, &server)?),
         None => None,
     };
     for b in &bound {
         let alt_svc = match (&secure, b.local_addr()) {
-            (Some(sec), Some(addr)) => sec.http3(addr, &server, limits.request_timeout, quit_rx.clone())?,
+            (Some(sec), Some(addr)) => sec.http3(addr, &server, limits.request_timeout, quit_rx.clone(), &mut quic)?,
             _ => None,
         };
         endpoints.push(Endpoint { secure: secure.clone(), alt_svc, admin: false });
@@ -186,9 +192,9 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     // `onStart` (RFC 0031 §5) once every listener is open (the listen addresses, HTTP/3, the admin port): made before
     // they accept, so a request that comes meanwhile waits for this one start, and readiness says `starting`.
     let starting = server.on_start();
-    let shared = Arc::new(Shared { srv: server.clone(), builder: builder(limits), limits, proxied });
+    let shared = Arc::new(Shared { srv: server.clone(), limits, proxied });
     let listeners = bound.into_iter().zip(endpoints).collect();
-    let done = tokio::spawn(accept_loop(listeners, shared, signals, stop_rx, (quit_tx, quit_rx), jobs.clone()));
+    let done = tokio::spawn(accept_loop(listeners, shared, signals, stop_rx, (quit_tx, quit_rx), jobs.clone(), quic));
     if let Err(e) = starting.await {
         // A failed start closes the listeners again: nothing stays running.
         let _ = stop_tx.send(true);
@@ -257,7 +263,6 @@ impl Limits {
 /// What every listener shares.
 struct Shared {
     srv: Arc<Server>,
-    builder: Arc<Builder<TokioExecutor>>,
     limits: Limits,
     /// `server.proxyProtocol`: every connection to a public address starts with a PROXY header.
     proxied: bool,
@@ -272,15 +277,41 @@ struct Endpoint {
     admin: bool,
 }
 
-fn builder(limits: Limits) -> Arc<Builder<TokioExecutor>> {
+// Hyper creates a new sleep for each HTTP/1 header block. A timer belongs to one connection,
+// so another client never inherits the shorter deadline of an already-used socket.
+#[derive(Debug)]
+struct HeaderTimer {
+    reused: AtomicBool,
+    keep_alive: Duration,
+}
+
+impl Timer for HeaderTimer {
+    fn sleep(&self, duration: Duration) -> std::pin::Pin<Box<dyn hyper::rt::Sleep>> {
+        TokioTimer::new().sleep(duration)
+    }
+    fn sleep_until(&self, deadline: std::time::Instant) -> std::pin::Pin<Box<dyn hyper::rt::Sleep>> {
+        let until = if self.reused.swap(true, Ordering::Relaxed) {
+            let now = std::time::Instant::now();
+            now + self.keep_alive.min(deadline.saturating_duration_since(now))
+        } else {
+            deadline
+        };
+        TokioTimer::new().sleep_until(until)
+    }
+}
+
+fn builder(limits: Limits) -> Builder<TokioExecutor> {
     let mut builder = Builder::new(TokioExecutor::new());
     builder
         .http1()
+        .timer(HeaderTimer { reused: AtomicBool::new(false), keep_alive: limits.keep_alive })
+        .header_read_timeout(limits.headers_timeout)
+        .keep_alive(!limits.keep_alive.is_zero());
+    builder
+        .http2()
         .timer(TokioTimer::new())
-        .header_read_timeout(limits.headers_timeout.min(limits.keep_alive.max(limits.headers_timeout)))
-        .keep_alive(true);
-    builder.http2().timer(TokioTimer::new()).keep_alive_interval(Some(limits.keep_alive));
-    Arc::new(builder)
+        .keep_alive_interval((!limits.keep_alive.is_zero()).then_some(limits.keep_alive));
+    builder
 }
 
 /// What HTTPS adds to the TCP side: the handshake, and mutual TLS's verifier.
@@ -307,12 +338,13 @@ impl Secure {
         server: &Arc<Server>,
         request_timeout: Duration,
         stop: tokio::sync::watch::Receiver<bool>,
+        tasks: &mut JoinSet<()>,
     ) -> std::io::Result<Option<http::HeaderValue>> {
         if !self.http3 {
             return Ok(None);
         }
         let endpoint = crate::h3::endpoint(addr, (*self.config).clone()).map_err(std::io::Error::other)?;
-        tokio::spawn(crate::h3::serve(endpoint, server.clone(), request_timeout, stop, self.client.clone()));
+        tasks.spawn(crate::h3::serve(endpoint, server.clone(), request_timeout, stop, self.client.clone()));
         Ok(Some(crate::tls::alt_svc(addr.port(), &self.tls)))
     }
 }
@@ -325,6 +357,7 @@ impl Secure {
         _server: &Arc<Server>,
         _request_timeout: Duration,
         _stop: tokio::sync::watch::Receiver<bool>,
+        _tasks: &mut JoinSet<()>,
     ) -> std::io::Result<Option<http::HeaderValue>> {
         match *self {}
     }
@@ -390,6 +423,7 @@ async fn accept_loop(
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
     (quit_tx, quit_rx): (tokio::sync::watch::Sender<bool>, tokio::sync::watch::Receiver<bool>),
     jobs: Arc<crate::jobs::Jobs>,
+    mut quic: JoinSet<()>,
 ) {
     let graceful = Arc::new(hyper_util::server::graceful::GracefulShutdown::new());
     let accepting: Vec<_> = listeners
@@ -419,10 +453,15 @@ async fn accept_loop(
     if tokio::time::timeout_at(deadline, srv.on_stop()).await.is_err() {
         eprintln!("[fyrqo] shutdown timeout: onStop did not finish in time");
     }
-    let finished = tokio::time::timeout_at(deadline, async {
+    let tcp = async {
         if let Ok(g) = Arc::try_unwrap(graceful) {
             g.shutdown().await;
         }
+    };
+    // A response can still have a streaming body after the handler has returned. Keep both
+    // transports alive until they drain. Dropping the QUIC task set cancels any stragglers.
+    let finished = tokio::time::timeout_at(deadline, async {
+        tokio::join!(tcp, async { while quic.join_next().await.is_some() {} });
     })
     .await;
     if idle.is_err() || finished.is_err() {
@@ -441,7 +480,12 @@ async fn accept_on(
     loop {
         tokio::select! {
             accepted = bound.accept() => {
-                let Ok((stream, peer)) = accepted else { continue };
+                let Ok((stream, peer)) = accepted else {
+                    tokio::select! {
+                        () = tokio::time::sleep(Duration::from_millis(d::ACCEPT_RETRY_MS)) => continue,
+                        _ = quit.changed() => break,
+                    }
+                };
                 let watcher = graceful.watcher();
                 tokio::spawn(connection(stream, peer, endpoint.clone(), shared.clone(), watcher));
             }
@@ -472,6 +516,7 @@ async fn connection(
     }
     let srv = shared.srv.clone();
     let request_timeout = shared.limits.request_timeout;
+    let builder = builder(shared.limits);
     match &endpoint.secure {
         #[cfg(feature = "tls")]
         Some(t) => {
@@ -483,14 +528,14 @@ async fn connection(
                 conn.peer = crate::tls::peer(stream.get_ref().1, verifier).map(Arc::new);
             }
             let service = service(srv, conn, request_timeout, Some(endpoint.alt_svc.clone()));
-            let served = shared.builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
+            let served = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
             let _ = watcher.watch(served.into_owned()).await;
         }
         #[cfg(not(feature = "tls"))]
         Some(t) => match **t {},
         None => {
             let service = service(srv, conn, request_timeout, None);
-            let served = shared.builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
+            let served = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
             let _ = watcher.watch(served.into_owned()).await;
         }
     }
@@ -521,7 +566,28 @@ fn service(
                 parts.uri = https_uri(&parts);
             }
             let request = http::Request::from_parts(parts, incoming_body(body, request_timeout));
-            let mut response = srv.fetch_on(request, conn).await;
+            let mut response = if !request.method().is_safe() && request.headers().contains_key("idempotency-key") {
+                // Losing this stream must not cancel a half-completed mutation. The task participates in
+                // graceful shutdown and retains the normal request deadline. HTTP/3 already owns each request.
+                let owner = srv.clone();
+                let done = srv
+                    .tasks
+                    .spawn(async move { tokio::time::timeout(request_timeout, owner.fetch_on(request, conn)).await });
+                match done.await {
+                    Ok(Ok(response)) => response,
+                    failed => {
+                        let mut response = http::Response::new(Body::Empty);
+                        *response.status_mut() = if failed.is_err() {
+                            http::StatusCode::INTERNAL_SERVER_ERROR
+                        } else {
+                            http::StatusCode::GATEWAY_TIMEOUT
+                        };
+                        response
+                    }
+                }
+            } else {
+                srv.fetch_on(request, conn).await
+            };
             if let Some(Some(alt)) = &secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }

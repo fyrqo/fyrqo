@@ -75,8 +75,8 @@ function unfilter(
   return out
 }
 
-/** Decodes a PNG (every color type and bit depth, interlaced or not) to 8-bit RGBA. */
-export function decodePng(bytes: Uint8Array): Image {
+/** Parse the image header, optional palette and transparency, and compressed chunks without copying their views. */
+function pngChunks(bytes: Uint8Array) {
   if (!SIGNATURE.every((b, i) => bytes[i] === b)) throw new Error('not a PNG file')
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let at = 8
@@ -107,6 +107,12 @@ export function decodePng(bytes: Uint8Array): Image {
   if (width === 0 || height === 0) throw new Error('PNG: no image header')
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[color]
   if (channels === undefined) throw new Error(`PNG: unknown color type ${color}`)
+  return { width, height, depth, color, interlace, palette, trns, idat, channels }
+}
+
+/** Decodes a PNG (every color type and bit depth, interlaced or not) to 8-bit RGBA. */
+export function decodePng(bytes: Uint8Array): Image {
+  const { width, height, depth, color, interlace, palette, trns, idat, channels } = pngChunks(bytes)
   const bits = depth * channels
   const bpp = Math.max(1, bits >> 3)
   const joined = new Uint8Array(idat.reduce((n, c) => n + c.length, 0))

@@ -8,19 +8,62 @@ The tables in each pull request's checks identify the baseline and machine-speci
 | --- | --- | --- |
 | Client sizes, per bundle (brotli) | `bun run size` | Budgets in `packages/fyrqo/src/cli/framework-sizes.ts`; CI's main job fails over one |
 | What an app that does not use a feature pays for it: nothing | `bun test packages/fyrqo/test/cli/unused.test.ts` | CI's main job |
-| Reactivity: creation, wide and deep propagation, a diamond, changing dependencies, many effects, batches, keyed `For` over 1,000 and 10,000 rows | `bun run bench:reactivity`; against `main`: `bun run bench:compare` | CI's `bench` job on every PR, against its base on the same runner: fails a case more than 15% slower, and the table is in the job summary |
+| Reactivity: creation, wide and deep propagation, a diamond, changing dependencies, many effects, batches, keyed `For` over 1,000 and 10,000 rows | `bun run bench:reactivity` or `bun run bench:compare` against `main` | CI's `bench` job on affected TypeScript PRs compares against the base on the same runner. A case more than 15% slower fails. |
 | Memory kept by what is made and disposed (effects, stores, resources, islands, realtime subscriptions) | `bun test packages/fyrqo/test/*/leaks.test.ts` | CI's main job: at most 16 bytes per run |
 | Memory kept across client navigations, in Chromium | `bun test e2e/leaks.test.ts` | CI's e2e job |
 | A server under 40,000 requests with streams and aborts, on Bun, Node and the Rust binary | `bun test e2e/soak.test.ts`; `bun run e2e:rust` | CI's e2e and Rust jobs: memory must settle |
-| Server throughput, latency, memory and start-up, TS and Rust, on examples/basic | `bun run bench` (`scripts/bench.ts`); against `main`: `bun run bench:compare --suite server` | CI's `bench-server` job on every PR, against its base: fails throughput or peak memory more than 10% worse; p99 and start-up are reported |
-| Throughput and overload on a static file, a rendered page and a JSON endpoint | `bun run bench:capacity` on Linux | `bench-server` runs `bun run bench:compare --suite capacity --base <release-tag> --record`. See [capacity](#capacity). |
+| Server throughput, latency, memory and start-up, TS and Rust, on examples/basic | `bun run bench` or `bun run bench:compare --suite server` against `main` | CI's `bench-server` job on affected TypeScript or Rust PRs compares against the base. Throughput or peak memory more than 10% worse fails. It reports p99 and start-up separately. |
+| Throughput and overload on a static file, a rendered page and a JSON endpoint | `bun run bench:capacity` on Linux | `bench-server` runs `bun run bench:compare --suite capacity --base <release-tag>`. See [capacity](#capacity). |
 | Lighthouse on `examples/basic` | CI only (`lighthouserc.json`) | At least 98 for performance and 100 for accessibility, best practices and SEO |
+
+## CI reports
+
+Open the pull request's CI run for the comparison tables. On the run's **Summary** page, the
+`bench-reactivity-<attempt>` artifact contains `reactivity.json`. The `bench-server-<attempt>`
+artifact contains `server.json` and, when the capacity check ran, `capacity.json`. A completed
+comparison writes its results even when a regression fails the check. An interrupted run or
+failed build can have no measurements. Both jobs have read-only repository access.
+[GitHub requires a signed-in reader for downloads](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
+Artifacts expire under the repository's retention policy.
+
+Compare the SHA-256 of each extracted JSON file with the corresponding digest in the job summary.
+Use `sha256sum server.json` on Linux or `shasum -a 256 server.json` on macOS. The archive itself has
+a separate digest. The comparison identifies both the actual tested checkout (`candidate`, usually
+GitHub's proposed merge commit) and the submitted branch tip (`ci.pullRequestHead`). The baseline
+records the ref and its resolved commit. Check these against the workflow run before using a report.
+
+Each version 1 report includes machine and tool versions, the initial round count, the alternating
+order including confirmation rounds, every numeric sample by measure, medians, ratios, thresholds,
+verdicts and the overall result. To recompute the verdicts without building or loading a server, use
+the comparison script from the tested checkout with the downloaded JSON.
+
+```sh
+bun -e '
+  import {compare, failed, SUITES} from "./scripts/bench-compare.ts"
+  const report = await Bun.file("server.json").json()
+  const rows = compare(report.samples.head, report.samples.base, SUITES[report.suite])
+  if (JSON.stringify(rows) !== JSON.stringify(report.rows) || failed(rows) === report.passed) process.exit(1)
+  console.log(report.suite, report.passed ? "passed" : "regression")
+'
+```
+
+To repeat the measurement, use a clean checkout of `candidate` containing the baseline commit,
+match the report's tools and OS, and run `bun install --frozen-lockfile`. Use the reported
+`suite`, `baseline.commit` and initial `rounds` values.
+
+```sh
+bun scripts/bench-compare.ts --suite <suite> --base <baseline-commit> --rounds <rounds> --report repeat.json
+```
+
+The harness adds confirmation rounds when needed. Compare ratios on one machine. Independent
+runs can differ even at identical revisions. On Linux the server suites require a Rust toolchain.
+The optional local flag `--record` appends the capacity table to this file.
 
 ## Capacity
 
-CI compares the PR with the latest stable framework tag on its base branch. It writes the table into
-this file in the runner's checkout and publishes it in the job summary. The runner has read-only access
-to the repository. Every row uses the same checkout's compiled server and TypeScript entry. The hosts
+CI compares the PR with the latest stable framework tag on its base branch. It publishes the table
+in the job summary and the samples in the [CI reports](#ci-reports). Every row uses the same
+checkout's compiled server and TypeScript entry. The hosts
 run sequentially, first with one worker, then with automatic worker selection.
 
 - The loads are `/favicon.svg`, `/` and a validated JSON endpoint in `examples/basic`. The capacity run uses

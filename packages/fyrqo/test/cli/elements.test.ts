@@ -1,7 +1,10 @@
 import { afterAll, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { build } from '../../src/cli/build.ts'
+import { loadConfig } from '../../src/cli/config.ts'
 import { elementDefinitions } from '../../src/cli/elements.ts'
+import { LoadingReport } from '../../src/cli/loading-report.ts'
 import { buildApp, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -37,7 +40,17 @@ test('element modules are reachable only through matching pages and never evalua
 test('element config rejects invalid tags and computed loaders before bundling', () => {
   expect(() => elementDefinitions({ button: 'ui' })).toThrow('custom element name')
   expect(() => elementDefinitions({ 'x-card': async () => undefined })).toThrow('package')
-  expect(() => elementDefinitions({ 'x-card': 'https://example.org/ui' })).toThrow('package')
+  for (const path of [
+    'https://example.org/ui',
+    'ui"module',
+    'ui\\widget',
+    'ui\u0001',
+    '//example.org/widget',
+  ])
+    expect(() => elementDefinitions({ 'x-card': path })).toThrow('package')
+  expect(elementDefinitions({ 'x-card': '@design/ui/card' })['x-card']?.from).toBe(
+    '@design/ui/card',
+  )
 })
 
 test('generate manifest attributes and event detail without copying arbitrary type expressions', async () => {
@@ -72,4 +85,39 @@ test('generate manifest attributes and event detail without copying arbitrary ty
     '"on:change-mode"?: (event: CustomEvent<{ "next": number; "source": unknown }>)',
   )
   expect(types).not.toContain('injected')
+})
+
+test('route registrations exclude comments and unrelated boundaries, and identify eager owners', async () => {
+  const root = create({
+    'fyrqo.config.ts': `export default {elements:{'x-meter':'./src/meter.ts'}}`,
+    'src/meter.ts': `if(typeof customElements!=='undefined' && !customElements.get('x-meter'))customElements.define('x-meter',class extends HTMLElement{})`,
+    'src/widgets.ts': `import './meter.ts'`,
+    'src/Panel.tsx': `import './widgets.ts'
+      export function Panel(){return <button onClick={()=>{}}>{[1].map(()=> <x-meter/>)}</button>}`,
+    'src/routes/+page.tsx': `export default function Plain(){return <p>Page{/* <x-meter/> */}</p>}`,
+    'src/routes/details/+page.tsx': `import {Panel} from '../../Panel.tsx'
+    export default function Details(){return <Panel/>}`,
+    'src/routes/details/+error.tsx': `export default function ErrorPage(){return <x-meter/>}`,
+    'src/routes/only/+page.tsx': `export default function Only(){return <x-meter/>}`,
+  })
+  const config = await loadConfig(root, 'production')
+  const loading = new LoadingReport()
+  const warnings: string[] = []
+  const warn = console.warn
+  try {
+    console.warn = (value) => warnings.push(String(value))
+    const result = await build(config, { env: {}, loading })
+    const app: { handler: (r: Request) => Promise<Response> } = await import(result.serverEntry)
+    const html = await (await app.handler(new Request('https://example.org/'))).text()
+    expect(html).not.toContain('data-e="Elements"')
+  } finally {
+    console.warn = warn
+  }
+  expect(loading.elements.has('/')).toBe(false)
+  const report = loading.elements.get('/details')
+  expect(report?.tags).toEqual([{ tag: 'x-meter', when: 'visible', owner: 'src/widgets.ts' }])
+  expect(loading.elements.get('/only')?.tags).toEqual([{ tag: 'x-meter', when: 'visible' }])
+  expect(report?.bootstrapBrotli).toBeGreaterThan(0)
+  expect(report?.dynamicBrotli).toBeGreaterThan(0)
+  expect(warnings.filter((line) => line.includes('<x-meter>'))).toHaveLength(1)
 })

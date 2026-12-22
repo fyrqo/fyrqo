@@ -58,10 +58,15 @@ export function plan(
   // An address on port 0 gets a different free port in each process: one process then.
   const anyPort = opts.addresses?.some((a) => a.kind === 'tcp' && a.port === 0) ?? opts.port === 0
   const port = anyPort ? 0 : opts.port || 1
-  const { count, note } = workerCount(opts.workers, port, {
-    cores: Math.max(1, Math.ceil(machine)),
-    noSharedPort,
-  })
+  const { count, note } = workerCount(
+    opts.workers,
+    port,
+    {
+      cores: Math.max(1, Math.ceil(machine)),
+      noSharedPort,
+    },
+    opts.perProcess,
+  )
   if (note) console.warn(note)
   if (count <= 1) return { role: 'alone', count: 1, cores: machine, cpu }
   const warning = perProcessWarning(count, opts.perProcess)

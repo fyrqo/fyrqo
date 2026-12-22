@@ -19,6 +19,7 @@ import {
   runBefore,
 } from '#router'
 import { answerFor, codecsOf } from '#router/codecs'
+import { fields, formField, queryValues } from './fields.ts'
 import { type FormInvalid, type FormOutcome, formState } from './form.ts'
 import { multipart } from './multipart.ts'
 import { s } from './schema.ts'
@@ -246,9 +247,6 @@ export function invalid(issues: Issue[]): Response {
   return problem(400, { detail: 'The request is invalid.', errors: issues })
 }
 
-const isForm = (type: string): boolean =>
-  type.includes('application/x-www-form-urlencoded') || type.includes('multipart/form-data')
-
 /** A request body as `route()` reads it: its value, whether its fields are text, and what was wrong with it. */
 interface ReadBody {
   value: unknown
@@ -269,23 +267,21 @@ async function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody
       : 'issue' in coded
         ? { value: undefined, strings: false, issue: coded.issue }
         : { value: undefined, strings: false, unsupported: coded.unsupported }
-  const type = request.headers.get('content-type') ?? ''
-  if (type.split(';', 1)[0]?.trim().toLowerCase() === 'multipart/form-data') {
-    const files = uploads(schema.json)
-    if (files) return { ...(await multipart(request, files)), strings: true }
-  }
-  if (isForm(type)) {
+  const type = request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+  if (type === 'multipart/form-data')
+    return { ...(await multipart(request, uploads(schema.json), schema.json)), strings: true }
+  if (type === 'application/x-www-form-urlencoded') {
     const form = await request.formData()
     const out: Record<string, unknown> = {}
-    // Own properties, also for a field named `__proto__` (assignment would set the prototype).
-    for (const [k, v] of form)
-      if (typeof v === 'string')
-        Object.defineProperty(out, k, {
-          value: v,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        })
+    const plan = fields(schema.json)
+    for (const [k, v] of form) {
+      if (typeof v === 'string' && !formField(out, plan, k, v))
+        return {
+          value: undefined,
+          strings: true,
+          error: { path: `/body/${k}`, message: 'Expected one value' },
+        }
+    }
     return { value: out, strings: true }
   }
   const text = await request.text()
@@ -295,34 +291,6 @@ async function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody
   } catch {
     return { value: undefined, strings: false, issue: 'Invalid JSON' }
   }
-}
-
-const isArrayProp = (schema: Record<string, unknown>): boolean =>
-  schema.type === 'array' || (Array.isArray(schema.type) && schema.type.includes('array'))
-
-/**
- * The query values a schema declares: arrays where it wants one, else the first value. Without a JSON Schema (a
- * library's validation-only schema), every key: an array when it repeats.
- */
-function rawQuery(
-  schema: Record<string, unknown> | undefined,
-  params: URLSearchParams,
-): Record<string, unknown> {
-  const raw: Record<string, unknown> = {}
-  if (!schema) {
-    for (const k of new Set(params.keys())) {
-      const all = params.getAll(k)
-      raw[k] = all.length > 1 ? all : all[0]
-    }
-    return raw
-  }
-  const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>
-  for (const [k, p] of Object.entries(props)) {
-    const all = params.getAll(k)
-    if (all.length === 0) continue
-    raw[k] = isArrayProp(p) ? all : all[0]
-  }
-  return raw
 }
 
 /** A route module's `search` export, resolved: any schema source (RFC 0021). */
@@ -348,7 +316,7 @@ export async function parseSearch(
   strict = false,
 ): Promise<{ value: Record<string, unknown> } | { response: Response }> {
   const source = searchSource(search)
-  const raw = rawQuery(source.json, params)
+  const raw = queryValues(source.json, params)
   let r = await source.check(raw, '/search', true)
   if (r.issues.length > 0 && !strict) {
     for (const issue of r.issues) {
@@ -416,7 +384,7 @@ function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read
       then(
         query &&
           then(
-            query.check(rawQuery(query.json, ctx.url.searchParams), '/query', true),
+            query.check(queryValues(query.json, ctx.url.searchParams), '/query', true),
             into('query'),
           ),
         () =>
@@ -546,6 +514,9 @@ export function validated<
   spec: RouteSpec<P, Q, B, Responses>,
   handler: (ctx: HookRequestContext, input: RouteInput<P, Q, B>) => unknown,
 ): RouteHandler {
+  if (spec.query) fields(resolveSchema(spec.query).json, true)
+  if (spec.body) resolveSchema(spec.body)
+  if (spec.params) resolveSchema(spec.params)
   // Resolved on the first request, then kept: no schema is rebuilt per request (RFC 0021).
   let sources: Sources | undefined
   const read = (ctx: RequestContext): Read | Promise<Read> => {

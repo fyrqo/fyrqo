@@ -1,9 +1,10 @@
-import { cssProperty } from '#config/text'
+import { booleanText, cssProperty } from '#config/text'
 import {
   createRoot,
   effect,
   getOwner,
   isSignal,
+  onCleanup,
   type ReadonlySignal,
   runWithOwner,
   untrack,
@@ -19,6 +20,16 @@ const reactive = (value: Value): value is (() => Value) | ReadonlySignal<Value> 
 function read(value: Value): Value {
   while (reactive(value)) value = typeof value === 'function' ? value() : value.value
   return value
+}
+
+/** Raw text elements cannot contain hydration markers. Read the entire child list as a single binding. */
+export function text(value: Value): string {
+  const v = read(value)
+  return Array.isArray(v)
+    ? v.map(text).join('')
+    : v == null || typeof v === 'boolean'
+      ? ''
+      : String(v)
 }
 
 function bindValue(value: Value, set: (next: Value) => void): void {
@@ -131,6 +142,11 @@ export function c<P>(component: (props: P) => Value, props: P): Value {
   return untrack(() => component(props))
 }
 
+/** A static slot already owns its complete region. Claim it without visiting or retaining its nodes. */
+export function staticSlot(): void {
+  if (cursor) cursor.next = cursor.stop
+}
+
 function toNodes(value: Value, out: Node[], prev: Node[]): void {
   value = read(value)
   if (value == null || typeof value === 'boolean') return
@@ -221,7 +237,7 @@ function setAttr(el: Element, name: string, v: Value): void {
     return
   }
   // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.
-  if (typeof v === 'boolean' && name.startsWith('aria-')) v = String(v)
+  if (typeof v === 'boolean' && booleanText(name)) v = String(v)
   if (v == null || v === false) el.removeAttribute(name)
   else {
     // Unchanged values are not written again (hydration sets every binding once).
@@ -237,14 +253,37 @@ export function attr(el: Element, name: string, value: Value): void {
 
 /** Binds a DOM property such as `value` or `checked`. */
 export function prop(el: Element, name: string, value: Value): void {
-  // While hydrating, `innerHTML` is already what the server rendered.
-  let keep = !!cursor && name === 'innerHTML'
-  bindValue(value, (v) => {
-    if (keep) {
-      keep = false
-      return
+  if (name === 'value' && el.localName === 'select' && 'options' in el) {
+    let values: Set<string>
+    const apply = () => {
+      for (const option of el.querySelectorAll('option')) {
+        const selected = values.has(option.value)
+        if (option.selected !== selected) option.selected = selected
+        if (selected && !el.hasAttribute('multiple')) break
+      }
     }
-    if (Reflect.get(el, name) !== v) Reflect.set(el, name, name === 'value' && v == null ? '' : v)
+    bindValue(value, (v) => {
+      values = new Set((Array.isArray(v) ? v : [v ?? '']).map(String))
+      apply()
+    })
+    // Choices can arrive later than the binding, for example in a list filled by a resource.
+    if (getOwner() && typeof MutationObserver !== 'undefined') {
+      const observer = new MutationObserver(apply)
+      observer.observe(el, { childList: true, subtree: true, attributeFilter: ['value'] })
+      onCleanup(() => observer.disconnect())
+    }
+    return
+  }
+  // Preserve edits made before the island hydrated.
+  let keep =
+    !!cursor &&
+    (name === 'innerHTML' ||
+      (name === 'value' && el.localName === 'textarea') ||
+      (name === 'textContent' && (el.localName === 'script' || el.localName === 'style')))
+  bindValue(value, (v) => {
+    if (name === 'value' && v == null) v = ''
+    if (!keep && Reflect.get(el, name) !== v) Reflect.set(el, name, v)
+    keep = false
   })
 }
 
@@ -264,7 +303,15 @@ export function style(el: HTMLElement | SVGElement, value: Value): void {
       for (const key in prev) if (!(key in next)) el.style.setProperty(cssProperty(key), '')
       for (const key in next) {
         const val = next[key]
-        el.style.setProperty(cssProperty(key), val == null || val === false ? '' : String(val))
+        const property = cssProperty(key)
+        const text = val == null || val === false ? '' : String(val)
+        const priority = /!important\s*$/i.test(text) ? 'important' : ''
+        const css = priority ? text.replace(/\s*!important\s*$/i, '') : text
+        if (
+          el.style.getPropertyValue(property) !== css ||
+          el.style.getPropertyPriority(property) !== priority
+        )
+          el.style.setProperty(property, css, priority)
       }
     }
     prev = next
@@ -276,23 +323,21 @@ export function on(el: Element, event: string, handler: EventListener): void {
   el.addEventListener(event, handler)
 }
 
-const PROPS = new Set([
-  'value',
-  'checked',
-  'selected',
-  'muted',
-  'indeterminate',
-  'innerHTML',
-  'textContent',
-])
+const PROPS = /^(?:value|checked|selected|muted|indeterminate|innerHTML|textContent|innerText)$/
 
 /** Applies a props object to an element: events, refs, styles, properties and attributes. */
-export function spread(el: HTMLElement, props: Record<string, unknown>): void {
+export function spread(
+  el: HTMLElement,
+  props: Record<string, unknown> | null | undefined,
+  ownChildren = false,
+): void {
+  if (props == null) return
   for (const key of Object.keys(props)) {
+    if (ownChildren && /^(?:children|textContent|innerText|innerHTML)$/.test(key)) continue
     if (key === 'children') {
       insert(el, () => props.children)
     } else if (key === 'ref') {
-      ;(props.ref as (el: Element) => void)(el)
+      if (typeof props.ref === 'function') props.ref(el)
     } else if (/^on[A-Z:]/.test(key)) {
       on(
         el,
@@ -304,7 +349,7 @@ export function spread(el: HTMLElement, props: Record<string, unknown>): void {
       const name = key === 'className' ? 'class' : key === 'htmlFor' ? 'for' : key
       const value = () => props[key]
       if (name === 'style') style(el, value)
-      else if (PROPS.has(name)) prop(el, name, value)
+      else if (PROPS.test(name)) prop(el, name, value)
       else attr(el, name, value)
     }
   }

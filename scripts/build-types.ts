@@ -12,6 +12,7 @@
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { buildVite } from './build-vite.ts'
 import { measureSizes, type Size } from './size-check.ts'
 
 const root = join(import.meta.dir, '..')
@@ -47,6 +48,7 @@ for (const rel of new Bun.Glob('packages/**/package.json').scanSync(root)) {
   }
   rmSync(join(dir, 'dist'), { recursive: true, force: true })
   cpSync(from, join(dir, 'dist'), { recursive: true })
+  if (pkg.name === 'fyrqo') await buildVite(dir)
   count++
   // The `imports` map too: the declarations reach the other areas through `#core`, `#router`, …
   const entries = Object.entries({ ...pkg.exports, ...pkg.imports }).filter(

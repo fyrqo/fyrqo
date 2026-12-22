@@ -103,6 +103,10 @@ export const HEADERS_TIMEOUT = 30_000
 export const REQUEST_TIMEOUT = 60_000
 /** Seconds an idle keep-alive connection stays open. */
 export const KEEP_ALIVE_TIMEOUT = 5
+/** Family the reverse proxy supplies when trust is enabled. */
+export const FORWARDED_HEADERS = 'x-forwarded'
+/** Upper bound on fragmentation independent of the message byte count. */
+export const WEBSOCKET_FRAGMENTS = 1024
 /** How many run requests in parallel (RFC 0026): `'auto'` is every core the process may use. */
 export const SERVER_WORKERS = 'auto' as const
 /** The part of the machine's CPU the server leaves free: above `1 - reserve`, new requests wait. */
@@ -173,6 +177,12 @@ export const PROFILE_CPU_SAMPLE_US = 1000
 export const OTLP_ENDPOINT = 'http://localhost:4318'
 /** Milliseconds between sends of spans and metrics to the collector. */
 export const OTLP_INTERVAL = 5_000
+/** Maximum time in milliseconds a collector may hold an export request open. */
+export const OTLP_SEND_TIMEOUT = 10_000
+/** Delay before retrying a failed socket accept, in milliseconds. */
+export const ACCEPT_RETRY_MS = 100
+/** Maximum expanded size of a portable string operation (UTF-16 units for padding, bytes for repetition). */
+export const PORTABLE_STRING_LIMIT = 16_777_216
 /** `server.telemetry.batch`: spans per request to the collector. */
 export const OTLP_BATCH = 512
 /** `server.telemetry.queue`: spans held while the collector is slow or away; the oldest go first past this. */
@@ -249,6 +259,8 @@ export const CSS_WARN_CONFLICTS = true
 export const CSS_TRANSPILE = false
 /** `css.minify`: production stylesheets lose comments and spare whitespace (the dev server never minifies). */
 export const CSS_MINIFY = true
+/** Emit no local font overrides until the app supplies measured metrics. */
+export const CSS_FONT_FALLBACKS = false
 /** Brotli KB budget for all island JS together (every page and shared chunk). */
 export const BUDGET_CLIENT_JS = 30
 /** Production builds write no source maps unless `sourcemap` asks. */
@@ -328,6 +340,8 @@ export const CDN_NETLIFY_TOKEN_ENV = 'NETLIFY_PURGE_API_TOKEN'
 export const CDN_NETLIFY_SITE_ENV = 'NETLIFY_SITE_ID'
 /** Seconds the first answer to an `Idempotency-Key` is kept for repeats (`export const idempotent`). */
 export const IDEMPOTENCY_TTL = 86_400
+/** Bound an interrupted write's pending marker independently of completed response retention. */
+export const IDEMPOTENCY_PENDING_TTL = 300
 /** Seconds a `webhook-timestamp` may be from now, either way (`verifyWebhook(…, { tolerance })`): Standard Webhooks' 5 min. */
 export const WEBHOOK_TOLERANCE = 300
 /**
@@ -350,6 +364,8 @@ export const ISLAND_IDLE_TIMEOUT = 2000
 export const ISLAND_IDLE_FALLBACK = 200
 /** `client:load` islands get a `modulepreload` in `<head>` (`app.islands.preload`). */
 export const ISLAND_PRELOAD = true
+/** Extra uncompressed bytes of static dependencies to preload across load-time entries. */
+export const ISLAND_SHARED_PRELOAD_BYTES = 0
 /** Include the optional state attribute and events in the generated island loader. */
 export const ISLAND_LIFECYCLE = false
 
@@ -451,8 +467,8 @@ export const TSCONFIG = 'tsconfig.json'
 export const JS_EXTENSIONS = ['.js', '.jsx', '.mjs', '.cjs'] as const
 /** Compiler options a Fyrqo app's tsconfig must enable. */
 export const STRICT_OPTIONS = ['strict', 'exactOptionalPropertyTypes'] as const
-/** Server-side TS must stay translatable to Rust (checked live in dev). */
-export const PORTABLE = true
+/** Opt into Rust translation checks on the TypeScript runtime. */
+export const PORTABLE = false
 
 // OpenAPI and the API reference page (both off unless enabled)
 export const OPENAPI_ENABLED = false
@@ -511,6 +527,15 @@ export const SCHEMA_FORMAT_DATE_TIME =
 export const SCHEMA_NUMERIC = '^-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$'
 /** Compiled `pattern`s each runtime keeps for reuse; one past it compiles on each use. */
 export const SCHEMA_PATTERN_CACHE = 256
+/** Bound request validation work and diagnostic responses in both runtimes. */
+export const SCHEMA_MAX_ISSUES = 100
+export const SCHEMA_MAX_DEPTH = 64
+/** File SQLite connections wait this many milliseconds for a competing writer. */
+export const SQLITE_BUSY_TIMEOUT = 5000
+/** Write interval for bounded expiry collection in SQLite KV. */
+export const SQLITE_KV_SWEEP_WRITES = 64
+/** Minutes of recent scheduled work a late host invocation can recover. */
+export const JOBS_CRON_CATCHUP = 60
 
 // Realtime channels (`src/channels/<name>.ts`, served at `/_fyrqo/ch/<name>`)
 export const CHANNEL_PREFIX = '/_fyrqo/ch/'

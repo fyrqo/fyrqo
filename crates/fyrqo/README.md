@@ -21,5 +21,8 @@ let app = App::builder()
 
 `fyrqo` has no async runtime of its own and compiles to `wasm32-unknown-unknown`.
 `#[fyrqo::export]` (from `fyrqo-macros`) makes a function callable from TypeScript.
+Use `#[fyrqo::api(GET, "/items/[id]")]` on a public function in a Fyrqo app to
+publish a [validated JSON endpoint](https://www.fyrqo.com/docs/rust-backend#rust-first-endpoints)
+through the app's existing router.
 
 MSRV: 1.89. License: MIT.

@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { changeKind, devApp, inputWatches } from '../../src/cli/dev.ts'
+import { DevConfig } from '../../src/cli/dev-watch.ts'
 import { projects } from './fixtures/app.ts'
 
 const temp = mkdtempSync(join(tmpdir(), 'fyrqo-dev-inputs-'))
@@ -135,3 +136,70 @@ test('source writes during generation are covered by the build that follows', as
     remove()
   }
 }, 10000)
+
+test('dev reloads nested config imports once and ordinary page edits keep the loaded config', async () => {
+  const { create, remove } = projects()
+  const config = `import {appendFileSync} from 'node:fs'
+    import {folder} from './config/index.ts'
+    appendFileSync(import.meta.dir+'/evaluations','.')
+    export default {srcDir:folder}`
+  const page = (text: string) => `export default function Page(){return <p>${text}</p>}`
+  const root = create({
+    'fyrqo.config.ts': config,
+    'config/index.ts': "export {folder} from './settings.ts'",
+    'config/settings.ts': "export const folder='one'",
+    'one/routes/+page.tsx': page('one'),
+    'two/routes/+page.tsx': page('two'),
+  })
+  const app = await devApp({ root, overrides: {} })
+  const edit = (file: string, source: string) =>
+    new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`No update for ${file}`)), 5000)
+      app.publish = (event) => {
+        clearTimeout(timer)
+        resolve(event)
+      }
+      writeFileSync(join(root, file), source)
+    })
+  const html = async () =>
+    (
+      await app.fetch(new Request('http://localhost/', { headers: { accept: 'text/html' } }), {
+        upgrade: () => false,
+        timeout: () => {},
+      })
+    )?.text()
+  try {
+    expect(await html()).toContain('<p>one</p>')
+    expect(await edit('config/settings.ts', "export const folder='two'")).toContain('"reload"')
+    expect(await html()).toContain('<p>two</p>')
+    expect(await edit('fyrqo.config.ts', `${config}\n`)).toContain('"reload"')
+    expect(await html()).toContain('<p>two</p>')
+    expect(await edit('two/routes/+page.tsx', page('edited'))).toContain('"update"')
+    expect(await html()).toContain('<p>edited</p>')
+    expect(readFileSync(join(root, 'evaluations'), 'utf8')).toBe('...')
+  } finally {
+    await app.stop()
+    remove()
+  }
+}, 20000)
+
+test('service start files follow local JSON settings and release removed imports', async () => {
+  const { create, remove } = projects()
+  const root = create({
+    'fyrqo.config.ts': "export default {services:{site:{entry:'src/server.ts'}}}",
+    'shared.json': '{"port":3123}',
+    'src/server.ts':
+      "import settings from '../shared.json';export default {server:{port:settings.port}}",
+  })
+  try {
+    const settings = new DevConfig(root, {}, 'site')
+    expect((await settings.read()).server.port).toBe(3123)
+    writeFileSync(join(root, 'shared.json'), '{"port":3124}')
+    expect((await settings.read()).server.port).toBe(3124)
+    writeFileSync(join(root, 'src/server.ts'), 'export default {server:{port:3125}}')
+    expect((await settings.read()).server.port).toBe(3125)
+    expect(settings.files.has(join(root, 'shared.json'))).toBe(false)
+  } finally {
+    remove()
+  }
+})

@@ -112,7 +112,13 @@ import '@prismora/elements/css/foundation.css'
 import '@fontsource-variable/inter/index.css'
 ```
 
-Fonts and images referenced with `url()` become hashed, immutable files under `/_fyrqo/`. They are never base64-inlined into the stylesheet, so browsers only download the font subsets a page uses. The basic-Latin subsets of your first three upright fonts are **preloaded** automatically, which removes late font swaps (layout shift).
+Local fonts and images in `url()` and `image-set()` are embedded up to the configured
+`cssAssetInlineLimit` (2048 bytes by default). Larger files, including SVG sprites, get a hashed
+URL under `/_fyrqo/`. Fragments such as `#symbol` survive extraction. Set the limit to `0`
+to use separate files. A bare CSS import resolves beside the stylesheet before falling back to
+a package. Imports under different conditions keep their media queries and layers. Remote
+imports stay at the top of the bundle. Use a top-level remote import for anonymous layers
+or nested media queries. The basic-Latin subsets of your first three upright fonts are **preloaded** automatically, which removes late font swaps (layout shift).
 
 TypeScript checks side-effect imports such as `import '../app.css'`. Fyrqo declares CSS imports in `.fyrqo/types/assets.d.ts`, which `fyrqo dev`, `fyrqo build` and `fyrqo sync` write; the starter's `tsconfig.json` already includes `.fyrqo/types`.
 
@@ -179,3 +185,26 @@ Prefer CSS animations and scroll-driven animations over JavaScript. Always respe
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 ```
+
+## Matching a local fallback
+
+Measure your typeface against a locally installed font and use the adjusted family after the web font.
+These example percentages are specific to a font pair. Leave the option unset to emit no extra CSS.
+
+```ts
+export default defineConfig({
+  css: {
+    fontFallbacks: {
+      'Body adjusted': { local: 'Arial', sizeAdjust: 103.5, ascentOverride: 95, descentOverride: 22, lineGapOverride: 0 },
+    },
+  },
+})
+```
+
+```css
+body { font-family: 'Body', 'Body adjusted', sans-serif }
+```
+
+The build includes one local `@font-face` per alias in the shared CSS. The browser uses the next
+family in the stack if the selected local font is missing. Metrics are optional, finite,
+nonnegative percentages. Inspect actual line wraps on devices that have the chosen font.

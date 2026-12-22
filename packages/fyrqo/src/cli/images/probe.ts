@@ -31,9 +31,14 @@ export function probe(bytes: Uint8Array, file = 'image'): Probe {
     orientation: 1,
   })
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return jpeg(bytes, v, file)
-  if (bytes.length >= 24 && ascii(bytes, 1, 3) === 'PNG')
+  if (
+    bytes.length >= 33 &&
+    ascii(bytes, 0, 8) === '\x89PNG\r\n\x1a\n' &&
+    v.getUint32(8) === 13 &&
+    ascii(bytes, 12, 4) === 'IHDR'
+  )
     return plain('png', v.getUint32(16), v.getUint32(20))
-  if (bytes.length >= 10 && ascii(bytes, 0, 3) === 'GIF')
+  if (bytes.length >= 13 && /^GIF8[79]a$/.test(ascii(bytes, 0, 6)))
     return plain('gif', v.getUint16(6, true), v.getUint16(8, true))
   if (bytes.length >= 30 && ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP') {
     const chunk = ascii(bytes, 12, 4)

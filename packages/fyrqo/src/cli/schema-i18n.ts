@@ -49,7 +49,7 @@ export const i18nOptions: Record<string, Spec> = {
             },
           },
         ],
-        doc: "The cookie that keeps the reader's choice (set only when they pick one), or `false` for none.",
+        doc: "The cookie that keeps the reader's choice or an opted-in country match. Set to `false` to disable writes.",
       },
       metadata: {
         type: 'record',
@@ -77,6 +77,16 @@ export const i18nOptions: Record<string, Spec> = {
         of: { type: 'string' },
         doc: 'Trusted host country (two letters) to locale, used only with country in detect.',
       },
+      neutralPaths: {
+        type: 'array',
+        of: { type: 'string' },
+        doc: 'Unprefixed paths eligible for detection with prefix-except-source routing. Exact paths, * and ** are supported.',
+        default: d.I18N_NEUTRAL_PATHS,
+      },
+      persistCountry: bool(
+        'Save a successful country match on eligible page visits.',
+        d.I18N_PERSIST_COUNTRY,
+      ),
       crossScript: bool('Allow automatic matching across scripts.', d.I18N_CROSS_SCRIPT),
       edge: bool('Write an optional static edge worker next to the locale manifest.', d.I18N_EDGE),
       pages: {
@@ -91,10 +101,33 @@ export const i18nOptions: Record<string, Spec> = {
           },
         },
       },
+      editor: bool('Enable the loopback-only translation editor in development.', d.I18N_EDITOR),
+      pseudo: str('Target locale to preview as expanded pseudo-translations in development.'),
       ai: {
         type: 'object',
-        doc: 'Optional drafting. Only an explicit i18n translate or pull command contacts a provider or store.',
+        doc: 'Optional drafting. Production builds stay offline. Use the CLI or enable background development jobs explicitly.',
         keys: {
+          dev: bool(
+            'Draft allowed messages in the background during development.',
+            d.I18N_DEV_DRAFTS,
+          ),
+          requestsPerMinute: whole(
+            'Shared provider requests per rolling minute.',
+            d.I18N_REQUESTS_MINUTE,
+            1,
+          ),
+          requestsPerHour: whole(
+            'Shared provider requests per rolling hour.',
+            d.I18N_REQUESTS_HOUR,
+            1,
+          ),
+          requestsPerDay: whole(
+            'Shared provider requests per rolling day.',
+            d.I18N_REQUESTS_DAY,
+            1,
+          ),
+          tokensPerMinute: whole('Estimated tokens per rolling minute.', d.I18N_TOKENS_MINUTE, 1),
+          tokensPerDay: whole('Optional estimated tokens per rolling day.', undefined, 1),
           include: {
             type: 'array',
             of: { type: 'string' },
@@ -136,6 +169,16 @@ export const i18nOptions: Record<string, Spec> = {
                 doc: 'Stage a translation from an external application. The pull command only reads.',
               },
               pending: { type: 'function', doc: 'List pending keys for the requested locale.' },
+              queue: {
+                type: 'object',
+                doc: 'Optional demand and lease operations used by translate --queued.',
+                keys: {
+                  request: { type: 'function', doc: 'Record demand for a known translation key.' },
+                  waiting: { type: 'function', doc: 'List queued keys for a locale.' },
+                  claim: { type: 'function', doc: 'Lease a queued key to a worker.' },
+                  finish: { type: 'function', doc: 'Complete a claim with its lease token.' },
+                },
+              },
             },
             doc: 'Optional review store for i18n pull.',
           },
@@ -247,7 +290,7 @@ export const i18nOptions: Record<string, Spec> = {
         doc: 'Globs enabling TS and JS source extraction and the script heuristic in render functions.',
       },
       translatePaths: bool(
-        'Translated route segments (`/es/precios`). Not available yet.',
+        'Collect literal page segments as `route` messages. Accept either URL and generate translated links for prefix and domain routing.',
         d.I18N_TRANSLATE_PATHS,
       ),
       switch: {

@@ -34,7 +34,7 @@ export const cartStore = defineStore('cart', setup, {
     version: 2,               // stored with the data
     migrate: (data, from) => (from < 2 ? { items: upgrade(data.items) } : data),
     pick: ['items'],          // or omit: ['draft']
-    sync: true,               // other tabs update live (default true)
+    sync: true,               // other tabs update live (defaults off for session storage)
     debounce: 150,            // coalesce bursts of writes (ms)
     enabled: () => consent.value.preferences, // only save with consent (default true)
   },
@@ -44,11 +44,13 @@ export const cartStore = defineStore('cart', setup, {
 | Storage | Best for |
 | --- | --- |
 | `local` | Small preferences. Synchronous, so the data is there before the first paint after hydration |
-| `session` | Per-tab state that survives reloads |
+| `session` | Per-tab state that survives reloads. Set `sync: true` to share live changes across tabs explicitly. |
 | `indexeddb` | Larger data (carts, drafts, offline caches). Async: wait for `$ready` or check `$hydrated` |
 | `memory` | Tests and SSR |
 
 If storage is unavailable (private mode, quota exceeded, blocked cookies), Fyrqo falls back to memory and keeps working. Storage errors never throw into your components.
+
+Pending debounced writes flush when the page hides or the document becomes hidden. Local and session storage can finish synchronously. IndexedDB reports success only after a transaction commits, reopens a closed connection on the next operation and may still be interrupted by a browser shutdown.
 
 ## Which fields are saved
 

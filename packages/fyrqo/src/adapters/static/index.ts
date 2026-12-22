@@ -16,6 +16,7 @@ import type { RouteDef } from '#router'
 import { buildPath, fileFor, prerenderEntries } from '#router'
 import { buildRules, routeTargets } from '#router/rules'
 import type { RateLimitRule, RulesByPath } from '#spec'
+import { writeLocaleWorker } from './locale-worker.ts'
 
 export interface StaticAdapterOptions {
   /** Output directory, relative to `outDir`. Default `static`. */
@@ -24,6 +25,8 @@ export interface StaticAdapterOptions {
   origin?: string
   /** Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. */
   paths?: string[]
+  /** Bundle the locale Worker and concrete page rules for Cloudflare Pages. Off by default. */
+  localeWorker?: boolean
 }
 
 interface ContextLike extends HeadersContext {
@@ -215,9 +218,13 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       const { handler, routes, options: app } = (await import(ctx.serverEntry)) as ServerEntry
       checkStaticRules(routes, app, ctx.log)
       const jobs = await staticJobs(routes, options.paths)
+      const i18n = app?.i18n
+      if (options.localeWorker && !i18n?.routing.startsWith('prefix'))
+        throw new Error(
+          'static: localeWorker needs i18n with prefix or prefix-except-source routing',
+        )
       rmSync(out, { recursive: true, force: true })
       cpSync(ctx.clientDir, out, { recursive: true })
-      const i18n = app?.i18n
       const origin = options.origin ?? 'http://localhost'
 
       // Translated: every page once per locale (RFC 0007 §6).
@@ -272,6 +279,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         }
         // Route paths, not files: domain pages have absolute URLs and host folders.
         const paths = jobs.filter((j) => j.isPage).map((j) => j.path)
+        if (options.localeWorker) await writeLocaleWorker(out, i18n, paths, ctx.trailingSlash)
         const map = existsSync(join(out, 'sitemap.xml'))
           ? undefined
           : sitemap(i18n, paths, excluded)

@@ -106,6 +106,11 @@ export abstract class Schema<T> implements StandardSchemaV1<T> {
     if (mayBeMissing(optional)) return optional
     throw new Error('optional(): the copy is required')
   }
+  nullable(
+    this: Schema<T> & { isOptional: true; readonly hasDefault: true },
+  ): Schema<T | null> & { isOptional: true; readonly hasDefault: true }
+  nullable(this: Schema<T> & { isOptional: true }): Schema<T | null> & { isOptional: true }
+  nullable(): Schema<T | null>
   nullable(): Schema<T | null> {
     return new NullableSchema(this)
   }
@@ -146,12 +151,19 @@ export class SchemaError extends Error {
 class NullableSchema<T> extends Schema<T | null> {
   constructor(private inner: Schema<T>) {
     super()
+    this.isOptional = inner.isOptional
+  }
+  override get hasDefault(): boolean {
+    return this.inner.hasDefault || super.hasDefault
   }
   protected body(emit: Emit): JsonSchema {
     const inner = emit(this.inner)
-    if (typeof inner.type === 'string' && !inner.$ref)
+    if (typeof inner.type === 'string' && !inner.$ref && !inner.enum && !('const' in inner))
       return { ...inner, type: [inner.type, 'null'] }
-    return { anyOf: [inner, { type: 'null' }] }
+    return {
+      anyOf: [inner, { type: 'null' }],
+      ...('default' in inner ? { default: inner.default } : {}),
+    }
   }
 }
 

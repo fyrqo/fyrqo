@@ -182,3 +182,24 @@ describe('scanning', () => {
     expect(importPath('/a', '/a/d.ts')).toBe('./d.ts')
   })
 })
+
+test('static Unicode segments round trip, malformed or ambiguous patterns fail during the scan', async () => {
+  const path = buildPath('/café/[id]', { id: 'a b' })
+  expect(path).toBe('/caf%C3%A9/a%20b')
+  expect(createMatcher([def('/café/[id]')])(path)?.params).toEqual({ id: 'a b' })
+  const dir = join(import.meta.dir, '.bad-routes')
+  const page = (at: string) => {
+    mkdirSync(join(dir, at), { recursive: true })
+    writeFileSync(join(dir, at, '+page.tsx'), '')
+  }
+  try {
+    page('[post-id]')
+    await expect(scanRoutes(dir)).rejects.toThrow('Invalid route segment')
+    rmSync(join(dir, '[post-id]'), { recursive: true })
+    page('dup/[a]')
+    page('dup/[b]')
+    await expect(scanRoutes(dir)).rejects.toThrow('Conflicting routes')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

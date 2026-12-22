@@ -77,7 +77,7 @@ test('module lets become per-process state', () => {
     'let n = 0\nexport function loader() { n++; return { n } }\nexport default function P() { return <p /> }',
   )
   expect(code).toContain('pub static S_n: fyrqo::js::State')
-  expect(code).toContain('S_n.set(')
+  expect(code).toContain('S_n.update(')
 })
 
 test('npm packages on the server are not portable, with a code frame', () => {
@@ -303,8 +303,8 @@ test('ctx.cookies and ctx.session compile to the Rust context', () => {
     }`)
   for (const call of [
     'ctx.cookie(&',
-    'ctx.set_cookie(&',
-    'ctx.delete_cookie(&',
+    'ctx.try_set_cookie(&',
+    'ctx.try_delete_cookie(&',
     'ctx.session_regenerate()',
     'ctx.session_set(&',
     'ctx.session_delete(&',
@@ -926,7 +926,7 @@ export async function POST(ctx) {
   // A value that is not a field of the form has nothing to read natively: the build says so.
   fails(
     action('const request = ctx.request; return { t: await request.text() }'),
-    /`\.text\(\)` is portable in three places/,
+    /Read `ctx.request` directly/,
   )
 })
 
@@ -1002,7 +1002,7 @@ test('an optional chain short-circuits as a whole, arguments included (audit 65)
     "const a = ctx.url.searchParams.get('a'); return json({ x: a?.padStart(a.length + 2, '*').toUpperCase() })",
   )
   expect(args).toMatch(
-    /break '__chain\d+ fyrqo::Value::Undefined; \} __oc\d+ \}\)\.pad_start\(&fyrqo::js::add\(/,
+    /break '__chain\d+ fyrqo::Value::Undefined; \} __oc\d+ \}\)\.try_pad_start\(&fyrqo::js::add\(/,
   )
   // Nested chains: each has its own label; a member, a computed member, and a method on a property.
   const nested = endpoint(
@@ -1217,4 +1217,102 @@ test('an idempotent route requires a positive whole number of seconds on both ru
   for (const ttl of [0, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
     fails(`export const idempotent = {ttl: ${ttl}}`, /positive integer/)
   }
+})
+
+test('Rust refuses unresolved route exports instead of dropping them', () => {
+  for (const name of [
+    'guard',
+    'before',
+    'after',
+    'loader',
+    'action',
+    'head',
+    'rateLimit',
+    'revalidate',
+    'GET',
+  ]) {
+    fails(`import { shared } from './shared'; export { shared as ${name} }`, /Re-export/)
+  }
+  fails("export * from './guard'", /Re-export/)
+  const scan = scanModule(
+    '/+page.tsx',
+    '+page.tsx',
+    'export { seconds as revalidate }; const seconds=60',
+  )
+  expect(scan.options.revalidate).toEqual({ after: 60 })
+})
+test('context capabilities cannot silently become missing data in portable code', () => {
+  for (const body of [
+    'const s = ctx.session',
+    'const {session} = ctx',
+    'const c = ctx.kvs.cache',
+    'const h = ctx.request.headers',
+    'return helper(ctx)',
+    'const op = ctx.kv.get("a"); return await op',
+    'return await ctx.kv?.get("a")',
+    'return ctx.url.hostname',
+  ]) {
+    fails(`function helper(c){return c}; export async function loader(ctx){${body}}`, /ctx|context/)
+  }
+  fails("export function guard({session}) { return session.get('allowed') }", /context/)
+  expect(emit('export function loader({params}) { return params }')).toContain('ctx.to_value()')
+})
+test('portable server rendering keeps values from untrack and data props beginning with on', () => {
+  const code = emit(`import { untrack } from 'fyrqo'
+ function Badge(p) { return <i>{p.onSale}</i> }
+ export default function Page(){ const sale=untrack(()=>5); return <Badge onSale={sale} onClick={()=>{}}/> }`)
+  expect(code).toContain('onSale')
+  expect(code).not.toContain('onClick')
+  expect(code).toContain('Number(5')
+})
+test('module counters use a single update', () => {
+  const code = emit('let n=0; export function loader() { n=n+1; n+=2; return n }')
+  expect(code.match(/S_n\.update\(/g)).toHaveLength(2)
+})
+
+test('module transforms snapshot external values before locking their target', () => {
+  const code = emit(`
+    let events=[]
+    let limit=50
+    let counts={ total: 0 }
+    export function loader() {
+      const event={name:"added"}
+      events=[...events,event].slice(-limit)
+      counts={...counts,total:counts.total+1}
+      events=events.concat([event])
+      return {}
+    }`)
+  expect(code.match(/S_events\.transform\(/g)).toHaveLength(2)
+  expect(code).toContain('S_counts.transform(')
+  expect(code).toContain('fyrqo::js::spread_array(')
+  expect(code).toContain('.slice(')
+  expect(code).not.toContain('S_events.get(')
+  expect(code).not.toContain('S_counts.get(')
+  expect(code.indexOf('S_limit.get(')).toBeGreaterThan(-1)
+  expect(code.indexOf('S_limit.get(')).toBeLessThan(code.indexOf('S_events.transform('))
+})
+
+test('module transforms reject user calls and async work under the state lock', () => {
+  fails(
+    'let rows=[]; function combine(rows){return rows} export function loader(){rows=combine(rows);return rows}',
+    /read-modify-write/,
+  )
+  fails(
+    'let rows=[]; async function next(){return 1} export async function loader(){rows=[...rows, await next()];return rows}',
+    /read-modify-write/,
+  )
+})
+
+test('portable rendering shares form values, spread ordering and hydration markers', () => {
+  const code = emit(`export default function Form(p){
+    return <form><button type="button" {...p} type="submit"/><textarea value={p.bio}/>
+    <select value={p.country}><option value="b">B</option></select>
+    <style>{p.css}</style><section aria-hidden draggable={false} /></form>
+  }`)
+  expect(code).toContain('fyrqo::js::merge')
+  expect(code).toContain('r.with_selection(&__attrs)')
+  expect(code).toContain('r.element("option"')
+  expect(code).toContain('r.element("textarea"')
+  expect(code).toContain('r.element("style"')
+  expect(code).toContain('aria-hidden=\\"true\\" draggable=\\"false\\"')
 })

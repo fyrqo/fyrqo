@@ -3,7 +3,7 @@
  * Node (22.5+) and Deno (2.2+). One connection per store, opened on first use.
  */
 
-import { SQLITE_PATH } from '#config/defaults'
+import { SQLITE_BUSY_TIMEOUT, SQLITE_KV_SWEEP_WRITES, SQLITE_PATH } from '#config/defaults'
 import type { Database, KvStore, RunResult, SqlStatement } from './types.ts'
 import { encode, expired, expiresAt } from './values.ts'
 
@@ -12,14 +12,21 @@ interface Prepared {
   run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint }
 }
 interface Connection {
+  close(): void
   prepare(sql: string): Prepared
 }
 
 /** Values as SQLite takes them: `undefined` is `NULL`, booleans are 0 and 1 (as on the Rust runtime). */
 export const bind = (params: readonly unknown[]): unknown[] =>
-  params.map((p) => (p === undefined ? null : typeof p === 'boolean' ? (p ? 1 : 0) : p))
+  params.map((p) => {
+    if (p != null && typeof p === 'object' && !ArrayBuffer.isView(p) && !(p instanceof ArrayBuffer))
+      throw new TypeError(
+        'SQLite parameters must be scalar. Encode arrays and objects as JSON first.',
+      )
+    return p === undefined ? null : typeof p === 'boolean' ? (p ? 1 : 0) : p
+  })
 
-async function connect(path: string): Promise<Connection> {
+async function driver(path: string): Promise<Connection> {
   // Module names built at run time (bundlers fold plain constants): each runtime loads its own,
   // and edge bundles never see them.
   if (typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined') {
@@ -32,6 +39,20 @@ async function connect(path: string): Promise<Connection> {
     DatabaseSync: new (path: string) => Connection
   }
   return new DatabaseSync(path)
+}
+
+async function connect(path: string): Promise<Connection> {
+  const c = await driver(path)
+  if (path && path !== SQLITE_PATH) {
+    try {
+      c.prepare(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT}`).all()
+      c.prepare('PRAGMA journal_mode = WAL').all()
+    } catch (error) {
+      c.close()
+      throw error
+    }
+  }
+  return c
 }
 
 /** Plain objects, column order kept (like the Rust driver). */
@@ -103,7 +124,10 @@ function transactionHandle(c: Connection, depth: number, live: () => boolean): D
 export function sqlite(path = SQLITE_PATH): Database {
   let conn: Promise<Connection> | undefined
   const open = (): Promise<Connection> => {
-    conn ??= connect(path)
+    conn ??= connect(path).catch((e: unknown) => {
+      conn = undefined
+      throw e
+    })
     return conn
   }
   // The transaction holding the connection, if any, and the queue of the ones waiting for it.
@@ -168,10 +192,29 @@ export function sqliteKv(path = SQLITE_PATH): KvStore {
   const db = sqlite(path)
   let ready: Promise<unknown> | undefined
   const init = (): Promise<unknown> => {
-    ready ??= db.run(
-      'CREATE TABLE IF NOT EXISTS fyrqo_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires REAL)',
-    )
+    ready ??= db
+      .run(
+        'CREATE TABLE IF NOT EXISTS fyrqo_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires REAL)',
+      )
+      .then(() =>
+        db.run(
+          'CREATE INDEX IF NOT EXISTS fyrqo_kv_expiry ON fyrqo_kv(expires) WHERE expires IS NOT NULL',
+        ),
+      )
+      .catch((e: unknown) => {
+        ready = undefined
+        throw e
+      })
     return ready
+  }
+  let writes = 0
+  async function prepareWrite() {
+    await init()
+    if (++writes % SQLITE_KV_SWEEP_WRITES === 0)
+      await db.run(
+        'DELETE FROM fyrqo_kv WHERE rowid IN (SELECT rowid FROM fyrqo_kv WHERE expires <= ? ORDER BY expires LIMIT ?)',
+        [Date.now(), 2 * SQLITE_KV_SWEEP_WRITES],
+      )
   }
   return {
     async get(key) {
@@ -188,8 +231,19 @@ export function sqliteKv(path = SQLITE_PATH): KvStore {
       }
       return JSON.parse(row.value)
     },
+    async increment(key, { ttl }) {
+      await prepareWrite()
+      const [r] = await db.query<{ value: string }>(
+        `INSERT INTO fyrqo_kv(key,value,expires) VALUES (?, '1', ?)
+         ON CONFLICT(key) DO UPDATE SET value=CASE WHEN expires<=? THEN 1 ELSE CAST(value AS INTEGER)+1 END,
+         expires=excluded.expires RETURNING value`,
+        [key, expiresAt(ttl), Date.now()],
+      )
+      if (!r) throw new Error('Counter update returned no value')
+      return Number(r.value)
+    },
     async set(key, value, options) {
-      await init()
+      await prepareWrite()
       await db.run('INSERT OR REPLACE INTO fyrqo_kv (key, value, expires) VALUES (?, ?, ?)', [
         key,
         encode(value),

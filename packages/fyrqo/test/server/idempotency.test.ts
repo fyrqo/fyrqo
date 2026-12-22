@@ -56,6 +56,8 @@ describe('idempotency keys', () => {
     expect(first.headers.get('set-cookie')).toBe('a=1')
     const again = await pay({ amount: 5 }, '"k1"')
     expect(again.status).toBe(201)
+    expect(first.headers.has('idempotency-replayed')).toBe(false)
+    expect(again.headers.get('idempotency-replayed')).toBe('true')
     expect(await again.json()).toEqual({ paid: 5, run: 1 })
     expect(again.headers.get('content-type')).toContain('application/json')
     expect(again.headers.get('set-cookie')).toBeNull()
@@ -219,4 +221,36 @@ test('event streams are returned immediately and never buffered for replay', asy
   expect(reads).toBe(0)
   expect(await first.text()).toBe('data: 1\n\n')
   expect((await send()).status).toBe(409)
+})
+
+test('a completed write that redirects is replayed', async () => {
+  let writes = 0
+  const handle = createHandler({
+    manifest: { islands: {}, loader: '' },
+    routes: [
+      {
+        id: 'go',
+        pattern: '/go',
+        layouts: [],
+        endpoint: {
+          idempotent: { ttl: 60 },
+          POST: () => {
+            writes++
+            throw new Response(null, { status: 303, headers: { location: '/ok' } })
+          },
+        },
+      },
+    ],
+  })
+  for (let n = 0; n < 2; n++) {
+    const response = await handle(
+      new Request('http://localhost/go', {
+        method: 'POST',
+        headers: { 'idempotency-key': 'go-once' },
+      }),
+    )
+    expect(response.status).toBe(303)
+    expect(response.headers.get('location')).toBe('/ok')
+  }
+  expect(writes).toBe(1)
 })

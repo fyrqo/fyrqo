@@ -1,6 +1,6 @@
 // Type tests of `fyrqo/i18n` (RFC 0007, RFC 0020). Type-checked by `bun run typecheck`, never run.
 import { expectTypeOf } from 'bun:test'
-import type * as config from 'fyrqo/config'
+import { type I18nConfig as ConfigI18n, fileTranslationStore } from 'fyrqo/config'
 import {
   clearLocale,
   type DeferredMessage,
@@ -32,12 +32,15 @@ import {
   type TranslationResult,
   type TranslationStore,
   t,
+  translate,
+  translationStore,
 } from 'fyrqo/i18n'
 import {
   bestFit,
   type LocaleManifest,
   type LocaleRequest,
   type LocaleResolution,
+  localeHandler,
   localePage,
   localeRedirect,
   type ResolveOptions,
@@ -81,7 +84,7 @@ expectTypeOf<Entry>().toEqualTypeOf<string | string[]>()
 // What the build defines and what the server keeps per request.
 expectTypeOf(I18N_KEY).toBeSymbol()
 expectTypeOf<I18nConfig>().toExtend<{ source: string; locales: LocaleInfo[] }>()
-expectTypeOf<I18nConfig['routing']>().toEqualTypeOf<NonNullable<config.I18nConfig['routing']>>()
+expectTypeOf<I18nConfig['routing']>().toEqualTypeOf<NonNullable<ConfigI18n['routing']>>()
 expectTypeOf<I18nState>().toExtend<{
   locale: string
   catalog: readonly (Entry | null)[] | undefined
@@ -100,6 +103,9 @@ expectTypeOf<TranslationBatch['messages']>().toEqualTypeOf<TranslationRequest[]>
 expectTypeOf<TranslationRequest>().toExtend<{ id: string; notes: string[]; references: string[] }>()
 expectTypeOf<TranslationResult['translations']>().toEqualTypeOf<(string | string[] | null)[]>()
 expectTypeOf<TranslationStore['get']>().returns.toEqualTypeOf<Promise<string | string[] | null>>()
+expectTypeOf(translationStore).returns.toEqualTypeOf<Required<TranslationStore>>()
+expectTypeOf(fileTranslationStore).returns.toEqualTypeOf<Required<TranslationStore>>()
+expectTypeOf(translate).returns.toEqualTypeOf<Promise<string>>()
 // @ts-expect-error a provider answers asynchronously
 export const syncProvider: TranslationProvider = () => ({ translations: [] })
 
@@ -116,6 +122,10 @@ expectTypeOf<MessageCatalog>().toHaveProperty('locale')
 
 expectTypeOf(localeRedirect).returns.toEqualTypeOf<
   (request: Request, country?: string) => Response | undefined
+>()
+expectTypeOf(localeHandler).returns.returns.toEqualTypeOf<Promise<Response>>()
+expectTypeOf<LocaleResolution['matched']>().toEqualTypeOf<
+  'url' | 'cookie' | 'country' | 'header' | 'fallback'
 >()
 expectTypeOf(localePage).returns.toMatchTypeOf<{
   index: boolean

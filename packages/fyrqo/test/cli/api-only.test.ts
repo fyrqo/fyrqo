@@ -47,6 +47,39 @@ test('an endpoint-only deployment strips page boundaries and loading modules eve
   expect(manifest).toMatch(/^fyrqo-server = .*default-features = false/m)
 })
 
+test('an endpoint-only build keeps layout guards, hooks and their helpers without page code', async () => {
+  const config = await loadConfig(
+    create({
+      ...files,
+      'fyrqo.config.ts': "export default {backend:{routes:{include:['/api']}}}",
+      'src/routes/+layout.tsx': `
+      import { Panel } from '../Panel.tsx'
+      import { allowed } from '../policy.ts'
+      function trusted(value) { return allowed(value) }
+      export function guard(ctx) { return trusted(ctx.cookies.get('member')) }
+      function stamp(ctx) { return { locals: { source: 'layout' } } }
+      function trace({ response }) { response.headers.set('x-source', 'layout') }
+      export const before = [stamp]
+      export const after = [trace]
+      export const rules = { bodyLimit: 120 }
+      export function loader() { return 'page-only-loader' }
+      export default function Layout() { return <Panel/> }
+    `,
+      'src/policy.ts': "export function allowed(value) { return value === 'yes' }",
+      'src/Panel.tsx': 'export function Panel() { return <main>page-only-panel</main> }',
+    }),
+  )
+  const dir = await writeRustCrate(config, () => {})
+  const code = readFileSync(join(dir, 'src', 'app.rs'), 'utf8')
+  expect(code).toContain('120')
+  expect(code).toContain('guard: Some(fyrqo::app::load_fn(m_src_routes_layout::f_guard))')
+  expect(code).toContain('fyrqo::app::before_fn(m_src_routes_layout::f_stamp)')
+  expect(code).toContain('fyrqo::app::after_fn(m_src_routes_layout::f_trace)')
+  expect(code).toContain('m_src_policy::f_allowed')
+  expect(code).not.toMatch(/fyrqo::(?:PageModule|Render)|app::render_fn|page-only-|c_Layout/)
+  expect(readFileSync(join(dir, 'Cargo.toml'), 'utf8')).not.toContain('"renderer"')
+})
+
 test('a mixed build retains the Rust renderer and page boundaries', async () => {
   const config = await loadConfig(create(files))
   const dir = await writeRustCrate(config, () => {})

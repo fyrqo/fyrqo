@@ -9,6 +9,9 @@ order: 10
 
 `route(spec, handler)` from `fyrqo/openapi` describes an endpoint. The schemas validate the request before your handler runs, document it, and type both the handler and the client.
 
+[Rust-first endpoints](/docs/rust-backend#rust-first-endpoints) use the same validation, client
+types and document. `#[fyrqo::api]` derives their schemas from the function signature.
+
 ```ts title="src/routes/api/users/[id]/+server.ts"
 import { Problem, problem, route, s } from 'fyrqo/openapi'
 import { json } from 'fyrqo/server'
@@ -122,6 +125,19 @@ export const POST = route({ body: z.object({ title: z.string().min(1) }) }, asyn
   Library validators keep their own transforms on TypeScript. No code is evaluated from a request.
   Schema conversions for `parse()` and channels are cached on first use.
 
+**Portable validation.** Object queries support records, strict properties and union branches.
+Arrays read repeated fields. Repeating a scalar form control returns a 400. Optional empty
+controls and empty file pickers are omitted, except when a string schema plainly accepts an
+empty string. An HTML checkbox’s `on` becomes `true`. Use strings for identifiers outside the
+safe integer range. `.nullable()` preserves optional and defaulted fields in either order.
+
+The portable interpreter accepts local JSON Pointer references, boolean subschemas,
+`anyOf`, `oneOf`, `allOf`, `not` and constraints alongside them. Recursive references must
+descend into an object or array. Unimplemented keywords such as `multipleOf`, `uniqueItems`,
+`prefixItems` and `patternProperties` fail schema resolution. Use a library-only validator
+for other rules on a TypeScript-only deployment. Fyrqo stops after 100 diagnostics per
+validation, bounds nesting to 64 steps and skips item checks when `maxItems` fails.
+
 ### Databases and schemas from another team
 
 The [integration app](https://github.com/fyrqo/fyrqo/tree/main/recipes) exercises these alternatives against
@@ -226,13 +242,16 @@ export const GET = () => file(new Response('abcdef'), {
 
 Return `file` from an endpoint. A single satisfiable GET range returns `206` with `Content-Range`, an
 unsatisfiable one `416`. A HEAD request describes the entire file. A matching conditional GET can return
-`304`. `If-Range` needs the current strong tag or the exact modification date. The helper preserves existing
+`304`. The body stays empty and the server uses the original byte length to match the GET's compression
+and ETag. `If-Range` needs the current strong tag or the exact modification date. The helper preserves existing
 validators and derives a weak ETag when needed. Provide `lastModified` in Unix milliseconds when the time
 is known. A `File` supplies its own. Responses already encoded or outside `200` pass through.
 
 A TypeScript endpoint can also pass a `Blob` or `File` directly. For large response streams supply
 `Content-Length` and an ETag or modification time to avoid buffering. A byte window on a stream skips the
-prefix and cancels after the requested end. A blob slices directly. Use a bounded `new Response(...)` for
+prefix and cancels after the requested end. A blob slices directly. A numeric `lastModified` on a file-like
+blob supplies its timestamp. An undated blob without an explicit ETag skips hashing and sends
+no validator. Use a bounded `new Response(...)` for
 portable code.
 
 ### Cursor pages
@@ -284,6 +303,11 @@ through buffered JSON response validation. Validate untrusted events at the sour
 UTF-8 across packet boundaries, handles multi-line data and releases the reader on exit. A malformed JSON
 event throws. There is no automatic reconnect or replay.
 
+
+For a TypeScript event source that throws, `handleError` receives the exception with
+`where: 'stream'`. Earlier events stay readable and a generic `event: error` frame ends
+the response. The data client throws when it reaches that frame. Its `timeout` applies
+until the event stream opens. The caller’s abort signal remains active for the full stream.
 
 ## Body codecs
 
@@ -398,6 +422,12 @@ export default defineConfig({
 
 - `/openapi.json`: an **OpenAPI 3.2** (`3.2.1`) document, generated at build time and validated against the official schema in Fyrqo's tests.
 - `/docs/api`: the reference page, below. It follows `app.trailingSlash` like any page (with `'always'`, `/docs/api` redirects to `/docs/api/`). `api.docs.staticExport` also writes it as a file.
+
+The document lists named `search` fields alongside query parameters. A method’s explicit
+query definition wins for a shared field. Local schema references point into
+`components.schemas`. Colliding operation ids receive numeric suffixes. A catch-all
+uses `x-fyrqo-catch-all` and yields to the single-segment route when their OpenAPI paths
+would be indistinguishable.
 
 ### The reference page
 
@@ -540,6 +570,11 @@ type All = RequestOf<typeof getUser>            // { params; query; body; header
 ```
 
 Pages have the same by route id: `LoaderData<'/blog/[slug]'>` and `ActionData<'/cart'>`, as well as `LoaderData<typeof import('./+page.tsx')>`.
+
+The client preserves a caller’s `Accept` header. It decodes `application/json` and
+`+json` media as JSON, text and NDJSON as strings, and binary media as `Blob`.
+Missing required path parameters and dot segments fail before fetching. A malformed
+JSON error body still produces an `ApiError` with the HTTP status.
 
 ### Typed errors
 

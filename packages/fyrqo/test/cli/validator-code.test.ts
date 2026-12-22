@@ -54,6 +54,7 @@ test('compiled functions match interpreter values and ordered diagnostics with d
       email: 'invalid',
       nested: { x: 'no' },
     },
+    { count: '9007199254740993', constructor: 'abc', list: Array(500).fill(false) },
     { count: '', constructor: 'abcd😀', list: [], flag: 'false', email: 'a@b.example' },
     JSON.parse('{"__proto__":{"admin":true},"count":"31","key\\"quoted":"other"}'),
     null,

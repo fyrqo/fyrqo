@@ -8,6 +8,7 @@ import {
   pluginsModule,
   pluginTypes,
   rustPlugins,
+  verifyServerPlugins,
   writePluginFiles,
   writePluginTypes,
 } from '../../src/cli/plugins.ts'
@@ -61,6 +62,14 @@ export default defineConfig({
     expect(pluginsModule(config, root)).toBeUndefined()
     rmSync(root, { recursive: true, force: true })
   })
+})
+
+test('server plugin order must match the evaluated configuration after service selection', () => {
+  const custom = [{ name: 'first' }, { name: 'second' }]
+  expect(() => verifyServerPlugins(custom, undefined)).toThrow('first, second')
+  expect(() => verifyServerPlugins(custom, [custom[0]])).toThrow('second')
+  expect(() => verifyServerPlugins(custom, [...custom].reverse())).toThrow('Plugin mismatch')
+  verifyServerPlugins(custom, [{ name: 'cors' }, ...custom])
 })
 
 describe('checkPlugins', () => {

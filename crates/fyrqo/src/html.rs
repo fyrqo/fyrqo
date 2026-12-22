@@ -88,7 +88,15 @@ pub fn attr(name: &str, value: &Value) -> String {
                 .join(";"),
         ),
         // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off.
-        (n, Value::Bool(b)) if n.starts_with("aria-") => Value::str(if *b { "true" } else { "false" }),
+        (n, Value::Bool(b))
+            if n.to_ascii_lowercase().starts_with("aria-")
+                || matches!(
+                    n.to_ascii_lowercase().as_str(),
+                    "draggable" | "spellcheck" | "contenteditable" | "writingsuggestions"
+                ) =>
+        {
+            Value::str(if *b { "true" } else { "false" })
+        }
         _ => value.clone(),
     };
     match v {
@@ -102,9 +110,18 @@ pub fn attr(name: &str, value: &Value) -> String {
 
 /// A props object as attributes, skipping events, refs, children and `client:*` (`ssrSpread`).
 pub fn spread(props: &Value) -> String {
+    element_attrs(props, "", false)
+}
+
+pub(crate) fn element_attrs(props: &Value, tag: &str, selection: bool) -> String {
     let mut out = String::new();
     for (key, v) in props.entries() {
-        if key == "children" || key == "ref" || key.starts_with("client:") || not_attribute(&key) {
+        if matches!(key.as_str(), "children" | "ref" | "innerHTML" | "innerText" | "textContent")
+            || (key == "value" && matches!(tag, "select" | "textarea"))
+            || (key == "selected" && tag == "option" && selection)
+            || key.starts_with("client:")
+            || not_attribute(&key)
+        {
             continue;
         }
         out.push_str(&attr(if key == "htmlFor" { "for" } else { &key }, &v));

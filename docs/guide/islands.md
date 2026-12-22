@@ -10,10 +10,13 @@ order: 5
 An island is a component that needs JavaScript in the browser. Fyrqo finds them for you. A top-level component is an island if it:
 
 - binds an event (`onClick`, `onInput`, [`on:custom-event`](/docs/elements)) or a `ref`,
-- calls `signal`, `computed`, `effect`, `onCleanup`, `onMount` or `useStore`, or
+- calls a reactive helper such as `signal`, `computed`, `effect`, `onCleanup`, `onMount`, `useStore`, `resource`, `persisted`, `searchParam`, `linked`, `reactive` or `connect`,
+- calls an imported application hook named `use` followed by a capital letter, or
 - contains a `'use island'` directive (or the file starts with one).
 
-Everything else renders to HTML on the server and ships nothing.
+Use a top-level function or arrow for each interactive component. TypeScript `as` and `satisfies` wrappers are supported. The compiler gives anonymous JSX defaults a stable name. A client-only route with `ssr = false` still requires a named default function. For a helper that hides its state or handlers from static analysis, add `'use island'` to the component that calls it.
+
+Purely static components render to HTML on the server and ship no component JavaScript.
 
 ```tsx
 export function Price(props: { amount: number }) {
@@ -65,7 +68,10 @@ The build writes the values into the loader, so they cost no bytes and no lookup
 
 A page (`+page.tsx`, `+error.tsx`, `+404.tsx`) that is itself an island is the page's content, on screen from the start: it loads as `client:load`.
 
-Pointing, focusing or touching an island starts loading it early. A click, input, change, submit or key press that arrives **before** the island is ready is captured, then replayed once it is live. Users never lose an interaction.
+Pointing, focusing or touching an island starts loading it early. While the module loads, typing,
+focus traversal and links keep their native behavior. The loader queues key presses, input changes,
+button clicks and form submissions for the mounted handlers. A replayed key cannot cancel an earlier
+browser action. Use `client:load` for shortcuts that must intercept the first key immediately.
 
 ### Tune loading for a whole application
 
@@ -78,10 +84,37 @@ without importing the selected provider.
 - Document navigation is the default. For client routing without speculative requests use `app.navigation: { mode: 'client', prefetch: 'none' }`. Island preload hints are independent.
 - Import section styles from a nested layout and use [`css: { split: 'layout' }`](/docs/styling#reusing-layout-styles) to reuse them across pages with different CSS.
 - The nonnegative JavaScript budget covers the entire emitted graph, including lazy chunks. The CSS budget covers the shared sheet plus the largest route sheet. Raising a budget changes the check without reducing traffic.
-- Portability checks are independent of loading. Keep them for Rust compatibility. Only use `portable: false` for an intentionally TypeScript-only application.
+- Island loading is independent of portability. Set `portable: true` on the TypeScript runtime to check server code for Rust compatibility. Rust builds always check it.
 
 Compare [build reports](/docs/cli#build-reports) with cold visits and deep links. A version upgrade
 preserves your explicit directives. Test with a saved preference as well as a fresh session.
+
+### Preload shared static imports
+
+Use [the files report](/docs/cli#build-reports) to find a shared dependency that arrives late
+on cold loads. Give a production build a per-document limit in **uncompressed JavaScript bytes**.
+The default is zero, which adds no hints or manifest data.
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  app: { islands: { preload: true, sharedPreloadBytes: 8192 } },
+})
+```
+
+A chunk qualifies once two distinct entry modules on this page statically import it, directly
+or transitively. Only `client:load` islands and the enabled client router count. Multiple
+instances of one island count once. Dynamic imports, idle, visible and interaction-only paths
+do not promote files. A streamed page uses only the islands known when its head is sent.
+
+The TypeScript and Rust renderers consider the islands in document order, then the router.
+They skip a shared chunk if it exceeds the remaining limit and try the next one. Existing
+island and catalog hints stay outside this extra allowance. With `preload: false`, both kinds
+of hints are off. With `securityHeaders({ sri: true })`, each extra link carries integrity data.
+
+Check a throttled visit before and after enabling hints. Earlier module requests can compete
+with a hero image. Compare the request chain, LCP and first interaction on the routes you serve.
 
 ### Load only after activation
 
@@ -180,7 +213,26 @@ JSX inside an island is placed when it is inserted. While an island hydrates, a 
 
 ## Props
 
-Island props are serialized to JSON in the HTML, so they must be JSON values, and anyone can read them: pass only what the island needs, never secrets (props over 16 KB get a warning in dev; [Server and browser code](/docs/server-and-browser-code) lists everything the browser receives). Functions and `children` are dropped, with a warning in dev, functions nested in objects included (`data.item.format`): pass data such as an id, and import the function in the island. For shared state between islands, use a [store](/docs/state-management) instead of passing callbacks.
+Island props are serialized to JSON in the HTML, so they must be JSON values, and anyone can read them: pass only what the island needs, never secrets (props over 16 KB get a warning in dev; [Server and browser code](/docs/server-and-browser-code) lists everything the browser receives). Functions are dropped, with a warning in dev, functions nested in objects included (`data.item.format`): pass data such as an id, and import the function in the island. For shared state between islands, use a [store](/docs/state-management) instead of passing callbacks.
+
+## Static children
+
+Place server-rendered content in an island with `{props.children}`. The server writes it once.
+Hydration keeps the existing nodes, including form values and focus. Only a short revision of
+the rendered HTML travels with the other props so navigation can detect changed content.
+
+```tsx
+'use island'
+import type { ParentProps } from 'fyrqo'
+
+export function Disclosure(props: ParentProps<{ label: string }>) {
+  return <details><summary>{props.label}</summary>{props.children}</details>
+}
+```
+
+Render the slot once and unconditionally in its own JSX expression. Use `hidden` or a native
+control to reveal it. This is static markup. A render callback, a nested interactive island or
+a client-only page needs its own data and browser component instead.
 
 ## Behaviour islands
 

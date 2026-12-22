@@ -27,6 +27,7 @@ export const SQL = {
   release: `UPDATE ${T} SET held_until = 0, attempts = attempts - 1 WHERE id = ? AND attempts > 0`,
   failed: `SELECT ${COLUMNS} FROM ${T} WHERE state = 'failed' ORDER BY failed_at DESC LIMIT ?`,
   retry: `UPDATE ${T} SET state = 'queued', attempts = 0, run_at = ?, held_until = 0, error = NULL, failed_at = NULL WHERE id = ? AND state = 'failed'`,
+  unlockTick: `DELETE FROM ${L} WHERE lock_key = ? AND held_until = ?`,
   unlock: `DELETE FROM ${L} WHERE held_until <= ?`,
   lock: `INSERT INTO ${L} (lock_key, held_until) VALUES (?, ?) ON CONFLICT DO NOTHING`,
 } as const

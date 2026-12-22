@@ -411,6 +411,11 @@ const IslandOptions = s
       .boolean()
       .optional()
       .describe('A `modulepreload` in `<head>` for each `client:load` island. Default `true`.'),
+    sharedPreloadBytes: u64()
+      .optional()
+      .describe(
+        'Extra raw bytes per document to preload shared static imports of load-time islands and the active router. Requires `preload`. Disabled by default.',
+      ),
   })
   .named('IslandOptions')
   .describe('Island loading, lifecycle reporting and development warnings.')
@@ -489,9 +494,20 @@ const ClientNavigation = s
       .describe(
         'Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. Default 120.',
       ),
+    prefetchMaxEntries: u64()
+      .optional()
+      .describe('Maximum prefetched pages, including in-flight requests. Zero disables prefetch.'),
+    prefetchMaxBytes: u64()
+      .optional()
+      .describe('Maximum retained prefetched HTML in bytes. Zero disables prefetch.'),
     prefetchTtl: u64()
       .optional()
       .describe('Milliseconds a prefetched page stays fresh. Default 30 000.'),
+    fetchTimeout: u64()
+      .optional()
+      .describe(
+        'Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables the deadline.',
+      ),
     cssTimeout: u64()
       .optional()
       .describe(
@@ -581,7 +597,7 @@ const ImageOptions = s
     loader: s
       .string()
       .describe(
-        'How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`.',
+        'How a string `src` gets a srcset: `none`, `vercel`, `netlify`, `cloudflare`, or a URL template with `{src}`, `{w}` and `{q}`.',
       ),
     quality: u32().describe('The quality a runtime loader asks for.'),
     public: s
@@ -692,9 +708,23 @@ const I18nOptions = s
       .describe('Status of the redirect to the detected locale. Default 302.'),
     aliases: s.record(s.string()).optional(),
     countries: s.record(s.string()).optional(),
+    neutralPaths: s
+      .array(s.string())
+      .optional()
+      .describe('Unprefixed paths eligible for detection with prefix-except-source routing.'),
+    persistCountry: s
+      .boolean()
+      .optional()
+      .describe('Save a country match on eligible page visits.'),
     scripts: s.record(s.string()).optional(),
     crossScript: s.boolean().optional(),
     pages: s.array(I18nPage).optional(),
+    pathTranslations: s
+      .record(s.record(s.string()))
+      .optional()
+      .describe(
+        'Locale to neutral route pattern to translated pattern. Parameters keep their original names and positions.',
+      ),
     catalogs: I18nCatalogs,
     head: s
       .record(u32())
@@ -1080,6 +1110,12 @@ const ClientManifest = s
       .default([])
       .describe('Font files to preload (the basic-Latin subsets of the fonts in the stylesheet).'),
     router: s.string().optional().describe('Client router chunk, when `navigation` is `client`.'),
+    sharedImports: s
+      .record(s.record(u64()))
+      .optional()
+      .describe(
+        'When `sharedPreloadBytes` is enabled, entry URL → shared static JavaScript URL → raw bytes. Only roots rendered in this document count.',
+      ),
     build: s
       .string()
       .optional()
@@ -1340,6 +1376,7 @@ const TlsPeer = s
 
 const JobsMode = s.enum(['on', 'off', 'only']).named('JobsMode')
 
+const ForwardedHeaders = s.enum(['x-forwarded', 'forwarded']).named('ForwardedHeaders')
 const ServeOptions = s
   .object({
     port: nonNeg()
@@ -1397,6 +1434,9 @@ const ServeOptions = s
     limits: LimitOptions.default({}),
     fetch: FetchOptions.optional().describe(
       "`fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool.",
+    ),
+    forwardedHeaders: ForwardedHeaders.optional().describe(
+      'Header family written by the trusted proxy.',
     ),
     trustProxy: s
       .union([s.boolean(), nonNeg()])
@@ -1772,6 +1812,7 @@ export const NAMED = [
   ScriptReason,
   SecurityReport,
   SecurityReportOptions,
+  ForwardedHeaders,
   ServeOptions,
   ServerFrame,
   ShutdownOptions,

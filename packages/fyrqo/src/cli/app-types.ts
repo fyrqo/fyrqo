@@ -36,6 +36,7 @@ export interface RouteTypeSources {
   /** The app has a crate: `rust/routes.rs` too, for `fyrqo::routes!()`. */
   rust?: boolean
   apiBase?: string | undefined
+  endpoints?: ReadonlyMap<string, string> | undefined
   /** `src/jobs/<name>.ts`. */
   jobs?: { name: string; file: string }[]
   /** `hooksFile` without its extension: the `.ts` or `.js` found, whose `before` hooks type `ctx.locals`. */
@@ -115,9 +116,10 @@ export async function writeRouteTypes(
   sources: RouteTypeSources = {},
 ): Promise<{ routes: number; written: boolean }> {
   const outDir = join(workDir, 'types')
-  const scan = existsSync(routesDir)
-    ? await scanRoutes(routesDir, { apiBase: sources.apiBase })
-    : { routes: [], fallbacks: [], loading: [] }
+  const scan = await scanRoutes(routesDir, {
+    apiBase: sources.apiBase,
+    endpoints: sources.endpoints,
+  })
   const hooks = sources.hooksFile ? hooksModule(sources.hooksFile) : undefined
   const text = routeTypes(scan, {
     routesDir,

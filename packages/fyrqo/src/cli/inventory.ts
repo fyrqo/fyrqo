@@ -71,7 +71,7 @@ export interface InventoryInput {
 }
 
 /** Every file `from` reaches through imports (static or dynamic), itself included. */
-function reach(
+export function reach(
   from: readonly string[],
   edges: ReadonlyMap<string, readonly string[]>,
 ): Set<string> {
@@ -105,7 +105,15 @@ function routeIslands(
   islands: ReadonlyMap<string, string>,
 ): string[] {
   if (!graph) return [...islands.keys()]
-  const files = [
+  const reached = reach(routeFiles(route), graph)
+  return [...islands].flatMap(([id, file]) =>
+    reached.has(resolve(file)) || id === `:elements:${route.pattern}` ? [id] : [],
+  )
+}
+
+/** Only the layouts and boundaries that can render on this route. */
+export function routeFiles(route: RouteFile) {
+  return [
     route.page,
     ...route.layouts,
     route.error?.file,
@@ -114,10 +122,6 @@ function routeIslands(
     ...(route.notFound?.layouts ?? []),
     route.loading,
   ].flatMap((f) => (f === undefined ? [] : [resolve(f)]))
-  const reached = reach(files, graph)
-  return [...islands].flatMap(([id, file]) =>
-    reached.has(resolve(file)) || id === `:elements:${route.pattern}` ? [id] : [],
-  )
 }
 
 /** Adds scripts to a route's list, each once (by URL, else by hash). */
@@ -236,6 +240,44 @@ export function clientImports(meta: BuildMetafile | undefined) {
     )
   }
   return { all, direct }
+}
+
+/**
+ * Record only static JS below multiple entries, bounded by the opt-in raw-byte limit. The
+ * renderer chooses among these candidates using the distinct roots actually on the page.
+ */
+export function sharedImports(
+  manifest: ClientManifest,
+  direct: ReadonlyMap<string, readonly string[]>,
+  sizes: readonly { file: string; bytes: number }[],
+  budget: number,
+): ClientManifest['sharedImports'] {
+  if (!budget || !Number.isSafeInteger(budget) || budget < 0) return
+  const roots = new Set(Object.values(manifest.islands))
+  if (manifest.router) roots.add(manifest.router)
+  if (roots.size < 2) return
+  const bytes = new Map(sizes.map((s) => [`/${s.file.split('\\').join('/')}`, s.bytes]))
+  const first = new Map<string, string>()
+  const candidates: Record<string, Record<string, number>> = {}
+  for (const root of roots) {
+    // Breadth first, so the nearest imports are considered first. A cycle or a second
+    // path within one entry never makes a dependency shared.
+    const pending = new Set([root])
+    for (const file of pending) {
+      for (const child of direct.get(file) ?? []) pending.add(child)
+      const size = bytes.get(file)
+      if (!size || size > budget || roots.has(file)) continue
+      const owner = first.get(file)
+      if (owner === undefined) first.set(file, root)
+      else {
+        candidates[owner] ??= {}
+        candidates[root] ??= {}
+        candidates[owner][file] = size
+        candidates[root][file] = size
+      }
+    }
+  }
+  if (Object.keys(candidates).length) return candidates
 }
 
 /** Split each route's total by how its modules are reached, without narrowing the security inventory. */

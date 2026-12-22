@@ -19,6 +19,18 @@ struct Compiled {
     optional: Vec<String>,
 }
 
+fn static_path(seg: &str) -> String {
+    let mut out = String::with_capacity(seg.len());
+    for &b in seg.as_bytes() {
+        if b.is_ascii_graphic() && !matches!(b, b'#' | b'?') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// A segment pattern kind: its param, score and part. The TS router compiles the same parts to a regex
 /// (`/([^/]+)`, `(?:/([^/]+))?`, `(?:/(.*))?`); here they are matched directly (`match_parts`).
 fn segment(seg: &str) -> (Option<&str>, f64, Part) {
@@ -32,7 +44,7 @@ fn segment(seg: &str) -> (Option<&str>, f64, Part) {
     if let Some(k) = seg.strip_prefix('[').and_then(|s| s.strip_suffix(']')).filter(|k| word(k)) {
         return (Some(k), 2.0, Part::Param);
     }
-    (None, 3.0, Part::Static(seg.to_string()))
+    (None, 3.0, Part::Static(static_path(seg)))
 }
 
 /// One segment of a route pattern.
@@ -187,6 +199,26 @@ impl Compiled {
     }
 }
 
+/// Substitute literal segments only. Captures are raw slices, so encoded slashes remain encoded.
+pub(crate) fn rewrite_pattern(path: &str, from: &str, to: &str) -> Option<String> {
+    let mut values = compile(from).spans(path, End::Path)?.into_iter();
+    let mut out = String::with_capacity(path.len());
+    for seg in to.split('/').filter(|s| !s.is_empty()) {
+        let part = if segment(seg).0.is_some() {
+            let Some(value) = text(path, values.next()?) else { continue };
+            value
+        } else {
+            seg
+        };
+        out.push('/');
+        out.push_str(part);
+    }
+    if path.ends_with('/') && !out.ends_with('/') {
+        out.push('/');
+    }
+    Some(out)
+}
+
 /// A param's text: `None` when its segment was left out.
 fn text(path: &str, span: Option<(usize, usize)>) -> Option<&str> {
     span.map(|(from, to)| &path[from..to])
@@ -336,7 +368,7 @@ pub fn build_path(pattern: &str, params: &Params) -> Result<String, String> {
             }
             (None, _, _) => {
                 out.push('/');
-                out.push_str(seg);
+                out.push_str(&static_path(seg));
             }
         }
     }

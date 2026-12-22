@@ -227,3 +227,16 @@ test("the page names every media type of a body and a response: JSON and the cod
   )
   expect(html).toContain('OK <small>application/json · application/x-ndjson</small>')
 })
+
+test('branching model references stay bounded even with unusual names', () => {
+  const ref = { $ref: '#/components/schemas/Discount%' }
+  const properties = Object.fromEntries(
+    Array.from({ length: 5 }, (_, i) => [`value${i}`, { type: 'array', items: ref }]),
+  )
+  const html = renderApiDocs({
+    ...doc,
+    components: { schemas: { 'Discount%': { type: 'object', properties } } },
+  })
+  expect(html).toContain('Discount%')
+  expect(html.length).toBeLessThan(150000)
+})

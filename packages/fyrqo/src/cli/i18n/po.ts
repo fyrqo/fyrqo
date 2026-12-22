@@ -5,7 +5,12 @@
  * keeps its old translation as `fuzzy`, and removed text becomes obsolete until `prune`.
  * `format: 'json'` stores the same fields as JSON.
  */
-import { I18N_FUZZY_MATCH, I18N_PO_WIDTH } from '#config/defaults-i18n'
+import {
+  I18N_FUZZY_CELLS,
+  I18N_FUZZY_MATCH,
+  I18N_FUZZY_PAIRS,
+  I18N_PO_WIDTH,
+} from '#config/defaults-i18n'
 
 export interface PoEntry {
   msgctxt?: string
@@ -51,7 +56,13 @@ const escapePo = (s: string): string =>
     .replace(/\r/g, '\\r')
 
 /** Reads a `.po` file. */
-export function parsePo(text: string): PoFile {
+export function parsePo(text: string, path = 'catalog.po'): PoFile {
+  let lineNo = 0
+  const invalid = (message: string): never => {
+    throw new SyntaxError(`${path}:${lineNo}: ${message}`)
+  }
+  const ids = new Set<string>()
+  const fields = new Set<string>()
   const file: PoFile = { header: [], entries: [] }
   let e: PoEntry | null = null
   let field: { key: string; index: number } | null = null
@@ -76,12 +87,18 @@ export function parsePo(text: string): PoFile {
         const i = line.indexOf(':')
         if (i > 0) file.header.push([line.slice(0, i).trim(), line.slice(i + 1).trim()])
       }
-    } else file.entries.push(e)
+    } else {
+      const key = entryKey(e)
+      if (!e.obsolete && ids.has(key)) invalid('Duplicate PO entry')
+      if (!e.obsolete) ids.add(key)
+      file.entries.push(e)
+    }
+    fields.clear()
     e = null
     field = null
   }
   const set = (key: string, index: number, value: string): void => {
-    const entry = e as PoEntry
+    const entry = e ?? invalid('Unexpected string')
     if (key === 'msgctxt') entry.msgctxt = (entry.msgctxt ?? '') + value
     else if (key === 'msgid') entry.msgid += value
     else if (key === 'msgid_plural') entry.msgid_plural = (entry.msgid_plural ?? '') + value
@@ -90,8 +107,10 @@ export function parsePo(text: string): PoFile {
     else if (key === 'prev_msgctxt' && entry.previous)
       entry.previous.msgctxt = (entry.previous.msgctxt ?? '') + value
   }
-  const keyword = /^(msgctxt|msgid_plural|msgid|msgstr)(?:\[(\d+)\])?\s+"(.*)"\s*$/
+  const keyword = /^(msgctxt|msgid_plural|msgid|msgstr)(?:\[(\d+)\])?\s+"((?:[^"\\]|\\.)*)"$/
+  const continuation = /^"((?:[^"\\]|\\.)*)"$/
   for (const raw of text.split(/\r?\n/)) {
+    lineNo++
     let line = raw.trim()
     if (!line) {
       if (e && (e.msgid || e.msgstr.length)) finish()
@@ -128,7 +147,7 @@ export function parsePo(text: string): PoFile {
     }
     const m = keyword.exec(line)
     if (m) {
-      const key = m[1] as string
+      const key = m[1] ?? invalid('Expected PO keyword')
       if (key === (previous ? 'never' : 'msgctxt') || (key === 'msgid' && !previous)) {
         if (e && (e.msgid || e.msgstr.length) && (field?.key === 'msgstr' || key === 'msgctxt'))
           finish()
@@ -139,11 +158,17 @@ export function parsePo(text: string): PoFile {
         e.previous ??= { msgid: '' }
         field = { key: `prev_${key}`, index: 0 }
       } else field = { key, index: Number(m[2] ?? 0) }
-      set(field.key, field.index, unescapePo(m[3] as string))
+      const label = `${field.key}[${field.index}]`
+      if (fields.has(label)) invalid(`Duplicate ${key}`)
+      if (m[2] !== undefined && (key !== 'msgstr' || field.index !== e.msgstr.length))
+        invalid('Expected consecutive msgstr indices from zero')
+      fields.add(label)
+      set(field.key, field.index, unescapePo(m[3] ?? ''))
       continue
     }
-    const cont = /^"(.*)"\s*$/.exec(line)
-    if (cont && e && field) set(field.key, field.index, unescapePo(cont[1] as string))
+    const cont = continuation.exec(line)
+    if (cont && e && field) set(field.key, field.index, unescapePo(cont[1] ?? ''))
+    else invalid('Expected a gettext keyword, comment or quoted continuation')
   }
   finish()
   return file
@@ -228,23 +253,93 @@ export interface SourceMessage {
   references: string[]
 }
 
-/** Similarity of two strings: 1 - Levenshtein distance / the longer length. */
-export function similarity(a: string, b: string): number {
+interface Work {
+  pairs: number
+  cells: number
+}
+
+/** Levenshtein similarity. A threshold lets catalog merge reject distant pairs without computing a full matrix. */
+export function similarity(a: string, b: string, threshold = 0, work?: Work): number {
   if (a === b) return 1
   const n = Math.max(a.length, b.length)
-  if (n === 0) return 1
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i]
-    for (let j = 1; j <= b.length; j++)
-      row[j] = Math.min(
-        (prev[j] as number) + 1,
-        (row[j - 1] as number) + 1,
-        (prev[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1),
-      )
-    prev = row
+  const limit = Math.floor(n * (1 - threshold + Number.EPSILON))
+  if (Math.abs(a.length - b.length) > limit) return -1
+  let start = 0
+  while (start < a.length && a[start] === b[start]) start++
+  let rows = a.length - start
+  let cols = b.length - start
+  while (rows && cols && a[start + rows - 1] === b[start + cols - 1]) {
+    rows--
+    cols--
   }
-  return 1 - (prev[b.length] as number) / n
+  if (!rows || !cols) return 1 - Math.max(rows, cols) / n
+  // Reserve the largest possible band up front so even a single huge string is bounded.
+  const cells = rows * Math.min(cols, 2 * limit + 1)
+  if (work && cells > work.cells) return -1
+  let prev = new Uint32Array(cols + 1)
+  let next = new Uint32Array(cols + 1)
+  for (let j = 0; j <= cols; j++) prev[j] = j
+  const outside = limit + 1
+  for (let i = 1; i <= rows; i++) {
+    const lo = Math.max(1, i - limit)
+    const hi = Math.min(cols, i + limit)
+    if (work) work.cells -= hi - lo + 1
+    next[lo - 1] = lo === 1 ? i : outside
+    let minimum = outside
+    for (let j = lo; j <= hi; j++) {
+      const d = Math.min(
+        (prev[j] ?? outside) + 1,
+        (next[j - 1] ?? outside) + 1,
+        (prev[j - 1] ?? outside) + (a[start + i - 1] === b[start + j - 1] ? 0 : 1),
+      )
+      next[j] = d
+      if (d < minimum) minimum = d
+    }
+    if (minimum > limit) return -1
+    if (hi < cols) next[hi + 1] = outside
+    const row = prev
+    prev = next
+    next = row
+  }
+  return 1 - (prev[cols] ?? outside) / n
+}
+
+/** Prefer candidates from the same source location, even when a large catalog exhausts its fallback scan. */
+function suggestions(gone: PoEntry[], threshold: number) {
+  const byRef = new Map<string, PoEntry>()
+  const byContext = new Map<string, PoEntry[]>()
+  for (const g of gone) {
+    const context = g.msgctxt ?? ''
+    const group = byContext.get(context)
+    if (group) group.push(g)
+    else byContext.set(context, [g])
+    for (const ref of g.references) byRef.set(ref, g)
+  }
+  const taken = new Set<PoEntry>()
+  const work = { pairs: I18N_FUZZY_PAIRS, cells: I18N_FUZZY_CELLS }
+  return (m: SourceMessage) => {
+    if (threshold >= 1 || !work.cells) return
+    const context = m.context ?? ''
+    let best: PoEntry | undefined
+    let score = threshold
+    const compare = (g: PoEntry) => {
+      if (taken.has(g) || (g.msgctxt ?? '') !== context) return
+      const s = similarity(g.msgid, m.msgid, score, work)
+      if (s >= score) {
+        best = g
+        score = s
+      }
+    }
+    const nearby = byRef.get(m.references[0] ?? '')
+    if (nearby) compare(nearby)
+    for (const g of byContext.get(context) ?? []) {
+      if (work.pairs <= 0 || !work.cells) break
+      work.pairs--
+      if (g !== nearby) compare(g)
+    }
+    if (best) taken.add(best)
+    return best
+  }
 }
 
 const translated = (e: PoEntry): boolean => e.msgstr.length > 0 && e.msgstr.every((s) => s !== '')
@@ -285,7 +380,7 @@ export function mergeCatalog(
   // Entries whose message is gone: candidates for a changed text.
   // Partial extraction cannot infer that any unselected message was removed or renamed.
   const gone = partial ? [] : file.entries.filter((e) => !wanted.has(entryKey(e)) && translated(e))
-  const taken = new Set<PoEntry>()
+  const suggest = suggestions(gone, fuzzyMatch)
   const entries: PoEntry[] = []
   for (const m of messages) {
     const shape = (strs: string[]): string[] =>
@@ -311,16 +406,7 @@ export function mergeCatalog(
       if (m.plural === undefined) delete entries[entries.length - 1]?.msgid_plural
       continue
     }
-    let best: PoEntry | undefined
-    let score = fuzzyMatch
-    for (const g of gone) {
-      if (taken.has(g) || (g.msgctxt ?? '') !== (m.context ?? '')) continue
-      const s = similarity(g.msgid, m.msgid)
-      if (s >= score) {
-        score = s
-        best = g
-      }
-    }
+    const best = suggest(m)
     const entry: PoEntry = {
       ...(m.context !== undefined ? { msgctxt: m.context } : {}),
       msgid: m.msgid,
@@ -332,7 +418,6 @@ export function mergeCatalog(
       flags: best ? [...best.flags.filter((f) => f !== 'fuzzy'), 'fuzzy'] : [],
     }
     if (best) {
-      taken.add(best)
       entry.previous = {
         ...(best.msgctxt !== undefined ? { msgctxt: best.msgctxt } : {}),
         msgid: best.msgid,

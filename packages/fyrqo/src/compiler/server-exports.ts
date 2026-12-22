@@ -60,12 +60,15 @@ export function stripServerExports(
   source: string,
   program: Program,
   omitted: ReadonlySet<string> = SERVER_EXPORTS,
+  preserveLines = false,
 ): string {
   const body = asNodes(program.body)
   const s = new SourceEdits(source)
   let changed = false
   const remove = (n: Node): void => {
-    s.remove(n.start, n.end)
+    if (preserveLines)
+      s.overwrite(n.start, n.end, source.slice(n.start, n.end).replace(/[^\n]/g, ''))
+    else s.remove(n.start, n.end)
     changed = true
   }
 

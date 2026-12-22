@@ -652,3 +652,55 @@ describe('hooks decide before the lookup whether a request is served from the sh
     expect(late.headers.get('cache-control')).toBe('private')
   })
 })
+
+test('a shared render cannot see identity fields attached by hooks or a client TLS peer', async () => {
+  const seen: unknown[] = []
+  const h = createHandler({
+    manifest,
+    hooks: {
+      handle: ({ ctx, resolve }) => {
+        Object.assign(ctx, { viewer: 'visitor' })
+        return resolve(ctx)
+      },
+    },
+    routes: [
+      {
+        id: 'profile',
+        pattern: '/profile',
+        layouts: [],
+        endpoint: {
+          revalidate: 60,
+          GET: (ctx) => {
+            seen.push(
+              Reflect.get(ctx, 'viewer'),
+              ctx.tls.peer,
+              Reflect.get(ctx.platform, 'requestId'),
+            )
+            return Response.json(1)
+          },
+        },
+      },
+    ],
+  })
+  const res = await h(get('/profile'), {
+    requestId: 'first',
+    tls: { peer: { subject: 'a', issuer: 'b', fingerprint256: 'c', notAfter: 'x' } },
+  })
+  expect(res.status).toBe(200)
+  expect(seen).toEqual([undefined, undefined, undefined])
+})
+
+test('a private loader is not probed again on every request', async () => {
+  let runs = 0
+  const h = counterApp({
+    loader: (ctx) => {
+      ctx.setHeader('cache-control', 'private')
+      return ++runs
+    },
+  })
+  for (let i = 0; i < 3; i++) await h.handler(get('/news'))
+  expect(runs).toBe(4)
+  await revalidatePath('/news')
+  await h.handler(get('/news'))
+  expect(runs).toBe(6)
+})

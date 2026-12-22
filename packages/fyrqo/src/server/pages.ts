@@ -46,6 +46,7 @@ import {
 } from './runtime.ts'
 
 export interface PageContext {
+  resolvedPaths?: WeakMap<Request, string>
   app: App
   dev: boolean
   report: ReturnType<typeof requestObservers>['report']
@@ -108,7 +109,7 @@ function pageScope(
           },
           (head.links ?? []).some((l) => l.rel === 'canonical'),
         )
-      if (prerender && o.script) extras.scripts += `<script>${o.script}</script>`
+      if (prerender && status === 200 && o.script) extras.scripts += `<script>${o.script}</script>`
     } else extras.html = ` lang="${escapeHtml(app.options?.lang ?? LANG)}"`
     if (prefs) {
       const values = readPreferences(prefs, ctx.request.headers.get('cookie'))
@@ -216,7 +217,10 @@ async function renderDocument(
       headers,
     )
   }
-  const stream = await renderToStream(render, renderCtx, timeout)
+  const stream = await renderToStream(render, renderCtx, {
+    ...timeout,
+    onError: (e, id) => pages.report(e, ctx, 'stream', status, `streamed region ${id} failed`),
+  })
   if (!stream.streaming) {
     const state = renderCtx.scope ? collectState(renderCtx.scope) : null
     return htmlResponse(
@@ -366,7 +370,12 @@ async function renderError(
 ): Promise<Response> {
   const { report } = pages
   headers.set('cache-control', 'no-store')
-  const boundary = boundaryFor(pages, status, route, ctx.url.pathname)
+  const boundary = boundaryFor(
+    pages,
+    status,
+    route,
+    pages.resolvedPaths?.get(ctx.request) ?? ctx.url.pathname,
+  )
   if (!boundary) return plainError(status, message, headers)
   const props: ErrorProps = {
     status,

@@ -956,3 +956,36 @@ describe('reconcile (RFC 0016)', () => {
     expect(off.data.peek()).toEqual(before)
   })
 })
+
+test('persisted and resource initial values belong to each request', () => {
+  const key = uid('private')
+  const read = (initial: string) =>
+    runInScope({ data: new Map() }, () => [
+      persisted(key, initial).value,
+      resource(async () => '', { cacheKey: key + '-r', initial }).data.value,
+    ])
+  expect(read('one')).toEqual(['one', 'one'])
+  expect(read('two')).toEqual(['two', 'two'])
+})
+
+test('pagehide commits pending drafts and session storage stays local by default', async () => {
+  const key = uid('draft')
+  const persist = { storage: 'session' as const, key, debounce: 5000 }
+  const one = useStore(counter(uid('tab'), { persist }))
+  const two = useStore(counter(uid('tab'), { persist }))
+  one.inc()
+  window.dispatchEvent(new Event('pagehide'))
+  expect(sessionStorage.getItem(key)).not.toBeNull()
+  await tick()
+  expect(two.count.value).toBe(0)
+  one.$dispose()
+  two.$dispose()
+})
+test('a failed IndexedDB write rejects without disabling later writes or removal', async () => {
+  const driver = indexedDBStorage(uid('failed'))
+  await expect(Promise.resolve(driver.set('bad', () => {}))).rejects.toThrow()
+  await driver.set('ok', 1)
+  expect(await driver.get('ok')).toBe(1)
+  await driver.remove('ok')
+  expect(await driver.get('ok')).toBeUndefined()
+})

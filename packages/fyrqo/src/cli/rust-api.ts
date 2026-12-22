@@ -1,0 +1,139 @@
+/** Rust-first endpoints use the same route contract, compiler and dispatch as +server.ts. */
+import { join, resolve } from 'node:path'
+import { within, writeIfChanged } from '#config/fs'
+import type { ResolvedConfig } from './config.ts'
+import { type CrateInfo, findCrates, type RustExport } from './crates.ts'
+import { splitTop } from './data-types.ts'
+
+type Source = 'params' | 'query' | 'body' | 'response'
+
+function scalar(type: string): string | undefined {
+  if (type === 'str' || type === 'String') return 's.string()'
+  if (type === 'bool') return 's.boolean()'
+  if (type === 'f64' || type === 'f32') return 's.number()'
+  const integer = /^([iu])(8|16|32|64|size)$/.exec(type)
+  if (!integer) return
+  // Values must round-trip through JSON numbers on every host.
+  const signed = integer[1] === 'i'
+  const bits = integer[2] === 'size' ? 32 : Number(integer[2])
+  const bound = 2 ** (bits - Number(signed))
+  const min = signed ? Math.max(-bound, Number.MIN_SAFE_INTEGER) : 0
+  return `s.integer().min(${min}).max(${Math.min(bound - 1, Number.MAX_SAFE_INTEGER)})`
+}
+
+function field(name: string, schema: string): string {
+  if (['__proto__', 'constructor', 'prototype'].includes(name))
+    throw new Error(`reserved field name ${name}`)
+  return `${JSON.stringify(name)}: ${schema}`
+}
+
+function schema(crate: CrateInfo, rust: string, source: Source, stack: string[] = []): string {
+  const type = rust
+    .trim()
+    .replace(/^&\s*(?:'\w+\s+)?/, '')
+    .replace(/^(?:::)?(?:\w+::)+(?=\w)/, '')
+  const primitive = scalar(type)
+  if (primitive) return primitive
+  const option = /^Option\s*<([\s\S]+)>$/.exec(type)?.[1]
+  if (option && source !== 'params') {
+    const inner = schema(crate, option, source, stack)
+    return inner + (source === 'query' ? '.optional()' : '.nullable()')
+  }
+  if (source === 'params' || source === 'query')
+    throw new Error(`${source} must use scalar arguments, got ${rust}`)
+  if (type === '()' && source === 'response') return 's.null()'
+  const list = /^Vec\s*<([\s\S]+)>$/.exec(type)?.[1]
+  if (list) return `s.array(${schema(crate, list, source, stack)})`
+  const structs = crate.structs.filter((s) => s.name === type)
+  const struct = structs[0]
+  if (!struct || struct.customSerde || structs.length !== 1 || stack.includes(type))
+    throw new Error(
+      `unsupported ${source} type ${rust}. Use a named JSON struct with plain serde fields or write +server.ts`,
+    )
+  const fields = struct.fields.map(({ name, rust, optional }) =>
+    field(name, schema(crate, rust, source, [...stack, type]) + (optional ? '.optional()' : '')),
+  )
+  return object(fields)
+}
+
+const object = (fields: string[]) => `s.object({ ${fields.join(', ')} })`
+
+function handler(crate: CrateInfo, fn: RustExport, method: string, path: string): string {
+  const params: string[] = []
+  const query: string[] = []
+  const spec: string[] = []
+  const names = [...path.matchAll(/\[(\w+)\]/g)].map(([, name]) => name)
+  if (names.length !== new Set(names).size) throw new Error(`repeated path parameter in ${path}`)
+  const args = fn.params.map(({ name, rust }) => {
+    if (!/^[a-zA-Z_]\w*$/.test(name) || name === '_') throw new Error('use named arguments')
+    if (names.includes(name)) {
+      params.push(field(name, schema(crate, rust, 'params')))
+      return `input.params.${name}`
+    }
+    if (name === 'body') {
+      if (!['POST', 'PUT', 'PATCH'].includes(method))
+        throw new Error('body requires POST, PUT or PATCH')
+      spec.push(`body: ${schema(crate, rust, 'body')}`)
+      return 'input.body'
+    }
+    const type = schema(crate, rust, 'query')
+    query.push(field(name, type))
+    return `input.query.${name}${type.endsWith('.optional()') ? ' ?? null' : ''}`
+  })
+  if (params.length !== names.length) throw new Error(`missing path argument for ${path}`)
+  if (params.length) spec.push(`params: ${object(params)}`)
+  if (query.length) spec.push(`query: ${object(query)}`)
+  const result = /^(?:[\w:]+::)?Result\s*<(.*)>$/s.exec(fn.ret)?.[1]
+  const ret = result ? (splitTop(result)[0] ?? '') : fn.ret
+  spec.push(`responses: { 200: ${schema(crate, ret, 'response')} }`)
+  const call = `await call${method}(${args.join(', ')})`
+  return `import { ${fn.name} as call${method} } from 'rust:${crate.ident}'
+export const ${method} = route({ ${spec.join(', ')} }, async (${args.length ? '_ctx, input' : ''}) => json(${call}))`
+}
+
+/** Generates one ordinary endpoint module per URL in the app's own backend crate or workspace. */
+export function rustApiFiles(
+  config: Pick<ResolvedConfig, 'root' | 'backend' | 'workDir'>,
+  crates: readonly CrateInfo[] = findCrates(config.root, config.backend.crate),
+): Map<string, string> {
+  const groups = new Map<string, Map<string, string>>()
+  const owner = resolve(config.root, config.backend.crate)
+  for (const crate of crates) {
+    if (!within(owner, crate.dir)) continue
+    for (const fn of crate.exports) {
+      if (!fn.api) continue
+      const { path, method } = fn.api
+      const handlers = groups.get(path) ?? new Map<string, string>()
+      try {
+        if (
+          !/^[a-zA-Z_]\w*$/.test(crate.ident) ||
+          crate.exports.some((other) => other !== fn && other.name === fn.name)
+        )
+          throw new Error(`expected a unique export name in ${crate.ident}`)
+        if (handlers.has(method)) throw new Error(`duplicate ${method} ${path}`)
+        handlers.set(method, handler(crate, fn, method, path))
+      } catch (e) {
+        throw new Error(
+          `${fn.file}: #[fyrqo::api] ${fn.name}: ${e instanceof Error ? e.message : e}`,
+        )
+      }
+      groups.set(path, handlers)
+    }
+  }
+  const modules = new Map<string, string>()
+  for (const [path, handlers] of groups) {
+    const code = `import { route, s } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+${[...handlers.values()].join('\n')}
+`
+    const file = join(
+      config.workDir,
+      'rust-api',
+      Bun.hash(`${config.backend.crate}:${path}`).toString(36),
+      '+server.ts',
+    )
+    writeIfChanged(file, code)
+    modules.set(path.slice(1), file)
+  }
+  return modules
+}

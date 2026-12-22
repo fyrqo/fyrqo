@@ -8,11 +8,25 @@
  * change, a lost connection or a failed update reloads the page.
  */
 
+import { DEV_SIGNALS } from '#compiler'
 import { STORES_KEY } from '#config/keys'
 import { scriptJson } from '#config/text'
+import { liveSignals } from './dev-signals.ts'
+import { mapStack, STACK_PATH } from './dev-stack.ts'
 export const RELOAD_PATH = '/__fyrqo/reload'
 /** The page morph, served by the dev server for in-place updates. */
 export const MORPH_PATH = '/__fyrqo/morph.js'
+
+/** Bundle the shared morph implementation once, on the dev server's first request. */
+export async function buildMorph(): Promise<string> {
+  const out = await Bun.build({
+    entrypoints: [Bun.resolveSync('#dom/morph', import.meta.dir)],
+    target: 'browser',
+    format: 'esm',
+    throw: false,
+  })
+  return (await out.outputs[0]?.text()) ?? ''
+}
 
 /** What open pages do after a rebuild. */
 export type DevChange = 'css' | 'update' | 'reload'
@@ -61,6 +75,9 @@ const client = (
   initial: string | null,
   storesKey: string,
   matches: typeof updatesPage,
+  refresh: ReturnType<typeof liveSignals>,
+  original: typeof mapStack,
+  stackPath: string,
 ): void => {
   const css = `:host{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgb(10 8 6/.72);backdrop-filter:blur(6px);font:14px/1.5 ui-sans-serif,system-ui,sans-serif;color:#f6efe9}
 .box{inline-size:min(100% - 2rem,56rem);max-block-size:calc(100% - 2rem);overflow:auto;background:#1b1512;border:1px solid #ff6a0055;border-top:4px solid #ff6a00;border-radius:12px;padding:1.25rem 1.5rem;box-shadow:0 30px 80px #000a}
@@ -71,7 +88,10 @@ pre{margin:0;padding:1rem;background:#0f0c0a;border-radius:8px;overflow:auto;fon
 button{font:inherit;color:inherit;background:#ffffff14;border:1px solid #ffffff26;border-radius:8px;padding:.25rem .75rem;cursor:pointer}
 small{display:block;margin-top:.75rem;color:#a79a90}`
   let host: HTMLElement | null = null
+  let mapping: AbortController | undefined
   const close = (): void => {
+    mapping?.abort()
+    mapping = undefined
     host?.remove()
     host = null
   }
@@ -79,13 +99,22 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     close()
     host = document.createElement('fyrqo-dev-overlay')
     const root = host.attachShadow({ mode: 'open' })
-    const clean = stack.replaceAll(location.origin, '').replace(/\?[^:\s)]*/g, '')
-    root.innerHTML = `<style>${css}</style><div class="box" role="alertdialog" aria-label="${title}"><header><h2></h2><button type="button">Close (Esc)</button></header><p></p><pre></pre><small>Fix the code and save: the page updates on its own.</small></div>`
+    const clean = (text: string) => text.replaceAll(location.origin, '').replace(/\?[^:\s)]*/g, '')
+    root.innerHTML = `<style>${css}</style><div class="box" role="alertdialog"><header><h2></h2><button type="button">Close (Esc)</button></header><p></p><pre></pre><small>Fix the code and save: the page updates on its own.</small></div>`
+    root.querySelector('.box')?.setAttribute('aria-label', title)
     ;(root.querySelector('h2') as HTMLElement).textContent = title
     ;(root.querySelector('p') as HTMLElement).textContent = message
     const pre = root.querySelector('pre') as HTMLElement
-    if (clean.trim()) pre.textContent = clean
-    else pre.remove()
+    if (stack.trim()) {
+      pre.textContent = clean(stack)
+      mapping = new AbortController()
+      const { signal } = mapping
+      void original(stack, stackPath, signal)
+        .then((text) => {
+          if (!signal.aborted) pre.textContent = clean(text)
+        })
+        .catch(() => {})
+    } else pre.remove()
     root.querySelector('button')?.addEventListener('click', close)
     host.addEventListener('click', (e) => {
       if (e.target === host) close()
@@ -225,7 +254,7 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
       t.remove()
     }
     m.mergeHead(next)
-    m.morph(document.body, next.body)
+    refresh(document.body, () => m.morph(document.body, next.body))
     // Stores created from now on read the new server state; live ones keep their values.
     const reg: unknown = Reflect.get(globalThis, Symbol.for(storesKey))
     if (reg && typeof reg === 'object') Reflect.set(reg, 'serverState', undefined)
@@ -267,5 +296,6 @@ export function devClient(buildError: string | null = null): string {
   const args = [RELOAD_PATH, MORPH_PATH, buildError, STORES_KEY.description ?? '']
     .map(scriptJson)
     .join(',')
-  return `<script type="module">(${client.toString()})(${args},${updatesPage.toString()})</script>`
+  const signals = `(${liveSignals.toString()})(${scriptJson(DEV_SIGNALS)})`
+  return `<script type="module">(${client.toString()})(${args},${updatesPage.toString()},${signals},${mapStack.toString()},${scriptJson(STACK_PATH)})</script>`
 }

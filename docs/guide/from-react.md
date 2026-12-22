@@ -70,11 +70,11 @@ export function Badge(props: ParentProps<{ count: number }>) {
 }
 ```
 
-Islands are the exception: their props are serialized to JSON in the HTML. Pass strings, numbers, booleans, arrays and plain objects. Functions and `children` are dropped (with a warning in dev), and a `Map` or `Set` arrives as `{}`. To share state or actions between islands, use a [store](/docs/state-management) instead of callback props.
+Islands are the exception: their props are serialized to JSON in the HTML. Pass strings, numbers, booleans, arrays and plain objects. Static [island children](/docs/islands#static-children) stay in the HTML. Functions are dropped (with a warning in dev), and a `Map` or `Set` arrives as `{}`. To share state or actions between islands, use a [store](/docs/state-management) instead of callback props.
 
 ## Layouts and islands
 
-A layout (`+layout.tsx`) wraps the page through `props.children`. If a layout binds an event or creates a signal, it becomes an island, and an island's `children` don't reach the browser. Keep layouts static and put the interactive parts (a menu toggle, a theme switch, a cart badge) in small island components that the layout renders:
+A layout (`+layout.tsx`) wraps the page through `props.children`. If a layout binds an event or creates a signal, it becomes an island, so the page itself becomes a static slot during hydration. Keep layouts static and put the interactive parts (a menu toggle, a theme switch, a cart badge) in small island components that the layout renders:
 
 ```tsx title="src/routes/+layout.tsx"
 import type { LayoutProps } from 'fyrqo'
@@ -97,7 +97,7 @@ export default function Layout(props: LayoutProps) {
 
 - **TypeScript only.** `fyrqo dev` and `fyrqo build` refuse `.js`, `.jsx`, `.mjs` and `.cjs` files in `src`, and require a tsconfig with `strict` and `exactOptionalPropertyTypes`.
 - **Route params are `string | undefined`** under `noUncheckedIndexedAccess`: write `params.slug ?? ''`.
-- **Server code is portable by default.** Loaders, actions, endpoints and server-rendered components must stay within what the [Rust backend](/docs/rust-backend#portable-ts) can translate, or the build stops and names the line. Set `portable: false` in `fyrqo.config.ts` for a TS-only app that uses any npm package on the server. Islands are never restricted.
+- **Rust compatibility is optional on TypeScript.** Set `portable: true` to check loaders, actions, endpoints and server-rendered components against the [Rust backend](/docs/rust-backend#portable-ts). Rust builds always check them. Islands run in the browser.
 - **Links are plain `<a href>`.** There is no `<Link>`: the browser prerenders on hover, or the router takes over in [client navigation](/docs/navigation) mode.
 - **Forms work without JavaScript.** `<form method="post">` posts to the page's `action`.
 - **No `window` during server rendering.** Put browser APIs in `onMount`, or render the page in the browser with `export const ssr = false`.

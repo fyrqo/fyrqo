@@ -4,17 +4,34 @@
  *
  * The card is an ordinary component (`src/og.tsx`, else the built-in one). It is rendered to HTML by the server
  * runtime, laid out by satori and rasterised by resvg, all at build time: nothing reaches the browser or the server
- * bundle. A page that sets its own `og:image` keeps it.
+ * bundle. A page that sets its own `og:image` keeps it. File mode inspects existing previews without a renderer.
  */
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { WORK_DIR } from '#config/defaults'
-import { OG_DIR, OG_HEIGHT, OG_TEMPLATE, OG_WIDTH } from '#config/defaults-media'
+import {
+  OG_DIR,
+  OG_HEIGHT,
+  OG_MISSING,
+  OG_MODE,
+  OG_TEMPLATE,
+  OG_WIDTH,
+} from '#config/defaults-media'
+import { realPath, within } from '#config/fs'
 import { missingPackages } from '#config/packages'
 import { escapeHtml } from '#config/text'
 import { fileFor } from '#router'
 import { loadResvg, renderPng } from './icons.ts'
+import { type Probe, probe } from './images/probe.ts'
 import { requirePackages, resolveFrom } from './packages.ts'
 import { areaSpecifier } from './resolve.ts'
 
@@ -42,6 +59,10 @@ export interface OgFont {
 }
 
 export interface OgOptions {
+  /** Draw cards or read prebuilt files and add only missing tags. */
+  mode?: 'render' | 'files'
+  /** In files mode, fail (default) or warn and skip pages with missing or invalid previews. */
+  missing?: 'error' | 'warn'
   /** The card component (default `src/og.tsx` when it exists, else the built-in card). */
   template?: string
   /** Origin the image URLs are made absolute with (`https://acme.dev`); else each page's canonical link. */
@@ -69,6 +90,8 @@ interface Head {
   description: string
   lang: string
   canonical: string | undefined
+  images: string[]
+  twitter: string | undefined
   /** `property`/`name` of every meta tag the page already has. */
   has: Set<string>
 }
@@ -85,9 +108,10 @@ const decode = (s: string): string =>
 /** Attributes of a tag's source (`<meta property="og:title" content="…">`). */
 function attrs(tag: string): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const m of tag.matchAll(/([a-zA-Z:-]+)\s*=\s*"([^"]*)"/g)) {
-    const [, key = '', value = ''] = m
-    out[key.toLowerCase()] = decode(value)
+  for (const m of tag.matchAll(
+    /\s([a-zA-Z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"'][^\s>]*))/g,
+  )) {
+    if (m[1]) out[m[1].toLowerCase()] = decode(m[2] ?? m[3] ?? m[4] ?? '')
   }
   return out
 }
@@ -96,16 +120,23 @@ function attrs(tag: string): Record<string, string> {
 export function readHead(html: string): Head {
   const head = html.slice(0, html.search(/<\/head>/i) + 1 || html.length)
   const has = new Set<string>()
+  const images: string[] = []
+  let twitter: string | undefined
   let ogTitle: string | undefined
   let ogDescription: string | undefined
   let description = ''
   for (const m of head.matchAll(/<meta\b[^>]*>/gi)) {
     const a = attrs(m[0])
-    const key = a.property ?? a.name
+    const key = (a.property ?? a.name)?.toLowerCase()
     if (!key) continue
     has.add(key)
     if (key === 'og:title') ogTitle = a.content
     if (key === 'og:description') ogDescription = a.content
+    if (key === 'og:image' || key === 'og:image:url') {
+      has.add('og:image')
+      images.push(a.content ?? '')
+    }
+    if (key === 'twitter:image') twitter = a.content ?? ''
     if (key === 'description') description = a.content ?? ''
   }
   let canonical: string | undefined
@@ -119,6 +150,8 @@ export function readHead(html: string): Head {
     description: ogDescription ?? description,
     lang: attrs(/<html\b[^>]*>/i.exec(html)?.[0] ?? '').lang ?? 'en',
     canonical,
+    images,
+    twitter,
     has,
   }
 }
@@ -206,7 +239,8 @@ export function splitTitle(title: string, name?: string): { title: string; site:
 /** The image file of a page in the folder `dir` (`og.dir`): `/` → `og/index.png`, `/docs/routing` → `og/docs/routing.png`. */
 export function imageFile(path: string, dir: string = OG_DIR): string {
   const clean = path.replace(/^\/+|\/+$/g, '')
-  return `${dir.replace(/^\/+|\/+$/g, '')}/${clean || 'index'}.png`
+  const folder = dir.replace(/^\/+|\/+$/g, '')
+  return `${folder ? `${folder}/` : ''}${clean || 'index'}.png`
 }
 
 /** Font size of the built-in card's title: large for a short title, smaller as it grows, never past three lines. */
@@ -342,6 +376,7 @@ export function previewTags(
   card: OgCard,
   image: string,
   url: string | undefined,
+  format: Probe['format'] | null = 'png',
 ): string {
   const tags: [string, string, string][] = [
     ['property', 'og:title', card.title],
@@ -349,9 +384,9 @@ export function previewTags(
     ['property', 'og:type', 'website'],
     ['property', 'og:url', url ?? ''],
     ['property', 'og:image', image],
-    ['property', 'og:image:width', String(card.width)],
-    ['property', 'og:image:height', String(card.height)],
-    ['property', 'og:image:type', 'image/png'],
+    ['property', 'og:image:width', format ? String(card.width) : ''],
+    ['property', 'og:image:height', format ? String(card.height) : ''],
+    ['property', 'og:image:type', format ? `image/${format}` : ''],
     ['property', 'og:image:alt', card.title],
     ['name', 'twitter:card', 'summary_large_image'],
     ['name', 'twitter:image', image],
@@ -362,11 +397,7 @@ export function previewTags(
     .join('')
 }
 
-/**
- * Draws a preview image for every page in `paths` (prerendered into `clientDir`) and adds the tags to its HTML.
- * Images are cached by everything they are drawn from, so a build redraws only what changed.
- */
-export async function generatePreviews(opts: {
+interface PreviewOptions {
   root: string
   /** Fyrqo's work folder (`workDir`), where drawn images are cached. Default `<root>/.fyrqo`. */
   workDir?: string
@@ -374,8 +405,11 @@ export async function generatePreviews(opts: {
   paths: string[]
   options: OgOptions
   log: (message: string) => void
-}): Promise<number> {
-  const { root, clientDir, paths, options: o, log } = opts
+}
+
+/** Only the render path loads a template, fonts, satori or resvg and opens a write cache. */
+async function renderer(opts: PreviewOptions) {
+  const { root, options: o } = opts
   const width = o.width ?? OG_WIDTH
   const height = o.height ?? OG_HEIGHT
   const cacheDir = join(opts.workDir ?? join(root, WORK_DIR), 'cache', 'og')
@@ -388,9 +422,75 @@ export async function generatePreviews(opts: {
   const version = createHash('sha256')
     .update(custom?.source ?? builtInCard.toString())
     .update(JSON.stringify({ o, width, height }))
+    .update(logo ?? '')
     .update(Buffer.concat(fonts.map((f) => f.data)))
     .digest('hex')
   const [satori, resvg] = await Promise.all([loadSatori(root), loadResvg(root, 'og')])
+  return async (card: OgCard, target: string) => {
+    const key = createHash('sha256')
+      .update(version)
+      .update(JSON.stringify(card))
+      .digest('hex')
+      .slice(0, 24)
+    const cached = join(cacheDir, `${key}.png`)
+    const draw = !existsSync(cached)
+    if (draw) {
+      const markup = String(render(card))
+      const svg = await satori(toNodes(markup), { width, height, fonts })
+      const png = renderPng(new resvg.Resvg(svg, { fitTo: { mode: 'original' } }))
+      writeFileSync(cached, png)
+    }
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(cached, target)
+    return draw
+  }
+}
+
+/** Inspect one local header at most once per build. Never request a remote URL. */
+async function inspectPreview(
+  value: string,
+  page: string,
+  origin: string | undefined,
+  dir: string,
+  cache: Map<string, Probe>,
+) {
+  const raw = value.trim()
+  if (!raw || raw.includes('\\')) throw new Error('invalid image URL')
+  const absolute = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(raw)
+  const url = new URL(
+    !origin && raw.startsWith('//') ? `https:${raw}` : raw,
+    new URL(page, origin ?? 'file:///'),
+  )
+  if ((origin || absolute) && url.protocol !== 'https:' && url.protocol !== 'http:')
+    throw new Error('expected an HTTP(S) image URL or local path')
+  if (absolute && url.origin !== origin) return { image: url.href }
+  const path = decodeURIComponent(url.pathname)
+  const file = join(dir, path)
+  let info = cache.get(file)
+  if (!info) {
+    if (!within(dir, file) || !within(realPath(dir), realPath(file)))
+      throw new Error(`${path} outside output`)
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`missing ${path}`)
+    // PNG (signature and IHDR), GIF and WebP fit in 33 bytes. JPEG segments and AVIF boxes vary.
+    const source = Bun.file(file)
+    const header = Buffer.from(await source.slice(0, 33).arrayBuffer())
+    const variable =
+      (header[0] === 0xff && header[1] === 0xd8) || header.toString('ascii', 4, 8) === 'ftyp'
+    info = probe(variable ? await source.bytes() : header, path)
+    if (info.format === 'svg' || !info.width || !info.height)
+      throw new Error(`expected a raster image with positive dimensions at ${path}`)
+    cache.set(file, info)
+  }
+  return { image: origin ? url.href : url.pathname + url.search + url.hash, info }
+}
+
+/** Draw or validate each prerendered page's previews and fill its missing tags. Returns the number drawn. */
+export async function generatePreviews(opts: PreviewOptions): Promise<number> {
+  const { clientDir, paths, options: o, log } = opts
+  if (o.dir?.split(/[\\/]/).includes('..')) throw new Error('og.dir must be inside the output')
+  const draw = (o.mode ?? OG_MODE) === 'files' ? undefined : await renderer(opts)
+  const errors: string[] = []
+  const cache = new Map<string, Probe>()
   let drawn = 0
   let pages = 0
   let warned = false
@@ -399,49 +499,69 @@ export async function generatePreviews(opts: {
     if (!existsSync(htmlFile)) continue
     const page = readFileSync(htmlFile, 'utf8')
     const head = readHead(page)
-    if (head.has.has('og:image')) continue
+    if (draw && head.has.has('og:image')) continue
     const split = splitTitle(head.title, o.name)
+    const origin = o.site
+      ? new URL(o.site).origin
+      : head.canonical
+        ? URL.parse(head.canonical)?.origin
+        : undefined
+    const file = imageFile(path, o.dir)
+    let image = origin ? new URL(`/${file}`, origin).href : `/${file}`
+    let info: Probe | undefined
+    if (!draw) {
+      // Existing social images win. Also check distinct secondary and Twitter files.
+      const first = head.images[0] ?? head.twitter ?? image
+      const before = errors.length
+      for (const value of new Set([first, ...head.images, head.twitter])) {
+        if (value === undefined) continue
+        try {
+          const preview = await inspectPreview(value, path, origin, clientDir, cache)
+          if (value === first) {
+            image = preview.image
+            // With several images, appending structured tags would describe the last one.
+            if (head.images.length <= 1) info = preview.info
+          }
+        } catch (e) {
+          errors.push(`${path}: ${e instanceof Error ? e.message : String(e)}`)
+        }
+      }
+      if (errors.length > before) continue
+    }
+    if (!origin && !warned && image.startsWith('/')) {
+      log(
+        'og: no `og.site` and no canonical link: image URLs are relative, and some apps will not show them',
+      )
+      warned = true
+    }
     const card: OgCard = {
       title: split.title,
       description: head.description,
       path,
       site: o.name ?? split.site,
       lang: head.lang,
-      width,
-      height,
+      width: info?.width ?? o.width ?? OG_WIDTH,
+      height: info?.height ?? o.height ?? OG_HEIGHT,
     }
-    const file = imageFile(path, o.dir)
-    const key = createHash('sha256')
-      .update(version)
-      .update(JSON.stringify(card))
-      .digest('hex')
-      .slice(0, 24)
-    const cached = join(cacheDir, `${key}.png`)
-    if (!existsSync(cached)) {
-      const markup = String(render(card))
-      const svg = await satori(toNodes(markup), { width, height, fonts })
-      const png = renderPng(new resvg.Resvg(svg, { fitTo: { mode: 'original' } }))
-      writeFileSync(cached, png)
-      drawn++
-    }
+    if (draw && (await draw(card, join(clientDir, file)))) drawn++
     pages++
-    const target = join(clientDir, file)
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(cached, target)
-    const origin = o.site ?? (head.canonical ? new URL(head.canonical).origin : undefined)
-    if (!origin && !warned) {
-      log(
-        'og: no `og.site` and no canonical link: image URLs are relative, and some apps will not show them',
-      )
-      warned = true
-    }
-    const image = origin ? new URL(`/${file}`, origin).href : `/${file}`
     const url = origin ? new URL(path, origin).href : undefined
-    const tags = previewTags(head, card, image, url)
-    if (tags) writeFileSync(htmlFile, page.replace(/<\/head>/i, `${tags}</head>`))
+    const tags = previewTags(head, card, image, url, draw ? 'png' : (info?.format ?? null))
+    if (tags)
+      writeFileSync(
+        htmlFile,
+        page.replace(/<\/head>/i, () => `${tags}</head>`),
+      )
+  }
+  if (errors.length) {
+    const message = `og: invalid preview files:\n${errors.join('\n')}`
+    if ((o.missing ?? OG_MISSING) === 'error') throw new Error(message)
+    log(message)
   }
   log(
-    `og: ${pages} preview image${pages === 1 ? '' : 's'} (${drawn} drawn, ${pages - drawn} from cache)`,
+    draw
+      ? `og: ${pages} preview image${pages === 1 ? '' : 's'} (${drawn} drawn, ${pages - drawn} from cache)`
+      : `og: pages ${pages}, local files verified ${cache.size}, 0 drawn`,
   )
   return drawn
 }

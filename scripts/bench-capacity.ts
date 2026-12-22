@@ -143,7 +143,18 @@ export function assess(
   }
 }
 
-/** Change queue length and sampling period only for the benchmark. No build output is overwritten. */
+/** These HTTP-only samples never start an SSE session. Measure automatic workers on both revisions. */
+export function capacitySettings(opts: ServeOptions): ServeOptions {
+  return {
+    ...opts,
+    ...(opts.perProcess && { perProcess: opts.perProcess.filter((kind) => kind !== 'sse') }),
+    reserve: SERVER_RESERVE,
+    reserveInterval: 125,
+    queue: 8,
+  }
+}
+
+/** Stage benchmark settings privately. No build output is overwritten. */
 function stage(dist: string, root: string) {
   symlinkSync(join(dist, 'client'), join(root, 'client'), 'dir')
   const server = join(root, 'server')
@@ -152,10 +163,7 @@ function stage(dist: string, root: string) {
     if (file !== 'serve.json') symlinkSync(join(dist, 'server', file), join(server, file))
   }
   const opts: ServeOptions = JSON.parse(readFileSync(join(dist, 'server', 'serve.json'), 'utf8'))
-  writeFileSync(
-    join(server, 'serve.json'),
-    JSON.stringify({ ...opts, reserve: SERVER_RESERVE, reserveInterval: 125, queue: 8 }),
-  )
+  writeFileSync(join(server, 'serve.json'), JSON.stringify(capacitySettings(opts)))
 }
 
 /** Refuse a client-side concurrency cap that would silently throttle the load generator. */

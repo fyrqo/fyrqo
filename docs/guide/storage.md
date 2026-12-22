@@ -19,7 +19,7 @@ export async function GET(ctx: RequestContext) {
 ```
 
 - `ctx.kv.get(key)`, `set(key, value, { ttl })` (seconds), `delete(key)`: JSON values.
-- `ctx.db.query(sql, params)` returns rows as objects; `run(sql, params)` returns `{ changes, lastInsertRowid }`. Use `?` placeholders.
+- `ctx.db.query(sql, params)` returns rows as objects; `run(sql, params)` returns `{ changes, lastInsertRowid }`. Use `?` placeholders. For portable SQLite bindings use strings, numbers, booleans or null. Encode arrays and objects as JSON first. To return a binary value in portable JSON use SQL `hex(column)` because native byte buffers differ between drivers.
 - `ctx.db.batch(statements)` and `transaction(fn)` write atomically, and `ctx.db.dialect` names the SQL ([Transactions and batches](#transactions-and-batches)).
 - `ctx.kvs.<name>` and `ctx.dbs.<name>` are more stores, by name ([Named stores](#named-stores)), and any store can be a driver of your own ([Your own driver](#your-own-driver)).
 

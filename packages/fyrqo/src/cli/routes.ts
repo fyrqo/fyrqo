@@ -27,8 +27,9 @@ export async function routeReport(
   lists: RouteLists | undefined,
   apiBase?: string,
   paths?: readonly RulesByPath[],
+  endpoints?: ReadonlyMap<string, string>,
 ): Promise<{ routes: RouteLine[]; unmatched: string[] }> {
-  const { routes } = await scanRoutes(routesDir, { apiBase })
+  const { routes } = await scanRoutes(routesDir, { apiBase, endpoints })
   const deployed = deployLists(readEnv(ENV_ROUTES_INCLUDE), readEnv(ENV_ROUTES_EXCLUDE))
   const files = new Map<string, ReturnType<typeof readRuleExports>>()
   const read = (file: string) => {

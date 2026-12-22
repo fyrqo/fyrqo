@@ -6,8 +6,10 @@
  */
 import { createHash } from 'node:crypto'
 import type { Duplex } from 'node:stream'
+import { WEBSOCKET_FRAGMENTS } from '#config/defaults'
 
 export interface ServerSocket {
+  readonly bufferedAmount?: number
   send(text: string): void
   close(code?: number, reason?: string): void
   addEventListener(type: 'message', fn: (e: { data: unknown }) => void): void
@@ -21,13 +23,28 @@ export class SocketShim implements ServerSocket {
   private out: ((text: string) => void) | null = null
   private closeFn: ((code?: number, reason?: string) => void) | null = null
   private queue: string[] = []
+  private queued = 0
+  private pending?: () => number
+  get bufferedAmount(): number {
+    return this.queued + (this.pending?.() ?? 0)
+  }
   private listeners = {
     message: new Set<(e: { data: unknown }) => void>(),
     close: new Set<() => void>(),
   }
   private closed = false
 
-  open(send: (text: string) => void, close: (code?: number, reason?: string) => void): void {
+  open(
+    send: (text: string) => void,
+    close: (code?: number, reason?: string) => void,
+    pending?: () => number,
+  ): void {
+    if (this.closed) {
+      close()
+      return
+    }
+    if (pending) this.pending = pending
+    this.queued = 0
     this.out = send
     this.closeFn = close
     for (const t of this.queue.splice(0)) send(t)
@@ -35,24 +52,37 @@ export class SocketShim implements ServerSocket {
   send(text: string): void {
     if (this.closed) return
     if (this.out) this.out(text)
-    else this.queue.push(text)
+    else {
+      this.queued += Buffer.byteLength(text)
+      this.queue.push(text)
+    }
   }
   close(code?: number, reason?: string): void {
-    this.closeFn?.(code, reason)
+    if (!this.closed) this.closeFn?.(code, reason)
+    this.ended()
   }
   addEventListener(
     type: 'message' | 'close',
     fn: ((e: { data: unknown }) => void) | (() => void),
   ): void {
+    if (this.closed) {
+      if (type === 'close' && fn.length === 0) Reflect.apply(fn, undefined, [])
+      return
+    }
     ;(this.listeners[type] as Set<typeof fn>).add(fn)
   }
   message(data: unknown): void {
+    if (this.closed) return
     for (const fn of this.listeners.message) fn({ data })
   }
   ended(): void {
     if (this.closed) return
     this.closed = true
+    this.queue.length = 0
+    this.queued = 0
     for (const fn of this.listeners.close) fn()
+    this.listeners.close.clear()
+    this.listeners.message.clear()
   }
 }
 
@@ -93,6 +123,7 @@ export function nodeWebSocket(socket: Duplex, head: Buffer, maxBytes: number): S
   let buf: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0)
   let parts: Buffer[] = []
   let partsLen = 0
+  let fragments = 0
   let ended = false
 
   const frame = (opcode: number, payload: Buffer): Buffer => {
@@ -116,7 +147,9 @@ export function nodeWebSocket(socket: Duplex, head: Buffer, maxBytes: number): S
     ended = true
     const body = Buffer.alloc(2)
     body.writeUInt16BE(code)
-    socket.end(frame(0x8, body))
+    parts = []
+    buf = Buffer.alloc(0)
+    socket.end(frame(0x8, body), () => socket.destroy())
     shim.ended()
   }
   shim.open(
@@ -124,10 +157,12 @@ export function nodeWebSocket(socket: Duplex, head: Buffer, maxBytes: number): S
       if (!ended && socket.writable) socket.write(frame(0x1, Buffer.from(text)))
     },
     (code) => end(code ?? 1000),
+    () => socket.writableLength,
   )
-  socket.on('data', (chunk: Buffer) => {
+  const consume = (chunk: Buffer) => {
+    if (ended) return
     buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk])
-    for (;;) {
+    while (!ended) {
       if (buf.length < 2) return
       const b0 = buf[0] as number
       const b1 = buf[1] as number
@@ -147,7 +182,8 @@ export function nodeWebSocket(socket: Duplex, head: Buffer, maxBytes: number): S
         len = Number(big)
         at = 10
       }
-      if (len > maxBytes || partsLen + len > maxBytes) return end(1009)
+      if (opcode >= 8 && (!fin || len > 125)) return end(1002)
+      if (opcode < 8 && (len > maxBytes || partsLen + len > maxBytes)) return end(1009)
       if (buf.length < at + 4 + len) return
       const mask = buf.subarray(at, at + 4)
       const payload = Buffer.alloc(len)
@@ -161,10 +197,13 @@ export function nodeWebSocket(socket: Duplex, head: Buffer, maxBytes: number): S
       }
       if (opcode === 0xa) continue
       if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
-        parts.push(payload)
+        if ((opcode === 0) !== fragments > 0) return end(1002)
+        if (++fragments > WEBSOCKET_FRAGMENTS) return end(1009)
+        if (len) parts.push(payload)
         partsLen += len
         if (fin) {
-          const all = Buffer.concat(parts)
+          fragments = 0
+          const all = parts.length === 1 && parts[0] ? parts[0] : Buffer.concat(parts)
           parts = []
           partsLen = 0
           shim.message(all.toString('utf8'))
@@ -173,7 +212,10 @@ export function nodeWebSocket(socket: Duplex, head: Buffer, maxBytes: number): S
       }
       return end(1002)
     }
-  })
+  }
+  socket.on('data', consume)
+  if (head.length > 0) queueMicrotask(() => consume(Buffer.alloc(0)))
+  socket.once('end', () => socket.end())
   socket.on('close', () => {
     ended = true
     shim.ended()

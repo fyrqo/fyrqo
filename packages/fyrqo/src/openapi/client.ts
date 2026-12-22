@@ -321,17 +321,42 @@ export function buildUrl(
     for (const [key, v] of Object.entries(params)) if (v != null) values[key] = String(v)
     filled = buildPath(path, values)
   } else
-    filled = path.replace(/\{([^{}]+)\}/g, (_m, k: string) =>
-      encodeURIComponent(String(params[k] ?? '')),
-    )
+    filled = path.replace(/\{([^{}]+)\}/g, (_m, k: string) => {
+      if (!Object.hasOwn(params, k) || params[k] == null)
+        throw new TypeError(`Missing param "${k}" for ${path}`)
+      return encodeURIComponent(String(params[k]))
+    })
+  if (filled.split('/').some((p) => p === '.' || p === '..'))
+    throw new TypeError('A path parameter cannot be a dot segment')
   return `${base.replace(/\/$/, '')}${filled}${searchString(query)}`
 }
 
-/** A body: JSON when the answer says so, else text; `undefined` when there is none. */
 async function read(response: Response): Promise<unknown> {
+  if (!response.body) return
+  const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
+  const json = type === 'application/json' || type?.endsWith('+json')
+  if (!json && type && !type.startsWith('text/') && !type.endsWith('ndjson'))
+    return response.ok ? response.blob() : null
   const text = await response.text()
   if (!text) return
-  return response.headers.get('content-type')?.includes('json') ? JSON.parse(text) : text
+  if (!json) return text
+  try {
+    return JSON.parse(text)
+  } catch (e) {
+    if (response.ok) throw e
+    return null
+  }
+}
+
+/** A deadline that can be detached from a successful event stream while keeping caller cancellation. */
+function deadline(timeout: number | undefined, stream: boolean) {
+  if (timeout === undefined) return
+  const timer = AbortSignal.timeout(timeout)
+  if (!stream) return { signal: timer }
+  const controller = new AbortController()
+  const abort = () => controller.abort(timer.reason)
+  timer.addEventListener('abort', abort, { once: true })
+  return { signal: controller.signal, stop: () => timer.removeEventListener('abort', abort) }
 }
 
 /** Waits `ms`, or fails with the signal's reason as soon as the caller aborts. */
@@ -368,6 +393,20 @@ export function createDataClient<P>(options: ClientOptions = {}): DataClient<P> 
   })
 }
 
+function warnDeprecated(response: Response, op: string): boolean {
+  const deprecated = response.headers.get('deprecation')
+  const sunset = response.headers.get('sunset')
+  if (!deprecated && !sunset) return false
+  const since =
+    deprecated && /^@\d+$/.test(deprecated)
+      ? new Date(Number(deprecated.slice(1)) * 1000).toJSON()
+      : null
+  console.warn(
+    `[fyrqo] ${op} is deprecated${since ? ` since ${since}` : ''}${sunset ? `, and goes away ${sunset}` : ''} (Deprecation, Sunset)`,
+  )
+  return true
+}
+
 function transport(
   options: ClientOptions,
   encode?: typeof upload,
@@ -387,8 +426,8 @@ function transport(
     async (path: string, args: Loose = {}): Promise<unknown> => {
       const headers = new Headers(options.headers)
       for (const [k, v] of new Headers(args.headers)) headers.set(k, v)
-      headers.set('accept', 'application/json')
       const form = encode?.(args.body, headers)
+      if (!headers.has('accept')) headers.set('accept', 'application/json')
       const body = form ?? JSON.stringify(args.body)
       if (typeof body === 'string') headers.set('content-type', 'application/json')
       const url = buildUrl(base, path, args.params, args.query)
@@ -396,7 +435,8 @@ function transport(
       const op = `${method} ${path}`
       let challenged401 = false
       for (let attempt = 0; ; attempt++) {
-        const timer = timeout === undefined ? undefined : AbortSignal.timeout(timeout)
+        const limit = deadline(timeout, !!decode)
+        const timer = limit?.signal
         const signal = caller && timer ? AbortSignal.any([caller, timer]) : (caller ?? timer)
         const request: ClientRequest = {
           url,
@@ -432,14 +472,9 @@ function transport(
           response &&
           !warned?.has(op)
         ) {
-          const since = response.headers.get('deprecation')
-          const sunset = response.headers.get('sunset')
-          if (since || sunset) {
+          if (warnDeprecated(response, op)) {
             warned ??= new Set()
             warned.add(op)
-            console.warn(
-              `[fyrqo] ${op} is deprecated${since ? ` since ${new Date(Number(since.slice(1)) * 1000).toISOString()}` : ''}${sunset ? `, and goes away ${sunset}` : ''} (Deprecation, Sunset)`,
-            )
           }
         }
         const wait =
@@ -460,7 +495,9 @@ function transport(
         }
         if (response)
           try {
-            const data = decode?.(response) ?? (await read(response))
+            const stream = decode?.(response)
+            if (stream) limit?.stop?.()
+            const data = stream ?? (await read(response))
             if (response.ok)
               return args.throw === false
                 ? { ok: true, status: response.status, data, response }

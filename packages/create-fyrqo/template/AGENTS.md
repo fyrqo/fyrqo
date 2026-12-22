@@ -68,9 +68,9 @@ A top-level, capitalized component becomes an island (gets client JS) if it bind
 `fyrqo` / `fyrqo/store`), or contains `'use island'`. Everything else is static HTML (0 KB).
 
 - When it loads: `client:visible` (default), `client:idle`, `client:load`, `client:interaction`, e.g. `<Search client:idle />`.
-- Island props are serialized to JSON in the HTML: pass strings, numbers, booleans, null, arrays and plain objects. Functions and `children` are dropped; `Map`/`Set` arrive as `{}`. Never pass secrets.
+- Island props are serialized to JSON in the HTML: pass strings, numbers, booleans, null, arrays and plain objects. Functions are dropped and static children stay in the HTML; `Map`/`Set` arrive as `{}`. Never pass secrets.
 - Share state between islands with a store (`defineStore` in `src/stores/`, `useStore` in each island), not callback props.
-- Keep layouts static (and pages mostly static); put interactive bits in small island components they render. An island renders its own content in the browser, so a layout that becomes an island loses `props.children`.
+- Keep layouts static and use small islands. To wrap server HTML in an island, render `{props.children}` once, unconditionally, in its own JSX expression. Use `hidden` or native controls to reveal it.
 
 ## Signals and components
 
@@ -111,17 +111,16 @@ export function Ticker() {
 
 ## Portable server code (Rust subset)
 
-`portable` is `true` by default: server-side code (loaders, actions, endpoints, server-rendered
-components) must stay translatable to the Rust runtime. `fyrqo dev` flags anything else and
-`fyrqo build` fails, naming the line (e.g. `Date.now()` arithmetic: use `fyrqo/fmt` or a `rust:`
-function). Islands are never restricted. For a TS-only app that uses any npm package or Node/Bun
-API on the server, set `portable: false` in `fyrqo.config.ts`. See https://www.fyrqo.com/docs/rust-backend.
+TypeScript allows npm packages and runtime-specific APIs by default. Set `portable: true` to
+check server code for Rust compatibility in `fyrqo dev` and `fyrqo build`. Rust always checks
+loaders, actions, endpoints and server-rendered components. Browser islands are unrestricted.
+Explicit `portable: false` prevents selecting Rust. See https://www.fyrqo.com/docs/rust-backend.
 
 ## Common mistakes
 
 - Writing React: `useState`/`useEffect`, `onChange` for typing, `onDoubleClick`, `key` props, `dangerouslySetInnerHTML`. Prefer `<For>` over `.map` for lists.
 - Reading `window`/`document`/`localStorage` in a component body or `effect`: they run on the server too. Use `onMount`.
-- Passing callbacks or `children` into an island, or making a layout interactive.
+- Passing callbacks, nested islands or conditional child slots into an island.
 - Fetching page data in an island with `fetch` + `effect` instead of a `loader` (use `resource()` from `fyrqo/store` for client-side data).
 - Importing server-only modules (DB clients, secrets) into components that become islands: keep them in `loader`/`action`/`+server.ts`.
 - Adding `.js` files, loosening `tsconfig.json`, or editing `.fyrqo/` or `dist/`.

@@ -3,6 +3,22 @@ import * as d from '#config/all-defaults'
 import { bool, num, str } from './schema-fields.ts'
 
 export const mediaOptions: Record<string, Spec> = {
+  publicAssets: {
+    type: 'object',
+    keys: {
+      include: {
+        type: 'array',
+        of: { type: 'string' },
+        doc: 'Globs relative to publicDir. Omit for all files, use [] for none.',
+      },
+      exclude: {
+        type: 'array',
+        of: { type: 'string' },
+        doc: 'Omit matching files even when included.',
+      },
+    },
+    doc: 'Select public files for this app in dev and build, including images.public sources. Inspect the selection with --report files.',
+  },
   icon: {
     type: 'union',
     of: [
@@ -39,6 +55,18 @@ export const mediaOptions: Record<string, Spec> = {
       {
         type: 'object',
         keys: {
+          mode: {
+            type: 'enum',
+            values: ['render', 'files'],
+            default: d.OG_MODE,
+            doc: 'Draw cards or read existing local images and fill missing tags without rendering.',
+          },
+          missing: {
+            type: 'enum',
+            values: ['error', 'warn'],
+            default: d.OG_MISSING,
+            doc: 'Fail or warn and skip pages with missing or invalid files in files mode.',
+          },
           template: str(
             'The card component (a default export taking `{ title, description, path, site, lang, width, height }`).',
             d.OG_TEMPLATE,
@@ -75,7 +103,7 @@ export const mediaOptions: Record<string, Spec> = {
         },
       },
     ],
-    doc: 'Link preview images: a PNG card for every prerendered page from its title and description, and its `og:` and `twitter:` tags. `true` for the built-in card.',
+    doc: 'Social previews and tags for prerendered pages. Use `true` to draw PNG cards or `{ mode: "files" }` to check existing images.',
   },
   pwa: {
     type: 'union',
@@ -129,7 +157,10 @@ export const mediaOptions: Record<string, Spec> = {
             default: d.PWA_OFFLINE,
           },
           manifestPath: str('Where the manifest is served.', d.PWA_MANIFEST_PATH),
-          serviceWorker: str('Where the service worker is served.', d.SERVICE_WORKER_PATH),
+          serviceWorker: str(
+            'Where the service worker is served. A nested worker defaults to its directory for scope and start URL.',
+            d.SERVICE_WORKER_PATH,
+          ),
         },
       },
     ],
@@ -190,7 +221,7 @@ export const mediaOptions: Record<string, Spec> = {
         d.IMAGE_PRIORITY_MIN_WIDTH,
       ),
       loader: str(
-        "How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, or a URL template with `{src}`, `{w}` and `{q}`.",
+        "How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'`, or a URL template with `{src}`, `{w}` and `{q}`.",
         d.IMAGE_LOADER,
       ),
       remote: {
@@ -219,5 +250,52 @@ export const mediaOptions: Record<string, Spec> = {
         },
       },
     },
+  },
+}
+
+export const cssOptions: Spec = {
+  type: 'object',
+  doc: 'How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified.',
+  keys: {
+    fontFallbacks: {
+      type: 'union',
+      of: [
+        { type: 'enum', values: [false] },
+        {
+          type: 'record',
+          of: {
+            type: 'object',
+            keys: {
+              local: str('Installed font name.'),
+              sizeAdjust: num('Scale in percent.'),
+              ascentOverride: num('Ascent in percent.'),
+              descentOverride: num('Descent in percent.'),
+              lineGapOverride: num('Line gap in percent.'),
+            },
+          },
+        },
+      ],
+      default: d.CSS_FONT_FALLBACKS,
+      doc: 'Local fallback names mapped to { local, sizeAdjust?, ascentOverride?, descentOverride?, lineGapOverride? }. All metrics are percentages.',
+    },
+    split: {
+      type: 'enum',
+      values: [false, true, 'layout'],
+      doc: "`false` links one app stylesheet. `true` shares common styles and adds a sheet per route. `'layout'` also reuses ordered layout styles across pages with different CSS. The client router loads new sheets before swapping.",
+      default: d.CSS_SPLIT,
+    },
+    shared: num(
+      `Files used by more than this fraction of routes become shared. App, root layout, boundary and loading styles always stay shared. Layout mode defaults to ${d.CSS_LAYOUT_SHARED}, which shares only those. Set 0 to share every file.`,
+      d.CSS_SHARED,
+    ),
+    warnConflicts: bool(
+      'With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them.',
+      d.CSS_WARN_CONFLICTS,
+    ),
+    transpile: bool(
+      '`false` keeps modern CSS syntax. `true` asks Bun to target Chrome 80 and Safari 14. Available transforms depend on the Bun version. See the styling guide for fallbacks.',
+      d.CSS_TRANSPILE,
+    ),
+    minify: bool('Drop comments and spare whitespace from production stylesheets.', d.CSS_MINIFY),
   },
 }

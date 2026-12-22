@@ -61,6 +61,42 @@ impl Drop for Claim<'_> {
     }
 }
 
+fn replay(seen: &Value, fingerprint: &str) -> Result<Response> {
+    if seen.get("f").to_js_string() != fingerprint {
+        return Ok(plain(422, "Idempotency-Key reused for a different request"));
+    }
+    let status = seen.get("s");
+    if status.is_nullish() {
+        return Ok(plain(409, "A request with this Idempotency-Key is in progress"));
+    }
+    if seen.get("stream").truthy() {
+        return Ok(plain(409, "Event streams cannot be replayed"));
+    }
+    let code = status.to_number() as u16;
+    let message = seen.get("error");
+    if !message.is_nullish() {
+        return Err(crate::Error::Http { status: code, message: message.to_js_string() });
+    }
+    let bytes = crate::session::unb64url(&seen.get("b").to_js_string()).unwrap_or_default();
+    let status = StatusCode::from_u16(code).unwrap_or(StatusCode::OK);
+    let mut r =
+        http::Response::new(if crate::response::null_body_status(status) { Body::Empty } else { Body::from(bytes) });
+    *r.status_mut() = status;
+    if let Value::Array(pairs) = seen.get("h") {
+        for pair in pairs.iter() {
+            let Value::Array(kv) = pair else { continue };
+            let (Some(k), Some(v)) = (kv.first(), kv.get(1)) else { continue };
+            if let (Ok(k), Ok(v)) =
+                (http::HeaderName::from_bytes(k.to_js_string().as_bytes()), HeaderValue::from_str(&v.to_js_string()))
+            {
+                r.headers_mut().append(k, v);
+            }
+        }
+    }
+    r.headers_mut().insert("idempotency-replayed", HeaderValue::from_static("true"));
+    Ok(r)
+}
+
 impl Replay {
     pub(crate) fn new(api: Option<&ApiOptions>) -> Self {
         if !cfg!(feature = "idempotency") {
@@ -157,42 +193,25 @@ impl Replay {
         };
         let seen = kv.get(&id).await?;
         if !seen.is_nullish() {
-            if seen.get("f").to_js_string() != f {
-                return Ok(plain(422, "Idempotency-Key reused for a different request"));
-            }
-            let status = seen.get("s");
-            if status.is_nullish() {
-                return Ok(plain(409, "A request with this Idempotency-Key is in progress"));
-            }
-            if seen.get("stream").truthy() {
-                return Ok(plain(409, "Event streams cannot be replayed"));
-            }
-            let code = status.to_number() as u16;
-            let bytes = crate::session::unb64url(&seen.get("b").to_js_string()).unwrap_or_default();
-            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::OK);
-            let mut r = http::Response::new(if crate::response::null_body_status(status) {
-                Body::Empty
-            } else {
-                Body::from(bytes)
-            });
-            *r.status_mut() = status;
-            if let Value::Array(pairs) = seen.get("h") {
-                for pair in pairs.iter() {
-                    let Value::Array(kv) = pair else { continue };
-                    let (Some(k), Some(v)) = (kv.first(), kv.get(1)) else { continue };
-                    if let (Ok(k), Ok(v)) = (
-                        http::HeaderName::from_bytes(k.to_js_string().as_bytes()),
-                        HeaderValue::from_str(&v.to_js_string()),
-                    ) {
-                        r.headers_mut().append(k, v);
-                    }
-                }
-            }
-            return Ok(r);
+            return replay(&seen, &f);
         }
-        kv.set(&id, &Value::object([("f", Value::str(f.as_str()))]), Some(ttl as f64)).await?;
+        kv.set(
+            &id,
+            &Value::object([("f", Value::str(f.as_str()))]),
+            Some(ttl.min(crate::defaults::IDEMPOTENCY_PENDING_TTL) as f64),
+        )
+        .await?;
         let response = match run().await {
-            Ok(r) => r,
+            Ok(r) | Err(crate::Error::Response(r)) => r,
+            Err(crate::Error::Http { status, message }) if (400..500).contains(&status) => {
+                let stored = Value::object([
+                    ("f", Value::str(f.as_str())),
+                    ("s", Value::Number(f64::from(status))),
+                    ("error", Value::str(message.as_str())),
+                ]);
+                kv.set(&id, &stored, Some(ttl as f64)).await?;
+                return Err(crate::Error::Http { status, message });
+            }
             Err(e) => {
                 kv.delete(&id).await?;
                 return Err(e);

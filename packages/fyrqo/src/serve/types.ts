@@ -147,3 +147,5 @@ type HostFlags = {
 declare global {
   interface ImportMeta extends HostFlags {}
 }
+
+export type { Files } from './files.ts'

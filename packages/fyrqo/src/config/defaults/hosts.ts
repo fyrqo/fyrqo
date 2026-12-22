@@ -49,3 +49,6 @@ export const CLOUDFLARE_CHANNELS_BINDING = 'FYRQO_CHANNELS'
 export const CLOUDFLARE_DEV_PERSIST = true
 /** Cloudflare's Worker size limit on the free plan (gzip); the Rust Worker build warns past it. */
 export const CLOUDFLARE_WORKER_MAX_GZIP = 3 * 1024 * 1024
+
+/** Vercel's Node launcher for opt-in prerender functions. */
+export const VERCEL_ISR_RUNTIME = 'nodejs22.x'

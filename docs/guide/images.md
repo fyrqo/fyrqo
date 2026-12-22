@@ -137,6 +137,7 @@ runtime loader, it gets a srcset from an image CDN, which also picks the format:
 | --- | --- | --- |
 | `'none'` (default) | the `src` as is | — |
 | `'vercel'` | `/_vercel/image?url=…&w=…&q=…` | `fyrqo/adapters/vercel` writes the `images` config (`sizes` from `images.widths`, `remotePatterns` from `images.remote`) |
+| `'cloudflare'` | `/cdn-cgi/image/width=…,quality=…,format=auto/…` | Enable [image transformations](https://developers.cloudflare.com/images/transform-images/transform-via-url/) on your zone. Use a root-relative source or an HTTPS URL from an allowed origin. Configure allowed origins at Cloudflare. |
 | `'netlify'` | `/.netlify/images?url=…&w=…&q=…` | `fyrqo/adapters/netlify` prints the `remote_images` for `netlify.toml` from `images.remote` |
 | a template | e.g. `'https://img.example.com/{src}?width={w}&quality={q}'` | your CDN; `{src}` is the `src` as given |
 

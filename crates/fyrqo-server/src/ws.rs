@@ -10,7 +10,14 @@ use hyper_util::rt::TokioIo;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
-use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig, frame::coding::CloseCode};
+
+enum Incoming {
+    Handled,
+    Pong(Message),
+    Oversized,
+    Closed,
+}
 
 /// Finishes a WebSocket upgrade the app asked for; other responses pass through.
 pub fn finish_upgrade(mut response: Response, key: Option<HeaderValue>, on_upgrade: OnUpgrade) -> Response {
@@ -41,21 +48,39 @@ pub fn finish_upgrade(mut response: Response, key: Option<HeaderValue>, on_upgra
         config.max_message_size = Some(ws.max_bytes);
         config.max_frame_size = Some(ws.max_bytes);
         let socket = WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config)).await;
-        let (mut tx, mut rx) = socket.split();
+        let (mut tx, rx) = socket.split();
         let outgoing = ws.outgoing.lock().ok().and_then(|mut o| o.take());
         let Some(mut outgoing) = outgoing else {
             session.close().await;
             return;
         };
         let max = ws.max_bytes;
+        // StreamExt::then keeps a single ordered incoming handler in flight while select can
+        // keep draining messages (including progress events from that handler) independently.
+        let receiving = &session;
+        let incoming = rx.then(move |msg| async move {
+            match msg {
+                Ok(Message::Text(text)) => receiving.receive(text.as_str(), max).await,
+                Ok(Message::Binary(b)) => receiving.receive(&String::from_utf8_lossy(&b), max).await,
+                Ok(Message::Ping(p)) => return Incoming::Pong(Message::Pong(p)),
+                Ok(Message::Pong(_) | Message::Frame(_)) => {}
+                Err(tokio_tungstenite::tungstenite::Error::Capacity(_)) => return Incoming::Oversized,
+                Ok(Message::Close(_)) | Err(_) => return Incoming::Closed,
+            }
+            Incoming::Handled
+        });
+        tokio::pin!(incoming);
         loop {
             tokio::select! {
-                msg = rx.next() => match msg {
-                    Some(Ok(Message::Text(text))) => session.receive(text.as_str(), max).await,
-                    Some(Ok(Message::Binary(b))) => session.receive(&String::from_utf8_lossy(&b), max).await,
-                    Some(Ok(Message::Ping(p))) => { let _ = tx.send(Message::Pong(p)).await; }
-                    Some(Ok(Message::Pong(_) | Message::Frame(_))) => {}
-                    Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                msg = incoming.next() => match msg {
+                    Some(Incoming::Pong(reply)) => if tx.send(reply).await.is_err() { break },
+                    Some(Incoming::Handled) => {}
+                    Some(Incoming::Oversized) => {
+                        let close=CloseFrame{code:CloseCode::Size,reason:"Message too large".into()};
+                        let _=tx.send(Message::Close(Some(close))).await;
+                        break;
+                    }
+                    Some(Incoming::Closed) | None => break,
                 },
                 out = outgoing.next() => match out {
                     Some(text) => {

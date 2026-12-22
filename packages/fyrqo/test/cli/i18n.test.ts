@@ -8,6 +8,7 @@ import {
   appI18nOptions,
   compileCatalogs,
   extract,
+  extractProject,
   headIds,
   importClosure,
   localeInfo,
@@ -21,6 +22,7 @@ import {
   writeIslandChunks,
 } from '../../src/cli/i18n/index.ts'
 import { writeLocaleManifest } from '../../src/cli/i18n/manifest.ts'
+import { translatedPatterns } from '../../src/cli/i18n/paths.ts'
 import type { PoFile } from '../../src/cli/i18n/po.ts'
 import { bestFit, localePage, localeRedirect, resolveLocale } from '../../src/i18n/resolve.ts'
 
@@ -58,6 +60,7 @@ function app(i: Partial<I18nConfig> = {}): { config: ResolvedConfig; root: strin
     root,
     config: {
       root,
+      workDir: join(root, '.fyrqo'),
       srcDir: join(root, 'src'),
       routesDir: join(root, 'src/routes'),
       backend: {},
@@ -89,6 +92,34 @@ function translate(root: string): void {
 }
 
 describe('fyrqo i18n', () => {
+  test('translatePaths exposes literal segments only, with validated URL boundaries', async () => {
+    const { config, root } = app({ translatePaths: true })
+    const dir = join(root, 'src/routes/pricing/[id]')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '+page.tsx'), 'export default function Page(){return <p>Product</p>}')
+    await run(config, 'extract')
+    expect(readFileSync(join(root, 'src/locales/es.po'), 'utf8')).toContain(
+      'msgctxt "route"\nmsgid "pricing"',
+    )
+    if (!config.i18n) throw new Error('missing i18n')
+    const i = config.i18n
+    const out = await extractProject(config, i)
+    expect(out.messages.filter((m) => m.context === 'route').map((m) => m.msgid)).toEqual([
+      'pricing',
+    ])
+    const convert = (label: string) =>
+      translatedPatterns(
+        i,
+        out,
+        { es: out.messages.map((m) => (m.context === 'route' ? label : null)) },
+        ['/pricing/[id]', '/news/[slug]'],
+        ['/api'],
+      )
+    expect(convert('precios')).toEqual({ es: { '/pricing/[id]': '/precios/[id]' } })
+    expect(convert('料金')).toEqual({ es: { '/pricing/[id]': '/%E6%96%99%E9%87%91/[id]' } })
+    for (const unsafe of ['..', 'a/b', '%2f', 'x?y', 'api', 'news', 'en'])
+      expect(() => convert(unsafe)).toThrow('translatePaths')
+  })
   test('extract writes the catalogs; a second run changes nothing', async () => {
     const { config, root } = app()
     expect(await run(config, 'extract')).toEqual(['5 messages', 'src/locales/es.po: updated'])
@@ -292,7 +323,10 @@ describe('the build', () => {
     expect(r({ source: 'en', locales: ['es'] })).toThrow('locales must include the source')
     expect(r({ source: 'en', locales: ['en', 'en'] })).toThrow('listed twice')
     expect(r({ source: 'en', locales: ['en', 'e s'] })).toThrow('not a BCP 47 language tag')
-    expect(r({ source: 'en', locales: ['en'], translatePaths: true })).toThrow('phase 4')
+    expect(r({ source: 'en', locales: ['en'], translatePaths: true })().translatePaths).toBe(true)
+    expect(r({ source: 'en', locales: ['en'], routing: 'none', translatePaths: true })).toThrow(
+      'prefix',
+    )
     expect(
       r({ source: 'en', locales: ['en', 'es'], routing: 'domain', domains: { a: 'en' } }),
     ).toThrow('no domain for "es"')
@@ -310,6 +344,23 @@ describe('the build', () => {
     expect(r({ source: 'en', locales: ['en'], crawlers: ['bot', ''] })).toThrow(
       'crawlers must be non-empty strings',
     )
+  })
+
+  test('neutral paths and automatic storage are separate, validated opt-ins', () => {
+    const base = { source: 'en', locales: ['en', 'es'] }
+    const config = (i: Partial<I18nConfig>) => resolveI18n('/app', { ...base, ...i })
+    expect(config({}).persistCountry).toBe(false)
+    expect(config({}).neutralPaths).toBeUndefined()
+    expect(() => config({ neutralPaths: ['/a?b'] })).toThrow('neutralPaths')
+    expect(() => config({ routing: 'prefix', neutralPaths: ['/'] })).toThrow('prefix-except-source')
+    expect(() => config({ persistCountry: true, cookie: { maxAge: -1 } })).toThrow('maxAge')
+    const policy = appI18nOptions(
+      config({ neutralPaths: [], persistCountry: true, cookie: false }),
+      {},
+      {},
+      undefined,
+    )
+    expect(policy).toMatchObject({ neutralPaths: [], persistCountry: true, cookie: false })
   })
 
   test('`i18n.crawlers` and `i18n.redirectStatus` reach the runtime, which redirects by them', () => {
@@ -667,7 +718,7 @@ test('portable locale policy and optional worker include no server config or mes
   const text = readFileSync(file, 'utf8')
   expect(text).not.toMatch(/catalog text|source text|private\(\)/)
   expect(JSON.parse(text).routes).toEqual(options.routes)
-  expect(readFileSync(entry, 'utf8')).toContain('localeRedirect')
+  expect(readFileSync(entry, 'utf8')).toContain('localeHandler')
   writeLocaleManifest(dir, o, options.routes, false)
   expect(existsSync(entry)).toBe(false)
   writeLocaleManifest(dir, undefined, [], false)

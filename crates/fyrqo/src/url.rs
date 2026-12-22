@@ -22,8 +22,15 @@ impl Url {
             None => (target, ""),
         };
         let path = path.split('#').next().unwrap_or("/");
+        let protocol = format!("{}:", scheme.trim_end_matches(':').to_ascii_lowercase());
+        let host = match protocol.as_str() {
+            "http:" => host.strip_suffix(":80"),
+            "https:" => host.strip_suffix(":443"),
+            _ => None,
+        }
+        .unwrap_or(host);
         Url {
-            protocol: format!("{}:", scheme.trim_end_matches(':').to_ascii_lowercase()),
+            protocol,
             host: host.to_ascii_lowercase(),
             pathname: normalize(path),
             search: if query.is_empty() { String::new() } else { format!("?{query}") },
@@ -75,8 +82,23 @@ pub fn query_pairs(s: &str) -> Vec<(String, String)> {
 }
 
 fn form_decode(s: &str) -> String {
-    let s = s.replace('+', " ");
-    crate::router::decode_uri_component(&s).unwrap_or(s)
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(s.len());
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b == b'%'
+            && let Some(hex) = s.get(i + 1..i + 3)
+            && hex.as_bytes()[0].is_ascii_hexdigit()
+            && let Ok(value) = u8::from_str_radix(hex, 16)
+        {
+            out.push(value);
+            i += 3;
+            continue;
+        }
+        out.push(if b == b'+' { b' ' } else { b });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Resolves `.` and `..` segments (also percent-encoded ones), like the URL parser.
@@ -146,8 +168,10 @@ mod tests {
     fn urls() {
         let u = Url::new("http", "Example.com:80", "/a/./b/../c?x=1&y=a+b%21");
         assert_eq!(u.pathname, "/a/c");
-        assert_eq!(u.href(), "http://example.com:80/a/c?x=1&y=a+b%21");
-        assert_eq!(u.origin(), "http://example.com:80");
+        assert_eq!(form_decode("50%+off%21%FF"), "50% off!�");
+        assert_eq!(Url::new("https", "example.com:443", "/").origin(), "https://example.com");
+        assert_eq!(u.href(), "http://example.com/a/c?x=1&y=a+b%21");
+        assert_eq!(u.origin(), "http://example.com");
         assert_eq!(u.query("y").as_deref(), Some("a b!"));
         assert_eq!(Url::new("https", "h", "/a/..").pathname, "/");
         assert_eq!(Url::new("https", "h", "/a/b/..").pathname, "/a/");

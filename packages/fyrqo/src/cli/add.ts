@@ -124,6 +124,19 @@ export function wranglerPlan(root: string, files: ProjectFile[]) {
 export function setupCloudflare(root: string): string[] {
   const files: ProjectFile[] = []
   const notes = wranglerPlan(root, files)
+  const ignore = join(root, '.gitignore')
+  const initial = current(root, ignore)
+  const content = initial ?? ''
+  const missing = ['.wrangler', '.dev.vars', '.dev.vars.*'].filter(
+    (name) => !content.split(/\r?\n/).includes(name),
+  )
+  if (missing.length)
+    files.push({
+      file: ignore,
+      ...(initial === undefined ? {} : { before: initial }),
+      source:
+        content + (content && !content.endsWith('\n') ? '\n' : '') + missing.join('\n') + '\n',
+    })
   const file = join(root, CONFIG_FILE)
   const before = current(root, file)
   if (before) {

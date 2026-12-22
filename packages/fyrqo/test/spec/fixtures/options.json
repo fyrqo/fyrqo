@@ -3,7 +3,7 @@
   "prerender": false,
   "viewTransitions": true,
   "head": "<link rel=\"icon\" href=\"/favicon.svg\">",
-  "navigation": { "mode": "client", "prefetch": "viewport", "viewTransition": true, "showAfter": 120, "prefetchTtl": 30000 },
+  "navigation": { "mode": "client", "prefetch": "viewport", "viewTransition": true, "showAfter": 120, "prefetchTtl": 30000, "prefetchMaxEntries": 3, "prefetchMaxBytes": 50000 },
   "renderTimeout": 10000,
   "trustedOrigins": ["https://checkout.example.com"],
   "isr": { "maxEntries": 500, "staleWhileRevalidate": 86400 },

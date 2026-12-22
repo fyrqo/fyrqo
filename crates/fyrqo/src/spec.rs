@@ -342,6 +342,9 @@ pub struct ClientManifest {
     /// Client router chunk, when `navigation` is `client`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub router: Option<String>,
+    /// When `sharedPreloadBytes` is enabled, entry URL → shared static JavaScript URL → raw bytes. Only roots rendered in this document count.
+    #[serde(rename = "sharedImports", default, skip_serializing_if = "Option::is_none")]
+    pub shared_imports: Option<IndexMap<String, IndexMap<String, u64>>>,
     /// Changes whenever client code changes; the router reloads fully across builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
@@ -597,12 +600,21 @@ pub struct I18nOptions {
     pub aliases: Option<IndexMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub countries: Option<IndexMap<String, String>>,
+    /// Unprefixed paths eligible for detection with prefix-except-source routing.
+    #[serde(rename = "neutralPaths", default, skip_serializing_if = "Option::is_none")]
+    pub neutral_paths: Option<Vec<String>>,
+    /// Save a country match on eligible page visits.
+    #[serde(rename = "persistCountry", default, skip_serializing_if = "Option::is_none")]
+    pub persist_country: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scripts: Option<IndexMap<String, String>>,
     #[serde(rename = "crossScript", default, skip_serializing_if = "Option::is_none")]
     pub cross_script: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages: Option<Vec<I18nPage>>,
+    /// Locale to neutral route pattern to translated pattern. Parameters keep their original names and positions.
+    #[serde(rename = "pathTranslations", default, skip_serializing_if = "Option::is_none")]
+    pub path_translations: Option<IndexMap<String, IndexMap<String, String>>>,
     pub catalogs: serde_json::Value,
     /// `head` strings (title, description, meta content) → message id.
     #[serde(default)]
@@ -706,7 +718,7 @@ pub struct ImageOptions {
     /// Display width (CSS px) an image needs to be chosen as the priority image.
     #[serde(rename = "priorityMinWidth")]
     pub priority_min_width: u32,
-    /// How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`.
+    /// How a string `src` gets a srcset: `none`, `vercel`, `netlify`, `cloudflare`, or a URL template with `{src}`, `{w}` and `{q}`.
     #[serde(default)]
     pub loader: String,
     /// The quality a runtime loader asks for.
@@ -801,6 +813,9 @@ pub struct IslandOptions {
     /// A `modulepreload` in `<head>` for each `client:load` island. Default `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preload: Option<bool>,
+    /// Extra raw bytes per document to preload shared static imports of load-time islands and the active router. Requires `preload`. Disabled by default.
+    #[serde(rename = "sharedPreloadBytes", default, skip_serializing_if = "Option::is_none")]
+    pub shared_preload_bytes: Option<u64>,
 }
 
 /// `memory` (default: per process, lost on restart), `database` (a table in `ctx.db`, shared by every instance), or `cloudflare-queues` (the Worker's queue binding).

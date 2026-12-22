@@ -446,6 +446,18 @@
           "type": "string",
           "description": "Client router chunk, when `navigation` is `client`."
         },
+        "sharedImports": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "description": "When `sharedPreloadBytes` is enabled, entry URL → shared static JavaScript URL → raw bytes. Only roots rendered in this document count."
+        },
         "build": {
           "type": "string",
           "description": "Changes whenever client code changes; the router reloads fully across builds."
@@ -510,11 +522,29 @@
           "maximum": 9007199254740991,
           "description": "Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. Default 120."
         },
+        "prefetchMaxEntries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Maximum prefetched pages, including in-flight requests. Zero disables prefetch."
+        },
+        "prefetchMaxBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Maximum retained prefetched HTML in bytes. Zero disables prefetch."
+        },
         "prefetchTtl": {
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
           "description": "Milliseconds a prefetched page stays fresh. Default 30 000."
+        },
+        "fetchTimeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables the deadline."
         },
         "cssTimeout": {
           "type": "integer",
@@ -766,6 +796,10 @@
       },
       "description": "`server.fetch`: the limits of `fetch` in server code (RFC 0025)."
     },
+    "ForwardedHeaders": {
+      "type": "string",
+      "enum": ["x-forwarded", "forwarded"]
+    },
     "HeaderRule": {
       "type": "object",
       "properties": {
@@ -945,6 +979,17 @@
             "type": "string"
           }
         },
+        "neutralPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Unprefixed paths eligible for detection with prefix-except-source routing."
+        },
+        "persistCountry": {
+          "type": "boolean",
+          "description": "Save a country match on eligible page visits."
+        },
         "scripts": {
           "type": "object",
           "additionalProperties": {
@@ -959,6 +1004,16 @@
           "items": {
             "$ref": "#/$defs/I18nPage"
           }
+        },
+        "pathTranslations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "description": "Locale to neutral route pattern to translated pattern. Parameters keep their original names and positions."
         },
         "catalogs": {
           "$ref": "#/$defs/I18nCatalogs"
@@ -1062,7 +1117,7 @@
         },
         "loader": {
           "type": "string",
-          "description": "How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`."
+          "description": "How a string `src` gets a srcset: `none`, `vercel`, `netlify`, `cloudflare`, or a URL template with `{src}`, `{w}` and `{q}`."
         },
         "quality": {
           "type": "integer",
@@ -1186,6 +1241,12 @@
         "preload": {
           "type": "boolean",
           "description": "A `modulepreload` in `<head>` for each `client:load` island. Default `true`."
+        },
+        "sharedPreloadBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Extra raw bytes per document to preload shared static imports of load-time islands and the active router. Requires `preload`. Disabled by default."
         }
       },
       "description": "Island loading, lifecycle reporting and development warnings."
@@ -2150,6 +2211,10 @@
         "fetch": {
           "$ref": "#/$defs/FetchOptions",
           "description": "`fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool."
+        },
+        "forwardedHeaders": {
+          "$ref": "#/$defs/ForwardedHeaders",
+          "description": "Header family written by the trusted proxy."
         },
         "trustProxy": {
           "anyOf": [

@@ -81,6 +81,8 @@ pub fn textual(content_type: Option<&str>) -> bool {
 pub struct Indexes {
     /// The tags of each cached key (`revalidate.tags`), this instance's; bounded like the store.
     pub tagged: IndexMap<String, Vec<String>>,
+    /// Only a retry deadline. A visitor-specific response never enters this map.
+    pub uncacheable: IndexMap<String, f64>,
     /// Copies the build rendered (`prerender` with `revalidate`), by path, until first used or invalidated.
     pub seed: HashMap<String, CacheEntry>,
 }

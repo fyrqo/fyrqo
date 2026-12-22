@@ -12,8 +12,9 @@ export class DevTransforms {
     const current: Graph = new Map()
     this.graphs[mode] = current
     return (source, path, options) => {
+      const live = { ...options, live: true }
       // Translation depends on the whole catalog, including messages in other files.
-      if (options.i18n) return compile(source, path, options)
+      if (options.i18n) return compile(source, path, live)
       const fingerprint = new Bun.CryptoHasher('sha256')
         .update(source)
         .update(JSON.stringify(options))
@@ -22,7 +23,7 @@ export class DevTransforms {
       const entry =
         prior?.fingerprint === fingerprint
           ? prior
-          : { fingerprint, result: compile(source, path, options) }
+          : { fingerprint, result: compile(source, path, live) }
       current.set(path, entry)
       return entry.result
     }

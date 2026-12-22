@@ -342,7 +342,7 @@ function app(o: Project, target: string, version: string, range: string, shared?
   }
   if (o.adapter === 'cloudflare') {
     put(join(target, 'wrangler.jsonc'), wranglerStarter(workerName(basename(target))))
-    put(ignore, readFileSync(ignore, 'utf8') + '.wrangler\n.dev.vars\n')
+    put(ignore, readFileSync(ignore, 'utf8') + '.wrangler\n.dev.vars\n.dev.vars.*\n')
   }
   if (o.layout === 'services') {
     for (const folder of [SRC_DIR, 'services/api'])

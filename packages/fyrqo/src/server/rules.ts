@@ -15,6 +15,7 @@ import {
   routeLevels,
 } from '#router/rules'
 import type * as Spec from '#spec'
+import { error } from './responses.ts'
 
 /** The rules of the requests an app answers. */
 /** For `route`'s page (`'page'`) or one method of its endpoint, at `path`; `route` `null`: the path's alone. */
@@ -103,7 +104,12 @@ export async function limitBody(request: Request, limit: number): Promise<Reques
     body.set(c, at)
     at += c.byteLength
   }
-  return new Request(request.url, { method: request.method, headers: request.headers, body })
+  return new Request(request.url, {
+    method: request.method,
+    headers: request.headers,
+    signal: request.signal,
+    body,
+  })
 }
 
 /** `answer`, or `late()` when it takes more than `ms` (`timeout`); the work goes on, its answer unused. */
@@ -134,4 +140,30 @@ export function routeHeaderRules(
   const remove = h?.remove ?? []
   if (Object.keys(set).length === 0 && remove.length === 0) return rules
   return [...rules, { path: '/*', set, remove }]
+}
+
+/** Turn native request JSON syntax failures into client errors without catching an app's own SyntaxError. */
+export function jsonInput(request: Request): void {
+  if (
+    request.method === 'GET' ||
+    request.method === 'HEAD' ||
+    !/^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i.test(
+      request.headers.get('content-type') ?? '',
+    ) ||
+    !Object.isExtensible(request)
+  )
+    return
+  const parse = request.json
+  Object.defineProperty(request, 'json', {
+    configurable: true,
+    writable: true,
+    async value(this: Request): Promise<unknown> {
+      try {
+        return await parse.call(this)
+      } catch (e) {
+        if (e instanceof SyntaxError) throw error(400, 'Invalid JSON')
+        throw e
+      }
+    },
+  })
 }

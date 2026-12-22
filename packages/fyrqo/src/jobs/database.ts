@@ -4,7 +4,7 @@
  */
 import type { Database } from '#data'
 import type { JobRecord } from '#spec'
-import type { JobQueue } from './queue.ts'
+import { type JobQueue, scopedKey } from './queue.ts'
 import { SQL } from './sql.ts'
 
 /** A row of the jobs table as the database gives it back. */
@@ -27,7 +27,10 @@ function record(row: Row): JobRecord {
   const key = str(row.job_key)
   const requestId = str(row.request_id)
   const error = str(row.error)
-  if (key !== undefined) job.key = key
+  if (key !== undefined) {
+    const prefix = scopedKey(job.name, '')
+    job.key = key.startsWith(prefix) ? key.slice(prefix.length) : key
+  }
   if (requestId !== undefined) job.requestId = requestId
   if (error !== undefined) job.error = error
   if (row.failed_at !== null && row.failed_at !== undefined) job.failedAt = num(row.failed_at)
@@ -58,7 +61,7 @@ export function databaseQueue(db: Database): JobQueue {
       job.payload === undefined ? null : JSON.stringify(job.payload),
       job.attempts,
       Math.floor(job.runAt),
-      job.key ?? null,
+      job.key === undefined ? null : scopedKey(job.name, job.key),
       job.requestId ?? null,
       Math.floor(job.createdAt),
     ])
@@ -68,7 +71,7 @@ export function databaseQueue(db: Database): JobQueue {
       // Twice at most: the job holding the key may finish between the insert and the lookup.
       for (let i = 0; i < 2; i++) {
         if ((await insert(job)).changes > 0 || job.key === undefined) return job.id
-        const [held] = await db.query<{ id: unknown }>(SQL.byKey, [job.key])
+        const [held] = await db.query<{ id: unknown }>(SQL.byKey, [scopedKey(job.name, job.key)])
         if (held) return String(held.id)
       }
       throw new Error(`[fyrqo] jobs: ${job.name} was not queued (key ${job.key})`)
@@ -106,6 +109,10 @@ export function databaseQueue(db: Database): JobQueue {
     async retry(id, now) {
       await init()
       return (await db.run(SQL.retry, [Math.floor(now), id])).changes === 1
+    },
+    async unlock(key, until) {
+      await init()
+      await db.run(SQL.unlockTick, [key, Math.floor(until)])
     },
     async lock(key, now, until) {
       await init()

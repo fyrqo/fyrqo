@@ -11,6 +11,8 @@ export interface AdapterContext extends HeadersContext {
   outDir: string
   clientDir: string
   serverEntry: string
+  /** Fixed pages without actions or endpoints, before static output is removed from consideration. */
+  pagePaths?: readonly string[]
   /** URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). */
   prerendered?: string[]
   /** The app's sources (`src` by default). */

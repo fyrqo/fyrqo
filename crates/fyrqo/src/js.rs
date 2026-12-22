@@ -826,24 +826,49 @@ impl Value {
         Value::str(String::from_utf16_lossy(&out))
     }
     pub fn pad_start(&self, len: &Value, fill: &Value) -> Value {
-        pad(self, len, fill, true)
+        self.try_pad_start(len, fill).unwrap_or_default()
     }
     pub fn pad_end(&self, len: &Value, fill: &Value) -> Value {
+        self.try_pad_end(len, fill).unwrap_or_default()
+    }
+    pub fn try_pad_start(&self, len: &Value, fill: &Value) -> crate::Result<Value> {
+        pad(self, len, fill, true)
+    }
+    pub fn try_pad_end(&self, len: &Value, fill: &Value) -> crate::Result<Value> {
         pad(self, len, fill, false)
     }
     pub fn repeat(&self, n: &Value) -> Value {
+        self.try_repeat(n).unwrap_or_default()
+    }
+    pub fn try_repeat(&self, n: &Value) -> crate::Result<Value> {
+        let number = n.to_number().trunc();
+        if number < 0.0 || number.is_infinite() {
+            return Err(crate::other("RangeError: invalid repeat count"));
+        }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        Value::str(self.to_js_string().repeat(n.to_number().max(0.0) as usize))
+        let count = number as usize;
+        let text = self.to_js_string();
+        if text.len().saturating_mul(count) > STRING_LIMIT {
+            return Err(crate::other("RangeError: invalid string length"));
+        }
+        Ok(Value::str(text.repeat(count)))
     }
     /// `Number.prototype.toFixed(digits)`.
     pub fn to_fixed(&self, digits: &Value) -> Value {
+        self.try_to_fixed(digits).unwrap_or_default()
+    }
+    pub fn try_to_fixed(&self, digits: &Value) -> crate::Result<Value> {
         let n = self.to_number();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let d = if digits.is_nullish() { 0 } else { digits.to_number().clamp(0.0, 100.0) as usize };
-        if !n.is_finite() || n.abs() >= 1e21 {
-            return Value::str(number_to_string(n));
+        let places = digits.to_number().trunc();
+        if !places.is_nan() && !(0.0..=100.0).contains(&places) {
+            return Err(crate::other("RangeError: toFixed requires 0 to 100 digits"));
         }
-        Value::str(to_fixed(n, d))
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let d = places as usize;
+        if !n.is_finite() || n.abs() >= 1e21 {
+            return Ok(Value::str(number_to_string(n)));
+        }
+        Ok(Value::str(to_fixed(n, d)))
     }
     /// `Object.keys(v)`: an object's keys; the indices of an array or a string, as strings.
     pub fn keys(&self) -> Value {
@@ -895,19 +920,25 @@ fn substitute(out: &mut Vec<u16>, template: &[u16], s: &[u16], start: usize, end
     }
 }
 
-fn pad(v: &Value, len: &Value, fill: &Value, start: bool) -> Value {
+#[allow(clippy::cast_possible_truncation)]
+const STRING_LIMIT: usize = crate::defaults::PORTABLE_STRING_LIMIT as usize;
+
+fn pad(v: &Value, len: &Value, fill: &Value, start: bool) -> crate::Result<Value> {
     let s = v.to_js_string();
     let have = s.encode_utf16().count();
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let want = len.to_number().max(0.0) as usize;
     let fill = if matches!(fill, Value::Undefined) { " ".to_string() } else { fill.to_js_string() };
     if want <= have || fill.is_empty() {
-        return Value::str(s);
+        return Ok(Value::str(s));
+    }
+    if want > STRING_LIMIT {
+        return Err(crate::other("RangeError: invalid string length"));
     }
     let fill16 = utf16(&fill);
     let padding: Vec<u16> = fill16.iter().copied().cycle().take(want - have).collect();
     let padding = String::from_utf16_lossy(&padding);
-    Value::str(if start { padding + &s } else { s + &padding })
+    Ok(Value::str(if start { padding + &s } else { s + &padding }))
 }
 
 /// Exact `toFixed`: rounds half away from zero on the exact binary value, like ECMAScript.
@@ -1600,6 +1631,24 @@ impl State {
     pub fn get(&self, init: fn() -> Value) -> Value {
         self.cell(init).lock().map(|v| v.clone()).unwrap_or_default()
     }
+    /// The operand is computed outside the lock. Only a pure arithmetic operation runs inside it.
+    pub fn update(&self, init: fn() -> Value, op: fn(&Value, &Value) -> Value, rhs: &Value) {
+        if let Ok(mut v) = self.cell(init).lock() {
+            *v = op(&v, rhs);
+        }
+    }
+    /// Generated value transforms only. The compiler snapshots all external inputs beforehand,
+    /// so no user callback, await or nested state read can occur while holding the lock.
+    #[doc(hidden)]
+    pub fn transform(
+        &self,
+        init: fn() -> Value,
+        apply: impl FnOnce(&Value) -> crate::Result<Value>,
+    ) -> crate::Result<()> {
+        let mut value = self.cell(init).lock().map_err(|_| crate::other("Module state unavailable"))?;
+        *value = apply(&value)?;
+        Ok(())
+    }
     pub fn set(&self, init: fn() -> Value, value: Value) {
         if let Ok(mut v) = self.cell(init).lock() {
             *v = value;
@@ -1616,6 +1665,17 @@ impl Default for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_expansions_fail_before_allocating() {
+        let text = Value::str("ab");
+        let length = Value::Number(1e14);
+        assert!(text.try_pad_start(&length, &Value::Undefined).is_err());
+        assert!(text.try_pad_end(&length, &Value::Undefined).is_err());
+        assert!(text.try_repeat(&length).is_err());
+        assert!(text.try_repeat(&(-1).into()).is_err());
+        assert!(length.try_to_fixed(&101.into()).is_err());
+    }
 
     #[test]
     fn json_parse_reads_numbers_as_javascript_does() {
@@ -1959,6 +2019,33 @@ mod tests {
         assert_eq!(json(values(&object)), "[1]");
         assert_eq!(json(entries(&object)), r#"[["a",1]]"#);
         assert_eq!(json(Value::from(1).keys()), "[]");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn module_transforms_keep_concurrent_appends_and_roll_back_errors() {
+        static S: State = State::new();
+        fn init() -> Value {
+            Value::array(Vec::new())
+        }
+        std::thread::scope(|scope| {
+            for i in 0..4 {
+                scope.spawn(move || {
+                    for n in 0..32 {
+                        let item = Value::from(i * 32 + n);
+                        S.transform(init, |current| {
+                            Ok(spread_array(vec![Item::Many(iterable(current)?), Item::One(item)]))
+                        })
+                        .unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(S.get(init).items().len(), 128);
+        assert!(S.transform(init, |_| Err(crate::other("bad"))).is_err());
+        assert_eq!(S.get(init).items().len(), 128);
+        S.transform(init, |current| Ok(current.slice(&Value::from(-50), &Value::Undefined))).unwrap();
+        assert_eq!(S.get(init).items().len(), 50);
     }
 
     #[test]

@@ -1,5 +1,18 @@
 # fyrqo-macros
 
+`#[fyrqo::api]` publishes a typed JSON endpoint from the app's backend crate.
+`fyrqo sync` reads its signature for the client, and both runtimes validate incoming values.
+
+```rust
+#[fyrqo::api(GET, "/greeting/[name]")]
+pub fn greeting(name: String) -> String {
+    format!("Hello, {name}!")
+}
+```
+
+See [Rust-first endpoints](https://www.fyrqo.com/docs/rust-backend#rust-first-endpoints)
+for the supported parameter and return types.
+
 `#[fyrqo::export]` makes a Rust function callable from TypeScript in a
 [Fyrqo](https://www.fyrqo.com) app, re-exported as `fyrqo::export`:
 

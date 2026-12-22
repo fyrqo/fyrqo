@@ -256,16 +256,47 @@ export function secrets(config: ResolvedEnv, root: string, env: BuildEnv): Secre
   return out
 }
 
+// Decode emitted string escapes as data. Never evaluate a bundle or normalize away
+// punctuation in ordinary text. One linear pass per file, independent of the secret count.
+function stringEscapes(text: string) {
+  const escapes: Record<string, string> = {
+    n: '\n',
+    t: '\t',
+    b: '\b',
+    r: '\r',
+    f: '\f',
+    v: '\v',
+    '0': '\0',
+  }
+  return text.replace(
+    /\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n?|\n)|([\\/"'`$ntrbfv0]))/g,
+    (
+      all: string,
+      braced: string | undefined,
+      unit: string | undefined,
+      hex: string | undefined,
+      continuation: string | undefined,
+      simple: string | undefined,
+    ) => {
+      if (continuation) return ''
+      if (simple) return escapes[simple] ?? simple
+      const code = Number.parseInt(braced ?? unit ?? hex ?? '', 16)
+      return code <= 0x10ffff ? String.fromCodePoint(code) : all
+    },
+  )
+}
+
 /** The secrets found in the files of a browser build: as written, or as a JavaScript string literal escapes them. */
 export function findSecrets(
   files: readonly { file: string; text: string }[],
   list: readonly Secret[],
 ): { name: string; file: string }[] {
   const found: { name: string; file: string }[] = []
-  for (const { name, value } of list) {
-    const escaped = JSON.stringify(value).slice(1, -1)
-    for (const { file, text } of files)
-      if (text.includes(value) || (escaped !== value && text.includes(escaped)))
+  if (!list.length) return found
+  for (const { file, text } of files) {
+    const decoded = text.includes('\\') ? stringEscapes(text) : text
+    for (const { name, value } of list)
+      if (text.includes(value) || (text !== decoded && decoded.includes(value)))
         found.push({ name, file })
   }
   return found

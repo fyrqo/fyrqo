@@ -40,7 +40,11 @@ test('dynamic downloads share static ranges and validators for files, blobs and 
     expect(await (await send({ range: 'bytes=-2' })).text()).toBe('ef')
     expect(await (await send({ range: 'bytes=1-', 'if-range': 'W/"v1"' })).text()).toBe(bytes)
     expect((await send({ range: 'bytes=9-' })).status).toBe(416)
-    expect((await send({ 'if-none-match': '"v1"' })).status).toBe(304)
+    const cached = await send({ 'if-none-match': '"v1"' })
+    expect(cached.status).toBe(304)
+    expect(cached.body).toBeNull()
+    expect(cached.headers.get('content-length')).toBe('6')
+    expect(cached.headers.get('etag')).toBe(fresh.headers.get('etag'))
     expect((await send({ 'if-modified-since': new Date(0).toUTCString() })).status).toBe(304)
     const head = await send({ range: 'bytes=1-' }, 'HEAD')
     expect(head.status).toBe(200)
@@ -247,4 +251,74 @@ test('the ETag plugin treats a cursor page as buffered JSON, including its condi
   )
   expect(same.status).toBe(304)
   expect(same.body).toBeNull()
+})
+
+test('single byte ranges slice undated and file-like blobs without hashing their bodies', async () => {
+  for (const dated of [true, false]) {
+    const source = new Blob(['x'.repeat(65536)])
+    Object.defineProperty(source, 'arrayBuffer', {
+      value() {
+        throw new Error('whole blob read')
+      },
+    })
+    Object.defineProperty(source, 'lastModified', { value: dated ? 1000 : undefined })
+    const handle = createHandler({
+      manifest,
+      routes: [
+        {
+          id: '',
+          pattern: '/',
+          layouts: [],
+          endpoint: { GET: () => file(source, { range: true }) },
+        },
+      ],
+    })
+    const response = await handle(new Request('https://host/', { headers: { range: 'bytes=4-4' } }))
+    expect(response.status).toBe(206)
+    expect(response.headers.has('etag')).toBe(dated)
+    expect(await response.text()).toBe('x')
+  }
+})
+
+test('event streams retain caller cancellation after the header deadline', async () => {
+  let signal: AbortSignal | undefined
+  const caller = new AbortController()
+  const events = await client((request) => {
+    signal = request.signal
+    return stream([{ text: 'event' }])
+  }).get('/events', { timeout: 5, signal: caller.signal })
+  await Bun.sleep(25)
+  expect(signal?.aborted).toBe(false)
+  for await (const event of events) expect(event.text).toBe('event')
+  caller.abort()
+  expect(signal?.aborted).toBe(true)
+})
+
+test('a failed event stream reports the failure after delivering preceding events', async () => {
+  const failures: unknown[] = []
+  const error = new Error('internal')
+  function* source() {
+    yield { text: 'a' }
+    yield { text: 'b' }
+    throw error
+  }
+  const handle = createHandler({
+    manifest,
+    hooks: {
+      handleError(e) {
+        failures.push(e.error)
+      },
+    },
+    routes: [
+      { id: 'events', pattern: '/events', layouts: [], endpoint: { GET: () => stream(source()) } },
+    ],
+  })
+  const events = await client((request) => handle(request)).get('/events')
+  const seen: string[] = []
+  const read = async () => {
+    for await (const event of events) seen.push(event.text)
+  }
+  await expect(read()).rejects.toThrow('Event stream failed')
+  expect(seen).toEqual(['a', 'b'])
+  expect(failures).toEqual([error])
 })

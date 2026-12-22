@@ -3,7 +3,13 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BuildConfig, BuildMetafile, BunPlugin } from 'bun'
 import type { DevTransforms } from '#compiler'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
-import { API_SECURITY_CHECK, CACHE_IMMUTABLE, SOURCEMAP_DIR } from '#config/defaults'
+import {
+  API_SECURITY_CHECK,
+  CACHE_IMMUTABLE,
+  ISLAND_PRELOAD,
+  ISLAND_SHARED_PRELOAD_BYTES,
+  SOURCEMAP_DIR,
+} from '#config/defaults'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { SERVICE_DOCUMENT_FILE } from '#config/defaults-services'
 import { writeIfChanged } from '#config/fs'
@@ -25,7 +31,7 @@ import {
 import { patternsError } from '#openapi/portable'
 import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
 import type { RouteDef } from '#router'
-import { buildRules, layoutSource } from '#router/rules'
+import { buildRules, layoutSource, verifyHookLists } from '#router/rules'
 import {
   type BoundaryFile,
   endpointPrefixes,
@@ -89,20 +95,35 @@ import {
   writeIslandChunks,
 } from './i18n/index.ts'
 import { writeLocaleManifest } from './i18n/manifest.ts'
+import { translatedPatterns } from './i18n/paths.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
-import { clientImports, scriptInventory, writeInventory, writeSizes } from './inventory.ts'
+import {
+  clientImports,
+  scriptInventory,
+  sharedImports,
+  writeInventory,
+  writeSizes,
+} from './inventory.ts'
 import { jobFiles, jobsEntry, writeJobsManifest } from './jobs-build.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles } from './modules.ts'
 import { dataForTypes, driverSource } from './native-data.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
-import { hasLifecycle, writePluginFiles, writePluginsModule, writePluginTypes } from './plugins.ts'
+import {
+  hasLifecycle,
+  verifyServerPlugins,
+  writePluginFiles,
+  writePluginsModule,
+  writePluginTypes,
+} from './plugins.ts'
 import { writeSeed } from './prerender.ts'
+import { copyPublic } from './public-assets.ts'
 import { mergeHead, writePwa } from './pwa.ts'
 import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
+import { rustApiFiles } from './rust-api.ts'
 import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
 import { validatorCode } from './validator-code.ts'
@@ -116,8 +137,8 @@ async function prepareRust(
   config: ResolvedConfig,
   serverDir: string,
   options: BuildOptions,
+  crates: CrateInfo[],
 ): Promise<{ crates: CrateInfo[]; loader: RustLoader }> {
-  const crates = findCrates(config.root, config.backend.crate)
   if (!crates.some((c) => c.exports.length > 0))
     return { crates, loader: { kind: 'stub', reason: 'No #[fyrqo::export] functions found.' } }
   writeRustTypes(config.workDir, crates)
@@ -285,10 +306,12 @@ async function writeServerEntry(
   config: ResolvedConfig,
   genDir: string,
   dev: boolean,
+  endpoints: ReadonlyMap<string, string>,
 ): Promise<{ file: string; scan: ScanResult; validators: boolean }> {
   // Translated: locale resolution and links, which the handler is given (apps without `i18n` bundle none).
   const i18n = config.i18n ? "import * as i18n from '@fyrqo/i18n/resolve'" : ''
   const scan = await scanRoutes(config.routesDir, {
+    endpoints,
     apiBase: config.api.base,
     routes: config.backend.routes,
   })
@@ -372,6 +395,7 @@ ${channels.length ? `export const channels = { ${channelMap} }\n` : ''}${jobs.ex
 /** \`drivers\` in src/hooks.ts: the app's own data drivers (RFC 0023). */
 ${driverSource(config.rustDrivers, !!hooks)}
 /** \`codecs\` in src/hooks.ts: their media types go in the OpenAPI document (RFC 0031 §6). */
+export const serverHooks = ${hooks ? 'hooks' : 'undefined'}
 export const codecs = ${hooks ? 'hooks.codecs' : 'undefined'}
 ${builtins.compressor}
 export const loading = [
@@ -417,8 +441,10 @@ function pluginImports(
           config.service?.pluginSelection,
         )
       : undefined
+  if (config.plugins.length && !plugins) verifyServerPlugins(config.plugins, undefined)
   if (plugins)
     imports.push(
+      'export { plugins as serverPlugins }',
       `import { plugins } from ${JSON.stringify(plugins)}`,
       "import { pluginHost } from '@fyrqo/server'",
     )
@@ -635,11 +661,14 @@ export async function build(
   writeEnvTypes(config.workDir, config.env)
   assertPublicEnv(config.env, buildEnv)
   const env = publicEnv(config.env, buildEnv)
+  const crates = findCrates(config.root, config.backend.crate)
+  const endpoints = rustApiFiles(config, crates)
   // Before bundling: a build that fails later still updates the route types.
   if (config.routes.types)
     await writeRouteTypes(config.workDir, config.routesDir, {
       channels: channelFiles(config.channelsDir),
-      rust: findCrates(config.root, config.backend.crate).length > 0,
+      rust: crates.length > 0,
+      endpoints,
       apiBase: config.api.base,
       jobs: jobFiles(config),
       hooksFile: config.hooksFile,
@@ -672,12 +701,14 @@ export async function build(
   // Links never localize the app's API folders, wherever they are (`/api`, `/v1`): found here, not assumed.
   const translated = i18n
     ? await scanRoutes(config.routesDir, {
+        endpoints,
         apiBase: config.api.base,
         routes: config.backend.routes,
       })
     : undefined
   const unlocalized =
     i18n && translated ? [...endpointPrefixes(translated.routes), ...i18n.unlocalized] : []
+  let pathTranslations: ReturnType<typeof translatedPatterns>
   let extraction: Extraction | undefined
   let catalogs: Record<string, (Entry | null)[]> = {}
   if (i18n) {
@@ -691,6 +722,14 @@ export async function build(
       dev,
     )
     catalogs = compiled.catalogs
+    if (i18n.translatePaths && translated)
+      pathTranslations = translatedPatterns(
+        i18n,
+        extraction,
+        catalogs,
+        translated.routes.filter((r) => r.page).map((r) => r.pattern),
+        unlocalized,
+      )
     for (const p of compiled.report.problems) console.warn(`  [fyrqo] i18n: ${p}`)
     const missing = Object.entries(compiled.report.missing)
     if (i18n.missing === 'error' && !dev && missing.length > 0)
@@ -701,8 +740,11 @@ export async function build(
     writeIfChanged(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
   const i18nDefine = {
+    __FYRQO_I18N_PATHS__: String(!!pathTranslations),
     __FYRQO_I18N_PAGES__: String(!!i18n && Object.keys(i18n.pages).length > 0),
-    ...(i18n ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized)) } : {}),
+    ...(i18n
+      ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized, pathTranslations)) }
+      : {}),
     // Where `preference()` keeps its values in the browser (the server reads the same cookie).
     __FYRQO_PREFERENCES__: JSON.stringify([
       config.preferences.cookie,
@@ -717,15 +759,19 @@ export async function build(
   // Images: imported ones are measured while bundling; `images.public` ones now. Both bundles get
   // the render options, so islands render the markup the server rendered.
   const images = options.images ?? new ImagePipeline(config.images, config.publicDir)
-  const imageOptions = images.renderOptions(images.publicSources())
+  const imageOptions = images.renderOptions(images.publicSources(config.publicAssets))
   const imageDefine = { __FYRQO_IMAGES__: JSON.stringify(imageOptions) }
 
   options.progress?.('bundling server modules')
   // 1. Server bundle. Compiling it also discovers islands and imported CSS.
   const discovered: [id: string, file: string][] = []
   const cssFiles: string[] = []
-  const { file: entry, scan: routeScan, validators } = await writeServerEntry(config, genDir, dev)
-  const rustLoader = await prepareRust(config, serverDir, options)
+  const {
+    file: entry,
+    scan: routeScan,
+    validators,
+  } = await writeServerEntry(config, genDir, dev, endpoints)
+  const rustLoader = await prepareRust(config, serverDir, options, crates)
   const serverConfig: BuildConfig = {
     entrypoints: [entry],
     outdir: serverDir,
@@ -804,7 +850,7 @@ export async function build(
 
   const cssGraph = importGraph(server.metafile, process.cwd())
   const sources = cssSources(routeScan, config.routesDir)
-  const elements = apiOnly ? undefined : elementEntries(config, cssGraph, sources, islands)
+  const elements = apiOnly ? undefined : elementEntries(config, cssGraph, routeScan.routes, islands)
   options.progress?.('bundling browser modules')
   // 2. Client islands: one entry per island module, shared chunks split out.
   const manifestIslands: Record<string, string> = {}
@@ -881,7 +927,7 @@ export async function build(
         __FYRQO_CSS_SPLIT__: String(config.css.split && !dev),
       },
       plugins: [
-        ...(elements ? [elements] : []),
+        ...(elements ? [elements.plugin] : []),
         frameworkResolver(config.root, router),
         images.plugin(),
         rustClientGuard(),
@@ -953,13 +999,15 @@ export async function build(
       if (!path) throw new Error('No client output for the router')
       routerUrl = `/${relative(clientDir, path).split('\\').join('/')}`
     }
-    if (key)
+    // Stack lookup needs the generated names even with translations. An empty key still prevents reuse.
+    if (dev)
       browser = {
         key,
         islands: manifestIslands,
         router: routerUrl,
         files: client.outputs.map((o) => relative(clientDir, o.path)),
       }
+    elements?.analyze(client.metafile, manifestIslands, options.loading)
     if (!dev) clientGraph = clientImports(client.metafile)
     if (compressed) {
       options.progress?.('measuring compressed JavaScript')
@@ -987,6 +1035,14 @@ export async function build(
   const entryModule =
     join(serverDir, 'app.js') + (dev && options.outDir ? '' : `?build=${performance.now()}`)
   const { preferences, reflected } = await declarations(server.outputs, entryModule)
+  const built: {
+    serverPlugins?: unknown
+    serverHooks?: object
+    routes: RouteDef[]
+    channels?: Record<string, object>
+  } = await import(entryModule)
+  if (config.plugins.length) verifyServerPlugins(config.plugins, built.serverPlugins)
+  verifyHookLists(built.routes, built.serverHooks, built.channels)
   const reflection = reflectModule(reflected)
   const painted = await beforePaintScripts({
     ...config.beforePaint,
@@ -1085,6 +1141,7 @@ export async function build(
         if (scan.length) browserFiles.push({ file, text: code })
         options.loading?.catalog(file, code, locale)
       },
+      extraction.islandLocales,
     )
     if (Object.keys(chunks).length > 0) manifest.i18n = chunks
   }
@@ -1119,6 +1176,12 @@ export async function build(
       ...(manifest.i18n ? [manifest.i18n] : []),
     ]
     manifest.build = Bun.hash(JSON.stringify(parts)).toString(36)
+  }
+  const islandOptions = config.app.islands
+  const budget = islandOptions?.sharedPreloadBytes ?? ISLAND_SHARED_PRELOAD_BYTES
+  if (!dev && budget > 0 && (islandOptions?.preload ?? ISLAND_PRELOAD)) {
+    const imports = sharedImports(manifest, clientGraph.direct, sizes, budget)
+    if (imports) manifest.sharedImports = imports
   }
   // Subresource Integrity: a hash of every script and stylesheet, for the tags and for `import()` (an import map).
   // The script inventory lists the same hashes.
@@ -1163,6 +1226,7 @@ export async function build(
               ? staticLocaleScript(i18n, config.preferences.guardTimeout)
               : undefined,
             unlocalized,
+            pathTranslations,
           ),
         }
       : {}),
@@ -1254,7 +1318,8 @@ export async function build(
   options.progress?.('writing public assets')
   // 9. Public files, then the plugins' own (their build steps).
   // The dev server already serves public/ directly. Avoid cloning its contents on every save.
-  if (!dev && existsSync(config.publicDir)) cpSync(config.publicDir, clientDir, { recursive: true })
+  if (!dev)
+    copyPublic(config.publicDir, clientDir, config.publicAssets, options.loading?.publicAssets)
   await writePluginFiles(config.plugins, clientDir, {
     root: config.root,
     runtime: config.backend.runtime,

@@ -51,7 +51,8 @@ const field = (allowed: boolean[]): string => {
  * every hour, at its minutes in UTC under each of the zone's offsets (India's is half an hour). Plain numbers read the
  * same on every host (Cloudflare numbers the days of the week from 1).
  */
-export function hostCrons(manifest: JobsManifest): string[] {
+export function hostCrons(manifest: JobsManifest, pollQueue = false): string[] {
+  if (pollQueue && Object.keys(manifest.jobs ?? {}).length) return ['* * * * *']
   const out = new Set<string>()
   for (const spec of Object.values(manifest.jobs ?? {})) {
     if (spec.schedule === undefined) continue
@@ -66,6 +67,11 @@ export function hostCrons(manifest: JobsManifest): string[] {
     cron.minute.forEach((on, m) => {
       if (on) for (const off of offsets) minutes[(((m - off) % 60) + 60) % 60] = true
     })
+    // A skipped wall-clock time moves to the first minute after a forward offset change.
+    for (const [i, [at = 0, offset = 0]] of table.entries()) {
+      const previous = table[i - 1]?.[1]
+      if (previous !== undefined && offset > previous) minutes[new Date(at).getUTCMinutes()] = true
+    }
     out.add(`${field(minutes)} * * * *`)
   }
   return [...out].sort()

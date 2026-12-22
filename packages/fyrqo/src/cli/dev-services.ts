@@ -59,7 +59,7 @@ export async function devServices(
   port: number | undefined,
   strict: boolean,
   overrides: ConfigOverrides,
-  selection?: { names: readonly string[]; parallel: number },
+  selection?: { host?: string | undefined; names: readonly string[]; parallel: number },
 ): Promise<void> {
   const { root } = config
   const names = selection?.names.length ? selection.names : Object.keys(config.services)
@@ -126,6 +126,7 @@ export async function devServices(
       const listening = serveDev((request) => ({ app: apps[i] ?? app, request }), wanted, {
         strict,
         attempts: config.portAttempts,
+        host: selection?.host,
       })
       if (listening.moved) console.log(movedNote(wanted, listening.port))
       servers[i] = listening.server
@@ -136,6 +137,7 @@ export async function devServices(
     const listening = serveDev((request) => pickService(apps, request), wanted, {
       strict,
       attempts: config.portAttempts,
+      host: selection?.host,
     })
     if (listening.moved) console.log(movedNote(wanted, listening.port))
     const server = listening.server

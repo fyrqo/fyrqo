@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type CssSources, reachedCss } from './css-split.ts'
-import type { clientImports } from './inventory.ts'
+import { type clientImports, reach } from './inventory.ts'
+import type { PublicAssetEntry } from './public-assets.ts'
 
 type Graph = ReturnType<typeof clientImports>
 type Entry = 'immediate' | 'load' | 'idle' | 'visible' | 'interaction'
@@ -17,11 +18,56 @@ type Chunk = {
   dynamic: string[]
 }
 
+/** A breadth-first walk gives the earliest round each module could be discovered from HTML.
+ * Keep one predecessor per URL, even across cycles and overlapping entries. */
+function initialRequests(entries: DocumentScripts, chunks: Map<string, Chunk>, hints: Set<string>) {
+  const roots = new Set([...entries.immediate, ...entries.load])
+  function trace() {
+    const paths = new Map<string, { depth: number; from?: string }>()
+    for (const root of roots) if (chunks.has(root)) paths.set(root, { depth: 1 })
+    for (const [file, path] of paths)
+      for (const child of chunks.get(file)?.imports ?? [])
+        if (!paths.has(child) && chunks.has(child))
+          paths.set(child, { depth: path.depth + 1, from: file })
+    return paths
+  }
+  const paths = trace()
+  const before = roots.size
+  // Hints can shorten an initial chain. A preload of a deferred file never makes it
+  // part of this group. Keep it visible in the document's own preload list instead.
+  for (const hint of hints) if (paths.has(hint)) roots.add(hint)
+  const hinted = before === roots.size ? paths : trace()
+  let depth = 0
+  let requestDepth = 0
+  let bytes = 0
+  let brotli = 0
+  const files = []
+  for (const [file, path] of paths) {
+    const chunk = chunks.get(file)
+    if (!chunk) continue
+    const request = hinted.get(file) ?? path
+    depth = Math.max(depth, path.depth)
+    requestDepth = Math.max(requestDepth, request.depth)
+    bytes += chunk.bytes ?? 0
+    brotli += chunk.brotli
+    files.push({
+      file,
+      ...path,
+      requestDepth: request.depth,
+      ...(request.from ? { requestFrom: request.from } : {}),
+      bytes: chunk.bytes,
+      brotli: chunk.brotli,
+    })
+  }
+  return { depth, requestDepth, bytes, brotli, files }
+}
+
 /** Walk static edges first. One predecessor per chunk gives a path even through cycles and shared code. */
 function profile(
   entries: DocumentScripts,
   inventory: readonly string[],
   chunks: Map<string, Chunk>,
+  hints?: Set<string>,
 ) {
   const assigned = new Set<string>()
   const later = new Map<string, string>()
@@ -56,7 +102,8 @@ function profile(
     files: omitted,
     brotli: omitted.reduce((sum, file) => sum + (chunks.get(file)?.brotli ?? 0), 0),
   }
-  return { immediate, load, idle, visible, interaction, dynamic, inventoryOnly }
+  const initial = hints ? initialRequests(entries, chunks, hints) : undefined
+  return { immediate, load, idle, visible, interaction, dynamic, inventoryOnly, initial }
 }
 
 export interface CssOutput {
@@ -120,7 +167,17 @@ export function cssCoverage(
 
 /** Local diagnostics for --report files. Keep HTML, props, URL queries and inline script contents out. */
 export class LoadingReport {
+  readonly publicAssets: PublicAssetEntry[] | undefined
   css?: ReturnType<typeof cssCoverage>
+  readonly elements = new Map<
+    string,
+    {
+      url: string
+      tags: { tag: string; when: string; owner?: string }[]
+      bootstrapBrotli?: number
+      dynamicBrotli?: number
+    }
+  >()
   readonly chunks = new Map<string, Chunk>()
   readonly profiles: ReturnType<typeof profile>[] = []
   readonly documents: {
@@ -135,6 +192,11 @@ export class LoadingReport {
   readonly #keys = new Map<string, number>()
   readonly maps: { file: string; bytes: number; private: boolean }[] = []
   readonly #catalogs = new Map<string, string>()
+
+  constructor(collectFiles = true) {
+    // Route budgets use the loading graph without walking the public tree.
+    if (collectFiles) this.publicAssets = []
+  }
 
   /** Catalog code is measured only for a files report, separate from executable JS budgets. */
   catalog(file: string, code: string, locale: string) {
@@ -167,6 +229,20 @@ export class LoadingReport {
       const dynamic = (graph.all.get(file) ?? []).filter((child) => !imports.includes(child))
       this.chunks.set(file, { ...size, file, kind: 'javascript', imports, dynamic })
     }
+    // Registration is an overlapping view of the same chunks, never added to the page budget.
+    for (const registration of this.elements.values()) {
+      const { url } = registration
+      const initial = reach([url], graph.direct)
+      let bootstrap = 0
+      let later = 0
+      for (const file of reach([url], graph.all)) {
+        const bytes = this.chunks.get(file)?.brotli ?? 0
+        if (initial.has(file)) bootstrap += bytes
+        else later += bytes
+      }
+      registration.bootstrapBrotli = bootstrap
+      registration.dynamicBrotli = later
+    }
   }
 
   /** Variants with the same emitted roots and route share a breakdown. */
@@ -179,10 +255,11 @@ export class LoadingReport {
     preloads: Set<string>,
   ) {
     const roots = Object.values(entries).map((files) => [...files])
-    const key = JSON.stringify([pattern, roots])
+    const hints = this.publicAssets ? preloads : undefined
+    const key = JSON.stringify([pattern, roots, hints ? [...hints] : undefined])
     const index = this.#keys.get(key) ?? this.profiles.length
     if (index === this.profiles.length) {
-      this.profiles.push(profile(entries, inventory, this.chunks))
+      this.profiles.push(profile(entries, inventory, this.chunks, hints))
       this.#keys.set(key, index)
     }
     const unmeasured = [...new Set(roots.flat())].filter((file) => !this.chunks.has(file))
@@ -218,16 +295,24 @@ export class LoadingReport {
       unmeasured,
     })
 
+    const elements = pattern && this.elements.get(pattern)
     const css = this.css?.brotli
     const kib = (bytes: number) => (bytes / 1024).toFixed(2)
+    const { initial, ...phases } = result
     return (
       'initial ' +
-      kib(result.immediate.brotli + result.load.brotli) +
+      kib(visit.initialBrotli) +
       ' KiB · ' +
-      Object.entries(result)
+      (initial
+        ? `request depth ${initial.requestDepth} (static ${initial.depth}, ${kib(initial.bytes)} KiB raw) · `
+        : '') +
+      Object.entries(phases)
         .map(([name, group]) => `${name} ${kib(group.brotli)}`)
         .join(' · ') +
       (css && pattern ? ` · CSS ${kib(css.shared + (css.routes[pattern] ?? 0))} KiB` : '') +
+      (elements
+        ? ` · ${elements.tags.length} elements · registration ${kib(elements.bootstrapBrotli ?? 0)} KiB + up to ${kib(elements.dynamicBrotli ?? 0)} KiB dynamic`
+        : '') +
       (unmeasured.length ? ` · unmeasured ${unmeasured.length}` : '')
     )
   }
@@ -251,8 +336,10 @@ export class LoadingReport {
         },
         chunks: [...this.chunks.values()],
         maps: this.maps,
+        publicAssets: this.publicAssets,
         totals,
         profiles: this.profiles,
+        elements: Object.fromEntries(this.elements),
         documents: this.documents,
         css: this.css,
       }),

@@ -69,7 +69,7 @@ describe('routeTypes', () => {
       'docs/[...path]/+page.tsx',
       '[[lang]]/pricing/+page.tsx',
       'api/users/[id]/+server.ts',
-      'files/[name].txt/+server.ts',
+      'files/name.txt/+server.ts',
     ])
     const routesDir = join(dir, 'src', 'routes')
     const text = routeTypes(await scanRoutes(routesDir), {

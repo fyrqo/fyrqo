@@ -72,6 +72,20 @@
       "types": "./dist/cli/config.d.ts",
       "default": "./src/cli/config.ts"
     },
+    "./vite": {
+      "types": "./dist/cli/vite.d.ts",
+      "bun": "./src/cli/vite.ts",
+      "node": "./dist/cli/vite.mjs",
+      "default": "./src/cli/vite.ts"
+    },
+    "./vite/client": {
+      "types": "./dist/cli/vite-client.d.ts",
+      "default": "./src/cli/vite-client.ts"
+    },
+    "./vite/server": {
+      "types": "./dist/cli/vite-server.d.ts",
+      "default": "./src/cli/vite-server.ts"
+    },
     "./jsx-runtime": {
       "types": "./dist/cli/jsx-runtime.d.ts",
       "default": "./src/cli/jsx-runtime.ts"

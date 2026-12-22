@@ -19,7 +19,8 @@ function visible(path: string, value: unknown): unknown {
     )
   )
     return value
-  if (/^backend\.routes\.(?:include|exclude)$/.test(path)) return value
+  if (/^(?:backend\.routes|publicAssets)\.(?:include|exclude)$/.test(path)) return value
+  if (/^og\.(?:mode|missing)$/.test(path)) return value
   if (path === 'plugins' && Array.isArray(value))
     return value.map((p) => (isPlainObject(p) ? p.name : 'plugin'))
   if (typeof value === 'boolean' || typeof value === 'number' || value === null) return value
@@ -52,6 +53,10 @@ function effective(config: ResolvedConfig, origins: View) {
     out,
     {
       ...config,
+      publicAssets: config.publicAssets && {
+        include: config.publicAssets.include,
+        exclude: config.publicAssets.exclude,
+      },
       plugins: config.plugins,
       adapter: config.adapter?.name,
       root: undefined,

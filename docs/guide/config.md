@@ -78,7 +78,10 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
 | `app.navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
 | `app.navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
+| `app.navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
+| `app.navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
+| `app.navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. |
 | `app.navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
 | `app.deferMaxTasks` | `number` | `1024` | `ctx.defer` tasks running at once per instance. Past it a response waits for its own deferred work: back-pressure, nothing dropped. `0`: every response waits for its own. |
@@ -92,6 +95,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.islands.idleTimeout` | `number` | `2000` | Milliseconds an island waiting for an idle browser (`client:idle`, and `client:visible` once in view) waits at most: a busy page or a hidden tab may never be idle. |
 | `app.islands.idleFallback` | `number` | `200` | Milliseconds before such an island starts in a browser without `requestIdleCallback`. |
 | `app.islands.preload` | `boolean` | `true` | A `modulepreload` in `<head>` for each `client:load` island. |
+| `app.islands.sharedPreloadBytes` | `number` | `0` | Extra raw bytes per page for preloading static JavaScript shared by at least two `client:load` modules or the active router and a load module. Requires `preload`. Zero disables extra hints. |
 | `app.session` | `object` | — | `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM, both runtimes). Use `sessions()` from `fyrqo/plugins`. This key works until 1.0. |
 | `app.session.cookie` | `string` | `"__Host-fyrqo-session"` | The session cookie's name. `__Host-` makes browsers require Secure, Path=/ and no Domain; it is dropped in `fyrqo dev`. |
 | `app.session.maxAge` | `number` | `86400` | Seconds a session lasts from when it starts (absolute timeout). |
@@ -152,8 +156,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.compression.cacheEntries` | `number` | `1000` | Hashed assets kept compressed in memory. |
 | `server.limits` | `object` | — | Request limits. |
 | `server.limits.bodyBytes` | `number` | `10485760` | Largest request body (413 above). |
-| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. |
-| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request. |
+| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers on the Node listener. Bun and Deno use their native listener policies. |
+| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request on the Node listener. Bun and Deno use their native listener policies. |
 | `server.limits.keepAliveTimeout` | `number` | `5` | Seconds an idle connection stays open. |
 | `server.fetch` | `object` | — | `fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes. |
 | `server.fetch.timeoutMs` | `number` | `10000` | Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner. |
@@ -163,6 +167,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.fetch.idlePerHost` | `number` | `16` | Idle connections to one origin kept for reuse. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.idleMs` | `number` | `90000` | Milliseconds an idle connection is kept. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.allow` | `string[]` | — | Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com` for its subdomains), checked on every redirect too. Any host when unset; set it when URLs are built from input. |
+| `server.forwardedHeaders` | `"x-forwarded" \| "forwarded"` | `"x-forwarded"` | Use only the header family written by your trusted proxy. Requires trustProxy. |
 | `server.trustProxy` | `boolean \| number` | `false` | Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies. |
 | `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. Use `requestId()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.requestId.header` | `string` | `"x-request-id"` | Header name. |
@@ -248,13 +253,18 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `deploy.readiness.successes` | `number` | `3` | Consecutive successful application and backend probes before switching. |
 | `rules` | `object of object` | — | Route rules by path (`{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`), in order: `cache`, `rateLimit`, `headers`, `cors`, `bodyLimit`, `timeout`, `revalidate`, `prerender`. A layout's, a route's and a method's `rules` go over them; the most specific wins per key, `null` turns one off. `**` is any depth. Both runtimes. |
 | `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one): the same as the `headers` of `rules`. A base path (`/docs` and what is under it), `*` for one segment, `**` for any number. Rules apply in order, after `security`, on every host and both runtimes. |
+| `publicAssets` | `object` | — | Select public files for this app in dev and build, including images.public sources. Inspect the selection with --report files. |
+| `publicAssets.include` | `string[]` | — | Globs relative to publicDir. Omit for all files, use [] for none. |
+| `publicAssets.exclude` | `string[]` | — | Omit matching files even when included. |
 | `icon` | `string \| object` | — | The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own). |
 | `icon.src` | `string` | — | The source image: an SVG, or a PNG of at least 512×512. |
 | `icon.background` | `string` | `"#ffffff"` | Hex color behind the icon where it must be opaque (Apple touch, maskable and iOS icons). |
 | `icon.maskablePadding` | `number` | `0.1` | Space around a maskable icon, per side, as a share of its size (keeps it in the safe zone). |
 | `icon.appleTouchPadding` | `number` | `0` | Space around the Apple touch icon, per side, as a share of its size. |
 | `icon.prefix` | `string` | `"/icons/"` | URL folder the icons are served from (`favicon.ico` stays at the root, where browsers look for it). |
-| `og` | `boolean \| object` | — | Link preview images: a PNG card for every prerendered page from its title and description, and its `og:` and `twitter:` tags. `true` for the built-in card. |
+| `og` | `boolean \| object` | — | Social previews and tags for prerendered pages. Use `true` to draw PNG cards or `{ mode: "files" }` to check existing images. |
+| `og.mode` | `"render" \| "files"` | `"render"` | Draw cards or read existing local images and fill missing tags without rendering. |
+| `og.missing` | `"error" \| "warn"` | `"error"` | Fail or warn and skip pages with missing or invalid files in files mode. |
 | `og.template` | `string` | `"src/og.tsx"` | The card component (a default export taking `{ title, description, path, site, lang, width, height }`). |
 | `og.site` | `string` | — | Origin the image URLs are made absolute with (`https://acme.dev`). Default: each page's canonical link. |
 | `og.name` | `string` | — | Site name on the built-in card; also cut from the end of page titles. Default: what follows the last `\|`, `–` or `—` of the title. |
@@ -282,7 +292,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `pwa.offline.precache` | `string[]` | — | Pages fetched at install, to open offline before a visit. Default: the start URL. |
 | `pwa.offline.cachePrefix` | `string` | `"fyrqo-"` | Name prefix of the service worker's caches. A new build deletes older caches with it, so two apps on one origin need a prefix each. |
 | `pwa.manifestPath` | `string` | `"/manifest.webmanifest"` | Where the manifest is served. |
-| `pwa.serviceWorker` | `string` | `"/sw.js"` | Where the service worker is served. |
+| `pwa.serviceWorker` | `string` | `"/sw.js"` | Where the service worker is served. A nested worker defaults to its directory for scope and start URL. |
 | `images` | `object` | — | `fyrqo/image`: how imported images are encoded, and how `<Image>` renders. |
 | `images.widths` | `number[]` | `[640,960,1280,1920,2560]` | Widths (px) images are encoded at; never above the source width. |
 | `images.densities` | `number[]` | `[1,2]` | Pixel densities offered for an image with a display `width` and no `sizes`. |
@@ -297,7 +307,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `images.sizesAuto` | `boolean` | `true` | Lazy images get `sizes="auto, …"`, so supporting browsers use the laid-out width. |
 | `images.priority` | `"first" \| false` | `"first"` | `first`: the first large image of each document (outside islands and Suspense) gets `fetchpriority="high"`. `false`: only images with `priority`. |
 | `images.priorityMinWidth` | `number` | `200` | Display width (CSS px) an image needs to be chosen as the priority image. |
-| `images.loader` | `string` | `"none"` | How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, or a URL template with `{src}`, `{w}` and `{q}`. |
+| `images.loader` | `string` | `"none"` | How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'`, or a URL template with `{src}`, `{w}` and `{q}`. |
 | `images.remote` | `string[]` | — | Remote URL patterns a runtime loader may fetch (Vercel `remotePatterns`, Netlify `remote_images`). |
 | `images.public` | `string[]` | — | Globs under `public/` encoded at build, for `<Image src="/photos/a.jpg">`. |
 | `images.jobs` | `number` | — | Encoder workers (each holds its codecs in memory). Default: half the CPU cores. |
@@ -366,7 +376,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `typescript.tsconfig` | `string` | `"tsconfig.json"` | The tsconfig to check. |
 | `typescript.strict` | `boolean` | `true` | Require a strict tsconfig. |
 | `typescript.require` | `string[]` | `["strict","exactOptionalPropertyTypes"]` | Compiler options that must be true. |
-| `portable` | `boolean` | `true` | Keep server-side TS translatable to Rust. |
+| `portable` | `boolean` | `false` | Check server code for Rust compatibility. Always enabled on Rust. |
 | `create` | `object` | — | Choices for project setup and code generation. They never filter a deployment. |
 | `create.types` | `"contracts" \| "routes" \| "none"` | — | Contract files, route-local schemas or plain handlers. |
 | `create.schema` | `"fyrqo" \| "zod" \| "valibot" \| "arktype" \| "typebox" \| "none"` | — | Library for generated API schemas. |
@@ -431,16 +441,26 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.queryParam` | `string` | `"lang"` | `query` routing: the parameter naming the locale. |
 | `i18n.unlocalized` | `string[]` | `[]` | Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and `/_fyrqo`. |
 | `i18n.detect` | `"url" \| "cookie" \| "header" \| "country"[]` | `["url","cookie","header"]` | How a request whose URL names no locale is matched, in order. A URL that names one always wins. |
-| `i18n.cookie` | `false \| object` | — | The cookie that keeps the reader's choice (set only when they pick one), or `false` for none. |
+| `i18n.cookie` | `false \| object` | — | The cookie that keeps the reader's choice or an opted-in country match. Set to `false` to disable writes. |
 | `i18n.cookie.name` | `string` | `"fyrqo-locale"` | Cookie name. |
 | `i18n.cookie.maxAge` | `number` | `31536000` | Seconds the choice is kept. |
 | `i18n.metadata` | `object of object` | — | Locale overrides for the picker, writing system, number/date formatting, plural rules, Open Graph and hreflang. |
 | `i18n.aliases` | `object of string` | — | Browser language tag to configured locale after exact matches. |
 | `i18n.countries` | `object of string` | — | Trusted host country (two letters) to locale, used only with country in detect. |
+| `i18n.neutralPaths` | `string[]` | `["/"]` | Unprefixed paths eligible for detection with prefix-except-source routing. Exact paths, * and ** are supported. |
+| `i18n.persistCountry` | `boolean` | `false` | Save a successful country match on eligible page visits. |
 | `i18n.crossScript` | `boolean` | `false` | Allow automatic matching across scripts. |
 | `i18n.edge` | `boolean` | `false` | Write an optional static edge worker next to the locale manifest. |
 | `i18n.pages` | `object of object` | — | First matching neutral path rule. locales selects output languages. index and alternates control annotations independently. |
-| `i18n.ai` | `object` | — | Optional drafting. Only an explicit i18n translate or pull command contacts a provider or store. |
+| `i18n.editor` | `boolean` | `false` | Enable the loopback-only translation editor in development. |
+| `i18n.pseudo` | `string` | — | Target locale to preview as expanded pseudo-translations in development. |
+| `i18n.ai` | `object` | — | Optional drafting. Production builds stay offline. Use the CLI or enable background development jobs explicitly. |
+| `i18n.ai.dev` | `boolean` | `false` | Draft allowed messages in the background during development. |
+| `i18n.ai.requestsPerMinute` | `number` | `10` | Shared provider requests per rolling minute. |
+| `i18n.ai.requestsPerHour` | `number` | `300` | Shared provider requests per rolling hour. |
+| `i18n.ai.requestsPerDay` | `number` | `1000` | Shared provider requests per rolling day. |
+| `i18n.ai.tokensPerMinute` | `number` | `100000` | Estimated tokens per rolling minute. |
+| `i18n.ai.tokensPerDay` | `number` | — | Optional estimated tokens per rolling day. |
 | `i18n.ai.include` | `string[]` | — | Required source file allowlist for provider requests. |
 | `i18n.ai.provider` | `function \| object` | — | Function, executable and literal arguments, or HTTPS batch endpoint. |
 | `i18n.ai.provider.command` | `string[]` | — | Executable and arguments. Reads a JSON batch on stdin and writes translations to stdout. |
@@ -450,6 +470,11 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.ai.store.get` | `function` | — | Read one staged translation by locale and catalog key. |
 | `i18n.ai.store.set` | `function` | — | Stage a translation from an external application. The pull command only reads. |
 | `i18n.ai.store.pending` | `function` | — | List pending keys for the requested locale. |
+| `i18n.ai.store.queue` | `object` | — | Optional demand and lease operations used by translate --queued. |
+| `i18n.ai.store.queue.request` | `function` | — | Record demand for a known translation key. |
+| `i18n.ai.store.queue.waiting` | `function` | — | List queued keys for a locale. |
+| `i18n.ai.store.queue.claim` | `function` | — | Lease a queued key to a worker. |
+| `i18n.ai.store.queue.finish` | `function` | — | Complete a claim with its lease token. |
 | `i18n.ai.batch.maxMessages` | `number` | `40` | Messages per batch. |
 | `i18n.ai.batch.maxTokens` | `number` | `4000` | Estimated tokens per batch. |
 | `i18n.ai.timeoutMs` | `number` | `60000` | Provider timeout per attempt. |
@@ -472,7 +497,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.protect` | `function` | — | Build-only token extractor. Each translation must preserve these strings and their counts. |
 | `i18n.content` | `object[]` | — | Text fields to extract from JSON and Markdown, or from a build-only extractor. |
 | `i18n.scripts` | `string[]` | — | Globs enabling TS and JS source extraction and the script heuristic in render functions. |
-| `i18n.translatePaths` | `boolean` | `false` | Translated route segments (`/es/precios`). Not available yet. |
+| `i18n.translatePaths` | `boolean` | `false` | Collect literal page segments as `route` messages. Accept either URL and generate translated links for prefix and domain routing. |
 | `i18n.switch` | `"swap" \| "reload"` | `"swap"` | `setLocale()`: swap the page in place, or load it. |
 | `i18n.site` | `string` | — | Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`). Default: the request's; prerendered pages without it get root-relative links. |
 | `i18n.crawlers` | `string[]` | `["bot","crawl","spider","slurp","facebookexternalhit","embedly","lighthouse","preview"]` | User agents never redirected by `Accept-Language`, as parts of the `User-Agent` (any case): crawlers index every locale from its own URL. Replaces the built-in list. A client that sends no `Accept-Language` is never redirected either way. |
@@ -506,6 +531,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `cssAssetInlineLimit` | `number` | `2048` | Fonts and raster images referenced from CSS under this many bytes stay inline. SVG data URLs stay inline at any size. |
 | `fontPreloads` | `number` | `3` | Latin font files preloaded from CSS. |
 | `css` | `object` | — | How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified. |
+| `css.fontFallbacks` | `false \| object of object` | `false` | Local fallback names mapped to { local, sizeAdjust?, ascentOverride?, descentOverride?, lineGapOverride? }. All metrics are percentages. |
 | `css.split` | `false \| true \| "layout"` | `false` | `false` links one app stylesheet. `true` shares common styles and adds a sheet per route. `'layout'` also reuses ordered layout styles across pages with different CSS. The client router loads new sheets before swapping. |
 | `css.shared` | `number` | `0.5` | Files used by more than this fraction of routes become shared. App, root layout, boundary and loading styles always stay shared. Layout mode defaults to 1, which shares only those. Set 0 to share every file. |
 | `css.warnConflicts` | `boolean` | `true` | With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them. |
@@ -523,7 +549,10 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
 | `navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
 | `navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
+| `navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
+| `navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
+| `navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. |
 | `navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `port` | `number` | `3977` | Dev server port; preview uses the next one. |
 | `portAttempts` | `number` | `20` | Ports dev/preview try when the port is taken. |
@@ -638,9 +667,12 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `FETCH_ACCEPT_ENCODING` | `"gzip, deflate, br"` | a call's own `Accept-Encoding` header (`fetch(url, { headers })`) |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
 | `PROFILE_CPU_SECONDS` | `5` | the request: `?cpu=<seconds>` (this is `?cpu` alone) |
+| `VERCEL_ISR_RUNTIME` | `"nodejs22.x"` | `vercelAdapter({ isr: { runtime } })` chooses the Node runtime of public prerender functions. |
 | `SERVICES_WORK_DIR` | `"services"` | `workDir`: each service works in `<workDir>/services/<name>`. |
 | `SERVICE_PARALLEL` | `2` | `--parallel=N` on dev, preview and build |
 | `I18N_MIN_COVERAGE` | `100` | `fyrqo i18n check --min <percent>` |
+| `I18N_DYNAMIC_BYTES` | `4096` | `translate(text, { maxBytes })` bounds a single explicit dynamic translation. |
+| `I18N_LEASE_MS` | `120000` | `translationStore({ leaseMs })` and `fileTranslationStore(path, { leaseMs })`. |
 | `JOB_ATTEMPTS` | `3` | `job({ retry: { attempts } })` |
 | `JOB_BACKOFF` | `"exponential"` | `job({ retry: { backoff } })` |
 | `JOB_MIN_DELAY` | `10000` | `job({ retry: { minDelay } })` |
@@ -661,6 +693,11 @@ These can't be changed, and this is why.
 | `MULTIPART_HEADERS` | `16384` | Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately. |
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
+| `OTLP_SEND_TIMEOUT` | `10000` | Bound the lifetime of a telemetry export when the collector stops responding. |
+| `ACCEPT_RETRY_MS` | `100` | Back off after a socket accept error to avoid a busy loop. |
+| `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
+| `WEBSOCKET_FRAGMENTS` | `1024` | WebSocket message fragment safety limit |
+| `IDEMPOTENCY_PENDING_TTL` | `300` | maximum age in seconds of a pending idempotency marker |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
@@ -703,6 +740,11 @@ These can't be changed, and this is why.
 | `DEV_BATCH_MS` | `8` | The dev watcher groups notifications for one save without delaying continuous edits indefinitely. |
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `EXPORT_WRAPPER_PREFIX` | `"__fyrqo_export_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
+| `SQLITE_KV_SWEEP_WRITES` | `64` | Amortize indexed cleanup of expired keys in both runtimes. |
+| `SQLITE_BUSY_TIMEOUT` | `5000` | The SQLite connection busy wait shared by both runtimes. |
+| `SCHEMA_MAX_ISSUES` | `100` | Bounded error response on both runtimes. |
+| `SCHEMA_MAX_DEPTH` | `64` | Bounded validator recursion on both runtimes. |
+| `JOBS_CRON_CATCHUP` | `60` | Bounded host scheduler recovery interval. |
 | `SCHEMA_FORMAT_EMAIL` | `"^[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_UUID` | `"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_URI` | `"^[a-zA-Z][a-zA-Z0-9+.-]*:[^\\t\\n\\v\\f\\r \\u00a0\\u168…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
@@ -724,8 +766,11 @@ These can't be changed, and this is why.
 | `TAURI_ICO_SIZES` | `[16,24,32,48,64,256]` | The sizes the platform asks for. |
 | `TAURI_ICNS_SIZES` | `[16,32,64,128,256,512,1024]` | The sizes the platform asks for. |
 | `ICON_MIN_SOURCE` | `512` | The largest icon drawn is 512 pixels, and a smaller PNG source would be blurred. |
+| `I18N_EDIT_BYTES` | `65536` | The loopback dev editor accepts one bounded URL-encoded message per form. Larger edits use the catalog file. |
 | `I18N_RETRY_DELAY_MS` | `250` | Initial pause between translation provider requests. Configure retries on i18n.ai. |
 | `I18N_RETRY_MAX_MS` | `8000` | Upper bound on the exponential pause between translation provider requests. |
+| `I18N_FUZZY_PAIRS` | `16384` | Caps candidate pairs during optional fuzzy matching of changed catalog text. |
+| `I18N_FUZZY_CELLS` | `4000000` | Caps edit-distance work during optional fuzzy matching of changed catalog text. |
 | `I18N_PO_WIDTH` | `79` | The width gettext's own tools wrap at, so catalogs don't change when they rewrite them. |
 | `I18N_RTL` | `["ar","arc","ckb","dv","fa","ha-Arab","he","khw","ks","pn…` | A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`. |
 | `I18N_UNLOCALIZED` | `["/_fyrqo"]` | Fyrqo's reserved protocol routes keep their URLs in every locale. The build detects endpoint folders and `i18n.unlocalized` adds application prefixes (RFC 0019). |
@@ -739,14 +784,5 @@ These can't be changed, and this is why.
 | `JOBS_CRON_SECRET_ENV` | `"CRON_SECRET"` | The variable Vercel sends as the bearer token of its cron calls. |
 | `JOBS_ZONE_YEARS` | `30` | How far ahead the build writes a time zone's offsets for the Rust runtime; the next build writes them again. |
 | `NAV_STEP_TIMEOUT` | `1000` | How long the client router waits for a history step of its own that the browser never delivered. It only ends a wait that would otherwise never end; a browser delivers the step within a few milliseconds. |
-
-### Not changeable yet
-
-These should be options and will be (RFC 0020). The list only gets shorter.
-
-| Default | Value | Planned option |
-| --- | --- | --- |
-| `NAV_PREFETCH_MAX_ENTRIES` | `32` | `navigation.prefetchMaxEntries` (needs an RFC) |
-| `NAV_PREFETCH_MAX_BYTES` | `8000000` | `navigation.prefetchMaxBytes` (needs an RFC) |
 
 <!-- defaults:end -->

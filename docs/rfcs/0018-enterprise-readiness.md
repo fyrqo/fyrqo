@@ -284,3 +284,4 @@ Each part lands in TS and Rust, with docs, tests and changesets, and within RFC 
 
 - **Sessions** default to the encrypted cookie. A store is opt-in.
 - **Security checks** run throughout development. See the [security guide](../guide/security.md) for the checks and release evidence.
+- The independent security audit is on hold until the maintainer resumes it.

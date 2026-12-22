@@ -27,6 +27,7 @@ interface DenoServer {
   finished: Promise<void>
 }
 interface DenoSocket {
+  readonly bufferedAmount?: number
   send(t: string): void
   close(code?: number, reason?: string): void
   addEventListener(type: string, fn: (e: { data: unknown }) => void): void
@@ -79,6 +80,30 @@ function threadCount(): number | undefined {
   return typeof name === 'string' && name.startsWith(WORKER_NAME)
     ? Number(name.slice(WORKER_NAME.length))
     : undefined
+}
+
+/** Compute the worker plan once, in the main thread, before opening shared listeners. */
+function mainThreadCount(
+  opts: ReturnType<typeof withDeployArgs>,
+  deno: DenoLike,
+  cores: number,
+): number {
+  const plan = workerCount(
+    opts.workers,
+    opts.port,
+    {
+      cores: Math.max(1, Math.ceil(cores)),
+      noSharedPort:
+        deno.build.os === 'linux'
+          ? null
+          : `Deno on ${deno.build.os} gives every connection to one of the servers sharing a port`,
+    },
+    opts.perProcess,
+  )
+  if (plan.note) console.warn(plan.note)
+  const warning = perProcessWarning(plan.count, opts.perProcess)
+  if (warning) console.warn(warning)
+  return plan.count
 }
 
 /** Calls a function of the worker scope (`postMessage`, `close`), where there is one. */
@@ -154,13 +179,14 @@ function denoHandler(server: ReturnType<typeof serverWith>, deno: DenoLike) {
       server.fetch(request, {
         remoteAddress: info.remoteAddr.hostname,
         ...extra,
-        upgradeWebSocket: (req) => {
-          const { socket, response } = deno.upgradeWebSocket(req)
+        upgradeWebSocket: () => {
+          const { socket, response } = deno.upgradeWebSocket(request)
           const shim = new SocketShim()
           socket.addEventListener('open', () =>
             shim.open(
               (t) => socket.send(t),
               (c, r) => socket.close(c, r),
+              () => socket.bufferedAmount ?? 0,
             ),
           )
           socket.addEventListener('message', (e) => shim.message(e.data))
@@ -196,6 +222,10 @@ export async function serveDeno(
 ): Promise<Running> {
   const deno = denoGlobal()
   const opts = withDeployArgs(options, argv)
+  if (opts.limits?.headersTimeout !== undefined || opts.limits?.requestTimeout !== undefined)
+    console.warn(
+      '[fyrqo] Deno uses native request timeouts. Configure headersTimeout and requestTimeout on a Node listener or at your reverse proxy.',
+    )
   if (opts.jobs === 'only') return serveJobsOnly(app, opts, { host: 'deno' })
   // `Deno.serve` hands over requests, never the connection's first bytes: a PROXY header can't be read.
   if (opts.proxyProtocol)
@@ -204,20 +234,7 @@ export async function serveDeno(
     )
   const inThread = threadCount()
   const cores = availableCpu(Math.max(1, navigator.hardwareConcurrency || 1))
-  let count = inThread ?? 1
-  if (inThread === undefined) {
-    const plan = workerCount(opts.workers, opts.port, {
-      cores: Math.max(1, Math.ceil(cores)),
-      noSharedPort:
-        deno.build.os === 'linux'
-          ? null
-          : `Deno on ${deno.build.os} gives every connection to one of the servers sharing a port`,
-    })
-    if (plan.note) console.warn(plan.note)
-    count = plan.count
-    const warning = perProcessWarning(count, opts.perProcess)
-    if (warning) console.warn(warning)
-  }
+  const count = inThread ?? mainThreadCount(opts, deno, cores)
   const cpu = (opts.reserve ?? SERVER_RESERVE) > 0 ? denoCpu() : undefined
   if (!cpu && inThread === undefined && (opts.reserve ?? SERVER_RESERVE) > 0)
     console.warn("[fyrqo] this host can't read the process's CPU time: server.reserve is off")

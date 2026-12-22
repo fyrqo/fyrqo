@@ -35,6 +35,19 @@ import {
 
 // defineConfig: the config as written, checked; its plugins keep their own types (for `fyrqo sync`).
 expectTypeOf(defineConfig({})).toExtend<FyrqoConfig>()
+expectTypeOf(
+  defineConfig({
+    publicAssets: { exclude: ['**/*.psd'] },
+    services: {
+      site: { publicAssets: { include: ['og/**'] }, og: { mode: 'files', missing: 'warn' } },
+      api: { inherit: { publicAssets: false }, publicAssets: { include: [] } },
+    },
+  }),
+).toExtend<FyrqoConfig>()
+// @ts-expect-error file mode is spelled files
+defineConfig({ og: { mode: 'file' } })
+// @ts-expect-error public filters take arrays of globs
+defineConfig({ publicAssets: { exclude: '**/*.psd' } })
 export const config = defineConfig({ backend: { runtime: 'rust' }, port: 3000 })
 // @ts-expect-error the runtimes are ts and rust
 defineConfig({ backend: { runtime: 'go' } })
@@ -51,6 +64,18 @@ expectTypeOf<FyrqoConfig['serverOnly']>().toEqualTypeOf<ServerOnlyConfig | undef
 expectTypeOf<FyrqoConfig['budgets']>().toEqualTypeOf<Budgets | undefined>()
 expectTypeOf<FyrqoConfig['css']>().toEqualTypeOf<CssOptions | undefined>()
 expectTypeOf<CssOptions>().toEqualTypeOf<{
+  fontFallbacks?:
+    | false
+    | Record<
+        string,
+        {
+          local: string
+          sizeAdjust?: number
+          ascentOverride?: number
+          descentOverride?: number
+          lineGapOverride?: number
+        }
+      >
   split?: boolean | 'layout'
   shared?: number
   warnConflicts?: boolean
@@ -61,7 +86,10 @@ expectTypeOf<CssOptions>().toEqualTypeOf<{
 defineConfig({
   css: { split: true, shared: 0.5, warnConflicts: false, transpile: true, minify: false },
 })
-defineConfig({ css: { split: 'layout' }, app: { islands: { lifecycle: true } } })
+defineConfig({
+  css: { split: 'layout' },
+  app: { islands: { lifecycle: true, preload: true, sharedPreloadBytes: 8192 } },
+})
 // @ts-expect-error only boolean or the layout mode
 defineConfig({ css: { split: 'routes' } })
 

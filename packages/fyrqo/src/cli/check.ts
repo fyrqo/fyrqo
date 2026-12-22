@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { compile, routeFileId, routeIdIssues } from '#compiler'
@@ -6,6 +6,7 @@ import { scanRoutes } from '#router/scan'
 import type { ResolvedConfig } from './config.ts'
 import { doctor, type Finding } from './doctor.ts'
 import { checkPortable } from './rust.ts'
+import { rustApiFiles } from './rust-api.ts'
 import { loadServices } from './service-run.ts'
 
 async function targets(root: string) {
@@ -46,49 +47,55 @@ async function checkTarget(
   files?: string[],
 ) {
   try {
-    await scanRoutes(config.routesDir, { apiBase: config.api.base, routes: config.backend.routes })
+    await scanRoutes(config.routesDir, {
+      apiBase: config.api.base,
+      routes: config.backend.routes,
+      endpoints: rustApiFiles(config),
+    })
   } catch (e) {
     issues.push({
       level: 'error',
       message: e instanceof Error ? e.message : 'Invalid routes',
       fix: 'Check the route tree',
     })
+    return
   }
   const glob = new Bun.Glob('**/*.{ts,tsx}')
-  for (const path of glob.scanSync({
-    cwd: config.srcDir,
-    onlyFiles: true,
-    followSymlinks: false,
-  })) {
-    const file = join(config.srcDir, path)
-    const id = relative(root, file).split('\\').join('/')
-    if (path.endsWith('.d.ts') || (files && !files.includes(id))) continue
-    const routeFile = routeFileId(config.routesDir, file)
-    if (!routeFile && !file.endsWith('.tsx')) continue
-    try {
-      const source = readFileSync(file, 'utf8')
-      const output = file.endsWith('.tsx')
-        ? compile(source, file, { mode: 'ssr', id, ...(routeFile ? { routeFile } : {}) })
-        : undefined
-      if (output?.islands.length) islands.push({ file: id, names: output.islands })
-      if (!routeFile || !config.routes.checkIds) continue
-      const mismatches = output
-        ? output.routeIdIssues
-        : routeIdIssues(source, file, parseSync(file, source, { lang: 'ts' }).program, routeFile)
-      for (const issue of mismatches ?? [])
+  if (existsSync(config.srcDir))
+    for (const path of glob.scanSync({
+      cwd: config.srcDir,
+      onlyFiles: true,
+      followSymlinks: false,
+    })) {
+      const file = join(config.srcDir, path)
+      const id = relative(root, file).split('\\').join('/')
+      if (path.endsWith('.d.ts') || (files && !files.includes(id))) continue
+      const routeFile = routeFileId(config.routesDir, file)
+      if (!routeFile && !file.endsWith('.tsx')) continue
+      try {
+        const source = readFileSync(file, 'utf8')
+        const output = file.endsWith('.tsx')
+          ? compile(source, file, { mode: 'ssr', id, ...(routeFile ? { routeFile } : {}) })
+          : undefined
+        if (output?.islands.length) islands.push({ file: id, names: output.islands })
+        if (!routeFile || !config.routes.checkIds) continue
+        const mismatches = output
+          ? output.routeIdIssues
+          : routeIdIssues(source, file, parseSync(file, source, { lang: 'ts' }).program, routeFile)
+        for (const issue of mismatches ?? [])
+          issues.push({
+            level: config.routes.checkIds === 'warn' ? 'warning' : 'error',
+            message: [id, issue.line, issue.column].join(':'),
+            fix: issue.message,
+          })
+      } catch {
         issues.push({
-          level: config.routes.checkIds === 'warn' ? 'warning' : 'error',
-          message: [id, issue.line, issue.column].join(':'),
-          fix: issue.message,
+          level: 'error',
+          message: `Could not compile ${id}`,
+          fix: 'Run fyrqo build for the source location',
         })
-    } catch {
-      issues.push({
-        level: 'error',
-        message: `Could not compile ${id}`,
-        fix: 'Run fyrqo build for the source location',
-      })
+      }
     }
-  }
   if (await checkPortable(config, process.env, true))
     issues.push({
       level: 'error',
@@ -108,6 +115,7 @@ export async function projectRoutes(root: string, path?: string) {
 
 async function targetRoutes(root: string, config: ResolvedConfig, path?: string) {
   const scan = await scanRoutes(config.routesDir, {
+    endpoints: rustApiFiles(config),
     apiBase: config.api.base,
     routes: config.backend.routes,
   })

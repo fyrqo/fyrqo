@@ -50,7 +50,7 @@ export interface PersistOptions<T> {
   pick?: (keyof T & string)[]
   /** Never persist these signal fields. */
   omit?: (keyof T & string)[]
-  /** Keep other tabs in sync (BroadcastChannel). Default `true`. */
+  /** Keep other tabs in sync (BroadcastChannel). Defaults to false for session storage, true otherwise. */
   sync?: boolean
   /** Delay writes by this many ms to coalesce bursts. Default 0 (next tick). */
   debounce?: number
@@ -803,9 +803,21 @@ function setupPersistence(
   let channel: BroadcastChannel | null = null
   // Writes and removals in order: a slow write can't bring the copy back after a removal. One that fails, at
   // once or later, is reported (the page's `error` event) and the next goes on: a later write saves every field.
-  let last: Promise<unknown> = Promise.resolve()
+  let last: Promise<unknown> | undefined
   const run = (op: () => unknown): void => {
-    last = last.then(op).then(undefined, reportError)
+    try {
+      // Web storage writes synchronously, including the final pagehide flush.
+      const operation = last ? last.then(op) : op()
+      if (operation instanceof Promise) {
+        const pending = operation.catch(reportError)
+        last = pending
+        void pending.then(() => {
+          if (last === pending) last = undefined
+        })
+      }
+    } catch (error) {
+      reportError(error)
+    }
   }
 
   // What each field held when the effect last looked: a field that differs was changed here.
@@ -870,6 +882,23 @@ function setupPersistence(
       timer = undefined
       flush()
     }, opts.debounce ?? STORE_DEBOUNCE)
+  }
+  if (typeof document !== 'undefined' && typeof addEventListener === 'function') {
+    const leave = () => {
+      if (timer === undefined) return
+      clearTimeout(timer)
+      timer = undefined
+      flush()
+    }
+    const visibility = () => {
+      if (document.hidden) leave()
+    }
+    addEventListener('pagehide', leave)
+    document.addEventListener('visibilitychange', visibility)
+    onCleanup(() => {
+      removeEventListener('pagehide', leave)
+      document.removeEventListener('visibilitychange', visibility)
+    })
   }
   // A disposed instance saves what is still waiting for its write, and stops listening to other tabs.
   onCleanup(() => {
@@ -955,7 +984,7 @@ function setupPersistence(
     else schedule()
   })
   // Other tabs (BroadcastChannel: every browser since 2022).
-  if (opts.sync !== false && typeof BroadcastChannel !== 'undefined') {
+  if ((opts.sync ?? opts.storage !== 'session') && typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel(key)
     channel.onmessage = ({ data: { v, t, d } }: MessageEvent<Message>) => {
       // Only while consent holds, as for this tab's own copy, and only from a tab of this version, before any

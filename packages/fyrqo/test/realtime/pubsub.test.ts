@@ -17,6 +17,9 @@ import { decodeSync, encodeSync } from '../../src/store/sync.ts'
 import fixtures from '../spec/fixtures/pubsub.json'
 
 const mod: ChannelModule = {
+  join(c) {
+    if (c.url.searchParams.get('room') === 'room') c.join('room')
+  },
   say: (c: Conn, d: unknown) => c.to('room').emit('said', d),
   shout: (c: Conn, d: unknown) => c.broadcast('shouted', d),
   whisper: (c: Conn, d: unknown) => c.to(`conn:${String(d)}`).emit('whispered', d),

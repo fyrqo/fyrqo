@@ -26,6 +26,13 @@ export async function apiCommand(
   const [sub, ...rest] = args
   if (sub === 'verify') return verify(rest, cwd, fetcher)
   if (sub !== 'diff') return { out: USAGE, code: 2 }
+  for (const [i, argument] of rest.entries()) {
+    if (!argument.startsWith('-') || argument === '--json') continue
+    const [name] = argument.split('=', 1)
+    if (!name || !VALUED.includes(name)) return { out: USAGE, code: 2 }
+    if (argument.includes('=')) rest.splice(i, 1, name, argument.slice(name.length + 1))
+  }
+  if (rest.filter((arg) => arg === '--fail-on').length > 1) return { out: USAGE, code: 2 }
   const at = rest.indexOf('--fail-on')
   const failOn = at >= 0 ? rest[at + 1] : undefined
   if (at >= 0 && failOn !== 'breaking')

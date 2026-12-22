@@ -21,6 +21,29 @@ function library<T>(
   return { '~standard': std }
 }
 
+test('callable Standard Schemas keep their own validator and resolve their schema once', async () => {
+  let reads = 0
+  const schema = Object.assign(() => {}, {
+    id: 'local',
+    '~standard': {
+      version: 1 as const,
+      vendor: 'library',
+      jsonSchema: {
+        input: () => {
+          reads++
+          return { type: 'integer' }
+        },
+      },
+      validate: (value: unknown) => ({ value }),
+    },
+  })
+  const result = resolveSchema(schema)
+  expect(result.origin).toBe('standard')
+  expect(await result.check('4', '/body', true)).toEqual({ value: 4, issues: [] })
+  expect(resolveSchema(schema)).toBe(result)
+  expect(reads).toBe(1)
+})
+
 const page = library<{ page: number; tags?: string[] }>(
   (v) => {
     const o = v as { page?: unknown; tags?: unknown }

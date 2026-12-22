@@ -63,6 +63,7 @@ loading project configuration. Arguments after `--` do not request help.
 | `--exclude <paths>` | Leave out the routes under these paths (env `FYRQO_ROUTES_EXCLUDE`) |
 | `--service <name>`, `--all` | Select named apps for `dev`, `build` and `preview`. Use `--service` for a single app in translation commands |
 | `--parallel[=N]` | Run selected apps concurrently, or all apps when no names are given. Defaults to two at a time when present |
+| `--host <address>` | Bind dev or preview to an interface. Defaults to `127.0.0.1`. Use a LAN IP only on a network you trust. |
 | `--port <n>` | Port for `dev` and `preview`. Default 3977 for dev and 3978 for preview |
 | `--workers <auto\|n>` | The built server (`bun dist/index.js`, `node dist/node/index.js`, `dist/server/app`): how many run requests in parallel (env `FYRQO_WORKERS`; default `server.workers`). See [Capacity](/docs/deployment#capacity) |
 | `--jobs <on\|off\|only>` | The built server: run the [jobs](/docs/jobs#where-jobs-run) next to HTTP (`on`), not at all (`off`, HTTP only), or alone with no HTTP (`only`) (env `FYRQO_JOBS`; default `server.jobs`) |
@@ -111,12 +112,16 @@ Image references include candidates from `picture`, `img[srcset]` and image prel
 
 For an analysis of the HTML actually emitted, run `fyrqo build --report files`. The extra lines show estimated Brotli KiB. Each service writes `loading.json` in its work directory beside `sizes.json`. The default routes report and summary skip that extra output.
 
+- `publicAssets` lists the files under `publicDir` with their `path`, original `bytes` and `included` flag after [per-app filtering](/docs/services#public-assets). It includes excluded filenames, so keep the report local.
 - Match a path in `documents` to its `profile` index in `profiles`. Variants sharing a route can emit different islands. The document also lists responsive image alternatives and local script references without measured sizes.
 - Each document lists script preload hints in `preloads`. A hint may initiate an early request. Execution groups follow the actual script and island entries. Each production build clears any previous loading report.
 - Initial JavaScript combines `immediate` (including the router) and `load`. The other groups are `idle`, `visible` (the default), `interaction`, `dynamic` and `inventoryOnly`. Each file belongs to its first matching group in that order. Shared dependencies count once. Dynamic imports can run at any time. The inventory can include conditional islands absent from the HTML.
+- `profiles[document.profile].initial` summarizes the measured initial modules once, with raw `bytes` and estimated `brotli` bytes. `depth` counts the deepest static dependency chain using each file's shortest path from HTML. Entry modules are round 1, their imports round 2, and so on. `requestDepth` treats initial modules with emitted preload hints as round 1. Both values are zero without measured initial files.
+- Follow `initial.files[].from` for a static chain or `requestFrom` for the chain after hints. Each file records both depths and sizes. A chunk shared by several roots appears once. Deferred roots, dynamic edges and hints to files outside the initial graph do not increase these counts. This models discovery rounds, without predicting cache hits, scheduling, time to paint or actual network timings. Compare a browser trace before enabling [shared preloads](/docs/islands#preload-shared-static-imports).
 - Each group's `brotli` is in bytes. Look up a file in `chunks` for its size, static imports and dynamic edges. Follow `from` in the profile back to an entry to see an import chain. An inventory-only file has no path from this document. Measure actual traffic with a cold browser visit and a deep link. The build cannot predict the viewport, browser cache, user actions or external scripts.
 - `chunks[].kind` distinguishes `javascript` from translation `catalog` data. `totals.javascriptBrotli` and `totals.catalogBrotli` count unique emitted chunks. `maps` lists source maps separately and `totals.mapBytes` is their uncompressed size. `mapPolicy.javascript` reports `linked`, `hidden` or `disabled`. `mapPolicy.catalog` is `generated`. Exempt only the generated catalogs when checking executable bundles for missing maps.
 - `documents[].visit` estimates transfers for this document. `initialBrotli` is the immediate and load groups. `reachableBrotli` also includes deferred and dynamic dependencies. `catalogBrotli` is the catalog subset of those reachable bytes. The latter two skip inventory-only chunks. Actual requests depend on the visitor and cache.
+- [`elements[pattern]`](/docs/elements) breaks out each matched route's registration loader, dynamic dependencies and duplicate owners. It reuses the script measurements.
 - `css.sheets` explains source imports, route coverage and promotion to shared CSS. `css.bundles` lists the actual outputs with a content ID, Brotli bytes, `href` for a linked sheet and the route patterns that use each local sheet. A shared output applies everywhere. Inline CSS text stays out of the report. `css.brotli.routes` adds the sizes of the local sheets for each pattern. Add `css.brotli.shared` for the page total. Use [layout splitting](/docs/styling#reusing-layout-styles) to reuse a layout across pages with different styles.
 - `css.brotli.shared` measures the shared sheet, or the whole sheet with splitting off.
   `css.brotli.routes[pattern]` measures the additional sheet for that route. A missing key means
@@ -289,11 +294,28 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
 
 - **A page, layout, component or server file:** the page is fetched again and morphed into place, the way client
   navigation does it. Scroll, focus, what you typed and open `<details>` stay as they are. An island whose code and
-  props did not change keeps its state, and stores keep their values. An island whose code changed renders again
-  from the new code.
+  props did not change keeps its state, and stores keep their values. A changed island binds the
+  new code with compatible local signal values.
 - **Only CSS:** the stylesheets are swapped; nothing else in the page is touched.
-- **`fyrqo.config.ts`:** the page reloads. The watcher switches to the configured source and public folders and releases the old ones.
+- **Configuration changes** reload the page. Dev follows `fyrqo.config.ts`, the selected service’s start file and their statically resolved local imports, including nested settings and JSON files. It switches to new source and public folders and releases the old watchers. A broken config leaves the last good build running. Restart after changing installed packages or computed dynamic imports.
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
+
+For example, editing the button label or click handler in a component with
+`const count = signal(0)` keeps the current count. Changing the initializer to `signal(5)`
+or renaming the binding starts a new signal. This applies to direct declarations inside
+the island function, including an imported alias for `signal`. Values are copied into fresh
+signals before the replacement binds its effects. Keep that state to primitives, arrays and
+plain, cloneable data. Functions, DOM handles, class instances and signals created inside
+loops or callbacks start fresh. A different component, changed props, a different number
+of otherwise identical instances or a full reload resets local state. Identical repeated
+instances match by document order. CSS edits never perform a state transfer.
+
+The browser error overlay uses the live build's inline source maps on demand. It sends the
+dev server same-origin script paths and frame positions, excluding messages and query values.
+Fyrqo resolves generated scripts from the current and previous builds only. Unmapped and
+expired frames keep their original locations. Generated JSX expressions can point to the
+start of the enclosing JSX. Development keeps source lines when adding helpers or removing
+server declarations. Production uses your configured `sourcemap` setting.
 
 The watcher groups file notifications from a single save. If you save again during a rebuild, the next build picks up those changes together. The dev server releases
 discarded builds from Bun's module cache. It discards failed builds and continues serving the last successful page.

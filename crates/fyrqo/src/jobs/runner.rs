@@ -83,7 +83,7 @@ async fn run(jobs: Arc<Jobs>, platform: Arc<dyn Platform>, poll: u64, state: Run
             }
         }
         let mut wait = poll as i64;
-        for t in next.iter().flatten() {
+        for t in next.iter().flatten().filter(|_| last_error.is_empty()) {
             wait = wait.min(t - now as i64);
         }
         let (tx, rx) = futures_channel::oneshot::channel();
@@ -136,8 +136,8 @@ async fn cycle(jobs: &Jobs, now: f64, next: &mut [Option<i64>]) -> crate::Result
         if due > at {
             continue;
         }
-        *slot = s.next(at);
         jobs.enqueue_tick(&s.name, s.latest(due, at), now).await?;
+        *slot = s.next(at);
     }
     Ok(())
 }

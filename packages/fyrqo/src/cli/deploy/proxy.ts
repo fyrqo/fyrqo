@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, lstatSync, readFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { createConnection, createServer, isIP, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -64,17 +64,23 @@ function forward(
   slot: Slot,
   counts: Record<Slot, number>,
   options: Options,
-  timeout: number,
+  plan: Pick<Plan, 'timeout' | 'drainTimeout'>,
 ) {
   counts[slot]++
-  client.setNoDelay(true)
+  client.setNoDelay(true).setKeepAlive(true)
   const backend = createConnection({ ...options[slot], allowHalfOpen: true })
-  backend.setNoDelay(true)
+  backend.setNoDelay(true).setKeepAlive(true)
   const close = () => {
     backend.destroy()
     client.destroy()
   }
-  const timer = setTimeout(close, options.connectTimeout ?? timeout)
+  let timer = setTimeout(close, options.connectTimeout ?? plan.timeout)
+  // A peer can leave its write half open indefinitely after receiving the complete reply.
+  backend.once('end', () => {
+    clearTimeout(timer)
+    timer = setTimeout(close, plan.drainTimeout)
+    client.once('finish', close)
+  })
   backend.once('connect', () => {
     clearTimeout(timer)
     if (options.idleTimeout) backend.setTimeout(options.idleTimeout, close)
@@ -87,8 +93,7 @@ function forward(
     counts[slot]--
   })
   backend.once('close', () => {
-    clearTimeout(timer)
-    if (!backend.readableEnded) client.destroy()
+    if (!backend.readableEnded) close()
   })
   client.pipe(backend)
   backend.pipe(client)
@@ -104,12 +109,48 @@ function proxyPath(dir: string) {
 }
 
 /** One foreground proxy per app. Only the private local control socket can change its active route. */
+// Reclaim only the same dead socket we probed. An occupied path or an ambiguous result
+// can belong to a running operator and must never be unlinked.
+async function checkControlSocket(path: string, timeout: number) {
+  const before = lstatSync(path, { throwIfNoEntry: false })
+  if (!before) return
+  const occupied = new Error('Proxy socket already exists. Verify its owner before restarting.')
+  if (!before.isSocket()) throw occupied
+  const stale = await new Promise<boolean>((resolve) => {
+    const probe = createConnection(path)
+    const done = (unused: boolean) => {
+      clearTimeout(timer)
+      probe.destroy()
+      resolve(unused)
+    }
+    const timer = setTimeout(() => done(false), timeout)
+    probe.once('connect', () => done(false))
+    probe.once('error', (error) => done('code' in error && error.code === 'ECONNREFUSED'))
+  })
+  const current = lstatSync(path, { throwIfNoEntry: false })
+  if (!current) return
+  if (!stale || !current.isSocket() || before.ino !== current.ino || before.dev !== current.dev)
+    throw occupied
+  unlinkSync(path)
+}
+
+function drain(server: ReturnType<typeof createServer>, clients: Set<Socket>, timeout: number) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      for (const client of clients) client.destroy()
+    }, timeout)
+    server.close(() => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+}
+
 export async function serveProxy(dir: string, plan: Plan, initial: Route, pending?: Route) {
   const options = plan.proxy
   if (!options) throw new Error('Set deploy.proxy with listen, blue and green endpoints')
   const socket = proxyPath(dir)
-  if (existsSync(socket))
-    throw new Error('Proxy socket already exists. Verify its owner before removing a stale socket.')
+  await checkControlSocket(socket, plan.timeout)
   const file = join(dir, 'route.json')
   let current = parseRoute(initial)
   if (existsSync(file)) {
@@ -119,9 +160,12 @@ export async function serveProxy(dir: string, plan: Plan, initial: Route, pendin
     current = saved
   } else persist(file, JSON.stringify(current))
   const counts = { blue: 0, green: 0 }
-  const server = createServer({ allowHalfOpen: true }, (client) =>
-    forward(client, current.slot, counts, options, plan.timeout),
-  )
+  const clients = new Set<Socket>()
+  const server = createServer({ allowHalfOpen: true }, (client) => {
+    clients.add(client)
+    client.once('close', () => clients.delete(client))
+    forward(client, current.slot, counts, options, plan)
+  })
   if (options.maxConnections) server.maxConnections = options.maxConnections
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
@@ -130,7 +174,7 @@ export async function serveProxy(dir: string, plan: Plan, initial: Route, pendin
       resolve()
     })
   })
-  let stopping = false
+  let stopping: Promise<void> | undefined
   let uncertain = false
   function status() {
     if (uncertain || stopping) throw new Error('Proxy unavailable')
@@ -193,16 +237,15 @@ export async function serveProxy(dir: string, plan: Plan, initial: Route, pendin
     const admin = startAdmin()
     return {
       async stop() {
-        if (stopping) return
-        stopping = true
-        await Promise.all([
+        stopping ??= Promise.all([
           admin.stop(true),
-          new Promise<void>((resolve) => server.close(() => resolve())),
-        ])
+          drain(server, clients, plan.drainTimeout),
+        ]).then(() => {})
+        return stopping
       },
     }
   } catch (error) {
-    server.close()
+    await drain(server, clients, 0)
     throw error
   }
 }

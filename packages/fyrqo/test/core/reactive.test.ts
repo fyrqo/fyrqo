@@ -10,6 +10,7 @@ import {
   mapArray,
   onCleanup,
   provide,
+  runInScope,
   Show,
   signal,
   untrack,
@@ -393,4 +394,63 @@ describe('equals', () => {
     tags.value = ['x']
     expect(runs).toBe(1)
   })
+})
+
+test('request renders do not retain subscriptions on process-wide signals', () => {
+  const source = signal(0)
+  const shared = computed(() => source.value)
+  for (let i = 0; i < 4; i++) {
+    source.value = i
+    runInScope({ data: new Map() }, () => {
+      const c = computed(() => source.value)
+      expect(c.value).toBe(i)
+      expect(shared.value).toBe(i)
+      effect(() => {
+        throw Error('ran a browser effect on the server')
+      })
+    })
+  }
+  expect(source.observers.size).toBe(0)
+})
+
+test('a computed recovers from transient failure, also through a catching parent', () => {
+  const input = signal('1')
+  const read = computed(() => JSON.parse(input.value))
+  const safe = computed(() => {
+    try {
+      return read.value
+    } catch {
+      return 'fallback'
+    }
+  })
+  const seen: unknown[] = []
+  effect(() => {
+    seen.push(safe.value)
+  })
+  input.value = '-'
+  input.value = '1'
+  input.value = '2'
+  expect(seen).toEqual([1, 'fallback', 1, 2])
+})
+test('an effect that normalizes a computed source stays live', () => {
+  const text = signal(' a')
+  const trimmed = computed(() => text.value.trim())
+  effect(() => {
+    text.value = trimmed.value
+  })
+  for (const word of ['b', 'c', 'd']) {
+    text.value = ' ' + word
+    expect(text.value).toBe(word)
+  }
+})
+test('reactive cycles fail without monopolizing a flush', () => {
+  const read = (): number => v.value
+  const v = computed(read)
+  expect(read).toThrow('Reactive cycle')
+  const n = signal(1)
+  expect(() =>
+    effect(() => {
+      n.value++
+    }),
+  ).toThrow('Reactive cycle')
 })

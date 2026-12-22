@@ -13,8 +13,10 @@ import { matchRange } from '#i18n/resolve'
 import { type ScanResult, scanRoutes } from '#router/scan'
 import type { I18nOptions } from '#spec'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
+import { importClosure } from '../fresh.ts'
 import { componentAttributes, contentMessages, pathMatcher, sourceLanguage } from './content.ts'
 import { localeInfo, scriptHints } from './locale-info.ts'
+import { addPathMessages } from './paths.ts'
 import { pluralRule } from './plural.ts'
 import {
   entryKey,
@@ -44,6 +46,8 @@ export interface AppMessage extends SourceMessage {
 /** What a build knows about the app's messages. */
 export interface Extraction {
   messages: AppMessage[]
+  /** Project file → union of its pages' locales. Unknown and unrestricted files are omitted. */
+  islandLocales?: ReadonlyMap<string, ReadonlySet<string>>
   /** Message key → id (its index in `messages`). */
   ids: Map<string, number>
   attributes: Map<string, Set<string>>
@@ -77,7 +81,7 @@ export function localizeOptions(
         ? {
             imported(from: string, name: string) {
               const dir = dirname(file)
-              const key = dir + '\0' + from
+              const key = `${dir}\0${from}`
               if (!imports.has(key)) {
                 try {
                   imports.set(key, extraction.deferred.get(Bun.resolveSync(from, dir)))
@@ -167,11 +171,21 @@ export async function extractProject(
   const filtered =
     config.service !== undefined &&
     !!(config.backend.routes?.include || config.backend.routes?.exclude)
-  if (!filtered && !rules.length && !i.content.length) return extract(config, i)
+  if (!i.translatePaths && !filtered && !rules.length && !i.content.length)
+    return extract(config, i)
   const paths = known ?? (await pages(config, undefined, scanned))
   const result = extract(config, i, filtered ? paths : undefined)
+  if (i.translatePaths) addPathMessages(result, paths)
   if (!rules.length && !i.content.length) return result
   const scope = publicationScope(i, paths)
+  if (rules.length) {
+    const limits = new Map<string, ReadonlySet<string>>()
+    for (const [file, routes] of paths) {
+      const allowed = scope.codes(routes)
+      if (allowed.size < i.locales.length) limits.set(file, allowed)
+    }
+    if (limits.size) result.islandLocales = limits
+  }
   for (const m of result.messages) {
     const routes = scope.routes(m)
     if (m.routes) m.routes = routes
@@ -191,7 +205,9 @@ function publicationScope(i: ResolvedI18n, paths: Routes) {
       targets.set(route, policy?.locales ?? i.locales)
     }
   const patterns = [...targets.keys()]
+  const codes = (routes: string[]) => new Set(routes.flatMap((p) => targets.get(p) ?? []))
   return {
+    codes,
     routes(m: AppMessage) {
       const selected = m.routes
       return selected
@@ -199,8 +215,8 @@ function publicationScope(i: ResolvedI18n, paths: Routes) {
         : m.references.flatMap((r) => paths.get(fileOf(r)) ?? [])
     },
     limit(m: AppMessage, routes: string[]) {
-      const codes = new Set(routes.flatMap((p) => targets.get(p) ?? []))
-      if (codes.size < i.locales.length) m.locales = [...codes]
+      const allowed = codes(routes)
+      if (allowed.size < i.locales.length) m.locales = [...allowed]
     },
   }
 }
@@ -274,7 +290,7 @@ export function readCatalog(i18n: ResolvedI18n, locale: string): PoFile {
   const file = catalogFile(i18n, locale)
   if (!existsSync(file)) return { header: [], entries: [] }
   const text = readFileSync(file, 'utf8')
-  return i18n.format === 'json' ? parseJsonCatalog(text) : parsePo(text)
+  return i18n.format === 'json' ? parseJsonCatalog(text) : parsePo(text, file)
 }
 
 /** The header of a locale's catalog. */
@@ -333,6 +349,27 @@ export function syncCatalogs(
 }
 
 const TOKEN = /\\[\s\S]|\{([\w$]+)\}|<(\/?\d+\/?)>/g
+
+/** Stress layout in dev while keeping placeholders, markup and protected words byte-for-byte. */
+function pseudo(text: string, i: ResolvedI18n): string {
+  const protectedWords = [...(i.protect?.(text) ?? [])].filter(Boolean)
+  const parts = protectedWords.length
+    ? new RegExp(
+        `${TOKEN.source}|${protectedWords.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}`,
+        'g',
+      )
+    : TOKEN
+  const accents = 'áéíóúÁÉÍÓÚ'
+  const change = (s: string) =>
+    s.replace(/[aeiouAEIOU]/g, (c) => accents['aeiouAEIOU'.indexOf(c)] ?? c)
+  let cursor = 0
+  let out = ''
+  for (const token of text.matchAll(parts)) {
+    out += change(text.slice(cursor, token.index)) + token[0]
+    cursor = token.index + token[0].length
+  }
+  return `［${out}${change(text.slice(cursor))}${'~'.repeat(Math.ceil(text.length * 0.3))}］`
+}
 
 /** Slots and tags of a message, sorted: a translation must have the same. */
 function shape(message: string): string | undefined {
@@ -413,6 +450,14 @@ export function compileCatalogs(
       locale,
       messages.map((m) => {
         if (!needs(i18n, m, locale)) return null
+        if (dev && i18n.pseudo === locale && m.context !== 'route') {
+          const plural = m.plural
+          return plural === undefined
+            ? pseudo(m.msgid, i18n)
+            : categories(locale).map((category) =>
+                pseudo(category === 'one' ? m.msgid : plural, i18n),
+              )
+        }
         const e = entries.get(m.key)
         if (!e || e.obsolete || e.msgstr.length === 0 || e.msgstr.some((s) => !s.trim()))
           return undefined
@@ -507,18 +552,22 @@ export function appI18nOptions(
   head: Record<string, number>,
   script: string | undefined,
   unlocalized: string[] = [],
+  pathTranslations?: I18nOptions['pathTranslations'],
 ): I18nOptions {
   return {
     source: i18n.source,
     locales: i18n.locales.map((code) => localeInfo(code, i18n.metadata[code])),
     ...(Object.keys(i18n.aliases).length ? { aliases: i18n.aliases } : {}),
     ...(Object.keys(i18n.countries).length ? { countries: i18n.countries } : {}),
+    ...(i18n.neutralPaths ? { neutralPaths: i18n.neutralPaths } : {}),
+    ...(i18n.persistCountry ? { persistCountry: true } : {}),
     ...(i18n.crossScript
       ? { crossScript: true }
       : i18n.detect.includes('header')
         ? { scripts: scriptHints(i18n) }
         : {}),
     ...publication(i18n),
+    ...(pathTranslations ? { pathTranslations } : {}),
     routing: i18n.routing,
     domains: i18n.domains,
     queryParam: i18n.queryParam,
@@ -538,6 +587,7 @@ export function appI18nOptions(
 export function runtimeConfig(
   i18n: ResolvedI18n,
   unlocalized: string[] = [],
+  pathTranslations?: I18nOptions['pathTranslations'],
 ): Record<string, unknown> {
   return {
     source: i18n.source,
@@ -558,37 +608,12 @@ export function runtimeConfig(
     ...(i18n.cookie && i18n.detect.includes('cookie') ? { cookie: i18n.cookie } : {}),
     switch: i18n.switch,
     ...publication(i18n),
+    ...(pathTranslations ? { pathTranslations } : {}),
     ...(unlocalized.length ? { unlocalized } : {}),
   }
 }
 
-/** The files an island's code imports, itself included (what its catalog chunk covers). */
-export function importClosure(entry: string, root: string): string[] {
-  const seen = new Set<string>()
-  const transpiler = new Bun.Transpiler({ loader: 'tsx' })
-  const visit = (file: string): void => {
-    if (seen.has(file) || relative(root, file).startsWith('..') || file.includes('/node_modules/'))
-      return
-    seen.add(file)
-    if (!/\.[cm]?[jt]sx?$/.test(file)) return
-    let imports: { path: string }[]
-    try {
-      imports = transpiler.scanImports(readFileSync(file, 'utf8'))
-    } catch {
-      return
-    }
-    for (const i of imports) {
-      // Package imports and tsconfig paths can lead to app code too.
-      try {
-        visit(Bun.resolveSync(i.path, dirname(file)))
-      } catch {
-        // unresolvable: the bundler reports it
-      }
-    }
-  }
-  visit(entry)
-  return [...seen]
-}
+export { importClosure }
 
 /**
  * One catalog chunk per island and locale: the translations of the messages its code uses, served under `prefix`
@@ -603,17 +628,22 @@ export function writeIslandChunks(
   catalogs: Record<string, (Entry | null)[]>,
   prefix: string = I18N_CHUNK_PREFIX,
   onChunk?: (url: string, code: string, locale: string) => void,
+  islandLocales?: Extraction['islandLocales'],
 ): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {}
   // Islands can use the very same catalog. One cache key keeps the browser from fetching it twice.
   const emitted = new Map<string, string>()
   for (const [id, file] of islands) {
+    // Scope by island entry, before deduplicating shared translations. The same key can
+    // also occur on a different, translated page or in a separately published header.
+    const allowed = islandLocales?.get(relative(root, file).split('\\').join('/'))
     const keys = new Set<string>()
     for (const f of importClosure(file, root)) for (const k of used.get(f) ?? []) keys.add(k)
     const msgIds = [...keys].map((k) => ids.get(k)).filter((n): n is number => n !== undefined)
     msgIds.sort((a, b) => a - b)
     const name = (file.split('/').pop() as string).replace(/\.[jt]sx?$/, '')
     for (const [locale, catalog] of Object.entries(catalogs)) {
+      if (allowed && !allowed.has(locale)) continue
       const entries = msgIds
         .map((n) => [n, catalog[n]] as const)
         .filter((e): e is readonly [number, Entry] => e[1] !== null && e[1] !== undefined)
@@ -671,7 +701,7 @@ export function staticLocaleScript(i18n: ResolvedI18n, guard: number): string {
       return `if(!L.includes(w)){${match}for(var n of navigator.languages){w=fit(n,L,${policy});if(w)break}}`
     })
     .join('')
-  return `(()=>{var d=document.documentElement,L=${codes},w,p=${param},k=${cookie};${restrict}if(p)w=new URLSearchParams(location.search).get(p);${steps}if(!L.includes(w)||w==d.lang)return;var u=location.pathname.replace(/\\/$/,"/index");d.style.visibility="hidden";setTimeout(()=>d.style.visibility="",${guard});location.replace(u+"."+w+".html"+location.search+location.hash)})()`
+  return `(()=>{var d=document.documentElement,L=${codes},w,p=${param},k=${cookie};${restrict}if(p)w=new URLSearchParams(location.search).get(p);${steps}if(!L.includes(w)||w==d.lang)return;var u=("/"+location.pathname.replace(/^[/]+/,"")).replace(/\\/$/,"/index");d.style.visibility="hidden";setTimeout(()=>d.style.visibility="",${guard});location.replace(u+"."+w+".html"+location.search+location.hash)})()`
 }
 
 /**

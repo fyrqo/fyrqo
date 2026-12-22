@@ -42,7 +42,7 @@ export function number(n: number, options: NumberOptions = {}): string {
     if (i > 0 && (int.length - i) % 3 === 0) grouped += sep
     grouped += int[i]
   }
-  return `${negative ? '-' : ''}${grouped}${frac === undefined ? '' : (options.point ?? '.') + frac}`
+  return `${negative && Number(text) !== 0 ? '-' : ''}${grouped}${frac === undefined ? '' : (options.point ?? '.') + frac}`
 }
 
 /** `plural(1, 'post')` → `1 post`; `plural(3, 'post')` → `3 posts`; irregular: `plural(2, 'child', 'children')`. */
@@ -133,7 +133,7 @@ const UNITS = ['B', 'KB', 'MB', 'GB', 'TB']
 export function bytes(n: number): string {
   let v = n
   let u = 0
-  while (Math.abs(v) >= 1024 && u < UNITS.length - 1) {
+  while (Math.abs(Math.round(v)) >= 1024 && u < UNITS.length - 1) {
     v /= 1024
     u++
   }

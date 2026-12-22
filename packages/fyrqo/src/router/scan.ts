@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type RouteLists, routeKept } from '#config/paths'
 import { urlPattern } from './match.ts'
@@ -58,6 +59,8 @@ export interface ScanOptions {
    * of `src/routes/users` answers `/v1/users`). A page in the same folder stays at the folder's URL.
    */
   apiBase?: string | undefined
+  /** Generated endpoints, keyed by their route directory before api.base. */
+  endpoints?: ReadonlyMap<string, string> | undefined
   /** `backend.routes`: the routes they leave out are not scanned (so neither bundled nor prerendered). */
   routes?: RouteLists | undefined
 }
@@ -68,13 +71,64 @@ export function basePrefix(base: string | undefined): string {
   return trimmed ? `/${trimmed}` : ''
 }
 
+function addEndpoints(
+  pages: Map<string, { page?: string; endpoint?: string }>,
+  dirs: Set<string>,
+  endpoints: ReadonlyMap<string, string>,
+) {
+  const signature = (dir: string) => urlPattern(dir).replace(/\[\w+\]/g, '[]')
+  const seen = new Set<string>()
+  for (const [dir, page] of pages) if (page.endpoint) seen.add(signature(dir))
+  for (const [dir, endpoint] of endpoints) {
+    const key = signature(dir)
+    if (seen.has(key))
+      throw new Error(
+        `Conflicting endpoints for ${urlPattern(dir)}. Give one route ownership of all methods.`,
+      )
+    seen.add(key)
+    dirs.add(dir)
+    pages.set(dir, { ...pages.get(dir), endpoint })
+  }
+}
+
+/** File routes use whole segment parameters. Reject routes the matcher could never distinguish. */
+function checkPatterns(routes: readonly RouteFile[]): void {
+  const seen = new Map<string, string>()
+  for (const { pattern, id } of routes) {
+    const keys = new Set<string>()
+    const shape = pattern
+      .split('/')
+      .map((part) => {
+        if (!/[[\]]/.test(part)) return part
+        // A balanced bracket within a longer literal (e.g. [name].txt) is static in both matchers.
+        if (
+          (!part.startsWith('[') || !part.endsWith(']')) &&
+          !/[[\]]/.test(part.replace(/\[\w+\]/g, ''))
+        )
+          return part
+        const key = /^\[(?:\.\.\.)?(\w+)\]$/.exec(part)?.[1] ?? /^\[\[(\w+)\]\]$/.exec(part)?.[1]
+        if (!key || keys.has(key))
+          throw new Error(
+            `Invalid route segment "${part}" in ${id}. Use [name], [[name]] or [...name] with distinct names.`,
+          )
+        keys.add(key)
+        return part.replace(key, '')
+      })
+      .join('/')
+    const other = seen.get(shape)
+    if (other) throw new Error(`Conflicting routes ${other} and ${id} match the same URL pattern.`)
+    seen.set(shape, id)
+  }
+}
+
 /** Scans a routes directory using `+page`, `+layout`, `+server` and `+404` files. */
 export async function scanRoutes(dir: string, options: ScanOptions = {}): Promise<ScanResult> {
   const base = basePrefix(options.apiBase)
   const files: string[] = []
-  for await (const f of new Bun.Glob('**/+*.{tsx,ts,jsx,js}').scan({ cwd: dir })) {
-    if (FILE.test(f)) files.push(f.split('\\').join('/'))
-  }
+  if (existsSync(dir))
+    for await (const f of new Bun.Glob('**/+*.{tsx,ts,jsx,js}').scan({ cwd: dir })) {
+      if (FILE.test(f)) files.push(f.split('\\').join('/'))
+    }
   files.sort()
   const layouts = new Map<string, string>()
   const errors = new Map<string, string>()
@@ -102,6 +156,7 @@ export async function scanRoutes(dir: string, options: ScanOptions = {}): Promis
       pages.set(routeDir, entry)
     }
   }
+  if (options.endpoints?.size) addEndpoints(pages, dirs, options.endpoints)
   /** Layouts from the root down to `dir`, inclusive. */
   const layoutChain = (dir: string): string[] => {
     const parts = dir ? dir.split('/') : []
@@ -163,6 +218,7 @@ export async function scanRoutes(dir: string, options: ScanOptions = {}): Promis
     .map(([dir, file]) => ({ pattern: urlPattern(dir), file }))
     .sort((a, b) => depth(b.pattern) - depth(a.pattern) || a.pattern.localeCompare(b.pattern))
   const kept = options.routes ? routes.filter((r) => routeKept(options.routes, r.pattern)) : routes
+  checkPatterns(kept)
   // A route list with no HTML page answers every error as JSON. Never pull an excluded page's
   // boundary or loading component (and all its imports) back into that API build.
   const withoutPages = !kept.some((r) => r.page)

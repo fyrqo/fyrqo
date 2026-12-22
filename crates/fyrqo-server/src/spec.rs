@@ -77,6 +77,24 @@ impl Encoding {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum ForwardedHeaders {
+    #[serde(rename = "x-forwarded")]
+    XForwarded,
+    #[serde(rename = "forwarded")]
+    Forwarded,
+}
+
+impl ForwardedHeaders {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ForwardedHeaders::XForwarded => "x-forwarded",
+            ForwardedHeaders::Forwarded => "forwarded",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 pub enum JobsMode {
     #[serde(rename = "on")]
     On,
@@ -164,6 +182,9 @@ pub struct ServeOptions {
     /// `fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetch: Option<fyrqo::spec::FetchOptions>,
+    /// Header family written by the trusted proxy.
+    #[serde(rename = "forwardedHeaders", default, skip_serializing_if = "Option::is_none")]
+    pub forwarded_headers: Option<ForwardedHeaders>,
     /// Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default.
     #[serde(rename = "trustProxy", default, skip_serializing_if = "Option::is_none")]
     pub trust_proxy: Option<serde_json::Value>,

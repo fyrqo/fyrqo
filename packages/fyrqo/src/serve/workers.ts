@@ -30,9 +30,15 @@ export function workerCount(
   workers: Workers,
   port: number,
   machine: Machine,
+  perProcess: readonly string[] = [],
 ): { count: number; note?: string } {
   const wanted = workers === 'auto' ? Math.max(1, machine.cores) : workers
   if (wanted <= 1) return { count: 1 }
+  if (workers === 'auto' && perProcess.includes('sse'))
+    return {
+      count: 1,
+      note: '[fyrqo] workers: using one process for SSE session affinity. Set server.workers explicitly with a sticky host or use WebSocket only.',
+    }
   if (port === 0)
     return workers === 'auto'
       ? { count: 1 }
@@ -53,15 +59,19 @@ export function workerCount(
 /** What each `perProcess` entry is, and how to share it. */
 const STATE: Record<string, { what: string; share?: string }> = {
   cache: { what: 'the response cache (`revalidate`)', share: 'a shared `app.cache.store`' },
-  kv: { what: "`ctx.kv`'s memory store", share: "`data.kv: { driver: 'sqlite' }`" },
+  kv: {
+    what: "`ctx.kv`'s memory store",
+    share: "`data.kv: { driver: 'sqlite', path: 'state.db' }`",
+  },
   rateLimit: {
     what: 'rate limit counts (each worker counts its own)',
-    share: "`data.kv: { driver: 'sqlite' }`",
+    share: "`data.kv: { driver: 'sqlite', path: 'state.db' }`",
   },
   jobs: {
     what: 'the memory job queue (each runs its own jobs, and its own schedules: they run once per worker)',
     share: "`jobs: { driver: 'database' }`",
   },
+  sse: { what: 'SSE session tokens (POSTs must reach the worker that opened the stream)' },
   channels: {
     what: 'realtime channels (a message reaches the clients of its own worker only)',
     share: '`drivers.pubsub` in src/hooks.ts',

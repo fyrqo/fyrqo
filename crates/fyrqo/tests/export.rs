@@ -13,6 +13,18 @@ pub async fn add(a: f64, b: f64) -> f64 {
     a + b
 }
 
+#[fyrqo::api(GET, "/items/[id]")]
+pub async fn item(id: u32, detailed: Option<bool>) -> Result<String, String> {
+    Ok(if detailed == Some(true) { format!("item {id}") } else { id.to_string() })
+}
+
+#[test]
+fn api_uses_the_export_abi() {
+    assert_eq!(block_on(__fyrqo_export_item(vec![json!(2), json!(true)])).unwrap(), json!("item 2"));
+    assert_eq!(block_on(__fyrqo_export_item(vec![json!(3), json!(null)])).unwrap(), json!("3"));
+    assert!(block_on(__fyrqo_export_item(vec![json!(-1)])).is_err());
+}
+
 #[derive(serde::Deserialize, serde::Serialize)]
 pub struct Price {
     net: f64,

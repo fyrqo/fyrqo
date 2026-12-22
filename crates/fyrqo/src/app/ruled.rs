@@ -75,7 +75,7 @@ impl Inner {
         }
         let page = wants_page(route, ctx) || route.endpoint.is_none();
         let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
-        let rules = Arc::new(self.rules_at(Some(route), page, &method, &ctx.url.pathname));
+        let rules = Arc::new(self.rules_at(Some(route), page, &method, ctx.route_path()));
         let _ = ctx.rules.set(rules.clone());
         ctx.rules.get().cloned().unwrap_or(rules)
     }
@@ -88,6 +88,12 @@ impl Inner {
         headers: &HeaderMap,
         platform: &dyn Platform,
     ) -> Option<crate::spec::CorsOptions> {
+        let unprefixed = self
+            .i18n
+            .as_ref()
+            .filter(|i| i.options.routing.as_str().starts_with("prefix"))
+            .map(|i| crate::i18n::split_prefix(&i.options, path).1);
+        let path = unprefixed.as_deref().unwrap_or(path);
         let asked = headers.get("access-control-request-method").and_then(|v| v.to_str().ok()).unwrap_or("");
         let asked = asked.to_ascii_uppercase();
         let found = self

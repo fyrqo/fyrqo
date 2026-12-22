@@ -993,7 +993,11 @@ impl AppBuilder {
                 regenerating: Arc::new(Mutex::new(HashMap::new())),
                 renders: std::sync::atomic::AtomicU64::new(0),
                 writing: Mutex::new(HashMap::new()),
-                index: Arc::new(Mutex::new(crate::cache::Indexes { tagged: IndexMap::new(), seed: self.seed })),
+                index: Arc::new(Mutex::new(crate::cache::Indexes {
+                    tagged: IndexMap::new(),
+                    uncacheable: IndexMap::new(),
+                    seed: self.seed,
+                })),
                 timers: Mutex::new(IndexMap::new()),
                 max_entries: max,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
@@ -1133,6 +1137,35 @@ struct PageExtras {
     seo: String,
 }
 
+/// Keep the same document order and raw-byte accounting as server/document.ts.
+#[cfg(feature = "renderer")]
+fn append_shared<'a>(
+    preload: &mut Vec<&'a str>,
+    router: Option<&'a str>,
+    shared: &'a IndexMap<String, IndexMap<String, u64>>,
+    mut remaining: u64,
+) {
+    let mut seen = std::collections::HashSet::new();
+    let mut roots = preload.clone();
+    if let Some(file) = router.filter(|file| !preload.contains(file)) {
+        roots.push(file);
+    }
+    for root in roots {
+        let Some(imports) = shared.get(root) else { continue };
+        for (file, &bytes) in imports {
+            let href = file.as_str();
+            if Some(href) == router || preload.contains(&href) || bytes > remaining || seen.insert(href) {
+                continue;
+            }
+            preload.push(href);
+            remaining -= bytes;
+            if remaining == 0 {
+                return;
+            }
+        }
+    }
+}
+
 /// Everything up to and including `<body>`. `streaming`: regions will follow the shell. `own`: the route's own
 /// stylesheet (`css.split`), after the shared one.
 #[allow(clippy::too_many_arguments)]
@@ -1241,6 +1274,10 @@ fn document_start(
                 preload.push(href);
             }
         }
+    }
+    let budget = o.islands.as_ref().and_then(|i| i.shared_preload_bytes).unwrap_or(d::ISLAND_SHARED_PRELOAD_BYTES);
+    if let Some(shared) = m.shared_imports.as_ref().filter(|_| !preload.is_empty() && budget > 0) {
+        append_shared(&mut preload, m.router.as_deref().filter(|_| nav.is_some()), shared, budget);
     }
     for href in preload {
         let mut a = vec![("rel", "modulepreload"), ("href", href)];
@@ -1431,11 +1468,16 @@ impl App {
             .unwrap_or_else(|| "localhost".into());
         let target = parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string();
         let mut url = Url::new(&scheme, &host, &target);
+        if url.pathname.contains('%') {
+            url.pathname = crate::paths::normalized_path(&url.pathname);
+        }
         if let Some(r) = cron(inner.jobs.as_ref(), &url, &parts.headers, &platform).await {
             return r;
         }
         // `app.trailingSlash`: the 308 is answered where the page would be (header rules and the session's cookie
         // apply), and routes see the path without its slash.
+        let nav_origin =
+            (parts.method == Method::POST && parts.headers.contains_key(d::NAV_HEADER)).then(|| url.origin());
         let slash = slash_redirect(&mut url, crate::paths::slash_mode(inner.options.trailing_slash));
         let method = parts.method.clone();
         let req_headers = parts.headers.clone();
@@ -1514,7 +1556,7 @@ impl App {
         let nonce = crate::builtins::nonce_for(rules);
         ctx.nonce = nonce.clone();
         let ctx = Arc::new(ctx);
-        let path = target.split('?').next().unwrap_or("/").to_string();
+        let path = ctx.route_path().to_owned();
         let mut answer = match &session {
             Ok(_) => match slash {
                 Some(to) => redirect(&to, 308),
@@ -1529,6 +1571,7 @@ impl App {
             match crate::session::save(&state, &cfg, store, now).await {
                 Ok(Some(line)) => {
                     if let Ok(v) = http::HeaderValue::from_str(&line) {
+                        set_header(answer.headers_mut(), "cache-control", "private, no-store");
                         answer.headers_mut().append(header::SET_COOKIE, v);
                     }
                 }
@@ -1538,6 +1581,9 @@ impl App {
             }
         }
         let mut response = inner.finish(&method, &req_headers, answer);
+        if let Some(origin) = nav_origin {
+            crate::response::navigation_redirect(&method, &req_headers, &origin, &mut response);
+        }
         // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
         let defaulted =
             response.extensions().get::<crate::headers::Defaulted>().map(|d| d.0.clone()).unwrap_or_default();
@@ -1548,6 +1594,9 @@ impl App {
         }
         let rules = ruled::route_header_rules(rules, own.as_deref());
         crate::headers::apply_header_rules(response.headers_mut(), &path, &rules, &defaulted);
+        if let Some(i) = &inner.i18n {
+            crate::i18n::finish_page(&i.options, &mut response);
+        }
         if let Some(n) = &nonce {
             crate::builtins::apply_nonce(response.headers_mut(), n);
         }
@@ -1804,6 +1853,11 @@ impl Inner {
         if !self.plugins.is_empty() {
             response = self.leave_plugins(&route, &ctx, response).await;
         }
+        if let Some(i) = &self.i18n
+            && wants_page(&route, &ctx)
+        {
+            crate::i18n::mark_page(&i.options, &ctx, &mut response);
+        }
         // `security.report`: which route's inventory the page is compared with, on whatever response the hooks gave.
         #[cfg(feature = "security-headers")]
         if self.monitor.is_some() {
@@ -1963,6 +2017,14 @@ impl Inner {
         if wants_page && let Some(response) = self.locale_response(ctx)? {
             return Ok(answer(response));
         }
+        if route.endpoint.is_none() && ctx.method != Method::GET && ctx.method != Method::HEAD {
+            let action = route.page.as_ref().is_some_and(|p| p.action.is_some());
+            if !action || ctx.method != Method::POST {
+                let mut r = text("Method Not Allowed", 405);
+                set_header(r.headers_mut(), "allow", if action { "GET, HEAD, POST" } else { "GET, HEAD" });
+                return Ok(r);
+            }
+        }
         let Leaf { guard: leaf, idempotent, before, .. } = Leaf::of(route, wants_page);
         let rules = self.rules_of(route, ctx);
         // `export const idempotent`: a repeated `Idempotency-Key` gets the first answer.
@@ -1971,7 +2033,7 @@ impl Inner {
             format!("{}:{who}", route.id)
         };
         // Rate limits first: a refused request runs nothing of the app.
-        let mut limits = crate::builtins::matching_rules(self.options.rate_limit.as_ref(), &ctx.url.pathname);
+        let mut limits = crate::builtins::matching_rules(self.options.rate_limit.as_ref(), ctx.route_path());
         if let Some(r) = &rules.rate_limit {
             limits.push((r.name.clone(), r.rule.clone()));
         }
@@ -2457,6 +2519,7 @@ impl Inner {
                 );
                 let path =
                     if prefixed { crate::i18n::split_prefix(o, &ctx.url.pathname).1 } else { ctx.url.pathname.clone() };
+                let path = crate::i18n::spelling(o, &path, locale, true);
                 let origin = ctx.url.origin();
                 let canonical = head.links.iter().any(|l| l.iter().any(|(k, v)| k == "rel" && v == "canonical"));
                 x.seo = i18n.seo_tags(
@@ -2637,7 +2700,7 @@ impl Inner {
         if let Ok(mut h) = ctx.out_headers.lock() {
             h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         }
-        let Some(boundary) = self.boundary_for(status, route, &ctx.url.pathname) else {
+        let Some(boundary) = self.boundary_for(status, route, ctx.route_path()) else {
             return plain_error(status, message, Self::out_headers(ctx));
         };
         let cv = ctx.to_value();
@@ -2858,7 +2921,12 @@ pub(crate) fn report_error(
 /// Whether a request gets the route's page rather than its endpoint: a GET or HEAD that asks for HTML.
 fn wants_page(route: &Route, ctx: &Ctx) -> bool {
     let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
-    route.page.is_some() && get && wants_html(&ctx.headers)
+    route.page.as_ref().is_some_and(|page| {
+        (get && wants_html(&ctx.headers))
+            || (ctx.method == Method::POST
+                && page.action.is_some()
+                && route.endpoint.as_ref().is_none_or(|e| !e.handlers.contains_key("POST")))
+    })
 }
 
 /// A request's headers, query and cookies, where `api.security` looks for a credential.
@@ -2896,4 +2964,55 @@ impl<'a> Leaf<'a> {
             (None, None) => Leaf { guard: None, idempotent: None, before: &[], after: &[] },
         }
     }
+}
+
+#[cfg(all(test, feature = "renderer"))]
+#[test]
+fn shared_module_preloads_require_distinct_active_roots_and_keep_integrity() {
+    let manifest = ClientManifest::from_json(
+        r#"{
+        "islands": {}, "loader": "", "router": "/router.js",
+        "integrity": {"/shared.js": "sha384-ABC"},
+        "sharedImports": {
+            "/first.js": {"/big.js": 24, "/shared.js": 16, "/tail.js": 4, "/deferred.js": 1},
+            "/router.js": {"/big.js": 24, "/shared.js": 16, "/tail.js": 4},
+            "/later.js": {"/deferred.js": 1}
+        }
+    }"#,
+    )
+    .unwrap();
+    let render = |budget: u64, preload: bool, navigation: &str| {
+        let options: AppOptions = serde_json::from_value(serde_json::json!({
+            "navigation": navigation, "islands": {"sharedPreloadBytes": budget, "preload": preload}
+        }))
+        .unwrap();
+        let first = || IslandUse {
+            id: "first".into(),
+            strategy: "load".into(),
+            url: "/first.js".into(),
+            catalog: Some("/en.js".into()),
+        };
+        let later = IslandUse { id: "lazy".into(), strategy: "visible".into(), url: "/later.js".into(), catalog: None };
+        document_start(
+            &options,
+            &manifest,
+            &HeadData::default(),
+            &[first(), first(), later],
+            false,
+            None,
+            "/",
+            None,
+            None,
+        )
+    };
+    let shared = r#"<link rel="modulepreload" href="/shared.js" integrity="sha384-ABC">"#;
+    let initial = r#"<link rel="modulepreload" href="/first.js"><link rel="modulepreload" href="/en.js">"#;
+    let html = render(16, true, "client");
+    assert!(html.contains(&format!("{initial}{shared}")));
+    assert_eq!(html.matches("modulepreload").count(), 3);
+    assert!(render(4, true, "client").contains(r#"href="/tail.js""#));
+    assert!(!render(100, true, "client").contains(r#"href="/deferred.js""#));
+    assert!(!render(0, true, "client").contains(shared));
+    assert!(!render(16, false, "client").contains("modulepreload"));
+    assert!(!render(16, true, "document").contains(shared));
 }

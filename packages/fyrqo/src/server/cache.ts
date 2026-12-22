@@ -98,6 +98,7 @@ export interface AppCache {
   renders: Map<string, unknown>
   /** The tags of each cached key (`revalidate.tags`), this instance's. */
   tagged: Map<string, readonly string[]>
+  uncacheable: Map<string, number>
   /** Copies the build rendered (`prerender` with `revalidate`), by path, until first used or invalidated. */
   seed: Map<string, CacheEntry>
   /** `app.cdn`: drops the CDN's copies of these tags too (never throws: a failure is logged). */
@@ -178,6 +179,7 @@ export async function revalidatePath(path: string): Promise<void> {
             await store.delete(`${at}${host}${localized(path, locale)}#${locale}${end}`)
           }
         }
+    for (const key of app.uncacheable.keys()) if (cachedPath(key, path)) app.uncacheable.delete(key)
     for (const key of [...app.tagged.keys()]) if (cachedPath(key, path)) app.tagged.delete(key)
     if (!store.keys) continue
     for (const key of [...(await store.keys())]) if (cachedPath(key, path)) await store.delete(key)
@@ -196,6 +198,7 @@ export async function revalidateTag(tag: string): Promise<void> {
     const keys = [...app.tagged].filter(([, tags]) => tags.includes(tag)).map(([key]) => key)
     for (const key of keys) {
       app.renders.delete(key)
+      app.uncacheable.delete(key)
       app.tagged.delete(key)
     }
     app.seed.clear()

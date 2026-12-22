@@ -75,11 +75,7 @@ pub(super) async fn read(
     issues: &mut Vec<Issue>,
 ) -> Result<Option<Value>, crate::Response> {
     let invalid = || Issue { path: "/body".into(), message: "Invalid multipart form".into() };
-    let Some(boundary) = ctx
-        .header("content-type")
-        .and_then(crate::multipart::boundary)
-        .filter(|b| b.bytes().all(|c| (32..=126).contains(&c)))
-    else {
+    let Some(boundary) = ctx.header("content-type").and_then(crate::multipart::boundary) else {
         issues.push(invalid());
         return Ok(None);
     };
@@ -89,6 +85,9 @@ pub(super) async fn read(
     let bytes = ctx
         .bytes_while(|prefix| {
             let good = scan.feed(prefix, |part, n, done| {
+                if part.filename.as_deref() == Some("") && n == 0 {
+                    return true;
+                }
                 if let Some(message) = part_issue(s, part, n, &seen) {
                     failure = Some(Issue { path: format!("/body/{}", part.name), message });
                     return false;
@@ -123,7 +122,11 @@ pub(super) async fn read(
         return Ok(None);
     };
     let read_at = ctx.platform.now_ms().floor();
-    Ok(Some(Value::object(parts.into_iter().map(|part| part.field(read_at)))))
+    let pairs = parts
+        .into_iter()
+        .filter(|part| part.filename.as_deref() != Some("") || !part.content.is_empty())
+        .map(|part| part.field(read_at));
+    Ok(Some(super::fields::form(s, pairs, issues)))
 }
 
 #[cfg(test)]

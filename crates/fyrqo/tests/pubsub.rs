@@ -73,6 +73,15 @@ fn the_in_process_broker_passes_the_conformance_checks() {
 fn chat(ps: Arc<dyn PubSub>) -> App {
     let channel = Channel::new("chat")
         .handler(
+            "join",
+            handler_fn(|c: Conn, _: Value| async move {
+                if c.query(&Value::str("room")).to_js_string() == "room" {
+                    c.join(&Value::str("room"));
+                }
+                Ok(Value::Undefined)
+            }),
+        )
+        .handler(
             "say",
             handler_fn(|c: Conn, d: Value| async move {
                 c.to(&Value::str("room")).emit(&Value::str("said"), &d);
@@ -138,4 +147,23 @@ fn rooms_and_broadcasts_reach_the_connections_of_another_instance() {
     block_on(a.receive(&format!(r#"{{"t":"emit","e":"whisper","d":"{id}"}}"#), 1024));
     assert_eq!(drain(&mut b_rx), [format!(r#"{{"t":"emit","e":"whispered","d":"{id}"}}"#)]);
     assert!(drain(&mut a_rx).is_empty());
+}
+
+#[test]
+fn url_is_not_a_room_grant_and_pending_joins_detach_when_cancelled() {
+    use futures_util::FutureExt;
+    use fyrqo::realtime::{Hub, open_in};
+    let hub = Hub::new(None);
+    let url = || fyrqo::Url::parse("http://localhost/_fyrqo/ch/room?room=private").unwrap();
+    let channel = Arc::new(Channel::new("room"));
+    let s = block_on(open_in(&channel, &hub, Value::Null, url(), 0.0)).ok().unwrap();
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let frames = sent.clone();
+    s.attach_fn(Box::new(move |msg| frames.lock().unwrap().push(msg)));
+    hub.to_room("private", "private");
+    assert_eq!(sent.lock().unwrap().len(), 1);
+    block_on(s.close());
+    let pending = Arc::new(Channel::new("room").handler("join", handler_fn(|_, _| std::future::pending())));
+    assert!(open_in(&pending, &hub, Value::Null, url(), 0.0).now_or_never().is_none());
+    assert!(hub.is_empty());
 }

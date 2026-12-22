@@ -42,7 +42,7 @@ const isOption = (name: string): boolean => new RegExp(`\\bd\\.${name}\\b`).test
  * router's prefetched pages were bounded (audit finding 09): the two bounds wait for an RFC to become options.
  */
 // RFC 0019 delivered application endpoint discovery and i18n.unlocalized. Only protocol paths are fixed.
-const PLANNED = 2
+const PLANNED = 0
 
 test('every default is a config option, set where it is used, or fixed with a reason', () => {
   const unclassified = names.filter((n) => !isOption(n) && CLASSES[n] === undefined)

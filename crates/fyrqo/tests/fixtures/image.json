@@ -1639,6 +1639,38 @@
     "autoAfter": false
   },
   {
+    "name": "cloudflare",
+    "props": {
+      "src": "/hero a,b.jpg",
+      "alt": "test",
+      "loader": "cloudflare",
+      "sizes": "100vw"
+    },
+    "options": {
+      "widths": [
+        640,
+        960,
+        1280,
+        1920,
+        2560
+      ],
+      "densities": [
+        1,
+        2
+      ],
+      "sizes": "100vw",
+      "sizesAuto": true,
+      "autoPriority": true,
+      "priorityMinWidth": 200,
+      "loader": "none",
+      "quality": 75,
+      "public": {}
+    },
+    "auto": false,
+    "html": "<img src=\"/cdn-cgi/image/width=2560,quality=75,format=auto/hero%20a%2Cb.jpg\" srcset=\"/cdn-cgi/image/width=640,quality=75,format=auto/hero%20a%2Cb.jpg 640w, /cdn-cgi/image/width=960,quality=75,format=auto/hero%20a%2Cb.jpg 960w, /cdn-cgi/image/width=1280,quality=75,format=auto/hero%20a%2Cb.jpg 1280w, /cdn-cgi/image/width=1920,quality=75,format=auto/hero%20a%2Cb.jpg 1920w, /cdn-cgi/image/width=2560,quality=75,format=auto/hero%20a%2Cb.jpg 2560w\" sizes=\"auto, 100vw\" alt=\"test\" loading=\"lazy\" decoding=\"async\">",
+    "autoAfter": false
+  },
+  {
     "name": "loader prop",
     "props": {
       "src": "/a.jpg",
@@ -1778,6 +1810,13 @@
     "w": 640,
     "q": 75,
     "url": "/_vercel/image?url=%2Fa.jpg&w=640&q=75"
+  },
+  {
+    "loader": "cloudflare",
+    "src": "https://images.example.org/path/a%20b.jpg?x=1&y=2",
+    "w": 640,
+    "q": 75,
+    "url": "/cdn-cgi/image/width=640,quality=75,format=auto/https://images.example.org/path/a%20b.jpg?x=1&y=2"
   },
   {
     "loader": "netlify",

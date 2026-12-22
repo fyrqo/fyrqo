@@ -46,26 +46,27 @@ export const bunFiles: Files = {
   },
 }
 
-/** Streamed responses (SSE, streamed pages) must not be cut by the idle timeout. */
-const streaming = (r: Response): boolean =>
-  !!r.body &&
-  !r.headers.has('content-length') &&
-  (r.headers.get('content-type')?.startsWith('text/event-stream') === true ||
-    r.headers.get('x-accel-buffering') === 'no')
-
 /** WebSocket upgrades on Bun: the shim travels as the socket's `data`. */
-export function bunUpgrader(srv: {
-  upgrade(request: Request, options: { data: unknown }): boolean
-}): UpgradeWebSocket {
+export function bunUpgrader(
+  srv: {
+    upgrade(request: Request, options: { data: unknown }): boolean
+  },
+  original?: Request,
+): UpgradeWebSocket {
   return (request) => {
     const socket = new SocketShim()
-    if (!srv.upgrade(request, { data: { fyrqo: socket } }))
+    if (!srv.upgrade(original ?? request, { data: { fyrqo: socket } }))
       throw new Error('WebSocket upgrade failed')
     return { socket, response: upgradedResponse() }
   }
 }
 
-type BunWs = { data: unknown; send(t: string): void; close(c?: number, r?: string): void }
+type BunWs = {
+  data: unknown
+  send(t: string): number | void
+  getBufferedAmount?(): number
+  close(c?: number, r?: string): void
+}
 const shimOf = (ws: BunWs): SocketShim | undefined =>
   (ws.data as { fyrqo?: SocketShim } | undefined)?.fyrqo
 
@@ -73,8 +74,14 @@ const shimOf = (ws: BunWs): SocketShim | undefined =>
 export const bunWebSocket = {
   open(ws: BunWs) {
     shimOf(ws)?.open(
-      (t) => ws.send(t),
+      (t) => {
+        if (ws.send(t) === 0) {
+          shimOf(ws)?.ended()
+          ws.close(1013)
+        }
+      },
       (c, r) => ws.close(c, r),
+      () => ws.getBufferedAmount?.() ?? 0,
     )
   },
   message(ws: BunWs, message: string | Uint8Array) {
@@ -109,6 +116,12 @@ function openAll(
   worker: boolean,
 ): ReturnType<typeof Bun.serve>[] {
   const opened: ReturnType<typeof Bun.serve>[] = []
+  if ((opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT) > 255)
+    throw new Error('[fyrqo] Bun keepAliveTimeout must be at most 255 seconds')
+  if (opts.limits?.headersTimeout !== undefined || opts.limits?.requestTimeout !== undefined)
+    console.warn(
+      '[fyrqo] Bun uses native request timeouts. Configure headersTimeout and requestTimeout on a Node listener or at your reverse proxy.',
+    )
   const open = (address: Address): ReturnType<typeof Bun.serve> => {
     if (address.kind === 'unix') clearSocketFile(address.path)
     // Bun takes an idle timeout for TCP only; a Unix socket's peer is a local proxy that closes its own.
@@ -133,15 +146,16 @@ function openAll(
         ? { maxRequestBodySize: opts.limits.bodyBytes + 1 }
         : {}),
       async fetch(request, srv) {
+        // A handler waiting for its first byte is active, even without a streaming content type.
+        srv.timeout(request, 0)
         const response = await server.fetch(request, {
           remoteAddress: srv.requestIP(request)?.address,
-          upgradeWebSocket: bunUpgrader(srv),
+          upgradeWebSocket: bunUpgrader(srv, request),
           // A CPU profile answers after its seconds; Bun's idle timeout would cut it.
           untimed: () => srv.timeout(request, 0),
         })
         // Upgraded: Bun has answered the handshake.
         if (isUpgraded(response)) return undefined
-        if (streaming(response)) srv.timeout(request, 0)
         return response
       },
       websocket: bunWebSocket,

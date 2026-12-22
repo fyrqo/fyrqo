@@ -179,6 +179,8 @@ export interface ClientManifest {
   fonts?: string[]
   /** Client router chunk, when `navigation` is `client`. */
   router?: string
+  /** When `sharedPreloadBytes` is enabled, entry URL → shared static JavaScript URL → raw bytes. Only roots rendered in this document count. */
+  sharedImports?: Record<string, Record<string, number>>
   /** Changes whenever client code changes; the router reloads fully across builds. */
   build?: string
   /** Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON). */
@@ -201,8 +203,14 @@ export interface ClientNavigation {
   viewTransition?: boolean
   /** Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. Default 120. */
   showAfter?: number
+  /** Maximum prefetched pages, including in-flight requests. Zero disables prefetch. */
+  prefetchMaxEntries?: number
+  /** Maximum retained prefetched HTML in bytes. Zero disables prefetch. */
+  prefetchMaxBytes?: number
   /** Milliseconds a prefetched page stays fresh. Default 30 000. */
   prefetchTtl?: number
+  /** Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables the deadline. */
+  fetchTimeout?: number
   /** Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. Default 3000. */
   cssTimeout?: number
 }
@@ -301,6 +309,8 @@ export interface FetchOptions {
   allow?: string[]
 }
 
+export type ForwardedHeaders = 'x-forwarded' | 'forwarded'
+
 /** Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself. */
 export interface HeaderRule {
   /** A base path: `/docs` is `/docs` and every path under it (whole segments). `/` and `/*` are every path; elsewhere `*` is one segment. */
@@ -361,9 +371,15 @@ export interface I18nOptions {
   redirectStatus?: number
   aliases?: Record<string, string>
   countries?: Record<string, string>
+  /** Unprefixed paths eligible for detection with prefix-except-source routing. */
+  neutralPaths?: string[]
+  /** Save a country match on eligible page visits. */
+  persistCountry?: boolean
   scripts?: Record<string, string>
   crossScript?: boolean
   pages?: I18nPage[]
+  /** Locale to neutral route pattern to translated pattern. Parameters keep their original names and positions. */
+  pathTranslations?: Record<string, Record<string, string>>
   catalogs: I18nCatalogs
   /** `head` strings (title, description, meta content) → message id. */
   head?: Record<string, number>
@@ -401,7 +417,7 @@ export interface ImageOptions {
   autoPriority: boolean
   /** Display width (CSS px) an image needs to be chosen as the priority image. */
   priorityMinWidth: number
-  /** How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`. */
+  /** How a string `src` gets a srcset: `none`, `vercel`, `netlify`, `cloudflare`, or a URL template with `{src}`, `{w}` and `{q}`. */
   loader: string
   /** The quality a runtime loader asks for. */
   quality: number
@@ -449,6 +465,8 @@ export interface IslandOptions {
   idleFallback?: number
   /** A `modulepreload` in `<head>` for each `client:load` island. Default `true`. */
   preload?: boolean
+  /** Extra raw bytes per document to preload shared static imports of load-time islands and the active router. Requires `preload`. Disabled by default. */
+  sharedPreloadBytes?: number
 }
 
 export interface Issue {
@@ -840,6 +858,8 @@ export interface ServeOptions {
   limits?: LimitOptions
   /** `fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool. */
   fetch?: FetchOptions
+  /** Header family written by the trusted proxy. */
+  forwardedHeaders?: ForwardedHeaders
   /** Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default. */
   trustProxy?: boolean | number
   /** Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default. */

@@ -693,7 +693,7 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   from incoming requests).
   *Done, with one object per room (resolved question 4) instead of per channel: a connection lives in the object
   `idFromName(JSON.stringify([channel, room]))` of the room it connected with (new client option `room`, sent as
-  `?room=`; joined before `join` on every host, Rust included). The channel's own object (room `''`) indexes the room
+  `?room=`. [RFC 0043](0043-portable-request-and-channel-safety.md) now requires explicit authorization and membership in `join`). The channel's own object (room `''`) indexes the room
   objects in its storage; `to(room)` is relayed to that room's object and `broadcast` fans out through the index.
   `presence(room)` and dynamic `join` stay per object. The DO class is `channelsObject(channels, options)` in
   `packages/realtime/src/cloudflare.ts` (`@fyrqo/realtime/cloudflare`), defined in the worker entry as

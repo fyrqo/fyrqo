@@ -178,6 +178,8 @@ describe('workers', () => {
     const linux = { cores: 8, noSharedPort: null }
     const mac = { cores: 8, noSharedPort: 'Bun on darwin gives every connection to one process' }
     expect(workerCount('auto', 3000, linux)).toEqual({ count: 8 })
+    expect(workerCount('auto', 3000, linux, ['channels', 'sse'])).toMatchObject({ count: 1 })
+    expect(workerCount(3, 3000, linux, ['channels', 'sse'])).toEqual({ count: 3 })
     expect(workerCount(3, 3000, linux)).toEqual({ count: 3 })
     expect(workerCount('auto', 3000, mac)).toEqual({ count: 1 })
     const refused = workerCount(4, 3000, mac)

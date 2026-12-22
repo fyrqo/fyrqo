@@ -1,9 +1,11 @@
 import { BODY_LIMIT, RPC_MAX_VALUES } from '#config/defaults'
 import type { RequestContext } from '#router'
+import { reportError } from '#router/codecs'
 import type { Contract } from './contract.ts'
 import {
   decoder,
   encode,
+  fillLists,
   type Limits,
   type Message,
   message,
@@ -120,7 +122,11 @@ function transport<I, O>(d: Descriptor, input: Schema<I>, output: Schema<O>) {
         if (payload[0] !== 0) return failure(true, 'invalid_argument')
       }
       if (type === jsonType) {
-        value = input.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload)))
+        const parsed: unknown = JSON.parse(
+          new TextDecoder('utf-8', { fatal: true }).decode(payload),
+        )
+        fillLists(d.request.fields, parsed, { remaining: d.maxValues })
+        value = input.parse(parsed)
         encode(d.request.fields, value, d)
       } else value = input.parse(decode(grpc ? payload.subarray(5) : payload))
     } catch (e) {
@@ -144,6 +150,7 @@ function transport<I, O>(d: Descriptor, input: Schema<I>, output: Schema<O>) {
         })
       return new Response(payload, { headers: { 'content-type': protoType } })
     } catch (e) {
+      reportError(request, e, 'request')
       return failure(grpc, e instanceof TooLarge ? 'resource_exhausted' : 'internal')
     }
   }

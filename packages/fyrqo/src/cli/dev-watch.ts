@@ -1,0 +1,175 @@
+import { existsSync, type FSWatcher, realpathSync, watch } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
+import { findCrates } from './crates.ts'
+import type { DevChange } from './dev-client.ts'
+import { importClosure } from './fresh.ts'
+import { CONFIG_FILE } from './out-dir.ts'
+
+/** Follow configuration imports only on startup and config changes. A normal source edit never scans them. */
+export class DevConfig {
+  files = new Set<string>()
+
+  constructor(
+    private root: string,
+    private overrides: ConfigOverrides,
+    private service?: string,
+  ) {}
+
+  async read(initial?: ResolvedConfig): Promise<ResolvedConfig> {
+    const files = new Set<string>()
+    const prepare = (file: string) => {
+      for (const dep of importClosure(file, this.root, true)) {
+        if (files.has(dep)) continue
+        files.add(dep)
+        // Keep the running app's references. Invalidate only local modules in the next config graph.
+        if (!initial) delete require.cache[dep]
+      }
+      return file
+    }
+    try {
+      if (initial) {
+        prepare(join(this.root, CONFIG_FILE))
+        if (initial.service?.entry) prepare(initial.service.entry)
+      }
+      const config =
+        initial ?? (await loadConfig(this.root, 'dev', this.overrides, this.service, prepare))
+      this.files = files
+      return config
+    } catch (e) {
+      // A syntax error can appear just after the config started importing a new file.
+      for (const file of files) this.files.add(file)
+      throw e
+    }
+  }
+}
+
+/**
+ * Whether a change the watcher of `dir` reports is the app's. A file in `workDir` is Fyrqo's own:
+ * each build writes there, so when the folder is inside a watched one (`workDir: 'src/generated'`)
+ * rebuilding for it would never end.
+ */
+export function isAppChange(workDir: string, dir: string, file: string | null): boolean {
+  if (!file) return true
+  const inWork = relative(workDir, join(dir, file))
+  return inWork.startsWith('..') || isAbsolute(inWork)
+}
+
+export const inside = (root: string, file: string): boolean => {
+  const rel = relative(root, file)
+  return rel === '' || !(rel.startsWith('..') || isAbsolute(rel))
+}
+
+/**
+ * The files a build read that the dev server's folder watchers do not cover, by folder: a linked package
+ * (`file:`, `link:`, a workspace), content imported from outside `src/`. Installed packages are left out:
+ * they change only with an install.
+ */
+export function inputWatches(
+  inputs: readonly string[],
+  roots: readonly string[],
+): Map<string, Set<string>> {
+  const real = (f: string): string | null => {
+    try {
+      return realpathSync(f)
+    } catch {
+      return null
+    }
+  }
+  const covered = roots.flatMap((r) => real(r) ?? [])
+  const out = new Map<string, Set<string>>()
+  for (const input of inputs) {
+    const file = real(input)
+    if (!file || file.split(sep).includes('node_modules')) continue
+    if (covered.some((r) => inside(r, file))) continue
+    const dir = dirname(file)
+    const names = out.get(dir) ?? new Set<string>()
+    names.add(basename(file))
+    out.set(dir, names)
+  }
+  return out
+}
+
+/**
+ * What open pages do after a rebuild for `files`: swap the stylesheets when only CSS changed, otherwise
+ * update the page in place (islands whose code is the same keep their state). A config change reloads.
+ */
+export function changeKind(
+  files: readonly (string | null)[],
+  startFile?: string,
+  dependencies?: ReadonlySet<string>,
+): DevChange {
+  if (files.some((f) => f !== null && /(^|[\\/])fyrqo\.config\.[jt]s$/.test(f))) return 'reload'
+  if (dependencies && files.some((f) => f !== null && dependencies.has(f))) return 'reload'
+  // A service's start file is its config.
+  if (startFile !== undefined && files.includes(startFile)) return 'reload'
+  if (files.length > 0 && files.every((f) => f?.endsWith('.css'))) return 'css'
+  return 'update'
+}
+
+export type Schedule = (file: string | null) => void
+
+/** Watch the nearest existing parent too. Replacing a directory can leave a watcher on its old inode. */
+function watchRoot(dir: string, workDir: string, schedule: Schedule): () => void {
+  let parent: FSWatcher | undefined
+  let contents: FSWatcher | undefined
+  let closed = false
+  function connect() {
+    parent?.close()
+    contents?.close()
+    let target = dir
+    while (!existsSync(dirname(target)) && target !== dirname(target)) target = dirname(target)
+    try {
+      parent = watch(dirname(target), (_event, file) => {
+        if (closed || file !== basename(target)) return
+        connect()
+        schedule(null)
+      })
+    } catch {
+      // An ancestor may be inaccessible even though the source itself is readable.
+    }
+    try {
+      contents = watch(dir, { recursive: true }, (_event, file) => {
+        if (!closed && isAppChange(workDir, dir, file)) schedule(file ? join(dir, file) : null)
+      })
+    } catch {
+      // The parent watcher will reconnect when the directory appears.
+    }
+  }
+  connect()
+  return () => {
+    closed = true
+    parent?.close()
+    contents?.close()
+  }
+}
+
+/** A config reload can move the roots, including the service's Rust workspace. */
+export function watchSources(
+  config: ResolvedConfig,
+  schedule: Schedule,
+  rustChanged: () => void,
+): () => void {
+  const watchers: FSWatcher[] = []
+  const roots = new Set([config.srcDir, config.publicDir])
+  if (config.i18n && !inside(config.srcDir, config.i18n.dir)) roots.add(config.i18n.dir)
+  const closeRoots = [...roots].map((dir) => watchRoot(dir, config.workDir, schedule))
+  for (const c of findCrates(config.root, config.backend.crate)) {
+    try {
+      watchers.push(
+        watch(c.dir, { recursive: true }, (_event, file) => {
+          if (file && /(\.rs|Cargo\.toml)$/.test(file) && !file.startsWith('target')) {
+            rustChanged()
+            schedule(join(c.dir, file))
+          }
+        }),
+      )
+    } catch {
+      // Not watchable: changes need a restart.
+    }
+  }
+  return () => {
+    for (const close of closeRoots) close()
+    for (const watcher of watchers) watcher.close()
+  }
+}

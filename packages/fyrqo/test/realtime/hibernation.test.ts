@@ -91,6 +91,8 @@ afterAll(() => {
 
 const chat: ChannelModule = {
   async join(conn: Conn) {
+    const requested = conn.url.searchParams.get('room')
+    if (requested === 'red' || requested === 'blue') conn.join(requested)
     conn.set({ user: conn.locals.user })
   },
   async enter(conn: Conn, room: string) {
@@ -231,7 +233,7 @@ test('one object per room: to(room) reaches the room object, broadcast fans out 
   const home = await connect(world)
   const red = await connect(world, 'red')
   const blue = await connect(world, 'blue')
-  // Connecting with a room joins it: the room's object has the member.
+  // The channel allowed this room: the room's object has the member.
   const redObject = world.object(roomObjectName('chat', 'red'))
   await redObject.webSocketMessage(red, rpc(1, 'enter', 'red'))
   expect(red.frames().at(-1)).toEqual({ t: 'rpc', id: 1, d: [{ user: 'ann' }] })
@@ -259,4 +261,27 @@ test('one object per room: to(room) reaches the room object, broadcast fans out 
   await world.object(roomObjectName('chat', 'blue')).webSocketClose(blue, 1000, '')
   await world.settle()
   expect(world.state(roomObjectName('chat', '')).store.get('rooms')).toEqual(['red'])
+})
+
+test('a relay before first join leaves a usable room, including SSE cleanup', async () => {
+  const world = namespace()
+  const home = await connect(world)
+  const index = roomObjectName('chat', '')
+  const post = (text: string) =>
+    world
+      .object(index)
+      .webSocketMessage(home, JSON.stringify({ t: 'emit', e: 'say', d: { room: 'red', text } }))
+  await post('empty')
+  await world.settle()
+  const url = new URL('https://app.test/_fyrqo/ch/chat?room=red')
+  const response = await forwardChannel(world.ns, 'chat', new Request(url), url, { user: 'reader' })
+  await world.settle()
+  expect(world.state(index).store.get('rooms')).toEqual(['red'])
+  await response.body?.cancel()
+  await world.settle()
+  expect(world.state(index).store.get('rooms')).toEqual([])
+  const next = await connect(world, 'red')
+  await post('once')
+  await world.settle()
+  expect(next.frames().filter((f) => f.d === 'once')).toHaveLength(1)
 })

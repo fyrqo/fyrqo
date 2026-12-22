@@ -39,7 +39,7 @@ Commands:
   i18n      extract, inspect <text>, status, diff, check [--locale code] [--route path] [--json],
             check --ci --min 100 --no-fuzzy --no-ai, add <code> [--from code], prune
             export --locale code, import or pull --locale code [--file path],
-            translate --locale code --dry-run, review --locale code, approve --locale code --key id
+            translate --locale code [--dry-run | --watch | --queued], review --locale code, approve --locale code --key id
             Choose the app with --service name.
   migrate typed-routes  Rewrite PageProps<ReturnType<typeof loader>> in route files to PageProps<'/route'>
   migrate one-package   Move from the @fyrqo/* packages to fyrqo alone: imports, tsconfig, package.json
@@ -54,6 +54,7 @@ Options:
   --runtime <ts|rust>  Backend runtime (default: config \`backend.runtime\`, env FYRQO_RUNTIME, else ts)
   --include <paths>    Serve only the routes under these comma-separated paths (env FYRQO_ROUTES_INCLUDE)
   --exclude <paths>    Leave out the routes under these paths (env FYRQO_ROUTES_EXCLUDE)
+  --host <address>     Bind dev or preview to a specific interface (default: loopback)
   --port <n>           Port (default: config \`port\`; preview uses the next one; the next free port if taken)
   --strict-port        Fail instead of moving to the next free port
   --root <dir>         Project root (default: current directory)

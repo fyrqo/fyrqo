@@ -87,7 +87,6 @@ export const BOUNDS: Record<string, Bound> = {
   'store/drivers.ts:shared': keys(
     'One driver per kind of browser storage (local, session, IndexedDB).',
   ),
-  'store/helpers.ts:persistedDefs': keys('One store per `persisted()` key in the code.'),
   'store/resource.ts:layers': emptied(
     'The optimistic updates still waiting for their mutation; each leaves when it settles or is undone.',
   ),

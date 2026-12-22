@@ -26,6 +26,7 @@ import { type KvStore, memoryKv } from '#data'
 import type { CookieOptions, Session, SessionValues } from '#router'
 import type { SessionOptions } from '#spec'
 import { serializeCookie } from './cookies.ts'
+import { keyedWrite } from './keyed-write.ts'
 import { platformEnv } from './platform.ts'
 
 interface Payload {
@@ -418,6 +419,7 @@ function sessionOf(
 ): LoadedSession {
   /** Ids whose stored data goes when the answer is written: replaced by `regenerate`, or ended by `destroy`. */
   const gone: string[] = []
+  const original = store && payload ? { id: payload.i, data: JSON.stringify(payload.d) } : undefined
   const isNew = !payload
   const t = now()
   // A new session's id is drawn when something reads it or it is written: '' until then.
@@ -496,9 +498,22 @@ function sessionOf(
   const forget = async (from: SessionStore): Promise<void> => {
     for (const id of gone.splice(0)) await guarded('delete', () => from.delete(id))
   }
+  const commit = () => (store && gone.length ? forget(store).then(write) : write())
   return {
     session,
-    commit: () => (store && gone.length ? forget(store).then(write) : write()),
+    commit() {
+      if (!store || !original) return commit()
+      if (!dirty && !gone.length && !destroyed && now() - state.a < Math.floor(config.idle / 4))
+        return null
+      return keyedWrite(store, original.id, async () => {
+        // A later request may have revoked or changed these values while a loader was waiting.
+        if (!destroyed) {
+          const latest = await guarded('get', () => store.get(original.id))
+          if (!latest || JSON.stringify(latest) !== original.data) return null
+        }
+        return commit()
+      })
+    },
   }
 }
 

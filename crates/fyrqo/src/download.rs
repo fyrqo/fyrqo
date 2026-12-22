@@ -96,25 +96,42 @@ fn digits(s: &str) -> Result<u64, ()> {
     Ok(s.parse().unwrap_or(u64::MAX))
 }
 
-/// Parses an HTTP date (IMF-fixdate) into seconds since the epoch.
+/// Parses IMF-fixdate and the obsolete RFC 850 and asctime forms accepted by HTTP recipients.
 pub fn parse_http_date(s: &str) -> Option<u64> {
-    let parts: Vec<&str> = s.split_whitespace().collect();
-    if parts.len() != 6 {
-        return None;
-    }
-    let day: u64 = parts[1].parse().ok().filter(|d| (1..=31).contains(d))?;
+    let parts: Vec<_> = s.split_whitespace().collect();
+    let (day, month, year, time) = match parts.as_slice() {
+        [weekday, day, month, year, time, "GMT"] if weekday.ends_with(',') && year.len() == 4 => {
+            (*day, *month, year.parse::<i64>().ok()?, *time)
+        }
+        [weekday, date, time, "GMT"] if weekday.ends_with(',') => {
+            let (day, rest) = date.split_once('-')?;
+            let (month, year) = rest.split_once('-')?;
+            if year.len() != 2 || !year.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            // Match the two-digit year pivot of Date.parse on the JS runtime.
+            let n = year.parse::<i64>().ok()?;
+            (day, month, n + if n < 50 { 2000 } else { 1900 }, *time)
+        }
+        [_, month, day, time, year] if year.len() == 4 => (*day, *month, year.parse::<i64>().ok()?, *time),
+        _ => return None,
+    };
+    let day = day.parse::<u64>().ok().filter(|d| (1..=31).contains(d))?;
     let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         .iter()
-        .position(|m| *m == parts[2])? as u64
+        .position(|m| *m == month)? as u64
         + 1;
-    // In range, so the arithmetic below cannot overflow on a hostile `If-Modified-Since`.
-    let year: i64 = parts[3].parse().ok().filter(|y| (1970..=9999).contains(y))?;
-    let hms: Vec<u64> = parts[4].split(':').filter_map(|p| p.parse().ok()).collect();
-    if hms.len() != 3 || hms[0] > 23 || hms[1] > 59 || hms[2] > 60 {
+    // Bound arithmetic on untrusted conditional request headers.
+    if !(1970..=9999).contains(&year) {
         return None;
     }
+    let (hour, tail) = time.split_once(':')?;
+    let (minute, second) = tail.split_once(':')?;
+    let hour = hour.parse::<u64>().ok().filter(|n| *n <= 23)?;
+    let minute = minute.parse::<u64>().ok().filter(|n| *n <= 59)?;
+    let second = second.parse::<u64>().ok().filter(|n| *n <= 60)?;
     let days = days_from_civil(year, month, day);
-    Some(u64::try_from(days).ok()? * 86400 + hms[0] * 3600 + hms[1] * 60 + hms[2])
+    Some(u64::try_from(days).ok()? * 86400 + hour * 3600 + minute * 60 + second)
 }
 
 fn days_from_civil(y: i64, m: u64, d: u64) -> i64 {
@@ -200,6 +217,8 @@ pub fn file(ctx: &Ctx, mut response: Response, options: &Value) -> Response {
             .is_some_and(|(s, ms)| ms / 1000 <= s),
     };
     if matches!(ctx.method, Method::GET | Method::HEAD) && unchanged {
+        // Keep the length a GET would send so the compressor can select the same representation.
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
         return empty(response, StatusCode::NOT_MODIFIED);
     }
     if options.get("range").truthy() {
@@ -238,4 +257,18 @@ pub fn file(ctx: &Ctx, mut response: Response, options: &Value) -> Response {
         *response.body_mut() = Body::Empty;
     }
     response
+}
+
+#[cfg(test)]
+mod date_tests {
+    use super::parse_http_date;
+
+    #[test]
+    fn all_http_date_forms_are_equivalent() {
+        let expected = Some(784_111_777);
+        assert_eq!(parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT"), expected);
+        assert_eq!(parse_http_date("Sunday, 06-Nov-94 08:49:37 GMT"), expected);
+        assert_eq!(parse_http_date("Sun Nov  6 08:49:37 1994"), expected);
+        assert_eq!(parse_http_date("Sun, 06 Nov 1994 08:49:x:37 GMT"), None);
+    }
 }

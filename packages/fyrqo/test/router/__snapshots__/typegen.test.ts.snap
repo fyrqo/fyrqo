@@ -38,10 +38,10 @@ declare module 'fyrqo/router' {
       page: M<typeof import("../../src/routes/docs/[...path]/+page.tsx")>
       layouts: ["/"]
     }
-    "/files/[name].txt": {
+    "/files/name.txt": {
       params: {}
       layouts: []
-      endpoint: M<typeof import("../../src/routes/files/[name].txt/+server.ts")>
+      endpoint: M<typeof import("../../src/routes/files/name.txt/+server.ts")>
     }
   }
   interface Layouts {

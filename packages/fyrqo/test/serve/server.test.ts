@@ -41,9 +41,24 @@ describe('server pipeline', () => {
     expect(body).toMatchObject({ ip: '1.2.3.4', host: 'bun', env: {} })
     expect(body.id).toBeUndefined()
   })
+  test('a counted proxy supplies one family and the same hop for the address, host and protocol', async () => {
+    const server = createServer(echo, { trustProxy: 1 })
+    const res = await server.fetch(
+      new Request('http://local/', {
+        headers: {
+          forwarded: 'for=192.0.2.1;host=other.example',
+          'x-forwarded-for': '192.0.2.2, 192.0.2.3',
+          'x-forwarded-host': 'first.example, last.example',
+          'x-forwarded-proto': 'http, https',
+        },
+      }),
+    )
+    expect(await res.json()).toMatchObject({ url: 'https://last.example/', ip: '192.0.2.3' })
+  })
+
   test('trustProxy: URL and client address from forwarded headers; ignored without it', async () => {
     const headers = { forwarded: 'for=9.9.9.9;proto=https;host=app.example' }
-    const trusted = createServer(echo, { trustProxy: true })
+    const trusted = createServer(echo, { trustProxy: true, forwardedHeaders: 'forwarded' })
     const t = await (
       await trusted.fetch(new Request('http://internal:3000/p?q=1', { headers }), {
         remoteAddress: '10.0.0.1',

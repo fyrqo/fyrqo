@@ -1,5 +1,6 @@
 /** HTTP responses and header handling shared by endpoints, pages and error boundaries. */
 import { LANG, REDIRECT_STATUS, VIEWPORT } from '#config/defaults'
+import { NAV_HEADER } from '#config/defaults-navigation'
 import { applyHeaderRules } from '#config/headers'
 import { noneMatch, varyWith } from '#config/http'
 import { bodies, buffered } from '#router/codecs'
@@ -93,8 +94,8 @@ export function withHeaderRules(
   response: Response,
   rules: readonly Spec.HeaderRule[],
   nonce?: { value: string; apply: (headers: Headers, nonce: string) => void },
+  path = new URL(request.url).pathname,
 ): Response {
-  const path = new URL(request.url).pathname
   const own = defaulted.get(response)
   const apply = (headers: Headers): void => {
     applyHeaderRules(headers, path, rules, own)
@@ -150,10 +151,12 @@ export function finish(
 /** `response` with a `Set-Cookie` added (on a copy when its headers can't change: `Response.redirect`'s). */
 export function withCookie(response: Response, cookie: string): Response {
   try {
+    response.headers.set('cache-control', 'private, no-store')
     response.headers.append('set-cookie', cookie)
     return response
   } catch {
     const copy = new Response(response.body, response)
+    copy.headers.set('cache-control', 'private, no-store')
     copy.headers.append('set-cookie', cookie)
     return copy
   }
@@ -228,4 +231,25 @@ export function withHeaders(response: Response, headers: Headers): Response {
     statusText: response.statusText,
     headers: merged,
   })
+}
+
+/** A browser fetch cannot follow a cross-origin POST redirect without CORS. Let the document navigate instead. */
+export function navigationRedirect(request: Request, response: Response): Response {
+  if (
+    request.method !== 'POST' ||
+    ![301, 302, 303].includes(response.status) ||
+    request.headers.get(NAV_HEADER) !== '1'
+  )
+    return response
+  const target = response.headers.get('location')
+  if (!target || !URL.canParse(target, request.url)) return response
+  const url = new URL(target, request.url)
+  if (url.origin === new URL(request.url).origin || !/^https?:$/.test(url.protocol)) return response
+  const headers = new Headers(response.headers)
+  headers.delete('content-length')
+  headers.set('location', url.href)
+  headers.set(NAV_HEADER, 'redirect')
+  headers.set('cache-control', 'private, no-store')
+  void response.body?.cancel().catch(() => {})
+  return new Response(null, { status: 204, headers })
 }

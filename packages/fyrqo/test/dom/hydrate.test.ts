@@ -34,6 +34,7 @@ interface Island {
   el: HTMLElement
   /** The browser module's island export. */
   Comp: Component
+  data: string
   html: string
 }
 
@@ -55,7 +56,12 @@ async function serve(
   const el = document.createElement('x-island')
   el.innerHTML = island.innerHTML
   document.body.append(el)
-  return { el, Comp: browser[`__fi_${name}`] as Component, html: el.innerHTML }
+  return {
+    el,
+    data: island.getAttribute('data-p') ?? '{}',
+    Comp: browser[`__fi_${name}`] as Component,
+    html: el.innerHTML,
+  }
 }
 
 /** Every node below `root`, in document order. */
@@ -347,4 +353,120 @@ export function Safe() {
     expect(el.querySelector('p') === p).toBe(false)
     expect(el.querySelector('p')?.textContent).toBe('Double: 6')
   })
+})
+
+test('a static slot adopts its exact server nodes once and invalidates on navigation', async () => {
+  const source = `'use island'
+    export function Frame({children}) { return <section><i>before</i>{children}<i>after</i></section> }`
+  let reads = 0
+  const { el, Comp, data } = await serve(source, 'Frame', {
+    get children() {
+      reads++
+      return 'server-only text'
+    },
+  })
+  expect(reads).toBe(1)
+  expect(data).not.toContain('server-only text')
+  const before = nodes(el)
+  const dispose = hydrate(() => Comp(JSON.parse(data)), el)
+  expect(el.textContent).toBe('beforeserver-only textafter')
+  expect(identical(nodes(el), before)).toBe(true)
+  const next = await serve(source, 'Frame', { children: 'changed' })
+  expect(data).not.toBe(next.data)
+  dispose()
+  el.remove()
+  next.el.remove()
+})
+
+test('element spreads merge once, forward content, ignore missing attrs and honor explicit children', async () => {
+  const source = `export function Form(props){
+    const attrs={type:'submit',class:'primary',children:'Save',ref:undefined}
+    return <form ref={props.ref}>
+      <button type="button" class="base" {...attrs}/>
+      <button {...attrs} {...props.missing} type="reset">Clear</button>
+      <span {...{textContent:'a < b'}}/>
+      <span {...{innerHTML:'<b>trusted</b>'}}/>
+    </form>
+  }`
+  const { el, Comp } = await serve(source, 'Form')
+  const before = nodes(el)
+  const check = () => {
+    const [submit, reset] = el.querySelectorAll('button')
+    expect([submit?.type, submit?.className, submit?.textContent]).toEqual([
+      'submit',
+      'primary',
+      'Save',
+    ])
+    expect([reset?.type, reset?.textContent]).toEqual(['reset', 'Clear'])
+    expect(el.querySelector('span')?.textContent).toBe('a < b')
+    expect(el.querySelector('span b')?.textContent).toBe('trusted')
+  }
+  check()
+  hydrate(() => Comp({}), el)
+  check()
+  expect(identical(nodes(el), before)).toBe(true)
+})
+
+test('forms and raw text survive hydration, including edits before startup and options loaded later', async () => {
+  const source = `export function Form(p){
+    'use island'
+    return <form>
+      <select value={p.country}><option value="a">A</option><optgroup label="More"><option value="b">B</option></optgroup></select>
+      <select multiple value={p.codes}><option value="a">A</option><option value="b">B</option><option value="c">C</option></select>
+      <select value="later"></select>
+      <textarea value={p.bio}/>
+      <textarea>before {p.bio} after</textarea>
+      <svg><title>{p.country} chart</title></svg>
+      <style>.a {p.css} tail</style>
+      <script type="application/ld+json">{p.json}</script>
+      <section aria-hidden aria-expanded={false} draggable={true} contenteditable={false} spellcheck={p.enabled} />
+      <span style={{color:'red !important'}}>{...p.codes}</span>
+    </form>
+  }`
+  const props = {
+    country: 'b',
+    codes: ['a', 'c'],
+    bio: 'A & B',
+    css: '> .b { color:red }',
+    enabled: false,
+    json: '{"name":"A & B </script>"}',
+  }
+  const { el, Comp } = await serve(source, 'Form', props)
+  expect(el.querySelector('option[selected]')?.getAttribute('value')).toBe('b')
+  expect(
+    [...el.querySelectorAll('select[multiple] option[selected]')].map((o) => o.textContent),
+  ).toEqual(['A', 'C'])
+  expect(el.querySelector('textarea')?.value).toBe('A & B')
+  expect(el.querySelector('style')?.textContent).toBe('.a > .b { color:red } tail')
+  expect(JSON.parse(el.querySelector('script')?.textContent ?? '{}')).toEqual({
+    name: 'A & B </script>',
+  })
+  const section = el.querySelector('section')
+  for (const [name, value] of Object.entries({
+    'aria-hidden': 'true',
+    'aria-expanded': 'false',
+    draggable: 'true',
+    contenteditable: 'false',
+    spellcheck: 'false',
+  }))
+    expect(section?.getAttribute(name)).toBe(value)
+  const [, editing] = el.querySelectorAll('textarea')
+  if (!editing) throw new Error('missing textarea')
+  editing.value = 'typed'
+  const before = nodes(el)
+  const dispose = hydrate(() => Comp(props), el)
+  // Adjacent child strings can split a text node. Every original node must remain.
+  const adopted = new Set(nodes(el))
+  expect(before.every((node) => adopted.has(node))).toBe(true)
+  expect(editing.value).toBe('typed')
+  expect(el.querySelector('span')?.textContent).toBe('ac')
+  expect(el.querySelector('span')?.style.getPropertyPriority('color')).toBe('important')
+  const [single, multiple, later] = el.querySelectorAll('select')
+  expect(single?.value).toBe('b')
+  expect([...(multiple?.selectedOptions ?? [])].map((o) => o.value)).toEqual(['a', 'c'])
+  if (!later) throw new Error('missing select')
+  later.innerHTML = '<option>first</option><option value="later">second</option>'
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(later.value).toBe('later')
+  dispose()
 })

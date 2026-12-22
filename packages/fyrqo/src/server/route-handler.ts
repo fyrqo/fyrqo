@@ -22,13 +22,18 @@ import {
   runBefore,
   withPluginValues,
 } from '#router'
-import { answerFor, codecsOf } from '#router/codecs'
+import { answerFor, bodies, codecsOf } from '#router/codecs'
+import type * as Spec from '#spec'
 import type { App, HookContext } from './app-types.ts'
+import type { BuiltinCode } from './builtins.ts'
+import { waitUntil } from './cache.ts'
+import { ANY_ROUTE, type ReportTarget } from './inventory.ts'
 import { timed } from './observe.ts'
 import { fromThrown, type PageContext } from './pages.ts'
 import { platformEnv } from './platform.ts'
-import { crossSite } from './request-context.ts'
+import { clientAddress, crossSite, sessionId } from './request-context.ts'
 import { HttpError, withHeaders } from './responses.ts'
+import type { securityCode } from './security.ts'
 
 const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
 
@@ -50,6 +55,57 @@ function channelInfo(name: string): HookRequestContext['route'] {
 
 /** The route a request matched, for `security.report`. */
 export const routeOfRequest = new WeakMap<Request, string>()
+
+/** A page compared with the inventory, in the background: its text is read from a copy, never from the answer. */
+export function reportChanges(
+  app: App,
+  options: Spec.SecurityReportOptions,
+  check: typeof securityCode.checkPage,
+  request: Request,
+  response: Response,
+  platform: unknown,
+): void {
+  if (!(response.headers.get('content-type') ?? '').startsWith('text/html')) return
+  const own = bodies.get(response)
+  let html: string | Promise<string> | undefined = typeof own === 'string' ? own : undefined
+  // A streamed page: a copy of its body, read as the visitor's is sent.
+  if (html === undefined && response.body && !response.bodyUsed)
+    try {
+      html = response.clone().text()
+    } catch {
+      html = undefined
+    }
+  const target: ReportTarget = {
+    options,
+    hook: app.hooks?.securityReport,
+    keep: (work) => waitUntil(platform, work),
+  }
+  const route = routeOfRequest.get(request) ?? ANY_ROUTE
+  check(target, route, new URL(request.url).pathname, html, response.headers)
+}
+
+/** Apply matched limits before body parsing. A refusal carries only the limiter's response headers. */
+export async function applyLimits(
+  limiter: NonNullable<BuiltinCode['rateLimit']>,
+  limits: readonly [string, Spec.RateLimitRule][],
+  ctx: RequestContext,
+  routeId: string,
+  headers: Headers,
+): Promise<Response | undefined> {
+  const limited = await limiter.check(
+    limits,
+    ctx.kv,
+    (key) =>
+      (key === 'session' ? sessionId(ctx) : undefined) ?? clientAddress(ctx.request, ctx.platform),
+    Date.now(),
+  )
+  if (limited.retryAfter !== undefined) {
+    ctx.audit('rate.limited', { route: routeId })
+    return limiter.refuse(limited)
+  }
+  for (const [k, v] of limited.headers) headers.append(k, v)
+  return undefined
+}
 
 /** `ctx.route` of a route: one object per route, made when first matched. */
 const routeInfos = new WeakMap<RouteDef, HookRequestContext['route']>()
@@ -105,7 +161,7 @@ export function guard(
   leaf: { guard?: Guard } | undefined,
 ): Promise<Response | undefined> | undefined {
   const guards: Guard[] = []
-  for (const l of route.layouts) if (l.guard) guards.push(l.guard)
+  for (const l of route.ruleLayouts ?? route.layouts) if (l.guard) guards.push(l.guard)
   if (leaf?.guard) guards.push(leaf.guard)
   return guards.length > 0
     ? timed(ctx.request, 'guard', () => runGuards(route, ctx, guards))

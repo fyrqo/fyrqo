@@ -28,7 +28,12 @@ export interface JobQueue {
   retry(id: string, now: number): Promise<boolean>
   /** Takes `key` until `until` (ms): true for the first caller only. One run per schedule tick across instances. */
   lock(key: string, now: number, until: number): Promise<boolean>
+  /** Undo a schedule reservation when storing its job failed. */
+  unlock?(key: string, until: number): Promise<void>
 }
+
+/** Encode both names unambiguously, using the same representation on both runtimes. */
+export const scopedKey = (name: string, key: string): string => `${JSON.stringify(name)}:${key}`
 
 /** Options of the memory driver. */
 export interface MemoryQueueOptions {
@@ -53,18 +58,19 @@ export function memoryQueue(options: MemoryQueueOptions = {}): JobQueue {
   const dead: JobRecord[] = []
   const locks = new Map<string, number>()
   const unkey = (job: JobRecord): void => {
-    if (job.key !== undefined && keys.get(job.key) === job.id) keys.delete(job.key)
+    if (job.key !== undefined && keys.get(scopedKey(job.name, job.key)) === job.id)
+      keys.delete(scopedKey(job.name, job.key))
   }
   return {
     async push(job) {
-      const held = job.key === undefined ? undefined : keys.get(job.key)
+      const held = job.key === undefined ? undefined : keys.get(scopedKey(job.name, job.key))
       if (held !== undefined) return held
       if (jobs.size >= maxQueued)
         throw new Error(
           `[fyrqo] jobs: the memory queue holds ${maxQueued} jobs (jobs.maxQueued); ${job.name} was not queued`,
         )
       jobs.set(job.id, { job: { ...job }, until: 0 })
-      if (job.key !== undefined) keys.set(job.key, job.id)
+      if (job.key !== undefined) keys.set(scopedKey(job.name, job.key), job.id)
       return job.id
     },
     async claim(name, limit, now, until) {
@@ -117,6 +123,9 @@ export function memoryQueue(options: MemoryQueueOptions = {}): JobQueue {
       const { error: _error, failedAt: _failedAt, ...rest } = job
       jobs.set(id, { job: { ...rest, attempts: 0, runAt: now }, until: 0 })
       return true
+    },
+    async unlock(key, until) {
+      if (locks.get(key) === until) locks.delete(key)
     },
     async lock(key, now, until) {
       for (const [k, t] of locks) if (t <= now) locks.delete(k)

@@ -10,8 +10,10 @@ import { isRecord } from '#config/guards'
 import { STATUS_TITLES } from '#config/http'
 import type { RouteDef } from '#router'
 import type { RouteRules } from '#spec'
+import { componentSchemas, names } from './components.ts'
 import type { Contract } from './contract.ts'
 import { DocsCollector, type DocumentRoute } from './docs-meta.ts'
+import { fields } from './fields.ts'
 import { openapiPath, PARAM } from './path.ts'
 import { Problem, type RouteHandler, responseSpec, routeSchemas, searchSchema } from './route.ts'
 import type { JsonSchema, Schema } from './schema.ts'
@@ -194,25 +196,25 @@ function parametersOf(
   pattern: string,
   spec: RouteHandler['openapi'],
   of: (source: SchemaSource) => JsonSchema,
+  document: JsonSchema,
+  search: JsonSchema | undefined,
 ): Record<string, unknown>[] {
   const parameters: Record<string, unknown>[] = []
-  const paramProps = ((spec.params ? of(spec.params) : {}).properties ?? {}) as Record<
-    string,
-    JsonSchema
-  >
+  const paramProps = fields(spec.params ? of(spec.params) : undefined, false, document).props
   for (const name of pathParams(pattern))
     parameters.push({
       name,
       in: 'path',
       required: true,
-      schema: paramProps[name] ?? { type: 'string' },
+      schema: paramProps.get(name) ?? { type: 'string' },
     })
-  if (spec.query) {
-    const q = of(spec.query)
-    const required = new Set((q.required ?? []) as string[])
-    for (const [name, schema] of Object.entries(
-      (q.properties ?? {}) as Record<string, JsonSchema>,
-    )) {
+  const seen = new Set<string>()
+  for (const q of [spec.query ? of(spec.query) : undefined, search]) {
+    if (!q) continue
+    const { props, required } = fields(q, false, document)
+    for (const [name, schema] of props) {
+      if (seen.has(name)) continue
+      seen.add(name)
       const { description, ...rest } = schema
       parameters.push({
         name,
@@ -296,20 +298,16 @@ export function openapiDocument(
     for (const type of codecTypes) out[type] ??= { schema }
     return out
   }
-  const components: Record<string, JsonSchema> = {}
+  const { components, named, local } = componentSchemas()
+  const document = { components: { schemas: components } }
+  const unique = names()
   const emit = (schema: Schema<unknown>): JsonSchema => {
-    if (!schema.componentName) return schema.toJsonSchema(emit)
-    const name = schema.componentName
     const json = schema.toJsonSchema(emit)
-    const had = components[name]
-    if (had && JSON.stringify(had) !== JSON.stringify(json))
-      throw new Error(`[fyrqo] openapi: two different schemas are named "${name}".`)
-    components[name] = json
-    return { $ref: `#/components/schemas/${name}` }
+    return schema.componentName ? named(schema.componentName, json) : json
   }
   /** Any source: `s.*` with its named schemas hoisted; another's JSON Schema; `{}` for one without (RFC 0021). */
   const of = (source: SchemaSource): JsonSchema =>
-    isFyrqoSchema(source) ? emit(source) : (resolveSchema(source).json ?? {})
+    isFyrqoSchema(source) ? emit(source) : local(resolveSchema(source).json ?? {})
   const tags: string[] = []
   const paths: Record<string, Record<string, unknown>> = {}
   const docs = new DocsCollector()
@@ -317,7 +315,16 @@ export function openapiDocument(
     .map(documentRoute)
     .filter(({ r, c }) => r.endpoint || c)
     .sort((a, b) => (a.r.pattern < b.r.pattern ? -1 : a.r.pattern === b.r.pattern ? 0 : 1))
+  // OpenAPI has no variable-length path segment. Prefer the single-segment route on a collision.
+  const shape = (pattern: string) => openapiPath(pattern).replace(/\{[^{}]+\}/g, '{}')
+  const plain = new Set(
+    sorted.filter(({ r }) => !r.pattern.includes('[...')).map(({ r }) => shape(r.pattern)),
+  )
   for (const { r, c, def } of sorted) {
+    const catchall = r.pattern.includes('[...')
+    if (catchall && plain.has(shape(r.pattern))) continue
+    const search = def?.page?.search ?? def?.endpoint?.search
+    const query = search === undefined ? undefined : local(searchSchema(search))
     const path = openapiPath(r.pattern)
     for (const method of METHODS) {
       const fn = r.endpoint?.[method] as Partial<RouteHandler> | undefined
@@ -330,9 +337,10 @@ export function openapiDocument(
       if (opTags.length > 0) op.tags = opTags
       if (spec.summary) op.summary = spec.summary
       if (spec.description) op.description = spec.description
-      op.operationId = spec.operationId ?? `${method.toLowerCase()}${camel(path)}`
+      op.operationId = unique(spec.operationId ?? `${method.toLowerCase()}${camel(path)}`)
+      if (catchall) op['x-fyrqo-catch-all'] = true
       Object.assign(op, docs.operation(r, spec))
-      const parameters = parametersOf(r.pattern, spec, of)
+      const parameters = parametersOf(r.pattern, spec, of, document, query)
       if (parameters.length > 0) op.parameters = parameters
       if (spec.body)
         op.requestBody = {
@@ -361,7 +369,7 @@ export function openapiDocument(
   if (groups.length > 0) doc['x-fyrqo-groups'] = groups
   doc.paths = paths
   if (options.webhooks && Object.keys(options.webhooks).length > 0)
-    doc.webhooks = webhookItems(options.webhooks, of)
+    doc.webhooks = webhookItems(options.webhooks, of, unique)
   const comp: Record<string, unknown> = {}
   if (Object.keys(components).length > 0)
     comp.schemas = Object.fromEntries(
@@ -381,6 +389,7 @@ const requirements = (names: readonly string[]): Record<string, string[]>[] =>
 function webhookItems(
   webhooks: Record<string, WebhookSpec>,
   of: (source: SchemaSource) => JsonSchema,
+  unique: (name: string) => string,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const name of Object.keys(webhooks).sort()) {
@@ -391,7 +400,7 @@ function webhookItems(
     if (w.tags && w.tags.length > 0) post.tags = w.tags
     if (w.summary) post.summary = w.summary
     if (w.description) post.description = w.description
-    post.operationId = w.operationId ?? id.charAt(0).toLowerCase() + id.slice(1)
+    post.operationId = unique(w.operationId ?? id.charAt(0).toLowerCase() + id.slice(1))
     if (w.deprecated) post.deprecated = true
     post.parameters = WEBHOOK_HEADERS
     post.requestBody = {

@@ -5,8 +5,10 @@
  */
 import { I18N_UNLOCALIZED } from '#config/defaults-i18n'
 import { pathMatches } from '#config/paths'
-import type { I18nPage, I18nRouting } from '#spec'
+import { compilePattern } from '#router/match'
+import type { I18nOptions, I18nPage, I18nRouting } from '#spec'
 
+declare const __FYRQO_I18N_PATHS__: boolean
 declare const __FYRQO_I18N_PAGES__: boolean
 
 /** What link localization needs from the `i18n` options. */
@@ -15,11 +17,50 @@ export interface LinkOptions {
   /** Every locale code. */
   codes: readonly string[]
   pages?: readonly I18nPage[]
+  pathTranslations?: I18nOptions['pathTranslations']
   routing: I18nRouting
   domains: Record<string, string>
   queryParam: string
   /** Path prefixes never localized besides Fyrqo's own: the app's API folders. */
   unlocalized?: readonly string[] | undefined
+}
+
+interface PathTable {
+  forward: [RegExp, string][]
+  reverse: [RegExp, string][]
+}
+
+const pathTables = /* @__PURE__ */ new WeakMap<Record<string, string>, PathTable>()
+
+/** Retain encoded params, optional and rest segments, and the request's trailing slash. */
+export function routeSpelling(
+  o: Pick<LinkOptions, 'pathTranslations'>,
+  path: string,
+  code: string,
+  reverse = false,
+): string {
+  const pairs = o.pathTranslations?.[code]
+  if (!pairs || typeof pairs !== 'object') return path
+  let table = pathTables.get(pairs)
+  if (!table) {
+    table = { forward: [], reverse: [] }
+    for (const [from, to] of Object.entries(pairs)) {
+      table.forward.push([compilePattern(from).regex, to])
+      table.reverse.push([compilePattern(to).regex, from])
+    }
+    pathTables.set(pairs, table)
+  }
+  for (const [pattern, target] of reverse ? table.reverse : table.forward) {
+    const match = pattern.exec(path)
+    if (!match) continue
+    let index = 0
+    const result = target.replace(/\/\[[^/]+?\]+(?=\/|$)/g, () => {
+      const value = match[++index]
+      return value === undefined ? '' : '/' + value
+    })
+    return path.endsWith('/') && !result.endsWith('/') ? result + '/' : result
+  }
+  return path
 }
 
 // The same first-match policy drives links, request handling, language pickers and static output.
@@ -69,15 +110,19 @@ export function localizeHref(
         ? o.source
         : (o.codes.find((c) => only.includes(c)) ?? o.source)
   }
+  const local =
+    typeof __FYRQO_I18N_PATHS__ === 'undefined' || __FYRQO_I18N_PATHS__
+      ? routeSpelling(o, path, target)
+      : path
   switch (o.routing) {
     case 'prefix':
     case 'prefix-except-source':
       if (splitPrefix(o, path)[0] || (o.routing !== 'prefix' && target === o.source)) return href
-      return `/${target}${path === '/' ? '' : path}${rest}`
+      return `/${target}${local === '/' ? '' : local}${rest}`
     case 'domain': {
-      if (target === current) return href
+      if (target === current) return local + rest
       const host = Object.keys(o.domains).find((h) => o.domains[h] === target)
-      return host ? `${protocol}//${host}${href}` : href
+      return host ? `${protocol}//${host}${local}${rest}` : href
     }
     case 'query': {
       const h = rest.indexOf('#')

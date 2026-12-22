@@ -10,7 +10,9 @@ import { NAVIGATION_KEY, SWAP_KEY } from '#config/keys'
 import { mergeHead, morph } from '#dom/morph'
 import { trustedHTML } from '#dom/trusted'
 import type { I18nConfig, SwapHooks } from './index.ts'
-import { type LinkOptions, localizeHref, splitPrefix } from './link.ts'
+import { type LinkOptions, localizeHref, routeSpelling, splitPrefix } from './link.ts'
+
+declare const __FYRQO_I18N_PATHS__: boolean
 
 /** `setLocale(code)`, from `current`: the same page in `code`. */
 export async function switchLocale(
@@ -20,7 +22,9 @@ export async function switchLocale(
   current: string,
 ): Promise<void> {
   const { pathname, search, hash, href } = location
-  const path = config.routing.startsWith('prefix') ? splitPrefix(links, pathname)[1] : pathname
+  let path = config.routing.startsWith('prefix') ? splitPrefix(links, pathname)[1] : pathname
+  if (typeof __FYRQO_I18N_PATHS__ === 'undefined' || __FYRQO_I18N_PATHS__)
+    path = routeSpelling(links, path, current, true)
   const url = localizeHref(links, path + search + hash, code, current, location.protocol)
   if (config.switch === 'reload' || new URL(url, href).origin !== location.origin)
     return location.assign(url)

@@ -11,6 +11,9 @@
         "type": "integer",
         "minimum": 18
       },
+      "score": {"type":"integer"},
+      "optIn":{"type":"boolean"},
+      "aliases":{"type":"array","items":{"type":"string"}},
       "note": {
         "type": "string",
         "maxLength": 5
@@ -23,6 +26,13 @@
     "additionalProperties": false
   },
   "cases": [
+    {
+      "name":"browser optional controls and repeated list fields",
+      "contentType":"application/x-www-form-urlencoded",
+      "payload":"email=ada%40example.com&age=42&score=&optIn=on&aliases=one&aliases=two",
+      "status":200,
+      "form":{"ok":true,"age":42}
+    },
     {
       "name": "valid fields: coerced by the schema, then the action runs",
       "contentType": "application/x-www-form-urlencoded",
@@ -120,22 +130,19 @@
       }
     },
     {
-      "name": "a repeated field: the last value counts",
+      "name": "a repeated field: an ambiguous scalar is rejected",
       "contentType": "application/x-www-form-urlencoded",
       "payload": "email=a%40b.co&age=30&age=x",
       "status": 400,
       "form": {
-        "values": {
-          "email": "a@b.co",
-          "age": "x"
-        },
+        "values": {},
         "errors": {
-          "age": "Expected integer"
+          "age": "Expected one value"
         },
         "issues": [
           {
             "path": "/body/age",
-            "message": "Expected integer"
+            "message": "Expected one value"
           }
         ]
       }
@@ -220,6 +227,48 @@
           {
             "path": "/body",
             "message": "Expected object"
+          }
+        ]
+      }
+    },
+    {
+      "name": "text-only multipart fields",
+      "contentType": "Multipart/Form-Data; boundary=bound",
+      "payload": "--bound\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\nada@example.org\r\n--bound\r\nContent-Disposition: form-data; name=\"age\"\r\n\r\n34\r\n--bound--\r\n",
+      "status": 200,
+      "form": {
+        "ok": true,
+        "age": 34
+      }
+    },
+    {
+      "name": "missing multipart boundary",
+      "contentType": "multipart/form-data",
+      "payload": "--bound\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\nada@example.org\r\n--bound\r\nContent-Disposition: form-data; name=\"age\"\r\n\r\n34\r\n--bound--\r\n",
+      "status": 400,
+      "form": {
+        "values": {},
+        "errors": {},
+        "issues": [
+          {
+            "path": "/body",
+            "message": "Invalid multipart form"
+          }
+        ]
+      }
+    },
+    {
+      "name": "truncated text-only multipart form",
+      "contentType": "multipart/form-data; boundary=bound",
+      "payload": "--bound\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\nada@example.org\r\n--bound\r\nContent-Disposition: form-data; name=\"age\"\r\n\r\n34\r\n-",
+      "status": 400,
+      "form": {
+        "values": {},
+        "errors": {},
+        "issues": [
+          {
+            "path": "/body",
+            "message": "Invalid multipart form"
           }
         ]
       }

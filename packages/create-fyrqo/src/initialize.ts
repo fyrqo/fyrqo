@@ -46,7 +46,10 @@ export function initialize(
       for (const name of pending) {
         const file = join(target, name)
         mkdirSync(dirname(file), { recursive: true })
-        writeFileSync(file, readFileSync(join(stage, name)), { flag: 'wx' })
+        writeFileSync(file, readFileSync(join(stage, name)), {
+          flag: 'wx',
+          mode: lstatSync(join(stage, name)).mode & 0o777,
+        })
         created.push(file)
       }
     } catch (error) {

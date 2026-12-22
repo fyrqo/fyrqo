@@ -8,10 +8,11 @@ import { I18N_KEY, SWAP_KEY } from '#config/keys'
 import { escapeMessage } from '#config/text'
 import { currentScope, Signal } from '#core'
 import type { I18nCookie, I18nPage, I18nRouting } from '#spec'
-import { type LinkOptions, localizeHref, pagePolicy, splitPrefix } from './link.ts'
+import { type LinkOptions, localizeHref, pagePolicy, routeSpelling, splitPrefix } from './link.ts'
 import { parts, plain, pluralCategories, pluralCategory, type Tag } from './message.ts'
 
 export type { Tag } from './message.ts'
+export { translate, translationStore } from './queue.ts'
 /** A locale and its own name (`Español`), for language pickers. */
 export interface LocaleInfo {
   code: string
@@ -27,6 +28,7 @@ export interface I18nConfig {
   source: string
   locales: LocaleInfo[]
   pages?: I18nPage[]
+  pathTranslations?: LinkOptions['pathTranslations']
   routing: I18nRouting
   domains: Record<string, string>
   queryParam: string
@@ -54,6 +56,7 @@ export interface I18nState {
 /** Key of the request's `I18nState` in the render scope. */
 export { I18N_KEY }
 
+declare const __FYRQO_I18N_PATHS__: boolean
 declare const __FYRQO_I18N_PAGES__: boolean
 declare const __FYRQO_I18N__: I18nConfig | undefined
 // Read once (a `typeof` check would repeat the defined object): undefined outside a translated build.
@@ -169,7 +172,8 @@ export function select(
   value: unknown,
   forms: { [key: string]: string | undefined; other: string },
 ): string {
-  return forms[String(value)] ?? forms.other
+  const key = String(value)
+  return Object.hasOwn(forms, key) ? (forms[key] ?? forms.other) : forms.other
 }
 
 /** A link in the current locale, or in `target` (`<a hreflang>`): compiled for `href` and `action`. */
@@ -190,7 +194,14 @@ export interface SwapHooks {
 }
 
 if (browser && config) {
-  const hooks: SwapHooks = {
+  const hooks: SwapHooks & { path: (pathname: string) => string } = {
+    path: (path) => {
+      if (!links?.routing.startsWith('prefix')) return path
+      const [code, bare] = splitPrefix(links, path)
+      return (typeof __FYRQO_I18N_PATHS__ === 'undefined' || __FYRQO_I18N_PATHS__) && code
+        ? routeSpelling(links, bare, code, true)
+        : bare
+    },
     // The islands' catalog chunks of the next page load before anything changes on screen.
     prepare: (next) =>
       next.documentElement.lang === locale()
@@ -254,7 +265,12 @@ async function changeLocale(code: string, remember: boolean) {
 export function localeRoute(href: string): { id: string; path: string } {
   const url = new URL(href, 'https://route.invalid')
   const o = server()?.links ?? links
-  const name = o?.routing.startsWith('prefix') ? splitPrefix(o, url.pathname)[1] : url.pathname
+  const [code, raw] = o?.routing.startsWith('prefix')
+    ? splitPrefix(o, url.pathname)
+    : [o?.domains?.[url.host] ?? locale(), url.pathname]
+  let name = raw
+  if ((typeof __FYRQO_I18N_PATHS__ === 'undefined' || __FYRQO_I18N_PATHS__) && o && code)
+    name = routeSpelling(o, raw, code, true)
   const path = '/' + name.replace(/^[/\\]+/, '')
   if (o?.routing === 'query' && url.searchParams.has(o.queryParam))
     url.searchParams.delete(o.queryParam)

@@ -1,6 +1,6 @@
 import { etagCode, fileEtag, ifRangeHolds, parseRange } from '#config/download'
 import { noneMatch } from '#config/http'
-import { buffered, onRequest } from '#router/codecs'
+import { buffered, onRequest, reportError } from '#router/codecs'
 
 interface Download {
   /** Honor a single byte range on GET. */
@@ -51,14 +51,14 @@ async function download(
   const headers = new Headers(response.headers)
   const modified =
     options.lastModified ??
-    (typeof File !== 'undefined' && source instanceof File
+    (source && 'lastModified' in source && typeof source.lastModified === 'number'
       ? source.lastModified
       : Date.parse(headers.get('last-modified') ?? ''))
   const dated = Number.isFinite(modified)
   if (dated) headers.set('last-modified', new Date(modified).toUTCString())
   let tag = options.etag ?? headers.get('etag')
   let size = source?.size ?? Number(headers.get('content-length') ?? Number.NaN)
-  if (!Number.isSafeInteger(size) || size < 0 || (!dated && !tag)) {
+  if (!Number.isSafeInteger(size) || size < 0 || (!source && !dated && !tag)) {
     source ??= await response.blob()
     size = source.size
     // Bun can defer the implicit Content-Type of a string until the body is read.
@@ -70,27 +70,33 @@ async function download(
       )
     if (!dated && !tag) tag = etagCode(new Uint8Array(await source.arrayBuffer()))
   }
-  tag ??= fileEtag(size, modified)
-  headers.set('etag', tag)
+  if (dated) tag ??= fileEtag(size, modified)
+  if (tag) headers.set('etag', tag)
   const get = request.method === 'GET'
   const head = request.method === 'HEAD'
   const inm = request.headers.get('if-none-match')
   const since = Date.parse(request.headers.get('if-modified-since') ?? '')
   const empty = (status: number) => {
     if (!response.bodyUsed) response.body?.cancel().catch(() => {})
-    headers.delete('content-length')
+    // A 304 describes the full GET. Compression needs its length to choose the same encoding and ETag.
+    if (status === 304) headers.set('content-length', String(size))
+    else headers.delete('content-length')
     return new Response(null, { headers, status })
   }
   if (
     (get || head) &&
-    (inm !== null ? noneMatch(inm, tag) : dated && Math.floor(modified / 1000) * 1000 <= since)
+    (inm !== null
+      ? inm.trim() === '*' || (tag && noneMatch(inm, tag))
+      : dated && Math.floor(modified / 1000) * 1000 <= since)
   )
     return empty(304)
   if (options.range) headers.set('accept-ranges', 'bytes')
   const range = get && options.range ? request.headers.get('range') : null
   const check = request.headers.get('if-range')
   const part =
-    range && (check === null || ifRangeHolds(check, tag, modified)) ? parseRange(range, size) : null
+    range && (check === null || (tag && ifRangeHolds(check, tag, modified)))
+      ? parseRange(range, size)
+      : null
   if (part === 'invalid') {
     headers.set('content-range', `bytes */${size}`)
     return empty(416)
@@ -150,6 +156,7 @@ export function paginate<T>({
 export function stream<T>(events: Iterable<T> | AsyncIterable<T>): WithData<AsyncIterable<T>> {
   const source =
     Symbol.asyncIterator in events ? events[Symbol.asyncIterator]() : events[Symbol.iterator]()
+  let request: Request | undefined
   const encoder = new TextEncoder()
   const body = new ReadableStream<Uint8Array>(
     {
@@ -164,8 +171,16 @@ export function stream<T>(events: Iterable<T> | AsyncIterable<T>): WithData<Asyn
           if (json === undefined) throw new TypeError('SSE events must be JSON values')
           controller.enqueue(encoder.encode(`data: ${json}\n\n`))
         } catch (error) {
-          controller.error(error)
-          await source.return?.()
+          reportError(request, error, 'stream')
+          controller.enqueue(
+            encoder.encode('event: error\ndata: {"title":"Stream failed","status":500}\n\n'),
+          )
+          controller.close()
+          try {
+            await source.return?.()
+          } catch (cleanup) {
+            reportError(request, cleanup, 'stream')
+          }
         }
       },
       async cancel() {
@@ -174,10 +189,14 @@ export function stream<T>(events: Iterable<T> | AsyncIterable<T>): WithData<Asyn
     },
     { highWaterMark: 0 },
   )
-  return new Response(body, {
+  const response = new Response(body, {
     headers: {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache, no-transform',
     },
+  })
+  return onRequest(response, (req) => {
+    request = req
+    return response
   })
 }

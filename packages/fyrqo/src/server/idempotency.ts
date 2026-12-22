@@ -3,12 +3,13 @@
  * `Idempotency-Key` gets the first answer again instead of running twice. Stored in `ctx.kv`; the Rust runtime
  * stores and answers the same (crates/fyrqo/src/idempotency.rs).
  */
-import { IDEMPOTENCY_TTL } from '#config/defaults'
+import { IDEMPOTENCY_PENDING_TTL, IDEMPOTENCY_TTL } from '#config/defaults'
 import { base64url, toHex, unbase64url } from '#config/text'
 import type { KvStore } from '#data'
 import type { EndpointModule, RequestContext } from '#router'
 import type { ApiOptions } from '#spec'
 import { cookieNamed } from './cookies.ts'
+import { HttpError } from './responses.ts'
 
 type Idempotent = NonNullable<EndpointModule['idempotent']>
 type Replay = (
@@ -23,6 +24,7 @@ interface Stored {
   f: string
   s?: number
   stream?: boolean
+  error?: string
   h?: [string, string][]
   b?: string
 }
@@ -117,19 +119,29 @@ async function replay(
   const seen = await kv.get<Stored>(id)
   if (seen) {
     if (seen.f !== f || seen.s === undefined) return conflict(seen.f !== f)
+    if (seen.error !== undefined) throw new HttpError(seen.s, seen.error)
     if (seen.stream) return plain(409, 'Event streams cannot be replayed')
+    const headers = new Headers(seen.h ?? [])
+    headers.set('idempotency-replayed', 'true')
     return new Response(empty(seen.s) ? null : unbase64url(seen.b ?? ''), {
       status: seen.s,
-      headers: seen.h ?? [],
+      headers,
     })
   }
-  await kv.set(id, { f } satisfies Stored, { ttl })
+  await kv.set(id, { f } satisfies Stored, { ttl: Math.min(ttl, IDEMPOTENCY_PENDING_TTL) })
   let response: Response
   try {
     response = await run()
   } catch (e) {
-    await kv.delete(id)
-    throw e
+    // Redirects and deliberate client errors are completed operations, even when thrown.
+    if (e instanceof Response) response = e
+    else if (e instanceof HttpError && e.status >= 400 && e.status < 500) {
+      await kv.set(id, { f, s: e.status, error: e.message } satisfies Stored, { ttl })
+      throw e
+    } else {
+      await kv.delete(id)
+      throw e
+    }
   }
   // A server error may pass: the client can try again with the same key.
   if (response.status >= 500) {
@@ -144,9 +156,10 @@ async function replay(
     await kv.set(id, { f, s: response.status, stream: true } satisfies Stored, { ttl })
     return response
   }
-  const bytes = new Uint8Array(await response.arrayBuffer())
+  // Preserve the original body and status text. Only read a copy to populate the replay record.
+  const bytes = new Uint8Array(await response.clone().arrayBuffer())
   // A session cookie is the first caller's, never replayed.
   const h = [...response.headers].filter(([k]) => k !== 'set-cookie')
   await kv.set(id, { f, s: response.status, h, b: base64url(bytes) } satisfies Stored, { ttl })
-  return new Response(empty(response.status) ? null : bytes, response)
+  return response
 }

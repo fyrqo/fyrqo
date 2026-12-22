@@ -190,15 +190,64 @@ test('an edit to a module in a linked package outside the app is seen', async ()
   expect(await text('button')).toContain('2')
 })
 
-test("an edit to an island's code renders it again from its new code, without a reload", async () => {
+test('a changed island keeps the local signal but binds the new event handler', async () => {
   await change(
     counterFile,
-    (t) => t.replace('Clicked', 'Pressed'),
-    async () => (await text('button')).startsWith('Pressed'),
+    (t) => t.replace('Clicked', 'Pressed').replace('count.value++', 'count.value += 2'),
+    async () => (await text('button')).includes('Pressed 2 times'),
   )
   expect(await notReloaded()).toBe(true)
   await page.locator('button').click()
-  expect(await text('button')).toMatch(/Pressed \d+ times/)
+  expect(await text('button')).toContain('Pressed 4 times')
+  await change(
+    counterFile,
+    (t) => t.replace('signal(0)', 'signal(11)'),
+    async () => (await text('button')).includes('Pressed 11 times'),
+  )
+  await page.locator('button').click()
+  expect(await text('button')).toContain('Pressed 13 times')
+})
+
+test('replacement state survives a hydration retry and belongs to the working instance', async () => {
+  const original = await Bun.file(counterFile).text()
+  await change(
+    counterFile,
+    (t) =>
+      t.replace(
+        '  return (',
+        '  if (count.value > 11) return <div><button onClick={() => count.value++}>Recovered {count.value}</button></div>\n  return (',
+      ),
+    async () => (await text('button')).includes('Recovered 13'),
+  )
+  await page.locator('button').click()
+  expect(await text('button')).toContain('Recovered 14')
+  await change(
+    counterFile,
+    () => original,
+    async () => (await text('button')).includes('Pressed 14 times'),
+  )
+})
+
+test('a browser error resolves to the source component in the dev overlay', async () => {
+  const original = await Bun.file(counterFile).text()
+  const source = original
+    .replace('  return (', '  function fail() { throw new Error("dev probe") }\n  return (')
+    .replace('count.value += 2', 'fail()')
+    .replace('Pressed', 'Throw')
+  const line = source.split('\n').findIndex((part) => part.includes('dev probe')) + 1
+  await change(
+    counterFile,
+    () => source,
+    async () => (await text('button')).startsWith('Throw'),
+  )
+  await page.locator('button').click()
+  await until(async () => (await text('fyrqo-dev-overlay pre')).includes(`Counter.tsx:${line}:`))
+  await change(
+    counterFile,
+    () => original,
+    async () => (await text('button')).startsWith('Pressed'),
+  )
+  expect(await page.locator('fyrqo-dev-overlay').count()).toBe(0)
 })
 
 test('a build error shows the overlay; the fix updates the page in place', async () => {

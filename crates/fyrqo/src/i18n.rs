@@ -11,6 +11,9 @@ use crate::url::{Url, query_pairs};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod visit;
+pub(crate) use visit::{finish_page, mark_page};
+
 // ---------------------------------------------------------------------------------------------
 // Locale resolution and links.
 
@@ -26,6 +29,8 @@ pub struct LocaleRequest<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resolution {
     pub locale: String,
+    /// The winning detector: url, cookie, header, country or fallback.
+    pub matched: &'static str,
     /// The path without its locale prefix.
     pub path: String,
     /// Where a page request goes instead (root-relative), with `status`.
@@ -76,6 +81,19 @@ fn parse_params(s: &str) -> Vec<(String, String)> {
 pub fn localize_href(o: &I18nOptions, href: &str, target: &str, current: &str, protocol: &str) -> String {
     localized(o, href, target, current, protocol, &o.unlocalized)
 }
+/// Resolve a translated pattern in either direction, preserving the original encoded parameters.
+pub(crate) fn spelling<'a>(o: &I18nOptions, path: &'a str, code: &str, reverse: bool) -> std::borrow::Cow<'a, str> {
+    if let Some(rules) = o.path_translations.as_ref().and_then(|all| all.get(code)) {
+        for (from, to) in rules {
+            let (a, b) = if reverse { (to, from) } else { (from, to) };
+            if let Some(local) = crate::router::rewrite_pattern(path, a, b) {
+                return local.into();
+            }
+        }
+    }
+    path.into()
+}
+
 fn localized(o: &I18nOptions, href: &str, target: &str, current: &str, protocol: &str, excluded: &[String]) -> String {
     let b = href.as_bytes();
     if b.first() != Some(&b'/') || matches!(b.get(1), Some(b'/' | b'\\')) {
@@ -94,19 +112,20 @@ fn localized(o: &I18nOptions, href: &str, target: &str, current: &str, protocol:
     } else {
         codes(o).find(|code| published(policy, code)).unwrap_or(&o.source)
     };
+    let local = spelling(o, path, target, false);
     match o.routing {
         I18nRouting::Prefix | I18nRouting::PrefixExceptSource => {
             if split_prefix(o, path).0.is_some() || (o.routing != I18nRouting::Prefix && target == o.source) {
                 return href.to_string();
             }
-            format!("/{target}{}{rest}", if path == "/" { "" } else { path })
+            format!("/{target}{}{rest}", if path == "/" { "" } else { &local })
         }
         I18nRouting::Domain => {
             if target == current {
-                return href.to_string();
+                return format!("{local}{rest}");
             }
             match o.domains.iter().find(|(_, l)| *l == target) {
-                Some((host, _)) => format!("{protocol}//{host}{href}"),
+                Some((host, _)) => format!("{protocol}//{host}{local}{rest}"),
                 None => href.to_string(),
             }
         }
@@ -255,6 +274,16 @@ fn published(rule: Option<&I18nPage>, code: &str) -> bool {
     rule.and_then(|p| p.locales.as_ref()).is_none_or(|languages| languages.iter().any(|l| l == code))
 }
 
+fn neutral_path(o: &I18nOptions, path: &str) -> bool {
+    if unlocalized(path, &o.unlocalized) {
+        return false;
+    }
+    match &o.neutral_paths {
+        Some(patterns) => patterns.iter().any(|p| crate::paths::path_matches(p, path, true)),
+        None => d::I18N_NEUTRAL_PATHS.contains(&path),
+    }
+}
+
 /// Like [`resolve`] with trusted platform metadata. No HTTP country header is interpreted.
 pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, country: Option<&str>) -> Resolution {
     let path = url.pathname.as_str();
@@ -263,9 +292,11 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
     if prefixed {
         let (code, stripped) = split_prefix(o, path);
         if let Some(code) = code {
+            let stripped = spelling(o, &stripped, code, true).into_owned();
             if !published(page_policy(o, &stripped), code) {
                 return Resolution {
                     locale: code.to_string(),
+                    matched: "url",
                     path: stripped,
                     not_found: true,
                     ..Resolution::default()
@@ -277,24 +308,31 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
             if o.routing == I18nRouting::PrefixExceptSource && code == o.source {
                 return Resolution {
                     locale: code.to_string(),
+                    matched: "url",
                     redirect: Some(format!("{}{}", crate::url::local_path(&stripped), url.search)),
                     path: stripped,
                     status: Some(308),
                     ..Resolution::default()
                 };
             }
-            return Resolution { locale: code.to_string(), path: stripped, ..Resolution::default() };
+            return Resolution { locale: code.to_string(), matched: "url", path: stripped, ..Resolution::default() };
         }
         let first = path.split('/').nth(1).unwrap_or("");
-        if locale_like(first) {
+        if locale_like(first)
+            && codes(o).any(|code| {
+                let language = |s: &str| s.split('-').next().unwrap_or_default().to_ascii_lowercase();
+                language(code) == language(first)
+            })
+        {
             return Resolution {
                 locale: o.source.clone(),
+                matched: "url",
                 path: path.to_string(),
                 not_found: true,
                 ..Resolution::default()
             };
         }
-        if o.routing == I18nRouting::PrefixExceptSource && path != "/" {
+        if o.routing == I18nRouting::PrefixExceptSource && !neutral_path(o, path) {
             named = Some(o.source.clone());
         }
     } else if o.routing == I18nRouting::Domain {
@@ -302,20 +340,24 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
     } else if o.routing == I18nRouting::Query {
         named = url.query(&o.query_param).filter(|q| has_code(o, q));
     }
-    let policy = page_policy(o, path);
     if let Some(locale) = named {
+        let path = spelling(o, path, &locale, true);
+        let policy = page_policy(o, &path);
         return Resolution {
             not_found: !published(policy, &locale),
+            matched: "url",
             locale,
             path: path.to_string(),
             ..Resolution::default()
         };
     }
+    let policy = page_policy(o, path);
 
     let all: Vec<&str> = codes(o).filter(|c| published(policy, c)).collect();
     let crawler = crawler_among(o.crawlers.as_deref(), req.user_agent, req.accept_language);
     let mut vary = Vec::new();
     let mut detected: Option<String> = None;
+    let mut matched = "fallback";
     for item in &o.detect {
         if detected.is_some() {
             break;
@@ -343,6 +385,9 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
             }
             I18nOptionsDetectItem::Url => {}
         }
+        if detected.is_some() {
+            matched = item.as_str();
+        }
     }
     if vary.contains(&"*") {
         vary = vec!["*"];
@@ -354,9 +399,10 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
             all.first().copied().unwrap_or(&o.source).to_string()
         }
     });
-    let mut out = Resolution { path: path.to_string(), vary, ..Resolution::default() };
+    let mut out = Resolution { path: path.to_string(), vary, matched, ..Resolution::default() };
     if o.routing == I18nRouting::Prefix || (o.routing == I18nRouting::PrefixExceptSource && locale != o.source) {
-        out.redirect = Some(format!("/{locale}{}{}", if path == "/" { "" } else { path }, url.search));
+        let local = spelling(o, path, &locale, false);
+        out.redirect = Some(format!("/{locale}{}{}", if path == "/" { "" } else { &local }, url.search));
         out.status = Some(u16::try_from(o.redirect_status.map_or(d::I18N_REDIRECT_STATUS, u64::from)).unwrap_or(302));
     }
     out.locale = locale;
@@ -381,7 +427,9 @@ fn file_for(path: &str) -> String {
 /// The files a prerendered page is written to, one per locale (RFC 0007 §6).
 pub fn static_pages(o: &I18nOptions, path: &str) -> Vec<StaticPage> {
     let page = |url: String, file: String| StaticPage { url, file, headers: Vec::new() };
-    let prefixed = |code: &str| format!("/{code}{}", if path == "/" { "" } else { path });
+    let prefixed = |code: &str| {
+        if path == "/" { format!("/{code}") } else { format!("/{code}{}", spelling(o, path, code, false)) }
+    };
     let beside = |code: &str| {
         let f = file_for(path);
         format!("{}.{code}.html", f.strip_suffix(".html").unwrap_or(&f))
@@ -403,8 +451,10 @@ pub fn static_pages(o: &I18nOptions, path: &str) -> Vec<StaticPage> {
             .domains
             .iter()
             .filter(|(_, code)| published(policy, code))
-            .map(|(host, _)| host)
-            .map(|host| page(format!("http://{host}{path}"), format!("{host}/{}", file_for(path))))
+            .map(|(host, code)| {
+                let local = spelling(o, path, code, false);
+                page(format!("http://{host}{local}"), format!("{host}/{}", file_for(&local)))
+            })
             .collect(),
         I18nRouting::Query => locales
             .map(|c| {
@@ -1057,7 +1107,14 @@ pub fn locale_route(page: Option<&Page>, href: &Value) -> Value {
     if let Some(p) = page {
         let o = &p.i18n.options;
         match o.routing {
-            I18nRouting::Prefix | I18nRouting::PrefixExceptSource => url.pathname = split_prefix(o, &url.pathname).1,
+            I18nRouting::Prefix | I18nRouting::PrefixExceptSource => {
+                let (code, path) = split_prefix(o, &url.pathname);
+                url.pathname = code.map_or_else(|| path.clone(), |c| spelling(o, &path, c, true).into_owned());
+            }
+            I18nRouting::Domain => {
+                let code = o.domains.get(&url.host).unwrap_or(&p.locale);
+                url.pathname = spelling(o, &url.pathname, code, true).into_owned();
+            }
             I18nRouting::Query => {
                 let mut params = parse_params(&url.search);
                 if params.iter().any(|(k, _)| *k == o.query_param) {

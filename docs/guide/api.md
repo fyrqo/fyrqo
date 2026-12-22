@@ -173,9 +173,9 @@ namespace JSX {
         [attr: `client:${string}`]: unknown;
     }
     type IntrinsicElements = KnownElements & {
-        [K in keyof HTMLElementTagNameMap]: K extends `${string}-${string}` ? CustomElementAttributes : HTMLAttributes;
+        [K in keyof HTMLElementTagNameMap]: K extends `${string}-${string}` ? CustomElementAttributes : HTMLAttributes<HTMLElementTagNameMap[K]>;
     } & {
-        [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes;
+        [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes<SVGElementTagNameMap[K]>;
     } & {
         [tag: `${string}-${string}`]: CustomElementAttributes;
     };
@@ -1357,7 +1357,7 @@ type Path<T, D extends number = 8> = [D] extends [never] ? never : T extends rea
 | `migrate?` | `(data: Data, fromVersion: number) => Data` |  |
 | `pick?` | `(keyof T & string)[]` | Only persist these signal fields (default: all writable signals). |
 | `omit?` | `(keyof T & string)[]` | Never persist these signal fields. |
-| `sync?` | `boolean` | Keep other tabs in sync (BroadcastChannel). Default `true`. |
+| `sync?` | `boolean` | Keep other tabs in sync (BroadcastChannel). Defaults to false for session storage, true otherwise. |
 | `debounce?` | `number` | Delay writes by this many ms to coalesce bursts. Default 0 (next tick). |
 | `enabled?` | `boolean \| (() => boolean)` | Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every write: while it's `false` nothing is read or written. Turning it off removes the saved copy; a store that starts off leaves it alone, and merges what changed meanwhile with it once allowed. Default `true`. |
 | `maxAge?` | `number` | Drops a saved copy older than this (ms), counted from when it was written. One written "in the future" (the clock was changed) counts as expired too, and so does one saved before write times were kept. |
@@ -1880,8 +1880,9 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `HttpError` | Throw from a loader, action or endpoint to respond with an HTTP error. |
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
 | `kvSessionStore` | A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id. |
+| `localeHandler` | Forward non-redirects to the host and apply locale policy after a successful page response. |
 | `localePage` | Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools. |
-| `localeRedirect` | Create an edge handler once. |
+| `localeRedirect` | Create a read-only edge redirect helper. |
 | `memoryCache` | An in-memory store holding up to `max` responses, least recently used dropped first. |
 | `memoryPubSub` | A `PubSub` within one process. |
 | `memorySessionStore` | Sessions in this process's memory, for tests and one-instance servers. |
@@ -2016,6 +2017,17 @@ A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id
 function kvSessionStore(kv: KvStore, prefix?: string): SessionStore
 ```
 
+#### `localeHandler`
+
+Forward non-redirects to the host and apply locale policy after a successful page response.
+
+```ts
+function localeHandler(manifest: LocaleManifest): (request: Request, next: (request: Request) => Response | Promise<Response>, host?: {
+    country?: string | undefined;
+    allowLocaleCookie?: boolean | undefined;
+}) => Promise<Response>
+```
+
 #### `localePage`
 
 Canonical URLs and language alternatives for a neutral page, shared by HTML, sitemaps and build tools.
@@ -2036,7 +2048,7 @@ function localePage(o: LocaleManifest, path: string, origin?: string, search?: s
 
 #### `localeRedirect`
 
-Create an edge handler once. An undefined result forwards the request to the static host.
+Create a read-only edge redirect helper. An undefined result forwards the request to the static host.
 
 ```ts
 function localeRedirect(manifest: LocaleManifest): (request: Request, country?: string) => Response | undefined
@@ -2583,6 +2595,7 @@ JSON values, with an optional time to live in seconds.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `get` | `<T = unknown>(key: string): Promise<T \| null>` | The value stored at `key` (a copy), or `null` when there is none or it expired. |
+| `increment?` | `(key: string, options: { ttl: number; }): Promise<number>` | Atomically adds one to a counter, starting at zero if absent. Enables limits across workers. |
 | `set` | `(key: string, value: unknown, options?: { ttl?: number; }): Promise<void>` | Stores `value` as JSON; it expires after `ttl` seconds when given. A value that isn't JSON rejects. |
 | `delete` | `(key: string): Promise<void>` | Removes `key`; a key that isn't there is no error. |
 
@@ -2614,6 +2627,7 @@ The request, as resolution reads it.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `locale` | `string` |  |
+| `matched` | `'url' \| 'cookie' \| 'country' \| 'header' \| 'fallback'` | The winning detector, or fallback when none matched. |
 | `path` | `string` | The path routes are matched against: the locale prefix removed. |
 | `redirect?` | `string` | Where a page request goes instead (root-relative), with `status`. |
 | `status?` | `number` |  |
@@ -2783,9 +2797,12 @@ What resolution needs from the `i18n` options.
 | `detect` | `readonly ('url' \| 'cookie' \| 'header' \| 'country')[]` |  |
 | `aliases?` | `Record<string, string>` |  |
 | `countries?` | `Record<string, string>` |  |
+| `neutralPaths?` | `readonly string[]` | Under prefix-except-source, the unprefixed paths that do not explicitly name the source. |
+| `persistCountry?` | `boolean` | Allow successful country matches to be remembered on document visits. |
 | `scripts?` | `Record<string, string>` |  |
 | `crossScript?` | `boolean` |  |
 | `pages?` | `readonly I18nPage[]` |  |
+| `pathTranslations?` | `I18nOptions['pathTranslations']` |  |
 | `cookie` | `I18nCookie \| false` |  |
 | `crawlers?` | `readonly string[]` | User agents never redirected by `Accept-Language` (lowercase substrings). Default: `I18N_CRAWLERS`. |
 | `redirectStatus?` | `number` | Status of the redirect to the detected locale. Default 302. |
@@ -3301,6 +3318,7 @@ Where `start()` finds the service, and how it is deployed.
 | --- | --- |
 | `checkAdapter` | Fails clearly when the adapter cannot deploy the chosen runtime. |
 | `defineConfig` | Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`. |
+| `fileTranslationStore` | Open a local translation queue on first use. |
 | `loadConfig` | Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. |
 | `resolveAssetsPrefix` | `assetsPrefix`, checked. |
 | `resolveBackend` | Runtime. |
@@ -3331,6 +3349,14 @@ function defineConfig<const P extends readonly Plugin[] = readonly [], const S e
 }
 ```
 
+#### `fileTranslationStore`
+
+Open a local translation queue on first use. SQLite transactions serialize separate CLI and server processes.
+
+```ts
+function fileTranslationStore(path: string, options: Omit<Parameters<typeof translationStore>[0], 'kv' | 'lock'>): Required<TranslationStore>
+```
+
 #### `loadConfig`
 
 Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage.
@@ -3338,7 +3364,7 @@ Reads `fyrqo.config.ts` in `root` and returns the config with every default fill
 ```ts
 function loadConfig(root: string, stage?: Stage, overrides?: ConfigOverrides & {
     trace?: (source: string, settings: object) => void;
-}, service?: string): Promise<ResolvedConfig>
+}, service?: string, prepare?: typeof freshModule): Promise<ResolvedConfig>
 ```
 
 #### `resolveAssetsPrefix`
@@ -3447,6 +3473,7 @@ What a deployment adapter receives after `fyrqo build`.
 | `srcDir?` | `string` | The app's sources (`srcDir`), for adapters that read files there (Cloudflare's `src/worker.ts`). |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir`, `.fyrqo` by default), absolute: generated files and caches go here. |
 | `serverEntry` | `string` | ES module exporting `handler: (Request, platform?) => Promise<Response>` and `routes`. |
+| `pagePaths?` | `readonly string[]` | Fixed pages without actions or endpoints, before static output is removed from consideration. |
 | `prerendered` | `string[]` | URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). |
 | `headers` | `Required<HeaderRule>[]` | Response header rules (`security`, with the CSP hashes, and `headers`): for a `_headers` file or the like. |
 | `immutable` | `{ prefix: string; cacheControl: string; }` | Files cached for good: their URL prefix and `Cache-Control` (`server.static`; the prefix is `assetsPrefix` unless set). |
@@ -3540,6 +3567,7 @@ How `fyrqo build` writes the stylesheets (the dev server always writes one, unmi
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `fontFallbacks?` | `false \| Record<string, { local: string; sizeAdjust?: number; ascentOverride?: number; descentOverride?: number; lineGapOverride?: number; }>` | Local font aliases with measured percentages. Refer to the aliases from your font stack. |
 | `split?` | `boolean \| 'layout'` | `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route (RFC 0009). `'layout'` also reuses ordered layout styles across pages with different CSS (RFC 0033). |
 | `shared?` | `number` | With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout and of the boundary pages always do. The default is `0.5` for `true` and `1` for `'layout'`. Set `0` to share every file. |
 | `warnConflicts?` | `boolean` | With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. |
@@ -3570,7 +3598,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `typescript?` | `TypeScriptOptions` | Fyrqo apps are TypeScript: which tsconfig to check and how strict it must be. |
 | `create?` | `CreateOptions` | Project setup choices used by init, add and generate. |
 | `types?` | `{ /** Each command is an executable followed by its literal arguments. */ generate?: readonly (readonly [string, ...string[]])[]; /** Participate when `fyrqo sync --workspace` visits this project. */ workspace?: boolean; /** Input files watched by dev, relative to the project root. */ inputs?: readonly string[]; }` | Repository generators run by sync and dev before writing the framework declarations. |
-| `portable?` | `boolean` | Keep server-side TS translatable to Rust, so \`--runtime rust\` always builds. Default \`true\`. \`false\` allows npm packages and all of TS on the server (TS runtime only). |
+| `portable?` | `boolean` | Check that server code translates to Rust. Enabled automatically for the Rust runtime. On the TypeScript runtime, set \`true\` to check compatibility during dev and build. Explicit \`false\` restricts the app to the TypeScript runtime. |
 | `api?` | `ApiConfig` | OpenAPI document and API reference page. Both off unless enabled. |
 | `clients?` | `Record<string, ClientConfig>` | Other services' APIs, by name, from their OpenAPI documents (RFC 0019 §4): `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none. |
 | `deps?` | `{ map?: Record<string, DepEquivalent>; }` | `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). |
@@ -3597,6 +3625,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `hooksFile?` | `string` | The middleware module in `srcDir`, without its extension. Default `hooks` (`hooks.ts` or `hooks.js`). |
 | `outDir?` | `string` |  |
 | `publicDir?` | `string` |  |
+| `publicAssets?` | `PublicAssetsConfig` | Select files under publicDir for this app, including its images.public sources. |
 | `assetsPrefix?` | `string` | URL prefix of the files the build writes: island code, CSS, fonts and images from CSS, encoded images (`img/`) and catalog chunks (`i18n/`). Also their folder in the client output. Starts and ends with `/`. Default `/_fyrqo/`. Hosts cache everything under it for good (`server.static.immutablePrefix` follows it). |
 | `workDir?` | `string` | Fyrqo's work folder, relative to the root: generated types (`types/`), generated Rust, caches and the dev server's files. Default `.fyrqo`. Your tsconfig's `include` and `.gitignore` name it too. |
 | `inlineCssLimit?` | `number` | Inline CSS up to this many bytes in `<head>`. A CSP that requires style hashes keeps per-route CSS linked. |
@@ -3631,11 +3660,15 @@ A running dev platform (see `Adapter.devPlatform`).
 | `metadata?` | `Record<string, { name?: string; dir?: 'ltr' \| 'rtl'; script?: string; formatLocale?: string; pluralLocale?: string; og?: string; hreflang?: string; }>` | Per-tag display, direction, ICU, plural and search/social metadata. |
 | `aliases?` | `Record<string, string>` | Browser language tag to configured locale, after an exact match. |
 | `countries?` | `Record<string, string>` | Trusted host country to configured locale. Applies only with country in detect. |
+| `neutralPaths?` | `string[]` | Unprefixed paths eligible for detection under prefix-except-source. Defaults to the root only. |
+| `persistCountry?` | `boolean` | Save a successful country match in the locale cookie on a document visit. |
 | `crossScript?` | `boolean` | Allow approximate matches across writing systems. |
 | `pages?` | `Record<string, { locales?: string[]; index?: boolean; alternates?: boolean; }>` | First matching neutral path rule. Link and indexing rules do not change generation. |
 | `edge?` | `boolean` | Generate optional static-host worker source in the work directory. |
 | `cookie?` | `{ name?: string; maxAge?: number; } \| false` |  |
-| `ai?` | `{ /** Only messages in these source globs can leave the project. */ include: readonly string[]; provider?: TranslationProvider \| { command: readonly [string, ...string[]]; } \| { endpoint: string; tokenEnv?: string; }; store?: TranslationStore; batch?: { maxMessages?: number; maxTokens?: number; }; timeoutMs?: number; retries?: number; costPerMillion?: number; glossary?: Record<string, string \| false>; instructions?: string; }` | Build-time declarations only. A provider runs exclusively during an explicit CLI drafting job. |
+| `editor?` | `boolean` | Enable a loopback-only catalog editor on the development server. |
+| `pseudo?` | `string` | Preview an expanded pseudo-translation in this existing locale during development. |
+| `ai?` | `{ /** Draft missing messages after successful development builds. */ dev?: boolean; requestsPerMinute?: number; requestsPerHour?: number; requestsPerDay?: number; tokensPerMinute?: number; tokensPerDay?: number; /** Only messages in these source globs can leave the project. */ include: readonly string[]; provider?: TranslationProvider \| { command: readonly [string, ...string[]]; } \| { endpoint: string; tokenEnv?: string; }; store?: TranslationStore; batch?: { maxMessages?: number; maxTokens?: number; }; timeoutMs?: number; retries?: number; costPerMillion?: number; glossary?: Record<string, string \| false>; instructions?: string; }` | Drafting is explicit. A production build never calls a provider. |
 | `authored?` | `string[]` | Locales written by people, never machine-translated. |
 | `from?` | `Record<string, string>` | The language each locale is translated from. |
 | `sourceByPath?` | `Record<string, string>` | Glob → source language, for code written in another language. |
@@ -3651,7 +3684,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `protect?` | `(text: string) => readonly string[]` | Build-only extractor for tokens that must keep identical spelling and counts after translation. |
 | `content?` | `readonly { include: string; fields: readonly string[]; /** Neutral page patterns that use these fields, independent of shared module imports. */ routes?: readonly string[]; extract?: (source: string, file: string) => readonly { field: string; /** Overrides the rule's pages for this field. */ routes?: readonly string[]; text: string; line: number; context?: string; notes?: string[]; }[]; }[]` | Explicit text fields in JSON, Markdown or a custom document format. |
 | `scripts?` | `string[]` |  |
-| `translatePaths?` | `boolean` |  |
+| `translatePaths?` | `boolean` | Collect route segments and publish translated links with prefix or domain routing. |
 | `switch?` | `'swap' \| 'reload'` |  |
 | `site?` | `string` | Absolute origin for alternate, canonical and sitemap URLs. |
 | `crawlers?` | `string[]` | User agents never redirected by `Accept-Language`, as substrings (any case): crawlers index every locale from its own URL. Replaces the built-in list of search and link-preview bots. A client that sends no `Accept-Language` is never redirected either way. |
@@ -3723,6 +3756,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `hooksFile` | `string` | The middleware module, without its extension (absolute). |
 | `outDir` | `string` |  |
 | `publicDir` | `string` |  |
+| `publicAssets?` | `PublicAssets` | Match a slash-separated path relative to publicDir. |
 | `assetsPrefix` | `string` | URL prefix of the build's files, with both slashes (`/_fyrqo/`). |
 | `workDir` | `string` | Fyrqo's work folder (absolute). |
 | `inlineCssLimit` | `number` |  |
@@ -3757,10 +3791,15 @@ type Isolation = 'error' | 'warn' | 'off'
 | `metadata` | `NonNullable<I18nConfig['metadata']>` |  |
 | `aliases` | `Record<string, string>` |  |
 | `countries` | `Record<string, string>` |  |
+| `neutralPaths?` | `string[]` |  |
+| `persistCountry` | `boolean` |  |
 | `crossScript` | `boolean` |  |
+| `translatePaths` | `boolean` |  |
 | `pages` | `NonNullable<I18nConfig['pages']>` |  |
 | `edge` | `boolean` |  |
 | `cookie` | `{ name: string; maxAge: number; } \| false` |  |
+| `editor?` | `boolean` |  |
+| `pseudo?` | `string` |  |
 | `ai?` | `NonNullable<I18nConfig['ai']>` |  |
 | `authored` | `string[]` |  |
 | `from` | `Record<string, string>` |  |
@@ -3860,6 +3899,128 @@ runtime, route lists and environment.
 | `hooks?` | `string` | Its hooks module (`'./hooks.ts'`), as `src/hooks.ts` is the app's. Default `./hooks` (`.ts` or `.js`). |
 | `channels?` | `string` | Its realtime channels' folder. Default `./channels`. |
 | `jobs?` | `JobsOptions & { dir?: string; }` | Its background jobs: their folder (`dir`, default `./jobs`) and the queue, as `jobs` in the config. |
+
+<!-- api:end -->
+
+## `fyrqo/vite`
+
+The [Vite plugin](/docs/vite) for Node toolchains.
+
+<!-- api:start fyrqo/vite (generated by scripts/gen-api-docs.ts) -->
+
+### Exports of `fyrqo/vite`
+
+| Export | What it does |
+| --- | --- |
+| `fyrqo` | Compile Fyrqo components for Vite's browser and SSR environments. |
+
+#### `fyrqo`
+
+Compile Fyrqo components for Vite's browser and SSR environments. No Vite import is needed.
+
+```ts
+function fyrqo(options?: FyrqoViteOptions): {
+    name: string;
+    enforce: 'pre';
+    config(): {
+        resolve: {
+            dedupe: string[];
+        };
+        optimizeDeps: {
+            exclude: string[];
+            rolldownOptions?: {
+                transform: {
+                    jsx: {
+                        importSource: string;
+                    };
+                };
+            };
+        };
+        ssr: {
+            noExternal: string[];
+        };
+    };
+    configResolved(resolved: ViteConfig): void;
+    resolveId(source: string, _importer?: string, context?: TransformContext): string | null;
+    transform(source: string, id: string, context?: TransformContext): {
+        code: string;
+        map: null;
+    } | null;
+}
+```
+
+### Types of `fyrqo/vite`
+
+| Type | What it is |
+| --- | --- |
+| `FyrqoViteOptions` | Options for the Fyrqo component compiler in a Vite project. |
+
+#### `FyrqoViteOptions`
+
+Options for the Fyrqo component compiler in a Vite project.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `include?` | `(id: string) => boolean` | Select JSX modules by their project-relative path with forward slashes. |
+| `serverOnly?` | `readonly string[]` | Additional project-relative folders that must never reach the browser. |
+| `onIslands?` | `(id: string, names: readonly string[], mode: 'dom' \| 'ssr') => void` | Component names discovered on each compilation, including an empty list after the last one is removed. |
+
+<!-- api:end -->
+
+## `fyrqo/vite/client`
+
+Mount or hydrate a component in a Vite browser entry.
+
+<!-- api:start fyrqo/vite/client (generated by scripts/gen-api-docs.ts) -->
+
+### Exports of `fyrqo/vite/client`
+
+| Export | What it does |
+| --- | --- |
+| `hydrate` | Hydrates `container`. |
+| `render` | Renders `fn()` into `container`, replacing its content. |
+
+#### `hydrate`
+
+Hydrates `container`: adopts the server-rendered DOM inside it as the output of `fn()`, binding
+events and effects to the existing nodes. If the DOM does not match, dispatches `fyrqo:mismatch`
+on `container` and renders `fn()` from scratch instead. Returns a disposer.
+
+```ts
+function hydrate(fn: () => Value, container: Element): () => void
+```
+
+#### `render`
+
+Renders `fn()` into `container`, replacing its content. Returns a disposer.
+
+```ts
+function render(fn: () => Value, container: Element): () => void
+```
+
+<!-- api:end -->
+
+## `fyrqo/vite/server`
+
+Render a component in a Vite SSR entry.
+
+<!-- api:start fyrqo/vite/server (generated by scripts/gen-api-docs.ts) -->
+
+### Exports of `fyrqo/vite/server`
+
+| Export | What it does |
+| --- | --- |
+| `renderToString` | Render one Vite root in its own request scope. |
+
+#### `renderToString`
+
+Render one Vite root in its own request scope. The browser hydrates that root as a whole.
+
+```ts
+function renderToString(component: () => unknown, options?: {
+    timeout?: number;
+}): Promise<string>
+```
 
 <!-- api:end -->
 
@@ -4868,6 +5029,18 @@ abstract class Schema<T> implements StandardSchemaV1<T> {
     optional(): Schema<T | undefined> & {
         isOptional: true;
     };
+    nullable(this: Schema<T> & {
+        isOptional: true;
+        readonly hasDefault: true;
+    }): Schema<T | null> & {
+        isOptional: true;
+        readonly hasDefault: true;
+    };
+    nullable(this: Schema<T> & {
+        isOptional: true;
+    }): Schema<T | null> & {
+        isOptional: true;
+    };
     nullable(): Schema<T | null>;
     /** Validates and returns the value (defaults filled in), or throws a `SchemaError`. */
     parse(value: unknown): T;
@@ -5509,6 +5682,7 @@ Channels over WebSocket and SSE, and WebRTC signalling. See [Realtime](/docs/rea
 | Export | What it does |
 | --- | --- |
 | `acceptWebTransport` | Serve an accepted WebTransport stream through the normal HTTPS channel handler and its authorization hooks. |
+| `asyncapiDocument` | Build AsyncAPI 3 from channel contracts. |
 | `channel` | Declares a channel's messages. |
 | `ChannelError` | A failed RPC or a refused message. |
 | `connect` | Connects to a channel. |
@@ -5522,6 +5696,14 @@ Serve an accepted WebTransport stream through the normal HTTPS channel handler a
 
 ```ts
 function acceptWebTransport(handler: (request: Request, platform: unknown) => Promise<Response>, request: Request, stream: Stream, platform?: Record<string, unknown>): Promise<Response>
+```
+
+#### `asyncapiDocument`
+
+Build AsyncAPI 3 from channel contracts. Only listed channels appear. No files or endpoints are created.
+
+```ts
+function asyncapiDocument(contracts: Readonly<Record<string, Contract>>, info: AsyncApiDocument['info']): AsyncApiDocument
 ```
 
 #### `channel`
@@ -5595,6 +5777,7 @@ function webTransport(options?: Options): {
 
 | Type | What it is |
 | --- | --- |
+| `AsyncApiDocument` | An AsyncAPI 3 description of the application messages on selected channels, from the server's perspective. |
 | `ChannelContract` |  |
 | `ChannelId` | Names of the app's channels. |
 | `Channels` | The app's channels by name (`src/channels/<name>.ts`), filled in by `fyrqo sync`. |
@@ -5606,6 +5789,18 @@ function webTransport(options?: Options): {
 | `Problem` | An RFC 9457 problem body (`application/problem+json`). |
 | `State` |  |
 | `Transport` |  |
+
+#### `AsyncApiDocument`
+
+An AsyncAPI 3 description of the application messages on selected channels, from the server's perspective.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `asyncapi` | `'3.0.0'` |  |
+| `info` | `{ title: string; version: string; description?: string; }` |  |
+| `defaultContentType` | `'application/json'` |  |
+| `channels` | `Record<string, { address: string; messages: Record<string, Message>; }>` |  |
+| `operations` | `Record<string, Operation>` |  |
 
 #### `ChannelContract`
 
@@ -5674,7 +5869,7 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `reconnect?` | `{ min?: number; max?: number; } \| false` | Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. |
 | `heartbeat?` | `number` | Milliseconds between pings (WebSocket). |
 | `timeout?` | `number` | Milliseconds an RPC may take. A call that times out (or meets `close()`) before it was sent is never sent. One that was sent may still run on the server: retry a mutation with an id of your own that the server checks. |
-| `room?` | `string` | A room to join on connect, before the channel's `join` runs. On Cloudflare each room is its own Durable Object, and a connection lives in the one of the room it connected with. |
+| `room?` | `string` | A room to request. The channel must authorize and join it. On Cloudflare each room is its own Durable Object, and a connection lives in the one of the room it connected with. |
 
 #### `IpcTransport`
 
@@ -5939,6 +6134,7 @@ claimed again once that has passed. `claim` counts the attempt, so a job that ki
 | `failed` | `(limit: number): Promise<JobRecord[]>` | The dead letters, newest first. |
 | `retry` | `(id: string, now: number): Promise<boolean>` | A dead letter queued again, due now, its attempts from zero. False when there is none with that id. |
 | `lock` | `(key: string, now: number, until: number): Promise<boolean>` | Takes `key` until `until` (ms): true for the first caller only. One run per schedule tick across instances. |
+| `unlock?` | `(key: string, until: number): Promise<void>` | Undo a schedule reservation when storing its job failed. |
 
 #### `JobRecord`
 
@@ -6041,6 +6237,8 @@ Translation and localized routes. See [Internationalization](/docs/i18n).
 | `select` | A choice by value (`select(gender, { female. |
 | `setLocale` | Switches to `code` without a reload. |
 | `t` | A message as a string (attributes, string literals), in the current locale (compiled). |
+| `translate` | Explicitly translate one dynamic string on a trusted server. |
+| `translationStore` | A staging store for one app and catalog revision. |
 
 #### `clearLocale`
 
@@ -6182,6 +6380,37 @@ A message as a string (attributes, string literals), in the current locale (comp
 function t(id: number, src: string, slots?: Record<string, unknown>): string
 ```
 
+#### `translate`
+
+Explicitly translate one dynamic string on a trusted server. The caller chooses the provider and optional private cache.
+
+```ts
+function translate(text: string, options: {
+    from: string;
+    to: string;
+    provider: TranslationProvider;
+    maxBytes?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    cache?: Pick<KvStore, 'get' | 'set'>;
+    namespace?: string;
+}): Promise<string>
+```
+
+#### `translationStore`
+
+A staging store for one app and catalog revision. Use a distributed lock for multi-process KV writers.
+
+```ts
+function translationStore(options: {
+    namespace: string;
+    keys: Readonly<Record<string, readonly string[]>>;
+    kv: Storage;
+    lock?: <T>(key: string, work: (transaction?: Storage) => Promise<T>) => Promise<T>;
+    leaseMs?: number;
+}): Required<TranslationStore>
+```
+
 ### Types of `fyrqo/i18n`
 
 | Type | What it is |
@@ -6195,10 +6424,10 @@ function t(id: number, src: string, slots?: Record<string, unknown>): string
 | `SwapHooks` | What the client router (or the swap) calls around a page swap. |
 | `Tag` | A message's tag. |
 | `TranslationBatch` | A batch for one locale, translated from `from` (the source, or the locale's `from`). |
-| `TranslationProvider` | Function provider for an explicit CLI job. |
+| `TranslationProvider` | Function provider for a translation job. |
 | `TranslationRequest` | One message to translate, with the context a model is given. |
 | `TranslationResult` | What a provider returns. |
-| `TranslationStore` | Optional staging store for `fyrqo i18n pull`. |
+| `TranslationStore` | A staging store for `fyrqo i18n pull`. |
 
 #### `DeferredMessage`
 
@@ -6227,6 +6456,7 @@ What the build defines in server and client bundles: the `i18n` options the runt
 | `source` | `string` |  |
 | `locales` | `LocaleInfo[]` |  |
 | `pages?` | `I18nPage[]` |  |
+| `pathTranslations?` | `LinkOptions['pathTranslations']` |  |
 | `routing` | `I18nRouting` |  |
 | `domains` | `Record<string, string>` |  |
 | `queryParam` | `string` |  |
@@ -6300,7 +6530,7 @@ A batch for one locale, translated from `from` (the source, or the locale's `fro
 
 #### `TranslationProvider`
 
-Function provider for an explicit CLI job. The command and HTTPS adapters use the same batch format.
+Function provider for a translation job. The command and HTTPS adapters use the same batch format.
 
 ```ts
 type TranslationProvider = (batch: TranslationBatch, ctx: {
@@ -6331,13 +6561,14 @@ What a provider returns: one translation per message, plural forms by CLDR categ
 
 #### `TranslationStore`
 
-Optional staging store for `fyrqo i18n pull`. No automatic runtime translation runs.
+A staging store for `fyrqo i18n pull`. An optional queue lets a background worker claim missing keys.
 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `get` | `(locale: string, key: string): Promise<string \| string[] \| null>` |  |
 | `set` | `(locale: string, key: string, value: string \| string[]): Promise<void>` |  |
-| `pending` | `(locale: string): Promise<string[]>` | Message keys waiting for a worker, oldest first. |
+| `pending` | `(locale: string): Promise<string[]>` | Staged message keys available to `fyrqo i18n pull`. |
+| `queue?` | `{ /** Record demand for a known key. This never contacts a provider. */ request(locale: string, key: string): Promise<void>; /** Eligible keys in demand order. */ waiting(locale: string): Promise<string[]>; /** Claim all keys or none. */ claim(locale: string, keys: string[]): Promise<string \| null>; /** Commit only if this worker still holds the lease. An empty list releases all keys. */ finish(locale: string, lease: string, results: { key: string; value: string \| string[]; }[]): Promise<boolean>; }` |  |
 
 <!-- api:end -->
 
@@ -7090,7 +7321,7 @@ function renderImage(props: ImageProps, options?: ImageOptions, state?: Priority
 
 | Type | What it is |
 | --- | --- |
-| `ImageLoader` | `'none'`, `'vercel'`, `'netlify'`, or a URL template with `{src}`, `{w}` and `{q}`. |
+| `ImageLoader` | `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'`, or a URL template with `{src}`, `{w}` and `{q}`. |
 | `ImageMarkup` | What `<Image>` renders. |
 | `ImageProps` |  |
 | `ImageSourceTag` | A `<source>` of a `<picture>`. |
@@ -7098,10 +7329,10 @@ function renderImage(props: ImageProps, options?: ImageOptions, state?: Priority
 
 #### `ImageLoader`
 
-`'none'`, `'vercel'`, `'netlify'`, or a URL template with `{src}`, `{w}` and `{q}`.
+`'none'`, `'vercel'`, `'netlify'`, `'cloudflare'`, or a URL template with `{src}`, `{w}` and `{q}`.
 
 ```ts
-type ImageLoader = 'none' | 'vercel' | 'netlify' | (string & {})
+type ImageLoader = 'none' | 'vercel' | 'netlify' | 'cloudflare' | (string & {})
 ```
 
 #### `ImageMarkup`
@@ -8583,6 +8814,7 @@ function staticAdapter(options?: StaticAdapterOptions): {
 | `dir?` | `string` | Output directory, relative to `outDir`. Default `static`. |
 | `origin?` | `string` | Origin used for prerender requests. Default `http://localhost`. |
 | `paths?` | `string[]` | Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. |
+| `localeWorker?` | `boolean` | Bundle the locale Worker and concrete page rules for Cloudflare Pages. Off by default. |
 
 <!-- api:end -->
 
@@ -8714,6 +8946,7 @@ function vercelAdapter(options?: VercelAdapterOptions): {
 | Member | Type | What it is |
 | --- | --- | --- |
 | `regions?` | `string[]` | Edge regions, e.g. `['iad1']`. Default: Vercel's default. |
+| `isr?` | `{ origin: string; pages: Record<string, number>; runtime?: `nodejs${number}.x`; }` | Vercel ISR for explicitly public, fixed paths. Seconds per page. |
 
 <!-- api:end -->
 
@@ -8962,6 +9195,7 @@ function writeHeaders(out: string, ctx?: HeadersContext): void
 | `outDir` | `string` |  |
 | `clientDir` | `string` |  |
 | `serverEntry` | `string` |  |
+| `pagePaths?` | `readonly string[]` | Fixed pages without actions or endpoints, before static output is removed from consideration. |
 | `prerendered?` | `string[]` | URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). |
 | `srcDir?` | `string` | The app's sources (`src` by default). |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir` in the config), absolute. Default `<root>/.fyrqo`. |

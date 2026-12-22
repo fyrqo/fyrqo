@@ -257,3 +257,57 @@ test('always requests canonical URLs for static pages, endpoints and the 404 pag
   expect(read('feed.xml')).toBe('/feed.xml')
   expect(read('404.html')).toBe('/__fyrqo_404__/')
 })
+
+test('optional Pages locale Worker serves only eligible, published document paths', async () => {
+  const ctx = app(
+    `['/', '/about', '/help', '/legal'].map(pattern => ({id:pattern,pattern,page:{},layouts:[]}))`,
+  )
+  const out = join(ctx.outDir, 'static')
+  const build = () => staticAdapter({ localeWorker: true }).build({ ...ctx, log: () => {} })
+  const options = {
+    source: 'en',
+    locales: ['en', 'es'].map((code) => ({ code, dir: 'ltr' })),
+    routing: 'prefix-except-source',
+    queryParam: 'lang',
+    domains: {},
+    cookie: { name: 'lang', maxAge: 300 },
+    detect: ['url', 'cookie', 'country'],
+    countries: { ES: 'es', US: 'en' },
+    persistCountry: true,
+    neutralPaths: ['/', '/about', '/legal'],
+    unlocalized: ['/legal'],
+    catalogs: { en: ['private text'] },
+    head: { secret: 1 },
+    script: 'private()',
+  }
+  writeFileSync(ctx.serverEntry, 'export const options=' + JSON.stringify({ i18n: options }), {
+    flag: 'a',
+  })
+  await build()
+  expect(JSON.parse(readFileSync(join(out, '_routes.json'), 'utf8'))).toEqual({
+    version: 1,
+    include: ['/', '/about'],
+    exclude: [],
+  })
+  const entry = join(out, '_worker.js')
+  expect(readFileSync(entry, 'utf8')).not.toMatch(/private text|private\(\)|secret/)
+  const worker = (await import(entry)).default
+  const assets = {
+    ASSETS: { fetch: () => new Response('page', { headers: { 'content-type': 'text/html' } }) },
+  }
+  const request = (country: string) =>
+    Object.assign(new Request('https://site.test/about?ref=x'), { cf: { country } })
+  const redirect = await worker.fetch(request('ES'), assets)
+  expect(redirect.status).toBe(302)
+  expect(redirect.headers.get('location')).toBe('/es/about?ref=x')
+  expect(redirect.headers.getSetCookie()).toEqual([
+    'lang=es; Path=/; Max-Age=300; SameSite=Lax; Secure',
+  ])
+  const response = await worker.fetch(request('US'), assets)
+  expect(await response.text()).toBe('page')
+  expect(response.headers.get('set-cookie')).toContain('lang=en;')
+  const veto = await worker.fetch(request('US'), { ...assets, allowLocaleCookie: () => false })
+  expect(veto.headers.has('set-cookie')).toBe(false)
+  writeFileSync(join(ctx.clientDir, '_routes.json'), '{}')
+  await expect(build()).rejects.toThrow('public/_routes.json')
+})

@@ -2,8 +2,7 @@ import './setup.ts'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
   NAV_CSS_TIMEOUT,
-  NAV_PREFETCH_MAX_BYTES,
-  NAV_PREFETCH_MAX_ENTRIES,
+  NAV_FETCH_TIMEOUT,
   NAV_PREFETCH_TTL,
   NAV_STEP_TIMEOUT,
 } from '#config/defaults-navigation'
@@ -47,8 +46,11 @@ const read: Record<string, Promise<void>> = {}
 /** Per-path response delay (ms); an aborted request rejects like a real fetch. */
 const delays: Record<string, number> = {}
 
+// Exercise per-app limits without allocating megabytes of test HTML.
+const maxEntries = 7
+const maxBytes = 80_000
 const doc_ = (title: string, main: string, extraHead = ''): string =>
-  `<!doctype html><html lang="en"><head><title>${title}</title><meta name="fyrqo-nav" content='{"build":"b1","showAfter":0,"prefetch":"viewport","loading":"/_fyrqo/loading.json"}'>${extraHead}</head><body><header id="top"><a href="/a">A</a><a href="/b">B</a></header><main><fyrqo-outlet>${main}</fyrqo-outlet></main></body></html>`
+  `<!doctype html><html lang="en"><head><title>${title}</title><meta name="fyrqo-nav" content='{"build":"b1","showAfter":0,"prefetch":"viewport","prefetchMaxEntries":${maxEntries},"prefetchMaxBytes":${maxBytes},"loading":"/_fyrqo/loading.json"}'>${extraHead}</head><body><header id="top"><a href="/a">A</a><a href="/b">B</a></header><main><fyrqo-outlet>${main}</fyrqo-outlet></main></body></html>`
 
 /** What a browser does on submit; happy-dom's requestSubmit() doesn't dispatch the event. */
 const submit = (form: HTMLFormElement): void => {
@@ -434,6 +436,30 @@ describe('client router', () => {
     dispatchEvent(new PopStateEvent('popstate', { state: { fyrqo: 1, fyrqoScroll: [0, 0] } }))
     await done
     expect(document.title).toBe('Page A')
+  })
+
+  test('returning to the on-screen entry cancels an earlier slow history navigation', async () => {
+    pages['/older'] = { html: doc_('Older', '<h1>Older</h1>') }
+    delays['/older'] = 40
+    const path = location.href
+    const title = document.title
+    const state = history.state
+    try {
+      history.replaceState({ fyrqo: 1 }, '', '/older')
+      dispatchEvent(new PopStateEvent('popstate', { state: history.state }))
+      await Bun.sleep(5)
+      history.replaceState(state, '', path)
+      dispatchEvent(new PopStateEvent('popstate', { state }))
+      expect(signals['/older']?.aborted).toBe(true)
+      await Bun.sleep(60)
+      expect(document.title).toBe(title)
+      expect(location.href).toBe(path)
+      expect(navigation.state.value).toBe('idle')
+      expect(document.querySelector('.skeleton')).toBeNull()
+    } finally {
+      delete delays['/older']
+      delete pages['/older']
+    }
   })
 
   test('a refused back/forward walks back by traversal: no entry is added, no guard asked twice', async () => {
@@ -1311,17 +1337,31 @@ describe('prefetched pages are bounded', () => {
     return fetches(path) === before
   }
 
+  test('viewport and focus prefetch both honor a parent opt-out', async () => {
+    const group = document.createElement('div')
+    group.dataset.noPrefetch = ''
+    const anchor = document.createElement('a')
+    anchor.href = '/skip-this-link'
+    group.append(anchor)
+    document.body.append(group)
+    notify([{ isIntersecting: true, target: anchor }])
+    anchor.dispatchEvent(new Event('focusin', { bubbles: true }))
+    await Bun.sleep(0)
+    expect(fetches('/skip-this-link')).toBe(0)
+    group.remove()
+  })
+
   test('by their number: past the limit the oldest go, and a request still on its way is stopped', async () => {
     pages['/kept-first'] = { html: doc_('First', '<h1>first</h1>') }
     delays['/kept-first'] = 400
     see('/kept-first')
-    for (let i = 0; i < NAV_PREFETCH_MAX_ENTRIES; i++) {
+    for (let i = 0; i < maxEntries; i++) {
       pages[`/many/${i}`] = { html: doc_(`Page ${i}`, `<h1>${i}</h1>`) }
       see(`/many/${i}`)
     }
     // The first was still loading when the limit was passed: nothing waits for it, so its request ends.
     expect(signals['/kept-first']?.aborted).toBe(true)
-    expect(held(`/many/${NAV_PREFETCH_MAX_ENTRIES - 1}`)).toBe(true)
+    expect(held(`/many/${maxEntries - 1}`)).toBe(true)
     expect(held('/many/1')).toBe(true)
     expect(held('/kept-first')).toBe(false)
     delete delays['/kept-first']
@@ -1335,7 +1375,7 @@ describe('prefetched pages are bounded', () => {
       await Bun.sleep(5)
     }
     // Held as UTF-16: two bytes a character. Each page is 0.6 of the limit.
-    const big = 'x'.repeat(Math.floor(NAV_PREFETCH_MAX_BYTES * 0.3))
+    const big = 'x'.repeat(Math.floor(maxBytes * 0.3))
     for (const path of ['/big/1', '/big/2']) pages[path] = { html: doc_('Big', `<p>${big}</p>`) }
     pages['/small'] = { html: doc_('Small', '<h1>small</h1>') }
     // Pages that are not kept (`no-store`) do not count, however many and however large.
@@ -1370,9 +1410,40 @@ describe('prefetched pages are bounded', () => {
     expect(held('/aging')).toBe(true)
     // The page's own clock: when `prefetchTtl` has passed, it goes without anything else happening.
     const expiry = timers.filter((t) => t.ms === NAV_PREFETCH_TTL)
-    expect(expiry).toHaveLength(1)
-    expiry[0]?.run()
+    expect(expiry).toHaveLength(Number(NAV_FETCH_TIMEOUT) === NAV_PREFETCH_TTL ? 2 : 1)
+    for (const timer of expiry) timer.run()
     expect(held('/aging')).toBe(false)
+  })
+
+  test('a click inherits a pending prefetch deadline even after the cache timer is removed', async () => {
+    const path = '/prefetch-deadline'
+    delays[path] = 50
+    const prior = globalThis.setTimeout
+    const expiry: Array<() => void> = []
+    Object.defineProperty(globalThis, 'setTimeout', {
+      configurable: true,
+      writable: true,
+      value: (run: () => void, ms: number, ...rest: unknown[]) => {
+        if (ms === NAV_FETCH_TIMEOUT) expiry.push(run)
+        return prior(run, ms, ...rest)
+      },
+    })
+    try {
+      see(path)
+      document.addEventListener('fyrqo:navigate-error', (e) => e.preventDefault(), { once: true })
+      const done = navigate(path)
+      await Bun.sleep(5)
+      // One callback may also be the cache TTL. That callback now sees an empty cache.
+      for (const expire of expiry) expire()
+      expect(signals[path]?.aborted).toBe(true)
+      await done
+      expect(navigation.state.value).toBe('idle')
+      expect(navigation.error.value).toBeTruthy()
+      expect(fetches(path)).toBe(1)
+    } finally {
+      globalThis.setTimeout = prior
+      delete delays[path]
+    }
   })
 
   test('a page a navigation took is not stopped or counted any more', async () => {
@@ -1381,7 +1452,7 @@ describe('prefetched pages are bounded', () => {
     see('/taken')
     // Clicked while it loads: the navigation waits for the prefetch instead of asking again.
     const done = navigate('/taken')
-    for (let i = 0; i <= NAV_PREFETCH_MAX_ENTRIES; i++) see(`/many/${i}`)
+    for (let i = 0; i <= maxEntries; i++) see(`/many/${i}`)
     await done
     expect(fetches('/taken')).toBe(1)
     expect(signals['/taken']?.aborted).toBe(false)
@@ -1484,7 +1555,7 @@ describe('each page its own stylesheet (`css.split`)', () => {
     }
   })
 
-  test("a prefetched page's new stylesheets are fetched ahead too", async () => {
+  test('prefetch keeps only HTML and the confirmed navigation applies the target stylesheet', async () => {
     pages['/styled-d'] = {
       html: doc_('Styled D', '<h1>Styled D</h1>', sheet('shared') + sheet('d')),
     }
@@ -1494,10 +1565,12 @@ describe('each page its own stylesheet (`css.split`)', () => {
     notify([{ isIntersecting: true, target: document.getElementById('to-d') as Element }])
     await read['/styled-d']
     await Bun.sleep(5)
-    const preloads = [...document.head.querySelectorAll('link[rel="preload"][as="style"]')]
-    // Only the sheet this page does not link already.
-    expect(preloads.map((l) => l.getAttribute('href'))).toEqual(['/s/d.css'])
-    // A preload can fetch a file but cannot replace the stylesheet when the visitor follows the link.
+    const link = document.getElementById('to-d')
+    for (const type of ['focusin', 'mouseover', 'mouseout', 'mouseover'])
+      link?.dispatchEvent(new Event(type, { bubbles: true }))
+    await Promise.resolve()
+    expect(document.head.querySelector('link[rel=preload][as=style]')).toBeNull()
+    expect(linked('d')).toBeNull()
     const shared = linked('shared')
     await navigate('/styled-d')
     expect(linked('shared')).toBe(shared)

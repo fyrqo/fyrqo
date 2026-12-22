@@ -101,3 +101,12 @@ describe('rate limits', () => {
     expect(ran).toBe(1)
   })
 })
+
+test('simultaneous requests to an async driver spend one shared allowance', async () => {
+  const kv = memory()
+  const rules = matchingRules({ '/**': { limit: 2, window: 60 } }, '/a')
+  const replies = await Promise.all(
+    Array.from({ length: 12 }, () => checkRateLimits(rules, kv, () => 'key', 10000)),
+  )
+  expect(replies.filter((r) => r.retryAfter === undefined)).toHaveLength(2)
+})

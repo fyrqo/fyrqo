@@ -10,6 +10,9 @@ pub type Check = fn(&Value, &str, &mut Vec<Issue>, bool) -> Value;
 pub type Rules = &'static [(&'static str, Check)];
 type Field = (&'static str, bool, Option<&'static str>, Check);
 
+pub fn full(issues: &[Issue]) -> bool {
+    u64::try_from(issues.len()).is_ok_and(|n| n >= crate::defaults::SCHEMA_MAX_ISSUES)
+}
 pub fn error(issues: &mut Vec<Issue>, path: &str, message: &str) {
     issue(issues, path, message)
 }
@@ -23,6 +26,9 @@ pub fn format(name: &str, text: &str) -> bool {
     format_re(name).is_none_or(|f| f.is_match(text))
 }
 pub fn choice(values: &[&str], v: &Value) -> bool {
+    if matches!(v, Value::Object(_) | Value::Array(_)) {
+        return values.iter().any(|s| serde_json::from_str::<Json>(s).is_ok_and(|j| super::same(&j, v)));
+    }
     v.to_json().is_some_and(|s| values.contains(&s.as_str()))
 }
 
@@ -34,8 +40,8 @@ pub fn coerce(types: &[&str], v: &Value) -> Value {
     if (types.contains(&"number") || types.contains(&"integer")) && numeric(s) {
         return Value::Number(s.parse::<f64>().unwrap_or(f64::NAN));
     }
-    if types.contains(&"boolean") && matches!(&**s, "true" | "false") {
-        return Value::Bool(&**s == "true");
+    if types.contains(&"boolean") && matches!(&**s, "true" | "false" | "on") {
+        return Value::Bool(&**s != "false");
     }
     if types.contains(&"null") && s.is_empty() {
         return Value::Null;
@@ -52,8 +58,11 @@ pub fn object(
     strict: bool,
     extra: Option<Check>,
 ) -> Value {
-    let mut out = Object::with_capacity(obj.len());
+    let mut out = Object::new();
     for &(key, required, default, check) in fields {
+        if full(issues) {
+            break;
+        }
         if let Some(value) = obj.get(key).filter(|v| !matches!(v, Value::Undefined)) {
             out.insert(key.to_owned(), check(value, &format!("{path}/{key}"), issues, strings));
         } else if let Some(json) = default {
@@ -65,6 +74,9 @@ pub fn object(
         }
     }
     for (key, value) in crate::js::own_properties(obj) {
+        if full(issues) {
+            break;
+        }
         if out.contains_key(key) || matches!(value, Value::Undefined) {
             continue;
         }

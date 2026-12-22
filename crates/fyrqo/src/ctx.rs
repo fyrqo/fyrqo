@@ -4,7 +4,7 @@ use crate::js::{Object, Value};
 use crate::router::Params;
 use crate::{Body, Error, Platform, Result, Url};
 use bytes::Bytes;
-use http::{HeaderMap, HeaderName, HeaderValue, Method};
+use http::{HeaderMap, HeaderName, Method};
 use std::sync::{Arc, Mutex};
 
 /// One request. Shared (`Arc<Ctx>`) between the layout loaders and the page loader, which run
@@ -86,6 +86,11 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// The canonical path used to select the route and all its policy levels.
+    pub(crate) fn route_path(&self) -> &str {
+        self.resolution.as_ref().map_or(self.url.pathname.as_str(), |loc| loc.path.as_str())
+    }
+
     pub fn new(parts: http::request::Parts, url: Url, body: Body, platform: Arc<dyn Platform>) -> Ctx {
         Ctx {
             method: parts.method,
@@ -228,7 +233,15 @@ impl Ctx {
     }
     /// A request header.
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.get(name).and_then(|v| v.to_str().ok())
+        self.headers.get(name).and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
+    }
+    /// A Fetch header, including opaque field bytes supplied by an HTTP/1 client.
+    pub fn header_value(&self, name: &str) -> Option<Value> {
+        let bytes = self.headers.get(name)?.as_bytes();
+        Some(match std::str::from_utf8(bytes) {
+            Ok(text) => Value::str(text),
+            Err(_) => Value::str(bytes.iter().copied().map(char::from).collect::<String>()),
+        })
     }
     /// A query string value.
     pub fn query(&self, name: &str) -> Option<String> {
@@ -236,14 +249,29 @@ impl Ctx {
     }
     /// A cookie from the request.
     pub fn cookie(&self, name: &str) -> Option<String> {
-        // HTTP/2 may split the header in several lines: they read as one.
-        let lines: Vec<&str> =
-            self.headers.get_all(http::header::COOKIE).iter().filter_map(|v| v.to_str().ok()).collect();
-        crate::http_rules::read_cookie(Some(&lines.join("; ")), name)
+        // The latest pending change shadows the request, including a deletion.
+        if let Ok(headers) = self.out_headers.lock() {
+            let mut pending = None;
+            for line in headers.get_all(http::header::SET_COOKIE) {
+                let Ok(line) = line.to_str() else { continue };
+                let mut parts = line.split(';');
+                if let Some(value) = crate::http_rules::read_cookie(parts.next(), name) {
+                    pending = Some((!parts.any(|p| p.trim().eq_ignore_ascii_case("max-age=0"))).then_some(value));
+                }
+            }
+            if let Some(value) = pending {
+                return value;
+            }
+        }
+        // A raw UTF-8 cookie must not suppress the rest of the line, or a later HTTP/2 line.
+        self.headers
+            .get_all(http::header::COOKIE)
+            .iter()
+            .find_map(|v| crate::http_rules::read_cookie(Some(&String::from_utf8_lossy(v.as_bytes())), name))
     }
     /// Sets a response header (cookies are appended).
     pub fn set_header(&self, name: &str, value: &str) {
-        let (Ok(k), Ok(v)) = (HeaderName::try_from(name), HeaderValue::from_str(value)) else { return };
+        let (Ok(k), Some(v)) = (HeaderName::try_from(name), crate::response::header_value(name, value)) else { return };
         if let Ok(mut h) = self.out_headers.lock() {
             if k == http::header::SET_COOKIE {
                 h.append(k, v);
@@ -255,12 +283,18 @@ impl Ctx {
     /// `ctx.cookies.set(name, value, options)`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless `options`
     /// (`maxAge`, `expires` as ms, `path`, `domain`, `secure`, `httpOnly`, `sameSite`, `partitioned`, `priority`) says otherwise.
     pub fn set_cookie(&self, name: &str, value: &str, options: &Value) {
-        if let Some(line) = crate::session::cookie_line(name, value, options) {
-            self.set_header("set-cookie", &line);
-        }
+        let _ = self.try_set_cookie(name, value, options);
+    }
+    pub fn try_set_cookie(&self, name: &str, value: &str, options: &Value) -> Result<()> {
+        let line = crate::session::cookie_line(name, value, options).ok_or_else(|| crate::other("Invalid cookie"))?;
+        self.set_header("set-cookie", &line);
+        Ok(())
     }
     /// `ctx.cookies.delete(name, { path, domain })`.
     pub fn delete_cookie(&self, name: &str, options: &Value) {
+        let _ = self.try_delete_cookie(name, options);
+    }
+    pub fn try_delete_cookie(&self, name: &str, options: &Value) -> Result<()> {
         let mut o = Object::new();
         for k in ["path", "domain"] {
             let v = options.get(k);
@@ -270,7 +304,7 @@ impl Ctx {
         }
         o.insert("maxAge".to_string(), Value::Number(0.0));
         o.insert("expires".to_string(), Value::Number(0.0));
-        self.set_cookie(name, "", &Value::Object(Arc::new(o)));
+        self.try_set_cookie(name, "", &Value::Object(Arc::new(o)))
     }
 
     fn with_session<T>(&self, f: impl FnOnce(&mut crate::session::State) -> T) -> Result<T> {
@@ -435,6 +469,7 @@ impl Ctx {
             && let Ok(mut index) = index.lock()
         {
             index.seed.clear();
+            index.uncacheable.retain(|key, _| !crate::cache::cached_path(key, path));
             index.tagged.retain(|key, _| !crate::cache::cached_path(key, path));
         }
         if let Some(store) = &self.store {
@@ -464,6 +499,7 @@ impl Ctx {
                     .map(|(k, _)| k.clone())
                     .collect();
                 for k in &keys {
+                    index.uncacheable.shift_remove(k);
                     index.tagged.shift_remove(k);
                 }
                 keys
@@ -660,6 +696,9 @@ impl Ctx {
             return crate::multipart::text_fields(&bytes, &boundary)
                 .ok_or_else(|| crate::error(400, "Invalid multipart form"));
         }
+        if crate::http_rules::media_type(self.header("content-type")) == "multipart/form-data" {
+            return Err(crate::error(400, "Invalid multipart form"));
+        }
         // Not `text()`: a urlencoded body is parsed from its bytes, and keeps a byte-order mark it starts with.
         Ok(crate::url::query_pairs(&String::from_utf8_lossy(&self.bytes().await?)))
     }
@@ -728,3 +767,31 @@ impl Ctx {
 
 /// Deferred work (`ctx.defer`) running at once, in this process.
 static DEFERRED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+mod response_changes {
+    use super::*;
+
+    #[test]
+    fn cookies_and_non_ascii_fields() {
+        let mut request = http::Request::new(());
+        request
+            .headers_mut()
+            .insert("cookie", http::HeaderValue::from_bytes("city=Zürich; id=before".as_bytes()).unwrap());
+        request.headers_mut().insert("x-note", http::HeaderValue::from_bytes(b"caf\xe9").unwrap());
+        let ctx = Ctx::new(
+            request.into_parts().0,
+            Url::new("http", "localhost", "/"),
+            Body::Empty,
+            Arc::new(crate::platform::TestPlatform::default()),
+        );
+        assert_eq!(ctx.header_value("x-note").unwrap().as_str(), Some("café"));
+        assert_eq!(ctx.cookie("id").as_deref(), Some("before"));
+        ctx.set_cookie("id", "new value", &Value::Undefined);
+        assert_eq!(ctx.cookie("id").as_deref(), Some("new value"));
+        ctx.delete_cookie("id", &Value::Undefined);
+        assert_eq!(ctx.cookie("id"), None);
+        assert!(ctx.try_set_cookie("bad name", "x", &Value::Undefined).is_err());
+        assert_eq!(crate::response::redirect("/é", 303).headers()["location"], "/%C3%A9");
+    }
+}

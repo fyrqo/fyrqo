@@ -18,6 +18,7 @@ import { basename, dirname, extname, join } from 'node:path'
 import type { BunPlugin } from 'bun'
 import { IMAGE_MAX_PIXELS } from '#config/defaults-media'
 import type { ImageOptions, ImageSource } from '#spec'
+import { allowedAsset, type PublicAssets } from '../public-assets.ts'
 import { type Codec, type DecodeFormat, type EncodeFormat, jsquash } from './codecs.ts'
 import { EncoderPool, type EncodeTask } from './pool.ts'
 import { probe } from './probe.ts'
@@ -41,7 +42,7 @@ export interface ImagesConfig {
   priority?: 'first' | false
   /** Display width (CSS px) an image needs to be chosen automatically. */
   priorityMinWidth?: number
-  /** How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'` or a URL template. */
+  /** How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, `'cloudflare'` or a URL template. */
   loader?: string
   /** URL patterns a runtime loader may fetch (Vercel `remotePatterns`, Netlify `remote_images`). */
   remote?: string[]
@@ -236,14 +237,18 @@ export class ImagePipeline {
   }
 
   /** `images.public` files by URL path. */
-  publicSources(): Record<string, ImageSource> {
+  publicSources(allowed?: PublicAssets): Record<string, ImageSource> {
     const out: Record<string, ImageSource> = {}
     if (!existsSync(this.publicDir)) return out
     const files = new Set<string>()
     for (const pattern of this.images.public)
       for (const rel of new Bun.Glob(pattern).scanSync({ cwd: this.publicDir }))
         if (IMAGE_FILE.test(rel)) files.add(rel.split('\\').join('/'))
-    for (const rel of [...files].sort()) out[`/${rel}`] = this.source(join(this.publicDir, rel))
+    for (const rel of [...files].sort()) {
+      const file = join(this.publicDir, rel)
+      if (!allowed || allowedAsset(this.publicDir, file, allowed))
+        out[`/${rel}`] = this.source(file)
+    }
     return out
   }
 

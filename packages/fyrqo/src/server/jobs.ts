@@ -4,7 +4,8 @@
  */
 import { readEnv } from '#config'
 import type { Data } from '#data'
-import type { Job, JobContext, Jobs, JobsConfig, JobsHost, jobsHost } from '#jobs'
+import type { Job, Jobs, JobsConfig, JobsHost, jobsHost } from '#jobs'
+import type { Hooks } from './app-types.ts'
 import { waitUntil } from './cache.ts'
 import { platformEnv } from './platform.ts'
 
@@ -29,7 +30,7 @@ export function appJobs(o: {
   hasDb: boolean
   bindings: () => Record<string, unknown> | undefined
   bind: (platform: unknown) => void
-  report: (error: unknown, ctx: JobContext) => void
+  hooks: Hooks | undefined
   dev: boolean
 }): JobsHost | undefined {
   if (!o.jobs) return undefined
@@ -41,7 +42,21 @@ export function appJobs(o: {
     bind: o.bind,
     waitUntil,
     hasDb: o.hasDb,
-    report: o.report,
+    report: (error, ctx) => {
+      const failed = (e: unknown) => console.error('[fyrqo] handleError failed:', e)
+      try {
+        const out = o.hooks?.handleError?.({
+          error,
+          ctx,
+          status: 500,
+          where: 'job',
+          job: ctx.job,
+        })
+        if (out instanceof Promise) out.catch(failed)
+      } catch (e) {
+        failed(e)
+      }
+    },
     dev: o.dev,
   })
 }

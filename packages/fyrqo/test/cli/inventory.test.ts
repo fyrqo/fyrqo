@@ -3,8 +3,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { build } from '../../src/cli/build.ts'
 import { loadConfig } from '../../src/cli/config.ts'
+import { sharedImports } from '../../src/cli/inventory.ts'
 import { headerDifferences, pageScripts, scriptDifferences } from '../../src/server/inventory.ts'
-import type { ScriptInventory, SecurityReportOptions } from '../../src/spec/types.ts'
+import type {
+  ClientManifest,
+  ScriptInventory,
+  SecurityReportOptions,
+} from '../../src/spec/types.ts'
 import { buildApp, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -45,6 +50,71 @@ export default function Pay() {
 
 const read = <T>(file: string): T => JSON.parse(readFileSync(file, 'utf8'))
 
+test('only static dependencies of distinct entry URLs can be shared preload candidates', () => {
+  const direct = new Map([
+    ['/a.js', ['/shared.js', '/a-only.js', '/other-entry.js']],
+    ['/a-only.js', ['/shared.js', '/a.js']],
+    ['/router.js', ['/shared.js', '/other-entry.js', '/large.js']],
+    ['/other-entry.js', ['/large.js']],
+  ])
+  const manifest = {
+    islands: { a: '/a.js', b: '/a.js', c: '/other-entry.js' },
+    router: '/router.js',
+    loader: '',
+  }
+  const sizes = ['a.js', 'router.js', 'shared.js', 'other-entry.js', 'large.js'].map((file) => ({
+    file,
+    bytes: file === 'large.js' ? 11 : 10,
+  }))
+  expect(sharedImports(manifest, direct, sizes, 0)).toBeUndefined()
+  expect(sharedImports(manifest, direct, sizes, 9)).toBeUndefined()
+  expect(sharedImports(manifest, direct, sizes, 10)).toEqual({
+    '/a.js': { '/shared.js': 10 },
+    '/router.js': { '/shared.js': 10 },
+  })
+})
+
+test('production hints cover only shared static imports on this page, with integrity', async () => {
+  const component = (name: string) => `import { use } from '../shared.ts'
+    export function ${name}() {
+      return <button onClick={() => { use(); void import('../lazy.ts') }}>${name}</button>
+    }`
+  const root = create({
+    'fyrqo.config.ts': `import { securityHeaders } from ${JSON.stringify(Bun.resolveSync('../../src/cli/builtin-plugins.ts', import.meta.dir))}
+      export default { assetsPrefix: '/files/', plugins: [securityHeaders({ sri: true })], app: { islands: { sharedPreloadBytes: 65536 } } }`,
+    'src/shared.ts': 'export function use() { console.log("a shared operation") }',
+    'src/lazy.ts': 'console.log("interaction required")',
+    'src/components/First.tsx': component('First'),
+    'src/components/Second.tsx': component('Second'),
+    'src/routes/+page.tsx': `import { First } from '../components/First.tsx'
+      import { Second } from '../components/Second.tsx'
+      export default function Home() { return <><First client:load /><Second client:load /></> }`,
+    'src/routes/other/+page.tsx': `import { First } from '../../components/First.tsx'
+      import { Second } from '../../components/Second.tsx'
+      export default function Other() { return <><First client:load /><Second client:idle /></> }`,
+  })
+  const result = await buildApp(root)
+  const manifest = read<ClientManifest>(join(result.clientDir, '../server/manifest.json'))
+  const app: { handler: (request: Request) => Promise<Response> } = await import(result.serverEntry)
+  const page = (path: string) =>
+    app.handler(new Request(`http://localhost${path}`)).then((r) => r.text())
+  const both = await page('/')
+  const one = await page('/other')
+  const imports = new Set(
+    Object.values(manifest.sharedImports ?? {}).flatMap((files) => Object.keys(files)),
+  )
+  expect(imports.size).toBeGreaterThan(0)
+  for (const url of imports) {
+    expect(url).toStartWith('/files/')
+    expect(readFileSync(join(result.clientDir, url), 'utf8')).not.toContain('interaction required')
+    const integrity = manifest.integrity?.[url]
+    expect(integrity).toStartWith('sha384-')
+    const hint = `<link rel="modulepreload" href="${url}" integrity="${integrity}">`
+    expect(both.split(hint)).toHaveLength(2)
+    expect(one).not.toContain(hint)
+  }
+})
+
 describe('security/scripts.json', () => {
   test('every script each route can run, with its hash and why, and the security headers', async () => {
     const root = create(
@@ -72,6 +142,7 @@ describe('security/scripts.json', () => {
     expect(reasons('/').sort()).toEqual(
       ['app', 'before-paint', 'import-map', 'preference', 'router', 'streaming'].sort(),
     )
+    expect(manifest).not.toHaveProperty('sharedImports')
     expect(reasons('/pay')).toContain('loader')
     expect(reasons('/pay')).toContain('island')
     // The island, the chunks it imports, each with the hash `integrity` checks; on `/pay` only.

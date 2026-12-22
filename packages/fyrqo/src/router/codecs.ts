@@ -27,6 +27,25 @@ export interface RequestCodecs {
   respond(data: unknown): Promise<Response>
 }
 
+type Reporter = (error: unknown, where: 'request' | 'stream') => void
+const reporters = new WeakMap<Request, Reporter>()
+
+/** Keep a transport's failures on the endpoint's own error path, including after headers. */
+export function bindErrors(request: Request, report: Reporter): void {
+  reporters.set(request, report)
+}
+
+/** Report an unexpected failure without disclosing it to the caller. */
+export function reportError(
+  request: Request | undefined,
+  error: unknown,
+  where: 'request' | 'stream',
+): void {
+  const report = request && reporters.get(request)
+  if (report) report(error, where)
+  else console.error('[fyrqo] Transport failed:', error)
+}
+
 const bound = new WeakMap<object, RequestCodecs>()
 
 /** Gives an endpoint's context the app's codecs (the server does, when the app has `codecs`). */

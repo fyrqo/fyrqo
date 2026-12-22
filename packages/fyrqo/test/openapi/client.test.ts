@@ -542,3 +542,22 @@ describe('deprecated operations', () => {
     }
   })
 })
+
+test('Accept survives overrides, bytes stay binary and malformed problem JSON stays an ApiError', async () => {
+  const { fetch, seen } = scripted([
+    new Response(Uint8Array.of(255, 0), {
+      headers: { 'content-type': 'application/octet-stream', Deprecation: 'true' },
+    }),
+    new Response('one\ntwo', { headers: { 'content-type': 'application/x-ndjson' } }),
+    new Response('bad', { status: 502, headers: { 'content-type': 'application/problem+json' } }),
+  ])
+  const api = createClient<{
+    '/bytes': { get: { response: Blob } }
+    '/feed': { get: { response: string } }
+  }>({ fetch })
+  const bytes = await api.get('/bytes', { headers: { accept: 'application/octet-stream' } })
+  expect(new Uint8Array(await bytes.arrayBuffer())).toEqual(Uint8Array.of(255, 0))
+  expect(new Headers(seen[0]?.init.headers).get('accept')).toBe('application/octet-stream')
+  expect(await api.get('/feed')).toBe('one\ntwo')
+  await expect(api.get('/bytes')).rejects.toBeInstanceOf(ApiError)
+})

@@ -12,6 +12,7 @@
 
 import {
   NAV_CSS_TIMEOUT,
+  NAV_FETCH_TIMEOUT,
   NAV_HEADER,
   NAV_PREFETCH_MAX_BYTES,
   NAV_PREFETCH_MAX_ENTRIES,
@@ -37,7 +38,10 @@ interface Config {
   viewTransition?: boolean
   /** Milliseconds before `data-nav` is set, so fast navigations never flash a loader. */
   showAfter?: number
+  fetchTimeout?: number
   prefetchTtl?: number
+  prefetchMaxEntries?: number
+  prefetchMaxBytes?: number
   /** Milliseconds to wait for the next page's new stylesheets before swapping anyway. */
   cssTimeout?: number
   /** Build id: a different one on the next page means new code, so load it fully. */
@@ -58,6 +62,7 @@ interface Loaded {
 
 /** Set by `fyrqo/i18n`: the next page's catalogs load before the swap, the locale changes with it. */
 interface SwapHooks {
+  path?: (pathname: string) => string
   prepare: (next: Document) => Promise<unknown> | undefined
   apply: (next: Document) => void
 }
@@ -78,7 +83,7 @@ const entry = (): HistoryState => history.state ?? {}
 const root = document.documentElement
 const meta = (doc: Document): Config => {
   try {
-    return JSON.parse(doc.querySelector('meta[name="fyrqo-nav"]')?.getAttribute('content') ?? '{}')
+    return JSON.parse(doc.querySelector<HTMLMetaElement>('meta[name="fyrqo-nav"]')?.content ?? '{}')
   } catch {
     return {}
   }
@@ -87,6 +92,8 @@ const parsePage = (html: string) => new DOMParser().parseFromString(trustedHTML(
 const config = meta(document)
 const SHOW_AFTER = config.showAfter ?? NAV_SHOW_AFTER
 const PREFETCH_TTL = config.prefetchTtl ?? NAV_PREFETCH_TTL
+const maxPages = config.prefetchMaxEntries ?? NAV_PREFETCH_MAX_ENTRIES
+const maxBytes = config.prefetchMaxBytes ?? NAV_PREFETCH_MAX_BYTES
 interface Prefetched {
   page: Promise<Loaded>
   /** Bytes its HTML takes once loaded: two a character. */
@@ -100,6 +107,7 @@ interface Prefetched {
 const prefetched = new Map<string, Prefetched>()
 let prefetchedBytes = 0
 let controller: AbortController | null = null
+let pendingPop = false
 const pageUrl = () => new URL(location.href)
 let current = pageUrl()
 /** The index of the entry whose page is on screen: where a refused Back or Forward returns to. */
@@ -119,9 +127,8 @@ const keyOf = (url: URL): string => url.pathname + url.search
  */
 declare const __FYRQO_CSS_SPLIT__: boolean | undefined
 
-const stylesheets = (doc: Document) => [
-  ...doc.head.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]'),
-]
+const headLinks = (doc: Document) =>
+  doc.head.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]')
 
 /** Sheets loading for the next page, and the media each had: off (`not all`) until the swap. */
 let loadingSheets: [HTMLLinkElement, string | null][] = []
@@ -141,7 +148,8 @@ function settleSheets(discard?: boolean): void {
  */
 function loadSheets(next: Document, signal: AbortSignal): Promise<void> {
   // Match mergeHead's keys, including media and integrity, without serializing unrelated scripts.
-  const links = new Map(stylesheets(document).map((link) => [link.outerHTML, link]))
+  const links = new Map<string, HTMLLinkElement>()
+  for (const link of headLinks(document)) links.set(link.outerHTML, link)
   let remaining = 0
   let previous: HTMLLinkElement | undefined
   return new Promise<void>((done) => {
@@ -154,7 +162,7 @@ function loadSheets(next: Document, signal: AbortSignal): Promise<void> {
       settleSheets(true)
       finish()
     }
-    for (const want of stylesheets(next)) {
+    for (const want of headLinks(next)) {
       const kept = links.get(want.outerHTML)
       if (kept) {
         previous = kept
@@ -189,18 +197,14 @@ function setProgress(value: number): void {
 
 let loadingPages: { test: RegExp; html: string }[] = []
 const prefixRegex = (pattern: string): RegExp => {
-  const source = pattern
-    .replace(/\/$/, '')
-    .split('/')
-    .map((seg) =>
-      /^\[\.\.\.\w+\]$/.test(seg)
-        ? '.*'
-        : /^\[\w+\]$/.test(seg)
-          ? '[^/]+'
-          : seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-    )
-    .join('/')
-  return new RegExp(`^${source}(?:/|$)`)
+  let source = '^'
+  for (const seg of pattern.split('/').filter(Boolean)) {
+    if (/^\[\.\.\.\w+\]$/.test(seg)) source += '(?:/.*)?'
+    else if (/^\[\[\w+\]\]$/.test(seg)) source += '(?:/[^/]+)?'
+    else if (/^\[\w+\]$/.test(seg)) source += '/[^/]+'
+    else source += '/' + seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  }
+  return new RegExp(source + '(?:/|$)')
 }
 if (config.loading) {
   const url = config.loading
@@ -227,13 +231,15 @@ const SLOT = 'fyrqo-loading'
  */
 function showLoading(to: URL): void {
   // Only within the same section: the skeleton is designed for the layout already on screen.
-  const page = loadingPages.find((p) => p.test.test(to.pathname))
-  if (page && !page.test.test(current.pathname)) return
+  const path = swapHooks()?.path ?? ((value: string) => value)
+  const target = path(to.pathname)
+  const page = loadingPages.find((p) => p.test.test(target))
+  if (!page || stashed || !page.test.test(path(current.pathname))) return
   const outlets = document.querySelectorAll('fyrqo-outlet')
   const outlet = outlets[outlets.length - 1]
-  if (!page || !outlet || stashed) return
+  if (!outlet) return
   const skeleton = document.createElement('div')
-  skeleton.setAttribute('slot', SLOT)
+  skeleton.slot = SLOT
   skeleton.style.display = 'contents'
   skeleton.innerHTML = trustedHTML(page.html)
   outlet.append(skeleton)
@@ -293,7 +299,29 @@ const emit = (name: string, detail: unknown): boolean =>
 
 /* ---------------------------------------------------------------- fetch */
 
-async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<Loaded> {
+async function load(url: URL, init: RequestInit, signal: AbortSignal): Promise<Loaded> {
+  // The timeout belongs to the request, even after a click takes a pending prefetch.
+  const idle = config.fetchTimeout ?? NAV_FETCH_TIMEOUT
+  const stop = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const reset = () => {
+    clearTimeout(timer)
+    if (idle > 0) timer = setTimeout(() => stop.abort(), idle)
+  }
+  reset()
+  try {
+    return await receive(url, init, AbortSignal.any([signal, stop.signal]), reset)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function receive(
+  url: URL,
+  init: RequestInit,
+  signal: AbortSignal,
+  reset: () => void,
+): Promise<Loaded> {
   const headers = new Headers(init.headers)
   headers.set(NAV_HEADER, '1')
   headers.set('accept', 'text/html')
@@ -303,17 +331,23 @@ async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<
     signal: signal ?? null,
     credentials: 'same-origin',
   })
+  reset()
   const received = res.headers
   const type = received.get('content-type') ?? ''
   // Exact progress only for uncompressed bodies: otherwise the length is of the compressed bytes.
   const total = received.get('content-encoding') ? 0 : Number(received.get('content-length')) || 0
   let html = ''
-  if (type.includes('text/html') && res.body) {
+  if (
+    type.includes('text/html') &&
+    !/^attachment/i.test(received.get('content-disposition') ?? '') &&
+    res.body
+  ) {
     // Read as it arrives: exact progress, and streamed pages show up as soon as they're complete.
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
+      reset()
       html += value
       if (total) setProgress(Math.max(shared.progress.value, 0.2 + (0.75 * html.length) / total))
     }
@@ -323,21 +357,21 @@ async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<
 }
 
 /** Lets go of a prefetched page. Unless a navigation `took` it, its request stops too: nothing waits for it. */
-function drop(key: string, took?: boolean): Promise<Loaded> | undefined {
+function drop(key: string, took?: AbortSignal): Promise<Loaded> | undefined {
   const hit = prefetched.get(key)
   if (!hit) return
   prefetched.delete(key)
   prefetchedBytes -= hit.size
   clearTimeout(hit.timer)
   if (!took) hit.stop.abort()
+  else took.addEventListener('abort', () => hit.stop.abort(), { once: true })
   return hit.page
 }
 
 /** Keeps what is held within its limits: the oldest pages go first. */
 function trim(): void {
   for (const key of prefetched.keys()) {
-    if (prefetched.size <= NAV_PREFETCH_MAX_ENTRIES && prefetchedBytes <= NAV_PREFETCH_MAX_BYTES)
-      break
+    if (prefetched.size <= maxPages && prefetchedBytes <= maxBytes) break
     drop(key)
   }
 }
@@ -360,7 +394,6 @@ function prefetch(url: URL): void {
     if (prefetched.get(key) !== hit) return
     if (!p || p.noStore) drop(key)
     else {
-      if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) preloadSheets(p.html)
       prefetchedBytes += hit.size = p.html.length * 2
       trim()
     }
@@ -369,24 +402,23 @@ function prefetch(url: URL): void {
   trim()
 }
 
-/** Fetches ahead the stylesheets a prefetched page has and this one does not (`css.split`). */
-function preloadSheets(html: string): void {
-  const end = html.indexOf('</head>')
-  if (end < 0) return
-  const head = parsePage(html.slice(0, end))
-  const present = new Set(
-    [...document.head.querySelectorAll('link')].map((link) => attr(link, 'href')),
-  )
-  for (const sheet of stylesheets(head)) {
-    if (present.has(attr(sheet, 'href'))) continue
-    const link = document.importNode(sheet, true)
-    link.rel = 'preload'
-    link.as = 'style'
-    document.head.append(link)
+/* ---------------------------------------------------------------- render */
+
+/** Only a nonce authorized by the fetched document's own script policy may be rebound. */
+function carryNonce(next: Document, headers: Headers): void {
+  const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce
+  const csp = headers.get('content-security-policy')
+  if (!nonce || !csp) return
+  const rules = csp.split(';').map((s) => s.trim().split(/\s+/))
+  const scripts = ['script-src-elem', 'script-src', 'default-src']
+    .map((k) => rules.find(([name]) => name === k))
+    .find(Boolean)
+  if (!scripts) return
+  for (const script of next.querySelectorAll<HTMLScriptElement>('script[nonce]')) {
+    const own = script.nonce || script.getAttribute('nonce')
+    if (own && scripts.includes(`'nonce-${own}'`)) script.setAttribute('nonce', nonce)
   }
 }
-
-/* ---------------------------------------------------------------- render */
 
 function swap(next: Document): void {
   // A streamed page arrives whole here: put each finished region in place of its fallback.
@@ -436,8 +468,7 @@ const find = (selector: string): HTMLElement | null => document.querySelector<HT
 /** Moves the focus to `target`, and the page with it unless `preventScroll`. */
 function placeFocus(target: HTMLElement | null, preventScroll: boolean): void {
   if (!target) return
-  if (!target.hasAttribute('tabindex') && !target.matches('a, button, input, select, textarea'))
-    target.setAttribute('tabindex', '-1')
+  if (!target.matches('[tabindex],a,button,input,select,textarea')) target.tabIndex = -1
   target.focus({ preventScroll })
 }
 
@@ -478,7 +509,12 @@ function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): vo
     return
   }
   if (keep) return
-  const id = decodeURIComponent(to.hash.slice(1))
+  let id = to.hash.slice(1)
+  try {
+    id = decodeURIComponent(id)
+  } catch {
+    /* A literal percent sign is legal in an id. */
+  }
   const anchor = id ? document.getElementById(id) : null
   if (anchor) anchor.scrollIntoView({ behavior: 'instant' })
   else jump(0, 0)
@@ -544,6 +580,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
   const ctl = new AbortController()
   const { signal } = ctl
   controller = ctl
+  pendingPop = !!options.pop
   start(options.form ? 'submitting' : 'loading', to)
   emit('navigate-start', nav)
   try {
@@ -570,16 +607,35 @@ async function go(href: string, options: GoOptions): Promise<void> {
     if (!options.form) skeleton = setTimeout(() => showLoading(to), SHOW_AFTER)
     const page = options.form
       ? load(to, options.form, signal)
-      : (drop(keyOf(to), true) ?? load(to, {}, signal))
+      : (drop(keyOf(to), signal) ?? load(to, {}, signal))
     const loaded = await page
     if (signal.aborted) return
-    const next = loaded.type.includes('text/html') ? parsePage(loaded.html) : null
-    if (options.form && !next) {
+    const final = new URL(loaded.url)
+    if (!final.hash) final.hash = to.hash
+    const out = loaded.res.headers.get('location')
+    if (
+      options.form &&
+      loaded.res.status === 204 &&
+      loaded.res.headers.get(NAV_HEADER) === 'redirect' &&
+      out
+    ) {
+      const target = new URL(out, final)
+      if (!/^https?:$/.test(target.protocol)) throw Error('Unsupported redirect protocol')
+      finish()
+      location.assign(target.href)
+      return
+    }
+    const keep = loaded.res.headers.get('content-disposition') ?? ''
+    const attachment = /^attachment/i.test(keep)
+    const next =
+      !attachment && loaded.type.includes('text/html') && final.origin === location.origin
+        ? parsePage(loaded.html)
+        : null
+    if (!next && (options.form || attachment || loaded.res.status === 204)) {
       // A form answered with something that is not a page (JSON, a file). Asking the browser to load its URL
       // would be a second request, and a GET where the form had posted: show the answer that is here, as the
       // browser would have. One it is told to keep is downloaded, and the visitor stays on the page; so they do
       // when there is nothing to show (204).
-      const keep = loaded.res.headers.get('content-disposition') ?? ''
       // Only what cannot run a script is opened from the copy held here (JSON, text, a PDF, a picture). Anything
       // else (SVG, XML) would run as a page of the app without the headers its response came with: downloaded.
       const show = /^(text\/(plain|csv)|application\/(pdf|\S*json)|image\/(?!svg))/i.test(
@@ -587,8 +643,12 @@ async function go(href: string, options: GoOptions): Promise<void> {
       )
       if (loaded.res.status !== 204) {
         const file = URL.createObjectURL(await loaded.res.blob())
-        if (signal.aborted) return
-        if (show && !/^attachment/i.test(keep)) {
+        if (signal.aborted) {
+          URL.revokeObjectURL(file)
+          return
+        }
+        if (show && !attachment) {
+          finish()
           location.assign(file)
           return
         }
@@ -604,17 +664,17 @@ async function go(href: string, options: GoOptions): Promise<void> {
     }
     if (!next || meta(next).build !== config.build) {
       // Not a page, or a new deploy: let the browser load it.
-      location.assign(loaded.url)
+      finish()
+      location.assign(final.href)
       return
     }
+    carryNonce(next, loaded.res.headers)
     // Nothing changes on screen until what the new page needs is here (a locale's catalogs, its stylesheets).
     // (Written twice so that without `css.split` it is the one call it always was.)
     await (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__
       ? Promise.all([swapHooks()?.prepare(next), loadSheets(next, signal)])
       : swapHooks()?.prepare(next))
     if (signal.aborted) return
-    const final = new URL(loaded.url)
-    if (!final.hash) final.hash = to.hash
     // Overlays belong to the page being left, and so do their history entries: this page gets its own, on top
     // of the entry of the page it was chosen on.
     await leaveLayers(options.pop)
@@ -670,14 +730,20 @@ async function go(href: string, options: GoOptions): Promise<void> {
     finish()
     // Where it ended: after a redirect that is not where it was asked to go.
     const done = { ...nav, to: final }
-    for (const fn of [...shared.after]) fn(done)
+    for (const fn of [...shared.after]) {
+      try {
+        fn(done)
+      } catch (error) {
+        emit('navigate-error', { ...done, error })
+      }
+    }
     emit('navigate-end', { ...done, status: loaded.res.status })
   } catch (error) {
     if (signal.aborted) return
     if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) settleSheets(true)
     shared.error.value = error
     finish()
-    if (emit('navigate-error', { ...nav, error })) location.assign(to.href)
+    if (emit('navigate-error', { ...nav, error }) && !options.form) location.assign(to.href)
   } finally {
     if (controller === ctl) controller = null
   }
@@ -687,18 +753,19 @@ shared.go = go
 
 /* ---------------------------------------------------------------- events */
 
-function linkTarget(e: Event | Element): URL | null {
+function linkTarget(e: Event | Element, ahead = false): URL | null {
+  const skip = ahead ? '[data-reload],[data-no-prefetch]' : '[data-reload]'
   // Composed clicks originate inside the shadow root. A host can still opt out.
   let a: HTMLAnchorElement | undefined
   for (const node of e instanceof Element ? [e] : e.composedPath()) {
     if (!(node instanceof Element)) continue
-    if (node.hasAttribute('data-reload')) return null
+    if (e instanceof Element ? node.closest(skip) : node.matches(skip)) return null
     if (!a && node instanceof HTMLAnchorElement && node.hasAttribute('href')) a = node
   }
   if (!a || a.hasAttribute('download')) return null
   if (a.target && a.target !== '_self') return null
   const url = new URL(a.href, location.href)
-  if (url.origin !== location.origin) return null
+  if (url.origin !== location.origin || (ahead && keyOf(url) === keyOf(current))) return null
   // Files (images, PDFs, feeds) load natively.
   if (/\.\w+$/.test(url.pathname) && !/\.html?$/.test(url.pathname)) return null
   return url
@@ -716,7 +783,7 @@ window.addEventListener('click', (e) => {
     return
   const url = linkTarget(e)
   if (!url) return
-  if (keyOf(url) === keyOf(current) && url.hash) {
+  if (keyOf(url) === keyOf(pageUrl()) && url.href.includes('#')) {
     // Same page, new #hash: the browser scrolls; just record it. Chosen in an overlay, the place gets its entry
     // once the overlay's is left: on top of it, Back from the place would be the page with a menu's entry and
     // no menu.
@@ -727,7 +794,7 @@ window.addEventListener('click', (e) => {
     return
   }
   e.preventDefault()
-  void go(url.href, { type: 'link' })
+  void go(url.href, { type: 'link', replace: url.href === location.href })
 })
 
 /** Forms whose submission is on its way. */
@@ -805,7 +872,13 @@ window.addEventListener('popstate', (e) => {
   const closed = closeLayers(state)
   const url = pageUrl()
   const same = keyOf(url) === keyOf(current)
-  if (same) current = url
+  if (same) {
+    current = url
+    if (pendingPop && controller) {
+      controller.abort()
+      finish()
+    }
+  }
   if (closed || same) {
     // Another entry of the page on screen (an overlay's, a #hash, the way back from a refused step, or the
     // router's own step out of an overlay's entry).
@@ -889,34 +962,27 @@ addEventListener('pageshow', (e) => {
 
 const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
   ?.saveData
-if (config.prefetch !== 'none' && !saveData) {
+if (maxPages && maxBytes && config.prefetch !== 'none' && !saveData) {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const intent = (e: Event, delay: number): void => {
-    const url = linkTarget(e)
-    if (
-      !url ||
-      keyOf(url) === keyOf(current) ||
-      (e.target as Element).closest('[data-no-prefetch]')
-    )
-      return
+  const intent = (e: Event): void => {
     clearTimeout(timer)
-    timer = setTimeout(() => prefetch(url), delay)
+    const url = linkTarget(e, true)
+    if (url) timer = setTimeout(() => prefetch(url), e.type === 'pointerover' ? 60 : 0)
   }
-  document.addEventListener('pointerover', (e) => intent(e, 60), { passive: true })
-  document.addEventListener('touchstart', (e) => intent(e, 0), { passive: true })
-  document.addEventListener('focusin', (e) => intent(e, 0))
+  for (const event of ['pointerover', 'touchstart', 'focusin'])
+    document.addEventListener(event, intent, { passive: true })
   if (config.prefetch === 'viewport' && 'IntersectionObserver' in window) {
     const seen = new WeakSet<Element>()
     const io = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue
         io.unobserve(entry.target)
-        const url = entry.target.closest('[data-reload]') ? null : linkTarget(entry.target)
-        if (url && keyOf(url) !== keyOf(current)) prefetch(url)
+        const url = linkTarget(entry.target, true)
+        if (url) prefetch(url)
       }
     })
     const watch = (): void => {
-      for (const a of document.querySelectorAll('a[href]:not([data-no-prefetch])'))
+      for (const a of document.querySelectorAll('a[href]'))
         if (!seen.has(a)) {
           seen.add(a)
           io.observe(a)

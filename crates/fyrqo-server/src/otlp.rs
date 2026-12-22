@@ -79,7 +79,7 @@ pub struct Exporter {
     /// Spans dropped because the collector could not keep up (the queue is bounded).
     pub dropped: AtomicU64,
     failing: AtomicBool,
-    sending: tokio::sync::Mutex<()>,
+    sending: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Exporter {
@@ -102,7 +102,7 @@ impl Exporter {
             queue: Mutex::new(VecDeque::new()),
             dropped: AtomicU64::new(0),
             failing: AtomicBool::new(false),
-            sending: tokio::sync::Mutex::new(()),
+            sending: std::sync::Arc::default(),
         })
     }
 
@@ -200,7 +200,10 @@ impl Exporter {
     }
 
     async fn post(&self, path: &str, body: &Value) {
-        let result = self.send(path, body.to_string()).await;
+        let timeout = std::time::Duration::from_millis(fyrqo::defaults::OTLP_SEND_TIMEOUT);
+        let result = tokio::time::timeout(timeout, self.send(path, body.to_string()))
+            .await
+            .unwrap_or_else(|_| Err("collector timed out".to_string()));
         match result {
             Ok(()) => self.failing.store(false, Ordering::SeqCst),
             Err(e) => {
@@ -220,7 +223,7 @@ impl Exporter {
         let (mut sender, conn) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
             .await
             .map_err(|err| err.to_string())?;
-        tokio::spawn(conn);
+
         let host = if e.port == 80 { e.host.clone() } else { format!("{}:{}", e.host, e.port) };
         let mut req = http::Request::post(format!("{}{path}", e.prefix))
             .header(http::header::HOST, host)
@@ -229,29 +232,59 @@ impl Exporter {
             req = req.header(k.as_str(), v.as_str());
         }
         let req = req.body(Full::new(bytes::Bytes::from(body))).map_err(|err| err.to_string())?;
-        let res = sender.send_request(req).await.map_err(|err| err.to_string())?;
-        let status = res.status();
-        // The body is read so the collector's answer is complete.
-        let _ = res.into_body().collect().await;
-        if status.is_success() { Ok(()) } else { Err(status.to_string()) }
+        // Keep the connection owned by this future. A timeout cancels both halves.
+        let exchange = async {
+            let res = sender.send_request(req).await.map_err(|err| err.to_string())?;
+            let status = res.status();
+            let mut body = res.into_body();
+            while let Some(chunk) = body.frame().await {
+                chunk.map_err(|err| err.to_string())?;
+            }
+            if status.is_success() { Ok(()) } else { Err(status.to_string()) }
+        };
+        tokio::pin!(exchange);
+        tokio::select! {
+            result = &mut exchange => result,
+            _ = conn => exchange.await,
+        }
     }
 
     /// Sends what is queued and, given `metrics`, the metrics. One send at a time: a flush waits for the one before.
     pub async fn flush(&self, metrics: Option<(Snapshot, usize, u128)>) {
         let _one = self.sending.lock().await;
-        loop {
+        self.send_queued().await;
+        if let Some((s, inflight, start)) = metrics {
+            self.post("/v1/metrics", &self.metrics_body(&s, inflight, start)).await;
+        }
+    }
+
+    pub(crate) fn try_send(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        self.sending.clone().try_lock_owned().ok()
+    }
+
+    pub(crate) async fn send_queued(&self) {
+        // A busy producer never extends a single flush indefinitely.
+        let mut left = self.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
+        while left > 0 {
             let batch: Vec<ServerSpan> = {
                 let mut q = self.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let n = q.len().min(self.batch);
+                let n = q.len().min(self.batch).min(left);
                 q.drain(..n).collect()
             };
             if batch.is_empty() {
                 break;
             }
+            left -= batch.len();
             self.post("/v1/traces", &self.traces_body(&batch)).await;
-        }
-        if let Some((s, inflight, start)) = metrics {
-            self.post("/v1/metrics", &self.metrics_body(&s, inflight, start)).await;
+            if self.failing.load(Ordering::SeqCst) {
+                let mut queue = self.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let skip = (batch.len() + queue.len()).saturating_sub(self.bound);
+                self.dropped.fetch_add(skip as u64, Ordering::Relaxed);
+                for span in batch.into_iter().skip(skip).rev() {
+                    queue.push_front(span);
+                }
+                break;
+            }
         }
     }
 }

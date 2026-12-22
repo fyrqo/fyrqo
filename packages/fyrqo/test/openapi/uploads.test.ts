@@ -60,7 +60,7 @@ test('file checks compare media types without parameters and preserve the declar
     manifest: { loader: '', islands: {} },
   })
   for (const type of ['text/plain', 'TEXT/PLAIN; charset=utf-8', 'text/plainx; charset=utf-8']) {
-    const body = head.replace('IMAGE/PNG', type) + 'ok\r\n--b--\r\n'
+    const body = `${head.replace('IMAGE/PNG', type)}ok\r\n--b--\r\n`
     const r = await handle(new Request('https://test/', { method: 'POST', headers, body }))
     if (type.startsWith('text/plainx')) expect(r.status).toBe(400)
     else expect(await r.json()).toEqual({ type: type.toLowerCase() })
@@ -114,4 +114,12 @@ test('an oversized upload cancels upstream without reading the next body chunk',
   expect(result.error).toEqual({ path: '/body/photo', message: 'At most 4 bytes' })
   expect(reads).toBe(2)
   expect(cancelled).toBe(true)
+})
+
+test('literal filename backslashes and carriage returns survive multipart decoding', async () => {
+  const text = '\r'.repeat(16)
+  const data = bytes(
+    `${head.replace('a;b', 'a\\b') + text}\r\n--b\r\nContent-Disposition: form-data; name="n"\r\n\r\n5\r\n--b--\r\n`,
+  )
+  expect(await (await send(data, headers)).json()).toMatchObject({ name: 'a\\b', text })
 })

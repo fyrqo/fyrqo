@@ -42,6 +42,20 @@ same tags. A page with no reachable tags needs no loader. An unused registration
 warning. Dynamic strings, remote HTML and markup created inside a prebuilt dependency cannot be
 inferred reliably. Import the registration in the island that creates such content.
 
+For a route with conditional markup, keep the registration if an island can create the tag
+after startup. Comments in JSX and unrelated route boundaries do not activate the loader.
+If an island statically imports the registered module, directly or through a shared file,
+the build names the affected route, tag and importing file. Use one registration strategy
+per tag on that route. For a small control needed immediately, compare the static import
+with the loader and its separate requests on a cold page.
+
+Run `bunx fyrqo build --report files`. In `.fyrqo/loading.json` (or the selected service's
+work folder), `elements[pattern]` lists the tags, activation modes, module URL and any
+duplicate owner. `bootstrapBrotli` counts the registration entry and its static imports.
+`dynamicBrotli` counts other chunks reachable through it once each. That second figure is
+an upper bound. Triggering one control may only load a subset. These totals overlap the
+regular script report and can include shared dependencies. Do not add them to page totals.
+
 The default `visible` waits for the first matching element near the viewport. It uses
 `app.islands.visibleMargin` and loads immediately when IntersectionObserver is unavailable.
 Choose `idle` to use the island idle timeout and fallback, or `load` for controls needed on

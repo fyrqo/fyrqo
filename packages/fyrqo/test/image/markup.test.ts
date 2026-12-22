@@ -116,6 +116,12 @@ describe('imageMarkup', () => {
 })
 
 test('loaderUrl', () => {
+  expect(loaderUrl('cloudflare', '/a b,c.jpg', 640, 75)).toBe(
+    '/cdn-cgi/image/width=640,quality=75,format=auto/a%20b%2Cc.jpg',
+  )
+  expect(loaderUrl('cloudflare', 'https://images.example.org/a%20b?one=1&two=2', 640, 75)).toBe(
+    '/cdn-cgi/image/width=640,quality=75,format=auto/https://images.example.org/a%20b?one=1&two=2',
+  )
   expect(loaderUrl('netlify', '/a b.jpg', 640, 75)).toBe(
     '/.netlify/images?url=%2Fa%20b.jpg&w=640&q=75',
   )

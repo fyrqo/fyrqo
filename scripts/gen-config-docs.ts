@@ -34,7 +34,7 @@ function rows<K extends DefaultClass['kind']>(
   return out
 }
 
-/** The three tables of defaults that are not config options. */
+/** The tables of defaults that are not config options. */
 export function defaultsTables(): string {
   return [
     '### Set where they are used',
@@ -52,14 +52,6 @@ export function defaultsTables(): string {
     '| Default | Value | Why it is fixed |',
     '| --- | --- | --- |',
     ...rows('fixed', (c) => c.why),
-    '',
-    '### Not changeable yet',
-    '',
-    'These should be options and will be (RFC 0020). The list only gets shorter.',
-    '',
-    '| Default | Value | Planned option |',
-    '| --- | --- | --- |',
-    ...rows('planned', (c) => c.as),
   ].join('\n')
 }
 

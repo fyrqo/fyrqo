@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { importPath } from '#router/scan'
 
@@ -15,6 +15,11 @@ const MIME: Record<string, string> = {
   '.webp': 'image/webp',
   '.avif': 'image/avif',
   '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.cur': 'image/x-icon',
+  '.bmp': 'image/bmp',
+  '.apng': 'image/apng',
+  '.eot': 'application/vnd.ms-fontobject',
 }
 
 /** One `@import` at the top of a sheet: what it names and its conditions (`layer(x) supports(y) screen`). */
@@ -23,7 +28,8 @@ const IMPORT =
 const ORDER = /@layer(?=\s)[^;{}]+;/iy
 
 /** Quoted strings and comments, skipped or dropped as one piece wherever the text is scanned. */
-const STRING_OR_COMMENT = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\/\*[\s\S]*?\*\//y
+const STRING_OR_COMMENT = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\/\*[\s\S]*?\*\//y
+const REMOTE = /^(?:[a-z][\w+.-]*:|\/\/)/i
 
 /** The bundled stylesheet and every file it was made of (a dev server watches them). */
 export interface CssBundle {
@@ -32,8 +38,8 @@ export interface CssBundle {
 }
 
 /**
- * The stylesheets `entries` name, as one: each `@import` replaced by the sheet it names (once, where it is first
- * imported), in its layer, `@supports` and media conditions; each `url()` asset as a data URL; comments and spare
+ * The stylesheets `entries` name, as one: each `@import` replaced by the sheet it names (once per set of enclosing
+ * conditions), in its layer, `@supports` and media conditions; each `url()` asset as a data URL; comments and spare
  * whitespace dropped when `minify`. Nothing is rewritten for older browsers: the CSS is served as written, so nesting,
  * `light-dark()`, `:is()` and the rest reach the browsers Fyrqo supports (Baseline Widely available) unchanged.
  * Lowering a sheet for older browsers can nearly double its size.
@@ -45,9 +51,17 @@ export function bundleCss(
   already: Iterable<string> = [],
 ): CssBundle {
   const skip = new Set(already)
-  const seen = new Set(skip)
-  const css = entries.map((file) => inline(resolve(file), seen)).join('\n')
-  return { css: minify ? minifyCss(css) : css, inputs: [...seen].filter((f) => !skip.has(f)) }
+  const state: Sheets = {
+    skip,
+    inputs: new Set(),
+    emitted: new Set(),
+    active: new Set(),
+    header: [],
+    headerEnd: 0,
+  }
+  const body = entries.map((file) => inline(resolve(file), state, [])).join('\n')
+  const css = state.headerEnd ? [...state.header.slice(0, state.headerEnd), body].join('\n') : body
+  return { css: minify ? minifyCss(css) : css, inputs: [...state.inputs] }
 }
 
 /**
@@ -95,7 +109,7 @@ export async function transpileCss(
  * header once before descending into imports so a child cannot reset the parent's regex cursor.
  */
 export function cssHeader(text: string) {
-  const rules: (string | { spec: string; conditions: string })[] = []
+  const rules: (string | { spec: string; conditions: string; raw: string })[] = []
   let at = skipBlank(text, 0)
   if (text.startsWith('@charset', at)) at = skipBlank(text, text.indexOf(';', at) + 1)
   for (;;) {
@@ -110,24 +124,74 @@ export function cssHeader(text: string) {
     const m = IMPORT.exec(text)
     if (!m) break
     const [, , quoted, , url, bare, conditions = ''] = m
-    // Preserve an unquoted remote URL verbatim. Only local URLs go through the resolver.
-    if (bare && /^(?:[a-z][\w+.-]*:|\/\/)/i.test(bare)) break
-    rules.push({ spec: quoted ?? url ?? bare ?? '', conditions: conditions.trim() })
+    rules.push({ spec: quoted ?? url ?? bare ?? '', conditions: conditions.trim(), raw: m[0] })
     at = skipBlank(text, IMPORT.lastIndex)
   }
   return { rules, body: text.slice(at) }
 }
 
-function inline(file: string, seen: Set<string>): string {
-  if (seen.has(file)) return ''
-  seen.add(file)
-  const dir = dirname(file)
+interface Sheets {
+  skip: Set<string>
+  inputs: Set<string>
+  active: Set<string>
+  emitted: Set<string>
+  header: string[]
+  headerEnd: number
+}
+
+// Imports have to precede ordinary rules, even if the import was inside a second entry.
+// Declare layer names in their original order before the last remote import.
+function remoteImport(raw: string, spec: string, conditions: string, parents: string[]) {
+  if (!parents.length) return raw
+  const all = [...parents, conditions].map(splitConditions)
+  const layers = all.flatMap(({ layer }) => (layer === undefined ? [] : [layer]))
+  const supports = all.flatMap(({ supports }) => (supports ? [`(${supports})`] : []))
+  const media = all.map(({ media }) => media).filter(Boolean)
+  if (layers.includes('') || media.length > 1)
+    throw new Error(
+      `Move ${spec} to a top-level @import to preserve its anonymous layer or nested media queries.`,
+    )
+  const parts = [
+    layers.length && `layer(${layers.join('.')})`,
+    supports.length && `supports(${supports.join(' and ')})`,
+    ...media,
+  ]
+  return `@import ${JSON.stringify(spec)} ${parts.filter(Boolean).join(' ')};`
+}
+
+function inline(file: string, state: Sheets, parents: string[]): string {
+  if (state.skip.has(file) || state.active.has(file)) return ''
+  const key = JSON.stringify([file, ...parents])
+  if (state.emitted.has(key)) return ''
+  state.emitted.add(key)
+  state.inputs.add(file)
+  state.active.add(file)
   const { rules, body } = cssHeader(readFileSync(file, 'utf8'))
+  const prefix = parents
+    .map((c) => splitConditions(c).layer)
+    .filter(Boolean)
+    .join('.')
   let out = ''
-  for (const rule of rules)
-    out +=
-      typeof rule === 'string' ? rule : wrap(inline(locate(rule.spec, file), seen), rule.conditions)
-  return out + withAssets(body, dir, seen)
+  for (const rule of rules) {
+    if (typeof rule === 'string') {
+      state.header.push(prefix ? rule.replace(/(@layer\s+|,\s*)/g, `$1${prefix}.`) : rule)
+      out += rule
+    } else if (REMOTE.test(rule.spec)) {
+      state.header.push(remoteImport(rule.raw, rule.spec, rule.conditions, parents))
+      state.headerEnd = state.header.length
+    } else {
+      const { layer } = splitConditions(rule.conditions)
+      if (layer) state.header.push(`@layer ${prefix ? prefix + '.' : ''}${layer};`)
+      const child = inline(
+        locate(rule.spec, file),
+        state,
+        rule.conditions ? [...parents, rule.conditions] : parents,
+      )
+      out += wrap(child, rule.conditions)
+    }
+  }
+  state.active.delete(file)
+  return out + withAssets(body, dirname(file), state.inputs)
 }
 
 /** Past whitespace and comments. */
@@ -142,13 +206,18 @@ function skipBlank(text: string, at: number): number {
 
 /** The file an import names: a path beside the importing sheet, or a package's export. */
 function locate(spec: string, from: string): string {
-  if (spec.startsWith('.') || isAbsolute(spec)) return resolve(dirname(from), spec)
+  const local = resolve(dirname(from), spec)
+  if (
+    spec.startsWith('.') ||
+    isAbsolute(spec) ||
+    statSync(local, { throwIfNoEntry: false })?.isFile()
+  )
+    return local
   return Bun.resolveSync(spec, dirname(from))
 }
 
 /** A sheet inside its import's conditions: `layer` or `layer(name)`, then `supports(…)`, then a media query list. */
-function wrap(css: string, conditions: string): string {
-  if (!css || !conditions) return css
+function splitConditions(conditions: string) {
   let rest = conditions
   let layer: string | undefined
   const named = /^layer(?:\(\s*([^)]*?)\s*\))?(?=\s|$)/.exec(rest)
@@ -167,6 +236,12 @@ function wrap(css: string, conditions: string): string {
     supports = rest.slice('supports('.length, i).trim()
     rest = rest.slice(i + 1).trim()
   }
+  return { layer, supports, media: rest }
+}
+
+function wrap(css: string, conditions: string): string {
+  if (!css || !conditions) return css
+  const { layer, supports, media: rest } = splitConditions(conditions)
   let out = css
   if (layer !== undefined) out = `@layer${layer ? ` ${layer}` : ''} {\n${out}\n}`
   if (supports !== undefined) out = `@supports (${supports}) {\n${out}\n}`
@@ -174,18 +249,50 @@ function wrap(css: string, conditions: string): string {
   return out
 }
 
-/** Each local `url()` in a sheet as a data URL of the file it names, beside that sheet. */
+function asset(ref: string, original: string, dir: string, inputs: Set<string>) {
+  const path = ref.split(/[?#]/)[0] ?? ref
+  if (!path || path.startsWith('/') || REMOTE.test(path)) return original
+  const mime = MIME[extname(path).toLowerCase()]
+  if (!mime) {
+    console.warn(
+      `[fyrqo] Unsupported CSS asset ${path}. Use an absolute public URL or a supported image or font format.`,
+    )
+    return original
+  }
+  const file = resolve(dir, path)
+  inputs.add(file)
+  const fragment = ref.includes('#') ? ref.slice(ref.indexOf('#')) : ''
+  const encoded = readFileSync(file).toString('base64')
+  return `url(data:${mime};base64,${encoded}${fragment})`
+}
+
+/** Resolve actual URL tokens and image-set candidates without touching strings in rules or comments. */
 function withAssets(css: string, dir: string, inputs: Set<string>): string {
-  return css.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (match, _q, ref: string) => {
-    const path = ref.split(/[?#]/)[0] ?? ref
-    if (/^(?:data:|[a-z][a-z0-9+.-]*:|\/|#)/i.test(path)) return match
-    const mime = MIME[extname(path).toLowerCase()]
-    if (!mime) return match
-    const file = resolve(dir, path)
-    inputs.add(file)
-    const bytes = readFileSync(file)
-    return `url(data:${mime};base64,${bytes.toString('base64')})`
-  })
+  const tokens =
+    /\/\*[\s\S]*?\*\/|url\(\s*(?:"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)'|([^'"\s)]*))\s*\)|(?:-webkit-)?image-set\(|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[()]/gi
+  let depth = 0
+  const sets: number[] = []
+  return css.replace(
+    tokens,
+    (
+      token: string,
+      double: string | undefined,
+      single: string | undefined,
+      bare: string | undefined,
+    ) => {
+      const ref = double ?? single ?? bare
+      if (ref !== undefined) return asset(ref, token, dir, inputs)
+      if (token.startsWith('/*')) return token
+      if (token.endsWith('(')) {
+        depth++
+        if (token.length > 1) sets.push(depth)
+      } else if (token === ')') {
+        if (sets.at(-1) === depth) sets.pop()
+        depth--
+      } else if (sets.at(-1) === depth) return asset(token.slice(1, -1), token, dir, inputs)
+      return token
+    },
+  )
 }
 
 /**
@@ -195,7 +302,7 @@ function withAssets(css: string, dir: string, inputs: Set<string>): string {
 export function minifyCss(css: string): string {
   // Keep long runs (especially base64) as slices. Inspecting the end of a growing
   // concatenated string repeatedly flattens it, copying earlier font data for every rule.
-  const spans = /\\[^\r\n]|[^"'\s\\;}/]+|\/(?!\*)|\s+|[\s\S]/y
+  const spans = /url\(\s*[^"')\s][^)]*\)|\\[^\r\n]|[^"'\s\\;}/u]+|\/(?!\*)|\s+|[\s\S]/iy
   const out: string[] = []
   let i = 0
   while (i < css.length) {
@@ -203,8 +310,12 @@ export function minifyCss(css: string): string {
     const piece = STRING_OR_COMMENT.exec(css)?.[0] ?? spans.exec(css)?.[0]
     if (!piece) break
     i += piece.length
-    if (piece.startsWith('/*')) continue
     const last = out.at(-1)
+    if (piece.startsWith('/*')) {
+      // Discard comments between tokens only when doing so cannot merge them.
+      if (/[\w%.-]/.test(last?.at(-1) ?? '') && /[\w.(%-]/.test(css.charAt(i))) out.push('/**/')
+      continue
+    }
     if (/^\s/.test(piece)) {
       const prev = last?.at(-1)
       const next = css.charAt(i)

@@ -33,7 +33,7 @@ export default defineConfig({
 | `ts` | You want any npm package on the server, or the widest choice of hosts |
 | `rust` | You want lower latency and memory, one binary to ship, an offline desktop/mobile app, or a Rust codebase to grow into |
 
-Switching later is one flag, because of **portable TS** (on by default): `fyrqo dev` checks your server code against what the Rust build can translate, as you type, and shows anything that wouldn't in the error overlay. Set `portable: false` for a TS-only app; `--runtime rust` then lists the files that block it. See [Rust backend](/docs/rust-backend).
+On the TypeScript runtime, `dev` and `build` allow TypeScript and npm packages by default. Set `portable: true` to validate server code during development before switching to Rust. Rust builds always check compatibility. Explicit `portable: false` prevents switching to Rust. See [Rust backend](/docs/rust-backend).
 
 ## Hosts
 

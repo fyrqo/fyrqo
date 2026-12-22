@@ -47,12 +47,6 @@ export function runOnce(
   return retry(ctx, `${routeId}:${visitor}`, setting, run)
 }
 
-/** `ctx` without its nonce. */
-export function withoutNonce(ctx: RequestContext): RequestContext {
-  const { nonce: _nonce, ...rest } = ctx
-  return rest
-}
-
 /** The trace id the server gave the request (`server.telemetry`), if any. */
 export function traceIdOf(platform: unknown): string | undefined {
   const id = field(field(platform, 'trace'), 'traceId')
@@ -139,7 +133,10 @@ export function requestObservers(app: App) {
   ): void => {
     // A stream cut short by its client: not the app's error (a request's is answered in `fromThrown`).
     if (where === 'stream' && clientGone(error, ctx.request)) return
-    console.error(`[fyrqo] ${label} (request ${ctx.requestId}):`, error)
+    console.error(
+      `[fyrqo] ${label} (request ${ctx.requestId}):`,
+      !app.options?.dev && error instanceof Error ? (error.stack ?? error.message) : error,
+    )
     const hook = app.hooks?.handleError
     if (!hook) return
     const failed = (e: unknown) => console.error('[fyrqo] handleError failed:', e)

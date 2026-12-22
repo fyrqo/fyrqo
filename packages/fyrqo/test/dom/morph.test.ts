@@ -523,3 +523,20 @@ describe('inline module scripts (RFC 0017)', () => {
     }
   })
 })
+
+test('measures a shared custom-element scroller once per navigation', () => {
+  const count = 80
+  const body = live('<section>' + '<x-row>one</x-row>'.repeat(count) + '</section>')
+  const next = parse('<section>' + '<x-row>two</x-row>'.repeat(count) + '</section>')
+  const box = body.firstElementChild
+  let reads = 0
+  if (box)
+    Object.defineProperty(box, 'scrollTop', {
+      get() {
+        reads++
+        return 0
+      },
+    })
+  morph(body, next)
+  expect(reads).toBe(1)
+})

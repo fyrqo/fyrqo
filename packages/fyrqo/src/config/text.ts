@@ -80,3 +80,8 @@ export function scriptJson(value: unknown): string {
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )
 }
+
+/** These booleans are words in HTML rather than presence-only attributes. */
+export function booleanText(name: string): boolean {
+  return /^aria-|^(?:draggable|spellcheck|contenteditable|writingsuggestions)$/i.test(name)
+}

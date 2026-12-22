@@ -33,12 +33,16 @@ import { type CreateOptions, checkCreate } from './create-options.ts'
 import { type Definitions, elementDefinitions } from './elements.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
 import { freshModule } from './fresh.ts'
+
+export { fileTranslationStore } from './i18n/file-store.ts'
+
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
 import { type DataConfig, resolveData } from './native-data.ts'
 import type { OgOptions } from './og.ts'
 import { CONFIG_FILE, checkOutDir } from './out-dir.ts'
 import { checkPlugins } from './plugins.ts'
+import { type PublicAssets, type PublicAssetsConfig, publicAssets } from './public-assets.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
 import {
   type Deployment,
@@ -75,6 +79,8 @@ export interface AdapterContext {
   workDir?: string
   /** ES module exporting `handler: (Request, platform?) => Promise<Response>` and `routes`. */
   serverEntry: string
+  /** Fixed pages without actions or endpoints, before static output is removed from consideration. */
+  pagePaths?: readonly string[]
   /** URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). */
   prerendered: string[]
   /** Response header rules (`security`, with the CSP hashes, and `headers`): for a `_headers` file or the like. */
@@ -199,6 +205,19 @@ export interface Budgets {
 
 /** How `fyrqo build` writes the stylesheets (the dev server always writes one, unminified). */
 export interface CssOptions {
+  /** Local font aliases with measured percentages. Refer to the aliases from your font stack. */
+  fontFallbacks?:
+    | false
+    | Record<
+        string,
+        {
+          local: string
+          sizeAdjust?: number
+          ascentOverride?: number
+          descentOverride?: number
+          lineGapOverride?: number
+        }
+      >
   /**
    * `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per
    * route (RFC 0009). `'layout'` also reuses ordered layout styles across pages with different CSS (RFC 0033).
@@ -297,8 +316,9 @@ export interface FyrqoConfig {
     inputs?: readonly string[]
   }
   /**
-   * Keep server-side TS translatable to Rust, so \`--runtime rust\` always builds. Default
-   * \`true\`. \`false\` allows npm packages and all of TS on the server (TS runtime only).
+   * Check that server code translates to Rust. Enabled automatically for the Rust runtime.
+   * On the TypeScript runtime, set \`true\` to check compatibility during dev and build.
+   * Explicit \`false\` restricts the app to the TypeScript runtime.
    */
   portable?: boolean
   /** OpenAPI document and API reference page. Both off unless enabled. */
@@ -400,6 +420,8 @@ export interface FyrqoConfig {
   hooksFile?: string
   outDir?: string
   publicDir?: string
+  /** Select files under publicDir for this app, including its images.public sources. */
+  publicAssets?: PublicAssetsConfig
   /**
    * URL prefix of the files the build writes: island code, CSS, fonts and images from CSS, encoded images (`img/`)
    * and catalog chunks (`i18n/`). Also their folder in the client output. Starts and ends with `/`. Default
@@ -515,6 +537,10 @@ export interface I18nConfig {
   aliases?: Record<string, string>
   /** Trusted host country to configured locale. Applies only with country in detect. */
   countries?: Record<string, string>
+  /** Unprefixed paths eligible for detection under prefix-except-source. Defaults to the root only. */
+  neutralPaths?: string[]
+  /** Save a successful country match in the locale cookie on a document visit. */
+  persistCountry?: boolean
   /** Allow approximate matches across writing systems. */
   crossScript?: boolean
   /** First matching neutral path rule. Link and indexing rules do not change generation. */
@@ -522,8 +548,19 @@ export interface I18nConfig {
   /** Generate optional static-host worker source in the work directory. */
   edge?: boolean
   cookie?: { name?: string; maxAge?: number } | false
-  /** Build-time declarations only. A provider runs exclusively during an explicit CLI drafting job. */
+  /** Enable a loopback-only catalog editor on the development server. */
+  editor?: boolean
+  /** Preview an expanded pseudo-translation in this existing locale during development. */
+  pseudo?: string
+  /** Drafting is explicit. A production build never calls a provider. */
   ai?: {
+    /** Draft missing messages after successful development builds. */
+    dev?: boolean
+    requestsPerMinute?: number
+    requestsPerHour?: number
+    requestsPerDay?: number
+    tokensPerMinute?: number
+    tokensPerDay?: number
     /** Only messages in these source globs can leave the project. */
     include: readonly string[]
     provider?:
@@ -580,6 +617,7 @@ export interface I18nConfig {
     }[]
   }[]
   scripts?: string[]
+  /** Collect route segments and publish translated links with prefix or domain routing. */
   translatePaths?: boolean
   switch?: 'swap' | 'reload'
   /** Absolute origin for alternate, canonical and sitemap URLs. */
@@ -606,10 +644,15 @@ export interface ResolvedI18n {
   metadata: NonNullable<I18nConfig['metadata']>
   aliases: Record<string, string>
   countries: Record<string, string>
+  neutralPaths?: string[]
+  persistCountry: boolean
   crossScript: boolean
+  translatePaths: boolean
   pages: NonNullable<I18nConfig['pages']>
   edge: boolean
   cookie: { name: string; maxAge: number } | false
+  editor?: boolean
+  pseudo?: string
   ai?: NonNullable<I18nConfig['ai']>
   authored: string[]
   from: Record<string, string>
@@ -695,6 +738,14 @@ function checkLocaleOptions(i: I18nConfig) {
     if (!/^[a-z]{2}$/i.test(country)) invalid('country keys need two letters')
     known(code)
   }
+  for (const path of i.neutralPaths ?? [])
+    if (!path.startsWith('/') || path.includes('//') || /[?#\\]/.test(path))
+      invalid('neutralPaths needs root-relative paths without a query or fragment')
+  if (i.persistCountry && i.cookie) {
+    const { maxAge } = i.cookie
+    if (maxAge !== undefined && (!Number.isSafeInteger(maxAge) || maxAge < 0))
+      invalid('invalid locale cookie maxAge')
+  }
   for (const [path, page] of Object.entries(i.pages ?? {})) {
     if (!path.startsWith('/') || path.includes('?') || path.includes('#'))
       invalid('pages match neutral paths beginning with /')
@@ -734,10 +785,17 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
   if (!i.locales.includes(i.source)) fail(`locales must include the source ("${i.source}").`)
   if (new Set(i.locales).size !== i.locales.length) fail('locales are listed twice.')
   checkLocaleOptions(i)
-  if (i.translatePaths) fail('translatePaths is not available yet (RFC 0007, phase 4).')
+  if (i.pseudo !== undefined && (!i.locales.includes(i.pseudo) || i.pseudo === i.source))
+    fail('pseudo needs a configured target locale distinct from the source')
+  if (i.ai?.dev && (!i.ai.provider || !i.ai.include?.length))
+    fail('ai.dev needs a provider and a non-empty ai.include allowlist')
   const routing = i.routing ?? d.I18N_ROUTING
+  if (i.translatePaths && (routing === 'query' || routing === 'none'))
+    fail('translatePaths needs prefix, prefix-except-source or domain routing.')
   if (i.edge && !routing.startsWith('prefix'))
     fail('edge requires prefix or prefix-except-source routing.')
+  if (i.neutralPaths && routing !== 'prefix-except-source')
+    fail('neutralPaths requires prefix-except-source routing.')
   const domains = i.domains ?? {}
   if (routing === 'domain')
     for (const l of i.locales)
@@ -762,6 +820,8 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
     queryParam: i.queryParam ?? d.I18N_QUERY_PARAM,
     unlocalized: i.unlocalized ?? [],
     detect: i.detect ?? (d.I18N_DETECT as ResolvedI18n['detect']),
+    ...(i.neutralPaths ? { neutralPaths: i.neutralPaths } : {}),
+    persistCountry: i.persistCountry ?? d.I18N_PERSIST_COUNTRY,
     metadata: i.metadata ?? {},
     aliases: Object.fromEntries(
       Object.entries(i.aliases ?? {}).map(([key, v]) => [key.toLowerCase(), v]),
@@ -770,10 +830,13 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
       Object.entries(i.countries ?? {}).map(([key, v]) => [key.toUpperCase(), v]),
     ),
     crossScript: i.crossScript ?? d.I18N_CROSS_SCRIPT,
+    translatePaths: i.translatePaths ?? d.I18N_TRANSLATE_PATHS,
     pages: i.pages ?? {},
     edge: i.edge ?? d.I18N_EDGE,
     cookie,
     ...(i.ai ? { ai: i.ai } : {}),
+    ...(i.pseudo ? { pseudo: i.pseudo } : {}),
+    ...(i.editor ? { editor: true } : {}),
     authored: i.authored ?? [],
     from: i.from ?? {},
     sourceByPath: i.sourceByPath ?? {},
@@ -853,6 +916,8 @@ export interface ResolvedConfig {
   hooksFile: string
   outDir: string
   publicDir: string
+  /** Match a slash-separated path relative to publicDir. */
+  publicAssets?: PublicAssets
   /** URL prefix of the build's files, with both slashes (`/_fyrqo/`). */
   assetsPrefix: string
   /** Fyrqo's work folder (absolute). */
@@ -1345,10 +1410,10 @@ function appChecks(config: FyrqoConfig, file: string): void {
 }
 
 /** `fyrqo.config.ts` in `root` as written, checked against the options; `{}` without one. */
-async function readConfigFile(root: string): Promise<FyrqoConfig> {
+async function readConfigFile(root: string, prepare: typeof freshModule): Promise<FyrqoConfig> {
   const file = join(root, CONFIG_FILE)
   if (!existsSync(file)) return {}
-  const mod = (await import(freshModule(file))) as { default?: FyrqoConfig }
+  const mod = (await import(prepare(file))) as { default?: FyrqoConfig }
   const config = mod.default ?? {}
   if (config.backend && 'mode' in config.backend)
     throw new Error(
@@ -1377,8 +1442,9 @@ export async function loadConfig(
   stage: Stage = 'production',
   overrides: ConfigOverrides & { trace?: (source: string, settings: object) => void } = {},
   service?: string,
+  prepare = freshModule,
 ): Promise<ResolvedConfig> {
-  const written = await readConfigFile(root)
+  const written = await readConfigFile(root, prepare)
   const names = serviceNames(root, written.services)
   if (written.defaultService !== undefined && !names.includes(written.defaultService))
     throw new Error(
@@ -1400,7 +1466,7 @@ export async function loadConfig(
       root,
       written,
       resolved,
-      resolved.entry ? await readServiceFile(resolved.entry) : {},
+      resolved.entry ? await readServiceFile(resolved.entry, prepare) : {},
       overrides.trace,
     )
     appChecks(own, `services.${service}`)
@@ -1430,6 +1496,11 @@ function resolveApp(config: FyrqoConfig) {
 /** Catch unusable settings before the browser constructs its shared observer. */
 function checkLoading(config: FyrqoConfig): void {
   const islands = config.app?.islands
+  if (
+    islands?.sharedPreloadBytes !== undefined &&
+    !Number.isSafeInteger(islands.sharedPreloadBytes)
+  )
+    throw new Error('[fyrqo] app.islands.sharedPreloadBytes needs a safe whole number of bytes.')
   if (islands?.visibleMargin !== undefined) {
     const parts = islands.visibleMargin.trim().split(/\s+/)
     if (
@@ -1544,7 +1615,7 @@ async function resolveConfig(
     typescript: config.typescript ?? {},
     ...(config.create ? { create: config.create } : {}),
     ...(written.types ? { types: written.types } : {}),
-    portable: config.portable ?? d.PORTABLE,
+    portable: config.portable ?? (runtime === 'rust' || d.PORTABLE),
     deps: { map: config.deps?.map ?? {} },
     api,
     clients: resolveClients(root, config.clients),
@@ -1587,12 +1658,14 @@ async function resolveConfig(
     hooksFile: inSrc(srcDir, 'hooksFile', config.hooksFile ?? d.HOOKS_FILE),
     outDir: join(root, config.outDir ?? d.OUT_DIR),
     publicDir: join(root, config.publicDir ?? d.PUBLIC_DIR),
+    ...(config.publicAssets ? { publicAssets: publicAssets(config.publicAssets) } : {}),
     assetsPrefix,
     workDir,
     inlineCssLimit: config.inlineCssLimit ?? d.INLINE_CSS_LIMIT,
     cssAssetInlineLimit: config.cssAssetInlineLimit ?? d.CSS_ASSET_INLINE_LIMIT,
     fontPreloads: config.fontPreloads ?? d.FONT_PRELOADS,
     css: {
+      fontFallbacks: config.css?.fontFallbacks ?? d.CSS_FONT_FALLBACKS,
       split: config.css?.split ?? d.CSS_SPLIT,
       shared:
         config.css?.shared ?? (config.css?.split === 'layout' ? d.CSS_LAYOUT_SHARED : d.CSS_SHARED),

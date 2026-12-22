@@ -33,11 +33,11 @@
 | --- | --- |
 | **0 KB JS by default** | Pages render to HTML on the server. A page with no interactive components ships no JavaScript. |
 | **Islands, inferred** | Components that use `signal()` or event handlers are detected by the compiler and become islands automatically. No directives are needed. |
-| **Tiny when you do need JS** | The budget for the client runtime (signals + DOM bindings) is **3.97 KB brotli**. The island loader is under **1 KB**, inlined only on pages that use it. |
-| **Global state, persisted** | `defineStore()` gives every island the same store: one instance per page in the browser and one per request on the server. Persistence is opt-in: choose the storage (local, session, IndexedDB, memory or your own), which fields, versioned migrations, cross-tab sync, and wait for cookie consent if you need to. About 5.3 KB. |
+| **Tiny when you do need JS** | The budget for the full signals and DOM runtime is **4.6 KB brotli**. The default island loader is under **1.03 KB** and is inlined only on pages that use it. |
+| **Global state, persisted** | `defineStore()` gives every island the same store: one instance per page in the browser and one per request on the server. Persistence is opt-in: choose the storage (local, session, IndexedDB, memory or your own), which fields, versioned migrations, cross-tab sync, and wait for cookie consent if you need to. About 5.6 KB. |
 | **No hydration tax** | Islands load when visible, when idle or on first interaction. Clicks made before an island is live are captured and replayed. |
 | **Compiled, fine-grained** | TSX compiles to template cloning plus direct signal→DOM bindings. There is no virtual DOM and no re-rendering of components. |
-| **Instant navigation, zero JS** | Speculation Rules prerender the next page on hover, and cross-document View Transitions animate it. Or opt into client navigation (6 KB): no reloads, `+loading` states, a navigation state for your own animations, enhanced forms and a native back button. |
+| **Instant navigation, zero JS** | Speculation Rules prerender the next page on hover, and cross-document View Transitions animate it. Or opt into client navigation (7 KB): no reloads, `+loading` states, a navigation state for your own animations, enhanced forms and a native back button. |
 | **Every rendering mode** | SSR, streaming (`<Suspense>`, `defer`, async components), prerender at build, ISR with `revalidatePath`, client-only pages and static sites, chosen per page. |
 | **Errors, contained** | Nested `+error` / `+404` pages render inside your layouts with the right status; `ErrorBoundary` for parts of a page; a dev error overlay. |
 | **Safe and correct HTTP** | Server code never reaches client bundles. Middleware in `src/hooks.ts`, ETag / 304, correct `HEAD`, security headers, same-origin form actions. |
@@ -166,7 +166,7 @@ import { slugify } from 'rust:my_server' // a native addon in dev, a direct call
 
 Also built in, on both runtimes: **OpenAPI 3.2** with request validation and RFC 9457 errors, an API reference page and a typed client; **realtime channels** (WebSocket/SSE, RPC, rooms, presence, WebRTC signalling); `ctx.kv` / `ctx.db` (SQLite, Workers KV, D1). **Tauri 2** apps can run the whole Rust backend in-process, offline. See [Runtimes](https://github.com/fyrqo/fyrqo/blob/main/docs/guide/runtimes.md).
 
-[PWA support and app icons](https://github.com/fyrqo/fyrqo/blob/main/docs/guide/pwa.md) are built in.
+[PWA support and app icons](https://github.com/fyrqo/fyrqo/blob/main/docs/guide/pwa.md) are built in. The [roadmap](https://www.fyrqo.com/docs/roadmap) tracks paused targets and tooling.
 
 ## How it compares
 
@@ -178,7 +178,7 @@ These are design differences, not benchmark claims. Reproducible benchmarks will
 | Choosing what's interactive | inferred by the compiler | everything | manual directives | inferred |
 | Hydration | lazy, per island, replays early events | whole page | per island | none (resumes) |
 | Reactivity | compiled fine-grained signals | varies (often VDOM) | depends on UI lib | signals |
-| Navigation | MPA + Speculation Rules, or an opt-in 6 KB client router | client router | MPA | MPA/SPA |
+| Navigation | MPA + Speculation Rules, or an opt-in 7 KB client router | client router | MPA | MPA/SPA |
 | Server contract | Web `Request`/`Response` | varies | varies | varies |
 
 ## Contributing

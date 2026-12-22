@@ -78,8 +78,12 @@ export function resolvePwa(
   const o = pwa === true ? {} : pwa
   const name = o.name ?? defaults.name
   if (!name) throw new Error('pwa: set `name` (or a `name` in package.json)')
-  const startUrl = o.startUrl ?? PWA_START_URL
-  const scope = o.scope ?? PWA_SCOPE
+  const path = o.serviceWorker ?? SERVICE_WORKER_PATH
+  const directory = path.slice(0, path.lastIndexOf('/') + 1)
+  // A worker may control only its directory unless the host explicitly expands its scope.
+  const scope =
+    o.scope ?? (o.serviceWorker && directory && o.offline !== false ? directory : PWA_SCOPE)
+  const startUrl = o.startUrl ?? (o.serviceWorker ? scope : PWA_START_URL)
   const manifest: Record<string, unknown> = {
     id: o.id ?? startUrl,
     name,
@@ -105,7 +109,7 @@ export function resolvePwa(
         : {
             ...(off.fallback ? { fallback: off.fallback } : {}),
             precache: off.precache ?? [startUrl],
-            path: o.serviceWorker ?? SERVICE_WORKER_PATH,
+            path,
             scope,
             cachePrefix: off.cachePrefix ?? SERVICE_WORKER_CACHE,
           },

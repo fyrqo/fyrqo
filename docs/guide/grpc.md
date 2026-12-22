@@ -9,6 +9,11 @@ order: 23
 
 Use `unaryRpc` from `fyrqo/openapi` for one request and one response. Browser clients can use Connect over ordinary HTTP. Native gRPC clients need HTTP/2 all the way to a host that sends trailers. Fyrqo's Node HTTPS server and native Rust HTTP/2 host support that path. Use Connect on hosts that expose only a Fetch response, including browser-facing edge handlers.
 
+Connect JSON clients can omit empty repeated fields, including inside a nested message.
+The binary decoder merges fragments of a singular nested message and skips unknown groups
+within its size, nesting and value limits. An unexpected handler or output failure passes
+through the endpoint’s `handleError` reporting path. The client receives only a wire status.
+
 ## Define the operation
 
 The [contract](/docs/openapi) supplies the POST path, the body and the success schema. Use a fixed path of the form `/package.Service/Method` or `/Service/Method`. The service name and path are case-sensitive. Avoid a deployment URL prefix for standard gRPC clients.

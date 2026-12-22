@@ -6,29 +6,14 @@
 
 import { readCookie } from '#config/http'
 import { escapeMessage, unescapeMessage } from '#config/text'
-import { localePage } from '#i18n/resolve'
+import { localePage, type localeResponse, type resolveLocale, routeSpelling } from '#i18n/resolve'
 import type * as Spec from '#spec'
 import { escapeHtml } from './runtime.ts'
 
 /** What `@fyrqo/i18n/resolve` gives the handler (passed in by the generated server entry). */
 export interface I18nRuntime {
-  resolveLocale(
-    o: Spec.I18nOptions,
-    req: {
-      url: string
-      cookie?: string | null
-      acceptLanguage?: string | null
-      userAgent?: string | null
-      country?: string | null
-    },
-  ): {
-    locale: string
-    path: string
-    redirect?: string
-    status?: number
-    notFound?: boolean
-    vary?: string[]
-  }
+  resolveLocale: typeof resolveLocale
+  localeResponse: typeof localeResponse
   linkOptions(o: Spec.I18nOptions): unknown
   localizeHref(o: never, href: string, target: string, current: string, protocol: string): string
   splitPrefix(o: never, path: string): [string | undefined, string]
@@ -69,7 +54,13 @@ export function seoTags(
   page: { locale: string; path: string; search: string; origin: string | null; protocol: string },
   hasCanonical: boolean,
 ): string {
-  const policy = localePage(o, page.path, page.origin ?? '', page.search, page.protocol)
+  const policy = localePage(
+    o,
+    routeSpelling(o, page.path, page.locale, true),
+    page.origin ?? '',
+    page.search,
+    page.protocol,
+  )
   const alternatives = policy.alternates ? policy.languages : []
   let h = policy.index ? '' : '<meta name="robots" content="noindex">'
   for (const l of alternatives)

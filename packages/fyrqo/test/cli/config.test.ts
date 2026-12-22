@@ -44,6 +44,12 @@ test('defineConfig returns the config as given (it only adds types)', () => {
 })
 
 describe('loadConfig', () => {
+  test('TS can opt into Rust checks, Rust always checks portability', async () => {
+    const app = project('export default {}')
+    expect((await loadConfig(app)).portable).toBe(false)
+    expect((await loadConfig(app, 'production', { runtime: 'rust' })).portable).toBe(true)
+    expect((await loadConfig(project('export default { portable: true }'))).portable).toBe(true)
+  })
   const dirs: string[] = []
   const project = (config: string): string => {
     const dir = mkdtempSync(join(tmpdir(), 'fyrqo-config-'))
@@ -320,6 +326,8 @@ test('every option has a row in the docs table, with a description', async () =>
     'icon.prefix',
     'pwa.offline.cachePrefix',
     'app.navigation.prefetch',
+    'app.navigation.prefetchMaxEntries',
+    'navigation.prefetchMaxBytes',
     'i18n.ai.provider.command',
     'i18n.ai.provider.endpoint',
     'i18n.ai.provider.tokenEnv',
@@ -334,6 +342,9 @@ test('loading settings fail at build time, including invalid observer margins', 
     ["app:{islands:{visibleMargin:'1px 2px 3px 4px 5px'}}", 'visibleMargin'],
     ['app:{islands:{idleTimeout:-1}}', 'idleTimeout'],
     ['app:{islands:{idleFallback:-1}}', 'idleFallback'],
+    ['app:{islands:{sharedPreloadBytes:-1}}', 'sharedPreloadBytes'],
+    ['app:{islands:{sharedPreloadBytes:0.5}}', 'sharedPreloadBytes'],
+    ['app:{islands:{sharedPreloadBytes:1e50}}', 'sharedPreloadBytes'],
     ["app:{islands:{lifecycle:'true'}}", 'lifecycle'],
     ["css:{split:'group'}", 'css.split'],
     ["css:{split:'layout',shared:0}", ''],

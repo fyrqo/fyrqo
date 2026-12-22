@@ -39,6 +39,7 @@ import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
 import { rustPlugins } from './plugins.ts'
 import { prerenderPages } from './prerender.ts'
+import { rustApiFiles } from './rust-api.ts'
 import {
   RUST_USER_WORKER,
   type RustWorkerExports,
@@ -234,6 +235,12 @@ function sourceTransform(
   }
 }
 
+// Cargo releases the target-directory lock before the CLI can copy the resulting binary.
+// Give independent projects and service work directories distinct output names.
+function cargoBinary(config: ResolvedConfig) {
+  return `${config.rust.binary}-${Bun.hash(config.rust.genDir).toString(36)}`
+}
+
 /**
  * Writes the crate to `rust.genDir`; returns its directory. `features`: more of `fyrqo-server`'s, past the ones the
  * config asks for (`test`, for `fyrqo/test`).
@@ -253,6 +260,7 @@ export async function writeRustCrate(
     ? validatorCode(record(JSON.parse(readFileSync(operations, 'utf8'))) ?? {}, 'rust')
     : ''
   const app = await compileRustApp({
+    endpoints: rustApiFiles(config, crates),
     validators,
     idempotencyTtl: config.idempotency?.ttl,
     drivers: config.rustDrivers,
@@ -274,7 +282,7 @@ export async function writeRustCrate(
   writeFileSync(
     join(dir, 'Cargo.toml'),
     cargoToml(
-      config.rust.binary,
+      cargoBinary(config),
       localCrates(config.rust.fyrqo),
       crates,
       [...serverFeatures(config.server, app.code), ...features],
@@ -303,7 +311,11 @@ export async function buildRust(
   if (release) args.push('--release')
   await run(args, cargoEnv(config), 'cargo build')
   const exe = process.platform === 'win32' ? `${binary}.exe` : binary
-  const built = join(targetDir, release ? 'release' : 'debug', exe)
+  const built = join(
+    targetDir,
+    release ? 'release' : 'debug',
+    cargoBinary(config) + (process.platform === 'win32' ? '.exe' : ''),
+  )
   const out = join(config.outDir, 'server', exe)
   mkdirSync(dirname(out), { recursive: true })
   copyFileSync(built, out)
@@ -335,11 +347,13 @@ export async function checkPortable(
   if (!config.portable) return null
   try {
     const bindings = cloudflareBindings(config.workDir)
+    const crates = findCrates(config.root, config.backend.crate)
     await compileRustApp({
       root: config.root,
       srcDir: config.srcDir,
       ...conventions(config),
-      crates: findCrates(config.root, config.backend.crate),
+      crates,
+      endpoints: rustApiFiles(config, crates),
       drivers: config.rustDrivers,
       ...(bindings ? { bindings } : {}),
       ...sourceTransform(config, env, dev),

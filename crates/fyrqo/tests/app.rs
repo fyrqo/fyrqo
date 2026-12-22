@@ -1800,3 +1800,73 @@ fn before_and_after_hooks_run_around_a_route_and_deferred_work_after_the_answer(
         ["before global", "before layout", "after route", "after layout", "after global"]
     );
 }
+
+struct LanguageHost {
+    country: &'static str,
+    allow: bool,
+}
+
+impl Platform for LanguageHost {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: fyrqo::BoxFuture<'static, ()>) {
+        drop(task);
+    }
+    fn now_ms(&self) -> f64 {
+        real_now_ms()
+    }
+    fn sleep(&self, _ms: u64) -> fyrqo::BoxFuture<'static, ()> {
+        Box::pin(futures_util::future::pending())
+    }
+    fn country(&self) -> Option<String> {
+        Some(self.country.to_string())
+    }
+    fn allow_locale_cookie(&self) -> bool {
+        self.allow
+    }
+}
+
+#[test]
+fn locale_country_cookie_on_document_visits_only() {
+    use fyrqo::spec::I18nOptionsDetectItem::{Cookie, Country, Url};
+    let mut options = translated_options();
+    let o = options.i18n.as_mut().unwrap();
+    o.neutral_paths = Some(vec!["/".into(), "/about".into()]);
+    o.persist_country = Some(true);
+    o.detect = vec![Url, Cookie, Country];
+    o.countries = Some([("ES".into(), "es".into()), ("US".into(), "en".into())].into_iter().collect());
+    let a = translated_with(options);
+    let visit = |method: &str, path: &str, country: &'static str, allow: bool, h: &[(&str, &str)]| {
+        send_on(&a, req(method, path, h, ""), Arc::new(LanguageHost { country, allow }))
+    };
+    let (status, h, _) = visit("GET", "/about?ref=test", "ES", true, &[HTML]);
+    assert_eq!(status, 302);
+    assert_eq!(h["location"], "/es/about?ref=test");
+    assert_eq!(h["set-cookie"], "fyrqo-locale=es; Path=/; Max-Age=60; SameSite=Lax");
+    assert_eq!(h["cache-control"], "private, no-store");
+    let (status, h, _) = visit("GET", "/about", "US", true, &[HTML, ("cookie", "fyrqo-locale=unknown")]);
+    assert_eq!(status, 200);
+    assert_eq!(h["set-cookie"], "fyrqo-locale=en; Path=/; Max-Age=60; SameSite=Lax");
+    assert_eq!(h["vary"], "*");
+    let (status, h, _) = visit("GET", "/", "US", true, &[HTML, ("cookie", "fyrqo-locale=es")]);
+    assert_eq!(status, 302);
+    assert_eq!(h["location"], "/es");
+    assert!(!h.contains_key("set-cookie"));
+    for (_, headers, _) in [
+        visit("GET", "/", "ES", true, &[HTML, ("cookie", "fyrqo-locale=en")]),
+        visit("GET", "/es/about", "US", true, &[HTML]),
+        visit("GET", "/", "ES", false, &[HTML]),
+        visit("GET", "/", "ZZ", true, &[HTML, ("cf-ipcountry", "ES")]),
+        visit("GET", "/", "ES", true, &[HTML, ("purpose", "prefetch")]),
+        visit("GET", "/", "ES", true, &[HTML, ("sec-purpose", "prefetch;prerender")]),
+        visit("GET", "/", "ES", true, &[HTML, ("sec-fetch-dest", "empty")]),
+        visit("GET", "/", "ES", true, &[("accept", "text/html;q=0, application/json")]),
+        visit("GET", "/", "ES", true, &[HTML, ("user-agent", "SearchBot")]),
+        visit("HEAD", "/", "ES", true, &[HTML]),
+        visit("GET", "/missing", "US", true, &[HTML]),
+        visit("GET", "/api/where", "ES", true, &[]),
+    ] {
+        assert!(!headers.contains_key("set-cookie"));
+    }
+}

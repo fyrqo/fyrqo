@@ -240,15 +240,27 @@ export async function doctor(
     ? readFileSync(join(root, '.gitignore'), 'utf8')
     : ''
   const envFiles = readdirSync(root).filter(
-    (f) => /^\.env(\..+)?$/.test(f) && !f.endsWith('.example'),
+    (f) => /^\.(?:env|dev\.vars)(\..+)?$/.test(f) && !f.endsWith('.example') && !ignored(f, ignore),
   )
-  if (envFiles.length > 0 && !/^\.env/m.test(ignore))
+  if (envFiles.length > 0)
     out.push({
       level: 'error',
       message: `${envFiles.join(', ')} ${envFiles.length === 1 ? 'is' : 'are'} not in .gitignore: secrets would be committed`,
-      fix: 'add .env* to .gitignore (keep a .env.example without values)',
+      fix: 'add .env* and .dev.vars* to .gitignore (keep a .env.example without values)',
     })
   return out
+}
+
+// Only top-level files are checked. The last matching rule wins, including negations.
+function ignored(name: string, text: string) {
+  let skip = false
+  for (const raw of text.split(/\r?\n/)) {
+    const rule = raw.trimEnd()
+    if (!rule || rule.startsWith('#') || rule.endsWith('/')) continue
+    const pattern = rule.replace(/^!\/?|^\//, '')
+    if (new Bun.Glob(pattern).match(name)) skip = !rule.startsWith('!')
+  }
+  return skip
 }
 
 /** What a bug report needs: versions, runtime, adapter, OS and the features in use. No values of anything secret. */

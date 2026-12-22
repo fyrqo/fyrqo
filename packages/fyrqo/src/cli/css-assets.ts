@@ -2,6 +2,37 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CSS_ASSET_INLINE_LIMIT, FONT_PRELOADS } from '#config/defaults'
 
+import type { CssOptions } from './config.ts'
+
+/** Local fallback faces are shared by every route, and never require a network request. */
+export function fontFallbacks(faces: CssOptions['fontFallbacks']): string {
+  if (!faces) return ''
+  let text = ''
+  for (const [family, face] of Object.entries(faces)) {
+    for (const name of [family, face.local]) {
+      if (typeof name !== 'string' || !name.trim() || /[<>"\\\p{Cc}]/u.test(name))
+        throw new Error('[fyrqo] css.fontFallbacks needs valid family and local font names.')
+    }
+    text += `@font-face{font-family:"${family}";src:local("${face.local}")`
+    for (const key of [
+      'sizeAdjust',
+      'ascentOverride',
+      'descentOverride',
+      'lineGapOverride',
+    ] as const) {
+      const value = face[key]
+      if (value === undefined) continue
+      if (!Number.isFinite(value) || value < 0)
+        throw new Error(
+          `[fyrqo] css.fontFallbacks.${family}.${key} needs a nonnegative percentage.`,
+        )
+      text += `;${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}:${value}%`
+    }
+    text += '}'
+  }
+  return text
+}
+
 const DATA_URL_EXT: Record<string, string> = {
   'font/woff2': 'woff2',
   'font/woff': 'woff',
@@ -13,6 +44,11 @@ const DATA_URL_EXT: Record<string, string> = {
   'image/gif': 'gif',
   'image/webp': 'webp',
   'image/avif': 'avif',
+  'image/svg+xml': 'svg',
+  'image/x-icon': 'ico',
+  'image/bmp': 'bmp',
+  'image/apng': 'apng',
+  'application/vnd.ms-fontobject': 'eot',
 }
 
 /**
@@ -28,8 +64,8 @@ export function extractDataUrls(
   emitted?: Set<string>,
 ): string {
   return css.replace(
-    /url\(\s*(["']?)data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)\1\s*\)/g,
-    (match, _q, mime: string, b64: string) => {
+    /url\(\s*(["']?)data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)(#[^'")\s]*)?\1\s*\)/g,
+    (match, _q, mime: string, b64: string, fragment = '') => {
       const ext = DATA_URL_EXT[mime]
       if (!ext || (b64.length * 3) / 4 < minBytes) return match
       const bytes = Buffer.from(b64, 'base64')
@@ -37,7 +73,7 @@ export function extractDataUrls(
       const file = join(assetDir, name)
       if (!emitted?.has(file)) writeFileSync(file, bytes)
       emitted?.add(file)
-      return `url(${publicPrefix}${name})`
+      return `url(${publicPrefix}${name}${fragment})`
     },
   )
 }

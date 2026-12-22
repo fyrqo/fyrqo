@@ -10,6 +10,10 @@ order: 6
 Two options in `fyrqo.config.ts`: `icon` makes every icon an app needs from one image, and `pwa` makes the app
 installable and able to open offline.
 
+For an offline worker at `/shop/sw.js`, `scope` and `startUrl` default to `/shop/`. Keep the
+starting page inside that scope. If you explicitly choose a wider scope, configure the host
+to send the corresponding `Service-Worker-Allowed` header on the worker script.
+
 ## Install
 
 An SVG icon is drawn with resvg (WebAssembly), a dev dependency of your app, not of Fyrqo. Install it once (or run

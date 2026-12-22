@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import {
   capacityTable,
   compare,
+  comparisonReport,
   failed,
   REPORT,
   roundOrder,
@@ -10,6 +11,52 @@ import {
 } from './bench-compare.ts'
 
 const suite = { fail: 0.15 }
+
+test('CI evidence retains confirmation rounds, exact checkouts, verdicts and only selected public metadata', () => {
+  const data = {
+    suite: 'capacity',
+    candidate: 'a'.repeat(40),
+    baseline: { ref: 'fyrqo@1.0.0', commit: 'b'.repeat(40) },
+    rounds: 1,
+    measured: 2,
+    head: { 'api: ms per request': [3, 2], 'api: load 503': [10, 12] },
+    base: { 'api: ms per request': [1, 1], 'api: load 503': [1, 1] },
+    rustc: 'rustc test',
+  }
+  const ci = {
+    GITHUB_RUN_ID: '123',
+    GITHUB_RUN_ATTEMPT: '2',
+    BENCH_HEAD_SHA: 'c'.repeat(40),
+    BENCH_PR: '41',
+    UNUSED: 'must never appear',
+  }
+  const report = comparisonReport(data, ci)
+  expect(report.passed).toBe(false)
+  expect(report.candidate).toBe(data.candidate)
+  expect(report.baseline).toEqual(data.baseline)
+  expect(report.samples).toEqual({ head: data.head, base: data.base })
+  expect(report.order).toEqual([
+    ['head', 'base'],
+    ['base', 'head'],
+  ])
+  expect(report.rows.map((row) => row.verdict)).toEqual(['fails', 'worse'])
+  expect(report.thresholds).toEqual({ fail: 0.15, report: REPORT, reportOnly: ['api: load 503'] })
+  expect(report.ci).toMatchObject({
+    run: '123',
+    attempt: '2',
+    pullRequest: '41',
+    pullRequestHead: ci.BENCH_HEAD_SHA,
+  })
+  expect(report.tools).toMatchObject({ bun: Bun.version, rustc: data.rustc })
+  expect(report.system.parallelism).toBeGreaterThan(0)
+  expect(JSON.stringify(report)).not.toContain(ci.UNUSED)
+  const local = comparisonReport({ ...data, head: data.base }, {})
+  expect(local.ci).toBeUndefined()
+  expect(local.passed).toBe(true)
+  expect(() => comparisonReport({ ...data, suite: 'constructor' }, {})).toThrow(
+    'Unknown benchmark suite',
+  )
+})
 
 test('a measure is judged by the ratio of its medians over the rounds', () => {
   const rows = compare(

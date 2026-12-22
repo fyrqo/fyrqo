@@ -5,7 +5,7 @@
  * server's snapshot, the saved copy and other tabs' changes, and resources to their results.
  */
 import { trust } from '#config/guards'
-import { isPlainObject, keyOf } from './shape.ts'
+import { isPlainObject, keyOf, putField } from './shape.ts'
 
 /** Options of `reconcile`. */
 export interface ReconcileOptions {
@@ -35,7 +35,7 @@ function merge(old: unknown, next: unknown, key: string): unknown {
   for (const k of keys) {
     const v = Object.hasOwn(old, k) ? merge(old[k], next[k], key) : next[k]
     if (!Object.hasOwn(old, k) || !Object.is(v, old[k])) same = false
-    out[k] = v
+    putField(out, k, v)
   }
   return same ? old : out
 }

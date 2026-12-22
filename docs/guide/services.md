@@ -42,6 +42,36 @@ An inline app inherits the root source directory. Its catalogs default to a subd
 named for the app under the shared catalog directory. Set `i18n.dir` on an app to choose
 a path explicitly. Use `fyrqo i18n status --service web` to inspect just that app.
 
+## Public assets
+
+Use `publicAssets` when apps share a public directory. Route filters select pages and
+endpoints independently of these files.
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  publicAssets: { exclude: ['**/*.psd'] },
+  services: {
+    web: { publicAssets: { include: ['shared/**', 'previews/**', 'favicon.ico'] } },
+    admin: { publicAssets: { include: ['shared/**', 'dashboard/**'] } },
+    api: { publicAssets: { include: [] } },
+  },
+})
+```
+
+Use Bun globs relative to `publicDir` with forward slashes. A leading slash is optional.
+Omitting `include` selects every file. An empty list selects none. An exclusion wins over
+a matching inclusion. A service replaces each list it supplies and inherits the others.
+Use `inherit: { publicAssets: false }` to start that service without the root filters.
+
+The same selection applies to dev file requests, `images.public` discovery and the production
+copy. Use regular files for filtered assets. An included symlink fails a filtered build.
+Imports, plugin output and generated files have their own build steps. Keep secrets outside
+the public directory.
+
+Run `fyrqo build web --report files` and inspect `publicAssets` in
+`.fyrqo/services/web/loading.json` for the sorted paths, byte sizes and inclusion decisions.
+This local report includes the names of excluded files. Keep it out of the deployment.
+
 ## Selecting apps
 
 ```sh

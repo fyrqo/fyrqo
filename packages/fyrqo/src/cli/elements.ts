@@ -1,9 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import type { BunPlugin } from 'bun'
+import { join, relative, resolve } from 'node:path'
+import type { BuildMetafile, BunPlugin } from 'bun'
+import { parseSync, Visitor } from 'oxc-parser'
 import * as d from '#config/defaults'
+import { scriptJson } from '#config/text'
+import type { RouteFile } from '#router/scan'
 import type { ResolvedConfig } from './config.ts'
-import type { CssSources } from './css-split.ts'
+import { reach, routeFiles } from './inventory.ts'
+import type { LoadingReport } from './loading-report.ts'
 
 type Source = string | (() => Promise<unknown>)
 type When = 'visible' | 'idle' | 'load'
@@ -26,11 +30,14 @@ export function elementDefinitions(input: Record<string, Input> = {}): Definitio
       typeof load === 'function'
         ? /^\(\s*\)\s*=>\s*import\(\s*(['"])([^'"\\]+)\1\s*\)$/.exec(String(load))?.[2]
         : load
-    if (!from || /[\s\0]|^(?:\/|[a-z]+:)/i.test(from))
+    if (typeof from !== 'string' || !/^(?!\/)[a-zA-Z0-9@#_./+-]+$/.test(from))
       throw new Error(
         `elements.${tag}: use a package or relative module path, or () => import('package/feature')`,
       )
-    definitions[tag] = { from, when: (typeof entry === 'object' && entry.when) || d.ELEMENT_WHEN }
+    const when = (typeof entry === 'object' && entry.when) || d.ELEMENT_WHEN
+    if (when !== 'visible' && when !== 'idle' && when !== 'load')
+      throw new Error(`elements.${tag}: invalid loading strategy`)
+    definitions[tag] = { from, when }
   }
   return definitions
 }
@@ -39,12 +46,14 @@ export function elementDefinitions(input: Record<string, Input> = {}): Definitio
 export function elementEntries(
   config: ResolvedConfig,
   graph: Map<string, string[]>,
-  sources: CssSources,
+  routes: readonly RouteFile[],
   islands: Map<string, string>,
 ) {
   const entries = config.elements ?? {}
   const modules = new Map<string, string>()
-  if (!Object.keys(entries).length || !sources.routes.length) return
+  if (!Object.keys(entries).length || !routes.length) return
+  const registrations = new Map<string, { tags: string[]; clients: string[] }>()
+  const browser = new Set(islands.values())
   const local = new Map<string, string[]>()
   const used = new Set<string>()
   const timing = config.app.islands
@@ -54,28 +63,28 @@ export function elementEntries(
     timing?.idleFallback ?? d.ISLAND_IDLE_FALLBACK,
   ]
   const library = Bun.resolveSync('#dom/elements', import.meta.dir)
-  for (const route of sources.routes) {
-    const files = new Set([...route.files, ...sources.everywhere])
+  for (const route of routes) {
+    if (!route.page) continue
+    const files = reach(routeFiles(route), graph)
     const tags = new Set<string>()
+    const clients: string[] = []
     for (const file of files) {
-      for (const next of graph.get(file) ?? []) files.add(next)
+      if (browser.has(file)) clients.push(file)
       let names = local.get(file)
       if (!names) {
-        names = []
-        if (/\.[cm]?[jt]sx?$/.test(file) && !file.includes('/node_modules/') && existsSync(file)) {
-          const text = readFileSync(file, 'utf8')
-          for (const [, tag] of text.matchAll(/<([a-z][\w.]*-[\w.-]+)(?=[\s/>])/g))
-            if (tag && entries[tag]) names.push(tag)
-        }
+        names = literalTags(file, entries)
         local.set(file, names)
       }
       for (const name of names) tags.add(name)
     }
     if (!tags.size) continue
-    const rows = [...tags].sort().map((tag) => {
+    const ordered = [...tags].sort()
+    registrations.set(route.pattern, { tags: ordered, clients })
+    const rows = ordered.map((tag) => {
       const item = entries[tag]
+      if (!item) throw new Error(`Missing definition for ${tag}`)
       used.add(tag)
-      return `${JSON.stringify(tag)}:[()=>import(${JSON.stringify(item?.from)}),${JSON.stringify(item?.when)}]`
+      return `${scriptJson(tag)}:[()=>import(${scriptJson(item.from)}),${scriptJson(item.when)}]`
     })
     const code = `import {watchElements} from ${JSON.stringify(library)}
 export const __fh = start => start()
@@ -102,5 +111,71 @@ export const __fi_Elements = () => watchElements({${rows.join(',')}},${args.map(
       })
     },
   }
-  return plugin
+  return {
+    plugin,
+    analyze(meta: BuildMetafile, urls: Record<string, string>, report?: LoadingReport) {
+      const staticImports = new Map<string, string[]>()
+      const owners = new Map<string, string[]>()
+      const targets = new Map<string, Map<string, string>>()
+      for (const [path, input] of Object.entries(meta.inputs)) {
+        const file = resolve(path)
+        if (modules.has(file)) {
+          const imports = new Map<string, string>()
+          for (const item of input.imports)
+            if (item.original && item.entryPoint)
+              imports.set(item.original, resolve(item.entryPoint))
+          targets.set(file, imports)
+        } else {
+          const imports = input.imports
+            .filter((i) => !i.external && i.kind !== 'dynamic-import')
+            .map((i) => resolve(i.path))
+          staticImports.set(file, imports)
+          for (const target of imports) {
+            const list = owners.get(target) ?? []
+            list.push(file)
+            owners.set(target, list)
+          }
+        }
+      }
+      for (const [pattern, { tags, clients }] of registrations) {
+        const id = `:elements:${pattern}`
+        const url = urls[id]
+        const from = targets.get(islands.get(id) ?? '')
+        if (!url) continue
+        const eager = reach(clients, staticImports)
+        const selected = tags.flatMap((tag) => {
+          const item = entries[tag]
+          if (!item) return []
+          const target = from?.get(item.from)
+          const also =
+            target && eager.has(target)
+              ? owners.get(target)?.find((file) => eager.has(file))
+              : undefined
+          const owner = also && relative(config.root, also).split('\\').join('/')
+          if (owner)
+            console.warn(
+              `[fyrqo] elements: ${pattern} registers <${tag}> and ${owner} statically imports the same module. Choose one owner.`,
+            )
+          return [{ tag, when: item.when, ...(owner ? { owner } : {}) }]
+        })
+        report?.elements.set(pattern, { url, tags: selected })
+      }
+    },
+  }
+}
+
+/** Pre-filter files before parsing. JSX in callbacks counts, examples in comments do not. */
+function literalTags(file: string, entries: Definitions): string[] {
+  if (!/\.[cm]?[jt]sx?$/.test(file) || file.includes('/node_modules/') || !existsSync(file))
+    return []
+  const text = readFileSync(file, 'utf8')
+  if (!/<[a-z][\w.]*-/.test(text)) return []
+  const found = new Set<string>()
+  const visitor = new Visitor({
+    JSXOpeningElement({ name }) {
+      if (name.type === 'JSXIdentifier' && entries[name.name]) found.add(name.name)
+    },
+  })
+  visitor.visit(parseSync(file, text).program)
+  return [...found]
 }

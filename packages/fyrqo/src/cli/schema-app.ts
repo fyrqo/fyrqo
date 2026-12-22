@@ -147,7 +147,22 @@ export const navigation: Spec = {
         },
         viewTransition: bool('Animate page swaps.', d.NAV_VIEW_TRANSITION),
         showAfter: num('Milliseconds before `<html data-nav>` is set.', d.NAV_SHOW_AFTER),
+        prefetchMaxEntries: whole(
+          'Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch.',
+          d.NAV_PREFETCH_MAX_ENTRIES,
+          0,
+        ),
+        prefetchMaxBytes: whole(
+          'Maximum retained HTML in bytes, two per character. Zero disables prefetch.',
+          d.NAV_PREFETCH_MAX_BYTES,
+          0,
+        ),
         prefetchTtl: num('Milliseconds a prefetched page stays fresh.', d.NAV_PREFETCH_TTL),
+        fetchTimeout: whole(
+          'Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline.',
+          d.NAV_FETCH_TIMEOUT,
+          0,
+        ),
         cssTimeout: num(
           "Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway.",
           d.NAV_CSS_TIMEOUT,
@@ -238,6 +253,11 @@ export const appSpec: Spec = {
         preload: bool(
           'A `modulepreload` in `<head>` for each `client:load` island.',
           d.ISLAND_PRELOAD,
+        ),
+        sharedPreloadBytes: whole(
+          'Extra raw bytes per page for preloading static JavaScript shared by at least two `client:load` modules or the active router and a load module. Requires `preload`. Zero disables extra hints.',
+          d.ISLAND_SHARED_PRELOAD_BYTES,
+          0,
         ),
       },
     },

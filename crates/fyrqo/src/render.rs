@@ -47,6 +47,7 @@ pub struct Render {
     manifest: Arc<ClientManifest>,
     /// Inside an island: nested islands render as plain HTML.
     island_depth: usize,
+    selection: Option<Arc<std::collections::HashSet<String>>>,
     pub dev: bool,
     /// Bytes of an island's props past which `dev` warns (`app.islands.propsWarn`). `0`: never.
     props_warn: usize,
@@ -70,6 +71,7 @@ impl Render {
             state: Arc::default(),
             manifest,
             island_depth: 0,
+            selection: None,
             dev,
             props_warn: crate::defaults::ISLAND_PROPS_WARN_BYTES as usize,
             stream,
@@ -217,6 +219,76 @@ impl Render {
         }
     }
 
+    /// A select scopes its value to its own options and nested option groups.
+    pub fn with_selection(&self, attrs: &Value) -> Self {
+        let selection = match attrs.get("value") {
+            Value::Null | Value::Undefined => None,
+            Value::Array(values) => Some(Arc::new(values.iter().map(Value::to_js_string).collect())),
+            value => Some(Arc::new(std::collections::HashSet::from([value.to_js_string()]))),
+        };
+        Self { selection, ..self.clone() }
+    }
+
+    /// Intrinsic elements with merged props, special text or form controls.
+    pub fn element(&self, name: &str, attrs: &Value, children: Option<String>, void: bool) -> String {
+        let mut start = format!("<{name}{}", crate::html::element_attrs(attrs, name, self.selection.is_some()));
+        if void {
+            start.push('>');
+            return start;
+        }
+        let value = attrs.get("value");
+        let has = |key: &str| matches!(attrs, Value::Object(o) if o.contains_key(key));
+        let mut text = if name == "textarea" && !value.is_nullish() {
+            escape(&value.to_js_string()).into_owned()
+        } else if let Some(body) = children {
+            body
+        } else if has("innerHTML") {
+            crate::html::raw(&attrs.get("innerHTML"))
+        } else if has("textContent") {
+            esc(&attrs.get("textContent"))
+        } else if has("innerText") {
+            esc(&attrs.get("innerText"))
+        } else if has("children") {
+            let child = attrs.get("children");
+            if matches!(name, "textarea" | "title") {
+                esc(&child)
+            } else {
+                let mut s = String::new();
+                self.hole(&mut s, &child);
+                s
+            }
+        } else {
+            String::new()
+        };
+        if name == "option"
+            && self.selection.as_ref().is_some_and(|selection| {
+                let key = if value.is_nullish() {
+                    text.replace("<!--[-->", "").replace("<!--]-->", "").trim().to_string()
+                } else {
+                    value.to_js_string()
+                };
+                selection.contains(&key)
+            })
+        {
+            start.push_str(" selected");
+        }
+        if name == "style" {
+            text = text.replace("</", "<\\/");
+        }
+        if name == "script"
+            && matches!(
+                attrs.get("type").to_js_string().to_ascii_lowercase().as_str(),
+                "application/json" | "application/ld+json"
+            )
+        {
+            text = text.replace('<', "\\u003c");
+        }
+        if name == "textarea" && text.starts_with('\n') {
+            text.insert(0, '\n');
+        }
+        format!("{start}>{text}</{name}>")
+    }
+
     /// Waits for a deferred value (`<Await value={data.x}>`); plain values pass through.
     pub async fn wait(&self, value: Value) -> Result<Value> {
         match value {
@@ -277,7 +349,8 @@ impl Render {
                 catalog: catalog.clone(),
             });
         }
-        let data = escape(&serialize_props(&props, only, name, self.dev.then_some(self.props_warn))?).into_owned();
+        let data =
+            escape(&serialize_props(&props, &html, only, name, self.dev.then_some(self.props_warn))?).into_owned();
         let l = catalog.map(|c| format!(" data-l=\"{}\"", escape(&c))).unwrap_or_default();
         let s = format!(
             "{l}{}{}",
@@ -293,14 +366,20 @@ impl Render {
 }
 
 /// `warn`: in dev, the size of props that gets a warning.
-fn serialize_props(props: &Value, only: bool, name: &str, warn: Option<usize>) -> Result<String> {
+fn serialize_props(props: &Value, html: &str, only: bool, name: &str, warn: Option<usize>) -> Result<String> {
     let dev = warn.is_some();
     let mut out = Vec::new();
     for (key, v) in props.entries() {
         if key.starts_with("client:") || (only && key == "url") {
             continue;
         }
-        if key == "children" || matches!(v, Value::Html(_)) {
+        if key == "children" {
+            if !only {
+                out.push((key, Value::from(crate::download::etag(html))));
+            }
+            continue;
+        }
+        if matches!(v, Value::Html(_)) {
             if dev {
                 eprintln!("[fyrqo] island <{name}> prop \"{key}\" is not serializable and is dropped on the client");
             }
@@ -341,7 +420,26 @@ pub fn ssr(parts: &[&str], values: &[String]) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::large_props;
+    use super::{Render, Value, large_props};
+
+    #[test]
+    fn merged_attrs_and_form_values_render_like_html() {
+        let r = Render::new(std::sync::Arc::default(), false, false);
+        let props = Value::object([("value", Value::str("A & B"))]);
+        assert_eq!(r.element("textarea", &props, None, false), "<textarea>A &amp; B</textarea>");
+        let values = Value::object([("value", Value::array(vec![Value::str("a"), Value::str("b")]))]);
+        let option = Value::object([("value", Value::str("b")), ("children", Value::str("B"))]);
+        assert_eq!(
+            r.with_selection(&values).element("option", &option, None, false),
+            r#"<option value="b" selected>B</option>"#
+        );
+        assert_eq!(r.element("option", &option, None, false), r#"<option value="b">B</option>"#);
+        let text = Value::object([("type", Value::str("application/ld+json"))]);
+        assert_eq!(
+            r.element("script", &text, Some(r#"{"name":"A & B </script>"}"#.to_string()), false),
+            r#"<script type="application/ld+json">{"name":"A & B \u003c/script>"}</script>"#
+        );
+    }
 
     // The same cases and words as `packages/fyrqo/test/server/island-props.test.ts`.
     #[test]

@@ -202,6 +202,8 @@ async fn batch_and_queue_bound_the_spans_per_send_and_held() {
     for _ in 0..2 {
         s.fetch(get("/cart", &[("traceparent", PARENT)]), None).await;
     }
+    // Export is asynchronous. Wait for the collector only where this test inspects its requests.
+    s.flush_telemetry().await;
     assert_eq!(spans_per_send(&sent), [1, 1]);
     // `queue: 1`: while nothing is sent, only the newest span is held.
     let (endpoint, sent) = collector().await;
@@ -215,4 +217,22 @@ async fn batch_and_queue_bound_the_spans_per_send_and_held() {
     }
     s.flush_telemetry().await;
     assert_eq!(spans_per_send(&sent), [1]);
+}
+
+#[tokio::test]
+async fn a_stalled_collector_never_holds_the_request() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let options =
+        ServeOptions::from_json(&serde_json::json!({"telemetry":{"endpoint":endpoint,"batch":1}}).to_string()).unwrap();
+    let s = Server::new(Arc::new(app()), options);
+    let wait = std::time::Duration::from_secs(2);
+    tokio::time::timeout(wait, s.fetch(get("/cart", &[("traceparent", PARENT)]), None))
+        .await
+        .expect("send waited for collector");
+    let (_held, _) = tokio::time::timeout(wait, listener.accept()).await.unwrap().unwrap();
+    tokio::time::timeout(wait, s.fetch(get("/cart", &[("traceparent", PARENT)]), None))
+        .await
+        .expect("next request waited for collector");
+    assert_eq!(s.inflight(), 0);
 }

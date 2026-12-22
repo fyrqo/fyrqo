@@ -5,6 +5,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { assertValid } from '#config'
 import { CSP_NONCE_SOURCE, ETAG } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { Plugin } from '#server'
@@ -13,6 +14,7 @@ import type { CachePluginOptions } from '#server/builtin-plugins'
 import type { FyrqoConfig, ResolvedConfig } from './config.ts'
 import type { BuiltinFeatures } from './crate-version.ts'
 import { CONFIG_FILE } from './out-dir.ts'
+import { cors as corsSpec } from './schema-app.ts'
 
 /** Any built-in plugin, as its factory makes it: the name says the options' type. */
 type AnyBuiltin = ReturnType<typeof import('./builtin-plugins.ts')[BuiltinPluginName]>
@@ -233,6 +235,7 @@ export function withBuiltins(
       throw new Error(
         `[fyrqo] ${CONFIG_FILE}: the ${p.name}() plugin is listed twice in \`plugins\``,
       )
+    if (p.name === 'cors') assertValid(p.options, corsSpec, 'cors() plugin')
     builtins.push(p)
   }
   const idempotency = builtins.find((b) => b.name === 'idempotency')?.options

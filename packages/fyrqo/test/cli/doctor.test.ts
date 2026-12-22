@@ -76,3 +76,17 @@ test('info: versions, runtime, adapter, features; no environment values', async 
     delete process.env.FYRQO_DOCTOR_SECRET
   }
 })
+
+test('doctor matches ignore rules against each file in order', async () => {
+  const root = create({
+    '.gitignore': '/.env*\r\n!.env\r\n.env.example\r\n.dev.vars.*\r\n',
+    '.env': 'A=x',
+    '.env.local': 'A=y',
+    '.dev.vars.test': 'A=z',
+    'src/routes/+page.tsx': PAGE,
+  })
+  const found = await doctor(root, '1.0.0', { bun: '1.4.5' })
+  expect(found.find((d) => d.message.includes('.gitignore'))?.message).toStartWith(
+    '.env is not in .gitignore',
+  )
+})

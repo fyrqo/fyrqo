@@ -2,9 +2,10 @@
  * Exercise actual release tarballs outside this workspace. Each case runs sequentially and has
  * its own dependency graph. Optional schema packages must never be supplied by the framework.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { ConfigEdit } from '../packages/fyrqo/src/cli/config-edit.ts'
 import { isRecord } from '../packages/fyrqo/src/config/guards.ts'
 import { tarballName } from './publish.ts'
@@ -135,19 +136,111 @@ async function example(tmp: string, framework: string, e: Example) {
   rmSync(cwd, { recursive: true, force: true })
 }
 
+/** Install just the packed framework and Vite. Run both CLI builds and execute the output on Node. */
+async function vite(tmp: string, framework: string) {
+  const cwd = join(tmp, 'vite')
+  mkdirSync(cwd)
+  const files = {
+    'package.json': JSON.stringify({
+      private: true,
+      type: 'module',
+      dependencies: { fyrqo: framework, vite: '8.4.5' },
+    }),
+    'vite.config.mjs': "import { fyrqo } from 'fyrqo/vite'; export default { plugins: [fyrqo()] }",
+    'index.html': '<main></main><script type="module" src="/client.tsx"></script>',
+    'private.server.ts': "export const title = 'private<text>'",
+    '+page.tsx': `import { signal } from 'fyrqo'
+      import { title } from './private.server'
+      export function loader() { return title }
+      export function Button(props: { label: string }) {
+        const label = signal(props.label)
+        return <button onClick={() => label.value = 'done'}>{label.value}</button>
+      }`,
+    'client.tsx': `import { hydrate } from 'fyrqo/vite/client'
+      import { Button } from './+page'
+      hydrate(() => <Button label="ready" />, document.querySelector('main'))`,
+    'server.tsx': `import { renderToString } from 'fyrqo/vite/server'
+      import { Button, loader } from './+page'
+      const html = await renderToString(() => <Button label={loader()} />)
+      if (!html.includes('<button') || !html.includes('private&lt;text&gt;')) throw Error(html)
+      export const initial = await renderToString(() => <Button label="ready" />)`,
+  }
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(cwd, file), text)
+  await run(cwd, 'bun', 'install', '--ignore-scripts')
+  await run(
+    cwd,
+    'node',
+    '--input-type=module',
+    '-e',
+    `
+    import { createServer } from 'vite'
+    const server = await createServer({ server: { middlewareMode: true, watch: null } })
+    try {
+      const browser = await server.transformRequest('/+page.tsx')
+      if (!browser?.code.includes('__fi_Button') || browser.code.includes('private.server')) {
+        throw Error('Wrong development transform')
+      }
+      const { initial } = await server.ssrLoadModule('/server.tsx')
+      if (!initial.includes('ready')) throw Error(initial)
+    } finally {
+      await server.close()
+    }
+  `,
+  )
+  const cli = ['node', 'node_modules/vite/bin/vite.js', 'build']
+  await run(cwd, ...cli)
+  for (const file of new Bun.Glob('dist/**/*.js').scanSync(cwd)) {
+    if (readFileSync(join(cwd, file), 'utf8').includes('private<text>'))
+      throw new Error('The Vite client bundle contains a server-only import')
+  }
+  await run(cwd, ...cli, '--ssr', 'server.tsx', '--outDir', 'ssr')
+  const dom = pathToFileURL(
+    Bun.resolveSync('@happy-dom/global-registrator', join(repo, 'packages/fyrqo')),
+  )
+  const entry = /<script[^>]+src="(\/[^"]+\.js)"/.exec(
+    readFileSync(join(cwd, 'dist/index.html'), 'utf8'),
+  )?.[1]
+  if (!entry) throw new Error('Vite emitted no browser entry')
+  await run(
+    cwd,
+    'node',
+    '--input-type=module',
+    '-e',
+    `
+    import { initial } from './ssr/server.js'
+    import { GlobalRegistrator } from ${JSON.stringify(dom.href)}
+    GlobalRegistrator.register()
+    document.body.innerHTML = '<main>' + initial + '</main>'
+    const button = document.querySelector('button')
+    await import(${JSON.stringify(`./dist${entry}`)})
+    if (button !== document.querySelector('button')) throw Error('SSR button replaced')
+    button.click()
+    if (button.textContent !== 'done') throw Error('First click was not handled')
+    await GlobalRegistrator.unregister()
+  `,
+  )
+}
+
 const group = process.argv[2]
 const selected = examples.filter((e) => group === e.group || group === e.name)
-if (!selected.length) throw new Error('Select core, schemas, native or an example name')
+if (!selected.length && group !== 'vite')
+  throw new Error('Select core, schemas, native, vite or an example name')
 const tmp = mkdtempSync(join(tmpdir(), 'fyrqo-matrix-'))
 try {
   const framework = await pack(tmp, 'fyrqo')
-  const starter = await pack(tmp, 'create-fyrqo')
-  writeFileSync(
-    join(tmp, 'package.json'),
-    JSON.stringify({ private: true, dependencies: { fyrqo: framework, 'create-fyrqo': starter } }),
-  )
-  await run(tmp, 'bun', 'install', '--ignore-scripts')
-  for (const e of selected) await example(tmp, framework, e)
+  if (group === 'core' || group === 'vite') await vite(tmp, framework)
+  if (selected.length) {
+    const starter = await pack(tmp, 'create-fyrqo')
+    writeFileSync(
+      join(tmp, 'package.json'),
+      JSON.stringify({
+        private: true,
+        dependencies: { fyrqo: framework, 'create-fyrqo': starter },
+      }),
+    )
+    await run(tmp, 'bun', 'install', '--ignore-scripts')
+    for (const e of selected) await example(tmp, framework, e)
+  }
 } finally {
   rmSync(tmp, { force: true, recursive: true })
 }
