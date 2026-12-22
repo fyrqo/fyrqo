@@ -209,7 +209,7 @@ export const quote = (s: string) => JSON.stringify(s)
 export const methodGuard = [
   'if req.method != "GET" && req.method != "HEAD" {',
   'assert(responseHeader("Allow", "GET"))',
-  'return Response { status: 405, contentType: "text/plain; charset=utf-8", body: "Method Not Allowed" }',
+  'return Response { status: 405, contentType: "", body: "Method Not Allowed" }',
   '}',
 ]
 

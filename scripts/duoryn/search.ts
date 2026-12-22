@@ -73,11 +73,7 @@ async function compareSearch(origin: string, handler: (req: Request) => Promise<
     assert.equal(native.status, reference.status, label)
     for (const header of ['content-type', 'x-service', 'x-search-hooks', 'allow']) {
       const value = reference.headers.get(header)
-      // The native Response requires a media type, even when Fyrqo omits it.
-      if (header === 'content-type' && reference.status === 405) {
-        assert.equal(value, null)
-        assert.equal(native.headers.get(header), 'text/plain; charset=utf-8')
-      } else assert.equal(native.headers.get(header), value, `${label} ${header}`)
+      assert.equal(native.headers.get(header), value, `${label} ${header}`)
     }
     assert.equal(await native.text(), await reference.text(), label)
   }
@@ -88,11 +84,7 @@ async function compareSearch(origin: string, handler: (req: Request) => Promise<
   for (const method of methods) {
     for (const path of urls) await compare(path, method)
   }
-  console.log(
-    'PASS method checks',
-    methods.length * urls.length,
-    '(explicit native 405 content type)',
-  )
+  console.log('PASS method checks', methods.length * urls.length)
 }
 
 async function trial(dir: string) {
@@ -151,6 +143,7 @@ async function trial(dir: string) {
     assert.equal((await fetch(`${origin}/nope`)).status, 404)
     const post = await fetch(origin, { method: 'POST' })
     assert.equal(post.status, 405)
+    assert.equal(post.headers.get('content-type'), null)
     assert.equal(post.headers.get('allow'), 'GET')
     const head = await fetch(origin, { method: 'HEAD' })
     assert.equal(head.status, 200)
