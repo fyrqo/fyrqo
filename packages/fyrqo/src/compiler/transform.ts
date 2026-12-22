@@ -139,8 +139,15 @@ function isComponentName(name: JSXElementName): boolean {
   return first !== first.toLowerCase() || name.name.includes('.')
 }
 
-const propKey = (name: string): string =>
-  /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)
+/** Only generated literals pass through here. Keep the HTML script parser out of data and
+ * preserve line separators as characters in the value, never new lines in the emitted source. */
+function jsLiteral(value: string | readonly string[]): string {
+  return JSON.stringify(value).replace(/<(?=\/?script|!--)|[\u2028\u2029]/gi, (c) =>
+    c === '<' ? '\\u003c' : c === '\u2028' ? '\\u2028' : '\\u2029',
+  )
+}
+
+const propKey = (name: string): string => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : jsLiteral(name))
 
 interface ChildPart {
   kind: 'text' | 'element' | 'expr' | 'component'
@@ -225,13 +232,13 @@ class Transformer {
   fragment(children: JSXChild[]): string {
     const parts = meaningfulChildren(children).map((p) => this.childValue(p))
     if (this.mode === 'ssr')
-      return `${this.helper('ssr')}([${['', ...parts.map(() => '')].map((s) => JSON.stringify(s)).join(',')}],${parts.map((p) => `${this.helper('esc')}(${p})`).join(',')})`
+      return `${this.helper('ssr')}(${jsLiteral(['', ...parts.map(() => '')])},${parts.map((p) => `${this.helper('esc')}(${p})`).join(',')})`
     return parts.length === 1 ? (parts[0] as string) : `[${parts.join(', ')}]`
   }
 
   /** A child as a standalone JS value: text as a string, dynamic expressions as functions. */
   childValue(part: ChildPart): string {
-    if (part.kind === 'text') return JSON.stringify(decodeEntities(part.text ?? ''))
+    if (part.kind === 'text') return jsLiteral(decodeEntities(part.text ?? ''))
     if (
       part.kind === 'expr' &&
       (part.node.type === 'JSXExpressionContainer' || part.node.type === 'JSXSpreadChild')
@@ -289,8 +296,7 @@ class Transformer {
   propEntry(name: string, value: AnyNode | null): string {
     const key = propKey(name)
     if (value === null) return `${key}: true`
-    if (value.type === 'Literal')
-      return `${key}: ${JSON.stringify(decodeEntities(String(value.value)))}`
+    if (value.type === 'Literal') return `${key}: ${jsLiteral(decodeEntities(String(value.value)))}`
     const expr = value.type === 'JSXExpressionContainer' ? (value.expression as AnyNode) : value
     if (expr.type === 'JSXEmptyExpression') return `${key}: undefined`
     const code = this.code(expr)
@@ -338,9 +344,8 @@ class Transformer {
         if (RAW_TEXT_ELEMENTS.has(tag) && kids.some((k) => k.kind !== 'text')) {
           const prop = tag === 'textarea' ? 'value' : 'textContent'
           const parts = kids.map((k) => this.childValue(k)).join(', ')
-          own.push(
-            `${this.helper('prop')}(${ref(path)}, "${prop}", () => ${this.helper('text')}([${parts}]))`,
-          )
+          const text = thunk(`${this.helper('text')}([${parts}])`)
+          own.push(`${this.helper('prop')}(${ref(path)}, "${prop}", ${text})`)
           return `${html}</${tag}>`
         }
         let index = 0
@@ -383,7 +388,7 @@ class Transformer {
     const tmpl = `_tmpl$${this.hoisted.length}`
     const svgRoot = SVG_ELEMENTS.has(tag)
     this.hoisted.push(
-      `const ${tmpl} = ${this.helper('template')}(${JSON.stringify(html)}${svgRoot ? ', true' : ''})`,
+      `const ${tmpl} = ${this.helper('template')}(${jsLiteral(html)}${svgRoot ? ', true' : ''})`,
     )
     // `n` walks the template's child indexes; in server HTML it steps over dynamic regions.
     const decls = refs.map(
@@ -404,7 +409,7 @@ class Transformer {
     if (value === null) return booleanText(name) ? ` ${name}="true"` : ` ${name}`
     if (value.type === 'Literal' && name === 'value' && (tag === 'select' || tag === 'textarea')) {
       ops.push(
-        `${this.helper('prop')}(${el()}, "value", ${JSON.stringify(decodeEntities(String(value.value)))})`,
+        `${this.helper('prop')}(${el()}, "value", ${jsLiteral(decodeEntities(String(value.value)))})`,
       )
       return ''
     }
@@ -424,7 +429,7 @@ class Transformer {
         this.delegated.add(event)
         ops.push(`${el()}.$$${event} = ${code}`)
       } else {
-        ops.push(`${this.helper('on')}(${el()}, ${JSON.stringify(event)}, ${code})`)
+        ops.push(`${this.helper('on')}(${el()}, ${jsLiteral(event)}, ${code})`)
       }
       return ''
     }
@@ -438,8 +443,8 @@ class Transformer {
     const arg = isDynamic(expr) ? thunk(code) : code
     if (name === 'style') ops.push(`${this.helper('style')}(${el()}, ${arg})`)
     else if (DOM_PROPERTIES.has(name))
-      ops.push(`${this.helper('prop')}(${el()}, ${JSON.stringify(name)}, ${arg})`)
-    else ops.push(`${this.helper('attr')}(${el()}, ${JSON.stringify(name)}, ${arg})`)
+      ops.push(`${this.helper('prop')}(${el()}, ${jsLiteral(name)}, ${arg})`)
+    else ops.push(`${this.helper('attr')}(${el()}, ${jsLiteral(name)}, ${arg})`)
     return ''
   }
 
@@ -450,14 +455,14 @@ class Transformer {
     const attrs = el.openingElement.attributes.filter(
       (a) => a.type === 'JSXSpreadAttribute' || !/^(?:ref$|client:|on[A-Z:])/.test(jsxAttrName(a)),
     )
-    const args = [JSON.stringify(tag), this.componentProps(attrs, [])]
+    const args = [jsLiteral(tag), this.componentProps(attrs, [])]
     const kids = meaningfulChildren(el.children)
     if (VOID_ELEMENTS.has(tag)) args.push('false')
     else if (kids.length) {
       const literal = tag === 'style' || tag === 'script'
       const parts = kids.map((k) => {
         if (k.kind === 'text')
-          return JSON.stringify(
+          return jsLiteral(
             literal
               ? decodeEntities(k.text ?? '')
               : escapeText(k.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'),
@@ -469,7 +474,7 @@ class Transformer {
             : 'hole'
         return `${this.helper(helper)}(${this.childValue(k)})`
       })
-      args.push(`() => ${parts.join(' + ')}`)
+      args.push(thunk(parts.join(' + ')))
     }
     return `${this.helper('ssrTag')}(${args.join(', ')})`
   }
@@ -534,7 +539,7 @@ class Transformer {
             push(` ${name}="${escapeAttr(String(lit.value))}"`)
           continue
         }
-        value(`${this.helper('ssrAttr')}(${JSON.stringify(name)}, ${this.code(expr)})`)
+        value(`${this.helper('ssrAttr')}(${jsLiteral(name)}, ${this.code(expr)})`)
       }
       push('>')
       if (VOID_ELEMENTS.has(tag)) return
@@ -555,8 +560,8 @@ class Transformer {
     }
 
     build(node)
-    if (values.length === 0) return `${this.helper('ssr')}([${JSON.stringify(strings[0])}])`
-    return `${this.helper('ssr')}([${strings.map((s) => JSON.stringify(s)).join(',')}], ${values.join(', ')})`
+    const args = [jsLiteral(strings), ...values]
+    return `${this.helper('ssr')}(${args.join(', ')})`
   }
 }
 
@@ -716,18 +721,15 @@ export function compile(input: string, filename: string, options: CompileOptions
   }
 
   if (islands.length > 0 && options.mode === 'ssr') {
-    const id = JSON.stringify(options.id ?? filename)
+    const id = jsLiteral(options.id ?? filename)
     for (const island of islands) {
       if (island.kind === 'declaration') {
         s.appendRight(
           island.end,
-          `${options.live ? ' ' : '\n'}${island.name} = ${t.helper('island')}(${id}, ${JSON.stringify(island.name)}, ${island.name});`,
+          `${options.live ? ' ' : '\n'}${island.name} = ${t.helper('island')}(${id}, ${jsLiteral(island.name)}, ${island.name});`,
         )
       } else {
-        s.prependRight(
-          island.initStart,
-          `${t.helper('island')}(${id}, ${JSON.stringify(island.name)}, `,
-        )
+        s.prependRight(island.initStart, `${t.helper('island')}(${id}, ${jsLiteral(island.name)}, `)
         s.appendLeft(island.initEnd, ')')
       }
     }
@@ -744,8 +746,7 @@ export function compile(input: string, filename: string, options: CompileOptions
           .join('\n')
       : `export { ${islands.map((i) => `${i.name} as __fi_${i.name}`).join(', ')} }`
     const live = options.live && devSignals(program, islands, s, domRuntime)
-    const mount =
-      live || `export { hydrate as __fh, render as __fr } from ${JSON.stringify(domRuntime)}`
+    const mount = live || `export { hydrate as __fh, render as __fr } from ${jsLiteral(domRuntime)}`
     s.append(`\n${entries}\n${mount}\n`)
   }
 
@@ -763,16 +764,16 @@ function importsFor(t: Transformer, options: CompileOptions): string {
         : (options.ssrRuntime ?? '@fyrqo/server/runtime')
     const names = [...t.helpers].sort().map((h) => `${h} as _$${h}`)
     if (t.delegated.size > 0) names.push('delegate as _$delegate')
-    prelude += `import { ${names.join(', ')} } from ${JSON.stringify(runtime)};\n`
+    prelude += `import { ${names.join(', ')} } from ${jsLiteral(runtime)};\n`
   }
   if (t.hoisted.length > 0) prelude += `${t.hoisted.join(';\n')};\n`
   if (t.delegated.size > 0) {
     // One document listener across hot copies of the runtime. The dispatcher reads the
     // current handler from the event target and never closes over a component.
     const delegate = options.live
-      ? `((globalThis[Symbol.for(${JSON.stringify(DEV_SIGNALS)})] ?? {}).delegate ??= _$delegate)`
+      ? `((globalThis[Symbol.for(${jsLiteral(DEV_SIGNALS)})] ?? {}).delegate ??= _$delegate)`
       : '_$delegate'
-    prelude += `${delegate}(${JSON.stringify([...t.delegated].sort())});\n`
+    prelude += `${delegate}(${jsLiteral([...t.delegated].sort())});\n`
   }
   return options.live ? prelude.replaceAll('\n', ' ') : prelude
 }

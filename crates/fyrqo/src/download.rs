@@ -217,6 +217,8 @@ pub fn file(ctx: &Ctx, mut response: Response, options: &Value) -> Response {
             .is_some_and(|(s, ms)| ms / 1000 <= s),
     };
     if matches!(ctx.method, Method::GET | Method::HEAD) && unchanged {
+        // Keep the length a GET would send so the compressor can select the same representation.
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
         return empty(response, StatusCode::NOT_MODIFIED);
     }
     if options.get("range").truthy() {

@@ -2,10 +2,18 @@ import { expect, test } from 'bun:test'
 import {
   assess,
   capacityCases,
+  capacitySettings,
   processReading,
   surgeConnections,
   windowOf,
 } from './bench-capacity.ts'
+
+test('the HTTP-only capacity fixture leaves production worker affinity intact', () => {
+  const options = { perProcess: ['channels', 'sse', 'cache'] }
+  expect(capacitySettings(options).perProcess).toEqual(['channels', 'cache'])
+  expect(options.perProcess).toContain('sse')
+  expect(capacitySettings({}).perProcess).toBeUndefined()
+})
 
 test('CPU time excludes the command and RSS is in MiB', () => {
   const stat = '901 (a ) name) S 2 3 4 5 6 7 8 9 10 11 100 50 13'

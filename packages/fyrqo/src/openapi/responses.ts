@@ -78,7 +78,9 @@ async function download(
   const since = Date.parse(request.headers.get('if-modified-since') ?? '')
   const empty = (status: number) => {
     if (!response.bodyUsed) response.body?.cancel().catch(() => {})
-    headers.delete('content-length')
+    // A 304 describes the full GET. Compression needs its length to choose the same encoding and ETag.
+    if (status === 304) headers.set('content-length', String(size))
+    else headers.delete('content-length')
     return new Response(null, { headers, status })
   }
   if (

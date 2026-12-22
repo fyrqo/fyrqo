@@ -12,6 +12,16 @@ describe('text handling', () => {
     expect(cleanJsxText('\n   \n')).toBe('')
   })
 
+  test('lazy DOM and SSR bodies preserve generated string data across script boundaries', () => {
+    const src =
+      'export const A = p => <textarea {...p}><Label name="&lt;/ScRiPt&gt;&lt;!--&#8232;&#8233;&quot;" />{p.x}</textarea>'
+    for (const { code } of [dom(src), ssr(src)]) {
+      expect(code).not.toMatch(/<\/script|<!--|[\u2028\u2029]/i)
+      expect(code).toContain(String.raw`name: "\u003c/ScRiPt>\u003c!--\u2028\u2029\""`)
+      expect(() => new Bun.Transpiler({ loader: 'js' }).transformSync(code)).not.toThrow()
+    }
+  })
+
   test('decodes entities', () => {
     expect(decodeEntities('&amp; &lt; &#65; &#x42; &copy; &unknown;')).toBe('& < A B © &unknown;')
   })

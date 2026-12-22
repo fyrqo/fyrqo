@@ -242,7 +242,8 @@ export const GET = () => file(new Response('abcdef'), {
 
 Return `file` from an endpoint. A single satisfiable GET range returns `206` with `Content-Range`, an
 unsatisfiable one `416`. A HEAD request describes the entire file. A matching conditional GET can return
-`304`. `If-Range` needs the current strong tag or the exact modification date. The helper preserves existing
+`304`. The body stays empty and the server uses the original byte length to match the GET's compression
+and ETag. `If-Range` needs the current strong tag or the exact modification date. The helper preserves existing
 validators and derives a weak ETag when needed. Provide `lastModified` in Unix milliseconds when the time
 is known. A `File` supplies its own. Responses already encoded or outside `200` pass through.
 
