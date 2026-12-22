@@ -96,6 +96,8 @@ For production deployments, see [named services](/docs/services) and the
 | [0040 Negotiated entry paths and country preferences](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0040-locale-entry-paths.md) | Select neutral entry paths, identify the winning detector and optionally save a first country match. | 0 of 1 |
 | [0041 Select public assets and reuse prebuilt social images](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0041-static-assets.md) | Filter public files for each app and serve existing social images without the renderer. | 0 of 2 |
 | [0042 Route-scoped dictionaries and registration costs](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0042-page-reachability.md) | Use page reachability for island dictionaries and custom element diagnostics. | 0 of 2 |
+| [0043 Portable request validation, channel membership and job recovery](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0043-portable-request-and-channel-safety.md) | Authorize room membership, validate portable requests and bound job recovery. | 0 of 1 |
+| [0044 RFC 0044 — Runtime and loading controls](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0044-runtime-and-loading-controls.md) | Set runtime and network boundaries, trace dependency chains and control shared module hints. | 0 of 2 |
 
 ### Every feature
 
@@ -343,6 +345,15 @@ For production deployments, see [named services](/docs/services) and the
 
 - Limit browser dictionaries to languages published by pages that reach an island
 - Report registration costs and duplicate eager imports per route
+
+#### RFC 0043: Portable request validation, channel membership and job recovery
+
+- Apply portable request validation, explicit channel membership and bounded job recovery
+
+#### RFC 0044: RFC 0044 — Runtime and loading controls
+
+- Select Rust compatibility checks, network interfaces, trusted headers and atomic KV counters
+- Report request chains, bound navigation waits and opt in to shared module hints
 
 <!-- tracker:end -->
 

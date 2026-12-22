@@ -94,7 +94,7 @@ export type ClassValue =
   | (string | false | null | undefined)[]
   | undefined
 
-export interface HTMLAttributes<T extends Element = HTMLElement> extends EventAttributes<T> {
+export interface HTMLAttributes<T extends EventTarget = HTMLElement> extends EventAttributes<T> {
   children?: JSX.Element | undefined
   ref?: ((el: T) => void) | undefined
   /** A string, `{ name: condition }` or a list (falsy entries are skipped). */

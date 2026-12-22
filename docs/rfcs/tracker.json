@@ -98,6 +98,12 @@
     },
     "0042": {
       "adds": "Use page reachability for island dictionaries and custom element diagnostics."
+    },
+    "0043": {
+      "adds": "Authorize room membership, validate portable requests and bound job recovery."
+    },
+    "0044": {
+      "adds": "Set runtime and network boundaries, trace dependency chains and control shared module hints."
     }
   },
   "features": [
