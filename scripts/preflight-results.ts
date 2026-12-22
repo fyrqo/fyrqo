@@ -2,25 +2,30 @@
  * The preflight's passes kept in the repository itself, on the branch `preflight-results`, so that every CI run (a
  * pull request, main after the merge, a later push) skips a unit another run already passed with the same inputs.
  * Only CI writes it: a pass is a unit's hash (its files and its environment, `scripts/preflight-cache.ts`), so a pass
- * from another machine would not match anyway, and the branch is written with the run's own token (a pull request
- * from a fork has a read-only one).
+ * from another machine would not match anyway.
  *
- *   bun scripts/preflight-results.ts pull   the branch's passes and coverage reports into `.preflight`
- *   bun scripts/preflight-results.ts push   this run's new passes onto the branch (again from its tip if another
- *                                           run pushed first)
+ *   bun scripts/preflight-results.ts pull         the branch's passes and coverage reports into `.preflight`
+ *   bun scripts/preflight-results.ts pack <dir>   this run's passes the branch did not have, into a folder
+ *   bun scripts/preflight-results.ts push <dir>   the passes of such a folder onto the branch (again from its tip
+ *                                                 if another run pushed first)
+ *
+ * The jobs that test have a token that only reads: they pull and pack, and hand the folder over as an artifact. The
+ * job `record` of ci.yml pushes. It runs this script and nothing else, with `bun --no-install` from a checkout
+ * without packages, so this file imports Node's modules and `preflight-records.ts` only. What it is handed comes
+ * from code it does not trust: a file that is not the pass its path says, or a link, is left out.
  *
  * The branch holds `passes/<unit>/<hash>.json` (the pass, with its unit) and `coverage/<unit>/<hash>.lcov` and
  * `.json` (a unit test's report and the files it covers, as `.preflight/coverage` has them). It keeps a unit's
  * newest `KEEP` passes of the last `MAX_AGE_DAYS`, and is one commit without history: each push replaces it (with
  * a lease on the tip it read, so a run that pushed in between is read again, not overwritten), so a clone of the
  * repository never carries the passes of the past.
- *
- * Who can push can record a pass: the run's token can (`contents: write`), a pull request from a fork's cannot.
  */
 
 import {
   copyFileSync,
+  type Dirent,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -31,14 +36,16 @@ import { join } from 'node:path'
 import {
   COVERAGE,
   fileName,
+  isRecord,
   KEEP,
   loadStore,
   type Pass,
+  parseJson,
   type RunRecord,
   type Store,
   saveStore,
   treeState,
-} from './preflight-cache.ts'
+} from './preflight-records.ts'
 
 const ROOT = join(import.meta.dir, '..')
 /** The branch the passes are kept on. */
@@ -47,10 +54,7 @@ export const BRANCH = 'preflight-results'
 export const MAX_AGE_DAYS = 60
 /** Where the branch is checked out during a run. */
 const CHECKOUT = '.preflight/results-branch'
-/**
- * Attempts at a push another run's push got in before: the jobs of one run end together and push one after
- * another, each waiting a random while longer at every attempt.
- */
+/** Attempts at a push another run's push got in before, each after a random while, longer every time. */
 const ATTEMPTS = 20
 
 /** A pass as the branch keeps it: with the unit it is of. */
@@ -58,17 +62,9 @@ interface Kept extends Pass {
   unit: string
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-
 /** A kept pass read back, or `undefined` for a file that is not one (cut short, another shape). */
 export function readKept(text: string): Kept | undefined {
-  let v: unknown
-  try {
-    v = JSON.parse(text)
-  } catch {
-    return undefined
-  }
+  const v = parseJson(text)
   if (!isRecord(v)) return undefined
   const { unit, hash, date, commit, tree, seconds } = v
   if (typeof unit !== 'string' || typeof hash !== 'string' || !/^[0-9a-f]{8,}$/.test(hash))
@@ -83,7 +79,46 @@ export function readKept(text: string): Kept | undefined {
   }
 }
 
-const files = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : [])
+/** What a folder holds, nothing without one. A link is neither a folder nor a file here: it could lead anywhere. */
+const entries = (dir: string): Dirent[] =>
+  lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()
+    ? readdirSync(dir, { withFileTypes: true })
+    : []
+const folders = (dir: string): string[] =>
+  entries(dir).flatMap((e) => (e.isDirectory() ? e.name : []))
+const files = (dir: string): string[] => entries(dir).flatMap((e) => (e.isFile() ? e.name : []))
+
+/** The passes of a folder with the branch's layout, without the files that are not the pass their path says. */
+function passesIn(dir: string): Kept[] {
+  return folders(join(dir, 'passes')).flatMap((unitDir) =>
+    files(join(dir, 'passes', unitDir)).flatMap((name) => {
+      const kept = readKept(readFileSync(join(dir, 'passes', unitDir, name), 'utf8'))
+      return kept && fileName(kept.unit) === unitDir && name === `${kept.hash}.json` ? kept : []
+    }),
+  )
+}
+
+/**
+ * Writes the passes that `known` (a folder with the branch's layout) does not hold into the folder `to`, each with
+ * its coverage report from `reports`. Returns how many were written.
+ */
+function add(to: string, passes: Kept[], reports: string, known = to): number {
+  let written = 0
+  for (const p of passes) {
+    const unitDir = fileName(p.unit)
+    const pass = join('passes', unitDir, `${p.hash}.json`)
+    if (existsSync(join(known, pass))) continue
+    mkdirSync(join(to, 'passes', unitDir), { recursive: true })
+    writeFileSync(join(to, pass), `${JSON.stringify(p)}\n`)
+    written++
+    for (const name of files(join(reports, unitDir))) {
+      if (name !== `${p.hash}.lcov` && name !== `${p.hash}.json`) continue
+      mkdirSync(join(to, 'coverage', unitDir), { recursive: true })
+      copyFileSync(join(reports, unitDir, name), join(to, 'coverage', unitDir, name))
+    }
+  }
+  return written
+}
 
 /**
  * Adds the passes of a checkout of the branch (`dir`) to the store, and their coverage reports to `.preflight`,
@@ -91,21 +126,17 @@ const files = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : [
  */
 export function importPasses(dir: string, store: Store, root = ROOT): number {
   let added = 0
-  for (const unitDir of files(join(dir, 'passes')))
-    for (const name of files(join(dir, 'passes', unitDir))) {
-      const kept = readKept(readFileSync(join(dir, 'passes', unitDir, name), 'utf8'))
-      if (!kept || fileName(kept.unit) !== unitDir || name !== `${kept.hash}.json`) continue
-      const { unit, ...pass } = kept
-      const r = store.units[unit]
-      if (
-        r?.passes?.some((p) => p.hash === pass.hash) ||
-        (r?.result === 'pass' && r.hash === pass.hash)
-      )
-        continue
-      store.units[unit] = r ? { ...r, passes: [...(r.passes ?? []), pass] } : fromPass(pass)
-      added++
-    }
-  for (const unitDir of files(join(dir, 'coverage'))) {
+  for (const { unit, ...pass } of passesIn(dir)) {
+    const r = store.units[unit]
+    if (
+      r?.passes?.some((p) => p.hash === pass.hash) ||
+      (r?.result === 'pass' && r.hash === pass.hash)
+    )
+      continue
+    store.units[unit] = r ? { ...r, passes: [...(r.passes ?? []), pass] } : fromPass(pass)
+    added++
+  }
+  for (const unitDir of folders(join(dir, 'coverage'))) {
     mkdirSync(join(root, COVERAGE, unitDir), { recursive: true })
     for (const name of files(join(dir, 'coverage', unitDir))) {
       const to = join(root, COVERAGE, unitDir, name)
@@ -133,37 +164,12 @@ function passesOf(store: Store): Kept[] {
 }
 
 /**
- * Whether a pass's date (`2026-12-16 14:05`, as the preflight writes it) is older than `MAX_AGE_DAYS` at `now`, or
+ * Whether a pass's date (`2026-12-16 14:05`, as the preflight writes it) is more than `MAX_AGE_DAYS` from `now`, or
  * not a date at all (it would never be dropped).
  */
 export function expired(date: string, now: Date): boolean {
-  const at = Date.parse(date.replace(' ', 'T'))
-  return !Number.isFinite(at) || now.getTime() - at > MAX_AGE_DAYS * 86_400_000
-}
-
-/**
- * Writes the store's passes that a checkout of the branch (`dir`) does not have yet, with their coverage reports,
- * and drops the passes (and reports) past `MAX_AGE_DAYS`. Returns how many passes were written.
- */
-export function exportPasses(dir: string, store: Store, now = new Date(), root = ROOT): number {
-  let written = 0
-  for (const p of passesOf(store)) {
-    if (expired(p.date, now)) continue
-    const unitDir = fileName(p.unit)
-    const to = join(dir, 'passes', unitDir, `${p.hash}.json`)
-    if (existsSync(to)) continue
-    mkdirSync(join(dir, 'passes', unitDir), { recursive: true })
-    writeFileSync(to, `${JSON.stringify(p)}\n`)
-    written++
-    for (const ext of ['lcov', 'json']) {
-      const from = join(root, COVERAGE, unitDir, `${p.hash}.${ext}`)
-      if (!existsSync(from)) continue
-      mkdirSync(join(dir, 'coverage', unitDir), { recursive: true })
-      copyFileSync(from, join(dir, 'coverage', unitDir, `${p.hash}.${ext}`))
-    }
-  }
-  prune(dir, now)
-  return written
+  const age = now.getTime() - Date.parse(date.replace(' ', 'T'))
+  return !(Math.abs(age) <= MAX_AGE_DAYS * 86_400_000)
 }
 
 /** Drops the passes of a checkout (and their reports) past `MAX_AGE_DAYS`, past a unit's newest `KEEP`, or unreadable. */
@@ -174,7 +180,7 @@ export function prune(dir: string, now: Date): void {
     for (const ext of ['lcov', 'json'])
       rmSync(join(dir, 'coverage', unitDir, `${hash}.${ext}`), { force: true })
   }
-  for (const unitDir of files(join(dir, 'passes'))) {
+  for (const unitDir of folders(join(dir, 'passes'))) {
     const kept: { name: string; date: string }[] = []
     for (const name of files(join(dir, 'passes', unitDir))) {
       const pass = readKept(readFileSync(join(dir, 'passes', unitDir, name), 'utf8'))
@@ -186,7 +192,7 @@ export function prune(dir: string, now: Date): void {
     for (const { name } of kept.slice(KEEP)) drop(unitDir, name)
   }
   // A report whose pass is gone (another run's prune, a cut-short push).
-  for (const unitDir of files(join(dir, 'coverage')))
+  for (const unitDir of folders(join(dir, 'coverage')))
     for (const name of files(join(dir, 'coverage', unitDir))) {
       const hash = name.replace(/\.(lcov|json)$/, '')
       if (!existsSync(join(dir, 'passes', unitDir, `${hash}.json`)))
@@ -194,37 +200,36 @@ export function prune(dir: string, now: Date): void {
     }
 }
 
+/**
+ * The environment of the git commands: with the run's token (`GITHUB_TOKEN`), sent as `actions/checkout` sends it.
+ * It is in no file, so a step that runs later does not find it. Without one, git's own credentials.
+ */
+export function gitEnv(env = process.env): Record<string, string | undefined> {
+  if (!env.GITHUB_TOKEN) return env
+  const basic = Buffer.from(`x-access-token:${env.GITHUB_TOKEN}`).toString('base64')
+  return {
+    ...env,
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+  }
+}
+
 /** Runs git in `cwd`; its output, or `undefined` when it failed. */
 function git(cwd: string, ...args: string[]): string | undefined {
-  const r = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' })
+  const r = Bun.spawnSync(['git', ...args], { cwd, env: gitEnv(), stdout: 'pipe', stderr: 'pipe' })
   return r.exitCode === 0 ? r.stdout.toString().trim() : undefined
 }
 
-/** The header git sends GitHub the run's token in, as `actions/checkout` sets it. */
-const HEADER = 'http.https://github.com/.extraheader'
-
-/** The header with `GITHUB_TOKEN` (CI), else the one `root`'s checkout has (none locally: git's own credentials). */
-export function authHeader(
-  root: string,
-  env: { [key: string]: string | undefined },
-): string | undefined {
-  const token = env.GITHUB_TOKEN
-  if (token)
-    return `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`
-  return git(root, 'config', '--get', HEADER)
-}
-
 /**
- * Makes `dir` a checkout of the branch's tip on `remote` (with the token of `root`'s checkout), or an empty one
- * when there is no branch yet. Returns the tip's commit, `''` without one.
+ * Makes `dir` a checkout of the branch's tip on `remote`, or an empty one when there is no branch yet. Returns the
+ * tip's commit, `''` without one.
  */
-function checkout(root: string, dir: string, remote: string): string {
+function checkout(dir: string, remote: string): string {
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
   git(dir, 'init', '--quiet')
   git(dir, 'remote', 'add', 'origin', remote)
-  const header = authHeader(root, process.env)
-  if (header) git(dir, 'config', HEADER, header)
   if (git(dir, 'fetch', '--quiet', '--depth=1', 'origin', BRANCH) === undefined) return ''
   git(dir, 'checkout', '--quiet', '-B', BRANCH, 'FETCH_HEAD')
   return git(dir, 'rev-parse', 'HEAD') ?? ''
@@ -234,7 +239,7 @@ function checkout(root: string, dir: string, remote: string): string {
 export function pull(root = ROOT, remote = git(root, 'remote', 'get-url', 'origin')): number {
   if (!remote) return 0
   const dir = join(root, CHECKOUT)
-  checkout(root, dir, remote)
+  checkout(dir, remote)
   const store = loadStore(root)
   const added = importPasses(dir, store, root)
   if (added > 0) {
@@ -244,15 +249,22 @@ export function pull(root = ROOT, remote = git(root, 'remote', 'get-url', 'origi
   return added
 }
 
-/** `push`: this run's passes onto the branch, again from its new tip when another run pushed first. */
+/** `pack`: this run's passes that the branch did not have when it was pulled, into a folder with its layout. */
+export function pack(to: string, root = ROOT, now = new Date()): number {
+  const passes = passesOf(loadStore(root)).filter((p) => !expired(p.date, now))
+  return add(to, passes, join(root, COVERAGE), join(root, CHECKOUT))
+}
+
+/** `push`: the passes `pack` wrote to a folder onto the branch, again from its new tip when another run pushed first. */
 export function push(
+  from: string,
   root = ROOT,
   remote = git(root, 'remote', 'get-url', 'origin'),
   now = new Date(),
 ): number {
   if (!remote) return 0
   const dir = join(root, CHECKOUT)
-  const store = loadStore(root)
+  const passes = passesIn(from)
   const bot = [
     '-c',
     'user.name=github-actions[bot]',
@@ -261,8 +273,9 @@ export function push(
   ]
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     if (attempt > 1) Bun.sleepSync(Math.random() * 1000 * attempt)
-    const tip = checkout(root, dir, remote)
-    const written = exportPasses(dir, store, now, root)
+    const tip = checkout(dir, remote)
+    const written = add(dir, passes, join(from, 'coverage'))
+    prune(dir, now)
     git(dir, 'add', '--all')
     const tree = git(dir, 'write-tree')
     if (!tree) throw new Error('preflight-results: git write-tree failed')
@@ -280,17 +293,19 @@ export function push(
 }
 
 if (import.meta.main) {
-  const mode = process.argv[2]
+  const [mode, dir] = process.argv.slice(2)
   if (mode === 'pull') console.log(`preflight-results: ${pull()} pass(es) from ${BRANCH}`)
-  else if (mode === 'push')
+  else if (mode === 'pack' && dir)
+    console.log(`preflight-results: ${pack(dir)} new pass(es) in ${dir}`)
+  else if (mode === 'push' && dir)
     try {
-      console.log(`preflight-results: ${push()} new pass(es) onto ${BRANCH}`)
+      console.log(`preflight-results: ${push(dir)} new pass(es) onto ${BRANCH}`)
     } catch (e) {
       // A pass not kept only runs again: never a reason for CI to fail.
       console.log(`::warning::${e instanceof Error ? e.message : String(e)}`)
     }
   else {
-    console.error('Usage: bun scripts/preflight-results.ts pull|push')
+    console.error('Usage: bun scripts/preflight-results.ts pull | pack <dir> | push <dir>')
     process.exit(2)
   }
 }

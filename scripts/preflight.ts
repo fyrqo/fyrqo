@@ -39,18 +39,13 @@ import { merge } from './coverage-check.ts'
 import {
   cached,
   environment,
-  fileName,
   Hasher,
   hasOnly,
   keepReport,
   keptReport,
-  loadStore,
   passOf,
-  type RunRecord,
   readJunit,
   record,
-  saveStore,
-  treeState,
   verdict,
   why,
 } from './preflight-cache.ts'
@@ -63,6 +58,7 @@ import {
   readHistory,
   regressions,
 } from './preflight-history.ts'
+import { fileName, loadStore, type RunRecord, saveStore, treeState } from './preflight-records.ts'
 import { generate, type Job, type Registry } from './registry.ts'
 
 const ROOT = join(import.meta.dir, '..')
