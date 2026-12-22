@@ -1,9 +1,11 @@
 /**
  * Publishes every public package whose version isn't on npm yet, in dependency order.
  *
- *   bun run release:npm         # you, on your machine: logs in through the browser, then publishes
- *   bun run release:dry         # build and pack only: tarballs + order in .publish/, nothing sent
- *   bun scripts/publish.ts --ci # the release workflow: npm trusted publishing (OIDC) + provenance
+ *   bun run release:npm   # you, on your machine: logs in through the browser, then publishes
+ *   bun run release:dry   # build and pack only: tarballs + order in .publish/, nothing sent
+ *
+ * The Release workflow packs with `--dry-run`; another of its jobs, which runs nothing of this, publishes what was
+ * packed (npm trusted publishing with provenance).
  *
  * Packages are packed with `bun pm pack` (it pins `workspace:*` to real versions) into
  * `.publish/tarballs/`, and `.publish/order.json` lists them dependencies-first. The tarballs are
@@ -12,8 +14,10 @@
  *
  * npm itself: `npm` on the PATH if there is one, otherwise `bunx npm@latest` (no Node needed).
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { record } from '../packages/fyrqo/src/config/guards.ts'
+import { npmIntegrity } from './registries.ts'
 
 const root = join(import.meta.dir, '..')
 const out = join(root, '.publish')
@@ -72,6 +76,24 @@ export function order(pkgs: Pkg[]): Pkg[] {
   return sorted
 }
 
+/** The packages a release publishes, dependencies first. */
+export function packages(dir = root): Pkg[] {
+  return order(
+    [...manifests(dir).values()]
+      .filter((m) => !m.private)
+      .map((m) => ({
+        name: m.name,
+        version: m.version,
+        dir: m.dir,
+        deps: [
+          ...FIELDS.flatMap((f) => Object.keys(record(m[f]) ?? {})),
+          // It writes `^<fyrqo's version>` into new apps: that version is on npm first.
+          ...(m.name === 'create-fyrqo' ? ['fyrqo'] : []),
+        ],
+      })),
+  )
+}
+
 /** What would make a package unusable once published. */
 export function problems(m: Manifest, all: Map<string, Manifest>, hasReadme = true): string[] {
   const found: string[] = []
@@ -79,7 +101,7 @@ export function problems(m: Manifest, all: Map<string, Manifest>, hasReadme = tr
   if (!m.license) found.push(`${m.name}: no license`)
   if (!m.description) found.push(`${m.name}: no description`)
   for (const field of FIELDS)
-    for (const name of Object.keys((m[field] as Record<string, string>) ?? {}))
+    for (const name of Object.keys(record(m[field]) ?? {}))
       if (all.get(name)?.private) found.push(`${m.name} depends on private ${name}`)
   return found
 }
@@ -94,25 +116,6 @@ function run(cmd: string[], cwd = root, quiet = false): { code: number; out: str
   return { code: r.exitCode, out: quiet ? `${r.stdout}${r.stderr}` : '' }
 }
 
-/** Asks the registry itself: `npm view` output can carry warnings that break a text comparison. */
-/** The line changesets/action reads from CHANGESETS_OUTPUT to tag and release `name@version`. */
-export function tagEvent(name: string, version: string): string {
-  return `${JSON.stringify({ type: 'git-tag', tag: `${name}@${version}`, packageName: name })}\n`
-}
-
-export async function isPublished(
-  name: string,
-  version: string,
-  registry = 'https://registry.npmjs.org',
-): Promise<boolean> {
-  const res = await fetch(`${registry}/${name.replaceAll('/', '%2f')}/${version}`, {
-    headers: { accept: 'application/json' },
-  })
-  if (res.status === 404) return false
-  if (!res.ok) throw new Error(`npm registry: ${res.status} for ${name}@${version}`)
-  return ((await res.json()) as { version?: string }).version === version
-}
-
 function npm(): string[] {
   return Bun.which('npm') ? ['npm'] : ['bunx', 'npm@latest']
 }
@@ -120,7 +123,6 @@ function npm(): string[] {
 async function main(): Promise<number> {
   const args = new Set(process.argv.slice(2))
   const dryRun = args.has('--dry-run')
-  const ci = args.has('--ci')
 
   const all = manifests()
   const pub = [...all.values()].filter((m) => !m.private)
@@ -129,14 +131,6 @@ async function main(): Promise<number> {
     console.error(`Can't publish:\n  ${found.join('\n  ')}`)
     return 1
   }
-  const pkgs = order(
-    pub.map((m) => ({
-      name: m.name,
-      version: m.version,
-      dir: m.dir,
-      deps: FIELDS.flatMap((f) => Object.keys((m[f] as Record<string, string>) ?? {})),
-    })),
-  )
 
   // Declarations (`dist/*.d.ts`) are built for each release, never committed.
   console.log('Building declarations…')
@@ -149,7 +143,7 @@ async function main(): Promise<number> {
   const tarballs = join(out, 'tarballs')
   mkdirSync(tarballs, { recursive: true })
   const staged: { name: string; version: string; tarball: string }[] = []
-  for (const p of pkgs) {
+  for (const p of packages()) {
     const packed = run(
       ['bun', 'pm', 'pack', '--destination', tarballs, '--quiet'],
       join(root, p.dir),
@@ -178,7 +172,7 @@ async function main(): Promise<number> {
   }
 
   const cli = npm()
-  if (!ci && run([...cli, 'whoami'], root, true).code !== 0) {
+  if (run([...cli, 'whoami'], root, true).code !== 0) {
     console.log('\nnpm: not logged in. Opening the npm login in your browser…')
     if (run([...cli, 'login', '--auth-type=web']).code !== 0) return 1
   }
@@ -187,27 +181,22 @@ async function main(): Promise<number> {
   const skipped: string[] = []
   for (const s of staged) {
     const id = `${s.name}@${s.version}`
-    if (await isPublished(s.name, s.version)) {
+    if (await npmIntegrity(s.name, s.version)) {
       skipped.push(id)
       continue
     }
     console.log(`\nPublishing ${id}`)
-    const flags = ['--access', 'public', ...(ci ? ['--provenance'] : ['--auth-type=web'])]
-    if (run([...cli, 'publish', s.tarball, ...flags]).code !== 0) {
+    if (run([...cli, 'publish', s.tarball, '--access', 'public', '--auth-type=web']).code !== 0) {
       console.error(
         `\nStopped at ${id}. Fix the error above and run it again: published versions are skipped.`,
       )
       return 1
     }
     published.push(id)
-    // changesets/action creates the git tag and GitHub release of each package named in the file it passes as
-    // CHANGESETS_OUTPUT (one JSON event per line); without it the action warns and makes neither.
-    const output = process.env.CHANGESETS_OUTPUT
-    if (ci && output) appendFileSync(output, tagEvent(s.name, s.version))
   }
 
   console.log(`\nPublished ${published.length}, already on npm ${skipped.length}.`)
-  if (!ci && published.length > 0)
+  if (published.length > 0)
     console.log(
       'If your npm account stages publishes, approve them at https://www.npmjs.com → Staged Packages (or `npm stage approve`).',
     )

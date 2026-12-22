@@ -111,14 +111,6 @@ export const UNIMPORTED: readonly Area[] = ['cli']
 /** Every area, longest first (so `adapters/node` is matched before a shorter name). */
 export const AREA_NAMES = (Object.keys(AREAS) as Area[]).sort((a, b) => b.length - a.length)
 
-/** The npm package an area was before RFC 0010: `adapters/node` → `@fyrqo/adapter-node`. */
-export function oldPackage(area: Area): string | undefined {
-  if (area === 'cli') return undefined
-  if (area.startsWith('adapters/')) return `@fyrqo/adapter-${area.slice(9)}`
-  if (area.startsWith('targets/')) return `@fyrqo/target-${area.slice(8)}`
-  return `@fyrqo/${area}`
-}
-
 /** The `imports` map of `packages/fyrqo/package.json`: types from `dist/` when published, source otherwise. */
 export function importsMap(): Record<string, string | { types: string; default: string }> {
   const map: Record<string, string | { types: string; default: string }> = {}

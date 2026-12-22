@@ -1,7 +1,7 @@
 /**
- * The preflight's passes on the branch `preflight-results` (scripts/preflight-results.ts): what one run pushes,
- * another pulls and skips; the branch stays one commit, bounded in passes and age; a file that is not a pass is
- * never read as one; and every CI job that runs the preflight reads the branch before and writes it after.
+ * The preflight's passes on the branch `preflight-results` (scripts/preflight-results.ts): what one run packs and
+ * pushes, another pulls and skips; the branch stays one commit, bounded in passes and age; a file that is not a
+ * pass, or a link, is never read as one. `scripts/workflows.test.ts` checks the jobs that use it.
  */
 import { describe, expect, test } from 'bun:test'
 import {
@@ -10,18 +10,20 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cached, KEEP, loadStore, record, type Store } from './preflight-cache.ts'
+import { cached, record } from './preflight-cache.ts'
+import { KEEP, loadStore, type Store } from './preflight-records.ts'
 import {
-  authHeader,
   BRANCH,
   expired,
-  exportPasses,
+  gitEnv,
   importPasses,
   MAX_AGE_DAYS,
+  pack,
   prune,
   pull,
   push,
@@ -115,23 +117,19 @@ describe('a pass file', () => {
       new Date(NOW.getTime() - n * 86_400_000).toLocaleString('sv').slice(0, 16)
     expect(expired(daysAgo(MAX_AGE_DAYS - 1), NOW)).toBe(false)
     expect(expired(daysAgo(MAX_AGE_DAYS + 1), NOW)).toBe(true)
+    expect(expired(daysAgo(-MAX_AGE_DAYS - 1), NOW)).toBe(true)
     expect(expired('', NOW)).toBe(true)
     expect(expired('yesterday', NOW)).toBe(true)
   })
 })
 
 describe('the branch and the store', () => {
-  test('a pass written to the branch is a pass read back, with its coverage report', () => {
-    const from = temp('from')
+  test('a pass read from the branch comes with its coverage report, and once', () => {
     const branch = temp('branch')
     const to = temp('to')
-    const store = storeWith('test:core', 'abcdef12')
-    mkdirSync(join(from, '.preflight/coverage/test-core'), { recursive: true })
-    writeFileSync(join(from, '.preflight/coverage/test-core/abcdef12.lcov'), 'SF:a.ts\n')
-    writeFileSync(join(from, '.preflight/coverage/test-core/abcdef12.json'), '{"a.ts":"1"}')
-
-    expect(exportPasses(branch, store, NOW, from)).toBe(1)
-    expect(exportPasses(branch, store, NOW, from)).toBe(0)
+    writePass(branch, 'test:core', 'abcdef12', TODAY)
+    mkdirSync(join(branch, 'coverage/test-core'), { recursive: true })
+    writeFileSync(join(branch, 'coverage/test-core/abcdef12.lcov'), 'SF:a.ts\n')
     const read: Store = { units: {} }
     expect(importPasses(branch, read, to)).toBe(1)
     expect(cached(read.units['test:core'], 'abcdef12', 'test:core', false)).toBe(true)
@@ -139,7 +137,6 @@ describe('the branch and the store', () => {
     expect(readFileSync(join(to, '.preflight/coverage/test-core/abcdef12.lcov'), 'utf8')).toBe(
       'SF:a.ts\n',
     )
-    // Read twice, it is one pass.
     expect(importPasses(branch, read, to)).toBe(0)
     expect(read.units['test:core']?.passes).toHaveLength(1)
   })
@@ -206,65 +203,92 @@ describe('the branch and the store', () => {
   })
 })
 
-describe('pull and push', () => {
-  test('what one run pushes, another pulls and skips; the branch stays one commit', () => {
+describe('pull, pack and push', () => {
+  /** What a job's run leaves in its work tree: the store, and a coverage report of its first unit. */
+  function ran(root: string, store: Store): void {
+    mkdirSync(join(root, '.preflight/coverage/test-core'), { recursive: true })
+    writeFileSync(join(root, '.preflight/status.json'), JSON.stringify(store))
+    writeFileSync(join(root, '.preflight/coverage/test-core/abcdef12.lcov'), 'SF:a.ts\n')
+    writeFileSync(join(root, '.preflight/coverage/test-core/abcdef12.json'), '{"a.ts":"1"}')
+  }
+  const bare = (): string => {
     const origin = temp('origin')
     git(origin, 'init', '--quiet', '--bare')
+    return origin
+  }
+
+  test('what one run packs and another job pushes, a later run pulls and skips; the branch stays one commit', () => {
+    const origin = bare()
     const a = workTree(origin)
     const b = workTree(origin)
+    const writer = workTree(origin)
 
     // No branch yet: nothing to pull.
     expect(pull(a, origin)).toBe(0)
-    mkdirSync(join(a, '.preflight'), { recursive: true })
-    writeFileSync(
-      join(a, '.preflight/status.json'),
-      JSON.stringify(storeWith('test:core', 'abcdef12')),
-    )
-    expect(push(a, origin, NOW)).toBe(1)
+    ran(a, storeWith('test:core', 'abcdef12'))
+    const first = temp('packed')
+    expect(pack(first, a, NOW)).toBe(1)
+    expect(push(first, writer, origin, NOW)).toBe(1)
     // Nothing new: no commit.
     const tip = git(origin, 'rev-parse', BRANCH)
-    expect(push(a, origin, NOW)).toBe(0)
+    expect(push(first, writer, origin, NOW)).toBe(0)
     expect(git(origin, 'rev-parse', BRANCH)).toBe(tip)
 
     expect(pull(b, origin)).toBe(1)
     expect(cached(loadStore(b).units['test:core'], 'abcdef12', 'test:core', false)).toBe(true)
 
-    // B's own pass joins A's on the branch, which is still a single commit.
+    // B's own pass is all it packs, and joins A's on the branch, which is still a single commit.
     const store = loadStore(b)
     Object.assign(store.units, storeWith('test:dom', '12345678').units)
     writeFileSync(join(b, '.preflight/status.json'), JSON.stringify(store))
-    expect(push(b, origin, NOW)).toBe(1)
+    const second = temp('packed')
+    expect(pack(second, b, NOW)).toBe(1)
+    expect(readdirSync(join(second, 'passes'))).toEqual(['test-dom'])
+    expect(push(second, writer, origin, NOW)).toBe(1)
     expect(git(origin, 'rev-list', '--count', BRANCH)).toBe('1')
     expect(git(origin, 'ls-tree', '-r', '--name-only', BRANCH).split('\n').sort()).toEqual([
+      'coverage/test-core/abcdef12.json',
+      'coverage/test-core/abcdef12.lcov',
       'passes/test-core/abcdef12.json',
       'passes/test-dom/12345678.json',
     ])
+  })
+
+  test('a handed-over link is not followed, and a file that is not a pass is left out', () => {
+    const origin = bare()
+    const secret = temp('secret')
+    writeFileSync(join(secret, 'token'), 'the token')
+    writePass(secret, 'test:dom', '12345678', TODAY)
+    const packed = temp('packed')
+    writePass(packed, 'test:core', 'abcdef12', TODAY)
+    writeFileSync(join(packed, 'passes/test-core/99999999.json'), '{"unit":"test:co')
+    mkdirSync(join(packed, 'coverage/test-core'), { recursive: true })
+    symlinkSync(join(secret, 'token'), join(packed, 'coverage/test-core/abcdef12.lcov'))
+    symlinkSync(join(secret, 'passes/test-dom'), join(packed, 'passes/test-dom'))
+    symlinkSync(
+      join(secret, 'passes/test-dom/12345678.json'),
+      join(packed, 'passes/test-core/12345678.json'),
+    )
+    expect(push(packed, workTree(origin), origin, NOW)).toBe(1)
+    expect(git(origin, 'ls-tree', '-r', '--name-only', BRANCH)).toBe(
+      'passes/test-core/abcdef12.json',
+    )
   })
 
   test('without a remote there is nothing to pull or push', () => {
     const root = temp('lonely')
     git(root, 'init', '--quiet')
     expect(pull(root)).toBe(0)
-    expect(push(root)).toBe(0)
+    expect(push(temp('packed'), root)).toBe(0)
     expect(existsSync(join(root, '.preflight/results-branch'))).toBe(false)
   })
 
-  test('CI’s token is sent as actions/checkout sends it', () => {
-    const header = authHeader(temp('root'), { GITHUB_TOKEN: 'tok' })
-    expect(header).toBe(`AUTHORIZATION: basic ${btoa('x-access-token:tok')}`)
+  test('CI’s token goes to GitHub as actions/checkout sends it, and into no file', () => {
+    const key = 'http.https://github.com/.extraheader'
+    const read = Bun.spawnSync(['git', 'config', '--get', key], {
+      cwd: temp('root'),
+      env: gitEnv({ PATH: process.env.PATH, GITHUB_TOKEN: 'tok' }),
+    })
+    expect(read.stdout.toString().trim()).toBe(`AUTHORIZATION: basic ${btoa('x-access-token:tok')}`)
   })
-})
-
-test('every CI job that runs the preflight pulls the passes before it and pushes them after', () => {
-  const ci = readFileSync(join(import.meta.dir, '../.github/workflows/ci.yml'), 'utf8')
-  const jobs = ci.split(/\n {2}(?=[a-z-]+:\n)/).filter((j) => j.includes('bun run preflight'))
-  expect(jobs.length).toBeGreaterThan(0)
-  for (const job of jobs) {
-    const at = (s: string): number => job.indexOf(s)
-    expect(at('contents: write')).toBeGreaterThan(-1)
-    expect(at('preflight-results.ts pull')).toBeGreaterThan(-1)
-    expect(at('preflight-results.ts pull')).toBeLessThan(at('bun run preflight'))
-    expect(at('preflight-results.ts push')).toBeGreaterThan(at('bun run preflight'))
-    expect(job).not.toContain('actions/cache')
-  }
 })

@@ -47,8 +47,8 @@ export const AREAS: Record<string, { about: string; paths: string[] }> = {
     paths: ['docs/', '*.md', 'LICENSE'],
   },
   ci: {
-    about: 'the workflows, the changesets and the git hooks',
-    paths: ['.github/workflows/', '.changeset/', 'lefthook.yml'],
+    about: 'the workflows, the dependency updates, the changesets and the git hooks',
+    paths: ['.github/workflows/', '.github/dependabot.yml', '.changeset/', 'lefthook.yml'],
   },
   repo: {
     about: 'the workspace: dependencies, compiler, linter and Cargo settings',
@@ -80,7 +80,6 @@ export const NOT_TESTED: Record<string, string> = {
   '.github/ISSUE_TEMPLATE/': "GitHub's issue forms",
   '.github/PULL_REQUEST_TEMPLATE.md': "GitHub's pull request form",
   '.github/CODEOWNERS': "GitHub's review routing",
-  '.github/dependabot.yml': "Dependabot's schedule",
   '.editorconfig': "an editor's settings; Biome formats",
   'lighthouserc.json': "CI's Lighthouse job, which the preflight does not run",
   'osv-scanner.toml': "the dependency scan's exceptions, which CI's scorecard job reads",

@@ -1,229 +1,399 @@
-# Opens a "version packages" PR from changesets; merging it publishes every package whose version
-# isn't on npm yet (scripts/publish.ts --ci). npm trusted publishing (OIDC): no npm token is stored.
-# Each package on npmjs.com → Settings → Trusted publishing → GitHub Actions: repository fyrqo/fyrqo,
-# workflow release.yml, environment npm, "Allow npm publish" ticked. The crates job then publishes the Rust crates at
-# the same version (crates.io trusted publishing). See CONTRIBUTING.md → Releasing.
+# Releases what is on main, with no step by hand (CONTRIBUTING.md → Releasing). Every push to main:
+#
+#   plan        what is missing: waiting changesets, versions not on npm or crates.io, GitHub releases. Often nothing.
+#   verified    waits until CI has passed on this very commit.
+#
+# then, while changesets wait:
+#
+#   version     works out the version change, as a patch.
+#   version-pr  puts it on the "chore: version packages" pull request. Merging that is what starts a release:
+#
+#   assemble    packs the npm archives and the crates, with their SBOMs, texts and checksums.
+#   starters, crates-check   make new apps from exactly these archives, and compile the crates from exactly these files.
+#   publish     to npm.
+#   crates      to crates.io, once npm has fyrqo at their version.
+#   announce    the tags, the GitHub releases with the files, the attestations.
+#
+# A job that may write or publish installs nothing and runs no code of a dependency. It takes files that a job
+# without rights made, and checks them against the checksums `assemble` reported. Each job does only what is missing,
+# so a failed run can be run again.
+#
+# npm and crates.io trust this file by its name and by the environments `npm` and `crates` (trusted publishing, OIDC):
+# no token is stored. No cache is used here: a release is made from the commit and its lock files.
 name: Release
 
 on:
-  # Every push to main, but the release itself waits for CI on that commit (the `verified` job): nothing is published
-  # from a commit CI hasn't fully checked (Rust, e2e, parity). Not `workflow_run` after CI: crates.io trusted
-  # publishing refuses that trigger.
+  # Not `workflow_run` after CI: crates.io's trusted publishing refuses that trigger.
   push:
     branches: [main]
-  # Run by hand once, after the first one-package release (RFC 0010): the last release of each package that moved
-  # into fyrqo, which re-exports its new import path. Their trusted publishers name this workflow, so it is here.
+  # By hand: a dry run goes through everything on the chosen branch and publishes nothing.
   workflow_dispatch:
     inputs:
-      moved:
-        description: Publish the moved @fyrqo/* packages at fyrqo's version (scripts/publish-moved.ts)
+      dry-run:
+        description: Publish nothing, only try everything
         type: boolean
-        default: false
+        default: true
 
-concurrency: release-${{ github.ref }}
+# One release after the other. None is dropped: a version commit that waits here is not replaced by the next push.
+concurrency:
+  group: release-${{ inputs.dry-run && github.run_id || github.ref }}
+  queue: max
 
-# Read-only by default; only the release job gets write access (OpenSSF Scorecard: Token-Permissions).
 permissions:
   contents: read
 
+env:
+  DRY_RUN: ${{ inputs.dry-run == true }}
+
 jobs:
-  # Waits for CI's run on this commit. Passed: release, if main is still at this commit (otherwise the newer push's
-  # run releases). Cancelled (a newer push superseded it): nothing to do. Failed: this run fails too.
-  verified:
-    if: github.repository == 'fyrqo/fyrqo' && github.event_name == 'push'
+  plan:
+    name: What is missing
+    if: github.repository == 'fyrqo/fyrqo'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      releases: ${{ steps.plan.outputs.releases }}
+      npm: ${{ steps.plan.outputs.npm }}
+      crates: ${{ steps.plan.outputs.crates }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
+      - id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bun --no-install scripts/release-plan.ts | tee -a "$GITHUB_OUTPUT"
+
+  # Nothing goes out from a commit CI has not passed on completely (Rust, browsers, parity).
+  verified:
+    name: CI has passed
+    needs: plan
+    if: needs.plan.outputs.version == 'true' || needs.plan.outputs.releases != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
     permissions:
       actions: read # CI's runs
-    outputs:
-      go: ${{ steps.ci.outputs.go }}
     steps:
-      - id: ci
+      - if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
         run: |
-          for _ in $(seq 1 110); do
-            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&per_page=1" \
-              --jq '.workflow_runs[0] // {} | "\(.status) \(.conclusion)"')
+          set -euo pipefail
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1"
+          for _ in $(seq 240); do
+            run=$(gh api "$runs" --jq '.workflow_runs[0] // {} | "\(.status) \(.conclusion)"') || run='no answer'
             case "$run" in
-              "completed success") break ;;
-              "completed cancelled") echo "CI on $SHA was cancelled (superseded): no release"; exit 0 ;;
-              completed*) echo "::error::CI on $SHA: $run"; exit 1 ;;
+              'completed success') exit 0 ;;
+              completed*)
+                echo "::error::CI on $GITHUB_SHA: ${run#completed }. Run it again, then this run."
+                exit 1
+                ;;
             esac
-            sleep 60
+            sleep 30
           done
-          [ "$run" = "completed success" ] || { echo "::error::CI on $SHA did not finish in time"; exit 1; }
-          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
-          if [ "$main" = "$SHA" ]; then echo "go=true" >> "$GITHUB_OUTPUT"
-          else echo "main is past $SHA: the newer push's run releases"; fi
+          echo "::error::CI on $GITHUB_SHA has not finished in two hours"
+          exit 1
 
-  release:
-    needs: verified
-    if: needs.verified.outputs.go == 'true'
+  version:
+    name: Version change
+    needs: [plan, verified]
+    if: needs.plan.outputs.version == 'true'
     runs-on: ubuntu-latest
-    outputs:
-      published: ${{ steps.changesets.outputs.published }}
-    permissions:
-      contents: write # version commits, tags, and the SBOMs and tarballs attached to the releases
-      pull-requests: write # the version PR
-      id-token: write # npm trusted publishing (OIDC) and provenance; Sigstore signing of the attestations
-      attestations: write # build provenance attestations (RFC 0018 §7)
-    environment: npm
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: latest
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24 # npm 11.5+ for trusted publishing
-          registry-url: https://registry.npmjs.org
-      # `bun run version` also moves the crates to the new version (Cargo.lock included).
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - run: bun install --frozen-lockfile
-      - id: changesets
-        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
-        with:
-          version-script: bun run version
-          publish-script: bun run release
-          pr-title: "chore: version packages"
-          commit-message: "chore: version packages"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # RFC 0018 §7. The SBOM (CycloneDX) of each npm package and crate at this version, build provenance for the
-      # tarballs that were published and for the SBOMs (`gh attestation verify <file> --repo fyrqo/fyrqo`), and both
-      # attached to each package's GitHub release, which changesets/action has just made. The crates' SBOMs go with
-      # fyrqo's release, whose version they share. The packages are on npm by now: a failure here is reported on the
-      # step but must not stop the crates job, which needs this job to succeed.
-      - name: SBOMs
-        continue-on-error: true
-        if: steps.changesets.outputs.published == 'true'
-        run: bun scripts/sbom.ts --out .publish/sbom
-      - name: Attest the tarballs and SBOMs
-        continue-on-error: true
-        if: steps.changesets.outputs.published == 'true'
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: |
-            .publish/tarballs/*.tgz
-            .publish/sbom/*.cdx.json
-      - name: Attach them to the releases
-        continue-on-error: true
-        if: steps.changesets.outputs.published == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PUBLISHED: ${{ steps.changesets.outputs.published-packages }}
-        run: |
-          set -o pipefail
-          : "${PUBLISHED:?Missing Changesets package list}"
-          echo "$PUBLISHED" | jq -er '.[] | "\(.name) \(.version)"' | while read -r name version; do
-            file="$(echo "$name" | tr -d '@' | tr '/' '-')-$version"
-            assets=(".publish/tarballs/$file.tgz" ".publish/sbom/$file.cdx.json")
-            if [ "$name" = fyrqo ]; then assets+=(.publish/sbom/*-"$version".crate.cdx.json); fi
-            gh release upload "$name@$version" "${assets[@]}" --clobber < /dev/null
-          done
-
-  # The crates follow fyrqo's version (`bun run version` moves them). This job runs after every release run, not only
-  # one that published to npm: a run whose npm step succeeded but whose crates failed is then finished by the next
-  # run (or a rerun), which finds fyrqo on npm and the crates missing. Crates are published only once fyrqo at their
-  # version is on npm. crates.io trusted publishing (OIDC): no token is stored. Each crate on crates.io → Settings →
-  # Trusted Publishing → GitHub: repository fyrqo/fyrqo, workflow release.yml, environment crates.
-  crates:
-    needs: release
-    if: needs.release.result == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write # the .crate files attached to fyrqo's release
-      id-token: write # crates.io trusted publishing (OIDC); Sigstore signing of the attestations
-      attestations: write # build provenance attestations (RFC 0018 §7)
-    environment: crates
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      # Which crates at this version are missing from crates.io, once fyrqo at this version is published: by this
-      # run (npm accepted it; the registry can take minutes to serve a new version), or by an earlier one.
-      - id: missing
-        env:
-          PUBLISHED: ${{ needs.release.outputs.published }}
-        run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "fyrqo") | .version')
-          if [ "$PUBLISHED" != true ]; then
-            npm=$(curl -s -o /dev/null -w '%{http_code}' -H 'cache-control: no-cache' --retry 3 "https://registry.npmjs.org/fyrqo/$version")
-            if [ "$npm" != 200 ]; then echo "fyrqo@$version is not on npm yet: no crates"; exit 0; fi
-          fi
-          missing=""
-          for crate in fyrqo-macros fyrqo fyrqo-server fyrqo-worker fyrqo-tauri; do
-            status=$(curl -s -o /dev/null -w '%{http_code}' -A 'fyrqo-release (github.com/fyrqo/fyrqo)' "https://crates.io/api/v1/crates/$crate/$version")
-            if [ "$status" = 200 ]; then echo "skip $crate@$version (on crates.io)"; else missing="$missing $crate"; fi
-          done
-          echo "crates=$missing" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - id: auth
-        if: steps.missing.outputs.crates != ''
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-      # Dependencies first (the list above is in that order); only what is missing.
-      - name: Publish
-        if: steps.missing.outputs.crates != ''
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-          CRATES: ${{ steps.missing.outputs.crates }}
-          VERSION: ${{ steps.missing.outputs.version }}
-        # Each .crate file just uploaded is kept in target/published. Where cargo publish leaves it changed
-        # (target/package, then target/package/tmp-crate from Cargo 1.100), so it is found by name, and a
-        # file that is not found fails here rather than at the attestation.
-        run: |
-          mkdir -p target/published
-          for crate in $CRATES; do
-            cargo publish -p "$crate" --locked
-            file=$(find target/package -name "$crate-$VERSION.crate" -print -quit)
-            if [ -z "$file" ]; then echo "::error::cargo publish left no $crate-$VERSION.crate under target/package"; exit 1; fi
-            cp "$file" target/published/
-          done
-      # The .crate files just uploaded: build provenance, and attached to fyrqo's release next to the crates' SBOMs.
-      - name: Attest the crates
-        if: steps.missing.outputs.crates != ''
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+          fetch-depth: 0 # the changelog names the commit each changeset came with
+      - *bun
+      # The crates get the new version too, in Cargo.lock as well.
+      - &rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - run: bun install --frozen-lockfile
+      - run: bun run version
+      - run: |
+          set -euo pipefail
+          git add --all
+          bun scripts/version-pr.ts --check >> "$GITHUB_STEP_SUMMARY"
+          git diff --cached --no-renames > "$RUNNER_TEMP/version.patch"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          subject-path: target/published/*.crate
-      - name: Attach them to the release
-        if: steps.missing.outputs.crates != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CRATES: ${{ steps.missing.outputs.crates }}
-          VERSION: ${{ steps.missing.outputs.version }}
-        run: for crate in $CRATES; do gh release upload "fyrqo@$VERSION" "target/published/$crate-$VERSION.crate" --clobber; done
+          name: version
+          path: ${{ runner.temp }}/version.patch
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
-  moved:
-    if: github.repository == 'fyrqo/fyrqo' && github.event_name == 'workflow_dispatch' && inputs.moved
+  version-pr:
+    name: Version pull request
+    needs: version
+    if: ${{ !inputs.dry-run }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the branch changeset-release/main
+      pull-requests: write
+      actions: write # starts CI on that branch
+    steps:
+      - *checkout
+      - *bun
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: version
+          path: ${{ runner.temp }}
+      # Only staged: the files on disk, this job's own script among them, stay those of main.
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git apply --cached "$RUNNER_TEMP/version.patch"
+          bun --no-install scripts/version-pr.ts
+
+  assemble:
+    name: Pack
+    needs: [plan, verified]
+    if: needs.plan.outputs.releases != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      sums: ${{ steps.files.outputs.sums }}
+    steps:
+      - *checkout
+      - *bun
+      - *rust
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/publish.ts --dry-run
+      # The checksums are a job output as well: the artifact could be replaced by a later job, the output cannot.
+      - id: files
+        env:
+          RELEASES: ${{ needs.plan.outputs.releases }}
+        run: |
+          set -euo pipefail
+          bun scripts/release-files.ts "$RUNNER_TEMP/release" "$RELEASES"
+          { echo 'sums<<END'; cat "$RUNNER_TEMP/release/SHA256SUMS"; echo END; } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30 # as long as a run can be run again
+
+  # Their own job: the dependencies of a new app have no lock file.
+  starters:
+    name: New apps from the archives
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *bun
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: bun install --frozen-lockfile
+      - &files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - run: bun scripts/starter-matrix.ts core --archives "$RUNNER_TEMP/release"
+
+  crates-check:
+    name: Compile the crates
+    needs: [plan, assemble]
+    if: needs.plan.outputs.crates != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *rust
+      - run: cargo package --workspace --locked
+      - &same_crates
+        name: The crates are the files of this release
+        env:
+          SUMS: ${{ needs.assemble.outputs.sums }}
+        working-directory: target/package
+        run: |
+          set -euo pipefail
+          sed -n 's|  .*/\(.*\.crate\)$|  \1|p' <<< "$SUMS" | sha256sum --check --strict
+
+  # npmjs.com → each package → Settings → Trusted publishing: repository fyrqo/fyrqo, workflow release.yml,
+  # environment npm, "Allow npm publish".
+  publish:
+    name: npm
+    needs: [plan, assemble, starters, crates-check]
+    if: >-
+      !cancelled() && !inputs.dry-run && needs.plan.outputs.npm != '[]' && needs.starters.result == 'success' &&
+      (needs.crates-check.result == 'success' || needs.plan.outputs.crates == '[]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      id-token: write # trusted publishing, and the provenance
+    steps: &npm_steps
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24 # npm 11.5 or later, for trusted publishing
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - *files
+      # Run from the empty workspace, not from the folder of the artifact: npm reads settings where it runs.
+      - name: Publish what npm does not have
+        env:
+          PACKAGES: ${{ needs.plan.outputs.npm }}
+          SUMS: ${{ needs.assemble.outputs.sums }}
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/release"
+          (cd "$release" && sha256sum --check --strict <<< "$SUMS")
+          integrity() { npm view "$1" dist.integrity 2> /dev/null || true; }
+          packages=$(jq -er '.[]' <<< "$PACKAGES")
+          for id in $packages; do
+            name=${id%@*} version=${id##*@}
+            archive="$id/$name-$version.tgz"
+            [[ "$id" =~ ^(create-)?fyrqo@[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not to be published: $id"; exit 1; }
+            grep -Fq "  $archive" <<< "$SUMS" || { echo "::error::No checksum for $archive"; exit 1; }
+            tar -xOzf "$release/$archive" package/package.json |
+              jq -e --arg id "$id" '"\(.name)@\(.version)" == $id' > /dev/null || { echo "::error::$archive is not $id"; exit 1; }
+            mine="sha512-$(openssl dgst -sha512 -binary "$release/$archive" | base64 -w0)"
+            theirs=$(integrity "$id")
+            if [ -z "$theirs" ]; then
+              npm publish "$release/$archive" --ignore-scripts --provenance --access public --dry-run="$DRY_RUN" 2>&1 |
+                tee "$RUNNER_TEMP/npm.log" && continue
+              # Refused because npm has it. An attempt before this one sent it: npm may take five minutes to show it.
+              grep -q 'cannot publish over' "$RUNNER_TEMP/npm.log" || exit 1
+              for _ in $(seq 12); do
+                sleep 30
+                theirs=$(integrity "$id")
+                if [ -n "$theirs" ]; then break; fi
+              done
+            fi
+            if [ "$theirs" = "$mine" ]; then
+              echo "$id is on npm"
+            elif [ "$DRY_RUN" = true ]; then
+              echo "$id is on npm, made from another commit"
+            else
+              echo "::error::npm does not show $id with the files of this release"
+              exit 1
+            fi
+          done
+
+  # A dry run has neither the environment nor any right.
+  publish-dry-run:
+    name: npm (dry run)
+    needs: [plan, assemble, starters, crates-check]
+    if: inputs.dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps: *npm_steps
+
+  # crates.io → each crate → Settings → Trusted Publishing: repository fyrqo/fyrqo, workflow release.yml,
+  # environment crates.
+  crates:
+    name: crates.io
+    needs: [plan, assemble, crates-check, publish]
+    if: >-
+      !cancelled() && !inputs.dry-run && needs.plan.outputs.crates != '[]' && needs.crates-check.result == 'success' &&
+      (needs.publish.result == 'success' || needs.plan.outputs.npm == '[]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: crates
     permissions:
       contents: read
-      id-token: write # npm trusted publishing (OIDC) and provenance
-    environment: npm
+      id-token: write # trusted publishing
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: latest
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24 # npm 11.5+ for trusted publishing
-          registry-url: https://registry.npmjs.org
-      - run: bun install --frozen-lockfile
-      - run: bun scripts/publish-moved.ts --out .publish/moved
-      # Each moved package depends on fyrqo at the same version: that release must be on npm first. Versions
-      # already on npm are skipped, so a rerun after a failure publishes only what is missing.
-      - name: Publish
+      - *checkout
+      - *rust
+      # Packing compiles nothing (--no-verify): crates-check has done that, with the same files.
+      - run: cargo package --workspace --no-verify --locked
+      - *same_crates
+      - id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish what crates.io does not have
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          CRATES: ${{ needs.plan.outputs.crates }}
         run: |
-          version=$(jq -r .version packages/fyrqo/package.json)
-          npm view "fyrqo@$version" version > /dev/null || { echo "fyrqo@$version is not on npm yet: release it first"; exit 1; }
-          for dir in .publish/moved/@fyrqo/*/; do
-            name=$(jq -r .name "$dir/package.json")
-            if npm view "$name@$version" version > /dev/null 2>&1; then echo "skip $name@$version (on npm)"; continue; fi
-            (cd "$dir" && npm publish --access public --provenance)
+          set -euo pipefail
+          crates=$(jq -er '.[]' <<< "$CRATES")
+          for id in $crates; do
+            name=${id%@*} version=${id##*@}
+            status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -A "fyrqo-release (github.com/$GITHUB_REPOSITORY)" \
+              "https://crates.io/api/v1/crates/$name/$version")
+            case "$status" in
+              200) echo "$id is on crates.io" ;;
+              404) cargo publish -p "$name" --locked --no-verify ;;
+              *)
+                echo "::error::crates.io answered $status for $id"
+                exit 1
+                ;;
+            esac
+          done
+
+  announce:
+    name: GitHub releases
+    needs: [plan, assemble, publish, crates]
+    if: >-
+      !cancelled() && !inputs.dry-run && needs.plan.outputs.releases != '[]' && needs.assemble.result == 'success' &&
+      (needs.publish.result == 'success' || needs.plan.outputs.npm == '[]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # tags and releases
+      id-token: write # signs the attestations (Sigstore)
+      attestations: write
+    steps:
+      - *files
+      # Without the crates while they are not out: the run that publishes them adds them.
+      - name: The files are those of this release
+        env:
+          SUMS: ${{ needs.assemble.outputs.sums }}
+          CRATES_ARE_OUT: ${{ needs.crates.result == 'success' || needs.plan.outputs.crates == '[]' }}
+        run: |
+          set -euo pipefail
+          if [ "$CRATES_ARE_OUT" != true ]; then SUMS=$(grep -v '\.crate$' <<< "$SUMS"); fi
+          (cd "$RUNNER_TEMP/release" && sha256sum --check --strict <<< "$SUMS")
+          printf '%s\n' "$SUMS" > "$RUNNER_TEMP/files"
+          sed -n 's|  .*/|  |p' "$RUNNER_TEMP/files" > "$RUNNER_TEMP/subjects"
+      # `gh attestation verify <file> --repo fyrqo/fyrqo` checks it.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/subjects
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASES: ${{ needs.plan.outputs.releases }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          releases=$(jq -er '.[]' <<< "$RELEASES")
+          for tag in $releases; do
+            files=()
+            while read -r _ file; do
+              if [[ "$file" == "$tag"/* ]]; then files+=("$file"); fi
+            done < "$RUNNER_TEMP/files"
+            if have=$(gh api "repos/$GH_REPO/releases/tags/$tag" --jq '.assets[].name' 2> /dev/null); then
+              for file in "${files[@]}"; do
+                grep -Fxq "${file##*/}" <<< "$have" || gh release upload "$tag" "$file"
+              done
+              continue
+            fi
+            # The tag first: a release that makes its own may only do so where no workflow file differs from main.
+            gh api "repos/$GH_REPO/git/ref/tags/$tag" > /dev/null 2>&1 ||
+              gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
+            if [[ "$tag" == fyrqo@* ]]; then latest=true; else latest=false; fi
+            gh release create "$tag" "${files[@]}" --verify-tag --title "$tag" --notes-file "$tag.md" --latest="$latest"
           done

@@ -127,7 +127,7 @@ One last release of each of the 26 other packages, at the version after the one 
 - Its only dependency is `fyrqo` at the matching version; its entry re-exports the new path
   (`export * from 'fyrqo/adapters/node'`).
 - `npm deprecate` with the new import: "Moved into fyrqo: import from 'fyrqo/adapters/node'".
-- They are generated and published once by a script (`scripts/publish-moved.ts`), not kept in the repository.
+- They were generated and published once, on 2026-12-11, by a script that was removed afterwards.
 
 Apps keep working without changes; installs print the deprecation with the new import.
 

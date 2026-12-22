@@ -9,7 +9,8 @@
  * (`fyrqo-server-0.10.0.crate.cdx.json`). Each lists what the package depends on as this checkout resolves it: the
  * npm packages installed from bun.lock, with their integrity hashes, and the crates from `cargo metadata` and
  * Cargo.lock, with their checksums. When `bun scripts/publish.ts` has packed the tarball, its SHA-256 is the
- * subject's hash, which ties the SBOM to the published bytes. The time is `SOURCE_DATE_EPOCH`, else the HEAD
+ * subject's hash, which ties the SBOM to the published bytes. The tools are named with their versions: the Bun or the
+ * Cargo a rebuild needs for the same bytes. The time is `SOURCE_DATE_EPOCH`, else the HEAD
  * commit's: the same commit writes the same files.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -40,6 +41,14 @@ function commitTime(): string {
   return sbomTime(git.exitCode === 0 && seconds ? { SOURCE_DATE_EPOCH: seconds } : {})
 }
 
+/** The version of the Cargo on the PATH: `1.100.1`. */
+function cargoVersion(): string {
+  const text = Bun.spawnSync(['cargo', '--version'], { cwd: root }).stdout.toString()
+  const version = /\d+\.\d+\.\d+\S*/.exec(text)?.[0]
+  if (!version) throw new Error(`cargo --version: ${text}`)
+  return version
+}
+
 /** Writes the documents into `out` and returns their file names. `tarballs`: where `bun pm pack` wrote them. */
 export function writeSboms(
   out: string,
@@ -48,7 +57,9 @@ export function writeSboms(
   const { crates = true, tarballs = join(root, '.publish', 'tarballs') } = options
   const timestamp = options.timestamp ?? commitTime()
   mkdirSync(out, { recursive: true })
-  const tool = { name: 'fyrqo', version: manifests(root).get('fyrqo')?.version ?? '0.0.0' }
+  // Beside this script, what packs the files is named: the same bytes come from the same version of it only.
+  const script = { name: 'fyrqo', version: manifests(root).get('fyrqo')?.version ?? '0.0.0' }
+  const bun = { name: 'bun', version: Bun.version }
   const written: string[] = []
   const write = (file: string, doc: Record<string, unknown>): void => {
     writeFileSync(join(out, file), `${JSON.stringify(doc, null, 2)}\n`)
@@ -71,10 +82,11 @@ export function writeSboms(
     const graph = npmGraph(join(root, m.dir))
     write(
       tarballName(m.name, m.version).replace(/\.tgz$/, '.cdx.json'),
-      cycloneDx({ component, graphs: [graph], tool, timestamp }),
+      cycloneDx({ component, graphs: [graph], tools: [script, bun], timestamp }),
     )
   }
   if (!crates) return written
+  const cargo = { name: 'cargo', version: cargoVersion() }
   const { metadata, lock } = readCargo('cargo', join(root, 'Cargo.toml'), false)
   const members = new Set(
     isRecord(metadata) && Array.isArray(metadata.workspace_members)
@@ -98,7 +110,12 @@ export function writeSboms(
     }
     write(
       `${p.name}-${p.version}.crate.cdx.json`,
-      cycloneDx({ component, graphs: [cargoGraph(metadata, lock, p.id)], tool, timestamp }),
+      cycloneDx({
+        component,
+        graphs: [cargoGraph(metadata, lock, p.id)],
+        tools: [script, cargo],
+        timestamp,
+      }),
     )
   }
   return written

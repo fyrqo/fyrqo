@@ -1,9 +1,12 @@
 /**
  * Which CI areas a change touches, so each workflow job runs only when it has something to check.
  *
- *   bun scripts/affected.ts <base ref>   prints `ts=…`, `rust=…`, `docs=…` (for $GITHUB_OUTPUT)
+ *   bun scripts/affected.ts <base ref>           prints `ts=…`, `rust=…`, `docs=…` (for $GITHUB_OUTPUT)
+ *   bun scripts/affected.ts --green <commit>…    the same, against the first of these commits HEAD is built on
  *
- * Anything unknown, a workflow change, or a failed diff (first push, shallow clone) means "all".
+ * A push is compared with the newest commit whose own CI run was green (`--green`, newest first), not with the
+ * commit before it: what a failed or cancelled run left unchecked is then checked by the next one.
+ * Anything unknown, a workflow change, no base or a failed diff (shallow clone) means "all".
  */
 export interface Areas {
   /** TS packages, examples, e2e, scripts: lint, typecheck, unit/browser/adapter tests, sizes. */
@@ -66,13 +69,23 @@ export function affected(files: string[]): Areas {
   return out
 }
 
+/** Runs git; its output, or `undefined` when it failed. */
+function git(...args: string[]): string | undefined {
+  const r = Bun.spawnSync(['git', ...args], { stderr: 'ignore' })
+  return r.exitCode === 0 ? r.stdout.toString().trim() : undefined
+}
+
+/** The first of these commits HEAD is built on. HEAD itself is not one: its run again would check nothing. */
+function builtOn(commits: string[]): string | undefined {
+  const head = git('rev-parse', 'HEAD')
+  return commits.find((c) => c !== head && git('merge-base', '--is-ancestor', c, 'HEAD') === '')
+}
+
 if (import.meta.main) {
-  const base = process.argv[2]
-  const diff =
-    base && !/^0+$/.test(base)
-      ? Bun.spawnSync(['git', 'diff', '--name-only', `${base}...HEAD`], { stderr: 'ignore' })
-      : undefined
-  const areas =
-    diff?.exitCode === 0 ? affected(diff.stdout.toString().split('\n').filter(Boolean)) : ALL
+  const [first, ...rest] = process.argv.slice(2)
+  const base = first === '--green' ? builtOn(rest) : first
+  const files = base ? git('diff', '--name-only', '--no-renames', `${base}...HEAD`) : undefined
+  console.error(files === undefined ? 'No base to compare with: everything' : `Against ${base}`)
+  const areas = files === undefined ? ALL : affected(files.split('\n').filter(Boolean))
   for (const [k, v] of Object.entries(areas)) console.log(`${k}=${v}`)
 }

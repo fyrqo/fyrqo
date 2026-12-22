@@ -61,7 +61,7 @@ function packNpm(out: string): void {
 }
 
 /** One build of the crates into `out`: `cargo package` writes them to the target folder, copied from there. */
-function packCrates(out: string): void {
+export function packCrates(out: string): void {
   sh(['cargo', 'package', '--workspace', '--no-verify', '--locked', '--allow-dirty'])
   const meta: unknown = JSON.parse(sh(['cargo', 'metadata', '--format-version', '1', '--no-deps']))
   const target = isRecord(meta) ? meta.target_directory : undefined

@@ -1,13 +1,35 @@
+# Every lock file of the repository has an entry here (scripts/workflows.test.ts compares them), and so have the
+# actions the workflows use. Minor and patch versions arrive together in one pull request, a major version in one of
+# its own. A new version waits three days before it is proposed: a release that was tampered with is mostly found by
+# then. Security updates do not wait.
 version: 2
 updates:
-  - package-ecosystem: npm
+  - package-ecosystem: bun
+    directories: [/, /recipes]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     groups:
-      dev-tooling:
-        dependency-type: development
+      minor-and-patch:
+        update-types: [minor, patch]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        patterns: ["*"]

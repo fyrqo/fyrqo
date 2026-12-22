@@ -1,8 +1,12 @@
 /**
  * Exercise actual release tarballs outside this workspace. Each case runs sequentially and has
  * its own dependency graph. Optional schema packages must never be supplied by the framework.
+ *
+ *   bun scripts/starter-matrix.ts <group or name>                    packs this checkout's packages
+ *   bun scripts/starter-matrix.ts <group or name> --archives <dir>   takes the files of a release
+ *                                                                    (`scripts/release-files.ts`)
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -91,13 +95,23 @@ async function run(cwd: string, ...args: string[]) {
   if (status) throw new Error(`${args.join(' ')} failed (${status}) in ${cwd}`)
 }
 
-async function pack(tmp: string, name: string) {
+/** A package as an app installs it: packed now, or a release's archive (`archives`). */
+async function pack(tmp: string, name: string, archives: string | undefined) {
   const cwd = join(repo, 'packages', name)
   const pkg: unknown = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
   if (!pkg || typeof pkg !== 'object' || !('version' in pkg) || typeof pkg.version !== 'string')
     throw new Error('Missing version for ' + name)
+  const file = tarballName(name, pkg.version)
+  if (archives) {
+    const archive = resolve(archives, `${name}@${pkg.version}`, file)
+    const released = existsSync(archive)
+    console.log(
+      `${name}: ${released ? archive : `${pkg.version} from npm, not part of this release`}`,
+    )
+    return released ? 'file:' + archive : pkg.version
+  }
   await run(cwd, 'bun', 'pm', 'pack', '--destination', tmp, '--quiet')
-  return 'file:' + join(tmp, tarballName(name, pkg.version))
+  return 'file:' + join(tmp, file)
 }
 
 // The crates have not been released yet. Resolve both dependency edges to this checkout.
@@ -221,16 +235,18 @@ async function vite(tmp: string, framework: string) {
   )
 }
 
-const group = process.argv[2]
+const [group, option, archives] = process.argv.slice(2)
+if (option && (option !== '--archives' || !archives || !existsSync(archives)))
+  throw new Error('Expected --archives <dir>')
 const selected = examples.filter((e) => group === e.group || group === e.name)
 if (!selected.length && group !== 'vite')
   throw new Error('Select core, schemas, native, vite or an example name')
 const tmp = mkdtempSync(join(tmpdir(), 'fyrqo-matrix-'))
 try {
-  const framework = await pack(tmp, 'fyrqo')
+  const framework = await pack(tmp, 'fyrqo', archives)
   if (group === 'core' || group === 'vite') await vite(tmp, framework)
   if (selected.length) {
-    const starter = await pack(tmp, 'create-fyrqo')
+    const starter = await pack(tmp, 'create-fyrqo', archives)
     writeFileSync(
       join(tmp, 'package.json'),
       JSON.stringify({

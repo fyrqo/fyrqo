@@ -384,7 +384,8 @@ steps:
 ### What Fyrqo publishes
 
 - **npm**: `fyrqo` and `create-fyrqo` are published by the release workflow through npm trusted publishing, with npm
-  provenance. `npm audit signatures` in your app checks it.
+  provenance. `npm audit signatures` in your app checks it. The job that may publish installs and builds nothing: it
+  takes the files a job without that right has packed, and checks their checksums.
 - **GitHub releases**: each `fyrqo@<version>` release has the npm tarball, its SBOM (`fyrqo-<version>.cdx.json`), the
   SBOM of each crate (`fyrqo-server-<version>.crate.cdx.json`, …) and the `.crate` files. `create-fyrqo` releases have
   their tarball and SBOM.
@@ -416,4 +417,6 @@ bun run release:dry           # builds and packs into .publish/tarballs, publish
 cmp ".publish/tarballs/fyrqo-${version}.tgz" "../fyrqo-${version}.tgz"
 ```
 
-Use the Bun version the release ran with (its workflow log shows it): another version may compress differently.
+Use the Bun version the release was packed with: another version may compress differently. `packageManager` in the
+`package.json` of the release's tag names it, and so does the release's SBOM, under `metadata.tools`. A crate's SBOM
+names the Cargo version in the same place. Older releases, without `packageManager`, do not record them.

@@ -4,20 +4,28 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Release starts it on the branch of the version pull request, whose own run would wait for an approval.
+  workflow_dispatch:
 
+# A newer push to a pull request replaces its run. On main every commit has its own run to the end: Release waits
+# for it, and the next push is compared with the last commit whose run was green.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 # `changes` decides which areas a push or PR touches (scripts/affected.ts); every job below runs
 # only for its areas. Workflow edits and unknown files run everything.
+# Jobs that install, build or test have a token that only reads, and no checkout keeps one.
 jobs:
   changes:
     name: Affected areas
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # the runs of the commits before
     outputs:
       ts: ${{ steps.areas.outputs.ts }}
       rust: ${{ steps.areas.outputs.rust }}
@@ -25,45 +33,66 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
+      # A pull request is compared with its base, anything else with the newest commit of main whose own run was
+      # green. Without one (or an answer) everything runs.
       - id: areas
-        run: bun scripts/affected.ts "${{ github.event.pull_request.base.sha || github.event.before }}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PR_BASE" ]; then
+            base=("$PR_BASE")
+          else
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100"
+            mapfile -t green < <(gh api "$runs" --jq '.workflow_runs[].head_sha')
+            base=(--green "${green[@]}")
+          fi
+          bun scripts/affected.ts "${base[@]}" >> "$GITHUB_OUTPUT"
 
   check:
     name: Lint, typecheck, test, size
     needs: changes
     if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.docs == 'true'
-    # Writes the branch `preflight-results`.
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # `origin/main`, for the commit the branch left it at (a feature changeset needs a docs/guide change).
           fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       # The preflight's passes, kept on the branch `preflight-results` (scripts/preflight-results.ts): a unit whose
       # inputs hash to a pass any run recorded (this pull request's, another's, main's) is not run again.
-      - run: bun scripts/preflight-results.ts pull
+      - &pull_passes
+        run: bun scripts/preflight-results.ts pull
         env:
           GITHUB_TOKEN: ${{ github.token }}
       # The same units as `bun run preflight` locally: generated files, lint, both type checks, the feature's docs,
       # the unit tests by area with their coverage, the sizes.
       # --allow-incomplete: a test skipped for want of a tool on the runner, which CI has always let through.
       - run: "bun run preflight --allow-incomplete"
-      # This run's passes onto the branch, also when a unit failed (the others' passes hold). A pull request from
-      # a fork has a read-only token: it reads the passes and keeps none.
-      - if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
-        run: bun scripts/preflight-results.ts push
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      # This run's new passes, handed to the job `record`, also when a unit failed (the others' passes hold).
+      - &pack_passes
+        if: ${{ !cancelled() }}
+        run: bun scripts/preflight-results.ts pack "$RUNNER_TEMP/passes"
+      - &keep_passes
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passes-${{ github.job }}
+          path: ${{ runner.temp }}/passes
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 1
 
   starters:
     name: Packed starters (${{ matrix.group }})
@@ -77,12 +106,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         if: matrix.group == 'native'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -91,8 +122,9 @@ jobs:
           cache-directories: ~/.cache/fyrqo/cargo-target
       - run: bun install --frozen-lockfile
       - run: bun scripts/build-types.ts --check
-      - run: bun scripts/starter-matrix.ts "${{ matrix.group }}"
+      - run: bun scripts/starter-matrix.ts "$GROUP"
         env:
+          GROUP: ${{ matrix.group }}
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
 
@@ -103,16 +135,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun scripts/build-types.ts --check
       - working-directory: recipes
         run: |
+          set -euo pipefail
           bun install --frozen-lockfile --ignore-scripts
           bun run check
 
@@ -128,13 +163,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - id: compare
-        run: bun scripts/bench-compare.ts --base "${{ github.event.pull_request.base.sha }}" --report "$RUNNER_TEMP/reactivity.json"
+        run: bun scripts/bench-compare.ts --base "$BASE_SHA" --report "$RUNNER_TEMP/reactivity.json"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
       - name: Save reactivity measurements
         if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -155,21 +193,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-directories: ~/.cache/fyrqo/cargo-target
       - run: bun install --frozen-lockfile
       - id: compare
-        run: bun scripts/bench-compare.ts --base "${{ github.event.pull_request.base.sha }}" --suite server --report "$RUNNER_TEMP/server.json"
+        run: bun scripts/bench-compare.ts --base "$BASE_SHA" --suite server --report "$RUNNER_TEMP/server.json"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
       - name: Check capacity against the latest released framework
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          set -euo pipefail
           release="$(git tag --merged "$BASE_SHA" -l 'fyrqo@*' --sort=-version:refname | grep -E '^fyrqo@[0-9]+\.[0-9]+\.[0-9]+$' | sed -n '1p')"
           test -n "$release"
           bun scripts/bench-compare.ts --base "$release" --suite capacity --report "$RUNNER_TEMP/capacity.json"
@@ -187,15 +229,14 @@ jobs:
     name: Browser and adapter e2e
     needs: changes
     if: needs.changes.outputs.ts == 'true'
-    # Writes the branch `preflight-results`.
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       # examples/basic calls a Rust crate: the edge adapters build it to Wasm.
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -208,21 +249,13 @@ jobs:
         with:
           node-version: 22
       - run: bun install --frozen-lockfile
-      # The preflight's passes, kept on the branch `preflight-results` (scripts/preflight-results.ts): a unit whose
-      # inputs hash to a pass any run recorded (this pull request's, another's, main's) is not run again.
-      - run: bun scripts/preflight-results.ts pull
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - *pull_passes
       # One test file at a time, each skipped while nothing it reaches (and the browser, its fonts) changed.
       - run: "bun run preflight --e2e --no-main --allow-incomplete"
         env:
           CHROME_PATH: /usr/bin/google-chrome
-      # This run's passes onto the branch, also when a unit failed (the others' passes hold). A pull request from
-      # a fork has a read-only token: it reads the passes and keeps none.
-      - if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
-        run: bun scripts/preflight-results.ts push
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - *pack_passes
+      - *keep_passes
 
   runtimes:
     name: Adapters on real runtimes (Node, Deno, workerd, Vercel Edge, Rust)
@@ -231,9 +264,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: wasm32-unknown-unknown
@@ -255,12 +290,11 @@ jobs:
     name: Rust crates (fmt, clippy, test, wasm32)
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    # Writes the branch `preflight-results`.
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy, rustfmt
@@ -268,23 +302,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      # The preflight's passes, kept on the branch `preflight-results` (scripts/preflight-results.ts): a unit whose
-      # inputs hash to a pass any run recorded (this pull request's, another's, main's) is not run again.
-      - run: bun scripts/preflight-results.ts pull
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - *pull_passes
       # fmt, clippy and the tests per crate, the feature builds (profilers, tls, fetch, the test hooks) and wasm32:
       # the preflight's Rust units, as `bun run preflight --rust` runs them; the parity runs have their own job.
       # --allow-incomplete: a test skipped for want of a tool on the runner, which CI has always let through.
       - run: "bun run preflight --rust --no-main --except=parity: --allow-incomplete"
-      # This run's passes onto the branch, also when a unit failed (the others' passes hold). A pull request from
-      # a fork has a read-only token: it reads the passes and keeps none.
-      - if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
-        run: bun scripts/preflight-results.ts push
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - *pack_passes
+      - *keep_passes
       - name: Native transport loopbacks
         run: cargo test --locked -p fyrqo-server --features webtransport,webrtc
       - run: cargo publish --workspace --dry-run
@@ -295,31 +321,59 @@ jobs:
     name: TS ↔ Rust byte parity (examples/basic, rust-app, blog)
     needs: changes
     if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.rust == 'true'
-    # Writes the branch `preflight-results`.
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-directories: ~/.cache/fyrqo/cargo-target
       - run: bun install --frozen-lockfile
-      # The preflight's passes, kept on the branch `preflight-results` (scripts/preflight-results.ts): a unit whose
-      # inputs hash to a pass any run recorded (this pull request's, another's, main's) is not run again.
-      - run: bun scripts/preflight-results.ts pull
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - *pull_passes
       # One example at a time, each skipped while nothing it builds from changed (`bun run e2e:rust` runs them all).
       - run: "bun run preflight --rust --no-main --only=parity: --allow-incomplete"
-      # This run's passes onto the branch, also when a unit failed (the others' passes hold). A pull request from
-      # a fork has a read-only token: it reads the passes and keeps none.
-      - if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
-        run: bun scripts/preflight-results.ts push
+      - *pack_passes
+      - *keep_passes
+
+  # The only job that writes: the passes the four jobs above handed over go onto the branch `preflight-results`. Its
+  # script is the base's, not the pull request's, and it installs nothing. A fork's passes are not kept, nor
+  # Dependabot's, whose new packages nobody has looked at: main runs those units itself. A pass that is not kept only
+  # runs again, so this job never fails the run.
+  record:
+    name: Keep the passes
+    needs: [check, e2e, rust, parity]
+    if: >-
+      !cancelled() && (contains(needs.*.result, 'success') || contains(needs.*.result, 'failure')) &&
+      (github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: passes-*
+          path: ${{ runner.temp }}/passes
+          merge-multiple: true
+      # A base from before this job has no such script.
+      - if: hashFiles('scripts/preflight-records.ts') != ''
+        run: bun --no-install scripts/preflight-results.ts push "$RUNNER_TEMP/passes"
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -330,9 +384,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -353,9 +409,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun run build
         working-directory: examples/basic
@@ -369,9 +427,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun run build
         working-directory: examples/basic
@@ -394,7 +454,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version-file: package.json
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - run: bun install --frozen-lockfile
       - if: needs.changes.outputs.ts == 'true'

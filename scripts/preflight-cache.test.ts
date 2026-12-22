@@ -21,18 +21,14 @@ import {
   envKeys,
   Hasher,
   hasOnly,
-  KEEP,
   keepReport,
   keptReport,
-  loadStore,
   passOf,
-  type RunRecord,
   readJunit,
   record,
-  type Store,
-  treeState,
   verdict,
 } from './preflight-cache.ts'
+import { KEEP, loadStore, type RunRecord, type Store, treeState } from './preflight-records.ts'
 import { generate, type Job } from './registry.ts'
 
 const ROOT = join(import.meta.dir, '..')

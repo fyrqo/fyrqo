@@ -18,72 +18,34 @@
  *   holds only while those files are the same (also a file the registry does not link to the unit), so the
  *   coverage check never counts the numbers of a file that changed since.
  */
-import { createHash } from 'node:crypto'
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { findCli, knownOnMain } from './codeql.ts'
+import {
+  COVERAGE,
+  fileName,
+  isRecord,
+  KEEP,
+  type Pass,
+  parseJson,
+  type RunRecord,
+  type Store,
+  sha,
+  TREES,
+} from './preflight-records.ts'
 import { EXTERNAL, NEVER_CACHED } from './registry.config.ts'
 import { closure, pathTo, type Registry, type Trail, type UnitEntry } from './registry.ts'
 
 const ROOT = join(import.meta.dir, '..')
-export const STORE = '.preflight/status.json'
-const TREES = '.preflight/trees'
-/** Each unit test's coverage report, by unit and hash: `<unit>/<hash>.lcov` and the files it covers. */
-export const COVERAGE = '.preflight/coverage'
-/** How many passing hashes a unit keeps. */
-export const KEEP = 8
 
 /** The preflight's own scripts: a change in how units are found, hashed or run runs them all again. */
 export const SCRIPTS = [
   'scripts/preflight.ts',
   'scripts/preflight-cache.ts',
+  'scripts/preflight-records.ts',
   'scripts/registry.ts',
   'scripts/registry.config.ts',
 ]
-
-/** A pass a unit keeps: its hash, and when and where it was. */
-export interface Pass {
-  hash: string
-  date: string
-  commit: string
-  tree: string
-  seconds: number
-}
-
-export interface RunRecord {
-  hash: string
-  result: 'pass' | 'fail' | 'incomplete'
-  pass: number
-  fail: number
-  skip: number
-  seconds: number
-  date: string
-  commit: string
-  /** The tree the inputs were in (git's tree hash of the work tree, new files included). */
-  tree: string
-  /** What outside the repository was part of the hash. */
-  env: { [key: string]: string }
-  /** The last passes, newest first (at most `KEEP`). */
-  passes?: Pass[]
-}
-
-export interface Store {
-  tree?: string
-  commit?: string
-  date?: string
-  units: { [id: string]: RunRecord }
-}
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
 
 const run = (cmd: string[], env: { [key: string]: string } = {}): { ok: boolean; out: string } => {
   if (!Bun.which(cmd[0] ?? '')) return { ok: false, out: '' }
@@ -94,40 +56,6 @@ const run = (cmd: string[], env: { [key: string]: string } = {}): { ok: boolean;
     env: { ...process.env, ...env },
   })
   return { ok: r.exitCode === 0, out: r.stdout.toString().trim() }
-}
-
-export const sha = (data: string | Uint8Array): string =>
-  createHash('sha256').update(data).digest('hex').slice(0, 32)
-
-/** A unit's id as a file name: `test:adapters/node` → `test-adapters-node`. */
-export const fileName = (id: string): string => id.replace(/[:/]/g, '-')
-
-/** The work tree as git would commit it: its tree hash and every file's blob hash (new files included). */
-export function treeState(root = ROOT): { tree: string; blobs: Map<string, string> } {
-  const index = Bun.spawnSync(['git', 'rev-parse', '--git-path', 'index'], { cwd: root })
-    .stdout.toString()
-    .trim()
-  mkdirSync(join(root, '.preflight'), { recursive: true })
-  const temp = join(root, '.preflight', 'index.hash')
-  // A copy of the index keeps git's record of what is unchanged, so only changed files are read and hashed.
-  const indexPath = index.startsWith('/') ? index : join(root, index)
-  if (existsSync(indexPath)) copyFileSync(indexPath, temp)
-  else rmSync(temp, { force: true })
-  const env = { ...process.env, GIT_INDEX_FILE: temp }
-  const git = (args: string[]): string => {
-    const r = Bun.spawnSync(['git', ...args], { cwd: root, env, stdout: 'pipe', stderr: 'pipe' })
-    if (r.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr.toString()}`)
-    return r.stdout.toString()
-  }
-  git(['add', '--all', '--', '.'])
-  const tree = git(['write-tree']).trim()
-  const blobs = new Map<string, string>()
-  for (const line of git(['ls-files', '--stage', '-z']).split('\0')) {
-    const m = /^\d+ ([0-9a-f]+) \d\t(.+)$/s.exec(line)
-    if (m?.[1] && m[2]) blobs.set(m[2], m[1])
-  }
-  rmSync(temp, { force: true })
-  return { tree, blobs }
 }
 
 /** What outside the repository a unit's result depends on, by the keys of `EXTERNAL`. */
@@ -265,19 +193,6 @@ export class Hasher {
   }
 }
 
-const isStore = (v: unknown): v is Store => isRecord(v) && isRecord(v.units)
-
-export function loadStore(root = ROOT): Store {
-  const file = join(root, STORE)
-  if (!existsSync(file)) return { units: {} }
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
-    return isStore(parsed) ? parsed : { units: {} }
-  } catch {
-    return { units: {} }
-  }
-}
-
 /** Records a run: a pass joins the unit's passes (newest first, `KEEP` of them); a failure drops its hash. */
 export function record(store: Store, id: string, r: RunRecord): void {
   const before = store.units[id]?.passes ?? []
@@ -292,41 +207,11 @@ export function record(store: Store, id: string, r: RunRecord): void {
   store.units[id] = { ...r, passes }
 }
 
-/** Writes the store, the files of the trees its records were taken at (for `--affected`), and drops the rest. */
-export function saveStore(
-  store: Store,
-  blobs: Map<string, string>,
-  tree: string,
-  root = ROOT,
-): void {
-  mkdirSync(join(root, TREES), { recursive: true })
-  const snapshot = join(root, TREES, `${tree}.json`)
-  if (!existsSync(snapshot)) writeFileSync(snapshot, JSON.stringify(Object.fromEntries(blobs)))
-  const used = new Set<string>()
-  for (const r of Object.values(store.units)) {
-    used.add(`${r.tree}.json`)
-    for (const p of r.passes ?? []) used.add(`${p.tree}.json`)
-  }
-  for (const f of readdirSync(join(root, TREES)))
-    if (!used.has(f)) rmSync(join(root, TREES, f), { force: true })
-  // The coverage reports of passes that are no longer kept.
-  const reports = join(root, COVERAGE)
-  if (existsSync(reports))
-    for (const dir of readdirSync(reports)) {
-      const id = Object.keys(store.units).find((u) => fileName(u) === dir)
-      const keep = new Set((id ? (store.units[id]?.passes ?? []) : []).map((p) => p.hash))
-      for (const f of readdirSync(join(reports, dir)))
-        if (!keep.has(f.replace(/\.(lcov|json)$/, '')))
-          rmSync(join(reports, dir, f), { force: true })
-    }
-  writeFileSync(join(root, STORE), `${JSON.stringify(store, null, 1)}\n`)
-}
-
 /** The files of a tree a record was taken at, when they were kept. */
 function snapshotOf(tree: string, root = ROOT): Map<string, string> | undefined {
   const file = join(root, TREES, `${tree}.json`)
   if (!existsSync(file)) return undefined
-  const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+  const parsed = parseJson(readFileSync(file, 'utf8'))
   if (!isRecord(parsed)) return undefined
   return new Map(
     Object.entries(parsed).flatMap(([k, v]): [string, string][] =>
@@ -397,7 +282,7 @@ export function keptReport(
   const lcov = reportPath(id, hash, root)
   const covered = coveredPath(id, hash, root)
   if (!existsSync(lcov) || !existsSync(covered)) return { missing: true }
-  const files: unknown = JSON.parse(readFileSync(covered, 'utf8'))
+  const files = parseJson(readFileSync(covered, 'utf8'))
   if (!isRecord(files)) return { missing: true }
   for (const [f, blob] of Object.entries(files)) if (blobs.get(f) !== blob) return { stale: f }
   return { lcov: readFileSync(lcov, 'utf8') }
