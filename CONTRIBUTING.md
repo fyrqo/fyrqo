@@ -6,7 +6,7 @@ Thanks for helping. Fyrqo's promise is **small, fast, correct**, and every chang
 
 ```sh
 git clone https://github.com/fyrqo/fyrqo && cd fyrqo
-bun install          # Bun ≥ 1.4
+bun install          # Bun ≥ 1.4.5
 bunx lefthook install
 bun run test         # unit tests
 bun run e2e          # browser + adapter tests (Chrome; set CHROME_PATH if needed)

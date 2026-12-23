@@ -137,7 +137,7 @@ describe('which packages a bundle cannot hold', () => {
     expect(packages?.copied).toEqual(['pkg'])
     expect(packages?.left).toEqual([])
     expect(installed).toContain('pkg@1.0.0')
-    expect(text).toMatch(/(?:from\s*|\w\()"pkg"/)
+    expect(text).toMatch(/(?:from\s*|\)\()"pkg"/)
   })
 
   test.each<[string, Files]>([
@@ -269,8 +269,8 @@ import { at as named } from 'named'
 import { version } from 'cjs/package.json'
 export { greet, text, at, named, version }`
     const { text, run } = await bundle(app, files)
-    expect(text).toMatch(/\w\("cjs"\)/)
-    expect(text).toMatch(/\w\("cjs\/lib\/sub\.js"\)/)
+    expect(text).toMatch(/\)\("cjs"\)/)
+    expect(text).toMatch(/\)\("cjs\/lib\/sub\.js"\)/)
     expect(text).toMatch(/from\s*"esm\/lib\/sub\.js"/)
     expect(text).toMatch(/from\s*"named"/)
     expect(text).not.toContain('cjs/package.json')

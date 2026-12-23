@@ -59,7 +59,7 @@ Supported means tested in CI, on every pull request that touches the code a runt
 
 | Runtime | Versions | What CI runs |
 | --- | --- | --- |
-| Bun | 1.4 and later (`engines` of `fyrqo`) | the latest Bun release: the build, the unit tests and the Bun server |
+| Bun | 1.4.5 and later (`engines` of `fyrqo`) | the latest Bun release: the build, the unit tests and the Bun server; 1.4.5: the unit tests |
 | Node | 22 | the Node adapter, and the hosts that run on Node (Netlify, AWS Lambda) |
 | Deno | 2 | the Deno adapter, on the latest 2.x |
 | Rust | stable; the crates declare 1.89 as their minimum (`fyrqo-worker`: 1.91) | the crates and the Rust runtime on the latest stable Rust |

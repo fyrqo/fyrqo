@@ -9,6 +9,7 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dockerfile } from '../packages/fyrqo/src/adapters/rust/index.ts'
+import { oldBun } from '../packages/fyrqo/src/cli/doctor.ts'
 import { packageNotes } from '../packages/fyrqo/src/cli/server-packages.ts'
 import {
   ENV_WORKERS,
@@ -167,8 +168,13 @@ test('the support page names the runtime versions CI tests and the crates declar
     support.split('\n').find((l) => l.startsWith(`| ${name} |`)) ?? ''
   expect(row('Node')).toStartWith(`| Node | ${[...node][0]} |`)
   expect(row('Deno')).toStartWith(`| Deno | ${[...deno][0]} |`)
-  const bun = String(at(manifest(), 'engines', 'bun')).replace(/^>=(\d+\.\d+)\.0$/, '$1')
+  const bun = String(at(manifest(), 'engines', 'bun')).replace(/^>=/, '')
   expect(row('Bun')).toStartWith(`| Bun | ${bun} and later`)
+  // The oldest one has a job of its own, and is the one a project is told to upgrade to.
+  expect([...ci.matchAll(/bun-version: ([\d.]+)/g)].map((m) => m[1])).toEqual([bun])
+  expect(row('Bun')).toContain(`; ${bun}: the unit tests |`)
+  expect(oldBun(bun)).toBeUndefined()
+  expect(oldBun(bun.replace(/\d+$/, (n) => String(Number(n) - 1)))?.message).toContain(`(${bun})`)
   const cargo = (file: string): string =>
     /^rust-version = "([\d.]+)"/m.exec(readFileSync(join(ROOT, file), 'utf8'))?.[1] ?? ''
   expect(row('Rust')).toContain(`declare ${cargo('Cargo.toml')} as their minimum`)

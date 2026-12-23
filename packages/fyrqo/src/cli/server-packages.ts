@@ -253,7 +253,7 @@ const NAMESPACE = 'fyrqo-package'
  */
 function leaveOut(inputs: BuildInputs, names: ReadonlyMap<string, string | undefined>): BunPlugin {
   const found = new Map<string, { file: string; to: string; esm: boolean }>()
-  /** Every import this is about, as it is written: in the app, and in the module below that `require`s it. */
+  /** Every import this is about, as it is written. */
   const imports = new Set<string>()
   for (const [importer, input] of Object.entries(inputs))
     for (const { path, original = '', external } of input.imports) {
@@ -267,9 +267,8 @@ function leaveOut(inputs: BuildInputs, names: ReadonlyMap<string, string | undef
       const whole = rest && manifest(dir).exports === undefined
       const below = whole ? file.slice(dir.length).replaceAll('\\', '/') : rest
       const esm = !at || inputs[path]?.format === 'esm'
-      const to = at ? at + below : file
-      found.set(`${resolve(importer)}\0${original}`, { file, to, esm })
-      imports.add(original).add(to)
+      found.set(`${resolve(importer)}\0${original}`, { file, to: at ? at + below : file, esm })
+      imports.add(original)
     }
   return {
     name: 'fyrqo:server-packages',
@@ -277,8 +276,7 @@ function leaveOut(inputs: BuildInputs, names: ReadonlyMap<string, string | undef
       // These imports and no others: a hook that matches a package and leaves it to Bun makes Bun 1.4 forget the
       // package's `sideEffects`, so modules nobody uses would be bundled, and run.
       const filter = new RegExp(`^(?:${[...imports].map(RegExp.escape).join('|')})$`)
-      build.onResolve({ filter }, ({ path, importer, namespace, kind }) => {
-        if (namespace === NAMESPACE) return { path, external: true }
+      build.onResolve({ filter }, ({ path, importer, kind }) => {
         const known = found.get(`${importer}\0${path}`)
         if (!known) return undefined
         if (kind === 'require-resolve') return { path: known.to, external: true }
@@ -289,9 +287,10 @@ function leaveOut(inputs: BuildInputs, names: ReadonlyMap<string, string | undef
           : { path: known.to, namespace: NAMESPACE }
       })
       // Node's `import` sees only some of the names a CommonJS module exports. `require` gives them all, as a bundle
-      // does. Written as one statement, Bun would turn it into an import again.
+      // does. It is one the bundler does not see: Bun 1.4 asks no hook about the imports of such a module.
       build.onLoad({ filter: /.*/, namespace: NAMESPACE }, ({ path }) => ({
-        contents: `const loaded = require(${JSON.stringify(path)})\nmodule.exports = loaded`,
+        contents: `import { createRequire } from 'node:module'
+module.exports = createRequire(import.meta.url)(${JSON.stringify(path)})`,
         loader: 'js',
       }))
     },

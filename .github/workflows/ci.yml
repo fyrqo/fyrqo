@@ -95,6 +95,22 @@ jobs:
           overwrite: true
           retention-days: 1
 
+  oldest-bun:
+    name: Unit tests on the oldest Bun
+    needs: changes
+    if: needs.changes.outputs.ts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The lowest version `engines` promises (scripts/ops-docs.test.ts compares them). Every other job has the newest.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun test packages
+
   starters:
     name: Packed starters (${{ matrix.group }})
     strategy:

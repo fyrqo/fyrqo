@@ -20,8 +20,8 @@ export interface Finding {
   fix: string
 }
 
-/** The lowest Bun the package runs on (`engines.bun`). */
-const MIN_BUN = [1, 4, 0]
+/** The lowest Bun the package runs on (`engines.bun`), which CI runs the tests on, too. */
+const MIN_BUN = [1, 4, 5]
 
 const json = (file: string): unknown => {
   try {
@@ -45,6 +45,16 @@ const older = (version: string, min: number[]): boolean => {
   }
   return false
 }
+
+/** What a project is told that runs on an older Bun than Fyrqo needs. */
+export const oldBun = (version: string): Finding | undefined =>
+  older(version, MIN_BUN)
+    ? {
+        level: 'error',
+        message: `Bun ${version} is older than Fyrqo needs (${MIN_BUN.join('.')})`,
+        fix: 'bun upgrade',
+      }
+    : undefined
 
 /** `major.minor` of a version: what has to match between the package and the crate. */
 const line = (version: string): string => version.split('.').slice(0, 2).join('.')
@@ -155,12 +165,8 @@ export async function doctor(
   const pkg = json(join(root, 'package.json'))
   const deps = { ...record(pkg, 'dependencies'), ...record(pkg, 'devDependencies') }
 
-  if (runtime.bun && older(runtime.bun, MIN_BUN))
-    out.push({
-      level: 'error',
-      message: `Bun ${runtime.bun} is older than Fyrqo needs (${MIN_BUN.join('.')})`,
-      fix: 'bun upgrade',
-    })
+  const oldRuntime = runtime.bun && oldBun(runtime.bun)
+  if (oldRuntime) out.push(oldRuntime)
   const old = Object.keys(deps).filter((name) => name.startsWith('@fyrqo/'))
   if (old.length > 0)
     out.push({

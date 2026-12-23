@@ -99,8 +99,10 @@ export function Shop() {
   expect(warn).not.toHaveBeenCalled()
 })
 
-// `import.meta.env.DEV` is on in tests. The release test (`scripts/starter-matrix.ts`) looks at a build.
-test('in development the console names an element that holds something else', async () => {
+// `import.meta.env.DEV` is on in tests, with Bun 1.5 and newer. The release test (`scripts/starter-matrix.ts`) looks at
+// a build.
+const dev = Boolean(import.meta.env.DEV)
+test.if(dev)('in development the console names an element that holds something else', async () => {
   const { server, app } = await load(example('Counter.tsx'), 'Counter')
   const root = await page(server)
   root.prepend(document.createElement('hr'))

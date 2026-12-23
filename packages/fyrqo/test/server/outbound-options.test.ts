@@ -39,7 +39,9 @@ const same = (rows: Row[]): void =>
 test('each option does what it does with the fetch of Bun', async () => {
   const rows = await compare({ ...certificate(), socket: join(dir, 'fetch.sock') })
   expect(rows.length).toBeGreaterThan(100)
-  same(rows)
+  // Bun 1.4 leaves the socket after a redirect to another origin, later ones and the wrapper stay on it.
+  const stays = Bun.semver.satisfies(Bun.version, '>=1.5.0')
+  same(rows.filter(([name]) => stays || !name.startsWith('unix, after a redirect')))
 })
 
 test('each option does what it does with the fetch of Node', async () => {

@@ -14,7 +14,7 @@ import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { EXTRAS } from './create-options.ts'
 import { dev } from './dev.ts'
-import { doctor, info, projectInfo } from './doctor.ts'
+import { doctor, info, oldBun, projectInfo } from './doctor.ts'
 import { writeElementTypes } from './element-types.ts'
 import { appEnv, type CommandEnv, envNote, ownEnv, startEnv, writeEnvTypes } from './env.ts'
 import { HELP } from './help.ts'
@@ -104,6 +104,9 @@ export async function run(args: string[]): Promise<void> {
     console.log(VERSION)
     return
   }
+  // `doctor` and `check` list it with what else they find.
+  const old = command === 'doctor' || command === 'check' ? undefined : oldBun(Bun.version)
+  if (old) console.warn(`  \x1b[33m${old.message}: run \`${old.fix}\`\x1b[0m`)
   const root = resolve(flag(args, '--root') ?? process.cwd())
   const requested = positionals(args.slice(1))
   const scaffold =

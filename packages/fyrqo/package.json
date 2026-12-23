@@ -480,7 +480,7 @@
     "oxc-parser": "^0.163.0"
   },
   "engines": {
-    "bun": ">=1.4.0"
+    "bun": ">=1.4.5"
   },
   "publishConfig": {
     "access": "public"

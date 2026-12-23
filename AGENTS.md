@@ -5,7 +5,7 @@ Guidance for AI coding assistants working on the Fyrqo framework itself. Humans:
 app *with* Fyrqo instead? See [docs/guide](docs/guide) or https://www.fyrqo.com/llms.txt.
 
 Fyrqo is a TypeScript web framework: server-rendered HTML, compiled signals, lazy islands, and an
-optional Rust runtime that serves the same HTML byte for byte. Tooling runs on Bun ≥ 1.4 (CI: the version
+optional Rust runtime that serves the same HTML byte for byte. Tooling runs on Bun ≥ 1.4.5 (CI: the version
 `packageManager` in `package.json` names).
 
 ## Layout

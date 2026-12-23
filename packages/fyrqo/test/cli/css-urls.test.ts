@@ -215,7 +215,9 @@ function sheets(seed: number) {
   return () => `.first{color:red}${some(12, () => rule() + space())}`
 }
 
-test('random sheets name the same files as for a real CSS parser', async () => {
+// Bun 1.4 does not say which files a sheet names, so there is nothing to compare with.
+const parser = Bun.semver.satisfies(Bun.version, '>=1.5.0')
+test.if(parser)('random sheets name the same files as for a real CSS parser', async () => {
   const next = sheets(20261222)
   const files = Array.from({ length: 300 }, (_, i) => put(`random-${i}.css`, next()))
   const parsed = await Bun.build({ entrypoints: files, metafile: true, throw: false })

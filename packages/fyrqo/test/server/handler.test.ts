@@ -365,7 +365,12 @@ describe('handler', () => {
       manifest,
       routes: [{ id: 'api', pattern: '/api', layouts: [], endpoint }],
     })
-    const ask = (method: string) => handle(new Request('http://localhost/api', { method }))
+    const ask = (method: string) => {
+      const request = new Request('http://localhost/api', { method })
+      // Bun 1.4 makes a `GET` of a method it does not know.
+      Object.defineProperty(request, 'method', { value: method })
+      return handle(request)
+    }
     expect([(await ask('GET')).status, (await ask('HEAD')).status]).toEqual([200, 200])
     for (const method of ['POST', 'guard', 'priceFor']) {
       const r = await ask(method)

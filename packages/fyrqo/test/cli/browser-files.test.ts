@@ -118,7 +118,10 @@ export function Ask() { const said = signal(''); return <button onClick={${onCli
       'by a name of tsconfig.json': {
         'src/components/Ask.tsx': asks("import { shared } from '@pay'", says),
       },
-      'with a query': { 'src/components/Ask.tsx': asks(`${from}.tsx?menu'`, says) },
+      // Bun 1.4 finds no file for such an import.
+      ...(Bun.semver.satisfies(Bun.version, '>=1.5.0') && {
+        'with a query': { 'src/components/Ask.tsx': asks(`${from}.tsx?menu'`, says) },
+      }),
       'through another module': {
         'src/components/Ask.tsx': asks("import { shared } from '../lib/shared.ts'", says),
         'src/lib/shared.ts': `export { shared } from '../routes/pay/+layout.tsx'`,
