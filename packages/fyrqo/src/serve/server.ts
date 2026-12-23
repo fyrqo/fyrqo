@@ -49,6 +49,7 @@ import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from
 import { Exporter, nowNanos, otelHeaders } from './otlp.ts'
 import { type CpuProfiler, type Memory, type Profile, profileResponse } from './profile.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
+import { within } from './shutdown.ts'
 import { serveStatic } from './static.ts'
 import type {
   AppLike,
@@ -66,8 +67,11 @@ import { restartDelay } from './workers.ts'
 export interface FyrqoServer {
   /** Handles one request. `remoteAddress` is the socket's peer, from the host. */
   fetch(request: Request, connection?: Connection): Promise<Response>
-  /** Stops taking new work: health turns 503 and responses ask clients to close the connection. */
-  drain(): void
+  /**
+   * Stops taking new work: health turns 503 and responses ask clients to close the connection. Running jobs have
+   * `grace` milliseconds to finish (default: `shutdown.timeout`), then they go back to the queue.
+   */
+  drain(grace?: number): void
   readonly draining: boolean
   /** Requests being handled right now. */
   readonly inflight: number
@@ -78,7 +82,10 @@ export interface FyrqoServer {
    * meanwhile; it rejects when one throws.
    */
   start(): Promise<void>
-  /** Runs the app's `onStop`, then sends the telemetry that is left: at most `ms` milliseconds in all. */
+  /**
+   * The last steps, at most `ms` milliseconds in all: the jobs that were cut off go back to the queue, the app's
+   * `onStop` runs, and the telemetry that is left is sent.
+   */
   stop(ms: number): Promise<void>
 }
 
@@ -559,11 +566,11 @@ export function serverWith(
     get inflight() {
       return inflight
     },
-    drain() {
+    drain(grace = options.shutdown?.timeout ?? SHUTDOWN_TIMEOUT) {
       draining = true
       for (const t of timers) clearTimeout(t)
       timers.clear()
-      jobsStopped ??= jobs?.stop(options.shutdown?.timeout ?? SHUTDOWN_TIMEOUT)
+      jobsStopped ??= jobs?.stop(grace)
     },
     async start() {
       if (!app.start) return
@@ -577,20 +584,13 @@ export function serverWith(
     },
     async stop(ms) {
       const deadline = performance.now() + ms
-      if (app.stop) {
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const done = await Promise.race([
-          app.stop().then(() => true),
-          new Promise<false>((resolve) => {
-            timer = setTimeout(() => resolve(false), ms)
-          }),
-        ])
-        clearTimeout(timer)
-        if (!done) console.error('[fyrqo] shutdown timeout: onStop did not finish in time')
-      }
+      const left = (): number => Math.max(0, deadline - performance.now())
+      // Before `onStop`, which may close their database. A queue that is away leaves it half of the time.
+      if (jobsStopped) await within(jobsStopped, ms / 2)
+      if (app.stop && !(await within(app.stop(), left())))
+        console.error('[fyrqo] shutdown timeout: onStop did not finish in time')
       // After `onStop`: a collector that is away never takes the time the app needs.
-      const left = Math.max(0, deadline - performance.now())
-      await exporter?.stop(Math.min(left, telemetry?.stopTimeout ?? OTLP_STOP_TIMEOUT))
+      await exporter?.stop(Math.min(left(), telemetry?.stopTimeout ?? OTLP_STOP_TIMEOUT))
     },
     async idle() {
       await settled()

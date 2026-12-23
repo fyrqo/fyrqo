@@ -202,7 +202,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.jobs` | `"on" \| "off" \| "only"` | `"on"` | Where jobs run in this server: `on` (next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it. |
 | `server.shutdown` | `object` | — | Graceful shutdown. |
 | `server.shutdown.signals` | `string[] \| false` | `["SIGTERM","SIGINT"]` | Signals that stop the server. |
-| `server.shutdown.timeout` | `number` | `10000` | Milliseconds in-flight requests get to finish. |
+| `server.shutdown.timeout` | `number` | `10000` | Milliseconds a stop takes at most. Requests and jobs have all but the last second of it to finish. |
 | `server.tls` | `boolean \| object` | `false` | HTTPS: TLS 1.2 and 1.3, with HTTP/2 or HTTP/1.1 chosen per connection. Off unless set: plain HTTP and WebSocket (a proxy or the platform usually ends TLS). `true` (or no `cert` and `key`): a self-signed certificate for `localhost`, the host names and the listen addresses, which clients will not trust. `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) set the files at deploy time, and with `tls` unset turn it on; `false` keeps plain HTTP whatever they say, with a warning. |
 | `server.tls.cert` | `string` | — | The certificate chain: a PEM file, or the PEM itself. With neither `cert` nor `key`, a self-signed certificate is made. |
 | `server.tls.key` | `string` | — | Its private key: a PEM file, or the PEM itself. |
@@ -725,6 +725,7 @@ These can't be changed, and this is why.
 | `LOADER_PROMISE_VALUES` | `1000` | Bounds what the search for promises adds to a page with large data: about 5 microseconds. `defer` needs no search. |
 | `INIT_RETRY_MAX` | `30000` | Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause. |
 | `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |
+| `SHUTDOWN_RESERVE` | `1000` | What a stop keeps of `server.shutdown.timeout` for its last steps, or a request or a job that takes all of it leaves them none. |
 | `SHUTDOWN_AGAIN` | `500` | Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it. |
 | `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
 | `WEBSOCKET_FRAGMENTS` | `1024` | WebSocket message fragment safety limit |

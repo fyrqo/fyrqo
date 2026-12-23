@@ -427,6 +427,8 @@ async fn jobs_and_requests_share_one_database() {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fate {
     Works,
+    /// The answer takes 20 ms, as over a network.
+    Late,
     Fails,
     /// It is done, and an error says it is not.
     AnswerLost,
@@ -455,6 +457,13 @@ impl<F: Fn(u64, &str) -> Fate + Send + Sync> Faulty<F> {
         let failed = || fyrqo::other("connection reset");
         match (self.fate)(self.count.fetch_add(1, Ordering::SeqCst), sql) {
             Fate::Works => run(),
+            Fate::Late => {
+                let done = run();
+                Box::pin(async move {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    done.await
+                })
+            }
             Fate::Fails => Box::pin(async move { Err(failed()) }),
             Fate::AnswerLost => {
                 let done = run();
@@ -701,6 +710,51 @@ async fn readiness_tells_of_a_queue_that_does_not_answer() {
     }
     runner.stop(0);
     soon("the runner's end", task).await.unwrap();
+}
+
+/// A database over a network, a job that takes longer than the stop, and an `onStop` that takes its time.
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_gives_back_the_jobs_it_cuts_off_and_leaves_on_stop_its_time() {
+    for mode in ["on", "only"] {
+        let db: Arc<dyn fyrqo::data::Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
+        queued(&db, 1).await;
+        let (began, mut begins) = tokio::sync::mpsc::unbounded_channel();
+        let stopped = Arc::new(AtomicU64::new(0));
+        let stops = stopped.clone();
+        let app = fyrqo::App::builder()
+            .job(
+                "work",
+                jobs::job_fn(move |_, _| {
+                    let _ = began.send(());
+                    std::future::pending()
+                }),
+            )
+            .jobs_manifest(manifest())
+            .job_queue(Arc::new(jobs::DatabaseQueue::new(Arc::new(Faulty::new(&db, |_, _: &str| Fate::Late)))))
+            .on_stop(Arc::new(move |_| {
+                let stops = stops.clone();
+                Box::pin(async move {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    stops.fetch_add(1, Ordering::SeqCst);
+                    Ok(Value::Undefined)
+                })
+            }))
+            .build()
+            .unwrap();
+        let options = serde_json::json!({
+            "listen": ["127.0.0.1:0"], "jobs": mode, "shutdown": { "signals": false, "timeout": 600 },
+        });
+        let options = fyrqo_server::ServeOptions::from_json(&options.to_string()).unwrap();
+        let server = fyrqo_server::serve(Arc::new(app), options, Vec::new()).await.unwrap();
+        soon("the job", begins.recv()).await.unwrap();
+        server.stop().await;
+        // What another instance finds at once.
+        let now = Timers.now_ms();
+        let found = jobs::DatabaseQueue::new(db).claim("work", 1, now, now + 1000.0).await.unwrap();
+        assert_eq!(found.iter().map(|job| (job.id.as_str(), job.attempts)).collect::<Vec<_>>(), [("job-0", 1)]);
+        assert_eq!(stopped.load(Ordering::SeqCst), 1, "{mode}: onStop ended");
+    }
 }
 
 #[cfg(feature = "sqlite")]

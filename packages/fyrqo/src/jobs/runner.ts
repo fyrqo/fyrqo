@@ -471,7 +471,12 @@ export function startRunner(
       await atMost(grace, Promise.all([...asked.values(), ...[...running].map((r) => r.done)]))
       // What is still running goes back to the queue: another worker runs it (it may run twice, as at least once allows).
       const held = [...new Map([...running].map((r) => [r.job.id, r.job])).values()]
-      if (held.length > 0) await rt.queue.release(held)
+      if (held.length === 0) return
+      await rt.queue
+        .release(held)
+        .catch((e) =>
+          console.error(`[fyrqo] jobs: giving back ${held.length} running jobs failed:`, e),
+        )
     },
   }
 }

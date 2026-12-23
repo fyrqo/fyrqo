@@ -244,7 +244,8 @@ On `SIGTERM` (or `SIGINT`), both runtimes:
 4. run `onStop`, then send the spans that still wait for the collector (at most `server.telemetry.stopTimeout` ms, 2000);
 5. close what is left, and exit.
 
-All of it takes at most `server.shutdown.timeout` ms (10000). Jobs that didn't finish go back to the queue.
+All of it takes at most `server.shutdown.timeout` ms (10000). Step 3 ends a second before that (at half of a timeout
+below two seconds): jobs that didn't finish then go back to the queue, and `onStop` has the time that is left.
 
 A signal that comes again changes nothing: what is in flight still finishes. So it doesn't matter whether your service
 manager signals one process or all of them (systemd does by default), or signals twice. Only at a terminal does a

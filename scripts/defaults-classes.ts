@@ -137,6 +137,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   START_RETRY_AFTER: fixed(
     'Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it.',
   ),
+  SHUTDOWN_RESERVE: fixed(
+    'What a stop keeps of `server.shutdown.timeout` for its last steps, or a request or a job that takes all of it leaves them none.',
+  ),
   SHUTDOWN_AGAIN: fixed(
     'Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it.',
   ),

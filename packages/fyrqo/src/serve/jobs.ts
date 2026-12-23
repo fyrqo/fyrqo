@@ -1,6 +1,12 @@
 import { INIT_RETRY_MAX } from '#config/defaults'
 import { type ServerInternals, serverWith } from './server.ts'
-import { onSignals, type Running, shutdownTimeout, startOrClose } from './shutdown.ts'
+import {
+  drainAndClose,
+  onSignals,
+  type Running,
+  shutdownTimeout,
+  startOrClose,
+} from './shutdown.ts'
 import type { AppLike, ServeOptions } from './types.ts'
 
 /**
@@ -20,19 +26,14 @@ export async function serveJobsOnly(
   // While an `init` that failed waits for its next try, there are no jobs yet, and nothing else that keeps the process.
   const alive = app.jobs && setInterval(() => {}, INIT_RETRY_MAX)
   let removeSignals = (): void => {}
-  const stop = async (): Promise<void> => {
+  const close = async (): Promise<void> => {
     clearInterval(alive)
     removeSignals()
-    server.drain()
-    await server.idle()
-    await server.stop(shutdownTimeout(options))
   }
-  let stopped: Promise<void> | undefined
   const running: Running = {
     url: new URL('http://localhost/'),
     port: 0,
-    // Asked again, it is the same stop.
-    stop: () => (stopped ??= stop()),
+    stop: () => drainAndClose(server, shutdownTimeout(options), close, () => {}),
   }
   removeSignals = onSignals(options, running.stop)
   return running

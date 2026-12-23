@@ -453,6 +453,7 @@ pub const SESSION_STORE: &str = "cookie";
 pub const SHARED_RUN_SILENCE: u64 = 3_000;
 pub const SHARED_RUN_TIMEOUT: u64 = 30_000;
 pub const SHUTDOWN_AGAIN: u64 = 500;
+pub const SHUTDOWN_RESERVE: u64 = 1_000;
 pub const SHUTDOWN_SIGNALS: &[&str] = &["SIGTERM", "SIGINT"];
 pub const SHUTDOWN_TIMEOUT: u64 = 10_000;
 pub const SOURCEMAP: bool = false;

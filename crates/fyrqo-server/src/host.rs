@@ -3,7 +3,7 @@
 use crate::args::{parse_args, with_deploy_args};
 use crate::options::ServeOptions;
 use crate::server::{Conn, Fetch, Server};
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use fyrqo::Body;
 use fyrqo::defaults as d;
 use hyper::body::Incoming;
@@ -231,11 +231,27 @@ fn jobs_only(
         let _interrupts = stop_or_signal(&mut stop_rx, &signals).await;
         let deadline = tokio::time::Instant::now() + shutdown_timeout;
         srv.drain();
-        jobs.stop(shutdown_timeout).await;
-        let _ = tokio::time::timeout_at(deadline, srv.idle()).await;
-        stop_app(&srv, deadline).await;
+        wind_down(&srv, &jobs, shutdown_timeout, deadline).await;
     });
     Running { addr: SocketAddr::from(([0, 0, 0, 0], 0)), addresses: Vec::new(), admin: None, server, stop, done }
+}
+
+/// Waits for in-flight requests, `waitUntil` tasks and jobs, then runs `onStop` (RFC 0031 §5). What works for too long
+/// leaves the last steps `SHUTDOWN_RESERVE` of `timeout`.
+async fn wind_down(srv: &Server, jobs: &crate::jobs::Jobs, timeout: Duration, deadline: tokio::time::Instant) {
+    let grace = timeout - Duration::from_millis(d::SHUTDOWN_RESERVE).min(timeout / 2);
+    let jobs = jobs.stop(grace).shared();
+    let _ = tokio::time::timeout(grace, async {
+        tokio::join!(jobs.clone(), srv.idle());
+        // A job that failed for good may have handed over work of its own (`handleError`).
+        srv.idle().await;
+    })
+    .await;
+    // Jobs that were cut off go back to the queue before `onStop`, which may close their database. A queue that is away
+    // leaves it half of the time.
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let _ = tokio::time::timeout(left / 2, jobs).await;
+    stop_app(srv, deadline).await;
 }
 
 /// The app's `onStop` (RFC 0031 §5), then the last of the telemetry, both by `deadline`: a collector that is away never
@@ -448,15 +464,8 @@ async fn accept_loop(
     let limits = shared.limits;
     let deadline = tokio::time::Instant::now() + limits.shutdown_timeout;
     srv.drain();
-    // In-flight requests, `waitUntil` tasks and jobs first; then `onStop` (RFC 0031 §5), before the connections still
-    // open (keep-alive, WebSocket, a stream) close; all within the shutdown timeout.
-    let idle = tokio::time::timeout_at(deadline, async {
-        tokio::join!(jobs.stop(limits.shutdown_timeout), srv.idle());
-        // A job that failed for good may have handed over work of its own (`handleError`).
-        srv.idle().await;
-    })
-    .await;
-    stop_app(srv, deadline).await;
+    // Before the connections still open (keep-alive, WebSocket, a stream) close; all within the shutdown timeout.
+    wind_down(srv, &jobs, limits.shutdown_timeout, deadline).await;
     let tcp = async {
         if let Ok(g) = Arc::try_unwrap(graceful) {
             g.shutdown().await;
@@ -468,7 +477,7 @@ async fn accept_loop(
         tokio::join!(tcp, async { while quic.join_next().await.is_some() {} });
     })
     .await;
-    if idle.is_err() || finished.is_err() {
+    if finished.is_err() {
         eprintln!("[fyrqo] shutdown timeout: dropping open connections");
     }
 }

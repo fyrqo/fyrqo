@@ -1,5 +1,10 @@
 import { isatty } from 'node:tty'
-import { SHUTDOWN_AGAIN, SHUTDOWN_SIGNALS, SHUTDOWN_TIMEOUT } from '#config/defaults'
+import {
+  SHUTDOWN_AGAIN,
+  SHUTDOWN_RESERVE,
+  SHUTDOWN_SIGNALS,
+  SHUTDOWN_TIMEOUT,
+} from '#config/defaults'
 import type { FyrqoServer } from './server.ts'
 import type { ServeOptions } from './types.ts'
 
@@ -23,9 +28,9 @@ const stops = new WeakMap<FyrqoServer, Promise<void>>()
  * Drains then closes. `closeListener` stops new connections and resolves once the host has
  * finished writing every open response; together with the server's own `idle()` (in-flight
  * requests, `waitUntil` tasks and jobs) that is a clean stop. `onStop` (RFC 0031 §5) runs once the
- * server is idle, before the connections still open (keep-alive, WebSocket, a stream) are closed, with
- * what is left of `timeout`. Past `timeout`, `closeAll` drops the rest. A server stops once: asked again
- * (a signal, then the end of the command that started it), it is the same stop.
+ * server is idle, before the connections still open (keep-alive, WebSocket, a stream) are closed. What
+ * works for too long leaves it `SHUTDOWN_RESERVE` of `timeout`, past which `closeAll` drops the rest. A
+ * server stops once: asked again (a signal, then the end of the command that started it), it is the same stop.
  */
 export function drainAndClose(
   server: FyrqoServer,
@@ -46,17 +51,18 @@ async function drained(
 ): Promise<void> {
   const deadline = Date.now() + timeout
   const left = (): number => Math.max(0, deadline - Date.now())
-  server.drain()
+  const grace = timeout - Math.min(SHUTDOWN_RESERVE, timeout / 2)
+  server.drain(grace)
   const closed = closeListener()
   // A rejection waits for the end, as it did in the one race over both.
   closed.catch(() => {})
-  await within(server.idle(), left())
+  await within(server.idle(), grace)
   await server.stop(left())
   if (!(await within(closed, left()))) await closeAll()
 }
 
 /** Whether `work` settled within `ms` milliseconds; a rejection is thrown. */
-async function within(work: Promise<unknown>, ms: number): Promise<boolean> {
+export async function within(work: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([

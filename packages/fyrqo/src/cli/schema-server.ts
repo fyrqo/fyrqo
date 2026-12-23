@@ -457,7 +457,10 @@ export const serverSpec: Spec = {
           doc: 'Signals that stop the server.',
           default: d.SHUTDOWN_SIGNALS,
         },
-        timeout: num('Milliseconds in-flight requests get to finish.', d.SHUTDOWN_TIMEOUT),
+        timeout: num(
+          'Milliseconds a stop takes at most. Requests and jobs have all but the last second of it to finish.',
+          d.SHUTDOWN_TIMEOUT,
+        ),
       },
     },
     tls: tlsSpec,
