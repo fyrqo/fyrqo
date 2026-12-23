@@ -11,7 +11,7 @@ import { REALTIME_MAX_QUEUED_BYTES } from '#config/defaults'
 export interface PeerOptions {
   /** The other connection's id (`connection.id` on its side). */
   to: string
-  /** This side starts the offer. */
+  /** Either side may offer. When both do at once, the offer of this one counts. `true` on one side only. */
   initiator: boolean
   rtc?: RTCConfiguration
   /** Event name used for signalling. Default `signal`. */
@@ -69,6 +69,8 @@ export function peer(
   let stopped = false
   let unsubscribe: unknown
   let remote = false
+  /** The other side's last offer crossed one of this side, which counts: it takes its own back. */
+  let ignored = false
   let queued = 0
   let work = Promise.resolve()
   const early: { candidate: RTCIceCandidateInit; bytes: number }[] = []
@@ -102,6 +104,16 @@ export function peer(
   const handle = async (data: Signal['data'], bytes: number): Promise<void> => {
     if (!active()) return
     if (data.sdp) {
+      ignored =
+        options.initiator && data.sdp.type === 'offer' && pc.signalingState === 'have-local-offer'
+    }
+    if (ignored) {
+      // With its candidates, which stand for nothing now.
+      queued -= bytes
+      return
+    }
+    if (data.sdp) {
+      // Takes an own offer back, if there is one.
       await pc.setRemoteDescription(data.sdp)
       remote = true
       for (const entry of early) {
@@ -128,14 +140,14 @@ export function peer(
     // Preserve arrival order even when applying remote SDP takes longer than the next ICE message.
     work = work.then(() => handle(msg.data, bytes)).catch(failure)
   })
-  if (options.initiator)
-    pc.onnegotiationneeded = () => {
-      work = work
-        .then(async () => {
-          if (active()) await describe(await pc.createOffer())
-        })
-        .catch(failure)
-    }
+  pc.onnegotiationneeded = () => {
+    work = work
+      .then(async () => {
+        // In the middle of an exchange there is nothing to do: the engine asks again after it, if it still has to.
+        if (active() && pc.signalingState === 'stable') await describe(await pc.createOffer())
+      })
+      .catch(failure)
+  }
   if (options.signal?.aborted) stop()
   else options.signal?.addEventListener('abort', stop, { once: true })
   return pc

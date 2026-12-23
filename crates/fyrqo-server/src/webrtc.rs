@@ -34,6 +34,8 @@ pub struct Peer {
     allowed: Box<dyn Fn(SocketAddr) -> bool + Send + Sync>,
     rtc: Rtc,
     pending: Option<SdpPendingOffer>,
+    /// The other side's last offer crossed one of this peer.
+    ignored: bool,
     limits: Limits,
     packets: VecDeque<Transmit>,
     events: VecDeque<Event>,
@@ -78,6 +80,7 @@ impl Peer {
             allowed: Box::new(allowed),
             rtc,
             pending: None,
+            ignored: false,
             input: vec![0; usize::from(limits.datagram_bytes) + 1],
             limits,
             packets: VecDeque::new(),
@@ -105,6 +108,8 @@ impl Peer {
 
     /// Apply a verified peer's `signal.data` from `fyrqo/realtime`. Relay any returned answer
     /// to the same authorized peer. The engine handles trickle ICE, including early candidates.
+    /// An offer that crosses one of this peer gets no answer: `peer()` in a browser, with
+    /// `initiator: false`, takes it back, answers this peer's and offers again.
     pub fn signal(&mut self, data: &Value) -> io::Result<Option<Value>> {
         let (kind, text) = match (data.get("sdp"), data.get("candidate")) {
             (Some(sdp), None) => {
@@ -118,8 +123,15 @@ impl Peer {
             _ => return Err(invalid()),
         };
         self.limits.signal_bytes = self.limits.signal_bytes.checked_sub(text.len()).ok_or_else(invalid)?;
+        if kind != "candidate" {
+            self.ignored = kind == "offer" && self.pending.is_some();
+        }
+        if self.ignored {
+            // With its candidates, which stand for nothing now.
+            return Ok(None);
+        }
         let answer = match kind {
-            "offer" if self.pending.is_none() => {
+            "offer" => {
                 let offer = SdpOffer::from_sdp_string(text).map_err(|_| invalid())?;
                 let answer = self.rtc.sdp_api().accept_offer(offer).map_err(|_| invalid())?;
                 Some(json!({ "sdp": answer }))
@@ -255,6 +267,26 @@ mod tests {
         assert!(peer.signal(&json!({"candidate":{"candidate":""}})).unwrap().is_none());
         let mdns = json!({"candidate":{"candidate":"candidate:1 1 udp 2113929471 host.local 10100 typ host"}});
         assert!(peer.signal(&mdns).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn an_offer_that_crosses_one_of_this_peer_is_taken_back_by_the_other_side() {
+        let new = |socket| Peer::new(socket, RtcConfig::new(), limits(), |_| true).unwrap();
+        // The browser's offer, which it takes back: it is then as if it had never made one.
+        let (offer, _) = new(socket().await).offer(|api| api.add_channel("theirs".into())).unwrap();
+        let (mut server, mut browser) = (new(socket().await), new(socket().await));
+        let (own, _) = server.offer(|api| api.add_channel("ours".into())).unwrap();
+        assert_eq!(server.signal(&offer).unwrap(), None);
+        let theirs = json!({ "candidate": { "candidate": "candidate:1 1 udp 2113929471 127.0.0.1 9 typ host" } });
+        assert_eq!(server.signal(&theirs).unwrap(), None);
+
+        let answer = browser.signal(&own).unwrap().unwrap();
+        assert_eq!(server.signal(&answer).unwrap(), None);
+        // Its next offer finds nothing in its way.
+        let (offer, _) =
+            browser.offer(|api| api.add_media(MediaKind::Video, Direction::SendOnly, None, None, None)).unwrap();
+        let answer = server.signal(&offer).unwrap().unwrap();
+        assert_eq!(browser.signal(&answer).unwrap(), None);
     }
 
     #[tokio::test]

@@ -240,7 +240,8 @@ const chat = connect('chat', { baseUrl: 'https://stream.example.org:4433', trans
 `peer(signalling, { to: otherId, initiator: true })` returns a browser `RTCPeerConnection`.
 Add data channels or media tracks as usual. Relay the `signal` event in your channel, as
 `examples/basic` does. Authorize both participants and set `from` to the sender's server-assigned
-`conn.id`. Only one peer should initiate.
+`conn.id`. Either side can add a track or a channel at any time, also during the call. Give
+`initiator: true` to one of them: when both add something in the same moment, its offer goes first.
 
 ```ts
 import { connect, peer } from 'fyrqo/realtime'
@@ -295,7 +296,9 @@ async fn receive(socket: UdpSocket, remote: SocketAddr, offer: serde_json::Value
 This receiver assumes a complete offer. For trickle ICE, drive `peer.next_event()` alongside the
 authenticated channel receiver in `tokio::select!`. Apply each `signal.data` with `peer.signal`
 and deliver any answer to that sender only. To initiate, call `peer.offer` with a closure that
-adds media or a channel, send the returned offer and apply the answer. One side initiates.
+adds media or a channel, send the returned offer and apply the answer. Give the browser's
+`peer()` `initiator: false`: when both offer in the same moment, the Rust peer's offer goes first,
+`peer.signal` gives no answer to the other one, and the browser offers again.
 Use `peer.send_data` after `Event::ChannelOpen` and respect `false` for backpressure.
 `Event::MediaData` carries encoded frames. `peer.media` provides a writer for negotiated payloads.
 
