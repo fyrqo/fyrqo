@@ -4,7 +4,7 @@
  * own servers (`static.endpoints` in `serve.json`), and hosts as header rules.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { type FileRule, type HeaderRule, resolveHeaders } from '#config/headers'
 import { mediaType } from '#config/http'
 import { fileAddress } from '#config/paths'
@@ -87,6 +87,15 @@ export function builtEndpoints(serverDir: string): EndpointHeaders {
   if (!existsSync(file)) return {}
   const options: ServeOptions = JSON.parse(readFileSync(file, 'utf8'))
   return options.static?.endpoints ?? {}
+}
+
+/**
+ * The options of a start file, as code: the build's own (`serveOptions`, which the file imports), the client files in
+ * `dir` (an expression), and what the prerendered endpoints among them answered with.
+ */
+export function startOptions(serverEntry: string, dir: string): string {
+  const endpoints = JSON.stringify(builtEndpoints(dirname(serverEntry)))
+  return `{ ...serveOptions, static: { ...serveOptions.static, dir: ${dir}, endpoints: ${endpoints} } }`
 }
 
 /** Notes the endpoints in `serve.json`, which Fyrqo's servers and `fyrqo preview` read. */

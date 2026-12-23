@@ -71,6 +71,7 @@ test('the Rust build prerenders the same pages, dynamic entries included', async
     const dir = mkdtempSync(join(root, `${runtime}-`))
     const client = join(dir, 'client')
     mkdirSync(client)
+    writeFileSync(join(dir, 'serve.json'), '{}')
     const native = runtime === 'rust' ? { binary: fakeBinary(dir), outDir: dir } : undefined
     const seen: string[] = []
     const written = await prerenderPages(entry(dir, routes), client, () => {}, native, {
@@ -101,8 +102,7 @@ test('the Rust build prerenders the same pages, dynamic entries included', async
     expect(Object.keys(seed)).toEqual(['/news'])
     expect(seed['/news'].body).toBe(runtime === 'rust' ? 'rust:/news' : 'ts:localhost/news')
     // What an endpoint said comes from the renderer too, a header it repeated in one line.
-    const { endpoints } = await import(join(dir, 'seed.js'))
-    expect(endpoints).toEqual({
+    expect(builtEndpoints(dir)).toEqual({
       '/feed.json':
         runtime === 'rust'
           ? { 'content-type': 'text/rust', link: '</a>, </b>' }
@@ -172,9 +172,8 @@ export const handler = createHandler({ routes, manifest: { islands: {}, loader: 
       '/news.html': { 'content-type': 'text/plain', 'x-own': '1' },
     }
     expect(builtEndpoints(dir)).toEqual(noted)
-    // For the server entry, and for the copy that a cache starts with.
-    const { endpoints, seed } = await import(join(dir, 'seed.js'))
-    expect(endpoints).toEqual(noted)
+    // The copy that a cache starts with has them too.
+    const { seed } = await import(join(dir, 'seed.js'))
     expect(seed['GET /seeded'].headers.sort()).toEqual([...Object.entries(json), ['x-own', '1']])
   })
 

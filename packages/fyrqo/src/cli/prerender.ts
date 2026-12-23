@@ -234,7 +234,7 @@ export async function prerenderPages(
       log,
     )
   }
-  writeSeed(dirname(serverEntry), seed, endpoints)
+  writeSeed(dirname(serverEntry), seed)
   noteEndpoints(dirname(serverEntry), endpoints)
   const n = paths.length
   if (n > 0)
@@ -265,19 +265,11 @@ function seedEntry(headers: Record<string, string>, body: string): CacheEntry {
 
 /**
  * The copies the server's cache starts with: `seed.js` for the TS server entry (which imports it, so a bundler
- * takes it along) and `seed.json` for the Rust server. Always written, empty when there are none. `endpoints`: the
- * prerendered endpoints' headers, for the options of the TS server entry.
+ * takes it along) and `seed.json` for the Rust server. Always written, empty when there are none.
  */
-export function writeSeed(
-  serverDir: string,
-  seed: Record<string, CacheEntry>,
-  endpoints: EndpointHeaders = {},
-): void {
+export function writeSeed(serverDir: string, seed: Record<string, CacheEntry>): void {
   const json = JSON.stringify(seed)
-  writeFileSync(
-    join(serverDir, 'seed.js'),
-    `export const seed = ${json}\nexport const endpoints = ${JSON.stringify(endpoints)}\n`,
-  )
+  writeFileSync(join(serverDir, 'seed.js'), `export const seed = ${json}\n`)
   writeFileSync(join(serverDir, 'seed.json'), json)
 }
 

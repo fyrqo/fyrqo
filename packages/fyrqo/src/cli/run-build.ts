@@ -4,6 +4,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { builtEndpoints } from '#adapters/utils/endpoints'
 import { OUT_DIR } from '#config/defaults'
 import { SERVICE_FILE } from '#config/defaults-services'
 import { isRecord } from '#config/guards'
@@ -82,12 +83,13 @@ export async function startBuild(
   if (!isHandler(handler) || !isOptions(served))
     throw new Error(`[fyrqo] ${entry} is not a Fyrqo server build: run \`fyrqo build\` again.`)
   // As the Bun adapter's entry does: the build's options, its client files beside it.
+  const endpoints = builtEndpoints(join(dir, 'server'))
   return serve(
     handler,
     {
       ...served,
       env: { ...served.env, ...env },
-      static: { ...served.static, dir: join(dir, 'client') },
+      static: { ...served.static, dir: join(dir, 'client'), endpoints },
     },
     argv,
   )
