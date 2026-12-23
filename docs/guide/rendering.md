@@ -292,7 +292,7 @@ The object takes `public`, `private`, `noStore`, `noCache`, `mustRevalidate`, `i
 - is behind a `guard`, of the route or of a layout around it, and the request came with a cookie or an `Authorization` header: a guard may know the visitor from these without `ctx.session` and `ctx.cookies`, as a library for sign-ins does that reads the headers;
 - sets a cookie.
 
-So no CDN, no proxy and no [service worker](/docs/pwa#offline) shows it to the next visitor. Whatever your app says about caches wins: `cache`, `ctx.setHeader('cache-control', …)` or the [`headers`](/docs/security#headers) of the config. `public, no-cache` is how to say that everybody may have a page that looked at the session, or that a guard lets everybody in to. A route without a guard that reads `ctx.request.headers` for the visitor, itself or in a hook, has to say `private` itself.
+So no CDN, no proxy and no [service worker](/docs/pwa#offline) shows it to the next visitor. Whatever your app says about caches wins: `cache`, `ctx.setHeader('cache-control', …)` or the [`headers`](/docs/security#headers) of the config. `public, no-cache` is how to say that everybody may have a page that looked at the session, or that a guard lets everybody in to. A field that only a CDN reads (`CDN-Cache-Control`, `Surrogate-Control`) wins too: the CDN goes by it and not by `Cache-Control`, so set it only for paths whose pages are the same for everybody. A route without a guard that reads `ctx.request.headers` for the visitor, itself or in a hook, has to say `private` itself.
 
 ## Streaming
 
