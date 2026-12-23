@@ -420,8 +420,10 @@ impl ChannelsObject {
         if let Some(s) = self.session(&ws) {
             scope(self.platform.clone(), pin!(s.left())).await;
         }
+        // 1005 says that the client gave no code. No answer may have it.
+        let code = u16::try_from(code).ok().filter(|code| *code != 1005);
         // Already closed is fine.
-        let _ = ws.close(Some(u16::try_from(code).unwrap_or(1000)), Some(reason));
+        let _ = ws.close(code, code.map(|_| reason));
         Ok(())
     }
 }

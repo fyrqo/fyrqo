@@ -334,7 +334,7 @@ function nextFrame(ws: WebSocket, test: (f: { t: string; e?: string; d?: unknown
 
 /**
  * Channels on the channels Durable Object (Cloudflare): two connections in one room's object
- * see each other's messages over WebSocket (hibernation API).
+ * see each other's messages over WebSocket (hibernation API). Who closes without a code is answered.
  */
 async function checkChannels(origin: string): Promise<boolean> {
   const url = `${origin.replace('http', 'ws')}/_fyrqo/ch/chat?room=lobby`
@@ -351,8 +351,14 @@ async function checkChannels(origin: string): Promise<boolean> {
     a.ws.send(JSON.stringify({ t: 'emit', e: 'send', d: { room: 'lobby', text: 'via the DO' } }))
     const message = (await got).d as { from: string; text: string }
     ok = message.from === a.id && message.text === 'via the DO'
+    const end = new Promise<number>((resolve) => {
+      b.ws.addEventListener('close', (e) => resolve(e.code))
+    })
     a.ws.close()
     b.ws.close()
+    const code = await Promise.race([end, Bun.sleep(5_000)])
+    if (code !== 1005) console.log(`  who leaves gets ${code ?? 'no answer in 5 s'}`)
+    ok &&= code === 1005
   } catch (e) {
     console.error(e)
   }

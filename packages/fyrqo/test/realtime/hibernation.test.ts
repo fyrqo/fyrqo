@@ -29,6 +29,8 @@ class FakeSocket {
     this.sent.push(text)
   }
   close(code?: number): void {
+    // As the runtime does: 1005 is what it reports for a close without a code, and nobody may send it.
+    if (code === 1005) throw new TypeError(`Invalid WebSocket close code: ${code}.`)
     this.code ??= code
     this.closed = true
   }
@@ -225,6 +227,20 @@ test('a hibernated object rebuilds its hub from the attachments: rooms, data, lo
   await woken.webSocketClose(a, 1000, 'bye')
   await woken.webSocketMessage(b, rpc(4, 'enter', 'lobby'))
   expect(b.frames().at(-1)).toEqual({ t: 'rpc', id: 4, d: [{ user: 'bob' }] })
+})
+
+test('a client that closes its socket is answered, also when it gave no code', async () => {
+  const world = namespace()
+  const object = world.object(roomObjectName('chat', ''))
+  for (const [got, answer] of [
+    [1000, 1000],
+    [4001, 4001],
+    [1005, undefined],
+  ] as const) {
+    const a = await connect(world)
+    await object.webSocketClose(a, got, '')
+    expect({ got, closed: a.closed, answer: a.code }).toEqual({ got, closed: true, answer })
+  }
 })
 
 test('what a channel sends is compared with its contract, also when the object has slept', async () => {

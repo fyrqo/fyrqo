@@ -370,7 +370,9 @@ export function channelsObject(
       const s = this.session(ws)
       if (s) await s.left()
       try {
-        ws.close(code, reason)
+        // 1005 says that the client gave no code. No answer may have it.
+        if (code === 1005) ws.close()
+        else ws.close(code, reason)
       } catch {
         // Already closed.
       }

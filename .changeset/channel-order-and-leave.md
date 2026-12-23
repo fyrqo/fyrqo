@@ -8,6 +8,8 @@ Changes (API): over SSE, the messages of one client arrive in the order it sent 
 
 On the Rust server, a slow client no longer stops its own handlers, and a ping is answered while a handler runs.
 
+On Cloudflare Durable Objects, a client that closes its WebSocket without a code is answered. Before, it waited for the answer and then got the code 1006.
+
 Changes (API): a connection may get one message larger than `realtime.maxQueuedBytes`, such as all that a board holds. Before, the server closed the connection, the client connected again, and so on for ever. When more than that waits for a client already, the next message closes the connection, and the log says so once.
 
 Changes (API): `presence()` on the Rust runtime in a Cloudflare Durable Object says who is in the room. Before, it was always empty.
