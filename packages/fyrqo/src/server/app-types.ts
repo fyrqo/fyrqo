@@ -216,4 +216,6 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
   page(request: Request, address: string, platform?: unknown): PageFile | null
   /** The app's jobs (`src/jobs`): servers start their runner, Workers hand them queue batches and cron ticks. */
   jobs?: JobsHost
+  /** Ends the connections to the app's channels, each with its `leave`. Servers call it when they stop. */
+  closeChannels?(): Promise<void>
 }

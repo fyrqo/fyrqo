@@ -164,6 +164,68 @@ async fn on_stop_waits_for_an_answer_that_is_still_made_not_for_an_event_stream(
 }
 
 #[tokio::test]
+async fn a_stop_ends_the_channels_each_with_its_leave() {
+    use futures_util::{SinkExt, StreamExt};
+    use fyrqo::realtime::{Channel, handler_fn};
+    use tokio_tungstenite::tungstenite::Message;
+    let seen: Seen = Arc::default();
+    let note = |line: &'static str, ms: u64| {
+        let seen = seen.clone();
+        handler_fn(move |_, _| {
+            let seen = seen.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                seen.lock().unwrap().push(line.into());
+                Ok(fyrqo::Value::Undefined)
+            }
+        })
+    };
+    let stops = seen.clone();
+    let app = fyrqo::App::builder()
+        .channel(Channel::new("chat").handler("save", note("saved", 200)).handler("leave", note("left", 100)))
+        .on_stop(Arc::new(move |_| {
+            stops.lock().unwrap().push("stop".into());
+            Box::pin(async { Ok(fyrqo::Value::Undefined) })
+        }))
+        .build()
+        .unwrap();
+    let options = ServeOptions::from_json(r#"{"listen":["127.0.0.1:0"],"shutdown":{"signals":false}}"#).unwrap();
+    let running = fyrqo_server::serve(Arc::new(app), options, Vec::new()).await.unwrap();
+    let port = running.addr.port();
+    let mut sockets = Vec::new();
+    let mut streams = Vec::new();
+    for _ in 0..3 {
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let url = format!("ws://127.0.0.1:{port}/_fyrqo/ch/chat");
+        let (mut socket, _) = tokio_tungstenite::client_async(url.as_str(), tcp).await.unwrap();
+        assert!(socket.next().await.unwrap().unwrap().into_text().unwrap().contains("hello"));
+        sockets.push(socket);
+        streams.push(tokio::spawn(get(port, "/_fyrqo/ch/chat")));
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    sockets[0].send(Message::text(r#"{"t":"emit","e":"save"}"#)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let clients = async {
+        for mut socket in sockets {
+            let Some(Ok(Message::Close(Some(why)))) = socket.next().await else { panic!("ended without a reason") };
+            assert_eq!((u16::from(why.code), why.reason.as_str()), (1001, "Going away"));
+            // The client's own side of the end.
+            let _ = socket.next().await;
+        }
+        for stream in streams {
+            let (status, text) = stream.await.unwrap().expect("the whole stream");
+            assert!(status == 200 && text.starts_with(r#"data: {"t":"hello""#), "{text}");
+        }
+    };
+    let stop = async { tokio::join!(running.stop(), clients) };
+    tokio::time::timeout(Duration::from_secs(3), stop).await.expect("long before the timeout");
+    let mut seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.pop().as_deref(), Some("stop"));
+    seen.sort();
+    assert_eq!(seen, ["left", "left", "left", "left", "left", "left", "saved"]);
+}
+
+#[tokio::test]
 async fn a_failed_on_start_closes_the_listeners_and_stops_the_start() {
     let gate = Arc::new(tokio::sync::Notify::new());
     gate.notify_one();

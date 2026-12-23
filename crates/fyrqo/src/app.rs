@@ -1461,6 +1461,11 @@ impl App {
         self.inner.jobs.as_ref()
     }
 
+    /// The server stops: ends the connections to every channel, each with its `leave`.
+    pub async fn close_channels(&self) {
+        futures_util::future::join_all(self.inner.channels.values().map(|channel| channel.close())).await;
+    }
+
     /// A realtime channel by name (`src/channels/<name>.ts`), for in-process transports.
     pub fn channel(&self, name: &str) -> Option<Arc<crate::realtime::Channel>> {
         self.inner.channels.get(name).cloned()

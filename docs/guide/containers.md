@@ -239,9 +239,9 @@ Leave `admin` out of the Service's ports; a Prometheus `PodMonitor` scrapes the 
 On `SIGTERM` (or `SIGINT`), both runtimes:
 
 1. stop accepting connections;
-2. answer 503 on both probes;
+2. answer 503 on both probes, and end the connections to the app's channels, each with its `leave`;
 3. wait for in-flight requests, answers that are still streamed, `ctx.defer` work, `audit` and `handleError` hooks, and
-   running jobs. Event streams (`text/event-stream`) and WebSockets may never end, so nothing waits for them;
+   running jobs. An event stream of the app's own (`text/event-stream`) may never end, so nothing waits for it;
 4. run `onStop`, then send the spans that still wait for the collector (at most `server.telemetry.stopTimeout` ms, 2000);
 5. close what is left, and exit.
 

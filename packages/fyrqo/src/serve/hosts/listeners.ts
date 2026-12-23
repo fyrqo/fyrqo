@@ -12,6 +12,7 @@ import {
   type Http2Session,
 } from 'node:http2'
 import { createServer as createNetServer, type Server, type Socket } from 'node:net'
+import { SHUTDOWN_LOOK } from '#config/defaults'
 import type { TlsPeer } from '#spec'
 import type { Deployed } from '../args.ts'
 import { concat } from '../der.ts'
@@ -289,8 +290,15 @@ export async function closeFront(front: Front): Promise<void> {
   // The `node:net` servers count the connections they handed over; the HTTP server alone would not wait for them.
   const done = Promise.all([closed(front.http), ...front.nets.map(closed)])
   for (const session of front.sessions) session.close()
-  if (front.http instanceof HttpServer) front.http.closeIdleConnections()
+  const { http } = front
+  const closeIdle = (): void => {
+    if (http instanceof HttpServer) http.closeIdleConnections()
+  }
+  closeIdle()
+  // An answer that began before the stop promised to keep its connection, which is idle when that answer has ended.
+  const again = setInterval(closeIdle, SHUTDOWN_LOOK)
   await done
+  clearInterval(again)
 }
 
 /** Ends every connection of a front at once (past the shutdown timeout). */

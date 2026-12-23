@@ -11,6 +11,7 @@ import { wantsNonce } from '#config/headers'
 import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
+import { closeChannels } from '#realtime/server'
 import {
   type Cookies,
   contextStores,
@@ -750,6 +751,8 @@ export function createAppHandler(app: App): Handler {
     return i18n ? pageFile(i18n, request, address, platform) : { path }
   }
   if (jobs) respond.jobs = jobs
+  const { channels } = app
+  if (channels) respond.closeChannels = () => closeChannels(channels)
   if (init) respond.init = (env) => init.run(env)
   // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
   const life = app.lifecycle?.(respond, app, (env) => {

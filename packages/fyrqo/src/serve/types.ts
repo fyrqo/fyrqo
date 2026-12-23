@@ -46,6 +46,8 @@ export interface Starts {
     start(platform: unknown): JobsRunner
     queueOnly(): void
   }
+  /** Ends the connections to the app's channels (`src/channels`), each with its `leave`: a stop begins with it. */
+  closeChannels?(): Promise<void>
 }
 
 /** A plain handler is accepted too: `(request, platform) => Response`. */

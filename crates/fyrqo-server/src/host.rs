@@ -236,14 +236,16 @@ fn jobs_only(
     Running { addr: SocketAddr::from(([0, 0, 0, 0], 0)), addresses: Vec::new(), admin: None, server, stop, done }
 }
 
-/// Waits for in-flight requests, `waitUntil` tasks and jobs, then runs `onStop` (RFC 0031 §5). What works for too long
+/// Ends the channels, waits for in-flight requests, `waitUntil` tasks and jobs, then runs `onStop` (RFC 0031 §5). What works for too long
 /// leaves the last steps `SHUTDOWN_RESERVE` of `timeout`.
 async fn wind_down(srv: &Server, jobs: &crate::jobs::Jobs, timeout: Duration, deadline: tokio::time::Instant) {
     let grace = timeout - Duration::from_millis(d::SHUTDOWN_RESERVE).min(timeout / 2);
     let jobs = jobs.stop(grace).shared();
     let _ = tokio::time::timeout(grace, async {
-        tokio::join!(jobs.clone(), srv.idle());
-        // A job that failed for good may have handed over work of its own (`handleError`).
+        tokio::join!(jobs.clone(), srv.close_channels(), srv.idle());
+        // Once more, for a connection whose request was at work when the stop began.
+        srv.close_channels().await;
+        // `leave`, and a job that failed for good (`handleError`), may have handed over work of their own.
         srv.idle().await;
     })
     .await;
@@ -474,7 +476,8 @@ async fn accept_loop(
     // A response can still have a streaming body after the handler has returned. Keep both
     // transports alive until they drain. Dropping the QUIC task set cancels any stragglers.
     let finished = tokio::time::timeout_at(deadline, async {
-        tokio::join!(tcp, async { while quic.join_next().await.is_some() {} });
+        srv.sockets.close();
+        tokio::join!(tcp, srv.sockets.wait(), async { while quic.join_next().await.is_some() {} });
     })
     .await;
     if finished.is_err() {
@@ -585,7 +588,7 @@ fn service(
             if let Some(Some(alt)) = &secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }
-            Ok::<_, Infallible>(crate::ws::finish_upgrade(response, key, on_upgrade))
+            Ok::<_, Infallible>(crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets))
         }
     })
 }

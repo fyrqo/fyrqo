@@ -165,6 +165,66 @@ describe.if(process.platform === 'linux').each([...RUNTIMES])(
   },
 )
 
+/** A channel whose `leave` writes to a store that takes its time, one that answers late, and `onStop`. */
+const CHANNEL = `await (async () => {
+  const { createHandler } = await import(${JSON.stringify(join(import.meta.dir, '../../src/server/handler.ts'))})
+  const { serverLifecycle } = await import(${JSON.stringify(join(import.meta.dir, '../../src/server/plugins.ts'))})
+  return createHandler({
+    manifest: { islands: {}, loader: '' },
+    routes: [],
+    hooks: { onStop: () => console.log('onStop ran') },
+    lifecycle: serverLifecycle,
+    channels: {
+      chat: {
+        async save(conn, text) {
+          await sleep(200)
+          console.log('saved ' + text)
+        },
+        async leave() {
+          await sleep(100)
+          console.log('left')
+        },
+      },
+    },
+  })
+})()`
+
+describe.each([...RUNTIMES])('a server on %s with open channels', (runtime) => {
+  test('ends them when it stops, each with its leave, long before the timeout', async () => {
+    const server = await serveProcess(runtime, CHANNEL, { workers: 1 })
+    expect((await server.pids(1)).size).toBe(1)
+    const channel = `${server.url}/_fyrqo/ch/chat`
+    const sockets = await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        const socket = new WebSocket(channel)
+        const ended = new Promise<number>((resolve) => {
+          socket.onclose = (e) => resolve(e.code)
+        })
+        await new Promise((resolve) => {
+          socket.onmessage = resolve
+        })
+        return { socket, ended }
+      }),
+    )
+    const streams = await Promise.all(Array.from({ length: 3 }, () => fetch(channel)))
+    sockets[0]?.socket.send(JSON.stringify({ t: 'emit', e: 'save', d: 'a note' }))
+    await Bun.sleep(50)
+    const asked = performance.now()
+    server.signalAll('SIGTERM')
+    for (const { ended } of sockets) expect(await ended).toBe(1001)
+    for (const stream of streams) expect(await stream.text()).toStartWith('data: {"t":"hello"')
+    expect(await server.exited).toBe(0)
+    expect(performance.now() - asked).toBeLessThan(3000)
+    const said = server.log().match(/^(left|saved a note|onStop ran)$/gm) ?? []
+    expect(said.toSorted()).toEqual([
+      ...Array.from({ length: 6 }, () => 'left'),
+      'onStop ran',
+      'saved a note',
+    ])
+    expect(said.at(-1)).toBe('onStop ran')
+  }, 30_000)
+})
+
 /** A script of 9.8 MB. Node takes ten seconds and more for its copy at the best quality. */
 const LARGE = `await (async () => {
   const { compressor } = await import(${JSON.stringify(join(import.meta.dir, '../../src/serve/compress.ts'))})

@@ -4,6 +4,7 @@ import {
   CACHE_STATE_HEADER,
   CAPACITY_INTERVAL,
   CAPACITY_RETRY_AFTER,
+  CHANNEL_PREFIX,
   COMPRESSION,
   ENV_STAGE,
   FORWARDED_HEADERS,
@@ -356,6 +357,7 @@ export function serverWith(
   // (`--jobs off`), and stops when the server drains: running jobs get the shutdown timeout, then go back to the queue.
   let jobs: JobsRunner | undefined
   let jobsStopped: Promise<void> | undefined
+  let channelsClosed: Promise<void> | undefined
   // They wait for `onStart` too (RFC 0031 §5), when the app has one: a job may use what it opened.
   let waitingFor = app.start ? 2 : 1
   const startJobs = (): void => {
@@ -449,6 +451,10 @@ export function serverWith(
       if (answer) return { response: await answer, id, ip }
     }
     if (connection?.admin) return { response: notFound(), id, ip }
+
+    // Its channels are closed. The client tries again, and another server answers.
+    if (draining && request.method === 'GET' && url.pathname.startsWith(CHANNEL_PREFIX))
+      return { response: busy(START_RETRY_AFTER), id, ip }
 
     // Past the internal endpoints, which answer at once: the reserve (RFC 0026).
     const peer = connection?.peer
@@ -571,6 +577,7 @@ export function serverWith(
       for (const t of timers) clearTimeout(t)
       timers.clear()
       jobsStopped ??= jobs?.stop(grace)
+      channelsClosed ??= app.closeChannels?.()
     },
     async start() {
       if (!app.start) return
@@ -594,11 +601,14 @@ export function serverWith(
     },
     async idle() {
       await settled()
-      if (jobsStopped) {
-        await jobsStopped
-        // One that failed for good may have handed over work of its own (`handleError`).
-        await settled()
+      if (channelsClosed) {
+        await channelsClosed
+        // Once more, for a connection whose request was at work when the stop began.
+        await app.closeChannels?.()
       }
+      await jobsStopped
+      // `leave`, and a job that failed for good (`handleError`), may have handed over work of their own.
+      await settled()
       unwatch?.()
     },
     async fetch(request, connection) {

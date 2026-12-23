@@ -69,6 +69,10 @@ pub trait Fetch: Send + Sync + 'static {
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         None
     }
+    /// Ends the connections to the app's channels, each with its `leave`: a stop begins with it.
+    fn close_channels(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// What the app's hooks get as `env`: the server's own over the variables of the process.
@@ -104,6 +108,9 @@ impl Fetch for fyrqo::App {
     }
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         fyrqo::App::jobs(self).cloned()
+    }
+    fn close_channels(&self) -> BoxFuture<'_, ()> {
+        Box::pin(fyrqo::App::close_channels(self))
     }
 }
 
@@ -195,6 +202,8 @@ pub struct Server {
     inflight: AtomicUsize,
     pub(crate) tasks: TaskTracker,
     sending: Arc<Sending>,
+    /// The WebSockets, until the network has the last of each.
+    pub(crate) sockets: TaskTracker,
     /// `FYRQO_TEST_KEY`: the test kit started this server, and its hooks answer this key.
     #[cfg(feature = "test")]
     pub(crate) test_key: Option<String>,
@@ -413,6 +422,7 @@ impl Server {
             inflight: AtomicUsize::new(0),
             tasks: TaskTracker::new(),
             sending: Arc::default(),
+            sockets: TaskTracker::new(),
         }
     }
 
@@ -491,6 +501,11 @@ impl Server {
         }
         self.tasks.close();
         self.tasks.wait().await;
+    }
+
+    /// Ends the connections to the app's channels, each with its `leave`.
+    pub(crate) async fn close_channels(&self) {
+        self.app.close_channels().await;
     }
 
     /// Sends the queued spans and the metrics to the collector (`telemetry`); nothing without it.
@@ -730,6 +745,10 @@ impl Server {
         }
         if conn.admin {
             return (fyrqo::text("Not Found", 404), id, ip, log_path);
+        }
+        // Its channels are closed. The client tries again, and another server answers.
+        if self.draining() && parts.method == http::Method::GET && path.starts_with(d::CHANNEL_PREFIX) {
+            return (crate::capacity::busy(d::START_RETRY_AFTER), id, ip, log_path);
         }
         let gone = parts.extensions.remove::<Gone>().map(|visitor| visitor.0);
         // Past the internal endpoints, which answer at once: the reserve (RFC 0026). The permit is held until the
