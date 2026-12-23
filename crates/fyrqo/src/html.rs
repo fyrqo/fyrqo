@@ -183,7 +183,7 @@ pub fn with_nonce<'a>(html: &'a str, nonce: Option<&str>) -> std::borrow::Cow<'a
 }
 
 /// Replaces a streamed region's fallback; identical to the TS runtime's `SWAP_SCRIPT`.
-pub const SWAP_SCRIPT: &str = "<script>customElements.get(\"fyrqo-swap\")||customElements.define(\"fyrqo-swap\",class extends HTMLElement{connectedCallback(){const t=this.previousElementSibling;if(t?.dataset.fq){document.getElementById(\"fq\"+t.dataset.fq)?.replaceWith(t.content);t.remove()}this.remove()}})</script>";
+pub const SWAP_SCRIPT: &str = "<script>customElements.get(\"fyrqo-swap\")||customElements.define(\"fyrqo-swap\",class extends HTMLElement{connectedCallback(){const t=this.previousElementSibling;if(t?.dataset.fq){const f=document.getElementById(\"fq\"+t.dataset.fq);for(let e=f;e=e?.parentElement;)e.$$html&&=e.$$html.replace(f.outerHTML,()=>t.innerHTML);f?.replaceWith(t.content);t.remove()}this.remove()}})</script>";
 
 #[cfg(feature = "etag")]
 pub use crate::download::{etag, etag_bytes};
