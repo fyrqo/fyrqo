@@ -163,25 +163,28 @@ export default job({ schedule: '* * * * *', run: () => appendFileSync(process.en
 })
 
 describe('jobs of the same name in one queue', () => {
-  for (const [what, services, more, wanted] of [
+  for (const [what, services, more, wanted, others] of [
     [
       'the name has the app in front; apps with one file for it have one name',
       `web: {}, admin: {}, own: { entry: 'own/server.ts' }`,
       database,
       ['web/nightly', 'web/nightly', 'own/nightly'],
+      ['own/nightly', 'own/nightly', 'web/nightly'],
     ],
-    ['one file is one job', 'web: {}, admin: {}', database, [undefined, undefined]],
+    ['one file is one job', 'web: {}, admin: {}', database, [undefined, undefined], ['', '']],
     [
       'two databases',
       `web: {}, own: { entry: 'own/server.ts', data: { db: { driver: 'sqlite', path: 'own.db' } } }`,
       database,
       [undefined, undefined],
+      ['', ''],
     ],
-    ['in memory', `web: {}, own: { entry: 'own/server.ts' }`, '', [undefined, undefined]],
+    ['in memory', `web: {}, own: { entry: 'own/server.ts' }`, '', [undefined, undefined], ['', '']],
   ] as const)
     test(what, async () => {
-      const names = await Promise.all((await appsOf(services, more)).map(queueNames))
-      expect(names.map((of) => of.nightly)).toEqual([...wanted])
+      const queues = await Promise.all((await appsOf(services, more)).map(queueNames))
+      expect(queues.map(({ names }) => names.nightly)).toEqual([...wanted])
+      expect(queues.map((queue) => queue.others.join())).toEqual([...others])
     })
 
   test('each app runs its own schedule, and what it sent', async () => {
@@ -204,6 +207,7 @@ export default job({ schedule: '* * * * *', run: (_ctx, by) => appendFileSync(pr
             [`${app}/jobs/mail.ts`, mail(app)],
           ]),
         ),
+        'billing/jobs/invoice.ts': nightly.replace("schedule: '@daily', ", ''),
       }),
     )
     const quiet = spyOn(console, 'log').mockImplementation(() => {})
@@ -216,13 +220,19 @@ export default job({ schedule: '* * * * *', run: (_ctx, by) => appendFileSync(pr
     await billing.scheduled(now, {})
     billing.queueOnly()
     await billing.client({}).send('mail', 'billing')
+    await billing.client({}).send('invoice')
+    // Another app's jobs are not among those that this one has never heard of.
+    expect(await web.runtime.queue.names?.(Date.now())).toEqual([])
     await web.scheduled(now, {})
     await billing.scheduled(now, {})
     quiet.mockRestore()
     delete process.env.TEST_JOBS
     expect(readFileSync(runs, 'utf8')).toBe('web undefined\nbilling undefined\nbilling billing\n')
-    // The Rust server reads the name here.
+    // The Rust server reads the names here.
     const manifest = readFileSync(join(root, 'dist', 'web', 'server', 'jobs.json'), 'utf8')
-    expect(JSON.parse(manifest).names).toEqual({ mail: 'web/mail' })
+    expect(JSON.parse(manifest)).toMatchObject({
+      names: { mail: 'web/mail' },
+      others: ['billing/mail', 'invoice'],
+    })
   }, 30_000)
 })

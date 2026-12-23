@@ -77,6 +77,16 @@ of another app shows it. Fyrqo knows of the one queue when the apps have the sam
 `src/hooks.ts` with your own driver. When each app has a hooks file for your database, give the jobs different
 names.
 
+That name changes when a second app gets a job `cleanup`, when that app no longer has it, and when you rename the
+app in front. Servers of the old version go on with the jobs that wait under the old name. The new ones leave them
+alone, since nobody can tell which app sent them. A dead letter from the time when the name was `cleanup` is
+`/cleanup` for them. So let the queue run empty before such a change, or give what is left to one of the apps
+afterwards:
+
+```sql
+UPDATE fyrqo_jobs SET name = 'billing/cleanup' WHERE name = 'cleanup'
+```
+
 ## Public assets
 
 Use `publicAssets` when apps share a public directory. Route filters select pages and

@@ -215,8 +215,7 @@ pub(crate) fn with_jobs(
 ) -> Result<AppBuilder, String> {
     let Some(text) = build.jobs else { return Ok(builder) };
     let manifest: fyrqo::spec::JobsManifest = serde_json::from_str(text).map_err(|e| format!("jobs.json: {e}"))?;
-    let names = manifest.names.clone();
-    builder = builder.jobs_manifest(manifest);
+    builder = builder.jobs_manifest(manifest.clone());
     let Some(jobs) = options.jobs.as_ref().filter(|j| j.driver == Some(fyrqo::spec::JobDriver::CloudflareQueues))
     else {
         return Ok(builder);
@@ -228,7 +227,7 @@ pub(crate) fn with_jobs(
         d.as_ref().filter(|d| d.driver == driver).and_then(|d| d.binding.clone())
     };
     let store: Arc<dyn JobQueue> = match bound(&data.db, fyrqo::data::Driver::D1).and_then(|b| env.d1(&b).ok()) {
-        Some(d1) => renamed(Arc::new(DatabaseQueue::new(Arc::new(D1(d1)))), &names),
+        Some(d1) => renamed(Arc::new(DatabaseQueue::new(Arc::new(D1(d1)))), &manifest),
         None => {
             let max = usize::try_from(fyrqo::defaults::JOBS_MAX_FAILED).unwrap_or(1000);
             Arc::new(MemoryQueue::new(usize::MAX, max))

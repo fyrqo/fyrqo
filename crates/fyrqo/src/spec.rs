@@ -896,6 +896,9 @@ pub struct JobsManifest {
     /// What jobs are called in the queue, by their names here: where another app with the same queue has a job of that name.
     #[serde(default)]
     pub names: IndexMap<String, String>,
+    /// The jobs of the other apps with the same queue, by their names there.
+    #[serde(default)]
+    pub others: Vec<String>,
 }
 
 /// Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds.

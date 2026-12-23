@@ -202,9 +202,9 @@ impl Jobs {
         let driver = options.and_then(|o| o.driver);
         let (queue, name): (Arc<dyn JobQueue>, String) = match (queue, driver, &stores.db) {
             (Some(q), Some(JobDriver::CloudflareQueues), _) => (q, "cloudflare-queues".into()),
-            (Some(q), _, _) => (renamed(q, &manifest.names), "custom".into()),
+            (Some(q), _, _) => (renamed(q, &manifest), "custom".into()),
             (None, Some(JobDriver::Database), Some(db)) => {
-                (renamed(Arc::new(DatabaseQueue::new(db.clone())), &manifest.names), "database".into())
+                (renamed(Arc::new(DatabaseQueue::new(db.clone())), &manifest), "database".into())
             }
             (None, driver, _) => {
                 if driver.is_some_and(|d| d != JobDriver::Memory) {

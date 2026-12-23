@@ -30,6 +30,8 @@ export interface JobQueue {
   lock(key: string, now: number, until: number): Promise<boolean>
   /** Undo a schedule reservation when storing its job failed. */
   unlock?(key: string, until: number): Promise<void>
+  /** How many jobs of each name are due at `now` and not held: the log tells of those that no build knows any more. */
+  names?(now: number): Promise<{ name: string; jobs: number }[]>
 }
 
 /** The queues that only this process sees. */
@@ -61,6 +63,7 @@ export function deferredQueue(get: () => JobQueue): JobQueue {
     retry: async (id, now) => get().retry(id, now),
     lock: async (key, now, until) => get().lock(key, now, until),
     unlock: async (key, until) => get().unlock?.(key, until),
+    names: async (now) => get().names?.(now) ?? [],
   }
   later.set(queue, get)
   return queue
@@ -74,11 +77,21 @@ export type QueueNames = Readonly<Record<string, string>>
 
 /**
  * `queue`, where the jobs in `names` have another name: apps with one queue can each have a job `cleanup`, and each
- * takes its own and has its own locks.
+ * takes its own and has its own locks. What waits there as `cleanup`, from before, is `/cleanup` here: nobody knows
+ * whose it is, and no job is called so. `others` are the jobs of the other apps, by their names there.
  */
-export function renamed(queue: JobQueue, names: QueueNames = {}): JobQueue {
-  const there = new Map(Object.entries(names))
-  if (there.size === 0) return queue
+export function renamed(
+  queue: JobQueue,
+  names: QueueNames = {},
+  others: readonly string[] = [],
+): JobQueue {
+  if (others.length === 0 && Object.keys(names).length === 0) return queue
+  const there = new Map(
+    Object.entries(names).flatMap(([name, inQueue]): [string, string][] => [
+      [name, inQueue],
+      [`/${name}`, name],
+    ]),
+  )
   const here = new Map([...there].map(([name, inQueue]) => [inQueue, name]))
   const sent = (job: JobRecord): JobRecord => ({ ...job, name: there.get(job.name) ?? job.name })
   const taken = (job: JobRecord): JobRecord => ({ ...job, name: here.get(job.name) ?? job.name })
@@ -96,6 +109,10 @@ export function renamed(queue: JobQueue, names: QueueNames = {}): JobQueue {
     retry: async (id, now) => queue.retry(id, now),
     lock: async (key, now, until) => queue.lock(lock(key), now, until),
     unlock: async (key, until) => queue.unlock?.(lock(key), until),
+    names: async (now) =>
+      ((await queue.names?.(now)) ?? [])
+        .filter(({ name }) => !others.includes(name))
+        .map(({ name, jobs }) => ({ name: here.get(name) ?? name, jobs })),
   }
   later.set(out, () => queue)
   return out

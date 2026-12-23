@@ -49,6 +49,10 @@ test('the server entry imports each job and hands them to the handler', () => {
     'export const jobs = { "nightly": job0.default, "send-email": job1.default }',
   )
   expect(entry.arg).toBe(', jobs: { modules: jobs, host: jobsHost }')
+  const shared = { names: { mail: 'web/mail' }, others: ['invoice'] }
+  expect(jobsEntry([{ name: 'mail', file: 'mail.ts' }], (f) => f, true, shared).arg).toBe(
+    ', jobs: { modules: jobs, host: jobsHost, names: {"mail":"web/mail"}, others: ["invoice"] }',
+  )
   expect(jobsEntry([], (f) => f)).toEqual({ imports: [], exports: '', arg: '' })
 })
 

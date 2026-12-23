@@ -8,9 +8,8 @@ import { relative } from 'node:path'
 import { JOBS_DRIVER } from '#config/defaults'
 import { realPath } from '#config/fs'
 import { isRecord } from '#config/guards'
-import type { QueueNames } from '#jobs'
 import { loadConfig, type ResolvedConfig } from './config.ts'
-import { jobFiles, jobsEntry } from './jobs-build.ts'
+import { jobFiles, jobsEntry, type QueueShare } from './jobs-build.ts'
 import { type SharedSchedules, schedulesNote } from './run-build.ts'
 import type { ResolvedService } from './services.ts'
 import { local, ownDrivers } from './worker-state.ts'
@@ -98,24 +97,30 @@ export async function sharedSchedules(
 
 /**
  * What the jobs of `config` are called in a queue that other apps use too: where one of them has a job of the same name
- * from another file, the name there begins with the app's. Apps with one file for it have one name for it.
+ * from another file, the name there begins with the app's. Apps with one file for it have one name for it. And the names
+ * of all jobs there that `config` does not have.
  */
-export async function queueNames(config: ResolvedConfig): Promise<QueueNames> {
+export async function queueNames(config: ResolvedConfig): Promise<Required<QueueShare>> {
   const own = config.service && sharedQueue(config)
-  if (!config.service || own === undefined) return {}
+  if (!config.service || own === undefined) return { names: {}, others: [] }
   const { apps } = await projectOf(config, config.service)
   const jobs = apps
     .filter((app) => sharedQueue(app) === own)
     .flatMap((app) =>
       jobFiles(app).map(({ name, file }) => ({ app: nameOf(app), name, file: realPath(file) })),
     )
-  const names: Record<string, string> = {}
-  for (const { name, file } of jobFiles(config)) {
+  const inQueue = (file: string, name: string): string => {
     const known = jobs.filter((job) => job.name === name)
-    const first = known.find((job) => job.file === realPath(file))
-    if (first && known.some((job) => job.file !== first.file)) names[name] = `${first.app}/${name}`
+    const first = known.find((job) => job.file === file)
+    return first && known.some((job) => job.file !== file) ? `${first.app}/${name}` : name
   }
-  return names
+  const here = jobFiles(config).map(({ name, file }) => [name, inQueue(realPath(file), name)])
+  const mine = new Set(here.map(([, there]) => there))
+  const all = new Set(jobs.map(({ name, file }) => inQueue(file, name)))
+  return {
+    names: Object.fromEntries(here.filter(([name, there]) => name !== there)),
+    others: [...all].filter((name) => !mine.has(name)).sort(),
+  }
 }
 
 /** The server entry's part for the jobs of `config`, without the schedules that another app runs. */

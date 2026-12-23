@@ -5,9 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use indexmap::IndexMap;
-
-use crate::spec::JobRecord;
+use crate::spec::{JobRecord, JobsManifest};
 use crate::{BoxFuture, MaybeSend, MaybeSync, Result};
 
 /// Driver key shared by TS and Rust, scoped to a job definition.
@@ -43,6 +41,10 @@ pub trait JobQueue: MaybeSend + MaybeSync {
     fn unlock<'a>(&'a self, _key: &'a str, _until: f64) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
+    /// How many jobs of each name are due at `now` and not held: the log tells of those that no build knows any more.
+    fn names(&self, _now: f64) -> BoxFuture<'_, Result<Vec<(String, u64)>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     /// Whether all instances of the app see these locks. A queue of the app's own has to see to that.
     #[doc(hidden)]
     fn is_shared(&self) -> bool {
@@ -50,15 +52,20 @@ pub trait JobQueue: MaybeSend + MaybeSync {
     }
 }
 
-/// `queue`, where the jobs in `names` have another name (`JobsManifest::names`): apps with one queue can each have a
-/// job `cleanup`, and each takes its own and has its own locks.
-pub fn renamed(queue: Arc<dyn JobQueue>, names: &IndexMap<String, String>) -> Arc<dyn JobQueue> {
-    if names.is_empty() {
+/// `queue`, where the jobs in `names` of the manifest have another name: apps with one queue can each have a job
+/// `cleanup`, and each takes its own and has its own locks. What waits there as `cleanup`, from before, is `/cleanup`
+/// here: nobody knows whose it is, and no job is called so.
+pub fn renamed(queue: Arc<dyn JobQueue>, manifest: &JobsManifest) -> Arc<dyn JobQueue> {
+    let JobsManifest { names, others, .. } = manifest;
+    if names.is_empty() && others.is_empty() {
         return queue;
     }
-    let there = names.iter().map(|(name, in_queue)| (name.clone(), in_queue.clone())).collect();
-    let here = names.iter().map(|(name, in_queue)| (in_queue.clone(), name.clone())).collect();
-    Arc::new(Renamed { queue, there, here })
+    let there: HashMap<_, _> = names
+        .iter()
+        .flat_map(|(name, in_queue)| [(name.clone(), in_queue.clone()), (format!("/{name}"), name.clone())])
+        .collect();
+    let here = there.iter().map(|(name, in_queue)| (in_queue.clone(), name.clone())).collect();
+    Arc::new(Renamed { queue, there, here, others: others.clone() })
 }
 
 struct Renamed {
@@ -67,6 +74,8 @@ struct Renamed {
     there: HashMap<String, String>,
     /// The names of the app, by those in the queue.
     here: HashMap<String, String>,
+    /// The jobs of the other apps, by their names in the queue.
+    others: Vec<String>,
 }
 
 fn named(mut job: JobRecord, names: &HashMap<String, String>) -> JobRecord {
@@ -130,6 +139,13 @@ impl JobQueue for Renamed {
     fn unlock<'a>(&'a self, key: &'a str, until: f64) -> BoxFuture<'a, Result<()>> {
         let key = self.lock_key(key);
         Box::pin(async move { self.queue.unlock(&key, until).await })
+    }
+    fn names(&self, now: f64) -> BoxFuture<'_, Result<Vec<(String, u64)>>> {
+        Box::pin(async move {
+            let known = self.queue.names(now).await?.into_iter();
+            let known = known.filter(|(name, _)| !self.others.contains(name));
+            Ok(known.map(|(name, jobs)| (self.here.get(&name).cloned().unwrap_or(name), jobs)).collect())
+        })
     }
     fn is_shared(&self) -> bool {
         self.queue.is_shared()

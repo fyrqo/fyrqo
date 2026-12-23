@@ -1732,6 +1732,10 @@ const JobsManifest = s
       .describe(
         'What jobs are called in the queue, by their names here: where another app with the same queue has a job of that name.',
       ),
+    others: s
+      .array(s.string())
+      .default([])
+      .describe('The jobs of the other apps with the same queue, by their names there.'),
   })
   .named('JobsManifest')
   .describe('`jobs.json`: the jobs the Rust runtime runs, as the TS build read them.')

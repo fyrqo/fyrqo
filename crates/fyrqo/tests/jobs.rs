@@ -295,6 +295,79 @@ fn apps_with_one_queue_keep_jobs_of_the_same_name_apart() {
     });
 }
 
+/// A queue that tells which names its due jobs have.
+struct Told(MemoryQueue, Vec<&'static str>);
+
+impl JobQueue for Told {
+    fn push(&self, job: JobRecord) -> fyrqo::BoxFuture<'_, fyrqo::Result<String>> {
+        self.0.push(job)
+    }
+    fn claim<'a>(
+        &'a self,
+        name: &'a str,
+        limit: usize,
+        now: f64,
+        until: f64,
+    ) -> fyrqo::BoxFuture<'a, fyrqo::Result<Vec<JobRecord>>> {
+        self.0.claim(name, limit, now, until)
+    }
+    fn complete<'a>(&'a self, id: &'a str) -> fyrqo::BoxFuture<'a, fyrqo::Result<()>> {
+        self.0.complete(id)
+    }
+    fn fail<'a>(
+        &'a self,
+        job: &'a JobRecord,
+        error: &'a str,
+        run_at: Option<f64>,
+        now: f64,
+    ) -> fyrqo::BoxFuture<'a, fyrqo::Result<()>> {
+        self.0.fail(job, error, run_at, now)
+    }
+    fn release<'a>(&'a self, jobs: &'a [JobRecord]) -> fyrqo::BoxFuture<'a, fyrqo::Result<()>> {
+        self.0.release(jobs)
+    }
+    fn failed(&self, limit: usize) -> fyrqo::BoxFuture<'_, fyrqo::Result<Vec<JobRecord>>> {
+        self.0.failed(limit)
+    }
+    fn retry<'a>(&'a self, id: &'a str, now: f64) -> fyrqo::BoxFuture<'a, fyrqo::Result<bool>> {
+        self.0.retry(id, now)
+    }
+    fn lock<'a>(&'a self, key: &'a str, now: f64, until: f64) -> fyrqo::BoxFuture<'a, fyrqo::Result<bool>> {
+        self.0.lock(key, now, until)
+    }
+    fn names(&self, _now: f64) -> fyrqo::BoxFuture<'_, fyrqo::Result<Vec<(String, u64)>>> {
+        Box::pin(async { Ok(self.1.iter().map(|name| ((*name).to_string(), 1)).collect()) })
+    }
+}
+
+/// What waits in such a queue under the plain name of a job, from before it got its other name, is not taken for the
+/// app's own. And the app hears of its own jobs and of those that nobody has, not of those of the other apps.
+#[test]
+fn a_queue_of_several_apps_tells_the_jobs_from_before_apart() {
+    block_on(async {
+        let queue =
+            Arc::new(Told(MemoryQueue::new(10, 10), vec!["mail", "web/mail", "billing/mail", "invoice", "gone"]));
+        let shared = JobsManifest {
+            names: [("mail".to_string(), "web/mail".to_string())].into(),
+            others: vec!["billing/mail".into(), "invoice".into()],
+            ..Default::default()
+        };
+        let web = jobs::renamed(queue.clone(), &shared);
+        let mail = |id: &str| JobRecord { id: id.into(), name: "mail".into(), ..Default::default() };
+        queue.push(mail("before")).await.unwrap();
+        web.push(mail("own")).await.unwrap();
+        let ids = |jobs: &[JobRecord]| jobs.iter().map(|job| format!("{} {}", job.name, job.id)).collect::<Vec<_>>();
+        assert_eq!(ids(&web.claim("mail", 5, 1.0, 9.0).await.unwrap()), ["mail own"]);
+        let old = web.claim("/mail", 5, 1.0, 9.0).await.unwrap();
+        assert_eq!(ids(&old), ["/mail before"]);
+        web.fail(&old[0], "no such job", None, 2.0).await.unwrap();
+        assert_eq!(ids(&web.failed(5).await.unwrap()), ["/mail before"]);
+        assert_eq!(ids(&queue.failed(5).await.unwrap()), ["mail before"]);
+        let known = web.names(0.0).await.unwrap();
+        assert_eq!(known, [("/mail".to_string(), 1), ("mail".to_string(), 1), ("gone".to_string(), 1)]);
+    });
+}
+
 fn app_with_jobs(runs: Arc<Mutex<Vec<Value>>>) -> fyrqo::App {
     let mut every = spec(Backoff::Fixed, 0, 0);
     every.schedule = Some("* * * * *".into());

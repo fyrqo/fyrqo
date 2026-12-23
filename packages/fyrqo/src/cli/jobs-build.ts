@@ -4,7 +4,7 @@
  */
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { builtJobs, jobsManifest, type QueueNames } from '#jobs'
+import { builtJobs, jobsManifest } from '#jobs'
 import { portableError } from '#openapi/portable'
 import type { JobsManifest } from '#spec'
 import type { ResolvedConfig } from './config.ts'
@@ -15,15 +15,18 @@ export const jobFiles = (
   config: Pick<ResolvedConfig, 'jobsDir'>,
 ): { name: string; file: string }[] => moduleFiles(config.jobsDir)
 
+/** What an app's jobs are called in a queue that other apps use too, and the names that theirs have there. */
+export type QueueShare = Pick<JobsManifest, 'names' | 'others'>
+
 /**
  * The server entry's part for the jobs: imports, the `jobs` export, and what `createHandler` gets. `scheduled` is false
- * when another app runs the schedules of the folder. `names`: what jobs are called in the queue.
+ * when another app runs the schedules of the folder.
  */
 export function jobsEntry(
   files: { name: string; file: string }[],
   importPath: (file: string) => string,
   scheduled = true,
-  names: QueueNames = {},
+  queue: QueueShare = {},
 ): { imports: string[]; exports: string; arg: string } {
   if (files.length === 0) return { imports: [], exports: '', arg: '' }
   const imports = [
@@ -31,27 +34,29 @@ export function jobsEntry(
     ...files.map((j, i) => `import * as job${i} from ${JSON.stringify(importPath(j.file))}`),
   ]
   const map = files.map((j, i) => `${JSON.stringify(j.name)}: job${i}.default`).join(', ')
-  const named = Object.keys(names).length > 0 ? `, names: ${JSON.stringify(names)}` : ''
+  const shared = Object.entries(queue)
+    .filter(([, value]) => Object.keys(value).length > 0)
+    .map(([part, value]) => `, ${part}: ${JSON.stringify(value)}`)
   return {
     imports,
     exports: `/** \`src/jobs/*\` modules: what each default-exports (\`job()\`). */\nexport const jobs = ${scheduled ? `{ ${map} }` : `unscheduled({ ${map} })`}\n`,
-    arg: `, jobs: { modules: jobs, host: jobsHost${named} }`,
+    arg: `, jobs: { modules: jobs, host: jobsHost${shared.join('')} }`,
   }
 }
 
 /**
  * Writes `server/jobs.json` (the Rust runtime reads it) when the app has jobs; returns the manifest. `portable`: the
- * payloads' schemas must be ones the Rust runtime can check. `names`: what jobs are called in the queue.
+ * payloads' schemas must be ones the Rust runtime can check.
  */
 export async function writeJobsManifest(
   serverDir: string,
   serverEntry: string,
   portable: boolean,
-  names: QueueNames,
+  queue: QueueShare,
 ): Promise<JobsManifest | undefined> {
   const jobs = await builtJobs(serverEntry)
   if (Object.keys(jobs).length === 0) return undefined
-  const manifest = { ...jobsManifest(jobs, Date.now(), (m) => console.warn(`  ${m}`)), names }
+  const manifest = { ...jobsManifest(jobs, Date.now(), (m) => console.warn(`  ${m}`)), ...queue }
   const payloads = Object.entries(manifest.jobs ?? {}).map(([name, spec]) => [`job ${name}`, spec])
   const problem = portable && portableError(Object.fromEntries(payloads))
   if (problem) throw new Error(problem)
