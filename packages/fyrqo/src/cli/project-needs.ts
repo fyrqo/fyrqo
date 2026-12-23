@@ -27,7 +27,9 @@ function committed(folder: string, root: string): boolean {
   let rules = false
   for (let dir = root; ; dir = dirname(dir)) {
     const text = read(join(dir, '.gitignore'))
-    if (ignored(relative(dir, folder), text, true)) return false
+    const path = relative(dir, folder)
+    // `.fyrqo/*` names what is in the folder.
+    if (ignored(path, text, true) || ignored(`${path}/types`, text, true)) return false
     rules ||= text !== ''
     if (existsSync(join(dir, '.git'))) return true
     if (dir === dirname(dir)) return rules

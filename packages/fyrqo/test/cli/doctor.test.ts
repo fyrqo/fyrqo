@@ -99,6 +99,24 @@ test('doctor matches ignore rules against each file in order', async () => {
   )
 })
 
+test('what fyrqo generates is ignored by a rule for the folder or for all in it', async () => {
+  for (const [rules, found] of [
+    ['.fyrqo', 0],
+    ['/.fyrqo/', 0],
+    ['.fyrqo/*', 0],
+    ['**/.fyrqo/**', 0],
+    ['.fyrqo\n!.fyrqo', 1],
+    ['.fyrqo.json\ndist', 1],
+  ] as const) {
+    const root = create({ '.gitignore': rules, 'src/routes/+page.tsx': PAGE })
+    const all = await doctor(root, '1.0.0', { bun: '1.4.5' })
+    expect([rules, all.filter((f) => f.message.includes('.gitignore')).length]).toEqual([
+      rules,
+      found,
+    ])
+  }
+})
+
 test('init names what the files of another tool still need, and doctor finds nothing after that', async () => {
   const pkg = (dev: string) =>
     JSON.stringify({ name: 'site', scripts: { dev, lint: 'eslint .' }, dependencies: {} })
