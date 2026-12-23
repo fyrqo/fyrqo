@@ -67,21 +67,13 @@ impl CloudflareQueue {
     }
     /// Sends a job in a new message, due at its `run_at`, in place of the one it came in. `attempts`: the runs it had.
     async fn again(&self, job: &JobRecord) -> fyrqo::Result<()> {
-        let held = self.take(&job.id);
-        let delay = seconds(job.run_at - worker::js_sys::Date::now());
         // Its key lasts a day, and a message half of one: it is still remembered when the job comes again.
-        let sent = match self.remember(job).await {
-            Ok(()) => self.send(job, delay).await,
-            failed => failed,
-        };
-        if let Some((message, _)) = held {
-            if sent.is_ok() {
-                message.ack();
-            } else {
-                message.retry_with_options(&worker::QueueRetryOptionsBuilder::new().with_delay_seconds(delay).build());
-            }
+        self.remember(job).await?;
+        self.send(job, seconds(job.run_at - worker::js_sys::Date::now())).await?;
+        if let Some((message, _)) = self.take(&job.id) {
+            message.ack();
         }
-        sent
+        Ok(())
     }
     /// [`CloudflareQueue::again`] for jobs that did not run this time.
     async fn unrun(&self, jobs: Vec<JobRecord>) {
@@ -149,36 +141,30 @@ impl JobQueue for CloudflareQueue {
             if let Some(at) = run_at.filter(|at| at - now > MAX_DELAY_SECONDS * 1000.0) {
                 return self.again(&JobRecord { run_at: at, ..job.clone() }).await;
             }
-            let held = self.take(&job.id);
             if let Some(at) = run_at {
-                if let Some((message, _)) = held {
+                if let Some((message, _)) = self.take(&job.id) {
                     let options = worker::QueueRetryOptionsBuilder::new().with_delay_seconds(seconds(at - now)).build();
                     message.retry_with_options(&options);
                 }
                 return Ok(());
             }
             let dead = JobRecord { key: None, ..job.clone() };
-            let kept = match self.store.push(dead.clone()).await {
-                Ok(_) => self.store.fail(&dead, error, None, now).await,
-                Err(e) => Err(e),
-            };
-            if let Some((message, key)) = held {
-                if kept.is_ok() {
-                    message.ack();
-                    self.unkey(key).await;
-                } else {
-                    // A message that nobody answers for is gone with its batch.
-                    message.retry();
-                }
+            self.store.push(dead.clone()).await?;
+            self.store.fail(&dead, error, None, now).await?;
+            if let Some((message, key)) = self.take(&job.id) {
+                message.ack();
+                self.unkey(key).await;
             }
-            kept
+            Ok(())
         })
     }
     fn release<'a>(&'a self, jobs: &'a [JobRecord]) -> BoxFuture<'a, fyrqo::Result<()>> {
         Box::pin(async move {
             for job in jobs {
                 if let Some((message, _)) = self.take(&job.id) {
-                    message.retry();
+                    let delay = seconds(job.run_at - worker::js_sys::Date::now());
+                    let options = worker::QueueRetryOptionsBuilder::new().with_delay_seconds(delay).build();
+                    message.retry_with_options(&options);
                 }
             }
             Ok(())
@@ -240,6 +226,7 @@ pub async fn queue(
     let platform: Arc<dyn Platform> = Arc::new(WorkerPlatform::new(env, crate::Waiter::Request(Rc::new(ctx))));
     let started = platform.now_ms();
     let (mut due, mut early) = (Vec::new(), Vec::new());
+    let mut batched = Vec::new();
     for message in batch.raw_iter() {
         let Some(mut job) = record_of(&message.body()) else {
             worker::console_error!("[fyrqo] jobs: message {} of {} is not a job; dropped", message.id(), batch.queue());
@@ -251,13 +238,15 @@ pub async fn queue(
             .in_flight
             .borrow_mut()
             .insert(job.id.clone(), (message, job.key.as_deref().map(|k| scoped_key(&job.name, k))));
+        batched.push(job.clone());
         if job.run_at - started > CLOCKS_MS { &mut early } else { &mut due }.push(job);
     }
     #[allow(clippy::cast_precision_loss)]
     let until = started + CONSUMER_MS - fyrqo::defaults::JOBS_LEASE_MARGIN as f64;
     let (left, ()) = futures_util::future::join(jobs.run_all(due, &platform, until), queue.unrun(early)).await;
     queue.unrun(left).await;
-    Ok(())
+    // Of these nothing could be noted. A message that nobody answers for is gone with its batch.
+    queue.release(&batched).await.map_err(|e| worker::Error::RustError(e.to_string()))
 }
 
 /// The jobs of the build (`jobs.json`) and, with `jobs.driver: 'cloudflare-queues'`, their queue: the producer

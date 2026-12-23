@@ -156,6 +156,8 @@ describe('cloudflare-queues', () => {
     let away = true
     const real = sqlite(':memory:')
     const refuse = async (): Promise<never> => {
+      // It is away for longer than the job is held.
+      setSystemTime(Date.now() + 100_000)
       throw new Error('D1 is away')
     }
     const db: Database = {
@@ -191,9 +193,10 @@ describe('cloudflare-queues', () => {
       ])
     } finally {
       said.mockRestore()
+      setSystemTime()
     }
     expect(ended).toBe(true)
-    expect(outcome.sort()).toEqual(['ack', 'retry undefined'])
+    expect(outcome.sort()).toEqual(['ack', 'retry 0'])
     away = false
     await bring([sent[0]?.body], 2)
     expect(await client.failed()).toMatchObject([{ name: 'bill' }])

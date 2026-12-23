@@ -124,17 +124,11 @@ export function cloudflareQueue(options: {
       inFlight.set(id, { message, job })
     },
     async again(job) {
-      const held = inFlight.get(job.id)
+      // Its key lasts a day, and a message half of one: it is still remembered when the job comes again.
+      await remember(job)
+      await send(job)
+      inFlight.get(job.id)?.message.ack()
       inFlight.delete(job.id)
-      try {
-        // Its key lasts a day, and a message half of one: it is still remembered when the job comes again.
-        await remember(job)
-        await send(job)
-        held?.message.ack()
-      } catch (e) {
-        held?.message.retry({ delaySeconds: seconds(job.runAt - Date.now()) })
-        throw e
-      }
     },
     async push(job) {
       if (job.key !== undefined) {
@@ -159,34 +153,27 @@ export function cloudflareQueue(options: {
     async complete(id) {
       const held = inFlight.get(id)
       if (!held) return
-      inFlight.delete(id)
       held.message.ack()
       await unkey(held.job)
+      inFlight.delete(id)
     },
     async fail(job, error, runAt, now) {
       if (runAt !== null && runAt - now > MAX_DELAY_SECONDS * 1000)
         return queue.again({ ...job, runAt })
       const held = inFlight.get(job.id)
-      inFlight.delete(job.id)
-      if (runAt !== null) {
-        held?.message.retry({ delaySeconds: seconds(runAt - now) })
-        return
-      }
-      const { key: _key, ...rest } = job
-      try {
+      if (runAt === null) {
+        const { key: _key, ...rest } = job
         await store.push(rest)
         await store.fail(rest, error, null, now)
-      } catch (e) {
-        // A message that nobody answers for is gone with its batch.
-        held?.message.retry()
-        throw e
-      }
-      held?.message.ack()
-      await unkey(job)
+        held?.message.ack()
+        await unkey(job)
+      } else held?.message.retry({ delaySeconds: seconds(runAt - now) })
+      inFlight.delete(job.id)
     },
     async release(jobs) {
       for (const job of jobs) {
-        inFlight.get(job.id)?.message.retry()
+        const delaySeconds = seconds(job.runAt - Date.now())
+        inFlight.get(job.id)?.message.retry({ delaySeconds })
         inFlight.delete(job.id)
       }
     },
@@ -244,4 +231,6 @@ export async function consume(
     again(early),
   ])
   await again(left)
+  // Of these nothing could be noted. A message that nobody answers for is gone with its batch.
+  await queue.release([...due, ...early])
 }

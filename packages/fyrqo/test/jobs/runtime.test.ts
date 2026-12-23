@@ -1,6 +1,6 @@
 // `ctx.jobs` and one run of a job: payload checks, retries with backoff, dead letters and `handleError`'s report,
 // timeouts; the runner's polling and schedules; the hosts' calls (cron path, Cloudflare batches).
-import { describe, expect, spyOn, test } from 'bun:test'
+import { describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { memoryKv, sqlite } from '#data'
 import {
   createJobs,
@@ -350,16 +350,20 @@ describe("a queue of the app's own that fails", () => {
     )
     expect(ran).toEqual(['first', 'nightly'])
   })
-  test('at the end of a run: that is told, and nothing else ends by it', async () => {
+  test('at the end of a run, and for as long as the job is held: that is told, and nothing else ends by it', async () => {
+    let tries = 0
     const own: JobQueue = {
       ...memoryQueue(),
       complete: async () => {
+        // The second time each lease is over.
+        if (++tries > 3) setSystemTime(Date.now() + 100_000)
         throw new Error('gone')
       },
     }
     const said = await heard(async () => {
-      expect(await drain(await started(own), {})).toEqual([])
-    })
+      expect(await drain(await started(own), {}, 1)).toEqual([])
+    }).finally(() => setSystemTime())
+    expect(tries).toBe(6)
     expect(ran).toEqual(['first', 'mail', 'report'])
     expect(said).toEqual(ran.map((name) => `[fyrqo] job ${name}: the queue failed: Error: gone`))
   })

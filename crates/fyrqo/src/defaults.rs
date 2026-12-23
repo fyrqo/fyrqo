@@ -281,6 +281,7 @@ pub const JOBS_MAX_FAILED: u64 = 1_000;
 pub const JOBS_MAX_PAYLOAD_BYTES: u64 = 65_536;
 pub const JOBS_MAX_QUEUED: u64 = 10_000;
 pub const JOBS_MODE: &str = "on";
+pub const JOBS_NOTE_PAUSE: u64 = 100;
 pub const JOBS_POLL: u64 = 1_000;
 pub const JOBS_QUEUE_BINDING: &str = "FYRQO_JOBS_QUEUE";
 pub const JOBS_TABLE: &str = "fyrqo_jobs";

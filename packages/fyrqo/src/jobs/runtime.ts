@@ -10,6 +10,7 @@ import {
   JOBS_MAX_FAILED,
   JOBS_MAX_PAYLOAD_BYTES,
   JOBS_MAX_QUEUED,
+  JOBS_NOTE_PAUSE,
 } from '#config/defaults'
 import { duration } from '#config/duration'
 import { logLine } from '#config/log'
@@ -223,6 +224,9 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     },
   })
 
+  const leaseUntil = (name: string, now: number): number =>
+    now + (specs[name]?.timeout ?? 0) + JOBS_LEASE_MARGIN
+
   const contexts = new WeakMap<JobRecord, JobContext>()
   const execute = async (
     job: JobRecord,
@@ -253,19 +257,20 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
       ...(job.requestId ? { requestId: job.requestId } : {}),
     }
     const result = { id: job.id, name: job.name, attempt: job.attempts }
+    const held = leaseUntil(job.name, started)
     if (failure === undefined) {
-      await queue.complete(job.id)
+      await noted(() => queue.complete(job.id), held)
       log({ event: 'done', ...base }, platform)
       return { ...result, outcome: 'done' }
     }
     const error = text(failure.error)
     if (spec && job.attempts < spec.attempts) {
       const runAt = now + backoffDelay(spec, job.attempts)
-      await queue.fail(job, error, runAt, now)
+      await noted(() => queue.fail(job, error, runAt, now), held)
       log({ event: 'retry', ...base, runAt, error }, platform)
       return { ...result, outcome: 'retry', error }
     }
-    await queue.fail(job, error, null, now)
+    await noted(() => queue.fail(job, error, null, now), held)
     log({ event: 'failed', ...base, error }, platform)
     // There was no run to make a context when its last lease had run out, or when this build has no such job.
     const ended = AbortSignal.abort(failure.error)
@@ -283,11 +288,26 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     client,
     run,
     execute,
-    leaseUntil: (name, now) => now + (specs[name]?.timeout ?? 0) + JOBS_LEASE_MARGIN,
+    leaseUntil,
     onSend(fn) {
       wake = fn
     },
     log,
+  }
+}
+
+/**
+ * Notes in the queue what a run did. When that fails it is tried again while the job is held (`until`): a job that has
+ * ended would run a second time, or be a dead letter, because its database was away for a moment.
+ */
+async function noted(note: () => Promise<void>, until: number): Promise<void> {
+  for (let pause = JOBS_NOTE_PAUSE; ; pause *= 4) {
+    try {
+      return await note()
+    } catch (e) {
+      if (Date.now() + pause > until) throw e
+    }
+    await new Promise((next) => setTimeout(next, pause))
   }
 }
 

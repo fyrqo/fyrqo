@@ -418,6 +418,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   JOBS_LEASE_MARGIN: fixed(
     "Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job.",
   ),
+  JOBS_NOTE_PAUSE: fixed(
+    'The first pause before the queue is asked again to note what a run did. A job that has ended must not run again because its database was away for a moment.',
+  ),
   JOBS_TABLE: fixed(
     "The `database` driver's table: every instance and both runtimes must find the same one. An app that wants another layout writes its own `JobQueue`.",
   ),

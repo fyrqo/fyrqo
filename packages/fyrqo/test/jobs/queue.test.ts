@@ -1,11 +1,21 @@
 // The queue contract, the same for the memory driver and the database driver (here on SQLite): what the runner and
 // `ctx.jobs` rely on whatever holds the jobs.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { sqlite } from '#data'
-import { databaseQueue, type JobQueue, type JobRecord, memoryQueue } from '#jobs'
+import { type Database, memoryKv, sqlite } from '#data'
+import {
+  createJobs,
+  databaseQueue,
+  drain,
+  type JobQueue,
+  type JobRecord,
+  job,
+  memoryQueue,
+  startRunner,
+} from '#jobs'
+import { memoryFiles } from '../../src/cli/testing/context.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-jobs-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -142,5 +152,84 @@ describe('memory driver bounds', () => {
     await expect(q.push(record('a'))).rejects.toThrow('maxQueued')
     for (const c of await q.claim('a', 2, 1000, 9000)) await q.fail(c, 'x', null, 1000)
     expect(await q.failed(10)).toHaveLength(1)
+  })
+})
+
+describe('a database that is away for a moment', () => {
+  /** `db`, whose statement number `at` (from 0) fails. */
+  const failingOnce = (db: Database, at: number): Database => {
+    let count = 0
+    const statement = <T>(run: () => Promise<T>): Promise<T> =>
+      count++ === at ? Promise.reject(new Error('connection reset')) : run()
+    return {
+      query: (...input) => statement(() => db.query(...input)),
+      run: (...input) => statement(() => db.run(...input)),
+    }
+  }
+  const work = (run: (payload: unknown) => void) =>
+    createJobs({
+      jobs: {
+        work: job({
+          retry: { attempts: 1 },
+          concurrency: 3,
+          run: (_ctx, payload) => run(payload),
+        }),
+      },
+      data: {
+        kv: memoryKv(),
+        db: sqlite(':memory:'),
+        files: memoryFiles(),
+        kvs: {},
+        dbs: {},
+      },
+      options: { driver: queue },
+      log() {},
+    })
+  let queue = memoryQueue()
+
+  test('whichever statement fails: each job starts, one time, and ends well', async () => {
+    const said = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      for (let at = 0; at < 9; at++) {
+        const db = sqlite(':memory:')
+        const sender = databaseQueue(db)
+        for (let i = 0; i < 3; i++) await sender.push(record('work', { payload: i }))
+        const ran: unknown[] = []
+        queue = databaseQueue(failingOnce(db, at))
+        const runner = startRunner(
+          work((payload) => ran.push(payload)),
+          { platform: {}, poll: 5 },
+        )
+        const left = async () => (await db.query('SELECT id, state FROM fyrqo_jobs')).length
+        for (let i = 0; i < 200 && (await left()) > 0; i++) await Bun.sleep(5)
+        await runner.stop(100)
+        expect([at, ran.sort(), await left()]).toEqual([at, [0, 1, 2], 0])
+      }
+    } finally {
+      said.mockRestore()
+    }
+  })
+
+  test('a payload that is no JSON: a dead letter that says so, and its neighbours run', async () => {
+    const db = sqlite(':memory:')
+    queue = databaseQueue(db)
+    for (const payload of ['whole', 'cut']) await queue.push(record('work', { payload }))
+    await db.run(`UPDATE fyrqo_jobs SET payload = '"cu' WHERE payload = '"cut"'`)
+    const ran: unknown[] = []
+    const said = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await drain(
+        work((payload) => ran.push(payload)),
+        {},
+      )
+      expect(ran).toEqual(['whole'])
+      const [dead, ...more] = await queue.failed(10)
+      expect(more).toEqual([])
+      expect(dead).toMatchObject({ name: 'work', error: 'its payload in the queue is not JSON' })
+      expect(dead?.payload).toBeUndefined()
+      expect(said.mock.calls.join('\n')).toContain('its payload in the queue is not JSON')
+    } finally {
+      said.mockRestore()
+    }
   })
 })

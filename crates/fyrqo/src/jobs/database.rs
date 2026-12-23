@@ -31,13 +31,10 @@ pub const SQL: &[(&str, &str)] = &[
         "due",
         "SELECT id FROM fyrqo_jobs WHERE name = ? AND state = 'queued' AND run_at <= ? AND held_until <= ? ORDER BY run_at LIMIT ?",
     ),
+    // One statement: a job is taken and known, or it still waits. Who comes second finds it held.
     (
         "take",
-        "UPDATE fyrqo_jobs SET held_until = ?, attempts = attempts + 1 WHERE id = ? AND state = 'queued' AND held_until <= ?",
-    ),
-    (
-        "read",
-        "SELECT id, name, payload, attempts, run_at, created_at, job_key, request_id, error, failed_at FROM fyrqo_jobs WHERE id = ?",
+        "UPDATE fyrqo_jobs SET held_until = ?, attempts = attempts + 1 WHERE state = 'queued' AND held_until <= ? AND id IN (SELECT id FROM fyrqo_jobs WHERE name = ? AND state = 'queued' AND run_at <= ? AND held_until <= ? ORDER BY run_at LIMIT ?) RETURNING id, name, payload, attempts, run_at, created_at, job_key, request_id, error, failed_at",
     ),
     ("complete", "DELETE FROM fyrqo_jobs WHERE id = ?"),
     ("again", "UPDATE fyrqo_jobs SET run_at = ?, held_until = 0, error = ? WHERE id = ?"),
@@ -67,7 +64,15 @@ fn text(v: &Value) -> Option<String> {
     v.as_str().map(str::to_string)
 }
 
-/// A row of the jobs table as a job record.
+/// Why a job cannot run when somebody has repaired its row by hand, and not well.
+const UNREADABLE: &str = "its payload in the queue is not JSON";
+
+/// Whether the payload of a row can be read, if it has one.
+fn readable(row: &Value) -> bool {
+    row.get("payload").as_str().is_none_or(|t| serde_json::from_str::<serde::de::IgnoredAny>(t).is_ok())
+}
+
+/// A row of the jobs table as a job record. A payload that cannot be read is left out.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn record(row: &Value) -> JobRecord {
     JobRecord {
@@ -161,19 +166,26 @@ impl JobQueue for DatabaseQueue {
         Box::pin(async move {
             self.init().await?;
             #[allow(clippy::cast_precision_loss)]
-            let due =
-                self.db.query(sql("due"), &[Value::str(name), ms(now), ms(now), Value::Number(limit as f64)]).await?;
+            let due = [Value::str(name), ms(now), ms(now), Value::Number(limit as f64)];
+            // Most of the time there is none. That is a read, which waits for no writer.
+            let line = self.db.query(sql("due"), &due).await?;
+            if line.is_empty() {
+                return Ok(Vec::new());
+            }
+            let take = [vec![ms(until), ms(now)], due.to_vec()].concat();
             let mut out = Vec::new();
-            for row in due {
-                let id = row.get("id");
-                // Another worker may have taken it since the select: only a row this update changed is ours.
-                if changes(&self.db.run(sql("take"), &[ms(until), id.clone(), ms(now)]).await?) != 1.0 {
+            for row in self.db.query(sql("take"), &take).await? {
+                let job = record(&row);
+                if readable(&row) {
+                    out.push(job);
                     continue;
                 }
-                if let Some(row) = self.db.query(sql("read"), &[id]).await?.first() {
-                    out.push(record(row));
-                }
+                eprintln!("[fyrqo] job {name}: {} is a dead letter: {UNREADABLE}", job.id);
+                // One that is not noted now is met again after its lease.
+                let _ = self.fail(&job, UNREADABLE, None, now).await;
             }
+            // An update answers in an order of its own.
+            out.sort_by_key(|job| line.iter().position(|row| row.get("id").to_js_string() == job.id));
             Ok(out)
         })
     }

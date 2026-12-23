@@ -455,10 +455,9 @@ impl Jobs {
             outcome,
             error: error.map(str::to_string),
         };
+        let held = self.lease_until(&job.name, started);
         let Some(error) = failure else {
-            if let Err(e) = self.queue.complete(&job.id).await {
-                eprintln!("[fyrqo] job {}: the queue failed: {e}", job.name);
-            }
+            self.noted(&job, platform, held, || self.queue.complete(&job.id)).await;
             self.log("done", &job, took, None);
             return result(Outcome::Done, None);
         };
@@ -466,9 +465,7 @@ impl Jobs {
         let retry = spec.filter(|s| job.attempts < u64::from(s.attempts));
         #[allow(clippy::cast_precision_loss)]
         let run_at = retry.map(|s| now + backoff_delay(s, job.attempts) as f64);
-        if let Err(e) = self.queue.fail(&job, &error, run_at, now).await {
-            eprintln!("[fyrqo] job {}: the queue failed: {e}", job.name);
-        }
+        self.noted(&job, platform, held, || self.queue.fail(&job, &error, run_at, now)).await;
         if run_at.is_some() {
             self.log("retry", &job, took, Some(&error));
             return result(Outcome::Retry, Some(&error));
@@ -476,6 +473,27 @@ impl Jobs {
         self.log("failed", &job, took, Some(&error));
         self.report(&error, &ctx);
         result(Outcome::Failed, Some(&error))
+    }
+
+    /// Notes in the queue what a run did. When that fails it is tried again while the job is held: a job that has ended
+    /// would run a second time, or be a dead letter, because its database was away for a moment.
+    async fn noted<'a>(
+        &self,
+        job: &JobRecord,
+        platform: &Arc<dyn Platform>,
+        held: f64,
+        note: impl Fn() -> BoxFuture<'a, Result<()>>,
+    ) {
+        let mut pause = d::JOBS_NOTE_PAUSE;
+        while let Err(e) = note().await {
+            #[allow(clippy::cast_precision_loss)]
+            if platform.now_ms() + pause as f64 > held {
+                eprintln!("[fyrqo] job {}: the queue failed: {e}", job.name);
+                return;
+            }
+            platform.sleep(pause).await;
+            pause = pause.saturating_mul(4);
+        }
     }
 
     /// Runs one job's code with its context and timeout: the error's text when it failed.

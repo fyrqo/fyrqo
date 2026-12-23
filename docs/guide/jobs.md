@@ -63,6 +63,9 @@ Delivery is at least once: a run that throws, returns an error or passes its `ti
 Each expired lease counts as an attempt, including when a worker stops abruptly. After the limit,
 the next worker records a dead letter without invoking the job again.
 
+A queue that fails for a moment costs no run: a job that has ended is noted again and again until that works, or until
+its lease is over (its `timeout` and 30 seconds).
+
 After the last attempt the job is a dead letter, and [`handleError`](/docs/error-handling#reporting-errors) is called with `where: 'job'` and `job` (`id`, `name`, `attempt`, `attempts`):
 
 ```ts title="src/hooks.ts"
@@ -91,7 +94,7 @@ export default defineConfig({
 | Driver | Where jobs wait |
 | --- | --- |
 | `memory` (default) | In the process. Fine for development and tests; a queued job is lost on restart, and with several instances each runs its own |
-| `database` | A table in [`ctx.db`](/docs/storage) (`fyrqo_jobs`, created on first use): every instance shares it, and each job is taken by one. Any `Database` works: SQLite, D1, or your own driver ([Your own driver](/docs/storage#your-own-driver)) |
+| `database` | A table in [`ctx.db`](/docs/storage) (`fyrqo_jobs`, created on first use): every instance shares it, and each job is taken by one. Any `Database` works: SQLite, D1, or your own driver ([Your own driver](/docs/storage#your-own-driver)), on a database that knows `RETURNING`. Its `query` writes too: it takes the jobs |
 | `cloudflare-queues` | The Worker's own queue ([Cloudflare](#cloudflare-workers)) |
 | your own | `drivers.queue` in `src/hooks.ts`, see below |
 

@@ -765,6 +765,11 @@ export const JOBS_MAX_PAYLOAD_BYTES = 65_536
 export const JOBS_FAILED_LIST = 100
 /** Milliseconds a claimed job is held past its `timeout`: a worker that died lets it go after that. */
 export const JOBS_LEASE_MARGIN = 30_000
+/**
+ * Milliseconds before the queue is asked again to note what a run did, when it failed: four times as long each time,
+ * while the job is held.
+ */
+export const JOBS_NOTE_PAUSE = 100
 /** The `database` driver's tables: the jobs (queued, running and dead letters) and the schedule locks. */
 export const JOBS_TABLE = 'fyrqo_jobs'
 export const JOBS_LOCK_TABLE = 'fyrqo_job_locks'

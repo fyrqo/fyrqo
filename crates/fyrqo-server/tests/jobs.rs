@@ -380,6 +380,94 @@ async fn jobs_and_requests_share_one_database() {
     assert!(jobs.queue().claim("work", 1, f64::MAX, f64::MAX).await.unwrap().is_empty(), "the job is done");
 }
 
+/// A database whose statement number `at` (from 0) fails, as when it is away for a moment.
+#[cfg(feature = "sqlite")]
+struct FailsOnce {
+    db: Arc<dyn fyrqo::data::Database>,
+    at: u64,
+    count: AtomicU64,
+}
+
+#[cfg(feature = "sqlite")]
+impl fyrqo::data::Database for FailsOnce {
+    fn query<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Vec<Value>>> {
+        if self.count.fetch_add(1, Ordering::SeqCst) == self.at {
+            return Box::pin(async { Err(fyrqo::other("connection reset")) });
+        }
+        self.db.query(sql, params)
+    }
+    fn run<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Value>> {
+        if self.count.fetch_add(1, Ordering::SeqCst) == self.at {
+            return Box::pin(async { Err(fyrqo::other("connection reset")) });
+        }
+        self.db.run(sql, params)
+    }
+}
+
+/// `n` jobs in the queue on `db`, sent by another process.
+#[cfg(feature = "sqlite")]
+async fn queued(db: &Arc<dyn fyrqo::data::Database>, n: u32) {
+    let queue = jobs::DatabaseQueue::new(db.clone());
+    for i in 0..n {
+        let job = JobRecord {
+            id: format!("job-{i}"),
+            name: "work".into(),
+            payload: Some(serde_json::json!(i)),
+            ..JobRecord::default()
+        };
+        queue.push(job).await.unwrap();
+    }
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn whichever_statement_fails_once_each_job_starts_one_time_and_ends_well() {
+    for at in 0..9 {
+        let db: Arc<dyn fyrqo::data::Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
+        queued(&db, 3).await;
+        let (ran, mut runs) = tokio::sync::mpsc::unbounded_channel();
+        let run = jobs::job_fn(move |_, payload| {
+            let _ = ran.send(payload.to_number());
+            async { Ok(Value::Undefined) }
+        });
+        let failing: Arc<dyn fyrqo::data::Database> =
+            Arc::new(FailsOnce { db: db.clone(), at, count: AtomicU64::new(0) });
+        let stores = jobs::Stores { db: Some(failing), ..jobs::Stores::default() };
+        let jobs = Arc::new(work(run, serde_json::json!({ "driver": "database" }), stores, None));
+        let platform: Arc<dyn Platform> = Arc::new(Timers);
+        let (runner, look) = jobs::runner(jobs, platform, 5);
+        let task = tokio::spawn(look);
+        soon("the jobs", async {
+            while !db.query("SELECT id FROM fyrqo_jobs", &[]).await.unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        runner.stop(100);
+        soon("the runner's end", task).await.unwrap();
+        let mut seen = Vec::new();
+        while let Ok(n) = runs.try_recv() {
+            seen.push(n);
+        }
+        seen.sort_by(f64::total_cmp);
+        assert_eq!(seen, [0.0, 1.0, 2.0], "statement {at} failed");
+    }
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn a_payload_that_is_no_json_is_a_dead_letter_and_its_neighbours_run() {
+    let db: Arc<dyn fyrqo::data::Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
+    queued(&db, 3).await;
+    db.run("UPDATE fyrqo_jobs SET payload = '\"cu' WHERE id = 'job-1'", &[]).await.unwrap();
+    let queue = jobs::DatabaseQueue::new(db);
+    let taken = queue.claim("work", 3, 1000.0, 2000.0).await.unwrap();
+    assert_eq!(taken.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(), ["job-0", "job-2"]);
+    let dead = queue.failed(10).await.unwrap();
+    assert_eq!(dead.len(), 1);
+    assert_eq!(dead[0].error.as_deref(), Some("its payload in the queue is not JSON"));
+}
+
 /// Each call of a host reaches a new instance, and none came in the minute of the run.
 #[cfg(feature = "sqlite")]
 #[tokio::test(flavor = "multi_thread")]

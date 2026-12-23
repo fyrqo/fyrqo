@@ -15,13 +15,25 @@ type Row = Record<string, unknown>
 const num = (v: unknown): number => (typeof v === 'number' ? v : Number(v ?? 0))
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
-/** A row as a job record. */
-function record(row: Row): JobRecord {
+/** Why a job cannot run when somebody has repaired its row by hand, and not well. */
+const UNREADABLE = 'its payload in the queue is not JSON'
+
+/** The payload of a row, `undefined` when it has none; or that it cannot be read. */
+function payloadOf(row: Row): { payload: unknown; unreadable?: true } {
   const text = str(row.payload)
+  try {
+    return { payload: text === undefined ? undefined : JSON.parse(text) }
+  } catch {
+    return { payload: undefined, unreadable: true }
+  }
+}
+
+/** A row as a job record. A payload that cannot be read is left out. */
+function record(row: Row, payload = payloadOf(row).payload): JobRecord {
   const job: JobRecord = {
     id: String(row.id),
     name: String(row.name),
-    payload: text === undefined ? undefined : JSON.parse(text),
+    payload,
     attempts: num(row.attempts),
     runAt: num(row.run_at),
     createdAt: num(row.created_at),
@@ -81,15 +93,24 @@ export function databaseQueue(db: Database): JobQueue {
     async claim(name, limit, now, until) {
       await init()
       const t = Math.floor(now)
-      const due = await db.query<{ id: unknown }>(SQL.due, [name, t, t, limit])
+      const due = [name, t, t, limit]
+      // Most of the time there is none. That is a read, which waits for no writer.
+      const line = (await db.query<{ id: unknown }>(SQL.due, due)).map((row) => String(row.id))
+      if (line.length === 0) return []
       const out: JobRecord[] = []
-      for (const { id } of due) {
-        // Another worker may have taken it since the select: only a row this update changed is ours.
-        if ((await db.run(SQL.take, [Math.floor(until), id, t])).changes !== 1) continue
-        const [row] = await db.query<Row>(SQL.read, [id])
-        if (row) out.push(record(row))
+      for (const row of await db.query<Row>(SQL.take, [Math.floor(until), t, ...due])) {
+        const { payload, unreadable } = payloadOf(row)
+        const job = record(row, payload)
+        if (!unreadable) {
+          out.push(job)
+          continue
+        }
+        console.error(`[fyrqo] job ${name}: ${job.id} is a dead letter: ${UNREADABLE}`)
+        // One that is not noted now is met again after its lease.
+        await db.run(SQL.dead, [UNREADABLE, t, job.id]).catch(() => {})
       }
-      return out
+      // An update answers in an order of its own.
+      return out.sort((a, b) => line.indexOf(a.id) - line.indexOf(b.id))
     },
     async complete(id) {
       await init()
@@ -106,7 +127,7 @@ export function databaseQueue(db: Database): JobQueue {
     },
     async failed(limit) {
       await init()
-      return (await db.query<Row>(SQL.failed, [limit])).map(record)
+      return (await db.query<Row>(SQL.failed, [limit])).map((row) => record(row))
     },
     async retry(id, now) {
       await init()
