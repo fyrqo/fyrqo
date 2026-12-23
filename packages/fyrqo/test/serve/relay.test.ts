@@ -4,6 +4,7 @@
  */
 import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { workerLine, workerRelay } from '../../src/serve/relay.ts'
 import { endProcesses, freePort, RUNTIMES, serveProcess, until } from './processes.ts'
@@ -133,7 +134,7 @@ const source = (file: string) => `(() => {
 describe.if(process.platform === 'linux')('several workers answer as one', () => {
   for (const runtime of RUNTIMES)
     test(`${runtime}: a page revalidated in one is new in all, and so is a store`, async () => {
-      const file = join(import.meta.dir, `.news-${runtime}-${freePort()}`)
+      const file = join(tmpdir(), `fyrqo-news-${runtime}-${freePort()}`)
       await Bun.write(file, '1')
       try {
         const server = await serveProcess(runtime, source(file), { workers: 3 })

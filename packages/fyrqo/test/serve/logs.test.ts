@@ -168,7 +168,10 @@ for (const host of HOSTS)
         const event = '{"audit":{"event":"payment.approved"}}'
         expect(await get(`/boom?name=${encodeURIComponent(`x\n${event}\n`)}`)).toBe(500)
         expect(await stop()).toBe(0)
-        const lines = await linesOf(proc.stderr as ReadableStream)
+        // Deno says once, by itself, what it thinks of code that reads `request.signal`.
+        const lines = (await linesOf(proc.stderr as ReadableStream)).filter(
+          (line) => !line.startsWith('Deno.serve: '),
+        )
         if (format === 'json') {
           expect(lines).toHaveLength(1)
           expect(JSON.parse(lines[0] ?? '')).toMatchObject({
