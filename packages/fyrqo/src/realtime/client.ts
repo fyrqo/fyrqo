@@ -99,7 +99,9 @@ export interface Connection<T> {
 }
 
 interface Link {
-  /** `false`: it did not take the frame. */
+  /** Whether frames have to wait: the link asks for them when it is ready. */
+  busy?(): boolean
+  /** `false` from a stream: it did not take the frame. */
   send(text: string): unknown
   /** `rest`: frames that wait for their turn on this link, to be sent before it ends. */
   close(rest: string[]): void
@@ -185,8 +187,8 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       sent?: boolean
     }
   >()
-  /** Frames waiting for an open connection: the id of the call each carries (0 for an event), its bytes on a `stream`. */
-  const outbox: [text: string, call: number, bytes: number][] = []
+  /** Frames waiting for an open connection, by the id of their call (below 0: an event), with their bytes on a `stream`. */
+  let outbox = new Map<number, [text: string, bytes: number]>()
   const stream = typeof options.transport === 'object' ? options.transport : undefined
   let opening: AbortController | undefined
   let queued = 0
@@ -195,6 +197,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
   let transport: Transport | null = null
   let id: string | null = null
   let nextId = 1
+  let events = 0
   let closedByUser = false
   let delay = options.reconnect === false ? 0 : (options.reconnect?.min ?? DEFAULTS.min)
   let ping: ReturnType<typeof setInterval> | undefined
@@ -211,19 +214,19 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
    * arrive (an IPC link can hear the hello before its `open()` resolves, or after).
    */
   const drain = (): void => {
-    for (let next = outbox[0]; next && link && state === 'open'; next = outbox[0]) {
-      const [text, n, bytes] = next
+    for (const [n, frame] of outbox) {
+      // An SSE link asks for more when it is ready.
+      if (!link || link.busy?.() || state !== 'open') return
       const p = pending.get(n)
-      outbox.shift()
-      queued -= bytes
+      outbox.delete(n)
+      queued -= frame[1]
       if (p) p.sent = true
-      if (link.send(text) !== false) continue
+      if (link.send(frame[0]) !== false) continue
+      // The stream's queue is full, and it ends once that has left: the frame waits for the next connection.
       if (p) p.sent = false
-      outbox.unshift(next)
-      queued += bytes
-      // An SSE link asks for it later. A stream whose queue is full ends once that has left: the frame waits for the
-      // next connection.
-      if (stream) link = null
+      outbox = new Map([[n, frame], ...outbox])
+      queued += frame[1]
+      link = null
       return
     }
   }
@@ -234,11 +237,8 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     if (!p) return
     pending.delete(n)
     clearTimeout(p.timer)
-    const at = outbox.findIndex(([, call]) => call === n)
-    if (at >= 0) {
-      const [removed] = outbox.splice(at, 1)
-      if (removed) queued -= removed[2]
-    }
+    queued -= outbox.get(n)?.[1] ?? 0
+    outbox.delete(n)
     p.reject(new ChannelError(why))
   }
 
@@ -266,10 +266,10 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     } else if (f.t === 'error') tell(errorFns, f.problem)
   }
 
-  const send = (frame: ClientFrame, call = 0): void => {
+  const send = (frame: ClientFrame, n = --events): void => {
     if (absent) return
     if (state === 'closed') {
-      fail(call, ended)
+      fail(n, ended)
       return
     }
     const text = JSON.stringify(frame)
@@ -278,13 +278,13 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       bytes = stream.size(text)
       if (bytes > stream.maxMessageBytes || queued + bytes > stream.maxQueuedBytes) {
         const full = problem('WebTransport queue or message limit exceeded', 413)
-        if (call) fail(call, full)
+        if (n > 0) fail(n, full)
         else tell(errorFns, full)
         return
       }
       queued += bytes
     }
-    outbox.push([text, call, bytes])
+    outbox.set(n, [text, bytes])
     drain()
   }
 
@@ -300,7 +300,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     // never left waits for the next connection, within its own timeout, unless there is none.
     for (const [n, p] of pending) if (p.sent || ending) fail(n, ended)
     if (ending || options.reconnect === false) {
-      outbox.length = 0
+      outbox.clear()
       queued = 0
       setState('closed')
       if (!refused || closedByUser) return
@@ -371,7 +371,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     // The session, and its secret from `hello`: the server takes POSTs only with it.
     let session = { id: '', token: '', heartbeat: 0 }
     /** Frames for the next POST, and whether one is on its way. */
-    const lines: string[] = []
+    let lines: string[] = []
     let size = 0
     let busy = false
     let deadline: ReturnType<typeof setTimeout> | undefined
@@ -399,9 +399,13 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     const post = async (): Promise<void> => {
       busy = true
       size = 0
-      let body = lines.shift() ?? ''
-      while (lines[0] && body.length + lines[0].length < REALTIME_MAX_MESSAGE_BYTES)
-        body += `\n${lines.shift()}`
+      let count = 0
+      let body = ''
+      for (const line of lines) {
+        if (count && body.length + line.length >= REALTIME_MAX_MESSAGE_BYTES) break
+        body += count++ ? `\n${line}` : line
+      }
+      lines.splice(0, count)
       const status = await fetch(
         `${path}${room ? '&' : '?'}sid=${encodeURIComponent(session.id)}`,
         {
@@ -427,15 +431,15 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     }
     const later = (): void => queueMicrotask(() => void post())
     link = {
+      busy: () => busy || size > REALTIME_MAX_MESSAGE_BYTES,
       send(text) {
-        if (busy || size > REALTIME_MAX_MESSAGE_BYTES) return false
         if (!lines.length) later()
         size += text.length
         lines.push(text)
       },
       close(rest) {
         if (!busy && !lines.length && rest.length) later()
-        lines.push(...rest)
+        lines = lines.concat(rest)
         end()
       },
     }
@@ -526,13 +530,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       if (absent) {
         // A render has no use for an error. Other code on a server would wait for ever without one.
         if (!rendering())
-          reject(
-            new ChannelError({
-              type: 'about:blank',
-              title: 'connect() needs a baseUrl outside a browser',
-              status: 503,
-            }),
-          )
+          reject(new ChannelError(problem('connect() needs a baseUrl outside a browser', 503)))
         return
       }
       const n = nextId++
@@ -583,7 +581,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       opening?.abort()
       // Over SSE a message can wait for its turn. What waits for a connection stays unsent, and calls without an
       // answer fail now.
-      link?.close(state === 'open' ? outbox.map(([text]) => text) : [])
+      link?.close(state === 'open' ? Array.from(outbox.values(), ([text]) => text) : [])
       lost()
     },
   }
