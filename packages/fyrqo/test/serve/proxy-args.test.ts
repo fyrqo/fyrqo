@@ -61,6 +61,24 @@ describe('deploy args', () => {
     expect(() => parseArgs(['--mode', 'api'])).toThrow('--mode is gone: --include <paths>')
     expect(() => parseArgs(['--host'])).toThrow('--host needs a value')
   })
+  test('an option that nothing reads or that has no value stops the server; the app has its own after `--`', () => {
+    for (const args of [
+      ['--exclude', ''],
+      ['--exclude='],
+      ['--exclude', ' , '],
+      ['--exclude', '--port'],
+      ['--exclude'],
+    ])
+      expect(() => parseArgs(args), args.join(' ')).toThrow('[fyrqo] --exclude needs a value')
+    // The Rust server says the same (`crates/fyrqo-server/src/args.rs`).
+    expect(() => parseArgs(['--exlude=/admin'])).toThrow(
+      "[fyrqo] unknown option --exlude: a server reads --port, --host, --include, --exclude, --workers, --usage and --jobs. What follows `--` is the app's own.",
+    )
+    expect(() => parseArgs(['-p', '80'])).toThrow('unknown option -p:')
+    expect(parseArgs(['--exclude', '/a=b', '-5', '--exclude=/c=d', '--', '--own'])).toEqual({
+      exclude: '/a=b,/c=d',
+    })
+  })
   test('flags beat env, env beats options, options beat defaults; --include becomes an env binding', () => {
     expect(withDeployArgs({})).toMatchObject({ port: 3000, host: '0.0.0.0' })
     expect(withDeployArgs({ port: 4000, host: 'h' })).toMatchObject({ port: 4000, host: 'h' })
