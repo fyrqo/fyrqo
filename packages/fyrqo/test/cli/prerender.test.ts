@@ -64,6 +64,7 @@ const routes = `[
   { id: '/live', pattern: '/live', layouts: [], page: {} },
   { id: '/news', pattern: '/news', layouts: [], page: { prerender: true, revalidate: 60 } },
   { id: '/feed.json', pattern: '/feed.json', layouts: [], endpoint: { GET: () => {}, prerender: true } },
+  { id: '/plans', pattern: '/plans', layouts: [], endpoint: { GET: () => {}, prerender: true, revalidate: 60 } },
 ]`
 
 test('the Rust build prerenders the same pages, dynamic entries included', async () => {
@@ -90,6 +91,7 @@ test('the Rust build prerenders the same pages, dynamic entries included', async
     expect(seen.sort()).toEqual([
       'api /feed.json',
       'cache /news',
+      'cache /plans',
       'html /',
       'html /titles/a',
       'html /titles/b',
@@ -99,8 +101,13 @@ test('the Rust build prerenders the same pages, dynamic entries included', async
     expect(existsSync(join(client, 'feed.json'))).toBe(true)
     expect(existsSync(join(client, 'news.html'))).toBe(false)
     const seed = JSON.parse(readFileSync(join(dir, 'seed.json'), 'utf8'))
-    expect(Object.keys(seed)).toEqual(['/news'])
-    expect(seed['/news'].body).toBe(runtime === 'rust' ? 'rust:/news' : 'ts:localhost/news')
+    expect(Object.keys(seed)).toEqual(['/news', 'GET /plans'])
+    const from = runtime === 'rust' ? 'rust:' : 'ts:localhost'
+    expect([seed['/news'].body, seed['GET /plans'].body]).toEqual([`${from}/news`, `${from}/plans`])
+    expect(seed['GET /plans'].headers).toContainEqual([
+      'content-type',
+      runtime === 'rust' ? 'text/rust' : 'text/html',
+    ])
     // What an endpoint said comes from the renderer too, a header it repeated in one line.
     expect(builtEndpoints(dir)).toEqual({
       '/feed.json':
@@ -141,6 +148,7 @@ export const routes = [
   at('/internal/data.json', () => Response.json({ customers: 3 })),
   at('/news.html', () => new Response('news', { headers: { 'content-type': 'text/plain', 'x-own': '1' } })),
   at('/seeded', () => Response.json(['a'], { headers: { 'x-own': '1' } }), { revalidate: 60 }),
+  at('/chart', () => new Response(new Uint8Array([137, 80, 255]), { headers: { 'content-type': 'image/png' } }), { revalidate: 60 }),
 ]
 export const options = ${JSON.stringify({ headers })}
 export const handler = createHandler({ routes, manifest: { islands: {}, loader: '' }, options })
@@ -175,6 +183,8 @@ export const handler = createHandler({ routes, manifest: { islands: {}, loader: 
     // The copy that a cache starts with has them too.
     const { seed } = await import(join(dir, 'seed.js'))
     expect(seed['GET /seeded'].headers.sort()).toEqual([...Object.entries(json), ['x-own', '1']])
+    // It keeps text: of a picture only its first visitor's render is right.
+    expect(Object.keys(seed)).toEqual(['GET /seeded'])
   })
 
   test('comes with the file: the typed client gets the data, a feed its type', async () => {

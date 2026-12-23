@@ -1,15 +1,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { checkOutputFiles, renderNative } from '#adapters/utils'
+import { checkOutputFiles } from '#adapters/utils'
 import { type EndpointHeaders, fileAnswer, noteEndpoints } from '#adapters/utils/endpoints'
-import {
-  buildAddress,
-  holdsLocalhost,
-  jobsAt,
-  sayLocalhost,
-  siteOrigin,
-} from '#adapters/utils/origin'
+import { buildAddress, holdsLocalhost, sayLocalhost, siteOrigin } from '#adapters/utils/origin'
 import { renderPath } from '#adapters/utils/paths'
 import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { PRERENDER_HEADER } from '#config/defaults'
@@ -19,6 +13,7 @@ import { type PrefixRoot, prefixRoot, type StaticPage, sitemap, staticPages } fr
 import { buildPath, fileFor, prerenderEntries, type RouteDef } from '#router'
 import { buildRules } from '#router/rules'
 import type { CacheEntry } from '#server'
+import { textual } from '#server/cache'
 import type { I18nOptions, RulesByPath } from '#spec'
 import { freshModule } from './fresh.ts'
 
@@ -169,6 +164,12 @@ export async function prerenderPages(
   checkOutputFiles(root ? [...files, root] : files, clientDir)
   const seed: Record<string, CacheEntry> = {}
   const endpoints: EndpointHeaders = {}
+  /** The cache keeps text: a binary answer is rendered when it is asked for. */
+  const keep = (job: Job, path: string, headers: Record<string, string>, body: string): void => {
+    if (!textual(headers['content-type'] ?? null)) return
+    seed[seedKey(job) ?? ''] = seedEntry(headers, body)
+    report?.rendered(path, job.page, body, true, job.pattern)
+  }
   if (native) {
     const jobs = (list: Job[]) =>
       list.map((f) => ({
@@ -180,15 +181,15 @@ export async function prerenderPages(
       }))
     const how = { ...native, site, rules: options?.headers, report }
     Object.assign(endpoints, await renderNativeFiles(how, clientDir, jobs(files)))
-    const pageSeeds = seeds.filter((j) => j.page)
-    if (pageSeeds.length > 0) {
+    if (seeds.length > 0) {
       const dir = mkdtempSync(join(tmpdir(), 'fyrqo-seed-'))
       try {
-        await renderNative(native.binary, native.outDir, dir, jobsAt(jobs(pageSeeds), site))
-        for (const job of pageSeeds) {
-          const body = readFileSync(join(dir, job.file), 'utf8')
-          seed[seedKey(job) ?? ''] = seedEntry({ 'content-type': 'text/html; charset=utf-8' }, body)
-          report?.rendered(job.url, true, body, true, job.pattern)
+        const said = await renderNativeFiles({ ...how, report: undefined }, dir, jobs(seeds))
+        for (const job of seeds) {
+          const headers = job.page
+            ? { 'content-type': 'text/html; charset=utf-8' }
+            : said[`/${job.file}`]
+          keep(job, job.url, headers ?? {}, readFileSync(join(dir, job.file), 'utf8'))
         }
       } finally {
         rmSync(dir, { recursive: true, force: true })
@@ -209,9 +210,7 @@ export async function prerenderPages(
       if (res.status !== 200) throw new Error(`Prerendering ${job.url} returned ${res.status}`)
       const { blob, headers } = await fileAnswer(res, job.page, job.url, options?.headers)
       if (job.seed) {
-        const body = await blob.text()
-        seed[seedKey(job) ?? ''] = seedEntry(headers, body)
-        report?.rendered(path, job.page, body, true, job.pattern)
+        keep(job, path, headers, await blob.text())
         continue
       }
       if (!job.page) endpoints[`/${job.file}`] = headers
