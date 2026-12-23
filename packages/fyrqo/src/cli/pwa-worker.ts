@@ -325,9 +325,21 @@ const trim = async (name) => {
   }
 }
 
+// The copy of an answer, with its size. None of one that is larger than all copies may be together: it is read no
+// further, as it need not say its length, or have an end (the picture of a camera).
 const sized = async (response) => {
-  const body = await response.blob()
-  if (body.size <= MAX_BYTES) return copyOf(body, response, String(body.size))
+  const parts = []
+  let size = 0
+  const reader = response.body?.getReader()
+  for (let part; reader && !(part = await reader.read()).done; ) {
+    parts.push(part.value)
+    size += part.value.length
+    if (size <= MAX_BYTES) continue
+    // Not waited for: it ends when the page has read its part.
+    reader.cancel().catch(() => undefined)
+    return
+  }
+  return copyOf(new Blob(parts), response, String(size))
 }
 
 // The precached copy of a page that turns out to be its visitor's own: the page without their cookies takes its place.

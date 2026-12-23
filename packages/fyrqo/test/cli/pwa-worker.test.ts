@@ -622,6 +622,27 @@ describe('only pages and files of the app are stored, and so many of them', () =
     expect(w.paths('files')).toEqual([35, 36, 37, 38, 39].map((i) => `/${i}.png`))
     expect(keys.mock.calls.length).toBeLessThan(5)
   })
+
+  test('a picture that never ends, as a camera sends it, is not read past the limit', async () => {
+    const w = worker({ maxBytes: 10_000 })
+    let sent = 0
+    let live = true
+    const camera = new ReadableStream<Uint8Array>({
+      async pull(out) {
+        await Bun.sleep(0)
+        if (!live) return out.close()
+        out.enqueue(new Uint8Array(1000))
+        sent += 1
+      },
+    })
+    w.serve(() => like(new Response(camera, { headers: PNG }), { type: 'basic' }))
+    const read = w.fetch(ask('/camera.png', 'image')).then(() => sent)
+    const late = Bun.sleep(300).then(() => 'still reading')
+    const seen = await Promise.race([read, late])
+    live = false
+    expect(seen).toBeLessThan(20)
+    expect(w.paths('files')).toEqual([])
+  })
 })
 
 describe('`keepPersonalPages`: a visitor’s own pages open offline until they sign out', () => {
