@@ -174,7 +174,8 @@ const product = resource(
 - **Shared cache.** Resources with the same key share one in-memory entry and one request in flight.
   `invalidate(key | prefix | predicate)` marks entries stale and refetches the ones in use. The cache is bounded:
   an entry nothing uses is freed after `gcTime` (default 5 minutes), and past `maxEntries` the oldest go first
-  (defaults in `defaults.ts`; RFC 0017). `cacheKey` (persisted) stays for instant revisits.
+  (defaults in `defaults.ts`; RFC 0017). `cacheKey` (persisted) stays for instant revisits: at most `maxEntries`
+  copies each, for the browser code of the build that saved them, or for the resource's own `version`.
 - **State.** `status: 'idle' | 'loading' | 'refreshing' | 'success' | 'error'`, next to `data`, `error`,
   `loading` and `updatedAt`. `<Suspense>` and `<Await>` work with resources as they do with promises.
 - **Mutations:**

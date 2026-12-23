@@ -48,7 +48,7 @@ import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from
 import { type BuildProblem, buildErrors } from './build-errors.ts'
 import { serverEntryBuiltins } from './builtins.ts'
 import { cacheId } from './cache-id.ts'
-import { hideMaps, integrityOf, islandLoader, reuseFiles } from './client-build.ts'
+import { buildNumber, hideMaps, integrityOf, islandLoader, reuseFiles } from './client-build.ts'
 import { syncClients } from './clients.ts'
 import { compressedSizes } from './compressed-size.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
@@ -247,6 +247,7 @@ interface BrowserBuild {
   graph: ImportGraph
   islands: Record<string, string>
   router: string | undefined
+  number: string
 }
 
 export interface BuildOptions {
@@ -293,6 +294,8 @@ export interface BuildResult {
     entries: string[]
     sheet: Styles
     manifest: ClientManifest
+    /** The island loader, without this build's number. */
+    loader: string
     refresh: () => Promise<Styles>
   }
   /** Client JS files with brotli sizes, for the report and budgets. */
@@ -974,6 +977,7 @@ export async function build(
       : ''
   const reuse = key && options.reuse?.browser.key === key ? options.reuse : undefined
   let browser = reuse?.browser
+  let number = browser?.number ?? ''
   if (reuse) {
     Object.assign(manifestIslands, reuse.browser.islands)
     routerUrl = reuse.browser.router
@@ -1117,12 +1121,15 @@ export async function build(
       if (!path) throw new Error('No client output for the router')
       routerUrl = `/${relative(clientDir, path).split('\\').join('/')}`
     }
+    if (bundledFiles(client.metafile).includes(Bun.resolveSync('#store/resource', here)))
+      number = buildNumber(manifestIslands)
     // Stack lookup needs the generated names even with translations. An empty key still prevents reuse.
     if (dev)
       browser = {
         key,
         islands: manifestIslands,
         router: routerUrl,
+        number,
         files: [...client.outputs.map((o) => o.path), ...files.copies.values()].map((path) =>
           relative(clientDir, path),
         ),
@@ -1147,7 +1154,7 @@ export async function build(
 
   // 3. Island loader, inlined into pages that use islands.
   const loader = islands.size
-    ? (live && options.previous?.styles.manifest.loader) ||
+    ? (live && options.previous?.styles.loader) ||
       (await islandLoader(config, router !== undefined))
     : ''
 
@@ -1247,7 +1254,7 @@ export async function build(
   // 5. Manifest and the entry adapters import.
   const manifest: ClientManifest = {
     islands: manifestIslands,
-    loader,
+    loader: loader && number + loader,
     ...(css ? { css } : {}),
     ...(Object.keys(routeCss).length > 0 ? { routeCss } : {}),
     ...(fonts.length > 0 ? { fonts } : {}),
@@ -1493,6 +1500,7 @@ export async function build(
             entries: allCss,
             sheet: styles,
             manifest,
+            loader,
             refresh: devStyles(
               { config, dev, clientDir, assetDir, assetsPrefix, files: allCss },
               scan,

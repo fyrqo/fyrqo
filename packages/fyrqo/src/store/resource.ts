@@ -14,9 +14,10 @@ import {
   RESOURCE_RETRY_DELAY,
   RESOURCE_RETRY_MAX_DELAY,
   RESOURCE_STALE_TIME,
+  STORE_VERSION,
 } from '#config/defaults'
 import { trust } from '#config/guards'
-import { RESOURCE_COPY } from '#config/keys'
+import { BUILD_KEY, RESOURCE_COPY } from '#config/keys'
 import { dropPrefetched, pageTime } from '#config/prefetched'
 import {
   batch,
@@ -29,7 +30,7 @@ import {
   untrack,
 } from '#core'
 import { recordWrites } from '#core/reactive'
-import type { StorageDriver, StorageKind } from './drivers.ts'
+import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
 import { deep } from './equals.ts'
 import { isBrowser, persistedStore } from './helpers.ts'
 import { listen } from './listen.ts'
@@ -101,6 +102,11 @@ export interface ResourceOptions<T, S = true> {
   /** Where the `cacheKey` copy is kept. Default `'session'`. */
   storage?: StorageKind | StorageDriver
   /**
+   * The version of the `cacheKey` copy: one of another version is not used. Default: the build, so a release that
+   * changes the code of an island starts without copies. With your own, they stay until you raise it.
+   */
+  version?: number
+  /**
    * A result keeps the objects of the last one that didn't change, so an equal answer updates nothing.
    * `key` names the field that identifies array items (default `'id'`); `false` sets results as they come.
    */
@@ -109,7 +115,10 @@ export interface ResourceOptions<T, S = true> {
   staleTime?: number
   /** How long a shared entry nothing uses is kept (ms). Default 5 minutes. */
   gcTime?: number
-  /** The most shared entries kept that nothing uses; past it, the least recently used goes. Default 100. */
+  /**
+   * The most shared entries kept that nothing uses; past it, the least recently used goes. Also the most copies that
+   * one `cacheKey` keeps in its storage. Default 100.
+   */
   maxEntries?: number
   /** Keep showing the last data while the next source's first fetch runs. Default `false`. */
   keepPrevious?: boolean
@@ -385,16 +394,29 @@ function sourced<S, T>(
   const make = (value: S, seed: T | undefined, key = keyFor(value) ?? []): Entry<T> => {
     if (!cacheKey) return entry(key, signal<T | undefined>(seed))
     const name = named === undefined && value === true ? cacheKey : `${cacheKey}:${idOf(key)}`
+    const { storage = 'session' } = options
     const copy = persistedStore<T | undefined>(
       RESOURCE_COPY + name,
       seed,
       {
-        storage: options.storage ?? 'session',
+        storage,
         sync: false,
+        // Without a version of its own, a copy is for the browser code of the build that saved it.
+        version: options.version ?? (Number(Reflect.get(globalThis, BUILD_KEY)) || STORE_VERSION),
         ...(seed === undefined ? {} : { source: () => ({ value: seed }) }),
       },
       false,
     )
+    if (name !== cacheKey) {
+      // The names of the copies that this `cacheKey` has in the storage, the newest one last.
+      const list = persistedStore<string[]>(`${RESOURCE_COPY}${cacheKey}:`, [], { storage }, false)
+      void list.$ready.then(() => {
+        const names = [...list.value.peek().filter((n) => n !== name), name]
+        for (const old of names.splice(0, names.length - (maxEntries || 1)))
+          void resolveStorage(storage).remove(RESOURCE_COPY + old)
+        list.value.value = names
+      })
+    }
     return { ...entry(key, copy.value), free: copy.$dispose }
   }
 

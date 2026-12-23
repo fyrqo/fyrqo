@@ -44,5 +44,7 @@ export const REFLECT_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.refl
 export const LIVE_PROPS: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.live')
 /** The start of the storage key of the copies that `resource` saves (`cacheKey`): the router clears them with a session. */
 export const RESOURCE_COPY = 'resource:'
+/** The number of the build whose browser code a page has (on `globalThis`): those copies are for that code only. */
+export const BUILD_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.build')
 /** What before-paint scripts hand to the page's runtime (`set` in `fyrqo/before-paint`, `bootValue`), on `globalThis`. */
 export const BOOT_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.boot')

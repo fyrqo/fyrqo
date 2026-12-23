@@ -153,7 +153,9 @@ export const BUDGETS = {
   // fetched again what it could not take back: +190 B, 14,454 → 14,644 B, for apps that import `mutation`.
   // 14.31 KB until `draft` took the maps and sets that a recipe makes or moves: +54 B, 14,644 → 14,698 B, for apps
   // that import it.
-  'store-full': 14.36 * 1024,
+  // 14.36 KB until the copies of a `cacheKey` were for the build that saved them, and had a bound in the storage:
+  // +122 B, 14,698 → 14,820 B, for apps that import `resource`.
+  'store-full': 14.48 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

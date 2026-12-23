@@ -1458,10 +1458,11 @@ Options of `resource`.
 | `key?` | `ResourceKey \| ((source: S) => ResourceKey)` | Resources with one key share one entry: its data, its state and the request in flight. With a source, a function of the source's value. Results under one key must be of one type. |
 | `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry, one for each value of the source. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the `cacheKey` copy is kept. Default `'session'`. |
+| `version?` | `number` | The version of the `cacheKey` copy: one of another version is not used. Default: the build, so a release that changes the code of an island starts without copies. With your own, they stay until you raise it. |
 | `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing. `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. |
 | `staleTime?` | `number` | How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. |
 | `gcTime?` | `number` | How long a shared entry nothing uses is kept (ms). Default 5 minutes. |
-| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Default 100. |
+| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Also the most copies that one `cacheKey` keeps in its storage. Default 100. |
 | `keepPrevious?` | `boolean` | Keep showing the last data while the next source's first fetch runs. Default `false`. |
 | `retry?` | `number \| RetryOptions` | Try a failed fetch again: a count, or a count and the wait before each. Default `0`. |
 | `refetchOn?` | `RefetchOn` | Fetch again when the page is shown, when back online, or on an interval. Default: none. |

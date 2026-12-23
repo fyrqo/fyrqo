@@ -479,8 +479,14 @@ resource is on its own.
 
 With a [source](#from-a-source), each of its values has a result and a saved copy of its own:
 `resource(() => id.value, getProduct, { cacheKey: 'product' })` keeps product 1 and product 2 apart.
-`invalidate(['product'])` reaches both. The saved copies stay in their storage, one for each value: in session
-storage until the tab is closed. Use `storage: 'local'` for a source with few values, not for a search text.
+`invalidate(['product'])` reaches both. The storage keeps the newest copies of a `cacheKey`, at most `maxEntries`
+(default 100). Session and local storage hold about 5 MB for all of your site, so set a lower number for large answers:
+`{ cacheKey: 'search', maxEntries: 20 }`.
+
+A copy is for the code that saved it. After a release that changes the code of your islands, the copies of the release
+before are not used, so an island never starts with data in an old shape. A release that changes only server code keeps
+them. To keep copies over every release, give them a `version` of your own, and raise it when the shape of the data
+changes: `{ cacheKey: 'news', storage: 'local', version: 2 }`.
 
 With client navigation, the router removes the copies in session and local storage when a session begins or ends. Those in
 another storage are yours to remove: see [Signing out](/docs/sessions#signing-out).
@@ -571,10 +577,11 @@ Options of `resource`.
 | `key?` | `ResourceKey \| ((source: S) => ResourceKey)` | Resources with one key share one entry: its data, its state and the request in flight. With a source, a function of the source's value. Results under one key must be of one type. |
 | `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry, one for each value of the source. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the `cacheKey` copy is kept. Default `'session'`. |
+| `version?` | `number` | The version of the `cacheKey` copy: one of another version is not used. Default: the build, so a release that changes the code of an island starts without copies. With your own, they stay until you raise it. |
 | `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing. `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. |
 | `staleTime?` | `number` | How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. |
 | `gcTime?` | `number` | How long a shared entry nothing uses is kept (ms). Default 5 minutes. |
-| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Default 100. |
+| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Also the most copies that one `cacheKey` keeps in its storage. Default 100. |
 | `keepPrevious?` | `boolean` | Keep showing the last data while the next source's first fetch runs. Default `false`. |
 | `retry?` | `number \| RetryOptions` | Try a failed fetch again: a count, or a count and the wait before each. Default `0`. |
 | `refetchOn?` | `RefetchOn` | Fetch again when the page is shown, when back online, or on an interval. Default: none. |
