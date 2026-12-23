@@ -2,15 +2,8 @@ import { expect, spyOn, test } from 'bun:test'
 import type { PageModule } from '#router'
 import { ISLAND_PROPS_WARN_BYTES } from '../../src/config/defaults.ts'
 import { createHandler } from '../../src/server/index.ts'
-import {
-  esc,
-  hole,
-  island,
-  largeProps,
-  renderToString,
-  SSRNode,
-  ssrAttr,
-} from '../../src/server/runtime.ts'
+import { largeProps } from '../../src/server/island-props.ts'
+import { esc, hole, island, renderToString, SSRNode, ssrAttr } from '../../src/server/runtime.ts'
 
 // The same cases and words as the Rust runtime's test in `crates/fyrqo/src/render.rs`.
 test('large island props get a warning: they are in the HTML of every page that renders the island', () => {
