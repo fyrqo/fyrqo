@@ -442,8 +442,9 @@ function sourced<S, T>(
         e.data.value = how.merge(e.data.peek(), seed)
         e.error.value = undefined
         e.status.value = e.pending ? 'refreshing' : 'success'
-        // `initial` is fresh for `staleTime`: with none, it is fetched again once, as before.
-        if (staleTime > 0) e.updatedAt.value = Date.now()
+        // `initial` is fresh for `staleTime`: with none, it is fetched again once, as before. A page that was fetched
+        // ahead has it from then.
+        if (staleTime > 0) e.updatedAt.value = Date.now() - (at && performance.now() - at)
       })
       e.asOf = at
       e.seed = seed

@@ -146,9 +146,11 @@ describe('resource: shared cache', () => {
       Reflect.set(globalThis, NAVIGATION_KEY, { answered })
     try {
       const shown = mount(100)
-      opens()
+      // A page that was fetched ahead: what it brings is as old as its answer.
+      opens(performance.now() - 50)
       mount(80)
       expect([shown.data.value, shown.status.value, api.calls.length]).toEqual([80, 'success', 0])
+      expect(Date.now() - shown.updatedAt.value).toBeGreaterThanOrEqual(50)
       // Asked for after the page came: newer than the page, also for an island that starts later on it.
       const page = performance.now()
       await tick(1)
