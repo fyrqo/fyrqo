@@ -135,6 +135,18 @@ export const CLASSES: Record<string, DefaultClass> = {
   INIT_RETRY_MAX: fixed(
     'Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause.',
   ),
+  WORKER_TELL_TIMEOUT: fixed(
+    'Bounds how long `revalidatePath()` waits for a worker that hangs. Workers of one machine answer in milliseconds.',
+  ),
+  WORKER_STORE_INTERVAL: fixed(
+    'Keeps an `app` store that changes at every request from filling the line between the workers. The first change goes at once.',
+  ),
+  WORKER_STORE_SIZE: fixed(
+    'Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size.',
+  ),
+  WORKER_STORES: fixed(
+    'Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first.',
+  ),
   START_RETRY_AFTER: fixed(
     'Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it.',
   ),
@@ -214,6 +226,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   ENV_RUNTIME: fixed(ENV_NAME),
   ENV_STAGE: fixed(ENV_NAME),
   ENV_WORKERS: fixed(ENV_NAME),
+  ENV_SUPERVISOR: fixed('Goes from a server to the workers it starts, and is read by them alone.'),
   PROFILE_CPU_SECONDS: option('the request: `?cpu=<seconds>` (this is `?cpu` alone)'),
   PROFILE_CPU_SAMPLE_US: fixed(
     "V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes.",

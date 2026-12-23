@@ -99,6 +99,7 @@ import { securityCode } from './security.ts'
 import { type LoadedSession, noSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
+import { joinWorkers } from './workers.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
 // the Rust types). Only what can't be JSON (an app's own cache store) is added here.
@@ -114,6 +115,7 @@ type Resolution = ReturnType<I18nRuntime['resolveLocale']>
  */
 export function createHandler(app: App): Handler {
   return createAppHandler({
+    workers: joinWorkers,
     ...app,
     builtins: {
       cors: corsCode,
@@ -743,6 +745,7 @@ export function createAppHandler(app: App): Handler {
   }
   if (jobs) respond.jobs = jobs
   if (init) respond.init = (env) => init.run(env)
+  if (app.workers) respond.workers = app.workers
   // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
   const life = app.lifecycle?.(respond, app, (env) => {
     // The app starts before the first request is handled: its stores may be bindings of this `env`.

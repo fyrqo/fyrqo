@@ -2246,7 +2246,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Written by the build: what the app keeps in one process's memory, such as `cache`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker."
+          "description": "Written by the build: what the app keeps in one process's memory, such as `kv`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker."
         },
         "static": {
           "$ref": "#/$defs/StaticOptions",

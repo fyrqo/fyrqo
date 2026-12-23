@@ -257,11 +257,13 @@ next request can reach another one:
 | Rate limit counts | a client gets the limit once per worker | the same `data.kv` |
 | Sessions with `store: 'kv'` | the visitor is signed out at another worker | the same `data.kv` (cookie sessions need nothing) |
 | `ctx.kv`'s memory driver | each worker has its own values | the same `data.kv` |
-| The response cache (`revalidate`) | each worker renders its own copy | a [store of your own](/docs/rendering#where-the-cache-lives), in a handler you make |
-| Realtime channels and [`app` stores](/docs/state-management#across-server-instances) | a message or a change stays in its worker | `drivers.pubsub` in `src/hooks.ts` |
+| [Realtime channels](/docs/realtime#across-instances) | a message stays in its worker | `drivers.pubsub` in `src/hooks.ts` |
 | The memory job queue | jobs wait, and schedules run, in every worker | `jobs: { driver: 'database' }` |
 
-When it starts more than one worker, the server names those of them that your app uses, and starts. Share them, or set
+The workers tell each other the rest: [`revalidatePath()` and `revalidateTag()`](/docs/rendering#refresh-on-demand) drop
+the copies of all workers, and an [`app` store](/docs/state-management#across-server-instances) is the same in all.
+
+When it starts more than one worker, the server names what your app uses of the table, and starts. Share them, or set
 `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
 do nothing there, and the build says so when one is set.
 

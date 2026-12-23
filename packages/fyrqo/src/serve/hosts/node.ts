@@ -29,7 +29,7 @@ import { type TlsMaterial, tlsNotes, watchCertificate } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
 import { loadTls } from './certs.ts'
-import { listening, plan, supervise } from './cluster.ts'
+import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
 import {
   adminFront,
@@ -490,6 +490,7 @@ export async function serveNode(
     await ready
     return running
   }
+  await joinOthers(app)
   const server = serverWith(app, opts, {
     host: 'node',
     memory: nodeMemory,

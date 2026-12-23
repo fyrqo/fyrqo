@@ -131,7 +131,9 @@ export async function POST(ctx: RequestContext<'/admin/publish'>) {
 }
 ```
 
-Change the data first, then call `revalidatePath` or `revalidateTag`. A render that was already on its way read the data as it was: the visitor it was for gets that copy, but it is not put in the cache, and the next request renders anew. The server that runs them knows its own renders and tags only: with a store shared between instances (Workers KV), call `revalidateTag` where the copies were made, and a render that another instance began before the call can still store its copy, which then lives until it is stale.
+Change the data first, then call `revalidatePath` or `revalidateTag`. A render that was already on its way read the data as it was: the visitor it was for gets that copy, but it is not put in the cache, and the next request renders anew. 
+
+**Several servers.** All workers of one machine (`server.workers`) have dropped their copies when the call returns, on either runtime. Another machine or container isn't told: publish the path through your own broker (the one of [`drivers.pubsub`](/docs/state-management#across-server-instances)) and call `revalidatePath` in its subscriber on each server, or wait until `after` is over there. A server knows its own renders and tags only: with a store shared between instances (Workers KV), call `revalidateTag` where the copies were made, and a render that another instance began before the call can still store its copy, which then lives until it is stale.
 
 ### Behind a guard or a hook
 

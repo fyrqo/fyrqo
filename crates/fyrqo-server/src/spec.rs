@@ -168,7 +168,7 @@ pub struct ServeOptions {
     /// Milliseconds before a TypeScript worker process (or Deno thread) that died is started again, and before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. Default 1000.
     #[serde(rename = "restartDelay", default, skip_serializing_if = "Option::is_none")]
     pub restart_delay: Option<u64>,
-    /// Written by the build: what the app keeps in one process's memory, such as `cache`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker.
+    /// Written by the build: what the app keeps in one process's memory, such as `kv`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker.
     #[serde(rename = "perProcess", default, skip_serializing_if = "Option::is_none")]
     pub per_process: Option<Vec<String>>,
     /// Static files, served before the app.

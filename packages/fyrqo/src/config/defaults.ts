@@ -136,6 +136,19 @@ export const CAPACITY_RETRY_AFTER = 1
  * `init` that failed is tried again the first time.
  */
 export const WORKER_RESTART_DELAY = 1000
+/**
+ * What a server with several workers tells each of them: its process id. A worker passes what it has to say only to
+ * the process that started it with this (another process manager would not know the messages).
+ */
+export const ENV_SUPERVISOR = 'FYRQO_SUPERVISOR'
+/** Milliseconds a worker waits for the others to take in what it tells them (a page was revalidated). */
+export const WORKER_TELL_TIMEOUT = 1000
+/** Milliseconds from one message about an `app` store to the next, between the workers of one machine. */
+export const WORKER_STORE_INTERVAL = 50
+/** The longest change of an `app` store, in characters, that goes to the other workers without `sync: true`. */
+export const WORKER_STORE_SIZE = 65_536
+/** The `app` stores whose latest changes each worker keeps, for the workers and the stores that start later. */
+export const WORKER_STORES = 1000
 /** The longest pause between two tries of an `init` that keeps failing: each pause is twice the one before. */
 export const INIT_RETRY_MAX = 30_000
 /** `Retry-After` seconds of the 503 a server answers while `init` or `onStart` has not worked. */
