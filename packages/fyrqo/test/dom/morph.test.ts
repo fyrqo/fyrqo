@@ -1,6 +1,6 @@
 import './setup.ts'
 import { describe, expect, spyOn, test } from 'bun:test'
-import { mergeHead, morph, ready, remember } from '../../src/dom/morph.ts'
+import { begin, mergeHead, morph, ready, remember } from '../../src/dom/morph.ts'
 
 const parse = (html: string): HTMLElement => {
   const doc = new DOMParser().parseFromString(`<!doctype html><body>${html}</body>`, 'text/html')
@@ -601,4 +601,28 @@ test('measures a shared custom-element scroller once per navigation', () => {
     })
   morph(body, next)
   expect(reads).toBe(1)
+})
+
+test('what a page brought goes with it, also a text of `<body>` and a part that a script moved there', () => {
+  const { body } = document
+  const open = (html: string): void => morph(body, parse(html))
+  const page = 'a text <main><section><p class="menu">menu</p></section></main>'
+  body.innerHTML = page
+  begin()
+  try {
+    // One of another script stays.
+    const chat = document.createElement('x-chat')
+    body.append(chat)
+    for (let i = 0; i < 2; i++) {
+      body.append(body.querySelector('.menu') ?? '')
+      open('<main>one</main>')
+      expect(body.innerHTML).toBe('<main>one</main><x-chat></x-chat>')
+      open(page)
+      expect(body.textContent).toBe('a text menu')
+    }
+  } finally {
+    // (The other tests have a page that no router works on.)
+    Reflect.deleteProperty(body, '$$tag')
+    body.innerHTML = ''
+  }
 })

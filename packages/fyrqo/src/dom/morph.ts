@@ -102,7 +102,7 @@ const said = (el: Element): string =>
 
 /**
  * What is noted on the nodes of the document (there, as the dev server's client has a copy of this module). `$$page`: a
- * page brought it into `<head>` or `<body>`. `$$tag`, on `<body>`: its tag as the server sent it last.
+ * page brought it (a script can put it into `<body>` later). `$$tag`, on `<body>`: its tag as the server sent it last.
  */
 export type Marked = Node & { $$page?: boolean; $$tag?: Element }
 const page = (): Marked => document.body
@@ -123,7 +123,7 @@ const brought = (n: Marked): void => {
  * @internal
  */
 export function begin(): void {
-  for (const parent of [document.head, document.body]) nodesOf(parent).forEach(brought)
+  for (const n of [...document.querySelectorAll('*'), ...nodesOf(document.body)]) brought(n)
   page().$$tag = document.importNode(document.body)
   remember()
 }
@@ -282,19 +282,21 @@ export function ready(next: Document, headers: Headers): boolean {
  */
 function adopt(node: Node): Node {
   const copy = document.importNode(node, true)
-  if (!isElement(node) || !isElement(copy)) return copy
   let whole: Node = copy
-  const sent = [node, ...node.querySelectorAll('*')]
-  // (The copy is the same tree. All of it is read before a script in it is made again.)
-  for (const [i, el] of [copy, ...copy.querySelectorAll<Noted>('*')].entries()) {
-    const from = sent[i]
-    if (from && own(el)) el.$$html = from.outerHTML
-    const root = from && roots.get(from)
-    if (root) attach(el, root)
-    const fresh = el.localName === 'script' && !ranBefore(el) && runnable(el)
-    if (fresh) {
-      if (el === copy) whole = fresh
-      else el.replaceWith(fresh)
+  if (isElement(node) && isElement(copy)) {
+    const sent = [node, ...node.querySelectorAll('*')]
+    // (The copy is the same tree. All of it is read before a script in it is made again.)
+    for (const [i, el] of [copy, ...copy.querySelectorAll<Noted>('*')].entries()) {
+      brought(el)
+      const from = sent[i]
+      if (from && own(el)) el.$$html = from.outerHTML
+      const root = from && roots.get(from)
+      if (root) attach(el, root)
+      const fresh = el.localName === 'script' && !ranBefore(el) && runnable(el)
+      if (fresh) {
+        if (el === copy) whole = fresh
+        else el.replaceWith(fresh)
+      }
     }
   }
   brought(whole)
