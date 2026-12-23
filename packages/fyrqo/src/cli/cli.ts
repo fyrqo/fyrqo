@@ -36,6 +36,7 @@ import { dataForTypes } from './native-data.ts'
 import { migrateOnePackage } from './one-package.ts'
 import { writePluginTypes } from './plugins.ts'
 import { preview } from './preview.ts'
+import { findingText } from './project-needs.ts'
 import { configGates } from './render-options.ts'
 import { resourceArgs, resourceFlags } from './resource-options.ts'
 import { formatRouteReport, routeReport } from './routes.ts'
@@ -269,8 +270,7 @@ export async function run(args: string[], enter: (root: string) => void = () => 
       if (found.some((f) => f.level === 'error')) process.exitCode = 1
       return
     }
-    for (const f of found)
-      console.log(`${f.level === 'error' ? '✗' : '!'} ${f.message}\n    fix: ${f.fix}`)
+    for (const f of found) console.log(findingText(f))
     if (found.length === 0) console.log('✓ nothing to fix')
     if (found.some((f) => f.level === 'error')) process.exitCode = 1
     return
