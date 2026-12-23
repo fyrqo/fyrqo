@@ -101,6 +101,21 @@ describe('a build takes the place of the last one when all of it has succeeded',
     expect(readFileSync(join(root, 'host/app.js'), 'utf8')).toBe('old')
   }, 60_000)
 
+  test('one names what it could not remove of the last one', async () => {
+    const root = create({ 'src/routes/+page.tsx': page('one'), 'dist/client/photos/a.txt': 'old' })
+    // Nobody can take a file out of this folder, as when a container made it.
+    chmodSync(join(root, 'dist/client/photos'), 0o555)
+    const { said, error } = await build(root)
+    expect(error).toBe('')
+    expect(served(root)).toContain('one')
+    const [old = ''] = left(root)
+    expect(said).toContain(`Left from the last build, remove it yourself: ${join(root, old)}`)
+    chmodSync(join(root, old, 'client/photos'), 0o755)
+    // The next build takes it along.
+    expect((await build(root)).said).not.toContain('remove it yourself')
+    expect(left(root)).toEqual([])
+  }, 60_000)
+
   test('one never takes the data with it that a server keeps there', async () => {
     const root = create({
       'fyrqo.config.ts': `export default { data: {

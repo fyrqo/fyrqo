@@ -130,16 +130,18 @@ function swap(dir: string, real: string): string[] {
     // A mounted folder, one from an earlier layer of an image, one in use on Windows: it stays, with new contents.
     if (!isMissing(e)) return fill(dir, real)
   }
+  const stuck: string[] = []
   try {
     renameSync(dir, real)
-    return []
   } catch {
     // Another build has put its own there meanwhile, or this one is on another disk or in use.
     if (existsSync(old) && !existsSync(real)) renameSync(old, real)
-    return fill(dir, real)
-  } finally {
-    removeQuietly(old)
+    stuck.push(...fill(dir, real))
   }
+  removeQuietly(old)
+  // It has files of another user, such as those of a build in a container.
+  if (existsSync(old)) stuck.push(old)
+  return stuck
 }
 
 /** The folder a build of `config` writes to, and what becomes of it. */
