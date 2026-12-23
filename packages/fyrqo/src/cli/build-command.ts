@@ -168,6 +168,12 @@ async function buildInto(
       }
     : undefined
   if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
+  const checkPages = (): void => {
+    report.finish()
+    checkPageBudgets(config.budgets, result.routeSizes, loading)
+  }
+  // Before the adapter, which can write outside the output folder (`.vercel/output`). A static site gets its pages there.
+  if (!isStatic) checkPages()
   const icon = config.icon
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
@@ -210,8 +216,7 @@ async function buildInto(
     },
     log,
   })
-  report.finish()
-  checkPageBudgets(config.budgets, result.routeSizes, loading)
+  if (isStatic) checkPages()
   if (mode === 'files') writeReport(config, loading, log)
   if (config.sbom || options.sbom) {
     const file = join(config.outDir, SBOM_FILE)

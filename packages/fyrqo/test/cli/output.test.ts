@@ -89,6 +89,18 @@ describe('a build takes the place of the last one when all of it has succeeded',
     expect(existsSync(join(fresh, 'dist'))).toBe(false)
   }, 60_000)
 
+  test('one over a budget of its pages leaves what the adapter writes elsewhere as it was', async () => {
+    const adapter = `{ name: 'mine', build: async (ctx) => { await Bun.write(ctx.root + '/host/app.js', 'new') } }`
+    const root = create({
+      'fyrqo.config.ts': `export default { adapter: ${adapter}, budgets: { pageJs: 0 } }`,
+      'src/routes/+page.tsx':
+        'export default function Home() {\n  return <button onClick={() => {}}>Add</button>\n}\n',
+      'host/app.js': 'old',
+    })
+    expect((await build(root)).error).toStartWith('Size budget exceeded:\n  / pageJs')
+    expect(readFileSync(join(root, 'host/app.js'), 'utf8')).toBe('old')
+  }, 60_000)
+
   test('no path of the folder it was made in is said or written', async () => {
     const adapter = `{ name: 'mine', build: async (ctx) => {
       await Bun.write(ctx.root + '/start.sh', 'bun ' + ctx.finalPath(ctx.serverEntry))
