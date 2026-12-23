@@ -49,7 +49,11 @@ impl Server {
                 // `onStart` (RFC 0031 §5) is running: the listeners are open, the app isn't ready yet.
                 "starting"
             } else {
-                self.init.status()
+                match self.init.status() {
+                    // The jobs of this server wait, and what a request sends is lost.
+                    "ready" if self.app.jobs().is_some_and(|jobs| jobs.queue_away()) => "no queue",
+                    status => status,
+                }
             };
             let code = if status == "ready" { 200 } else { 503 };
             return Some(uncached(fyrqo::json_status(&serde_json::json!({ "status": status }), code)));
@@ -69,9 +73,10 @@ impl Server {
             {
                 return Some(fyrqo::text("Not Found", 404));
             }
-            let mut r = Response::new(Body::from(
-                m.text(self.inflight(), self.telemetry.as_ref().map(|t| t.exporter.dropped())),
-            ));
+            // Without the scrape itself, which the other counts leave out as well.
+            let inflight = self.inflight().saturating_sub(1);
+            let mut r =
+                Response::new(Body::from(m.text(inflight, self.telemetry.as_ref().map(|t| t.exporter.dropped()))));
             r.headers_mut()
                 .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"));
             return Some(uncached(r));

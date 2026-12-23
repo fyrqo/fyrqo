@@ -3,6 +3,7 @@
  * database drivers; a queue product's driver is its own project's), and the memory driver.
  */
 import { JOBS_MAX_FAILED, JOBS_MAX_QUEUED } from '#config/defaults'
+import { JOBS_QUEUE_TIMEOUT } from '#config/defaults-jobs'
 import type { JobRecord } from '#spec'
 
 export type { JobRecord } from '#spec'
@@ -67,6 +68,49 @@ export function deferredQueue(get: () => JobQueue): JobQueue {
   }
   later.set(queue, get)
   return queue
+}
+
+/** What `asked` gives, if it comes in time. `late` gets what comes after that. */
+async function inTime<T>(asked: Promise<T>, late: (answer: T) => unknown = () => {}): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      asked.then(late).catch(() => {})
+      reject(new Error(`the queue did not answer in ${JOBS_QUEUE_TIMEOUT / 1000} s`))
+    }, JOBS_QUEUE_TIMEOUT)
+  })
+  try {
+    return await Promise.race([asked, limit])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * `queue`, whose calls fail when no answer comes. A database that fails over can lose a statement without a word, and
+ * whoever waits for its answer would stand still for good: all jobs of the server. What is taken too late goes back.
+ */
+export function limited(queue: JobQueue): JobQueue {
+  if (local.has(queue)) return queue
+  const out: JobQueue = {
+    push: async (job) => inTime(queue.push(job)),
+    claim: async (name, limit, now, until) =>
+      inTime(queue.claim(name, limit, now, until), (jobs) =>
+        // Past its lease a job may be another worker's.
+        jobs.length > 0 && Date.now() < until ? queue.release(jobs) : undefined,
+      ),
+    complete: async (id) => inTime(queue.complete(id)),
+    fail: async (job, error, runAt, now) => inTime(queue.fail(job, error, runAt, now)),
+    release: async (jobs) => inTime(queue.release(jobs)),
+    failed: async (limit) => inTime(queue.failed(limit)),
+    retry: async (id, now) => inTime(queue.retry(id, now)),
+    lock: async (key, now, until) =>
+      inTime(queue.lock(key, now, until), (got) => (got ? queue.unlock?.(key, until) : undefined)),
+    unlock: async (key, until) => inTime(Promise.resolve(queue.unlock?.(key, until))),
+    names: async (now) => inTime(Promise.resolve(queue.names?.(now) ?? [])),
+  }
+  later.set(out, () => queue)
+  return out
 }
 
 /** Encode both names unambiguously, using the same representation on both runtimes. */

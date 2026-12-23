@@ -3,11 +3,12 @@
  * sockets, on every TypeScript host.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect as connectHttp2, constants } from 'node:http2'
 import { connect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Readable } from 'node:stream'
 import { text } from 'node:stream/consumers'
 import { connect as connectTls } from 'node:tls'
 import { connect as connectChannel } from '../../src/realtime/client.ts'
@@ -15,10 +16,15 @@ import { CHANNEL_TOKEN_HEADER } from '../../src/realtime/protocol.ts'
 import { serveBun } from '../../src/serve/hosts/bun.ts'
 import { serveNode } from '../../src/serve/hosts/node.ts'
 import type { ServeOptions } from '../../src/serve/types.ts'
-import { app, WAYS } from './connections-app.ts'
+import { app, LARGE, WAYS } from './connections-app.ts'
 
 const work = mkdtempSync(join(tmpdir(), 'fyrqo-connections-'))
 afterAll(() => rmSync(work, { recursive: true, force: true }))
+
+/** With one file of the size of the app's `/large`. */
+const files = join(work, 'files')
+mkdirSync(files)
+writeFileSync(join(files, 'large.bin'), new Uint8Array(LARGE))
 
 const OPTS: ServeOptions = {
   port: 0,
@@ -650,6 +656,41 @@ async function talk(socket: Socket, requests: readonly string[], last?: string) 
   return { got, closedAfter: closed === 0 ? undefined : (closed - sent) / 1000 }
 }
 
+/** Reads what `from` gives of `/large`, a megabyte at a time with a pause of `pauses` ms before each: how much came. */
+async function readSlowly(from: Readable, pauses: (read: number) => number): Promise<number> {
+  let read = 0
+  let next = 0
+  let over = false
+  from.on('error', () => {})
+  from.on('close', () => {
+    over = true
+  })
+  from.on('data', (d: Buffer) => {
+    read += d.length
+    if (read < next) return
+    next = read + 1_000_000
+    from.pause()
+    setTimeout(() => from.resume(), pauses(read))
+  })
+  await until(() => over || read >= LARGE, 40_000)
+  from.destroy()
+  return read
+}
+
+/** A client in Node: asks for `/large`, of which it takes nothing, and for another path on the same connection. */
+const TAKES_NOTHING = `
+const [port, ca, path] = process.argv.slice(1)
+const { connect } = require('node:http2')
+const session = connect('https://localhost:' + port, { ca: require('node:fs').readFileSync(ca) })
+const large = session.request({ ':path': '/large' }).on('error', () => {})
+const closed = new Promise((resolve) => large.on('close', resolve))
+const other = require('node:stream/consumers').text(session.request({ ':path': path }))
+const late = new Promise((resolve) => setTimeout(resolve, 10_000))
+Promise.all([other, Promise.race([closed, late])]).then(([other]) => {
+  console.log(JSON.stringify({ code: large.rstCode, other }))
+  process.exit()
+})`
+
 /** The same for one HTTP/2 connection, with one request or none. */
 async function talkHttp2(port: number, request?: { path: string; half?: string }, last?: string) {
   const session = connectHttp2(`https://localhost:${port}`, { ca: readFileSync(cert) })
@@ -685,7 +726,7 @@ describe.concurrent('the time limits of a connection', () => {
     let host: Host
     let secure: Host | undefined
     beforeAll(async () => {
-      host = await start({ ...OPTS, limits })
+      host = await start({ ...OPTS, limits, ...(name === 'bun' ? { static: { dir: files } } : {}) })
       if (openssl.exitCode !== 0) return
       const tls = { cert, key, ...(name === 'bun' ? { http3: true } : { reload: 0 }) }
       secure = await start({ ...OPTS, limits, tls })
@@ -717,6 +758,23 @@ describe.concurrent('the time limits of a connection', () => {
       test(`${name}: a client that falls silent ${when} is let go`, async () => {
         expect((await talk(dial(host.port), requests)).closedAfter).toBeLessThan(soon)
       }, 30_000)
+
+    test(`${name}: a client that takes nothing of a large answer is let go, a slow one is not`, async () => {
+      const ask = () => {
+        const socket = dial(host.port)
+        // Bun can't tell a client that takes nothing from a stream with nothing to send: it has a limit for files.
+        socket.write(get(name === 'bun' ? '/large.bin' : '/large'))
+        return socket
+      }
+      const [none, slow] = await Promise.all([
+        // Bun may count the limit of a file twice.
+        readSlowly(ask(), (read) => (read < 1_000_000 ? soon * 1400 : 0)),
+        readSlowly(ask(), () => long / 25),
+      ])
+      // Bun 1.4 would end slow downloads too.
+      expect(none < LARGE).toBe(name !== 'bun' || Bun.semver.satisfies(Bun.version, '>=1.5.0'))
+      expect(slow).toBeGreaterThanOrEqual(LARGE)
+    }, 50_000)
 
     for (const [what, request] of [
       ['GET', get(work)],
@@ -750,6 +808,15 @@ describe.concurrent('the time limits of a connection', () => {
       const { got } = await talkHttp2(port(), { path: `${work}&read=text` }, 'done')
       expect(got).toBe('done 1234')
     }, 30_000)
+
+    if (name === 'node')
+      test('node, HTTP/2: an answer that the client takes nothing of ends, and another goes on', async () => {
+        const client = Bun.spawn(['node', '-e', TAKES_NOTHING, `${port()}`, cert, work])
+        expect(await new Response(client.stdout).json()).toEqual({
+          code: constants.NGHTTP2_CANCEL,
+          other: 'done 0',
+        })
+      }, 50_000)
 
     // Bun 1.4 has no limits for HTTP/1.1 on the server of its `node:http2`.
     if (name === 'node:http on Bun') continue

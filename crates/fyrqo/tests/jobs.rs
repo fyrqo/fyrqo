@@ -56,6 +56,7 @@ fn spec(backoff: Backoff, min: u64, max: u64) -> JobSpec {
         concurrency: 1,
         schedule: None,
         timezone: None,
+        overlap: None,
     }
 }
 
@@ -180,6 +181,39 @@ fn a_failing_job_is_retried_then_becomes_a_reported_dead_letter() {
     });
 }
 
+/// A job that ends its server on each attempt, and one that this build does not have: nobody ran them here.
+#[test]
+fn a_dead_letter_without_a_run_is_reported_too() {
+    block_on(async {
+        let reports = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let told = reports.clone();
+        let on_error = jobs::job_fn(move |ctx, input| {
+            assert_eq!(ctx.request_id(), "req-1");
+            told.lock().unwrap().push(input);
+            async { Ok(Value::Undefined) }
+        });
+        let ran = |_, _| async { panic!("its attempts are spent") };
+        let jobs = Arc::new(
+            Jobs::new(
+                manifest(&[("mail", spec(Backoff::Fixed, 0, 0))]),
+                HashMap::from([("mail".to_string(), jobs::job_fn(ran))]),
+                None,
+                jobs::Stores::default(),
+                None,
+            )
+            .with_reporting(Some(on_error), false),
+        );
+        let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+        for (name, attempts, error) in [("mail", 3, "expired lease"), ("gone", 1, "no job named \"gone\"")] {
+            let job = JobRecord { attempts, request_id: Some("req-1".into()), ..record(name, None) };
+            assert_eq!(jobs.run(job, &platform).await.outcome, Outcome::Failed);
+            let input = reports.lock().unwrap().pop().expect(name);
+            assert!(input.get("error").to_js_string().contains(error), "{name}");
+            assert_eq!(input.get("job").get("name").to_js_string(), name);
+        }
+    });
+}
+
 #[test]
 fn a_panicking_job_cannot_stop_other_jobs_or_expose_its_panic_payload() {
     block_on(async {
@@ -230,15 +264,40 @@ fn a_schedule_ticks_once_across_instances() {
             Jobs::new(manifest(&[("daily", s.clone())]), handlers, None, jobs::Stores::default(), Some(queue.clone()))
         };
         let (a, b) = (make(), make());
+        let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
         let at = ms("2026-03-01T02:00:20Z") as f64;
-        assert_eq!(a.tick(at).await.unwrap(), 1);
-        assert_eq!(b.tick(at).await.unwrap(), 0);
-        assert_eq!(a.tick(ms("2026-03-01T02:01:00Z") as f64).await.unwrap(), 0);
+        assert_eq!(a.tick(&platform, at).await.unwrap(), 1);
+        assert_eq!(b.tick(&platform, at).await.unwrap(), 0);
+        assert_eq!(a.tick(&platform, ms("2026-03-01T02:01:00Z") as f64).await.unwrap(), 0);
         let due = queue.claim("daily", 5, at, at + 1000.0).await.unwrap();
         assert_eq!(due.len(), 1);
         let jobs = Arc::new(a);
-        let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
         assert_eq!(jobs.run(due[0].clone(), &platform).await.outcome, Outcome::Done);
+    });
+}
+
+/// A job that is slower than its schedule: one run waits or goes on at a time, unless the job wants them all.
+#[test]
+fn a_schedule_leaves_out_a_run_while_the_last_one_has_not_ended() {
+    block_on(async {
+        for (overlap, queued) in [(None, [1, 0, 0, 0]), (Some(true), [1, 1, 1, 1])] {
+            let queue: Arc<dyn JobQueue> = Arc::new(MemoryQueue::new(10, 10));
+            let sync = JobSpec { schedule: Some("* * * * *".into()), overlap, ..spec(Backoff::Fixed, 0, 0) };
+            let handlers = HashMap::from([("sync".to_string(), jobs::job_fn(|_, _| async { Ok(Value::Undefined) }))]);
+            let jobs =
+                Jobs::new(manifest(&[("sync", sync)]), handlers, None, jobs::Stores::default(), Some(queue.clone()));
+            let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+            let at = |minute: i64| (ms("2026-03-01T02:00:01Z") + minute * 60_000) as f64;
+            // It waits, runs, and waits for its second attempt.
+            assert_eq!(jobs.tick(&platform, at(0)).await.unwrap(), queued[0]);
+            assert_eq!(jobs.tick(&platform, at(1)).await.unwrap(), queued[1]);
+            let run = queue.claim("sync", 1, at(1), at(9)).await.unwrap().remove(0);
+            assert_eq!(jobs.tick(&platform, at(2)).await.unwrap(), queued[2]);
+            queue.fail(&run, "down", Some(at(5)), at(2)).await.unwrap();
+            assert_eq!(jobs.tick(&platform, at(3)).await.unwrap(), queued[3]);
+            queue.complete(&run.id).await.unwrap();
+            assert_eq!(jobs.tick(&platform, at(4)).await.unwrap(), 1, "it has ended");
+        }
     });
 }
 
@@ -248,11 +307,13 @@ fn in_memory_only_the_minute_of_the_call_counts() {
     block_on(async {
         let mut s = spec(Backoff::Exponential, 10, 100);
         s.schedule = Some("0 2 * * *".into());
+        let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
         let mut runs = 0;
         for minute in -2..65 {
             let stores = jobs::Stores::default();
             let jobs = Jobs::new(manifest(&[("daily", s.clone())]), HashMap::new(), None, stores, None);
-            runs += jobs.tick((ms("2026-03-01T02:00:03Z") + minute * 60_000) as f64).await.unwrap();
+            let time = (ms("2026-03-01T02:00:03Z") + minute * 60_000) as f64;
+            runs += jobs.tick(&platform, time).await.unwrap();
         }
         assert_eq!(runs, 1);
     });
@@ -282,9 +343,9 @@ fn apps_with_one_queue_keep_jobs_of_the_same_name_apart() {
         };
         let (web, billing) = (app("web"), app("billing"));
         let at = ms("2026-03-01T02:00:20Z") as f64;
-        assert_eq!(web.tick(at).await.unwrap(), 1);
-        assert_eq!(billing.tick(at).await.unwrap(), 1);
         let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+        assert_eq!(web.tick(&platform, at).await.unwrap(), 1);
+        assert_eq!(billing.tick(&platform, at).await.unwrap(), 1);
         billing.send(&platform, None, "mail", &Value::Undefined, &Value::Undefined).await.unwrap();
         assert_eq!(web.drain(&platform).await.len(), 1);
         assert_eq!(billing.drain(&platform).await.len(), 2);

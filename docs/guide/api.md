@@ -6190,6 +6190,7 @@ A job's options.
 | `concurrency?` | `number` | Runs of this job at once, per process. Default 1. |
 | `schedule?` | `string` | A cron expression (`'0 2 * * *'`, `'@daily'`): the job runs on it, once across instances. |
 | `timezone?` | `string` | The schedule's IANA time zone (`'Europe/London'`). Default UTC. |
+| `overlap?` | `boolean` | Whether the schedule starts another run while the last one waits or runs. Default false: that run is left out. |
 
 #### `JobPayload`
 

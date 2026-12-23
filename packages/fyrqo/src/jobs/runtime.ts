@@ -6,11 +6,11 @@
 import {
   JOBS_DRIVER,
   JOBS_FAILED_LIST,
-  JOBS_LEASE_MARGIN,
   JOBS_MAX_FAILED,
   JOBS_MAX_PAYLOAD_BYTES,
   JOBS_MAX_QUEUED,
 } from '#config/defaults'
+import { JOBS_LEASE_MARGIN, JOBS_NOTE_PAUSE } from '#config/defaults-jobs'
 import { duration } from '#config/duration'
 import { logLine } from '#config/log'
 import { startTimer } from '#config/timer'
@@ -30,14 +30,15 @@ import {
   resolveJob,
   type SendOptions,
 } from './job.ts'
-import { type JobQueue, memoryQueue } from './queue.ts'
+import { type JobQueue, limited, memoryQueue } from './queue.ts'
 
 /** What happened to a job, for the logs (`fyrqo dev` prints each; servers write one JSON line per run). */
 export interface JobEvent {
-  event: 'queued' | 'done' | 'retry' | 'failed'
+  event: 'queued' | 'skipped' | 'done' | 'retry' | 'failed'
   name: string
+  /** The job's id. `skipped`: the id of the run that goes on, in place of the schedule's next one. */
   id: string
-  /** The run's number, from 1 (0 while queued). */
+  /** The run's number, from 1 (0 while it has not begun). */
   attempt: number
   /** The request that sent it. */
   requestId?: string
@@ -141,6 +142,8 @@ function defaultLog(dev: boolean): (e: JobEvent, platform: unknown) => void {
   return (e) => {
     const id = `${e.name}#${e.id.slice(0, 8)}`
     if (e.event === 'queued') console.log(`[fyrqo] job ${id} queued`)
+    else if (e.event === 'skipped')
+      console.log(`[fyrqo] job ${id} has not ended: the next run of its schedule is left out`)
     else if (e.event === 'done') console.log(`[fyrqo] job ${id} done in ${e.ms} ms`)
     else if (e.event === 'retry')
       console.warn(
@@ -180,7 +183,7 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
   for (const [name, def] of Object.entries(o.jobs)) specs[name] = resolveJob(name, def, warn)
   // `ctx.db` is made on first use: a driver of the app's may need the host's bindings.
   const db = deferredDb(() => o.data.db)
-  const queue = queueOf(o.options, db, o.queue)
+  const queue = limited(queueOf(o.options, db, o.queue))
   const driver =
     typeof o.options?.driver === 'object' ? 'custom' : (o.options?.driver ?? JOBS_DRIVER)
   const maxBytes = o.options?.maxPayloadBytes ?? JOBS_MAX_PAYLOAD_BYTES
@@ -198,17 +201,8 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     const job = newRecord(name, value, options, requestId)
     const id = await queue.push(job)
     if (id === job.id) {
-      log(
-        {
-          event: 'queued',
-          name,
-          id,
-          attempt: 0,
-          runAt: job.runAt,
-          ...(requestId ? { requestId } : {}),
-        },
-        platform,
-      )
+      const queued: JobEvent = { event: 'queued', name, id, attempt: 0, runAt: job.runAt }
+      log(requestId ? { ...queued, requestId } : queued, platform)
       wake?.(platform, job)
     }
     return id
@@ -223,6 +217,9 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
       return ok
     },
   })
+
+  const leaseUntil = (name: string, now: number): number =>
+    now + (specs[name]?.timeout ?? 0) + JOBS_LEASE_MARGIN
 
   const contexts = new WeakMap<JobRecord, JobContext>()
   const execute = async (
@@ -254,22 +251,27 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
       ...(job.requestId ? { requestId: job.requestId } : {}),
     }
     const result = { id: job.id, name: job.name, attempt: job.attempts }
+    const held = leaseUntil(job.name, started)
     if (failure === undefined) {
-      await queue.complete(job.id)
+      await noted(() => queue.complete(job.id), held)
       log({ event: 'done', ...base }, platform)
       return { ...result, outcome: 'done' }
     }
     const error = text(failure.error)
     if (spec && job.attempts < spec.attempts) {
       const runAt = now + backoffDelay(spec, job.attempts)
-      await queue.fail(job, error, runAt, now)
+      await noted(() => queue.fail(job, error, runAt, now), held)
       log({ event: 'retry', ...base, runAt, error }, platform)
       return { ...result, outcome: 'retry', error }
     }
-    await queue.fail(job, error, null, now)
+    await noted(() => queue.fail(job, error, null, now), held)
     log({ event: 'failed', ...base, error }, platform)
-    const ctx = contexts.get(job)
-    if (ctx && o.report) o.report(failure.error, ctx)
+    // There was no run to make a context when its last lease had run out, or when this build has no such job.
+    const ended = AbortSignal.abort(failure.error)
+    o.report?.(
+      failure.error,
+      contexts.get(job) ?? runContext(o, job, platform, ended, spec, client),
+    )
     return { ...result, outcome: 'failed', error }
   }
 
@@ -280,11 +282,26 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     client,
     run,
     execute,
-    leaseUntil: (name, now) => now + (specs[name]?.timeout ?? 0) + JOBS_LEASE_MARGIN,
+    leaseUntil,
     onSend(fn) {
       wake = fn
     },
     log,
+  }
+}
+
+/**
+ * Notes in the queue what a run did. When that fails it is tried again while the job is held (`until`): a job that has
+ * ended would run a second time, or be a dead letter, because its database was away for a moment.
+ */
+async function noted(note: () => Promise<void>, until: number): Promise<void> {
+  for (let pause = JOBS_NOTE_PAUSE; ; pause *= 4) {
+    try {
+      return await note()
+    } catch (e) {
+      if (Date.now() + pause > until) throw e
+    }
+    await new Promise((next) => setTimeout(next, pause))
   }
 }
 

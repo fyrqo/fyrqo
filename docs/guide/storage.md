@@ -22,6 +22,7 @@ export async function GET(ctx: RequestContext) {
 
 - `ctx.kv.get(key)`, `set(key, value, { ttl })` (seconds), `delete(key)`: JSON values. A missing key is `null`.
 - `ctx.db.query(sql, params)` returns rows as objects; `run(sql, params)` returns `{ changes, lastInsertRowid }`. Use `?` placeholders. For portable SQLite bindings use strings, numbers, booleans or null. Encode arrays and objects as JSON first. To return a binary value in portable JSON use SQL `hex(column)` because native byte buffers differ between drivers.
+- One text is one statement. SQLite refuses a text with a second one (a schema file, say) and runs none of it: give each statement to `batch`.
 - `ctx.db.batch(statements)` and `transaction(fn)` write atomically, and `ctx.db.dialect` names the SQL ([Transactions and batches](#transactions-and-batches)).
 - `ctx.kvs.<name>` and `ctx.dbs.<name>` are more stores, by name ([Named stores](#named-stores)), and any store can be a driver of your own ([Your own driver](#your-own-driver)).
 
@@ -90,6 +91,11 @@ export async function move(db: AppDatabase, from: string, to: string, amount: nu
   })
 }
 ```
+
+For thousands of rows, use `batch` in place of a loop of `await ctx.db.run(…)`: it writes them in one go, much faster.
+On the TypeScript runtime SQLite works in the server's own process. A loop lets other requests in every 10 ms, and a
+`batch` keeps them waiting until it is done, so split a large one (1000 statements, say). A [job](/docs/jobs#where-jobs-run)
+that writes a lot is best run in a process of its own (`--jobs only`).
 
 Stores may share a SQLite file (`ctx.kv` and `ctx.db` in `data/app.db`), and the file has one writer at a time. While a
 `ctx.db` transaction is open, `ctx.kv` still reads, and its writes wait for the end, at most five seconds. So keep slow

@@ -317,6 +317,10 @@
       "types": "./dist/config/defaults/i18n.d.ts",
       "default": "./src/config/defaults/i18n.ts"
     },
+    "#config/defaults-jobs": {
+      "types": "./dist/config/defaults/jobs.d.ts",
+      "default": "./src/config/defaults/jobs.ts"
+    },
     "#config/defaults-media": {
       "types": "./dist/config/defaults/media.d.ts",
       "default": "./src/config/defaults/media.ts"

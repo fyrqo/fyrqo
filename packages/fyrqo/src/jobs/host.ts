@@ -3,7 +3,8 @@
  * calls a host's cron and Cloudflare's queue consumer make, the cron path, and the list `fyrqo jobs` prints.
  */
 
-import { JOBS_CRON_PATH, JOBS_CRON_SECRET_ENV, JOBS_QUEUE_BINDING } from '#config/defaults'
+import { JOBS_QUEUE_BINDING } from '#config/defaults'
+import { JOBS_CRON_PATH, JOBS_CRON_SECRET_ENV } from '#config/defaults-jobs'
 import { sameSecret } from '#config/text'
 import { deferredDb, deferredKv } from '#data'
 import type { JobSpec } from '#spec'
@@ -19,7 +20,15 @@ import {
   type QueueNames,
   renamed,
 } from './queue.ts'
-import { drain, type Runner, schedules, startRunner, throwFailures, tick } from './runner.ts'
+import {
+  drain,
+  type Runner,
+  schedules,
+  sortOut,
+  startRunner,
+  throwFailures,
+  tick,
+} from './runner.ts'
 import { createJobs, type JobsRuntime, type JobsRuntimeOptions } from './runtime.ts'
 
 export interface JobsHostOptions extends Omit<JobsRuntimeOptions, 'queue'> {
@@ -119,6 +128,7 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
     const failed = (e: unknown): void => void failures.push(e)
     if (jobsCron || isShared(runtime.queue)) await tick(runtime, time).catch(failed)
     if (!cf) await drain(runtime, platform).catch(failed)
+    if (!cf && new Date(time).getUTCMinutes() === 0) await sortOut(runtime, platform).catch(failed)
     throwFailures(failures)
   }
   return {
@@ -128,7 +138,8 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
     client: (platform, requestId) => runtime.client(platform, requestId),
     start(platform) {
       o.bind(platform)
-      return startRunner(runtime, { platform, poll: o.options?.poll })
+      // Whoever starts `fyrqo dev` in the morning wants no nightly report.
+      return startRunner(runtime, { platform, poll: o.options?.poll, catchUp: !o.dev })
     },
     scheduled,
     async consume(batch, platform) {

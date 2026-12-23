@@ -10,6 +10,8 @@
 use crate::cache::locked;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
+mod cookie;
+pub use cookie::{cookie_line, http_date};
 #[cfg(feature = "sessions")]
 mod crypto;
 #[cfg(feature = "sessions")]
@@ -78,6 +80,7 @@ pub struct SessionConfig {
     pub secrets: Vec<String>,
     /// The data is in a [`SessionStore`] (`store: 'kv'`, or the app's own), only the id in the cookie.
     pub stored: bool,
+    pub dev: bool,
 }
 
 static DEV_SECRET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -127,6 +130,7 @@ pub fn config(
         idle: options.idle.unwrap_or(d::SESSION_IDLE),
         secrets,
         stored: options.store.as_ref().map_or(d::SESSION_STORE, |s| s.as_str()) == "kv",
+        dev,
     })
 }
 
@@ -244,10 +248,13 @@ impl SessionStore for KvSessionStore {
 /// What a store failed to do, and why.
 type Failure = (&'static str, crate::Error);
 
+/// `ctx.session` of a request whose session could not be read, for its error page.
+pub(crate) const UNREAD: &str = "[fyrqo] ctx.session: the session store failed, so this request has no session";
+
 /// A store's failure, said as one: the request fails, it does not go on without the session.
 fn failed((op, e): Failure) -> crate::Error {
-    eprintln!("[fyrqo] session store: {op} failed: {e}");
-    crate::Error::Other(format!("[fyrqo] session store: {op} failed"))
+    let message = format!("[fyrqo] session store: {op} failed");
+    crate::Error::Thrown { name: "Error", message, cause: Some(e.to_string()) }
 }
 
 /// The request's session: from the cookie, and its data from `store` when there is one (none there: it was ended
@@ -275,16 +282,47 @@ pub async fn load(
     })
 }
 
+/// What is wrong with the size of a session's cookie. A browser drops one that is too large without a word, and keeps the
+/// one before. So the request fails that would send it: its answer must not say that something was saved. In development
+/// the log says it before that, once.
+fn too_large(line: &str, data: &SessionData, dev: bool) -> Option<String> {
+    use crate::defaults::{COOKIE_MAX_BYTES, SESSION_COOKIE_FULL};
+    static TOLD: std::sync::Once = std::sync::Once::new();
+    // (Without the `=` between the name and the value.)
+    let size = line.find(';').unwrap_or(line.len()).saturating_sub(1) as u64;
+    let tell = dev && size >= SESSION_COOKIE_FULL && !TOLD.is_completed();
+    if size <= COOKIE_MAX_BYTES && !tell {
+        return None;
+    }
+    let mut largest: Vec<_> = data.iter().map(|(key, value)| (key, value.to_string().len())).collect();
+    largest.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+    let largest: Vec<_> = largest.iter().take(3).map(|(key, bytes)| format!("`{key}` ({bytes} bytes)")).collect();
+    let message = format!(
+        "[fyrqo] ctx.session: the session makes a cookie of {size} bytes, and browsers take {COOKIE_MAX_BYTES} at most. Its largest values: {}. Keep its data on the server with `sessions({{ store: 'kv' }})`, or keep less in it.",
+        largest.join(", ")
+    );
+    if size > COOKIE_MAX_BYTES {
+        return Some(message);
+    }
+    TOLD.call_once(|| eprintln!("{message}"));
+    None
+}
+
 /// Writes what the request changed, on top of what others have changed since it read the session; the `Set-Cookie` line
 /// to send. `Err` when the store failed: the answer must not claim a sign-in the store didn't keep, or a sign-out that
-/// left the session alive in it.
+/// left the session alive in it. `Err` also for a session that is too large for its cookie.
 pub async fn save(
     state: &Mutex<State>,
     cfg: &SessionConfig,
     store: Option<&dyn SessionStore>,
     now: i64,
 ) -> crate::Result<Option<String>> {
-    let Some(store) = store else { return Ok(locked(state).commit(cfg, now).cookie) };
+    let Some(store) = store else {
+        let mut state = locked(state);
+        let cookie = state.commit(cfg, now).cookie;
+        let too_large = cookie.as_deref().and_then(|line| too_large(line, &state.data, cfg.dev));
+        return too_large.map_or(Ok(cookie), |message| Err(crate::Error::Other(message)));
+    };
     let own = {
         let mut state = locked(state);
         match state.original.take() {
@@ -568,97 +606,6 @@ impl State {
     }
 }
 
-/// `Thu, 01 Jan 1970 00:00:00 GMT` for a time in milliseconds (what `Date.prototype.toUTCString` gives).
-pub fn http_date(ms: f64) -> String {
-    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let secs = (ms / 1000.0).floor() as i64;
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!(
-        "{}, {d:02} {} {y:04} {:02}:{:02}:{:02} GMT",
-        DAYS[days.rem_euclid(7) as usize],
-        MONTHS[(m - 1) as usize],
-        rem / 3600,
-        rem % 3600 / 60,
-        rem % 60
-    )
-}
-
-fn capital(s: &str) -> String {
-    let mut c = s.chars();
-    c.next().map_or_else(String::new, |f| f.to_ascii_uppercase().to_string() + c.as_str())
-}
-
-/// A `Set-Cookie` value, as `ctx.cookies.set` writes it on the TypeScript runtime; `None` (with a message on
-/// stderr) for a cookie browsers would refuse.
-pub fn cookie_line(name: &str, value: &str, options: &crate::js::Value) -> Option<String> {
-    use crate::js::Value;
-    let opt = |k: &str| match options.get(k) {
-        Value::Undefined | Value::Null => None,
-        v => Some(v),
-    };
-    let flag = |k: &str, default: bool| opt(k).map_or(default, |v| v.truthy());
-    let same_site = opt("sameSite").map_or_else(|| "lax".to_string(), |v| v.to_js_string());
-    let secure = flag("secure", true);
-    let path = opt("path").map_or_else(|| "/".to_string(), |v| v.to_js_string());
-    let domain = opt("domain").map(|v| v.to_js_string()).filter(|domain| !domain.is_empty());
-    let refuse = |why: &str| {
-        eprintln!("[fyrqo] cookie {name}: {why}");
-        None
-    };
-    if !crate::http_rules::is_cookie_name(name) {
-        return refuse("invalid name");
-    }
-    if same_site == "none" && !secure {
-        return refuse("SameSite=None needs Secure");
-    }
-    if name.starts_with("__Host-") && (!secure || domain.is_some() || path != "/") {
-        return refuse("a __Host- cookie needs Secure, Path=/ and no Domain");
-    }
-    if name.starts_with("__Secure-") && !secure {
-        return refuse("a __Secure- cookie needs Secure");
-    }
-    let mut out = format!("{name}={}", crate::router::encode_uri_component(value));
-    if let Some(v) = opt("maxAge") {
-        out += &format!("; Max-Age={}", v.to_number().floor() as i64);
-    }
-    if let Some(v) = opt("expires") {
-        out += &format!("; Expires={}", http_date(v.to_number()));
-    }
-    if let Some(d) = &domain {
-        out += &format!("; Domain={d}");
-    }
-    out += &format!("; Path={path}");
-    if secure {
-        out += "; Secure";
-    }
-    if flag("httpOnly", true) {
-        out += "; HttpOnly";
-    }
-    out += &format!("; SameSite={}", capital(&same_site));
-    if flag("partitioned", false) {
-        out += "; Partitioned";
-    }
-    if let Some(p) = opt("priority") {
-        out += &format!("; Priority={}", capital(&p.to_js_string()));
-    }
-    if crate::response::header_value(&out).is_none() {
-        return refuse("its path, its domain or another option has a character that no header can hold");
-    }
-    Some(out)
-}
-
 #[cfg(all(test, feature = "sessions"))]
 mod tests {
     use super::*;
@@ -738,6 +685,7 @@ mod tests {
             idle: 40,
             secrets: vec!["k".repeat(32)],
             stored: false,
+            dev: false,
         };
         let sealed = seal(r#"{"i":"x","d":{"a":1},"c":1000,"a":1000}"#, &cfg.secrets, "sid").expect("random");
         let live = State::load(Some(&sealed), &cfg, 1010);
@@ -764,6 +712,41 @@ mod tests {
         assert_eq!(fresh.commit(&cfg, 1000).cookie, None);
         fresh.regenerate(1000);
         assert_eq!(fresh.auth_age(1005), Some(5));
+    }
+
+    #[test]
+    fn a_session_that_no_cookie_can_hold_is_an_error_that_says_what_is_in_it() {
+        let cfg = |dev| SessionConfig {
+            cookie: "sid".into(),
+            max_age: 86_400,
+            idle: 1800,
+            secrets: vec!["k".repeat(32)],
+            stored: false,
+            dev,
+        };
+        let save = |length: usize| {
+            let state = Mutex::new(State::fresh(1_000_000_000, false));
+            state.lock().unwrap().set("userId", "u1".into());
+            state.lock().unwrap().set("about", "x".repeat(length).into());
+            futures_executor::block_on(save(&state, &cfg(false), None, 1_000_000_000))
+        };
+        // 4,096 bytes of name and value: `sid`, `v1.` and 12 + 16 bytes more than the JSON, as base64.
+        let room = (4096 - "sid".len() - "v1.".len()) * 3 / 4 - 12 - 16;
+        let rest = r#"{"i":"","d":{"userId":"u1","about":""},"c":1000000000,"a":1000000000}"#.len() + 22;
+        assert!(save(room - rest).unwrap().is_some_and(|line| line.starts_with("sid=v1.")));
+        let message = save(room - rest + 1).unwrap_err().to_string();
+        let about = room - rest + 3;
+        assert!(
+            message.contains(&format!(
+                "a cookie of 4097 bytes, and browsers take 4096 at most. Its largest values: `about` ({about} bytes), \
+                 `userId` (4 bytes)"
+            )),
+            "{message}"
+        );
+        // In development the log says it before that, once, and the cookie is sent.
+        let data = SessionData::from_iter([("about".to_string(), "x".into())]);
+        let line = format!("sid={}; Path=/", "v".repeat(3000));
+        assert_eq!([false, true, true].map(|dev| too_large(&line, &data, dev)), [None, None, None]);
     }
 
     #[test]

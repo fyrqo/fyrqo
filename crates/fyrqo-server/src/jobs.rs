@@ -1,6 +1,6 @@
 //! Jobs in the native server (RFC 0023): the runner starts once `init` has run, unless this server is HTTP only
-//! (`--jobs off`), and stops when the server drains (running jobs get the shutdown timeout, then go back to the
-//! queue). `--jobs only` runs the jobs and schedules with no HTTP. The same as `@fyrqo/serve`.
+//! (`--jobs off`), and stops when the server drains (running jobs get nearly all of the shutdown timeout, then go back
+//! to the queue). `--jobs only` runs the jobs and schedules with no HTTP. The same as `@fyrqo/serve`.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

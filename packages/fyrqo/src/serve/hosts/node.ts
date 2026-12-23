@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import { type IncomingHttpHeaders, type OutgoingHttpHeaders, STATUS_CODES } from 'node:http'
+import { constants } from 'node:http2'
 import type { Server as NetServer, Socket } from 'node:net'
 import type { Duplex, Readable, Writable } from 'node:stream'
 import { getHeapSnapshot } from 'node:v8'
@@ -12,6 +13,7 @@ import {
 import { logError } from '#config/log'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { endSocket } from '../end-socket.ts'
+import { watchBody } from '../failures.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, certificateNames } from '../listen.ts'
 import { keepLogging } from '../log.ts'
@@ -19,7 +21,9 @@ import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
 import { type Connection, type FyrqoServer, serverWith } from '../server.ts'
 import {
+  Answers,
   drainAndClose,
+  isEventStream,
   onSignals,
   type Running,
   shutdownTimeout,
@@ -28,6 +32,7 @@ import {
 import { type TlsMaterial, tlsNotes, watchCertificate } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
+import { cpuClocks } from './allowance.ts'
 import { loadTls } from './certs.ts'
 import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
@@ -73,19 +78,34 @@ export type NodeRequest = Readable & {
     | undefined
 }
 
+/** What an answer goes out on: the connection, or an HTTP/2 stream. Its timer starts again with what goes out. */
+interface Line {
+  setTimeout(ms: number, late?: () => void): unknown
+  off(event: 'timeout', late: () => void): unknown
+}
+
 /** Its response: the methods both `node:http` and `node:http2` have. */
 export type NodeResponse = Writable & {
   readonly headersSent: boolean
+  /** HTTP/1.1: the connection, until the answer is out. */
+  readonly socket?: Line | null
   /** HTTP/2: what the answer is written to. */
-  stream?: {
+  stream?: Line & {
     readonly closed: boolean
     readonly destroyed: boolean
+    close(code: number): void
     respond(headers: OutgoingHttpHeaders, options: { endStream: boolean }): void
   }
   addTrailers?(headers: OutgoingHttpHeaders): void
   setHeader(name: string, value: string): unknown
   writeHead(status: number, message: string | undefined, headers: OutgoingHttpHeaders): unknown
 }
+
+/**
+ * Bytes that go into an HTTP/2 stream at once. Node counts what waits there against the 10 MB of its connection, and
+ * refuses every other request of a connection that is over them.
+ */
+const HTTP2_PIECE = 64 * 1024
 
 /** Headers that only HTTP/1.1 has; on an HTTP/2 stream Node refuses them. */
 const HTTP1_ONLY = new Set([
@@ -158,11 +178,41 @@ function headersOf(req: NodeRequest): Headers {
   return headers
 }
 
-/** Writes a WinterTC `Response` to Node, streaming with backpressure; stops if the client leaves. */
+/** Whether nothing goes out any more. Over HTTP/2 only the stream tells. */
+const over = (res: NodeResponse): boolean => (res.stream ?? res).destroyed
+
+/**
+ * Waits until the client has taken what was written. One that takes nothing for `limit` milliseconds (0: no limit)
+ * loses its connection, over HTTP/2 the stream. Node counts from the last byte that went out, also within one piece.
+ */
+function taken(res: NodeResponse, limit: number): Promise<void> {
+  return new Promise((resolve) => {
+    // `close` may have fired already: waiting for it then would hold the body forever.
+    if (over(res)) return resolve()
+    const line = res.stream ?? res.socket
+    const stuck = (): void => {
+      if (res.stream) res.stream.close(constants.NGHTTP2_CANCEL)
+      else res.destroy()
+    }
+    const proceed = (): void => {
+      res.off('drain', proceed)
+      res.off('close', proceed)
+      line?.off('timeout', stuck)
+      // The timer of an HTTP/2 stream is also that of its request's body. After the answer Node times the connection.
+      if (!res.stream && !res.writableFinished) line?.setTimeout(0)
+      resolve()
+    }
+    res.once('drain', proceed).once('close', proceed)
+    if (limit > 0) line?.setTimeout(limit, stuck)
+  })
+}
+
+/** Writes a WinterTC `Response` to Node, streaming with backpressure; stops if the client leaves or stops reading. */
 export async function writeResponse(
   response: Response,
   res: NodeResponse,
   head: boolean,
+  limit = REQUEST_TIMEOUT,
 ): Promise<void> {
   const { stream: http2 } = res
   const out: Record<string, string | string[]> = {}
@@ -210,23 +260,19 @@ export async function writeResponse(
   res.once('close', gone)
   try {
     for (;;) {
-      if (res.destroyed) break
+      if (over(res)) break
       const { done, value } = await reader.read()
-      if (done || res.destroyed) break
-      if (!res.write(value))
-        await new Promise<void>((resolve) => {
-          // `close` may have fired already: waiting for it then would hold the body forever.
-          if (res.destroyed) return resolve()
-          const proceed = () => {
-            res.off('drain', proceed)
-            res.off('close', proceed)
-            resolve()
-          }
-          res.once('drain', proceed).once('close', proceed)
-        })
+      if (done || over(res)) break
+      const piece = http2 ? HTTP2_PIECE : value.length
+      for (let at = 0; at < value.length && !over(res); at += piece)
+        if (!res.write(value.subarray(at, at + piece))) await taken(res, limit)
     }
-    if (res.destroyed) await reader.cancel()
-    else res.end()
+    if (over(res)) await reader.cancel()
+    else {
+      res.end()
+      // Its last bytes, too few for `write` to say so.
+      if (res.writableLength > 0) void taken(res, limit)
+    }
   } catch (e) {
     res.destroy(e as Error)
   } finally {
@@ -241,6 +287,8 @@ const plainConnection: ConnectionOf = (req) => ({ remoteAddress: req.socket.remo
 export function nodeListener(
   server: FyrqoServer,
   connection: ConnectionOf = plainConnection,
+  answers = new Answers(),
+  limit?: number,
 ): (req: NodeRequest, res: NodeResponse) => void {
   return (req, res) => {
     // The connection has ended with an earlier answer. On HTTP/2 this would be the stream, which Node itself ends for a
@@ -249,6 +297,7 @@ export function nodeListener(
     void (async () => {
       let body: RequestBody | undefined
       let status = 500
+      const sent = answers.begin()
       try {
         if (req.method === 'TRACE' || req.method === 'TRACK' || req.method === 'CONNECT') {
           res.writeHead(405, undefined, { 'content-length': '0' })
@@ -268,14 +317,16 @@ export function nodeListener(
           facts instanceof Promise ? await facts : facts,
         )
         status = response.status
+        if (isEventStream(response)) sent()
         if (body?.tooLong()) res.setHeader('connection', 'close')
-        await writeResponse(response, res, req.method === 'HEAD')
+        await writeResponse(response, res, req.method === 'HEAD', limit)
       } catch (e) {
         logError(null, 'a request failed', e)
         if (!res.headersSent)
           res.writeHead(500, undefined, { 'content-type': 'text/plain; charset=utf-8' })
         res.end('Internal Server Error')
       }
+      sent()
       body?.answered(status)
     })()
   }
@@ -417,9 +468,10 @@ async function openAll(
   server: FyrqoServer,
   opts: Deployed,
   tls: TlsMaterial | undefined,
+  answers: Answers,
 ): Promise<{ fronts: Front[]; bound: string[]; port: number }> {
   const connection = connectionOf(tls)
-  const listener = nodeListener(server, connection)
+  const listener = nodeListener(server, connection, answers, opts.limits?.requestTimeout)
   const upgrade = nodeUpgradeListener(
     server,
     opts.limits?.bodyBytes ?? REALTIME_MAX_MESSAGE_BYTES,
@@ -493,15 +545,17 @@ export async function serveNode(
     await ready
     return running
   }
-  await joinOthers(app)
+  const others = await joinOthers(app)
   const server = serverWith(app, opts, {
     host: 'node',
     memory: nodeMemory,
+    watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
-    cpu: role.cpu,
-    cores: role.cores,
+    cpu: cpuClocks(opts, role.cores),
+    worker: others,
   })
-  const { fronts, bound, port } = await openAll(server, opts, tls)
+  const answers = new Answers()
+  const { fronts, bound, port } = await openAll(server, opts, tls, answers)
   const admin = opts.admin
     ? await adminFront(server, opts.admin, opts.host, adminListener)
     : undefined
@@ -550,9 +604,10 @@ export async function serveNode(
           for (const f of fronts) destroyFront(f)
           admin?.closeAllConnections()
         },
+        () => answers.count,
       ),
   }
-  removeSignals = onSignals(opts, running.stop)
+  removeSignals = onSignals(opts, running.stop, { server })
   listening()
   return running
 }

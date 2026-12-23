@@ -49,6 +49,31 @@ describe('requests that change one session at the same time', () => {
     expect(await stored()).toEqual({ cart: ['pen', 'ink'], theme: 'light', a: 1, c: 3 })
   })
 
+  test('a store that gives its own objects learns of a change when it is written, not before', async () => {
+    const kept = new Map<string, Record<string, unknown>>()
+    const { load, stored } = await visitor(
+      { cart: ['pen'] },
+      {
+        get: async (id) => kept.get(id) ?? null,
+        set: async (id, data) => void kept.set(id, data),
+        delete: async (id) => void kept.delete(id),
+      },
+    )
+    const [signsIn, fails] = [await load(), await load()]
+    await signsIn.session.regenerate()
+    for (const { session } of [signsIn, fails]) {
+      session.set('user', 'Ada')
+      const cart = session.get('cart')
+      if (Array.isArray(cart)) cart.push('ink')
+    }
+    expect(await stored()).toEqual({ cart: ['pen'] })
+    const cookie = sidOf(await signsIn.commit())
+    expect([await stored(cookie), await stored()]).toEqual([
+      { cart: ['pen', 'ink'], user: 'Ada' },
+      null,
+    ])
+  })
+
   test('a key that one of them deletes stays deleted, though another has set it meanwhile', async () => {
     const { load, stored } = await visitor({ user: 'Ada' })
     const [adds, empties] = [await load(), await load()]

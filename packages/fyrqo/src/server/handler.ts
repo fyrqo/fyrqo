@@ -8,10 +8,10 @@ import {
   TRAILING_SLASH,
 } from '#config/defaults'
 import { wantsNonce } from '#config/headers'
-import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
-import { logError } from '#config/log'
+import { BROKEN_ANSWER, logError } from '#config/log'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
+import { closeChannels } from '#realtime/server'
 import {
   type Cookies,
   contextStores,
@@ -24,7 +24,7 @@ import {
   withPluginValues,
 } from '#router'
 import { unlessError } from '#router/answers'
-import { bindCodecs, bindErrors, buffered } from '#router/codecs'
+import { bindCodecs, bindErrors, bodies, buffered } from '#router/codecs'
 import { folderParams } from '#router/match'
 import { verifyHookLists } from '#router/rules'
 import type * as Spec from '#spec'
@@ -44,11 +44,12 @@ import { answerElsewhere } from './elsewhere.ts'
 import { etagCode } from './etag.ts'
 import { type I18nRuntime, pageFile, requestLocale } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
+import { askedOf, inRequest } from './in-request.ts'
 import { appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
 import { fromThrown, renderPage } from './pages.ts'
-import { field, platformEnv, platformTls } from './platform.ts'
+import { field, platformEnv, platformTls, watchBody } from './platform.ts'
 import { rateLimitCode } from './rate-limit.ts'
 import {
   clientAddress,
@@ -74,7 +75,6 @@ import {
   redirect,
   refusal,
   varyOn,
-  withCookie,
   withHeaderRules,
   withHeaders,
 } from './responses.ts'
@@ -94,9 +94,8 @@ import {
 } from './route-handler.ts'
 import { type Found, routeFinder } from './routing.ts'
 import { jsonInput, limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
-import { runInRequest } from './runtime.ts'
 import { securityCode } from './security.ts'
-import { type LoadedSession, noSession, sessionsCode } from './session.ts'
+import { noSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
 import { joinWorkers } from './workers.ts'
@@ -168,7 +167,13 @@ export function createAppHandler(app: App): Handler {
   /** The latest platform `env` (Workers bindings are the same object for every request). */
   let bindings: Record<string, unknown> | undefined
   // The app's own drivers (`drivers` in src/hooks.ts) are made on first use, once the host's bindings are known.
-  const data = createData(app.options?.data, () => bindings, app.hooks?.drivers)
+  const data = createData(
+    app.options?.data,
+    () => bindings,
+    app.hooks?.drivers,
+    undefined,
+    code.idempotency?.keys,
+  )
   // The broker between instances (`drivers.pubsub`), if the app has one: `sync` stores and channel rooms use it.
   const pubsub = createPubSub(app.hooks?.drivers, () => bindings)
   installStoreSync(pubsub)
@@ -212,7 +217,7 @@ export function createAppHandler(app: App): Handler {
     : undefined
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
-  const retry = code.idempotency?.(apiOptions, code.idempotencyTtl)
+  const retry = code.idempotency?.replays(apiOptions, code.idempotencyTtl)
   /** `app.trailingSlash`: where `/about/` and `/about` lead. */
   const slashes = app.options?.trailingSlash ?? TRAILING_SLASH
   /** `app.csrf`: refuse form posts from other sites (on unless `false`). */
@@ -362,48 +367,27 @@ export function createAppHandler(app: App): Handler {
       ? async (ctx: HookContext): Promise<Response> =>
           localized(await dispatch(ctx, headers, loc), ctx, loc)
       : (ctx: HookContext): Promise<Response> => dispatch(ctx, headers, loc)
-    const answer = hook
-      ? async (): Promise<Response> => {
-          try {
-            return unlessError(await hook({ ctx: base, resolve: run }))
-          } catch (e) {
-            return fromThrown(pages, e, unrouted(base), headers, null)
-          }
-        }
-      : (): Promise<Response> => run(base)
-    return inRequest(url, platform, loaded, waitFor, answer)
-  }
-
-  /**
-   * Runs a request's answer in its scope: one instance of each store for its hooks, guards, loaders, actions,
-   * endpoints and renders (made here, so a render's copy of the scope shares it), the session's part only when there
-   * is one. Waits for the deferred work past `app.deferMaxTasks`, then writes the session.
-   */
-  async function inRequest(
-    url: URL,
-    platform: unknown,
-    loaded: LoadedSession | undefined,
-    waitFor: readonly Promise<unknown>[],
-    answer: () => Promise<Response>,
-  ): Promise<Response> {
-    const data = new Map<unknown, unknown>()
-    data.set(URL_KEY, url)
-    data.set(STORES_KEY, new Map())
-    data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(platform, task))
-    const ends = loaded ? new Set<() => void>() : undefined
-    if (loaded) {
-      // The loaded session, not the session: a `session` store reads it, so that a request without one makes none.
-      data.set(SESSION_KEY, loaded)
-      data.set(END_KEY, ends)
-    }
-    const response = await runInRequest({ data }, answer)
-    if (waitFor.length > 0) await Promise.allSettled(waitFor)
-    if (!loaded || !ends) return response
-    // Before the session is written: `session`-scoped stores save into it.
-    for (const end of ends) end()
-    const committing = loaded.commit()
-    const cookie = committing instanceof Promise ? await committing : committing
-    return cookie ? withCookie(response, cookie) : response
+    const failed = (e: unknown, sent = headers): Promise<Response> =>
+      fromThrown(pages, e, unrouted(base), sent, null)
+    const answer =
+      loaded && 'failure' in loaded
+        ? (): Promise<Response> => failed(loaded.failure)
+        : hook
+          ? async (): Promise<Response> => {
+              try {
+                return unlessError(await hook({ ctx: base, resolve: run }))
+              } catch (e) {
+                return failed(e)
+              }
+            }
+          : (): Promise<Response> => run(base)
+    const at = { app, ctx: base, status: 200 }
+    const response = await inRequest(at, platform, loaded, waitFor, answer, failed)
+    at.status = response.status
+    // One that is whole already can't break, and a page tells of its own regions.
+    if (!bodies.has(response))
+      watchBody(platform, response, (e) => report(e, base, 'stream', at.status, BROKEN_ANSWER))
+    return response
   }
 
   /** Redirects to the page in this locale, and `Vary` for pages whose locale was detected. */
@@ -748,8 +732,15 @@ export function createAppHandler(app: App): Handler {
     return i18n && kind === 'page' ? pageFile(i18n, request, address, platform) : { path }
   }
   if (jobs) respond.jobs = jobs
+  const { channels } = app
+  if (channels) respond.closeChannels = () => closeChannels(channels)
   if (init) respond.init = (env) => init.run(env)
   if (app.workers) respond.workers = app.workers
+  respond.failed = (error, where, what) => {
+    const at = askedOf(app)
+    if (at) report(error, at.ctx, where, at.status, what)
+    return at !== undefined
+  }
   // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
   const life = app.lifecycle?.(respond, app, (env) => {
     // The app starts before the first request is handled: its stores may be bindings of this `env`.

@@ -1,9 +1,10 @@
 // `ctx.jobs` and one run of a job: payload checks, retries with backoff, dead letters and `handleError`'s report,
 // timeouts; the runner's polling and schedules; the hosts' calls (cron path, Cloudflare batches).
-import { describe, expect, spyOn, test } from 'bun:test'
+import { describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { memoryKv, sqlite } from '#data'
 import {
   createJobs,
+  databaseQueue,
   drain,
   enqueueTick,
   type Job,
@@ -18,6 +19,7 @@ import {
   type QueueMessage,
   resolveJob,
   runDue,
+  schedules,
   startRunner,
   tick,
 } from '#jobs'
@@ -186,17 +188,97 @@ describe('a run', () => {
 describe('schedules', () => {
   test('one run per tick across instances sharing a queue', async () => {
     const queue = memoryQueue()
-    const daily = { daily: job({ schedule: '0 2 * * *', run() {} }) }
-    const a = runtime(daily, { options: { driver: queue } }).rt
-    const b = runtime(daily, { options: { driver: queue } }).rt
+    const jobs = { daily: job({ schedule: '0 2 * * *', overlap: true, run() {} }) }
+    const a = runtime(jobs, { options: { driver: queue } }).rt
+    const b = runtime(jobs, { options: { driver: queue } }).rt
     const at = Date.parse('2026-03-01T02:00:20Z')
     expect(await tick(a, at)).toBe(1)
     expect(await tick(b, at)).toBe(0)
     expect(await tick(a, Date.parse('2026-03-01T02:01:00Z'))).toBe(0)
-    expect(await enqueueTick(b, 'daily', Date.parse('2026-03-02T02:00:00Z'), at)).toBe(true)
+    const [daily] = schedules(b)
+    if (!daily) throw new Error('no schedule')
+    expect(await enqueueTick(b, daily, Date.parse('2026-03-02T02:00:00Z'), at)).toBe(true)
     expect(
       await queue.claim('daily', 5, Date.parse('2026-03-03T00:00:00Z'), Infinity),
     ).toHaveLength(2)
+  })
+  test('a run that was due while no server was there is made up for, once', async () => {
+    const queue = databaseQueue(sqlite(':memory:'))
+    const now = spyOn(Date, 'now')
+    const said = spyOn(console, 'warn').mockImplementation(() => {})
+    let ran = 0
+    /** How many runs two servers make that start at `time`, with this queue and schedule. */
+    const started = async (
+      time: string,
+      driver = queue,
+      schedule = '0 2 * * *',
+      catchUp = true,
+    ) => {
+      now.mockReturnValue(Date.parse(time))
+      ran = 0
+      const nightly = job({ schedule, run: () => void ran++ })
+      const runners = [1, 2].map(() =>
+        startRunner(runtime({ nightly }, { options: { driver } }).rt, {
+          platform: {},
+          poll: 5,
+          catchUp,
+        }),
+      )
+      await Bun.sleep(30)
+      for (const runner of runners) await runner.stop(100)
+      return ran
+    }
+    try {
+      // The app is new: nobody has missed last night's run.
+      expect(await started('2026-03-01T01:00:00Z')).toBe(0)
+      expect(await started('2026-03-01T02:00:05Z')).toBe(1)
+      expect(said.mock.calls).toEqual([
+        ['[fyrqo] job nightly: no server ran it at 2026-03-01T02:00:00.000Z, so it runs now'],
+      ])
+      expect(await started('2026-03-01T02:00:30Z')).toBe(0)
+      // An outage of three days: the latest run, and only that.
+      expect(await started('2026-03-04T09:00:00Z')).toBe(1)
+      expect(await started('2026-03-04T23:00:00Z')).toBe(0)
+      // Another schedule is a new one, and a development server makes nothing up.
+      expect(await started('2026-03-06T09:00:00Z', queue, '0 8 * * 1')).toBe(0)
+      expect(await started('2026-03-12T09:00:00Z', queue, '0 8 * * 1', false)).toBe(0)
+      // The run of a week ago is still known, and the one of this week was missed.
+      expect(await started('2026-03-12T10:00:00Z', queue, '0 8 * * 1')).toBe(1)
+      expect(await started('2026-03-15T10:00:00Z', queue, '0 8 * * 1')).toBe(0)
+      // Nobody remembers what this process's memory does not have.
+      const memory = memoryQueue()
+      expect(await started('2026-03-01T01:00:00Z', memory)).toBe(0)
+      expect(await started('2026-03-01T02:00:05Z', memory)).toBe(0)
+    } finally {
+      now.mockRestore()
+      said.mockRestore()
+    }
+  })
+  test('a job slower than its schedule: one run waits or goes on at a time, unless the job wants them all', async () => {
+    const at = (minute: number) => Date.parse('2026-03-01T02:00:01Z') + minute * 60_000
+    for (const overlap of [undefined, false, true]) {
+      const queue = memoryQueue()
+      const sync = job({
+        schedule: '* * * * *',
+        ...(overlap === undefined ? {} : { overlap }),
+        run() {},
+      })
+      const { rt, events } = runtime({ sync }, { options: { driver: queue } })
+      const more = overlap ? 1 : 0
+      // It waits, runs, and waits for its second attempt.
+      expect(await tick(rt, at(0))).toBe(1)
+      expect(await tick(rt, at(1))).toBe(more)
+      const [run] = await queue.claim('sync', 1, at(1), at(9))
+      if (!run) throw new Error('nothing was queued')
+      expect(await tick(rt, at(2))).toBe(more)
+      await queue.fail(run, 'down', at(5), at(2))
+      expect(await tick(rt, at(3))).toBe(more)
+      await queue.complete(run.id)
+      expect(await tick(rt, at(4))).toBe(1)
+      expect(events.filter((e) => e.event === 'skipped')).toEqual(
+        overlap ? [] : Array(3).fill({ event: 'skipped', name: 'sync', id: run.id, attempt: 0 }),
+      )
+    }
   })
   test('runDue: the ticks since `since` (the latest once), then what is due, with how each run went', async () => {
     const sent: string[] = []
@@ -287,6 +369,23 @@ describe("a queue of the app's own that fails", () => {
     expect(ran).toEqual(['first', 'report'])
     expect(said).toEqual(['[fyrqo] jobs: the queue failed: Error: no topic "mail"'])
   })
+  test('to answer, for one job: the others run at once, and are looked for at each poll', async () => {
+    const queue = memoryQueue()
+    const looks: string[] = []
+    const own: JobQueue = {
+      ...queue,
+      claim: async (name, ...rest) => {
+        looks.push(name)
+        return name === 'mail' ? new Promise(() => {}) : queue.claim(name, ...rest)
+      },
+    }
+    const runner = startRunner(await started(own), { platform: {}, poll: 5 })
+    for (let i = 0; i < 100 && looks.length < 10; i++) await Bun.sleep(5)
+    // It waits for the open question as long as it is told to.
+    await runner.stop(20)
+    expect(ran).toEqual(['first', 'report'])
+    expect(looks.filter((name) => name === 'mail')).toHaveLength(1)
+  })
   test('behind a request too, and whoever waits hears of it', async () => {
     const rt = await started(broker().own)
     await expect(drain(rt, {})).rejects.toThrow('no topic "mail"')
@@ -316,6 +415,44 @@ describe("a queue of the app's own that fails", () => {
     expect(said).toEqual(['[fyrqo] jobs: the queue failed: AggregateError'])
     expect(locks).toBeGreaterThan(1)
     expect(locks).toBeLessThan(20)
+  })
+  test('for a tick, after its lock or before the job is stored: it is queued all the same, once', async () => {
+    const at = Date.parse('2026-03-01T01:59:59.990Z')
+    for (const lost of ['the answer to the lock', 'the job, and the lock stays']) {
+      const queue = memoryQueue()
+      let failures = 0
+      const fails = (): never => {
+        failures++
+        throw new Error('connection reset')
+      }
+      const own: JobQueue = {
+        ...queue,
+        lock: async (...input) => {
+          const got = await queue.lock(...input)
+          return lost === 'the answer to the lock' && failures === 0 ? fails() : got
+        },
+        push: async (job) => {
+          return lost !== 'the answer to the lock' && failures === 0 ? fails() : queue.push(job)
+        },
+        unlock: async (...input) =>
+          failures === 1 && lost.endsWith('stays') ? fails() : queue.unlock?.(...input),
+      }
+      let runs = 0
+      const daily = job({ schedule: '0 2 * * *', run: () => void runs++ })
+      const now = spyOn(Date, 'now').mockReturnValue(at)
+      try {
+        await heard(async () => {
+          const { rt } = runtime({ daily }, { options: { driver: own } })
+          const runner = startRunner(rt, { platform: {}, poll: 5 })
+          now.mockReturnValue(at + 60_000)
+          await Bun.sleep(60)
+          await runner.stop(100)
+        })
+      } finally {
+        now.mockRestore()
+      }
+      expect([lost, runs]).toEqual([lost, 1])
+    }
   })
   test("for one of the schedules at a host's cron: the others run, and the host hears of all that failed", async () => {
     ran.length = 0
@@ -350,16 +487,20 @@ describe("a queue of the app's own that fails", () => {
     )
     expect(ran).toEqual(['first', 'nightly'])
   })
-  test('at the end of a run: that is told, and nothing else ends by it', async () => {
+  test('at the end of a run, and for as long as the job is held: that is told, and nothing else ends by it', async () => {
+    let tries = 0
     const own: JobQueue = {
       ...memoryQueue(),
       complete: async () => {
+        // The second time each lease is over.
+        if (++tries > 3) setSystemTime(Date.now() + 100_000)
         throw new Error('gone')
       },
     }
     const said = await heard(async () => {
-      expect(await drain(await started(own), {})).toEqual([])
-    })
+      expect(await drain(await started(own), {}, 1)).toEqual([])
+    }).finally(() => setSystemTime())
+    expect(tries).toBe(6)
     expect(ran).toEqual(['first', 'mail', 'report'])
     expect(said).toEqual(ran.map((name) => `[fyrqo] job ${name}: the queue failed: Error: gone`))
   })
@@ -505,17 +646,20 @@ test('late scheduled ticks retry an interrupted enqueue exactly once', async () 
   expect(await tick(rt, time + 60000)).toBe(0)
 })
 
-test('expired leases count toward the declared run limit', async () => {
+test('expired leases count toward the declared run limit, and handleError hears of the last one', async () => {
   let calls = 0
-  const { rt } = runtime({
-    mail: job({
-      ...quick,
-      run() {
-        calls++
-      },
-    }),
+  const reports: { error: string; ctx: JobContext }[] = []
+  const mail = job({
+    ...quick,
+    run() {
+      calls++
+    },
   })
-  await rt.client({}).send('mail')
+  const { rt } = runtime(
+    { mail },
+    { report: (error, ctx) => void reports.push({ error: String(error), ctx }) },
+  )
+  await rt.client({}, 'req-1').send('mail')
   const now = Date.now() + 10
   for (let i = 0; i < 2; i++)
     expect(await rt.queue.claim('mail', 1, now + i, now + i + 1)).toHaveLength(1)
@@ -524,4 +668,10 @@ test('expired leases count toward the declared run limit', async () => {
   await rt.run(jobRecord, {})
   expect(calls).toBe(0)
   expect(await rt.queue.failed(10)).toHaveLength(1)
+  expect(reports).toHaveLength(1)
+  expect(reports[0]?.error).toContain('expired lease')
+  expect(reports[0]?.ctx).toMatchObject({
+    requestId: 'req-1',
+    job: { id: jobRecord.id, name: 'mail', attempts: 2 },
+  })
 })

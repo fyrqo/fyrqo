@@ -16,6 +16,7 @@ export const AREAS = {
     'defaults-assets': 'defaults/assets.ts',
     'defaults-hosts': 'defaults/hosts.ts',
     'defaults-i18n': 'defaults/i18n.ts',
+    'defaults-jobs': 'defaults/jobs.ts',
     'defaults-media': 'defaults/media.ts',
     'defaults-navigation': 'defaults/navigation.ts',
     'defaults-services': 'defaults/services.ts',
@@ -27,6 +28,8 @@ export const AREAS = {
     guards: 'guards.ts',
     headers: 'headers.ts',
     http: 'http.ts',
+    // Addresses as bytes and as text, for the servers and the rate limits.
+    ip: 'ip.ts',
     log: 'log.ts',
     packages: 'packages.ts',
     paths: 'paths.ts',

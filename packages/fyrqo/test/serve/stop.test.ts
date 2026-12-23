@@ -5,7 +5,7 @@ import { endProcesses, RUNTIMES, serveProcess, until } from './processes.ts'
 
 afterAll(endProcesses)
 
-/** A slow answer, a stream, an echoing WebSocket, and a line when `onStop` runs. */
+/** A slow answer, a stream, an event stream without an end, an echoing WebSocket, and a line when `onStop` runs. */
 const APP = `Object.assign(
   async (request, platform) => {
     const { pathname } = new URL(request.url)
@@ -14,16 +14,19 @@ const APP = `Object.assign(
       socket.addEventListener('message', (e) => socket.send('echo ' + e.data))
       return response
     }
-    if (pathname === '/stream') {
+    if (pathname === '/stream' || pathname === '/events') {
       let i = 0
       const body = new ReadableStream({
         async pull(c) {
           await sleep(100)
           c.enqueue(new TextEncoder().encode('line ' + i + '\\n'))
-          if (++i === 12) c.close()
+          if (++i !== 12 || pathname === '/events') return
+          console.log('the stream ended in ' + me)
+          c.close()
         },
       })
-      return new Response(body, { headers: { 'content-type': 'text/plain', 'x-accel-buffering': 'no' } })
+      const type = pathname === '/events' ? 'text/event-stream' : 'text/plain'
+      return new Response(body, { headers: { 'content-type': type, 'x-accel-buffering': 'no' } })
     }
     if (pathname === '/stop') {
       void globalThis.running.stop()
@@ -95,6 +98,25 @@ describe.if(process.platform === 'linux').each([...RUNTIMES])(
       for (const pid of workers) expect(server.log()).toContain(`onStop ran in ${pid}`)
     }, 30_000)
 
+    test('onStop waits for an answer that is still made, not for an event stream', async () => {
+      const server = await serveProcess(runtime, APP, { workers: 1, shutdown: { timeout: 3000 } })
+      const [pid] = await server.pids(1)
+      const stream = answer(`${server.url}/stream`)
+      const events = fetch(`${server.url}/events`).then((r) => r.text().catch(() => 'cut'))
+      await Bun.sleep(300)
+      const asked = performance.now()
+      server.signalAll('SIGTERM')
+      expect(await until(() => server.log().includes('onStop ran'), 2500)).toBe(true)
+      expect(performance.now() - asked).toBeLessThan(1900)
+      expect(server.log().match(/the stream ended in .+|onStop ran in .+/g)).toEqual([
+        `the stream ended in ${pid}`,
+        `onStop ran in ${pid}`,
+      ])
+      expect(await stream).toBe(lines)
+      expect(await server.exited).toBe(0)
+      expect(await events).toBe('cut')
+    }, 30_000)
+
     test('at a terminal, only a second Ctrl+C ends it at once, and all its processes', async () => {
       const server = await serveProcess(runtime, APP, { workers: 2 }, { terminal: true })
       const workers = await server.pids(2)
@@ -142,6 +164,66 @@ describe.if(process.platform === 'linux').each([...RUNTIMES])(
     }, 30_000)
   },
 )
+
+/** A channel whose `leave` writes to a store that takes its time, one that answers late, and `onStop`. */
+const CHANNEL = `await (async () => {
+  const { createHandler } = await import(${JSON.stringify(join(import.meta.dir, '../../src/server/handler.ts'))})
+  const { serverLifecycle } = await import(${JSON.stringify(join(import.meta.dir, '../../src/server/plugins.ts'))})
+  return createHandler({
+    manifest: { islands: {}, loader: '' },
+    routes: [],
+    hooks: { onStop: () => console.log('onStop ran') },
+    lifecycle: serverLifecycle,
+    channels: {
+      chat: {
+        async save(conn, text) {
+          await sleep(200)
+          console.log('saved ' + text)
+        },
+        async leave() {
+          await sleep(100)
+          console.log('left')
+        },
+      },
+    },
+  })
+})()`
+
+describe.each([...RUNTIMES])('a server on %s with open channels', (runtime) => {
+  test('ends them when it stops, each with its leave, long before the timeout', async () => {
+    const server = await serveProcess(runtime, CHANNEL, { workers: 1 })
+    expect((await server.pids(1)).size).toBe(1)
+    const channel = `${server.url}/_fyrqo/ch/chat`
+    const sockets = await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        const socket = new WebSocket(channel)
+        const ended = new Promise<number>((resolve) => {
+          socket.onclose = (e) => resolve(e.code)
+        })
+        await new Promise((resolve) => {
+          socket.onmessage = resolve
+        })
+        return { socket, ended }
+      }),
+    )
+    const streams = await Promise.all(Array.from({ length: 3 }, () => fetch(channel)))
+    sockets[0]?.socket.send(JSON.stringify({ t: 'emit', e: 'save', d: 'a note' }))
+    await Bun.sleep(50)
+    const asked = performance.now()
+    server.signalAll('SIGTERM')
+    for (const { ended } of sockets) expect(await ended).toBe(1001)
+    for (const stream of streams) expect(await stream.text()).toStartWith('data: {"t":"hello"')
+    expect(await server.exited).toBe(0)
+    expect(performance.now() - asked).toBeLessThan(3000)
+    const said = server.log().match(/^(left|saved a note|onStop ran)$/gm) ?? []
+    expect([...said].sort()).toEqual([
+      ...Array.from({ length: 6 }, () => 'left'),
+      'onStop ran',
+      'saved a note',
+    ])
+    expect(said.at(-1)).toBe('onStop ran')
+  }, 30_000)
+})
 
 /** A script of 9.8 MB. Node takes ten seconds and more for its copy at the best quality. */
 const LARGE = `await (async () => {

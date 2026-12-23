@@ -103,6 +103,7 @@
       "#config/defaults-assets": ["./packages/fyrqo/src/config/defaults/assets.ts"],
       "#config/defaults-hosts": ["./packages/fyrqo/src/config/defaults/hosts.ts"],
       "#config/defaults-i18n": ["./packages/fyrqo/src/config/defaults/i18n.ts"],
+      "#config/defaults-jobs": ["./packages/fyrqo/src/config/defaults/jobs.ts"],
       "#config/defaults-media": ["./packages/fyrqo/src/config/defaults/media.ts"],
       "#config/defaults-navigation": ["./packages/fyrqo/src/config/defaults/navigation.ts"],
       "#config/defaults-services": ["./packages/fyrqo/src/config/defaults/services.ts"],

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { channelFiles } from '../../src/cli/build.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import { jobFiles } from '../../src/cli/jobs-build.ts'
-import { perProcessState, workersKvNote } from '../../src/cli/worker-state.ts'
+import { perProcessState, trustProxyNote, workersKvNote } from '../../src/cli/worker-state.ts'
 import { perProcessWarning } from '../../src/serve/workers.ts'
 import { projects } from './fixtures/app.ts'
 
@@ -144,6 +144,20 @@ export const GET = ({ db, kv }) => new Response()`,
   expect(orders).toContain('`store: ctx.kv` in `verifyWebhook()`')
   // One setting that shares several is named once.
   expect(orders.split("driver: 'sqlite'")).toHaveLength(2)
+})
+
+test('rate limits by an address that a visitor can write are told of, with where to read more', async () => {
+  const limited = { 'routes/login/+server.ts': `export const rateLimit = { limit: 5 }\n${POST}` }
+  const note = async (trustProxy: boolean | number, files: Record<string, string>) =>
+    trustProxyNote(await app({ server: { trustProxy } }, files))
+  const said = await note(true, limited)
+  expect(said).toContain('Set the number of proxies')
+  const [, page, heading] = /docs\/([\w-]+)#([\w-]+)$/.exec(said ?? '') ?? []
+  const guide = readFileSync(join(import.meta.dir, `../../../../docs/guide/${page}.md`), 'utf8')
+  expect(guide.toLowerCase()).toContain(`\n### ${heading?.replaceAll('-', ' ')}\n`)
+  expect(await note(true, {})).toBeUndefined()
+  expect(await note(1, limited)).toBeUndefined()
+  expect(await note(false, limited)).toBeUndefined()
 })
 
 describe('what Workers KV cannot tell exactly', () => {

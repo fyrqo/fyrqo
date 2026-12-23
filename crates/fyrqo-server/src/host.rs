@@ -3,7 +3,7 @@
 use crate::args::{parse_args, with_deploy_args};
 use crate::options::ServeOptions;
 use crate::server::{Conn, Fetch, Server};
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use fyrqo::Body;
 use fyrqo::defaults as d;
 use hyper::body::Incoming;
@@ -231,11 +231,29 @@ fn jobs_only(
         let _interrupts = stop_or_signal(&mut stop_rx, &signals).await;
         let deadline = tokio::time::Instant::now() + shutdown_timeout;
         srv.drain();
-        jobs.stop(shutdown_timeout).await;
-        let _ = tokio::time::timeout_at(deadline, srv.idle()).await;
-        stop_app(&srv, deadline).await;
+        wind_down(&srv, &jobs, shutdown_timeout, deadline).await;
     });
     Running { addr: SocketAddr::from(([0, 0, 0, 0], 0)), addresses: Vec::new(), admin: None, server, stop, done }
+}
+
+/// Ends the channels, waits for in-flight requests, `waitUntil` tasks and jobs, then runs `onStop` (RFC 0031 §5). What works for too long
+/// leaves the last steps `SHUTDOWN_RESERVE` of `timeout`.
+async fn wind_down(srv: &Server, jobs: &crate::jobs::Jobs, timeout: Duration, deadline: tokio::time::Instant) {
+    let grace = timeout - Duration::from_millis(d::SHUTDOWN_RESERVE).min(timeout / 2);
+    let jobs = jobs.stop(grace).shared();
+    let _ = tokio::time::timeout(grace, async {
+        tokio::join!(jobs.clone(), srv.close_channels(), srv.idle());
+        // Once more, for a connection whose request was at work when the stop began.
+        srv.close_channels().await;
+        // `leave`, and a job that failed for good (`handleError`), may have handed over work of their own.
+        srv.idle().await;
+    })
+    .await;
+    // Jobs that were cut off go back to the queue before `onStop`, which may close their database. A queue that is away
+    // leaves it half of the time.
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let _ = tokio::time::timeout(left / 2, jobs).await;
+    stop_app(srv, deadline).await;
 }
 
 /// The app's `onStop` (RFC 0031 §5), then the last of the telemetry, both by `deadline`: a collector that is away never
@@ -448,15 +466,8 @@ async fn accept_loop(
     let limits = shared.limits;
     let deadline = tokio::time::Instant::now() + limits.shutdown_timeout;
     srv.drain();
-    // In-flight requests, `waitUntil` tasks and jobs first; then `onStop` (RFC 0031 §5), before the connections still
-    // open (keep-alive, WebSocket, a stream) close; all within the shutdown timeout.
-    let idle = tokio::time::timeout_at(deadline, async {
-        tokio::join!(jobs.stop(limits.shutdown_timeout), srv.idle());
-        // A job that failed for good may have handed over work of its own (`handleError`).
-        srv.idle().await;
-    })
-    .await;
-    stop_app(srv, deadline).await;
+    // Before the connections still open (keep-alive, WebSocket, a stream) close; all within the shutdown timeout.
+    wind_down(srv, &jobs, limits.shutdown_timeout, deadline).await;
     let tcp = async {
         if let Ok(g) = Arc::try_unwrap(graceful) {
             g.shutdown().await;
@@ -465,10 +476,11 @@ async fn accept_loop(
     // A response can still have a streaming body after the handler has returned. Keep both
     // transports alive until they drain. Dropping the QUIC task set cancels any stragglers.
     let finished = tokio::time::timeout_at(deadline, async {
-        tokio::join!(tcp, async { while quic.join_next().await.is_some() {} });
+        srv.sockets.close();
+        tokio::join!(tcp, srv.sockets.wait(), async { while quic.join_next().await.is_some() {} });
     })
     .await;
-    if idle.is_err() || finished.is_err() {
+    if finished.is_err() {
         eprintln!("[fyrqo] shutdown timeout: dropping open connections");
     }
 }
@@ -502,12 +514,13 @@ async fn accept_on(
 /// One connection: its PROXY header (with `proxyProtocol`), the TLS handshake (bounded by the headers timeout),
 /// then HTTP/1.1 or HTTP/2 until it closes.
 async fn connection(
-    mut stream: Box<dyn crate::listeners::Io>,
+    stream: Box<dyn crate::listeners::Io>,
     peer: Option<SocketAddr>,
     endpoint: Arc<Endpoint>,
     shared: Arc<Shared>,
     watcher: hyper_util::server::graceful::Watcher,
 ) {
+    let mut stream = crate::listeners::Taken::new(stream, shared.limits.request_timeout);
     let mut conn = Conn { remote: peer.map(|p| p.ip().to_string()), peer: None, admin: endpoint.admin };
     // The admin listener is for the cluster's own probes and scrapers, not behind the load balancer.
     if shared.proxied && !endpoint.admin {
@@ -576,7 +589,7 @@ fn service(
             if let Some(Some(alt)) = &secure {
                 response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
             }
-            Ok::<_, Infallible>(crate::ws::finish_upgrade(response, key, on_upgrade))
+            Ok::<_, Infallible>(crate::ws::finish_upgrade(response, key, on_upgrade, &srv.sockets))
         }
     })
 }

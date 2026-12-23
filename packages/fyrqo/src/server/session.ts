@@ -13,7 +13,9 @@
 
 import { readEnv } from '#config'
 import {
+  COOKIE_MAX_BYTES,
   SESSION_COOKIE,
+  SESSION_COOKIE_FULL,
   SESSION_IDLE,
   SESSION_KV_PREFIX,
   SESSION_MAX_AGE,
@@ -171,6 +173,7 @@ export interface SessionConfig {
   idle: number
   secretEnv: string
   store: 'cookie' | 'kv' | SessionStore
+  dev?: boolean
 }
 
 /**
@@ -191,6 +194,7 @@ export function sessionConfig(options: SessionSettings, dev: boolean): SessionCo
     idle: options.idle ?? SESSION_IDLE,
     secretEnv: options.secretEnv ?? SESSION_SECRET_ENV,
     store,
+    ...(dev ? { dev } : {}),
   }
 }
 
@@ -324,6 +328,11 @@ export const noSession: Session = unavailableSession(
   '[fyrqo] ctx.session needs the sessions plugin in fyrqo.config.ts: `plugins: [sessions()]`',
 )
 
+/** `ctx.session` of a request whose session could not be read, for its error page. */
+const unreadSession: Session = unavailableSession(
+  '[fyrqo] ctx.session: the session store failed, so this request has no session',
+)
+
 /** `ctx.session` in the render `revalidate` keeps for everybody. */
 export const nobodysSession: Session = unavailableSession(
   '[fyrqo] ctx.session: a route with `revalidate` is rendered for everybody, so it has no session (read it in an island, or remove `revalidate`)',
@@ -346,7 +355,10 @@ export function requestSession(
   // Without keys nothing is read: not the cookies, and no promise to wait for.
   if (typeof secrets === 'string') return unavailable(secrets)
   const raw = cookie(config.cookie)
-  if (raw) return opened(raw, config, secrets, onEvent, store)
+  if (raw)
+    return opened(raw, config, secrets, onEvent, store).catch(
+      (failure): LoadedSession => ({ session: unreadSession, commit: () => null, failure }),
+    )
   // A visitor without a session: one is made if the request reads it, else nothing is.
   return new Unopened(() => sessionOf(null, undefined, config, secrets, onEvent, store))
 }
@@ -385,6 +397,8 @@ export interface LoadedSession {
   readonly session: Session
   /** The `Set-Cookie` value to send, if the session changed or must be kept alive; `null` otherwise. */
   commit(): string | null | Promise<string | null>
+  /** What the store threw when the session was read: the request fails with it. */
+  readonly failure?: unknown
 }
 
 /**
@@ -437,6 +451,26 @@ async function openPayload(
   return isRecord(data) ? { ...payload, d: data } : null
 }
 
+let toldFull = false
+
+/**
+ * A browser drops a cookie that is too large without a word, and keeps the one before. So the request fails that would
+ * send it: its answer must not say that something was saved. In development the log says it before that, once.
+ */
+function checkSize(size: number, data: SessionValues, dev: boolean | undefined): void {
+  const tooLarge = size > COOKIE_MAX_BYTES
+  if (!tooLarge && !(dev && size >= SESSION_COOKIE_FULL && !toldFull)) return
+  const largest = Object.entries(data)
+    .map(([key, value]) => ({ key, bytes: enc.encode(JSON.stringify(value)).length }))
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, 3)
+    .map(({ key, bytes }) => `\`${key}\` (${bytes} bytes)`)
+  const message = `[fyrqo] ctx.session: the session makes a cookie of ${size} bytes, and browsers take ${COOKIE_MAX_BYTES} at most. Its largest values: ${largest.join(', ')}. Keep its data on the server with \`sessions({ store: 'kv' })\`, or keep less in it.`
+  if (tooLarge) throw new Error(message)
+  toldFull = true
+  console.warn(message)
+}
+
 /** The session over `payload` (a new one when `null`), and what it writes to the response. */
 function sessionOf(
   payload: Payload | null,
@@ -452,6 +486,8 @@ function sessionOf(
     store && payload
       ? { id: payload.i, read: JSON.stringify(payload.d), signedIn: payload.r !== undefined }
       : undefined
+  // A store may give the object it keeps. This request changes one of its own, and the store learns of it at the end.
+  if (original && payload) payload.d = JSON.parse(original.read)
   /** The keys this request set or deleted. */
   const touched = new Set<string>()
   /** `destroy` ended the session the request came with: one that is written after all has nothing of it. */
@@ -517,11 +553,9 @@ function sessionOf(
       await guarded('set', () => store.set(idOf(), state.d, { ttl }))
       sealed = { ...state, d: {}, s: 1 }
     }
-    return serializeCookie(
-      config.cookie,
-      await sealSession(sealed, secrets[0] ?? '', config.cookie),
-      { ...options, maxAge: left },
-    )
+    const value = await sealSession(sealed, secrets[0] ?? '', config.cookie)
+    if (!store) checkSize(config.cookie.length + value.length, state.d, config.dev)
+    return serializeCookie(config.cookie, value, { ...options, maxAge: left })
   }
   // Kept alive: written again once a quarter of the idle time has passed, so busy sessions don't time out.
   const stale = () => now() - state.a >= Math.floor(config.idle / 4)

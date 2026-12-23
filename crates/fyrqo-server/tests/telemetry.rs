@@ -152,6 +152,49 @@ async fn the_opentelemetry_variables_win_and_an_unsampled_trace_is_not_sent() {
     assert!(sent[0].1.contains(r#""stringValue":"from-env""#));
 }
 
+/// What names the process in everything that a server with these variables sends (`name=value` each).
+async fn named(env: serde_json::Value) -> Vec<String> {
+    let (endpoint, sent) = collector().await;
+    let options = serde_json::json!({ "telemetry": { "endpoint": endpoint, "serviceName": "shop" }, "env": env });
+    let s = Server::new(Arc::new(app()), ServeOptions::from_json(&options.to_string()).unwrap());
+    s.fetch(get("/cart", &[]), None).await;
+    s.flush_telemetry().await;
+    let sent = sent.lock().unwrap().clone();
+    let named = |(body, part): (&str, &str)| -> Vec<String> {
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        let all = body[part][0]["resource"]["attributes"].as_array().unwrap();
+        all.iter()
+            .map(|a| format!("{}={}", a["key"].as_str().unwrap(), a["value"]["stringValue"].as_str().unwrap()))
+            .collect()
+    };
+    let of = |path: &str| sent.iter().find(|(head, _)| head.contains(path)).unwrap().1.as_str();
+    let traces = named((of("/v1/traces"), "resourceSpans"));
+    assert_eq!(traces, named((of("/v1/metrics"), "resourceMetrics")));
+    traces
+}
+
+/// The same cases as `packages/fyrqo/test/serve/telemetry.test.ts`.
+#[tokio::test]
+async fn every_process_has_a_name_of_its_own_and_the_given_attributes() {
+    let own = [named(serde_json::json!({})).await, named(serde_json::json!({})).await];
+    for of in &own {
+        assert_eq!(
+            (of[0].as_str(), of[2].as_str(), of[3].as_str()),
+            ("service.name=shop", "telemetry.sdk.name=fyrqo", "telemetry.sdk.language=rust")
+        );
+        assert_eq!((of.len(), of[1].len()), (4, "service.instance.id=".len() + 36), "{}", of[1]);
+    }
+    assert_ne!(own[0][1], own[1][1]);
+    let given = "deployment.environment.name=prod, service.instance.id=web-1,service.name=till,team=a%2Cb";
+    let all = named(serde_json::json!({ "OTEL_RESOURCE_ATTRIBUTES": given })).await;
+    assert_eq!(
+        all[..4],
+        ["service.name=till", "service.instance.id=web-1", "deployment.environment.name=prod", "team=a,b"]
+    );
+    let all = named(serde_json::json!({ "OTEL_RESOURCE_ATTRIBUTES": given, "OTEL_SERVICE_NAME": "from-env" })).await;
+    assert_eq!(all[0], "service.name=from-env");
+}
+
 #[tokio::test]
 async fn an_https_collector_stops_the_start() {
     let options = ServeOptions::from_json(
@@ -327,6 +370,30 @@ async fn a_batch_refused_for_good_is_dropped_and_the_next_ones_are_sent() {
     assert_eq!(spans_per_send(&sent), [9, 5]);
     assert_eq!(sent.lock().unwrap().iter().filter(|(head, _)| head.starts_with("POST /v1/metrics ")).count(), 2);
     assert_eq!(dropped(&s).await, 9);
+}
+
+#[tokio::test]
+async fn a_request_too_large_for_the_collector_goes_in_halves() {
+    let (endpoint, sent) = collector_that(|nth| Some(if nth < 3 { "413 Content Too Large\r\n" } else { TAKEN })).await;
+    let s = sending_to(&endpoint, serde_json::json!({ "batch": 100 }));
+    pages(&s, 10).await;
+    s.flush_telemetry().await;
+    assert_eq!(spans_per_send(&sent), [10, 5, 3, 3, 3, 1]);
+    pages(&s, 2).await;
+    s.flush_telemetry().await;
+    assert_eq!(spans_per_send(&sent).last(), Some(&2));
+    assert_eq!(dropped(&s).await, 0);
+}
+
+#[tokio::test]
+async fn what_a_visitor_writes_has_a_limit_in_a_span() {
+    let (endpoint, sent) = collector().await;
+    let s = sending_to(&endpoint, serde_json::json!({}));
+    let agent = "x".repeat(7000);
+    s.fetch(get("/cart", &[("traceparent", PARENT), ("user-agent", &agent)]), None).await;
+    s.flush_telemetry().await;
+    let body = sent.lock().unwrap()[0].1.clone();
+    assert!(body.contains(&format!("\"{}\"", "x".repeat(512))), "{body}");
 }
 
 #[tokio::test]

@@ -36,6 +36,16 @@ fn err(e: impl std::fmt::Display) -> fyrqo::Error {
     fyrqo::other(format!("sqlite: {e}"))
 }
 
+/// What SQLite says of a statement. Of a text with several, what the TypeScript runtime says.
+fn refusal(e: rusqlite::Error) -> fyrqo::Error {
+    match e {
+        rusqlite::Error::MultipleStatement => fyrqo::other(
+            "SQLite runs one statement at a time, and this text has more. Give each of them to `batch`: ctx.db.batch([{ sql }, …]).",
+        ),
+        e => err(e),
+    }
+}
+
 #[allow(clippy::cast_possible_truncation)]
 fn to_sql(v: &Value) -> Sql {
     match v {
@@ -66,14 +76,26 @@ async fn with<T: Send + 'static>(
     let conn = conn.clone();
     tokio::task::spawn_blocking(move || {
         let c = conn.lock().map_err(|_| fyrqo::other("sqlite: connection poisoned"))?;
-        f(&c).map_err(err)
+        f(&c).map_err(refusal)
     })
     .await
     .map_err(err)?
 }
 
+/// A statement of the app's: the only one of its text.
+fn prepare<'c>(c: &'c rusqlite::Connection, sql: &str) -> rusqlite::Result<rusqlite::CachedStatement<'c>> {
+    c.prepare_cached(sql).map_err(|e| {
+        use rusqlite::fallible_iterator::FallibleIterator;
+        // It looks at what follows the first statement too, and tells what is wrong with that.
+        match rusqlite::Batch::new(c, sql).next() {
+            Ok(Some(_)) => rusqlite::Error::MultipleStatement,
+            _ => e,
+        }
+    })
+}
+
 fn rows(c: &rusqlite::Connection, sql: &str, params: Vec<Sql>) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = c.prepare_cached(sql)?;
+    let mut stmt = prepare(c, sql)?;
     let names: Vec<String> = stmt.column_names().map(str::to_string).collect();
     let mut rows = stmt.query(rusqlite::params_from_iter(params))?;
     let mut out = Vec::new();
@@ -90,7 +112,7 @@ fn rows(c: &rusqlite::Connection, sql: &str, params: Vec<Sql>) -> rusqlite::Resu
 #[allow(clippy::cast_precision_loss)]
 fn exec(c: &rusqlite::Connection, sql: &str, params: Vec<Sql>) -> rusqlite::Result<Value> {
     // SQLite can write before returning the first row. Drain RETURNING/PRAGMA once, never execute twice.
-    let mut stmt = c.prepare_cached(sql)?;
+    let mut stmt = prepare(c, sql)?;
     let before = c.total_changes();
     {
         let mut result = stmt.query(rusqlite::params_from_iter(params))?;
@@ -341,7 +363,7 @@ impl SqliteTx {
             if !live.load(Ordering::SeqCst) {
                 return Err(fyrqo::other(ENDED));
             }
-            f(&c).map_err(err)
+            f(&c).map_err(refusal)
         })
         .await
         .map_err(err)?

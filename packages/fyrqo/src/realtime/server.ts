@@ -130,6 +130,8 @@ export class Session {
   token: string | null = null
   /** Runs after each frame is handled (the Durable Object host saves the connection's state). */
   afterFrame: (() => void) | null = null
+  /** Ends the connection from here, as its transport does that. */
+  hangUp: (() => void) | null = null
   readonly platform: Platform
   constructor(
     readonly id: string,
@@ -294,6 +296,23 @@ export class Session {
         `[fyrqo] channel ${this.url.pathname}: ${this.inbox.length} messages of a client that left were let go: the one before them takes more than ${REALTIME_CLOSE_TIMEOUT} ms.`,
       )
     if (this.hub.remove(this)) await this.leave()
+  }
+
+  /**
+   * The server stops: what has come is handled, then the connection ends, and the client opens a new one to a server
+   * that goes on.
+   */
+  async dismiss(): Promise<void> {
+    await this.finish()
+    // While `join` runs, `leave` follows that.
+    const { joining } = this
+    if (!this.hub.remove(this) || joining) return
+    try {
+      this.hangUp?.()
+    } catch {
+      // The client has left at the same moment.
+    }
+    await this.leave()
   }
 
   /** The connection is over: what still waits is let go, a handler that never ends or not. */
@@ -649,6 +668,7 @@ function socketFor(
     const close = (code: number, reason: string): void => socket.close(code, reason)
     socket.addEventListener('message', (e) => void receiveOr(close, s, e.data, max))
     socket.addEventListener('close', () => gone(r, s))
+    s.hangUp = () => socket.close(1001, 'Going away')
     s.attach((text) => {
       // Known on hosts that report what is still unsent.
       if ((socket.bufferedAmount ?? 0) > maxQueued) {
@@ -740,6 +760,10 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
   const body = new ReadableStream<Uint8Array>(
     {
       start(controller) {
+        s.hangUp = () => {
+          clearInterval(timer)
+          controller.close()
+        }
         const push = (chunk: Uint8Array): void => {
           if ((controller.desiredSize ?? 0) < 0) {
             clearInterval(timer)
@@ -780,6 +804,15 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
       'x-accel-buffering': 'no',
     },
   })
+}
+
+/** The server stops: ends the connections to an app's channels. Resolves when `leave` has run for each of them. */
+export async function closeChannels(channels: Record<string, ChannelModule>): Promise<void> {
+  const open = Object.entries(channels).flatMap(([name, mod]) =>
+    // Another app of this process may have a channel of the same name.
+    [...(hubs.get(name)?.sessions.values() ?? [])].filter((s) => s.mod === mod),
+  )
+  await Promise.all(open.map((s) => s.dismiss()))
 }
 
 /** Test helper: drops all hubs. */

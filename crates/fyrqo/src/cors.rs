@@ -2,7 +2,7 @@
 
 use crate::Response;
 use crate::defaults::{CORS_MAX_AGE, CORS_METHODS};
-use http::{HeaderMap, HeaderValue, Method};
+use http::{HeaderMap, HeaderValue, Method, StatusCode};
 
 pub use crate::spec::CorsOptions;
 
@@ -73,7 +73,11 @@ pub fn preflight(headers: &HeaderMap, cors: &CorsOptions) -> Response {
     r
 }
 
+/// Adds CORS headers to an actual (non-preflight) response. A WebSocket takes none: browsers do not look at them.
 pub fn with_cors(headers: &HeaderMap, mut r: Response, cors: &CorsOptions) -> Response {
+    if r.status() == StatusCode::SWITCHING_PROTOCOLS {
+        return r;
+    }
     let vary = r.headers().get("vary").and_then(|v| v.to_str().ok()).map(str::to_string);
     let varies = vary.as_deref().is_some_and(|v| v.to_lowercase().split(',').any(|p| p.trim() == "origin"));
     let new_vary = vary.as_ref().map_or_else(|| "origin".to_string(), |v| format!("{v}, origin"));

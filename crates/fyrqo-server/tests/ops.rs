@@ -131,7 +131,8 @@ async fn metrics_count_by_method_and_status_with_durations_and_isr_states() {
     assert!(t.contains("fyrqo_request_duration_seconds_bucket{le=\"10\"} 3\n"), "{t}");
     assert!(t.contains("fyrqo_request_duration_seconds_count 3\n"), "{t}");
     assert!(t.contains("fyrqo_isr_total{state=\"MISS\"} 0\n"), "{t}");
-    assert!(t.contains("fyrqo_requests_in_flight 1\n"), "{t}");
+    // The scrape itself doesn't count.
+    assert!(t.contains("fyrqo_requests_in_flight 0\n"), "{t}");
 }
 
 #[tokio::test]

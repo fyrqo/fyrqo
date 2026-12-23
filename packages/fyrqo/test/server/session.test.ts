@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from '#compiler'
@@ -447,6 +447,67 @@ describe('the handler', () => {
       ['/again', 307, '/me', null],
     ]
     expect(await answers()).toEqual([...plain, ...plain])
+  })
+
+  test('a session that no cookie can hold fails the request, and the log says what is in it', async () => {
+    process.env.FYRQO_TEST_SESSION = KEY
+    const error = spyOn(console, 'error').mockImplementation(() => {})
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const save = async (length: number, options: { store?: 'kv'; dev?: boolean } = {}) => {
+      const handle = createHandler({
+        manifest,
+        routes: [
+          {
+            id: '/save',
+            pattern: '/save',
+            layouts: [],
+            endpoint: {
+              POST: (ctx) => {
+                ctx.session.set('userId', 'u1')
+                ctx.session.set('about', 'x'.repeat(length))
+                return new Response('saved')
+              },
+            },
+          },
+        ],
+        options: {
+          session: {
+            cookie: 'sid',
+            secretEnv: 'FYRQO_TEST_SESSION',
+            store: options.store ?? 'cookie',
+          },
+          dev: options.dev ?? false,
+        },
+      })
+      const res = await handle(new Request('http://localhost/save', { method: 'POST' }))
+      return [res.status, res.headers.has('set-cookie')]
+    }
+    try {
+      // Browsers take 4,096 bytes of name and value: `sid`, `v1.` and 12 + 16 bytes more than the JSON, as base64.
+      const room = Math.floor(((4096 - 'sid'.length - 'v1.'.length) * 3) / 4) - 12 - 16
+      const rest = JSON.stringify({
+        i: 'x'.repeat(22),
+        d: { userId: 'u1', about: '' },
+        c: 1e9,
+        a: 1e9,
+      }).length
+      expect(await save(room - rest)).toEqual([200, true])
+      expect(await save(room - rest + 1)).toEqual([500, false])
+      expect(String(error.mock.calls)).toContain(
+        `a cookie of 4097 bytes, and browsers take 4096 at most. Its largest values: \`about\` (${room - rest + 3} bytes), \`userId\` (4 bytes)`,
+      )
+      expect(await save(50_000, { store: 'kv' })).toEqual([200, true])
+      expect(warn).not.toHaveBeenCalled()
+      // In development it says so before that, once.
+      for (const length of [1000, 2500, 2600]) await save(length, { dev: true })
+      expect(warn.mock.calls.flat().filter((m) => String(m).includes('a cookie of'))).toHaveLength(
+        1,
+      )
+    } finally {
+      delete process.env.FYRQO_TEST_SESSION
+      error.mockRestore()
+      warn.mockRestore()
+    }
   })
 
   test('an answer with its cookie is for one visitor, whatever else says that caches may keep it', async () => {

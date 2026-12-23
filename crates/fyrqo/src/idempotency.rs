@@ -42,6 +42,11 @@ fn conflict(ctx: &Ctx, changed: bool) -> crate::Error {
     ctx.refusal(409, "A request with this Idempotency-Key is in progress", &[("retry-after", &wait)])
 }
 
+/// Whether an answer says that the write was not made. It takes no key, so the client can correct it, or try again.
+fn failed(status: f64) -> bool {
+    status >= 400.0
+}
+
 /// Runs `run` once per key in `scope`: a repeat of the same request gets the stored answer, one while the first
 /// still runs a 409, a key reused for another request a 422. Without a key, or for a safe method, just `run`.
 pub async fn once<F, Fut>(ctx: &Arc<Ctx>, kv: &dyn KvStore, scope: &str, ttl: u64, run: F) -> Result<Response>
@@ -91,13 +96,8 @@ fn replay(ctx: &Ctx, seen: &Value, fingerprint: &str) -> Result<Response> {
     if seen.get("stream").truthy() {
         return Err(ctx.refusal(409, "Event streams cannot be replayed", &[]));
     }
-    let code = status.to_number() as u16;
-    let message = seen.get("error");
-    if !message.is_nullish() {
-        return Err(crate::Error::Http { status: code, message: message.to_js_string() });
-    }
     let bytes = crate::session::unb64url(&seen.get("b").to_js_string()).unwrap_or_default();
-    let status = StatusCode::from_u16(code).unwrap_or(StatusCode::OK);
+    let status = StatusCode::from_u16(status.to_number() as u16).unwrap_or(StatusCode::OK);
     let mut r =
         http::Response::new(if crate::response::null_body_status(status) { Body::Empty } else { Body::from(bytes) });
     *r.status_mut() = status;
@@ -300,7 +300,8 @@ impl Record<'_> {
     {
         let (answered, begun) = join(self.kv.get(&self.id), self.kv.get(&self.note)).await;
         let (answered, begun) = (answered?, begun?);
-        let seen = if answered.is_nullish() { begun } else { answered };
+        // (Up to 0.23 a store got refusals too.)
+        let seen = if answered.is_nullish() || failed(answered.get("s").to_number()) { begun } else { answered };
         if !seen.is_nullish() {
             return replay(self.ctx, &seen, &self.f);
         }
@@ -308,22 +309,18 @@ impl Record<'_> {
         let pending = Some(self.ttl.min(d::IDEMPOTENCY_PENDING_TTL) as f64);
         paced(too_soon, || self.kv.set(&self.note, &begun, pending)).await?;
         let response = match run().await {
+            // A redirect ends a completed write, also when it is thrown.
             Ok(r) | Err(crate::Error::Response(r)) => r,
-            Err(crate::Error::Http { status, message }) if (400..500).contains(&status) => {
-                self.keep(status, [("error", Value::str(message.as_str()))]).await;
-                return Err(crate::Error::Http { status, message });
-            }
             Err(e) => {
                 self.release().await;
                 return Err(e);
             }
         };
-        // A server error may pass: the client can try again with the same key.
-        if response.status().is_server_error() {
+        let status = response.status().as_u16();
+        if failed(f64::from(status)) {
             self.release().await;
             return Ok(response);
         }
-        let status = response.status().as_u16();
         if matches!(response.body(), Body::Trailers(_))
             || response
                 .headers()
@@ -361,8 +358,8 @@ impl Record<'_> {
         }
     }
 
-    /// Frees the key after an error: the client can try again. Workers KV may take that a second later only, and then
-    /// the answer does not wait for it.
+    /// Frees the key: the client can try again. Workers KV may take that a second later only, and then the answer does
+    /// not wait for it.
     async fn release(&self) {
         if self.kv.delete(&self.note).await.is_ok() {
             return;
@@ -497,6 +494,37 @@ mod replay_tests {
         let quoted = send(&[item, &picture], "x", "charset=utf-8; boundary=\"x\"");
         assert_ne!(quoted, first);
         assert_eq!(send(&[item, &picture], "yy", "charset=utf-8; boundary=\"yy\""), quoted);
+    }
+
+    #[test]
+    fn a_request_that_is_refused_takes_no_key() {
+        let (replay, kv) = (Replay::new(None), MemoryKv::new());
+        let refusals: [fn() -> Result<Response>; 3] = [
+            || Err(crate::error(429, "Busy")),
+            || Ok(crate::response::text("No stock", 422)),
+            || Err(crate::Error::Response(crate::response::text("Later", 409))),
+        ];
+        for id in [ANSWERS, NOTES] {
+            assert!(id.starts_with(d::IDEMPOTENCY_KV_PREFIX));
+        }
+        for (n, refuse) in refusals.into_iter().enumerate() {
+            let key = format!("k{n}");
+            let send = |answer: fn() -> Result<Response>| {
+                let request = request(&key);
+                block_on(replay.once(&request, &kv, "s", 60, || async move { answer() }))
+            };
+            let status = |answer: Result<Response>| match answer {
+                Ok(r) => r.status().as_u16(),
+                Err(e) => e.status().unwrap_or(500),
+            };
+            let refused = status(refuse());
+            assert_eq!(status(send(refuse)), refused);
+            assert!(block_on(kv.get(&format!("{NOTES}s:{key}"))).unwrap().is_nullish());
+            assert_eq!(status(send(refuse)), refused);
+            assert_eq!(status(send(|| Ok(crate::response::text("made", 201)))), 201);
+            let again = send(|| panic!("a retry ran")).unwrap();
+            assert_eq!((again.status().as_u16(), again.headers().contains_key("idempotency-replayed")), (201, true));
+        }
     }
 
     #[test]

@@ -1,11 +1,25 @@
 // The queue contract, the same for the memory driver and the database driver (here on SQLite): what the runner and
 // `ctx.jobs` rely on whatever holds the jobs.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { sqlite } from '#data'
-import { databaseQueue, type JobQueue, type JobRecord, memoryQueue } from '#jobs'
+import { JOBS_QUEUE_TIMEOUT } from '#config/defaults-jobs'
+import { type Database, memoryKv, sqlite } from '#data'
+import {
+  createJobs,
+  databaseQueue,
+  drain,
+  enqueueTick,
+  type JobQueue,
+  type JobRecord,
+  job,
+  jobsHost,
+  memoryQueue,
+  schedules,
+  startRunner,
+} from '#jobs'
+import { memoryFiles } from '../../src/cli/testing/context.ts'
 import { deferredQueue, renamed } from '../../src/jobs/queue.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-jobs-'))
@@ -190,5 +204,209 @@ describe('memory driver bounds', () => {
     await expect(q.push(record('a'))).rejects.toThrow('maxQueued')
     for (const c of await q.claim('a', 2, 1000, 9000)) await q.fail(c, 'x', null, 1000)
     expect(await q.failed(10)).toHaveLength(1)
+  })
+})
+
+describe('a queued job whose name no build has any more', () => {
+  const week = 604_800_000
+  const said = () => {
+    const spies = [spyOn(console, 'warn'), spyOn(console, 'log'), spyOn(console, 'error')]
+    for (const spy of spies) spy.mockImplementation(() => {})
+    return {
+      warned: () => spies[0]?.mock.calls.flat(),
+      end: () => spies.map((s) => s.mockRestore()),
+    }
+  }
+  const app = (queue: JobQueue, reported: unknown[] = []) =>
+    createJobs({
+      jobs: { email: job({ run() {} }) },
+      data: { kv: memoryKv(), db: sqlite(':memory:'), files: memoryFiles(), kvs: {}, dbs: {} },
+      options: { driver: queue },
+      report: (error, ctx) => reported.push([String(error), ctx.job.name]),
+      log() {},
+    })
+  const message = (jobs: number, name: string) =>
+    `[fyrqo] jobs: ${jobs} due under the name "${name}", which this build does not have: they wait for one that does, and become dead letters 7 days after their time`
+
+  test('the runner says so once, and it is a dead letter a week after its time', async () => {
+    const queue = databaseQueue(sqlite(':memory:'))
+    const now = Date.now()
+    for (const runAt of [now - week - 1000, now - week + 60_000, now - 1000, now + 60_000])
+      await queue.push(record('send-mail', { runAt }))
+    await queue.push(record('email', { runAt: now }))
+    const reported: unknown[] = []
+    const heard = said()
+    try {
+      const runner = startRunner(app(queue, reported), { platform: {}, poll: 5 })
+      for (let i = 0; i < 100 && reported.length === 0; i++) await Bun.sleep(5)
+      await Bun.sleep(30)
+      await runner.stop(100)
+      expect(heard.warned()).toEqual([message(3, 'send-mail')])
+      expect(reported).toEqual([['Error: no job named "send-mail" in this build', 'send-mail']])
+      expect((await queue.failed(10)).map((job) => job.runAt)).toEqual([now - week - 1000])
+      // The others wait for a build that has it.
+      expect(await queue.claim('send-mail', 9, now + 60_000, now + 60_001)).toHaveLength(3)
+    } finally {
+      heard.end()
+    }
+  })
+
+  test("a host's cron looks for them once an hour", async () => {
+    const queue = databaseQueue(sqlite(':memory:'))
+    await queue.push(record('send-mail', { runAt: Date.now() - week - 1000 }))
+    const host = jobsHost({
+      jobs: { email: job({ run() {} }) },
+      own: () => queue,
+      data: { kv: memoryKv(), db: sqlite(':memory:'), files: memoryFiles(), kvs: {}, dbs: {} },
+      bindings: () => ({}),
+      bind() {},
+      waitUntil() {},
+      unvisited: (platform) => platform,
+      hasDb: false,
+    })
+    const heard = said()
+    try {
+      await host.scheduled(Date.parse('2026-03-01T02:59:20Z'), {})
+      expect(heard.warned()).toEqual([])
+      await host.scheduled(Date.parse('2026-03-01T03:00:20Z'), {})
+      expect(heard.warned()).toEqual([message(1, 'send-mail')])
+      expect(await queue.failed(10)).toHaveLength(1)
+    } finally {
+      heard.end()
+    }
+  })
+})
+
+describe('a database that is away for a moment', () => {
+  /**
+   * What becomes of one statement: an error, or no answer (the connection is cut, and nobody says so). The first three
+   * make the tables: who waits for those waits ten seconds by the clock.
+   */
+  const fates: [string, number, () => Promise<never>][] = [
+    ['an error', 0, () => Promise.reject(new Error('connection reset'))],
+    ['no answer', 3, () => new Promise(() => {})],
+  ]
+  /** `db`, with a fate for its statement number `at` (from 0). */
+  const losing = (db: Database, at: number, fate: () => Promise<never>): Database => {
+    let count = 0
+    const statement = <T>(run: () => Promise<T>): Promise<T> => (count++ === at ? fate() : run())
+    return {
+      query: (...input) => statement(() => db.query(...input)),
+      run: (...input) => statement(() => db.run(...input)),
+    }
+  }
+  /** Timers that wait for the queue for 20 ms, not for ten seconds. */
+  const impatient = () => {
+    const set = globalThis.setTimeout
+    const hurried = (run: () => void, ms?: number, ...rest: unknown[]) =>
+      set(run, ms === JOBS_QUEUE_TIMEOUT ? 20 : ms, ...rest)
+    return spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign(hurried, set))
+  }
+  const work = (run: (payload: unknown) => void) =>
+    createJobs({
+      jobs: {
+        work: job({
+          retry: { attempts: 1 },
+          concurrency: 3,
+          run: (_ctx, payload) => run(payload),
+        }),
+        yearly: job({ schedule: '@yearly', run() {} }),
+      },
+      data: {
+        kv: memoryKv(),
+        db: sqlite(':memory:'),
+        files: memoryFiles(),
+        kvs: {},
+        dbs: {},
+      },
+      options: { driver: queue },
+      log() {},
+    })
+  let queue = memoryQueue()
+
+  for (const [name, first, fate] of fates)
+    test(`whichever statement is lost (${name}): each job starts, one time, and ends well`, async () => {
+      const quiet = [spyOn(console, 'error').mockImplementation(() => {}), impatient()]
+      try {
+        for (let at = first; at < 9; at++) {
+          const db = sqlite(':memory:')
+          const sender = databaseQueue(db)
+          for (let i = 0; i < 3; i++) await sender.push(record('work', { payload: i }))
+          const ran: unknown[] = []
+          queue = databaseQueue(losing(db, at, fate))
+          const runner = startRunner(
+            work((payload) => ran.push(payload)),
+            { platform: {}, poll: 5 },
+          )
+          const left = async () => (await db.query('SELECT id, state FROM fyrqo_jobs')).length
+          for (let i = 0; i < 200 && (await left()) > 0; i++) await Bun.sleep(5)
+          await runner.stop(100)
+          expect([at, ran.sort(), await left()]).toEqual([at, [0, 1, 2], 0])
+        }
+      } finally {
+        for (const spy of quiet) spy.mockRestore()
+      }
+    })
+
+  test('what the queue gives too late goes back: a job of one attempt runs, and a tick is not lost', async () => {
+    const own = memoryQueue()
+    const late: (() => void)[] = []
+    /** Does what is asked at once, and tells of it later. */
+    const slow = async <T>(answer: T): Promise<T> => {
+      await new Promise<void>((tell) => late.push(tell))
+      return answer
+    }
+    let asked = 0
+    queue = {
+      ...own,
+      claim: async (...input) => {
+        const jobs = await own.claim(...input)
+        return asked++ === 0 ? slow(jobs) : jobs
+      },
+      lock: async (...input) => slow(await own.lock(...input)),
+    }
+    await queue.push(record('work', { payload: 'once' }))
+    const ran: unknown[] = []
+    const rt = work((payload) => ran.push(payload))
+    const quiet = [spyOn(console, 'error').mockImplementation(() => {}), impatient()]
+    try {
+      const runner = startRunner(rt, { platform: {}, poll: 5 })
+      const [ticking] = schedules(rt)
+      if (!ticking) throw new Error('no schedule')
+      await expect(enqueueTick(rt, ticking, 1000, 1000)).rejects.toThrow('did not answer in 10 s')
+      await Bun.sleep(30)
+      expect(ran).toEqual([])
+      for (const tell of late) tell()
+      for (let i = 0; i < 100 && ran.length === 0; i++) await Bun.sleep(5)
+      await runner.stop(100)
+      expect(ran).toEqual(['once'])
+      expect(await own.failed(10)).toEqual([])
+      expect(await own.lock('yearly@1000', 1000, 2000)).toBe(true)
+    } finally {
+      for (const spy of quiet) spy.mockRestore()
+    }
+  })
+
+  test('a payload that is no JSON: a dead letter that says so, and its neighbours run', async () => {
+    const db = sqlite(':memory:')
+    queue = databaseQueue(db)
+    for (const payload of ['whole', 'cut']) await queue.push(record('work', { payload }))
+    await db.run(`UPDATE fyrqo_jobs SET payload = '"cu' WHERE payload = '"cut"'`)
+    const ran: unknown[] = []
+    const said = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await drain(
+        work((payload) => ran.push(payload)),
+        {},
+      )
+      expect(ran).toEqual(['whole'])
+      const [dead, ...more] = await queue.failed(10)
+      expect(more).toEqual([])
+      expect(dead).toMatchObject({ name: 'work', error: 'its payload in the queue is not JSON' })
+      expect(dead?.payload).toBeUndefined()
+      expect(said.mock.calls.join('\n')).toContain('its payload in the queue is not JSON')
+    } finally {
+      said.mockRestore()
+    }
   })
 })

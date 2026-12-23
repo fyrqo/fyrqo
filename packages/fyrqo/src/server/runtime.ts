@@ -325,6 +325,9 @@ export function runInRequest<T>(scope: Scope, fn: () => T): T {
   return requests ? requests.run(scope, fn) : runInScope(scope, fn)
 }
 
+/** The scope of the request the caller works for, also in a callback that comes later, where the runtime knows it. */
+export const requestScope = (): Scope | undefined => requests?.getStore()
+
 /** Async renders in progress, to explain islands that lost their context. */
 let rendering = 0
 let warned = false

@@ -3,10 +3,12 @@
  * (the generated `queue` handler) runs them. Cloudflare keeps the retries' delays; the dead letters and the schedule
  * locks are kept in `store` (the `database` driver on `ctx.db` when `data.db` is set, else this isolate's memory).
  */
-import { JOBS_KEY_PREFIX, JOBS_LOCK_TTL, JOBS_MAX_FAILED } from '#config/defaults'
+import { JOBS_MAX_FAILED } from '#config/defaults'
+import { JOBS_KEY_PREFIX, JOBS_LEASE_MARGIN, JOBS_LOCK_TTL } from '#config/defaults-jobs'
 import type { KvStore } from '#data'
 import type { JobRecord } from '#spec'
 import { isShared, type JobQueue, markLocal, scopedKey } from './queue.ts'
+import { refused, runAll } from './runner.ts'
 import type { JobsRuntime } from './runtime.ts'
 
 /** A Queues producer binding (`env.FYRQO_JOBS_QUEUE`). */
@@ -32,6 +34,12 @@ export interface QueueBatch {
 
 /** The longest delay Cloudflare Queues takes, in seconds (12 hours). */
 const MAX_DELAY_SECONDS = 43_200
+
+/** How long one call of a consumer may take (15 minutes): Cloudflare ends it then, and its runs with it. */
+const CONSUMER_MS = 900_000
+
+/** A message that comes this much before its time is no early one: two machines' clocks differ a little. */
+const CLOCKS_MS = 1000
 
 const seconds = (ms: number): number =>
   Math.min(MAX_DELAY_SECONDS, Math.max(0, Math.ceil(ms / 1000)))
@@ -69,6 +77,8 @@ function recordOf(body: unknown): JobRecord | undefined {
 export interface CloudflareQueue extends JobQueue {
   /** The message a job of the running batch came in, so its outcome acks or retries it. */
   settle(id: string, message: QueueMessage, job: JobRecord): void
+  /** Sends a job in a new message, due at its `runAt`, in place of the one it came in. `attempts`: the runs it had. */
+  again(job: JobRecord): Promise<void>
 }
 
 /** The `cloudflare-queues` driver over the producer binding `binding` of the Worker's `env`. */
@@ -92,24 +102,38 @@ export function cloudflareQueue(options: {
   const unkey = async (job: JobRecord): Promise<void> => {
     if (job.key !== undefined) await kv.delete(JOBS_KEY_PREFIX + scopedKey(job.name, job.key))
   }
+  /** Queues has no lookup: the key's job is remembered in `ctx.kv` until it finishes (eventually consistent). */
+  const remember = async (job: JobRecord): Promise<void> => {
+    if (job.key !== undefined)
+      await kv.set(JOBS_KEY_PREFIX + scopedKey(job.name, job.key), job.id, {
+        ttl: JOBS_LOCK_TTL / 1000,
+      })
+  }
+  const send = async (job: JobRecord): Promise<void> => {
+    await producer().send(job, {
+      contentType: 'json',
+      delaySeconds: seconds(job.runAt - Date.now()),
+    })
+  }
   const queue: CloudflareQueue = {
     settle(id, message, job) {
       inFlight.set(id, { message, job })
     },
+    async again(job) {
+      // Its key lasts a day, and a message half of one: it is still remembered when the job comes again.
+      await remember(job)
+      await send(job)
+      inFlight.get(job.id)?.message.ack()
+      inFlight.delete(job.id)
+    },
     async push(job) {
       if (job.key !== undefined) {
-        // Queues has no lookup: the key's job is remembered in `ctx.kv` until it finishes (eventually consistent).
         const held = await kv.get<string>(JOBS_KEY_PREFIX + scopedKey(job.name, job.key))
         if (typeof held === 'string') return held
-        await kv.set(JOBS_KEY_PREFIX + scopedKey(job.name, job.key), job.id, {
-          ttl: JOBS_LOCK_TTL / 1000,
-        })
+        await remember(job)
       }
       try {
-        await producer().send(job, {
-          contentType: 'json',
-          delaySeconds: seconds(job.runAt - Date.now()),
-        })
+        await send(job)
       } catch (e) {
         if (
           job.key !== undefined &&
@@ -125,26 +149,27 @@ export function cloudflareQueue(options: {
     async complete(id) {
       const held = inFlight.get(id)
       if (!held) return
-      inFlight.delete(id)
       held.message.ack()
       await unkey(held.job)
+      inFlight.delete(id)
     },
     async fail(job, error, runAt, now) {
+      if (runAt !== null && runAt - now > MAX_DELAY_SECONDS * 1000)
+        return queue.again({ ...job, runAt })
       const held = inFlight.get(job.id)
+      if (runAt === null) {
+        const { key: _key, ...rest } = job
+        await store.push(rest)
+        await store.fail(rest, error, null, now)
+        held?.message.ack()
+        await unkey(job)
+      } else held?.message.retry({ delaySeconds: seconds(runAt - now) })
       inFlight.delete(job.id)
-      if (runAt !== null) {
-        held?.message.retry({ delaySeconds: seconds(runAt - now) })
-        return
-      }
-      const { key: _key, ...rest } = job
-      await store.push(rest)
-      await store.fail(rest, error, null, now)
-      held?.message.ack()
-      await unkey(job)
     },
     async release(jobs) {
       for (const job of jobs) {
-        inFlight.get(job.id)?.message.retry()
+        const delaySeconds = seconds(job.runAt - Date.now())
+        inFlight.get(job.id)?.message.retry({ delaySeconds })
         inFlight.delete(job.id)
       }
     },
@@ -167,8 +192,10 @@ export function cloudflareQueue(options: {
 }
 
 /**
- * Runs a batch of the jobs queue (the Worker's `queue` handler): each message is a job, its attempt Cloudflare's
- * count. A run that fails is retried by Cloudflare after the job's backoff; its last failure becomes a dead letter.
+ * Runs a batch of the jobs queue (the Worker's `queue` handler), each job's `concurrency` at a time: each message is a
+ * job, its attempt the runs it had before and Cloudflare's count. A run that fails is retried by Cloudflare after the
+ * job's backoff; its last failure becomes a dead letter. A job that is not due yet, its delay being longer than
+ * Cloudflare holds a message, is sent again, and so is one that this call has no time for.
  */
 export async function consume(
   rt: JobsRuntime,
@@ -176,17 +203,30 @@ export async function consume(
   batch: QueueBatch,
   platform: unknown,
 ): Promise<void> {
-  await Promise.all(
-    batch.messages.map(async (message) => {
-      const job = recordOf(message.body)
-      if (!job) {
-        console.error(`[fyrqo] jobs: message ${message.id} of ${batch.queue} is not a job; dropped`)
-        message.ack()
-        return
-      }
-      job.attempts = message.attempts
-      queue.settle(job.id, message, job)
-      await rt.run(job, platform)
-    }),
-  )
+  const started = Date.now()
+  const due: JobRecord[] = []
+  const early: JobRecord[] = []
+  for (const message of batch.messages) {
+    const job = recordOf(message.body)
+    if (!job) {
+      console.error(`[fyrqo] jobs: message ${message.id} of ${batch.queue} is not a job; dropped`)
+      message.ack()
+      continue
+    }
+    queue.settle(job.id, message, job)
+    const list = job.runAt - started > CLOCKS_MS ? early : due
+    list.push({ ...job, attempts: job.attempts + message.attempts })
+  }
+  /** This time was no run. */
+  const again = (jobs: readonly JobRecord[]): Promise<unknown> =>
+    Promise.all(
+      jobs.map((job) => queue.again({ ...job, attempts: job.attempts - 1 }).catch(refused(job))),
+    )
+  const [left] = await Promise.all([
+    runAll(rt, due, platform, started + CONSUMER_MS - JOBS_LEASE_MARGIN),
+    again(early),
+  ])
+  await again(left)
+  // Of these nothing could be noted. A message that nobody answers for is gone with its batch.
+  await queue.release([...due, ...early])
 }

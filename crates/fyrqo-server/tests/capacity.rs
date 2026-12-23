@@ -2,9 +2,13 @@
 //! 503 with `Retry-After`, counted in the metrics; health answers at once. The same case as
 //! `packages/fyrqo/test/serve/capacity.test.ts`.
 
+use bytes::Bytes;
 use fyrqo::{Body, Platform, Request, Response};
 use fyrqo_server::{FetchFn, ServeOptions, Server};
+use http_body_util::{BodyExt, Empty};
+use hyper_util::rt::TokioIo;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 fn get(path: &str) -> Request {
     http::Request::builder().uri(path).header("host", "x").body(Body::Empty).unwrap()
@@ -60,4 +64,80 @@ fn reserve_0_turns_admission_off() {
     let app = FetchFn(|_req: Request, _p: Arc<dyn Platform>| async { fyrqo::text("ok", 200) });
     let s = Server::new(Arc::new(app), ServeOptions::from_json(r#"{ "reserve": 0 }"#).unwrap());
     assert!(s.capacity().is_none());
+}
+
+/// One request on a connection of its own.
+async fn ask(port: u16, path: &str) -> Option<u16> {
+    let io = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+    let (mut send, conn) = hyper::client::conn::http1::handshake(TokioIo::new(io)).await.ok()?;
+    tokio::spawn(conn);
+    let req = http::Request::get(path).header("host", "localhost").body(Empty::<Bytes>::new()).unwrap();
+    let res = send.send_request(req).await.ok()?;
+    let status = res.status().as_u16();
+    res.into_body().collect().await.ok()?;
+    Some(status)
+}
+
+/// How long health checks take on a server with one worker thread, on a machine with more cores, while 60 visitors ask
+/// for pages of 25 ms of work: the slowest of ten in a row, or none when that is over 300 ms for too long.
+fn beside_busy_pages(first: Duration) -> Option<Duration> {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let app = FetchFn(move |_: Request, _: Arc<dyn Platform>| async move {
+        if !first.is_zero() {
+            tokio::time::sleep(first).await;
+        }
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(25) {
+            std::hint::spin_loop();
+        }
+        fyrqo::text("page", 200)
+    });
+    let options = serde_json::json!({
+        "listen": [format!("127.0.0.1:{port}")],
+        "health": true,
+        "reserveInterval": 100,
+        "shutdown": { "signals": false },
+    });
+    let options = ServeOptions::from_json(&options.to_string()).unwrap();
+    let server = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let running = server.block_on(fyrqo_server::serve(Arc::new(app), options, Vec::new())).unwrap();
+    let clients = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let slowest = clients.block_on(async {
+        for _ in 0..60 {
+            tokio::spawn(async move { while ask(port, "/page").await == Some(200) {} });
+        }
+        // Until the first of them are being made.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (start, mut quick) = (Instant::now(), Vec::new());
+        while quick.len() < 10 {
+            if start.elapsed() > Duration::from_secs(15) {
+                return None;
+            }
+            let asked = Instant::now();
+            assert_eq!(ask(port, "/_fyrqo/health").await, Some(200));
+            let took = asked.elapsed();
+            if took < Duration::from_millis(300) {
+                quick.push(took)
+            } else {
+                quick.clear()
+            }
+            // Pages that wait leave gaps, which are no proof.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        quick.into_iter().max()
+    });
+    clients.shutdown_background();
+    drop(running);
+    server.shutdown_background();
+    slowest
+}
+
+#[test]
+fn health_checks_are_answered_beside_more_pages_that_only_compute_than_one_worker_can_serve() {
+    assert!(beside_busy_pages(Duration::ZERO).is_some());
+}
+
+#[test]
+fn health_checks_are_answered_beside_more_pages_that_wait_for_data_first_than_one_worker_can_serve() {
+    assert!(beside_busy_pages(Duration::from_millis(20)).is_some());
 }

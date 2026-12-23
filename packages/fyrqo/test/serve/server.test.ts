@@ -15,6 +15,8 @@ interface ForwardedCase {
   name: string
   trust: boolean | number
   family?: 'x-forwarded' | 'forwarded'
+  /** `server.forwardedHost`. */
+  host?: boolean
   headers: [string, string][]
   ip: string | null
   url?: string
@@ -51,7 +53,7 @@ describe('server pipeline', () => {
     expect(body.id).toBeUndefined()
   })
   test('a counted proxy supplies one family and the same hop for the address, host and protocol', async () => {
-    const server = createServer(echo, { trustProxy: 1 })
+    const server = createServer(echo, { trustProxy: 1, forwardedHost: true })
     const res = await server.fetch(
       new Request('http://local/', {
         headers: {
@@ -81,13 +83,33 @@ describe('server pipeline', () => {
       })
     ).json()
     expect(p).toMatchObject({ url: 'http://internal:3000/p', ip: '10.0.0.1' })
-    // A forged host that isn't a host name is ignored.
+    // A forwarded host that isn't a host name is ignored.
+    const named = createServer(echo, { trustProxy: true, forwardedHost: true })
     const evil = await (
-      await trusted.fetch(
+      await named.fetch(
         new Request('http://internal/p', { headers: { 'x-forwarded-host': 'a b/c' } }),
       )
     ).json()
     expect(evil.url).toBe('http://internal/p')
+  })
+  test('a forwarded host that is not used is told once, unless the option says so', async () => {
+    const told: string[] = []
+    const warn = console.warn
+    console.warn = (line: string) => void told.push(line)
+    try {
+      for (const more of [{}, { forwardedHost: false }, { forwardedHost: true }]) {
+        const server = createServer(echo, { trustProxy: 1, ...more })
+        for (const host of ['internal', 'shop.example', 'shop.example', 'a b/c'])
+          await server.fetch(
+            new Request('http://internal/p', { headers: { 'x-forwarded-host': host } }),
+          )
+      }
+    } finally {
+      console.warn = warn
+    }
+    expect(told).toHaveLength(1)
+    expect(told[0]).toContain('X-Forwarded-Host is shop.example and Host is internal')
+    expect(told[0]).toContain('server.forwardedHost')
   })
   // `crates/fyrqo-server/tests/security.rs` runs the same cases against the Rust server.
   const { cases }: { cases: ForwardedCase[] } = JSON.parse(
@@ -101,6 +123,7 @@ describe('server pipeline', () => {
       const server = createServer(echo, {
         trustProxy: c.trust,
         ...(c.family === undefined ? {} : { forwardedHeaders: c.family }),
+        ...(c.host === undefined ? {} : { forwardedHost: c.host }),
       })
       const res = await server.fetch(
         new Request('http://internal/p', { headers: new Headers(c.headers) }),

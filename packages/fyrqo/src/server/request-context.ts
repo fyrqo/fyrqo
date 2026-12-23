@@ -36,7 +36,7 @@ export function sessionId(ctx: RequestContext): string | undefined {
 
 /** A retry is scoped to the route and visitor. The route may override the plugin's retention. */
 export function runOnce(
-  retry: ReturnType<typeof idempotencyCode> | undefined,
+  retry: ReturnType<(typeof idempotencyCode)['replays']> | undefined,
   ctx: RequestContext,
   routeId: string,
   setting: import('#router').EndpointModule['idempotent'],
@@ -76,11 +76,25 @@ export function isForm(request: Request): boolean {
   )
 }
 
-/** Sent from another site: by `Origin`, or by `Sec-Fetch-Site` when there's no `Origin`. */
+let toldHttps = false
+
+/**
+ * Sent from another site. A browser that says so itself (`Sec-Fetch-Site`, which no page can set) is believed: it knows
+ * the address of the site, and a server behind a proxy may not. The `Origin` of the page decides for the others.
+ */
 export function crossSite(ctx: RequestContext, trusted: string[] = []): boolean {
-  const origin = ctx.request.headers.get('origin')
-  if (origin !== null) return origin !== ctx.url.origin && !trusted.includes(origin)
-  return ctx.request.headers.get('sec-fetch-site') === 'cross-site'
+  const { headers } = ctx.request
+  const origin = headers.get('origin')
+  if (origin !== null && trusted.includes(origin)) return false
+  if (!toldHttps && ctx.url.protocol === 'http:' && origin === `https://${ctx.url.host}`) {
+    toldHttps = true
+    console.warn(
+      `[fyrqo] the browser is at ${origin} and this server sees ${ctx.url.origin}: a proxy in front ends HTTPS. Set \`server.trustProxy\` to the number of proxies, and let them send \`X-Forwarded-Proto\`. Until then \`ctx.url\` has the wrong address, and older browsers cannot post forms or open channels.`,
+    )
+  }
+  const site = headers.get('sec-fetch-site')
+  if (site === 'same-origin' || site === 'none') return false
+  return site === 'cross-site' || (origin !== null && origin !== ctx.url.origin)
 }
 
 export const wantsHtml = (request: Request): boolean =>

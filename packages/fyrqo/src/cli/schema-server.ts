@@ -236,7 +236,7 @@ export const serverSpec: Spec = {
           d.HEADERS_TIMEOUT,
         ),
         requestTimeout: num(
-          'Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Deno has limits of its own.',
+          'Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Also the longest time a client may take nothing of an answer. On Bun, from 1.5 on, that is for static files only, and up to three times as long. Deno has limits of its own.',
           d.REQUEST_TIMEOUT,
         ),
         keepAliveTimeout: num(
@@ -283,10 +283,14 @@ export const serverSpec: Spec = {
       default: d.FORWARDED_HEADERS,
       doc: 'Use only the header family written by your trusted proxy. Requires trustProxy.',
     },
+    forwardedHost: bool(
+      "Take the site's host from `X-Forwarded-Host`, not from `Host`. For a proxy that changes `Host` and writes this header itself: a visitor can send it through any other. Requires trustProxy.",
+      d.FORWARDED_HOST,
+    ),
     trustProxy: {
       type: 'union',
       of: [{ type: 'boolean' }, { type: 'number' }],
-      doc: 'Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies.',
+      doc: 'Trust the `X-Forwarded-*` (or `Forwarded`) headers: the number of [proxies in front](/docs/deployment#forwarded-request-headers). `true` takes the first address in the header, which a visitor can write unless your proxy replaces it.',
       default: false,
     },
     requestId: {
@@ -307,7 +311,7 @@ export const serverSpec: Spec = {
           keys: {
             path: str('Liveness path: 200 while serving, 503 while draining.', d.HEALTH_PATH),
             readyPath: str(
-              'Readiness path: 503 until `init` in `src/hooks.ts` has finished, and while draining.',
+              'Readiness path: 503 until `init` in `src/hooks.ts` has finished, while the queue of the jobs does not answer, and while draining.',
               d.READY_PATH,
             ),
           },
@@ -381,7 +385,7 @@ export const serverSpec: Spec = {
               d.OTLP_ENDPOINT,
             ),
             serviceName: str(
-              `\`service.name\` on everything sent. \`${d.OTEL_SERVICE_NAME_ENV}\` overrides it.`,
+              `\`service.name\` on everything sent. \`${d.OTEL_SERVICE_NAME_ENV}\` overrides it, and so does a \`service.name\` in \`${d.OTEL_RESOURCE_ATTRIBUTES_ENV}\`.`,
               d.TELEMETRY_SERVICE_NAME,
             ),
             headers: {
@@ -450,10 +454,13 @@ export const serverSpec: Spec = {
             { type: 'array', of: { type: 'string' } },
             { type: 'enum', values: [false] },
           ],
-          doc: 'Signals that stop the server.',
+          doc: 'Signals that stop the server. `false`: your own program handles them, and the [errors that nobody caught](/docs/error-handling#reporting-errors).',
           default: d.SHUTDOWN_SIGNALS,
         },
-        timeout: num('Milliseconds in-flight requests get to finish.', d.SHUTDOWN_TIMEOUT),
+        timeout: num(
+          'Milliseconds a stop takes at most. Requests and jobs have all but the last second of it to finish.',
+          d.SHUTDOWN_TIMEOUT,
+        ),
       },
     },
     tls: tlsSpec,

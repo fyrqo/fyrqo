@@ -117,6 +117,10 @@ const RateLimitRule = s
     key: RateLimitKey.optional().describe(
       "Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together).",
     ),
+    ipv6Prefix: u64()
+      .max(128)
+      .optional()
+      .describe('How many bits of an IPv6 address are one client. Default 64.'),
   })
   .named('RateLimitRule')
   .describe(
@@ -1298,7 +1302,9 @@ const ShutdownOptions = s
       .describe("Signals that stop the server. Default `['SIGTERM', 'SIGINT']`; `false` for none."),
     timeout: u64()
       .optional()
-      .describe('Milliseconds in-flight requests get to finish. Default 10 000.'),
+      .describe(
+        'Milliseconds a stop takes at most. Requests and jobs have all but the last second of it. Default 10 000.',
+      ),
   })
   .named('ShutdownOptions')
   .describe('Graceful shutdown on signals: stop accepting, finish in-flight requests, exit.')
@@ -1450,11 +1456,17 @@ const ServeOptions = s
     forwardedHeaders: ForwardedHeaders.optional().describe(
       'Header family written by the trusted proxy.',
     ),
+    forwardedHost: s
+      .boolean()
+      .optional()
+      .describe(
+        "Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default.",
+      ),
     trustProxy: s
       .union([s.boolean(), nonNeg()])
       .optional()
       .describe(
-        'Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default.',
+        "Trust the `X-Forwarded-*` (or `Forwarded`) headers of the proxies in front: their number. The visitor's address is the entry that the first of them wrote. `true` takes the first entry of all, which a visitor can write unless the proxy replaces the header. Off by default.",
       ),
     requestId: s
       .union([s.boolean(), s.object({ header: s.string().optional() })])
@@ -1719,6 +1731,10 @@ const JobSpec = s
     concurrency: s.integer().min(1).max(1_000_000).describe('Runs at once, per process.'),
     schedule: s.string().optional().describe('A cron expression (five fields, or `@daily`…).'),
     timezone: s.string().optional().describe("The schedule's IANA time zone. Default UTC."),
+    overlap: s
+      .boolean()
+      .optional()
+      .describe('Whether a tick queues a run while the last one waits or runs. Default false.'),
   })
   .named('JobSpec')
   .describe('One job of `src/jobs`, its options resolved.')
