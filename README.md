@@ -141,7 +141,6 @@ export default defineConfig({
 | `fyrqo/adapters/netlify` | Functions v2 | Node 22, called as Netlify calls it |
 | `fyrqo/adapters/deno` | `Deno.serve` entry | Deno 2 |
 | `fyrqo/adapters/aws-lambda` | Function URL / HTTP API v2 handler | Node 22, with Lambda v2 events |
-
 | `fyrqo/adapters/rust` | one native binary + Dockerfile (Rust runtime) | the binary, natively |
 | `fyrqo/tauri` | desktop and mobile apps (Tauri 2) | unit tests; see below |
 
@@ -169,7 +168,7 @@ Also built in, on both runtimes: **OpenAPI 3.2** with request validation and RFC
 
 ## How it compares
 
-These are design differences, not benchmark claims. Reproducible benchmarks will live in [`benchmarks/`](benchmarks).
+These are design differences, not benchmark claims. Benchmarks you can run are in [`benchmarks/`](benchmarks).
 
 | | Fyrqo | Typical SPA meta-framework | Islands frameworks | Resumable frameworks |
 | --- | --- | --- | --- | --- |

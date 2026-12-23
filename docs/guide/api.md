@@ -618,7 +618,7 @@ type LoaderData<Mod> = Mod extends `/${string}` ? ModuleLoaderData<PageOf<Mod>> 
 
 #### `Locals`
 
-`ctx.locals`. Add what the app keeps there through declaration merging:
+`ctx.locals`. Add what the app keeps there through declaration merging, in a file with an `import` or `export {}`:
 `declare module 'fyrqo/router' { interface Locals { user?: User } }`.
 
 ```ts
@@ -769,8 +769,8 @@ type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined] ? Re
 
 #### `SessionData`
 
-What sessions hold, by key: extend it to type `ctx.session`
-(`declare module 'fyrqo/router' { interface SessionData { userId: string } }`). Other keys read as `unknown`.
+What sessions hold, by key: extend it to type `ctx.session`, in a file with an `import` or `export {}`:
+`declare module 'fyrqo/router' { interface SessionData { userId: string } }`. Other keys read as `unknown`.
 
 ```ts
 interface SessionData {
@@ -8211,7 +8211,7 @@ interface Locales {
 
 #### `Locals`
 
-`ctx.locals`. Add what the app keeps there through declaration merging:
+`ctx.locals`. Add what the app keeps there through declaration merging, in a file with an `import` or `export {}`:
 `declare module 'fyrqo/router' { interface Locals { user?: User } }`.
 
 ```ts
@@ -8537,8 +8537,8 @@ type SearchValue = string | number | boolean
 
 #### `SessionData`
 
-What sessions hold, by key: extend it to type `ctx.session`
-(`declare module 'fyrqo/router' { interface SessionData { userId: string } }`). Other keys read as `unknown`.
+What sessions hold, by key: extend it to type `ctx.session`, in a file with an `import` or `export {}`:
+`declare module 'fyrqo/router' { interface SessionData { userId: string } }`. Other keys read as `unknown`.
 
 ```ts
 interface SessionData {

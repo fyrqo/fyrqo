@@ -10,6 +10,7 @@ order: 5
 A Fyrqo server serves every route by default: pages, endpoints (`+server.ts`), or both at one URL. `backend.routes` chooses which of them a build serves, so one project can deploy its API on its own, its pages on their own, or both:
 
 ```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
 import { cors } from 'fyrqo/plugins'
 
 export default defineConfig({

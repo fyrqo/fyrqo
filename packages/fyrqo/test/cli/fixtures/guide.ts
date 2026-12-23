@@ -22,19 +22,18 @@ export function section(page: string, heading: string): string {
   return end < 0 ? rest : rest.slice(0, end)
 }
 
-/** The code samples in `text` as printed, by their `title`. An untitled one goes by its place: `0`, `1`… */
+/** `// src/hooks.ts: the other half`, above the code of an untitled sample. */
+const PATH = /^\/\/ ((?:src\/[\w./[\]()+-]+|fyrqo\.config)\.tsx?)\b/
+
+/**
+ * The code samples in `text` as printed, by their `title` or the path in their first line. One with neither goes by
+ * its place: `0`, `1`…
+ */
 export function samples(text: string): Record<string, string> {
   const found: Record<string, string> = {}
-  for (const [i, { title, code }] of blocks(text).entries()) found[title ?? i] = code
+  for (const [i, { title, code }] of blocks(text).entries())
+    found[title ?? PATH.exec(code)?.[1] ?? i] = code
   return found
-}
-
-/** The files of a sample that names each one in a comment above it: `// src/routes/login/+page.tsx`. */
-export function files(code: string): Record<string, string> {
-  const [, ...parts] = code.split(/^\/\/ (src\/[^\s:]+).*\n/m)
-  return Object.fromEntries(
-    parts.flatMap((name, i) => (i % 2 ? [] : [[name, parts[i + 1] ?? '']])),
-  )
 }
 
 /** The TypeScript samples of a whole page. */

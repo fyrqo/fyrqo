@@ -95,7 +95,8 @@ the exports none uses, and the Prismora elements and stylesheets they use.
 
 - **TypeScript strict**, plus `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. No `any`; use `unknown` and narrow.
 - **Named exports only** (except route modules and config files, where defaults are the convention).
-- **ESM only**, `"sideEffects": false`. Modules must be tree-shakeable.
+- **ESM only**, tree-shakeable. A module that does something when it is imported is in the list of `sideEffects` in
+  `packages/fyrqo/package.json`.
 - **Package boundaries** are documented in [ARCHITECTURE.md](docs/ARCHITECTURE.md). Server code must stay web-standard (no Node or Bun APIs).
 - **Size is a feature.** Client code changes must show `bun run size` before/after in the PR description.
 - **Speed and memory are too** ([RFC 0017](docs/rfcs/0017-performance-contract.md)). `bun run bench:compare` runs the reactivity benchmark (`benchmarks/reactivity.ts`) against `main`'s runtime and yours in turn, and fails a case more than 15% slower; `--suite server` does the same for examples/basic's TS and Rust servers (10% on throughput and peak memory). CI runs both on every PR against its base and puts the tables in the job summaries. A growing module-level collection needs an entry in `scripts/bounds.ts`, and a feature that makes and disposes things gets a leak test (`packages/fyrqo/test/*/leaks.test.ts`, at most 16 bytes kept per run).
@@ -118,9 +119,20 @@ Scopes are the areas of `packages/fyrqo/src` (`compiler`, `dom`, `cli`, `adapter
 | Request handling, SSR | `packages/fyrqo/test/server` |
 | Public types | `packages/fyrqo/test/types` (type-checked, never run) |
 | Real browser, adapters | `e2e/` |
+| What a sample of the guide decides | `packages/fyrqo/test/cli/guide-*.test.ts`, `e2e/guide-hosts.test.ts` (they read it from the page) |
 
 A test stays on this machine: `scripts/stay-local.ts` is loaded before every test (`bunfig.toml`) and fails one that
 connects to another host. Replace `fetch`, or start a server on `127.0.0.1`.
+
+### Samples of the guide
+
+Every sample of `docs/guide` is checked. `bun scripts/guide-samples.ts jobs` builds and type-checks those of one page in
+the app of its reader (`packages/fyrqo/test/cli/fixtures/guide-app`), and looks up the commands and flags it names. When
+the page promises both runtimes, its code also goes through the compiler to Rust, and `bun scripts/guide-rust.ts`
+(`--rust` in the preflight) compiles all of that with one `cargo check`. A sample with a path in its title is that file,
+whole. Another one is an excerpt: its names come from the page, from `fyrqo` or from that app. A sample that cannot hold
+yet says why in the line above it, `<!-- not checked: reason -->` or `<!-- TypeScript runtime only: reason -->`, and the
+number of those may only go down.
 
 ### Type tests
 

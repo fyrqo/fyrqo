@@ -50,6 +50,10 @@ A computed that throws gives its error to whoever reads it, and runs again after
 What an effect writes doesn't run that same effect again. It runs everything else that reads the signal, and the next change from elsewhere runs the effect as usual.
 
 ```ts
+const page = signal('/')
+const views = signal(0)
+const log = signal<string[]>([])
+
 effect(() => {
   const path = page.value           // a new page runs it again
   views.update((n) => n + 1)        // adds to the value without subscribing to it
@@ -71,6 +75,7 @@ A write that is equal to the value already there tells no one. Equal means `Obje
 `NaN` and `-0` doesn't equal `0`. `equals` changes that:
 
 ```ts
+import { computed, signal } from 'fyrqo'
 import { shallow } from 'fyrqo/store'
 
 const list = signal([1], { equals: false }) // every write tells, for a value changed in place
@@ -78,8 +83,10 @@ list.value.push(2)
 list.value = list.value
 
 const tags = signal(['a'], { equals: shallow }) // a copy with the same items is the same
-const user = signal(u, { equals: (a, b) => a.id === b.id })
-const page = computed(() => ({ n: Math.floor(index.value / 10) }), { equals: (a, b) => a.n === b.n })
+const user = signal({ id: 1, name: 'Ada' }, { equals: (a, b) => a.id === b.id })
+const size = computed(() => ({ tens: Math.floor(list.value.length / 10) }), {
+  equals: (a, b) => a.tens === b.tens,
+})
 ```
 
 `shallow` compares own keys or array items with `Object.is`; `deep` compares objects, arrays, dates, maps and sets
@@ -96,7 +103,7 @@ list in which only that item is new, so only its row renders.
 ```ts
 import { reconcile } from 'fyrqo/store'
 
-orders.value = reconcile(orders.peek(), await (await fetch('/api/orders')).json())
+todos.value = reconcile(todos.peek(), await (await fetch('/api/todos')).json())
 ```
 
 Array items are matched by `id` when every item has one (a reordered list keeps its objects), by position otherwise;
@@ -117,7 +124,11 @@ Two styles, chosen per value. Both make the smallest change, so only what reads 
 didn't touch is shared with the old value, and the old value is never changed (a frozen one works too).
 
 ```ts
+import { signal } from 'fyrqo'
 import { draft, merge, move, remove, setIn, upsert } from 'fyrqo/store'
+
+const user = signal({ name: 'Ada', address: { city: 'London', zip: 'N1' }, tags: ['a'] })
+const todos = signal([{ id: 1, title: 'Code', done: false }])
 
 user.update(draft((d) => {
   d.address.city = 'Paris'
@@ -125,8 +136,8 @@ user.update(draft((d) => {
 }))
 setIn(user, ['address', 'city'], 'Paris')            // one value at a path; a wrong key or type is a type error
 merge(user, { address: { zip: 'W1' } })              // deep: undefined leaves a part, null sets it
-merge(settings, patch, { arrays: 'concat' })         // 'replace' (default) | 'concat' | 'byKey'
-upsert(todos, { id: 2, title: 'Docs', done: true }) // replace the items with that id, or add it
+merge(user, { tags: ['b'] }, { arrays: 'concat' })   // 'replace' (default) | 'concat' | 'byKey'
+upsert(todos, { id: 2, title: 'Docs', done: true })  // change the item with that id (what it leaves out stays), or add it
 remove(todos, (t) => t.done)                         // or by id: remove(todos, 2)
 move(todos, 0, 3)                                    // reorder (indexes clamped to the list)
 ```
@@ -169,13 +180,12 @@ are one write each; `Map` and `Set` track by key and by size.
 ### `linked`: a value that starts again when its source changes
 
 ```ts
-import { linked } from 'fyrqo/store'
-
-const selected = linked<Item[], Item | undefined>(
-  () => visible.value,
-  (items, previous) => items.find((i) => i.id === previous?.value?.id) ?? items[0],
+const open = computed(() => todos.value.filter((t) => !t.done))
+const selected = linked<Todo[], Todo | undefined>(
+  () => open.value,
+  (list, previous) => list.find((t) => t.id === previous?.value?.id) ?? list[0],
 )
-selected.value = items[2] // sticks until `visible` changes; then `compute` runs again, given the previous value
+selected.value = open.value[2] // sticks until `open` changes; then it is computed again, given the previous value
 ```
 
 ## onMount

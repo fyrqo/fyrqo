@@ -15,25 +15,25 @@ Pages that don't wait for anything are unaffected: they're still sent whole, as 
 
 Return a value wrapped in `defer()` from a loader, and the page renders without waiting for it. Show it with `<Await>`:
 
-```tsx
-// src/routes/dashboard/+page.tsx
-import { Await, Suspense } from 'fyrqo'
-import { defer, type RequestContext } from 'fyrqo/server'
+```tsx title="src/routes/dashboard/+page.tsx"
+import { Await, type PageProps, Suspense } from 'fyrqo'
+import { defer } from 'fyrqo/server'
+import { getShop, getStats } from '../../lib/stats.ts'
 
-export async function loader(ctx: RequestContext) {
+export async function loader() {
   return {
-    user: await getUser(ctx), // awaited: part of the first bytes
-    stats: defer(getStats(ctx)), // streamed when ready
+    shop: await getShop(), // awaited: part of the first bytes
+    stats: defer(getStats()), // streamed when ready
   }
 }
 
-export default function Dashboard(props: { data: Awaited<ReturnType<typeof loader>> }) {
+export default function Dashboard({ data }: PageProps<'/dashboard'>) {
   return (
     <>
-      <h1>Hello, {props.data.user.name}</h1>
+      <h1>{data.shop.name}</h1>
       <Suspense fallback={<p class="sk">Loading stats…</p>}>
-        <Await value={props.data.stats}>
-          {(stats) => <StatsTable rows={stats} />}
+        <Await value={data.stats}>
+          {(stats) => <ul>{stats.map((day) => <li>{day.date}: {day.visits}</li>)}</ul>}
         </Await>
       </Suspense>
     </>
@@ -44,14 +44,14 @@ export default function Dashboard(props: { data: Awaited<ReturnType<typeof loade
 What the browser gets:
 
 1. **Right away:** the layout, the heading and "Loading stats…". The browser paints it, and islands in it become interactive.
-2. **When `getStats` resolves:** the table, which replaces the fallback in place.
+2. **When `getStats` resolves:** the list, which replaces the fallback in place.
 
 Start slow work without `await` and pass the promise to `defer` at once, so several requests run at the same time:
 
 ```tsx
-export async function loader(ctx: RequestContext) {
-  const stats = defer(getStats(ctx)) // runs while the user is read
-  return { user: await getUser(ctx), stats }
+export async function loader() {
+  const stats = defer(getStats()) // runs while the shop is read
+  return { shop: await getShop(), stats }
 }
 ```
 

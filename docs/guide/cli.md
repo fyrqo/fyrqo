@@ -35,7 +35,7 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo check` | Check project setup, routes and island modules without bundling. Use `fyrqo check --json` for diagnostics and the island list. Errors exit 1 |
 | `fyrqo mcp` | Run the [local assistant tools](/docs/ai) over stdio |
 | `fyrqo doctor` | Checks the project and says how to fix what it finds: a Bun too old, old `@fyrqo/*` packages, a different installed `fyrqo`, config options that don't exist, a Rust crate on another release of the `fyrqo` crate, two services with the same address, generated types missing or older than the routes, `tsconfig.json` without them, `.env` files git would commit. Exits with 1 when something must be fixed |
-| `fyrqo info` | Prints the versions (Fyrqo, Bun, Node), the OS, the adapter, the backend and the features in use, to paste into a bug report. No secrets and no environment values |
+| `fyrqo info` | Prints the versions (Fyrqo, Bun, and the Node version Bun stands for), the OS, the adapter, the backend and the features in use, to paste into a bug report. No secrets and no environment values |
 | `fyrqo sync --workspace` | [Generate declarations for the workspace](#workspace-types), contracts first. |
 | `fyrqo sync` | Writes generated types (`.fyrqo/types`: route ids and channels (`routes.d.ts`), CSS imports, `rust:` imports, the public environment variables the config declares (`env.d.ts`), the API client, each of `clients` from its OpenAPI document (`clients/<name>.d.ts`; it fetches a URL's and keeps a copy in `clients/<name>.json`, which builds read: see [Other services' APIs](/docs/openapi#other-services-apis)), and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`; with a crate, `.fyrqo/rust/routes.rs`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
 | `fyrqo api verify <url> --contracts <package-or-file>` | Check a deployed API against [local OpenAPI contracts](/docs/openapi#contracts-across-repositories) |
@@ -53,7 +53,7 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo i18n review --locale <code>`, `fyrqo i18n approve --locale <code> --key <id>` | Inspect proposals or clear review flags on a reviewed key |
 | `fyrqo i18n prune` | Drops obsolete messages |
 | `fyrqo add <feature>` | [Add a feature](#add-a-project-feature) in the current app or a named service. Preview with `--dry-run`. |
-| `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add <feature>` installs what a feature needs (see [below](#feature-packages)); `fyrqo add cloudflare` also sets the app up for [Cloudflare](/docs/cloudflare) |
+| `fyrqo add <names>` | Adds npm packages (`-d` or `--dev`: as dev dependencies), or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add <feature>` installs what a feature needs (see [below](#feature-packages)); `fyrqo add cloudflare` also sets the app up for [Cloudflare](/docs/cloudflare) |
 | `fyrqo tauri init [--service name]` | Scaffolds `src-tauri` ([Apps](/docs/apps)); `--identifier com.example.app` |
 
 | Option | What it does |
@@ -354,7 +354,7 @@ that must redo something by hand. If an update can't be applied, the page reload
 
 Fyrqo's dev server defaults to **3977** ("FYRQ" on a phone keypad), so it doesn't collide with the many tools that use 3000, 5173 or 8080. If the port is taken, Fyrqo uses the next free one and prints:
 
-```bash
+```text
 port 3977 is in use, using 3978
 ```
 

@@ -25,9 +25,9 @@ export function Price(props: { amount: number }) {
   return <span>{props.amount} €</span> // static: 0 bytes
 }
 
-export function AddToCart(props: { id: string }) {
+export function AddToCart(props: { id: string; name: string; price: number }) {
   const cart = useStore(cartStore)
-  return <button onClick={() => cart.add(props.id)}>Add</button> // island
+  return <button onClick={() => cart.add(props)}>Add</button> // island
 }
 ```
 
@@ -59,7 +59,12 @@ If the state must follow the reader's actions, move that part into a component o
 A route file can also export a component of another file as its page or layout:
 
 ```tsx title="src/routes/account/+page.tsx"
-export const loader = async ({ locals }) => ({ name: locals.user.name })
+import { type RequestContext, redirect } from 'fyrqo/server'
+
+export function loader({ locals }: RequestContext) {
+  if (!locals.user) throw redirect('/login')
+  return { name: locals.user.name }
+}
 export { AccountPage as default } from '../../features/account.tsx'
 ```
 
@@ -168,7 +173,7 @@ with a hero image. Compare the request chain, LCP and first interaction on the r
 
 Share one instance of this model across the launchers in an island. The current request owns the right to show the dialog. Cancelling invalidates it without interrupting the browser's module fetch.
 
-```tsx
+```tsx title="src/components/Tools.tsx"
 import { onCleanup, signal } from 'fyrqo'
 
 export function Tools() {

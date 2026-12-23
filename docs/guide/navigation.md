@@ -159,13 +159,14 @@ A page's scripts run when navigation brings them in, as they would on a document
 ## Guards and hooks
 
 ```tsx
-import { beforeNavigate, afterNavigate } from 'fyrqo/navigation'
+import { signal } from 'fyrqo'
+import { afterNavigate, beforeNavigate } from 'fyrqo/navigation'
 
 export function Editor() {
   const dirty = signal(false)
   // Return false to stay. Guards may be async: the navigation waits in `loading` state.
   beforeNavigate(() => !dirty.value || confirm('Discard your changes?'))
-  afterNavigate((nav) => analytics.page(nav.to.pathname))
+  afterNavigate((nav) => navigator.sendBeacon('/api/views', nav.to.pathname))
   // …
 }
 ```
@@ -202,7 +203,7 @@ drawer.onclose = release // closed another way: drop the history entry
 
 When the browser plays its own back-swipe animation (iOS Safari), the router skips its view transition so the page doesn't animate twice. Pages restored from the back/forward cache reset the navigation state.
 
-In a Tauri app on Android, the hardware back button will map onto the same history, so overlays close first and the app never exits by surprise. This ships with the Tauri target.
+In a Tauri app on Android, the hardware back button uses the same history once the app calls [`installTauri()`](/docs/apps#in-the-browser): overlays close first, and the app never exits by surprise.
 
 ## Forms
 

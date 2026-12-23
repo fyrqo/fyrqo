@@ -215,7 +215,8 @@ settings.$changes()              // { email: { from: 'old@example.com', to: 'new
 ```ts
 async function save(): Promise<void> {
   const sent = settings.$snapshot()
-  await api.save(sent)           // throws when the server says no
+  const { ok } = await fetch('/api/settings', { method: 'PUT', body: JSON.stringify(sent) })
+  if (!ok) throw new Error('Not saved')
   settings.$commit(sent)         // saved: this is the baseline now
 }
 ```
@@ -227,7 +228,9 @@ Equal data never counts as a change: an object replaced by an equal copy, or rec
 **Asking before leaving.** With `guard: 'dirty'`, a store that has unsaved changes asks before the page is left: a client navigation (refused, it is cancelled) and a reload or a closed tab (the browser's own question). `guard: { message }` words the question a client navigation asks; a function is read each time, for a translated message.
 
 ```ts
-export const settingsStore = defineStore('settings', setup, { guard: { message: () => t('unsaved') } })
+export const settingsStore = defineStore('settings', setup, {
+  guard: { message: 'Leave without saving your settings?' },
+})
 ```
 
 **Checking what arrives.** `schema` takes any [Standard Schema](https://standardschema.dev) (`s.object(…)`, Zod, Valibot, ArkType…) and checks data that comes from outside: the server's snapshot, the saved copy and other tabs' changes. What it rejects is dropped and the store keeps what it has (development shows why in the console); what it accepts is what it parsed to. A part (a copy saved with `pick`, another tab's change) is checked as part of the whole store.
@@ -237,10 +240,16 @@ export const settingsStore = defineStore('settings', setup, { guard: { message: 
 ## Undo and redo: `history()`
 
 ```ts
-import { defineStore, history } from 'fyrqo/store'
+import { signal } from 'fyrqo'
+import { defineStore, history, useStore } from 'fyrqo/store'
 
-export const editor = defineStore('editor', setup, { history: history({ limit: 50, groupMs: 300 }) })
+export const editor = defineStore(
+  'editor',
+  () => ({ title: signal(''), tags: signal<string[]>([]) }),
+  { history: history({ limit: 50, groupMs: 300 }) },
+)
 
+const doc = useStore(editor)
 doc.$undo()
 doc.$redo()
 doc.$canUndo.value
@@ -254,16 +263,21 @@ Changes less than `groupMs` apart are one step, as typing a word is; `$batch(fn)
 The store's own code decides: what `setup` returns is its API. Return fields read-only and the functions allowed to change them, and set `writable: false` so `$patch`, `$reset` and `$revert` leave its type:
 
 ```ts
-import { defineStore, readonly, upsert } from 'fyrqo/store'
+import { signal } from 'fyrqo'
+import { defineStore, readonly, upsert, useStore } from 'fyrqo/store'
 
-export const cartStore = defineStore('cart', () => {
-  const items = signal<Item[]>([])
-  return { items: readonly(items), add: (item: Item) => upsert(items, item, { key: 'id' }) }
+export const tagStore = defineStore('tags', () => {
+  const tags = signal([{ id: 'new', label: 'New' }])
+  const add = (tag: { id: string; label: string }) => upsert(tags, tag, { key: 'id' })
+  return { tags: readonly(tags), add }
 }, { writable: false })
 
-cart.add(item)         // allowed
-cart.items.value = []  // type error: read-only
-cart.$patch({})        // type error: writable: false
+const store = useStore(tagStore)
+store.add({ id: 'sale', label: 'Sale' })
+// @ts-expect-error: `tags` is read-only
+store.tags.value = []
+// @ts-expect-error: `writable: false` takes `$patch` away
+store.$patch({})
 ```
 
 `readonly(signal)` is the same signal typed `ReadonlySignal`; it costs nothing at run time. Saving, other tabs and the server's data still apply to a read-only store.

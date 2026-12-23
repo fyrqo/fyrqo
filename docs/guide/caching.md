@@ -11,7 +11,7 @@ order: 3
 
 Everything under `/_fyrqo/` (island chunks, CSS, fonts, images referenced from CSS, and the images [`<Image>`](/docs/images) encodes under `/_fyrqo/img/`) has a content hash in its name and is served with:
 
-```bash
+```http
 Cache-Control: public, max-age=31536000, immutable
 ```
 
@@ -38,6 +38,7 @@ or per request from a loader with `setHeader('cache-control', …)`, which wins.
 `ETag`s are off unless the config asks: a CDN in front often makes its own, and hashing every body costs CPU.
 
 ```ts
+import { defineConfig } from 'fyrqo/config'
 import { etag } from 'fyrqo/plugins'
 
 export default defineConfig({
@@ -57,6 +58,7 @@ Fyrqo's own servers (`fyrqo/serve` and the Rust server) compress only when the c
 CDN in front usually does it already:
 
 ```ts
+import { defineConfig } from 'fyrqo/config'
 import { compression } from 'fyrqo/plugins'
 
 export default defineConfig({
@@ -124,9 +126,14 @@ CDN knows what to drop.
 
 ```ts
 // fyrqo.config.ts
+import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'
+import { defineConfig } from 'fyrqo/config'
 import { cache } from 'fyrqo/plugins'
 
-export default defineConfig({ adapter: cloudflare(), plugins: [cache({ cdn: { host: 'cloudflare' } })] })
+export default defineConfig({
+  adapter: cloudflareAdapter(),
+  plugins: [cache({ cdn: { host: 'cloudflare' } })],
+})
 ```
 
 | Host | Credentials (environment variables) |
@@ -150,7 +157,12 @@ import type { CdnPurge } from 'fyrqo/server'
 export const cdn = {
   tagHeader: 'Surrogate-Key',
   purge: async (tags) => {
-    await fetch('https://cdn.example/purge', { method: 'POST', body: JSON.stringify({ tags }) })
+    const answer = await fetch('https://cdn.example/purge', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${process.env.CDN_TOKEN}` },
+      body: JSON.stringify({ tags }),
+    })
+    if (!answer.ok) throw new Error(`the CDN answered ${answer.status}`) // so that the log says it
   },
 } satisfies CdnPurge
 ```

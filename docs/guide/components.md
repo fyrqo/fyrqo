@@ -35,7 +35,7 @@ Fyrqo compiles each JSX tree twice:
 
 becomes, in the browser:
 
-```ts
+```js
 const _tmpl$0 = template('<p class="count">Count: </p>')
 const el = _tmpl$0()
 insert(el, () => count.value) // only this text node updates
@@ -75,7 +75,7 @@ A handler behaves the same whether it stands alone, next to a spread or inside i
 
 ```tsx
 <article {...rest} onClick={open}>
-  <button type="button" onClick={(e) => { e.stopPropagation(); remove() }}>Delete</button>
+  <button type="button" onClick={(e) => { e.stopPropagation(); remove(todos, todo.id) }}>Delete</button>
 </article>
 ```
 

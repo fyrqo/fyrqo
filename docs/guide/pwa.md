@@ -86,6 +86,7 @@ redraw them on every change.
 
 ```ts
 export default defineConfig({
+  icon: 'src/icon.svg',
   pwa: {
     name: 'Notes',
     shortName: 'Notes',

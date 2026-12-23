@@ -287,12 +287,13 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run e2e:runtimes
       # Also in the browser job, which has no Deno.
-      - run: bun test e2e/native-package.test.ts --timeout 600000
+      - run: bun test e2e/native-package.test.ts e2e/guide-hosts.test.ts --timeout 600000
 
   rust:
     name: Rust crates (fmt, clippy, test, wasm32)
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    # The guide too: its samples of Rust, and what the compiler makes of the others (`guide-rust`).
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -315,8 +316,10 @@ jobs:
       - *pack_passes
       - *keep_passes
       - name: Native transport loopbacks
+        if: needs.changes.outputs.rust == 'true'
         run: cargo test --locked -p fyrqo-server --features webtransport,webrtc
-      - run: cargo publish --workspace --dry-run
+      - if: needs.changes.outputs.rust == 'true'
+        run: cargo publish --workspace --dry-run
       # Spec types (TS, JSON Schema, Rust), Rust defaults and the config docs are generated: no drift.
       - run: bun run gen:check
 

@@ -53,7 +53,7 @@ pages that fail themselves, and [jobs](/docs/jobs#retries-and-dead-letters) that
 import type { HandleError } from 'fyrqo/server'
 
 export const handleError: HandleError = async ({ error, ctx, status, where }) => {
-  await fetch('https://errors.example.com/report', {
+  const answer = await fetch('https://errors.example.com/report', {
     method: 'POST',
     body: JSON.stringify({
       requestId: ctx.requestId,
@@ -64,6 +64,7 @@ export const handleError: HandleError = async ({ error, ctx, status, where }) =>
       message: String(error),
     }),
   })
+  if (!answer.ok) throw new Error(`the report was answered ${answer.status}`) // so that the log says it
 }
 ```
 
@@ -102,14 +103,18 @@ is no `stack`.
 
 `+404.tsx` works the same way, at any level. It's used for URLs that match no route, and for `notFound()` thrown from a loader:
 
-```ts
-import { notFound } from 'fyrqo/server'
+```tsx title="src/routes/blog/[slug]/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { notFound, type RequestContext } from 'fyrqo/server'
+import { getPost } from '../../../lib/posts.ts'
 
-export async function loader({ params }: RequestContext) {
-  const post = await db.post(params.slug)
+export async function loader({ params }: RequestContext<'/blog/[slug]'>) {
+  const post = await getPost(params.slug)
   if (!post) throw notFound('No post with that name.')
   return post
 }
+
+export default ({ data }: PageProps<'/blog/[slug]'>) => <h1>{data.title}</h1>
 ```
 
 For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls under: `/docs/missing/page` gets `src/routes/docs/+404.tsx` if there is one, with the docs layout around it. Without a `+404`, the nearest `+error` renders with status 404. If the folder is not for everybody, its guards and hooks [run first](#what-a-refused-visitor-sees).
@@ -183,7 +188,9 @@ loading and show a recovery message. The optional `error` state precedes the err
 If an island's code fails to download or throws while mounting, its server-rendered HTML **stays on the page**, links and forms inside it keep working natively, and a `fyrqo:island-error` event bubbles from the island:
 
 ```ts
-addEventListener('fyrqo:island-error', (e) => report((e as CustomEvent).detail))
+addEventListener('fyrqo:island-error', (event) => {
+  if (event instanceof CustomEvent) navigator.sendBeacon('/api/errors', String(event.detail))
+})
 ```
 
 ## The dev overlay

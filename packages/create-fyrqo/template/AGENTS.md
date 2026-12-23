@@ -96,7 +96,7 @@ export function Ticker() {
 - A component runs **once**; there is no re-render. Reactivity comes from reading `.value` inside JSX, `computed` or `effect`.
 - Inside `effect`, register teardown with `onCleanup(fn)`. Also: `batch`, `untrack`, `sig.peek()`.
 - The component body and `effect` also run during server rendering: touch `window`, `document`, `localStorage` only in `onMount`.
-- Lists: `<For each={items.value}>{(item) => <li>{item.name}</li>}</For>` (no `key`). Conditions: `<Show when={x.value} fallback={…}>` or `{cond && …}`.
+- Lists: `<For each={items.value}>{(item) => <li>{item.name}</li>}</For>`: a row follows its object. For data that is fetched again, give the list a key: `<For each={items.value} key={(item) => item.id}>{(item) => <li>{item().name}</li>}</For>`. Conditions: `<Show when={x.value} fallback={…}>` or `{cond && …}`.
 - Do not destructure props if they must stay reactive: read `props.count` where you use it.
 
 ## JSX differences from React
@@ -122,7 +122,7 @@ Explicit `portable: false` prevents selecting Rust. See https://www.fyrqo.com/do
 
 ## Common mistakes
 
-- Writing React: `useState`/`useEffect`, `onChange` for typing, `onDoubleClick`, `key` props, `dangerouslySetInnerHTML`. Prefer `<For>` over `.map` for lists.
+- Writing React: `useState`/`useEffect`, `onChange` for typing, `onDoubleClick`, a `key` on the row, `dangerouslySetInnerHTML`. Prefer `<For>` over `.map` for lists.
 - Reading `window`/`document`/`localStorage` in a component body or `effect`: they run on the server too. Use `onMount`.
 - Passing callbacks, nested islands or conditional child slots into an island.
 - Fetching page data in an island with `fetch` + `effect` instead of a `loader` (use `resource()` from `fyrqo/store` for client-side data).

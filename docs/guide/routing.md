@@ -18,7 +18,7 @@ Routes are folders under `src/routes`. Files whose names start with `+` define w
 | `+404.tsx` | Not-found page for this folder and below |
 | `+loading.tsx` | Placeholder while a page in this folder loads. See [Loading states](/docs/loading-states) |
 
-```bash
+```text
 src/routes/
 ├─ +page.tsx                    →  /
 ├─ about/+page.tsx              →  /about
@@ -121,9 +121,18 @@ export const rules = { cache: 'private', rateLimit: { limit: 20, window: 60, key
 
 ```ts
 // src/routes/api/upload/+server.ts: the route, and one of its methods
+import { route, s } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+
 export const rules = { timeout: '30s' }
 
-export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: { origins: ['https://app.example.com'] } } }, handler)
+export const POST = route(
+  {
+    body: s.object({ file: s.file({ maxBytes: 20_000_000, types: ['application/pdf'] }) }),
+    rules: { bodyLimit: 20_100_000, cors: { origins: ['https://app.example.com'] } },
+  },
+  async (_ctx, { body }) => json({ bytes: body.file.size }),
+)
 ```
 
 | Key | What | Default |
@@ -231,10 +240,10 @@ export const search = s.object({
   page: s.integer().min(1).default(1),
 })
 
-export const loader = ({ search }: RequestContext<'/search'>) => find(search.q ?? '', search.page)
+export const loader = (ctx: RequestContext<'/search'>) => ({ offset: (ctx.search.page - 1) * 20 })
 
 export default function Search({ data, search }: PageProps<'/search'>) {
-  return <p>Page {search.page} of results for {search.q}</p> // search.page: number
+  return <p>Page {search.page} for {search.q}, from {data.offset}</p> // search.page: number
 }
 ```
 

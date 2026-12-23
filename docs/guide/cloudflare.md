@@ -51,6 +51,8 @@ Keep your Wrangler config (`wrangler.json`, `wrangler.jsonc` or `wrangler.toml`)
   "d1_databases": [{ "binding": "DB", "database_name": "main", "database_id": "…" }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "files" }],
   "queues": { "producers": [{ "binding": "JOBS", "queue": "jobs" }], "consumers": [{ "queue": "jobs" }] },
+  "durable_objects": { "bindings": [{ "name": "COUNTER", "class_name": "Counter" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Counter"] }],
   "triggers": { "crons": ["0 3 * * *"] }
 }
 ```
@@ -71,9 +73,9 @@ Keep your Wrangler config (`wrangler.json`, `wrangler.jsonc` or `wrangler.toml`)
 `fyrqo sync` (and `fyrqo dev`) run `wrangler types` on your config and write `.fyrqo/types/cloudflare.d.ts`, so `platform` is typed everywhere: loaders, actions, endpoints, hooks and channel handlers (`conn.platform`). No casts.
 
 ```ts
-export const loader = async ({ platform }: RequestContext) => {
-  const posts = await platform.env.DB.prepare('select * from posts').all() // D1Database
-  platform.ctx.waitUntil(platform.env.KV.put('seen', Date.now().toString()))
+export const loader = async (ctx: RequestContext) => {
+  const posts = await ctx.platform.env.DB.prepare('select * from posts').all() // D1Database
+  await ctx.platform.env.KV.put('seen', Date.now().toString()) // KVNamespace
   return posts.results
 }
 ```
@@ -104,7 +106,9 @@ Worker. In `fyrqo dev`, and while the build renders pages, they are empty, so ta
 
 Fyrqo owns the Worker's `fetch`; everything else goes in an optional `src/worker.ts`, as named exports. Classes (Durable Objects, Workflows, entrypoints) are exported from the Worker by name, and `queue`, `scheduled`, `email` and `tail` join its default export. `platformContext(env, ctx)` from `fyrqo/cloudflare` gives that code the same `ctx.kv` and `ctx.db` your loaders get. The file can live elsewhere: `cloudflareAdapter({ worker: 'cf/entry.ts' })` (relative to `srcDir`). Browser code can't import it: the build fails if an island does.
 
+<!-- not checked: fyrqo sync does not declare the module cloudflare:workers -->
 ```ts title="src/worker.ts"
+import type { ExecutionContext, MessageBatch, ScheduledController } from '@cloudflare/workers-types'
 import { DurableObject } from 'cloudflare:workers'
 import { platformContext } from 'fyrqo/cloudflare'
 
@@ -119,6 +123,10 @@ export class Counter extends DurableObject<Env> {
 export async function queue(batch: MessageBatch<{ id: string }>, env: Env, ctx: ExecutionContext) {
   const { kv } = platformContext(env, ctx)
   for (const m of batch.messages) await kv.set(`job:${m.body.id}`, 'done')
+}
+
+export async function scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
+  await platformContext(env, ctx).kv.set('last-cron', event.cron)
 }
 ```
 
@@ -168,13 +176,32 @@ With `--runtime rust`, `dist/cloudflare/worker/` holds `index.js` (a small loade
 #[fyrqo::scheduled] // one per app: match on event.cron() inside
 pub async fn nightly(event: worker::ScheduledEvent, env: worker::Env, ctx: worker::ScheduleContext) {}
 
+#[derive(serde::Deserialize)]
+pub struct Email { to: String }
+
 #[fyrqo::queue("emails")] // one per queue; each keeps its own message type
 pub async fn emails(batch: worker::MessageBatch<Email>, env: worker::Env, ctx: worker::Context) -> worker::Result<()> {
+    for message in batch.messages()? {
+        worker::console_log!("a mail to {}", message.body().to);
+    }
     Ok(())
 }
 
 #[worker::durable_object] // exported from the Worker by name
 pub struct Counter { state: worker::State }
+
+impl worker::DurableObject for Counter {
+    fn new(state: worker::State, _env: worker::Env) -> Self {
+        Self { state }
+    }
+
+    async fn fetch(&self, _request: worker::Request) -> worker::Result<worker::Response> {
+        let storage = self.state.storage();
+        let count = storage.get::<u32>("count").await?.unwrap_or(0) + 1;
+        storage.put("count", count).await?;
+        worker::Response::ok(count.to_string())
+    }
+}
 ```
 
 The crate needs `worker` (the version in the generated crate, with the `queue` feature for queues) as a `wasm32` dependency, plus `wasm-bindgen` when it defines Durable Objects (workers-rs's macro expects it). Anything workers-rs has no handler for (`email`, `tail`, Workflows) can still go in `src/worker.ts`: the build bundles it next to the Wasm and exports its classes and handlers too, as long as the two don't define the same one. Channels run on the Rust runtime's own `FyrqoChannels` class.

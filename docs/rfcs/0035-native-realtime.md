@@ -1,7 +1,7 @@
 # RFC 0035: Native realtime transports and channel contracts
 
 - Start date: 2026-12-22
-- Status: accepted by the maintainer on 2026-12-22
+- Status: implemented (2026-12-22; accepted by the maintainer on 2026-12-22)
 
 ## Motivation
 

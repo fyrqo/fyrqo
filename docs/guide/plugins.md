@@ -141,7 +141,7 @@ export default defineConfig({
 })
 ```
 
-- **`cors(options)`**: cross-origin access for browsers on other origins. Preflights get a `204`, or a `403` for an origin not listed. A route's `rules.cors` still goes over it. Options and behaviour: [API mode](/docs/api-mode).
+- **`cors(options)`**: cross-origin access for browsers on other origins. Preflights get a `204`, or a `403` for an origin not listed. A route's `rules.cors` still goes over it. Its options are those of `backend.cors` in the [configuration](/docs/config#all-options).
 - **`rateLimit(paths)`**: limits by path, counted in `ctx.kv`, with a `429` and the IETF `RateLimit` fields. A route's `rules.rateLimit` (or `export const rateLimit`) adds its own. [Rate limits](/docs/sessions#rate-limits).
 - **`cache(options)`**: the response cache's `store`, `maxEntries` and `maxHosts`, and `cdn`, which purges a CDN by tag and adds its tag header. Routes with `revalidate` are cached in memory without it. [Caching](/docs/caching#purging-the-cdn-by-tag).
 - **`compression(options)`**: brotli and gzip for text answers from Fyrqo's own servers. `compression()` uses the defaults; settings are `server.compression`'s. [Compression](/docs/caching#compression).
@@ -226,6 +226,7 @@ A route with `revalidate` is [rendered for everybody](/docs/rendering#what-a-cac
 
 A plugin with `rules` (any Standard Schema: `s`, Zod, Valibot) owns that key in `rules`, the same [route rules](/docs/routing) the built-in keys (`cache`, `rateLimit`, `bodyLimit`, …) live in. You set it at the same four levels:
 
+<!-- not checked: fyrqo refuses a plugin's key in the rules of the config, as an unknown option -->
 ```ts title="fyrqo.config.ts"
 export default defineConfig({
   plugins: [tenant({ header: 'x-tenant-id' })],
@@ -233,16 +234,19 @@ export default defineConfig({
 })
 ```
 
-```ts title="src/routes/(admin)/+layout.tsx"
+```ts
+// src/routes/(admin)/+layout.tsx: everything below it
 export const rules = { tenant: { required: true } }
 ```
 
 ```ts title="src/routes/api/status/+server.ts"
 import { route } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
 
 export const rules = { tenant: null } // off here
 
-export const POST = route({ rules: { tenant: { required: true } } }, handler) // this method only
+// This method only.
+export const POST = route({ rules: { tenant: { required: true } } }, () => json({ ok: true }))
 ```
 
 - **Levels.** From outer to inner: the config's `rules` by path, layouts (outermost first), then the page or endpoint (`export const rules`), then the method (`route({ rules })`; for a page's `POST`, its `action`'s). These are the route rules' own levels.
@@ -277,12 +281,12 @@ Inside its own hooks, a plugin's `ctx` has its own `derive`, not the other plugi
 definePlugin({
   name: 'statusPage',
   routes: {
-    '/_health': (ctx) => Response.json({ ok: true }), // GET (and HEAD)
-    '/_health/flush': { POST: flush }, // by method
+    '/_status': () => Response.json({ ok: true }), // GET (and HEAD)
+    '/_status/echo': { POST: async (ctx) => new Response(await ctx.request.text()) }, // by method
   },
   onStart: async ({ env, kv, db }) => { /* open connections, warm caches */ },
   onStop: async ({ env }) => { /* close them */ },
-  build: { files: ({ runtime, dev }) => ({ '.well-known/health.json': '{"v":1}' }) },
+  build: { files: ({ runtime, dev }) => ({ '.well-known/status.json': '{"v":1}' }) },
   validate: (config) => (config.port === 80 ? 'port 80 needs privileges' : undefined),
 })
 ```
@@ -367,7 +371,8 @@ Write each hook of the TS half in the Rust half too. One that is missing does no
 The TS half names it, with the options it is made with (JSON):
 
 ```ts
-definePlugin({ name: 'tenant', /* … */ rust: { plugin: 'my_crate::tenant', options } })
+export const tenant = (options: { header: string }) =>
+  definePlugin({ name: 'tenant', /* … */ rust: { plugin: 'my_crate::tenant', options } })
 ```
 
 - **Same contract.** The Rust side keeps the same order, the same rules (the four levels, `null`, what answers before the plugins) and the same lifecycle. Compiled routes read `ctx.tenant` as they read any `ctx` key, and a Rust hook reads it with `ctx.derived("tenant")`.
@@ -391,7 +396,7 @@ definePlugin({ name: 'tenant', /* … */ rust: { plugin: 'my_crate::tenant', opt
 - that a refused rule answers with the error page;
 - that `onStart` and `onStop` run once each.
 
-```ts
+```ts title="test/tenant.test.ts"
 import { test } from 'bun:test'
 import { pluginConformance } from 'fyrqo/test'
 import { tenant } from '../src/plugins/tenant.ts'

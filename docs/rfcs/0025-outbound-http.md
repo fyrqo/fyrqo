@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-12
 - Author(s): axxra
-- Status: accepted (the maintainer asked for it on 2026-12-12, with the standard and throughput requirements below)
+- Status: implemented (2026-12-14; the maintainer asked for it on 2026-12-12, with the standard and throughput requirements below)
 - Tracking issue:
 
 ## Summary

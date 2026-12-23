@@ -15,6 +15,7 @@ types and document. `#[fyrqo::api]` derives their schemas from the function sign
 ```ts title="src/routes/api/users/[id]/+server.ts"
 import { Problem, problem, route, s } from 'fyrqo/openapi'
 import { json } from 'fyrqo/server'
+import { findUser } from '../../../../lib/users.ts'
 
 const User = s.object({ id: s.string().uuid(), name: s.string() }).named('User')
 
@@ -77,6 +78,7 @@ export const getUser = contract({
 import { implement, problem } from 'fyrqo/openapi'
 import { json } from 'fyrqo/server'
 import { getUser } from '../../../../contracts/users.ts'
+import { findUser } from '../../../../lib/users.ts'
 
 export const GET = implement(getUser, async (ctx, { params, query }) => {
   const user = await findUser(params.id)
@@ -101,12 +103,15 @@ A schema can come from what the app already uses, in `params`, `query`, `body`, 
 | A type only | `type<User>()` | nothing: trusted input | `{}` | no |
 
 ```ts
+import { route } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
 import { z } from 'zod'
-import { route, type } from 'fyrqo/openapi'
 
-export const POST = route({ body: z.object({ title: z.string().min(1) }) }, async (ctx, { body }) => {
-  body.title // string
-  return json(await save(body))
+const Note = z.object({ title: z.string().min(1) })
+
+export const POST = route({ body: Note }, async (ctx, { body }) => {
+  await ctx.db.run('INSERT INTO notes (title) VALUES (?)', [body.title]) // body.title: string
+  return json(body, { status: 201 })
 })
 ```
 
@@ -196,12 +201,13 @@ under server control.
   [generate.ts](https://github.com/fyrqo/fyrqo/blob/main/recipes/generate.ts). Use the export directly
   as `body` for both inference and request validation. A plain JSON import widens the keyword types.
 
-```ts
-// fyrqo.config.ts, inside defineConfig
-types: {
-  inputs: ['schema.prisma', 'note.schema.json', 'generate.ts'],
-  generate: [['bun', 'run', 'models'], ['bun', 'generate.ts']],
-}
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  types: {
+    inputs: ['schema.prisma', 'note.schema.json', 'generate.ts'],
+    generate: [['bun', 'run', 'models'], ['bun', 'generate.ts']],
+  },
+})
 ```
 
 Here `models` runs `prisma generate --schema schema.prisma`. `fyrqo sync` runs the commands in order.
@@ -303,7 +309,7 @@ What a visitor's browser is told about a blob depends on its date:
 
 ### Cursor pages
 
-```ts
+```ts title="src/routes/api/items/+server.ts"
 import { paginate, route, s } from 'fyrqo/openapi'
 
 export const GET = route({
@@ -330,7 +336,7 @@ malformed pages and repeated cursors. A `break` prevents the next request.
 
 ### Server-sent events
 
-```ts
+```ts title="src/routes/api/events/+server.ts"
 import { route, s, stream } from 'fyrqo/openapi'
 
 export const GET = route({
@@ -364,7 +370,7 @@ JSON, form data, `text/*` and raw bytes are read and written out of the box. For
 import type { Codec } from 'fyrqo/server'
 
 /** One JSON value per line. */
-const ndjson = {
+export const ndjson = {
   type: 'application/x-ndjson',
   decode(body: Uint8Array) {
     const lines = new TextDecoder().decode(body).split('\n').filter((l) => l.trim() !== '')
@@ -383,9 +389,11 @@ export const codecs = [ndjson]
 ```
 
 ```ts title="src/routes/api/lines/+server.ts"
-export const POST = route({ body: s.array(s.object({ n: s.integer() })) }, async (_ctx, { body }) =>
-  body.map((line) => ({ n: line.n * 2 })),
-)
+import { route, s } from 'fyrqo/openapi'
+
+export const POST = route({ body: s.array(s.object({ n: s.integer() })) }, async (_ctx, { body }) => {
+  return body.map((line) => ({ n: line.n * 2 }))
+})
 ```
 
 - **Requests:** a body whose `Content-Type` is a codec's type is decoded by it, then validated like a JSON body. A `decode` that throws answers `400`, with `Invalid application/x-ndjson: line 2 is not JSON` at `/body`.
@@ -398,7 +406,7 @@ export const POST = route({ body: s.array(s.object({ n: s.integer() })) }, async
 ```ts title="test/ndjson.test.ts"
 import { test } from 'bun:test'
 import { codecConformance } from 'fyrqo/test/drivers'
-import { ndjson } from '../src/codecs.ts'
+import { ndjson } from '../src/hooks.ts'
 
 const checks = codecConformance(() => ndjson, { samples: [[{ n: 1 }, 'two', null]], invalid: '{"n":1}\nnope\n' })
 for (const c of checks) test(c.name, c.run)
@@ -521,11 +529,14 @@ export const docs: RouteDocs = {
 
 ```ts title="src/routes/api/billing/invoices/+server.ts"
 import { route } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
 
 export const docs = { group: 'Billing/Invoices', order: 2 }
 
-export const GET = route({ summary: 'List invoices' }, async () => Response.json([]))
-export const POST = route({ summary: 'Create an invoice', group: 'Billing/Drafts' }, create)
+export const GET = route({ summary: 'List invoices' }, () => json([]))
+export const POST = route({ summary: 'Create an invoice', group: 'Billing/Drafts' }, () =>
+  json({ id: 1 }, { status: 201 }),
+)
 ```
 
 | Field | In | What it does |
@@ -541,10 +552,10 @@ In the document these are `x-fyrqo-group`, `x-fyrqo-order`, `x-fyrqo-hidden` on 
 ### Lifecycle
 
 ```ts
-export const GET = route({ status: 'beta' }, list)
+export const GET = route({ status: 'beta' }, () => json([]))
 export const DELETE = route(
   { deprecated: '2026-12-01', sunset: '2027-06-30', successor: 'archiveNote' },
-  remove,
+  () => json({ ok: true }),
 )
 ```
 
@@ -570,10 +581,10 @@ Every operation has a request builder: a field per parameter, the body as fields
 
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'
-
 import { apiDocs } from 'fyrqo/plugins'
 
 export default defineConfig({
+  clients: { billing: { openapi: './contracts/billing.json' } },
   plugins: [
     apiDocs({
       title: 'Notes API',
@@ -599,7 +610,7 @@ export default defineConfig({
 ```ts
 import { createClient } from 'fyrqo/client'
 const api = createClient({ baseUrl: 'https://api.example.com' })
-const user = await api.get('/api/users/{id}', { params: { id }, query: { limit: 5 } })
+const user = await api.get('/api/users/{id}', { params: { id: 'ada' }, query: { limit: 5 } })
 // typed from the route's schemas; a problem response throws ApiError
 ```
 
@@ -615,15 +626,18 @@ A `route()` handler is typed from its schemas; a plain `GET = () => json(data)` 
 with a checked method and path to keep the schema library out of the island:
 
 ```ts
+import { createClient } from 'fyrqo/client'
 import type { getUser } from '../contracts/users.ts'
+
 const operation: typeof getUser = { method: 'GET', path: '/api/users/[id]' }
-const user = await api.call(operation, { params: { id } })
+const user = await createClient().call(operation, { params: { id: 'ada' } })
 ```
 
 **Types for every part of a call**, from `fyrqo/client`. Each takes a route id, an OpenAPI path, a contract (`typeof getUser`) or a `route()` handler (`typeof GET`):
 
 ```ts
 import type { Body, ErrorOf, Params, Query, RequestOf, ResponseOf } from 'fyrqo/client'
+import type { getUser } from '../contracts/users.ts'
 
 type P = Params<'/api/users/[id]'>              // { id: string }
 type Q = Query<'/api/users/[id]', 'GET'>        // the validated query: { limit: number }
@@ -660,9 +674,9 @@ try {
 
 ```ts
 const r = await api.get('/api/users/[id]', { params: { id }, throw: false })
-if (r.ok) show(r.data)                        // the 2xx body
-else if (r.status === 404) notFound(r.problem) // the 404 body the route declares
-else report(r.problem)                        // any other status: a plain problem, or null
+if (r.ok) console.log(r.data.name)                 // the 2xx body
+else if (r.status === 404) console.log(r.problem)  // the 404 body the route declares
+else console.error(r.status, r.problem)            // any other status: a plain problem, or null
 ```
 
 - **Undeclared statuses** (a `502` from a proxy, a `429` from a rate limit) get `ProblemBody | null`, the RFC 9457 fields any server may send. Statuses are a finite union (`ErrorStatus`, 300 to 599), so a check for a declared one narrows to its type alone.
@@ -677,12 +691,13 @@ import { backoff, createClient } from 'fyrqo/client'
 const api = createClient({
   timeout: 5_000,                   // each try: AbortSignal.timeout semantics
   retry: backoff(),                 // idempotent methods, exponential backoff with jitter
-  onRequest: (req) => req.init.headers.set('authorization', `Bearer ${token()}`),
+  onRequest: (req) => req.init.headers.set('x-app', 'web 1.4'),
   onResponse: (res, req) => {},     // return a Response to replace the answer
-  onError: (error, req) => log(error),
+  onError: (error, req) => console.error(req.url, error),
 })
-await api.get('/api/feed', { timeout: 1_000, signal })
-await api.post('/api/orders', { body, retry: false })
+const stop = new AbortController()
+await api.get('/api/feed', { timeout: 1_000, signal: stop.signal })
+await api.post('/api/orders', { body: { sku: 'tee' }, retry: false })
 ```
 
 - **`timeout`** (ms) bounds each try: it fails with a `TimeoutError` `DOMException`, as `AbortSignal.timeout()` does. It is combined with the call's own `signal` (`AbortSignal.any`), so either one stops the try. Bound a whole call, retries included, with `signal: AbortSignal.timeout(ms)`.
@@ -723,8 +738,8 @@ export default defineConfig({
 ```ts
 import { createClient, type Clients, type ClientSchemas } from 'fyrqo/client'
 
-const billing = createClient<Clients['billing']>({ baseUrl: env.BILLING_URL })
-const invoice = await billing.get('/invoices/{id}', { params: { id } })
+const billing = createClient<Clients['billing']>({ baseUrl: 'https://billing.internal' })
+const invoice = await billing.get('/invoices/{id}', { params: { id: '1042' } })
 type Invoice = ClientSchemas['billing']['Invoice'] // a named schema of its document
 ```
 
@@ -742,7 +757,7 @@ Run the document build before packing it and compare it to the last release with
 
 ```ts title="scripts/document.ts"
 import { openapiDocument } from 'fyrqo/openapi'
-import { listItems, createItem } from '../src/items'
+import { createItem, listItems } from '../src/items.ts'
 
 const doc = openapiDocument([listItems, createItem], {
   info: { title: 'Items', version: '1.0.0' },
@@ -856,6 +871,9 @@ export default defineConfig({
 ```
 
 ```ts title="src/routes/api/me/+server.ts"
+import { route } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+
 export const GET = route({ security: ['bearer', 'apiKey'] }, async (ctx) => json(ctx.locals.user))
 export const OPTIONS = route({ security: [] }, async () => new Response(null, { status: 204 })) // public
 ```
@@ -874,7 +892,8 @@ export const OPTIONS = route({ security: [] }, async () => new Response(null, { 
   ```ts title="src/routes/api/+layout.ts"
   import { problem } from 'fyrqo/openapi'
   import type { HookRequestContext } from 'fyrqo/server'
-  import { type User, userOfKey, userOfToken } from '../../lib/auth.ts' // your code
+  import { userOfKey, userOfToken } from '../../lib/auth.ts' // your code
+  import type { User } from '../../lib/users.ts'
 
   /** What a route accepts, as its `security` says. A route that is not listed needs a token. */
   const accepts: Record<string, string[]> = {
@@ -919,7 +938,7 @@ export const OPTIONS = route({ security: [] }, async () => new Response(null, { 
 import { createClient, credentials } from 'fyrqo/client'
 
 const api = createClient({
-  auth: credentials((scheme) => (scheme.type === 'http' ? session.token : undefined)),
+  auth: credentials((scheme) => (scheme.type === 'http' ? process.env.API_TOKEN : undefined)),
 })
 ```
 
@@ -952,8 +971,8 @@ To send a token with every call instead, `onRequest` sets it (see [hooks](#timeo
 
 ```ts
 export const GET = route(
-  { deprecated: '2026-12-01', sunset: '2027-06-30', responses: { 200: User } },
-  handler,
+  { deprecated: '2026-12-01', sunset: '2027-06-30', responses: { 200: s.array(s.string()) } },
+  () => json(['tee']),
 )
 ```
 
@@ -969,13 +988,24 @@ Fyrqo signs and verifies webhooks as the [Standard Webhooks](https://www.standar
 ### Sending
 
 ```ts title="src/jobs/notify.ts"
+import { job, s } from 'fyrqo/jobs'
 import { sign } from 'fyrqo/server'
 
-const body = JSON.stringify({ type: 'order.paid', timestamp: new Date().toISOString(), data: order })
-await fetch(endpoint.url, {
-  method: 'POST',
-  body,
-  headers: { 'content-type': 'application/json', ...(await sign(body, endpoint.secret)) },
+export default job({
+  payload: s.object({ receiver: s.integer(), order: s.string() }),
+  async run(ctx, { receiver, order }) {
+    const sql = 'SELECT url, secret FROM receivers WHERE id = ?'
+    const [to] = await ctx.db.query<{ url: string; secret: string }>(sql, [receiver])
+    if (!to) return // it wants no more events
+    const body = JSON.stringify({ type: 'order.paid', timestamp: new Date().toISOString(), data: { order } })
+    const signed = await sign(body, to.secret, { id: ctx.job.id }) // a retry keeps its id
+    const answer = await fetch(to.url, {
+      method: 'POST',
+      body,
+      headers: { 'content-type': 'application/json', ...signed },
+    })
+    if (!answer.ok) throw new Error(`receiver ${receiver} answered ${answer.status}`) // so the job runs again
+  },
 })
 ```
 
@@ -984,6 +1014,7 @@ await fetch(endpoint.url, {
 List the events you send in `api.webhooks`, and the OpenAPI document gets a `webhooks` section with each payload's schema and the three headers:
 
 ```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
 import { s } from 'fyrqo/openapi'
 import { openapi } from 'fyrqo/plugins'
 
@@ -1007,20 +1038,23 @@ Each event is a `post` with a JSON body. A payload can be `s.*`, JSON Schema, or
 ### Receiving
 
 ```ts title="src/routes/api/hooks/+server.ts"
-import { json, verifyWebhook } from 'fyrqo/server'
-import type { RequestContext } from 'fyrqo/server'
+import { json, type RequestContext, verifyWebhook } from 'fyrqo/server'
 
 export async function POST(ctx: RequestContext) {
-  const event = await verifyWebhook<{ type: string; data: unknown }>(
+  const event = await verifyWebhook<{ type: string; data: { order: string } }>(
     ctx.request,
     ctx.platform.env.WEBHOOK_SECRET,
     { store: ctx.kv },
   )
-  if (await alreadyProcessed(event.id)) return json({ ok: true })
-  await handle(event.payload)
+  // The sender may send an event again: the second time, this changes nothing.
+  if (event.payload.type === 'order.paid')
+    await ctx.db.run('UPDATE orders SET paid = 1 WHERE id = ?', [event.payload.data.order])
   return json({ ok: true })
 }
 ```
+
+`WEBHOOK_SECRET` is a variable of the server: [name it once](/docs/server-and-browser-code#environment-variables), so
+that it is typed.
 
 `verifyWebhook(request, secret, options)` returns `{ id, timestamp, body, payload }`, where `payload` is the body parsed as JSON. It reads a copy of the request, so the handler can still read the body. A delivery that fails a check throws an `HttpError`, as `error()` does, so the sender gets the status without any code of yours. The checks run in this order:
 

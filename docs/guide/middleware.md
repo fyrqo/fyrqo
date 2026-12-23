@@ -33,11 +33,16 @@ that `id` is a `string` here.
 
 Loaders read the user back from `locals`:
 
-```ts title="src/routes/account/+page.tsx"
+```tsx title="src/routes/account/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { type RequestContext, redirect } from 'fyrqo/server'
+
 export function loader({ locals }: RequestContext) {
   if (!locals.user) throw redirect('/login')
   return { name: locals.user.name }
 }
+
+export default ({ data }: PageProps<'/account'>) => <h1>Hello {data.name}</h1>
 ```
 
 `handle` sets `locals` by hand, so they are typed only by [`Locals`](/docs/sessions#guards). A `before` hook that
@@ -104,26 +109,30 @@ warning.
 route), or a method's `route()` (that method):
 
 ```ts title="src/hooks.ts"
-import { background, type RequestContext } from 'fyrqo/server'
+import { type After, background, type RequestContext } from 'fyrqo/server'
+import { findUser } from './lib/users.ts'
 
 async function session(ctx: RequestContext) {
   const id = ctx.session.get('userId')
   return { locals: { user: id ? await findUser(id) : undefined } }
 }
 
-async function securityHeaders({ response }: { ctx: RequestContext; response: Response }) {
+const securityHeaders: After = ({ response }) => {
   response.headers.set('x-frame-options', 'DENY')
 }
 
-async function audit({ ctx, response }: { ctx: RequestContext; response: Response }) {
-  await sendToAuditLog(ctx.requestId, response.status)
+const countVisit: After = async ({ ctx }) => {
+  await ctx.db.run('INSERT INTO visits (route) VALUES (?)', [ctx.route.id])
 }
 
 export const before = [session]
-export const after = [securityHeaders, background(audit)]
+export const after = [securityHeaders, background(countVisit)]
 ```
 
 ```ts title="src/routes/orders/+server.ts"
+import { route, s } from 'fyrqo/openapi'
+import { error, json, type RequestContext } from 'fyrqo/server'
+
 async function signedIn(ctx: RequestContext) {
   const { user } = ctx.locals // from `session` above
   if (!user) throw error(401, 'Sign in to order')
@@ -131,8 +140,11 @@ async function signedIn(ctx: RequestContext) {
 }
 
 export const POST = route(
-  { body: Order, before: [signedIn, checkStock], after: [background(sendConfirmation)] },
-  async (ctx, { body }) => json(await createOrder(ctx.locals.user, body), { status: 201 }),
+  { body: s.object({ sku: s.string() }), before: [signedIn] },
+  async (ctx, { body }) => {
+    await ctx.db.run('INSERT INTO orders (user, sku) VALUES (?, ?)', [ctx.locals.user.id, body.sku])
+    return json({ ok: true }, { status: 201 })
+  },
 )
 ```
 
@@ -178,6 +190,9 @@ where no route matched (a 404 page, and its layouts' loaders), and on a channel 
 What a `before` returns in `{ locals }` is typed for what runs after it, with no cast and no declaration:
 
 ```ts title="src/hooks.ts"
+import type { RequestContext } from 'fyrqo/server'
+import { findUser } from './lib/users.ts'
+
 async function session(ctx: RequestContext) {
   const id = ctx.session.get('userId')
   const user = id ? await findUser(id) : undefined // User | undefined
@@ -186,8 +201,13 @@ async function session(ctx: RequestContext) {
 export const before = [session]
 ```
 
-```ts title="src/routes/account/+page.tsx"
+```tsx title="src/routes/account/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import type { RequestContext } from 'fyrqo/server'
+
 export const loader = (ctx: RequestContext<'/account'>) => ({ name: ctx.locals.user?.name }) // typed
+
+export default ({ data }: PageProps<'/account'>) => <h1>Hello {data.name}</h1>
 ```
 
 `fyrqo sync` (and `dev` and `build`) writes it down in `.fyrqo/types/routes.d.ts`, from the return types of the hooks:
@@ -199,7 +219,7 @@ export const loader = (ctx: RequestContext<'/account'>) => ({ name: ctx.locals.u
 - **A method's** (`route({ before })`) are typed on its handler's `ctx`.
 
 A local no hook adds is `unknown` (`ctx.locals.usr.name` fails to type-check). `Locals` still types what `handle` or
-your own code sets (`declare module 'fyrqo/router' { interface Locals { … } }`), and `HookLocals<typeof hook>` names
+your own code sets ([an example](/docs/sessions#guards)), and `HookLocals<typeof hook>` names
 what a hook adds. `sequence(a, b)` keeps what `a` and `b` add.
 
 - A plain array has one element type, and a sync hook that returns nothing absorbs the others' in it (TypeScript
@@ -231,6 +251,9 @@ connection, and an SSE connection's messages (its POSTs) run no hooks: they belo
 through.
 
 ```ts title="src/channels/chat.ts"
+import { error, type RequestContext } from 'fyrqo/server'
+import { mayJoin } from '../lib/rooms.ts' // your check
+
 async function member(ctx: RequestContext) {
   const { user } = ctx.locals
   const room = ctx.url.searchParams.get('room') ?? 'lobby' // the visitor's choice, so check it
@@ -291,9 +314,8 @@ service answers. It runs once in each process: the TypeScript server starts one 
 import type { Init } from 'fyrqo/server'
 
 export const init: Init = async ({ env }) => {
-  await fetch(`${env.SEARCH_URL}/health`).then((r) => {
-    if (!r.ok) throw new Error('search is down')
-  })
+  const answer = await fetch(`${env.SEARCH_URL}/health`)
+  if (!answer.ok) throw new Error('search is down')
 }
 ```
 

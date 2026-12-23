@@ -60,15 +60,13 @@ async function ask(fn: Parameters<typeof createServer>[1], path: string): Promis
 }
 
 test("Vercel ISR, the guide's example: normal pages are stored, also with work after the answer; private ones are not", async () => {
-  const example = /```ts\n(vercelAdapter\(\{\n {2}isr:[\s\S]*?\n\}\))\n```/.exec(
-    guide('deployment'),
-  )?.[1]
+  const example = guide('deployment')
+    .split('```ts title="fyrqo.config.ts"\n')
+    .map((text) => text.split('```', 1)[0] ?? '')
+    .find((code) => code.includes('isr:'))
   expect(example).toContain("pages: { '/': 300, '/news': 60 }")
   const root = app({
-    'fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'
-import { vercelAdapter } from 'fyrqo/adapters/vercel'
-export default defineConfig({ adapter: ${example?.replace("'/news': 60", "'/news': 60, '/account': 60")} })
-`,
+    'fyrqo.config.ts': example?.replace("'/news': 60", "'/news': 60, '/account': 60") ?? '',
     'src/routes/+page.tsx': 'export default function Home() { return <h1>Home</h1> }\n',
     'src/routes/news/+page.tsx': `export async function loader(ctx) {
   ctx.defer(async () => {

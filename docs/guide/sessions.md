@@ -50,22 +50,41 @@ SESSION_SECRET="$(openssl rand -base64 48)"
 
 Then `ctx.session` is there everywhere `ctx` is:
 
-```ts
-// src/routes/login/+page.tsx
+```tsx title="src/routes/login/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { type RequestContext, redirect } from 'fyrqo/server'
+import { signIn } from '../../lib/auth.ts' // your check of the name and the password
+
 export async function action(ctx: RequestContext) {
   const user = await signIn(await ctx.request.formData())
+  if (!user) return { error: 'Wrong name or password' }
   await ctx.session.regenerate() // a new session id after sign-in: no session fixation
   ctx.session.set('userId', user.id)
   ctx.session.set('role', user.role)
   return redirect('/account')
 }
 
-// src/routes/account/+page.tsx
+export default ({ form }: PageProps<'/login'>) => (
+  <form method="post">
+    <label>Name <input name="user" autocomplete="username" required /></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+    <button>Sign in</button>
+    {form?.error && <p role="alert">{form.error}</p>}
+  </form>
+)
+```
+
+```tsx title="src/routes/account/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { type RequestContext, redirect } from 'fyrqo/server'
+
 export function loader(ctx: RequestContext) {
   const userId = ctx.session.get('userId')
   if (!userId) throw redirect('/login')
   return { userId }
 }
+
+export default ({ data }: PageProps<'/account'>) => <h1>Account of {data.userId}</h1>
 ```
 
 | Method | What it does |
@@ -104,8 +123,9 @@ no `Domain`, so a subdomain can't set or read it. `fyrqo dev` drops the prefix. 
 
 **Type the values** through declaration merging:
 
-```ts
-// src/session.d.ts
+```ts title="src/session.d.ts"
+export {} // makes the file a module, so this adds to Fyrqo's types and does not replace them
+
 declare module 'fyrqo/router' {
   interface SessionData {
     userId: string
@@ -197,6 +217,8 @@ const session = { ...options.session, store: redisSessions(redis) }
 export const handler = createApp(manifest, { ...options, session }, seed)
 ```
 
+Serve this `handler` as [your own host](/docs/deployment#your-own-host) does.
+
 **What Fyrqo guarantees around a store.**
 - **The id** is 128 random bits Fyrqo draws. It travels in the encrypted cookie, so a client can't pick one (no
   session fixation), and an id read from the store or a log can't be turned into a cookie without your keys.
@@ -215,12 +237,17 @@ store over `ctx.kv`.
 
 A route protects itself with `guard`, next to its loader or handlers:
 
-```ts
-// src/routes/admin/+layout.tsx: covers every page and endpoint under /admin
+```ts title="src/routes/admin/+layout.tsx"
+import type { LayoutProps } from 'fyrqo'
+import { type RequestContext, redirect } from 'fyrqo/server'
+
+/** Covers every page and endpoint under /admin. */
 export function guard(ctx: RequestContext) {
   if (!ctx.session.has('userId')) throw redirect('/login', 303)
   return ctx.session.get('role') === 'admin'
 }
+
+export default ({ children }: LayoutProps<'/admin'>) => children
 ```
 
 `role` is what the [sign-in](#sessions) stored. An open session keeps it, even after you change the user's role. To take
@@ -258,8 +285,9 @@ export const guard = (ctx: RequestContext) => {
 a `Guard` (`import type { Guard } from 'fyrqo'`): its `ctx.locals` has the fields of `src/hooks.ts`, and not those
 of hooks that run later. What a guard or `handle` puts there by hand needs a declaration, once for every loader:
 
-```ts
-// src/app.d.ts
+```ts title="src/app.d.ts"
+export {} // as above
+
 declare module 'fyrqo/router' {
   interface Locals {
     user?: { id: string; name: string; role: 'admin' | 'member' }
@@ -349,15 +377,17 @@ an atomic shared driver to enforce a common limit across workers.
 Limit requests by path with the [`rateLimit()` plugin](/docs/plugins#built-in-plugins) (`app.rateLimit` before), or
 in the route itself:
 
-```ts
-// fyrqo.config.ts
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
 import { rateLimit } from 'fyrqo/plugins'
 
 export default defineConfig({
   plugins: [rateLimit({ '/api/*': { limit: 100, window: 60 } })],
 })
+```
 
-// src/routes/login/+page.tsx: 5 sign-in attempts a minute per address
+```ts
+// src/routes/login/+page.tsx: 5 requests a minute per address (opening the page is one)
 export const rateLimit = { limit: 5, window: 60 }
 ```
 
@@ -438,12 +468,13 @@ memory.
 `ctx.audit(event, details)` writes a record of something that matters later, apart from the normal logs: who did
 it, what, when, from where, in which request.
 
-```ts
-// src/routes/api/orders/[id]/refund/+server.ts
+```ts title="src/routes/api/orders/[id]/refund/+server.ts"
+import { json, type RequestContext } from 'fyrqo/server'
+
 export const guard = (ctx: RequestContext) => ctx.session.get('role') === 'admin'
 
 export async function POST(ctx: RequestContext<'/api/orders/[id]/refund'>) {
-  await refund(ctx.params.id)
+  await ctx.db.run('UPDATE orders SET refunded = 1 WHERE id = ?', [ctx.params.id])
   ctx.audit('order.refunded', { order: ctx.params.id })
   return json({ ok: true })
 }

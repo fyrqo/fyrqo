@@ -32,8 +32,8 @@ export const cartStore = defineStore('cart', setup, {
     storage: 'indexeddb',     // 'local' (default) | 'session' | 'indexeddb' | 'memory' | custom driver
     key: 'shop:cart',         // default `fyrqo:<id>`
     version: 2,               // stored with the data
-    migrate: (data, from) => (from < 2 ? { items: upgrade(data.items) } : data),
-    pick: ['items'],          // or omit: ['draft']
+    migrate: (data, from) => (from < 2 ? { ...data, draft: '' } : data),
+    pick: ['items', 'draft'], // or omit: ['draft']
     sync: true,               // other tabs update live (defaults off for session storage)
     debounce: 150,            // coalesce bursts of writes (ms)
     enabled: () => consent.value.preferences, // only save with consent (default true)
@@ -74,12 +74,13 @@ Data loaded from storage is filtered the same way, so an old or tampered entry c
 Laws like the GDPR and ePrivacy may require consent before you store non-essential data on a visitor's device. Pass `enabled` (a boolean, or a function that's re-checked whenever the signals it reads change):
 
 ```ts
-import { persisted, defineStore } from 'fyrqo/store'
+import { signal } from 'fyrqo'
+import { defineStore, persisted } from 'fyrqo/store'
 
 // The consent choice itself is essential, so it may be saved.
 export const consent = persisted('consent', { preferences: false })
 
-export const prefsStore = defineStore('prefs', setup, {
+export const prefsStore = defineStore('prefs', () => ({ fontSize: signal(16) }), {
   persist: { enabled: () => consent.value.preferences },
 })
 ```
@@ -96,7 +97,7 @@ IndexedDB is asynchronous. Use `$hydrated` to avoid flashing an empty state:
 const cart = useStore(cartStore)
 return (
   <Show when={cart.$hydrated.value} fallback={<p class="skeleton">Loading cart…</p>}>
-    <CartList />
+    <CartList items={cart.items.value} />
   </Show>
 )
 ```
@@ -127,7 +128,8 @@ Persisted data is stored as `{ v: version, d: data }`. When the stored version i
 Any `{ get, set, remove }` object works, sync or async:
 
 ```ts
-import type { StorageDriver } from 'fyrqo/store'
+import { signal } from 'fyrqo'
+import { defineStore, type StorageDriver } from 'fyrqo/store'
 
 async function kv(key: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`/api/kv/${key}`, init)
@@ -147,8 +149,10 @@ const remote: StorageDriver = {
   remove: async (key) => void (await kv(key, { method: 'DELETE', keepalive: true })),
 }
 
-// `debounce`: one request once the visitor stops typing, not one for each key.
-defineStore('settings', setup, { persist: { storage: remote, debounce: 300 } })
+export const settingsStore = defineStore('settings', () => ({ email: signal('') }), {
+  // `debounce`: one request once the visitor stops typing, not one for each key.
+  persist: { storage: remote, debounce: 300 },
+})
 ```
 
 **A slow driver** gets one write at a time. What changes meanwhile waits, and the next write holds the store as it is then: twenty changes during a write are one more write, with the last state. When the visitor leaves the page, that write starts at once.
@@ -173,7 +177,7 @@ const dismissed = persisted('banner-dismissed', false)
 dismissed.value = true // saved and synced
 
 // Same options as a store's `persist` (except key/pick/omit):
-const draft = persisted('draft', '', { storage: 'session', debounce: 300, enabled: () => consent.value.preferences })
+const draft = persisted('draft', '', { storage: 'session', debounce: 300 })
 ```
 
 ## Reader preferences: `preference`
@@ -388,9 +392,15 @@ server data with a route [`loader`](/docs/data-loading), and pass it as `initial
 Give a source first, and the fetcher gets its value and an `AbortSignal`:
 
 ```ts
+const id = signal(42)
+const getProduct = async (id: number, { signal }: { signal: AbortSignal }) => {
+  const answer = await fetch(`/api/products/${id}`, { signal })
+  if (!answer.ok) throw new Error(`HTTP ${answer.status}`) // goes to `product.error`
+  return answer.json()
+}
 const product = resource(
   () => (id.value ? id.value : null), // tracked; null, false or undefined: nothing to fetch ('idle')
-  (id, { signal }) => fetch(`/api/products/${id}`, { signal }).then((r) => r.json()),
+  getProduct,
   { keepPrevious: true }, // keep showing the last product while the next one loads
 )
 ```
@@ -460,12 +470,17 @@ With a [source](#from-a-source), each of its values has a result and a saved cop
 ## Writes: `mutation`
 
 ```ts
-import { mutation } from 'fyrqo/store'
-
-const save = mutation((todo: Todo) => api.save(todo), {
-  optimistic: (todo) => todos.update((list) => list.map((t) => (t.id === todo.id ? todo : t))),
-  invalidate: [['todos']], // or (result, todo) => [['todos'], ['todo', todo.id]]
-})
+const save = mutation(
+  async (todo: Todo) => {
+    const answer = await fetch(`/api/todos/${todo.id}`, { method: 'PUT', body: JSON.stringify(todo) })
+    if (!answer.ok) throw new Error('Not saved') // so the optimistic change is undone
+    return answer.json()
+  },
+  {
+    optimistic: (todo) => todos.update((list) => list.map((t) => (t.id === todo.id ? todo : t))),
+    invalidate: [['todos']], // or (result, todo) => [['todos'], ['todo', todo.id]]
+  },
+)
 
 await save.run(todo) // the result, or undefined when it failed
 save.pending.value   // true while a write runs

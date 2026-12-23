@@ -18,7 +18,8 @@ export default job({
   timeout: '30s',
   concurrency: 4,
   async run(ctx, { orderId }) {
-    const [order] = await ctx.db.query('SELECT * FROM orders WHERE id = ?', [orderId])
+    const [order] = await ctx.db.query('SELECT id, total FROM orders WHERE id = ?', [orderId])
+    if (!order) return // cancelled in the meantime
     await ctx.kv.set(`receipt:${orderId}`, order)
   },
 })
@@ -27,10 +28,11 @@ export default job({
 Any loader, action, endpoint, hook, channel or job sends one with `ctx.jobs`:
 
 ```ts title="src/routes/api/orders/+server.ts"
-import { json } from 'fyrqo/server'
+import { json, type RequestContext } from 'fyrqo/server'
 
-export async function POST(ctx) {
-  const orderId = crypto.randomUUID()
+export async function POST(ctx: RequestContext) {
+  const { lastInsertRowid } = await ctx.db.run('INSERT INTO orders (total) VALUES (?)', [29])
+  const orderId = String(lastInsertRowid)
   await ctx.jobs.send('send-receipt', { orderId }) // typed by the job's name and payload
   await ctx.jobs.send('send-receipt', { orderId }, { delay: '5m', key: orderId })
   return json({ orderId })
@@ -64,8 +66,10 @@ the next worker records a dead letter without invoking the job again.
 After the last attempt the job is a dead letter, and [`handleError`](/docs/error-handling#reporting-errors) is called with `where: 'job'` and `job` (`id`, `name`, `attempt`, `attempts`):
 
 ```ts title="src/hooks.ts"
-export function handleError({ error, where, job }) {
-  if (where === 'job') report(error, { job: job.name, id: job.id })
+import type { HandleError } from 'fyrqo/server'
+
+export const handleError: HandleError = (failed) => {
+  if (failed.where === 'job') console.error(`${failed.job.name} failed for good`, failed.error)
 }
 ```
 
@@ -187,9 +191,12 @@ import { POST } from './+server.ts'
 
 test('an order sends its receipt now, and a reminder in five minutes', async () => {
   const ctx = createContext({ method: 'POST', jobs: { 'send-receipt': sendReceipt } })
+  await ctx.db.run('CREATE TABLE orders (id INTEGER PRIMARY KEY, total INTEGER)')
   await POST(ctx)
   expect((await ctx.jobs.sent()).map((j) => j.name)).toEqual(['send-receipt', 'send-receipt'])
-  await runJobs(ctx) // runs the first one, with ctx.db and ctx.kv; the delayed one waits for the clock
+  // The first one runs, with ctx.db and ctx.kv. The delayed one waits for the clock.
+  expect(await runJobs(ctx)).toMatchObject([{ name: 'send-receipt', outcome: 'done' }])
+  expect(await ctx.kv.get('receipt:1')).toEqual({ id: 1, total: 29 })
 })
 ```
 

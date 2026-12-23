@@ -13,7 +13,7 @@ export interface Areas {
   ts: boolean
   /** Crates and everything generated into them: cargo fmt/clippy/test, wasm, publish dry-run. */
   rust: boolean
-  /** The user docs (docs/guide): the generated config table, and a site rebuild. */
+  /** The user docs (docs/guide): their samples, the generated config table, and a site rebuild. */
   docs: boolean
 }
 
@@ -46,6 +46,8 @@ const TS = [
   /^\.changeset\//,
 ]
 const DOCS = [/^docs\/guide\//]
+/** The page whose commands `e2e/guide-hosts.test.ts` runs. */
+const COMMANDS = /^docs\/guide\/deployment\.md$/
 /** Text nothing builds from. */
 const INERT = [
   /\.md$/,
@@ -58,8 +60,10 @@ export function affected(files: string[]): Areas {
   const out: Areas = { ts: false, rust: false, docs: false }
   for (const f of files) {
     const any = (rules: RegExp[]): boolean => rules.some((r) => r.test(f))
-    if (any(DOCS)) out.docs = true
-    else if (any(BOTH)) {
+    if (any(DOCS)) {
+      out.docs = true
+      if (COMMANDS.test(f)) out.ts = true
+    } else if (any(BOTH)) {
       out.ts = true
       out.rust = true
     } else if (any(RUST)) out.rust = true

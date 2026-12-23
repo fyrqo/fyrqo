@@ -1,0 +1,9 @@
+{
+  "name": "shop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate-models": "bun scripts/models.ts",
+    "models": "bun scripts/models.ts"
+  }
+}

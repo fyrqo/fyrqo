@@ -300,8 +300,8 @@ export interface Cookies {
 }
 
 /**
- * What sessions hold, by key: extend it to type `ctx.session`
- * (`declare module 'fyrqo/router' { interface SessionData { userId: string } }`). Other keys read as `unknown`.
+ * What sessions hold, by key: extend it to type `ctx.session`, in a file with an `import` or `export {}`:
+ * `declare module 'fyrqo/router' { interface SessionData { userId: string } }`. Other keys read as `unknown`.
  */
 // biome-ignore lint/suspicious/noEmptyInterface: extended by apps through declaration merging
 export interface SessionData {}
@@ -486,7 +486,7 @@ export type LayoutProps<R = unknown, P extends Params = Params> =
     : DataLayoutProps<R, P>
 
 /**
- * `ctx.locals`. Add what the app keeps there through declaration merging:
+ * `ctx.locals`. Add what the app keeps there through declaration merging, in a file with an `import` or `export {}`:
  * `declare module 'fyrqo/router' { interface Locals { user?: User } }`.
  */
 export interface Locals {

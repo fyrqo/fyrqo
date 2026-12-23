@@ -76,7 +76,8 @@ run them one at a time.
   `packages/fyrqo/README.md` (the npm page; from the root `README.md`), and `scripts/registry.json` (the test
   registry the preflight hashes units by; from every file and `scripts/registry.config.ts`).
 - **Docs**: `docs/guide/*.md` is the docs SSOT. Frontmatter (`title`, `description`, `section`,
-  `order`) places a page in the site's nav and in llms.txt. A feature and its docs change together.
+  `order`) places a page in the site's nav and in llms.txt. A feature and its docs change together. Every sample is
+  checked: `bun scripts/guide-samples.ts <page>` (rules in CONTRIBUTING.md).
 - **Both runtimes**: a behaviour change lands in TS, Rust, docs and parity tests in one PR.
 - **Code**: strict TS (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), no `any`
   (use `unknown` and narrow), no new casts or non-null assertions (`scripts/types.test.ts` counts them from the

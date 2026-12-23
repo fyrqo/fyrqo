@@ -1,0 +1,6 @@
+{
+  "name": "@prismora/elements",
+  "private": true,
+  "type": "module",
+  "exports": { "./button": { "types": "./button.d.ts", "default": "./button.js" }, "./css/*": "./css/*" }
+}

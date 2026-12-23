@@ -79,6 +79,7 @@ test('the sizes the README and the guide quote are the budgets the size check en
     ['docs/guide/navigation.md', `(about ${router} KB, compressed)`],
     ['README.md', `cookie consent if you need to. About ${about(BUDGETS.store)} KB.`],
     ['docs/guide/i18n.md', `the runtime is about ${about(BUDGETS.i18n)} KB`],
+    ['docs/ARCHITECTURE.md', `the inlined loader, under ${kb(BUDGETS.loader)} KB`],
   ]
   const missing = quoted.filter(
     ([file, text]) => !readFileSync(join(root, file), 'utf8').includes(text),
@@ -102,6 +103,23 @@ test('the plugins page prints both halves of the plugin in examples/rust-app', (
   const alone = call(example).replace(/^ *rust: .*\n/m, '')
   expect(call(printed('src/plugins/tenant.ts'))).toBe(alone)
   expect(code(read('examples/rust-app/server/src/lib.rs'))).toContain(printed('server/src/lib.rs'))
+})
+
+test('no empty line cuts a table of the README or the guide in two', () => {
+  const files = readdirSync(guide).filter((f) => f.endsWith('.md'))
+  const cut = ['README.md', ...files.map((f) => `docs/guide/${f}`)].flatMap((file) => {
+    // Code has lines that start with a bar too: they are emptied, so that the others keep their numbers.
+    const lines = readFileSync(join(root, file), 'utf8')
+      .replace(/^ *```[\s\S]*?^ *```/gm, (code) => code.replace(/.+/g, ''))
+      .split('\n')
+    // The first row is the head, with a line of dashes below it.
+    const headless = (line: string, i: number): boolean =>
+      line.startsWith('|') &&
+      !lines[i - 1]?.startsWith('|') &&
+      !/^\|[ :|-]+$/.test(lines[i + 1] ?? '')
+    return lines.flatMap((line, i) => (headless(line, i) ? [`${file}:${i + 1}`] : []))
+  })
+  expect(cut).toEqual([])
 })
 
 test('AGENTS.md names every example app', () => {

@@ -1,0 +1,11 @@
+[package]
+name = "server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fyrqo = { version = "*", default-features = false }
+serde = { version = "1", features = ["derive"] }
+
+[workspace]

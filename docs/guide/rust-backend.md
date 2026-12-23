@@ -64,7 +64,10 @@ Islands (browser code) are never restricted.
 
 `fetch` in a loader, an action, an endpoint or a hook works on both runtimes, as the [Fetch standard](https://fetch.spec.whatwg.org/) describes it for servers (WinterTC's server profile, which Bun, Node, Deno and Workers follow): redirects are followed, there is no cookie jar and no CORS, a body is read once, and the call ends with its `signal`. A call is sent once: nothing retries it, on either runtime. A visitor who goes away aborts `ctx.request.signal` (on Bun, Node and the Rust server), and with it each call made with that signal.
 
-```ts title="src/routes/blog/[slug]/+page.tsx"
+```tsx title="src/routes/blog/[slug]/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { error, type RequestContext } from 'fyrqo/server'
+
 export async function loader(ctx: RequestContext<'/blog/[slug]'>) {
   const slug = encodeURIComponent(ctx.params.slug)
   const res = await fetch(`${ctx.platform.env.CMS_URL}/posts/${slug}`, {
@@ -74,9 +77,14 @@ export async function loader(ctx: RequestContext<'/blog/[slug]'>) {
   if (!res.ok) throw error(res.status === 404 ? 404 : 502)
   return { post: await res.json() }
 }
+
+export default ({ data }: PageProps<'/blog/[slug]'>) => <h1>{data.post.title}</h1>
 ```
 
 A route parameter is decoded, so it can hold `/`, `..` or `?`. `encodeURIComponent` keeps it one part of the address.
+
+`ctx.platform.env` holds the server's environment on both runtimes.
+[Name the variables you read](/docs/server-and-browser-code#environment-variables) once, so that they are typed.
 
 What compiles to Rust:
 
@@ -101,7 +109,7 @@ A refused connection or a TLS failure is `TypeError: fetch failed`, its reason i
 
 **Throughput.** The Rust server has one client per process, shared by every request: connections are kept per origin and reused, so a call to an API the app called a moment ago skips the TCP and TLS handshakes, and HTTP/2 is used where the other side offers it (ALPN), so calls to one origin share a connection. Certificates are checked against Mozilla's root store, bundled, so a binary in a scratch container works the same. On Cloudflare the Worker sends through `worker::Fetch`, Cloudflare's own client (`connectionsPerHost` and the pool settings don't apply there). `fyrqo build` puts the client in the binary only when the app calls `fetch`.
 
-In the TS runtime the call is the platform's `fetch` with these limits added: the build points the free `fetch` of your server modules at it. Tests that replace the global (`mockFetch` from `fyrqo/testing`) still answer.
+In the TS runtime the call is the platform's `fetch` with these limits added: the build points the free `fetch` of your server modules at it. Tests that replace the global (`mockFetch` from `fyrqo/test`) still answer.
 
 **Options.** On the TS runtime each option does what it does with the platform's own `fetch`: the standard ones, and those a host adds (`proxy`, `tls` and `unix` on Bun, `dispatcher` on Node, `cf` on Cloudflare). They go to every request of the call, the redirects too.
 
@@ -176,7 +184,9 @@ export const guard = (ctx: RequestContext<{ orgId: string }>) =>
 ```rust title="server/src/lib.rs"
 // Under that guard. The URL is /orgs/acme/members.
 #[fyrqo::api(GET, "/orgs/[org_id]/members")]
-pub fn members(org_id: String) -> Vec<String> { /* … */ }
+pub fn members(org_id: String) -> Vec<String> {
+    vec![format!("ann@{org_id}.example")]
+}
 ```
 
 | Path | In `src/routes` | Covered by |
@@ -219,7 +229,9 @@ export {}
 ```rust title="server/src/lib.rs"
 // The URL is /api/items.
 #[fyrqo::api(GET, "/(api)/api/items")]
-pub fn items() -> Vec<String> { /* … */ }
+pub fn items() -> Vec<String> {
+    vec!["pen".into(), "ink".into()]
+}
 ```
 
 What should cover all of them, such as a guard, goes into that `+layout.ts`.
@@ -233,15 +245,27 @@ Put Rust in a crate under `server/` (`backend.crate`) and mark functions with `#
 
 ```rust title="server/src/lib.rs"
 #[fyrqo::export]
-pub fn slugify(title: &str) -> String { /* any crate you like */ }
+pub fn slugify(title: &str) -> String {
+    title.to_lowercase().split_whitespace().collect::<Vec<_>>().join("-") // or any crate you like
+}
+
+#[derive(serde::Serialize, fyrqo::Data)]
+pub struct Stats { pub words: u32 }
 
 #[fyrqo::export]
-pub async fn stats(text: String) -> Result<Stats, String> { /* Err becomes a thrown error */ }
+pub async fn stats(text: String) -> Result<Stats, String> {
+    let words = text.split_whitespace().count();
+    let words = u32::try_from(words).map_err(|e| e.to_string())?; // Err becomes a thrown error
+    Ok(Stats { words })
+}
 ```
 
 ```ts title="src/routes/api/slug/+server.ts"
-import { slugify } from 'rust:basic_server'
-export const GET = async (ctx) => json({ slug: await slugify(ctx.url.searchParams.get('t') ?? '') })
+import { json, type RequestContext } from 'fyrqo/server'
+import { slugify } from 'rust:server' // the crate's name
+
+export const GET = async (ctx: RequestContext) =>
+  json({ slug: await slugify(ctx.url.searchParams.get('t') ?? '') })
 ```
 
 Types for `rust:` imports are generated (`fyrqo sync` writes `.fyrqo/types/rust.d.ts`). The same call runs as:
@@ -265,7 +289,8 @@ pub async fn visits(ctx: &fyrqo::Ctx, page: String) -> Result<u32, String> {
         use fyrqo_worker::CloudflarePlatform;
         if let Some(env) = ctx.platform.cloudflare() {
             let kv = Bindings(env).kv().map_err(|e| e.to_string())?;
-            // …
+            let count = kv.get(&page).text().await.map_err(|e| e.to_string())?;
+            return Ok(count.and_then(|n| n.parse().ok()).unwrap_or(0));
         }
     }
     Ok(0)
@@ -292,7 +317,10 @@ pub struct Post { pub slug: String, pub published_at: Option<String>, pub blocks
 pub enum Block { Text { body: String }, Image { src: String } }
 
 #[fyrqo::export]
-pub async fn get_post(slug: String) -> Result<Post, String> { /* … */ }
+pub async fn get_post(slug: String) -> Result<Post, String> {
+    let blocks = vec![Block::Text { body: "Hello".into() }];
+    Ok(Post { slug, published_at: None, blocks })
+}
 ```
 
 ```ts title=".fyrqo/types/rust.d.ts (generated)"
@@ -309,15 +337,18 @@ A TS loader that returns `await get_post(slug)` then types `PageProps<'/blog/[sl
 ```rust title="server/src/lib.rs"
 fyrqo::routes!(); // mod routes { pub struct BlogSlug; pub struct BlogSlugParams { pub slug: String } … }
 
-let link = routes::BlogSlug::href("hello-world"); // "/blog/hello-world"
+pub fn first_post() -> String {
+    routes::BlogSlug::href("hello-world") // "/blog/hello-world"
+}
 ```
 
 An app built from Rust alone (`App::builder()`) registers handlers by route type, so a misspelled route is a compile error and params arrive as a struct:
 
 ```rust
-App::builder()
+let app = App::builder()
     .page_loader::<routes::BlogSlug, _, _, _>(|ctx, params| async move { load_post(&params.slug).await })
     .endpoint::<routes::ApiUsersId, _, _>(Method::GET, |ctx, params| async move { Ok(json(&find(&params.id))) })
+    .build()?;
 ```
 
 `page_loader` returns a `fyrqo::Data` type; `page_action` is the same for form posts.

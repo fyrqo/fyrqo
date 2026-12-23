@@ -39,8 +39,9 @@ export const send = unaryRpc(
 )
 ```
 
-Export the implementation on the matching endpoint. The handler gets the normal request context and validated input. It returns data matching the 200 schema. The route retains contract metadata for documentation and route rules. Keep authentication, CORS and rate limits on the route or in its enclosing hooks.
+On the TypeScript runtime, export the implementation on the matching endpoint. [In Rust](#export-the-wire-contract) you register a handler instead. The handler gets the normal request context and validated input. It returns data matching the 200 schema. The route retains contract metadata for documentation and route rules. Keep authentication, CORS and rate limits on the route or in its enclosing hooks.
 
+<!-- TypeScript runtime only: a Rust app registers a handler written in Rust -->
 ```ts title="src/routes/demo.Echo/Send/+server.ts"
 import { send } from '../../../echo.ts'
 
@@ -80,7 +81,7 @@ let app = App::builder().api(Method::POST, &path, move |ctx| {
     async move {
         Ok(rpc.handle(&ctx, |value: serde_json::Value| async move { Ok(value) }).await)
     }
-}).build();
+}).build()?;
 ```
 
 A Rust handler can instead take a struct implementing `serde::de::DeserializeOwned` and return a serializable struct inside `Result<_, fyrqo::rpc::Fault>`. Both directions use the descriptor's schemas. Register this handler explicitly in a Rust app.

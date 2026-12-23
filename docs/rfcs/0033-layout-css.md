@@ -1,7 +1,7 @@
 # RFC 0033: Reusable layout stylesheets
 
 - Start date: 2026-12-19
-- Status: accepted by the maintainer for the next release
+- Status: implemented (2026-12-19; accepted by the maintainer)
 - Tracking: `layout-css` in [the feature tracker](tracker.json)
 
 ## Summary

@@ -7,7 +7,7 @@ order: 3
 
 # Project structure
 
-```bash
+```text
 my-app/
 ├─ src/
 │  ├─ routes/            # file-based routes (pages, layouts, endpoints)
@@ -94,7 +94,7 @@ Three URLs stay where they are:
 
 - Realtime channels are served at `/_fyrqo/ch/<name>`. That path is part of the protocol: a client built in another app, or a Tauri app, connects to it without knowing this app's config. See [Fixed by design](/docs/config#fixed-by-design).
 - The health and readiness checks have their own options, `server.health.path` (default `/_fyrqo/health`) and `server.health.readyPath` (default `/_fyrqo/ready`); metrics have `server.metrics.path` (default `/_fyrqo/metrics`), and memory profiles `server.profile.path` (default `/_fyrqo/profile`).
-- `fyrqo dev` has two endpoints of its own, for live reload and for running a Cloudflare cron by hand. They don't exist in a build.
+- `fyrqo dev` has endpoints of its own under `/__fyrqo/` and `/_fyrqo/dev/`: for live reload, the source of an error, the translation editor and running a Cloudflare cron by hand. They don't exist in a build.
 
 ## The work folder
 
@@ -117,7 +117,7 @@ It can't be inside `outDir`, which every build empties. It can be inside `srcDir
 
 ## Build output
 
-```bash
+```text
 dist/
 ├─ client/               # public files + /_fyrqo/* hashed bundles (cache forever; assetsPrefix names the folder)
 ├─ server/               # app.js, manifest.js, entry.js (web-standard handler)

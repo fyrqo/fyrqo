@@ -17,6 +17,7 @@ on ports 3000, 3001 and 3002: see [the start](#fyrqo-build-and-fyrqo-start).
 
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'
+import { cors } from 'fyrqo/plugins'
 
 export default defineConfig({
   defaultService: 'web',
@@ -29,7 +30,7 @@ export default defineConfig({
     },
     api: {
       routes: { include: ['/api'] },
-      backend: { cors: { origins: ['https://app.example.com'] } },
+      plugins: [cors({ origins: ['https://app.example.com'] })],
       i18n: false,
     },
   },
@@ -115,14 +116,13 @@ export default defineConfig({
 ```
 
 ```ts title="services/billing/server.ts"
+import { apiDocs, logs, openapi } from 'fyrqo/plugins'
 import { defineService } from 'fyrqo/server'
-import { audit } from '../../src/lib/audit.ts'
 
 export default defineService({
   routes: './routes', // the default
   hooks: './hooks.ts', // the default
-  plugins: [audit()],
-  api: { openapi: { enabled: true }, docs: { enabled: true } },
+  plugins: [logs(), openapi(), apiDocs()],
 })
 ```
 
@@ -212,7 +212,7 @@ a route. The service's route lists still decide whether the build serves it.
 
 By default they share the dev port, one prefix each:
 
-```bash
+```text
   fyrqo dev: 3 services
 
     web at http://localhost:3977/web (and /)
@@ -243,7 +243,7 @@ Services started together never share an address:
 
 The start prints where each one listens:
 
-```bash
+```text
 fyrqo start web at http://localhost:3000/
 fyrqo start admin at http://localhost:3001/
 ```
@@ -311,9 +311,12 @@ A full `fyrqo sync`, `fyrqo dev` or `fyrqo build` writes `.fyrqo/types/services.
 
 ```ts title="src/routes/api/invoice/[id]/+server.ts"
 import { createClient, type Services } from 'fyrqo/client'
+import { json, type RequestContext } from 'fyrqo/server'
 import type { Invoice } from '../../../../../services/billing/invoice.ts'
 
-const billing = createClient<Services['billing']>({ baseUrl: process.env.BILLING_URL })
+const billing = createClient<Services['billing']>({
+  baseUrl: process.env.BILLING_URL ?? 'http://localhost:3101',
+})
 
 export async function GET(ctx: RequestContext<'/api/invoice/[id]'>) {
   const invoice: Invoice = await billing.get('/invoices/[id]', { params: { id: ctx.params.id } })

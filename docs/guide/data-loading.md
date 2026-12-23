@@ -23,10 +23,14 @@ Everything on the server takes a `RequestContext`. Give it the route id, `Reques
 
 ```tsx title="src/routes/products/[id]/+page.tsx"
 import type { PageProps, RequestContext } from 'fyrqo'
+import { notFound } from 'fyrqo/server'
 
-export const loader = async ({ params, setHeader }: RequestContext<'/products/[id]'>) => {
-  setHeader('cache-control', 'public, max-age=60')
-  return db.product(params.id)
+export async function loader(ctx: RequestContext<'/products/[id]'>) {
+  const sql = 'SELECT name FROM products WHERE id = ?'
+  const [product] = await ctx.db.query<{ name: string }>(sql, [ctx.params.id])
+  if (!product) throw notFound()
+  ctx.setHeader('cache-control', 'public, max-age=60')
+  return product
 }
 
 export default function Product({ data }: PageProps<'/products/[id]'>) {
@@ -51,10 +55,11 @@ The build enforces the rest of the line: a module named `*.server.ts`, in `src/s
 Loader data itself stays on the server too, except what you render or pass to an island as props. A page or layout that is an island itself gets all of it as props, so all of it is in the HTML. Its own source makes it one: an event, a `ref`, a call such as `signal()`, `'use island'` or `ssr = false`. A function it imports does not. A route file can also export a component of another file as its page or layout: if that component is an island, for whatever reason, it gets all loader data too ([Imported hooks](/docs/islands#imported-hooks)). To fetch it from the browser as JSON, add an endpoint next to the page and choose exactly what it returns:
 
 ```ts title="src/routes/products/[id]/+server.ts"
-import { json } from 'fyrqo/server'
+import { json, type RequestContext } from 'fyrqo/server'
 import { publicProduct } from '../../../lib/products.ts'
 
-export const GET = async ({ params }) => json(await publicProduct(params.id))
+export const GET = async ({ params }: RequestContext<'/products/[id]'>) =>
+  json(await publicProduct(params.id))
 ```
 
 Browsers asking for HTML get the page; `fetch('/products/42')` gets the JSON. Both answers carry `Vary: Accept`, so a CDN or browser cache keeps them apart.
@@ -63,14 +68,15 @@ Browsers asking for HTML get the page; `fetch('/products/42')` gets the JSON. Bo
 
 Forms work without JavaScript. A `POST` to a page runs its `action`, then renders the page with the result as `form`:
 
-```tsx
+```tsx title="src/routes/subscribe/+page.tsx"
+import type { PageProps, RequestContext } from 'fyrqo'
 import { redirect } from 'fyrqo/server'
 
-export const action = async ({ request }: RequestContext<'/subscribe'>) => {
-  const data = await request.formData()
+export async function action(ctx: RequestContext<'/subscribe'>) {
+  const data = await ctx.request.formData()
   const email = String(data.get('email') ?? '')
   if (!email.includes('@')) return { error: 'Enter a valid email', email }
-  await subscribe(email)
+  await ctx.db.run('INSERT INTO subscribers (email) VALUES (?)', [email])
   return redirect('/thanks') // 303
 }
 
@@ -107,8 +113,9 @@ const signup = contract({
 
 export const action = implement(signup, async (ctx, { body }) => {
   // body: { email: string; age: number }, already valid. `age` arrived as text and is a number here.
-  if (await taken(body.email)) return { taken: true }
-  await createAccount(body)
+  const sql = 'INSERT INTO accounts (email, age) VALUES (?, ?) ON CONFLICT (email) DO NOTHING'
+  const { changes } = await ctx.db.run(sql, [body.email, body.age])
+  if (changes === 0) return { taken: true }
   throw redirect('/welcome')
 })
 

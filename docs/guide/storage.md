@@ -10,6 +10,8 @@ order: 12
 Every loader, action, endpoint, hook and [job](/docs/jobs) gets `ctx.kv` and `ctx.db`. The code is the same on the TS and Rust runtimes; the driver is an [option](/docs/config).
 
 ```ts title="src/routes/api/notes/+server.ts"
+import { json, type RequestContext } from 'fyrqo/server'
+
 export async function GET(ctx: RequestContext) {
   const notes = await ctx.db.query('SELECT id, text FROM notes ORDER BY id')
   const views = ((await ctx.kv.get<number>('notes:views')) ?? 0) + 1
@@ -43,12 +45,15 @@ export default defineConfig({
 
 ## Transactions and batches
 
-`batch` runs statements in order, all of them or none. It is portable (both runtimes, SQLite and D1):
+`batch` runs statements in order, all of them or none. It is portable (both runtimes, SQLite and D1). A driver may
+lack it, so its type is optional: the `!` says that yours has it.
 
 ```ts title="src/routes/api/orders/+server.ts"
+import type { RequestContext } from 'fyrqo/server'
+
 export async function POST(ctx: RequestContext) {
   const { id, items } = await ctx.request.json()
-  await ctx.db.batch([
+  await ctx.db.batch!([
     { sql: 'INSERT INTO orders (id) VALUES (?)', params: [id] },
     ...items.map((sku: string) => ({ sql: 'UPDATE stock SET n = n - 1 WHERE sku = ?', params: [sku] })),
   ])
@@ -62,13 +67,15 @@ transaction, so a statement on `ctx.db` waits until it ends, and one made inside
 `transaction` inside one is a savepoint, undone alone.
 
 ```ts
-const balance = await ctx.db.transaction(async (tx) => {
-  const [row] = await tx.query<{ n: number }>('SELECT n FROM accounts WHERE id = ?', [from])
-  if (!row || row.n < amount) throw error(409, 'Not enough')
-  await tx.run('UPDATE accounts SET n = n - ? WHERE id = ?', [amount, from])
-  await tx.run('UPDATE accounts SET n = n + ? WHERE id = ?', [amount, to])
-  return row.n - amount
-})
+export async function move(db: Database, from: string, to: string, amount: number) {
+  return db.transaction!(async (tx) => {
+    const [row] = await tx.query<{ n: number }>('SELECT n FROM accounts WHERE id = ?', [from])
+    if (!row || row.n < amount) throw error(409, 'Not enough')
+    await tx.run('UPDATE accounts SET n = n - ? WHERE id = ?', [amount, from])
+    await tx.run('UPDATE accounts SET n = n + ? WHERE id = ?', [amount, to])
+    return row.n - amount
+  })
+}
 ```
 
 Stores may share a SQLite file (`ctx.kv` and `ctx.db` in `data/app.db`), and the file has one writer at a time. While a
@@ -113,8 +120,10 @@ await ctx.kvs.cache.set(`page:${slug}`, html, { ttl: 300 })
 
 `KvStore`, `Database` and `FileStore` (from `fyrqo/server`) are the interfaces every store implements, built-in or
 not. A driver of your own (a package's, or your code over any client) is exported as `drivers` from
-`src/hooks.ts`; each one takes the place of the `data` option of the same name, and `kvs` and `dbs` add named ones:
+`src/hooks.ts`; each one takes the place of the `data` option of the same name, and `kvs` and `dbs` add named ones.
+It runs on the TypeScript runtime. [The Rust one](#on-the-rust-runtime) takes a driver written in Rust:
 
+<!-- TypeScript runtime only: a driver of the Rust server is written in Rust -->
 ```ts title="src/hooks.ts"
 import type { Drivers } from 'fyrqo/server'
 import { postgres } from '@acme/fyrqo-postgres' // any package, or your own file
@@ -143,8 +152,12 @@ export const drivers = {
   connection lazily, since the module is also loaded by the build.
 - **Listen to your client's errors.** Most clients of a server (Redis, Postgres) report a lost connection as an `error`
   event. Without a listener (`client.on('error', …)`, on each client) that event ends the server process.
-- A driver that isn't a store (a `Database` without `run`…) fails on first use, naming what it lacks; a `data`
-  option and a driver of the same name is a warning, and the driver wins.
+- A driver that isn't a store (a `Database` without `run`…) fails on first use, naming what it lacks.
+- **The driver wins** over a `data` option of the same name, with a warning until you remove the option:
+
+  ```text
+  [fyrqo] `data.db` in fyrqo.config.ts is replaced by `drivers.db` in src/hooks.ts
+  ```
 
 `ctx.db` stays a thin SQL interface: `?` placeholders, rows as objects. A driver for another database translates the
 placeholders (Postgres' `$1`) and says its `dialect`; an ORM or query builder gets its own connection, or wraps
@@ -173,7 +186,7 @@ import { defineConfig } from 'fyrqo/config'
 
 export default defineConfig({
   data: {
-    kvs: { scratch: { driver: { rust: 'local_store::scratch' } } },
+    kvs: { scratch: { driver: { rust: 'server::scratch' } } }, // the crate `server`
     db: { driver: 'sqlite', path: 'data/app.db' },
   },
 })
@@ -212,13 +225,16 @@ A missing Rust counterpart fails the portability check. Use `portable: false` fo
 
 `fyrqo/test/drivers` has the checks the built-in drivers pass, for any test runner. Run them on yours:
 
-```ts title="test/postgres.test.ts"
+```ts title="test/drivers.test.ts"
 import { test } from 'bun:test'
 import { databaseConformance, kvConformance } from 'fyrqo/test/drivers'
-import { postgres } from '../src/index.ts'
+import { postgres } from '../src/lib/postgres.ts'
+import { redisKv } from '../src/lib/redis-kv.ts'
 
-for (const c of databaseConformance(() => postgres({ url: process.env.TEST_DATABASE_URL }))) test(c.name, c.run)
-for (const c of kvConformance(() => redisKv(process.env.TEST_REDIS_URL), { ttl: 1 })) test(c.name, c.run)
+const db = () => postgres({ url: String(process.env.TEST_DATABASE_URL) })
+const kv = () => redisKv(String(process.env.TEST_REDIS_URL))
+for (const c of databaseConformance(db)) test(c.name, c.run)
+for (const c of kvConformance(kv, { ttl: 1 })) test(c.name, c.run)
 ```
 
 - `kvConformance(make, { ttl })`: JSON values round-trip, reads are copies, `set` replaces, keys are exact, `delete`
@@ -239,6 +255,7 @@ and return the ones that failed.
 
 `ctx.files` stores files by key: R2 on Cloudflare Workers, a folder on servers.
 
+<!-- TypeScript runtime only: a file's body is text on the Rust one -->
 ```ts title="src/routes/api/avatar/[user]/+server.ts"
 import type { RequestContext } from 'fyrqo/server'
 

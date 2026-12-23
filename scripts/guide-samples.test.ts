@@ -1,89 +1,130 @@
-/**
- * Samples of the guide that take something from a visitor, run as they are printed: a reader copies them into an app,
- * so what they store and what they answer has to be safe as it stands.
- */
-import { afterAll, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+/** Every sample of the guide holds, and the check names the page, the line and the reason of one that does not. */
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { memoryFiles } from '../packages/fyrqo/src/cli/testing/context.ts'
-import type { RouteDef } from '../packages/fyrqo/src/router/index.ts'
-import { createHandler } from '../packages/fyrqo/src/server/index.ts'
+import { check, guidePages, samplesOf } from './guide-samples.ts'
 
-const work = mkdtempSync(join(tmpdir(), 'fyrqo-guide-samples-'))
-afterAll(() => rmSync(work, { recursive: true, force: true }))
+const root = join(import.meta.dir, '..')
+const folders: string[] = []
+afterAll(() => {
+  for (const folder of folders) rmSync(folder, { recursive: true, force: true })
+})
 
-/** The endpoint printed under `title` on a page of the guide, imported from a file of its own. */
-async function printed(page: string, title: string): Promise<NonNullable<RouteDef['endpoint']>> {
-  const text = readFileSync(join(import.meta.dir, '..', 'docs', 'guide', `${page}.md`), 'utf8')
-  const code = text.split(`title="${title}"\n`)[1]?.split('\n```')[0]
-  if (!code) throw new Error(`${page}.md has no sample ${title}`)
-  const file = join(work, `${page}.ts`)
-  await Bun.write(file, code)
-  return import(file)
-}
-
-/** An app with the storage page's avatar endpoint. `x-user` stands in for a sign-in: `handle` puts it in `locals`. */
-async function avatars() {
-  const files = memoryFiles()
-  const pattern = '/api/avatar/[user]'
-  const endpoint = await printed('storage', 'src/routes/api/avatar/[user]/+server.ts')
-  const app = createHandler({
-    manifest: { islands: {}, loader: '' },
-    routes: [{ id: pattern, pattern, layouts: [], endpoint }],
-    hooks: {
-      drivers: { files },
-      handle: ({ ctx, resolve }) => {
-        const id = ctx.request.headers.get('x-user')
-        if (id) ctx.locals.user = { id }
-        return resolve(ctx)
-      },
-    },
+beforeAll(() => {
+  // What the samples import is typed by this checkout's sources.
+  const built = Bun.spawnSync(['bun', join(root, 'scripts', 'build-types.ts')], {
+    cwd: root,
+    stdio: ['ignore', 'ignore', 'inherit'],
   })
-  const send = async (method: string, headers: Record<string, string> = {}, body?: string) =>
-    app(
-      new Request('http://localhost/api/avatar/ann', {
-        method,
-        headers,
-        ...(body === undefined ? {} : { body }),
-      }),
-    )
-  return { files, send }
+  expect(built.exitCode).toBe(0)
+}, 60_000)
+
+/** The problems of the pages, as the command prints them. */
+async function problems(pages: Map<string, string>): Promise<string[]> {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'fyrqo-guide-')))
+  folders.push(folder)
+  const found = await check(pages, folder)
+  return found.map(({ page, line, reason }) => `${page}:${line}: ${reason}`)
 }
 
-const PAGE = '<!doctype html><script>document.title = "ran"</script>'
-const ann = { 'x-user': 'ann' }
+test('every sample of the guide holds', async () => {
+  expect(await problems(guidePages())).toEqual([])
+}, 240_000)
 
-test('the avatar endpoint takes a picture from the person it belongs to only', async () => {
-  const { files, send } = await avatars()
-  const png = { 'content-type': 'image/png' }
-  expect((await send('PUT', png, 'png')).status).toBe(403)
-  expect((await send('PUT', { ...png, 'x-user': 'ben' }, 'png')).status).toBe(403)
-  expect(await files.list()).toEqual([])
-  expect((await send('PUT', { ...png, ...ann }, 'png')).status).toBe(204)
-  const picture = await send('GET')
-  expect(await picture.text()).toBe('png')
-  expect(picture.headers.get('content-type')).toBe('image/png')
+test('the samples that cannot hold yet only become fewer', () => {
+  const marks = [...guidePages()].flatMap(([page, text]) =>
+    samplesOf(page, text).flatMap(({ mark }) => mark ?? []),
+  )
+  const count = (mark: string): number => marks.filter((m) => m === mark).length
+  // Fewer is the point: write the new number here. A sample that joins them needs a reason no code can remove.
+  expect({ unchecked: count('not checked'), typescript: count('TypeScript runtime only') }).toEqual(
+    {
+      unchecked: 2,
+      typescript: 5,
+    },
+  )
 })
 
-test('the avatar endpoint never answers a page: not by its type, nor by what the bytes look like', async () => {
-  const { files, send } = await avatars()
-  for (const type of [
-    'text/html',
-    'image/svg+xml',
-    'text/javascript',
-    'image/png, text/html',
-    '',
-  ]) {
-    expect((await send('PUT', { ...ann, 'content-type': type }, PAGE)).status).toBe(415)
-    expect((await send('GET')).status).toBe(404)
-  }
-  // Markup sent as a picture stays a picture for the browser.
-  expect((await send('PUT', { ...ann, 'content-type': 'image/png' }, PAGE)).status).toBe(204)
-  const answer = await send('GET')
-  expect(answer.headers.get('content-type')).toBe('image/png')
-  expect(answer.headers.get('x-content-type-options')).toBe('nosniff')
-  // A page that other code left under the same key is not sent either.
-  await files.put('avatars/ann', PAGE, { type: 'text/html' })
-  expect((await send('GET')).status).toBe(404)
-})
+/** A page of the guide with `right` changed to `wrong`, and the lines that name it: its own, its sample's first. */
+function broken(name: string, right: string, wrong: string) {
+  const [[page, before] = ['', '']] = guidePages([name])
+  const at = before.indexOf(right)
+  if (at < 0) throw new Error(`docs/guide/${page} has no "${right}"`)
+  const text = before.replace(right, () => wrong)
+  const line = text.slice(0, at + wrong.length).split('\n').length
+  const starts = samplesOf(page, text).map((sample) => sample.line)
+  return { page, text, lines: [line, Math.max(...starts.filter((start) => start <= line))] }
+}
+
+test.each([
+  [
+    'a method that does not exist',
+    'jobs',
+    'ctx.kv.set(',
+    'ctx.kv.write(',
+    /TS\d+: Property 'write' does not exist/,
+  ],
+  [
+    'a name nothing has',
+    'jobs',
+    'export default job(',
+    'export default task(',
+    /task is not defined/,
+  ],
+  ['an option nothing reads', 'pwa', 'icon:', 'icons:', /unknown option/],
+  [
+    'a page without its component',
+    'sessions',
+    'export default ({ data }',
+    'export const Account = ({ data }',
+    /without a component/,
+  ],
+  ['a test that fails', 'testing', ".toBe('ok')", ".toBe('no')", /bun test: .*toBe/],
+  [
+    'code that is not portable',
+    'jobs',
+    'String(lastInsertRowid)',
+    'structuredClone(String(lastInsertRowid))',
+    /src\/routes\/api\/orders\/\+server\.ts:\d+:\d+: /,
+  ],
+  [
+    'a command nothing has',
+    'cli',
+    'fyrqo build web',
+    'fyrqo bild web',
+    /fyrqo has no command "bild"/,
+  ],
+  ['a flag nothing reads', 'cli', '--adapter static', '--adaptor static', /adaptor/],
+  [
+    'a variable nothing reads',
+    'cli',
+    'FYRQO_JOBS',
+    'FYRQO_JOB_MODE',
+    /nothing reads the variable FYRQO_JOB_MODE/,
+  ],
+  ['data that does not parse', 'security', '"version": 1,', '"version": 1', /not json/],
+  [
+    'a comment that is out of date',
+    'jobs',
+    '```ts title="src/hooks.ts"\nimport',
+    '<!-- not checked: soon -->\n```ts title="src/hooks.ts"\nimport',
+    /this sample holds: remove the comment "not checked"/,
+  ],
+  [
+    'a comment on the Rust runtime that is out of date',
+    'jobs',
+    '```ts title="src/hooks.ts"\nimport',
+    '<!-- TypeScript runtime only: soon -->\n```ts title="src/hooks.ts"\nimport',
+    /this sample holds: remove the comment "TypeScript runtime only"/,
+  ],
+] as const)(
+  'a sample with %s is named',
+  async (_, name, right, wrong, reason) => {
+    const { page, text, lines } = broken(name, right, wrong)
+    const [found = ''] = await problems(new Map([[page, text]]))
+    expect(found).toMatch(reason)
+    expect(lines).toContain(Number(found.split(':')[1]))
+  },
+  60_000,
+)

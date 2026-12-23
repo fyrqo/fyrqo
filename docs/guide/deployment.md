@@ -59,13 +59,21 @@ If you keep values in `.env` files on the server, it depends on how the server i
 
 ```ts
 import { staticAdapter } from 'fyrqo/adapters/static'
+import { defineConfig } from 'fyrqo/config'
 export default defineConfig({ adapter: staticAdapter() })
 ```
 
 Every page and static `GET` endpoint is prerendered. Dynamic routes name their params:
 
-```ts title="src/routes/blog/[slug]/+page.tsx"
+```tsx title="src/routes/blog/[slug]/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { posts } from '../../../lib/posts.ts'
+
 export const prerender = { entries: () => posts.map((p) => ({ slug: p.slug })) }
+
+export default function Post({ params }: PageProps<'/blog/[slug]'>) {
+  return <h1>{posts.find((p) => p.slug === params.slug)?.title}</h1>
+}
 ```
 
 A static host has no server, so `revalidate` can't refresh anything there: the build warns, naming the route, and the file stays as built until the next build.
@@ -132,9 +140,14 @@ may never run. When a request does run it, it fails. `fyrqo dev` runs on Bun, wh
 
 For public pages with no per-visitor content, choose fixed paths and their regeneration intervals in seconds.
 
-```ts
-vercelAdapter({
-  isr: { origin: 'https://www.example.org', pages: { '/': 300, '/news': 60 } },
+```ts title="fyrqo.config.ts"
+import { vercelAdapter } from 'fyrqo/adapters/vercel'
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  adapter: vercelAdapter({
+    isr: { origin: 'https://www.example.org', pages: { '/': 300, '/news': 60 } },
+  }),
 })
 ```
 
@@ -175,12 +188,24 @@ the function stops waiting: the visitor still gets the answer, and the log says 
 
 ## Your own host
 
-The server entry exports `handler`. Wrap it in anything that speaks `Request` and `Response`:
+The server entry exports `handler`, which takes a `Request` and what the host knows, and gives a `Response`. Your host
+sends the files of `dist/client` itself:
 
-```ts
+```ts title="server.ts"
 import { handler } from './dist/server/entry.js'
-Bun.serve({ fetch: handler })
-// Deno.serve(handler) · export default { fetch: handler } · …
+
+const { url } = Bun.serve({
+  async fetch(request, server) {
+    const file = Bun.file(`dist/client${new URL(request.url).pathname}`)
+    if (await file.exists()) return new Response(file)
+    return handler(request, {
+      env: process.env, // `ctx.platform.env`
+      clientAddress: server.requestIP(request)?.address, // rate limits and audit events use it
+      waitUntil: (work: Promise<unknown>) => void work.catch(console.error), // the work after the answer
+    })
+  },
+})
+console.log(`listening on ${url}`)
 ```
 
 A built server also runs the app's [jobs and schedules](/docs/jobs#where-jobs-run); `--jobs off` and `--jobs only` split them from HTTP.
@@ -311,6 +336,7 @@ Every host listens on every address, Unix sockets included. `fyrqo preview` keep
 second, plain-HTTP listener:
 
 ```ts
+import { defineConfig } from 'fyrqo/config'
 import { health, metrics } from 'fyrqo/plugins'
 
 export default defineConfig({
@@ -437,11 +463,13 @@ export default defineConfig({
 
 The verified certificate is `ctx.tls.peer`, the same on both runtimes, `undefined` without one:
 
-```ts
-export const GET = (ctx) => {
+```ts title="src/routes/api/invoices/[id]/+server.ts"
+import { error, json, type RequestContext } from 'fyrqo/server'
+
+export function GET(ctx: RequestContext<'/api/invoices/[id]'>) {
   const peer = ctx.tls.peer // { subject, sans, fingerprint256, notAfter } | undefined
-  if (!peer?.sans.includes('URI:spiffe://prod/billing')) return new Response('Forbidden', { status: 403 })
-  // …
+  if (!peer?.sans.includes('URI:spiffe://prod/billing')) throw error(403)
+  return json({ id: ctx.params.id, reader: peer.subject })
 }
 ```
 
@@ -541,6 +569,7 @@ metrics. Use `profile()` or `profile({ dev: true })` for `fyrqo dev` only.
 
 ```ts
 // fyrqo.config.ts
+import { defineConfig } from 'fyrqo/config'
 import { profile } from 'fyrqo/plugins'
 
 export default defineConfig({ plugins: [profile()] })
@@ -597,7 +626,7 @@ fractions included (`?cpu=0.5`), and anything else answers 400.
 
 ```ts
 // fyrqo.config.ts
-export default defineConfig({ server: { profile: { cpu: true } } })
+export default defineConfig({ plugins: [profile({ cpu: true })] }) // from 'fyrqo/plugins'
 ```
 
 A CPU profile shows the app's code paths, so the token rules of heap snapshots apply: outside `fyrqo dev`, only with
@@ -634,17 +663,17 @@ from the response cache has no `load`, `render` or `handler`. Entries your own c
 `handle`, say) stay.
 
 - **`fyrqo dev`:** on every response.
-- **In production:** with `server.profile` on, only for a request that sends `Authorization: Bearer
+- **In production:** with `profile()` listed, only for a request that sends `Authorization: Bearer
   <FYRQO_PROFILE_TOKEN>`; with no token set, never, since the phases tell how the app works inside. `curl -sI -H
   "Authorization: Bearer $FYRQO_PROFILE_TOKEN" https://app.example/blog/hello` shows them. The browser sends no
   such header by itself: add it with your browser's request override, or use curl.
 
-`profile.slow` logs every request slower than that many milliseconds as one JSON line on stderr, with the same
+`profile({ slow })` logs every request slower than that many milliseconds as one JSON line on stderr, with the same
 redaction as the access log, whether or not `Server-Timing` was sent:
 
 ```ts
 // fyrqo.config.ts
-export default defineConfig({ server: { profile: { slow: 500 } } })
+export default defineConfig({ plugins: [profile({ slow: 500 })] }) // from 'fyrqo/plugins'
 ```
 
 ```json
@@ -661,6 +690,7 @@ phase); without it and without the token, nothing is measured. Slow-request logs
 OpenTelemetry collector, as OTLP/HTTP JSON, from both the TS server and the Rust binary. No SDK to install:
 
 ```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
 import { telemetry } from 'fyrqo/plugins'
 
 export default defineConfig({

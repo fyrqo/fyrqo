@@ -12,7 +12,7 @@ import {
   runCommand,
   until,
 } from '../serve/processes.ts'
-import { projects } from './fixtures/app.ts'
+import { linkFyrqo, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
 afterAll(() => {
@@ -64,12 +64,12 @@ describe('several apps, each on an address of its own', () => {
     const example = /```ts title="fyrqo\.config\.ts"\n([\s\S]*?)```/.exec(guide)?.[1] ?? ''
     expect(example).toContain("admin: {\n      routes: { include: ['/admin']")
     const root = create({
-      'fyrqo.config.ts': example.replace(/^import .*\n/, 'const defineConfig = (c) => c\n'),
+      'fyrqo.config.ts': example,
       'src/routes/hello/+server.ts': SAYS('the site'),
       'src/routes/admin/+server.ts': SAYS('the admin pages'),
       'src/routes/api/users/+server.ts': SAYS('the users'),
     })
-    await buildAll(root)
+    await buildAll(linkFyrqo(root))
     const first = freePorts(3)
     const command = startApps(root, ['--workers', '2'], { env: { PORT: String(first) } })
     const [web, admin, api] = [0, 1, 2].map((i) => `http://127.0.0.1:${first + i}`)

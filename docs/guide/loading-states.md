@@ -44,6 +44,7 @@ For a global indicator (a top bar, a spinner, dimming the page), style `<html da
 Async data in an island has its own state. `resource()` gives you `loading`, `error` and `data` signals, and can keep a cached copy so revisits render instantly:
 
 ```tsx
+import { Show } from 'fyrqo'
 import { resource } from 'fyrqo/store'
 
 export function Weather() {

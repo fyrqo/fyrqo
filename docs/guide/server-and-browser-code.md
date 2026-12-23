@@ -119,6 +119,17 @@ export function Search() {
 - **Public values are fixed at build time**, in server and browser code alike, so both runtimes render the same HTML. To change one, build again. A public variable that isn't set is `undefined`.
 - **Browser code can't read anything else.** `process.env.STRIPE_KEY` or `import.meta.env.MODE` in a module the browser build includes fails the build, naming the variable and the file. `import.meta.env.DEV` and `process.env.NODE_ENV` stay available everywhere, in code compiled to Rust too: both are fixed when the code is built, `false` and `"production"` by `fyrqo build`, `true` and `"development"` in `fyrqo dev`.
 - **Only your own modules are checked.** A package's reads of `process.env` are left as they are and never inlined.
+- **`ctx.platform.env` is the server's environment,** also on Bun, Node and Deno. On Cloudflare `fyrqo sync` types it from your `wrangler.jsonc`. For any other host, name the variables you read once:
+
+  ```ts title="src/env.d.ts"
+  export {}
+
+  declare module 'fyrqo/router' {
+    interface Platform {
+      env: { DATABASE_URL: string; STRIPE_KEY: string }
+    }
+  }
+  ```
 - `env.publicPrefix` changes the prefix.
 
 ```

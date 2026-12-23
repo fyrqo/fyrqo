@@ -32,8 +32,8 @@ With `key`, rows are matched by what identifies an item, not by object identity.
   {(todo, index) => (
     <li>
       {index() + 1}. {todo().title}
-      <button onClick={() => remove(todo().id)}>Delete</button>
-      <button onClick={() => move(index(), index() - 1)}>Up</button>
+      <button onClick={() => remove(todos, todo().id)}>Delete</button>
+      <button onClick={() => move(todos, index(), index() - 1)}>Up</button>
     </li>
   )}
 </For>

@@ -898,6 +898,14 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       cmd: ['cargo', 'clippy', '-p', 'fyrqo-worker', '--target', wasm, '--', '-D', 'warnings'],
       roots: ['crate:fyrqo-worker'],
     }
+  // The Rust of the guide: its samples of Rust, and what the compiler makes of those in TypeScript.
+  if (files.includes('scripts/guide-rust.ts'))
+    out['guide-rust'] = {
+      kind: 'step',
+      job: 'rust',
+      cmd: ['bun', 'scripts/guide-rust.ts'],
+      roots: ['scripts/guide-rust.ts', ...RUNTIME_CONFIG],
+    }
   // `e2e:rust`: one unit per example it compares.
   for (const cmd of run['e2e:rust'] ?? []) {
     const app = cmd.at(-1) ?? ''

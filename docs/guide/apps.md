@@ -36,6 +36,7 @@ fyrqo tauri init --identifier com.example.notes
 ```
 
 ```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
 import { tauri } from 'fyrqo/tauri'
 export default defineConfig({ adapter: tauri(), backend: { runtime: 'rust' } })
 ```

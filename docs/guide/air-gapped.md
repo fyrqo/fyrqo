@@ -21,6 +21,7 @@ packages does need one, and so do Rust builds. Each can come from a mirror insid
 | Deploying to Cloudflare, Vercel or Netlify | that host | not an air-gapped target |
 | [`fyrqo deploy`](/docs/blue-green) | Explicit deployments can invoke the operator program or container CLI. The opt-in TCP proxy connects to two configured endpoints. Control and handoff use private Unix sockets | Use `deploy plan` offline. Keep operator assets, verification services and runtime images local |
 | [`fyrqo i18n translate` and `pull`](/docs/i18n#optional-drafts) | Only the provider or store you configure for an explicit job | Edit catalogs directly, use `import --file`, or supply a local command. `translate --dry-run` runs locally |
+| `fyrqo sync` and `fyrqo dev`, with a URL in [`clients`](/docs/openapi#other-services-apis) | that URL, for the other service's OpenAPI document | a file in the repository. A build reads the copy that `fyrqo sync` kept |
 | `fyrqo build` itself | nothing | |
 | The built server | nothing, unless you configure it ([below](#at-run-time)) | |
 
@@ -116,7 +117,7 @@ Cargo reads `HTTPS_PROXY` too, or `http.proxy` in `.cargo/config.toml`.
 
 ## At run time
 
-The server connects out in three cases, all yours to configure:
+The server connects out in four cases, all yours to configure:
 
 - **`server.telemetry`** sends spans and metrics to the OpenTelemetry collector you name. Keep the collector inside
   the network, next to the app.

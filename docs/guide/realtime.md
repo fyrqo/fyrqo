@@ -145,21 +145,24 @@ the queue before sending fails with 413. A stream whose write queue is full take
 what it has still arrives and is answered, then it closes, and the rest leaves over the next
 connection.
 
-```ts title="TypeScript host with an accepted session"
+```ts title="src/server/web-transport.ts"
 import { acceptWebTransport } from 'fyrqo/realtime'
+import { handler } from '../../dist/server/entry.js'
 
-// The host supplies the app handler, a trusted HTTPS channel GET and an accepted session.
-await session.ready
-const reader = session.incomingBidirectionalStreams.getReader()
-try {
-  const { value: stream, done } = await reader.read()
-  if (!done) {
-    const result = await acceptWebTransport(handler, request, stream)
-    if (result.status !== 204) await result.body?.cancel()
+/** `request`: a trusted HTTPS channel GET. `session`: what the host accepted for it. */
+export async function serveSession(request: Request, session: WebTransport) {
+  await session.ready
+  const reader = session.incomingBidirectionalStreams.getReader()
+  try {
+    const { value: stream, done } = await reader.read()
+    if (!done) {
+      const result = await acceptWebTransport(handler, request, stream)
+      if (result.status !== 204) await result.body?.cancel()
+    }
+  } finally {
+    reader.releaseLock()
+    session.close()
   }
-} finally {
-  reader.releaseLock()
-  session.close()
 }
 ```
 
@@ -239,7 +242,7 @@ import { connect, peer } from 'fyrqo/realtime'
 const signalling = connect<unknown>('rtc')
 const stop = new AbortController()
 const pc = peer(signalling, {
-  to: otherId,
+  to: '4f0c…', // the other one's `conn.id`, from your channel
   initiator: true,
   signal: stop.signal,
   onError: (error) => console.error(error),

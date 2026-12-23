@@ -7,7 +7,8 @@ order: 8
 
 # Containers & Kubernetes
 
-A built Fyrqo server is one process. It serves pages, endpoints, static files, probes and metrics on one port, or
+A built Fyrqo server is one program: a single process on the Rust runtime, and [one per core](#resources) on the
+TypeScript runtime unless you set the number. It serves pages, endpoints, static files, probes and metrics on one port, or
 the probes and metrics on [a port of their own](#the-admin-port). The build output holds the npm packages it uses, so
 an image installs nothing, with [two exceptions](#what-the-build-cannot-copy). Each image below:
 
@@ -18,7 +19,10 @@ an image installs nothing, with [two exceptions](#what-the-build-cannot-copy). E
 Turn the probes on first. They are off by default:
 
 ```ts title="fyrqo.config.ts"
-export default defineConfig({ server: { health: true } })
+import { defineConfig } from 'fyrqo/config'
+import { health } from 'fyrqo/plugins'
+
+export default defineConfig({ plugins: [health()] })
 ```
 
 ## Dockerfiles
@@ -183,6 +187,7 @@ Nothing, unless the app asks for it. These options write files, so they need a w
 | `data.files: { driver: 'fs' }` | `data.files.path` (`.data/files`), from the working directory |
 | `data.kv` or `data.db` with `driver: 'sqlite'` and a `path` | that file (the default, `:memory:`, writes nothing) |
 | `server.profile: { heap: true }` (Rust) | `server/memory-profile.json` when the server stops |
+| `server.tls` without a certificate of yours | `.fyrqo/tls/`, the [self-signed one](/docs/deployment#a-self-signed-certificate) |
 
 On a read-only root filesystem, mount a volume at that path.
 
@@ -208,7 +213,10 @@ On a read-only root filesystem, mount a volume at that path.
 never route to them, so they need no token and no ingress rule to stay private.
 
 ```ts title="fyrqo.config.ts"
-export default defineConfig({ server: { health: true, metrics: true, admin: { port: 9000 } } })
+import { defineConfig } from 'fyrqo/config'
+import { health, metrics } from 'fyrqo/plugins'
+
+export default defineConfig({ plugins: [health(), metrics()], server: { admin: { port: 9000 } } })
 ```
 
 ```yaml

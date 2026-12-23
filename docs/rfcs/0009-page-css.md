@@ -2,8 +2,7 @@
 
 - Start date: 2026-12-10
 - Author(s): axxra
-- Status: accepted (asked for by the maintainer: "don't load what a page does not use"); implemented, opt-in
-  (`css.split`)
+- Status: implemented (2026-12-16), opt-in (`css.split`). Asked for by the maintainer: "don't load what a page does not use"
 - Tracking issue: —
 
 > **Amended 2026-12-16 (maintainer's decision):** per-page CSS is **opt-in**, not the default: "do it proper as opt

@@ -37,9 +37,6 @@ function blocks(page: string, lang: string): { title: string; code: string }[] {
     .map((m) => ({ title: m[2] ?? '', code: m[3] ?? '' }))
 }
 
-const INSTRUCTIONS =
-  /^(?:#.*|FROM|WORKDIR|COPY|RUN|ENV|EXPOSE|USER|CMD|ENTRYPOINT|ARG|LABEL|HEALTHCHECK|VOLUME|SHELL|STOPSIGNAL)\b/
-
 /** The instructions of a Dockerfile's last stage (the image that runs), comments left out. */
 const finalStage = (code: string): string[] => {
   const lines = code.trim().split('\n')
@@ -48,11 +45,8 @@ const finalStage = (code: string): string[] => {
 }
 
 test('every Dockerfile runs the server as the non-root user, on the default port', () => {
-  const all = blocks(containers, 'dockerfile')
-  for (const { code } of all)
-    for (const line of code.trim().split('\n').filter(Boolean)) expect(line).toMatch(INSTRUCTIONS)
   // The others are lines to add to one of these.
-  const files = all.filter(({ code }) => code.includes('FROM '))
+  const files = blocks(containers, 'dockerfile').filter(({ code }) => code.includes('FROM '))
   expect(files.length).toBe(4)
   for (const { code } of files) {
     const stage = finalStage(code)

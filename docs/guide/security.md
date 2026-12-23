@@ -124,16 +124,16 @@ On an endpoint the check comes right after a missing credential's 401 (`api.secu
 limit, the guards and the hooks: a post without the credential acts as no one, and one with it (a cookie scheme sends
 it from any site) is refused before its body is read or any code of yours runs. On a page, it comes before the action.
 
-This is on by default, as in SvelteKit and Next.js. Two options change it:
+This is on by default, as in SvelteKit and Next.js. When another site may post forms here, name it:
 
 ```ts
 export default defineConfig({
-  app: {
-    trustedOrigins: ['https://checkout.example.com'], // these sites may post forms here
-    csrf: false, // or: no check at all (an API behind its own tokens, a check of your own in src/hooks.ts)
-  },
+  app: { trustedOrigins: ['https://checkout.example.com'] },
 })
 ```
+
+`app.csrf: false` turns the check off, for an API behind its own tokens or an app with a check of its own in
+`src/hooks.ts`.
 
 The origins of [`cors`](/docs/api-mode) may post too. Realtime channels refuse cross-site connections whatever `csrf`
 says because a WebSocket carries the visitor's cookies. Treat the room query parameter as untrusted input.
@@ -265,12 +265,18 @@ there, with the security headers each path gets.
 - **The state handoff** (`<script type="application/json" id="fyrqo-state">`) is not listed, and `unlisted` says
   why: it is data the browser never runs, and its text changes with each page's data.
 - **Scripts of your own**, a payment provider's for example, go in `security.scripts`, with why the page needs
-  them. A key is a URL, or an inline script's `sha256-…`:
+  them. A key is a URL, or an inline script's `sha256-…`. The list is for the inventory. What the browser may load is
+  the policy's part, so allow the provider there too: its script, its frames and the addresses it calls:
 
   ```ts
   securityHeaders({
     preset: 'strict',
     scripts: { 'https://js.pay.example/v3': 'The card fields of the checkout page.' },
+    csp: {
+      'script-src': ["'self'", 'https://js.pay.example'],
+      'frame-src': ['https://js.pay.example'],
+      'connect-src': ["'self'", 'https://api.pay.example'],
+    },
   })
   ```
 
@@ -293,7 +299,9 @@ and a policy's nonce reads as `'nonce-{fyrqo}'`. A route the inventory lists but
 import type { SecurityReporter } from 'fyrqo/server'
 
 export const securityReport: SecurityReporter = async (report) => {
-  await fetch('https://monitoring.example/alerts', { method: 'POST', body: JSON.stringify(report) })
+  const body = JSON.stringify(report)
+  const answer = await fetch('https://monitoring.example/alerts', { method: 'POST', body })
+  if (!answer.ok) throw new Error(`the alerts were answered ${answer.status}`) // so that the log gets the report
 }
 ```
 

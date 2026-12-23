@@ -20,9 +20,10 @@ Commands:
   start     Run the build (the TS server or the Rust binary, as built); start <service>…: those services
   routes    List every route, page or endpoint, and whether \`backend.routes\` (or --include/--exclude) serves it;
             routes <service>: that service's
-  jobs      List the jobs [--service name] of the last build and their next runs; jobs failed, jobs retry <id>,
-            jobs send <name> [json]: the dead letters and the queue of the database driver
-  add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or what a feature needs:
+  jobs      List the jobs [--service name] of the last build and their next runs; jobs failed [--limit <n>],
+            jobs retry <id>, jobs send <name> [json]: the dead letters and the queue of the database driver
+  add       Add npm packages (-d: as dev dependencies), crates with crate:<name> (fyrqo add zod crate:argon2),
+            or what a feature needs:
             images, icons, og, cloudflare, tauri. Use --npm for a package with a feature name.
             api, contracts, service <name>, adapter <name>, i18n, pwa, api-docs, store <name>, channel <name>,
             sessions, prismora [--dry-run] [--service name] [--no-install]
@@ -50,6 +51,7 @@ Options:
   --cpu <allocation>   Cores or a percentage of available CPU time
   --memory <size>      Limit the command's process tree, e.g. 2GiB
   --workers <count>    Server workers (auto or a positive whole number)
+  --jobs <mode>        Built server: run the jobs next to HTTP (on), not at all (off) or alone (only; env FYRQO_JOBS)
   --build-jobs <n>     Bound the image and Rust build pools
   --runtime <ts|rust>  Backend runtime (default: config \`backend.runtime\`, env FYRQO_RUNTIME, else ts)
   --include <paths>    Serve only the routes under these comma-separated paths (env FYRQO_ROUTES_INCLUDE)
