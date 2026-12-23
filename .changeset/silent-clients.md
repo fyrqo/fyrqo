@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes: a client that stays silent loses its connection after the limits of `server.limits`, on Bun as on Node, over HTTP/1.1, HTTPS and HTTP/2. Your handlers may take as long as they need, and a stream may be silent: neither is cut.
+Changes (Servers): a client that stays silent loses its connection after the limits of `server.limits`, on Bun as on Node, over HTTP/1.1, HTTPS and HTTP/2. Your handlers may take as long as they need, and a stream may be silent: neither is cut.
 
 - **On Bun,** `keepAliveTimeout` (5 seconds) holds for every connection without a request. Before, it held only until the first request. `requestTimeout` (60 seconds) is new there. It is the longest pause in the middle of a request's body, and less than 16 KB a second counts as a pause.
 - **On Bun, the admin port** (`server.admin`) has the same limits. A CPU profile of more than 10 seconds is no longer cut off there.

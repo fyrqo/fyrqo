@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes: prerendered pages with `routing: 'query'` or `'none'` keep their address in every language. Before,
+Changes (Languages): prerendered pages with `routing: 'query'` or `'none'` keep their address in every language. Before,
 a reader of Spanish who opened `/about` was moved to `/about.es.html`. The language switch did not change
 the page there, the reload after it ended on a 404, and so did that link for readers of another language.
 

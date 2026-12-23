@@ -1,16 +1,11 @@
-// The `Changes:` paragraphs of changesets: how they are read, there and in the changelog, and the "Upgrading" text.
+// The `Changes (<area>):` paragraphs of changesets: how they are read, there and in the changelog, and the "Upgrading"
+// page that is made of them.
 import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  changesIn,
-  changesOf,
-  changesSince,
-  type Difference,
-  names,
-  upgrading,
-} from './release-changes.ts'
+import { END, START, withUpgrades } from './gen-upgrading.ts'
+import { changesIn, changesSince, type Difference, names, upgrading } from './release-changes.ts'
 
 const FILES = `---
 'fyrqo': patch
@@ -18,7 +13,7 @@ const FILES = `---
 
 Files keep their type.
 
-Changes: a file carries \`X-Content-Type-Options: nosniff\`,
+Changes (API): a file carries \`X-Content-Type-Options: nosniff\`,
 also in a range.
 
 A value of your own stays.
@@ -29,9 +24,9 @@ const LAYOUTS = `---
 'fyrqo': minor
 ---
 
-Changes: an endpoint has the layouts of its folder. What to do: nothing.
+Changes (Rust): an endpoint has the layouts of its folder. What to do: nothing.
 
-Changes: the build names each layout.
+Changes (Rust): the build names each layout.
 
 **What to do** in an app with endpoints:
 
@@ -47,11 +42,14 @@ const LIST =
 
 test('a changeset tells what changes, and below it what to do', () => {
   expect(changesIn(FILES)).toEqual([
-    { what: WHAT, todo: '**What to do:** give each file its type.' },
+    { area: 'API', what: WHAT, todo: '**What to do:** give each file its type.' },
   ])
   expect(changesIn(LAYOUTS)).toEqual([
-    { what: 'an endpoint has the layouts of its folder.', todo: 'What to do: nothing.' },
-    { what: 'the build names each layout.', todo: LIST },
+    {
+      ...{ area: 'Rust', what: 'an endpoint has the layouts of its folder.' },
+      todo: 'What to do: nothing.',
+    },
+    { area: 'Rust', what: 'the build names each layout.', todo: LIST },
   ])
   expect(changesIn('---\nfyrqo: patch\n---\n\nThis changes: nothing.\n')).toEqual([])
 })
@@ -82,9 +80,6 @@ test('what changes since a version is in the changesets that wait and in the new
     expect(told(changesSince('1.2.0', root))).toEqual([WHAT])
     expect(told(changesSince('1.1.0', root))).toEqual([WHAT, 'this came with 1.2.0.'])
     expect(() => changesSince('1.1.1', root)).toThrow('no entry for 1.1.1')
-    const { changes, before } = changesOf('1.1.0', root)
-    expect([told(changes), before]).toEqual([['this came with 1.1.0.'], '1.0.0'])
-    expect(changesOf('1.0.0', root).before).toBe('')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -132,7 +127,7 @@ test('a paragraph names a header by its name, and what a page says by its words'
   }
   const tells = (what: string): string[] =>
     [header, body, status, build, json, page, data, code, script]
-      .filter((d) => names({ what, todo: '' }, d))
+      .filter((d) => names({ area: '', what, todo: '' }, d))
       .map((d) => (d === json ? 'json' : d === page ? 'page' : d.part))
   expect(tells('`Cache-Control: s-maxage=60`')).toEqual(['cache-control'])
   expect(tells('pages with `s-maxage`')).toEqual([])
@@ -167,16 +162,22 @@ test('how much more an app loads tells of every app that loads less than that', 
   })
   const what = 'an app with islands loads other `client code` than before, `at most 1.2 KB more`.'
   const told = ['0', '0.9', '1.2', '1.3', '10'].filter((size) =>
-    names({ what, todo: '' }, more(size)),
+    names({ area: '', what, todo: '' }, more(size)),
   )
   expect(told).toEqual(['0', '0.9', '1.2'])
 })
 
-test('the upgrading text begins with what an app has to do', () => {
-  const text = upgrading([...changesIn(LAYOUTS), ...changesIn(FILES)], '1.1.0')
-  expect(text).toBe(`## Upgrading from 1.1.0
+test('the upgrading text goes by area, and begins with what an app has to do there', () => {
+  expect(
+    upgrading([...changesIn(LAYOUTS), ...changesIn(FILES)]),
+  ).toBe(`### API, schemas and realtime
 
-### What your app has to do
+- A file carries \`X-Content-Type-Options: nosniff\`,
+  also in a range.
+
+  **What to do:** give each file its type.
+
+### The Rust runtime
 
 - The build names each layout.
 
@@ -186,17 +187,43 @@ test('the upgrading text begins with what an app has to do', () => {
     - Each line of it.
   - Build again.
 
-- A file carries \`X-Content-Type-Options: nosniff\`,
-  also in a range.
-
-  **What to do:** give each file its type.
-
-### What you may notice
-
 - An endpoint has the layouts of its folder.
 
   What to do: nothing.`)
-  expect(upgrading([], '1.1.0')).toContain('names nothing that changes in your app')
+  expect(upgrading([])).toBe('Nothing changes in an app that is there already.')
+  for (const start of ['Changes:', 'Changes (rust):', 'Changes (Kitchen):'])
+    expect(() => upgrading(changesIn(`${start} the oven is off.`))).toThrow('the oven is off.')
+})
+
+test('the page has every release that changes something, the newest first, and links inside the docs', () => {
+  const entry = (text: string): string => `### Patch Changes\n\n- 1a2b3c4: ${text}\n\n`
+  const link = '[Files](https://www.fyrqo.com/docs/storage)'
+  const log = `# fyrqo
+
+## 1.2.0
+
+${entry(`Changes (Data): files are whole. ${link}`)}## 1.1.1
+
+${entry('A fix nobody notices.')}## 1.1.0
+
+${entry('Changes (Hosts): work after the answer ends.')}`
+  const page = (text: string): string => `# Upgrading\n\n${START}\n${text}\n${END}\n\nThe end.\n`
+  const written = page(`
+## 1.2.0
+
+### Data, files and jobs
+
+- Files are whole. [Files](/docs/storage)
+
+## 1.1.0
+
+### Cloudflare, Vercel, Netlify, AWS Lambda and Deno
+
+- Work after the answer ends.
+`)
+  expect(withUpgrades(page('old'), log)).toBe(written)
+  expect(withUpgrades(written, log)).toBe(written)
+  expect(() => withUpgrades('# Upgrading\n', log)).toThrow('no block')
 })
 
 test('a changeset that says what to do says what changes, in the changelog of fyrqo', async () => {
@@ -207,5 +234,6 @@ test('a changeset that says what to do says what changes, in the changelog of fy
     const changes = changesIn(text)
     expect(`${file}: ${changes.filter((change) => change.todo).length}`).toBe(`${file}: ${todos}`)
     if (changes.length) expect(text, file).toMatch(/^["']?fyrqo["']?: /m)
+    expect(() => upgrading(changes), file).not.toThrow()
   }
 })

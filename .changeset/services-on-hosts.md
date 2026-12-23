@@ -2,7 +2,7 @@
 "fyrqo": minor
 ---
 
-Changes: services of one project no longer replace each other on Cloudflare, Vercel and Netlify. Each one has its own
+Changes (Hosts): services of one project no longer replace each other on Cloudflare, Vercel and Netlify. Each one has its own
 name, `<app>-<service>`, its own output folder and its own deploy command, which the build prints. When two would still
 take the same name, route, queue or folder, the build stops and names both. An app without `services` is built as before.
 

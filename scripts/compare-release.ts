@@ -2,12 +2,11 @@
  * What an app notices when it updates from the last release to this tree. Every example and every starter of the last
  * release is built twice, with the last release from npm and with this tree's package. Both get the same requests
  * (`scripts/compare-answers.ts`). A difference is no mistake by itself, but somebody has to tell it: each needs a
- * `Changes:` paragraph in a changeset (`scripts/release-changes.ts`). One that nobody told fails, with both sides.
+ * `Changes (<area>):` paragraph in a changeset (`scripts/release-changes.ts`). One that nobody told fails, with both sides.
  *
  *   bun scripts/compare-release.ts [app…]              the TypeScript server on Bun; `examples/basic`: only that app
  *   bun scripts/compare-release.ts --host rust [app…]  the same apps on another host: node, deno, rust or cloudflare
- *   bun scripts/compare-release.ts --upgrading [0.23.0]  the "Upgrading" text: what changes since the last release,
- *                                                      or with that version
+ *   bun scripts/compare-release.ts --upgrading         what the "Upgrading" page will say of the next release
  *   bun scripts/compare-release.ts --last              what the last release's side is called: a name for a cache
  *
  * The apps are those of the last release because that is what people have: the examples of its tag, and what its
@@ -38,7 +37,6 @@ import { tarballName } from './publish.ts'
 import { npmIntegrity } from './registries.ts'
 import {
   type Change,
-  changesOf,
   changesSince,
   type Difference,
   describe,
@@ -599,14 +597,10 @@ if (import.meta.main) {
     const at = args.indexOf(name)
     return at < 0 ? undefined : (args.splice(at, 2)[1] ?? '')
   }
-  const text = option('--upgrading')
   const host = option('--host') ?? 'bun'
-  if (text) {
-    const { changes, before } = changesOf(text)
-    console.log(upgrading(changes, before))
-  } else if (text === '') {
+  if (args.includes('--upgrading')) {
     const version = await lastVersion('fyrqo')
-    console.log(upgrading(changesSince(version), version))
+    console.log(`# After ${version}\n\n${upgrading(changesSince(version))}`)
   } else if (args.includes('--last')) {
     console.log(basename((await lastRelease(host)).dir))
   } else if (

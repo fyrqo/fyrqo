@@ -9,6 +9,6 @@ What one request does for others too no longer hangs on that request. A host can
 - With `realtime: 'isolate'` on a Rust Worker, messages that one connection sends at the same time over SSE are all handled, in their order. Before, the second one got a 500.
 - On a Rust Worker with a `PubSub` of your own, messages to the other instances go out again after the host ended a request that was sending one. Before, none did until the isolate ended.
 
-Changes: on a host that ends requests (Workers), `init` and `onStart` can run a second time in the same isolate, when the host ended the request that ran them.
+Changes (Hosts): on a host that ends requests (Workers), `init` and `onStart` can run a second time in the same isolate, when the host ended the request that ran them.
 
 **What to do:** write them so that a second run does no harm, as after a failure.

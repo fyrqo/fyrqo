@@ -66,7 +66,7 @@ run them one at a time.
   area (`compiler`, `dom`, `cli`, `adapters`…). The pre-commit hook runs Biome on staged files and the typecheck.
 - **Changesets**: `bun run changeset` for any user-facing change (skip for docs, tests, internal
   refactors). Two packages: `fyrqo` and `create-fyrqo`, each with its own version; the crates follow `fyrqo`'s.
-  What an app notices after an update gets a `Changes:` paragraph there (CONTRIBUTING.md, "Changes an app notices");
+  What an app notices after an update gets a `Changes (<area>):` paragraph there (CONTRIBUTING.md, "Changes an app notices");
   `bun scripts/compare-release.ts` finds what differs from the last release and fails when no changeset tells it.
 - **Defaults live only in `packages/fyrqo/src/config/defaults.ts`** and its area files (`config/defaults/*.ts`,
   imported directly: a re-export from `defaults.ts` grows client bundles). Never hardcode a default elsewhere;

@@ -2,7 +2,7 @@
 "fyrqo": minor
 ---
 
-Changes: server code on Cloudflare and Vercel is bundled for the host it runs on. Before, it was bundled for a browser,
+Changes (Hosts): server code on Cloudflare and Vercel is bundled for the host it runs on. Before, it was bundled for a browser,
 with stand-ins for Node's modules: `createHash` from `node:crypto` built and then failed on every call.
 
 - **Cloudflare**: Node's modules (`node:crypto`, `node:net`, `node:fs`…) are the ones Workers has, in your code, in the

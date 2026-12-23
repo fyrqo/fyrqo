@@ -25,7 +25,7 @@
   <a href="https://www.fyrqo.com/llms.txt">llms.txt</a>
 </p>
 
-> **Status: beta.** Everything below is implemented and tested in real browsers. APIs may still change in minor versions before 1.0, always with a changeset and migration notes. See the [roadmap](https://www.fyrqo.com/docs/roadmap).
+> **Status: beta.** Everything below is implemented and tested in real browsers. APIs may still change in minor versions before 1.0, always with a changeset and migration notes. The Rust runtime and the Cloudflare, Vercel, Netlify and AWS Lambda adapters are [experimental](https://www.fyrqo.com/docs/support#hosts). See the [roadmap](https://www.fyrqo.com/docs/roadmap).
 
 ## Why Fyrqo
 

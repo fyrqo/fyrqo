@@ -2,7 +2,7 @@
 "fyrqo": minor
 ---
 
-Changes: an `init` in `src/hooks.ts` that fails is tried again until it works. Before, a server whose `init` threw once
+Changes (Servers): an `init` in `src/hooks.ts` that fails is tried again until it works. Before, a server whose `init` threw once
 (the database was a moment late) answered 503 until somebody restarted it, and with several workers a part of the
 visitors got that 503 while the others were served.
 

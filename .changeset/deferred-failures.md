@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes: a promise that a loader hands to its page can fail at any time without ending the server process. Before, a
+Changes (Requests): a promise that a loader hands to its page can fail at any time without ending the server process. Before, a
 `defer`red promise that failed while the loader still ran, or that the page never showed (`throw notFound()`, a layout
 that redirected, a value without an `<Await>`), was an unhandled rejection. Bun, Node and Deno then ended the process,
 and every other visitor's answer with it.

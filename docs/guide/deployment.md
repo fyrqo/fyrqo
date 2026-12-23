@@ -33,6 +33,8 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 
 With `backend: { runtime: 'rust' }` the same app is compiled to native Rust: see [Runtimes](/docs/runtimes).
 
+The Rust runtime and the Cloudflare, Vercel, Netlify and AWS Lambda adapters are **experimental**: some rare cases still behave differently there, so try your app on the host before you rely on it ([how each host is tested](/docs/support#hosts)).
+
 Deploy the whole output folder. It holds the npm packages the server uses: most are part of the server's file, and
 [those with a native part or files of their own](/docs/containers#packages-with-files-of-their-own) are in
 `node_modules` next to it. Workers and edge functions have no files, so such a package doesn't run there.

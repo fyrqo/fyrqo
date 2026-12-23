@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes: a prerendered page is written under the decoded name of its address, so file servers find it:
+Changes (Languages): a prerendered page is written under the decoded name of its address, so file servers find it:
 `/ar/%D8%AD%D9%88%D9%84` is `ar/حول.html`, `/tags/a%20b` is `tags/a b.html`. Before, the file had the
 escapes in its name: static hosts answered 404 for it, and Fyrqo's own servers rendered the page again
 for each request. This concerns translated addresses in most languages, accents, and params with a

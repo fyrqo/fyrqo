@@ -6,6 +6,6 @@ A click made before an island is ready now reaches only the element that was pre
 
 Custom elements with fields of their own, such as the input, checkbox or button of a design system, can be used before their island is ready. What is typed stays there and is sent with the form, the first press on a checkbox or a submit button counts, and the island's handlers hear all of it once.
 
-Changes: the loader in pages with islands, the inline `<script type="module"…>` that wakes each `fyrqo-island`, grows from 1.03 to 1.47 KB (Brotli).
+Changes (Pages): the loader in pages with islands, the inline `<script type="module"…>` that wakes each `fyrqo-island`, grows from 1.03 to 1.47 KB (Brotli).
 
 What to do: nothing. If you wrote the hash of this script into a Content-Security-Policy yourself, write the new one.

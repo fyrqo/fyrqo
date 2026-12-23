@@ -10,6 +10,6 @@ Rate limits and requests with an `Idempotency-Key` work with what Workers KV can
 - A handler that the host ended on its way no longer blocks its key until the server restarts. A repeat gets a 409 for five minutes, and then it runs again.
 - `fyrqo build` and `fyrqo dev` say when an app on Workers KV uses `rateLimit`, `idempotent` or `verifyWebhook()` with `ctx.kv`: KV cannot count exactly. The [Cloudflare guide](https://www.fyrqo.com/docs/cloudflare#exact-counts) shows a store that can, and Cloudflare's rate limiting binding.
 
-Changes: while `ctx.kv` fails, a route with a rate limit answers, and each server counts for itself. The log says so once. Before, every request to such a route was a 500. If a limit has to hold whatever happens, watch for that line.
+Changes (Data): while `ctx.kv` fails, a route with a rate limit answers, and each server counts for itself. The log says so once. Before, every request to such a route was a 500. If a limit has to hold whatever happens, watch for that line.
 
-Changes: a running request with an `Idempotency-Key` is noted under `fyrqo:idem-run:` in `ctx.kv`; the answers stay under `fyrqo:idem:`. While servers of the last version and of this one share a store, one of the last version does not see that a new one is still running a request.
+Changes (Data): a running request with an `Idempotency-Key` is noted under `fyrqo:idem-run:` in `ctx.kv`; the answers stay under `fyrqo:idem:`. While servers of the last version and of this one share a store, one of the last version does not see that a new one is still running a request.

@@ -14,7 +14,7 @@ Fyrqo has two backends that never mix in one request path. Each serves pages and
 | **`runtime: 'ts'`** | Bun, Node, Deno, Cloudflare, Vercel, Netlify, Lambda |
 | **`runtime: 'rust'`** | native binary, Cloudflare Rust Worker, inside a Tauri app |
 
-Both runtimes serve the same HTML byte for byte (checked in CI), with the same options and defaults.
+Both runtimes serve the same HTML byte for byte (checked in CI), with the same options and defaults. The Rust runtime is experimental: some rare cases still behave differently, and a build stops at the code it can't compile ([how each host is tested](/docs/support#hosts)).
 
 - **You write TypeScript either way.** `fyrqo dev` always runs your TS on Bun, with instant reloads.
 - **The build picks the runtime.** `fyrqo build --runtime rust` compiles pages, layouts, loaders, actions, endpoints, hooks and channels into one Rust crate. Nothing runs in a JS engine on the server; islands stay JavaScript in the browser.

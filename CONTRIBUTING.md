@@ -46,21 +46,25 @@ Never edit these by hand; change the source and run `bun run gen` (CI runs `bun 
 - [ ] New behaviour has tests. Bug fixes include a test that failed before the fix
 - [ ] Public API changes have an accepted [RFC](docs/rfcs/README.md)
 - [ ] A changeset: `bun run changeset` (skip for docs, tests or internal refactors)
-- [ ] What people notice in their app when they update has a `Changes:` paragraph in its changeset (see below)
+- [ ] What people notice in their app when they update has a `Changes (<area>):` paragraph in its changeset (see below)
 - [ ] A feature (a minor or major changeset) changes `docs/guide` in the same PR. CI checks it (`scripts/feature-docs.ts`); when no docs change is needed, the changeset says why: `<!-- docs: none, <reason> -->`
 - [ ] No new runtime dependency in `core`, `dom` or `server`. Any dependency elsewhere is justified in the PR
 
 ### Changes an app notices
 
-Whoever updates Fyrqo should find in the changelog what their app does differently afterwards. So a changeset tells
-each such change in a paragraph that starts with `Changes:`, for the people whose apps change:
+Whoever updates Fyrqo should find out what their app does differently afterwards. So a changeset tells each such change
+in a paragraph that starts with `Changes`, for the people whose apps change:
 
 ```md
-Changes: a page with `revalidate` behind a guard is cached by your server alone. Its answers say
+Changes (Requests): a page with `revalidate` behind a guard is cached by your server alone. Its answers say
 `Cache-Control: private, no-cache`. Before, they let CDNs keep a copy too.
 
 **What to do:** purge the CDN in front of your app once, when you deploy this version.
 ```
+
+The word in brackets is the part of an app it belongs to: `Pages`, `State`, `Requests`, `API`, `Data`, `Languages`,
+`Build`, `Servers`, `Hosts`, `Apps` or `Rust` (`AREAS` in `scripts/release-changes.ts`). At the release these paragraphs
+become the page [Upgrading](docs/guide/upgrading.md), by area, so each has to make sense without the rest of its changeset.
 
 `What to do` is for what an app has to do: in the same paragraph or in one of the next, with the list below it. Leave
 it out when there is nothing to do. A changeset can have several of these paragraphs.
@@ -95,7 +99,7 @@ The comparison sees only what the examples and the starters use, so write the pa
 | --- | --- |
 | `bun scripts/compare-release.ts [app…]` | compares every app, or those you name (`examples/basic`), on Bun. `bun run preflight --e2e` runs it too |
 | `… --host rust` | the same on another host: `node`, `deno`, `rust` or `cloudflare`. CI does this before a release |
-| `… --upgrading [version]` | prints the "Upgrading" text: the `Changes:` paragraphs since the last release, or of that version, with what an app has to do first |
+| `… --upgrading` | prints what the page "Upgrading" will say of the next release |
 
 ## What the preflight runs again
 

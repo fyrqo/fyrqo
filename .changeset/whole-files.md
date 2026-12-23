@@ -4,7 +4,7 @@
 
 `ctx.files` in a folder (`driver: 'fs'`) replaces a file as a whole, on both runtimes. A reader gets the old file or the new one. A write that fails, on a full disk for example, changes nothing. Of several writes of one file at once, the last one stays, with its type.
 
-Changes: a file that `ctx.files` replaces is a new file on the disk. It has the default permissions and owner of the server, it takes the place of a symbolic link instead of following it, and the disk needs room for both versions for a moment.
+Changes (Data): a file that `ctx.files` replaces is a new file on the disk. It has the default permissions and owner of the server, it takes the place of a symbolic link instead of following it, and the disk needs room for both versions for a moment.
 
 **What to do:** when other programs read these files, let the server's `umask` give them access.
 

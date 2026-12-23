@@ -70,6 +70,18 @@ the crates with their minimum Rust version.
 
 Dropping a runtime version from this table is a breaking change.
 
+### Hosts
+
+| Host | State | What CI runs |
+| --- | --- | --- |
+| Bun, Node, Deno, static hosts | supported | the example apps, started as the guide says, and their answers compared with the last release's |
+| Rust server | experimental | the same, and a comparison with the answers of the TypeScript runtime |
+| Cloudflare | experimental | the same, in Cloudflare's local runtime |
+| Vercel, Netlify, AWS Lambda | experimental | the output of the build, and calls of its function |
+
+Experimental means that some rare cases still behave differently there, or that the tests don't run on the host
+itself. Try your app on it before you rely on it.
+
 ## Benchmark evidence
 
 Affected pull requests publish reactivity, server and capacity comparisons in the CI run's

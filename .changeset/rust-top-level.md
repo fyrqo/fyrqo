@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes: `fyrqo build` for the Rust runtime stops with `Only imports, exports, types and declarations are portable at the top level of a module` where a module runs a statement when it is loaded: `PLANS.push(free)`, `setup()`, a loop, an assignment, `if (!KEY) throw …`. So does the import of a package that names nothing (`import 'dotenv/config'`). The Rust build left such code out without a word, and the app answered with other values than on the TypeScript runtime.
+Changes (Rust): `fyrqo build` for the Rust runtime stops with `Only imports, exports, types and declarations are portable at the top level of a module` where a module runs a statement when it is loaded: `PLANS.push(free)`, `setup()`, a loop, an assignment, `if (!KEY) throw …`. So does the import of a package that names nothing (`import 'dotenv/config'`). The Rust build left such code out without a word, and the app answered with other values than on the TypeScript runtime.
 
 **What to do:**
 

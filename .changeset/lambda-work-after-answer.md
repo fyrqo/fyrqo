@@ -2,7 +2,7 @@
 "fyrqo": minor
 ---
 
-Changes: on AWS Lambda, work after the answer is no longer lost: `ctx.defer`, `background()` hooks, the jobs a request
+Changes (Hosts): on AWS Lambda, work after the answer is no longer lost: `ctx.defer`, `background()` hooks, the jobs a request
 sends and the refresh of a page with `revalidate`. The function now ends when that work is done. With the handler
 `index.handler` the visitor waits for it.
 

@@ -4,7 +4,7 @@
 
 The native Rust WebTransport listener limits what a client can hold before the app admits it. It has one `handshake_timeout` for everything from its first packet to its open stream, and 64 KiB in seven streams at most. Then the listener closes the connection.
 
-Changes: `max_sessions` of the native Rust WebTransport listener counts connections, from their first packet to their end, so one that has no session yet, or whose `leave` still runs, counts too.
+Changes (Rust): `max_sessions` of the native Rust WebTransport listener counts connections, from their first packet to their end, so one that has no session yet, or whose `leave` still runs, counts too.
 
 **What to do:** raise it if you had set it to the exact number of visitors.
 

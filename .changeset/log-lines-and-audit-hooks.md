@@ -4,7 +4,7 @@
 
 Keep the server running when its log can't be written: the disk is full, or the program that reads the log has ended. A Node server ended then, and Deno and Rust servers failed requests. Now the line is lost, the request is answered, and the new metric `fyrqo_log_lines_lost_total` counts it.
 
-Changes: access logs, slow request lines, audit events and job lines of the production servers go straight to standard output and standard error, no longer through `console`. The text is the same.
+Changes (Servers): access logs, slow request lines, audit events and job lines of the production servers go straight to standard output and standard error, no longer through `console`. The text is the same.
 
 **What to do:** if your code replaces `console.log` to catch these lines, read the process's output instead.
 

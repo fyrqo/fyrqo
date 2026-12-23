@@ -2,7 +2,7 @@
 "fyrqo": minor
 ---
 
-Changes: an app that uses a package with a native part, such as `sharp`, or a package that reads files next to its own code now starts from its build output alone. A bundle cannot hold such a package, so `fyrqo build` copies it with all it needs into `node_modules` next to the server (`dist/node_modules`, `dist/node/node_modules`, …) and names it at the end. An app without such a package gets the same output as before.
+Changes (Build): an app that uses a package with a native part, such as `sharp`, or a package that reads files next to its own code now starts from its build output alone. A bundle cannot hold such a package, so `fyrqo build` copies it with all it needs into `node_modules` next to the server (`dist/node_modules`, `dist/node/node_modules`, …) and names it at the end. An app without such a package gets the same output as before.
 
 What to do when the build names a package:
 

@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes: the server of the Deno adapter starts on machines with more than one core, and uses them all.
+Changes (Hosts): the server of the Deno adapter starts on machines with more than one core, and uses them all.
 
 **What to do:** start it with `deno run -A --unstable-net dist/deno/server.js`, as the build now prints. Deno lets threads share a port only with that flag.
 

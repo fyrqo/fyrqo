@@ -1,11 +1,13 @@
 /**
  * What a release changes for an app that is there already, as its changesets tell it: every paragraph that starts
- * with `Changes:`. `scripts/compare-release.ts` looks for the differences it finds in them, and makes the "Upgrading"
- * text of the release from the same paragraphs, so the text cannot leave one out.
+ * with `Changes (<area>):`. `scripts/compare-release.ts` looks for the differences it finds in them, and the
+ * "Upgrading" page is made from the same paragraphs (`scripts/gen-upgrading.ts`), so it cannot leave one out.
  *
- *   Changes: a download made with `file()` carries `x-content-type-options: nosniff`.
+ *   Changes (API): a download made with `file()` carries `x-content-type-options: nosniff`.
  *
  *   **What to do:** give each file its real type.
+ *
+ * The area is one of `AREAS`: whoever has no Rust in their app skips that part of the page.
  *
  * The pieces of `code` in it say which difference is meant: each has to be in it, in the app, the address, the name
  * of a header or either answer. `…` in one stands for anything on that line, and `at most 2 KB more` tells of less,
@@ -29,8 +31,25 @@ export interface Difference {
   new: string
 }
 
-/** One `Changes:` paragraph. */
+/** What a change belongs to, as a changeset names it, with its title on the "Upgrading" page, in the page's order. */
+export const AREAS = {
+  Pages: 'Pages, islands and elements',
+  State: 'Signals and stores',
+  Requests: 'Loaders, forms, hooks and sessions',
+  API: 'API, schemas and realtime',
+  Data: 'Data, files and jobs',
+  Languages: 'Languages',
+  Build: 'Build, commands and types',
+  Servers: 'Servers',
+  Hosts: 'Cloudflare, Vercel, Netlify, AWS Lambda and Deno',
+  Apps: 'Tauri and PWA',
+  Rust: 'The Rust runtime',
+}
+const AREA_NAMES = Object.keys(AREAS)
+
+/** One `Changes (<area>):` paragraph. */
 export interface Change {
+  area: string
   what: string
   /** The paragraph about what to do, as it is written, or ''. */
   todo: string
@@ -38,9 +57,10 @@ export interface Change {
 
 const NOTHING = '(none)'
 
+const CHANGES = /^Changes(?: \(([^)]*)\))?:\s*/
 const TODO = /^\**What to do\b/
 
-/** The `Changes:` paragraphs of a changeset or a changelog. */
+/** The `Changes (<area>):` paragraphs of a changeset or a changelog. */
 export function changesIn(markdown: string): Change[] {
   const found: Change[] = []
   // In a changelog, the commit stands in front of an entry's first line, and two spaces in front of the others.
@@ -51,9 +71,10 @@ export function changesIn(markdown: string): Change[] {
     let open: Change | undefined
     const blocks = text.split(/\n\s*\n/).map((block) => block.trim())
     for (const [i, block] of blocks.entries()) {
-      if (block.startsWith('Changes:')) {
-        const [what = '', todo = ''] = block.slice(8).split(/\s+(?=\**What to do\b)/)
-        open = { what: what.trim(), todo }
+      const [prefix = '', area = ''] = CHANGES.exec(block) ?? []
+      if (prefix) {
+        const [what = '', todo = ''] = block.slice(prefix.length).split(/\s+(?=\**What to do\b)/)
+        open = { area, what: what.trim(), todo }
         found.push(open)
       } else if (open && !open.todo && TODO.test(block)) {
         // `What to do:` alone is the title of the list below it.
@@ -73,29 +94,17 @@ export function versionsIn(changelog: string): { version: string; text: string }
 
 const ROOT = join(import.meta.dir, '..')
 
-/** The versions of `fyrqo` from `version` on back, and the newer ones. */
-function around(version: string, root: string) {
-  const all = versionsIn(readFileSync(join(root, 'packages', 'fyrqo', 'CHANGELOG.md'), 'utf8'))
-  const at = all.findIndex((entry) => entry.version === version)
-  if (at < 0) throw new Error(`The changelog of fyrqo has no entry for ${version}`)
-  return { newer: all.slice(0, at), own: all[at], before: all[at + 1]?.version ?? '' }
-}
-
-/** Every `Changes:` paragraph of one version, and the version before it. */
-export function changesOf(version: string, root = ROOT): { changes: Change[]; before: string } {
-  const { own, before } = around(version, root)
-  return { changes: changesIn(own?.text ?? ''), before }
-}
-
-/** Every `Changes:` paragraph since `version`: of the changesets that wait, and of the changelog's newer entries. */
+/** Every change since `version`: of the changesets that wait, and of the changelog's newer entries. */
 export function changesSince(version: string, root = ROOT): Change[] {
   const dir = join(root, '.changeset')
   const waiting = readdirSync(dir)
     .filter((file) => file.endsWith('.md') && file !== 'README.md')
     .sort()
     .map((file) => readFileSync(join(dir, file), 'utf8'))
-  const newer = around(version, root).newer.map((entry) => entry.text)
-  return [...waiting, ...newer].flatMap(changesIn)
+  const all = versionsIn(readFileSync(join(root, 'packages', 'fyrqo', 'CHANGELOG.md'), 'utf8'))
+  const at = all.findIndex((entry) => entry.version === version)
+  if (at < 0) throw new Error(`The changelog of fyrqo has no entry for ${version}`)
+  return [...waiting, ...all.slice(0, at).map((entry) => entry.text)].flatMap(changesIn)
 }
 
 /** Finds a piece of `code` in a text, as whole words: `set` is not in `settings`. */
@@ -206,28 +215,31 @@ export function describe({ first, all }: Group, version: string): string {
 
 /** What to do about differences no changeset tells. */
 export const HOW_TO_TELL = `Is it meant? Then tell the people whose apps change: a paragraph in the changeset of that change, for example
-  Changes: the answers of \`/api/files\` carry \`x-content-type-options: nosniff\`.
+  Changes (API): the answers of \`/api/files\` carry \`x-content-type-options: nosniff\`.
 Each piece of \`code\` in it has to be in the difference: its app, address, header or either answer. \`…\` stands for
 anything. A single word such as \`null\` needs the address beside it. What browsers load is \`client code\`, a script in
 a page \`<script…>\`. A build that stops is \`fyrqo build\` with a piece of its message.
 Add "**What to do:** …" when an app has something to do. See CONTRIBUTING.md.`
 
-/** The "Upgrading" text of a release: what an app has to do first, then what it only notices. */
-export function upgrading(changes: Change[], version: string): string {
-  const has = ({ todo }: Change): boolean => todo !== '' && !/^[^:]*:\**\s+nothing\b/i.test(todo)
+/**
+ * What a release changes, by area: first what an app has to do something about, then what it only notices. An area no
+ * release may use stops it, so no change gets lost.
+ */
+export function upgrading(changes: Change[]): string {
+  const stranger = changes.find(({ area }) => !AREA_NAMES.includes(area))
+  if (stranger)
+    throw new Error(
+      `A change names its area, \`Changes (${AREA_NAMES.join('|')}):\`. This one has ${JSON.stringify(stranger.area)}: ${stranger.what}`,
+    )
+  const waits = ({ todo }: Change): boolean => todo === '' || /^[^:]*:\**\s+nothing\b/i.test(todo)
   const entry = ({ what, todo }: Change): string => {
     const text = `${what.charAt(0).toUpperCase()}${what.slice(1)}${todo && `\n\n${todo}`}`
     return `- ${text.replace(/\n(?=.)/g, '\n  ')}`
   }
-  const part = (title: string, some: Change[]): string[] =>
-    some.length ? [`### ${title}`, ...some.map(entry)] : []
-  return [
-    `## Upgrading from ${version}`,
-    ...part('What your app has to do', changes.filter(has)),
-    ...part(
-      'What you may notice',
-      changes.filter((change) => !has(change)),
-    ),
-    ...(changes.length ? [] : ['Its changelog names nothing that changes in your app.']),
-  ].join('\n\n')
+  const parts = Object.entries(AREAS).flatMap(([name, title]) => {
+    const own = changes.filter(({ area }) => area === name)
+    const sorted = [...own.filter((change) => !waits(change)), ...own.filter(waits)]
+    return own.length ? [`### ${title}`, ...sorted.map(entry)] : []
+  })
+  return parts.length ? parts.join('\n\n') : 'Nothing changes in an app that is there already.'
 }

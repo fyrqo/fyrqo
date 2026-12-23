@@ -40,8 +40,10 @@ const VERSIONED = [
   'packages/{fyrqo,create-fyrqo}/package.json',
   'packages/create-fyrqo/src/versions.ts',
 ].map((pattern) => new Bun.Glob(pattern))
-/** Text, and the generated test registry, which CI compares with the code. */
-const REWRITTEN = new Bun.Glob('{packages/{fyrqo,create-fyrqo}/CHANGELOG.md,scripts/registry.json}')
+/** Text, and what CI makes again and compares: the page made from the changelog, and the test registry. */
+const REWRITTEN = new Bun.Glob(
+  '{packages/{fyrqo,create-fyrqo}/CHANGELOG.md,docs/guide/upgrading.md,scripts/registry.json}',
+)
 const CHANGESET = new Bun.Glob('.changeset/*.md')
 
 /** Runs git in `root`; its output. */

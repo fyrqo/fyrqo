@@ -2,7 +2,7 @@
 'fyrqo': patch
 ---
 
-Changes: `fetch` in server code passes every option on to the platform's `fetch`, on the TypeScript runtime. Until now it used only `method`, `headers`, `body` and `signal` and dropped the others without a word.
+Changes (Requests): `fetch` in server code passes every option on to the platform's `fetch`, on the TypeScript runtime. Until now it used only `method`, `headers`, `body` and `signal` and dropped the others without a word.
 
 - `redirect: 'manual'` gives you the redirect itself, and `redirect: 'error'` fails on one. Both were followed.
 - The host's own options work: `proxy`, `tls` and `unix` on Bun, `dispatcher` on Node, `cf` on Cloudflare.

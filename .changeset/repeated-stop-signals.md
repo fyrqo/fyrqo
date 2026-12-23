@@ -9,6 +9,6 @@ exit code is then 130.
 
 `fyrqo start` waits for its servers however often it is signalled.
 
-Changes: when a Rust server fails, `fyrqo start` exits with that server's exit code instead of 0.
+Changes (Rust): when a Rust server fails, `fyrqo start` exits with that server's exit code instead of 0.
 
 **What to do:** check scripts that relied on 0.

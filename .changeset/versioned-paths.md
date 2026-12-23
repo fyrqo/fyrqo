@@ -2,7 +2,7 @@
 'fyrqo': patch
 ---
 
-Changes: with `api.version`, an endpoint keeps the rules written for its own path when a header or the default
+Changes (API): with `api.version`, an endpoint keeps the rules written for its own path when a header or the default
 version picks it. `/v2/users` answers a request for `/users` with `Api-Version: 2`. The config's `rules`, `rateLimit`
 and `headers` for `/v2/users` (or `/v2/**`) now hold for that request too, next to those for `/users`, on both
 runtimes. A rate limit counts all requests to the endpoint together, and a CORS preflight for `/users` gets the CORS

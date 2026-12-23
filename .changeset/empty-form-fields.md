@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes: a visitor can clear an optional field of a form again. An empty control becomes `null` when the field's schema allows `null`, on both runtimes. Before, it was left out, so an update kept the old value.
+Changes (Requests): a visitor can clear an optional field of a form again. An empty control becomes `null` when the field's schema allows `null`, on both runtimes. Before, it was left out, so an update kept the old value.
 
 **What to do:** to keep the stored value when a field is empty, take `.nullable()` off the field or check for `null`. Optional fields without `null` are left out as before, and an empty file picker still means no new file.
 

@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes: the rules and route lists of a page count for its prerendered files in every language. A path in
+Changes (Languages): the rules and route lists of a page count for its prerendered files in every language. A path in
 `headers`, `rules` or the route lists names a page by its route: `/docs` covers `/es/docs` and
 `/es/documentacion` too. Before, this held for rendered pages only. The file of a translated page was sent
 without the page's headers and `cache`, and a page that `FYRQO_ROUTES_EXCLUDE` leaves out was still served

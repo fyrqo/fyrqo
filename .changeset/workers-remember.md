@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes: a built TypeScript server runs one process per core, and each has its own memory. When it starts more than one,
+Changes (Servers): a built TypeScript server runs one process per core, and each has its own memory. When it starts more than one,
 it now names everything your app keeps there, with the setting that shares it: also idempotency keys, webhook deliveries
 that `verifyWebhook()` has seen, sessions with `store: 'kv'`, a SQLite database without a file, and stores with
 `scope: 'app'`. Before, it named only the response cache, `ctx.kv`, rate limits, channels and jobs.

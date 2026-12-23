@@ -6,6 +6,7 @@
  */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { withBlock } from './page-block.ts'
 
 const root = join(import.meta.dir, '..')
 const rfcDir = join(root, 'docs', 'rfcs')
@@ -111,21 +112,13 @@ export function roadmapBlock(tracker: Tracker, files = rfcFiles(), repo = reposi
       '',
     )
   }
-  return [START, ...lines, '', '### Every feature', '', ...sections, END].join('\n')
-}
-
-/** The page with its block written again. */
-export function withRoadmap(text: string, block: string): string {
-  const a = text.indexOf(START)
-  const b = text.indexOf(END)
-  if (a < 0 || b < a) throw new Error(`docs/guide/roadmap.md: no ${START} … ${END} block`)
-  return text.slice(0, a) + block + text.slice(b + END.length)
+  return [...lines, '', '### Every feature', '', ...sections].join('\n')
 }
 
 if (import.meta.main) {
   const tracker = readTracker(readFileSync(join(rfcDir, 'tracker.json'), 'utf8'))
   const current = readFileSync(page, 'utf8')
-  const next = withRoadmap(current, roadmapBlock(tracker))
+  const next = withBlock(current, START, END, roadmapBlock(tracker))
   if (process.argv.includes('--check')) {
     if (next !== current) {
       console.error(

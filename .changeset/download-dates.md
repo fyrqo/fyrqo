@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes: `file()` derives `Last-Modified` and the ETag from size and date only when the date is known.
+Changes (API): `file()` derives `Last-Modified` and the ETag from size and date only when the date is known.
 
 **What to do** on Bun:
 

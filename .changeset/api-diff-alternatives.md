@@ -6,7 +6,7 @@
 
 `fyrqo api verify`, `api.implements` and the changelog in the API reference use the same comparison.
 
-Changes: `fyrqo api diff --fail-on breaking`, `fyrqo api verify` and the build with `api.implements` can stop on a change that passed before.
+Changes (API): `fyrqo api diff --fail-on breaking`, `fyrqo api verify` and the build with `api.implements` can stop on a change that passed before.
 
 **What to do:** read the lines marked `breaking`. If the change is meant, publish it as a new version of the API, or keep the old form beside the new one, for example as one more branch of the union.
 
