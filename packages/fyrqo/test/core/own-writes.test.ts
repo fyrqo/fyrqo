@@ -202,6 +202,33 @@ describe('a computed that writes a signal', () => {
       expect([seen.at(-1), text.value]).toEqual([`${next}° false`, `${next}° false`])
     }
   })
+
+  test('tells what read a computed over that signal before it, now and at each later change', () => {
+    const page = signal(1)
+    const filter = signal('')
+    const offset = computed(() => page.value * 10)
+    const shown = computed(() => {
+      if (filter.value) page.value = 0
+      return 'rows'
+    })
+    const text = computed(() => `${offset.value} ${shown.value}`)
+    const seen: string[] = []
+    effect(() => {
+      seen.push(`${offset.value} ${shown.value}`)
+    })
+    let runs = 0
+    effect(() => {
+      shown.value
+      runs++
+    })
+    expect(text.value).toBe('10 rows')
+    filter.value = 'tea'
+    expect([seen.at(-1), text.value]).toEqual(['0 rows', '0 rows'])
+    page.value = 5
+    expect([seen.at(-1), text.value]).toEqual(['50 rows', '50 rows'])
+    // What reads only the computed that writes has nothing new.
+    expect(runs).toBe(1)
+  })
 })
 
 describe('effects that wake each other', () => {

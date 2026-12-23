@@ -67,11 +67,20 @@ describe('a computed made outside, read in a page', () => {
       return degrees.value > 50
     })
     const text = computed(() => `${label.value} ${warm.value}`)
+    const loud = computed(() => `${label.value}!`)
+    const both = computed(() => `${loud.value} ${warm.value}`)
     page(() => {
       text.value
       for (const next of [2, 3]) {
         degrees.value = next
         expect(text.value).toBe(`${next}° false`)
+      }
+    })
+    page(() => {
+      both.value
+      for (const next of [4, 5]) {
+        degrees.value = next
+        expect(both.value).toBe(`${next}°! false`)
       }
     })
   })

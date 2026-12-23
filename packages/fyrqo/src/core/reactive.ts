@@ -243,6 +243,7 @@ export class Computation<T> extends Owner implements Source {
     // Nothing marks a request's computed: it looks again after any write.
     if (this.seen > 0 && (!server || this.linked || this.seen === clock)) return this.at
     const { seen } = this
+    const now = clock
     let run = !seen
     if (!run)
       for (const s of this.sources) {
@@ -252,8 +253,8 @@ export class Computation<T> extends Owner implements Source {
         run = at > (server ? Math.abs(seen) : -seen) || !this.seen
         if (run) break
       }
-    // Nothing marks this one, so it also looks for what was written while it asked the others.
-    if (server && !this.linked) for (const s of this.sources) run ||= s.at > Math.abs(seen)
+    // One of them wrote a signal, and one that was asked before it may depend on that: once more.
+    if (!run && now !== clock) return this.update()
     this.seen = clock
     if (run) this.run()
     return this.at
