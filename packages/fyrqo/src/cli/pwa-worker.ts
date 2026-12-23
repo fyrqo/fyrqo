@@ -319,7 +319,19 @@ const withoutVisitor = async (request, url) => {
   })
 }
 
+// The server says of an answer with the session's cookie that nobody keeps it, whatever the page says: also when it only
+// goes on with a session. The next answer has no such cookie. A page that says so itself says it twice.
+const twice = new Set()
+const withCookie = (response) =>
+  SESSIONS && complete(response) && isPage(response) && response.headers.get('cache-control') === 'private, no-store'
+
 const keep = async (name, request, response, from) => {
+  if (!withCookie(response)) twice.delete(request.url)
+  else if (!twice.has(request.url)) {
+    twice.add(request.url)
+    const next = await fetch(request).catch(() => undefined)
+    if (next) return keep(name, request, next, from)
+  }
   const { status, type } = response
   // A download is no page of the app, however it is opened: nothing of it is stored.
   const shown = complete(response) && (name === FILES || isPage(response))

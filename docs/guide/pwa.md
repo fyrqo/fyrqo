@@ -168,7 +168,8 @@ self.addEventListener('activate', () => self.registration.unregister())
 `Cache-Control: private` or `no-store`, or with a `Vary` that names `Cookie` or `Authorization`, is not stored. (The
 `Cookie` that the server names for the [language](/docs/i18n) of a page does not count.) The server says `private` by
 itself when the page [read the session or a cookie, set one, or is behind a guard](/docs/rendering#the-header-cache).
-Two things are yours to say:
+Now and then an answer renews the cookie of the session, and says `no-store` for that alone: the worker then asks for
+the page once more and goes by the second answer. Two things are yours to say:
 
 - A page without a guard that knows the visitor from `ctx.request.headers`, itself or by a hook, is personal:
   `export const cache = 'private, no-cache'`.
