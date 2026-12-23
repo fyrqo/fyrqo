@@ -3,6 +3,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from '#compiler'
+import { DISPATCH_KEY } from '#config/keys'
 import { currentScope, For, onMount, runInScope, Show, signal } from '#core'
 import {
   attr,
@@ -358,6 +359,9 @@ describe('compiled components', () => {
     button.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
     expect(calls).toBe(1)
     button.remove()
+    // The other files share this document with their own copy of the runtime.
+    document.removeEventListener('dblclick', Reflect.get(document, DISPATCH_KEY))
+    Reflect.deleteProperty(document, DISPATCH_KEY)
   })
 
   test('a handler behaves the same alone, next to a spread and inside one', async () => {
