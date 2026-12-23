@@ -147,6 +147,15 @@ test('a form that reaches the other site in two steps is handed over at the seco
         layouts: [],
         endpoint: { GET: () => redirect('https://pay.example/order') },
       },
+      {
+        id: '/api/moved',
+        pattern: '/api/moved',
+        layouts: [],
+        endpoint: {
+          GET: () => redirect('https://pay.example/order', 307),
+          POST: () => redirect('https://pay.example/order', 307),
+        },
+      },
     ],
   })
   const router = { 'x-fyrqo-nav': '1', accept: 'text/html' }
@@ -161,6 +170,9 @@ test('a form that reaches the other site in two steps is handed over at the seco
   expect(await ask('GET', '/api/pay', form)).toEqual([204, there, 'redirect'])
   // After a link the router opens the address when its own request fails.
   expect(await ask('GET', '/api/pay', router)).toEqual([303, there, null])
+  // One that repeats the request: a `GET` can go on as a visit, a post would lose its fields.
+  expect(await ask('GET', '/api/moved', form)).toEqual([204, there, 'redirect'])
+  expect(await ask('POST', '/api/moved', form)).toEqual([307, there, null])
 })
 
 test('only a navigation POST hands an external redirect to the browser, preserving cookies', async () => {

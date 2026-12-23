@@ -211,11 +211,14 @@ pub(crate) fn navigation_redirect(
     response: &mut Response,
 ) {
     let name = crate::defaults::NAV_HEADER;
-    if !of_form(method, headers)
-        || !matches!(response.status().as_u16(), 301..=303)
-        || !headers.get(name).is_some_and(|v| v == "1")
-    {
+    if !of_form(method, headers) || !headers.get(name).is_some_and(|v| v == "1") {
         return;
+    }
+    // A 307 or a 308 repeats the request: only what was asked for with `GET` can go on as a visit.
+    match response.status().as_u16() {
+        301..=303 => {}
+        307 | 308 if method != http::Method::POST => {}
+        _ => return,
     }
     let Some(raw) = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()) else { return };
     let target = if raw.starts_with("//") {
@@ -258,6 +261,12 @@ mod navigation {
             let mut response = redirect("https://two.test/checkout", 303);
             navigation_redirect(&http::Method::GET, &h, "https://one.test", &mut response);
             assert_eq!(response.status().as_u16(), code);
+        }
+        // One that repeats the request: a `GET` can go on as a visit, a post would lose its fields.
+        for (method, code) in [(http::Method::GET, 204), (http::Method::POST, 307)] {
+            let mut response = redirect("https://two.test/checkout", 307);
+            navigation_redirect(&method, &h, "https://one.test", &mut response);
+            assert_eq!(response.status().as_u16(), code, "{method}");
         }
     }
 }
