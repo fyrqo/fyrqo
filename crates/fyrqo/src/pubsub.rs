@@ -238,12 +238,14 @@ impl Outbox {
             q.busy = true;
         }
         let me = self.clone();
-        let mut task: BoxFuture<'static, ()> = Box::pin(async move { me.drain().await });
+        // It sends what other requests queue meanwhile too, so it is the process's work, not this request's.
+        let task: BoxFuture<'static, ()> = Box::pin(async move { me.drain().await });
+        let mut task = crate::platform::outside(task);
         // At once when the broker answers at once (in process); else in the background.
         if futures_util::FutureExt::now_or_never(&mut task).is_none()
             && let Some(p) = crate::platform::current()
         {
-            p.wait_until(task);
+            p.wait_until(Box::pin(task));
         }
     }
 

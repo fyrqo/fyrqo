@@ -72,8 +72,8 @@ fn platform(env: &[(&str, &str)]) -> Arc<dyn Platform> {
     Arc::new(TestPlatform { env: env.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect() })
 }
 
-/// The real time. The platform a request sets is the process's clock for `ctx.kv` expiry while tests run in
-/// parallel, so a test platform never fakes it: another test's stored session would read as expired.
+/// The real time. A test platform never fakes it: that of the first request is the clock of all code outside
+/// requests, in every test of this process.
 fn real_now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }

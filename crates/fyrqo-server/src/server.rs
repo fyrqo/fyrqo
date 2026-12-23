@@ -396,7 +396,7 @@ impl Server {
         if self.state.load(Ordering::SeqCst) == READY {
             return true;
         }
-        // `init` may call `fetch`: compiled code reaches the platform set last.
+        // What `init`, and code the app starts outside a request, call `fetch` through.
         fyrqo::platform::set_current(Arc::new(self.background()));
         let ok = match self.app.init(&self.env).await {
             Ok(()) => true,

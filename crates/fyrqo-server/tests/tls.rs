@@ -371,7 +371,12 @@ async fn with_certificate(
     Some((status, String::from_utf8_lossy(&body).into_owned()))
 }
 
-async fn mtls_server(dir: &std::path::Path, ca: &str, mode: &str) -> (fyrqo_server::Running, CertificateDer<'static>) {
+async fn mtls_server(
+    app: Arc<dyn fyrqo_server::Fetch>,
+    dir: &std::path::Path,
+    ca: &str,
+    mode: &str,
+) -> (fyrqo_server::Running, CertificateDer<'static>) {
     let (cert, key, der) = certificate(dir, mode);
     let options = ServeOptions::from_json(
         &serde_json::json!({
@@ -381,7 +386,7 @@ async fn mtls_server(dir: &std::path::Path, ca: &str, mode: &str) -> (fyrqo_serv
         .to_string(),
     )
     .unwrap();
-    (fyrqo_server::serve(peer_echo(), options, local()).await.unwrap(), der)
+    (fyrqo_server::serve(app, options, local()).await.unwrap(), der)
 }
 
 #[tokio::test]
@@ -391,7 +396,7 @@ async fn mutual_tls_require() {
     let (_, stranger) = authority("Other CA");
     // `clientCa` as a file here; the PEM text works as well (`request` below).
     std::fs::write(dir.join("ca.pem"), &ca).unwrap();
-    let (running, der) = mtls_server(&dir, dir.join("ca.pem").to_str().unwrap(), "require").await;
+    let (running, der) = mtls_server(peer_echo(), &dir, dir.join("ca.pem").to_str().unwrap(), "require").await;
     let port = running.addr.port();
     let answer = with_certificate(port, &der, Some(client_certificate(&issuer, "client one"))).await;
     assert_eq!(answer, Some((200, "CN=client one [\"DNS:client.example\"]".into())));
@@ -405,7 +410,7 @@ async fn mutual_tls_request() {
     let dir = tempdir("mtls-request");
     let (ca, issuer) = authority("Test CA");
     let (_, stranger) = authority("Other CA");
-    let (running, der) = mtls_server(&dir, &ca, "request").await;
+    let (running, der) = mtls_server(peer_echo(), &dir, &ca, "request").await;
     let port = running.addr.port();
     let answer = with_certificate(port, &der, Some(client_certificate(&issuer, "client one"))).await;
     assert_eq!(answer, Some((200, "CN=client one [\"DNS:client.example\"]".into())));
@@ -415,6 +420,39 @@ async fn mutual_tls_request() {
         with_certificate(port, &der, Some(client_certificate(&stranger, "x"))).await,
         Some((200, "none".into()))
     );
+    running.stop().await;
+}
+
+/// The client certificate's subject, as a Rust function called from TypeScript sees it.
+#[fyrqo::export]
+pub fn subject(ctx: &fyrqo::Ctx) -> String {
+    ctx.platform.tls_peer().map_or_else(|| "none".into(), |peer| peer.subject.clone())
+}
+
+#[tokio::test]
+async fn requests_at_the_same_time_each_keep_their_own_client_certificate() {
+    let dir = tempdir("mtls-overlap");
+    let (ca, issuer) = authority("Test CA");
+    // Each answers only once the other has arrived.
+    let both = Arc::new(tokio::sync::Barrier::new(2));
+    let app = fyrqo::App::builder()
+        .api(fyrqo::Method::GET, "/", move |_ctx| {
+            let both = both.clone();
+            async move {
+                let before = __fyrqo_export_subject(Vec::new()).await.unwrap();
+                both.wait().await;
+                let after = __fyrqo_export_subject(Vec::new()).await.unwrap();
+                Ok(fyrqo::text(format!("{before} {after}"), 200))
+            }
+        })
+        .build()
+        .unwrap();
+    let (running, der) = mtls_server(Arc::new(app), &dir, &ca, "require").await;
+    let port = running.addr.port();
+    let ask = |cn| with_certificate(port, &der, Some(client_certificate(&issuer, cn)));
+    let (one, two) = tokio::join!(ask("one"), ask("two"));
+    assert_eq!(one, Some((200, r#""CN=one" "CN=one""#.into())));
+    assert_eq!(two, Some((200, r#""CN=two" "CN=two""#.into())));
     running.stop().await;
 }
 

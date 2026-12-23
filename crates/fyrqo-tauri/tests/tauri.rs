@@ -15,7 +15,13 @@ fn app() -> App {
             }),
         )
         .handler("echo", fyrqo::realtime::handler_fn(|_conn, data| async move { Ok(data) }))
-        .handler("who", fyrqo::realtime::handler_fn(|conn, room| async move { Ok(conn.presence(&room)) }));
+        .handler("who", fyrqo::realtime::handler_fn(|conn, room| async move { Ok(conn.presence(&room)) }))
+        .handler(
+            "env",
+            fyrqo::realtime::handler_fn(|_conn, _| async move {
+                Ok(Value::Bool(fyrqo::platform::current().is_some_and(|host| host.env("PATH").is_some())))
+            }),
+        );
     App::builder()
         .api(
             Method::GET,
@@ -51,6 +57,8 @@ async fn serves_static_files_and_routes_over_the_custom_scheme() {
 
 #[tokio::test]
 async fn bridges_channels_in_process() {
+    // What code outside every request runs on: here one without an environment.
+    fyrqo::platform::set_current(Arc::new(fyrqo::TestPlatform::default()));
     let h = handler(&std::env::temp_dir());
     let bridge = Bridge::new();
     let frames = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -60,8 +68,9 @@ async fn bridges_channels_in_process() {
         .await
         .expect("open");
     bridge.message(&h, id, r#"{"t":"rpc","id":1,"m":"echo","d":{"x":1}}"#).await;
+    bridge.message(&h, id, r#"{"t":"rpc","id":2,"m":"env"}"#).await;
     for _ in 0..50 {
-        if frames.lock().unwrap().len() >= 2 {
+        if frames.lock().unwrap().len() >= 3 {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -69,6 +78,7 @@ async fn bridges_channels_in_process() {
     let got = frames.lock().unwrap().clone();
     assert!(got[0].starts_with(r#"{"t":"hello""#), "{got:?}");
     assert_eq!(got[1], r#"{"t":"rpc","id":1,"d":{"x":1}}"#);
+    assert_eq!(got[2], r#"{"t":"rpc","id":2,"d":true}"#, "a handler runs on the platform of its server");
     bridge.close(id).await;
 
     let refused = bridge.open(&h, "chat", "fyrqo://localhost/_fyrqo/ch/chat?blocked=1", |_| {}).await;

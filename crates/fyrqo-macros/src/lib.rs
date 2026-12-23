@@ -8,7 +8,7 @@
 //! runtime) all call. Arguments and results go through serde, so any `Deserialize` argument
 //! and `Serialize` result works. `async fn` and `Result<T, E: Display>` returns are supported.
 //! A first parameter `ctx: &fyrqo::Ctx` is not an argument: it receives
-//! [`Ctx::detached()`](../fyrqo/struct.Ctx.html), the current platform and its bindings.
+//! [`Ctx::detached()`](../fyrqo/struct.Ctx.html), with the platform of the request it is called for and its bindings.
 //!
 //! `fyrqo_worker::bindings!()` includes the typed Cloudflare bindings `fyrqo sync` writes to
 //! `.fyrqo/rust/bindings.rs`, so the app's own crate is never edited.

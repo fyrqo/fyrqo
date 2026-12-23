@@ -111,7 +111,9 @@ impl Bridge {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
         let locals = Value::Object(Arc::new(fyrqo::js::Object::new()));
-        match fyrqo::realtime::connect(&channel, url, locals, now).await {
+        // On the server's platform (its `env`, time and `fetch`) for the whole connection.
+        let opening = std::pin::pin!(fyrqo::realtime::connect(&channel, url, locals, now));
+        match fyrqo::platform::scope(handler.server.platform(), opening).await {
             Ok((session, mut frames)) => {
                 let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
                 if let Ok(mut all) = self.sessions.lock() {

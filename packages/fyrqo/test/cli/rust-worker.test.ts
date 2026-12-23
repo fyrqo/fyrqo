@@ -124,9 +124,14 @@ test('jobs: the crons Fyrqo added tick the jobs, the app keeps its own, and the 
   expect(lib).toContain(
     'let own = fyrqo_worker::scheduled(app::app, &BUILD, &event, env.clone(), ctx.clone(), &["0 3 * * *"]).await;',
   )
-  expect(lib).toContain('::edge_server::nightly(event, env, ctx).await')
+  // The app's own handlers run on the platform of their event.
+  expect(lib).toContain(
+    '    if own {\n        ::fyrqo_worker::own_handler(env.clone(), ::edge_server::nightly(event, env, ctx)).await\n',
+  )
   expect(lib).toContain('"app-jobs" => ::fyrqo_worker::jobs_queue(')
-  expect(lib).toContain('"emails" => ::edge_server::jobs::emails(')
+  expect(lib).toContain(
+    '"emails" => ::fyrqo_worker::own_handler(env.clone(), ::edge_server::jobs::emails(',
+  )
   expect(rustWorkerEntries(crates, false, jobs).handlers).toEqual(['scheduled', 'queue'])
   // Without crates of its own, the Worker still gets both handlers for its jobs.
   const bare = app({ 'lib.rs': 'pub fn x() {}\n' })

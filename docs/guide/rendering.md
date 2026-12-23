@@ -126,7 +126,8 @@ The copy is for everyone, so it is rendered for no one in particular. Its loader
 | `ctx.url`, `ctx.params`, `ctx.search`, `ctx.locale` | The request's: they are what names the copy (host, path, query string, locale) |
 | `ctx.request` | A `GET` for the same URL with no cookie, no `Authorization` and no other header of the visitor's |
 | `ctx.locals` | Empty. What the hooks put there was for the visitor who happened to miss the cache |
-| `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.platform` | As in any request |
+| `ctx.kv`, `ctx.db`, `ctx.files` | As in any request |
+| `ctx.platform`, `ctx.tls` | The host's bindings (`env`), and nothing about the visitor: no address, country or client certificate |
 
 So a route under `revalidate` can depend on its URL and on data everyone may see, and on nothing else. A loader that needs `ctx.locals` (a database client the hooks open, say) fails in that render: the page is then not cached, and every request renders it again. Create such things where the loader can reach them without the hooks.
 

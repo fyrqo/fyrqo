@@ -1,0 +1,14 @@
+# What the rust-cloudflare target (../run.ts) adds to examples/basic: the Worker's own handlers and what checks them.
+[package]
+name = "worker-checks"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fyrqo = { path = "../../../crates/fyrqo", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+fyrqo-worker = { path = "../../../crates/fyrqo-worker" }
+
+[workspace]

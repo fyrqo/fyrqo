@@ -40,8 +40,10 @@ use std::time::Duration;
 pub use worker;
 
 mod channels;
+mod events;
 mod outbound;
 pub use channels::{ChannelsObject, room_object_name};
+pub use events::own_handler;
 mod jobs;
 /// Includes `.fyrqo/rust/bindings.rs`, the typed bindings `fyrqo sync` writes from `wrangler.jsonc`.
 pub use fyrqo::__bindings as bindings;
@@ -66,14 +68,18 @@ pub struct WorkerPlatform {
     client: Option<String>,
 }
 
-/// What keeps work alive past the handler: a request's or a fetch-less event's context (a cron, a queue batch).
+/// What keeps work alive past the handler: a request's or a fetch-less event's context (a cron, a queue batch), or a
+/// Durable Object's state. `Isolate`: the event that runs when the work is handed over, whichever that is.
+#[derive(Clone)]
 pub(crate) enum Waiter {
     Request(Rc<worker::Context>),
     Schedule(Rc<worker::ScheduleContext>),
+    Object(Rc<worker::State>),
+    Isolate,
 }
 
 impl WorkerPlatform {
-    /// The platform of an event that is no request: a cron or a queue batch.
+    /// The platform of what is no request: a cron, a queue batch, a channel's object, the isolate itself.
     pub(crate) fn new(env: worker::Env, waiter: Waiter) -> Self {
         WorkerPlatform { env, waiter, cf: None, client: None }
     }
@@ -98,7 +104,7 @@ impl CloudflarePlatform for dyn Platform + '_ {
     fn cloudflare_ctx(&self) -> Option<&worker::Context> {
         match &self.as_any()?.downcast_ref::<WorkerPlatform>()?.waiter {
             Waiter::Request(ctx) => Some(ctx.as_ref()),
-            Waiter::Schedule(_) => None,
+            _ => None,
         }
     }
     fn cloudflare_cf(&self) -> Option<&worker::Cf> {
@@ -111,9 +117,12 @@ impl Platform for WorkerPlatform {
         self.env.var(name).map(|v| v.to_string()).or_else(|_| self.env.secret(name).map(|v| v.to_string())).ok()
     }
     fn wait_until(&self, task: BoxFuture<'static, ()>) {
+        let task = fyrqo::platform::inherit(task);
         match &self.waiter {
             Waiter::Request(ctx) => ctx.wait_until(task),
             Waiter::Schedule(ctx) => ctx.wait_until(task),
+            Waiter::Object(state) => state.wait_until(task),
+            Waiter::Isolate => events::keep_alive(task),
         }
     }
     fn now_ms(&self) -> f64 {
@@ -136,6 +145,10 @@ impl Platform for WorkerPlatform {
     }
     fn bindings(&self) -> Option<&dyn fyrqo::platform::Bindings> {
         Some(self)
+    }
+    /// The same `Env`, kept alive by the same event, without the visitor's `cf` and address.
+    fn without_visitor(&self) -> Option<Arc<dyn Platform>> {
+        Some(Arc::new(WorkerPlatform::new(self.env.clone(), self.waiter.clone())))
     }
     fn forward_channel<'a>(&'a self, channel: &'a str, ctx: &'a fyrqo::Ctx) -> Option<BoxFuture<'a, fyrqo::Response>> {
         // Without the binding (`realtime: 'isolate'`), the isolate serves channels (SSE only).
@@ -290,10 +303,15 @@ fn text(body: &str, status: u16) -> fyrqo::Response {
 
 /// The app, built on first use (per isolate) and shared by the fetch handler and the channels object.
 pub(crate) fn app_for(app: fn() -> AppBuilder, build_data: &Build, env: &worker::Env) -> Result<Rc<App>, String> {
+    // An event starts outside every request, also after a trap that was no panic (a stack overflow).
+    fyrqo::platform::forget_running();
     if let Some(a) = APP.with(|a| a.borrow().clone()) {
         return Ok(a);
     }
     let a = Rc::new(build(app(), build_data, env)?);
+    // For code outside every request (`init`, `onStart`, a task the app spawns): the Worker's bindings, no visitor.
+    fyrqo::platform::set_current(Arc::new(WorkerPlatform::new(env.clone(), Waiter::Isolate)));
+    events::forget_on_panic();
     APP.with(|slot| *slot.borrow_mut() = Some(a.clone()));
     Ok(a)
 }

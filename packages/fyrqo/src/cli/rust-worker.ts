@@ -70,13 +70,17 @@ export interface WorkerJobs {
   queue?: string
 }
 
+/** The app's own handler, called on the platform of its event. */
+const own = (path: string, args: string): string =>
+  `::fyrqo_worker::own_handler(env.clone(), ::${path}(${args}, env, ctx)).await`
+
 /** The `#[event(scheduled)]` of `lib.rs`: the jobs' tick, then the app's own handler for its crons. */
 function scheduledItem(user: string | undefined, jobs: WorkerJobs | undefined): string {
   if (!jobs)
     return user
       ? `#[worker::event(scheduled)]
 async fn scheduled(event: worker::ScheduledEvent, env: worker::Env, ctx: worker::ScheduleContext) {
-    ::${user}(event, env, ctx).await
+    ${own(user, 'event')}
 }
 
 `
@@ -85,7 +89,7 @@ async fn scheduled(event: worker::ScheduledEvent, env: worker::Env, ctx: worker:
   return `#[worker::event(scheduled)]
 async fn scheduled(event: worker::ScheduledEvent, env: worker::Env, ctx: worker::ScheduleContext) {
     let own = fyrqo_worker::scheduled(app::app, &BUILD, &event, env.clone(), ctx.clone(), &[${crons}]).await;
-${user ? `    if own {\n        ::${user}(event, env, ctx).await\n    }\n` : '    let _ = own;\n'}}
+${user ? `    if own {\n        ${own(user, 'event')}\n    }\n` : '    let _ = own;\n'}}
 
 `
 }
@@ -104,7 +108,7 @@ function workerItems(
     const arms = [
       ...entries.queues.map(
         (q) =>
-          `            ${JSON.stringify(q.queue)} => ::${q.path}(::worker::MessageBatch::from(batch), env, ctx).await,
+          `            ${JSON.stringify(q.queue)} => ${own(q.path, '::worker::MessageBatch::from(batch)')},
 `,
       ),
       ...(jobs?.queue

@@ -1,5 +1,6 @@
 //! The platform `fyrqo-server` gives apps: what `ctx.platform` is on the native server.
 
+use fyrqo::platform::inherit;
 use fyrqo::{BoxFuture, Platform};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -47,7 +48,7 @@ impl Platform for ServerPlatform {
         self.env.get(name).cloned().or_else(|| std::env::var(name).ok())
     }
     fn wait_until(&self, task: BoxFuture<'static, ()>) {
-        self.tasks.spawn(task);
+        self.tasks.spawn(inherit(task));
     }
     fn now_ms(&self) -> f64 {
         let now = std::time::SystemTime::now()
@@ -66,6 +67,7 @@ impl Platform for ServerPlatform {
     }
     fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<fyrqo::platform::Cancel> {
         // Detached, not in `tasks`: a shutdown doesn't wait for the next refresh, it ends with the runtime.
+        let task = inherit(task);
         let handle = tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
             task.await;

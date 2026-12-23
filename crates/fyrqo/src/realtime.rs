@@ -140,6 +140,9 @@ pub struct Session {
     order: futures_util::lock::Mutex<()>,
     /// SSE sessions: the secret their POSTs must carry, sent only to this client in `hello`.
     token: Option<String>,
+    /// The platform of the request that opened it, for its handlers. `None` when opened outside a request (a host's own
+    /// transport, a woken Durable Object): then that of whoever feeds it.
+    platform: Option<Arc<dyn crate::Platform>>,
 }
 
 /// What a channel handler receives (`conn` in TS).
@@ -484,7 +487,22 @@ impl Session {
             closed: AtomicBool::new(false),
             order: futures_util::lock::Mutex::new(()),
             token,
+            platform: crate::platform::running(),
         })
+    }
+
+    /// Runs one of the channel's handlers. A frame may come with another request (a POST) or from the host's own task:
+    /// the handler sees the platform of the connection all the same.
+    async fn run(self: &Arc<Self>, handler: &ChannelHandler, data: Value) -> Result<Value> {
+        self.on_platform(handler(Conn(self.clone()), data)).await
+    }
+    /// `work` on the platform of the request that opened this connection.
+    async fn on_platform<T>(&self, work: impl Future<Output = T>) -> T {
+        let work = std::pin::pin!(work);
+        match &self.platform {
+            Some(platform) => crate::platform::scope(platform.clone(), work).await,
+            None => work.await,
+        }
     }
 
     pub fn id(&self) -> &str {
@@ -563,7 +581,7 @@ impl Session {
             data = v;
         }
         // A call's result is data: an answer in its place fails it. An event has no result to look at.
-        let out = handler(Conn(self.clone()), data).await.and_then(unless_error);
+        let out = self.run(&handler, data).await.and_then(unless_error);
         match if rpc { out.and_then(data_of) } else { out } {
             Ok(out) => {
                 if let Some(id) = id {
@@ -615,7 +633,7 @@ impl Session {
             return;
         }
         if let Some(leave) = self.channel.handlers.get("leave").cloned().filter(|_| run_leave)
-            && let Err(e) = leave(Conn(self.clone()), Value::Undefined).await.and_then(unless_error)
+            && let Err(e) = self.run(&leave, Value::Undefined).await.and_then(unless_error)
         {
             eprintln!("[fyrqo] channel leave: {e}");
         }
@@ -732,7 +750,7 @@ pub async fn open_with(
     }
     s.send(Value::object(hello).to_json().unwrap_or_default());
     if let Some(join) = channel.handlers.get("join").cloned()
-        && let Err(e) = async { decision(join(Conn(s.clone()), Value::Undefined).await?).await }.await
+        && let Err(e) = s.on_platform(async { decision(join(Conn(s.clone()), Value::Undefined).await?).await }).await
     {
         s.end(false).await;
         if let crate::Error::Response(r) = e {

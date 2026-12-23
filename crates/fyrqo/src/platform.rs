@@ -3,6 +3,12 @@
 use crate::{BoxFuture, MaybeSend, MaybeSync, Result, Value};
 use std::sync::Arc;
 
+mod current;
+#[doc(hidden)]
+pub use current::forget_running;
+pub use current::{Scoped, current, inherit, scope, set_current};
+pub(crate) use current::{SharedRun, adopt, background, outside, running, unvisited};
+
 /// Cancels a timer `Platform::timer` armed.
 pub type Cancel = Box<dyn FnOnce() + Send>;
 
@@ -10,7 +16,8 @@ pub type Cancel = Box<dyn FnOnce() + Send>;
 pub trait Platform: MaybeSend + MaybeSync {
     /// An environment variable or platform binding (`FYRQO_ROUTES_INCLUDE`, a Cloudflare var...).
     fn env(&self, name: &str) -> Option<String>;
-    /// Keeps `task` running after the response is sent (a cached copy's refresh).
+    /// Keeps `task` running after the response is sent (a cached copy's refresh). A host that spawns it wraps it in
+    /// [`inherit`], so that it stays the request's.
     fn wait_until(&self, task: BoxFuture<'static, ()>);
     /// Runs `task` after `ms` milliseconds, in the background and not waited for at shutdown: the timed refresh of
     /// `revalidate: { every }`. Gives back how to cancel it (a timer the bounded set drops lets go of what it holds
@@ -85,6 +92,12 @@ pub trait Platform: MaybeSend + MaybeSync {
         let _ = (channel, ctx);
         None
     }
+    /// This host without the visitor, for work that is for nobody in particular (a copy cached for everyone, a job).
+    /// Only a host with `as_any` gives its own: with `None` (the default), the rest of the host is used, without what
+    /// names a visitor and without `as_any`.
+    fn without_visitor(&self) -> Option<Arc<dyn Platform>> {
+        None
+    }
 }
 
 /// A Workers KV namespace, as `platform.env.KV` uses it: string values.
@@ -155,35 +168,5 @@ impl Platform for TestPlatform {
     }
     fn sleep(&self, _ms: u64) -> BoxFuture<'static, ()> {
         Box::pin(futures_util::future::pending())
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-static CURRENT: std::sync::RwLock<Option<std::sync::Arc<dyn Platform>>> = std::sync::RwLock::new(None);
-#[cfg(target_arch = "wasm32")]
-thread_local! {
-    static CURRENT: std::cell::RefCell<Option<std::sync::Arc<dyn Platform>>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Makes `platform` the one compiled TS reaches for time and timers (`Date.now()`, `sleep`).
-/// The app sets it on every request; a process serves one platform.
-pub fn set_current(platform: std::sync::Arc<dyn Platform>) {
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Ok(mut c) = CURRENT.write() {
-        *c = Some(platform);
-    }
-    #[cfg(target_arch = "wasm32")]
-    CURRENT.with(|c| *c.borrow_mut() = Some(platform));
-}
-
-/// The platform set by [`set_current`].
-pub fn current() -> Option<std::sync::Arc<dyn Platform>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        CURRENT.read().ok().and_then(|c| c.clone())
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        CURRENT.with(|c| c.borrow().clone())
     }
 }

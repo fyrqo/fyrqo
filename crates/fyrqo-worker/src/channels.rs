@@ -4,14 +4,15 @@
 //! reaches that room's object; `broadcast` goes through the channel's own object (room `""`),
 //! which keeps the list of room objects in storage.
 
-use crate::{Build, WorkerPlatform, app_for};
+use crate::{Build, Waiter, WorkerPlatform, app_for};
+use fyrqo::platform::scope;
 use fyrqo::realtime::{self, Channel, Hub, Relay, Session};
-use fyrqo::{App, AppBuilder, BoxFuture, Platform, Value};
+use fyrqo::{App, AppBuilder, Platform, Value};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
+use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// `ctx.locals` of the request that opened a channel (the fetch Worker ran the hooks).
 pub const LOCALS_HEADER: &str = fyrqo::defaults::CHANNEL_LOCALS_HEADER;
@@ -145,27 +146,6 @@ impl Relay for ObjectRelay {
     }
 }
 
-/// The platform of a channel's requests inside the object (SSE heartbeats, `waitUntil`).
-struct ObjectPlatform {
-    env: worker::Env,
-    state: Rc<worker::State>,
-}
-
-impl Platform for ObjectPlatform {
-    fn env(&self, name: &str) -> Option<String> {
-        self.env.var(name).map(|v| v.to_string()).or_else(|_| self.env.secret(name).map(|v| v.to_string())).ok()
-    }
-    fn wait_until(&self, task: BoxFuture<'static, ()>) {
-        self.state.wait_until(task);
-    }
-    fn now_ms(&self) -> f64 {
-        worker::js_sys::Date::now()
-    }
-    fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
-        Box::pin(worker::Delay::from(Duration::from_millis(ms)))
-    }
-}
-
 #[derive(Clone)]
 struct Place {
     channel: Arc<Channel>,
@@ -178,6 +158,8 @@ struct Place {
 pub struct ChannelsObject {
     state: Rc<worker::State>,
     env: worker::Env,
+    /// What the channel's handlers run on: the bindings, kept alive by the object, whoever sends a frame.
+    platform: Arc<dyn Platform>,
     app: Option<Rc<App>>,
     place: RefCell<Option<Place>>,
 }
@@ -196,7 +178,9 @@ impl ChannelsObject {
                 None
             }
         };
-        let object = ChannelsObject { state: Rc::new(state), env, app, place: RefCell::new(None) };
+        let state = Rc::new(state);
+        let platform = Arc::new(WorkerPlatform::new(env.clone(), Waiter::Object(Rc::clone(&state))));
+        let object = ChannelsObject { state, env, platform, app, place: RefCell::new(None) };
         for ws in object.state.get_websockets() {
             object.restore(&ws);
         }
@@ -311,7 +295,8 @@ impl ChannelsObject {
             if !realtime::offers(options, "websocket") {
                 return to_worker(realtime::problem_response(400, "WebSocket is not offered"));
             }
-            let s = match realtime::open_with(&place.channel, &place.hub, locals, fyrqo_url, options, false).await {
+            let opening = pin!(realtime::open_with(&place.channel, &place.hub, locals, fyrqo_url, options, false));
+            let s = match scope(self.platform.clone(), opening).await {
                 Ok(s) => s,
                 Err(r) => return to_worker(r),
             };
@@ -338,14 +323,14 @@ impl ChannelsObject {
         let (parts, body) = http.into_parts();
         use futures_util::StreamExt;
         let body = fyrqo::Body::stream(body.map(|r| r.map_err(|e| -> fyrqo::body::BoxError { e.to_string().into() })));
-        let platform = Arc::new(ObjectPlatform { env: self.env.clone(), state: Rc::clone(&self.state) });
-        let ctx = fyrqo::Ctx::new(parts, fyrqo_url, body, platform);
+        let ctx = fyrqo::Ctx::new(parts, fyrqo_url, body, self.platform.clone());
         if let Value::Object(obj) = &locals
             && let Ok(mut l) = ctx.locals.lock()
         {
             *l = obj.as_ref().clone();
         }
-        let response = realtime::serve_in(&place.channel, &place.hub, &ctx, options, false).await;
+        let serving = pin!(realtime::serve_in(&place.channel, &place.hub, &ctx, options, false));
+        let response = scope(self.platform.clone(), serving).await;
         if response.status() == 200 {
             self.register(|channel, room| Internal::Register { channel, room });
         }
@@ -407,7 +392,7 @@ impl ChannelsObject {
             worker::WebSocketIncomingMessage::Binary(_) => String::new(),
         };
         if let Some(s) = self.session(&ws) {
-            s.receive(&text, self.max()).await;
+            scope(self.platform.clone(), pin!(s.receive(&text, self.max()))).await;
             self.save(&s, &ws);
         }
         Ok(())
@@ -416,7 +401,7 @@ impl ChannelsObject {
     /// `DurableObject::websocket_close` (and `websocket_error`, with 1011).
     pub async fn websocket_close(&self, ws: worker::WebSocket, code: usize, reason: String) -> worker::Result<()> {
         if let Some(s) = self.session(&ws) {
-            s.close().await;
+            scope(self.platform.clone(), pin!(s.close())).await;
         }
         // Already closed is fine.
         let _ = ws.close(Some(u16::try_from(code).unwrap_or(1000)), Some(reason));

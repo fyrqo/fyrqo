@@ -5,9 +5,10 @@
 use super::{Inner, Route, set_header};
 use crate::cache::{CacheEntry, Rule, cache_key};
 use crate::defaults as d;
+use crate::platform::SharedRun;
 use crate::response::html;
-use crate::{Body, BoxFuture, Ctx, Response, Result};
-use futures_util::future::{FutureExt, Shared};
+use crate::{Body, BoxFuture, Ctx, Platform, Response, Result};
+use futures_util::future::FutureExt;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use std::sync::Arc;
 
@@ -188,7 +189,7 @@ impl Inner {
         route: Arc<Route>,
         ctx: Arc<Ctx>,
         endpoint: bool,
-    ) -> Shared<BoxFuture<'static, Option<CacheEntry>>> {
+    ) -> SharedRun<Option<CacheEntry>> {
         let mut map = self.regenerating.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((_, r)) = map.get(&key) {
             return r.clone();
@@ -200,9 +201,12 @@ impl Inner {
         });
         let this = self.clone();
         let k = key.clone();
+        // The host of the request that caused it, without its visitor: the copy is for everyone.
+        let host = crate::platform::unvisited(&ctx.platform);
+        let platform = host.clone();
         let fut: BoxFuture<'static, Option<CacheEntry>> = Box::pin(async move {
             let typed = if endpoint { this.cache_variant(&ctx).flatten() } else { None };
-            let fresh = shared_ctx(&ctx, endpoint, typed.as_deref());
+            let fresh = shared_ctx(&ctx, platform, endpoint, typed.as_deref());
             let res = if endpoint {
                 this.call_endpoint(&route, &fresh, "GET").await
             } else {
@@ -211,7 +215,7 @@ impl Inner {
             let out = match res {
                 Ok(r) => this.keep(&k, id, r, fresh.platform.now_ms(), ttl).await,
                 Err(error) => {
-                    this.report(&error.to_string(), &fresh, "regenerate", 200, "regenerating page failed");
+                    this.report(&error.to_string(), &ctx, "regenerate", 200, "regenerating page failed");
                     None
                 }
             };
@@ -226,7 +230,7 @@ impl Inner {
             }
             out
         });
-        let shared = fut.shared();
+        let shared = crate::platform::scope(host, fut).shared();
         map.insert(key, (id, shared.clone()));
         shared
     }
@@ -273,10 +277,10 @@ impl Inner {
 }
 
 /// A context for a shared copy: nothing of the visitor who caused it gets in. A new context has no cookie or other
-/// header of theirs, and no `locals` (the hooks filled those for that visitor); it keeps the request's public
-/// routing inputs, as TS does: the URL and params, its locale and typed query.
+/// header of theirs, and no `locals` (the hooks filled those for that visitor), and `platform` names no visitor; it
+/// keeps the request's public routing inputs, as TS does: the URL and params, its locale and typed query.
 /// `ty`: the codec type an endpoint's copy is written in (its `Accept`).
-fn shared_ctx(ctx: &Arc<Ctx>, endpoint: bool, ty: Option<&str>) -> Arc<Ctx> {
+fn shared_ctx(ctx: &Arc<Ctx>, platform: Arc<dyn Platform>, endpoint: bool, ty: Option<&str>) -> Arc<Ctx> {
     let mut parts = http::Request::new(()).into_parts().0;
     if let Some(v) = ty.and_then(|t| HeaderValue::from_str(t).ok()) {
         parts.headers.insert(header::ACCEPT, v);
@@ -285,7 +289,7 @@ fn shared_ctx(ctx: &Arc<Ctx>, endpoint: bool, ty: Option<&str>) -> Arc<Ctx> {
         parts.headers.insert(header::ACCEPT, HeaderValue::from_static("text/html"));
         parts.headers.insert(d::PRERENDER_HEADER, HeaderValue::from_static("1"));
     }
-    let mut fresh = Ctx::new(parts, ctx.url.clone(), Body::Empty, ctx.platform.clone());
+    let mut fresh = Ctx::new(parts, ctx.url.clone(), Body::Empty, platform);
     fresh.store = ctx.store.clone();
     fresh.regenerating.clone_from(&ctx.regenerating);
     fresh.cache_index.clone_from(&ctx.cache_index);
