@@ -216,6 +216,7 @@ export function TextSize() {
 - **The server renders it.** The value is kept in one small cookie (`fyrqo-prefs`, set only when the reader changes something), which the server reads: `<html data-text-size="large">` is in the first byte of the page, on both runtimes. Only the declared values are accepted; anything else is the default.
 - **Prerendered pages** get a tiny head script that sets the attributes from `localStorage` before the first paint (see [before the first paint](#before-the-first-paint) for state of your own).
 - **Every open tab** follows a change at once.
+- **The build finds it** by loading the module that declares it, also when nothing but an event handler uses it. Declare it in a module that loads without a browser, such as `src/prefs.ts`; the build warns about one it cannot load.
 - `attribute` names the `<html>` attribute (default `data-` and the name in kebab case). `preferences.cookie` and `preferences.maxAge` in the config rename the cookie and set how long it is kept; `preferences.storageKey` renames the `localStorage` key (`fyrqo-prefs`), which two apps on one origin each need their own of.
 
 The [language](/docs/i18n) works the same way. Fyrqo defines no colour theme preference of its own: a UI library declares its settings with `preference()`.
