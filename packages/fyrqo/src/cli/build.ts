@@ -62,7 +62,14 @@ import {
   workerClientGuard,
 } from './crates.ts'
 import { buildStyles, type Styles, type StylesInput } from './css-build.ts'
-import { cssOrder, cssSources, importGraph, planCss } from './css-split.ts'
+import {
+  cssOrder,
+  cssReach,
+  cssSources,
+  type ImportGraph,
+  importGraph,
+  planCss,
+} from './css-split.ts'
 import { affectedPages, type DevModules } from './dev-modules.ts'
 import type { DevPackages } from './dev-packages.ts'
 import { browserElements } from './element-imports.ts'
@@ -105,6 +112,7 @@ import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
 import {
   clientImports,
+  elementsId,
   scriptInventory,
   sharedImports,
   writeInventory,
@@ -113,7 +121,7 @@ import {
 import { jobFiles, jobsEntry, writeJobsManifest } from './jobs-build.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles } from './modules.ts'
-import { dataForTypes, driverSource } from './native-data.ts'
+import { dataForTypes, dataIn, driverSource } from './native-data.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
 import {
@@ -142,6 +150,7 @@ import { loadServer } from './server-error.ts'
 import { bundleServerPackages, type ServerPackages } from './server-packages.ts'
 import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
+import { UrlFiles, type UrlScript } from './url-files.ts'
 import { validatorCode } from './validator-code.ts'
 import { warnOnce } from './warn-once.ts'
 import { ownDrivers, perProcessState, workersKvNote } from './worker-state.ts'
@@ -234,6 +243,7 @@ export function frameworkResolver(
 interface BrowserBuild {
   key: string
   files: string[]
+  graph: ImportGraph
   islands: Record<string, string>
   router: string | undefined
 }
@@ -257,6 +267,8 @@ export interface BuildOptions {
   dev?: boolean
   /** Output directory (dist, or a per-rebuild dev directory). */
   outDir?: string
+  /** The output directory was made for this build (`stageOutput`): there is nothing of an earlier one to remove. */
+  staged?: boolean
   /** The test kit runs this handler locally, independent of its deployment adapter. */
   inProcess?: boolean
   /** Dev: the Node-API addon already built for `rust:` imports (absolute path). */
@@ -297,10 +309,23 @@ export interface BuildResult {
   inputs: string[]
   /** The files the browser build bundled or inlined (absolute paths): what the SBOM marks as client code. */
   clientInputs: string[]
+  /** The files whose code is in the server's bundle, or beside it (absolute paths): the SBOM's server code. */
+  serverInputs: string[]
   /** Components that are islands only because of a hook they import. */
   hookIslands: HookUse[]
   /** npm packages that are next to the server, because a bundle cannot hold them. */
   packages?: ServerPackages
+}
+
+/** The files that the outputs of a build hold code of (absolute paths), without what was read and then dropped. */
+const bundledFiles = (metafile: BuildMetafile | undefined): string[] => {
+  const files = Object.values(metafile?.outputs ?? {}).flatMap(({ inputs }) =>
+    Object.entries(inputs).flatMap(([file, { bytesInOutput }]) => (bytesInOutput ? [file] : [])),
+  )
+  return [...new Set(files)]
+    .filter((file) => !file.includes(':') || isAbsolute(file))
+    .map((file) => resolve(file))
+    .sort()
 }
 
 /** Stops a build that breaks the line between server and browser code, leaving no browser files behind. */
@@ -739,7 +764,7 @@ export async function build(
   // Again, by where the folder really is now: the config was checked when it was read, and a dev session or a
   // caller's own folder never was. Those may be inside `workDir` (`.fyrqo/dev/<pid>`), which the config's may not.
   checkOutDir(config, outDir, true)
-  rmSync(outDir, { recursive: true, force: true })
+  if (!options.staged) rmSync(outDir, { recursive: true, force: true })
   mkdirSync(serverDir, { recursive: true })
   mkdirSync(clientDir, { recursive: true })
 
@@ -819,6 +844,9 @@ export async function build(
   const hooks: HooksFound = { uses: [], passing: [], files: appModules(), root: config.root }
   const reactive = reactiveModules(hooks.files)
   const cssFiles: string[] = []
+  const onCss = (file: string): void => {
+    if (!cssFiles.includes(file)) cssFiles.push(file)
+  }
   const {
     file: entry,
     scan: routeScan,
@@ -861,9 +889,7 @@ export async function build(
         onIslands: (file, id) => discovered.push([id, file]),
         onHooks: (file, calls) => hooks.uses.push(...calls.map((call) => ({ file, ...call }))),
         onPassesOn: (file) => hooks.passing.push(file),
-        onCss: (file) => {
-          if (!cssFiles.includes(file)) cssFiles.push(file)
-        },
+        onCss,
       }),
       ...host.plugins,
     ],
@@ -939,6 +965,8 @@ export async function build(
   const scan = config.env.scan ? secrets(config.env, config.root, buildEnv) : []
   const browserFiles: { file: string; text: string }[] = []
   const clientInputs = new Set<string>()
+  /** What the browser's modules import: some of it only in event handlers, which the server's do not have. */
+  let browserGraph: ImportGraph = new Map()
   // A server edit can change the discovered islands. Reuse only if the browser entry points,
   // public definitions and scan inputs still match. Locale extraction spans both graphs.
   const key =
@@ -950,6 +978,7 @@ export async function build(
   if (reuse) {
     Object.assign(manifestIslands, reuse.browser.islands)
     routerUrl = reuse.browser.router
+    browserGraph = reuse.browser.graph
     for (const file of reuse.inputs) {
       inputs.add(file)
       clientInputs.add(file)
@@ -960,15 +989,20 @@ export async function build(
     /** Variables only the server has, read by modules of the browser build. */
     const serverEnv = new Map<string, string[]>()
     const cuts = new RouteCuts()
-    const browserConfig = (): BuildConfig => ({
-      entrypoints: [...new Set(islands.values()), ...(router ? [router.entry] : [])],
+    const serverOnly = { root: config.root, dirs: config.serverOnly.dirs }
+    const files = new UrlFiles({ ...serverOnly, clientDir, assetDir })
+    const transform = dev ? options.transforms?.begin('dom') : undefined
+    const browserConfig = (script?: UrlScript): BuildConfig => ({
+      entrypoints: script
+        ? [script.file]
+        : [...new Set(islands.values()), ...(router ? [router.entry] : [])],
       root: config.root,
       outdir: clientDir,
       // The compiler substitutes only the explicit public values.
       env: 'disable',
       target: 'browser',
-      format: 'esm',
-      splitting: true,
+      format: script?.classic ? 'iife' : 'esm',
+      splitting: !script,
       minify: !dev,
       // `hidden`: maps without the comment that links them, moved out of the served files below.
       sourcemap: dev
@@ -981,7 +1015,7 @@ export async function build(
       // The import graph as the bundler resolved it: what the server-only check walks.
       metafile: true,
       naming: {
-        entry: `${assetDir}/[dir]/[name]-[hash].[ext]`,
+        entry: `${assetDir}/${script ? '' : '[dir]/'}[name]-[hash].[ext]`,
         chunk: `${assetDir}/c-[hash].[ext]`,
         asset: `${assetDir}/a-[hash].[ext]`,
       },
@@ -990,6 +1024,7 @@ export async function build(
         ...BROWSER_DEFINE,
         ...imageDefine,
         ...i18nDefine,
+        ...(script?.classic ? { 'import.meta.url': 'self.location.href' } : {}),
         // The router's code for pages with their own stylesheets ships only when they have them.
         __FYRQO_CSS_SPLIT__: String(config.css.split && !dev),
       },
@@ -1003,13 +1038,16 @@ export async function build(
           config.root,
         ),
         builtinGuard(),
+        files.plugin(),
         fyrqoPlugin({
-          ...(dev && options.transforms ? { transform: options.transforms.begin('dom') } : {}),
+          ...(transform ? { transform } : {}),
           mode: 'dom',
+          output: files.rewrite,
           root: config.root,
           env,
           reactive,
           onServerEnv: (file, reads) => serverEnv.set(file, reads),
+          onCss,
           cuts,
           ...(i18nCompile
             ? {
@@ -1022,23 +1060,30 @@ export async function build(
       ],
       throw: false,
     })
-    let client = await Bun.build(browserConfig())
-    while (cuts.late()) {
-      for (const output of client.outputs) rmSync(output.path, { force: true })
-      client = await Bun.build(browserConfig())
-    }
+    const client = await files.bundle(browserConfig, cuts)
     if (!client.success) fail('Client build', client.logs)
     read(client.metafile, clientInputs)
+    for (const file of files.copies.keys()) {
+      inputs.add(file)
+      clientInputs.add(file)
+    }
     if (!client.metafile)
       refuse(
         clientDir,
         '[fyrqo] The bundler returned no import graph, so server-only modules cannot be checked. Update Bun.',
       )
-    const reaches = serverOnlyReaches(client.metafile, [...islands.values()], {
-      root: config.root,
-      dirs: config.serverOnly.dirs,
-    })
+    const reaches = [
+      ...serverOnlyReaches(client.metafile, [...islands.values()], serverOnly),
+      ...serverOnlyReaches(client.metafile, files.scripts, { ...serverOnly, label: 'new URL(…)' }),
+      ...files.reaches,
+    ]
     if (reaches.length > 0) refuse(clientDir, serverOnlyMessage(reaches))
+    browserGraph = importGraph(client.metafile, process.cwd())
+    // The modules of the elements on a page are loaded by an entry of its own: nothing on the page imports it.
+    for (const { page, pattern } of routeScan.routes) {
+      const entry = islands.get(elementsId(pattern))
+      if (page && entry) browserGraph.set(page, [...(browserGraph.get(page) ?? []), entry])
+    }
     if (serverEnv.size > 0)
       refuse(
         clientDir,
@@ -1051,9 +1096,9 @@ export async function build(
         ),
       )
     if (scan.length)
-      for (const o of client.outputs)
-        if (/\.(js|css|json|map|html|svg|txt)$/.test(o.path))
-          browserFiles.push({ file: relative(clientDir, o.path), text: await o.text() })
+      for (const path of [...client.outputs.map((o) => o.path), ...files.copies.values()])
+        if (/\.(js|css|json|map|html|svg|txt)$/.test(path))
+          browserFiles.push({ file: relative(clientDir, path), text: await Bun.file(path).text() })
     // Scanned for secrets above like the rest; then out of what is served.
     if (!dev && config.sourcemap === 'hidden')
       hideMaps(client.outputs, clientDir, join(outDir, SOURCEMAP_DIR, 'client'))
@@ -1079,7 +1124,10 @@ export async function build(
         key,
         islands: manifestIslands,
         router: routerUrl,
-        files: client.outputs.map((o) => relative(clientDir, o.path)),
+        files: [...client.outputs.map((o) => o.path), ...files.copies.values()].map((path) =>
+          relative(clientDir, path),
+        ),
+        graph: browserGraph,
       }
     elements?.analyze(client.metafile, manifestIslands, options.loading)
     if (!dev) clientGraph = clientImports(client.metafile)
@@ -1140,7 +1188,7 @@ export async function build(
   // In import order, the same on every build (not as the bundler happened to load the files).
   const appCss = join(config.srcDir, 'app.css')
   const first = existsSync(appCss) ? [appCss] : []
-  const allCss = apiOnly ? [] : cssOrder(cssGraph, sources, first, cssFiles)
+  const allCss = apiOnly ? [] : cssOrder(cssGraph, sources, first, cssFiles, browserGraph)
   let styles: Styles
   try {
     const previous =
@@ -1166,13 +1214,14 @@ export async function build(
               allCss,
               config.css.shared,
               config.css.split === 'layout',
+              browserGraph,
             )
           : undefined
       if (options.loading)
         options.loading.css = cssCoverage(
           config.root,
           sources,
-          cssGraph,
+          cssReach(cssGraph, browserGraph),
           allCss,
           first,
           plan?.shared,
@@ -1292,6 +1341,7 @@ export async function build(
   // 8. Translation and reader preferences: what both runtimes render them with.
   const baseOptions = {
     ...config.app,
+    ...(dev && config.app.data ? { data: dataIn(config.root, config.app.data) } : {}),
     ...(apiOnly && !config.app.routes ? { routes: {} } : {}),
     ...(head ? { head } : {}),
     images: imageOptions,
@@ -1459,6 +1509,7 @@ export async function build(
     head,
     inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
     clientInputs: [...clientInputs].filter((f) => !f.startsWith(genDir)).sort(),
+    serverInputs: bundledFiles(server.metafile).filter((f) => !f.startsWith(genDir)),
     hookIslands,
     ...(packages ? { packages } : {}),
   }

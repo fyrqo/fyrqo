@@ -146,7 +146,7 @@ Authorize room membership in the channel’s `join` and check each send, RPC and
 `csp: true` sends a strict policy:
 
 ```text
-default-src 'self'; script-src 'self' 'sha256-…'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
+default-src 'self'; script-src 'self' 'sha256-…'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;
 font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';
 frame-ancestors 'self'
 ```
@@ -178,7 +178,7 @@ export default defineConfig({
   plugins: [
     securityHeaders({
         csp: {
-          'img-src': ["'self'", 'data:', 'https://images.example.com'],
+          'img-src': ["'self'", 'data:', 'blob:', 'https://images.example.com'],
           'script-src': ["'self'", 'https://plausible.io'],
           'connect-src': ["'self'", 'https://plausible.io'],
           'report-uri': ['/csp-report'],
@@ -188,6 +188,8 @@ export default defineConfig({
 })
 ```
 
+- **Pictures the page makes**, such as the preview of a file before its upload, have a `blob:` address
+  (`URL.createObjectURL`). Only the page's own scripts can make one. Keep `blob:` in a list of your own if you show any.
 - **Scripts you can't hash** (a third-party tag manager, a widget that injects scripts): turn on
   `cspNonce: true`. Every rendered page then gets a fresh nonce:
   - The policy's `script-src` carries it.
@@ -367,11 +369,14 @@ not among them. It lists:
 
 - the app itself, with the name, version and license of its `package.json`;
 - every npm package installed for it, dependencies of dependencies included, each with its package URL
-  (`pkg:npm/…`), its license and the integrity hash from `bun.lock` or `package-lock.json`. devDependencies have the
-  scope `excluded`: they build the app but are not part of it;
+  (`pkg:npm/…`), its license and the integrity hash from `bun.lock` or `package-lock.json`. A workspace package
+  without a version has `0.0.0` and no package URL. devDependencies have the scope `excluded`, unless their code is
+  in one of the builds: they build the app but are not part of it;
 - the packages the browser build bundled, Fyrqo's own runtime among them (islands, the island loader, the client
   router, before-paint scripts). They carry the property `fyrqo:bundle` = `client` and are always `required`, since
   they run in every visitor's browser;
+- the packages whose code is in the server, `required` with the property `fyrqo:bundle` = `server`, wherever
+  `package.json` has them. One that only another package brought in is listed too;
 - with the Rust runtime, the server binary (`dist/server/<name>`, with its SHA-256) and the crates it is built from,
   with their checksums from `Cargo.lock`. Dev-dependencies are left out.
 

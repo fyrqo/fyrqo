@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { buildReport, reportMode } from '../../src/cli/build-report.ts'
 import { positionals } from '../../src/cli/cli.ts'
-import { planCss } from '../../src/cli/css-split.ts'
+import { cssReach, planCss } from '../../src/cli/css-split.ts'
 import { cssCoverage, LoadingReport } from '../../src/cli/loading-report.ts'
 import { checkPageBudgets } from '../../src/cli/page-budgets.ts'
 
@@ -251,7 +251,7 @@ test('layout isolation and the coverage reason follow the actual split threshold
     cssCoverage(
       '/src',
       sources,
-      graph,
+      cssReach(graph),
       order,
       [],
       planCss(graph, sources, [], order, threshold).shared,

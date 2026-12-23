@@ -7,6 +7,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -488,9 +489,12 @@ export async function buildWorker(
 ): Promise<{ worker: string; wasm: string; bytes: number } & RustWorkerExports> {
   const crates = findCrates(config.root, config.backend.crate, 'wasm')
   const server = join(config.outDir, 'server')
-  const has = (f: string): string | undefined =>
-    existsSync(join(server, f)) ? join(server, f) : undefined
   const dir = `${config.rust.genDir}-worker`
+  // In the crate: a build is made in a folder with another name each time, and cargo compiles again what names it.
+  const data = (file: string): string => join(dir, 'data', file)
+  const files = readdirSync(server).filter((file) => file.endsWith('.json'))
+  for (const file of files)
+    writeFiles(dir, { [`data/${file}`]: readFileSync(join(server, file), 'utf8') })
   const name = crateName('fyrqo-worker-app', dir)
   const code = readFileSync(join(config.rust.genDir, 'src', 'app.rs'), 'utf8')
   writeFiles(
@@ -499,11 +503,11 @@ export async function buildWorker(
       localCrates(config.rust.fyrqo),
       crates,
       {
-        manifest: join(server, 'manifest.json'),
-        options: join(server, 'options.json'),
-        ...(has('operations.json') ? { operations: join(server, 'operations.json') } : {}),
-        ...(has('channels.json') ? { channels: join(server, 'channels.json') } : {}),
-        ...(has('jobs.json') ? { jobs: join(server, 'jobs.json') } : {}),
+        manifest: data('manifest.json'),
+        options: data('options.json'),
+        ...(files.includes('operations.json') ? { operations: data('operations.json') } : {}),
+        ...(files.includes('channels.json') ? { channels: data('channels.json') } : {}),
+        ...(files.includes('jobs.json') ? { jobs: data('jobs.json') } : {}),
       },
       {
         channels: !!options.channels,

@@ -673,10 +673,7 @@ export default function Home() { return <main><Counter client:load /></main> }
       {},
       { waitUntil() {} },
     )
-    const styles = [...new Bun.Glob('**/*.css').scanSync(join(root, 'dist/client'))]
-      .map((css) => readFileSync(join(root, 'dist/client', css), 'utf8'))
-      .join()
-    return { html: await response.text(), printed, styles }
+    return { html: await response.text(), printed }
   }
 
   /** A package as Lit is made: a class for browsers, and a file for servers that brings what is missing there. */
@@ -750,9 +747,9 @@ customElements.define('shop-price', ShopPrice)
 
   for (const host of ['bun', 'cloudflare', 'vercel'] as const)
     test(`${host}: elements that need a browser are left out of the server code, with their styles kept`, async () => {
-      const { html, printed, styles } = await home(host, plain)
+      const { html, printed } = await home(host, plain)
       expect(html).toContain('<shop-price><!--[-->1<!--]--></shop-price>')
-      expect(styles).toMatch(/shop-price\s*\{\s*color:\s*(rebeccapurple|#639)/)
+      expect(html).toMatch(/<style>[^<]*shop-price\s*\{\s*color:\s*(rebeccapurple|#639)/)
       expect(printed).not.toContain('[fyrqo]')
     })
 

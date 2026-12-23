@@ -317,6 +317,13 @@ function copy(placed: Installed, into: string): Pick<ServerPackages, 'bytes' | '
 /** Adapters whose output is files made here, without a server. */
 const NO_SERVER = ['fyrqo/adapters/static', 'fyrqo/tauri']
 
+/** Whether the server that the build bundles is the one that runs later. */
+export const servesBundle = ({
+  adapter,
+  backend,
+}: Pick<ResolvedConfig, 'adapter' | 'backend'>): boolean =>
+  backend.runtime !== 'rust' && !NO_SERVER.includes(adapter?.name ?? '')
+
 /** Bundles the server, without the packages that do not work in a bundle. */
 export async function bundleServerPackages(
   build: BuildConfig,

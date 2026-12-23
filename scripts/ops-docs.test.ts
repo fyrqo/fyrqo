@@ -9,7 +9,7 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dockerfile } from '../packages/fyrqo/src/adapters/rust/index.ts'
-import { oldBun } from '../packages/fyrqo/src/cli/doctor.ts'
+import { oldBun } from '../packages/fyrqo/src/cli/bun-version.ts'
 import { packageNotes } from '../packages/fyrqo/src/cli/server-packages.ts'
 import {
   ENV_WORKERS,
@@ -174,7 +174,9 @@ test('the support page names the runtime versions CI tests and the crates declar
   expect([...ci.matchAll(/bun-version: ([\d.]+)/g)].map((m) => m[1])).toEqual([bun])
   expect(row('Bun')).toContain(`; ${bun}: the unit tests |`)
   expect(oldBun(bun)).toBeUndefined()
-  expect(oldBun(bun.replace(/\d+$/, (n) => String(Number(n) - 1)))?.message).toContain(`(${bun})`)
+  expect(oldBun(bun.replace(/\d+$/, (n) => String(Number(n) - 1)))?.message).toContain(
+    `Bun ${bun} or newer`,
+  )
   const cargo = (file: string): string =>
     /^rust-version = "([\d.]+)"/m.exec(readFileSync(join(ROOT, file), 'utf8'))?.[1] ?? ''
   expect(row('Rust')).toContain(`declare ${cargo('Cargo.toml')} as their minimum`)

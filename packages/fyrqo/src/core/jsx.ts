@@ -269,7 +269,8 @@ export interface SVGAttributes<T extends SVGElement = SVGElement> extends HTMLAt
 
 /**
  * A custom element (any tag with a dash) takes the HTML attributes plus its own, which Fyrqo
- * cannot know: `<pm-button variant="soft">`. Functions are reactive, as on any element.
+ * cannot know: `<pm-button variant="soft">`. An array or an object is given to the element as a property in an island,
+ * and as JSON text elsewhere. Functions are reactive, as on any element: give the element one of its own with `ref`.
  */
 export type CustomElementAttributes = Pick<
   HTMLAttributes,

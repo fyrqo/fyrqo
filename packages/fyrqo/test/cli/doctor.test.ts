@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { doctor, info } from '../../src/cli/doctor.ts'
-import { projects } from './fixtures/app.ts'
+import { linkFyrqo, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
 afterAll(remove)
@@ -14,7 +14,12 @@ test('a healthy project: nothing to fix', async () => {
     'package.json': JSON.stringify({ dependencies: { fyrqo: '1.0.0' } }),
     'fyrqo.config.ts': 'export default {}',
     'src/routes/+page.tsx': PAGE,
-    'tsconfig.json': '{ "include": ["src", ".fyrqo/types/**/*.d.ts"] }',
+    'tsconfig.json': `{
+      // The types that fyrqo writes, too.
+      "include": ["src", ".fyrqo/types/**/*.d.ts"],
+      "compilerOptions": { "strict": true, "exactOptionalPropertyTypes": true, "jsxImportSource": "fyrqo" },
+    }`,
+    '.gitignore': '/dist\n.fyrqo/\n',
     '.fyrqo/types/routes.d.ts': '',
   })
   // The types were written after the routes.
@@ -39,12 +44,14 @@ test('each problem, with its fix', async () => {
   const found = await doctor(root, '1.0.0', { bun: '1.3.0' })
   const messages = found.map((f) => `${f.level}: ${f.message} -> ${f.fix}`)
   for (const expected of [
-    /^error: Bun 1\.3\.0 is older .* -> bun upgrade$/,
+    /^error: Fyrqo needs Bun 1\.4\.5 or newer, this is 1\.3\.0 -> bun upgrade$/,
     /^error: @fyrqo\/core: .* -> bunx fyrqo migrate one-package$/,
     /^warning: the fyrqo that ran is 1\.0\.0, the one installed is 0\.9\.0/,
     /^error: server\/Cargo\.toml uses the fyrqo crate 0\.9\.1, the package is 1\.0\.0 -> set fyrqo = "1\.0\.0"/,
     /^warning: the route types have not been generated/,
     /^warning: tsconfig\.json does not include \.fyrqo\/types/,
+    /^error: tsconfig\.json lacks compiler options .* -> set "strict": true, "exactOptionalPropertyTypes": true, "jsx": "preserve", "jsxImportSource": "fyrqo" in "compilerOptions"$/,
+    /^warning: \.fyrqo is not in \.gitignore: .* -> add \.fyrqo to \.gitignore$/,
     /^error: \.env is not in \.gitignore/,
   ])
     expect(messages.some((m) => expected.test(m))).toBe(true)
@@ -80,7 +87,7 @@ test('info: versions, runtime, adapter, features; no environment values', async 
 
 test('doctor matches ignore rules against each file in order', async () => {
   const root = create({
-    '.gitignore': '/.env*\r\n!.env\r\n.env.example\r\n.dev.vars.*\r\n',
+    '.gitignore': '/.env*\r\n!.env\r\n.env.example\r\n.dev.vars.*\r\n.fyrqo\r\n',
     '.env': 'A=x',
     '.env.local': 'A=y',
     '.dev.vars.test': 'A=z',
@@ -90,4 +97,44 @@ test('doctor matches ignore rules against each file in order', async () => {
   expect(found.find((d) => d.message.includes('.gitignore'))?.message).toStartWith(
     '.env is not in .gitignore',
   )
+})
+
+test('init names what the files of another tool still need, and doctor finds nothing after that', async () => {
+  const pkg = (dev: string) =>
+    JSON.stringify({ name: 'site', scripts: { dev, lint: 'eslint .' }, dependencies: {} })
+  const tsconfig = (jsx: object) =>
+    JSON.stringify({
+      include: ['src', '.fyrqo/types'],
+      compilerOptions: { target: 'ES2023', module: 'ESNext', strict: true, noEmit: true, ...jsx },
+    })
+  const root = create({
+    'package.json': pkg('vite'),
+    'tsconfig.json': tsconfig({ jsx: 'react-jsx' }),
+    '.gitignore': 'node_modules\ndist\n*.local\n',
+  })
+  const init = () => {
+    const bin = join(import.meta.dir, '../../bin/fyrqo.ts')
+    const { stdout } = Bun.spawnSync([process.execPath, bin, 'init', '--yes'], { cwd: root })
+    return stdout.toString().split('Your own files still need this:\n')[1]
+  }
+  expect(init()).toBe(`! no script in package.json runs fyrqo
+    fix: set "dev": "fyrqo dev", "build": "fyrqo build" and "preview": "fyrqo preview" in "scripts"
+✗ tsconfig.json lacks compiler options that Fyrqo needs
+    fix: set "exactOptionalPropertyTypes": true, "jsx": "preserve", "jsxImportSource": "fyrqo", "allowImportingTsExtensions": true in "compilerOptions"
+! .fyrqo is not in .gitignore: git would take what Fyrqo generates
+    fix: add .fyrqo to .gitignore
+`)
+  const own = async () =>
+    (await doctor(root, '1.0.0', {})).filter((f) =>
+      /package\.json|tsconfig|gitignore/.test(f.message),
+    )
+  linkFyrqo(root)
+  expect(await own()).toHaveLength(3)
+
+  writeFileSync(join(root, 'package.json'), pkg('fyrqo dev'))
+  const jsx = { jsx: 'preserve', jsxImportSource: 'fyrqo', allowImportingTsExtensions: true }
+  writeFileSync(join(root, 'tsconfig.json'), tsconfig({ exactOptionalPropertyTypes: true, ...jsx }))
+  writeFileSync(join(root, '.gitignore'), 'node_modules\n.fyrqo\n')
+  expect(await own()).toEqual([])
+  expect(init()).toBeUndefined()
 })

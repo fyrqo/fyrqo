@@ -10,19 +10,20 @@ import { localizedRules } from '#i18n/static'
 import type { RouteDef } from '#router'
 import type { I18nOptions } from '#spec'
 import { sharedInConfig } from './addresses.ts'
-import { build, checkBudgets } from './build.ts'
+import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { tauriIcons } from './icons.ts'
 import { LoadingReport } from './loading-report.ts'
 import { generatePreviews } from './og.ts'
+import { type Output, removeSingleBuild, stageOutput } from './output.ts'
 import { checkPageBudgets } from './page-budgets.ts'
 import { prerenderPages } from './prerender.ts'
 import { hookNote } from './reactive-modules.ts'
 import { buildNotes, checkRenderOptions, storeObjectNote } from './render-options.ts'
 import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
 import { readCargo, writeAppSbom } from './sbom.ts'
-import { packageNotes } from './server-packages.ts'
+import { packageNotes, servesBundle } from './server-packages.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { runApps, serviceContext } from './services.ts'
 import { refusedPolicies } from './trusted-types.ts'
@@ -70,7 +71,7 @@ async function compile(
   if (problem) throw new Error(problem)
   const loading =
     mode === 'files' || config.budgets.routes ? new LoadingReport(mode === 'files') : undefined
-  const result = await build(config, { progress, ...(loading ? { loading } : {}) })
+  const result = await build(config, { progress, staged: true, ...(loading ? { loading } : {}) })
   return { result, loading }
 }
 
@@ -88,7 +89,7 @@ function publicPages(routes: RouteDef[]): string[] {
 
 /**
  * Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. `taken`: what the
- * services of this run have on their hosts.
+ * services of this run have on their hosts. The output folder changes when all of it has succeeded.
  */
 export async function buildApp(
   config: ResolvedConfig,
@@ -96,13 +97,33 @@ export async function buildApp(
   taken = new Map<string, string>(),
 ): Promise<void> {
   const started = performance.now()
-  const { root } = config
-  const log = (m: string): void => console.log(`  ${m}`)
-  const warn = (m: string): void => console.warn(`  ${m}`)
   const name = config.service ? ` ${config.service.name}` : ''
   console.log(
-    `\n  fyrqo build${name} · ${config.backend.runtime} → ${relative(root, config.outDir)}`,
+    `\n  fyrqo build${name} · ${config.backend.runtime} → ${relative(config.root, config.outDir)}`,
   )
+  const output = stageOutput(config)
+  try {
+    const { packages } = await buildInto(output, config, options, taken, started)
+    output.finish()
+    for (const note of packageNotes(packages)) console.log(`  ${note}`)
+  } catch (error) {
+    throw output.discard(error)
+  }
+  console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
+}
+
+/** Every step of a build, with `output` as the output folder. */
+async function buildInto(
+  output: Output,
+  app: ResolvedConfig,
+  options: BuildCommandOptions,
+  taken: Map<string, string>,
+  started: number,
+): Promise<BuildResult> {
+  const config = { ...app, outDir: output.dir }
+  const { root } = config
+  const log = (m: string): void => console.log(`  ${output.final(m)}`)
+  const warn = (m: string): void => console.warn(`  ${output.final(m)}`)
   const mode = options.report ?? BUILD_REPORT
   const progress = (phase: string) =>
     log(`[${Math.round(performance.now() - started)} ms] ${phase}…`)
@@ -117,7 +138,7 @@ export async function buildApp(
       ? (await import('#adapters/rust')).rustAdapter()
       : (await import('#adapters/bun')).bunAdapter())
   const isStatic = adapter.name === 'fyrqo/adapters/static'
-  const { routes, options: app } = await builtApp(result.serverEntry)
+  const { routes, options: built } = await builtApp(result.serverEntry)
   const serverless = serverlessHost(config)
   const host = { ...(serverless ? { serverless } : {}), static: isStatic }
   checkRenderOptions(routes, host, warn, config.app.rules)
@@ -164,6 +185,7 @@ export async function buildApp(
       : {}),
     root,
     outDir: config.outDir,
+    finalPath: output.final,
     workDir: config.workDir,
     clientDir: result.clientDir,
     srcDir: config.srcDir,
@@ -172,7 +194,7 @@ export async function buildApp(
     serverEntry: result.serverEntry,
     pagePaths: publicPages(routes),
     prerendered,
-    headers: localizedRules(result.fileHeaders, app?.i18n, prerendered),
+    headers: localizedRules(result.fileHeaders, built?.i18n, prerendered),
     immutable: {
       prefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
       cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
@@ -197,6 +219,8 @@ export async function buildApp(
       root,
       file,
       clientInputs: result.clientInputs,
+      // The bundle of a static site or a Rust server only makes pages during the build.
+      serverInputs: servesBundle(config) ? result.serverInputs : [],
       ...(native
         ? { rust: { binary: native.binary, ...readCargo(cargoBin(), native.manifest) } }
         : {}),
@@ -205,8 +229,7 @@ export async function buildApp(
     log(`sbom → ${relative(root, file)} (browser build: ${client.join(', ') || 'no packages'})`)
   }
   writeService(config)
-  packageNotes(result.packages).forEach(log)
-  console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
+  return result
 }
 
 /** The documents a service's reference page reads of the others: what changes them calls for its rebuild. */
@@ -248,6 +271,7 @@ export async function buildServices(
       )
       await buildApp(config, options, taken)
     }
+  removeSingleBuild(app)
 }
 
 function writeReport(

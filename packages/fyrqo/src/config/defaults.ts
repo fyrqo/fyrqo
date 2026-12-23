@@ -481,12 +481,15 @@ export const PERMISSIONS_POLICY = [
   'payment=()',
   'usb=()',
 ]
-/** `csp: true`: a strict policy. The build adds the hashes of the inline scripts Fyrqo writes to `script-src`. */
+/**
+ * `csp: true`: a strict policy. The build adds the hashes of the inline scripts Fyrqo writes to `script-src`. A `blob:`
+ * picture is one that the page's own script made, such as the preview of a chosen file.
+ */
 export const CSP_DIRECTIVES = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "connect-src 'self'",
   "object-src 'none'",

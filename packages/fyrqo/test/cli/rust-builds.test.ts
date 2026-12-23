@@ -55,6 +55,8 @@ const config = await loadConfig(process.argv[2], 'production')
 const crates = findCrates(config.root, config.backend.crate)
 mkdirSync(join(config.rust.genDir, 'src'), { recursive: true })
 writeFileSync(join(config.rust.genDir, 'src', 'app.rs'), '')
+// The files of the server build, which the Worker's crate holds.
+mkdirSync(join(config.outDir, 'server'), { recursive: true })
 const [addon, edge] = ['addon.node', 'addon.wasm'].map((file) => join(config.outDir, file))
 await buildAddon(config, crates, addon, { release: false })
 await buildWasm(config, crates, edge)

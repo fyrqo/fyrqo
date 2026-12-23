@@ -38,7 +38,9 @@ export function hostCapacity(dir: string, lookup = read): Capacity {
     const memory = Number(lookup(join(path, 'memory.max')))
     if (memory > 0) {
       result.memory = Math.min(result.memory, memory)
-      const used = Number(lookup(join(path, 'memory.current')))
+      // The kernel drops cached files when a process asks for memory: they count as free.
+      const cached = /^inactive_file (\d+)$/m.exec(lookup(join(path, 'memory.stat')) ?? '')?.[1]
+      const used = Number(lookup(join(path, 'memory.current'))) - Number(cached ?? 0)
       if (used >= 0)
         result.memoryFree = Math.min(result.memoryFree ?? memory, Math.max(0, memory - used))
     }

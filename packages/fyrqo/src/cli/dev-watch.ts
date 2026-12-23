@@ -1,7 +1,8 @@
-import { existsSync, type FSWatcher, realpathSync, watch } from 'node:fs'
+import { existsSync, type FSWatcher, readFileSync, realpathSync, watch } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { appCrates } from './app-crates.ts'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
+import type { ImportGraph } from './css-split.ts'
 import type { DevChange } from './dev-client.ts'
 import { importClosure } from './fresh.ts'
 import { CONFIG_FILE } from './out-dir.ts'
@@ -105,6 +106,34 @@ export function changeKind(
   if (startFile !== undefined && files.includes(startFile)) return 'reload'
   if (files.length > 0 && files.every((f) => f?.endsWith('.css'))) return 'css'
   return 'update'
+}
+
+/** `fyrqo/store`, as the bundler resolves it. */
+const STORE_MODULE = join(import.meta.dir, 'store.ts')
+
+const definesStore = (file: string): boolean => {
+  try {
+    return /\bdefineStore\s*[<(]/.test(readFileSync(file, 'utf8'))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether an edit of `files` changes what a store does: one of them defines a store, or such a module imports it. An
+ * open page goes on with the store it has, its old functions and fields, whatever its islands import now.
+ */
+export function changesStores(files: readonly (string | null)[], graph: ImportGraph): boolean {
+  const seen = new Set<string>()
+  const reaches = (file: string): boolean => {
+    if (files.includes(file)) return true
+    if (seen.has(file)) return false
+    seen.add(file)
+    return !!graph.get(file)?.some(reaches)
+  }
+  for (const [file, imports] of graph)
+    if (imports.includes(STORE_MODULE) && definesStore(file) && reaches(file)) return true
+  return false
 }
 
 export type Schedule = (file: string | null) => void

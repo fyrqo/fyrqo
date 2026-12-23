@@ -751,6 +751,8 @@ export function myHost(): Adapter {
 
 Write below `ctx.outDir`: with [services](/docs/services) each one has its own. `ctx.service` says which one a build is for, so that two of them get two names on the host.
 
+`ctx.outDir` is a folder beside `dist` that [takes its place](/docs/cli#what-a-build-leaves-in-dist) when the whole build, with your adapter, has succeeded. What you log, and the message of an error, name the files in `dist`. Use `ctx.finalPath` for a path that you write down yourself, as in a config file of the host or a script: `ctx.finalPath(ctx.serverEntry)`.
+
 | Helper (`fyrqo/adapters/utils`) | What it does |
 | --- | --- |
 | `bundle(ctx, code, outdir, naming, target)` | Writes a wrapper entry around the server build and bundles both into one file. Puts the packages the build copied (`dist/node_modules`) next to it |

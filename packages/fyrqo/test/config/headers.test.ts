@@ -94,6 +94,8 @@ describe('security', () => {
     expect(set['Permissions-Policy']).toBe('camera=(), geolocation=(self)')
     expect(set['Content-Security-Policy']).toContain("script-src 'self' 'sha256-x'")
     expect(set['Content-Security-Policy']).toContain("frame-ancestors 'none'")
+    // `blob:`: a picture that the page's own code makes, such as the preview of a chosen file.
+    expect(set['Content-Security-Policy']).toContain("img-src 'self' data: blob:;")
   })
 
   test('the CSP is left out in dev unless asked for there; report-only on request', () => {

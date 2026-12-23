@@ -34,8 +34,8 @@ const ALLOWED: Record<string, string> = {
   'packages/fyrqo/src/server/cdn.ts':
     "`revalidateTag()` purges the host's CDN (`app.cdn`: on with the Cloudflare, Vercel and Netlify adapters), through the outbound `fetch`",
   // The browser, to the app's own server
-  'packages/fyrqo/src/cli/dev.ts':
-    'Bun serves the development app on loopback or the configured host',
+  'packages/fyrqo/src/cli/dev-hosts.ts':
+    'no connection: `isIP` of `node:net` tells an address from a name in what a request asks the development server for',
   'packages/fyrqo/src/cli/dev-stack.ts':
     'the development error overlay maps same-origin asset positions through the local dev server',
   'packages/fyrqo/src/dom/router.ts': 'client navigation and prefetching',

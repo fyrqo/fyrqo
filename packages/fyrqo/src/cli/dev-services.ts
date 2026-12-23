@@ -6,18 +6,26 @@
  */
 import { watch } from 'node:fs'
 import { FORWARDED_PREFIX_HEADER } from '#config/defaults-services'
+import { colour } from './colour.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type DevApp, devApp, serveDev, stopOnSignals } from './dev.ts'
+import { RELOAD_PATH, SERVICE_PARAM } from './dev-client.ts'
+import { devHosts } from './dev-hosts.ts'
+import { STACK_PATH } from './dev-stack.ts'
 import { candidate, movedNote } from './listen.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { resolveService, runApps } from './services.ts'
 import { typeGenerators } from './type-generators.ts'
 
 /** Reserve each prefix and host so requests cannot fall through to another service during startup. */
-function unavailable(name: string, message: string, hosts: string[]): DevApp {
+function unavailable(name: string, message: string, config: ResolvedConfig): DevApp {
+  const hosts = config.services[name]?.hosts ?? []
   return {
     name,
     hosts,
+    names: [...devHosts(config), ...hosts],
+    prefixed: false,
+    built: () => false,
     port: 0,
     portAttempts: 1,
     topic: `reload:${name}`,
@@ -31,7 +39,10 @@ function unavailable(name: string, message: string, hosts: string[]): DevApp {
   }
 }
 
-/** Picks the service of a request on the shared port: by `Host`, then by its `/<name>` prefix, then the first. */
+/**
+ * Picks the service of a request on the shared port: by `Host`, then the one whose build has the file or whose page
+ * wants its updates, then by its `/<name>` prefix, then the first.
+ */
 export function pickService(
   apps: readonly DevApp[],
   request: Request,
@@ -40,9 +51,17 @@ export function pickService(
   const host = (request.headers.get('host') ?? url.host).replace(/:\d+$/, '').toLowerCase()
   const byHost = apps.find((a) => a.hosts.some((h) => h.toLowerCase() === host))
   if (byHost) return { app: byHost, request }
+  const { pathname } = url
+  const service = [RELOAD_PATH, STACK_PATH].includes(pathname)
+    ? url.searchParams.get(SERVICE_PARAM)
+    : null
+  const own = apps.find((a) => (service === null ? a.built(pathname) : a.name === service))
+  if (own) return { app: own, request }
   for (const app of apps) {
     const prefix = `/${app.name}`
-    if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) continue
+    if (pathname !== prefix && !pathname.startsWith(`${prefix}/`)) continue
+    // Its routes have the prefix themselves (`admin` with `include: ['/admin']`): as in production.
+    if (app.prefixed) return { app, request }
     // A second slash belongs to the path. Resolving it as a URL could replace the host.
     url.pathname = url.pathname.slice(prefix.length) || '/'
     const inner = new Request(url, request)
@@ -71,7 +90,7 @@ export async function devServices(
       await generate(all.app)
       await writeServicesTypes(all.app, all.services, !selection?.names.length)
     } catch (e) {
-      console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
+      console.error(`${colour('red', '✗')} ${e instanceof Error ? e.message : String(e)}`)
     }
   }
   await writeTypes()
@@ -80,17 +99,14 @@ export async function devServices(
     clearTimeout(typesTimer)
     typesTimer = setTimeout(() => void writeTypes(), 200)
   }
-  const apps = names.map((name) =>
-    unavailable(name, 'is starting', config.services[name]?.hosts ?? []),
-  )
+  const apps = names.map((name) => unavailable(name, 'is starting', config))
   const start = async (name: string, at: number): Promise<void> => {
     try {
       apps[at] = await devApp({ root, overrides, service: name, label: name, onBuilt, generate })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
-      console.error(`\x1b[31m✗\x1b[0m ${name}: ${message}`)
-      const hosts = config.services[name]?.hosts ?? []
-      apps[at] = unavailable(name, `did not start: ${message}`, hosts)
+      console.error(`${colour('red', '✗')} ${name}: ${message}`)
+      apps[at] = unavailable(name, `did not start: ${message}`, config)
       // Tried again when its folder changes (the start file, its routes): the others never stop for it.
       const dir = resolveService(
         root,
@@ -130,7 +146,7 @@ export async function devServices(
       })
       if (listening.moved) console.log(movedNote(wanted, listening.port))
       servers[i] = listening.server
-      lines.push(`${app.name} at \x1b[36m${listening.server.url}\x1b[0m`)
+      lines.push(`${app.name} at ${colour('cyan', listening.server.url.href)}`)
     }
   } else {
     const wanted = port ?? config.port
@@ -149,11 +165,11 @@ export async function devServices(
     for (const [i, app] of apps.entries()) {
       const hosts = app.hosts.length > 0 ? `, and for ${app.hosts.join(', ')}` : ''
       lines.push(
-        `${app.name} at \x1b[36m${base}/${app.name}\x1b[0m${i === 0 ? ' (and /)' : ''}${hosts}`,
+        `${app.name} at ${colour('cyan', `${base}/${app.name}`)}${i === 0 ? ' (and /)' : ''}${hosts}`,
       )
     }
   }
-  console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m dev: ${names.length} services\n`)
+  console.log(`\n  ${colour('orange', 'fyrqo')} dev: ${names.length} services\n`)
   // Reserve in declaration order even when a later app finishes first.
   await runApps(names, selection?.parallel ?? 1, async (name, i) => {
     await start(name, i)

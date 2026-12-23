@@ -20,6 +20,7 @@ import { IMAGE_MAX_PIXELS } from '#config/defaults-media'
 import type { ImageOptions, ImageSource } from '#spec'
 import { allowedAsset, type PublicAssets } from '../public-assets.ts'
 import { type Codec, type DecodeFormat, type EncodeFormat, jsquash } from './codecs.ts'
+import { atOnce, freeMemory } from './memory.ts'
 import { EncoderPool, type EncodeTask } from './pool.ts'
 import { probe } from './probe.ts'
 
@@ -48,7 +49,7 @@ export interface ImagesConfig {
   remote?: string[]
   /** Globs under `public/` encoded at build, for `<Image src="/photos/a.jpg">`. */
   public?: string[]
-  /** Encoder workers. Default: half the CPU cores. */
+  /** Encoder workers. Default: half the CPU cores, and no more than the free memory holds. */
   jobs?: number
   /** Largest source accepted, in pixels (width × height): larger ones fail the build. Default 40 000 000. */
   maxPixels?: number
@@ -69,6 +70,8 @@ export interface ResolvedImages {
   remote: string[]
   public: string[]
   jobs: number
+  /** Nobody chose the number of `jobs`: fewer run when the free memory holds no more. */
+  jobsFit: boolean
   maxPixels: number
   maxAgeDays: number
   /** Absolute. */
@@ -107,6 +110,8 @@ type Output =
       source: string
       decode: DecodeFormat
       orientation: number
+      /** Width × height of the source. */
+      pixels: number
       format: EncodeFormat
       width: number
       height: number
@@ -191,6 +196,7 @@ export function describeImage(
         source: file,
         decode: p.format,
         orientation: p.orientation,
+        pixels: p.width * p.height,
         format,
         width,
         height,
@@ -223,6 +229,7 @@ export class ImagePipeline {
   constructor(
     readonly images: ResolvedImages,
     private readonly publicDir: string,
+    private readonly free: () => number = () => freeMemory(images.root),
   ) {}
 
   /** The `ImageSource` of a file (measured once per change). */
@@ -292,8 +299,21 @@ export class ImagePipeline {
     return join(this.images.cacheDir, key)
   }
 
+  /** How many of these pictures are encoded at once, and what the log says about it. */
+  private atOnce(names: string[]): { jobs: number; note: string } {
+    const { jobs, jobsFit } = this.images
+    const pixels = new Map<string, number>()
+    for (const name of names) {
+      const o = this.outputs.get(name)
+      if (o?.kind === 'encode') pixels.set(o.source, o.pixels)
+    }
+    return jobsFit && pixels.size > 0
+      ? atOnce([...pixels.values()], jobs, this.free())
+      : { jobs, note: '' }
+  }
+
   /** Encodes the missing cache files of these outputs (grouped per source: one decode each). */
-  private async encode(names: string[]): Promise<void> {
+  private async encode(names: string[], jobs = this.atOnce(names).jobs): Promise<void> {
     const tasks = new Map<string, EncodeTask>()
     const waits: Promise<void>[] = []
     for (const name of names) {
@@ -319,8 +339,9 @@ export class ImagePipeline {
         task.outputs.push({ format: o.format, width: o.width, height: o.height, file })
     }
     if (tasks.size > 0) {
-      this.pool ??= new EncoderPool(this.images.jobs)
+      this.pool ??= new EncoderPool(jobs)
       const pool = this.pool
+      pool.limit(jobs)
       for (const task of tasks.values()) {
         const run = pool.run(task)
         for (const out of task.outputs) this.pending.set(out.file, run)
@@ -342,9 +363,10 @@ export class ImagePipeline {
       const o = this.outputs.get(n)
       return o?.kind === 'encode' && !existsSync(this.cacheFile(o.key))
     })
+    const { jobs, note } = this.atOnce(missing)
     if (missing.length > 0)
-      log(`images: encoding ${missing.length} file${missing.length === 1 ? '' : 's'}`)
-    await this.encode(missing)
+      log(`images: encoding ${missing.length} file${missing.length === 1 ? '' : 's'}${note}`)
+    await this.encode(missing, jobs)
     const dir = join(clientDir, this.images.prefix.slice(1))
     mkdirSync(dir, { recursive: true })
     const now = new Date()
@@ -373,9 +395,7 @@ export class ImagePipeline {
 
   /** Dev: answers `/_fyrqo/img/<file>` (`images.prefix`), encoding it on first request. */
   async serve(pathname: string): Promise<Response | null> {
-    const { prefix } = this.images
-    if (!pathname.startsWith(prefix)) return null
-    const name = pathname.slice(prefix.length)
+    const name = this.name(pathname)
     const o = this.outputs.get(name)
     if (!o) return null
     let file = o.source
@@ -389,6 +409,16 @@ export class ImagePipeline {
         'cache-control': 'no-cache',
       },
     })
+  }
+
+  /** Whether a page of this app has the image at this path. */
+  has(pathname: string): boolean {
+    return this.outputs.has(this.name(pathname))
+  }
+
+  private name(pathname: string): string {
+    const { prefix } = this.images
+    return pathname.startsWith(prefix) ? pathname.slice(prefix.length) : ''
   }
 
   /** Stops the encoder workers. */

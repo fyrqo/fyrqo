@@ -184,8 +184,8 @@ Nothing, unless the app asks for it. These options write files, so they need a w
 
 | Option | Writes to |
 | --- | --- |
-| `data.files: { driver: 'fs' }` | `data.files.path` (`.data/files`), from the working directory |
-| `data.kv` or `data.db` with `driver: 'sqlite'` and a `path` | that file (the default, `:memory:`, writes nothing) |
+| `data.files: { driver: 'fs' }` | `data.files.path` (`.data/files`), from the working directory: `/app/.data/files` in the images above |
+| `data.kv` or `data.db` with `driver: 'sqlite'` and a `path` | that file, from the working directory (the default, `:memory:`, writes nothing) |
 | `server.profile: { heap: true }` (Rust) | `server/memory-profile.json` when the server stops |
 | `server.tls` without a certificate of yours | `.fyrqo/tls/`, the [self-signed one](/docs/deployment#a-self-signed-certificate) |
 

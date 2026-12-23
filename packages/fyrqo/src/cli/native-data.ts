@@ -1,4 +1,4 @@
-import { isAbsolute, join } from 'node:path'
+import { resolve } from 'node:path'
 import type { RustDriver } from '#compiler/rust'
 import { DATA_FILES_DIR, SQLITE_PATH } from '#config/defaults'
 import { isRustFactory } from '#config/guards'
@@ -21,16 +21,17 @@ export interface DataConfig {
 
 const native = (o: Store): o is Native => typeof o.driver === 'object'
 
-/** Keep native factories out of the shared JSON. The Rust host only configures the remaining built-in stores. */
-export function resolveData(
-  root: string,
-  config: DataConfig | undefined,
-): { data?: DataOptions; rustDrivers?: RustDriver[] } {
+/**
+ * Keep native factories out of the shared JSON. The Rust host only configures the remaining built-in stores. Paths stay
+ * as they are written: a built server opens them in the folder it is started in.
+ */
+export function resolveData(config: DataConfig | undefined): {
+  data?: DataOptions
+  rustDrivers?: RustDriver[]
+} {
   if (!config) return {}
   const data: DataOptions = {}
   const rustDrivers: RustDriver[] = []
-  const local = (o: DriverOptions): DriverOptions =>
-    o.path && o.path !== SQLITE_PATH && !isAbsolute(o.path) ? { ...o, path: join(root, o.path) } : o
   const maker = (o: Native, where: string) => {
     if (o.path !== undefined || o.binding !== undefined || !isRustFactory(o.driver.rust)) {
       throw new Error(
@@ -44,21 +45,38 @@ export function resolveData(
     if (!o) continue
     if (native(o)) rustDrivers.push({ store, maker: maker(o, store) })
     else
-      data[store] = local(
-        store === 'files' && o.driver === 'fs' ? { ...o, path: o.path ?? DATA_FILES_DIR } : o,
-      )
+      data[store] =
+        store === 'files' && o.driver === 'fs' ? { ...o, path: o.path ?? DATA_FILES_DIR } : o
   }
   for (const store of ['kvs', 'dbs'] as const) {
     const stores = config[store]
     if (!stores) continue
     const mapped = Object.entries(stores).flatMap(([name, o]) => {
-      if (!native(o)) return [[name, local(o)] as const]
+      if (!native(o)) return [[name, o] as const]
       rustDrivers.push({ store, name, maker: maker(o, `${store}.${name}`) })
       return []
     })
     if (mapped.length) data[store] = Object.fromEntries(mapped)
   }
   return { data, ...(rustDrivers.length ? { rustDrivers } : {}) }
+}
+
+/** The stores with their files in the app's folder, for a server that may run in another one (`fyrqo dev`, a test). */
+export function dataIn(root: string, data: DataOptions): DataOptions {
+  const local = (o: DriverOptions): DriverOptions =>
+    o.path && o.path !== SQLITE_PATH && !o.path.startsWith('file:')
+      ? { ...o, path: resolve(root, o.path) }
+      : o
+  const { kv, db, files, kvs, dbs } = data
+  const all = (stores: Readonly<Record<string, DriverOptions>>) =>
+    Object.fromEntries(Object.entries(stores).map(([name, o]) => [name, local(o)]))
+  return {
+    ...(kv ? { kv: local(kv) } : {}),
+    ...(db ? { db: local(db) } : {}),
+    ...(files ? { files: local(files) } : {}),
+    ...(kvs ? { kvs: all(kvs) } : {}),
+    ...(dbs ? { dbs: all(dbs) } : {}),
+  }
 }
 
 /** Type generation needs all the names, including stores whose implementations are provided only in Rust. */

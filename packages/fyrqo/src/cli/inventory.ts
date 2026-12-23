@@ -98,6 +98,9 @@ function serverGraph(meta: BuildMetafile, cwd: string): Map<string, string[]> {
   return graph
 }
 
+/** The id of the entry that loads the elements on a route's page. */
+export const elementsId = (pattern: string): string => `:elements:${pattern}`
+
 /** The island ids a route can render: those its page, layouts and boundaries import, however deep. */
 function routeIslands(
   route: RouteFile,
@@ -107,7 +110,7 @@ function routeIslands(
   if (!graph) return [...islands.keys()]
   const reached = reach(routeFiles(route), graph)
   return [...islands].flatMap(([id, file]) =>
-    reached.has(resolve(file)) || id === `:elements:${route.pattern}` ? [id] : [],
+    reached.has(resolve(file)) || id === elementsId(route.pattern) ? [id] : [],
   )
 }
 

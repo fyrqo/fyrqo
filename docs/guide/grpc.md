@@ -7,7 +7,7 @@ order: 23
 
 # Unary gRPC and Connect
 
-Use `unaryRpc` from `fyrqo/openapi` for one request and one response. Browser clients can use Connect over ordinary HTTP. Native gRPC clients need HTTP/2 all the way to a host that sends trailers. Fyrqo's Node HTTPS server and native Rust HTTP/2 host support that path. Use Connect on hosts that expose only a Fetch response, including browser-facing edge handlers.
+Use `unaryRpc` from `fyrqo/openapi` for one request and one response. [Browsers](#call-it-from-the-browser) can use Connect over ordinary HTTP. Native gRPC clients need HTTP/2 all the way to a host that sends trailers. Fyrqo's Node HTTPS server and native Rust HTTP/2 host support that path. Use Connect on hosts that expose only a Fetch response, including browser-facing edge handlers.
 
 Connect JSON clients can omit empty repeated fields, including inside a nested message.
 The binary decoder merges fragments of a singular nested message and skips unknown groups
@@ -23,20 +23,19 @@ import { contract, s, unaryRpc } from 'fyrqo/openapi'
 
 const message = s.object({ text: s.string().min(1) })
 
-export const send = unaryRpc(
-  contract({
-    method: 'POST',
-    path: '/demo.Echo/Send',
-    body: message,
-    responses: { 200: message },
-  }),
-  {
-    requestTags: { text: 1 },
-    responseTags: { text: 1 },
-    maxBytes: 64 * 1024,
-    maxValues: 256,
-  },
-)
+export const sendContract = contract({
+  method: 'POST',
+  path: '/demo.Echo/Send',
+  body: message,
+  responses: { 200: message },
+})
+
+export const send = unaryRpc(sendContract, {
+  requestTags: { text: 1 },
+  responseTags: { text: 1 },
+  maxBytes: 64 * 1024,
+  maxValues: 256,
+})
 ```
 
 On the TypeScript runtime, export the implementation on the matching endpoint. [In Rust](#export-the-wire-contract) you register a handler instead. The handler gets the normal request context and validated input. It returns data matching the 200 schema. The route retains contract metadata for documentation and route rules. Keep authentication, CORS and rate limits on the route or in its enclosing hooks.
@@ -48,14 +47,43 @@ import { send } from '../../../echo.ts'
 export const POST = send.implement((_ctx, input) => ({ text: input.text }))
 ```
 
-The typed caller sends binary Connect. Supply the server origin, input and optional request headers, abort signal or custom `fetch` function. In server code, use the fetch implementation supplied by your application when it enforces an outbound policy. Redirects are disallowed.
+The typed caller is for servers, scripts and tests: `fyrqo/openapi` is not part of a browser build. It sends binary Connect. Supply the server origin, input and optional request headers, abort signal or custom `fetch` function. In server code, use the fetch implementation supplied by your application when it enforces an outbound policy. Redirects are disallowed.
 
-```ts
-const reply = await send.call(location.origin, { text: 'Hello' })
+```ts title="scripts/say-hello.ts"
+import { send } from '../src/echo.ts'
+
+const reply = await send.call('https://echo.example.com', { text: 'Hello' })
 console.log(reply.text)
 ```
 
 For a custom Fetch integration, `send.handle(request, input => input)` accepts a request that the caller has already routed and authorized. Mount it only at the contract path. It does not run the framework's routing hooks itself.
+
+## Call it from the browser
+
+The endpoint takes Connect's JSON form, too, so an island calls it with the [typed client](/docs/openapi#typed-client), as any other
+endpoint. The header names the protocol: without it the answer is `400`.
+
+```tsx title="src/components/Echo.tsx"
+'use island'
+import { signal } from 'fyrqo'
+import { createClient } from 'fyrqo/client'
+import type { sendContract } from '../echo.ts'
+
+// Only the type: the schemas stay out of the browser's files.
+const operation: typeof sendContract = { method: 'POST', path: '/demo.Echo/Send' }
+
+export function Echo() {
+  const text = signal('')
+  const send = async () => {
+    const reply = await createClient().call(operation, {
+      body: { text: 'Hello' },
+      headers: { 'connect-protocol-version': '1' },
+    })
+    text.value = reply.text
+  }
+  return <button type="button" onClick={send}>Say hello {text.value}</button>
+}
+```
 
 ## Export the wire contract
 

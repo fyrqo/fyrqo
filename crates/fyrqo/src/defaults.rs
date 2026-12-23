@@ -108,7 +108,7 @@ pub const CSP_DIRECTIVES: &[&str] = &[
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: blob:",
     "font-src 'self' data:",
     "connect-src 'self'",
     "object-src 'none'",
@@ -245,6 +245,8 @@ pub const IMAGE_QUALITY_LOADER: u64 = 75;
 pub const IMAGE_QUALITY_WEBP: u64 = 75;
 pub const IMAGE_SIZES_AUTO: bool = true;
 pub const IMAGE_WIDTHS: &[u64] = &[640, 960, 1280, 1920, 2560];
+pub const IMAGE_WORKER_BYTES: u64 = 100_000_000;
+pub const IMAGE_WORKER_PIXEL_BYTES: u64 = 55;
 pub const INDEX_FILE: &str = "index.html";
 pub const INIT_RETRY_MAX: u64 = 30_000;
 pub const INLINE_CSS_LIMIT: u64 = 14_000;

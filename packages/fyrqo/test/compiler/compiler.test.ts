@@ -304,6 +304,19 @@ test('custom events retain their exact names and stay off the server', () => {
   expect(ssr(src).code).not.toContain('on:item-Select')
 })
 
+test('only a custom element has properties for its data', () => {
+  const page = '(p) => <><x-chart labels={p.labels} row-label={`${p.n}`}/><i title={p.t}/></>'
+  const server = ssr(`export default ${page}`).code
+  expect(server).toContain('_$ssrAttr("labels", p.labels, true)')
+  expect(server).toContain('_$ssrAttr("title", p.t)')
+  const browser = (attributes: string) =>
+    dom(`export function A(p) { 'use island'; return <x-chart ${attributes}/> }`).code
+  expect(browser('page-sizes={p.sizes}')).toContain('this["pageSizes"] = v')
+  // Text goes to an attribute, whatever the name.
+  for (const text of ['page-sizes={`${p.n}`}', 'aria-label={p.a}', 'data-x={p.x}', 'rows={p.rows}'])
+    expect(browser(text)).not.toContain('defineProperty')
+})
+
 test('automatic islands include store helpers and typed and anonymous defaults', () => {
   expect(
     ssr(`import {resource as data, persisted, reactive, searchParam, linked} from 'fyrqo/store'
@@ -315,7 +328,48 @@ test('automatic islands include store helpers and typed and anonymous defaults',
     export default ()=> <button onClick={()=>0}/>
     `).islands,
   ).toEqual(['Weather', 'List', 'Panel', 'Search', 'Box', 'DefaultIsland'])
-  expect(() => ssr('const Widgets={Save:()=> <button onClick={go}/>}')).toThrow('named top-level')
+})
+test('a constant with JSX is data, and what shows it needs the browser', () => {
+  const cell = 'cell: (row, remove) => <button onClick={() => remove(row.id)}>Remove</button>'
+  for (const constant of [
+    `const COLUMNS = [{ ${cell} }]`,
+    `export const COLUMNS = { Name: { ${cell} } }`,
+    `const COLUMNS = defineColumns((column) => [column({ ${cell} })])`,
+    `const COLUMNS = NAMES.map((name) => ({ name, ${cell} }))`,
+    'const COLUMNS = <button onClick={go}>Go</button>',
+  ])
+    expect([
+      constant,
+      ssr(`${constant}
+        export function Table(p) { return <table>{show(COLUMNS, p.rows)}</table> }
+        export function Title() { return <h1>Rows</h1> }`).islands,
+    ]).toEqual([constant, ['Table']])
+  expect(
+    ssr(`'use island'
+      const Icon = <svg />
+      const STEPS = [{ title: 'One', body: <p>First</p> }]
+      const Rows = STEPS.map((step) => <li>{step.title}</li>)
+      export function Tabs() { return <div>{Icon}{Rows}{STEPS[0].body}</div> }`).islands,
+  ).toEqual(['Tabs'])
+})
+test('a component that only a call or an object makes is refused by its name', () => {
+  const button = '() => <button onClick={go}/>'
+  for (const [code, name] of [
+    [`const Widgets = {\n Save: ${button} }`, '2: Widgets.Save'],
+    [`const Save = memo(${button})`, '1: Save'],
+    [`const Save = styled('x', memo(${button}))`, '1: Save'],
+    [`const Save = small ? ${button} : () => <b />`, '1: Save'],
+    [`const FAQ = memo(${button})\nconst Page = () => <FAQ />`, '1: FAQ'],
+    [
+      `const menu = 1\nconst UI = { item: ${button} }\nconst Page = () => <UI.item />`,
+      '2: UI.item',
+    ],
+    [`export default memo(${button})`, '1: The default export'],
+  ] as const)
+    expect(() => ssr(code)).toThrow(
+      `x.tsx:${name} needs the browser, but it is not a function of its own. Declare interactive components as named top-level functions`,
+    )
+  expect(ssr('const Save = memo(() => <b />)').islands).toEqual([])
 })
 test('invalid nesting and async props identify the source line before compilation', () => {
   for (const compile of [dom, ssr]) {

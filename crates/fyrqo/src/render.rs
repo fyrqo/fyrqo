@@ -229,9 +229,16 @@ impl Render {
         Self { selection, ..self.clone() }
     }
 
+    /// An attribute of a custom element (`ssrAttr` with `own`). In an island the browser gives it its data. Elsewhere
+    /// only the HTML reaches the element, which reads the data from JSON.
+    pub fn attr(&self, name: &str, value: &Value) -> String {
+        crate::html::attribute(name, value, self.island_depth == 0)
+    }
+
     /// Intrinsic elements with merged props, special text or form controls.
     pub fn element(&self, name: &str, attrs: &Value, children: Option<String>, void: bool) -> String {
-        let mut start = format!("<{name}{}", crate::html::element_attrs(attrs, name, self.selection.is_some()));
+        let data = name.contains('-') && self.island_depth == 0;
+        let mut start = format!("<{name}{}", crate::html::element_attrs(attrs, name, self.selection.is_some(), data));
         if void {
             start.push('>');
             return start;

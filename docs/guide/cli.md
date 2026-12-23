@@ -80,6 +80,18 @@ Use `--usage` with `inherit`, `full` or a percentage such as `95%`. Use `--cpu`,
 `--build-jobs` for explicit allocations and pool sizes. See [resource controls](/docs/blue-green#resource-controls)
 for scope, units, platform enforcement and storage limits. Inspection commands accept `--json`.
 
+## What a build leaves in dist
+
+`fyrqo build` makes the whole output in a folder beside `dist` (or `outDir`), and puts it in its place when everything
+has succeeded: the checks, the budgets, the Rust compile, prerendering and the adapter. A build that fails or that you
+stop leaves the last good one as it was, so a server that runs from it goes on, and can be started again.
+
+- A successful build replaces everything in the folder. Keep no files of your own there.
+- Where the folder itself can't be replaced, such as a Docker volume mounted at `dist`, the build writes its new files
+  into it first and removes the old ones last.
+- When `dist` is a link to another folder, that folder gets the build and the link stays.
+- The build needs room for both versions while it runs. What a killed build leaves (`.dist.fyrqo-…`) is removed by the
+  next one.
 
 ## Build reports
 
@@ -224,7 +236,7 @@ at the project root.
 | --- | --- |
 | `api` | A sample GET endpoint at `/api/hello`, using the configured API directory and type choices when present |
 | `contracts` | Enable shared contract generation, with a status contract, handler and test. Existing endpoints stay unchanged |
-| `service <name>` | A new entry and status endpoint under `services/<name>`. On first use, keep the current app as the first service, normally `main` |
+| `service <name>` | A new entry and status endpoint under `services/<name>`. On first use, keep the current app as the first service, normally `main`. From then on it [builds into `dist/main/`](/docs/services#fyrqo-build-and-fyrqo-start), so change the command that starts it |
 | `i18n` | English source messages and a Spanish example catalog |
 | `pwa` | Enable the PWA build, with `public/favicon.svg` as its icon when the app has that file and no `icon` yet |
 | `api-docs` | Enable the OpenAPI document and API reference. Check who should have access before deployment |
@@ -297,16 +309,17 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
   props did not change keeps its state, and stores keep their values. A changed island binds the
   new code with compatible local signal values.
 - **Only CSS:** the stylesheets are swapped; nothing else in the page is touched.
+- **The code of a store**, in a module with `defineStore` or one that such a module imports, reloads the open pages that hold a store: they would go on with its old functions and fields.
 - **Configuration changes** reload the page. Dev follows `fyrqo.config.ts`, the selected service’s start file and their statically resolved local imports, including nested settings and JSON files. It switches to new source and public folders and releases the old watchers. A broken config leaves the last good build running. Restart after changing installed packages or computed dynamic imports.
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
 
 For example, editing the button label or click handler in a component with
 `const count = signal(0)` keeps the current count. Changing the initializer to `signal(5)`
 or renaming the binding starts a new signal. This applies to direct declarations inside
-the island function, including an imported alias for `signal`. Values are copied into fresh
-signals before the replacement binds its effects. Keep that state to primitives, arrays and
-plain, cloneable data. Functions, DOM handles, class instances and signals created inside
-loops or callbacks start fresh. A different component, changed props, a different number
+the island function, including an imported alias for `signal`. The fresh signals get the same
+values, not copies, before the replacement binds its effects: an object that two signals share is still one object.
+Keep that state to primitives, arrays and plain data. A value that is a class instance itself starts fresh, and so do
+functions, DOM handles, whatever holds one of them, and signals created inside loops or callbacks. A different component, changed props, a different number
 of otherwise identical instances or a full reload resets local state. Identical repeated
 instances match by document order. CSS edits never perform a state transfer.
 
@@ -365,6 +378,23 @@ Local preview binds `127.0.0.1`. Use the URL printed after binding. A deployment
 Rebuild older Rust binaries to get preview retries. [Named services](/docs/services) can each have a port.
 
 Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
+
+## Other host names in dev
+
+The dev server answers requests for `localhost`, names below it (`shop.localhost`), IP addresses and the names your
+config already has: the `hosts` of a [service](/docs/services), the domains of [`i18n`](/docs/i18n) and the site's own.
+It refuses every other name with a `403` that names it. This keeps other websites away from the server on your machine,
+which knows your sources. Live updates and the error overlay are only for pages of these names, too.
+
+Behind a tunnel, a proxy or a name in your hosts file, add the name. A dot in front takes every name below it:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  dev: { hosts: ['shop.test', '.ngrok-free.app'] },
+})
+```
+
+For one run, use `bunx fyrqo dev --allow-host shop.test`. Several names are separated by commas.
 
 ## create-fyrqo
 

@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { adapters, argumentsOf, flag, kinds, layouts, parseArgs } from './options.ts'
 import { askMissing } from './questions.ts'
 import { preset } from './templates.ts'
-import { EXTRAS, FYRQO_VERSION, SCHEMAS, TYPE_SOURCES } from './versions.ts'
+import { BUN_VERSIONS, EXTRAS, FYRQO_VERSION, SCHEMAS, TYPE_SOURCES } from './versions.ts'
 
 export { type Options, parseArgs } from './options.ts'
 export { type Ask, askMissing } from './questions.ts'
@@ -114,6 +114,11 @@ if (import.meta.main) {
   [--adapter ${adapters.join('|')}] [--backend ts|rust] [--include paths] [--exclude paths]
   [--with ${EXTRAS.join(',')}] [--preset file.json] [--template folder|https-url]
   [--dry-run] [--yes] [--no-install] [--no-git]`,
+      )
+    // An older one would create the app, and then run none of its commands.
+    else if (!Bun.semver.satisfies(Bun.version, BUN_VERSIONS))
+      throw new Error(
+        `Fyrqo needs Bun ${BUN_VERSIONS.replace('>=', '')} or newer, this is ${Bun.version}: run \`bun upgrade\``,
       )
     else await setup(args)
   } catch (error) {

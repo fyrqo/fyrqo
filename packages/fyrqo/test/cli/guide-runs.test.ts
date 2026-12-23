@@ -127,6 +127,10 @@ describe('openapi.md, webhooks', () => {
     const { serverEntry } = await buildApp(root)
     const app: { handler: (request: Request, platform: unknown) => Promise<Response> } =
       await import(serverEntry)
+    // A built server is started in the app's folder: its database is there.
+    const from = process.cwd()
+    process.chdir(root)
+    undo.push(() => process.chdir(from))
     return {
       take: (delivery: Request) => app.handler(delivery, { env: { WEBHOOK_SECRET: secret } }),
       paid: () => db.query('SELECT paid FROM orders').values(),

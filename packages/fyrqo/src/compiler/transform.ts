@@ -8,7 +8,16 @@ import type {
 } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
 import { booleanText, delegated } from '#config/text'
-import { type AnyNode, isNode, jsxAttrName, jsxName, type Spanned, unwrapTs } from './ast.ts'
+import {
+  type AnyNode,
+  isNode,
+  isScalar,
+  jsxAttrName,
+  jsxName,
+  literalValue,
+  type Spanned,
+  unwrapTs,
+} from './ast.ts'
 import { type ChildPart, isComponentName, meaningfulChildren } from './children.ts'
 import type { CodeFiles } from './code-files.ts'
 import { devSignals } from './dev-signals.ts'
@@ -42,8 +51,10 @@ export type CompileMode = 'dom' | 'ssr'
 export interface CompileOptions {
   /** `dom` emits client code (templates + bindings, which also hydrate); `ssr` emits string rendering. */
   mode: CompileMode
-  /** Only the live dev server instruments local signals and preserves source lines for Bun's maps. */
+  /** Only the live dev server instruments local signals. It keeps the lines, too. */
   live?: boolean
+  /** Leave every statement on its line of the source, for a source map by lines. */
+  keepLines?: boolean
   /** Stable module id used for island lookup, usually the path relative to the project root. */
   id?: string
   /** Module the dom-mode helpers are imported from. */
@@ -130,20 +141,6 @@ function isDynamic(node: Spanned): boolean {
     return undefined
   })
   return dynamic
-}
-
-function literalValue(expr: AnyNode): { value: string | number | boolean | null } | undefined {
-  const e = unwrapTs(expr)
-  if (e.type === 'Literal') {
-    const v = e.value
-    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || v === null)
-      return { value: v }
-  }
-  if (e.type === 'TemplateLiteral' && (e.expressions as unknown[]).length === 0) {
-    const quasi = (e.quasis as { value: { cooked: string | null } }[])[0]
-    if (quasi?.value.cooked != null) return { value: quasi.value.cooked }
-  }
-  return undefined
 }
 
 /** Only generated literals pass through here. Keep the HTML script parser out of data and
@@ -446,7 +443,16 @@ class Transformer {
       return ''
     }
     if (name === 'style') ops.push(`${this.helper('style')}(${el()}, ${arg})`)
-    else ops.push(`${this.helper('attr')}(${el()}, ${jsLiteral(name)}, ${arg})`)
+    else {
+      // `attr` gives an array or an object to a custom element as the property of that name, which has no dash.
+      if (tag.includes('-') && /^(?!aria-|data-).+-/.test(name) && !isScalar(expr)) {
+        const key = jsLiteral(name.replace(/-+(.)/g, (_, c: string) => c.toUpperCase()))
+        ops.push(
+          `Object.defineProperty(${el()}, ${jsLiteral(name)}, { configurable: true, set(v) { this[${key}] = v } })`,
+        )
+      }
+      ops.push(`${this.helper('attr')}(${el()}, ${jsLiteral(name)}, ${arg})`)
+    }
     return boundAttr(name, tag)
   }
 
@@ -539,7 +545,8 @@ class Transformer {
             push(` ${name}="${escapeAttr(String(lit.value))}"`)
           continue
         }
-        value(`${this.helper('ssrAttr')}(${jsLiteral(name)}, ${this.code(expr)})`)
+        const own = tag.includes('-') ? ', true' : ''
+        value(`${this.helper('ssrAttr')}(${jsLiteral(name)}, ${this.code(expr)}${own})`)
       }
       push('>')
       if (VOID_ELEMENTS.has(tag)) return
@@ -643,6 +650,7 @@ function clientOnly(program: Program): boolean {
 export function compile(input: string, filename: string, options: CompileOptions): CompileResult {
   let source = input
   let program = parse(filename, source)
+  const keepLines = !!(options.live || options.keepLines)
   const idIssues = options.routeFile
     ? routeIdIssues(source, filename, program, options.routeFile)
     : []
@@ -657,7 +665,11 @@ export function compile(input: string, filename: string, options: CompileOptions
     }
   }
   if (route && options.mode === 'dom') {
-    const stripped = browserPart(source, program, filename, { ...options, page })
+    const stripped = browserPart(source, program, filename, {
+      ...options,
+      page,
+      live: keepLines,
+    })
     if (stripped !== source) {
       source = stripped
       program = parse(filename, source)
@@ -712,7 +724,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   for (const root of roots) {
     validateJsx(root, filename, source)
     let jsx = t.jsx(root)
-    if (options.live) {
+    if (keepLines) {
       const lines = source.slice(root.start, root.end).split('\n').length - jsx.split('\n').length
       if (lines > 0) jsx += '\n'.repeat(lines)
     }
@@ -725,7 +737,7 @@ export function compile(input: string, filename: string, options: CompileOptions
       if (island.kind === 'declaration') {
         s.appendRight(
           island.end,
-          `${options.live ? ' ' : '\n'}${island.name} = ${t.helper('island')}(${id}, ${jsLiteral(island.name)}, ${island.name});`,
+          `${keepLines ? ' ' : '\n'}${island.name} = ${t.helper('island')}(${id}, ${jsLiteral(island.name)}, ${island.name});`,
         )
       } else {
         s.prependRight(island.initStart, `${t.helper('island')}(${id}, ${jsLiteral(island.name)}, `)
@@ -750,7 +762,8 @@ export function compile(input: string, filename: string, options: CompileOptions
   }
 
   if (t.hoisted.size > 0) templateHelpers(t, program, islands.length > 0)
-  const prelude = importsFor(t, options)
+  const imports = importsFor(t, options)
+  const prelude = keepLines ? imports.replaceAll('\n', ' ') : imports
   if (prelude) s.prepend(prelude)
   return { code: s.toString(), islands: islands.map((i) => i.name), ...extra }
 }
@@ -780,7 +793,7 @@ function importsFor(t: Transformer, options: CompileOptions): string {
     prelude += `const _tmpl$${i} = _$template(${jsLiteral(html)});\n`
   for (const name of ['compare', 'fields']) if (t.helpers.has(name)) prelude += `_$${name}();\n`
   if (t.delegated.size > 0) prelude += `_$delegate(${jsLiteral([...t.delegated].sort())});\n`
-  return options.live ? prelude.replaceAll('\n', ' ') : prelude
+  return prelude
 }
 
 export type { Expression }

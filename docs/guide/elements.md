@@ -67,6 +67,53 @@ arrival. Definitions still wait until a matching tag exists. The observer covers
 and disconnects when the route is removed or every tag is handled. An import failure dispatches
 `fyrqo:element-error` on the element with the exception in `detail`. Keep the fallback usable.
 
+## Attributes, data and functions
+
+What you write on a tag reaches the element in one of these ways:
+
+| Value | In an [island](/docs/islands) | Anywhere else on a page |
+| --- | --- | --- |
+| Text, a number, `true` | The attribute | The attribute |
+| `false`, `null`, `undefined` | No attribute | No attribute |
+| An array or an object | The property: `rows={rows}` sets `rows`, `page-sizes={[10, 20]}` sets `pageSizes` | The attribute, as JSON text |
+| `on:change={…}` and other handlers | An event listener | Nothing: a handler makes its component an island |
+
+Elements built with Lit read JSON from an attribute whose property is an array or an object, so a chart or a table
+gets its data on a page without an island:
+
+```tsx title="src/routes/sales/+page.tsx"
+import type { PageProps } from 'fyrqo'
+
+export const loader = () => ({ months: ['May', 'June'], totals: [12, 19] })
+
+export default function Sales({ data }: PageProps<'/sales'>) {
+  return <shop-chart labels={data.months} values={data.totals} />
+}
+```
+
+The data is then in the HTML, where every visitor can read it. Pass the fields that the element shows.
+
+A function on a tag is read as a value that changes, as on every element: `total={() => total.value}`. To give the
+element a function, or a property that no attribute can set, such as `false` where the element's own default is `true`,
+use `ref` in an island:
+
+```tsx title="src/components/Orders.tsx"
+'use island'
+
+export function Orders() {
+  return (
+    <shop-table
+      ref={(el) =>
+        Object.assign(el, {
+          loader: (page: number) => fetch(`/api/orders?page=${page}`).then((r) => r.json()),
+          columnMenu: false,
+        })
+      }
+    />
+  )
+}
+```
+
 ## Trusted Types policies of a library
 
 A library can write the HTML of its elements through a [Trusted Types](/docs/security) policy of its own.

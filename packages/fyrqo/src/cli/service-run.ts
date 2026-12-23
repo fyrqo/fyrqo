@@ -21,10 +21,16 @@ import { dataForTypes } from './native-data.ts'
 import { writePluginTypes } from './plugins.ts'
 import { writeRustTypes } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
-import { ownerOf, resolveService, type ServiceOwnership, within } from './services.ts'
+import {
+  ownerOf,
+  type ResolvedService,
+  resolveService,
+  type ServiceOwnership,
+  within,
+} from './services.ts'
 
 // Full builds already know all custom folders. Keep these boundaries for the lifetime of that resolution.
-const boundaries = new WeakMap<ResolvedConfig, ServiceOwnership[]>()
+const boundaries = new WeakMap<ResolvedService, ServiceOwnership[]>()
 
 /** The app's config and each service's, in the order of `services` (or of `names`). */
 export async function loadServices(
@@ -40,7 +46,7 @@ export async function loadServices(
   for (const name of wanted) services.push(await loadConfig(root, stage, overrides, name))
   if (services.length) {
     const owners = ownership(app, services)
-    for (const s of services) boundaries.set(s, owners)
+    for (const { service } of services) if (service) boundaries.set(service, owners)
   }
   return { app, services }
 }
@@ -221,7 +227,8 @@ export function ownership(
 
 /** Unselected siblings contribute their declared entry paths without running application code. */
 export async function serviceOwners(config: ResolvedConfig): Promise<ServiceOwnership[]> {
-  return boundaries.get(config) ?? ownership(await loadConfig(config.root, config.stage), [config])
+  const known = config.service && boundaries.get(config.service)
+  return known ?? ownership(await loadConfig(config.root, config.stage), [config])
 }
 
 /**

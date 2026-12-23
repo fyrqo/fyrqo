@@ -434,7 +434,9 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           merged = { config: added.config, notes: [...merged.notes, ...added.notes] }
         }
       }
-      const config = app ? rebasePaths(merged.config, dirname(app.file), out) : merged.config
+      // Both are read after the build, when it is in its place.
+      const final = ctx.finalPath ?? ((path) => path)
+      const config = app ? rebasePaths(merged.config, dirname(app.file), final(out)) : merged.config
       mkdirSync(out, { recursive: true })
       writeFileSync(generated, `${JSON.stringify(config, null, 2)}\n`)
       // Wrangler only follows the redirect next to the app's own config file. Services would share it: they are deployed
@@ -447,7 +449,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         hostRoot(ctx, machine, relative(ctx.root, redirect)) === ctx.root
       if (redirected) {
         mkdirSync(dirname(redirect), { recursive: true })
-        writeFileSync(redirect, deployRedirect(from, generated))
+        writeFileSync(redirect, deployRedirect(from, final(generated)))
       } else rmSync(redirect, { force: true })
 
       const shown = relative(ctx.root, out) || out

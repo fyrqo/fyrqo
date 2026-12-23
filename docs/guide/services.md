@@ -44,6 +44,10 @@ An inline app inherits the root source directory. Its catalogs default to a subd
 named for the app under the shared catalog directory. Set `i18n.dir` on an app to choose
 a path explicitly. Use `fyrqo i18n status --service web` to inspect just that app.
 
+Services with a start file of their own share the catalogs of the root, unless one sets `i18n.dir`. In a shared catalog
+each service only adds its texts: a build of one cannot know whether another still uses a text, so none is marked as
+obsolete. `fyrqo i18n prune` and the marks work for a service with a folder of its own.
+
 ## Public assets
 
 Use `publicAssets` when apps share a public directory. Route filters select pages and
@@ -61,6 +65,10 @@ export default defineConfig({
 ```
 
 Use Bun globs relative to `publicDir` with forward slashes. A leading slash is optional.
+A pattern that ends in a name means that file, or everything in the folder of that name:
+`internal`, `internal/` and `internal/**` leave out the same files. `*.svg` and `shared/*` select
+files at that level alone. The build warns about an `include` pattern that matches no file, and
+about a name in `exclude` that is not there.
 Omitting `include` selects every file. An empty list selects none. An exclusion wins over
 a matching inclusion. A service replaces each list it supplies and inherits the others.
 Use `inherit: { publicAssets: false }` to start that service without the root filters.
@@ -223,13 +231,16 @@ By default they share the dev port, one prefix each:
 
 - **By prefix**: `/billing/invoices/1` is billing's `/invoices/1`. The prefix is gone from the request it sees; `X-Forwarded-Prefix: /billing` says it was there. Stripping the prefix preserves the host, query parameters and any repeated slashes in the remaining path.
 - **By `Host`**: a service with `hosts: ['billing.localhost']` answers every path of a request for that host (`*.localhost` resolves to your machine), with no prefix.
-- **The first service** answers what no prefix or host claims, so its pages and assets work at `/`. Another service's pages are best opened by host or on their own port: their links and assets are absolute paths, without the prefix.
+- **A service whose own route list has the prefix**, such as `admin` with `routes: { include: ['/admin'] }`, gets the path unchanged. Its addresses are those of production.
+- **The first service** answers what no prefix or host claims, so its pages work at `/`. The pages of any other service have their scripts, styles and live updates under a prefix too, but their links are absolute paths without it: open such a service by host or on its own port.
 
 `dev: { servicePorts: true }` gives each its own port instead: its `port`, or the dev port for the first one and the next ports for the others.
 
 ## `fyrqo build` and `fyrqo start`
 
 `fyrqo build --all` writes each service into `dist/<name>/`, a build of its own: its server, client files, its adapter's output and a `service.json` naming its runtime. `fyrqo build billing search` builds those. A build is the one-app build: budgets, checks, the Rust compile with `runtime: 'rust'`, the adapter.
+
+An app that gets `services` builds into another folder than before: what was `dist/index.js` is `dist/main/index.js`. Change the command that starts it, or use `fyrqo start main`. Once each service has a build, the files of the earlier one are removed from `dist`, so that nothing starts the old version by mistake.
 
 `fyrqo start billing` runs a built service, on the TypeScript server or its Rust binary, with the port, host and TLS of its config entry. `fyrqo start` runs every built service, a process each, so one that stops leaves the others running. `fyrqo routes billing` lists one service's routes.
 

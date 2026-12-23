@@ -198,7 +198,7 @@ describe('loadConfig', () => {
       `export default { data: { kvs: { cache: { driver: 'sqlite', path: 'cache.db' } }, dbs: { a: { driver: 'sqlite', path: ':memory:' } } } }`,
     )
     const data = (await loadConfig(ok)).app.data
-    expect(data?.kvs?.cache).toEqual({ driver: 'sqlite', path: join(ok, 'cache.db') })
+    expect(data?.kvs?.cache).toEqual({ driver: 'sqlite', path: 'cache.db' })
     expect(data?.dbs?.a).toEqual({ driver: 'sqlite', path: ':memory:' })
   })
   test('an outDir the build would empty with the project in it is refused', async () => {

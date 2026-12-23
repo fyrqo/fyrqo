@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { type Kept, physicalPath, within } from '#adapters/utils/paths'
 import { SQLITE_PATH } from '#config/defaults'
 import { crateDirs } from './app-crates.ts'
@@ -36,7 +36,7 @@ function inputs(config: InputDirs): Kept[] {
   const data = config.app.data
   const stores = [data?.kv, data?.db, data?.files].flatMap((store) =>
     store && 'path' in store && typeof store.path === 'string' && store.path !== SQLITE_PATH
-      ? [named('the data in', store.path)]
+      ? [named('the data in', resolve(root, store.path))]
       : [],
   )
   return [
@@ -53,7 +53,7 @@ function inputs(config: InputDirs): Kept[] {
 }
 
 /**
- * The build empties `outDir` before writing it: refuses one that would take the project with it (the root, a
+ * The build replaces everything in `outDir`: refuses one that would take the project with it (the root, a
  * folder above it), the app's sources, public files or anything else the build reads. Every path is compared by
  * where it really is, so a symlink on the way (a linked parent folder, linked sources) changes nothing.
  * `given` is for the build itself, whose folder may be a caller's or a dev session's rather than the config
@@ -67,7 +67,7 @@ export function checkOutDir(config: InputDirs, outDir: string, given = false): v
   const fail = (why: string): never => {
     const really = real === outDir ? '' : ` (it is really ${real})`
     throw new Error(
-      `[fyrqo] outDir "${shown}" ${why}: the build deletes it first${really}. Use a folder of its own, like "dist".`,
+      `[fyrqo] outDir "${shown}" ${why}: the build replaces all of it${really}. Use a folder of its own, like "dist".`,
     )
   }
   if (within(real, physicalPath(root))) fail('is the project folder or contains it')

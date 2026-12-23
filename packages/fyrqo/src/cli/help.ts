@@ -57,6 +57,7 @@ Options:
   --include <paths>    Serve only the routes under these comma-separated paths (env FYRQO_ROUTES_INCLUDE)
   --exclude <paths>    Leave out the routes under these paths (env FYRQO_ROUTES_EXCLUDE)
   --host <address>     Bind dev or preview to a specific interface (default: loopback)
+  --allow-host <names> dev: also answer for these comma-separated host names (config \`dev.hosts\`)
   --port <n>           Port (default: config \`port\`; preview uses the next one; the next free port if taken)
   --strict-port        Fail instead of moving to the next free port
   --root <dir>         Project root (default: current directory)

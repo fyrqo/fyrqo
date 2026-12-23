@@ -69,8 +69,13 @@ export type Runtime = 'ts' | 'rust'
 /** What a deployment adapter receives after `fyrqo build`. */
 export interface AdapterContext {
   root: string
-  /** `dist` by default. */
+  /** The folder the build is made in. It takes the place of the config's `outDir` (`dist`) when all has succeeded. */
   outDir: string
+  /**
+   * Where a file of `outDir` is after the build. For a path that is written down: in a config file of the host, in a
+   * script. In what `log` is given and in errors it is done already.
+   */
+  finalPath?: (path: string) => string
   /** Static assets to serve as-is: `public/` plus the hashed bundles under `assetsPrefix` (`/_fyrqo/*`). */
   clientDir: string
   /** The app's sources (`srcDir`), for adapters that read files there (Cloudflare's `src/worker.ts`). */
@@ -490,9 +495,14 @@ export interface FyrqoConfig {
    * or folder). Types and shared code are fine. `'warn'` (default), `'error'` fails the build, `'off'` never checks.
    */
   isolation?: Isolation
-  /** `fyrqo dev` with `services`. */
+  /** `fyrqo dev`. */
   dev?: {
-    /** Each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */
+    /**
+     * Host names that the dev server answers for, besides `localhost`, `*.localhost`, addresses, the `hosts` of a
+     * service, the domains of `i18n` and its `site`: `['app.test']` behind a proxy, `['.example.com']` with subdomains.
+     */
+    hosts?: string[]
+    /** With `services`: each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */
     servicePorts?: boolean
   }
 }
@@ -674,6 +684,8 @@ export interface ResolvedI18n {
   fuzzyMatch: number
   /** Absolute. */
   dir: string
+  /** Several services keep their translations in `dir`: what one of them does not use belongs to another. */
+  shared?: boolean
   format: 'po' | 'json'
   attributes: string[]
   manifests: string[]
@@ -946,7 +958,7 @@ export interface ResolvedConfig {
   services: Record<string, ServiceConfig>
   defaultService?: string
   isolation: Isolation
-  dev: { servicePorts: boolean }
+  dev: { servicePorts: boolean; hosts: readonly string[] }
   /** Set when this config is one service's (`loadConfig(root, stage, overrides, name)`). */
   service?: ResolvedService
 }
@@ -955,6 +967,8 @@ export interface ResolvedConfig {
 export interface ConfigOverrides {
   resources?: Resources
   runtime?: string | undefined
+  /** `--allow-host`: names besides `dev.hosts`. */
+  hosts?: string[] | undefined
 }
 
 /**
@@ -1344,6 +1358,7 @@ export function resolveImages(
     remote: i.remote ?? [],
     public: i.public ?? [],
     jobs: i.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
+    jobsFit: i.jobs === undefined,
     maxPixels: i.maxPixels ?? d.IMAGE_MAX_PIXELS,
     maxAgeDays: i.cache?.maxAgeDays ?? d.IMAGE_CACHE_MAX_AGE_DAYS,
     cacheDir: join(workDir, 'cache', 'images'),
@@ -1504,10 +1519,10 @@ export async function loadConfig(
       overrides.trace,
     )
     appChecks(own, `services.${service}`)
-    return {
-      ...(await resolveConfig(root, stage, overrides, own, written, service)),
-      service: resolved,
-    }
+    const config = await resolveConfig(root, stage, overrides, own, written, service)
+    if (config.i18n && names.length > 1)
+      config.i18n.shared = config.i18n.dir === resolve(root, written.i18n?.dir ?? d.I18N_DIR)
+    return { ...config, service: resolved }
   } catch (cause) {
     throw new Error(
       `[fyrqo] Service ${service} (${resolved.entry ?? CONFIG_FILE}): ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -1605,6 +1620,14 @@ function serviceResources(
   }
 }
 
+const resolveDev = (
+  dev: FyrqoConfig['dev'],
+  overrides: ConfigOverrides,
+): ResolvedConfig['dev'] => ({
+  servicePorts: dev?.servicePorts ?? d.DEV_SERVICE_PORTS,
+  hosts: [...(dev?.hosts ?? []), ...(overrides.hosts ?? [])],
+})
+
 /** `config` with every default filled in; `written` is the config file as written (its `services`). */
 async function resolveConfig(
   root: string,
@@ -1637,7 +1660,7 @@ async function resolveConfig(
   const { app, beforePaint, beforePaintMaxBytes } = resolveApp(config)
   const api = await resolveApi(root, config.api, stage)
   noteReferencePages(api, config.api ?? {}, Object.keys(written.services ?? {}))
-  const { data, rustDrivers } = resolveData(root, config.data)
+  const { data, rustDrivers } = resolveData(config.data)
   const resolved: ResolvedConfig = {
     root,
     stage,
@@ -1720,7 +1743,7 @@ async function resolveConfig(
     services: written.services ?? {},
     ...(written.defaultService ? { defaultService: written.defaultService } : {}),
     isolation: written.isolation ?? d.SERVICE_ISOLATION,
-    dev: { servicePorts: written.dev?.servicePorts ?? d.DEV_SERVICE_PORTS },
+    dev: resolveDev(written.dev, overrides),
   }
   checkOutDir(resolved, resolved.outDir)
   return resolved

@@ -1,4 +1,5 @@
 /** Rust-first endpoints use the same route contract, compiler and dispatch as +server.ts. */
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { within, writeIfChanged } from '#config/fs'
 import type { ResolvedConfig } from './config.ts'
@@ -152,19 +153,20 @@ export function rustApiFiles(
   }
   if (warn) for (const message of warnings()) warn(message)
   const modules = new Map<string, string>()
+  const generated = join(config.workDir, 'rust-api')
+  const old = new Set(existsSync(generated) ? readdirSync(generated) : [])
   for (const [folder, handlers] of groups) {
     const code = `import { route, s } from 'fyrqo/openapi'
 import { json } from 'fyrqo/server'
 ${[...handlers.values()].join('\n')}
 `
-    const file = join(
-      config.workDir,
-      'rust-api',
-      Bun.hash(`${config.backend.crate}:${folder}`).toString(36),
-      '+server.ts',
-    )
+    const name = Bun.hash(`${config.backend.crate}:${folder}`).toString(36)
+    const file = join(generated, name, '+server.ts')
     writeIfChanged(file, code)
     modules.set(folder, file)
+    old.delete(name)
   }
+  // Those of paths that the crate has no longer.
+  for (const name of old) rmSync(join(generated, name), { recursive: true, force: true })
   return modules
 }

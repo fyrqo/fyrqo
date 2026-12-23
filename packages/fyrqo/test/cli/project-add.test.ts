@@ -90,8 +90,16 @@ test('`add pwa` sets the icon of the starter too, also in an app that has `pwa` 
 test('follow the authored folders through the first and subsequent service additions', async () => {
   const initial = `export default {srcDir:'app',routesDir:'pages',hooksFile:'middleware',channelsDir:'live',jobs:{dir:'queue'},create:{apiDir:'v2',schema:'zod',types:'contracts',contractsDir:'shared'}}`
   const { root, read, add } = app(initial)
+  const log = spyOn(console, 'log').mockImplementation(() => {})
   await add('service', 'files-api')
+  // The app is built into another folder from now on: said once, by the command that changes it.
+  const moved =
+    'It builds into dist/main instead of dist: start it from there, or with fyrqo start main'
+  expect(log.mock.calls.join('\n')).toContain(moved)
+  log.mockClear()
   await add('service', 'billing')
+  expect(log.mock.calls.join('\n')).not.toContain('instead of dist')
+  log.mockRestore()
   expect(Object.keys((await loadConfig(root, 'dev')).services)).toEqual([
     'main',
     'files-api',
@@ -242,6 +250,22 @@ test('switching an unmodified starter to a generated theme keeps token rules wit
     await add('prismora')
     expect(read('src/app.css')).toBe(css)
   }
+})
+
+test('the stylesheet of an older starter, with no layer, gets the tokens too', async () => {
+  const parts = await starterParts()
+  const older = parts
+    .appStyles(false)
+    .replace(/^\/\*.*\n/m, '')
+    .replace(/@layer base \{\n([\s\S]*?)\n\}/g, (_, rules: string) => rules.replace(/^ {2}/gm, ''))
+  expect(older).not.toContain('@layer')
+  const { read, add } = app('export default {}', { 'src/app.css': older })
+  await add('prismora')
+  expect(read('src/app.css')).toBe(parts.appStyles(true))
+  const own = older.replace('42rem', '60rem')
+  const authored = app('export default {}', { 'src/app.css': own })
+  await authored.add('prismora')
+  expect(authored.read('src/app.css')).toBe('@import "@prismora/elements/css/theme.css";\n' + own)
 })
 
 test('only real theme imports count, including ordered layers and quoted URLs', async () => {

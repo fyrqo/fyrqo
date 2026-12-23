@@ -99,8 +99,12 @@ export function raw(value: unknown): string {
   return v == null ? '' : String(v)
 }
 
-/** Renders one attribute, including its leading space, or nothing. */
-export function ssrAttr(name: string, value: unknown): string {
+/** An array or an object with fields of its own, not a date, an address or a file. */
+const isData = (v: object): boolean =>
+  Array.isArray(v) || [Object.prototype, null].includes(Object.getPrototypeOf(v))
+
+/** Renders one attribute, including its leading space, or nothing. `own`: it belongs to a custom element. */
+export function ssrAttr(name: string, value: unknown, own = false): string {
   let v = read(value)
   if (v && typeof v === 'object' && around.has(v)) v = v.valueOf()
   if (name === 'className') name = 'class'
@@ -121,8 +125,17 @@ export function ssrAttr(name: string, value: unknown): string {
   if (typeof v === 'boolean' && booleanText(name)) v = String(v)
   if (v == null || v === false) return ''
   if (v === true) return ` ${name}`
-  // An object for any other attribute is a custom element's property, set in the browser: no attribute for it.
-  if (typeof v === 'object') return ''
+  if (typeof v === 'object') {
+    // Data for a custom element. In an island the browser sets the property. Elsewhere only the HTML reaches the
+    // element, which reads the property from JSON, as those built with Lit do.
+    if (!own || islandDepth > 0 || !isData(v)) return ''
+    try {
+      v = JSON.stringify(v)
+    } catch {
+      // JSON has no text for a `bigint`, or for an object that holds itself.
+      return ''
+    }
+  }
   return ` ${name}="${escapeHtml(String(v))}"`
 }
 
@@ -146,7 +159,7 @@ export function ssrSpread(props: Record<string, unknown> | null | undefined, tag
       continue
     if (key === 'value' && (tag === 'select' || tag === 'textarea')) continue
     if (key === 'selected' && tag === 'option' && selection) continue
-    out += ssrAttr(key === 'htmlFor' ? 'for' : key, props[key])
+    out += ssrAttr(key === 'htmlFor' ? 'for' : key, props[key], tag?.includes('-'))
   }
   return out
 }

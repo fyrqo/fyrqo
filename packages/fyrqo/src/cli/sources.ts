@@ -80,6 +80,15 @@ export function compilerOptions(file: string, chain = new Set<string>()): Record
   }
 }
 
+/** The strict options a project has to set and does not. */
+export const strictOptions = (
+  options: Record<string, unknown>,
+  checks: TypeScriptOptions = {},
+): string[] =>
+  checks.strict === false
+    ? []
+    : (checks.require ?? [...STRICT_OPTIONS]).filter((name) => options[name] !== true)
+
 function walk(dir: string, found: string[], skip?: string): void {
   let entries: import('node:fs').Dirent[]
   try {
@@ -122,9 +131,8 @@ export function checkSources(
     return problems
   }
   const opts = compilerOptions(file)
-  for (const name of options.require ?? STRICT_OPTIONS)
-    if (opts[name] !== true)
-      problems.push(`${relative(root, file)}: set "compilerOptions.${name}": true`)
+  for (const name of strictOptions(opts, options))
+    problems.push(`${relative(root, file)}: set "compilerOptions.${name}": true`)
   for (const name of ['noImplicitAny', 'strictNullChecks'])
     if (opts[name] === false)
       problems.push(`${relative(root, file)}: "${name}": false is not allowed`)

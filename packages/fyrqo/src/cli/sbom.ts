@@ -7,7 +7,7 @@
  * for what is a walk over files that are already there.
  */
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { isRecord, record } from '#config/guards'
 
 /** The CycloneDX specification the documents follow (`scripts/standards.ts` checks for a newer one). */
@@ -42,8 +42,11 @@ export interface Graph {
   roots: string[]
 }
 
-/** The property a component bundled into the browser build carries. */
-export const CLIENT_PROPERTY = { name: 'fyrqo:bundle', value: 'client' }
+/** Which of the two builds has code of a component in it: a component carries one for each. */
+export const bundleProperty = (build: 'client' | 'server') => ({
+  name: 'fyrqo:bundle',
+  value: build,
+})
 
 const emptyGraph = (): Graph => ({ components: new Map(), edges: new Map(), roots: [] })
 
@@ -127,25 +130,28 @@ export function findLockIntegrity(dir: string): Map<string, string> {
 export interface Manifest {
   name: string
   version: string
+  /** Without a version of its own it was never published: a workspace package. */
+  local?: true
   license?: string
   dependencies: string[]
   devDependencies: string[]
 }
 
-/** The package.json in `dir`, if it names a package. */
-export function readManifest(dir: string, root = false): Manifest | undefined {
+/** The package.json in `dir`, if it has the fields that it `needs`. */
+export function readManifest(
+  dir: string,
+  needs: readonly ('name' | 'version')[] = [],
+): Manifest | undefined {
   const file = join(dir, 'package.json')
   if (!existsSync(file)) return undefined
   const json: unknown = JSON.parse(readFileSync(file, 'utf8'))
-  if (
-    !isRecord(json) ||
-    (!root && (typeof json.name !== 'string' || typeof json.version !== 'string'))
-  )
-    return undefined
+  if (!isRecord(json) || needs.some((field) => typeof json[field] !== 'string')) return undefined
   const keys = (field: string): string[] => Object.keys(record(json[field]) ?? {})
   return {
     name: typeof json.name === 'string' ? json.name : basename(dir),
-    version: typeof json.version === 'string' ? json.version : '0.0.0',
+    ...(typeof json.version === 'string'
+      ? { version: json.version }
+      : { version: '0.0.0', local: true }),
     ...(typeof json.license === 'string' ? { license: json.license } : {}),
     // Peers and optional ones are listed when installed; a missing one is skipped by the walk.
     dependencies: [
@@ -182,7 +188,8 @@ function npmComponent(
     type: 'library',
     name: m.name,
     version: m.version,
-    purl: npmPurl(m.name, m.version),
+    // The address of a published package.
+    ...(m.local ? {} : { purl: npmPurl(m.name, m.version) }),
     ...(scope ? { scope } : {}),
     ...(lic ? { licenses: lic } : {}),
     ...(hashes ? { hashes } : {}),
@@ -198,7 +205,7 @@ export function npmGraph(
   options: { dev?: boolean; integrity?: Map<string, string> } = {},
 ): Graph {
   const g = emptyGraph()
-  const subject = readManifest(dir, true)
+  const subject = readManifest(dir)
   if (!subject) return g
   const integrity = options.integrity ?? findLockIntegrity(dir)
   const seen = new Map<string, string>()
@@ -231,12 +238,21 @@ export function npmGraph(
   return g
 }
 
+/** A package's own folder in `node_modules`, or any folder outside: not `rxjs/operators`, whose package.json has a name. */
+const isPackageFolder = (dir: string): boolean => {
+  const inside = dir.split(sep).join('/').split('/node_modules/').slice(1).at(-1)
+  return inside === undefined || inside.split('/').length === (inside.startsWith('@') ? 2 : 1)
+}
+
 /** The package that owns `file`: the nearest package.json above it that names one. */
 function owner(file: string, cache: Map<string, Manifest | null>): Manifest | undefined {
   const passed: string[] = []
   for (let dir = dirname(file); ; dir = dirname(dir)) {
     const known = cache.get(dir)
-    const m = known === undefined ? (readManifest(dir) ?? null) : known
+    const m =
+      known === undefined
+        ? (readManifest(dir, isPackageFolder(dir) ? ['name'] : ['name', 'version']) ?? null)
+        : known
     passed.push(dir)
     if (m || dirname(dir) === dir) {
       for (const d of passed) cache.set(d, m)
@@ -246,13 +262,19 @@ function owner(file: string, cache: Map<string, Manifest | null>): Manifest | un
 }
 
 /**
- * Marks the packages whose files the browser build bundled, from the bundler's inputs (absolute paths). A package
- * in the bundle that the tree does not list (Fyrqo's own runtime, resolved by the build) is added. Returns the
- * packages marked, as `name@version`, the subject's own files left out.
+ * Marks the packages whose files one of the builds bundled, from the bundler's inputs (absolute paths). A package
+ * in the bundle that the tree does not list (Fyrqo's own runtime, one that another package brought in) is added.
+ * Returns the packages marked, as `name@version`, the subject's own files left out.
  */
-export function markClient(g: Graph, files: string[], subject: string): string[] {
+export function markBundled(
+  g: Graph,
+  files: readonly string[],
+  subject: string,
+  build: 'client' | 'server',
+): string[] {
   const cache = new Map<string, Manifest | null>()
   const marked = new Set<string>()
+  const property = bundleProperty(build)
   for (const file of files) {
     const m = owner(file, cache)
     if (!m || npmRef(m) === subject) continue
@@ -263,10 +285,10 @@ export function markClient(g: Graph, files: string[], subject: string): string[]
       g.components.set(ref, c)
       g.roots.push(ref)
     }
-    // Bundled code runs in the visitor's browser, whatever the package.json said.
+    // Bundled code runs, whatever the package.json said.
     c.scope = 'required'
-    if (!c.properties?.some((p) => p.name === CLIENT_PROPERTY.name))
-      c.properties = [...(c.properties ?? []), { ...CLIENT_PROPERTY }]
+    if (!c.properties?.some((p) => p.name === property.name && p.value === property.value))
+      c.properties = [...(c.properties ?? []), property]
     marked.add(`${m.name}@${m.version}`)
   }
   return [...marked].sort()
@@ -483,6 +505,8 @@ export interface AppSbomInput {
   file: string
   /** Every file the browser build bundled (absolute paths). */
   clientInputs: string[]
+  /** Every file whose code is in the server's bundle, or beside it (absolute paths). */
+  serverInputs: string[]
   /** The Rust server binary and its crate, when the build made one. */
   rust?: { binary: string; metadata: unknown; lock: string }
   fyrqoVersion: string
@@ -490,12 +514,12 @@ export interface AppSbomInput {
 }
 
 /**
- * Writes the app's SBOM: its npm dependencies as installed (devDependencies as `excluded`), the packages bundled
- * into the browser build marked `fyrqo:bundle: client`, and the Rust server binary with the crates it is built
- * from. Returns the packages in the browser build.
+ * Writes the app's SBOM: its npm dependencies as installed (devDependencies that are in no bundle as `excluded`), the
+ * packages in the browser build and in the server marked with `fyrqo:bundle`, and the Rust server binary with the
+ * crates it is built from. Returns the packages in the browser build.
  */
 export function writeAppSbom(input: AppSbomInput): string[] {
-  const app = readManifest(input.root, true)
+  const app = readManifest(input.root)
   const name = app?.name ?? basename(input.root)
   const version = app?.version ?? '0.0.0'
   const subject: Component = {
@@ -506,7 +530,8 @@ export function writeAppSbom(input: AppSbomInput): string[] {
     ...(app?.license ? { licenses: licenses(app.license) ?? [] } : {}),
   }
   const npm = npmGraph(input.root, { dev: true })
-  const client = markClient(npm, input.clientInputs, subject['bom-ref'])
+  const client = markBundled(npm, input.clientInputs, subject['bom-ref'], 'client')
+  markBundled(npm, input.serverInputs, subject['bom-ref'], 'server')
   const graphs = [npm]
   const parts: SbomInput['parts'] = []
   if (input.rust) {

@@ -9,6 +9,8 @@ import { fileRules, staticRules } from './rules.ts'
 export interface AdapterContext extends HeadersContext {
   root: string
   outDir: string
+  /** Where a file of `outDir` is after the build: for a path that is written down. */
+  finalPath?: (path: string) => string
   clientDir: string
   serverEntry: string
   /** Fixed pages without actions or endpoints, before static output is removed from consideration. */

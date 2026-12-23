@@ -51,7 +51,7 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
     // 717 since `ssr` is read without one (route rules, RFC 0019); 715 since the hosts read `server.tls` and the
     // deploy options without casts (listening and TLS, RFC 0031); 671 since the API reference page reads the
     // document through type guards (RFC 0031 §7), 667 with the shared dev manifest and composed link paths.
-    'cast to a named type': 545, // JSX names and session descriptions are narrowed.
+    'cast to a named type': 544, // JSX names and session descriptions are narrowed.
     'non-null assertion': 0,
     'suppressed error': 0,
     // Introduced 2026-12-14, replacing three always-true guards: reconcile's result, a shared resource entry,
