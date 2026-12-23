@@ -1,5 +1,12 @@
 # create-fyrqo
 
+## 0.11.9
+
+### Patch Changes
+
+- a3fdd0b: The starters' `AGENTS.md` says when an imported `use…` hook makes a component an island, that it never does so for a page or layout, and why these belong in their route file.
+- f263e17: The starter's `AGENTS.md` says how to protect a section: with a `guard` in its `+layout.tsx`.
+
 ## 0.11.8
 
 ### Patch Changes
