@@ -952,7 +952,7 @@ export interface ServeOptions {
   admin?: AdminOptions
   /** Every connection starts with a PROXY protocol header (v1 or v2, from a layer-4 load balancer), whose source address is the client address; one without it is refused. Off by default. */
   proxyProtocol?: boolean
-  /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`. */
+  /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_ROUTES_INCLUDE: '/api' }`. */
   env?: Record<string, string>
   /** Where jobs run in this server: `on` (default: next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it. */
   jobs?: JobsMode

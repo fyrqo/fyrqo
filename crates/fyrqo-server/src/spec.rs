@@ -220,7 +220,7 @@ pub struct ServeOptions {
     /// Every connection starts with a PROXY protocol header (v1 or v2, from a layer-4 load balancer), whose source address is the client address; one without it is refused. Off by default.
     #[serde(rename = "proxyProtocol", default, skip_serializing_if = "Option::is_none")]
     pub proxy_protocol: Option<bool>,
-    /// Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`.
+    /// Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_ROUTES_INCLUDE: '/api' }`.
     #[serde(default)]
     pub env: HashMap<String, String>,
     /// Where jobs run in this server: `on` (default: next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it.

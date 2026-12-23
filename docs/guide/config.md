@@ -122,12 +122,12 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `app.cache.store.driver` | `"memory" \| "cloudflare-kv"` | `"memory"` | `cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent). |
 | `app.cache.store.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |
 | `app.cache.store.prefix` | `string` | `"cache:"` | Key prefix of the cached responses in a shared store (`cloudflare-kv`). Two apps that share one KV namespace need a prefix each. |
-| `app.cache.store.get` | `function` | — | Read a cached response by key from a custom store. |
-| `app.cache.store.set` | `function` | — | Write a cached response to a custom store. |
-| `app.cache.store.delete` | `function` | — | Remove a cached response by key from a custom store. |
+| `app.cache.store.get` | `function` | — | A store of your own, in `fyrqo dev` and in a handler you make: reads a copy by its key. The built server gets these options as JSON, without functions. |
+| `app.cache.store.set` | `function` | — | The same store: writes a copy. |
+| `app.cache.store.delete` | `function` | — | The same store: removes a copy. |
 | `app.cache.maxEntries` | `number` | `500` | Responses kept by the default in-memory cache; also bounds the tags and `every` timers kept. |
 | `app.cache.maxHosts` | `number` | `256` | Hosts `revalidatePath` remembers for a custom store that has no `keys()`; the oldest is forgotten first, and its copies wait for `revalidate`. Raise it when one server answers for more hosts. TS runtime. |
-| `server` | `object` | — | The production server. Flags (`--port`, `--host`, `--mode`, `--workers`) and `PORT` / `HOST` / `FYRQO_WORKERS` override it. |
+| `server` | `object` | — | The production server. Flags (`--port`, `--host`, `--workers`, `--jobs`) and `PORT` / `HOST` / `FYRQO_WORKERS` / `FYRQO_JOBS` override it. |
 | `server.port` | `number` | `3000` | Port. |
 | `server.host` | `string` | `"0.0.0.0"` | Interface. |
 | `server.workers` | `"auto" \| number` | `"auto"` | How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript (Bun on Linux, Node, Deno on Linux). `'auto'`: every core the process may use. `--workers` and `FYRQO_WORKERS` override it. |
@@ -831,6 +831,7 @@ These can't be changed, and this is why.
 | `JOBS_CRON_PATH` | `"/_fyrqo/jobs/cron"` | One of Fyrqo's own paths (`/_fyrqo/…`): the build writes it into the host's cron config, so it must not move under it. |
 | `JOBS_CRON_SECRET_ENV` | `"CRON_SECRET"` | The variable Vercel sends as the bearer token of its cron calls. |
 | `JOBS_ZONE_YEARS` | `30` | How far ahead the build writes a time zone's offsets for the Rust runtime; the next build writes them again. |
+| `NAV_FOCUS_MAX_ENTRIES` | `50` | How many pages back the client router remembers what had the focus. A browser keeps about as many entries of a tab's history, so more would never be asked for. |
 | `NAV_STEP_TIMEOUT` | `1000` | How long the client router waits for a history step of its own that the browser never delivered. It only ends a wait that would otherwise never end; a browser delivers the step within a few milliseconds. |
 | `NAV_FRAME_TIMEOUT` | `500` | How long the client router waits for the frame its animation begins with. It only ends a wait that has no end while the browser draws nothing (a covered window, a busy graphics process): the page then changes without the animation. |
 
