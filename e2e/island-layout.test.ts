@@ -25,6 +25,8 @@ const fixture = {
     return <><a href="/">Home</a><div style="height:400vh"/><x-price>123</x-price>
     <button onClick={() => document.body.append(document.createElement('x-late'))}>More</button>
     {false && <x-late/>}</>}`,
+  'src/routes/shop/+page.tsx': 'export default () => <h1>Shop</h1>',
+  'src/routes/shop/+404.tsx': 'export default () => <h1>Not here <x-late>yet</x-late></h1>',
   'src/app.css': 'h1{color:blue}',
   'src/routes/+page.tsx': `export default function Home() {return <main><h1>Home</h1><a href="/one">Enter</a></main>}`,
   'src/components/Action.tsx': `export function Action({name}){
@@ -409,6 +411,9 @@ test('custom elements keep server content, wait for proximity and handle late in
     await page.getByText('Home', { exact: true }).click()
     await page.waitForURL('**/')
     expect(await page.locator('fyrqo-island[data-e="Elements"]').count()).toBe(0)
+    // No route: the not-found page has its elements all the same.
+    await page.goto('/shop/nowhere')
+    await page.waitForSelector('h1 > x-late[ready]')
   } finally {
     await page.close()
   }

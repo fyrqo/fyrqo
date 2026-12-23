@@ -1557,6 +1557,29 @@ fn sri_puts_the_import_map_first_and_integrity_on_the_build_files() {
     assert!(body.contains("integrity=\"sha384-BBB\""), "{body}");
 }
 
+/// `elements`: a page registers those of its route, and one drawn without a route has a loader of its own.
+#[test]
+fn a_page_drawn_without_a_route_loads_its_elements() {
+    let manifest: fyrqo::spec::ClientManifest = serde_json::from_value(serde_json::json!({
+        "islands": { ":elements:/": "/_fyrqo/home.js", ":elements:*": "/_fyrqo/missing.js" },
+        "loader": "",
+    }))
+    .unwrap();
+    let page = |html: &'static str| {
+        PageModule::new(Arc::new(move |_r: fyrqo::Render, _props: Value| {
+            Box::pin(async move { Ok(Value::html(html)) })
+        }))
+    };
+    let mut home = Route::new("/");
+    home.page = Some(page("<p>home</p>"));
+    let a = App::builder().manifest(manifest).route(home).not_found(page("<x-one></x-one>")).build().unwrap();
+    for (path, status, script) in [("/", 200, "home"), ("/nowhere", 404, "missing")] {
+        let (s, _, body) = send(&a, req("GET", path, &[HTML], ""));
+        let loader = format!("<fyrqo-island data-c=\"/_fyrqo/{script}.js\" data-e=\"Elements\"");
+        assert!(s == status && body.contains(&loader), "{path}: {s} {body}");
+    }
+}
+
 /// `css.split` (RFC 0009): a page links the shared sheet, then its route's own (inlined or linked), with its fonts,
 /// as the TS handler does (`packages/fyrqo/test/server/handler.test.ts`).
 #[test]

@@ -2488,13 +2488,11 @@ impl Inner {
             node = (layout.render)(render.clone(), props).await?;
         }
         let mut shell = crate::html::esc(&node);
-        if let Some(route) = ctx.route_id() {
-            let id = format!(":elements:{route}");
-            if self.manifest.islands.contains_key(&id) {
-                let props = Value::object([("client:load", Value::Bool(true))]);
-                let marker = render.island(&id, "Elements", props, |_| async { Ok(Value::Null) }, None).await?;
-                shell.push_str(&crate::html::esc(&marker));
-            }
+        let id = format!(":elements:{}", ctx.route_id().unwrap_or(crate::inventory::ANY_ROUTE));
+        if self.manifest.islands.contains_key(&id) {
+            let props = Value::object([("client:load", Value::Bool(true))]);
+            let marker = render.island(&id, "Elements", props, |_| async { Ok(Value::Null) }, None).await?;
+            shell.push_str(&crate::html::esc(&marker));
         }
         let islands = render.islands();
         let pending = render.take_deferred();

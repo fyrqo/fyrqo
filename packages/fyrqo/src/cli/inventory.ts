@@ -111,17 +111,20 @@ function routeIslands(
   )
 }
 
+const absolute = (files: readonly (string | undefined)[]): string[] =>
+  files.flatMap((f) => (f === undefined ? [] : [resolve(f)]))
+
+/** The error and not-found pages nearest to this route, with the layouts around them. */
+export const boundaryFiles = ({ error, notFound }: RouteFile): string[] =>
+  absolute([error?.file, ...(error?.layouts ?? []), notFound?.file, ...(notFound?.layouts ?? [])])
+
 /** Only the layouts and boundaries that can render on this route. */
-export function routeFiles(route: RouteFile) {
+export function routeFiles(route: RouteFile): string[] {
   return [
-    route.page,
-    ...route.layouts,
-    route.error?.file,
-    ...(route.error?.layouts ?? []),
-    route.notFound?.file,
-    ...(route.notFound?.layouts ?? []),
-    route.loading,
-  ].flatMap((f) => (f === undefined ? [] : [resolve(f)]))
+    ...absolute([route.page, ...route.layouts]),
+    ...boundaryFiles(route),
+    ...absolute([route.loading]),
+  ]
 }
 
 /** Adds scripts to a route's list, each once (by URL, else by hash). */

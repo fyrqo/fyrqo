@@ -38,6 +38,7 @@ import {
   seoTags,
   translateHead,
 } from './i18n.ts'
+import { ANY_ROUTE } from './inventory.ts'
 import { timed } from './observe.ts'
 import { PagePromises } from './promises.ts'
 import { crossSite, type requestObservers, wantsHtml } from './request-context.ts'
@@ -257,11 +258,9 @@ async function renderDocument(
       const children = node as JSX.Element
       node = dataOf(layout.default({ ...base, data: results[i] as never, children }))
     }
-    if (ctx.route.id !== null) {
-      const id = `:elements:${ctx.route.id}`
-      if (app.manifest.islands[id])
-        node = [node, island(id, 'Elements', () => null)({ 'client:load': true })]
-    }
+    const id = `:elements:${ctx.route.id ?? ANY_ROUTE}`
+    if (app.manifest.islands[id])
+      node = [node, island(id, 'Elements', () => null)({ 'client:load': true })]
     return node
   }
   const timeout = { timeout: app.options?.renderTimeout ?? RENDER_TIMEOUT }

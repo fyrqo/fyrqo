@@ -5,8 +5,9 @@ import { parseSync, Visitor } from 'oxc-parser'
 import * as d from '#config/defaults'
 import { scriptJson } from '#config/text'
 import type { RouteFile } from '#router/scan'
+import { ANY_ROUTE } from '#server/inventory'
 import type { ResolvedConfig } from './config.ts'
-import { reach, routeFiles } from './inventory.ts'
+import { boundaryFiles, reach, routeFiles } from './inventory.ts'
 import type { LoadingReport } from './loading-report.ts'
 
 type Source = string | (() => Promise<unknown>)
@@ -63,9 +64,13 @@ export function elementEntries(
     timing?.idleFallback ?? d.ISLAND_IDLE_FALLBACK,
   ]
   const library = Bun.resolveSync('#dom/elements', import.meta.dir)
-  for (const route of routes) {
-    if (!route.page) continue
-    const files = reach(routeFiles(route), graph)
+  // What a page drawn without a route (an unknown address) shows: the boundaries and the layouts around them.
+  const drawn = [
+    ...routes.flatMap((r) => (r.page ? [{ pattern: r.pattern, from: routeFiles(r) }] : [])),
+    { pattern: ANY_ROUTE, from: routes.flatMap(boundaryFiles) },
+  ]
+  for (const { pattern, from } of drawn) {
+    const files = reach(from, graph)
     const tags = new Set<string>()
     const clients: string[] = []
     for (const file of files) {
@@ -79,7 +84,7 @@ export function elementEntries(
     }
     if (!tags.size) continue
     const ordered = [...tags].sort()
-    registrations.set(route.pattern, { tags: ordered, clients })
+    registrations.set(pattern, { tags: ordered, clients })
     const rows = ordered.map((tag) => {
       const item = entries[tag]
       if (!item) throw new Error(`Missing definition for ${tag}`)
@@ -94,7 +99,7 @@ export const __fi_Elements = () => watchElements({${rows.join(',')}},${args.map(
       `fyrqo-elements-${Bun.SHA256.hash(JSON.stringify([rows, args]), 'hex').slice(0, 16)}.js`,
     )
     modules.set(file, code)
-    islands.set(`:elements:${route.pattern}`, file)
+    islands.set(`:elements:${pattern}`, file)
   }
   for (const tag of Object.keys(entries))
     if (!used.has(tag)) console.warn(`[fyrqo] elements: no page uses <${tag}>`)
