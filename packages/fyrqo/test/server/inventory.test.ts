@@ -239,6 +239,32 @@ describe('security.report', () => {
     expect(JSON.parse(lines[0] ?? '{}')).toMatchObject({ securityReport: { route: '/changed' } })
   })
 
+  test('a report the hook or the URL did not take is left in the log: it is not made again', async () => {
+    const error = spyOn(console, 'error').mockImplementation(() => {})
+    const busy = Bun.serve({ port: 0, fetch: () => new Response('', { status: 503 }) })
+    const securityReport = () => Promise.reject(new Error('the ticket system is away'))
+    try {
+      for (const { build, why, ...setup } of [
+        { build: 'lost-hook', hooks: { securityReport }, why: 'the ticket system is away' },
+        { build: 'lost-url', url: busy.url.href, why: 'the URL answered 503' },
+      ]) {
+        error.mockClear()
+        const handler = await app(build, setup)
+        const host = platform()
+        await handler(new Request('http://localhost/changed'), host)
+        await host.settled()
+        const [failed, line] = error.mock.calls
+        expect(failed).toEqual(['[fyrqo] security.report failed:', new Error(why)])
+        expect(JSON.parse(String(line?.[0]))).toMatchObject({
+          securityReport: { build, route: '/changed' },
+        })
+      }
+    } finally {
+      await busy.stop(true)
+      error.mockRestore()
+    }
+  })
+
   test('off without `securityReport` in the options: nothing read, nothing reported', async () => {
     const warn = spyOn(console, 'warn').mockImplementation(() => {})
     const handler = createHandler({

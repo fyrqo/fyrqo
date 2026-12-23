@@ -1,6 +1,6 @@
 /**
- * HTTP rules both the request handler and the production server apply: cookies, `Vary`, `If-None-Match`, request
- * ids and status titles. One copy each here; the Rust runtime's are in `crates/fyrqo/src/http_rules.rs`, and
+ * HTTP rules more than one area applies: cookies, `Vary`, `If-None-Match`, request ids, status titles and
+ * `Retry-After`. One copy each here; the Rust runtime's are in `crates/fyrqo/src/http_rules.rs`, and
  * `scripts/http-parity.test.ts` checks the two agree.
  */
 
@@ -91,6 +91,24 @@ export const STATUS_TITLES: Readonly<Record<number, string>> = {
 
 /** A status's title for an RFC 9457 problem: its reason phrase, or `Error`. */
 export const statusTitle = (status: number): string => STATUS_TITLES[status] ?? 'Error'
+
+/**
+ * A `Retry-After` value (RFC 9110 §10.2.3) in milliseconds from `now`: delay-seconds or an HTTP-date, never below 0.
+ * `undefined` when there is none or it is malformed. The Rust runtime does the same (`http_rules::retry_after`), and
+ * `crates/fyrqo/tests/fixtures/retry-after.json` holds the cases both pass.
+ */
+export function retryAfter(value: string | null, now = Date.now()): number | undefined {
+  const v = value?.trim()
+  if (!v) return undefined
+  // An HTTP-date always names its day (all three forms RFC 9110 accepts), so a bare number that isn't
+  // delay-seconds (`-5`, `1.5`) is no date either.
+  const ms = /^\d+$/.test(v)
+    ? Number(v) * 1000
+    : /[a-z]/i.test(v)
+      ? Date.parse(v) - now
+      : Number.NaN
+  return Number.isNaN(ms) ? undefined : Math.max(0, ms)
+}
 
 /** An RFC 9457 `application/problem+json` response. */
 export function problemJson(body: object, status: number): Response {

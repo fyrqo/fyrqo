@@ -6,6 +6,7 @@ import { readEnv } from '#config'
 import type { Data } from '#data'
 import type { Job, Jobs, JobsConfig, JobsHost, jobsHost } from '#jobs'
 import type { Hooks } from './app-types.ts'
+import { inBackground } from './background.ts'
 import { waitUntil } from './cache.ts'
 import { platformEnv } from './platform.ts'
 
@@ -42,21 +43,12 @@ export function appJobs(o: {
     bind: o.bind,
     waitUntil,
     hasDb: o.hasDb,
-    report: (error, ctx) => {
-      const failed = (e: unknown) => console.error('[fyrqo] handleError failed:', e)
-      try {
-        const out = o.hooks?.handleError?.({
-          error,
-          ctx,
-          status: 500,
-          where: 'job',
-          job: ctx.job,
-        })
-        if (out instanceof Promise) out.catch(failed)
-      } catch (e) {
-        failed(e)
-      }
-    },
+    report: (error, ctx) =>
+      inBackground(
+        ctx.platform,
+        () => o.hooks?.handleError?.({ error, ctx, status: 500, where: 'job', job: ctx.job }),
+        (e) => console.error('[fyrqo] handleError failed:', e),
+      ),
     dev: o.dev,
   })
 }

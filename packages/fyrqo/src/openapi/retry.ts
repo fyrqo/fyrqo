@@ -10,6 +10,7 @@ import {
   CLIENT_RETRY_METHODS,
   CLIENT_RETRY_STATUSES,
 } from '#config/defaults'
+import { retryAfter } from '#config/http'
 
 /** What a retry policy is told about a try that failed. */
 export interface RetryContext {
@@ -44,23 +45,6 @@ export interface BackoffOptions {
   maxDelay?: number
   /** The longest `Retry-After` (ms) waited for; a server that asks for longer gets no retry. Default 60 000. */
   maxRetryAfter?: number
-}
-
-/**
- * A `Retry-After` value (RFC 9110 §10.2.3) in milliseconds from `now`: delay-seconds or an HTTP-date, never below 0.
- * `undefined` when there is none or it is malformed.
- */
-export function retryAfter(value: string | null, now = Date.now()): number | undefined {
-  const v = value?.trim()
-  if (!v) return undefined
-  // An HTTP-date always names its day (all three forms RFC 9110 accepts), so a bare number that isn't
-  // delay-seconds (`-5`, `1.5`) is no date either.
-  const ms = /^\d+$/.test(v)
-    ? Number(v) * 1000
-    : /[a-z]/i.test(v)
-      ? Date.parse(v) - now
-      : Number.NaN
-  return Number.isNaN(ms) ? undefined : Math.max(0, ms)
 }
 
 /** A failure worth another try: no answer came (`fetch` throws a `TypeError`) or the try ran out of time. */

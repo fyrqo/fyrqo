@@ -294,7 +294,8 @@ export const securityReport: SecurityReporter = async (report) => {
 ```
 
 `report: 'https://…'` posts each report there as JSON instead (both, if you set both). With neither, it is one JSON
-line on the console. A report is the same on both runtimes:
+line on standard error. So is a report that the hook failed on or the URL did not take (no answer, or an error status),
+because a difference is reported only once. A report is the same on both runtimes:
 
 ```json
 {

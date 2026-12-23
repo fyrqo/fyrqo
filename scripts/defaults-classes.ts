@@ -83,6 +83,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   OTLP_SEND_TIMEOUT: fixed(
     'Bound the lifetime of a telemetry export when the collector stops responding.',
   ),
+  OTLP_RETRY_STATUSES: fixed('The OTLP/HTTP specification lists them.'),
+  OTLP_RETRY_DELAY: fixed('The OTLP/HTTP specification asks for a growing pause after a failure.'),
+  OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
+  LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
   ACCEPT_RETRY_MS: fixed('Back off after a socket accept error to avoid a busy loop.'),
   PORTABLE_STRING_LIMIT: fixed('Bound memory for a single string expansion in portable code.'),
   WEBSOCKET_FRAGMENTS: fixed('WebSocket message fragment safety limit'),

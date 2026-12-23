@@ -14,6 +14,15 @@
 //! # Ok(()) }
 //! ```
 
+// Every line this crate prints goes through `fyrqo::log`: one that can't be written is lost and counted, where the
+// standard macros of these names panic.
+macro_rules! println {
+    ($($line:tt)*) => { fyrqo::log::out(format_args!($($line)*)) };
+}
+macro_rules! eprintln {
+    ($($line:tt)*) => { fyrqo::log::err(format_args!($($line)*)) };
+}
+
 pub mod args;
 pub mod capacity;
 #[cfg(feature = "compression")]

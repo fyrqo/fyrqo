@@ -390,6 +390,11 @@ export const serverSpec: Spec = {
               d.OTLP_QUEUE,
               1,
             ),
+            stopTimeout: whole(
+              'Milliseconds a stop waits at most for the last send, after `onStop` and within `shutdown.timeout`. `0` sends nothing then.',
+              d.OTLP_STOP_TIMEOUT,
+              0,
+            ),
             sample: num(
               "Share of new traces recorded, 0 to 1. A trace continued from `traceparent` keeps its caller's choice.",
               d.TELEMETRY_SAMPLE,

@@ -1,5 +1,5 @@
-//! HTTP rules the app and the production server both apply: cookies, `Vary`, `If-None-Match`, request ids and
-//! status titles. One copy each here, as `packages/fyrqo/src/config/http.ts` is for the TypeScript runtime;
+//! HTTP rules the app and the production server both apply: cookies, `Vary`, `If-None-Match`, request ids, status
+//! titles and `Retry-After`. One copy each here, as `packages/fyrqo/src/config/http.ts` is for the TypeScript runtime;
 //! `scripts/http-parity.test.ts` checks the status titles of both agree.
 
 /// Whether `name` can be a cookie's name (an RFC 9110 token).
@@ -134,6 +134,17 @@ pub fn negotiate(accept: Option<&str>, offered: &[&str]) -> Option<usize> {
     best.map(|(i, _)| i)
 }
 
+/// A `Retry-After` value (RFC 9110 §10.2.3) in milliseconds from `now` (Unix time in milliseconds): delay-seconds or an
+/// HTTP-date, never below 0. `None` when there is none or it is malformed. As `retryAfter` in `config/http.ts`:
+/// `tests/fixtures/retry-after.json` holds the cases both runtimes pass.
+pub fn retry_after(value: Option<&str>, now: u64) -> Option<u64> {
+    let v = value?.trim();
+    if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(v.parse::<u64>().unwrap_or(u64::MAX).saturating_mul(1000));
+    }
+    Some(crate::download::parse_http_date(v)?.saturating_mul(1000).saturating_sub(now))
+}
+
 /// RFC 9110 reason phrases, for problem titles and the OpenAPI document's response descriptions.
 pub const STATUS_TITLES: &[(u16, &str)] = &[
     (200, "OK"),
@@ -199,5 +210,16 @@ mod tests {
         assert!(!is_request_id("") && !is_request_id("a b") && !is_request_id(&"a".repeat(129)));
         assert_eq!(status_title(422), "Unprocessable Content");
         assert_eq!(status_title(299), "Error");
+    }
+
+    #[test]
+    fn retry_after_waits_as_the_ts_runtime_does() {
+        let all: serde_json::Value = serde_json::from_str(include_str!("../tests/fixtures/retry-after.json"))
+            .expect("fixtures/retry-after.json");
+        let now = all["now"].as_u64().unwrap();
+        for c in all["cases"].as_array().unwrap() {
+            assert_eq!(retry_after(c["value"].as_str(), now), c["ms"].as_u64(), "{c}");
+        }
+        assert_eq!(retry_after(Some("99999999999999999999999"), now), Some(u64::MAX));
     }
 }

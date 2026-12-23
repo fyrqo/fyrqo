@@ -1,4 +1,5 @@
 import type { Env, TraceContext } from '#config'
+import type { WriteLine } from '#config/log'
 import type { Observe } from '#config/timing'
 import type * as Spec from '#spec'
 
@@ -75,6 +76,11 @@ export interface Platform {
    * Fyrqo app answers in headers the server removes. Set when the metrics, telemetry, logs or `profile` need it.
    */
   observe?: Observe | undefined
+  /**
+   * Between Fyrqo's own parts: writes a line of the app's log (an audit event, a job's run) to a standard stream. One
+   * that can't be written is lost and counted (`fyrqo_log_lines_lost_total`), and the server goes on.
+   */
+  writeLine?: WriteLine | undefined
 }
 
 // The JSON shapes (`serve.json`, read by fyrqo-server too) come from `@fyrqo/spec`. Only what

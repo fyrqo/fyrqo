@@ -27,6 +27,7 @@ export const AREAS = {
     guards: 'guards.ts',
     headers: 'headers.ts',
     http: 'http.ts',
+    log: 'log.ts',
     packages: 'packages.ts',
     paths: 'paths.ts',
     raster: 'raster.ts',

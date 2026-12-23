@@ -205,9 +205,10 @@ impl Drop for Inflight<'_> {
 
 /// `telemetry` as the server runs it.
 pub struct Telemetry {
-    pub exporter: crate::otlp::Exporter,
+    pub exporter: Arc<crate::otlp::Exporter>,
     pub sample: f64,
     pub interval: std::time::Duration,
+    pub stop_timeout: std::time::Duration,
     pub since: u128,
 }
 
@@ -237,15 +238,16 @@ pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String>
     headers.extend(crate::otlp::otel_headers(setting(options, d::OTEL_HEADERS_ENV).as_deref()));
     let count = |k: &str, default: u64| o.get(k).and_then(serde_json::Value::as_u64).unwrap_or(default);
     Ok(Some(Telemetry {
-        exporter: crate::otlp::Exporter::new(
+        exporter: Arc::new(crate::otlp::Exporter::new(
             &endpoint,
             service,
             headers,
             count("batch", d::OTLP_BATCH),
             count("queue", d::OTLP_QUEUE),
-        )?,
+        )?),
         sample: o.get("sample").and_then(serde_json::Value::as_f64).unwrap_or(d::TELEMETRY_SAMPLE as f64),
         interval: std::time::Duration::from_millis(count("interval", d::OTLP_INTERVAL)),
+        stop_timeout: std::time::Duration::from_millis(count("stopTimeout", d::OTLP_STOP_TIMEOUT)),
         since: crate::otlp::now_nanos(),
     }))
 }
@@ -477,16 +479,24 @@ impl Server {
         }
         self.tasks.close();
         self.tasks.wait().await;
-        // What is left goes to the collector before the process ends.
-        self.flush_telemetry().await;
     }
 
     /// Sends the queued spans and the metrics to the collector (`telemetry`); nothing without it.
     pub async fn flush_telemetry(&self) {
         if let Some(t) = &self.telemetry {
-            let metrics = self.metrics.as_ref().map(|m| (m.snapshot(), self.inflight(), t.since));
-            t.exporter.flush(metrics).await;
+            t.exporter.flush(self.counts(t)).await;
         }
+    }
+
+    /// The last send, once `onStop` has run: at most `telemetry.stopTimeout`, and no more than is `left` for the stop.
+    pub async fn stop_telemetry(&self, left: std::time::Duration) {
+        if let Some(t) = &self.telemetry {
+            t.exporter.stop(left.min(t.stop_timeout), self.counts(t)).await;
+        }
+    }
+
+    fn counts(&self, t: &Telemetry) -> Option<crate::otlp::Counts> {
+        self.metrics.as_ref().map(|m| (m.snapshot(), self.inflight(), t.since))
     }
 
     /// How often `flush_telemetry` runs, when `telemetry` is on.
@@ -549,7 +559,7 @@ impl Server {
             if let Some(a) = agent {
                 attributes.push(("user_agent.original", serde_json::json!(a)));
             }
-            let full = t.exporter.record(crate::otlp::ServerSpan {
+            t.exporter.record(crate::otlp::ServerSpan {
                 trace: tr.clone(),
                 // OpenTelemetry's HTTP conventions: `{method} {route}` when a route matched.
                 name: if route.is_empty() { method.to_string() } else { format!("{method} {route}") },
@@ -558,13 +568,6 @@ impl Server {
                 attributes,
                 error: status >= 500,
             });
-            if full && let Some(permit) = t.exporter.try_send() {
-                let exporter = t.clone();
-                self.tasks.spawn(async move {
-                    let _permit = permit;
-                    exporter.exporter.send_queued().await;
-                });
-            }
         }
         #[cfg(feature = "compression")]
         if let Some(c) = &self.compressor {

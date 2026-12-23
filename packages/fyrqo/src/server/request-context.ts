@@ -2,11 +2,12 @@
 import { parseTraceparent, processEnv, readEnv } from '#config'
 import { ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, REQUEST_ID_HEADER } from '#config/defaults'
 import { isRequestId } from '#config/http'
+import { logLine } from '#config/log'
 import { deployLists, type RouteLists, routeKept, servedByAll } from '#config/paths'
 import type { AuditEvent, RequestContext } from '#router'
 import type { App, HookContext } from './app-types.ts'
+import { inBackground } from './background.ts'
 import { missingBuiltin } from './builtins.ts'
-import { waitUntil } from './cache.ts'
 import { clientGone } from './disconnect.ts'
 import type { idempotencyCode } from './idempotency.ts'
 import { field, platformEnv } from './platform.ts'
@@ -48,7 +49,7 @@ export function runOnce(
 }
 
 /** The trace id the server gave the request (`server.telemetry`), if any. */
-export function traceIdOf(platform: unknown): string | undefined {
+function traceIdOf(platform: unknown): string | undefined {
   const id = field(field(platform, 'trace'), 'traceId')
   return typeof id === 'string' ? id : undefined
 }
@@ -93,16 +94,28 @@ export function envOf(platform: unknown): Record<string, unknown> {
   return { ...(platformEnv(platform) ?? processEnv()) }
 }
 
+/** An audit event as its log line. What JSON has no form for never stops the request: a BigInt is its digits. */
+function auditLine(entry: AuditEvent): string {
+  const digits = (_key: string, value: unknown): unknown =>
+    typeof value === 'bigint' ? String(value) : value
+  try {
+    return JSON.stringify({ audit: entry }, digits)
+  } catch (e) {
+    return JSON.stringify({ audit: { ...entry, details: { error: `not JSON: ${e}` } } })
+  }
+}
+
 export function requestObservers(app: App) {
-  /** An audit event to `audit` in the hooks, else one JSON line on the console. */
+  /** An audit event to `audit` in the hooks, else one JSON line in the log. */
   const writeAudit = (
     event: string,
     details: Record<string, unknown>,
     requestId: string,
     ip: string | null,
     locals: Record<string, unknown>,
-    traceId: string | undefined,
+    platform: unknown,
   ): void => {
+    const traceId = traceIdOf(platform)
     const u = locals.user
     const id: unknown = u && typeof u === 'object' ? Reflect.get(u, 'id') : u
     const entry: AuditEvent = {
@@ -110,21 +123,29 @@ export function requestObservers(app: App) {
       at: new Date().toISOString(),
       requestId,
       ip,
-      user: typeof id === 'string' || typeof id === 'number' ? id : null,
+      user:
+        typeof id === 'bigint'
+          ? String(id)
+          : typeof id === 'string' || typeof id === 'number'
+            ? id
+            : null,
       details,
       ...(traceId ? { traceId } : {}),
     }
     const sink = app.hooks?.audit
     if (!sink) {
-      console.info(JSON.stringify({ audit: entry }))
+      logLine(platform, auditLine(entry), 'info')
       return
     }
-    try {
-      const out = sink(entry)
-      if (out instanceof Promise) out.catch((e) => console.error('[fyrqo] audit failed:', e))
-    } catch (e) {
-      console.error('[fyrqo] audit failed:', e)
-    }
+    inBackground(
+      platform,
+      () => sink(entry),
+      (e) => {
+        console.error('[fyrqo] audit failed:', e)
+        // The hook lost it: the log still has the event.
+        logLine(platform, auditLine(entry), 'error')
+      },
+    )
   }
   /** Logs an unexpected error and tells `handleError`, which can't break the answer. */
   const report = (
@@ -142,13 +163,11 @@ export function requestObservers(app: App) {
     )
     const hook = app.hooks?.handleError
     if (!hook) return
-    const failed = (e: unknown) => console.error('[fyrqo] handleError failed:', e)
-    try {
-      const out = hook({ error, ctx, status, where })
-      if (out instanceof Promise) waitUntil(ctx.platform, out.catch(failed))
-    } catch (e) {
-      failed(e)
-    }
+    inBackground(
+      ctx.platform,
+      () => hook({ error, ctx, status, where }),
+      (e) => console.error('[fyrqo] handleError failed:', e),
+    )
   }
 
   return { report, writeAudit }

@@ -6,6 +6,7 @@
  */
 import { CSP_NONCE_SOURCE, SECURITY_REPORT_MAX_ENTRIES } from '#config/defaults'
 import { resolveHeaders, scriptHash } from '#config/headers'
+import { logLine } from '#config/log'
 import type {
   ReportedHeader,
   ReportedScript,
@@ -13,6 +14,8 @@ import type {
   SecurityReport,
   SecurityReportOptions,
 } from '#spec'
+import { inBackground } from './background.ts'
+import { waitUntil } from './cache.ts'
 
 /** `securityReport` in `src/hooks.ts`: where change reports go (your monitoring, a ticket). */
 export type SecurityReporter = (report: SecurityReport) => unknown
@@ -239,40 +242,41 @@ export function unreported(
   }
 }
 
-/** Where a report goes, and how to keep the work alive after the response (`waitUntil`). */
+/** Where a report goes, and the host that keeps the work alive after the response (`waitUntil`). */
 export interface ReportTarget {
   options: SecurityReportOptions
   hook: SecurityReporter | undefined
-  keep: (work: Promise<unknown>) => void
+  platform: unknown
 }
 
-/** Sends a report to the hook and the URL, or else to the console. Never throws. */
+/** Sends a report to the hook and the URL, or else to the log, where one that either did not take goes too. */
 export function deliver(report: SecurityReport, target: ReportTarget): void {
-  const failed = (e: unknown) => console.error('[fyrqo] security.report failed:', e)
-  const { hook, options } = target
-  if (hook)
-    try {
-      const out = hook(report)
-      if (out instanceof Promise) target.keep(out.catch(failed))
-    } catch (e) {
-      failed(e)
-    }
-  if (options.url)
-    target.keep(
-      fetch(options.url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(report),
-      })
-        .then((r) => r.body?.cancel())
-        .catch(failed),
-    )
-  if (!hook && !options.url) console.warn(JSON.stringify({ securityReport: report }))
+  const { hook, options, platform } = target
+  const line = (): string => JSON.stringify({ securityReport: report })
+  const failed = (e: unknown): void => {
+    console.error('[fyrqo] security.report failed:', e)
+    logLine(platform, line(), 'error')
+  }
+  const { url } = options
+  if (hook) inBackground(platform, () => hook(report), failed)
+  if (url) inBackground(platform, () => post(url, report), failed)
+  if (!hook && !url) logLine(platform, line(), 'warn')
+}
+
+/** Posts a report. An answer that is no success is a failure: the report did not arrive. */
+async function post(url: string, report: SecurityReport): Promise<void> {
+  const answer = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(report),
+  })
+  await answer.body?.cancel()
+  if (!answer.ok) throw new Error(`the URL answered ${answer.status}`)
 }
 
 /**
  * Compares a page with the inventory and reports what is new. The headers are read now; `html` (the page's text, or a
- * promise of it from a copy of a streamed body) after the response, through `target.keep`.
+ * promise of it from a copy of a streamed body) after the response, kept alive by the host.
  */
 export function checkPage(
   target: ReportTarget,
@@ -306,5 +310,8 @@ export function checkPage(
       target,
     )
   }
-  target.keep(report().catch((e) => console.error('[fyrqo] security.report failed:', e)))
+  waitUntil(
+    target.platform,
+    report().catch((e) => console.error('[fyrqo] security.report failed:', e)),
+  )
 }

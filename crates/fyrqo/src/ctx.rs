@@ -334,7 +334,7 @@ impl Ctx {
     }
 
     /// `ctx.audit(event, details)`: who (`ctx.locals.user`'s `id`, or the value itself), what, when, the request
-    /// id and the address, to `audit` in hooks, else one JSON line on stdout.
+    /// id and the address, to `audit` in hooks, else one JSON line on stdout. One the hook fails on is a line on stderr.
     pub fn audit(&self, event: &str, details: Value) {
         let user = match self.local("user") {
             Value::Object(o) => o.get("id").cloned().unwrap_or(Value::Null),
@@ -354,17 +354,15 @@ impl Ctx {
             fields.push(("traceId", Value::str(t)));
         }
         let entry = Value::object(fields);
+        let line = |entry: Value| Value::object([("audit", entry)]).to_json().unwrap_or_default();
         match &self.audit_sink {
             Some(sink) => {
-                let task = sink(entry);
-                let task = Box::pin(async move {
-                    if let Err(e) = task.await {
-                        eprintln!("[fyrqo] audit failed: {e}");
-                    }
-                });
-                crate::platform::background(&self.platform, task);
+                let kept = entry.clone();
+                // The hook lost it: the log still has the event.
+                let lost = move || eprintln!("{}", line(kept));
+                crate::background::run(&self.platform, "audit", || sink(entry), lost);
             }
-            None => println!("{}", Value::object([("audit", entry)]).to_json().unwrap_or_default()),
+            None => println!("{}", line(entry)),
         }
     }
 

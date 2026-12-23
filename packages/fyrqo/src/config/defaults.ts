@@ -179,6 +179,14 @@ export const OTLP_ENDPOINT = 'http://localhost:4318'
 export const OTLP_INTERVAL = 5_000
 /** Maximum time in milliseconds a collector may hold an export request open. */
 export const OTLP_SEND_TIMEOUT = 10_000
+/** `server.telemetry.stopTimeout`: milliseconds a stop waits at most for the last send, after `onStop`. */
+export const OTLP_STOP_TIMEOUT = 2_000
+/** The answers after which OTLP/HTTP sends the same data again; any other error loses it. */
+export const OTLP_RETRY_STATUSES = [408, 429, 502, 503, 504]
+/** After a failed send without `Retry-After`: the first pause's ceiling (ms), doubled for each failure in a row. */
+export const OTLP_RETRY_DELAY = 1_000
+/** The highest ceiling (ms). */
+export const OTLP_RETRY_MAX_DELAY = 30_000
 /** Delay before retrying a failed socket accept, in milliseconds. */
 export const ACCEPT_RETRY_MS = 100
 /** Maximum expanded size of a portable string operation (UTF-16 units for padding, bytes for repetition). */
@@ -197,6 +205,8 @@ export const OTEL_SERVICE_NAME_ENV = 'OTEL_SERVICE_NAME'
 export const OTEL_HEADERS_ENV = 'OTEL_EXPORTER_OTLP_HEADERS'
 /** Request id header, when `requestId` is enabled. */
 export const REQUEST_ID_HEADER = 'x-request-id'
+/** Bytes of log lines Node holds for a reader of its output that is slow; past this, lines are lost (and counted). */
+export const LOG_BUFFER_BYTES = 16 * 1024 * 1024
 /** Query parameters whose values access logs never write (any case); `logs.redact` adds to them. */
 export const LOG_REDACT = [
   'token',

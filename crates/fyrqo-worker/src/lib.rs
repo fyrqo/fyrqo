@@ -229,9 +229,15 @@ fn web_crypto_fill(buf: &mut [u8]) -> bool {
     true
 }
 
+/// A line of Fyrqo's own in the Workers log.
+fn write_line(line: &str, error: bool) {
+    if error { worker::console_error!("{line}") } else { worker::console_log!("{line}") }
+}
+
 /// Builds the app from the generated routes and the embedded build data.
 pub fn build(builder: AppBuilder, build: &Build, env: &worker::Env) -> Result<App, String> {
     fyrqo::random::set_source(web_crypto_fill);
+    fyrqo::log::wasm::set_writer(write_line);
     let manifest = fyrqo::ClientManifest::from_json(build.manifest).map_err(|e| format!("manifest.json: {e}"))?;
     let options = fyrqo::AppOptions::from_json(build.options).map_err(|e| format!("options.json: {e}"))?;
     let mut builder = with_data(builder, options.data.clone().unwrap_or_default(), env)?;

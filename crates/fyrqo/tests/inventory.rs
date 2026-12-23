@@ -5,7 +5,7 @@ use futures_executor::block_on;
 use fyrqo::app::RenderFn;
 use fyrqo::inventory::{Monitor, PageScript, page_scripts, script_hash, unreported};
 use fyrqo::spec::{ReportedScript, ScriptInventory, SecurityReportOptions};
-use fyrqo::{App, AppOptions, Body, PageModule, Platform, Request, Response, Route, Value};
+use fyrqo::{App, AppBuilder, AppOptions, Body, PageModule, Platform, Request, Response, Route, Value};
 use serde_json::{Value as Json, json};
 use std::sync::{Arc, Mutex};
 
@@ -80,6 +80,8 @@ fn security_report_max_entries_bounds_what_is_remembered() {
 struct Host {
     tasks: Mutex<Vec<fyrqo::BoxFuture<'static, ()>>>,
     posted: Arc<Mutex<Vec<(String, String, String)>>>,
+    /// The collector of the reports is overloaded: it answers 503.
+    busy: bool,
 }
 
 impl Host {
@@ -117,7 +119,15 @@ impl Platform for Host {
         let kind = request.headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
         let body = String::from_utf8(request.body.map(|b| b.to_vec()).unwrap_or_default()).unwrap();
         self.posted.lock().unwrap().push((request.url.to_string(), kind, body));
-        Box::pin(async { Err("no answer needed".to_string()) })
+        let status = if self.busy { 503 } else { 204 };
+        Box::pin(async move {
+            Ok(fyrqo::fetch::Exchange {
+                status,
+                status_text: String::new(),
+                headers: fyrqo::http::HeaderMap::new(),
+                body: Box::new(fyrqo::fetch::Full(bytes::Bytes::new())),
+            })
+        })
     }
 }
 
@@ -140,6 +150,20 @@ fn with_after(
     strict_csp: bool,
     after: Option<fyrqo::app::AfterFn>,
 ) -> App {
+    let mut b = builder(build, url, strict_csp);
+    if let Some(f) = after {
+        b = b.after(f);
+    }
+    if let Some(seen) = hook {
+        b = b.security_report(Arc::new(move |v: Value| {
+            seen.lock().unwrap().push(v.to_json_value());
+            Box::pin(async { Ok(Value::Undefined) })
+        }));
+    }
+    b.build().unwrap()
+}
+
+fn builder(build: &str, url: Option<&str>, strict_csp: bool) -> AppBuilder {
     let csp = format!("script-src 'self'{}", if strict_csp { " 'nonce-{fyrqo}'" } else { "" });
     let headers = json!([{ "path": "/*", "set": { "Content-Security-Policy": csp } }]);
     let scripts = json!([{ "hash": script_hash(PAINT), "reason": "before-paint" }]);
@@ -161,17 +185,7 @@ fn with_after(
     home.page = Some(PageModule::new(html("<p>hi</p>")));
     let mut changed = Route::new("/changed");
     changed.page = Some(PageModule::new(html("<script>steal()</script>")));
-    let mut b = App::builder().route(home).route(changed).manifest(manifest).options(options);
-    if let Some(f) = after {
-        b = b.after(f);
-    }
-    if let Some(seen) = hook {
-        b = b.security_report(Arc::new(move |v: Value| {
-            seen.lock().unwrap().push(v.to_json_value());
-            Box::pin(async { Ok(Value::Undefined) })
-        }));
-    }
-    b.build().unwrap()
+    App::builder().route(home).route(changed).manifest(manifest).options(options)
 }
 
 fn get(path: &str) -> Request {
@@ -288,6 +302,37 @@ fn the_url_form_posts_the_report_as_json() {
     assert_eq!((url.as_str(), kind.as_str()), ("https://reports.example/fyrqo", "application/json"));
     let report: Json = serde_json::from_str(body).unwrap();
     assert_eq!((report["build"].as_str(), report["route"].as_str()), (Some("rs-url"), Some("/changed")));
+}
+
+#[test]
+fn a_report_the_hook_or_the_url_did_not_take_is_left_in_the_log() {
+    // This test runs itself again as the process whose standard error it reads.
+    const CHILD: &str = "FYRQO_REPORTS_LOST";
+    if std::env::var_os(CHILD).is_some() {
+        let away = Arc::new(|_| -> fyrqo::BoxFuture<'static, fyrqo::Result<Value>> {
+            Box::pin(async { Err(fyrqo::other("the ticket system is away")) })
+        });
+        for app in [
+            builder("lost-hook", None, false).security_report(away),
+            builder("lost-url", Some("https://reports.example/fyrqo"), false),
+        ] {
+            let host = Arc::new(Host { busy: true, ..Default::default() });
+            send(&app.build().unwrap(), "/changed", &host);
+            host.settle();
+        }
+        return;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", "a_report_the_hook_or_the_url_did_not_take_is_left_in_the_log", "--nocapture"]);
+    let said = String::from_utf8(child.env(CHILD, "1").output().unwrap().stderr).unwrap();
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 4, "{said}");
+    for (at, why, build) in [(0, "the ticket system is away", "lost-hook"), (2, "the URL answered 503", "lost-url")] {
+        assert_eq!(lines[at], format!("[fyrqo] security.report failed: {why}"));
+        let left: Json = serde_json::from_str(lines[at + 1]).unwrap();
+        assert_eq!(left["securityReport"]["build"], json!(build));
+        assert_eq!(left["securityReport"]["route"], json!("/changed"));
+    }
 }
 
 #[test]

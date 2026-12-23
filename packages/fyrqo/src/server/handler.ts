@@ -58,7 +58,6 @@ import {
   requestObservers,
   routeAvailability,
   runOnce,
-  traceIdOf,
   wantsHtml,
 } from './request-context.ts'
 import {
@@ -296,14 +295,7 @@ export function createAppHandler(app: App): Handler {
     }
     const locals = requestLocals()
     const audit = (event: string, details: Record<string, unknown> = {}): void =>
-      writeAudit(
-        event,
-        details,
-        idOf(),
-        clientAddress(request, platform) ?? null,
-        locals,
-        traceIdOf(platform),
-      )
+      writeAudit(event, details, idOf(), clientAddress(request, platform) ?? null, locals, platform)
     // Read before hooks, so they and every loader see it; written to the response once it is ready.
     const waitFor: Promise<unknown>[] = []
     const defer = (task: PromiseLike<unknown> | (() => unknown)): void => {

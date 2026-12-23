@@ -927,6 +927,8 @@ export interface ServeOptions {
         batch?: number
         /** Spans held while the collector is slow or away; past it the oldest go. Default 2048. */
         queue?: number
+        /** Milliseconds a stop waits at most for the last send. Default 2000. */
+        stopTimeout?: number
         sample?: number
       }
   /** Access logs. Off by default. */

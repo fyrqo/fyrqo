@@ -2429,6 +2429,12 @@
                   "maximum": 9007199254740991,
                   "description": "Spans held while the collector is slow or away; past it the oldest go. Default 2048."
                 },
+                "stopTimeout": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Milliseconds a stop waits at most for the last send. Default 2000."
+                },
                 "sample": {
                   "type": "number",
                   "minimum": 0,

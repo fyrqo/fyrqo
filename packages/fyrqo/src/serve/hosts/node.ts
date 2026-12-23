@@ -14,6 +14,7 @@ import { type Deployed, withDeployArgs } from '../args.ts'
 import { webStream } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, certificateNames } from '../listen.ts'
+import { keepLogging } from '../log.ts'
 import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
 import { type Connection, type FyrqoServer, serverWith } from '../server.ts'
@@ -379,6 +380,7 @@ export async function serveNode(
   options: ServeOptions = {},
   argv: readonly string[] = [],
 ): Promise<Running> {
+  keepLogging()
   const opts = withDeployArgs(options, argv)
   if (opts.jobs === 'only') return serveJobsOnly(app, opts, { host: 'node' })
   // Bun's `node:http` shares a port the way `Bun.serve` does: spread over processes on Linux only.

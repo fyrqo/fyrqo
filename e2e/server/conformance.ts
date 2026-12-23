@@ -49,9 +49,22 @@ const servers: Record<string, () => Promise<string[]>> = {
       },
     )
     if (r.exitCode !== 0) throw new Error('cargo build failed')
-    return [join(root, 'target', 'debug', 'examples', 'conformance')]
+    const target = process.env.CARGO_TARGET_DIR ?? join(root, 'target')
+    return [join(target, 'debug', 'examples', 'conformance')]
   },
 }
+
+/** A collector that is always busy, and how often it was asked. */
+let asked = 0
+const collector = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  async fetch(request) {
+    await request.arrayBuffer()
+    asked++
+    return new Response('', { status: 503, headers: { 'retry-after': '600' } })
+  },
+})
 
 type Check = [string, (base: string) => Promise<true | string>]
 const ok = (cond: boolean, why: unknown): true | string => (cond ? true : String(why))
@@ -383,6 +396,19 @@ const checks: Check[] = [
     },
   ],
   [
+    'log lines nobody reads are lost and counted',
+    async (b) => {
+      const lost = async (): Promise<number> => {
+        const text = await (await fetch(`${b}/_fyrqo/metrics`)).text()
+        return Number(/^fyrqo_log_lines_lost_total (\d+)$/m.exec(text)?.[1])
+      }
+      const before = await lost()
+      for (let i = 0; i < 5; i++) await (await fetch(`${b}/routed`)).text()
+      const after = await lost()
+      return ok(before > 0 && after >= before + 5, `${before} lost, then ${after}`)
+    },
+  ],
+  [
     "Server-Timing only with the profile token: the app's phases and the total",
     async (b) => {
       const without = await fetch(`${b}/routed`)
@@ -425,8 +451,13 @@ async function run(name: string): Promise<boolean> {
   console.log(`\n== ${name}`)
   const cmd = await servers[name]?.()
   if (!cmd) throw new Error(`unknown server ${name}`)
+  asked = 0
   const proc = Bun.spawn([...cmd, '--port', '0', '--include', '/'], {
-    env: { ...process.env, CONFORMANCE_STATIC: site },
+    env: {
+      ...process.env,
+      CONFORMANCE_STATIC: site,
+      OTEL_EXPORTER_OTLP_ENDPOINT: collector.url.href,
+    },
     stdout: 'pipe',
     stderr: 'ignore',
   })
@@ -439,6 +470,8 @@ async function run(name: string): Promise<boolean> {
     if (done) throw new Error(`${name} exited: ${out}`)
     out += new TextDecoder().decode(value)
   }
+  // Nobody reads the server's log from here on: that changes no answer.
+  await reader.cancel()
   const port = /ready (\d+)/.exec(out)?.[1]
   const base = `http://127.0.0.1:${port}`
   let failed = 0
@@ -469,6 +502,11 @@ async function run(name: string): Promise<boolean> {
       failed++
       console.log(`✗ SIGTERM drains in-flight requests  — ${text} exit ${code}`)
     }
+    if (asked === 2) console.log('✓ a busy collector is asked once, and once more at the stop')
+    else {
+      failed++
+      console.log(`✗ a busy collector is asked once, and once more at the stop  — ${asked} times`)
+    }
   } finally {
     proc.kill('SIGKILL')
   }
@@ -480,6 +518,7 @@ const wanted = process.argv.slice(2)
 const names = wanted.length ? wanted : Object.keys(servers)
 const failed: string[] = []
 for (const n of names) if (!(await run(n))) failed.push(n)
+await collector.stop(true)
 if (failed.length) {
   console.log(`\nFAILED: ${failed.join(', ')}`)
   process.exit(1)

@@ -436,8 +436,8 @@ export async function POST(ctx: RequestContext<'/api/orders/[id]/refund'>) {
 
 Each event is `{ event, at, requestId, ip, user, details }`:
 
-- `user` is `ctx.locals.user`'s `id`, or `ctx.locals.user` itself when it is a string or a number. Otherwise it is
-  `null`.
+- `user` is `ctx.locals.user`'s `id`, or `ctx.locals.user` itself when that is a string, a number or a BigInt (written
+  as its digits). Otherwise it is `null`.
 - `ip` is the client's address when the host knows it.
 - `traceId` is added when [`server.telemetry`](/docs/deployment#tracing-opentelemetry) is on: the request's trace.
 
@@ -448,12 +448,18 @@ Events go to `audit` in `src/hooks.ts`. It runs in the background and can't chan
 import type { AuditSink } from 'fyrqo/server'
 
 export const audit: AuditSink = async (event) => {
-  await fetch('https://audit.example.com/events', { method: 'POST', body: JSON.stringify(event) })
+  const body = JSON.stringify(event)
+  const answer = await fetch('https://audit.example.com/events', { method: 'POST', body })
+  if (!answer.ok) throw new Error(`the audit log answered ${answer.status}`)
 }
 ```
 
+The host keeps the hook's work alive after the answer (`waitUntil` on a serverless platform), and a graceful stop waits
+for it. When the hook throws or rejects, the error goes to standard error, and after it the event itself, as the JSON
+line below.
+
 Without an `audit` hook, each event is one JSON line on standard output (`{"audit":{…}}`), for the host's log
-collector.
+collector. A BigInt in `details` is written as its digits, in quotes.
 
 Fyrqo writes its own events too:
 

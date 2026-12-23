@@ -2948,14 +2948,7 @@ pub(crate) fn report_error(
         ("status", Value::from(status)),
         ("where", Value::str(place)),
     ]);
-    // Called now (it sees the request as it was); what it awaits runs in the background.
-    let task = hook(ctx.clone(), input);
-    let task = Box::pin(async move {
-        if let Err(e) = task.await {
-            eprintln!("[fyrqo] handleError failed: {e}");
-        }
-    });
-    crate::platform::background(&ctx.platform, task);
+    crate::background::run(&ctx.platform, "handleError", || hook(ctx.clone(), input), || {});
 }
 
 /// Whether a request gets the route's page rather than its endpoint: a GET or HEAD that asks for HTML.

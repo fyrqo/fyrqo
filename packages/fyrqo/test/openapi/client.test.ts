@@ -11,7 +11,7 @@ import {
 import { contract } from '../../src/openapi/contract.ts'
 import type { ProblemBody } from '../../src/openapi/errors.ts'
 import type { ApiErrorOf, ApiResult } from '../../src/openapi/helpers.ts'
-import { backoff, retryAfter } from '../../src/openapi/retry.ts'
+import { backoff } from '../../src/openapi/retry.ts'
 import { Problem } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
 
@@ -276,17 +276,6 @@ describe('retry', () => {
     expect(policy(failure(11, busy()))).toBeUndefined()
     expect(policy(failure(1, new Response('', { status: 400 })))).toBeUndefined()
     expect(policy({ ...failure(1), method: 'PATCH' })).toBeUndefined()
-  })
-
-  test('Retry-After: delay-seconds or an HTTP-date (RFC 9110 §10.2.3)', () => {
-    const now = Date.parse('2026-12-15T10:00:00Z')
-    expect(retryAfter('120', now)).toBe(120_000)
-    expect(retryAfter(' 0 ', now)).toBe(0)
-    expect(retryAfter('Tue, 15 Dec 2026 10:00:30 GMT', now)).toBe(30_000)
-    expect(retryAfter('Tue, 15 Dec 2026 09:00:00 GMT', now)).toBe(0)
-    expect(retryAfter('soon', now)).toBeUndefined()
-    expect(retryAfter('-5', now)).toBeUndefined()
-    expect(retryAfter(null, now)).toBeUndefined()
   })
 
   test('a wait is cut short when the caller aborts', async () => {

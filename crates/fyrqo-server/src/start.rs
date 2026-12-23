@@ -4,6 +4,7 @@
 use crate::{ServeOptions, ServerPlatform, serve};
 use fyrqo::{AppBuilder, AppOptions, ClientManifest, Platform};
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -243,8 +244,8 @@ pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<(
         let rt = build_rt()?;
         let out = args.get(1).map_or_else(|| dist.join("client"), PathBuf::from);
         let done = rt.block_on(prerender(&app, prerender_paths, &out))?;
-        println!("{}", serde_json::to_string(&done).unwrap_or_default());
-        return Ok(());
+        // The build reads this answer: one that can't be written is an error, not a lost log line.
+        return writeln!(std::io::stdout(), "{}", serde_json::to_string(&done)?);
     }
     if args.first().map(String::as_str) == Some("render") {
         let rt = build_rt()?;
@@ -253,8 +254,7 @@ pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<(
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
         let jobs: Vec<RenderJob> = serde_json::from_str(&input).map_err(|e| invalid("render jobs", e))?;
         let n = rt.block_on(render(&app, &jobs, &out))?;
-        println!("{n}");
-        return Ok(());
+        return writeln!(std::io::stdout(), "{n}");
     }
     let options = serve_options(&dist)?;
     // `workers` threads (RFC 0026): known before the runtime starts.

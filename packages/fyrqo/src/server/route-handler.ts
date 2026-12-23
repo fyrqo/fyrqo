@@ -29,7 +29,6 @@ import type { Access } from './access.ts'
 import { rateLimiter } from './app-options.ts'
 import type { App, HookContext } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
-import { waitUntil } from './cache.ts'
 import { ANY_ROUTE, type ReportTarget } from './inventory.ts'
 import { timed } from './observe.ts'
 import { fromThrown, type PageContext } from './pages.ts'
@@ -81,7 +80,7 @@ export function reportChanges(
   const target: ReportTarget = {
     options,
     hook: app.hooks?.securityReport,
-    keep: (work) => waitUntil(platform, work),
+    platform,
   }
   const route = routeOfRequest.get(request) ?? ANY_ROUTE
   check(target, route, new URL(request.url).pathname, html, response.headers)

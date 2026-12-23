@@ -235,9 +235,18 @@ fn jobs_only(
         srv.drain();
         jobs.stop(shutdown_timeout).await;
         let _ = tokio::time::timeout_at(deadline, srv.idle()).await;
-        let _ = tokio::time::timeout_at(deadline, srv.on_stop()).await;
+        stop_app(&srv, deadline).await;
     });
     Running { addr: SocketAddr::from(([0, 0, 0, 0], 0)), addresses: Vec::new(), admin: None, server, stop, done }
+}
+
+/// The app's `onStop` (RFC 0031 §5), then the last of the telemetry, both by `deadline`: a collector that is away never
+/// takes the time the app needs.
+async fn stop_app(srv: &Server, deadline: tokio::time::Instant) {
+    if tokio::time::timeout_at(deadline, srv.on_stop()).await.is_err() {
+        eprintln!("[fyrqo] shutdown timeout: onStop did not finish in time");
+    }
+    srv.stop_telemetry(deadline.saturating_duration_since(tokio::time::Instant::now())).await;
 }
 
 /// Timeouts the TCP side applies.
@@ -448,11 +457,11 @@ async fn accept_loop(
     // open (keep-alive, WebSocket, a stream) close; all within the shutdown timeout.
     let idle = tokio::time::timeout_at(deadline, async {
         tokio::join!(jobs.stop(limits.shutdown_timeout), srv.idle());
+        // A job that failed for good may have handed over work of its own (`handleError`).
+        srv.idle().await;
     })
     .await;
-    if tokio::time::timeout_at(deadline, srv.on_stop()).await.is_err() {
-        eprintln!("[fyrqo] shutdown timeout: onStop did not finish in time");
-    }
+    stop_app(srv, deadline).await;
     let tcp = async {
         if let Ok(g) = Arc::try_unwrap(graceful) {
             g.shutdown().await;

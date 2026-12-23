@@ -1512,6 +1512,9 @@ const ServeOptions = s
             .describe(
               'Spans held while the collector is slow or away; past it the oldest go. Default 2048.',
             ),
+          stopTimeout: u64()
+            .optional()
+            .describe('Milliseconds a stop waits at most for the last send. Default 2000.'),
           sample: s.number().min(0).max(1).optional(),
         }),
       ])

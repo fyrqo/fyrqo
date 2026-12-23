@@ -73,7 +73,9 @@ impl Server {
             {
                 return Some(fyrqo::text("Not Found", 404));
             }
-            let mut r = Response::new(Body::from(m.text(self.inflight())));
+            let mut r = Response::new(Body::from(
+                m.text(self.inflight(), self.telemetry.as_ref().map(|t| t.exporter.dropped())),
+            ));
             r.headers_mut()
                 .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"));
             return Some(uncached(r));

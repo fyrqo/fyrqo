@@ -363,6 +363,18 @@ writes it (`/blog/[slug]`), and is left out when none matched; `traceId` and `sp
 `server.telemetry` is.
 `format: 'text'` writes `GET /path 200 4.1ms` instead.
 
+A line that can't be written is lost, and the server goes on answering: the disk is full, or the program that reads
+the log has ended (on Node also when it is so slow that 16 MB of lines wait). `fyrqo_log_lines_lost_total` in the
+[metrics](#health-readiness-and-metrics) counts the lost lines: requests,
+[audit events](/docs/sessions#audit-events), jobs and slow requests. What your own code writes with `console` never
+stops the server either. Bun drops such a line without a word, and so does Deno when the reader has ended, so those are
+not counted. Two ways of writing are yours to guard:
+
+- `process.stdout.write()` on Bun ends the process when the reader has ended, unless something listens for the
+  stream's `error` event: `process.stdout.on('error', () => {})`.
+- `println!` in your own Rust code panics when the line can't be written, and the request answers 500. Use
+  `let _ = writeln!(std::io::stdout(), "…");`.
+
 ### Health, readiness and metrics
 
 `health()` from `fyrqo/plugins` answers two paths, from both the TS server and the Rust binary:
@@ -390,10 +402,17 @@ several replicas share. For a network with no internet access, see [Air-gapped i
 | `fyrqo_request_duration_seconds` | histogram | buckets `server.metrics.buckets` |
 | `fyrqo_requests_in_flight` | gauge | |
 | `fyrqo_isr_total` | counter | `state` (HIT, STALE or MISS) |
+| `fyrqo_log_lines_lost_total` | counter | |
+| `fyrqo_telemetry_spans_dropped_total` | counter | |
 
 `route` is the pattern of the route that answered (`/blog/[slug]`, the same string from both runtimes), and `""` for a
 URL no route matched (a 404, a static file). Labels come from fixed sets and your app's routes, never from the URLs
-requested, so memory stays flat whatever the traffic. Health checks and scrapes are not counted. The path is on the app's own port: let the proxy in front refuse it from outside, or set the environment
+requested, so memory stays flat whatever the traffic. Health checks and scrapes are not counted.
+
+The last two should stay 0: log lines that could not be written ([Access logs](#access-logs)), and, with telemetry on,
+spans that never reached the collector ([Tracing](#tracing-opentelemetry)).
+
+The path is on the app's own port: let the proxy in front refuse it from outside, or set the environment
 variable `FYRQO_METRICS_TOKEN`, and the endpoint answers 404 unless the scrape sends
 `Authorization: Bearer <that value>`:
 
@@ -554,8 +573,16 @@ export default defineConfig({
   trace.
 - The standard variables win over the config: `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` and
   `OTEL_EXPORTER_OTLP_HEADERS` (`api-key=…`; keep keys there, not in the config).
-- Spans are sent in batches of `telemetry.batch` (512) every `telemetry.interval` ms (5000) and when the server shuts
-  down. At most `telemetry.queue` (2048) wait while the collector is away; the oldest go first, so memory stays bounded.
+- Spans are sent in batches of `telemetry.batch` (512), when one is full and every `telemetry.interval` ms (5000), one
+  send at a time. At most `telemetry.queue` (2048) wait while the collector is slow or away; the oldest go first, so
+  memory stays bounded.
+- A request never waits for the collector. After a send that failed (no answer, or a 408, 429, 502, 503 or 504), the
+  next one waits as long as `Retry-After` asks; without it about 1 s, then twice as long each time, up to 30 s. A batch
+  the collector refuses with another status is dropped, since it would refuse it again. One line on standard error says
+  when sending starts to fail and one when it works again; `fyrqo_telemetry_spans_dropped_total` in the metrics counts
+  the spans that never arrived.
+- When the server stops, it sends what is left once more, after `onStop`. It waits at most `telemetry.stopTimeout` ms
+  (2000), and never past `shutdown.timeout`.
 - The Rust binary sends over plain HTTP, to a collector next to it (a sidecar or node agent), which forwards to a
   vendor over TLS. An `https://` endpoint stops its start with that explanation. The TS server sends with `fetch`,
   so `https://` works there too.

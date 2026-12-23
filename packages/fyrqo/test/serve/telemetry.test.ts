@@ -74,6 +74,7 @@ describe('telemetry', () => {
     expect(logs[0]?.spanId).toMatch(/^[0-9a-f]{16}$/)
     s.drain()
     await s.idle()
+    await s.stop(1000)
     const traces = c.sent.find((x) => x.url === 'http://collector:4318/v1/traces')
     const metrics = c.sent.find((x) => x.url === 'http://collector:4318/v1/metrics')
     expect(traces?.headers.get('x-key')).toBe('k')
@@ -109,6 +110,7 @@ describe('telemetry', () => {
     await s.fetch(new Request('http://x/'))
     s.drain()
     await s.idle()
+    await s.stop(1000)
     expect(c.sent.map((x) => x.url)).toEqual(['http://env:4318/v1/metrics'])
     expect(c.sent[0]?.headers.get('api-key')).toBe('a b')
     expect(JSON.stringify(c.sent[0]?.body)).toContain('"stringValue":"from-env"')
@@ -157,6 +159,7 @@ describe('telemetry bounds', () => {
       await s.fetch(new Request('http://x/', { headers: { traceparent: PARENT } }))
     s.drain()
     await s.idle()
+    await s.stop(1000)
     expect(spansPerSend(c.sent)).toEqual([1, 1])
   })
 
@@ -171,6 +174,38 @@ describe('telemetry bounds', () => {
       await s.fetch(new Request('http://x/', { headers: { traceparent: PARENT } }))
     s.drain()
     await s.idle()
+    await s.stop(1000)
     expect(spansPerSend(c.sent)).toEqual([1])
+  })
+})
+
+describe('a collector that never answers', () => {
+  const silent = (async (_url: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+    new Promise((_, reject) =>
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)),
+    )) as typeof fetch
+
+  test('takes no time from onStop, and the stop waits stopTimeout for it', async () => {
+    const done: string[] = []
+    const app = Object.assign(async () => new Response('x'), {
+      async stop() {
+        await Bun.sleep(100)
+        done.push('onStop')
+      },
+    })
+    const telemetry = { endpoint: 'http://collector:4318', batch: 1, stopTimeout: 50 }
+    const s = createServer(app, { telemetry, metrics: true }, { fetch: silent })
+    await s.fetch(new Request('http://x/', { headers: { traceparent: PARENT } }))
+    s.drain()
+    // Requests and their background work are what `idle` waits for, not telemetry.
+    await s.idle()
+    const started = performance.now()
+    await s.stop(5000)
+    expect(done).toEqual(['onStop'])
+    expect(performance.now() - started).toBeLessThan(4000)
+    const text = await (await s.fetch(new Request('http://x/_fyrqo/metrics'))).text()
+    expect(text).toContain(
+      '# TYPE fyrqo_telemetry_spans_dropped_total counter\nfyrqo_telemetry_spans_dropped_total 1\n',
+    )
   })
 })

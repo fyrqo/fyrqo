@@ -346,8 +346,8 @@ interface ContextBase<P, S, R = unknown> {
   requestId: string
   /**
    * Writes an audit event: who (`ctx.locals.user`), what, when, the request id and the address, plus `details`. It
-   * goes to `audit` in `src/hooks.ts`, else one JSON line on the console. Fyrqo writes its own: `session.regenerated`,
-   * `session.destroyed`, `guard.denied`, `csrf.refused`, `rate.limited`.
+   * goes to `audit` in `src/hooks.ts`, else it is one JSON line on standard output. Fyrqo writes its own:
+   * `session.regenerated`, `session.destroyed`, `guard.denied`, `csrf.refused`, `rate.limited`.
    */
   audit: (event: string, details?: Record<string, unknown>) => void
   /** This request's CSP nonce (`security.cspNonce`): for the app's own scripts, `<script nonce={ctx.nonce}>`. */

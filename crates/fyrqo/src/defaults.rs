@@ -265,6 +265,7 @@ pub const JS_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs"];
 pub const KEEP_ALIVE_TIMEOUT: u64 = 5;
 pub const KV_DRIVER: &str = "memory";
 pub const LANG: &str = "en";
+pub const LOG_BUFFER_BYTES: u64 = 16_777_216;
 pub const LOG_REDACT: &[&str] = &[
     "token",
     "access_token",
@@ -314,7 +315,11 @@ pub const OTLP_BATCH: u64 = 512;
 pub const OTLP_ENDPOINT: &str = "http://localhost:4318";
 pub const OTLP_INTERVAL: u64 = 5_000;
 pub const OTLP_QUEUE: u64 = 2_048;
+pub const OTLP_RETRY_DELAY: u64 = 1_000;
+pub const OTLP_RETRY_MAX_DELAY: u64 = 30_000;
+pub const OTLP_RETRY_STATUSES: &[u64] = &[408, 429, 502, 503, 504];
 pub const OTLP_SEND_TIMEOUT: u64 = 10_000;
+pub const OTLP_STOP_TIMEOUT: u64 = 2_000;
 pub const OUT_DIR: &str = "dist";
 pub const PERMISSIONS_POLICY: &[&str] = &["camera=()", "microphone=()", "geolocation=()", "payment=()", "usb=()"];
 pub const PORT_ATTEMPTS: u64 = 20;

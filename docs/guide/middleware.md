@@ -74,10 +74,8 @@ The guard covers the error pages of this folder (`+error`, `+404`) too. A visito
 and its `loader` does not run for them. A 403 shows the
 [error page above the folder](/docs/error-handling#what-a-refused-visitor-sees).
 
-When other code needs to know the route, read `ctx.route.id` in a [`before` hook](#before-and-after-hooks). It is
-`'/admin/users'` whatever the address was. In `handle`, `localeRoute(ctx.url.href).id` from `fyrqo/i18n` gives the path
-without its locale and translation. That works on the TypeScript runtime (the Rust build takes `localeRoute` in
-components only), and it does not know a version picked by a header.
+When other code needs to know the route, read `ctx.route.id`, in `handle` and in every other hook. It is
+`'/admin/users'` whatever the address was.
 
 The OpenAPI document and the [API reference page](/docs/openapi#the-reference-page) are the exception: they are not
 routes, so no `guard` and no `before` hook runs for them. Each has one address. There, comparing `ctx.url.pathname` in

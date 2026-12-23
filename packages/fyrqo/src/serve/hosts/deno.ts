@@ -4,6 +4,7 @@ import { withDeployArgs } from '../args.ts'
 import type { CpuClock } from '../capacity.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
+import { keepLogging } from '../log.ts'
 import { type Connection, serverWith } from '../server.ts'
 import {
   drainAndClose,
@@ -221,6 +222,7 @@ export async function serveDeno(
   argv: readonly string[] = [],
 ): Promise<Running> {
   const deno = denoGlobal()
+  keepLogging()
   const opts = withDeployArgs(options, argv)
   if (opts.limits?.headersTimeout !== undefined || opts.limits?.requestTimeout !== undefined)
     console.warn(

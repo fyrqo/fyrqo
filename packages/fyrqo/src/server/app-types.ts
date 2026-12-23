@@ -117,7 +117,10 @@ export type Handle = (input: {
  */
 export type Init = (input: { env: Record<string, unknown> }) => unknown
 
-/** `audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). */
+/**
+ * `audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). The host
+ * waits for what it promises; an event it fails on is one JSON line on standard error.
+ */
 export type AuditSink = (event: AuditEvent) => unknown
 
 export interface Hooks {

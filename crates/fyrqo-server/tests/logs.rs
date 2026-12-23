@@ -1,0 +1,206 @@
+//! The log of a real process: a line that can't be written (a full disk, a pipe whose reader ended) is lost and counted
+//! while the server goes on answering, and an audit event outlives its request and a hook that fails.
+//!
+//! No test harness (`harness = false`): it writes to standard output itself, which is what these tests take away. This
+//! program starts itself again as the server.
+
+use fyrqo::jobs::job_fn;
+use fyrqo::spec::{Backoff, JobSpec, JobsManifest};
+use fyrqo::{App, Method, Value, text};
+use fyrqo_server::ServeOptions;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Set for the program that is the server: where it writes its port.
+const STARTED: &str = "FYRQO_LOGS_TEST_STARTED";
+/// What the server's `audit` hook does: `slow`, `fails` or `panics`; none without it.
+const AUDIT: &str = "FYRQO_LOGS_TEST_AUDIT";
+
+fn main() {
+    if let Ok(started) = std::env::var(STARTED) {
+        return serve(Path::new(&started));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        lost_lines_are_counted("a full disk");
+        lost_lines_are_counted("a pipe whose reader ended");
+    }
+    #[cfg(unix)]
+    {
+        a_stop_waits_for_the_audit_hook_and_a_jobs_handle_error();
+        a_hook_that_fails_leaves_the_event("fails", "[fyrqo] audit failed: the audit store is away");
+        a_hook_that_fails_leaves_the_event("panics", "[fyrqo] audit panicked");
+    }
+}
+
+/* ------------------------------------------------------------- the server */
+
+fn app(told: PathBuf) -> App {
+    // Writes `what` into the file the test reads, 100 ms later: work that goes on after the answer.
+    let tell = move |what: &'static str| {
+        let told = told.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let mut file = std::fs::File::options().create(true).append(true).open(told).unwrap();
+            writeln!(file, "{what}").unwrap();
+            Ok(Value::Undefined)
+        }
+    };
+    let failed_job = tell.clone();
+    let once = JobSpec {
+        payload: None,
+        attempts: 1,
+        backoff: Backoff::Fixed,
+        min_delay: 1,
+        max_delay: 1,
+        timeout: 60_000,
+        concurrency: 1,
+        schedule: None,
+        timezone: None,
+    };
+    let mut builder = App::builder()
+        .api(Method::GET, "/", |ctx| async move {
+            ctx.audit("page.seen", Value::object([("page", Value::Number(1.0))]));
+            Ok(text("ok", 200))
+        })
+        .api(Method::GET, "/boom", |_ctx| async { Err(fyrqo::other("boom")) })
+        .api(Method::GET, "/job", |ctx| async move {
+            ctx.jobs_send(&Value::str("mail"), &Value::Undefined, &Value::Undefined).await?;
+            Ok(text("sent", 200))
+        })
+        .job("mail", job_fn(|_ctx, _payload| async { Err(fyrqo::other("the mail server is away")) }))
+        .jobs_manifest(JobsManifest { jobs: [("mail".to_string(), once)].into(), zones: Default::default() })
+        .on_error(Arc::new(move |e: Value| {
+            let job = e.get("where").to_js_string() == "job";
+            let work = failed_job("handleError");
+            Box::pin(async move { if job { work.await } else { Ok(Value::Undefined) } })
+        }));
+    if let Ok(hook) = std::env::var(AUDIT) {
+        builder = builder.audit(Arc::new(move |_event| match hook.as_str() {
+            "slow" => Box::pin(tell("audit")),
+            "fails" => Box::pin(async { Err(fyrqo::other("the audit store is away")) }),
+            _ => panic!("the audit hook panics"),
+        }));
+    }
+    builder.build().unwrap()
+}
+
+fn serve(started: &Path) {
+    let options = serde_json::json!({ "port": 0, "host": "127.0.0.1", "logs": true, "metrics": true });
+    let options = ServeOptions::from_json(&options.to_string()).unwrap();
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
+        let app = Arc::new(app(started.with_extension("told")));
+        let running = fyrqo_server::serve(app, options, Vec::new()).await.unwrap();
+        let made = started.with_extension("part");
+        std::fs::write(&made, running.addr.port().to_string()).unwrap();
+        std::fs::rename(made, started).unwrap();
+        running.wait().await;
+    });
+}
+
+/* -------------------------------------------------------------- the tests */
+
+/// The server in a process of its own. It ends with the test, whatever the test finds.
+struct Process {
+    child: Child,
+    port: u16,
+    dir: PathBuf,
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Process {
+    fn start(name: &str, out: Stdio, err: Stdio, audit: Option<&str>) -> Process {
+        let dir = std::env::temp_dir().join(format!("fyrqo-logs-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let started = dir.join("started");
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.env(STARTED, &started).stdout(out).stderr(err).stdin(Stdio::null());
+        if let Some(hook) = audit {
+            command.env(AUDIT, hook);
+        }
+        let mut process = Process { child: command.spawn().unwrap(), port: 0, dir };
+        while !started.exists() {
+            assert!(process.child.try_wait().unwrap().is_none(), "the server ended at its start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        process.port = std::fs::read_to_string(&started).unwrap().parse().unwrap();
+        process
+    }
+
+    /// The status and body of a GET.
+    fn get(&self, path: &str) -> (u16, String) {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        let status = answer.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+        (status, answer.split_once("\r\n\r\n").map_or("", |(_, body)| body).to_string())
+    }
+
+    /// Stops it with SIGTERM: it must end by itself, without an error.
+    #[cfg(unix)]
+    fn stop(&mut self) {
+        assert!(Command::new("kill").arg(self.child.id().to_string()).status().unwrap().success());
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn lost_lines_are_counted(failure: &str) {
+    let full = || Stdio::from(std::fs::File::options().write(true).open("/dev/full").unwrap());
+    let mut server = if failure == "a full disk" {
+        Process::start("full", full(), full(), None)
+    } else {
+        let mut server = Process::start("ended", Stdio::piped(), Stdio::piped(), None);
+        drop(server.child.stdout.take());
+        drop(server.child.stderr.take());
+        server
+    };
+    for _ in 0..10 {
+        assert_eq!(server.get("/"), (200, "ok".to_string()), "{failure}");
+        assert_eq!(server.get("/boom").0, 500, "{failure}");
+    }
+    // Of each page its access line and its audit event; of each error its access line and the error.
+    let metrics = server.get("/_fyrqo/metrics").1;
+    assert!(metrics.contains("\nfyrqo_log_lines_lost_total 40\n"), "{failure}: {metrics}");
+    server.stop();
+    println!("ok: {failure}: every request is answered, and the lines are counted");
+}
+
+#[cfg(unix)]
+fn a_stop_waits_for_the_audit_hook_and_a_jobs_handle_error() {
+    let mut server = Process::start("stop", Stdio::null(), Stdio::null(), Some("slow"));
+    assert_eq!(server.get("/").0, 200);
+    assert_eq!(server.get("/job").0, 200);
+    server.stop();
+    let told = std::fs::read_to_string(server.dir.join("started.told")).unwrap_or_default();
+    let mut told: Vec<&str> = told.lines().collect();
+    told.sort_unstable();
+    assert_eq!(told, ["audit", "handleError"]);
+    println!("ok: a stop waits for the audit hook, and for the handleError of a job");
+}
+
+#[cfg(unix)]
+fn a_hook_that_fails_leaves_the_event(hook: &str, said: &str) {
+    let mut server = Process::start(hook, Stdio::null(), Stdio::piped(), Some(hook));
+    assert_eq!(server.get("/"), (200, "ok".to_string()));
+    server.stop();
+    let mut err = String::new();
+    server.child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    assert!(err.lines().any(|l| l == said), "{err}");
+    let event = err.lines().find(|l| l.starts_with("{\"audit\":")).unwrap_or_else(|| panic!("no event in {err}"));
+    let event: serde_json::Value = serde_json::from_str(event).unwrap();
+    assert_eq!(event["audit"]["event"], "page.seen");
+    assert_eq!(event["audit"]["details"], serde_json::json!({ "page": 1 }));
+    println!("ok: an audit hook that {hook} leaves the event on standard error");
+}

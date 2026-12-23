@@ -211,23 +211,12 @@ describe('server pipeline', () => {
     expect(r.headers.get('content-type')).toContain('text/javascript')
     expect(gunzipSync(Buffer.from(await r.arrayBuffer())).toString()).toBe(asset)
   })
-  test('logs: off by default; json, text or a custom writer', async () => {
+  test('logs: off by default; a custom writer gets each entry', async () => {
     const entries: LogEntry[] = []
     const s = createServer(echo, { logs: { write: (e) => entries.push(e) }, requestId: true })
     await s.fetch(new Request('http://x/a?b=1'), { remoteAddress: '1.1.1.1' })
     expect(entries[0]).toMatchObject({ method: 'GET', path: '/a?b=1', status: 200, ip: '1.1.1.1' })
     expect(entries[0]?.id).toMatch(/^[0-9a-f-]{36}$/)
-    const lines: string[] = []
-    const log = console.log
-    console.log = (m: string) => lines.push(m)
-    try {
-      await createServer(echo, { logs: true }).fetch(new Request('http://x/j'))
-      await createServer(echo, { logs: { format: 'text' } }).fetch(new Request('http://x/t'))
-    } finally {
-      console.log = log
-    }
-    expect(JSON.parse(lines[0] as string).path).toBe('/j')
-    expect(lines[1]).toMatch(/^GET \/t 200 [\d.]+ms$/)
   })
   test('logs: secrets in the query are redacted, any case, plus logs.redact; times are ISO', async () => {
     const entries: LogEntry[] = []

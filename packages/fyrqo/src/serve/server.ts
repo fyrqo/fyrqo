@@ -18,6 +18,7 @@ import {
   OTLP_ENDPOINT,
   OTLP_INTERVAL,
   OTLP_QUEUE,
+  OTLP_STOP_TIMEOUT,
   PROFILE_CPU_MAX_SECONDS,
   PROFILE_PATH,
   PROFILE_TOKEN_ENV,
@@ -38,10 +39,10 @@ import { busy, Capacity, type CpuClock, watchCpu } from './capacity.ts'
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
 import { type Files, nodeFiles } from './files.ts'
-import { redactNames, redactQuery } from './log.ts'
+import { redactNames, redactQuery, writeLine } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
-import { Exporter, nowNanos } from './otlp.ts'
+import { Exporter, nowNanos, otelHeaders } from './otlp.ts'
 import { type CpuProfiler, type Memory, type Profile, profileResponse } from './profile.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
 import { serveStatic } from './static.ts'
@@ -71,7 +72,7 @@ export interface FyrqoServer {
    * meanwhile; it rejects when one throws.
    */
   start(): Promise<void>
-  /** Runs the app's `onStop`, waiting at most `ms` milliseconds for it. */
+  /** Runs the app's `onStop`, then sends the telemetry that is left: at most `ms` milliseconds in all. */
   stop(ms: number): Promise<void>
 }
 
@@ -231,6 +232,7 @@ export function serverWith(
           interval?: number
           batch?: number
           queue?: number
+          stopTimeout?: number
           sample?: number
         }>(options.telemetry, stage)
       : null
@@ -263,15 +265,16 @@ export function serverWith(
       ? redactNames(logs?.redact)
       : null
   const slow = profile?.slow
-  const writeSlow = internals.slow ?? ((e: SlowEntry) => console.warn(JSON.stringify({ slow: e })))
+  const writeSlow =
+    internals.slow ?? ((e: SlowEntry) => writeLine(JSON.stringify({ slow: e }), 'stderr'))
   // The route is asked for only where it is used: nothing extra on a response nobody counts or logs.
   const wantsRoute = metrics !== null || telemetry !== null || logs !== null || slow !== undefined
   const write =
     logs?.write ??
     (logs?.format === 'text'
       ? (e: LogEntry) =>
-          console.log(`${e.method} ${e.path} ${e.status} ${e.ms}ms${e.id ? ` ${e.id}` : ''}`)
-      : (e: LogEntry) => console.log(JSON.stringify(e)))
+          writeLine(`${e.method} ${e.path} ${e.status} ${e.ms}ms${e.id ? ` ${e.id}` : ''}`)
+      : (e: LogEntry) => writeLine(JSON.stringify(e)))
 
   /** `server.admin`: the internal endpoints move to the admin listener. */
   const admin = options.admin !== undefined
@@ -324,6 +327,7 @@ export function serverWith(
             setting(OTEL_SERVICE_NAME_ENV) ?? telemetry.serviceName ?? TELEMETRY_SERVICE_NAME,
           headers: { ...telemetry.headers, ...otelHeaders(setting(OTEL_HEADERS_ENV)) },
           fetch: internals.fetch ?? fetch,
+          interval: telemetry.interval ?? OTLP_INTERVAL,
           batch: Math.max(1, telemetry.batch ?? OTLP_BATCH),
           queue: Math.max(1, telemetry.queue ?? OTLP_QUEUE),
           metrics: metrics
@@ -331,16 +335,6 @@ export function serverWith(
             : undefined,
         })
       : null
-  if (import.meta.fyrqoHostTelemetry !== false && exporter) {
-    const timer: unknown = setInterval(
-      () => void exporter.flush(),
-      telemetry?.interval ?? OTLP_INTERVAL,
-    )
-    // The sends never keep the process alive on their own (Node, Bun and Deno have `unref`).
-    const unref: unknown =
-      typeof timer === 'object' && timer !== null ? Reflect.get(timer, 'unref') : undefined
-    if (typeof unref === 'function') Reflect.apply(unref, timer, [])
-  }
   // `init` in `src/hooks.ts`: run once, now; readiness and every request wait for it. One that fails keeps the
   // instance out of rotation (503) instead of serving half started.
   let state: 'starting' | 'ready' | 'failed' = app.init ? 'starting' : 'ready'
@@ -382,6 +376,7 @@ export function serverWith(
       host,
       waitUntil: (p: Promise<unknown>) => ctxFor().waitUntil(p),
       timer,
+      writeLine,
     })
   }
   const tasks = new Set<Promise<unknown>>()
@@ -392,6 +387,12 @@ export function serverWith(
       waiters = []
     }
   }
+  /** Resolves once no request is in flight and every `waitUntil` task has settled. */
+  const settled = (): Promise<void> =>
+    new Promise((resolve) => {
+      waiters.push(resolve)
+      settle()
+    })
 
   const ctxFor = (upgradeWebSocket?: UpgradeWebSocket): ExecutionContext => ({
     ...(upgradeWebSocket ? { upgradeWebSocket } : {}),
@@ -489,7 +490,7 @@ export function serverWith(
       const auth = request.headers.get('authorization') ?? ''
       // Not found rather than unauthorized: the endpoint does not say it is there.
       if (metricsToken && !sameSecret(auth, `Bearer ${metricsToken}`)) return notFound()
-      return new Response(metrics.text(inflight), {
+      return new Response(metrics.text(inflight, exporter?.dropped), {
         headers: {
           'content-type': 'text/plain; version=0.0.4; charset=utf-8',
           'cache-control': 'no-store',
@@ -562,6 +563,7 @@ export function serverWith(
       trace,
       host,
       observe,
+      writeLine,
       ...(peer ? { tls: { peer } } : {}),
     }
     let response: Response
@@ -602,27 +604,30 @@ export function serverWith(
       startJobs()
     },
     async stop(ms) {
-      if (!app.stop) return
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const done = await Promise.race([
-        app.stop().then(() => true),
-        new Promise<false>((resolve) => {
-          timer = setTimeout(() => resolve(false), ms)
-        }),
-      ])
-      clearTimeout(timer)
-      if (!done) console.error('[fyrqo] shutdown timeout: onStop did not finish in time')
+      const deadline = performance.now() + ms
+      if (app.stop) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const done = await Promise.race([
+          app.stop().then(() => true),
+          new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), ms)
+          }),
+        ])
+        clearTimeout(timer)
+        if (!done) console.error('[fyrqo] shutdown timeout: onStop did not finish in time')
+      }
+      // After `onStop`: a collector that is away never takes the time the app needs.
+      const left = Math.max(0, deadline - performance.now())
+      await exporter?.stop(Math.min(left, telemetry?.stopTimeout ?? OTLP_STOP_TIMEOUT))
     },
-    idle() {
-      return new Promise<void>((resolve) => {
-        waiters.push(resolve)
-        settle()
-        // What is left goes to the collector before the process ends.
-      }).then(async () => {
+    async idle() {
+      await settled()
+      if (jobsStopped) {
         await jobsStopped
-        unwatch?.()
-        return exporter?.flush()
-      })
+        // One that failed for good may have handed over work of its own (`handleError`).
+        await settled()
+      }
+      unwatch?.()
     },
     async fetch(request, connection) {
       const started = performance.now()
@@ -730,23 +735,6 @@ export function serverWith(
       }
     },
   }
-}
-
-/** `OTEL_EXPORTER_OTLP_HEADERS`: `k=v,k2=v2`, values percent-encoded, as the OpenTelemetry specification writes it. */
-function otelHeaders(value: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const pair of (value ?? '').split(',')) {
-    const at = pair.indexOf('=')
-    if (at <= 0) continue
-    const key = pair.slice(0, at).trim()
-    const raw = pair.slice(at + 1).trim()
-    try {
-      out[key] = decodeURIComponent(raw)
-    } catch {
-      out[key] = raw
-    }
-  }
-  return out
 }
 
 /** Not found rather than unauthorized or forbidden: what isn't served here doesn't say it exists. */

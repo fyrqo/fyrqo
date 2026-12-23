@@ -188,10 +188,11 @@ On `SIGTERM` (or `SIGINT`), both runtimes:
 
 1. stop accepting connections;
 2. answer 503 on both probes;
-3. give in-flight requests, `ctx.defer` work and running jobs `server.shutdown.timeout` ms (10000) to finish;
-4. close what is left, and exit.
+3. wait for in-flight requests, `ctx.defer` work, `audit` and `handleError` hooks, and running jobs;
+4. run `onStop`, then send the spans that still wait for the collector (at most `server.telemetry.stopTimeout` ms, 2000);
+5. close what is left, and exit.
 
-Jobs that didn't finish go back to the queue. Spans waiting for the collector are sent.
+All of it takes at most `server.shutdown.timeout` ms (10000). Jobs that didn't finish go back to the queue.
 
 Kubernetes sends `SIGTERM` while the pod's endpoints are still being removed from Services. For a few seconds,
 new connections can still arrive, and the server has already stopped accepting them. A `preStop` sleep keeps the

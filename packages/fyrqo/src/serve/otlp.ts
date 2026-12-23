@@ -5,7 +5,13 @@
  */
 
 import type { TraceContext } from '#config'
-import { OTLP_SEND_TIMEOUT } from '#config/defaults'
+import {
+  OTLP_RETRY_DELAY,
+  OTLP_RETRY_MAX_DELAY,
+  OTLP_RETRY_STATUSES,
+  OTLP_SEND_TIMEOUT,
+} from '#config/defaults'
+import { retryAfter } from '#config/http'
 import type { MetricsSnapshot } from './metrics.ts'
 
 /** One finished server span. */
@@ -25,6 +31,8 @@ export interface ExporterOptions {
   serviceName: string
   headers: Record<string, string>
   fetch: typeof fetch
+  /** `telemetry.interval`: milliseconds between sends. */
+  interval: number
   /** `telemetry.batch`: spans per request to the collector. */
   batch: number
   /** `telemetry.queue`: spans held while the collector is slow or away; past it the oldest go. */
@@ -48,16 +56,86 @@ const attributes = (a: Record<string, string | number>): Attribute[] =>
       : { key, value: { stringValue: v } },
   )
 
-/** Buffers spans and sends them, and the metrics, on `flush()`. */
-export class Exporter {
-  private queue: ServerSpan[] = []
-  /** Spans dropped because the collector could not keep up (the queue is bounded). */
-  dropped = 0
-  /** Whether the last send failed: a failure is reported once, not on every flush. */
-  private failing = false
-  private sending: Promise<void> = Promise.resolve()
+/**
+ * The spans that wait, oldest first. Losing the oldest moves a mark: `shift()` on an array moves every span behind it,
+ * which in a long queue would cost each request more than its answer.
+ */
+class SpanQueue {
+  private spans: ServerSpan[] = []
+  private first = 0
 
-  constructor(private readonly o: ExporterOptions) {}
+  get length(): number {
+    return this.spans.length - this.first
+  }
+
+  /** Adds `span`; past `max` the oldest goes, and it says so. */
+  push(span: ServerSpan, max: number): boolean {
+    this.spans.push(span)
+    if (this.length <= max) return false
+    this.skip(1)
+    return true
+  }
+
+  /** The `n` oldest, taken out. */
+  take(n: number): ServerSpan[] {
+    const taken = this.spans.slice(this.first, this.first + n)
+    this.skip(taken.length)
+    return taken
+  }
+
+  /** Puts back what was taken, up to `max`: how many of the oldest did not fit. */
+  restore(taken: ServerSpan[], max: number): number {
+    const lost = Math.min(taken.length, Math.max(0, taken.length + this.length - max))
+    this.spans = taken.slice(lost).concat(this.spans.slice(this.first))
+    this.first = 0
+    return lost
+  }
+
+  private skip(n: number): void {
+    this.first += n
+    // Lets go of the spans before the mark, a quarter of the queue at a time.
+    if (this.first * 4 < this.spans.length) return
+    this.spans = this.spans.slice(this.first)
+    this.first = 0
+  }
+}
+
+/** What came of one post: the collector has it, it refused it (sending it again would not help), or try again later. */
+type Outcome = 'taken' | 'refused' | 'retry'
+
+/**
+ * Buffers spans and sends them, and the metrics: when a batch is full, every `interval`, and once more at a stop. One
+ * send at a time. After one that failed, nothing is sent until its pause is over (OTLP/HTTP: `Retry-After`, else
+ * exponential backoff with jitter), so a collector that is away costs a request no more than one that is there.
+ */
+export class Exporter {
+  private readonly queue = new SpanQueue()
+  /** Spans that never reached the collector: past the queue's limit, refused, or left at the stop. */
+  dropped = 0
+  private sending: Promise<void> | undefined
+  /** The send that waits for the one that runs; whoever asks for one meanwhile shares it. */
+  private waiting: Promise<void> | undefined
+  /** Until when (`performance.now()`) nothing is sent, and how many posts failed in a row. */
+  private pausedUntil = 0
+  private failures = 0
+  /** The paths whose last post failed: a failure is said once, not on every send. */
+  private readonly failing = new Set<string>()
+  /** Ends the post that runs now, and the spans in it. */
+  private abort: ((why: string) => void) | undefined
+  private posting = 0
+  /** The server stops: this send is the last one, and once the stop is over nothing is sent any more. */
+  private last = false
+  private over = false
+  private readonly timer: ReturnType<typeof setInterval>
+  private readonly url: string
+
+  constructor(private readonly o: ExporterOptions) {
+    this.url = o.endpoint.replace(/\/+$/, '')
+    this.timer = setInterval(() => void this.flush(), o.interval)
+    // The sends never keep the process alive on their own (Deno's timers are numbers).
+    const timer: unknown = this.timer
+    if (typeof timer === 'object' && timer !== null && 'unref' in timer) this.timer.unref()
+  }
 
   private resource() {
     return {
@@ -69,15 +147,12 @@ export class Exporter {
     }
   }
 
-  /** Adds a finished span; the oldest go when the queue is full. */
+  /** Adds a finished span; the oldest go when the queue is full. A full batch is sent, unless a send runs or waits. */
   record(span: ServerSpan): void {
     if (!span.trace.sampled) return
-    this.queue.push(span)
-    if (this.queue.length > this.o.queue) {
-      this.queue.shift()
-      this.dropped++
-    }
-    if (this.queue.length >= this.o.batch) void this.flush()
+    if (this.queue.push(span, this.o.queue)) this.dropped++
+    if (this.queue.length >= this.o.batch && !this.sending && performance.now() >= this.pausedUntil)
+      void this.start(false)
   }
 
   /** The OTLP JSON for `spans`. */
@@ -187,43 +262,144 @@ export class Exporter {
     }
   }
 
-  private async post(path: string, body: unknown): Promise<void> {
+  /** One request to the collector. What fails is said, and how long the next try waits. */
+  private async post(path: string, body: unknown): Promise<Outcome> {
+    if (this.over) return 'retry'
+    const url = this.url + path
+    const call = new AbortController()
+    this.abort = (why) => call.abort(why)
+    const limit = setTimeout(
+      () => call.abort(`no answer in ${OTLP_SEND_TIMEOUT} ms`),
+      OTLP_SEND_TIMEOUT,
+    )
+    let why: unknown
+    let after: string | null = null
     try {
-      const res = await this.o.fetch(`${this.o.endpoint.replace(/\/+$/, '')}${path}`, {
+      const res = await this.o.fetch(url, {
         method: 'POST',
         headers: { ...this.o.headers, 'content-type': 'application/json' },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(OTLP_SEND_TIMEOUT),
+        signal: call.signal,
       })
-      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
-      // The body is drained so the connection can be reused.
+      // The body is read to its end so the connection can be used again.
       await res.arrayBuffer()
-      this.failing = false
+      if (res.ok) {
+        this.failures = 0
+        if (this.failing.delete(path))
+          console.warn(
+            `[fyrqo] telemetry: sending to ${url} works again (spans dropped so far: ${this.dropped})`,
+          )
+        return 'taken'
+      }
+      why = `${res.status} ${res.statusText}`.trim()
+      if (!OTLP_RETRY_STATUSES.includes(res.status)) {
+        this.failures = 0
+        this.say(
+          path,
+          `[fyrqo] telemetry: sending to ${url} was refused (${why}): what was sent is lost`,
+        )
+        return 'refused'
+      }
+      after = res.headers.get('retry-after')
     } catch (e) {
-      if (!this.failing)
-        console.error(`[fyrqo] telemetry: sending to ${this.o.endpoint} failed:`, e)
-      this.failing = true
+      why = e
+    } finally {
+      clearTimeout(limit)
+      this.abort = undefined
     }
+    const grown = Math.min(OTLP_RETRY_MAX_DELAY, OTLP_RETRY_DELAY * 2 ** this.failures++)
+    // `Retry-After: 0` too: a collector that fails is never asked again at once.
+    const pause = retryAfter(after) || (grown * (1 + Math.random())) / 2
+    this.pausedUntil = performance.now() + pause
+    const next = this.last ? '' : `, trying again in ${Math.ceil(pause / 1000)} s`
+    this.say(path, `[fyrqo] telemetry: sending to ${url} failed${next}:`, why)
+    return 'retry'
   }
 
-  /** Sends what is queued and the metrics. One send at a time: a flush waits for the one before. */
-  flush(): Promise<void> {
-    this.sending = this.sending.then(async () => {
-      let remaining = this.queue.length
-      while (this.queue.length > 0 && remaining > 0) {
-        const batch = this.queue.splice(0, Math.min(remaining, this.o.batch))
-        remaining -= batch.length
-        await this.post('/v1/traces', this.tracesBody(batch))
-        if (this.failing) {
-          const skip = Math.max(0, batch.length + this.queue.length - this.o.queue)
-          this.dropped += skip
-          this.queue = batch.slice(skip).concat(this.queue)
-          return
-        }
+  private say(path: string, ...line: unknown[]): void {
+    if (this.failing.has(path)) return
+    this.failing.add(path)
+    console.error(...line)
+  }
+
+  /** Sends what is queued now and, `withMetrics`, the metrics. What comes meanwhile waits for the next send. */
+  private async send(withMetrics: boolean): Promise<void> {
+    if (performance.now() < this.pausedUntil) return
+    for (let left = this.queue.length; left > 0 && this.queue.length > 0; ) {
+      const batch = this.queue.take(Math.min(left, this.o.batch))
+      left -= batch.length
+      this.posting = batch.length
+      const outcome = await this.post('/v1/traces', this.tracesBody(batch))
+      this.posting = 0
+      if (outcome === 'refused') this.dropped += batch.length
+      if (outcome === 'retry') {
+        this.dropped += this.queue.restore(batch, this.o.queue)
+        return
       }
-      const m = this.o.metrics?.()
-      if (m) await this.post('/v1/metrics', this.metricsBody(m))
+    }
+    const m = withMetrics ? this.o.metrics?.() : undefined
+    if (m) await this.post('/v1/metrics', this.metricsBody(m))
+  }
+
+  private start(withMetrics: boolean): Promise<void> {
+    this.sending = this.send(withMetrics).finally(() => {
+      this.sending = undefined
     })
     return this.sending
   }
+
+  /** Sends what is queued and the metrics, after the send that runs now. In a pause nothing is sent. */
+  flush(): Promise<void> {
+    if (!this.sending) return this.start(true)
+    this.waiting ??= this.sending.then(() => {
+      this.waiting = undefined
+      return this.flush()
+    })
+    return this.waiting
+  }
+
+  /**
+   * The last send: what is queued and the metrics, once, even in a pause. It takes at most `ms`, and with 0 nothing is
+   * sent; the spans left then are dropped.
+   */
+  async stop(ms: number): Promise<void> {
+    clearInterval(this.timer)
+    this.last = true
+    if (ms > 0) {
+      let limit: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<void>((resolve) => {
+        limit = setTimeout(resolve, ms)
+      })
+      const everything = async (): Promise<void> => {
+        await this.sending
+        this.pausedUntil = 0
+        await this.flush()
+      }
+      await Promise.race([everything(), late])
+      clearTimeout(limit)
+    }
+    this.over = true
+    const left = this.queue.take(this.queue.length).length + this.posting
+    this.abort?.('no answer before the server stopped')
+    if (left === 0) return
+    this.dropped += left
+    console.error(`[fyrqo] telemetry: spans not sent before the stop: ${left}`)
+  }
+}
+
+/** `OTEL_EXPORTER_OTLP_HEADERS`: `k=v,k2=v2`, values percent-encoded, as the OpenTelemetry specification writes it. */
+export function otelHeaders(value: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const pair of (value ?? '').split(',')) {
+    const at = pair.indexOf('=')
+    if (at <= 0) continue
+    const key = pair.slice(0, at).trim()
+    const raw = pair.slice(at + 1).trim()
+    try {
+      out[key] = decodeURIComponent(raw)
+    } catch {
+      out[key] = raw
+    }
+  }
+  return out
 }

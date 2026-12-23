@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test'
+import waits from '../../../../crates/fyrqo/tests/fixtures/retry-after.json'
 import {
   isRequestId,
   noneMatch,
   parseCookies,
   readCookie,
+  retryAfter,
   statusTitle,
   varyWith,
 } from '../../src/config/http.ts'
@@ -43,6 +45,11 @@ describe('http rules', () => {
     expect(isRequestId('') || isRequestId('a b') || isRequestId('a'.repeat(129))).toBe(false)
     expect(statusTitle(422)).toBe('Unprocessable Content')
     expect(statusTitle(299)).toBe('Error')
+  })
+
+  test('Retry-After: the cases both runtimes pass (crates/fyrqo/tests/fixtures/retry-after.json)', () => {
+    for (const c of waits.cases)
+      expect([c.value, retryAfter(c.value, waits.now) ?? null]).toEqual([c.value, c.ms])
   })
 })
 

@@ -190,6 +190,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.telemetry.interval` | `number` | `5000` | Milliseconds between sends. |
 | `server.telemetry.batch` | `number` | `512` | Spans per request to the collector. |
 | `server.telemetry.queue` | `number` | `2048` | Spans held while the collector is slow or away; past it the oldest go, counted as dropped. |
+| `server.telemetry.stopTimeout` | `number` | `2000` | Milliseconds a stop waits at most for the last send, after `onStop` and within `shutdown.timeout`. `0` sends nothing then. |
 | `server.telemetry.sample` | `number` | `1` | Share of new traces recorded, 0 to 1. A trace continued from `traceparent` keeps its caller's choice. |
 | `server.logs` | `boolean (or per stage) \| object` | `false` | Access logs. Off by default. Use `logs()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.logs.format` | `"json" \| "text"` | — | How a request is written: one JSON object per line (when not set), or plain text. |
@@ -695,6 +696,10 @@ These can't be changed, and this is why.
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
 | `OTLP_SEND_TIMEOUT` | `10000` | Bound the lifetime of a telemetry export when the collector stops responding. |
+| `OTLP_RETRY_STATUSES` | `[408,429,502,503,504]` | The OTLP/HTTP specification lists them. |
+| `OTLP_RETRY_DELAY` | `1000` | The OTLP/HTTP specification asks for a growing pause after a failure. |
+| `OTLP_RETRY_MAX_DELAY` | `30000` | Bound that pause, so a collector that is back is found soon. |
+| `LOG_BUFFER_BYTES` | `16777216` | Bound the memory of log lines nobody reads. |
 | `ACCEPT_RETRY_MS` | `100` | Back off after a socket accept error to avoid a busy loop. |
 | `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
 | `WEBSOCKET_FRAGMENTS` | `1024` | WebSocket message fragment safety limit |

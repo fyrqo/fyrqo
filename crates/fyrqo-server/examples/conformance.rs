@@ -87,6 +87,9 @@ fn main() -> std::io::Result<()> {
             "limits": { "bodyBytes": 1000 },
             "shutdown": { "timeout": 3000 },
             "metrics": true,
+            "logs": true,
+            // The collector is the suite's (`OTEL_EXPORTER_OTLP_ENDPOINT`), and it is busy.
+            "telemetry": { "batch": 10 },
             "profile": true,
             "env": { "FYRQO_PROFILE_TOKEN": "conformance-profile" }
         })

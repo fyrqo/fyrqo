@@ -535,18 +535,7 @@ impl Jobs {
             ("where", Value::str("job")),
             ("job", job),
         ]);
-        let Ok(task) = std::panic::catch_unwind(AssertUnwindSafe(|| hook(ctx.clone(), input))) else {
-            eprintln!("[fyrqo] handleError panicked");
-            return;
-        };
-        let task = Box::pin(async move {
-            match AssertUnwindSafe(task).catch_unwind().await {
-                Ok(Ok(_)) => {}
-                Ok(Err(e)) => eprintln!("[fyrqo] handleError failed: {e}"),
-                Err(_) => eprintln!("[fyrqo] handleError panicked"),
-            }
-        });
-        crate::platform::background(&ctx.platform, task);
+        crate::background::run(&ctx.platform, "handleError", || hook(ctx.clone(), input), || {});
     }
 
     /// One event of a job: a readable line in dev; one JSON line per finished run otherwise (queued is quiet).
