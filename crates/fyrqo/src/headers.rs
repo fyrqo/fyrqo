@@ -163,11 +163,12 @@ mod tests {
     #[test]
     fn a_policy_with_letters_outside_ascii_gets_its_nonce() {
         let mut h = HeaderMap::new();
+        let nonce = crate::app::uuid();
         let policy = format!("script-src {}; img-src https://bücher.example", crate::defaults::CSP_NONCE_SOURCE);
         apply_header_rules(&mut h, "/", &[rule("/*", &[("Content-Security-Policy", &policy)], &[])], &[]);
-        apply_nonce(&mut h, "abc");
+        apply_nonce(&mut h, &nonce);
         let sent = h.get("content-security-policy").map(|v| latin1(v.as_bytes()));
-        assert_eq!(sent.as_deref(), Some("script-src 'nonce-abc'; img-src https://bücher.example"));
+        assert_eq!(sent, Some(format!("script-src 'nonce-{nonce}'; img-src https://bücher.example")));
     }
 
     #[test]
