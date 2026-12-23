@@ -100,11 +100,11 @@ async fn pump<S: AsyncRead + AsyncWrite + Unpin>(stream: S, ws: &WsSession, idle
                 None => break End::Closed,
             },
             _ = watch.tick() => {
-                // Nobody reads what it says while too much waits.
+                // Nobody reads what it says while too much waits. For a client that left, the network takes no ping.
                 silent = if session.is_full() { 0 } else { silent + 1 };
                 match silent {
-                    0 | 1 => continue,
-                    2 => (Message::Ping(bytes::Bytes::new()), 0),
+                    1 => continue,
+                    0 | 2 => (Message::Ping(bytes::Bytes::new()), 0),
                     _ => break End::OutOfReach,
                 }
             }
@@ -174,8 +174,8 @@ mod tests {
         std::mem::take(&mut *log.lock().unwrap())
     }
 
-    /// A connection to the app's channel. `work` keeps the app busy for longer than a client may be silent, `note` notes
-    /// its data and `tell` sends three large frames.
+    /// A connection to the app's channel. `work` keeps the app busy for longer than a client may be silent, `hang` for
+    /// ever, `note` notes its data and `tell` sends three large frames.
     async fn connection(log: &Log, max_queued: usize) -> Arc<WsSession> {
         let note = |word: &'static str| {
             let log = log.clone();
@@ -197,6 +197,7 @@ mod tests {
         });
         let channel = Channel::new("test")
             .handler("work", work)
+            .handler("hang", handler_fn(|_, _| std::future::pending()))
             .handler("tell", tell)
             .handler("note", note(""))
             .handler("leave", note("left "));
@@ -340,6 +341,25 @@ mod tests {
         assert_eq!(heard, ["hello", "pong", "done"]);
         let all: Vec<_> = (0..100).map(|i| i.to_string()).chain(["left undefined".into()]).collect();
         assert_eq!(noted(&log), all);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_left_is_let_go_also_when_too_much_waits_for_a_handler_that_never_ends() {
+        let log = Log::default();
+        let (server, mut client) = network(100_000).await;
+        let open = connection(&log, 1000).await;
+        let leaves = async {
+            client.next().await.unwrap().unwrap();
+            client.send(Message::text(r#"{"t":"emit","e":"hang"}"#)).await.unwrap();
+            for i in 0..100 {
+                client.send(Message::text(format!(r#"{{"t":"emit","e":"note","d":{i}}}"#))).await.unwrap();
+            }
+            sleep(IDLE).await;
+            drop(client);
+        };
+        let kept = timeout(IDLE * 10, pump(server, &open, IDLE));
+        assert!(tokio::join!(kept, leaves).0.is_ok(), "it stays for ever");
+        assert_eq!(noted(&log), ["left undefined"]);
     }
 
     #[tokio::test(start_paused = true)]
