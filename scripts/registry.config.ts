@@ -182,6 +182,20 @@ export const SCANNED = [...TYPED, 'rs', 'toml', 'yml', 'yaml', 'html']
 export const LINTED = [...TYPED, 'css', 'graphql', 'gql']
 
 /**
+ * The hosts `e2e/runtimes/run.ts` runs an example on that need no more than their own runtime, one unit each. The Rust
+ * ones are CI's alone: a Rust Worker needs `wasm-bindgen` in the version of Cargo.lock.
+ */
+export const HOSTS: Record<string, string> = {
+  node: 'examples/basic',
+  deno: 'examples/basic',
+  'aws-lambda': 'examples/basic',
+  netlify: 'examples/basic',
+  vercel: 'examples/basic',
+  cloudflare: 'examples/basic',
+  'cloudflare-app': 'examples/cloudflare',
+}
+
+/**
  * Inputs from outside the repository, each part of the hash of the units it can change. The values are read
  * when the preflight runs (`scripts/preflight-cache.ts`). `rust`: the units that reach a `Cargo.toml` or a file that runs a Rust tool (`RUST_TOOLS`); `e2e`: the
  * browser and adapter tests; a list: those units.
@@ -210,6 +224,11 @@ export const EXTERNAL: Record<string, { units: 'all' | 'rust' | 'e2e' | string[]
   wrangler: {
     units: ['e2e:cloudflare'],
     why: 'the Wrangler and workers-types that e2e/cloudflare.test.ts installs once into .fyrqo/cloudflare-e2e',
+  },
+  deno: { units: ['host:deno'], why: 'the runtime that the Deno adapter is checked on' },
+  hosts: {
+    units: ['host:cloudflare', 'host:cloudflare-app', 'host:vercel'],
+    why: 'the Wrangler and the Edge Runtime that e2e/runtimes/run.ts installs once into .fyrqo/runtimes',
   },
   release: {
     units: ['last-release'],

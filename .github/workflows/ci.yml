@@ -276,7 +276,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - *pull_passes
       # One test file at a time, each skipped while nothing it reaches (and the browser, its fonts) changed.
-      - run: "bun run preflight --e2e --no-main --except=last-release,e2e:many-visitors --allow-incomplete"
+      - run: "bun run preflight --e2e --no-main --except=last-release,host:,e2e:many-visitors --allow-incomplete"
         env:
           CHROME_PATH: /usr/bin/google-chrome
       - *pack_passes

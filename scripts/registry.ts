@@ -31,6 +31,7 @@ import {
   APP_BUILD,
   AREAS,
   GENERATED,
+  HOSTS,
   LINTED,
   NOT_TESTED,
   READS_EVERYTHING,
@@ -974,6 +975,14 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       cmd: ['bun', 'test', ...e2e.flags, `./${f}`],
       roots: [f, ...RUNTIME_CONFIG],
       tests: [f],
+    }
+  // `e2e:runtimes`: an example built for a host and asked there. The adapters are imported by name, so all of the source.
+  for (const [host, app] of Object.entries(HOSTS))
+    out[`host:${host}`] = {
+      kind: 'step',
+      job: 'e2e',
+      cmd: ['bun', 'e2e/runtimes/run.ts', host],
+      roots: ['e2e/runtimes/', 'packages/fyrqo/src/', `app:${app}`, ...RUNTIME_CONFIG],
     }
   // The apps of the last release, with it and with this tree: what is packed, and the changesets that tell of it.
   out['last-release'] = {

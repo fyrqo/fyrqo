@@ -107,6 +107,9 @@ export function environment(
       .join(', ')
     const tools = join(ROOT, '.fyrqo', 'cloudflare-e2e')
     env.wrangler = `${installed(tools, 'wrangler')}, ${installed(tools, '@cloudflare/workers-types')}`
+    env.deno = run(['deno', '--version']).out.split('\n')[0] || 'none'
+    const hosts = join(ROOT, '.fyrqo', 'runtimes')
+    env.hosts = `${installed(hosts, 'wrangler')}, ${installed(hosts, 'edge-runtime')}`
     env.release = run(['bun', 'scripts/compare-release.ts', '--last']).out || 'not asked (offline)'
   }
   if (options.base) env.base = options.base
