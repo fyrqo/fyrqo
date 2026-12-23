@@ -34,6 +34,8 @@ export interface PoEntry {
 }
 
 export interface PoFile {
+  /** Comments above the header: who translates, under which license. */
+  comments?: string[]
   /** Header fields in order (`Language`, `Plural-Forms`…). */
   header: [string, string][]
   entries: PoEntry[]
@@ -45,15 +47,15 @@ export const entryKey = (e: { msgctxt?: string | undefined; msgid: string }): st
 
 const translated = (e: PoEntry): boolean => e.msgstr.length > 0 && e.msgstr.every((s) => s !== '')
 
-/** How much an entry's translation counts: what a person approved, what a person rejected, a draft, none. */
-const standing = (e: PoEntry): number =>
-  translated(e)
-    ? e.flags.some((f) => f === 'ai' || f === 'fuzzy')
-      ? 1
-      : 3
-    : e.flags.includes('rejected')
-      ? 2
-      : 0
+/**
+ * How much an entry's translation counts: what a person approved, what a person rejected or has begun (some forms of a
+ * plural), a draft, none.
+ */
+const standing = (e: PoEntry): number => {
+  const draft = e.flags.some((f) => f === 'ai' || f === 'fuzzy')
+  if (translated(e)) return draft ? 1 : 3
+  return e.flags.includes('rejected') || (!draft && e.msgstr.some(Boolean)) ? 2 : 0
+}
 
 /**
  * Each message once. A merge of two branches can leave one twice: in use (one moved it) and as removed text (the other
@@ -117,6 +119,7 @@ export function parsePo(text: string, path = 'catalog.po'): PoFile {
       file.entries.length === 0 &&
       file.header.length === 0
     ) {
+      if (e.comments.length) file.comments = e.comments
       for (const line of (e.msgstr[0] ?? '').split('\n')) {
         const i = line.indexOf(':')
         if (i > 0) file.header.push([line.slice(0, i).trim(), line.slice(i + 1).trim()])
@@ -229,21 +232,24 @@ function field(keyword: string, value: string, prefix: string): string {
   return lines.join('\n')
 }
 
+const commentLines = (comments: string[] = []): string[] => comments.map((c) => `# ${c}`.trimEnd())
+
 /** Writes a `.po` file: the same catalog always gives the same bytes. */
 export function writePo(file: PoFile): string {
   const header = file.header.map(([k, v]) => `${k}: ${v}\n`).join('')
-  const out: string[] = [`msgid ""\n${field('msgstr', header, '')}`]
+  const out: string[] = [
+    [...commentLines(file.comments), 'msgid ""', field('msgstr', header, '')].join('\n'),
+  ]
   for (const e of file.entries) {
-    const lines: string[] = []
-    for (const c of e.comments) lines.push(`# ${c}`.trimEnd())
+    const lines = commentLines(e.comments)
     for (const n of e.notes) lines.push(`#. ${n}`)
     if (!e.obsolete) for (const r of e.references) lines.push(`#: ${r}`)
     if (e.flags.length) lines.push(`#, ${e.flags.join(', ')}`)
     const p = e.obsolete ? '#~ ' : ''
     if (e.previous) {
-      if (e.previous.msgctxt !== undefined)
-        lines.push(field('msgctxt', e.previous.msgctxt, `${p}#| `))
-      lines.push(field('msgid', e.previous.msgid, e.obsolete ? '#~| ' : '#| '))
+      const before = e.obsolete ? '#~| ' : '#| '
+      if (e.previous.msgctxt !== undefined) lines.push(field('msgctxt', e.previous.msgctxt, before))
+      lines.push(field('msgid', e.previous.msgid, before))
     }
     if (e.msgctxt !== undefined) lines.push(field('msgctxt', e.msgctxt, p))
     lines.push(field('msgid', e.msgid, p))
@@ -524,7 +530,7 @@ export function mergeCatalog(
     entries.push({ ...rest, obsolete: true, references: [] })
   }
   entries.sort(byReference)
-  return { header: file.header, entries }
+  return { ...file, entries }
 }
 
 /** Drops obsolete entries (`fyrqo i18n prune`). */

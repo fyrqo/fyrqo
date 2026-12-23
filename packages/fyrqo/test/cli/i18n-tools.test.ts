@@ -186,6 +186,21 @@ test('a byte order mark at the start of a file is not a part of its text', async
   expect(() => readCatalog(i, 'fr')).toThrow(`${path}:1: Unresolved merge conflict`)
 })
 
+test('a catalog in another encoding is refused: a build would write it back without its letters', async () => {
+  for (const [format, text] of [
+    ['po', 'msgid "Save"\nmsgstr "Équipe"\n'],
+    ['json', '{ "entries": [{ "msgid": "Save", "msgstr": "Équipe" }] }'],
+  ] as const) {
+    const { i, messages } = await app({ format })
+    const path = catalogFile(i, 'fr')
+    writeFileSync(path, text)
+    expect(readCatalog(i, 'fr').entries[0]?.msgstr).toEqual(['Équipe'])
+    writeFileSync(path, text, 'latin1')
+    expect(() => syncCatalogs(i, messages)).toThrow(`${path}: This catalog is not UTF-8.`)
+    expect(readFileSync(path, 'latin1')).toBe(text)
+  }
+})
+
 test('the pseudo locale is dev-only and explicit locale folders set the source language', async () => {
   const { i, config, messages } = await app({
     pseudo: 'fr',

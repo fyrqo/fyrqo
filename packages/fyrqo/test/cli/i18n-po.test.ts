@@ -64,6 +64,25 @@ describe('.po files', () => {
     expect(writePo(parsePo(writePo(file)))).toBe(writePo(file))
   })
 
+  test('what others wrote stays: comments above the header, the old source of a removed text', () => {
+    const above = '# Spanish translation of Shop.\n# Jane Doe, 2026.\n#\n'
+    const old = `
+#, fuzzy
+#~| msgctxt "noun"
+#~| msgid "Guard"
+#~ msgctxt "noun"
+#~ msgid "Guards"
+#~ msgstr "Guarda"
+`
+    const text = above + writePo(parsePo(PO)) + old
+    expect(writePo(parsePo(text))).toBe(text)
+    const messages = [msg('Save', 'src/a.tsx:3', { key: 'verb\u0004Save', context: 'verb' })]
+    const merged = writePo(mergeCatalog(parsePo(text), messages, 3, undefined, true))
+    expect(merged).toStartWith(above)
+    // As one app of several that share the file writes it: the next one can read it.
+    expect(writePo(parsePo(merged))).toBe(merged)
+  })
+
   test('long lines wrap at a fixed width', () => {
     const long = 'word '.repeat(30).trim()
     const text = writePo({
@@ -314,6 +333,20 @@ describe('a message that a merge of two branches left twice', () => {
       expect(read(used(text, flags), removed('Salvar cambios'))).toEqual(kept)
       expect(read(removed('Salvar cambios'), used(text, flags))).toEqual(kept)
     }
+  })
+  test('the first forms of a plural that a person wrote, not a removed draft of all', () => {
+    const forms = (texts: string[], start = '') =>
+      [
+        'msgid "# item"',
+        'msgid_plural "# items"',
+        ...texts.map((text, i) => `msgstr[${i}] "${text}"`),
+      ]
+        .map((line) => `${start}${line}\n`)
+        .join('')
+    const begun = forms(['# elemento', '', ''])
+    const draft = `#, ai\n${forms(['# cosa', '# de cosas', '# cosas'], '#~ ')}`
+    for (const text of [`${begun}\n${draft}`, `${draft}\n${begun}`])
+      expect(parsePo(text).entries.map((e) => e.msgstr)).toEqual([['# elemento', '', '']])
   })
   test('in a JSON catalog too, and once when both are removed', () => {
     const entry = (text: string, obsolete: boolean) => ({
