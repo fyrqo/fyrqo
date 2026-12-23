@@ -2577,6 +2577,71 @@
       },
       "request": { "url": "http://localhost/en//", "acceptLanguage": "es-ES,es;q=0.9" },
       "expect": { "locale": "en", "path": "//", "matched": "url", "redirect": "/", "status": 308 }
+    },
+    {
+      "name": "prefix-except-source: the source's home page with a slash at the end",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "request": { "url": "http://localhost/en/", "acceptLanguage": "es-ES,es;q=0.9" },
+      "expect": { "locale": "en", "path": "/", "matched": "url" }
+    },
+    {
+      "name": "prefix-except-source: slashes alone are asked for like the home page",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "request": { "url": "http://localhost///", "acceptLanguage": "es-ES,es;q=0.9" },
+      "expect": {
+        "locale": "es",
+        "path": "///",
+        "matched": "header",
+        "redirect": "/es///",
+        "status": 302,
+        "vary": ["Cookie", "Accept-Language"]
+      }
+    },
+    {
+      "name": "prefix-except-source: such a page under the source's prefix, with escapes in small letters",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "neutralPaths": ["/", "/café", "/users/@me"]
+      },
+      "request": { "url": "http://localhost/en/caf%c3%a9", "acceptLanguage": "es-ES,es;q=0.9" },
+      "expect": { "locale": "en", "path": "/caf%c3%a9", "matched": "url" }
+    },
+    {
+      "name": "prefix-except-source: such a page under the source's prefix, with an escape it does not need",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "neutralPaths": ["/", "/café", "/users/@me"]
+      },
+      "request": { "url": "http://localhost/en/users/%40me", "acceptLanguage": "es-ES,es;q=0.9" },
+      "expect": { "locale": "en", "path": "/users/%40me", "matched": "url" }
     }
   ],
   "links": [

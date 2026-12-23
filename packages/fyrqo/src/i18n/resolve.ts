@@ -116,10 +116,13 @@ export function neutralPages(o: NeutralOptions): string | undefined {
   return [...new Set(spellings)].map((p) => pathExpression(p, true).source).join('|') || undefined
 }
 
-/** Whether the page at `path` opens in the reader's language: in the source language it is under a prefix as well. */
+/**
+ * Whether the page at `path` opens in the reader's language: in the source language it is under a prefix as well.
+ * However a browser or another site escapes its address (`/users/%40me`).
+ */
 function sourcePrefixed(o: ResolveOptions, path: string): boolean {
   const { neutral } = linkOptions(o)
-  return neutral !== undefined && new RegExp(neutral).test(path)
+  return neutral !== undefined && new RegExp(neutral).test(readable(path))
 }
 
 /** A known crawler, or a client that sends no `Accept-Language` (crawlers don't). */
