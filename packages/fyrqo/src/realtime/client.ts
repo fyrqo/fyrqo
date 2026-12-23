@@ -54,7 +54,10 @@ export interface ConnectOptions {
   ipc?: IpcTransport
   /** Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. */
   reconnect?: { min?: number; max?: number } | false
-  /** Milliseconds between pings (WebSocket). A connection that has answered none by the next one is opened again. */
+  /**
+   * Milliseconds between pings (WebSocket). A connection that has answered none by the next one is opened again, and the
+   * new one has twice the time: a long message on a slow network looks the same.
+   */
   heartbeat?: number
   /**
    * Milliseconds an RPC may take. A call that times out (or meets `close()`) before it was sent is never sent. One
@@ -201,6 +204,8 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
   let closedByUser = false
   let delay = options.reconnect === false ? 0 : (options.reconnect?.min ?? DEFAULTS.min)
   let ping: ReturnType<typeof setInterval> | undefined
+  /** How many pings in a row may go without an answer. */
+  let patience = 1
   /** Why calls fail once the connection is closed. */
   let ended = DISCONNECTED
 
@@ -326,7 +331,8 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     const alone = options.transport === 'websocket'
     let opened = false
     let over = false
-    let heard = true
+    /** Pings since the server's last message. */
+    let asked = 0
     /** Ends it once: a socket whose network died reports that minutes later. */
     const end = (code?: number): void => {
       if (over) return
@@ -350,13 +356,15 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       opened = true
       transport = 'websocket'
       ping = setInterval(() => {
-        if (!heard) return end()
-        heard = false
-        if (ws.readyState === 1) ws.send(PING)
+        if (asked++ < patience) return ws.send(PING)
+        // It may be a long message on a slow network, which nobody sees coming. The next connection has more time.
+        patience *= 2
+        end()
       }, options.heartbeat ?? DEFAULTS.heartbeat)
     }
     ws.onmessage = (e) => {
-      heard = true
+      if (asked === 1) patience = 1
+      asked = 0
       onFrame(String(e.data))
     }
     ws.onclose = (e) => end(e.code)

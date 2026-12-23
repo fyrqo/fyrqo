@@ -339,6 +339,36 @@ test('a WebSocket whose network died is opened again, and one that answers is ke
   })
 })
 
+test('a message that is on its way for longer than a ping may go unanswered arrives in the end', async () => {
+  await silently(async (settled) => {
+    const c = connect<typeof chat>('chat', {
+      baseUrl: 'https://test.invalid',
+      heartbeat: 1000,
+      reconnect: { min: 10, max: 10 },
+    })
+    let boards = 0
+    c.on('news', () => boards++)
+    let socket: Silent | undefined
+    // Each connection brings the same board, and a slow network needs 3.5 s for it. The page does not see it coming.
+    for (let i = 0; i < 5 && !boards; i++) {
+      socket = Silent.all.at(-1)
+      socket?.open()
+      jest.advanceTimersByTime(3500)
+      if (!socket?.closed) socket?.say('{"t":"emit","e":"news","d":"a board"}')
+      await settled()
+    }
+    expect([boards, Silent.all.length, c.state]).toEqual([1, 3, 'open'])
+    // A ping that is answered in time shows that the network is fast: the next silence is noticed at once.
+    jest.advanceTimersByTime(1000)
+    socket?.say('{"t":"pong"}')
+    jest.advanceTimersByTime(1499)
+    expect(c.state).toBe('open')
+    jest.advanceTimersByTime(1)
+    expect(c.state).toBe('connecting')
+    c.close()
+  })
+})
+
 test('an SSE stream that says nothing for two of its heartbeats is opened again', async () => {
   await silently(async (settled, requests) => {
     const c = connect<typeof chat>('chat', {
