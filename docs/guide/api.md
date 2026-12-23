@@ -1566,7 +1566,7 @@ What `useStore` adds to the fields `T` of a store.
 | `writable?` | `boolean` | `false`: only the store's own functions change it. `$patch`, `$reset` and `$revert` leave its type (pair it with `readonly(signal)` for its fields). Saving, other tabs and the server's data still apply. Default `true`. |
 | `routes?` | `string[]` | The paths the store lives on, as header rules match them: `/checkout` exactly, `/checkout/*` everything under it. Leaving them by client navigation ends the instance and clears its saved copy; in development, using it elsewhere is an error. |
 | `scope?` | `'request' \| 'session' \| 'app' \| 'browser'` | Which instance `useStore` gets on the server (RFC 0016). In the browser every scope is the page's one instance. |
-| `handoff?` | `boolean \| (keyof T & string)[]` | What goes to the browser with a page that uses the store: `true` (the default, except for `app`), `false`, or the fields that may (server-only fields such as tokens never reach the HTML). |
+| `handoff?` | `boolean \| (keyof StoreData<T> & string)[]` | What goes to the browser with a page that uses the store: `true` (the default, except for `app`), `false`, or the fields that may (server-only fields such as tokens never reach the HTML). |
 | `sync?` | `boolean` | `true` on an `app` store: every server instance (process, server or isolate) keeps it in step through the app's pub/sub adapter (`drivers.pubsub` in src/hooks.ts). Each change is published, and of two changes to one field the later one wins on every instance. Without an adapter it warns, and only the workers of one server share it, as they do by default (`server.workers`), save for instances of classes and changes over 64 KB. `false`: each worker keeps its own. |
 
 #### `StorePatch`

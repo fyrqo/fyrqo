@@ -57,7 +57,8 @@ export const BUDGETS = {
   // signals that it reads, with their names: +530 B, 5,985 → 6,515 B. An island without either loads 25 B more, one
   // with a `<For>` 210 B, one with a spread 120 B, and one whose spread reads a signal 415 B. Asking a computed's
   // sources again when one of them wrote a signal, and telling two drawings with one title apart: +17 B, 6,532 B.
-  runtime: 6.38 * 1024,
+  // 6.38 KB until the data of a custom element had one place: +8 B, 6,532 → 6,540 B.
+  runtime: 6.39 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.

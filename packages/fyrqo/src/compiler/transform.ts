@@ -4,7 +4,6 @@ import { booleanText, delegated } from '#config/text'
 import {
   type AnyNode,
   isJsx,
-  isNode,
   type JSXRoot,
   jsxAttrName,
   jsxName,

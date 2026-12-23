@@ -127,7 +127,7 @@ test('what JSON would lose of an island prop is named in a dev warning (it says 
   const res = await handler(get('/'))
   console.warn = original
   expect(res.status).toBe(200)
-  expect(warned.map((text) => text.split(',')[0])).toEqual([
+  expect(warned.map((text) => text.replace(/(?<= is a \w+)[,:].*/, ''))).toEqual([
     '[fyrqo] island <Preview>: data.pattern.behavior is a function',
     '[fyrqo] island <Preview>: page.late is a promise',
     '[fyrqo] island <Preview>: tags is a Set',

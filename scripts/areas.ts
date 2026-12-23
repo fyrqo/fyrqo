@@ -45,8 +45,10 @@ export const AREAS = {
   core: {
     'jsx-runtime': 'jsx-runtime.ts',
     'jsx-dev-runtime': 'jsx-runtime.ts',
-    // What the server asks an `ErrorBoundary` for. The index is public, and this is not.
+    // What the server asks an `ErrorBoundary` for, and what follows a spread that reads signals. The index is
+    // public, and these are not.
     flow: 'flow.ts',
+    'live-props': 'live-props.ts',
     reactive: 'reactive.ts',
   },
   // `fs-files`: the name of the folder that the build must not take for its own.
