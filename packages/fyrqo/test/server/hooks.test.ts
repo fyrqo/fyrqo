@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { BACKGROUND_MAX_TASKS } from '../../src/config/defaults.ts'
-import { route } from '../../src/openapi/route.ts'
+import { parseSearch, route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
 import type { Conn } from '../../src/realtime/server.ts'
 import type { After, Before, LayoutModule, RouteDef } from '../../src/router/index.ts'
@@ -126,6 +126,37 @@ describe('before and after hooks (RFC 0019 §6)', () => {
     expect(await asked('?do=wait')).toEqual(['method 429', 'route 429'])
     expect(await asked('?do=throw')).toEqual(['route 403'])
     expect(await asked('')).toEqual(['route 400'])
+  })
+
+  test("a route's `after` sees what is answered before anything of the route is asked, too", async () => {
+    let seen: string[] = []
+    const a =
+      (name: string): After =>
+      ({ response }) =>
+        void seen.push(`${name} ${response.status}`)
+    const leaf = { search: s.object({ n: s.integer() }), after: [a('route')] }
+    const layouts: LayoutModule[] = [{ default: () => null as never, after: [a('layout')] }]
+    const h = createHandler({
+      manifest: { islands: {}, loader: '' },
+      parseSearch,
+      options: { invalidSearch: '400' },
+      hooks: { after: [a('global')] },
+      routes: [
+        { id: '/x', pattern: '/x', layouts, endpoint: { ...leaf, GET: () => new Response('ok') } },
+        { id: '/p', pattern: '/p', layouts, page: { ...leaf, default: () => null as never } },
+      ],
+    })
+    const asked = async (path: string, method = 'GET') => {
+      seen = []
+      await h(new Request(`http://localhost${path}`, { method, headers: { accept: 'text/html' } }))
+      return seen
+    }
+    const all = (status: number) => ['route', 'layout', 'global'].map((name) => `${name} ${status}`)
+    expect(await asked('/x?n=1')).toEqual(all(200))
+    // A search that does not match its schema, and a method that the page has no action for.
+    expect(await asked('/x?n=no')).toEqual(all(400))
+    expect(await asked('/p?n=no')).toEqual(all(400))
+    expect(await asked('/p?n=1', 'POST')).toEqual(all(405))
   })
 
   test('a `before` adds to locals, answers, or throws; `after` sees and replaces any answer', async () => {

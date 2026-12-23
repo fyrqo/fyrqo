@@ -12,7 +12,6 @@ import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#conf
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
 import {
-  type After,
   type Cookies,
   contextStores,
   type HookRequestContext,
@@ -460,7 +459,6 @@ export function createAppHandler(app: App): Handler {
     if (reports) routeOfRequest.set(request, route.pattern)
     const record = observed(request)
     if (record) record.route = route.pattern
-    let leafAfter: readonly After[] | undefined
     // How far the request comes through the route's checks: an error page shows no more than they allow.
     let access: Access | undefined
     let came = (): Access | undefined => access
@@ -480,10 +478,12 @@ export function createAppHandler(app: App): Handler {
      */
     const operation: Operation | undefined | null =
       route.endpoint && !wantsPage ? operationOf(route.endpoint, request.method) : null
+    // The page or the endpoint. Its `after` hooks see every answer, also those before its guards and `before` hooks.
+    const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
     const routed = async (): Promise<Response> => {
       try {
         // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
-        const schema = (route.endpoint && !wantsPage ? route.endpoint : route.page)?.search
+        const schema = leaf?.search
         if (schema !== undefined) {
           if (!app.parseSearch)
             throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
@@ -517,9 +517,6 @@ export function createAppHandler(app: App): Handler {
             status: 405,
             headers: { allow: route.page?.action ? 'GET, HEAD, POST' : 'GET, HEAD' },
           })
-        const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
-        // Refusals skip guards and before hooks. The matched route's after hooks still see the answer.
-        leafAfter = leaf?.after
         const limits = limitsOf(app, code, own, routePath, versioned)
         if (limits.length > 0) {
           const refused = await applyLimits(code, limits, ctx, route.id, headers)
@@ -604,7 +601,7 @@ export function createAppHandler(app: App): Handler {
       app.hooks?.after,
       route.ruleLayouts ?? route.layouts,
       layoutAfter,
-      leafAfter,
+      leaf?.after,
     )
     let out = response
     if (after.length > 0)

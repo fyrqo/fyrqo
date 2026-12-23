@@ -48,11 +48,17 @@ fn generated_routes_have_ids_params_and_hrefs() {
 }
 
 fn app(invalid: Option<AppOptionsInvalidSearch>) -> App {
+    app_with(invalid, Vec::new())
+}
+
+/// The same with `after` hooks on the page of `/blog/[slug]`.
+fn app_with(invalid: Option<AppOptionsInvalidSearch>, after: Vec<fyrqo::app::AfterFn>) -> App {
     let mut blog = Route::new(routes::BlogSlug::ID);
     let mut p = page(|props| {
         format!("{}|{}", props.get("data").get("title").to_js_string(), props.get("search").get("page").to_js_string())
     });
     p.search = true;
+    p.after = after;
     blog.page = Some(p);
     let mut pricing = Route::new(routes::LangPricing::ID);
     pricing.page = Some(page(|props| format!("lang:{}", props.get("data").get("title").to_js_string())));
@@ -104,4 +110,19 @@ fn search_drops_invalid_values_or_answers_400() {
     assert_eq!(status, 400);
     assert!(body.contains("/search/page"), "{body}");
     assert_eq!(send(&strict, "/blog/hello").0, 200);
+}
+
+/// A page's own `after` hooks see every answer, also this one, which comes before anything of the page is asked.
+#[test]
+fn a_page_s_after_hooks_see_the_400_of_its_search() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let noted = seen.clone();
+    let note = fyrqo::app::after_fn(move |_ctx, r: Response| {
+        noted.lock().unwrap().push(r.status().as_u16());
+        async move { Ok(r) }
+    });
+    let strict = app_with(Some(AppOptionsInvalidSearch::Status400), vec![note]);
+    assert_eq!(send(&strict, "/blog/hello").0, 200);
+    assert_eq!(send(&strict, "/blog/hello?page=abc").0, 400);
+    assert_eq!(*seen.lock().unwrap(), [200, 400]);
 }
