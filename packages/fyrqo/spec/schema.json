@@ -1457,6 +1457,10 @@
         "timezone": {
           "type": "string",
           "description": "The schedule's IANA time zone. Default UTC."
+        },
+        "overlap": {
+          "type": "boolean",
+          "description": "Whether a tick queues a run while the last one waits or runs. Default false."
         }
       },
       "required": ["attempts", "backoff", "minDelay", "maxDelay", "timeout", "concurrency"],

@@ -56,6 +56,7 @@ fn spec(backoff: Backoff, min: u64, max: u64) -> JobSpec {
         concurrency: 1,
         schedule: None,
         timezone: None,
+        overlap: None,
     }
 }
 
@@ -272,6 +273,31 @@ fn a_schedule_ticks_once_across_instances() {
         assert_eq!(due.len(), 1);
         let jobs = Arc::new(a);
         assert_eq!(jobs.run(due[0].clone(), &platform).await.outcome, Outcome::Done);
+    });
+}
+
+/// A job that is slower than its schedule: one run waits or goes on at a time, unless the job wants them all.
+#[test]
+fn a_schedule_leaves_out_a_run_while_the_last_one_has_not_ended() {
+    block_on(async {
+        for (overlap, queued) in [(None, [1, 0, 0, 0]), (Some(true), [1, 1, 1, 1])] {
+            let queue: Arc<dyn JobQueue> = Arc::new(MemoryQueue::new(10, 10));
+            let sync = JobSpec { schedule: Some("* * * * *".into()), overlap, ..spec(Backoff::Fixed, 0, 0) };
+            let handlers = HashMap::from([("sync".to_string(), jobs::job_fn(|_, _| async { Ok(Value::Undefined) }))]);
+            let jobs =
+                Jobs::new(manifest(&[("sync", sync)]), handlers, None, jobs::Stores::default(), Some(queue.clone()));
+            let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+            let at = |minute: i64| (ms("2026-03-01T02:00:01Z") + minute * 60_000) as f64;
+            // It waits, runs, and waits for its second attempt.
+            assert_eq!(jobs.tick(&platform, at(0)).await.unwrap(), queued[0]);
+            assert_eq!(jobs.tick(&platform, at(1)).await.unwrap(), queued[1]);
+            let run = queue.claim("sync", 1, at(1), at(9)).await.unwrap().remove(0);
+            assert_eq!(jobs.tick(&platform, at(2)).await.unwrap(), queued[2]);
+            queue.fail(&run, "down", Some(at(5)), at(2)).await.unwrap();
+            assert_eq!(jobs.tick(&platform, at(3)).await.unwrap(), queued[3]);
+            queue.complete(&run.id).await.unwrap();
+            assert_eq!(jobs.tick(&platform, at(4)).await.unwrap(), 1, "it has ended");
+        }
     });
 }
 

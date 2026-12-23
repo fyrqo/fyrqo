@@ -61,6 +61,7 @@ fn app(told: PathBuf) -> App {
         concurrency: 1,
         schedule: None,
         timezone: None,
+        overlap: None,
     };
     let mut builder = App::builder()
         .api(Method::GET, "/", |ctx| async move {

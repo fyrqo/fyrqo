@@ -187,7 +187,7 @@ describe('a run', () => {
 describe('schedules', () => {
   test('one run per tick across instances sharing a queue', async () => {
     const queue = memoryQueue()
-    const jobs = { daily: job({ schedule: '0 2 * * *', run() {} }) }
+    const jobs = { daily: job({ schedule: '0 2 * * *', overlap: true, run() {} }) }
     const a = runtime(jobs, { options: { driver: queue } }).rt
     const b = runtime(jobs, { options: { driver: queue } }).rt
     const at = Date.parse('2026-03-01T02:00:20Z')
@@ -200,6 +200,32 @@ describe('schedules', () => {
     expect(
       await queue.claim('daily', 5, Date.parse('2026-03-03T00:00:00Z'), Infinity),
     ).toHaveLength(2)
+  })
+  test('a job slower than its schedule: one run waits or goes on at a time, unless the job wants them all', async () => {
+    const at = (minute: number) => Date.parse('2026-03-01T02:00:01Z') + minute * 60_000
+    for (const overlap of [undefined, false, true]) {
+      const queue = memoryQueue()
+      const sync = job({
+        schedule: '* * * * *',
+        ...(overlap === undefined ? {} : { overlap }),
+        run() {},
+      })
+      const { rt, events } = runtime({ sync }, { options: { driver: queue } })
+      const more = overlap ? 1 : 0
+      // It waits, runs, and waits for its second attempt.
+      expect(await tick(rt, at(0))).toBe(1)
+      expect(await tick(rt, at(1))).toBe(more)
+      const [run] = await queue.claim('sync', 1, at(1), at(9))
+      if (!run) throw new Error('nothing was queued')
+      expect(await tick(rt, at(2))).toBe(more)
+      await queue.fail(run, 'down', at(5), at(2))
+      expect(await tick(rt, at(3))).toBe(more)
+      await queue.complete(run.id)
+      expect(await tick(rt, at(4))).toBe(1)
+      expect(events.filter((e) => e.event === 'skipped')).toEqual(
+        overlap ? [] : Array(3).fill({ event: 'skipped', name: 'sync', id: run.id, attempt: 0 }),
+      )
+    }
   })
   test('runDue: the ticks since `since` (the latest once), then what is due, with how each run went', async () => {
     const sent: string[] = []

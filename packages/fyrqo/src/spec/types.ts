@@ -555,6 +555,8 @@ export interface JobSpec {
   schedule?: string
   /** The schedule's IANA time zone. Default UTC. */
   timezone?: string
+  /** Whether a tick queues a run while the last one waits or runs. Default false. */
+  overlap?: boolean
 }
 
 /** A JSON Schema 2020-12 document. */

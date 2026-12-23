@@ -413,6 +413,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   JOB_MAX_DELAY: option('`job({ retry: { maxDelay } })`'),
   JOB_TIMEOUT: option('`job({ timeout })`'),
   JOB_CONCURRENCY: option('`job({ concurrency })`'),
+  JOB_OVERLAP: option('`job({ overlap })`'),
   JOBS_FAILED_LIST: option('`ctx.jobs.failed(limit)`'),
   ENV_JOBS: fixed(ENV_NAME),
   JOBS_LEASE_MARGIN: fixed(
@@ -426,6 +427,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   JOBS_NOTE_PAUSE: fixed(
     'The first pause before the queue is asked again to note what a run did. A job that has ended must not run again because its database was away for a moment.',
+  ),
+  JOBS_SCHEDULE_KEY: fixed(
+    "Fyrqo's own `key`, beside those the app sends with: every instance and both runtimes must use the same one.",
   ),
   JOBS_TABLE: fixed(
     "The `database` driver's table: every instance and both runtimes must find the same one. An app that wants another layout writes its own `JobQueue`.",

@@ -34,10 +34,11 @@ import { type JobQueue, limited, memoryQueue } from './queue.ts'
 
 /** What happened to a job, for the logs (`fyrqo dev` prints each; servers write one JSON line per run). */
 export interface JobEvent {
-  event: 'queued' | 'done' | 'retry' | 'failed'
+  event: 'queued' | 'skipped' | 'done' | 'retry' | 'failed'
   name: string
+  /** The job's id. `skipped`: the id of the run that goes on, in place of the schedule's next one. */
   id: string
-  /** The run's number, from 1 (0 while queued). */
+  /** The run's number, from 1 (0 while it has not begun). */
   attempt: number
   /** The request that sent it. */
   requestId?: string
@@ -141,6 +142,8 @@ function defaultLog(dev: boolean): (e: JobEvent, platform: unknown) => void {
   return (e) => {
     const id = `${e.name}#${e.id.slice(0, 8)}`
     if (e.event === 'queued') console.log(`[fyrqo] job ${id} queued`)
+    else if (e.event === 'skipped')
+      console.log(`[fyrqo] job ${id} has not ended: the next run of its schedule is left out`)
     else if (e.event === 'done') console.log(`[fyrqo] job ${id} done in ${e.ms} ms`)
     else if (e.event === 'retry')
       console.warn(

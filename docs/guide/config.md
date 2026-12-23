@@ -686,6 +686,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `JOB_MAX_DELAY` | `3600000` | `job({ retry: { maxDelay } })` |
 | `JOB_TIMEOUT` | `60000` | `job({ timeout })` |
 | `JOB_CONCURRENCY` | `1` | `job({ concurrency })` |
+| `JOB_OVERLAP` | `false` | `job({ overlap })` |
 | `JOBS_FAILED_LIST` | `100` | `ctx.jobs.failed(limit)` |
 
 ### Fixed by design
@@ -835,6 +836,7 @@ These can't be changed, and this is why.
 | `JOBS_QUEUE_TIMEOUT` | `10000` | How long one statement of the queue may take: under the margin of a job's lease, so a claimed job starts while its lease covers its `timeout`. A driver with a limit of its own fails sooner. |
 | `JOBS_QUEUE_PATIENCE` | `100` | When the runner asks the queue its next question beside one that takes its time: long for a statement on an index, short for the jobs behind it. |
 | `JOBS_NOTE_PAUSE` | `100` | The first pause before the queue is asked again to note what a run did. A job that has ended must not run again because its database was away for a moment. |
+| `JOBS_SCHEDULE_KEY` | `"@schedule"` | Fyrqo's own `key`, beside those the app sends with: every instance and both runtimes must use the same one. |
 | `JOBS_TABLE` | `"fyrqo_jobs"` | The `database` driver's table: every instance and both runtimes must find the same one. An app that wants another layout writes its own `JobQueue`. |
 | `JOBS_LOCK_TABLE` | `"fyrqo_job_locks"` | The `database` driver's lock table, for the same reason as its jobs table. |
 | `JOBS_LOCK_TTL` | `86400000` | How long a schedule tick stays claimed: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow. |

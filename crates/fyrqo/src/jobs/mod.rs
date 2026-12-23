@@ -613,6 +613,12 @@ impl Jobs {
         if self.dev {
             match (event, error) {
                 ("queued", _) => println!("[fyrqo] job {}#{short} queued", job.name),
+                ("skipped", _) => {
+                    println!(
+                        "[fyrqo] job {}#{short} has not ended: the next run of its schedule is left out",
+                        job.name
+                    );
+                }
                 ("done", _) => println!("[fyrqo] job {}#{short} done in {} ms", job.name, ms.unwrap_or(0.0)),
                 (_, e) => eprintln!(
                     "[fyrqo] job {}#{short} failed (attempt {}): {}",
@@ -645,7 +651,8 @@ impl Jobs {
         println!("{}", Value::object([("job", Value::object(fields))]).to_json().unwrap_or_default());
     }
 
-    /// Queues the run of a schedule for its `tick` (ms), unless another instance did. True when this call did.
+    /// Queues the run of a schedule for its `tick` (ms), unless another instance did. One is left out while the last one
+    /// waits or runs, unless the job says `overlap`. True when this call queued it.
     #[allow(clippy::cast_precision_loss)]
     async fn enqueue_tick(
         &self,
@@ -656,6 +663,7 @@ impl Jobs {
         notes: TickNotes,
     ) -> Result<bool> {
         let name = &schedule.name;
+        let overlap = self.specs.get(name).and_then(|spec| spec.overlap).unwrap_or(d::JOB_OVERLAP);
         let until = tick as f64 + d::JOBS_LOCK_TTL as f64 + f64::from(notes.mark);
         let key = format!("{name}@{tick}");
         if notes.again {
@@ -669,11 +677,20 @@ impl Jobs {
             name: name.clone(),
             run_at: tick as f64,
             created_at: now,
+            // On Cloudflare Queues a key lasts a day when its message is lost, and that would be a day without a run.
+            key: (!overlap && self.driver != "cloudflare-queues").then(|| d::JOBS_SCHEDULE_KEY.to_string()),
             ..JobRecord::default()
         };
-        if let Err(e) = in_time(platform, self.queue.push(job.clone())).await {
-            in_time(platform, self.queue.unlock(&key, until)).await?;
-            return Err(e);
+        let id = match in_time(platform, self.queue.push(job.clone())).await {
+            Ok(id) => id,
+            Err(e) => {
+                in_time(platform, self.queue.unlock(&key, until)).await?;
+                return Err(e);
+            }
+        };
+        if id != job.id {
+            self.log("skipped", &JobRecord { id, ..job }, None, None);
+            return Ok(false);
         }
         self.log("queued", &job, None, None);
         Ok(true)

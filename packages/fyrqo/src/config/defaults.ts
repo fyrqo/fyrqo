@@ -753,6 +753,8 @@ export const JOB_MAX_DELAY = 3_600_000
 export const JOB_TIMEOUT = 60_000
 /** Runs of one job at once, per process (`concurrency`). */
 export const JOB_CONCURRENCY = 1
+/** Whether a schedule's tick queues a run while the last one waits or runs (`overlap`). */
+export const JOB_OVERLAP = false
 /** `jobs.poll`: milliseconds between two looks at a shared queue (the `database` driver) for due jobs. */
 export const JOBS_POLL = 1000
 /** `jobs.maxQueued`: jobs the memory driver holds; past it, `ctx.jobs.send()` throws (RFC 0017). */
@@ -777,6 +779,8 @@ export const JOBS_QUEUE_PATIENCE = 100
  * while the job is held.
  */
 export const JOBS_NOTE_PAUSE = 100
+/** The `key` of a schedule's run: one waits or runs at a time, unless the job says `overlap`. */
+export const JOBS_SCHEDULE_KEY = '@schedule'
 /** The `database` driver's tables: the jobs (queued, running and dead letters) and the schedule locks. */
 export const JOBS_TABLE = 'fyrqo_jobs'
 export const JOBS_LOCK_TABLE = 'fyrqo_job_locks'

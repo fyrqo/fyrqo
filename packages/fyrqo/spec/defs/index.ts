@@ -1723,6 +1723,10 @@ const JobSpec = s
     concurrency: s.integer().min(1).max(1_000_000).describe('Runs at once, per process.'),
     schedule: s.string().optional().describe('A cron expression (five fields, or `@daily`…).'),
     timezone: s.string().optional().describe("The schedule's IANA time zone. Default UTC."),
+    overlap: s
+      .boolean()
+      .optional()
+      .describe('Whether a tick queues a run while the last one waits or runs. Default false.'),
   })
   .named('JobSpec')
   .describe('One job of `src/jobs`, its options resolved.')

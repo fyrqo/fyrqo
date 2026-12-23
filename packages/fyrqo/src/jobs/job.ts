@@ -9,6 +9,7 @@ import {
   JOB_CONCURRENCY,
   JOB_MAX_DELAY,
   JOB_MIN_DELAY,
+  JOB_OVERLAP,
   JOB_TIMEOUT,
 } from '#config/defaults'
 import { duration } from '#config/duration'
@@ -122,6 +123,8 @@ export interface JobOptions {
   schedule?: string
   /** The schedule's IANA time zone (`'Europe/London'`). Default UTC. */
   timezone?: string
+  /** Whether the schedule starts another run while the last one waits or runs. Default false: that run is left out. */
+  overlap?: boolean
 }
 
 /** A job, as `job()` returns it. */
@@ -215,6 +218,7 @@ export function resolveJob(name: string, def: Job, warn: (m: string) => void): J
     if (knownZone(def.timezone)) spec.timezone = def.timezone
     else warn(`${at}: timezone "${def.timezone}" is not one this host knows; UTC is used`)
   }
+  if (def.overlap ?? JOB_OVERLAP) spec.overlap = true
   return spec
 }
 

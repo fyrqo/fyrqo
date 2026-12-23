@@ -3,7 +3,13 @@
  * schedules once across instances, and stops gracefully), and the calls hosts with their own scheduler or no long
  * life make instead (`tick` for a host's cron, `drain` in the background of a request).
  */
-import { JOBS_CRON_CATCHUP, JOBS_LOCK_TTL, JOBS_POLL, JOBS_QUEUE_PATIENCE } from '#config/defaults'
+import {
+  JOBS_CRON_CATCHUP,
+  JOBS_LOCK_TTL,
+  JOBS_POLL,
+  JOBS_QUEUE_PATIENCE,
+  JOBS_SCHEDULE_KEY,
+} from '#config/defaults'
 import type { JobRecord, JobSpec } from '#spec'
 import { type Cron, nextRun, type OffsetAt, parseCron, utc } from './cron.ts'
 import { isShared } from './queue.ts'
@@ -41,7 +47,8 @@ interface TickNotes {
 
 /**
  * Queues the run of `s` for its `tick` (ms), unless another instance did: the queue's lock on `<name>@<tick>` lets one
- * through. True when this call queued it.
+ * through. One is left out while the last one waits or runs, unless the job says `overlap`. True when this call queued
+ * it.
  */
 export async function enqueueTick(
   rt: JobsRuntime,
@@ -55,13 +62,20 @@ export async function enqueueTick(
   if (again) await rt.queue.unlock?.(key, until)
   if (!(await rt.queue.lock(key, now, until))) return false
   const job: JobRecord = { id: crypto.randomUUID(), name, attempts: 0, runAt: tick, createdAt: now }
+  // On Cloudflare Queues a key lasts a day when its message is lost, and that would be a day without a run.
+  if (!rt.specs[name]?.overlap && rt.driver !== 'cloudflare-queues') job.key = JOBS_SCHEDULE_KEY
+  let id: string
   try {
-    await rt.queue.push(job)
+    id = await rt.queue.push(job)
   } catch (e) {
     await rt.queue.unlock?.(key, until)
     throw e
   }
-  rt.log({ event: 'queued', name, id: job.id, attempt: 0, runAt: tick })
+  if (id !== job.id) {
+    rt.log({ event: 'skipped', name, id, attempt: 0 })
+    return false
+  }
+  rt.log({ event: 'queued', name, id, attempt: 0, runAt: tick })
   return true
 }
 

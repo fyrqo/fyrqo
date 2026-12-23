@@ -946,6 +946,9 @@ pub struct JobSpec {
     /// The schedule's IANA time zone. Default UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
+    /// Whether a tick queues a run while the last one waits or runs. Default false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlap: Option<bool>,
 }
 
 /// A route rule's rate limit, with the name its count is kept under.

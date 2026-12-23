@@ -55,6 +55,7 @@ export async function POST(ctx: RequestContext) {
 | `concurrency` | 1 | Runs of this job at once, per process (per call of the consumer with [`cloudflare-queues`](#cloudflare-workers)) |
 | `schedule` | none | A cron expression: the job runs on it ([Schedules](#schedules)) |
 | `timezone` | UTC | The schedule's IANA time zone (`'Europe/London'`) |
+| `overlap` | `false` | Whether the schedule starts another run while the last one waits or runs ([Schedules](#schedules)) |
 
 ## Retries and dead letters
 
@@ -139,6 +140,7 @@ export default job({
 
 - **Cron syntax:** five fields (minute, hour, day of month, month, day of week) with `*`, lists, ranges and steps (`*/15`, `1-5`, `MON-FRI`, `JAN`), or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. As in cron, a schedule that restricts both day fields runs when either matches. A schedule that can't be parsed is a warning, and the job is not scheduled.
 - **Once across instances.** Each tick takes a lock in the queue's store, so three servers on the `database` driver run the nightly report once, not three times.
+- **One run at a time.** While a run waits, goes on or waits for its next attempt, the schedule's next one is left out, on all instances, and the log has a line with `"event":"skipped"` for it. So a job that is slower than its schedule does not pile up. With `overlap: true` each run is queued. `cloudflare-queues` queues each run too.
 - **Time zones and clock changes.** A schedule in a time zone follows its local time. A job at a fixed time that a clock change skips (02:30 on the night the clock goes forward) runs right after the jump; one at a time that happens twice (when the clock goes back) runs once. Wildcard schedules (`*/15 * * * *`) run on real minutes.
 - **Missed runs.** A busy runner makes up the latest one. Where the host's own scheduler calls the app, each call looks back one hour for a run that nobody made, if all instances share the queue's locks: with the `database` driver, or a queue of your own (its `lock` has to hold for all instances). With `memory`, and with `cloudflare-queues` without `data.db`, only the minute of the call counts, because a new instance can't tell a missed run from one that was made. A run whose call comes a minute late, or not at all, is then left out. A failed enqueue releases the lock on built-in queues. A custom queue can implement `unlock(key, until)` to release that specific lease when its push fails.
 
