@@ -120,6 +120,32 @@ impl JobQueue for Entangled {
     }
 }
 
+#[tokio::test]
+async fn a_job_sent_before_the_runners_first_look_is_the_runners_too() {
+    let running = Arc::new(Notify::new());
+    let told = running.clone();
+    let run = jobs::job_fn(move |_, _| {
+        let told = told.clone();
+        async move {
+            told.notify_one();
+            std::future::pending().await
+        }
+    });
+    let queue = Arc::new(MemoryQueue::new(10, 10));
+    let jobs = Arc::new(work(run, serde_json::json!({}), jobs::Stores::default(), Some(queue.clone())));
+    let platform: Arc<dyn Platform> = Arc::new(Timers);
+    let (runner, look) = jobs::runner(jobs.clone(), platform.clone(), 20);
+    jobs.send(&platform, None, "work", &Value::Undefined, &Value::Undefined).await.unwrap();
+    // What runs in the background has its turn, and only then the runner.
+    tokio::task::yield_now().await;
+    let task = tokio::spawn(look);
+    soon("the job's start", running.notified()).await;
+    runner.stop(0);
+    soon("the runner's end", task).await.unwrap();
+    let back = queue.claim("work", 1, f64::MAX, f64::MAX).await.unwrap();
+    assert_eq!(back[0].attempts, 1, "the runner gave it back, and the run that was cut off is not counted");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_running_job_goes_on_while_the_runner_claims() {
     let queue = Entangled::new();
