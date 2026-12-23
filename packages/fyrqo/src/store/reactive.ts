@@ -100,15 +100,20 @@ function special(o: object, key: PropertyKey): PropertyDescriptor | undefined {
   return d && !('value' in d && (d.enumerable || Array.isArray(o))) ? d : undefined
 }
 
+/** The setter that `o` has from its class for `key`. Not `__proto__`, which the last prototype has. */
+const inherited = (o: object, key: PropertyKey): unknown => {
+  const proto: object | null = Object.getPrototypeOf(o)
+  return proto && (special(o, key)?.set ?? inherited(proto, key))
+}
+
 /** What `o` has besides plain values: objects (1), or also getters, hidden properties or names on a list (2). */
 function level(o: object): number {
   if (Array.isArray(o)) return Object.keys(o).length > o.length ? 2 : 1
   if (isCollection(o)) return Reflect.ownKeys(o).length ? 2 : 1
   let most = 0
   for (const key of Reflect.ownKeys(o)) {
-    const d = Reflect.getOwnPropertyDescriptor(o, key)
-    if (!d?.enumerable || !('value' in d)) return 2
-    if (isObject(d.value)) most = 1
+    if (special(o, key)) return 2
+    if (isObject(Reflect.get(o, key))) most = 1
   }
   return most
 }
@@ -520,12 +525,12 @@ const objects: ProxyHandler<object> = {
   },
   set(target, key, value: unknown, receiver) {
     const part = parts.get(target)
+    const had = Object.hasOwn(target, key)
     // A setter writes through the proxy, so what it writes is seen.
-    if (!part || (part.extra && special(target, key)?.set))
+    if (!part || (had ? part.extra && special(target, key)?.set : inherited(target, key)))
       return Reflect.set(target, key, value, receiver)
     remember(part)
     const next = own(value, part.state)
-    const had = Object.hasOwn(target, key)
     if (had && Object.is(Reflect.get(target, key), next)) return true
     const length = Array.isArray(target) ? target.length : 0
     if (!putField(target, key, next)) return false
