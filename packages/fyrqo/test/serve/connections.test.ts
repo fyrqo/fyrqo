@@ -385,15 +385,15 @@ for (const [name, start] of HOSTS)
         const open = () =>
           connectHttp2(`https://localhost:${secure.port}`, { ca: readFileSync(cert) })
         const session = open()
-        /** Uploads 1 MB on a stream of its own: the answer's status, and how the stream ended. */
-        const upload = async (path: string) => {
+        /** Uploads on a stream of its own: the answer's status, and how the stream ended. */
+        const upload = async (path: string, size: number) => {
           const stream = session.request({ ':path': path, ':method': 'POST' })
           let status = 0
           stream.on('response', (headers) => {
             status = Number(headers[':status'])
           })
           stream.resume()
-          stream.end(Buffer.alloc(1_000_000))
+          stream.end(Buffer.alloc(size))
           await new Promise((resolve) => stream.once('close', resolve))
           return { status, code: stream.rstCode }
         }
@@ -405,10 +405,25 @@ for (const [name, start] of HOSTS)
             ['/peek', 200],
             ['/cancel', 200],
           ] as const)
-            expect(await upload(path)).toEqual({ status, code: 0 })
+            for (const size of [4, 1_000_000])
+              expect(await upload(path, size), `${path}, ${size} bytes`).toEqual({
+                status,
+                code: 0,
+              })
           const read = session.request({ ':path': '/read', ':method': 'POST' })
           read.end(Buffer.alloc(1_000_000))
           expect(await text(read)).toBe('1000000')
+          const head = session.request({ ':path': '/', ':method': 'HEAD' })
+          const answered = new Promise((resolve) =>
+            head.once('response', (headers) => resolve(headers[':status'])),
+          )
+          expect(await Promise.race([answered, Bun.sleep(2000)])).toBe(200)
+          // Node's own client goes on with an upload until the server ends it, whatever the answer was.
+          if (name === 'node') {
+            const env = { ...process.env, NODE_EXTRA_CA_CERTS: cert }
+            const client = Bun.spawn(['node', '-e', NODE_CLIENT, `${secure.port}`], { env })
+            expect(await new Response(client.stdout).text()).toBe('401 401 415 200 1000000')
+          }
           // A client that leaves in the middle of its upload, before and after it has the answer.
           for (const [path, why] of [
             ['/read', "the signal's reason, aborted: true"],
@@ -432,7 +447,51 @@ for (const [name, start] of HOSTS)
           secure.stop()
         }
       })
+    if (openssl.exitCode === 0)
+      test('HTTP/2: a client that takes no answer cannot upload for ever', async () => {
+        const secure = await start({ ...OPTS, tls: { cert, key, reload: 0 } })
+        const session = connectHttp2(`https://localhost:${secure.port}`, {
+          ca: readFileSync(cert),
+          settings: { initialWindowSize: 0 },
+        })
+        try {
+          for (const path of ['/unread?status=401', '/read']) {
+            const stream = session.request({ ':path': path, ':method': 'POST' })
+            stream.on('error', () => {})
+            let sent = 0
+            const [most, piece] = [100, Buffer.alloc(1 << 20)]
+            while (sent < most && !stream.closed) {
+              sent++
+              if (!stream.write(piece))
+                await until(() => !stream.writableNeedDrain || stream.closed)
+            }
+            // The app reads up to the limit, then the server as much for nothing. The rest is on its way.
+            expect(sent, path).toBeLessThan(50)
+          }
+        } finally {
+          session.destroy()
+          secure.stop()
+        }
+      }, 20_000)
   })
+
+/** Uploads to the port it is given on one HTTP/2 connection of Node's, and prints each answer once its stream ends. */
+const NODE_CLIENT = `
+const session = require('node:http2').connect('https://localhost:' + process.argv[1])
+const upload = (path, size) => new Promise((resolve) => {
+  let answer = ''
+  const stream = session.request({ ':path': path, ':method': 'POST' })
+  stream.on('response', (headers) => { if (path !== '/read') answer = headers[':status'] })
+  stream.on('data', (data) => { answer += data }).on('close', () => resolve(answer))
+  stream.end(Buffer.alloc(size))
+  setTimeout(() => resolve(answer + ' and still open'), 2000)
+})
+void (async () => {
+  const answers = [await upload('/unread?status=401', 4)]
+  for (const path of ['/unread?status=401', '/peek?status=415', '/peek', '/read']) answers.push(await upload(path, 1000000))
+  process.stdout.write(answers.join(' '))
+  process.exit()
+})()`
 
 /** A connection to `port`, over TLS or not. */
 const dial = (port: number, tls = false): Socket =>
@@ -553,6 +612,7 @@ describe.concurrent('the time limits of a connection', () => {
       ['before its first request', undefined],
       ['after an answer', { path: '/unread' }],
       ['in the middle of a body', { path: '/read', half: '12' }],
+      ['in the middle of a body nobody reads', { path: '/unread?status=401', half: '12' }],
     ] as const)
       test(`${name}, HTTP/2: a client that falls silent ${when} is let go`, async () => {
         expect((await talkHttp2(port(), request)).closedAfter).toBeLessThan(soon)

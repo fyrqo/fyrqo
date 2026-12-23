@@ -3,6 +3,7 @@
  * is dropped with its answer: the next request on the connection comes behind it, and behind a proxy that is another
  * visitor's.
  */
+import { constants } from 'node:http2'
 import { BODY_LIMIT, BODY_READ_PAUSE } from '#config/defaults'
 import { endSocket } from '../end-socket.ts'
 import type { NodeRequest } from './node.ts'
@@ -61,6 +62,13 @@ export function requestBody(req: NodeRequest, client: AbortController): RequestB
           return
         }
         left -= piece.byteLength
+        if (req.stream && answered) {
+          // HTTP/2 ends the request's own stream, once the answer has gone out: Node drops one that still waits.
+          if (req.stream.state.localClose) req.stream.close()
+          // The client does not take it, and goes on.
+          else if (left < 0) req.stream.close(constants.NGHTTP2_CANCEL)
+          return
+        }
         if (left >= 0) return
         if (answered) end()
         else req.pause()
@@ -69,10 +77,9 @@ export function requestBody(req: NodeRequest, client: AbortController): RequestB
       .once('end', () => (req.aborted ? gone() : finish((to) => to.close())))
       .once('close', gone)
   }
-  /** The app gets no more. On HTTP/1.1 the rest has to be read; HTTP/2 closes the request's own stream. */
+  /** The app gets no more: the rest is read for nothing. */
   const drop = (): void => {
     finish((to) => listening && to.error(dropped()))
-    if (answered && req.stream) return void req.stream.close()
     listen()
     req.resume()
   }
@@ -107,6 +114,8 @@ export function requestBody(req: NodeRequest, client: AbortController): RequestB
         return
       }
       answered = true
+      // What came before the answer says nothing about whether the client takes it.
+      if (req.stream) left = BODY_LIMIT
       // Node no longer tells an answered request that its connection has closed.
       if (!req.stream) req.socket.once('close', gone).destroySoon = end
       if (!listening || !app || status >= 400) drop()

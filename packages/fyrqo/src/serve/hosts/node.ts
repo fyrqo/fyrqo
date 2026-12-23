@@ -60,7 +60,14 @@ export type NodeRequest = Readable & {
   aborted?: boolean
   socket: Socket
   /** HTTP/2: the stream, and the session it belongs to (one per connection). */
-  stream?: { session?: object | undefined; close(): void } | undefined
+  stream?:
+    | {
+        session?: object | undefined
+        /** `localClose`: 1 once the whole answer has gone out. */
+        state: { localClose?: number | undefined }
+        close(code?: number): void
+      }
+    | undefined
 }
 
 /** Its response: the methods both `node:http` and `node:http2` have. */
@@ -216,8 +223,9 @@ export function nodeListener(
   connection: ConnectionOf = plainConnection,
 ): (req: NodeRequest, res: NodeResponse) => void {
   return (req, res) => {
-    // The connection has ended with an earlier answer.
-    if (req.socket.writable === false) return
+    // The connection has ended with an earlier answer. On HTTP/2 this would be the stream, which Node itself ends for a
+    // `HEAD`.
+    if (!req.stream && req.socket.writable === false) return
     void (async () => {
       let body: RequestBody | undefined
       let status = 500

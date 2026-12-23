@@ -290,7 +290,8 @@ example to 75 seconds when it keeps them for 60. Otherwise it may send a request
 connection, and the visitor gets a 502.
 
 An answer may go out before the request's body has arrived: a 401, or a 404. The server drops the rest of the body and
-the connection takes the next request. On Node, more than 10 MiB that nobody reads end the connection after the answer.
+the connection takes the next request. On Node, more than 10 MiB that nobody reads end the connection after the answer;
+over HTTP/2 they end the request's own stream.
 
 ### Forwarded request headers
 
