@@ -45,6 +45,7 @@ import { checkImplementations } from './api-command.ts'
 import { apiDocsPages } from './api-docs-pages.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from './boundary.ts'
+import { type BuildProblem, buildErrors } from './build-errors.ts'
 import { serverEntryBuiltins } from './builtins.ts'
 import { cacheId } from './cache-id.ts'
 import { hideMaps, integrityOf, islandLoader, reuseFiles } from './client-build.ts'
@@ -337,10 +338,8 @@ function refuse(clientDir: string, message: string): never {
 /** The full diagnostic belongs in the local terminal only. */
 export class BoundaryError extends Error {}
 
-function fail(label: string, logs: readonly { message: string }[]): never {
-  // One message per problem: a missing package fails each import of it the same way.
-  const messages = [...new Set(logs.map((l) => `  ${l.message}`))]
-  throw new Error(`${label} failed:\n${messages.join('\n')}`)
+function fail(label: string, logs: readonly BuildProblem[], root: string): never {
+  throw new Error(`${label} failed:\n${buildErrors(logs, root)}`)
 }
 
 /** `export const search = …` (or `export { search }`): the module parses its query string. */
@@ -905,7 +904,7 @@ export async function build(
           packages: undefined,
         }
       : await bundleServerPackages(serverConfig, config, { ...options, outDir })
-  if (!server.success) fail('Server build', server.logs)
+  if (!server.success) fail('Server build', server.logs, config.root)
   const misplaced = host.check(server.metafile, entry)
   if (misplaced) refuse(clientDir, misplaced)
   // A service's runtime imports of another service's code (RFC 0031 §3): the app's `isolation` decides.
@@ -1061,7 +1060,7 @@ export async function build(
       throw: false,
     })
     const client = await files.bundle(browserConfig, cuts)
-    if (!client.success) fail('Client build', client.logs)
+    if (!client.success) fail('Client build', client.logs, config.root)
     read(client.metafile, clientInputs)
     for (const file of files.copies.keys()) {
       inputs.add(file)
@@ -1240,7 +1239,7 @@ export async function build(
       })
     }
   } catch (e) {
-    fail('CSS build', [{ message: e instanceof Error ? e.message : String(e) }])
+    fail('CSS build', [{ message: e instanceof Error ? e.message : String(e) }], config.root)
   }
   browserFiles.push(...styles.written)
   const { css, fonts, routeCss } = styles
