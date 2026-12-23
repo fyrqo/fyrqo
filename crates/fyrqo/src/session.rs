@@ -147,7 +147,7 @@ pub struct State {
     /// Ids whose stored data goes on commit: replaced by `regenerate`, or ended by `destroy`.
     gone: Vec<String>,
     /// The stored session the request came with.
-    original: Option<(String, SessionData)>,
+    original: Option<Original>,
     /// The keys this request set or deleted.
     touched: BTreeSet<String>,
     /// `destroy` ended the session the request came with: one that is written after all has nothing of it.
@@ -156,6 +156,15 @@ pub struct State {
 
 /// A session's values, by key.
 pub type SessionData = serde_json::Map<String, serde_json::Value>;
+
+/// A stored session as a request read it.
+#[derive(Debug)]
+struct Original {
+    id: String,
+    data: SessionData,
+    /// It had a `regenerate` before this request.
+    signed_in: bool,
+}
 
 /// What a commit writes: the `Set-Cookie` line, and with a store the store's changes.
 #[derive(Debug, Default)]
@@ -255,7 +264,11 @@ pub async fn load(
     // A cookie without `"s":1` (written before the store) carries data the store never held: it is not trusted.
     let data = if state.stored { store.get(&state.id).await.map_err(|e| failed(("get", e)))? } else { None };
     Ok(match data {
-        Some(data) => State { original: Some((state.id.clone(), data.clone())), data, ..state },
+        Some(data) => {
+            let original =
+                Original { id: state.id.clone(), data: data.clone(), signed_in: state.regenerated.is_some() };
+            State { original: Some(original), data, ..state }
+        }
         None => State::fresh(now, raw.is_some()),
     })
 }
@@ -274,12 +287,12 @@ pub async fn save(
         let mut state = locked(state);
         match state.original.take() {
             Some(_) if !state.changed() && !state.stale(cfg, now) => return Ok(None),
-            Some((id, before)) => Some(Own { id, before, data: state.data.clone(), changed: state.changed() }),
+            Some(read) => Some(Own { read, data: state.data.clone(), changed: state.changed() }),
             None => None,
         }
     };
     let Some(own) = own else { return write(state, cfg, store, now).await.map_err(failed) };
-    let _turn = crate::data::write_lock(&own.id).await;
+    let _turn = crate::data::write_lock(&own.read.id).await;
     let update = || update(state, cfg, store, now, &own);
     if own.changed {
         return crate::data::paced(|(_, e)| crate::data::too_soon(e), update).await.map_err(failed);
@@ -294,8 +307,7 @@ pub async fn save(
 
 /// What a request read of a stored session, and made of it.
 struct Own {
-    id: String,
-    before: SessionData,
+    read: Original,
     data: SessionData,
     changed: bool,
 }
@@ -310,11 +322,11 @@ async fn update(
 ) -> Result<Option<String>, Failure> {
     let continued = {
         let state = locked(state);
-        !state.ended && (state.id == own.id || state.gone.contains(&own.id))
+        !state.ended && (state.id == own.read.id || state.gone.contains(&own.read.id))
     };
     if continued {
         // Another request of the visitor may have changed the session since this one read it, or ended it.
-        let Some(newest) = store.get(&own.id).await.map_err(|e| ("get", e))? else {
+        let Some(newest) = store.get(&own.read.id).await.map_err(|e| ("get", e))? else {
             if locked(state).keep_own(own) {
                 return write(state, cfg, store, now).await;
             }
@@ -470,11 +482,12 @@ impl State {
         now - self.active >= (cfg.idle / 4) as i64
     }
     /// Another request ended the session. One that gave it a new id and set values, such as the second of two sign-ins
-    /// at the same moment, then has a session of its own: these values, and none of the old one.
+    /// at the same moment, then has a session of its own: these values, and none of the old one. Not when the visitor
+    /// was signed in before: that may have been the sign-out, and it wins.
     fn keep_own(&mut self, own: &Own) -> bool {
         let mut values = own.data.clone();
         values.retain(|key, _| self.touched.contains(key));
-        let keeps = self.id != own.id && !values.is_empty();
+        let keeps = self.id != own.read.id && !own.read.signed_in && !values.is_empty();
         if keeps {
             self.data = values;
         }
@@ -483,12 +496,13 @@ impl State {
     /// The newest stored data with this request's own changes: the keys it set or deleted, and the values that are not
     /// what it read.
     fn merge(&mut self, own: &Own, mut newest: SessionData) {
-        if newest == own.before {
+        let before = &own.read.data;
+        if newest == *before {
             self.data.clone_from(&own.data);
             return;
         }
-        for key in self.touched.iter().chain(own.before.keys()).chain(own.data.keys()) {
-            let (value, was) = (own.data.get(key), own.before.get(key));
+        for key in self.touched.iter().chain(before.keys()).chain(own.data.keys()) {
+            let (value, was) = (own.data.get(key), before.get(key));
             if !self.touched.contains(key) && value == was {
                 continue;
             }

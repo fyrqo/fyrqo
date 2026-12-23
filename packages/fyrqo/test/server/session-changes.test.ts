@@ -31,7 +31,7 @@ async function visitor(
     const { session } = await load(cookie)
     return session.isNew ? null : ((await store.get(session.id)) ?? null)
   }
-  return { load: () => load(sid), stored, store }
+  return { load: (cookie = sid) => load(cookie), stored, store }
 }
 const sidOf = (line: string | null): string => line?.split(';')[0]?.slice(4) ?? ''
 
@@ -105,6 +105,27 @@ describe('requests that change one session at the same time', () => {
     expect(await stored(one)).toEqual({ cart: ['pen'], role: 'guest', user: 'Ada' })
     expect(await stored(two)).toEqual({ user: 'Ada' })
     expect([two === one, await stored()]).toEqual([false, null])
+  })
+
+  test('a visitor who signed out stays signed out, though a slower request renews the session', async () => {
+    const { load, stored } = await visitor({ cart: ['pen'] })
+    const signsIn = await load()
+    await signsIn.session.regenerate()
+    signsIn.session.set('user', 'Ada')
+    const cookie = sidOf(await signsIn.commit())
+    const [out, slow] = [await load(cookie), await load(cookie)]
+    await slow.session.regenerate()
+    slow.session.set('role', 'admin')
+    out.session.destroy()
+    await out.commit()
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(await slow.commit()).toBeNull()
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
+    expect(await stored(cookie)).toBeNull()
   })
 
   test('a session begun after a sign-out has nothing of the old one', async () => {

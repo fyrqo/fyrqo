@@ -448,7 +448,10 @@ function sessionOf(
 ): LoadedSession {
   /** Ids whose stored data goes when the answer is written: replaced by `regenerate`, or ended by `destroy`. */
   const gone: string[] = []
-  const original = store && payload ? { id: payload.i, read: JSON.stringify(payload.d) } : undefined
+  const original =
+    store && payload
+      ? { id: payload.i, read: JSON.stringify(payload.d), signedIn: payload.r !== undefined }
+      : undefined
   /** The keys this request set or deleted. */
   const touched = new Set<string>()
   /** `destroy` ended the session the request came with: one that is written after all has nothing of it. */
@@ -573,6 +576,8 @@ interface Own {
   id: string
   /** The data it read, as JSON. */
   read: string
+  /** The session had a `regenerate()` before this request. */
+  signedIn: boolean
   data: SessionValues
   /** The keys it set or deleted. */
   touched: ReadonlySet<string>
@@ -583,6 +588,7 @@ interface Own {
  * The newest stored data with this request's own changes: another request of the visitor may have changed the session
  * since this one read it. `null` when one ended it. A request that gave it a new id (`renewed`) and set values, such as
  * the second of two sign-ins at the same moment, then has a session of its own: these values, and none of the old one.
+ * Not when the visitor was signed in before: that may have been the sign-out, and it wins.
  */
 async function newestWith(
   store: SessionStore,
@@ -592,7 +598,7 @@ async function newestWith(
   const newest = await guarded('get', () => store.get(own.id))
   if (isRecord(newest)) return merged(own.read, own.data, own.touched, newest)
   const values = Object.entries(own.data).filter(([key]) => own.touched.has(key))
-  if (renewed && values.length) return Object.fromEntries(values)
+  if (renewed && !own.signedIn && values.length) return Object.fromEntries(values)
   if (own.changed)
     console.warn(
       '[fyrqo] ctx.session: another request ended the session while this one changed it, so the change is not kept',

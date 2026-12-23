@@ -8,4 +8,4 @@ Stored sessions (`store: 'kv'` or a store of your own) keep the changes of reque
 - A request waits at most five seconds for another one that writes the same session.
 - When the store fails to prolong a session that the request did not change, the request goes on and the log says so once. Before, it was a 500. A changed session that cannot be stored is a 500 as before.
 
-Changes: of two sign-ins at the same moment (a double click), each answer now has a session of its own. The first one holds the values of the old session too, the later one only what that request set. Before, the answer to the later one had no cookie.
+Changes: of two sign-ins at the same moment (a double click), each answer now has a session of its own. The first one holds the values of the old session too, the later one only what that request set. Before, the answer to the later one had no cookie. A visitor who was signed in before and signs out stays signed out, whatever a slower request does.

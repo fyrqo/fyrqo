@@ -163,8 +163,10 @@ applies its own changes, the keys it set or deleted, to the newest stored data. 
 
 - `regenerate()` and `destroy()` happen whatever another request has written meanwhile.
 - A change that comes after another request ended the session (a sign-out, or a `regenerate()` that gave it a new id)
-  is not kept, so a session that ended never comes back. The log says so. A request that calls `regenerate()` and sets
-  values, as the second sign-in of a double click does, gets a session of its own with these values.
+  is not kept, so a session that ended never comes back. The log says so.
+- Of two sign-ins at the same moment (a double click), each gets a session: a request that calls `regenerate()` and sets
+  values has one of its own, with these values. Only when the visitor was not signed in before (the session had no
+  `regenerate()` yet): after a sign-out, nothing brings a session back.
 - Requests wait for each other within one server, five seconds at most. Servers that share a store do not: of two
   changes within the same few milliseconds, the last one wins.
 - Workers KV takes one write per second to a key, so there the second change is written a second later. When KV

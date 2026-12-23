@@ -137,6 +137,24 @@ fn of_two_sign_ins_at_the_same_moment_each_has_a_session_and_the_later_one_nothi
 }
 
 #[test]
+fn a_visitor_who_signed_out_stays_signed_out_though_a_slower_request_renews_the_session() {
+    let visitor = Visitor::new(KvSessionStore::memory(), json!({ "cart": ["pen"] }));
+    let signs_in = visitor.asks(|s| {
+        s.regenerate(NOW);
+        s.set("user", json!("Ada"));
+    });
+    let sid = sid_of(visitor.commit(&signs_in));
+    let visitor = Visitor { sid, ..visitor };
+    let slow = visitor.asks(|s| {
+        s.regenerate(NOW);
+        s.set("role", json!("admin"));
+    });
+    visitor.commit(&visitor.asks(|s| s.destroy(NOW)));
+    assert_eq!(visitor.commit(&slow), None);
+    assert_eq!(visitor.stored(&visitor.sid), Value::Null);
+}
+
+#[test]
 fn a_session_begun_after_a_sign_out_has_nothing_of_the_old_one() {
     let visitor = Visitor::new(KvSessionStore::memory(), json!({ "user": "Ada" }));
     let again = visitor.asks(|s| {
