@@ -7,7 +7,7 @@
 import { type Infer, resolveSchema, type Schema } from '#openapi'
 import type { HttpError } from '#router/answers'
 import type { ContractSchemas } from '#spec'
-import type { ChannelModule, Conn } from './server.ts'
+import type { ChannelModule, Conn } from './module.ts'
 
 type Events = Record<string, Schema<unknown>>
 type Rpcs = Record<string, { input: Schema<unknown>; output: Schema<unknown> }>

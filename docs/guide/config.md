@@ -749,11 +749,11 @@ These can't be changed, and this is why.
 | `CLEAR_PAGES_AHEAD` | `"\"prefetchCache\", \"prerenderCache\""` | `Clear-Site-Data` of the answer to a `POST`, `PUT`, `PATCH` or `DELETE` in document mode |
 | `IDEMPOTENCY_PENDING_TTL` | `300` | maximum age in seconds of a pending idempotency marker |
 | `IDEMPOTENCY_RETRY_AFTER` | `1` | `Retry-After` in seconds while the first request with the key runs |
-| `IMAGE_WORKER_BYTES` | `100000000` | Measured: what an encoder takes. With the free memory it says how many pictures are converted at once. |
-| `IMAGE_WORKER_PIXEL_BYTES` | `45` | Measured: what each pixel of a picture takes in an encoder, for the same count. |
 | `IDEMPOTENCY_KV_PREFIX` | `"fyrqo:idem"` | A key in `ctx.kv` that servers of both runtimes share. Give the app a `ctx.kv` of its own to keep it apart. |
 | `IDEMPOTENCY_MAX_ENTRIES` | `50000` | Guards the memory of a server whose `ctx.kv` is in memory. A stored driver (`data.kv`) has no such limit. |
 | `IDEMPOTENCY_MAX_BYTES` | `32000000` | As `IDEMPOTENCY_MAX_ENTRIES`, for large answers. |
+| `IMAGE_WORKER_BYTES` | `100000000` | Measured: what an encoder takes. With the free memory it says how many pictures are converted at once. |
+| `IMAGE_WORKER_PIXEL_BYTES` | `45` | Measured: what each pixel of a picture takes in an encoder, for the same count. |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
 | `COOKIE_MAX_BYTES` | `4096` | What browsers take in one cookie (RFC 6265bis). `sessions({ store: 'kv' })` keeps larger sessions on the server. |
