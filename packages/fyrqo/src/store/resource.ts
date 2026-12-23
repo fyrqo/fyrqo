@@ -12,6 +12,7 @@ import {
   RESOURCE_STALE_TIME,
 } from '#config/defaults'
 import { trust } from '#config/guards'
+import { RESOURCE_COPY } from '#config/keys'
 import { dropPrefetched, pageTime } from '#config/prefetched'
 import {
   batch,
@@ -374,7 +375,7 @@ function sourced<S, T>(
     if (!cacheKey) return entry(key, signal<T | undefined>(seed))
     const name = named === undefined && value === true ? cacheKey : `${cacheKey}:${idOf(key)}`
     const copy = persistedStore<T | undefined>(
-      `resource:${name}`,
+      RESOURCE_COPY + name,
       seed,
       {
         storage: options.storage ?? 'session',

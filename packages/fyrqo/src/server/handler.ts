@@ -258,6 +258,8 @@ export function createAppHandler(app: App): Handler {
     () => bindings,
   )
   const hook = app.hooks?.handle
+  /** The requests that ended the visitor's session or gave it a new id. */
+  const otherSession = new WeakSet<Request>()
   async function handle(
     request: Request,
     platform: unknown,
@@ -307,7 +309,10 @@ export function createAppHandler(app: App): Handler {
           sessions,
           platform,
           dev,
-          audit,
+          (event) => {
+            otherSession.add(request)
+            audit(event)
+          },
           sessionStore,
         )
       : undefined
@@ -659,10 +664,8 @@ export function createAppHandler(app: App): Handler {
   const answer = async (request: Request, platform: unknown): Promise<Response> => {
     try {
       const nonce = nonces?.nonce()
-      let response = navigationRedirect(
-        request,
-        finish(request, await handle(request, platform, nonce), tag),
-      )
+      let response = finish(request, await handle(request, platform, nonce), tag)
+      response = navigationRedirect(request, response, otherSession.has(request))
       const own = answeredBy.get(request)
       const tags = own?.revalidate?.tags
       if (

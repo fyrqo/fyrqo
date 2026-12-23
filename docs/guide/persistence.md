@@ -479,6 +479,9 @@ With a [source](#from-a-source), each of its values has a result and a saved cop
 `invalidate(['product'])` reaches both. The saved copies stay in their storage, one for each value: in session
 storage until the tab is closed. Use `storage: 'local'` for a source with few values, not for a search text.
 
+With client navigation, the router removes the copies in session and local storage when a session begins or ends. Those in
+another storage are yours to remove: see [Signing out](/docs/sessions#signing-out).
+
 ## Writes: `mutation`
 
 ```ts

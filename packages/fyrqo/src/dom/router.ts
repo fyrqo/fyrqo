@@ -22,7 +22,7 @@ import {
   NAV_SHOW_AFTER,
   NAV_STEP_TIMEOUT,
 } from '#config/defaults-navigation'
-import { STORES_KEY, SWAP_KEY } from '#config/keys'
+import { RESOURCE_COPY, STORES_KEY, SWAP_KEY } from '#config/keys'
 import { leave } from './leave.ts'
 import { attr, begin, mergeHead, morph, type Noted, ready, scrolls, served } from './morph.ts'
 import {
@@ -111,11 +111,22 @@ const meta = (doc: Document): Config => {
 const config = meta(document)
 /** The rules for the page's policy, in the mark of its build (`build#rules`). */
 const policyOf = (build = ''): string => build.split('#')[1] ?? ''
-/** From now on the browser loads the pages: this one is of an older version of the app. */
+/** From now on the browser loads the pages: this one is of an older version of the app, or of another session. */
 const outdated = (): void => {
   config.build = `#${policyOf(config.build)}`
 }
 
+/** The session ended or another one began: the copies that `resource` saved are not for the next visitor. */
+function forget(): void {
+  outdated()
+  try {
+    for (const storage of [sessionStorage, localStorage])
+      for (const key of Object.keys(storage))
+        if (key.startsWith(RESOURCE_COPY)) storage.removeItem(key)
+  } catch {
+    // The browser gives the page no storage.
+  }
+}
 const SHOW_AFTER = config.showAfter ?? NAV_SHOW_AFTER
 const PREFETCH_TTL = config.prefetchTtl ?? NAV_PREFETCH_TTL
 const maxPages = config.prefetchMaxEntries ?? NAV_PREFETCH_MAX_ENTRIES
@@ -739,12 +750,14 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const final = new URL(loaded.url)
     final.hash ||= to.hash
     const { build } = config
+    const told = headers.get(NAV_HEADER)
     const out = headers.get('location')
-    if (options.form && status === 204 && headers.get(NAV_HEADER) === 'redirect' && out) {
+    if (told === 'session') forget()
+    if (status === 204 && told && out) {
+      // It leads to where only the document can go.
       const target = new URL(out, final)
       if (!/^https?:$/.test(target.protocol)) throw Error('Unsupported redirect protocol')
-      finish()
-      leave(target.href)
+      browse(target.href)
       return
     }
     if (html === undefined || final.origin !== location.origin) {

@@ -1563,8 +1563,7 @@ impl App {
         }
         // `app.trailingSlash`: the 308 is answered where the page would be (header rules and the session's cookie
         // apply), and routes see the path without its slash.
-        let nav_origin =
-            (parts.method == Method::POST && parts.headers.contains_key(d::NAV_HEADER)).then(|| url.origin());
+        let nav_origin = parts.headers.contains_key(d::NAV_HEADER).then(|| url.origin());
         let slash = slash_redirect(&mut url, crate::paths::slash_mode(inner.options.trailing_slash));
         let method = parts.method.clone();
         let req_headers = parts.headers.clone();
@@ -1652,7 +1651,9 @@ impl App {
             },
             Err(e) => inner.store_failed(e),
         };
+        let mut other_session = false;
         if let Ok(Some((cfg, state))) = session {
+            other_session = crate::cache::locked(&state).other;
             // Before the session is written: `session` stores that changed save into it.
             stores.save_sessions();
             let now = (now_ms / 1000.0).floor() as i64;
@@ -1670,7 +1671,7 @@ impl App {
         }
         let mut response = inner.finish(&method, &req_headers, answer);
         if let Some(origin) = nav_origin {
-            crate::response::navigation_redirect(&method, &req_headers, &origin, &mut response);
+            crate::response::navigation_redirect(&method, &req_headers, &origin, other_session, &mut response);
         }
         // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
         let defaulted =

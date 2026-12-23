@@ -92,7 +92,7 @@ export default ({ data }: PageProps<'/account'>) => <h1>Account of {data.userId}
 | `get(key)`, `has(key)` | Read a value |
 | `set(key, value)`, `delete(key)` | Change it (values are JSON) |
 | `regenerate()` | A new id with the same data, and the sign-in time set. Call it after sign-in |
-| `destroy()` | Clear it and expire the cookie (sign-out) |
+| `destroy()` | Clear it and expire the cookie ([sign-out](#signing-out)) |
 | `authAge()` | Seconds since the last `regenerate()`, for step-up checks before a sensitive action |
 | `id`, `isNew` | A random id (for logs and audit) and whether the request brought no valid session |
 
@@ -134,6 +134,37 @@ declare module 'fyrqo/router' {
   }
 }
 ```
+
+### Signing out
+
+`destroy()` ends the session. Answer with a redirect, as after signing in:
+
+```tsx title="src/routes/logout/+page.tsx"
+import { type RequestContext, redirect } from 'fyrqo/server'
+
+export async function action(ctx: RequestContext) {
+  ctx.session.destroy()
+  return redirect('/')
+}
+
+export default () => (
+  <form method="post">
+    <button>Sign out</button>
+  </form>
+)
+```
+
+With [client navigation](/docs/navigation#client-mode), what the browser kept for the session goes with it, after
+`destroy()` and after `regenerate()`. The router removes the results that `resource` saved under a `cacheKey` in session
+and local storage. Then the browser loads the next page as a document, so the stores, the data and the pages in memory end
+too. What is left is for your app to decide:
+
+- **What a store saved** (`persist`) stays, since a theme or a guest's cart is not the account's. For one that is, call
+  `$reset()` as the person signs out, or name the person in its `key`.
+- **Results in IndexedDB or a storage of your own** stay, and so do all of them without client navigation. Name the person
+  in the `key` or the `cacheKey`, such as `` cacheKey: `orders-${userId}` ``, and nobody is shown the result of another.
+- **A call of your own** that ends the session (`fetch('/api/logout', { method: 'POST' })`) is not the router's. Load the
+  next page as a document after it: `location.assign('/')`.
 
 ### Keeping sessions on the server
 
