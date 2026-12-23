@@ -494,29 +494,29 @@ const classValue = (v: Value): Value =>
       )
     : v
 
-/** Writes an attribute if it differs. `null`: removes it. */
-function put(el: Element, name: string, v: string | null | undefined): void {
-  if (v == null) el.removeAttribute(name)
-  else if (el.getAttribute(name) !== v) el.setAttribute(name, v)
-}
-
-function setAttr(el: Element, name: string, v: Value): void {
-  if (name === 'class') v = classValue(v)
-  // An object (or array) for a custom element is one of its properties: `<pm-chart data={rows}>`, as in Svelte and
-  // React 19. Strings, numbers and booleans stay attributes.
-  else if (v && typeof v === 'object' && el.localName.includes('-')) {
-    Reflect.set(el, name, v)
-    return
-  }
-  // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.
-  if (typeof v === 'boolean' && booleanText(name)) v = String(v)
-  // Unchanged values are not written again (hydration sets every binding once).
-  put(el, name, v == null || v === false ? null : v === true ? '' : String(v))
+/** Writes an attribute if it differs (hydration sets every binding once). `null` and `false`: removes it. */
+function put(el: Element, name: string, v: Value): void {
+  const text = v === true ? '' : String(v)
+  if (v == null || v === false) el.removeAttribute(name)
+  else if (el.getAttribute(name) !== text) el.setAttribute(name, text)
 }
 
 /** Binds an attribute. Functions and signals update it reactively. */
 export function attr(el: Element, name: string, value: Value): void {
-  bindValue(value, (v) => setAttr(el, name, v))
+  bindValue(value, (v) => {
+    if (name === 'class') v = classValue(v)
+    // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.
+    else if (typeof v === 'boolean' && booleanText(name)) v = String(v)
+    // An object (or array) for a custom element is one of its properties, whose names have no dash:
+    // `<pm-chart data={rows} page-sizes={[10, 20]}>`. Strings, numbers and booleans stay attributes.
+    if (v && typeof v === 'object' && el.localName.includes('-'))
+      Reflect.set(
+        el,
+        name.replace(/-(.)/g, (_, c: string) => c.toUpperCase()),
+        v,
+      )
+    else put(el, name, v)
+  })
 }
 
 /** Binds a DOM property such as `value` or `checked`. `field`: the one it belongs to, for an `<option>`. */
@@ -591,8 +591,8 @@ export function style(el: HTMLElement | SVGElement, value: Value): void {
         const val = next[key]
         const property = cssProperty(key)
         const text = val == null || val === false ? '' : String(val)
-        const priority = /!important\s*$/i.test(text) ? 'important' : ''
-        const css = priority ? text.replace(/\s*!important\s*$/i, '') : text
+        const css = text.replace(/\s*!important\s*$/i, '')
+        const priority = css === text ? '' : 'important'
         if (
           el.style.getPropertyValue(property) !== css ||
           el.style.getPropertyPriority(property) !== priority

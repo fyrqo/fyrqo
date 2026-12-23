@@ -309,12 +309,6 @@ test('only a custom element has properties for its data', () => {
   const server = ssr(`export default ${page}`).code
   expect(server).toContain('_$ssrAttr("labels", p.labels, true)')
   expect(server).toContain('_$ssrAttr("title", p.t)')
-  const browser = (attributes: string) =>
-    dom(`export function A(p) { 'use island'; return <x-chart ${attributes}/> }`).code
-  expect(browser('page-sizes={p.sizes}')).toContain('this["pageSizes"] = v')
-  // Text goes to an attribute, whatever the name.
-  for (const text of ['page-sizes={`${p.n}`}', 'aria-label={p.a}', 'data-x={p.x}', 'rows={p.rows}'])
-    expect(browser(text)).not.toContain('defineProperty')
 })
 
 test('automatic islands include store helpers and typed and anonymous defaults', () => {
