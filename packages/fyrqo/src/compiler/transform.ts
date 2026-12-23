@@ -35,6 +35,7 @@ import { findIslands, type Islands, nameDefault } from './islands.ts'
 import { checkNesting } from './nesting.ts'
 import type { ReactiveLookup } from './reactive-imports.ts'
 import {
+  clientOnly,
   inlineHref,
   isRouteModule,
   type RouteFileId,
@@ -586,19 +587,6 @@ function parse(filename: string, source: string): Program {
     throw new CompileError(`${filename}: ${first?.message ?? 'parse error'}`)
   }
   return parsed.program
-}
-
-/** `export const ssr = false` */
-function clientOnly(program: Program): boolean {
-  for (const stmt of program.body) {
-    if (stmt.type !== 'ExportNamedDeclaration' || stmt.declaration?.type !== 'VariableDeclaration')
-      continue
-    for (const d of stmt.declaration.declarations) {
-      if (d.id.type === 'Identifier' && d.id.name === 'ssr')
-        return d.init?.type === 'Literal' && d.init.value === false
-    }
-  }
-  return false
 }
 
 export function compile(input: string, filename: string, options: CompileOptions): CompileResult {

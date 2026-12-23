@@ -260,8 +260,10 @@ export default (props) => <div><nav>{useCart().value} {props.data.note.length}</
       'src/routes/+layout.tsx': `import { Shell } from '../components/index.ts'
 ${loader('private-layout')}
 export default Shell`,
+      // `ssr = true` is what a page has anyway: only `false` says that the browser gets it all.
       'src/routes/cart/+page.ts': `import * as account from '../../components/Account.tsx'
 export { load as loader } from 'shop'
+export const ssr = true
 const Cart = account.Account
 export default Cart`,
       'node_modules/shop/package.json': JSON.stringify({ name: 'shop', main: 'index.js' }),
