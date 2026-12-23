@@ -661,12 +661,12 @@ type ParentProps<P = Record<string, never>> = P & {
 
 #### `Platform`
 
-What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
-here; `fyrqo sync` fills it in for the configured adapter (`.fyrqo/types/cloudflare.d.ts`), so
-`ctx.platform.env.DB` is typed without a cast.
+What the host passes with each request. `fyrqo sync` adds Cloudflare's `env`, `ctx` and `cf`
+(`.fyrqo/types/cloudflare.d.ts`), so `ctx.platform.env.DB` is typed without a cast. For another host, the app names
+the `env` it reads in a declaration of its own.
 
 ```ts
-interface Platform {
+interface Platform extends ServerPlatform {
 }
 ```
 
@@ -2661,12 +2661,12 @@ The request, as resolution reads it.
 
 #### `Platform`
 
-What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
-here; `fyrqo sync` fills it in for the configured adapter (`.fyrqo/types/cloudflare.d.ts`), so
-`ctx.platform.env.DB` is typed without a cast.
+What the host passes with each request. `fyrqo sync` adds Cloudflare's `env`, `ctx` and `cf`
+(`.fyrqo/types/cloudflare.d.ts`), so `ctx.platform.env.DB` is typed without a cast. For another host, the app names
+the `env` it reads in a declaration of its own.
 
 ```ts
-interface Platform {
+interface Platform extends ServerPlatform {
 }
 ```
 
@@ -6913,7 +6913,7 @@ type ContextJobs = Jobs | Record<string, Job>
 | `route?` | `NonNullable<RouteInfo['id']>` | `ctx.route.id`: the route's id (`'/blog/[slug]'`). Default: the URL's path. |
 | `search?` | `Record<string, unknown>` |  |
 | `locals?` | `Record<string, unknown>` |  |
-| `platform?` | `Platform` |  |
+| `platform?` | `Platform \| Record<string, unknown>` | What the host would pass, as far as the test needs it. |
 | `kv?` | `AppKv` | Default: in memory, fresh for each context. |
 | `db?` | `AppDatabase` | Default: a temporary SQLite database, fresh for each context. Give your own driver to test with it. |
 | `files?` | `AppFiles` | Default: in memory, fresh for each context. |
@@ -8343,12 +8343,12 @@ type PageProps<R = unknown, P extends Params = Params> = IsId<R> extends true ? 
 
 #### `Platform`
 
-What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
-here; `fyrqo sync` fills it in for the configured adapter (`.fyrqo/types/cloudflare.d.ts`), so
-`ctx.platform.env.DB` is typed without a cast.
+What the host passes with each request. `fyrqo sync` adds Cloudflare's `env`, `ctx` and `cf`
+(`.fyrqo/types/cloudflare.d.ts`), so `ctx.platform.env.DB` is typed without a cast. For another host, the app names
+the `env` it reads in a declaration of its own.
 
 ```ts
-interface Platform {
+interface Platform extends ServerPlatform {
 }
 ```
 

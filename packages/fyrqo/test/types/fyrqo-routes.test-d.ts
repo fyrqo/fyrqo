@@ -167,8 +167,8 @@ expectTypeOf<HookLocals<() => Promise<Response>>>().toBeUnknown()
 expectTypeOf<RouteInfo<'/x'>['id']>().toEqualTypeOf<'/x'>()
 expectTypeOf<RouteInfo>().toEqualTypeOf<router.RouteInfo>()
 
-// Platform: empty until `fyrqo sync` writes the adapter's bindings.
-expectTypeOf<keyof Platform>().toBeNever()
+// Platform: what Fyrqo's servers pass, until `fyrqo sync` or the app adds the bindings.
+expectTypeOf<keyof Platform>().toEqualTypeOf<'clientAddress' | 'requestId' | 'trace'>()
 
 // AuditEvent: what `ctx.audit` writes.
 expectTypeOf<AuditEvent>().toExtend<{

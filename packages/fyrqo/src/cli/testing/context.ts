@@ -19,7 +19,7 @@ import type {
   Session,
   SessionValues,
 } from '#router'
-import { requestLocals } from '#router'
+import { hostPlatform, requestLocals } from '#router'
 import { platformTls } from '#server'
 import { createCookies, headerSetter } from '#server/cookies'
 import { type ContextJobs, contextJobs, registerJobs, type SentJobs } from './jobs.ts'
@@ -77,7 +77,8 @@ export interface ContextOptions<P extends Params = Params> {
   route?: NonNullable<RouteInfo['id']>
   search?: Record<string, unknown>
   locals?: Record<string, unknown>
-  platform?: Platform
+  /** What the host would pass, as far as the test needs it. */
+  platform?: Platform | Record<string, unknown>
   /** Default: in memory, fresh for each context. */
   kv?: AppKv
   /** Default: a temporary SQLite database, fresh for each context. Give your own driver to test with it. */
@@ -215,7 +216,7 @@ export function createContext(options: ContextOptions = {}): AnyContext {
   const responseHeaders = new Headers()
   const audits: TestContext['audits'] = []
   const deferred: Promise<unknown>[] = []
-  const platform = options.platform ?? {}
+  const platform = hostPlatform(options.platform ?? {})
   const data = {
     kv: options.kv ?? memoryKv(),
     db: options.db ?? sqlite(SQLITE_PATH),

@@ -16,13 +16,22 @@ import type { Rules } from './rules.ts'
 
 export type Params = Record<string, string>
 
+/** What Fyrqo's own servers pass with each request. The host functions pass the address, where the host tells it. */
+interface ServerPlatform {
+  /** The visitor's address: the connection's, or the one a trusted proxy names (`server.trustProxy`). */
+  clientAddress?: string | undefined
+  /** The id the server gave the request (`requestId`). `ctx.requestId` is there on every host. */
+  requestId?: string | undefined
+  /** With `server.telemetry`: `trace.traceparent` is the header for calls to other services. */
+  trace?: { traceparent: string } | undefined
+}
+
 /**
- * What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
- * here; `fyrqo sync` fills it in for the configured adapter (`.fyrqo/types/cloudflare.d.ts`), so
- * `ctx.platform.env.DB` is typed without a cast.
+ * What the host passes with each request. `fyrqo sync` adds Cloudflare's `env`, `ctx` and `cf`
+ * (`.fyrqo/types/cloudflare.d.ts`), so `ctx.platform.env.DB` is typed without a cast. For another host, the app names
+ * the `env` it reads in a declaration of its own.
  */
-// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
-export interface Platform {}
+export interface Platform extends ServerPlatform {}
 
 /**
  * The app's stores, for the types of `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.kvs` and `ctx.dbs`. Empty here;
