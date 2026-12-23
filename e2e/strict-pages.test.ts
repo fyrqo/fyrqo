@@ -58,6 +58,9 @@ const fixture = {
   // The same script without the nonce, and an attribute that no script may write where Trusted Types are on.
   'src/routes/loose/[id]/+page.tsx': `export default (props) => <><h1>loose {props.params.id}</h1><script src={'/widget.js?' + props.params.id} /></>`,
   'src/routes/handler/[id]/+page.tsx': `export default (props) => <><h1>handler {props.params.id}</h1><p onclick={'void ' + props.params.id}>Press</p></>`,
+  // An address of the app that leads out of it, as one that begins a payment does.
+  'src/routes/leave/+server.ts': `import { redirect } from 'fyrqo/server'
+  export const GET = (ctx) => redirect(ctx.url.searchParams.get('to'), 303)`,
   // A form that goes on to any page, or answers with one.
   'src/routes/order/+page.tsx': `import { redirect } from 'fyrqo/server'
   import { Counter } from '../../components/Counter.tsx'
@@ -313,5 +316,26 @@ test('a page that cannot be put in is loaded: no half of it stays', async () => 
   expect(await page.evaluate(() => history.length)).toBe(length + 1)
   await page.goBack()
   await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'handler 1')
+  await page.close()
+}, 60_000)
+
+test('a form that reaches another site over an address of the app ends there', async () => {
+  const shop = servers[0]?.url.origin ?? ''
+  const asked: string[] = []
+  const bank = Bun.serve({
+    port: 0,
+    fetch: (request) => {
+      asked.push(request.method)
+      return new Response('<h1>the bank</h1>', { headers: { 'content-type': 'text/html' } })
+    },
+  })
+  servers.push(bank)
+  const { page } = await watched(shop, '/order')
+  const there = `http://localhost:${bank.port}/pay`
+  await page.fill('[name=next]', `/leave?to=${there}`)
+  await page.click('#send')
+  await page.waitForURL(there)
+  expect(await page.textContent('h1')).toBe('the bank')
+  expect(asked.filter((method) => method !== 'GET')).toEqual([])
   await page.close()
 }, 60_000)

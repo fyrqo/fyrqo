@@ -1586,8 +1586,7 @@ impl App {
         }
         // `app.trailingSlash`: the 308 is answered where the page would be (header rules and the session's cookie
         // apply), and routes see the path without its slash.
-        let nav_origin =
-            (parts.method == Method::POST && parts.headers.contains_key(d::NAV_HEADER)).then(|| url.origin());
+        let nav_origin = parts.headers.contains_key(d::NAV_HEADER).then(|| url.origin());
         let slash = slash_redirect(&mut url, crate::paths::slash_mode(inner.options.trailing_slash));
         let method = parts.method.clone();
         let req_headers = parts.headers.clone();

@@ -265,10 +265,17 @@ export function clearPagesAhead(request: Request, response: Response): Response 
   return editHeaders(response, (h) => h.append('clear-site-data', CLEAR_PAGES_AHEAD))
 }
 
-/** A browser fetch cannot follow a cross-origin POST redirect without CORS. Let the document navigate instead. */
+/**
+ * Whether the client router sent a form with this request, or a form's answer led here: a redirect after a post is
+ * asked for with `GET`, and with the key that only forms have.
+ */
+const ofForm = ({ method, headers }: Request): boolean =>
+  method === 'POST' || headers.has('idempotency-key')
+
+/** A browser fetch cannot follow a form's redirect to another origin without CORS. Let the document navigate instead. */
 export function navigationRedirect(request: Request, response: Response): Response {
   if (
-    request.method !== 'POST' ||
+    !ofForm(request) ||
     ![301, 302, 303].includes(response.status) ||
     request.headers.get(NAV_HEADER) !== '1'
   )
