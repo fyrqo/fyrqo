@@ -34,22 +34,48 @@ export interface AdapterContext extends HeadersContext {
   log: (message: string) => void
 }
 
-/** A remote image pattern (`https://cms.example.com/uploads/**`) split into its parts. */
+/**
+ * The parts of a remote image pattern (`https://cms.example.com/uploads/**`) as regular expressions. `*` stays within a
+ * segment of the path, `**` does not. Neither leaves its part of the address.
+ */
+function remoteParts(pattern: string) {
+  const m = /^(https?):\/\/([^/:]+)(?::(\d+))?(\/.*)?$/.exec(pattern)
+  if (!m) throw new Error(`[fyrqo] images.remote: "${pattern}" is not an http(s) URL pattern`)
+  const [, protocol = '', host = '', port, path = '/**'] = m
+  const literal = (text: string): string => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+  const expression = (text: string, one: string, all: string): string =>
+    text
+      .split('**')
+      .map((part) => part.split('*').map(literal).join(one))
+      .join(all)
+  return {
+    protocol,
+    hostname: expression(host, '[\\w.-]*', '[\\w.-]*'),
+    port,
+    pathname: expression(path, '[^/?#]*', '[^?#]*'),
+  }
+}
+
+/** A remote image pattern as Vercel reads it: an anchored expression for the host, and one for the path. */
 export function remotePattern(pattern: string): {
   protocol: string
   hostname: string
+  port?: string
   pathname: string
 } {
-  const m = /^(https?):\/\/([^/]+)(\/.*)?$/.exec(pattern)
-  if (!m) throw new Error(`[fyrqo] images.remote: "${pattern}" is not an http(s) URL pattern`)
-  return { protocol: m[1] as string, hostname: m[2] as string, pathname: m[3] ?? '/**' }
+  const { protocol, hostname, port, pathname } = remoteParts(pattern)
+  return {
+    protocol,
+    hostname: `^${hostname}$`,
+    ...(port ? { port } : {}),
+    pathname: `^${pathname}$`,
+  }
 }
 
-/** A remote image pattern as a regular expression (`*`: within a segment, `**`: anything). */
+/** A remote image pattern as Netlify reads it: one anchored expression for the address, with any query. */
 export function remoteRegex(pattern: string): string {
-  const literal = (part: string): string => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-  const segment = (part: string): string => part.split('*').map(literal).join('[^/]*')
-  return `^${pattern.split('**').map(segment).join('.*')}$`
+  const { protocol, hostname, port, pathname } = remoteParts(pattern)
+  return `^${protocol}://${hostname}${port ? `:${port}` : ''}${pathname}(?:\\?.*)?$`
 }
 
 /**

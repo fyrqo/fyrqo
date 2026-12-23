@@ -1,5 +1,13 @@
-import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { type AdapterContext, headerRoutes, remotePattern } from '#adapters/utils'
 import { bundleServer } from '#adapters/utils/bundle'
 import { appName, serviceName } from '#adapters/utils/names'
@@ -67,6 +75,13 @@ function checkRemovals(ctx: AdapterContext): void {
     )
 }
 
+/** Whether Vercel converts images of this app: for all of them, for those of `images.remote`, or for a single one. */
+function converts(images: NonNullable<AdapterContext['images']>, serverEntry: string): boolean {
+  if (images.loader === 'vercel' || images.remote.length > 0) return true
+  const app = join(dirname(serverEntry), 'app.js')
+  return existsSync(app) && /\bloader:\s*["'`]vercel["'`]/.test(readFileSync(app, 'utf8'))
+}
+
 /** Writes `.vercel/output` (Build Output API v3): static files on the CDN, the app as an edge function. */
 export function vercelAdapter(options: VercelAdapterOptions = {}): {
   name: string
@@ -112,8 +127,9 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
             ...(crons.length > 0
               ? { crons: crons.map((schedule) => ({ path: JOBS_CRON_PATH, schedule })) }
               : {}),
-            // `<Image>` with `images.loader: 'vercel'`: the widths and quality it asks for.
-            ...(ctx.images?.loader === 'vercel'
+            // `<Image>` with the loader `vercel`: the widths and quality it asks for. Without this part, Vercel
+            // answers each of its addresses with a 404.
+            ...(ctx.images && converts(ctx.images, ctx.serverEntry)
               ? {
                   images: {
                     sizes: [...new Set(ctx.images.widths)].sort((a, b) => a - b),

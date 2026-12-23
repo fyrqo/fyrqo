@@ -9207,8 +9207,8 @@ Building blocks for an adapter of your own. See [Deployment](/docs/deployment).
 | `checkOutputFiles` | Fails when two inputs would write the same file (`/` and `/index` both write `index.html`), or one would overwrite a file already in `dir` (from `public/`), naming every clash in one message before anything is written. |
 | `headerRoutes` | The same rules as Vercel routes (Build Output API). |
 | `headersFile` | The `_headers` file Cloudflare (Pages, Workers assets) and Netlify read. |
-| `remotePattern` | A remote image pattern (`https://cms.example.com/uploads/**`) split into its parts. |
-| `remoteRegex` | A remote image pattern as a regular expression (`*`. |
+| `remotePattern` | A remote image pattern as Vercel reads it. |
+| `remoteRegex` | A remote image pattern as Netlify reads it. |
 | `renderNative` | Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). |
 | `staticPathRules` | Path rules for static files in `dir`, e.g. |
 | `writeHeaders` | Writes `_headers` to `out`, keeping the rules of an app's own `_headers` (copied there from its public dir). |
@@ -9261,19 +9261,20 @@ function headersFile(ctx?: HeadersContext): string
 
 #### `remotePattern`
 
-A remote image pattern (`https://cms.example.com/uploads/**`) split into its parts.
+A remote image pattern as Vercel reads it: an anchored expression for the host, and one for the path.
 
 ```ts
 function remotePattern(pattern: string): {
     protocol: string;
     hostname: string;
+    port?: string;
     pathname: string;
 }
 ```
 
 #### `remoteRegex`
 
-A remote image pattern as a regular expression (`*`: within a segment, `**`: anything).
+A remote image pattern as Netlify reads it: one anchored expression for the address, with any query.
 
 ```ts
 function remoteRegex(pattern: string): string
