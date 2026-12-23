@@ -5,6 +5,7 @@
 #[doc(hidden)]
 pub mod compiled;
 mod fields;
+mod issues;
 mod uploads;
 mod validation;
 use crate::js::{Object, Value};
@@ -21,8 +22,12 @@ pub struct Issue {
     pub message: String,
 }
 
+fn full(issues: &[Issue]) -> bool {
+    u64::try_from(issues.len()).is_ok_and(|n| n >= crate::defaults::SCHEMA_MAX_ISSUES)
+}
+
 fn issue(issues: &mut Vec<Issue>, path: &str, message: impl Into<String>) {
-    if compiled::full(issues) {
+    if full(issues) {
         return;
     }
     issues.push(Issue { path: path.to_string(), message: message.into() });
@@ -142,20 +147,10 @@ fn coerce(s: &Json, v: &Value) -> Value {
 /// Validates `value`; returns it with defaults filled in, plus any issues. `strings` coerces
 /// URL strings to the types the schema asks for (path params, query, forms).
 pub fn validate(schema: &Json, value: &Value, path: &str, strings: bool) -> (Value, Vec<Issue>) {
-    let mut issues = Vec::new();
-    let out = validation::check(schema, schema, value, path, &mut issues, strings, 0);
-    (out, issues)
+    validation::check(schema, value, path, strings)
 }
 
 pub use crate::spec::Operation;
-
-fn is_array_prop(p: &Json) -> bool {
-    match p.get("type") {
-        Some(Json::String(t)) => t == "array",
-        Some(Json::Array(a)) => a.iter().any(|t| t == "array"),
-        _ => false,
-    }
-}
 
 pub fn parse_search(op: &Operation, ctx: &crate::Ctx, strict: bool) -> std::result::Result<Value, Vec<Issue>> {
     search_with(op, ctx, strict, None)

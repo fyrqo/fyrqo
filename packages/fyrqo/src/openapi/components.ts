@@ -1,5 +1,5 @@
 import { isRecord } from '#config/guards'
-import { referenced } from './fields.ts'
+import { referenced } from './rules.ts'
 import type { JsonSchema } from './schema.ts'
 
 /** Allocate stable names in document order, including collisions with explicitly numbered names. */

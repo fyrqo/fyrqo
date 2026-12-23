@@ -112,31 +112,66 @@ export const POST = route({ body: z.object({ title: z.string().min(1) }) }, asyn
 
 - **Types:** the handler's input is typed from each: a Standard Schema's output type, a JSON Schema's own type
   when it is written `as const` (or TypeBox's), and `T` for `type<T>()`.
-- **Query and form values** are strings. A library schema with JSON Schema output gets them coerced by it first
-  (`?page=2` arrives as `2`), then validates them itself.
+- **Query and form values** are strings. A library schema with JSON Schema output gets them converted by it
+  first (`?page=2` arrives as `2`), then validates them itself, with its own messages and defaults. A text
+  that is none of the types asked for is refused in any case: `?active=0` is no boolean, also when the library
+  would take it for one.
 - **Fyrqo never depends on a schema library.** For one without Standard JSON Schema, give its converter:
   `api: { toJsonSchema: convert }`. [Narrow by vendor](https://github.com/fyrqo/fyrqo/blob/main/recipes/src/drizzle.ts) and return `undefined` for other libraries. The config and server bundle can load distinct copies of a schema.
-- **The Rust runtime** validates with JSON Schema. A build for it (or any `portable` build) fails on an input
-  whose schema has none, and names it (`POST /api/items body`): give a converter, or set `portable: false` for a
-  TS-only app.
+- **The Rust runtime** validates with the JSON Schema and Fyrqo's messages. A build for it (or any `portable`
+  build) fails on an input whose schema has none, and names it (`POST /api/items body`): give a converter, or
+  set `portable: false` for a TS-only app. It also fails on a [rule it does not check](#portable-validation).
 - **Production builds** compile the selected service's operation schemas into server functions for JavaScript
   or Rust. Identical rules share code. This also works with private API docs. A rule links only to its exact
   schema. Development, dynamic schemas and unmatched operations use the same rules through the interpreter.
   Library validators keep their own transforms on TypeScript. No code is evaluated from a request.
   Schema conversions for `parse()` and channels are cached on first use.
 
-**Portable validation.** Object queries support records, strict properties and union branches.
-Arrays read repeated fields. Repeating a scalar form control returns a 400. Optional empty
-controls and empty file pickers are omitted, except when a string schema plainly accepts an
-empty string. An HTML checkbox’s `on` becomes `true`. Use strings for identifiers outside the
-safe integer range. `.nullable()` preserves optional and defaulted fields in either order.
+### Portable validation
+
+Object queries support records, strict properties and union branches.
+Arrays read repeated fields. Repeating a scalar form control returns a 400. An HTML checkbox’s
+`on` becomes `true`. Use strings for identifiers outside the safe integer range. `.nullable()`
+preserves optional and defaulted fields in either order. See [Empty fields](#empty-fields) for
+form controls without a value.
 
 The portable interpreter accepts local JSON Pointer references, boolean subschemas,
 `anyOf`, `oneOf`, `allOf`, `not` and constraints alongside them. Recursive references must
-descend into an object or array. Unimplemented keywords such as `multipleOf`, `uniqueItems`,
-`prefixItems` and `patternProperties` fail schema resolution. Use a library-only validator
-for other rules on a TypeScript-only deployment. Fyrqo stops after 100 diagnostics per
-validation, bounds nesting to 64 steps and skips item checks when `maxItems` fails.
+descend into an object or array. Fyrqo stops after 100 diagnostics per validation and skips item
+checks when `maxItems` fails.
+
+Some rules are not implemented, such as `multipleOf`, `uniqueItems`, `prefixItems`,
+`patternProperties` and a `propertyNames` that limits the names. None is skipped silently:
+
+- **A JSON Schema of your own** is checked by Fyrqo. `route()` refuses it, with the rule and its
+  place in the schema.
+- **A library's schema** is checked by the library on the TypeScript runtime, so any rule may be in
+  its JSON Schema. A Zod record, tuple or `.multipleOf()` works there as Zod defines it.
+- **A build for the Rust runtime**, or with `portable: true`, refuses both. It lists every place, as
+  in `POST /api/orders /body/properties/n/multipleOf`. This covers routes, page actions, `search`,
+  channels and the payloads of jobs.
+
+The time of a check follows the size of the value, also with a recursive schema: a branch of a
+union stops at its first issue, and each definition looks at a value once. A value is checked
+through 64 lists and objects inside each other. One that goes on deeper is refused with
+`Schema depth exceeded`.
+
+### Empty fields
+
+A browser sends every text, number and date control of a form, also an empty one. What an empty
+control becomes depends on the schema of its field:
+
+| Field | Example | An empty control gives |
+| --- | --- | --- |
+| Optional text without rules | `s.string().optional()` | `''` |
+| Optional, and it may be `null` | `s.integer().nullable().optional()` | `null`: the visitor cleared it |
+| Any other optional field | `s.integer().optional()` | nothing, as if it was not sent, so a default applies |
+| Required | `s.string().min(1)` | `''`, which the schema then checks |
+
+So add `.nullable()` to an optional field that a visitor may clear, and treat a missing field as
+"leave it as it is". An array counts as empty when all its controls are. An empty file picker
+always means that no file was chosen, also when the field may be `null`. An unticked checkbox
+sends nothing at all.
 
 ### Databases and schemas from another team
 
@@ -245,8 +280,7 @@ unsatisfiable one `416`. A HEAD request describes the entire file. A matching co
 `304`. The body stays empty and the server uses the original byte length to match the GET's compression
 and ETag. `If-Range` needs the current strong tag or the exact modification date. The helper preserves existing
 validators and derives a weak ETag when needed. Provide `lastModified` in Unix milliseconds when the time
-is known. A `File` supplies its own. A response already encoded is sent whole, and one outside `200` passes
-through.
+is known. A response already encoded is sent whole, and one outside `200` passes through.
 
 `file` sends `X-Content-Type-Options: nosniff`, so the browser keeps to the `Content-Type` you give and does
 not guess one from the bytes. A value your response sets stays. For files that visitors uploaded, read
@@ -254,10 +288,18 @@ not guess one from the bytes. A value your response sets stays. For files that v
 
 A TypeScript endpoint can also pass a `Blob` or `File` directly. For large response streams supply
 `Content-Length` and an ETag or modification time to avoid buffering. A byte window on a stream skips the
-prefix and cancels after the requested end. A blob slices directly. A numeric `lastModified` on a file-like
-blob supplies its timestamp. An undated blob without an explicit ETag skips hashing and sends
-no validator. Use a bounded `new Response(...)` for
+prefix and cancels after the requested end. A blob slices directly. Use a bounded `new Response(...)` for
 portable code.
+
+What a visitor's browser is told about a blob depends on its date:
+
+- A `File` with a date, a `Bun.file` and a file-like blob with a numeric `lastModified` get `Last-Modified`
+  and an ETag from size and date.
+- A generated blob (`new Blob([csv])`), an upload and a date in the future have no known date. The blob is not
+  hashed and sends no validator, so every visit gets the current content. Give an `etag` or `lastModified` to
+  allow a `304`.
+- Call `Bun.file(path)` in the handler. An object kept between requests remembers the size and date it first
+  read. Once the file has changed, it is sent whole and without validators. A missing file is an error (`500`).
 
 ### Cursor pages
 
@@ -742,11 +784,34 @@ What a client sends may grow and what it receives may shrink, never the other wa
 | Change | In a request (sent) | In a response (received) |
 | --- | --- | --- |
 | A field removed | not breaking (the server ignores it), unless the object now takes no other fields | breaking |
-| A field added | breaking when required | not breaking |
+| A field added | breaking when required | not breaking, unless the object allowed no other fields |
 | A field made required | breaking | not breaking |
 | A field made optional | not breaking | breaking |
-| A type narrowed (`string \| null` → `string`), an enum value removed, a stricter `maxLength`, `minimum`, `pattern` or `format` | breaking | not breaking |
-| A type widened, an enum value added, a looser bound, a `oneOf`/`anyOf` branch added | not breaking | breaking |
+| A type narrowed (`string \| null` → `string`), an enum value or a `oneOf`/`anyOf` branch removed, a stricter limit (`maxLength`, `minimum`), a rule added (`pattern`, `format`, `not`), an object closed for other fields | breaking | not breaking |
+| A type widened, an enum value or a `oneOf`/`anyOf` branch added, a looser limit, a rule removed, an object opened for other fields | not breaking | breaking |
+| A rule changed (another `pattern`, `multipleOf` or `if`) | breaking | breaking |
+
+A union (`oneOf`, `anyOf`) is compared as a set of alternatives, and a schema without a union is a set of one. In a
+request, each old alternative must fit a new one. In a response, each new alternative must fit an old one. An object
+that becomes a union breaks the old clients when every branch asks for a new field:
+
+```
+breaking      POST /pay request body (application/json) (oneOf 1).kind: added, required
+```
+
+The order of the branches does not matter. `nullable: true`, `type: ['string', 'null']` and a union with `null` say the
+same, and so do an `enum` and a union of `const`s. A `discriminator` counts too: a new name for a branch is a value
+removed and a value added.
+
+**What can't be shown to fit is reported as breaking.** Check such a line by hand. Examples are another `pattern`, an
+object with `kind: 'card' | 'bank'` that becomes a union of one object for each kind, and a new branch of `oneOf` that
+takes values of the old branches as well, because `oneOf` refuses a value that fits two.
+
+- A schema with a name (`$ref`) is reported once for each body, at the nearest place.
+- A body lists up to 100 breaking changes and 100 others, then how many more there are.
+- The work has a limit, far above what an API with thousands of schemas takes. A schema past it is reported as
+  `too large to compare`, which counts as breaking.
+- A `$ref` to another file is compared by its name. Bundle the documents to compare what it holds.
 
 Changes to required credential schemes, locations or scopes are treated as breaking.
 An operation, a status (`200` → `201` is a status removed), a response body, a response header or a media type taken away is breaking; one added is not. A path whose parameters were only renamed (`{id}` → `{invoiceId}`) is the same operation.

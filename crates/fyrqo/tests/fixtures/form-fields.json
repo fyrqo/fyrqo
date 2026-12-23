@@ -1,0 +1,315 @@
+{
+  "$comment": "What each control of a form becomes, on the TS (packages/fyrqo/test/server/forms.test.ts) and Rust (crates/fyrqo/tests/forms.rs) runtimes. `body` is what the action gets, byte for byte; `errors` is the first message of each field of a form that is sent back with a 400.",
+  "schema": {
+    "type": "object",
+    "$defs": {
+      "Text": {
+        "type": "string"
+      },
+      "Day": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date"
+      },
+      "Links": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "None": {
+        "type": "null"
+      },
+      "Word": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Text"
+          },
+          {
+            "$ref": "#/$defs/None"
+          }
+        ]
+      }
+    },
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "title": {
+        "type": "string"
+      },
+      "note": {
+        "$ref": "#/$defs/Text"
+      },
+      "bio": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "motto": {
+        "type": "string",
+        "minLength": 2
+      },
+      "age": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 0
+      },
+      "count": {
+        "type": "integer"
+      },
+      "day": {
+        "$ref": "#/$defs/Day"
+      },
+      "due": {
+        "type": "string",
+        "format": "date"
+      },
+      "news": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "terms": {
+        "type": "boolean"
+      },
+      "color": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "red",
+              "blue"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "size": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "s",
+          "m"
+        ]
+      },
+      "tags": {
+        "anyOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "ids": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "integer"
+        }
+      },
+      "links": {
+        "$ref": "#/$defs/Links"
+      },
+      "other": {},
+      "photo": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "binary",
+        "x-fyrqo-file": {}
+      },
+      "nick": {
+        "anyOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/$defs/Word"
+              },
+              {
+                "type": "string",
+                "minLength": 2
+              }
+            ]
+          },
+          {
+            "$ref": "#/$defs/Word"
+          }
+        ]
+      },
+      "picks": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "enum": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": {
+      "type": [
+        "number",
+        "null"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "empty controls: null where the schema takes it, text as it is, the rest as if not sent",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "name=Ada&visits=&title=&note=&bio=&motto=&age=&count=&day=&due=&news=&terms=&color=&size=&tags=&ids=&links=&other=&photo=",
+      "body": {
+        "name": "Ada",
+        "title": "",
+        "note": "",
+        "bio": null,
+        "age": null,
+        "day": null,
+        "news": null,
+        "color": null,
+        "tags": null,
+        "ids": null,
+        "visits": null
+      }
+    },
+    {
+      "name": "the same controls with a value",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "name=Ada&bio=x&age=42&day=2026-12-22&news=on&color=red&tags=a&ids=1&ids=2&links=c&visits=3",
+      "body": {
+        "name": "Ada",
+        "bio": "x",
+        "age": 42,
+        "day": "2026-12-22",
+        "news": true,
+        "color": "red",
+        "tags": [
+          "a"
+        ],
+        "ids": [
+          1,
+          2
+        ],
+        "links": [
+          "c"
+        ],
+        "visits": 3
+      }
+    },
+    {
+      "name": "controls not sent",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "name=Ada",
+      "body": {
+        "name": "Ada"
+      }
+    },
+    {
+      "name": "an empty control of a list adds nothing to the others",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "name=Ada&tags=&tags=a&tags=&tags=b&links=&links=c",
+      "body": {
+        "name": "Ada",
+        "tags": [
+          "a",
+          "b"
+        ],
+        "links": [
+          "c"
+        ]
+      }
+    },
+    {
+      "name": "an empty control before or after the one with the value",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "name=Ada&visits=&age=&age=5&news=on&news=&visits=7",
+      "body": {
+        "name": "Ada",
+        "age": 5,
+        "news": true,
+        "visits": 7
+      }
+    },
+    {
+      "name": "a field whose schema names a definition twice",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "name=Ada&nick=",
+      "body": {
+        "name": "Ada",
+        "nick": null
+      }
+    },
+    {
+      "name": "a list whose schema is one of two lists",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "name=Ada&picks=a&picks=b",
+      "body": {
+        "name": "Ada",
+        "picks": [
+          "a",
+          "b"
+        ]
+      }
+    },
+    {
+      "name": "a second value of a field that holds one",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "name=Ada&bio=x&bio=y",
+      "errors": {
+        "bio": "Expected one value"
+      }
+    },
+    {
+      "name": "a required field gets what was sent",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "name=&bio=",
+      "errors": {
+        "name": "At least 1 character"
+      }
+    },
+    {
+      "name": "multipart: an empty file picker is no new file",
+      "contentType": "multipart/form-data; boundary=b",
+      "payload": "--b\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nAda\r\n--b\r\nContent-Disposition: form-data; name=\"bio\"\r\n\r\n\r\n--b\r\nContent-Disposition: form-data; name=\"tags\"\r\n\r\n\r\n--b\r\nContent-Disposition: form-data; name=\"age\"\r\n\r\n\r\n--b\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n--b--\r\n",
+      "body": {
+        "name": "Ada",
+        "bio": null,
+        "age": null,
+        "tags": null
+      }
+    }
+  ]
+}

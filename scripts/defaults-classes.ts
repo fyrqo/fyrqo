@@ -269,7 +269,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'From this age on, a temporary file of `ctx.files` was left by a crash and is removed.',
   ),
   SCHEMA_MAX_ISSUES: fixed('Bounded error response on both runtimes.'),
-  SCHEMA_MAX_DEPTH: fixed('Bounded validator recursion on both runtimes.'),
+  SCHEMA_MAX_DEPTH: fixed(
+    'How many lists and objects inside each other a check goes through, on both runtimes.',
+  ),
   JOBS_CRON_CATCHUP: fixed(
     "How far back a call of the host's scheduler looks for a missed run, where all instances share the locks.",
   ),

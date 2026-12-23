@@ -6,10 +6,11 @@
 import { SCHEMA_MAX_ISSUES } from '#config/defaults'
 import type { StandardIssue, StandardSchemaV1 } from '#config/standard-schema'
 import { dataOf } from '#router/answers'
-import { checkRules } from './fields.ts'
+import { convert } from './convert.ts'
 import type { FromSchema } from './from-schema.ts'
+import { checkRules, schemaRules } from './rules.ts'
 import { built, type Infer, type JsonSchema, type Schema } from './schema.ts'
-import { type Issue, validate } from './validate.ts'
+import { type Issue, scan, validate } from './validate.ts'
 
 /** What a schema can be given as, wherever one goes. */
 export type SchemaSource = Schema<unknown> | StandardSchemaV1 | JsonSchemaSource
@@ -125,6 +126,11 @@ function pointer(at: string, issue: StandardIssue): string {
   return at + keys.map((k) => `/${k.replaceAll('~', '~0').replaceAll('/', '~1')}`).join('')
 }
 
+/** The JSON Schemas of libraries. On the TS runtime they describe a schema and never judge a value. */
+const libraries = new WeakSet<object>()
+/** Whether a library checks the values of a resolved JSON Schema on the TS runtime. */
+export const checkedByLibrary = (json: object): boolean => libraries.has(json)
+
 let resolved = new WeakMap<object, Resolved>()
 
 /** A source's JSON Schema and validator, worked out once per source. */
@@ -150,7 +156,7 @@ function resolveUncached(source: SchemaSource | object): Resolved {
     const typeOnly = Reflect.get(source, '~typeOnly') === true
     const standard = typeOnly ? undefined : standardJson(source)
     const json = typeOnly ? undefined : (standard ?? converter?.(source))
-    if (json) checkRules(json)
+    if (json) libraries.add(json)
     const origin: JsonSchemaOrigin =
       json === undefined ? 'none' : standard ? 'standard' : 'converter'
     const library = async (
@@ -167,16 +173,28 @@ function resolveUncached(source: SchemaSource | object): Resolved {
         }
       return { value: dataOf(r.value), issues: [] }
     }
+    const rules = json && schemaRules(json)
+    // A rule the scan does not know may be the one that says what a text means.
+    const scans = rules?.problems.every((p) => p.unknown)
+    // Form and query strings are converted by the library's JSON Schema, so `?page=2` reaches a `number` as one. The
+    // library checks every value itself, so a rule in there that Fyrqo does not know refuses nothing.
+    const text = (json: JsonSchema, value: unknown, at: string) => {
+      const first = scans ? scan(json, json, value, at) : undefined
+      if (first?.issues.length === 0) return library(first.value, at)
+      // Enough is wrong already. A library may collect an issue for each of a million values.
+      if (first && first.issues.length >= SCHEMA_MAX_ISSUES) return first
+      const { value: converted, left } = convert(json, value, at)
+      if (left.length >= SCHEMA_MAX_ISSUES) return { value, issues: left }
+      return library(converted, at).then((r) =>
+        r.issues.length ? r : { value: r.value, issues: left },
+      )
+    }
+    const readable = rules?.endless ? undefined : json
     return {
       json,
       origin,
-      // The library has the last word. Form and query strings are coerced by its JSON Schema first, when it has one,
-      // so `?page=2` reaches a `number` as one.
-      check: (value, at, strings) => {
-        if (!strings || !json) return library(value, at)
-        const coerced = validate(json, value, at, true)
-        return coerced.issues.length ? coerced : library(coerced.value, at)
-      },
+      check: (value, at, strings) =>
+        strings && readable ? text(readable, value, at) : library(value, at),
       // Asked once with `undefined`; a library that only answers asynchronously is taken as requiring a value.
       optional: () => {
         const r = source['~standard'].validate(undefined)

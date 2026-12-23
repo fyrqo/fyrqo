@@ -127,7 +127,7 @@ export default function Signup({ form }: PageProps<'/signup'>) {
 ```
 
 The post is read and checked before the action runs, with the same rules and messages on the [TS and Rust runtimes](/docs/runtimes):
-- **Form fields are text.** Each one is converted to the type the schema asks for (`"36"` to `36` for an integer), then validated.
+- **Form fields are text.** Each one is converted to the type the schema asks for (`"36"` to `36` for an integer), then validated. An empty field becomes `null` where the schema allows it: see [Empty fields](/docs/openapi#empty-fields).
 - **Valid input** runs the action with typed `params`, `query` and `body`. What it returns becomes `form`, as for any action, and a thrown or returned `Response` (a redirect) is sent as is.
 - **Invalid input** doesn't run the action. The page renders again with a `400`, and `form` holds:
 
@@ -141,7 +141,7 @@ The post is read and checked before the action runs, with the same rules and mes
 
 It works without JavaScript: the browser posts the form and gets the page back with the errors. With [client navigation](/docs/navigation#forms), the same answer is swapped in place.
 
-**Any schema source.** The body can be `s.*`, a JSON Schema object (TypeBox, a generated file), or any [Standard Schema](https://standardschema.dev) library, such as Zod or Valibot. A library's JSON Schema (from Standard JSON Schema, or the `api.toJsonSchema` converter) converts the fields before the library validates them. A library rule with no JSON Schema form still works on the TS runtime, which gets the fields as text. The Rust runtime can't run it, so a build for it fails and names the action (`ACTION /signup body`), as it does for an [endpoint](/docs/openapi#schemas-from-any-library). A TS-only app sets `portable: false`.
+**Any schema source.** The body can be `s.*`, a JSON Schema object (TypeBox, a generated file), or any [Standard Schema](https://standardschema.dev) library, such as Zod or Valibot. A library's JSON Schema (from Standard JSON Schema, or the `api.toJsonSchema` converter) converts the fields before the library validates them, so the field errors are the library's own messages. On the Rust runtime that JSON Schema is the validator, with Fyrqo's messages. A library rule with no JSON Schema form still works on the TS runtime, which gets the fields as text. The Rust runtime can't run it, so a build for it fails and names the action (`ACTION /signup body`), as it does for an [endpoint](/docs/openapi#schemas-from-any-library) and for a [rule it does not check](/docs/openapi#portable-validation). A TS-only app sets `portable: false`.
 
 The contract's path is the page's route, and its method is `POST`: the build fails on any other. A contract holds only schemas, so a page can share it with the island or test that posts the same form. Without a contract, `export const action = route({ body }, handler)` validates the same way. Its handler returns a `Response`, usually a redirect.
 

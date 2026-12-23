@@ -82,6 +82,28 @@
       }
     },
     {
+      "name": "a field the schema does not know is refused, also when it is empty",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "email=ada%40example.com&age=42&extra=",
+      "status": 400,
+      "form": {
+        "values": {
+          "email": "ada@example.com",
+          "age": "42",
+          "extra": ""
+        },
+        "errors": {
+          "extra": "Unknown property"
+        },
+        "issues": [
+          {
+            "path": "/body/extra",
+            "message": "Unknown property"
+          }
+        ]
+      }
+    },
+    {
       "name": "missing required fields",
       "contentType": "application/x-www-form-urlencoded",
       "payload": "note=x",

@@ -96,7 +96,7 @@ function js(n: Node): string {
     fail(`!${quote(c.values.map((x) => JSON.parse(x)))}.some(x=>h.same(x,v))`, c.message)
   if (n.union) {
     for (const sub of n.union)
-      out.push(`{const err=[],a=${sub}(x,p,err,t);if(!err.length)return a}`)
+      out.push(`{const err=h.probe(),a=${sub}(x,p,err,t);if(err.length<h.limit)return a}`)
     out.push('e.push({path:p,message:"Does not match any allowed schema"});return v}')
     return out.join('')
   }
@@ -159,7 +159,7 @@ function js(n: Node): string {
 }
 
 function rust(n: Node): string {
-  const out = [`fn ${n.name}(x:&Value,p:&str,e:&mut Vec<h::Issue>,t:bool)->Value{`]
+  const out = [`fn ${n.name}(x:&Value,p:&h::Path,e:&mut h::Issues,t:bool)->Value{`]
   if (n.file) {
     const max = n.file.maxBytes
     const types = list(n.file.types).map(rustStr)
@@ -175,7 +175,9 @@ function rust(n: Node): string {
   for (const c of n.choices) fail(`!h::choice(&[${c.values.map(rustStr).join(',')}],&v)`, c.message)
   if (n.union) {
     for (const sub of n.union)
-      out.push(`{let mut err=Vec::new();let a=${sub}(x,p,&mut err,t);if err.is_empty(){return a;}}`)
+      out.push(
+        `{let mut err=h::Issues::probe();let a=${sub}(x,p,&mut err,t);if err.is_empty(){return a;}}`,
+      )
     out.push('h::error(e,p,"Does not match any allowed schema");v}')
     return out.join('')
   }
@@ -205,7 +207,7 @@ function rust(n: Node): string {
       if (l.op === '>') out.push(`if (a.len() as f64)>${l.value}_f64{return v;}`)
     if (n.item)
       out.push(
-        `let mut out=Vec::new();for(i,a)in a.iter().enumerate(){if h::full(e){break;}out.push(${n.item}(a,&format!("{p}/{i}"),e,t));}return Value::array(out);`,
+        `let mut out=Vec::new();for(i,a)in a.iter().enumerate(){if e.full(){break;}out.push(${n.item}(a,&h::Path::Item(p,i),e,t));}return Value::array(out);`,
       )
     out.push('}')
   }
@@ -242,8 +244,12 @@ function compiled(s: unknown): boolean {
   )
 }
 
-/** Produce the entry registration from the actual operation schemas of the selected service. */
-export function validatorCode(operations: Json, target: 'js' | 'rust'): string {
+/** Produce the entry registration from the actual operation schemas of the selected service, but those to `skip`. */
+export function validatorCode(
+  operations: Json,
+  target: 'js' | 'rust',
+  skip: (schema: Json) => boolean = () => false,
+): string {
   const nodes = new Map<string, string>()
   const roots = new Map<string, string>()
   const emitted: string[] = []
@@ -265,7 +271,7 @@ export function validatorCode(operations: Json, target: 'js' | 'rust'): string {
       op.body,
       ...Object.values(record(op.responses) ?? {}),
     ]) {
-      if (!isRecord(raw) || !Object.keys(raw).length || !compiled(raw)) continue
+      if (!isRecord(raw) || !Object.keys(raw).length || skip(raw) || !compiled(raw)) continue
       roots.set(quote(raw), visit(raw))
     }
   }

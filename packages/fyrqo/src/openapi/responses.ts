@@ -1,5 +1,6 @@
 import { CONTENT_TYPE_OPTIONS } from '#config/defaults'
 import { etagCode, fileEtag, ifRangeHolds, parseRange } from '#config/download'
+import { isRecord } from '#config/guards'
 import { noneMatch } from '#config/http'
 import { buffered, onRequest, reportError } from '#router/codecs'
 
@@ -42,6 +43,25 @@ function windowOf(
   })
 }
 
+/** When a blob was last changed. Bun gives a blob without a date one far in the future, and an upload 0. */
+function changedAt(source: Blob): number | undefined {
+  const at = 'lastModified' in source ? source.lastModified : undefined
+  return typeof at === 'number' && at > 0 && at <= Date.now() ? at : undefined
+}
+
+/** The `Bun.file` objects that had the size of their file. A slice has less. */
+const whole = new WeakSet<Blob>()
+
+/** Whether a `Bun.file` changed on disk since this object read its size and date: it reads them once. */
+async function outdated(source: Blob): Promise<boolean> {
+  if (!('stat' in source && typeof source.stat === 'function')) return false
+  const now: unknown = await source.stat()
+  if (!isRecord(now) || typeof now.mtimeMs !== 'number') return false
+  if ('lastModified' in source && source.lastModified !== Math.floor(now.mtimeMs)) return true
+  if (now.size === source.size) whole.add(source)
+  return now.size !== source.size && whole.has(source)
+}
+
 async function download(
   request: Request,
   response: Response,
@@ -54,11 +74,12 @@ async function download(
   if (!headers.has('x-content-type-options'))
     headers.set('x-content-type-options', CONTENT_TYPE_OPTIONS)
   if (headers.has('content-encoding')) return new Response(response.body, { headers })
+  // Neither its size nor its date can be trusted: all of it, without validators.
+  if (source && (await outdated(source))) return new Response(source, { headers })
   const modified =
     options.lastModified ??
-    (source && 'lastModified' in source && typeof source.lastModified === 'number'
-      ? source.lastModified
-      : Date.parse(headers.get('last-modified') ?? ''))
+    (source && changedAt(source)) ??
+    Date.parse(headers.get('last-modified') ?? '')
   const dated = Number.isFinite(modified)
   if (dated) headers.set('last-modified', new Date(modified).toUTCString())
   let tag = options.etag ?? headers.get('etag')

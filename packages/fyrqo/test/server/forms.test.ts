@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test'
 import { compile } from '#compiler'
 import type { StandardSchemaV1 } from '#config/standard-schema'
 import type { PageModule, RouteDef } from '#router'
+import controls from '../../../../crates/fyrqo/tests/fixtures/form-fields.json'
 import fixture from '../../../../crates/fyrqo/tests/fixtures/forms.json'
 import { contract, implement } from '../../src/openapi/contract.ts'
 import { route } from '../../src/openapi/route.ts'
@@ -96,6 +97,17 @@ describe('the shared vectors (crates/fyrqo/tests/fixtures/forms.json)', () => {
     })
 })
 
+describe('what each control becomes (crates/fyrqo/tests/fixtures/form-fields.json)', () => {
+  const c = contract({ method: 'POST', path: '/signup', body: controls.schema })
+  const handle = app(implement(c, async (_ctx, input) => ({ body: input.body as unknown })))
+  for (const { name, contentType, payload, body, errors } of controls.cases)
+    test(name, async () => {
+      const { status, form } = await send(handle, post(payload, contentType))
+      if (body) expect({ status, form }).toEqual({ status: 200, form: JSON.stringify({ body }) })
+      else expect([status, JSON.parse(form).errors]).toEqual([400, errors])
+    })
+})
+
 describe('any schema source in a page action', () => {
   const sources = {
     's.*': s.object({ email: s.string().email(), age: s.integer().min(18) }),
@@ -138,9 +150,9 @@ describe('any schema source in a page action', () => {
         issues: [{ path: '/body/age', message: 'Adults only' }],
       }),
     })
-    // Not a number at all: the JSON Schema's message, before the library runs.
+    // Not a number at all: the library gets the text, and says so in its own words.
     const notNumber = JSON.parse((await send(handle, post('email=a%40b.co&age=x'))).form)
-    expect(notNumber.errors).toEqual({ age: 'Expected integer' })
+    expect(notNumber.errors).toEqual({ age: 'Adults only' })
   })
 
   test('validation only (no JSON Schema): the library gets the strings as sent', async () => {

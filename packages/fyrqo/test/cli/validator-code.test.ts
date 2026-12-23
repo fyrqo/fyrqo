@@ -72,6 +72,38 @@ test('compiled functions match interpreter values and ordered diagnostics with d
   expect(rust.match(/fn v0\(/g)).toHaveLength(1)
 })
 
+test('a branch of a union is read up to its first issue, compiled and interpreted', async () => {
+  const root = create({})
+  const list = (type: string) => ({ type: 'array', items: { type } })
+  const union = {
+    type: 'object',
+    properties: { ids: { anyOf: [list('integer'), list('string')] } },
+  }
+  const file = join(root, 'branches.js')
+  const source = join(import.meta.dir, '../../src/openapi/validate.ts')
+  const code = validatorCode({ a: { body: union } }, 'js')
+  writeFileSync(
+    file,
+    `import * as app from ${JSON.stringify(source)}\n${code}\nexport const table=app`,
+  )
+  const read = () => {
+    let reads = 0
+    const ids = new Proxy(Array(50).fill('x'), {
+      get: (target, key) => {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+        return Reflect.get(target, key)
+      },
+    })
+    expect(validate(union, { ids }).issues).toEqual([])
+    return reads
+  }
+  bindValidators(() => new Map())
+  expect(read()).toBe(51)
+  expect(code).toContain('bindValidators')
+  await import(file)
+  expect(read()).toBe(51)
+})
+
 test('production route validation is compiled even with private API docs and portability off', async () => {
   const root = create({
     'fyrqo.config.ts': 'export default {portable:false}',

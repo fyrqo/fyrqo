@@ -1,0 +1,212 @@
+{
+  "note": "Recursive schemas on both runtimes. A value is built from the inside out: `leaf`, then `times` times `around` with its \"$\" replaced. Each case has to be quick, because every branch is looked at once per value.",
+  "cases": [
+    {
+      "name": "a filter whose branches differ after the recursion",
+      "schema": {
+        "$ref": "#/$defs/Filter",
+        "$defs": {
+          "Filter": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "args": { "type": "array", "items": { "$ref": "#/$defs/Filter" } },
+                  "op": { "const": "and" }
+                },
+                "required": ["op", "args"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "args": { "type": "array", "items": { "$ref": "#/$defs/Filter" } },
+                  "op": { "const": "or" }
+                },
+                "required": ["op", "args"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "args": { "type": "array", "items": { "$ref": "#/$defs/Filter" } },
+                  "op": { "const": "not" }
+                },
+                "required": ["op", "args"]
+              },
+              {
+                "type": "object",
+                "properties": { "field": { "type": "string" } },
+                "required": ["field"]
+              }
+            ]
+          }
+        }
+      },
+      "values": [
+        { "leaf": { "field": "city" }, "around": { "op": "or", "args": ["$"] }, "times": 14, "issues": [] },
+        { "leaf": { "field": "city" }, "around": { "op": "not", "args": ["$", { "field": "x" }] }, "times": 30, "issues": [] },
+        {
+          "leaf": { "field": 1 },
+          "around": { "op": "or", "args": ["$"] },
+          "times": 14,
+          "issues": [{ "path": "", "message": "Expected exactly one matching schema" }]
+        },
+        {
+          "leaf": { "field": "city" },
+          "around": { "op": "or", "args": ["$"] },
+          "times": 40,
+          "issues": [{ "path": "", "message": "Schema depth exceeded" }]
+        }
+      ]
+    },
+    {
+      "name": "allOf that recurses in both parts, with defaults",
+      "schema": {
+        "$ref": "#/$defs/Node",
+        "$defs": {
+          "Node": {
+            "allOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kids": { "type": "array", "items": { "$ref": "#/$defs/Node" } },
+                  "open": { "type": "boolean", "default": false }
+                }
+              },
+              {
+                "properties": {
+                  "kids": { "items": { "$ref": "#/$defs/Node" }, "maxItems": 2 },
+                  "size": { "type": "integer", "default": 1 }
+                },
+                "required": ["name"]
+              }
+            ]
+          }
+        }
+      },
+      "values": [
+        { "leaf": { "name": "x" }, "around": { "name": "y", "kids": ["$"] }, "times": 30, "issues": [] },
+        {
+          "leaf": { "name": "x" },
+          "around": { "name": "y", "kids": ["$"] },
+          "times": 1,
+          "issues": [],
+          "value": "{\"kids\":[{\"size\":1,\"open\":false,\"name\":\"x\"}],\"size\":1,\"open\":false,\"name\":\"y\"}"
+        },
+        {
+          "leaf": {},
+          "around": { "name": "y", "kids": ["$"] },
+          "times": 1,
+          "issues": [
+            { "path": "/kids/0/name", "message": "Required" },
+            { "path": "/kids/0/name", "message": "Required" }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "allOf and not inside a union",
+      "schema": {
+        "$ref": "#/$defs/Node",
+        "$defs": {
+          "Node": {
+            "anyOf": [
+              {
+                "allOf": [
+                  { "properties": { "next": { "$ref": "#/$defs/Node" } } },
+                  { "properties": { "next": { "$ref": "#/$defs/Node" } }, "required": ["never"] }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": { "next": { "$ref": "#/$defs/Node" }, "on": { "const": true } },
+                "not": { "properties": { "next": { "$ref": "#/$defs/Node" }, "on": { "const": false } }, "required": ["on"] },
+                "required": ["on"]
+              }
+            ]
+          }
+        }
+      },
+      "values": [
+        { "leaf": { "on": true }, "around": { "on": true, "next": "$" }, "times": 40, "issues": [] },
+        {
+          "leaf": { "on": false },
+          "around": { "on": true, "next": "$" },
+          "times": 40,
+          "issues": [{ "path": "", "message": "Does not match any allowed schema" }]
+        }
+      ]
+    },
+    {
+      "name": "a reference with keywords beside it",
+      "schema": {
+        "$ref": "#/$defs/Node",
+        "$defs": {
+          "Node": { "$ref": "#/$defs/Base", "properties": { "next": { "$ref": "#/$defs/Node" }, "n": { "minimum": 1 } } },
+          "Base": { "type": "object", "properties": { "next": { "$ref": "#/$defs/Node" }, "n": { "type": "integer" } } }
+        }
+      },
+      "values": [
+        { "leaf": { "n": 1 }, "around": { "n": 2, "next": "$" }, "times": 40, "issues": [] },
+        {
+          "leaf": { "n": 0 },
+          "around": { "n": 2, "next": "$" },
+          "times": 2,
+          "issues": [
+            { "path": "/next/next/n", "message": "At least 1" },
+            { "path": "/next/next/n", "message": "At least 1" },
+            { "path": "/next/next/n", "message": "At least 1" },
+            { "path": "/next/next/n", "message": "At least 1" }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a value is checked through 64 lists and objects",
+      "schema": {
+        "$ref": "#/$defs/Json",
+        "$defs": {
+          "Json": {
+            "anyOf": [
+              { "type": ["string", "null"] },
+              { "type": "array", "items": { "$ref": "#/$defs/Json" } }
+            ]
+          }
+        }
+      },
+      "values": [
+        { "leaf": null, "around": ["$"], "times": 64, "issues": [] },
+        { "leaf": null, "around": ["$"], "times": 65, "issues": [{ "path": "", "message": "Schema depth exceeded" }] }
+      ]
+    },
+    {
+      "name": "what is nested too deeply to look at is refused, also by not",
+      "schema": {
+        "type": "object",
+        "not": { "$ref": "#/$defs/Marked" },
+        "$defs": {
+          "Marked": {
+            "anyOf": [
+              { "required": ["mark"] },
+              { "properties": { "next": { "$ref": "#/$defs/Marked" } }, "required": ["next"] }
+            ]
+          }
+        }
+      },
+      "values": [
+        { "leaf": {}, "around": { "next": "$" }, "times": 40, "issues": [] },
+        {
+          "leaf": { "mark": 1 },
+          "around": { "next": "$" },
+          "times": 40,
+          "issues": [{ "path": "", "message": "Value not allowed" }]
+        },
+        {
+          "leaf": { "mark": 1 },
+          "around": { "next": "$" },
+          "times": 70,
+          "issues": [{ "path": "", "message": "Schema depth exceeded" }]
+        }
+      ]
+    }
+  ]
+}

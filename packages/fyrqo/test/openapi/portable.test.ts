@@ -63,6 +63,8 @@ test('query records, strict shapes, unions and browser forms retain their intend
     x: '1',
     y: 'a',
   })
+  const either = { oneOf: [strict, { type: 'object', required: ['y'] }] }
+  const GET = route({ query: either }, (_, { query }) => Response.json(query))
   expect(() => route({ query: s.string() }, () => new Response())).toThrow('object')
   const POST = route(
     {
@@ -76,9 +78,10 @@ test('query records, strict shapes, unions and browser forms retain their intend
     (_, v) => Response.json(v.body),
   )
   const handle = createHandler({
-    routes: [{ id: '', pattern: '/', layouts: [], endpoint: { POST } }],
+    routes: [{ id: '', pattern: '/', layouts: [], endpoint: { GET, POST } }],
     manifest: { islands: {}, loader: '' },
   })
+  expect(await (await handle(new Request('https://host/?y=a'))).json()).toEqual({ y: 'a' })
   const form = new FormData()
   form.set('age', '')
   form.set('check', 'on')

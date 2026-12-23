@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SCHEMA_FORMAT_URI } from '#config/defaults'
-import { nonPortablePatterns, patternIssue, patternsError } from '../../src/openapi/portable.ts'
+import { nonPortablePatterns, patternIssue, portableError } from '../../src/openapi/portable.ts'
 import { validate } from '../../src/openapi/validate.ts'
 
 interface Vectors {
@@ -59,14 +59,14 @@ test('the build diagnostic names the operation and the schema path', () => {
 })
 
 test('the build error lists every pattern, and none for portable schemas', () => {
-  const error = patternsError({
+  const error = portableError({
     'GET /a': { query: { properties: { x: { pattern: '(?<=a)b' } } } },
     'channel chat': { client: { properties: { y: { pattern: '^(a)\\1$' } } } },
   })
   expect(error).toContain('GET /a /query/properties/x/pattern: "(?<=a)b" uses a lookbehind')
   expect(error).toContain('channel chat /client/properties/y/pattern')
   expect(error).toContain('portable: false')
-  expect(patternsError({ 'GET /a': { query: { pattern: '^\\d+$' } } })).toBeUndefined()
+  expect(portableError({ 'GET /a': { query: { pattern: '^\\d+$' } } })).toBeUndefined()
 })
 
 test('formats: the same verdicts as the Rust validator', () => {

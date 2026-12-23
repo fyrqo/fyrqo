@@ -14,21 +14,24 @@ fn fixture() -> Json {
     serde_json::from_str(include_str!("fixtures/forms.json")).expect("fixtures/forms.json")
 }
 
-/// `/signup`: the page writes its `form` prop as JSON; the action answers `{ ok: true, age }` from its valid input.
-fn app(op: Option<Operation>) -> App {
+/// `/signup`: the page writes its `form` prop as JSON; the action answers what `answer` makes of its valid body.
+fn app_with(op: Option<Operation>, answer: fn(Value) -> Json) -> App {
     let render: RenderFn = Arc::new(|_r, props| {
         let form = props.get("form").to_json().unwrap_or_else(|| "null".into());
         Box::pin(async move { Ok(Value::html(format!("FORM{form}END"))) })
     });
     let mut signup = Route::new("/signup");
     signup.page = Some(PageModule::new(render));
-    let mut b = App::builder().route(signup).action("/signup", |ctx| async move {
-        Ok(serde_json::json!({ "ok": true, "age": ctx.input().get("body").get("age").to_json_value() }))
-    });
+    let mut b =
+        App::builder().route(signup).action("/signup", move |ctx| async move { Ok(answer(ctx.input().get("body"))) });
     if let Some(op) = op {
         b = b.operations(HashMap::from([("ACTION /signup".to_string(), op)]));
     }
     b.build().unwrap()
+}
+
+fn app(op: Option<Operation>) -> App {
+    app_with(op, |body| serde_json::json!({ "ok": true, "age": body.get("age").to_json_value() }))
 }
 
 fn post(app: &App, content_type: &str, body: &str) -> (u16, String) {
@@ -58,6 +61,24 @@ fn invalid_posts_render_the_same_form_as_the_ts_runtime() {
         let (status, form) = post(&a, c["contentType"].as_str().unwrap(), c["payload"].as_str().unwrap());
         assert_eq!(u64::from(status), c["status"].as_u64().unwrap(), "{name}: {form}");
         assert_eq!(form, serde_json::to_string(&c["form"]).unwrap(), "{name}");
+    }
+}
+
+#[test]
+fn each_control_becomes_the_same_as_on_the_ts_runtime() {
+    let all: Json = serde_json::from_str(include_str!("fixtures/form-fields.json")).unwrap();
+    let op = Operation { body: Some(all["schema"].clone()), ..Operation::default() };
+    let a = app_with(Some(op), |body| serde_json::json!({ "body": body.to_json_value() }));
+    for c in all["cases"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        let (status, form) = post(&a, c["contentType"].as_str().unwrap(), c["payload"].as_str().unwrap());
+        if let Some(body) = c.get("body") {
+            let expected = serde_json::json!({ "body": body }).to_string();
+            assert_eq!((status, form), (200, expected), "{name}");
+        } else {
+            let form: Json = serde_json::from_str(&form).unwrap();
+            assert_eq!((status, &form["errors"]), (400, &c["errors"]), "{name}");
+        }
     }
 }
 

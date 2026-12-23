@@ -28,7 +28,7 @@ import {
   undeclaredSchemes,
   useJsonSchemaConverter,
 } from '#openapi'
-import { patternsError } from '#openapi/portable'
+import { checkedByLibrary, portableError } from '#openapi/portable'
 import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
 import type { RouteDef } from '#router'
 import { buildRules, layoutSource, verifyHookLists } from '#router/rules'
@@ -496,7 +496,7 @@ async function apiArtifacts(
 ): Promise<{ builtins: Builtin[]; validators?: string }> {
   const { api } = config
   const rust = config.backend.runtime === 'rust'
-  // A portable app's schemas must validate the same on the Rust runtime (`pattern` syntax).
+  // A portable app's schemas must validate the same on the Rust runtime: their rules and `pattern` syntax.
   const portable = rust || config.portable
   // `implement(contract, …)` in a route: its contract's method and path are checked against the route's.
   const contracts = routesUse(config.routesDir, 'implement(')
@@ -525,7 +525,7 @@ async function apiArtifacts(
   // Asked for a library schema's JSON Schema when the library has no Standard JSON Schema of its own (RFC 0021).
   useJsonSchemaConverter(api.toJsonSchema ?? undefined)
   const operations = operationSchemas(routes, api.validateResponses)
-  const validators = compile ? validatorCode(operations, 'js') : ''
+  const validators = compile ? validatorCode(operations, 'js', checkedByLibrary) : ''
   if (portable) {
     const gaps = schemaGaps(routes)
     if (gaps.length)
@@ -535,7 +535,7 @@ async function apiArtifacts(
     const contracts: Record<string, ContractSchemas> = {}
     for (const [name, mod] of Object.entries(channels ?? {}))
       if (mod.contract) contracts[name] = contractSchemas(mod.contract)
-    const problem = patternsError({
+    const problem = portableError({
       ...operations,
       ...Object.fromEntries(Object.entries(contracts).map(([n, c]) => [`channel ${n}`, c])),
     })
@@ -1224,7 +1224,12 @@ export async function build(
   if (security.sri && fileHashes) Object.assign(manifest, fileHashes)
   // 6. OpenAPI document, API reference page, validation schemas for the Rust runtime; the jobs' options for it.
   const api = await apiArtifacts(config, serverDir, outDir, entryModule, validators)
-  if (!dev) await writeJobsManifest(serverDir, join(serverDir, 'app.js'))
+  if (!dev)
+    await writeJobsManifest(
+      serverDir,
+      join(serverDir, 'app.js'),
+      config.portable || config.backend.runtime === 'rust',
+    )
   // 7. App icons and PWA files; their tags join `head`, which both runtimes render.
   let generated = ''
   let manifestIcons: ManifestIcon[] = []
