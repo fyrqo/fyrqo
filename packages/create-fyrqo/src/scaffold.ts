@@ -215,9 +215,9 @@ export { CLOUDFLARE_DEV } from './parts.ts'
 
 /** The toolchain new apps get: the same versions the Fyrqo repo itself is checked with (tested). */
 export const DEV_DEPENDENCIES = {
-  '@biomejs/biome': '^2.6.10',
-  typescript: '^7.0.2',
-  '@types/bun': '^1.4.5',
+  '@biomejs/biome': '^2.6.11',
+  typescript: '^7.1.2',
+  '@types/bun': '^1.5.0',
 }
 
 const sharedName = '@workspace/contracts'

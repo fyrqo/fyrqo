@@ -202,9 +202,7 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
 
 /** A promise's outcome, once known. */
 export type Settled<T> =
-  | { status: 'pending' }
-  | { status: 'fulfilled'; value: T }
-  | { status: 'rejected'; error: unknown }
+  { status: 'pending' } | { status: 'fulfilled'; value: T } | { status: 'rejected'; error: unknown }
 
 const outcomes = new WeakMap<PromiseLike<unknown>, Settled<unknown>>()
 

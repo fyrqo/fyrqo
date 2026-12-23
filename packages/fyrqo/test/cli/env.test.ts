@@ -512,7 +512,7 @@ process.stdout.write(await response.text())`,
       ).stdout.toString()
       page = /<p>(.*?)<\/p>/.exec(html)?.[1] ?? html
     }
-    return { code: run.exitCode, stderr: run.stderr.toString(), page }
+    return { code: run.exitCode ?? 1, stderr: run.stderr.toString(), page }
   }
   const ok = (page: string) => ({ code: 0, stderr: '', page })
 

@@ -107,9 +107,7 @@ export function ready(fn: () => void): void {
  * or a CSS custom property (`{ property: '--sidebar-width' }`).
  */
 export type ReflectTarget =
-  | string
-  | { attribute: string; omit?: readonly unknown[] }
-  | { property: string }
+  string | { attribute: string; omit?: readonly unknown[] } | { property: string }
 
 /**
  * Puts `value` on `el` as `persist.reflect` does: `true` is an empty attribute; `null`, `undefined`, `false` and an

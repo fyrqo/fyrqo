@@ -8,9 +8,7 @@ export interface MockMatch {
 
 /** An answer: a `Response`, JSON (any other value), or a function of the request that gives either. */
 export type MockAnswer<T = unknown> =
-  | Response
-  | T
-  | ((request: Request, match: MockMatch) => Response | T | Promise<Response | T>)
+  Response | T | ((request: Request, match: MockMatch) => Response | T | Promise<Response | T>)
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
 

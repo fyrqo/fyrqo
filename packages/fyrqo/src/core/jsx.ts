@@ -89,10 +89,7 @@ interface EventAttributes<T extends EventTarget = HTMLElement> {
 }
 
 export type ClassValue =
-  | string
-  | Record<string, unknown>
-  | (string | false | null | undefined)[]
-  | undefined
+  string | Record<string, unknown> | (string | false | null | undefined)[] | undefined
 
 export interface HTMLAttributes<T extends EventTarget = HTMLElement> extends EventAttributes<T> {
   children?: JSX.Element | undefined

@@ -223,7 +223,7 @@ export function runStep(
     stderr: 'pipe',
   })
   return {
-    code: run.exitCode,
+    code: run.exitCode ?? 1,
     out: `${run.stdout}${run.stderr}`,
     calls: readFileSync(log, 'utf8').split('\n').filter(Boolean),
   }
