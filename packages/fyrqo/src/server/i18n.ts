@@ -5,7 +5,13 @@
  */
 
 import { readCookie } from '#config/http'
-import { type PageFile, type TrailingSlash, trailingSlash } from '#config/paths'
+import {
+  canonicalPath,
+  type PageFile,
+  readable,
+  type TrailingSlash,
+  trailingSlash,
+} from '#config/paths'
 import { escapeMessage, unescapeMessage } from '#config/text'
 import {
   besideSource,
@@ -66,6 +72,24 @@ export function requestLocale(
   if (!found.redirect || request.method === 'GET' || request.method === 'HEAD') return found
   const { redirect: _to, status: _status, ...here } = found
   return o.routing === 'prefix' ? here : { locale: o.source, matched: 'url', path: found.path }
+}
+
+/**
+ * Where a redirect within the app leads: to the page in the request's locale. A hook that knows its page as `/login`
+ * alone sends the reader of `/es/login` there again, at every request: where that is the page asked for, the redirect
+ * stays as the hook wrote it (`ofHook`). Its query does not count, for it can hold the address asked for.
+ */
+export function redirectTo(
+  { o, rt }: { o: Spec.I18nOptions; rt: I18nRuntime },
+  location: string,
+  { request, locale, url }: { request: Request; locale: string; url: URL },
+  ofHook: boolean,
+  slashes: TrailingSlash,
+): string {
+  const to = rt.localizeHref(rt.linkOptions(o) as never, location, locale, locale, url.protocol)
+  if (!ofHook || (request.method !== 'GET' && request.method !== 'HEAD')) return to
+  const path = (address: string) => readable(canonicalPath(address.split(/[?#]/)[0] ?? '', slashes))
+  return path(to) === path(url.pathname) ? location : to
 }
 
 /**

@@ -1883,16 +1883,25 @@ impl Inner {
             Err(e) => self.from_thrown(e, &ctx.routed(Params::new(), None), None).await,
         };
         if own.headers().get(header::LOCATION) != crate::cache::locked(&sent).as_ref() {
-            self.redirect_in_locale(&ctx, &mut own);
+            self.redirect_in_locale(&ctx, &mut own, true);
         }
         own
     }
 
-    /// With `i18n`, a redirect within the app leads to the page in the request's locale.
-    fn redirect_in_locale(&self, ctx: &Ctx, r: &mut Response) {
+    /// With `i18n`, a redirect within the app leads to the page in the request's locale. One of the hook that would
+    /// lead to the page asked for stays as it is (`redirectTo` in TypeScript says why).
+    fn redirect_in_locale(&self, ctx: &Ctx, r: &mut Response, of_hook: bool) {
         let Some(i18n) = self.i18n.as_ref().filter(|_| r.status().is_redirection()) else { return };
         let Some(location) = header_str(r.headers(), "location").filter(|l| l.starts_with('/')) else { return };
         let to = crate::i18n::localize_href(&i18n.options, location, &ctx.locale, &ctx.locale, &ctx.url.protocol);
+        let mode = crate::paths::slash_mode(self.options.trailing_slash);
+        let path = |address: &str| {
+            let path = address.split(['?', '#']).next().unwrap_or_default();
+            crate::paths::readable(&crate::paths::canonical_path(path, mode)).into_owned()
+        };
+        if of_hook && matches!(ctx.method, Method::GET | Method::HEAD) && path(&to) == path(&ctx.url.pathname) {
+            return;
+        }
         set_header(r.headers_mut(), "location", &to);
     }
 
@@ -1901,7 +1910,7 @@ impl Inner {
     async fn run(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
         let mut r = self.dispatch(ctx.clone()).await;
         let Some(loc) = &ctx.resolution else { return r };
-        self.redirect_in_locale(&ctx, &mut r);
+        self.redirect_in_locale(&ctx, &mut r, false);
         if header_str(r.headers(), "content-type").is_some_and(|c| c.starts_with("text/html")) {
             for v in &loc.vary {
                 r.headers_mut().append(header::VARY, HeaderValue::from_static(v));

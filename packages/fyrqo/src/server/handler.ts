@@ -42,7 +42,7 @@ import { clientGone, goneResponse } from './disconnect.ts'
 import { pagesAhead } from './document.ts'
 import { answerElsewhere } from './elsewhere.ts'
 import { etagCode } from './etag.ts'
-import { type I18nRuntime, pageFile, requestLocale } from './i18n.ts'
+import { type I18nRuntime, pageFile, redirectTo, requestLocale } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
 import { appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
@@ -421,7 +421,7 @@ export function createAppHandler(app: App): Handler {
 
   /** Redirects to the page in this locale, and `Vary` for a route's pages whose locale was detected (`loc`). */
   function localized(response: Response, ctx: HookContext, loc?: Resolution): Response {
-    const { o, rt } = i18n as NonNullable<typeof i18n>
+    const rules = i18n as NonNullable<typeof i18n>
     const location = response.headers.get('location')
     const page = (response.headers.get('content-type') ?? '').startsWith('text/html')
     const vary = page ? loc?.vary : undefined
@@ -431,16 +431,7 @@ export function createAppHandler(app: App): Handler {
       ? response
       : inPlaceOf(response, new Response(response.body, response))
     if (location?.startsWith('/') && response.status >= 300 && response.status < 400)
-      out.headers.set(
-        'location',
-        rt.localizeHref(
-          rt.linkOptions(o) as never,
-          location,
-          ctx.locale,
-          ctx.locale,
-          ctx.url.protocol,
-        ),
-      )
+      out.headers.set('location', redirectTo(rules, location, ctx, !loc, slashes))
     if (vary) for (const v of vary) out.headers.append('vary', v)
     if (vary && localePages?.has(ctx.request)) out.headers.set('cache-control', 'private, no-store')
     return out

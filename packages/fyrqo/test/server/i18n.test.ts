@@ -246,6 +246,41 @@ describe('prefix-except-source', () => {
     expect(await to('prefix-except-source', '/es/go', again)).toBe('/es/datos')
   })
 
+  test('a hook that knows its page by one address only sends nobody around for ever', async () => {
+    const visit = async (handle: Handle, path: string, method = 'GET') => {
+      const h = handler(
+        options('prefix-except-source', { pathTranslations: { es: { '/about': '/qu%C3%A9-es' } } }),
+        { hooks: { handle } },
+      )
+      const hops: string[] = []
+      for (let to: string | null = path, how = method; to && hops.length < 9; how = 'GET') {
+        const url: string = new URL(to, 'http://localhost').href
+        const res = await h(new Request(url, { method: how, headers: { accept: 'text/html' } }))
+        to = res.headers.get('location')
+        hops.push(to ?? `${res.status}`)
+      }
+      return hops
+    }
+    const wall: Handle = ({ ctx, resolve }) => {
+      if (ctx.url.pathname !== '/about') throw redirect(`/about?next=${ctx.url.pathname}`)
+      return resolve(ctx)
+    }
+    const [there, back] = ['/es/qu%C3%A9-es', '/about']
+    expect(await visit(wall, '/es/go')).toEqual([
+      `${there}?next=/es/go`,
+      `${back}?next=${there}`,
+      '200',
+    ])
+    // What is sent to a page is answered with that page: only the visit after it is turned away.
+    expect((await visit(wall, there, 'POST'))[0]).toBe(`${there}?next=${there}`)
+    // By its route the page is known at each of its addresses.
+    const byRoute: Handle = ({ ctx, resolve }) => {
+      if (ctx.route.id !== '/about') throw redirect('/about')
+      return resolve(ctx)
+    }
+    expect(await visit(byRoute, '/es/go')).toEqual([there, '200'])
+  })
+
   test('ctx.locale in endpoints; the prefix is stripped before matching', async () => {
     const api = (path: string) => h(new Request(`http://localhost${path}`)).then((r) => r.json())
     expect(await api('/api/where')).toEqual({ locale: 'en', path: '/api/where' })

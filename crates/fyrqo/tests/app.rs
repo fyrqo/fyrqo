@@ -1097,6 +1097,37 @@ fn a_redirect_of_the_hook_stays_in_the_locale() {
     assert_eq!(to(&domain, "/go"), "/datos");
 }
 
+/// As in `packages/fyrqo/test/server/i18n.test.ts`.
+#[test]
+fn a_hook_that_knows_its_page_by_one_address_only_sends_nobody_around_for_ever() {
+    let mut options = serde_json::to_value(translated_paths("prefix-except-source")).unwrap();
+    options["i18n"]["pathTranslations"]["es"] = serde_json::json!({ "/about": "/qu%C3%A9-es" });
+    let mut about = Route::new("/about");
+    about.page = Some(page(|_| String::new()));
+    let app = App::builder()
+        .options(serde_json::from_value(options).unwrap())
+        .route(about)
+        .hooks(Arc::new(|ctx, next| {
+            Box::pin(async move {
+                if ctx.url.pathname == "/about" {
+                    return Ok(next.resolve(ctx).await);
+                }
+                Err(fyrqo::redirect(&format!("/about?next={}", ctx.url.pathname), 303))
+            })
+        }))
+        .build()
+        .unwrap();
+    let to = |method: &str, path: &str| {
+        let (status, h, _) = send(&app, req(method, path, &[HTML], ""));
+        h.get("location").map_or_else(|| status.to_string(), |to| to.to_str().unwrap().to_owned())
+    };
+    let there = "/es/qu%C3%A9-es";
+    assert_eq!(to("GET", "/es/go"), format!("{there}?next=/es/go"));
+    assert_eq!(to("GET", &format!("{there}?next=/es/go")), format!("/about?next={there}"));
+    assert_eq!(to("GET", &format!("/about?next={there}")), "200");
+    assert_eq!(to("POST", there), format!("{there}?next={there}"));
+}
+
 #[test]
 fn isr_regenerates_with_the_locale_and_typed_search_of_the_request() {
     let mut r = Route::new("/news");
