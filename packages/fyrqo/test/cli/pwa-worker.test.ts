@@ -381,12 +381,12 @@ describe('the precached pages are nobody’s', () => {
       ? answer('<p>Ada</p>', { 'cache-control': 'private, no-cache' })
       : answer(`<p>${path}</p>`)
 
-  test('a visitor who is signed in at the install gets the page without his name for offline', async () => {
+  test('a visitor who is signed in at the install gets the page without their name for offline', async () => {
     const w = worker({ precache: ['/', '/about'] })
     w.serve(start)
     await w.install()
     expect(w.log).toEqual(['/', '/about', 'anonymous /', 'active'])
-    // His visits leave it as it is.
+    // Their visits leave it as it is.
     expect(await text(await w.fetch(ask('/')))).toBe('<p>Ada</p>')
     expect(w.log.filter((line) => line === 'anonymous /')).toHaveLength(1)
     expect(w.paths()).toEqual([])
@@ -525,7 +525,7 @@ describe('only pages and files of the app are stored, and so many of them', () =
   })
 })
 
-describe('`keepPersonalPages`: a visitor’s own pages open offline until he signs out', () => {
+describe('`keepPersonalPages`: a visitor’s own pages open offline until they sign out', () => {
   const SESSION = { 'x-fyrqo-nav': 'session' }
   /** A worker that has kept `/account` and `/orders` of a visitor, and `/about` of everybody. */
   async function visited(options: Partial<WorkerOptions> = {}) {
@@ -585,7 +585,7 @@ describe('`keepPersonalPages`: a visitor’s own pages open offline until he sig
       expect(w.paths()).toContain('/about')
     })
 
-  test('they stay when nothing says that he left', async () => {
+  test('they stay when nothing says that the visitor left', async () => {
     const w = await visited()
     w.serve(() => like(answer('<p>saved</p>'), { redirected: true }))
     // The server tells the client router of a session that ends: a redirect alone says nothing.

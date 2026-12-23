@@ -125,7 +125,7 @@ const COPIES = String.raw`
 // Beside CACHE (the precached pages and the code of the build): what was visited.
 const PAGES = CACHE + '.pages'
 const FILES = CACHE + '.files'
-// Pages that are one visitor's, until he signs out. Only when the config says so.
+// Pages that are one visitor's, until they sign out. Only when the config says so.
 const OWN = KEEP_PERSONAL && CACHE + '.personal'
 // On a copy: its size in bytes, or that it was asked for without the visitor's cookies.
 const MARK = 'x-fyrqo-copy'
@@ -305,7 +305,7 @@ const sized = async (response) => {
   if (body.size <= MAX_BYTES) return copyOf(body, response, String(body.size))
 }
 
-// The precached copy of a page that turns out to be its visitor's own: the page without his cookies takes its place.
+// The precached copy of a page that turns out to be its visitor's own: the page without their cookies takes its place.
 const withoutVisitor = async (request, url) => {
   const start = await cached(request, [CACHE], ANY)
   if (!start || start.headers.get(MARK) === 'anonymous') return
@@ -328,7 +328,7 @@ const keep = async (name, request, response, from) => {
   const fits = !(Number(response.headers.get('content-length')) > MAX_BYTES)
   const copy = into && fits ? await sized(response.clone()).catch(() => undefined) : undefined
   await inTurn(async () => {
-    // Where the visitor's own page was, everybody's is now, or the way to the sign-in: he has left.
+    // Where the visitor's own page was, everybody's is now, or the way to the sign-in: they have left.
     if (OWN && (away || owner === 'everybody') && (await cached(request, [OWN], ANY))) await signedOut()
     if (owner !== 'everybody') await drop(name, request)
     if (owner !== 'visitor') await drop(OWN, request)

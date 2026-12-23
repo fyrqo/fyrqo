@@ -143,7 +143,7 @@ test(
       await page.goto(`${shop.origin}/account`)
       expect(await page.textContent('h1')).toBe('Account of Ada')
       await context.setOffline(true)
-      // Not even while he is signed in: only the app can say that this is wanted.
+      // Not even while they are signed in: only the app can say that this is wanted.
       expect(await shown(context, shop, '/account')).toEqual(['You are offline', '/account'])
       await context.setOffline(false)
       await page.goto(`${shop.origin}/logout`)
@@ -151,7 +151,7 @@ test(
       await page.waitForSelector('h1:text("News")')
       await context.setOffline(true)
       expect(await shown(context, shop, '/account')).toEqual(['You are offline', '/account'])
-      // Everybody's pages open, the start page without his name.
+      // Everybody's pages open, the start page without their name.
       expect(await shown(context, shop, '/news')).toEqual(['News', '/news'])
       expect(await shown(context, shop, '/')).toEqual(['Welcome', '/'])
     }),
@@ -160,7 +160,7 @@ test(
 
 for (const button of ['#router', '#document'])
   test(
-    `with \`keepPersonalPages\` they open until he signs out (${button})`,
+    `with \`keepPersonalPages\` they open until the visitor signs out (${button})`,
     () =>
       visitor(keeping, async (page, context) => {
         await signIn(page, keeping)

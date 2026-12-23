@@ -224,7 +224,6 @@ export function trimmed(first: Node, last: Node): [number, number] {
   return [start, end]
 }
 
-/** Slots of one message: simple names keep their last name (`{seats}`), anything else is numbered. */
 /** A string, a template or a sum that is text from its first or second operand on: its texts and values in order. */
 export function textParts(node: Node): (string | Node)[] | undefined {
   const e = unwrap(node)
@@ -253,6 +252,7 @@ function operands(node: Node): Node[] {
     : [node]
 }
 
+/** Slots of one message: simple names keep their last name (`{seats}`), anything else is numbered. */
 export class Slots {
   private names = new Map<string, string>()
   private n = 0

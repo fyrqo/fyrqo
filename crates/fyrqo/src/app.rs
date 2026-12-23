@@ -2436,7 +2436,7 @@ impl Inner {
         if !response.headers().contains_key(header::CACHE_CONTROL) {
             let cache = self.rules_of(route, ctx).cache.clone();
             // While the page still renders, something may ask for the session after the headers are gone: such a page
-            // is the visitor's as soon as he has one.
+            // is the visitor's as soon as they have one.
             let late = matches!(response.body(), Body::Stream(_))
                 && ctx.session.as_ref().is_some_and(|s| !crate::cache::locked(s).is_new);
             let default = if late { d::CACHE_GUARDED } else { d::CACHE_PAGE };
