@@ -6,7 +6,7 @@ import * as d from '#config/defaults'
 import { scriptJson } from '#config/text'
 import type { RouteFile } from '#router/scan'
 import type { ResolvedConfig } from './config.ts'
-import { reach, routeFiles } from './inventory.ts'
+import { elementsId, reach, routeFiles } from './inventory.ts'
 import type { LoadingReport } from './loading-report.ts'
 
 type Source = string | (() => Promise<unknown>)
@@ -94,7 +94,7 @@ export const __fi_Elements = () => watchElements({${rows.join(',')}},${args.map(
       `fyrqo-elements-${Bun.SHA256.hash(JSON.stringify([rows, args]), 'hex').slice(0, 16)}.js`,
     )
     modules.set(file, code)
-    islands.set(`:elements:${route.pattern}`, file)
+    islands.set(elementsId(route.pattern), file)
   }
   for (const tag of Object.keys(entries))
     if (!used.has(tag)) console.warn(`[fyrqo] elements: no page uses <${tag}>`)
@@ -138,7 +138,7 @@ export const __fi_Elements = () => watchElements({${rows.join(',')}},${args.map(
         }
       }
       for (const [pattern, { tags, clients }] of registrations) {
-        const id = `:elements:${pattern}`
+        const id = elementsId(pattern)
         const url = urls[id]
         const from = targets.get(islands.get(id) ?? '')
         if (!url) continue

@@ -54,6 +54,39 @@ export default function Pay() { // server
 
 A page or layout can be an [island](/docs/islands) itself: it binds an event, calls a function such as `signal`, says `'use island'`, is a page with [`ssr = false`](/docs/rendering), or is [an island of another file](/docs/islands#imported-hooks) that the route file exports. What its loader returns is its props, so all of it is in the HTML. Put the interactive part in a component of its own to send only what that part shows.
 
+## Workers and other files by their address
+
+Browser code names a file beside it with `new URL('./file', import.meta.url)`. The build puts the file among the
+app's scripts, under a name with a hash, and writes its address into the code:
+
+```tsx title="src/components/Report.tsx"
+import { signal } from 'fyrqo'
+
+export function Report(props: { rows: number[] }) {
+  const total = signal<number | undefined>(undefined)
+  const add = () => {
+    const worker = new Worker(new URL('../lib/sum.worker.ts', import.meta.url), { type: 'module' })
+    worker.onmessage = (event) => (total.value = event.data)
+    worker.postMessage(props.rows)
+  }
+  return <button onClick={add}>{total.value ?? 'Add up'}</button>
+}
+```
+
+```ts title="src/lib/sum.worker.ts"
+self.onmessage = (event: MessageEvent<number[]>) =>
+  self.postMessage(event.data.reduce((sum, row) => sum + row, 0))
+```
+
+- **A script** (`.ts`, `.js`) is built with everything it imports, for a `Worker`, a `SharedWorker` or a worklet's
+  `addModule()`. It obeys the same rules as an island: no server-only modules, and only public variables.
+- **Any other file**, such as a `.wasm` module or a picture, is copied as it is.
+- Packages may do the same: the WebAssembly module or the worker of a package you import is in the build too.
+- Write the path as plain text. The build cannot see one that is put together at run time. Put such files in `public/`
+  and use their address: `fetch('/models/' + name)`.
+- Use it in code that runs in the browser, such as an event handler or `onMount`. The server has another address for the
+  same file. For markup, use [`<Image>`](/docs/images) or a file in `public/`.
+
 ## Server-only modules
 
 A module is server-only when one of these is true:
@@ -210,6 +243,9 @@ The import check can't see every way a secret travels: a key copied into a const
 | Variables declared in `env.server` | Variables set only by the machine or the CI system (`HOME`, `GITHUB_SERVER_URL`): their values turn up in honest code |
 | Variables your `.env` files define (`.env`, `.env.local`, `.env.production`, …) | Public variables, and a server value that a public value contains |
 | Of those: the ones set at build time, 8 characters or longer (`env.scanMinLength`) | Shorter values, which are found by chance |
+| In a JSON value, such as a service account, also each part with a name like `private_key`, `clientSecret` or `token` | Its other parts alone: a project's name or an address |
+
+Line breaks match however they are written, as in a private key that `.env` has in one line with `\n`.
 
 A secret your CI system passes to the build without a `.env` file is searched for once it's declared in `env.server`. `env.scan: false` turns the scan off.
 

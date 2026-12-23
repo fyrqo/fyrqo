@@ -24,7 +24,15 @@ export interface ServerOnlyOptions {
   dirs: readonly string[]
   /** What the metafile's paths are relative to. Default: the working directory, as Bun writes them. */
   cwd?: string
+  /** What the first modules of the chains are. Default: `island`. */
+  label?: string
 }
+
+/** The root and the folders as Bun names modules: by their real paths. */
+export const realOptions = ({ root, dirs }: ServerOnlyOptions): ServerOnlyOptions => ({
+  root: realPath(root),
+  dirs: dirs.map(realPath),
+})
 
 /** A server-only module the browser build reaches. */
 export interface ServerOnlyReach {
@@ -193,15 +201,11 @@ export function serverOnlyReaches(
   options: ServerOnlyOptions,
 ): ServerOnlyReach[] {
   const cwd = options.cwd ?? process.cwd()
-  // Bun names modules by their real path: the root and the folders are compared as real paths too.
-  const real: ServerOnlyOptions = {
-    root: realPath(options.root),
-    dirs: options.dirs.map(realPath),
-  }
+  const real = realOptions(options)
   return importReaches(metafile, entries, {
     root: options.root,
     cwd,
-    label: 'island',
+    label: options.label ?? 'island',
     why: (file, imports) =>
       imports.some((imp) => !imp.external && resolve(cwd, imp.path) === MARKER)
         ? 'it imports fyrqo/server-only'

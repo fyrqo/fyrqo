@@ -24,19 +24,20 @@ export interface CssPlan {
   order: string[]
 }
 
-/** The module graph of a build, by absolute path, each module's imports in source order. */
-export function importGraph(
-  metafile: BuildMetafile | undefined,
-  base: string,
-): Map<string, string[]> {
-  const graph = new Map<string, string[]>()
+/** A module graph: by absolute path, each module's imports in source order. */
+export type ImportGraph = Map<string, string[]>
+
+/** The module graph of a build. */
+export function importGraph(metafile: BuildMetafile | undefined, base: string): ImportGraph {
+  const graph: ImportGraph = new Map()
   for (const [key, input] of Object.entries(metafile?.inputs ?? {})) {
     if (key.includes(':')) continue
     graph.set(
       resolve(base, key),
+      // A split build has a file of its own for a dynamic import, and says which module that is.
       input.imports
-        .filter((i) => !i.external && !i.path.includes(':'))
-        .map((i) => resolve(base, i.path)),
+        .filter((i) => (i.entryPoint || !i.external) && !i.path.includes(':'))
+        .map((i) => resolve(base, i.entryPoint || i.path)),
     )
   }
   return graph
@@ -46,7 +47,7 @@ export function importGraph(
  * The CSS files `roots` reach, in the order they apply: depth first, each module's imports in source order (as ES
  * modules run), each file once.
  */
-export function reachedCss(graph: Map<string, string[]>, roots: string[]): string[] {
+export function reachedCss(graph: ImportGraph, roots: string[]): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   const visit = (file: string): void => {
@@ -60,6 +61,17 @@ export function reachedCss(graph: Map<string, string[]>, roots: string[]): strin
   }
   for (const root of roots) visit(root)
   return out
+}
+
+/**
+ * The CSS files that modules reach, on the server and in the browser. What only browser code imports (a dialog that a
+ * click loads) comes last: it takes no place among the others.
+ */
+export function cssReach(graph: ImportGraph, browser?: ImportGraph): (roots: string[]) => string[] {
+  if (!browser?.size) return (roots) => reachedCss(graph, roots)
+  const both = new Map(graph)
+  for (const [file, imports] of browser) both.set(file, [...(graph.get(file) ?? []), ...imports])
+  return (roots) => [...new Set([...reachedCss(graph, roots), ...reachedCss(both, roots)])]
 }
 
 /** Where the CSS comes from: the page routes and the files whose CSS any page may show. */
@@ -106,17 +118,19 @@ export function cssSources(scan: ScanResult, routesDir: string): CssSources {
 /**
  * The order the CSS files apply in, the same on every build: the import graph walked depth first, each module's
  * imports in source order, first visit wins, from `first` (`app.css`), then the root layout, then the routes by id
- * (their layouts, then their page), then the boundaries; what only other modules import (`rest`, as the bundler met
- * them) last, by path. Not the order the bundler loads files in, which varies from build to build.
+ * (their layouts, then their page), then the boundaries, then what only browser code imports; what only other modules
+ * import (`rest`, as the bundler met them) last, by path. Not the order the bundler loads files in, which varies from
+ * build to build.
  */
 export function cssOrder(
-  graph: Map<string, string[]>,
+  graph: ImportGraph,
   sources: CssSources,
   first: string[],
   rest: string[] = [],
+  browser?: ImportGraph,
 ): string[] {
   const roots = [...sources.root, ...sources.routes.flatMap((r) => r.files), ...sources.everywhere]
-  const walked = new Set([...first, ...reachedCss(graph, roots)])
+  const walked = new Set([...first, ...cssReach(graph, browser)(roots)])
   return [...walked, ...rest.filter((f) => !walked.has(f)).sort()]
 }
 
@@ -126,18 +140,17 @@ export function cssOrder(
  * the shared sheet keeps.
  */
 export function planCss(
-  graph: Map<string, string[]>,
+  graph: ImportGraph,
   sources: Pick<CssSources, 'routes' | 'everywhere'>,
   first: string[],
   order: string[],
   threshold: number,
   layout = false,
+  browser?: ImportGraph,
 ): CssPlan {
-  const shared = new Set([...first, ...reachedCss(graph, sources.everywhere)])
-  const reached = sources.routes.map((r) => ({
-    pattern: r.pattern,
-    css: reachedCss(graph, r.files),
-  }))
+  const reach = cssReach(graph, browser)
+  const shared = new Set([...first, ...reach(sources.everywhere)])
+  const reached = sources.routes.map((r) => ({ pattern: r.pattern, css: reach(r.files) }))
   const count = new Map<string, number>()
   for (const r of reached) for (const f of r.css) count.set(f, (count.get(f) ?? 0) + 1)
   for (const [f, n] of count) if (n / Math.max(1, reached.length) > threshold) shared.add(f)
@@ -165,7 +178,7 @@ interface Prefix {
  * CSS prefix. Keep the full routes intact for conflict diagnostics. No second route matcher.
  */
 function layoutCuts(
-  graph: Map<string, string[]>,
+  graph: ImportGraph,
   sources: RouteSources[],
   routes: Map<string, string[]>,
   shared: Set<string>,

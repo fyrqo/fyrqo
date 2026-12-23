@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { type CssSources, reachedCss } from './css-split.ts'
+import type { CssSources, cssReach } from './css-split.ts'
 import { type clientImports, reach } from './inventory.ts'
 import type { PublicAssetEntry } from './public-assets.ts'
 
@@ -119,18 +119,18 @@ export interface CssOutput {
 export function cssCoverage(
   root: string,
   sources: CssSources,
-  graph: Map<string, string[]>,
+  reach: ReturnType<typeof cssReach>,
   order: string[],
   first: string[],
   shared: readonly string[] | undefined,
   threshold: number,
 ) {
-  const forced = new Set(reachedCss(graph, sources.everywhere))
-  const layouts = new Set(reachedCss(graph, sources.root))
+  const forced = new Set(reach(sources.everywhere))
+  const layouts = new Set(reach(sources.root))
   const common = new Set(shared)
   const routes = new Map<string, string[]>()
   for (const route of sources.routes) {
-    for (const file of reachedCss(graph, route.files)) {
+    for (const file of reach(route.files)) {
       const list = routes.get(file) ?? []
       list.push(route.pattern)
       routes.set(file, list)

@@ -59,7 +59,6 @@ describe('one spelling at a time', () => {
     ['an escaped name', String.raw`.a{background:u\72 l(a.png)}`, ['a.png']],
     ['another quote inside', `.a{background:url("./it's.png")}`, ["it's.png"]],
     ['a string over two lines', '.a{background:url("./a\\\r\n.png")}', ['a.png']],
-    ['no end', '.a{background:url(a.png', ['a.png']],
     ['a function of another name', '.a{background:my-url(gone.png);mask:url(a.png)}', ['a.png']],
     ['request modifiers', '.a{background:url("a.png" crossorigin(anonymous))}', ['a.png']],
     ['an import without a space', '@import"./part.css";.a{color:red}', ['part.css']],

@@ -1,12 +1,14 @@
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { importPath } from '#router/scan'
+import { checkCss, shown } from './css-check.ts'
 import {
   CSS_BARE_URL,
   CSS_COMMENT,
   CSS_ESCAPE,
   CSS_NAME,
   CSS_STRING,
+  CSS_UNQUOTED,
   CSS_URL,
   cssText,
   unescapeCss,
@@ -46,15 +48,13 @@ const ORDER = new RegExp(String.raw`@layer(?=\s)(?:${CSS_COMMENT}|(?!\/\*)[^;{}]
 
 /** Comments, strings, names (a function's with its parenthesis) and parentheses: what can hold a URL or hide one. */
 const TOKEN = new RegExp(String.raw`${CSS_COMMENT}|${CSS_STRING}|(${CSS_NAME})(\()?|[()]`, 'g')
-/** Up to the parenthesis that ends a `url(` without quotes, right or wrong. */
-const UNQUOTED = String.raw`[^\\)]*(?:\\[\s\S][^\\)]*)*\)?`
 /** What follows `url(`. */
 const REFERENCE = new RegExp(
   [
     // A string, which request modifiers may follow: `url("a.png" crossorigin(anonymous))`.
     String.raw`\s*(${CSS_STRING})(\s*(?:\)|$))?`,
     String.raw`\s*(${CSS_BARE_URL})\s*(?:\)|$)`,
-    UNQUOTED,
+    CSS_UNQUOTED,
   ].join('|'),
   'y',
 )
@@ -62,12 +62,14 @@ const REFERENCE = new RegExp(
 const SPAN = new RegExp(
   [
     String.raw`[^"'\s\\;}/u]+|\s+`,
-    String.raw`url\(\s*(?!["'\s])${UNQUOTED}`,
+    String.raw`url\(\s*(?!["'\s])${CSS_UNQUOTED}`,
     String.raw`${CSS_COMMENT}|${CSS_STRING}|${CSS_ESCAPE}|[\s\S]`,
   ].join('|'),
   'iy',
 )
 const REMOTE = /^(?:[a-z][\w+.-]*:|\/\/)/i
+/** An address of the app's own site, `/fonts/site.css`: a file in `public/`, not one of this machine. */
+const isPublic = (spec: string): boolean => spec.startsWith('/') && !existsSync(spec)
 
 /** The bundled stylesheet and every file it was made of (a dev server watches them). */
 export interface CssBundle {
@@ -112,6 +114,7 @@ export async function transpileCss(
   workDir: string,
   minify: boolean,
 ): Promise<CssBundle> {
+  for (const file of entries) readSheet(file)
   mkdirSync(workDir, { recursive: true })
   const entry = join(workDir, `styles-${Bun.hash(entries.join('\n')).toString(36)}.css`)
   writeFileSync(
@@ -124,6 +127,8 @@ export async function transpileCss(
     entrypoints: [entry],
     outdir: outDir,
     naming: { entry: 'styles-[hash].[ext]', asset: 'a-[hash].[ext]' },
+    // Files of `public/`: the browser asks for them by the same address.
+    external: ['/*'],
     minify,
     metafile: true,
     throw: false,
@@ -172,6 +177,14 @@ export function cssHeader(text: string) {
   return { rules, body: text.slice(at) }
 }
 
+/** The imports and the rules of a stylesheet that can be joined with others. */
+function readSheet(file: string) {
+  const css = readFileSync(file, 'utf8')
+  const sheet = cssHeader(css)
+  checkCss(css, file, css.length - sheet.body.length)
+  return sheet
+}
+
 interface Sheets {
   skip: Set<string>
   inputs: Set<string>
@@ -208,7 +221,7 @@ function inline(file: string, state: Sheets, parents: string[]): string {
   state.emitted.add(key)
   state.inputs.add(file)
   state.active.add(file)
-  const { rules, body } = cssHeader(readFileSync(file, 'utf8'))
+  const { rules, body } = readSheet(file)
   const prefix = parents
     .map((c) => splitConditions(c).layer)
     .filter(Boolean)
@@ -218,7 +231,7 @@ function inline(file: string, state: Sheets, parents: string[]): string {
     if (typeof rule === 'string') {
       state.header.push(prefix ? rule.replace(/(@layer\s+|,\s*)/g, `$1${prefix}.`) : rule)
       out += rule
-    } else if (REMOTE.test(rule.spec)) {
+    } else if (REMOTE.test(rule.spec) || isPublic(rule.spec)) {
       state.header.push(remoteImport(rule.raw, rule.spec, rule.conditions, parents))
       state.headerEnd = state.header.length
     } else {
@@ -310,8 +323,6 @@ function asset(ref: string, sheet: string, inputs: Set<string>): string | undefi
     : ''
   return `data:${mime};base64,${readFileSync(file).toString('base64')}${fragment}`
 }
-
-const shown = (file: string): string => relative(process.cwd(), file)
 
 /** Resolve actual URL tokens and image-set candidates without touching strings in rules or comments. */
 function withAssets(css: string, sheet: string, inputs: Set<string>): string {
