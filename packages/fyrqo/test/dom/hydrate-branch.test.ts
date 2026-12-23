@@ -59,7 +59,7 @@ export function Plan(props) {
   for (const [name, storage] of [
     ['IndexedDB', "'indexeddb'"],
     ["a driver of the app's own", 'later'],
-  ])
+  ] as const)
     test(`a cart in ${name}: the HTML waits for it as the browser does`, async () => {
       const source = `import { Show, signal } from 'fyrqo'
 import { defineStore, useStore } from 'fyrqo/store'

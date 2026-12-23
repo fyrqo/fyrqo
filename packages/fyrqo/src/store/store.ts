@@ -522,7 +522,10 @@ const only = (data: Data, keys?: readonly string[]): Data =>
  * Whether a browser has to wait for the saved copy of a store. The server then says it is not there yet, so the HTML
  * holds what the app shows meanwhile, not an empty state. An app's own driver may be asynchronous: only it knows.
  */
-function readLater({ persist, scope }: StoreDefinition<object, boolean>['options']): boolean {
+function readLater<T extends object>({
+  persist,
+  scope,
+}: StoreDefinition<T, boolean>['options']): boolean {
   const storage = typeof persist === 'object' ? persist.storage : undefined
   return scope !== 'app' && (storage === 'indexeddb' || typeof storage === 'object')
 }
