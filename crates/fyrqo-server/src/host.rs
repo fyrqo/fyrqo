@@ -514,12 +514,13 @@ async fn accept_on(
 /// One connection: its PROXY header (with `proxyProtocol`), the TLS handshake (bounded by the headers timeout),
 /// then HTTP/1.1 or HTTP/2 until it closes.
 async fn connection(
-    mut stream: Box<dyn crate::listeners::Io>,
+    stream: Box<dyn crate::listeners::Io>,
     peer: Option<SocketAddr>,
     endpoint: Arc<Endpoint>,
     shared: Arc<Shared>,
     watcher: hyper_util::server::graceful::Watcher,
 ) {
+    let mut stream = crate::listeners::Taken::new(stream, shared.limits.request_timeout);
     let mut conn = Conn { remote: peer.map(|p| p.ip().to_string()), peer: None, admin: endpoint.admin };
     // The admin listener is for the cluster's own probes and scrapers, not behind the load balancer.
     if shared.proxied && !endpoint.admin {

@@ -16,6 +16,7 @@ import {
   shutdownTimeout,
   startOrClose,
 } from '../shutdown.ts'
+import { fileAnswers } from '../static.ts'
 import { type TlsMaterial, tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
@@ -173,6 +174,7 @@ function openAll(
       maxRequestBodySize: Math.max(BUN_BODY_BYTES, (opts.limits?.bodyBytes ?? 0) + 1),
       async fetch(request, srv) {
         let upgraded = false
+        let file = false
         limit.begin(request, srv)
         try {
           const response = await server.fetch(request, {
@@ -180,11 +182,12 @@ function openAll(
             upgradeWebSocket: bunUpgrader(srv, request),
           })
           upgraded = isUpgraded(response)
+          file = fileAnswers.has(response)
           if (isEventStream(response)) streams.add(request, srv)
           // Upgraded: Bun has answered the handshake.
           return upgraded ? undefined : response
         } finally {
-          if (!upgraded) limit.end(request, srv)
+          if (!upgraded) limit.end(request, srv, file)
         }
       },
       websocket: bunWebSocket,

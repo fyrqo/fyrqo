@@ -546,6 +546,48 @@ async fn a_request_whose_body_does_not_arrive_does_not_run_without_it() {
     server.stop().await;
 }
 
+/// A client that takes nothing of an answer for `requestTimeout` loses its connection. A slow one keeps it, and so does
+/// one whose answer has nothing to send for longer.
+#[tokio::test]
+async fn a_client_that_takes_nothing_of_an_answer_is_let_go() {
+    const LARGE: usize = 30_000_000;
+    let app = FetchFn(|request: Request, _: Arc<dyn Platform>| async move {
+        if request.uri().path() == "/large" {
+            return fyrqo::text("x".repeat(LARGE), 200);
+        }
+        let last = futures_util::stream::once(async {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            Ok(Bytes::from_static(b"last"))
+        });
+        http::Response::new(fyrqo::Body::stream(last))
+    });
+    let options = r#"{ "shutdown": { "signals": false }, "limits": { "requestTimeout": 1000 } }"#;
+    let options = ServeOptions::from_json(options).unwrap();
+    let server = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    // Waits for `first` milliseconds, then takes a megabyte at a time with a pause of `each` after it.
+    let take = async |path: &str, first: u64, each: u64| {
+        let mut socket = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+        let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        socket.write_all(request.as_bytes()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(first)).await;
+        let mut got = Vec::new();
+        loop {
+            let before = got.len();
+            // An error is the end as well: the connection was closed before everything had come.
+            let _ = (&mut socket).take(1_000_000).read_to_end(&mut got).await;
+            if got.len() == before {
+                return got;
+            }
+            tokio::time::sleep(Duration::from_millis(each)).await;
+        }
+    };
+    let (nothing, slowly, quiet) = tokio::join!(take("/large", 4000, 0), take("/large", 0, 100), take("/quiet", 0, 0));
+    assert!(nothing.len() < LARGE, "{} bytes", nothing.len());
+    assert!(slowly.len() > LARGE, "{} bytes", slowly.len());
+    assert!(String::from_utf8_lossy(&quiet).contains("last"));
+    server.stop().await;
+}
+
 /// Streams that open and close again leave their requests running: no more of them than a connection may have open.
 #[tokio::test]
 async fn closing_streams_starts_no_more_requests_than_a_connection_may_run() {

@@ -172,6 +172,9 @@ function pagePath(file: string, index: string | false): string {
   return path.replace(/\.html$/, '').replace(/(.)\/$/, '$1') || '/'
 }
 
+/** The answers that are a file as it lies there: while one goes out, the server waits for nobody but the client. */
+export const fileAnswers = new WeakSet<Response>()
+
 const CACHE_DEFAULT: ReadonlySet<string> = new Set(['cache-control'])
 
 /** The headers a prerendered endpoint's answer had. */
@@ -236,5 +239,7 @@ function respond(
   headers.set('content-length', String(end - start + 1))
   if (range) headers.set('content-range', `bytes ${start}-${end}/${info.size}`)
   const body = request.method === 'HEAD' ? null : files.body(path, start, end)
-  return new Response(body, { status: range ? 206 : 200, headers })
+  const response = new Response(body, { status: range ? 206 : 200, headers })
+  fileAnswers.add(response)
+  return response
 }

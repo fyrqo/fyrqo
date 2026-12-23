@@ -289,9 +289,14 @@ A client that keeps the server waiting too long loses its connection:
 - **In the middle of a request** it has `headersTimeout` (30 seconds) and `requestTimeout` (60 seconds). Raise the
   second one for long uploads over slow lines. On Node and in Rust it counts from the start of the request, so read a
   large body before you do other slow work.
-- **While your code works or a stream is open** nothing is closed, however long it takes.
+- **In the middle of an answer** it has `requestTimeout` as well: a client that takes nothing for that long loses its
+  connection. A slow client keeps it.
+- **While your code works or a stream has nothing to send** nothing is closed, however long it takes.
 
 The [config reference](/docs/config) says how Bun and Deno count each limit.
+
+nginx keeps up to 1 GB of an answer for a slow visitor. Then it reads nothing until the visitor has taken that. If your
+app sends larger files through nginx, set `proxy_max_temp_file_size 0;` there.
 
 A proxy or load balancer in front keeps its connections open too. Set `keepAliveTimeout` higher than its time, for
 example to 75 seconds when it keeps them for 60. Otherwise it may send a request just when the server closes the

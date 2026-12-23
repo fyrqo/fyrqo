@@ -236,7 +236,7 @@ export const serverSpec: Spec = {
           d.HEADERS_TIMEOUT,
         ),
         requestTimeout: num(
-          'Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Deno has limits of its own.',
+          'Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Also the longest time a client may take nothing of an answer. On Bun, from 1.5 on, that is for static files only, and up to three times as long. Deno has limits of its own.',
           d.REQUEST_TIMEOUT,
         ),
         keepAliveTimeout: num(
