@@ -2,7 +2,7 @@
  * What the build and the adapters read of an app's jobs (RFC 0023): the built server's job modules, their options
  * resolved with each zone's offsets (`jobs.json`), and the crons that call Fyrqo's tick on hosts with a scheduler.
  */
-import { JOBS_ZONE_YEARS } from '#config/defaults'
+import { JOBS_ZONE_YEARS } from '#config/defaults-jobs'
 import type { JobSpec, JobsManifest } from '#spec'
 import { parseCron } from './cron.ts'
 import { isJob, type Job, resolveJob } from './job.ts'

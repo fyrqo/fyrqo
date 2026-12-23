@@ -8,7 +8,6 @@ import {
   TRAILING_SLASH,
 } from '#config/defaults'
 import { wantsNonce } from '#config/headers'
-import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import { BROKEN_ANSWER, logError } from '#config/log'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
@@ -45,6 +44,7 @@ import { answerElsewhere } from './elsewhere.ts'
 import { etagCode } from './etag.ts'
 import { type I18nRuntime, pageFile, requestLocale } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
+import { askedOf, inRequest } from './in-request.ts'
 import { appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
@@ -75,7 +75,6 @@ import {
   redirect,
   refusal,
   varyOn,
-  withCookie,
   withHeaderRules,
   withHeaders,
 } from './responses.ts'
@@ -95,9 +94,8 @@ import {
 } from './route-handler.ts'
 import { type Found, routeFinder } from './routing.ts'
 import { jsonInput, limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
-import { requestScope, runInRequest } from './runtime.ts'
 import { securityCode } from './security.ts'
-import { type LoadedSession, noSession, sessionsCode } from './session.ts'
+import { noSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
 import { joinWorkers } from './workers.ts'
@@ -266,8 +264,6 @@ export function createAppHandler(app: App): Handler {
     withCodecs,
     () => bindings,
   )
-  /** The requests by their scopes: an error that reaches the server in place of the app finds its own. */
-  const asked = new WeakMap<object, { ctx: HookContext; status: number }>()
   const hook = app.hooks?.handle
   async function handle(
     request: Request,
@@ -374,53 +370,13 @@ export function createAppHandler(app: App): Handler {
               }
             }
           : (): Promise<Response> => run(base)
-    const at = { ctx: base, status: 200 }
+    const at = { app, ctx: base, status: 200 }
     const response = await inRequest(at, platform, loaded, waitFor, answer, failed)
     at.status = response.status
     // One that is whole already can't break, and a page tells of its own regions.
     if (!bodies.has(response))
       watchBody(platform, response, (e) => report(e, base, 'stream', at.status, BROKEN_ANSWER))
     return response
-  }
-
-  /**
-   * Runs a request's answer in its scope: one instance of each store for its hooks, guards, loaders, actions,
-   * endpoints and renders (made here, so a render's copy of the scope shares it), the session's part only when there
-   * is one. Waits for the deferred work past `app.deferMaxTasks`, then writes the session. When that fails, the answer
-   * is an error's, with none of the headers of the first: they may say that somebody signed in.
-   */
-  async function inRequest(
-    at: { ctx: HookContext; status: number },
-    platform: unknown,
-    loaded: LoadedSession | undefined,
-    waitFor: readonly Promise<unknown>[],
-    answer: () => Promise<Response>,
-    failed: (e: unknown, sent: Headers) => Promise<Response>,
-  ): Promise<Response> {
-    const data = new Map<unknown, unknown>()
-    data.set(URL_KEY, at.ctx.url)
-    data.set(STORES_KEY, new Map())
-    data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(platform, task))
-    const ends = loaded ? new Set<() => void>() : undefined
-    if (loaded) {
-      // The loaded session, not the session: a `session` store reads it, so that a request without one makes none.
-      data.set(SESSION_KEY, loaded)
-      data.set(END_KEY, ends)
-    }
-    const scope = { data }
-    asked.set(scope, at)
-    const response = await runInRequest(scope, answer)
-    if (waitFor.length > 0) await Promise.allSettled(waitFor)
-    if (!loaded || !ends) return response
-    try {
-      // Before the session is written: `session`-scoped stores save into it.
-      for (const end of ends) end()
-      const committing = loaded.commit()
-      const cookie = committing instanceof Promise ? await committing : committing
-      return cookie ? withCookie(response, cookie) : response
-    } catch (e) {
-      return runInRequest(scope, () => failed(e, new Headers()))
-    }
   }
 
   /** Redirects to the page in this locale, and `Vary` for pages whose locale was detected. */
@@ -772,8 +728,7 @@ export function createAppHandler(app: App): Handler {
   if (init) respond.init = (env) => init.run(env)
   if (app.workers) respond.workers = app.workers
   respond.failed = (error, where, what) => {
-    const scope = requestScope()
-    const at = scope && asked.get(scope)
+    const at = askedOf(app)
     if (at) report(error, at.ctx, where, at.status, what)
     return at !== undefined
   }

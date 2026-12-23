@@ -3,7 +3,8 @@
  * calls a host's cron and Cloudflare's queue consumer make, the cron path, and the list `fyrqo jobs` prints.
  */
 
-import { JOBS_CRON_PATH, JOBS_CRON_SECRET_ENV, JOBS_QUEUE_BINDING } from '#config/defaults'
+import { JOBS_QUEUE_BINDING } from '#config/defaults'
+import { JOBS_CRON_PATH, JOBS_CRON_SECRET_ENV } from '#config/defaults-jobs'
 import { sameSecret } from '#config/text'
 import { deferredDb, deferredKv } from '#data'
 import type { JobSpec } from '#spec'

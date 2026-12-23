@@ -2,7 +2,8 @@
  * The job queue interface every driver implements (RFC 0023: Fyrqo ships interfaces and the built-in memory and
  * database drivers; a queue product's driver is its own project's), and the memory driver.
  */
-import { JOBS_MAX_FAILED, JOBS_MAX_QUEUED, JOBS_QUEUE_TIMEOUT } from '#config/defaults'
+import { JOBS_MAX_FAILED, JOBS_MAX_QUEUED } from '#config/defaults'
+import { JOBS_QUEUE_TIMEOUT } from '#config/defaults-jobs'
 import type { JobRecord } from '#spec'
 
 export type { JobRecord } from '#spec'

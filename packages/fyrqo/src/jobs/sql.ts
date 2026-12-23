@@ -4,7 +4,7 @@
  * `?` placeholders, and nothing past what SQLite, D1 and Postgres all take (`ON CONFLICT DO NOTHING`, `RETURNING`,
  * `BIGINT`).
  */
-import { JOBS_LOCK_TABLE, JOBS_TABLE } from '#config/defaults'
+import { JOBS_LOCK_TABLE, JOBS_TABLE } from '#config/defaults-jobs'
 
 const T = JOBS_TABLE
 const L = JOBS_LOCK_TABLE

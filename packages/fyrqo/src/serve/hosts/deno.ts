@@ -218,6 +218,23 @@ function forDeno(request: Request, response: Response): Response {
   return new Response(null, response)
 }
 
+/** A thread stops when the main one asks, and (`failures`) when an error that nobody caught leaves it half done. */
+function stopWithMain(
+  server: ReturnType<typeof serverWith>,
+  stop: () => Promise<void>,
+  failures: boolean,
+): void {
+  const end = async (said: string): Promise<void> => {
+    await stop()
+    scope('postMessage', said)
+    scope('close')
+  }
+  globalThis.addEventListener('message', (e) => {
+    if (e instanceof MessageEvent && e.data === STOP) void end(STOPPED)
+  })
+  if (failures) hearFailures({ server, end: () => end(FAILED) })
+}
+
 /** An event stream that `cut` ends: once `shutdown()` was called, Deno itself ends no answer any more. */
 function endedBy(response: Response, cut: AbortSignal): Response {
   if (!response.body) return response
@@ -399,17 +416,6 @@ export async function serveDeno(
       ? threads(count, deno.mainModule, shutdownTimeout(opts), restartDelay(opts), relay)
       : null
   if (inThread === undefined) removeSignals = onSignals(opts, running.stop, { server })
-  else {
-    const end = async (said: string): Promise<void> => {
-      await running.stop()
-      scope('postMessage', said)
-      scope('close')
-    }
-    // A thread stops when the main one asks, and when an error that nobody caught leaves it half done.
-    globalThis.addEventListener('message', (e) => {
-      if (e instanceof MessageEvent && e.data === STOP) void end(STOPPED)
-    })
-    if (opts.shutdown?.signals !== false) hearFailures({ server, end: () => end(FAILED) })
-  }
+  else stopWithMain(server, running.stop, opts.shutdown?.signals !== false)
   return running
 }

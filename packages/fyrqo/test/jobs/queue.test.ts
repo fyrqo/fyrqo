@@ -4,7 +4,7 @@ import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { JOBS_QUEUE_TIMEOUT } from '#config/defaults'
+import { JOBS_QUEUE_TIMEOUT } from '#config/defaults-jobs'
 import { type Database, memoryKv, sqlite } from '#data'
 import {
   createJobs,

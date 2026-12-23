@@ -6,12 +6,11 @@
 import {
   JOBS_DRIVER,
   JOBS_FAILED_LIST,
-  JOBS_LEASE_MARGIN,
   JOBS_MAX_FAILED,
   JOBS_MAX_PAYLOAD_BYTES,
   JOBS_MAX_QUEUED,
-  JOBS_NOTE_PAUSE,
 } from '#config/defaults'
+import { JOBS_LEASE_MARGIN, JOBS_NOTE_PAUSE } from '#config/defaults-jobs'
 import { duration } from '#config/duration'
 import { logLine } from '#config/log'
 import { startTimer } from '#config/timer'
@@ -202,17 +201,8 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     const job = newRecord(name, value, options, requestId)
     const id = await queue.push(job)
     if (id === job.id) {
-      log(
-        {
-          event: 'queued',
-          name,
-          id,
-          attempt: 0,
-          runAt: job.runAt,
-          ...(requestId ? { requestId } : {}),
-        },
-        platform,
-      )
+      const queued: JobEvent = { event: 'queued', name, id, attempt: 0, runAt: job.runAt }
+      log(requestId ? { ...queued, requestId } : queued, platform)
       wake?.(platform, job)
     }
     return id

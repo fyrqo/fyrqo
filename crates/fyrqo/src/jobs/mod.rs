@@ -8,6 +8,7 @@ pub mod cron;
 pub mod database;
 pub mod queue;
 mod runner;
+mod schedule;
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::AssertUnwindSafe;
@@ -25,6 +26,7 @@ use crate::{BoxFuture, Ctx, MaybeSend, MaybeSync, Platform, Result, Value};
 pub use database::DatabaseQueue;
 pub use queue::{JobQueue, MemoryQueue, scoped_key};
 pub use runner::{Runner, runner};
+use schedule::Schedule;
 
 #[cfg(not(target_arch = "wasm32"))]
 /// A job's `run`: `(ctx, payload)`.
@@ -131,41 +133,6 @@ pub fn backoff_delay(spec: &JobSpec, failures: u64) -> u64 {
     grown.min(spec.max_delay)
 }
 
-/// A scheduled job: its expression and its zone's offsets.
-struct Schedule {
-    name: String,
-    cron: cron::Cron,
-    zone: Option<Vec<Vec<f64>>>,
-}
-
-impl Schedule {
-    fn next(&self, after: i64) -> Option<i64> {
-        match &self.zone {
-            Some(table) => cron::next_run(&self.cron, after, &cron::offset_in(table)),
-            None => cron::next_run(&self.cron, after, &cron::utc),
-        }
-    }
-
-    /// The latest tick up to `at`, if there was one in the last year.
-    fn last(&self, at: i64) -> Option<i64> {
-        const HOUR: i64 = 3_600_000;
-        // Near ones first: a schedule for each minute has half a million in a year.
-        [1, 24, 32 * 24, 366 * 24].into_iter().find_map(|hours| {
-            let due = self.next(at - hours * HOUR).filter(|due| *due <= at)?;
-            Some(self.latest(due, at))
-        })
-    }
-
-    /// The latest tick from `due` on that is not past `at`: ticks missed while the process was away run once.
-    fn latest(&self, due: i64, at: i64) -> i64 {
-        let mut last = due;
-        while let Some(k) = self.next(last).filter(|k| *k <= at) {
-            last = k;
-        }
-        last
-    }
-}
-
 /// How many jobs of an unknown name are taken at once.
 const UNKNOWN_BATCH: usize = 100;
 
@@ -174,17 +141,6 @@ fn tell_unknown(name: &str, jobs: u64) {
         "[fyrqo] jobs: {jobs} due under the name \"{name}\", which this build does not have: they wait for one that does, and become dead letters {} days after their time",
         d::JOBS_UNKNOWN_KEPT / 86_400_000
     );
-}
-
-/// What the runner knows of a tick.
-#[derive(Clone, Copy, Default)]
-struct TickNotes {
-    /// Tells the locks of this runner from those of other instances (ms added to their time).
-    mark: u16,
-    /// The queue has failed at this schedule. A lock may be left of it, taken for a job that is not there.
-    again: bool,
-    /// It was due before the runner started.
-    missed: bool,
 }
 
 /// The stores a job's context gets.
@@ -673,86 +629,6 @@ impl Jobs {
         println!("{}", Value::object([("job", Value::object(fields))]).to_json().unwrap_or_default());
     }
 
-    /// Queues the run of a schedule for its `tick` (ms), unless another instance did. One is left out while the last one
-    /// waits or runs, unless the job says `overlap`. True when this call queued it.
-    #[allow(clippy::cast_precision_loss)]
-    async fn enqueue_tick(
-        &self,
-        platform: &Arc<dyn Platform>,
-        schedule: &Schedule,
-        tick: i64,
-        now: f64,
-        notes: TickNotes,
-    ) -> Result<bool> {
-        let name = &schedule.name;
-        let overlap = self.specs.get(name).and_then(|spec| spec.overlap).unwrap_or(d::JOB_OVERLAP);
-        let next = schedule.next(tick).unwrap_or(tick);
-        let until = next as f64 + d::JOBS_LOCK_TTL as f64 + f64::from(notes.mark);
-        let key = format!("{name}@{tick}");
-        if notes.again {
-            in_time(platform, self.queue.unlock(&key, until)).await?;
-        }
-        if !self.lock(platform, &key, now, until).await? {
-            return Ok(false);
-        }
-        if notes.missed {
-            // The first one to look for a schedule gets this lock: it is new, or has changed, and has missed nothing.
-            let spec = self.specs.get(name);
-            let expression = spec.and_then(|spec| spec.schedule.as_deref()).unwrap_or_default();
-            let zone = spec.and_then(|spec| spec.timezone.as_deref()).unwrap_or("UTC");
-            let seen = format!("{name}@{expression} {zone}");
-            if self.lock(platform, &seen, now, now + d::JOBS_SCHEDULE_TTL as f64).await? {
-                return Ok(false);
-            }
-        }
-        let job = JobRecord {
-            id: crate::app::uuid(),
-            name: name.clone(),
-            run_at: tick as f64,
-            created_at: now,
-            // On Cloudflare Queues a key lasts a day when its message is lost, and that would be a day without a run.
-            key: (!overlap && self.driver != "cloudflare-queues").then(|| d::JOBS_SCHEDULE_KEY.to_string()),
-            ..JobRecord::default()
-        };
-        let id = match in_time(platform, self.queue.push(job.clone())).await {
-            Ok(id) => id,
-            Err(e) => {
-                in_time(platform, self.queue.unlock(&key, until)).await?;
-                return Err(e);
-            }
-        };
-        if id != job.id {
-            self.log("skipped", &JobRecord { id, ..job }, None, None);
-            return Ok(false);
-        }
-        if notes.missed {
-            let time = crate::js::iso_string(tick as f64);
-            eprintln!("[fyrqo] job {name}: no server ran it at {time}, so it runs now");
-        }
-        self.log("queued", &job, None, None);
-        Ok(true)
-    }
-
-    /// A host's cron fired at `time` (ms): queues the schedules that are due. Returns how many. Where all instances
-    /// share the queue's locks, this makes up the latest run missed in the last hour. Otherwise only the minute of the
-    /// call counts: nothing here can tell a missed run from one that another instance made. A queue that fails for one
-    /// schedule does not keep the others from their run: what failed is the answer after them.
-    #[allow(clippy::cast_possible_truncation)]
-    pub async fn tick(&self, platform: &Arc<dyn Platform>, time: f64) -> Result<usize> {
-        let minute = (time as i64).div_euclid(60_000) * 60_000;
-        let lookback = if self.queue.is_shared() { i64::try_from(d::JOBS_CRON_CATCHUP).unwrap_or(1) } else { 1 };
-        let mut queued = 0;
-        let mut failed = Vec::new();
-        for s in &self.schedules {
-            let Some(due) = s.next(minute - lookback * 60_000).filter(|due| *due <= minute) else { continue };
-            match self.enqueue_tick(platform, s, s.latest(due, minute), time, TickNotes::default()).await {
-                Ok(new) => queued += usize::from(new),
-                Err(e) => runner::note(&mut failed, &e),
-            }
-        }
-        if failed.is_empty() { Ok(queued) } else { Err(crate::other(failed.join("\n"))) }
-    }
-
     /// Runs every due job, each job's `concurrency` at a time, until none is left (passes are bounded): where no
     /// runner lives, after a send and a host's cron. Returns the runs it made, in the order they were claimed.
     pub async fn drain(self: &Arc<Self>, platform: &Arc<dyn Platform>) -> Vec<RunResult> {
@@ -807,24 +683,6 @@ impl Jobs {
         by_name.into_iter().flat_map(|(_, waiting)| waiting.into_inner().unwrap_or_default()).collect()
     }
 
-    /// What a runner would have done between `since` and `now`, done at once (`runJobs()` of `fyrqo/test`): each
-    /// schedule with a tick in that time queues its latest one (missed ticks run once, as the runner makes them up),
-    /// then every due job runs, as [`Jobs::drain`] runs them.
-    #[allow(clippy::cast_possible_truncation)]
-    pub async fn run_due(
-        self: &Arc<Self>,
-        platform: &Arc<dyn Platform>,
-        since: i64,
-        now: f64,
-    ) -> Result<Vec<RunResult>> {
-        let at = now as i64;
-        for s in &self.schedules {
-            let Some(due) = s.next(since).filter(|k| *k <= at) else { continue };
-            self.enqueue_tick(platform, s, s.latest(due, at), now, TickNotes::default()).await?;
-        }
-        Ok(self.drain(platform).await)
-    }
-
     /// Looks for due jobs under names that this build does not have: renamed, or removed, since they were sent. They
     /// wait, as another build may still run them (a deployment that goes on, or is taken back), but not for good: the
     /// second part of the answer are those that have waited for long enough.
@@ -855,20 +713,6 @@ impl Jobs {
                 futures_util::future::join_all(overdue.into_iter().map(|job| self.run(job, platform))).await;
             }
             Err(e) => eprintln!("[fyrqo] jobs: the queue failed: {e}"),
-        }
-    }
-
-    /// A host's cron: the ticks, then (where the queue is this runtime's) the runs.
-    #[allow(clippy::cast_possible_truncation)]
-    pub async fn scheduled(self: &Arc<Self>, time: f64, platform: &Arc<dyn Platform>) {
-        if let Err(e) = self.tick(platform, time).await {
-            eprintln!("[fyrqo] jobs: the schedule's tick failed: {e}");
-        }
-        if self.driver != "cloudflare-queues" {
-            self.drain(platform).await;
-            if (time as i64).div_euclid(60_000).rem_euclid(60) == 0 {
-                self.sort_out(platform).await;
-            }
         }
     }
 }

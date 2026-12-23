@@ -23,6 +23,8 @@ use tokio_util::task::TaskTracker;
 
 mod init;
 mod internal;
+mod telemetry;
+pub use telemetry::{Telemetry, telemetry_of};
 
 /// What the listener knows of a request's connection.
 #[derive(Clone, Debug, Default)]
@@ -255,58 +257,21 @@ impl Drop for Unsent {
     }
 }
 
-/// `telemetry` as the server runs it.
-pub struct Telemetry {
-    pub exporter: Arc<crate::otlp::Exporter>,
-    pub sample: f64,
-    pub interval: std::time::Duration,
-    pub stop_timeout: std::time::Duration,
-    pub since: u128,
-}
-
 /// A variable from the server's `env` bindings or the process, when set and not empty.
 fn setting(options: &ServeOptions, name: &str) -> Option<String> {
     options.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|v| !v.is_empty())
 }
 
-/// `telemetry` from the options and the OpenTelemetry environment variables; `Err` when it can't run.
-pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String> {
-    if !cfg!(feature = "telemetry") {
-        return Ok(None);
-    }
-    let Some(o) = feature(options.telemetry.as_ref()) else { return Ok(None) };
-    let text = |k: &str| o.get(k).and_then(|v| v.as_str()).map(str::to_string);
-    let endpoint = setting(options, d::OTEL_ENDPOINT_ENV)
-        .or_else(|| text("endpoint"))
-        .unwrap_or_else(|| d::OTLP_ENDPOINT.to_string());
-    let given = crate::otlp::otel_headers(setting(options, d::OTEL_RESOURCE_ATTRIBUTES_ENV).as_deref());
-    let service = setting(options, d::OTEL_SERVICE_NAME_ENV)
-        .or_else(|| given.iter().rfind(|(key, name)| key == "service.name" && !name.is_empty()).map(|(_, n)| n.clone()))
-        .or_else(|| text("serviceName"))
-        .unwrap_or_else(|| d::TELEMETRY_SERVICE_NAME.to_string());
-    let mut headers: Vec<(String, String)> = o
-        .get("headers")
-        .and_then(|v| v.as_object())
-        .map(|h| h.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
-        .unwrap_or_default();
-    headers.extend(crate::otlp::otel_headers(setting(options, d::OTEL_HEADERS_ENV).as_deref()));
-    let count = |k: &str, default: u64| o.get(k).and_then(serde_json::Value::as_u64).unwrap_or(default);
-    Ok(Some(Telemetry {
-        exporter: Arc::new(
-            crate::otlp::Exporter::new(
-                &endpoint,
-                service.clone(),
-                headers,
-                count("batch", d::OTLP_BATCH),
-                count("queue", d::OTLP_QUEUE),
-            )?
-            .named(&service, &given),
-        ),
-        sample: o.get("sample").and_then(serde_json::Value::as_f64).unwrap_or(d::TELEMETRY_SAMPLE as f64),
-        interval: std::time::Duration::from_millis(count("interval", d::OTLP_INTERVAL)),
-        stop_timeout: std::time::Duration::from_millis(count("stopTimeout", d::OTLP_STOP_TIMEOUT)),
-        since: crate::otlp::now_nanos(),
-    }))
+/// Writes the line of each request to stdout: as text, or as JSON.
+fn log_writer(text: bool) -> LogWriter {
+    Arc::new(move |e: &LogEntry| {
+        if text {
+            let id = e.id.as_ref().map(|id| format!(" {id}")).unwrap_or_default();
+            println!("{} {} {} {}ms{id}", e.method, e.path, e.status, e.ms);
+        } else {
+            println!("{}", serde_json::to_string(e).unwrap_or_default());
+        }
+    })
 }
 
 fn too_large(limit: u64) -> Response {
@@ -374,25 +339,9 @@ impl Server {
         {
             redact.extend(extra.iter().filter_map(|v| v.as_str()).map(str::to_lowercase));
         }
-        let mut json_log = false;
-        let logs: Option<LogWriter> = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs"))).map(|o| {
-            let text = o.get("format").and_then(|v| v.as_str()) == Some("text");
-            json_log = !text;
-            Arc::new(move |e: &LogEntry| {
-                if text {
-                    println!(
-                        "{} {} {} {}ms{}",
-                        e.method,
-                        e.path,
-                        e.status,
-                        e.ms,
-                        e.id.as_ref().map(|i| format!(" {i}")).unwrap_or_default()
-                    );
-                } else {
-                    println!("{}", serde_json::to_string(e).unwrap_or_default());
-                }
-            }) as LogWriter
-        });
+        let as_text = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
+            .map(|o| o.get("format").and_then(|v| v.as_str()) == Some("text"));
+        let logs = as_text.map(log_writer);
         #[cfg(not(feature = "compression"))]
         if options.compression().is_some() {
             eprintln!(
@@ -429,7 +378,7 @@ impl Server {
             life_done: tokio::sync::Notify::new(),
             outbound: Arc::new(crate::outbound::Client::new(options.fetch.as_ref())),
             logs,
-            json_log,
+            json_log: as_text == Some(false),
             slow_log: crate::observe::stderr_writer(),
             redact,
             options,
@@ -523,29 +472,6 @@ impl Server {
     /// Ends the connections to the app's channels, each with its `leave`.
     pub(crate) async fn close_channels(&self) {
         self.app.close_channels().await;
-    }
-
-    /// Sends the queued spans and the metrics to the collector (`telemetry`); nothing without it.
-    pub async fn flush_telemetry(&self) {
-        if let Some(t) = &self.telemetry {
-            t.exporter.flush(self.counts(t)).await;
-        }
-    }
-
-    /// The last send, once `onStop` has run: at most `telemetry.stopTimeout`, and no more than is `left` for the stop.
-    pub async fn stop_telemetry(&self, left: std::time::Duration) {
-        if let Some(t) = &self.telemetry {
-            t.exporter.stop(left.min(t.stop_timeout), self.counts(t)).await;
-        }
-    }
-
-    fn counts(&self, t: &Telemetry) -> Option<crate::otlp::Counts> {
-        self.metrics.as_ref().map(|m| (m.snapshot(), self.inflight(), t.since))
-    }
-
-    /// How often `flush_telemetry` runs, when `telemetry` is on.
-    pub fn telemetry_interval(&self) -> Option<std::time::Duration> {
-        self.telemetry.as_ref().map(|t| t.interval)
     }
 
     /// Handles one request. `remote`: the socket peer address.
@@ -664,16 +590,21 @@ impl Server {
                 span_id: trace.as_ref().map(|t| t.span_id.clone()),
             });
         }
-        if matches!(response.body(), Body::Stream(_)) && !is_event_stream(&response) {
-            let unsent = Unsent::new(&self.sending);
-            response = response.map(|body| match body {
-                Body::Stream(chunks) => Body::stream(chunks.inspect(move |_| {
-                    let _ = &unsent;
-                })),
-                body => body,
-            });
+        self.until_sent(response)
+    }
+
+    /// Counts an answer in pieces until the last one is out: a stop waits for it. An event stream may have no end.
+    fn until_sent(&self, response: Response) -> Response {
+        if !matches!(response.body(), Body::Stream(_)) || is_event_stream(&response) {
+            return response;
         }
-        response
+        let unsent = Unsent::new(&self.sending);
+        response.map(|body| match body {
+            Body::Stream(chunks) => Body::stream(chunks.inspect(move |_| {
+                let _ = &unsent;
+            })),
+            body => body,
+        })
     }
 
     /// A request's path and query as the logs write it: the query's secrets redacted.

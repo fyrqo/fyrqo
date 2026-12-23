@@ -3,12 +3,8 @@
  * (the generated `queue` handler) runs them. Cloudflare keeps the retries' delays; the dead letters and the schedule
  * locks are kept in `store` (the `database` driver on `ctx.db` when `data.db` is set, else this isolate's memory).
  */
-import {
-  JOBS_KEY_PREFIX,
-  JOBS_LEASE_MARGIN,
-  JOBS_LOCK_TTL,
-  JOBS_MAX_FAILED,
-} from '#config/defaults'
+import { JOBS_MAX_FAILED } from '#config/defaults'
+import { JOBS_KEY_PREFIX, JOBS_LEASE_MARGIN, JOBS_LOCK_TTL } from '#config/defaults-jobs'
 import type { KvStore } from '#data'
 import type { JobRecord } from '#spec'
 import { isShared, type JobQueue, markLocal, scopedKey } from './queue.ts'

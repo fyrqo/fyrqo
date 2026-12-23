@@ -648,8 +648,6 @@ export const SQLITE_BUSY_TIMEOUT = 5000
 export const SQLITE_BUSY_PAUSE = 25
 /** Write interval for bounded expiry collection in SQLite KV. */
 export const SQLITE_KV_SWEEP_WRITES = 64
-/** How far back (minutes) a call of the host's scheduler looks for a missed run, where all instances share the locks. */
-export const JOBS_CRON_CATCHUP = 60
 
 // Realtime channels (`src/channels/<name>.ts`, served at `/_fyrqo/ch/<name>`)
 export const CHANNEL_PREFIX = '/_fyrqo/ch/'
@@ -784,50 +782,9 @@ export const JOBS_MAX_FAILED = 1000
 export const JOBS_MAX_PAYLOAD_BYTES = 65_536
 /** Dead letters `ctx.jobs.failed()` lists when asked for no number. */
 export const JOBS_FAILED_LIST = 100
-/** Milliseconds a claimed job is held past its `timeout`: a worker that died lets it go after that. */
-export const JOBS_LEASE_MARGIN = 30_000
-/**
- * Milliseconds the queue has to answer a question. Less than the lease's margin: a claimed job must start while its
- * lease still covers its `timeout`.
- */
-export const JOBS_QUEUE_TIMEOUT = 10_000
-/** Milliseconds the runner waits for one answer of the queue before it asks the next question beside it. */
-export const JOBS_QUEUE_PATIENCE = 100
-/**
- * Milliseconds before the queue is asked again to note what a run did, when it failed: four times as long each time,
- * while the job is held.
- */
-export const JOBS_NOTE_PAUSE = 100
-/** Milliseconds between two looks for queued jobs that the build does not have (renamed or removed since). */
-export const JOBS_UNKNOWN_EVERY = 3_600_000
-/**
- * Milliseconds after its time that a job of an unknown name becomes a dead letter (a week): long enough for a
- * deployment that is taken back, and nobody has to find the row by hand.
- */
-export const JOBS_UNKNOWN_KEPT = 604_800_000
-/** The `key` of a schedule's run: one waits or runs at a time, unless the job says `overlap`. */
-export const JOBS_SCHEDULE_KEY = '@schedule'
-/** The `database` driver's tables: the jobs (queued, running and dead letters) and the schedule locks. */
-export const JOBS_TABLE = 'fyrqo_jobs'
-export const JOBS_LOCK_TABLE = 'fyrqo_job_locks'
-/**
- * Milliseconds a schedule's lock on one tick is kept after the next tick: until then it says that this one was run, to
- * a slow instance and to a server that starts.
- */
-export const JOBS_LOCK_TTL = 86_400_000
-/** Milliseconds the queue remembers that it has seen a schedule (ten years): only one it knows can have missed a run. */
-export const JOBS_SCHEDULE_TTL = 315_360_000_000
 /** `jobs.binding`: the Workers binding of the Cloudflare Queues producer the `cloudflare-queues` driver sends to. */
 export const JOBS_QUEUE_BINDING = 'FYRQO_JOBS_QUEUE'
-/** `ctx.kv` keys that remember a `key`'s job on Cloudflare Queues (it has no lookup of its own). */
-export const JOBS_KEY_PREFIX = 'fyrqo:job-key:'
 /** Where jobs run in a built server (`--jobs`, `server.jobs`): `on` (with HTTP), `off` (HTTP only), `only` (no HTTP). */
 export const JOBS_MODE = 'on' as const
 /** Overrides `server.jobs` where the server runs, as `--jobs` does. */
 export const ENV_JOBS = 'FYRQO_JOBS'
-/** The path serverless hosts' crons (Vercel) call to run a schedule; the request must carry `CRON_SECRET`. */
-export const JOBS_CRON_PATH = '/_fyrqo/jobs/cron'
-/** The variable holding the secret a host's cron call carries as a bearer token (Vercel sets it). */
-export const JOBS_CRON_SECRET_ENV = 'CRON_SECRET'
-/** Years of a time zone's offsets the build writes for the Rust runtime (it has no time zone database). */
-export const JOBS_ZONE_YEARS = 30

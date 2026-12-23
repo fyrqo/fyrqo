@@ -12,7 +12,8 @@ use futures_util::future::select;
 use futures_util::stream::FuturesUnordered;
 use futures_util::{FutureExt, StreamExt};
 
-use super::{Jobs, QUEUE_ONLY, RUNNER, TickNotes, in_time};
+use super::schedule::TickNotes;
+use super::{Jobs, QUEUE_ONLY, RUNNER, in_time};
 use crate::defaults as d;
 use crate::spec::JobRecord;
 use crate::{BoxFuture, Platform, Result};

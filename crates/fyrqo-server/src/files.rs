@@ -176,6 +176,15 @@ pub async fn serve_static(
     serve_file(method, path, search, headers, (options, None), &page).await
 }
 
+/// `server.static.index`: the file that answers for its folder, unless that is off.
+fn index_file(options: &StaticOptions) -> Option<String> {
+    match &options.index {
+        Some(fyrqo::spec::Toggle::Off) => None,
+        Some(fyrqo::spec::Toggle::On(name)) => Some(name.clone()),
+        None => Some(d::INDEX_FILE.to_string()),
+    }
+}
+
 /// [`serve_static`], where `page` is what the app knows of the prerendered page at an address (`Fetch::page`), with the
 /// names of the folder: without them, the disk is asked for each.
 pub(crate) async fn serve_file(
@@ -209,11 +218,7 @@ pub(crate) async fn serve_file(
     if !options.dotfiles.unwrap_or(d::STATIC_DOTFILES) && hidden(&pathname) {
         return None;
     }
-    let index = match &options.index {
-        Some(fyrqo::spec::Toggle::Off) => None,
-        Some(fyrqo::spec::Toggle::On(s)) => Some(s.clone()),
-        None => Some(d::INDEX_FILE.to_string()),
-    };
+    let index = index_file(options);
     // A name with an ending is a file's: the disk says whether it is there now.
     let ending = !extension(&pathname).is_empty();
     let held = held.filter(|_| !ending);
