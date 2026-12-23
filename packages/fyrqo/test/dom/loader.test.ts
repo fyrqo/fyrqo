@@ -137,44 +137,40 @@ test('islands hydrate; a client-only page renders', async () => {
 
 const mounts = (el: Element): number => mounted.filter((m) => m.el === el).length
 
-for (const how of ['scheduler.yield()', 'a timer'])
-  test(`islands that load together each start in a task of their own: ${how}`, async () => {
-    const started: string[] = []
-    const waiting: (() => void)[] = []
-    const real = globalThis.setTimeout
-    Reflect.set(globalThis, '__busy', (name: string) => started.push(name))
-    if (how === 'a timer')
-      Reflect.set(globalThis, 'setTimeout', (run: () => void, ms?: number) =>
-        ms === undefined ? waiting.push(run) : real(run, ms),
-      )
-    else
-      Reflect.set(window, 'scheduler', {
-        yield: () => new Promise<void>((done) => waiting.push(done)),
+test('islands that load together each start in a task of their own', async () => {
+  const started: string[] = []
+  const waiting: (() => void)[] = []
+  const real = globalThis.setTimeout
+  Reflect.set(globalThis, '__busy', (name: string) => started.push(name))
+  Reflect.set(globalThis, 'setTimeout', (run: () => void, ms?: number) =>
+    ms === undefined ? waiting.push(run) : real(run, ms),
+  )
+  // After an idle callback on a busy page its turn does not come: it is no more urgent than what asked for it.
+  Reflect.set(window, 'scheduler', { yield: () => new Promise<void>(() => {}) })
+  const host = document.createElement('div')
+  document.body.append(host)
+  try {
+    host.innerHTML = ['one', 'two']
+      .map((name) => {
+        const props = `{&quot;name&quot;:&quot;${name}&quot;}`
+        return `<fyrqo-island data-c="${chunk}" data-e="Busy" data-s="load" data-p="${props}"></fyrqo-island>`
       })
-    const host = document.createElement('div')
-    document.body.append(host)
-    try {
-      host.innerHTML = ['one', 'two']
-        .map((name) => {
-          const props = `{&quot;name&quot;:&quot;${name}&quot;}`
-          return `<fyrqo-island data-c="${chunk}" data-e="Busy" data-s="load" data-p="${props}"></fyrqo-island>`
-        })
-        .join('')
-      await settle()
-      expect([started, waiting.length]).toEqual([[], 2])
-      waiting.shift()?.()
-      await settle()
-      expect(started).toEqual(['one'])
-      waiting.shift()?.()
-      await settle()
-      expect(started).toEqual(['one', 'two'])
-    } finally {
-      globalThis.setTimeout = real
-      Reflect.deleteProperty(window, 'scheduler')
-      Reflect.deleteProperty(globalThis, '__busy')
-      host.remove()
-    }
-  })
+      .join('')
+    await settle()
+    expect([started, waiting.length]).toEqual([[], 2])
+    waiting.shift()?.()
+    await settle()
+    expect(started).toEqual(['one'])
+    waiting.shift()?.()
+    await settle()
+    expect(started).toEqual(['one', 'two'])
+  } finally {
+    globalThis.setTimeout = real
+    Reflect.deleteProperty(window, 'scheduler')
+    Reflect.deleteProperty(globalThis, '__busy')
+    host.remove()
+  }
+})
 
 test('an island removed while its module loads never mounts off the page', async () => {
   const { island } = connect(' data-s="load">')
