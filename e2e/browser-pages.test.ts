@@ -23,7 +23,7 @@ const app = {
   export default {
     navigation: { mode: 'client', viewTransition: false, showAfter: 50 },
     elements: Object.fromEntries(
-      ['x-note', 'x-field', 'x-dialog'].map((tag) => [tag, { load: './src/elements.ts', when: 'load' }]),
+      ['x-note', 'x-field', 'x-dialog', 'x-panel'].map((tag) => [tag, { load: './src/elements.ts', when: 'load' }]),
     ),
     plugins: [sessions()],
   }`,
@@ -54,6 +54,14 @@ const app = {
     show() { this.shadowRoot.querySelector('dialog').showModal() }
     get shown() { return this.shadowRoot.querySelector('dialog').open }
   }
+  // One with a shadow root that the server wrote, which it changes as it starts.
+  class Panel extends HTMLElement {
+    connectedCallback() {
+      globalThis.e2ePanels = (globalThis.e2ePanels ?? 0) + 1
+      this.shadowRoot.querySelector('p').textContent = 'started'
+    }
+  }
+  customElements.define('x-panel', Panel)
   customElements.define('x-note', Note)
   customElements.define('x-field', Field)
   customElements.define('x-dialog', Dialog)`,
@@ -103,6 +111,10 @@ const app = {
   export default (props) => <x-note class="shell"><nav><Suspense fallback={<i>...</i>}>
     <Await value={props.data.who}>{(name) => <b id="who">{name}</b>}</Await></Suspense></nav>{props.children}</x-note>`,
   'src/routes/shell/[name]/+page.tsx': `export default ({ params }) => <h1>Shell {params.name}</h1>`,
+  'src/routes/panel/+layout.tsx': `export default (props) => <><a id="to-panel" href="/panel/b#panel">To the panel</a>
+    <x-panel id="panel"><template shadowrootmode="open"><p>from the server</p><button>Inside</button><a href="/long/a">Out</a><slot /></template>
+    {props.children}</x-panel></>`,
+  'src/routes/panel/[name]/+page.tsx': `export default ({ params }) => <h1>Panel {params.name}</h1>`,
   // Two frames, in the order the address says.
   'src/routes/frames/[order]/+page.tsx': `export default ({ params }) => <><h1>Frames {params.order}</h1>
     <div id="frames">{params.order.split('').map((name) => <iframe id={name} title={name} srcdoc={'<p>' + name + '</p>'} />)}</div></>`,
@@ -150,6 +162,9 @@ const app = {
   }
   export default (props) => <><h1>Shop</h1><Price client:load price={props.data.price} />
     <form method="post"><button id="add">Add</button></form><form method="post"><input name="price" /><button id="set">Set the price</button></form></>`,
+  // The same page for every visitor.
+  'src/routes/news/+page.tsx': `export const revalidate = 60
+  export default () => <h1>News</h1>`,
   // Who is signed in, and what the browser keeps for them.
   'src/components/Orders.tsx': `import { resource } from 'fyrqo/store'
   export function Orders() {
@@ -287,9 +302,37 @@ test('Tab goes on from the section a link leads to, and after Back from the link
   // Forward again: what had the focus there.
   await arrive(page, 'B', () => page.goForward())
   expect(await focus(page)).toEqual(['In the section', there])
-  // A page that is opened starts at its heading.
-  await follow(page, '/long/a', 'A')
-  expect(await focus(page)).toEqual(['A', 0])
+  // A page that is opened starts at its heading, also the one after that, whose heading is the same element.
+  for (const name of ['A', 'B', 'A']) {
+    await follow(page, `/long/${name.toLowerCase()}`, name)
+    await page.waitForTimeout(50)
+    expect(await focus(page)).toEqual([name, 0])
+  }
+  await page.close()
+})
+
+test('a section that is a custom element gets the focus, and what is in it can be reached with Tab', async () => {
+  const page = await open('/panel/a')
+  /** What has the focus: the element, and what in its shadow root has it. */
+  const focused = () =>
+    page.evaluate(() => {
+      const el = document.activeElement
+      return [el?.id, el?.shadowRoot?.activeElement?.textContent]
+    })
+  await page.focus('#to-panel')
+  await arrive(page, 'Panel b', () => page.keyboard.press('Enter'))
+  expect(await focused()).toEqual(['panel', undefined])
+  await page.keyboard.press('Tab')
+  expect(await focused()).toEqual(['panel', 'Inside'])
+  // Later, from outside of it.
+  await page.focus('#to-panel')
+  await page.keyboard.press('Tab')
+  expect(await focused()).toEqual(['panel', 'Inside'])
+  // A link in its shadow root is the element's to the page, also after Back.
+  await page.keyboard.press('Tab')
+  await arrive(page, 'A', () => page.keyboard.press('Enter'))
+  await arrive(page, 'Panel b', () => page.goBack())
+  expect(await focused()).toEqual(['panel', undefined])
   await page.close()
 })
 
@@ -381,6 +424,25 @@ test('an element of the layout stays, also with a part in it that came after the
   await follow(page, '/shell/b', 'Shell b')
   expect(await page.evaluate((el) => el === document.querySelector('.shell'), shell)).toBe(true)
   expect(await page.textContent('nav')).toBe('Ann')
+  await page.close()
+})
+
+test('an element of the layout stays that changed the shadow root which the server wrote for it', async () => {
+  const page = await open('/panel/a')
+  const panel = await page.$('#panel')
+  for (const name of ['b', 'c']) {
+    await follow(page, `/panel/${name}`, `Panel ${name}`)
+    expect(
+      await page.evaluate(
+        (el) => [
+          el === document.getElementById('panel'),
+          Reflect.get(window, 'e2ePanels'),
+          el?.shadowRoot?.querySelector('p')?.textContent,
+        ],
+        panel,
+      ),
+    ).toEqual([true, 1, 'started'])
+  }
   await page.close()
 })
 
@@ -500,6 +562,10 @@ test('what an action changed in the session is what the page shows, and so is th
       count,
     )
   }
+  // A page that is made for everybody knows nothing of this visitor's bag.
+  await follow(page, '/news', 'News')
+  expect(await page.textContent('#bag')).toBe('Bag: 2')
+  await follow(page, '/shop', 'Shop')
   // What the visitor changed here stays until the server has something else to say.
   await page.click('#bag')
   await follow(page, '/', 'Home')
