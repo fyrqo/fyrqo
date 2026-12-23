@@ -267,8 +267,12 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     }
     await queue.fail(job, error, null, now)
     log({ event: 'failed', ...base, error }, platform)
-    const ctx = contexts.get(job)
-    if (ctx && o.report) o.report(failure.error, ctx)
+    // There was no run to make a context when its last lease had run out, or when this build has no such job.
+    const ended = AbortSignal.abort(failure.error)
+    o.report?.(
+      failure.error,
+      contexts.get(job) ?? runContext(o, job, platform, ended, spec, client),
+    )
     return { ...result, outcome: 'failed', error }
   }
 

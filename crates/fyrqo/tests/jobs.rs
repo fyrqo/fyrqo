@@ -180,6 +180,39 @@ fn a_failing_job_is_retried_then_becomes_a_reported_dead_letter() {
     });
 }
 
+/// A job that ends its server on each attempt, and one that this build does not have: nobody ran them here.
+#[test]
+fn a_dead_letter_without_a_run_is_reported_too() {
+    block_on(async {
+        let reports = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let told = reports.clone();
+        let on_error = jobs::job_fn(move |ctx, input| {
+            assert_eq!(ctx.request_id(), "req-1");
+            told.lock().unwrap().push(input);
+            async { Ok(Value::Undefined) }
+        });
+        let ran = |_, _| async { panic!("its attempts are spent") };
+        let jobs = Arc::new(
+            Jobs::new(
+                manifest(&[("mail", spec(Backoff::Fixed, 0, 0))]),
+                HashMap::from([("mail".to_string(), jobs::job_fn(ran))]),
+                None,
+                jobs::Stores::default(),
+                None,
+            )
+            .with_reporting(Some(on_error), false),
+        );
+        let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+        for (name, attempts, error) in [("mail", 3, "expired lease"), ("gone", 1, "no job named \"gone\"")] {
+            let job = JobRecord { attempts, request_id: Some("req-1".into()), ..record(name, None) };
+            assert_eq!(jobs.run(job, &platform).await.outcome, Outcome::Failed);
+            let input = reports.lock().unwrap().pop().expect(name);
+            assert!(input.get("error").to_js_string().contains(error), "{name}");
+            assert_eq!(input.get("job").get("name").to_js_string(), name);
+        }
+    });
+}
+
 #[test]
 fn a_panicking_job_cannot_stop_other_jobs_or_expose_its_panic_payload() {
     block_on(async {

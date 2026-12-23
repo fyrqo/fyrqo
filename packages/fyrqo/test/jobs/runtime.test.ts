@@ -505,17 +505,20 @@ test('late scheduled ticks retry an interrupted enqueue exactly once', async () 
   expect(await tick(rt, time + 60000)).toBe(0)
 })
 
-test('expired leases count toward the declared run limit', async () => {
+test('expired leases count toward the declared run limit, and handleError hears of the last one', async () => {
   let calls = 0
-  const { rt } = runtime({
-    mail: job({
-      ...quick,
-      run() {
-        calls++
-      },
-    }),
+  const reports: { error: string; ctx: JobContext }[] = []
+  const mail = job({
+    ...quick,
+    run() {
+      calls++
+    },
   })
-  await rt.client({}).send('mail')
+  const { rt } = runtime(
+    { mail },
+    { report: (error, ctx) => void reports.push({ error: String(error), ctx }) },
+  )
+  await rt.client({}, 'req-1').send('mail')
   const now = Date.now() + 10
   for (let i = 0; i < 2; i++)
     expect(await rt.queue.claim('mail', 1, now + i, now + i + 1)).toHaveLength(1)
@@ -524,4 +527,10 @@ test('expired leases count toward the declared run limit', async () => {
   await rt.run(jobRecord, {})
   expect(calls).toBe(0)
   expect(await rt.queue.failed(10)).toHaveLength(1)
+  expect(reports).toHaveLength(1)
+  expect(reports[0]?.error).toContain('expired lease')
+  expect(reports[0]?.ctx).toMatchObject({
+    requestId: 'req-1',
+    job: { id: jobRecord.id, name: 'mail', attempts: 2 },
+  })
 })

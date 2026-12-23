@@ -440,10 +440,11 @@ impl Jobs {
 
     async fn run_on(self: &Arc<Self>, job: JobRecord, platform: &Arc<dyn Platform>) -> RunResult {
         let started = platform.now_ms();
-        let (failure, ctx) = if self.specs.get(&job.name).is_some_and(|spec| job.attempts > u64::from(spec.attempts)) {
-            (Some("Attempt limit exhausted after an expired lease".to_owned()), None)
+        let ctx = Arc::new(self.context(&job, platform));
+        let failure = if self.specs.get(&job.name).is_some_and(|spec| job.attempts > u64::from(spec.attempts)) {
+            Some("Attempt limit exhausted after an expired lease".to_owned())
         } else {
-            self.execute(&job, platform).await
+            self.execute(&job, &ctx).await
         };
         let now = platform.now_ms().floor();
         let took = Some(now - started.floor());
@@ -473,37 +474,29 @@ impl Jobs {
             return result(Outcome::Retry, Some(&error));
         }
         self.log("failed", &job, took, Some(&error));
-        if let Some(ctx) = ctx {
-            self.report(&error, &ctx);
-        }
+        self.report(&error, &ctx);
         result(Outcome::Failed, Some(&error))
     }
 
-    /// Runs one job's code with its context and timeout: the error's text when it failed, and the context.
-    async fn execute(
-        self: &Arc<Self>,
-        job: &JobRecord,
-        platform: &Arc<dyn Platform>,
-    ) -> (Option<String>, Option<Arc<Ctx>>) {
+    /// Runs one job's code with its context and timeout: the error's text when it failed.
+    async fn execute(self: &Arc<Self>, job: &JobRecord, ctx: &Arc<Ctx>) -> Option<String> {
         let (Some(handler), Some(spec)) = (self.handlers.get(&job.name), self.specs.get(&job.name)) else {
-            return (Some(format!("no job named \"{}\" in this build", job.name)), None);
+            return Some(format!("no job named \"{}\" in this build", job.name));
         };
-        let ctx = Arc::new(self.context(job, spec, platform));
         let payload = job.payload.clone().map_or(Value::Undefined, Value::from);
         // An application handler can unwind while creating its future or while polling it.
         // Only this attempt fails. Other jobs and the scheduler share the runner's task.
         let run_ctx = ctx.clone();
         let run = std::pin::pin!(AssertUnwindSafe(async move { handler(run_ctx, payload).await }).catch_unwind());
-        let failure = match select(run, platform.sleep(spec.timeout)).await {
+        match select(run, ctx.platform.sleep(spec.timeout)).await {
             Either::Left((Ok(ran), _)) => ran.and_then(crate::answers::unless_error).err().map(|e| e.to_string()),
             Either::Left((Err(_), _)) => Some("Job handler panicked".into()),
             Either::Right(_) => Some(format!("timed out after {} ms", spec.timeout)),
-        };
-        (failure, Some(ctx))
+        }
     }
 
     /// A job's context: no request; the stores, `ctx.jobs`, `ctx.job`, and the id of the request that sent it.
-    fn context(self: &Arc<Self>, job: &JobRecord, spec: &JobSpec, platform: &Arc<dyn Platform>) -> Ctx {
+    fn context(self: &Arc<Self>, job: &JobRecord, platform: &Arc<dyn Platform>) -> Ctx {
         let (parts, ()) = http::Request::new(()).into_parts();
         let url = crate::Url::new("http", "localhost", &format!("/_fyrqo/jobs/{}", job.name));
         let mut ctx = Ctx::new(parts, url, crate::Body::default(), platform.clone());
@@ -519,7 +512,7 @@ impl Jobs {
             id: job.id.clone(),
             name: job.name.clone(),
             attempt: job.attempts.max(1),
-            attempts: spec.attempts,
+            attempts: self.specs.get(&job.name).map_or(1, |spec| spec.attempts),
         });
         ctx
     }
