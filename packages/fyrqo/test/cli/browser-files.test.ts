@@ -1,8 +1,10 @@
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { bundleServer } from '../../src/adapters/utils/bundle.ts'
+import { DevPackages } from '../../src/cli/dev-packages.ts'
 import type { LayoutModule, PageModule } from '../../src/router/index.ts'
-import { buildApp, buildError, projects, TSCONFIG } from './fixtures/app.ts'
+import { buildApp, buildError, linkFyrqo, projects, TSCONFIG } from './fixtures/app.ts'
 
 const { create, remove } = projects()
 afterAll(remove)
@@ -217,6 +219,12 @@ export default function Page(props: { data: { at: string } }) { return <main tit
 `,
   }
 
+  const unusedIn = (dir: string): string[] =>
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .filter((e) => readFileSync(join(e.parentPath, e.name), 'utf8').includes('UNUSED_data'))
+      .map((e) => e.name)
+
   test('is in no file of the build', async () => {
     const root = create(app)
     const bundles = spyOn(Bun, 'build')
@@ -233,14 +241,46 @@ export default function Page(props: { data: { at: string } }) { return <main tit
     } finally {
       bundles.mockRestore()
     }
-    const dist = readdirSync(join(root, 'dist'), { recursive: true, withFileTypes: true })
-    const holding = dist
-      .filter((e) => e.isFile())
-      .filter((e) => readFileSync(join(e.parentPath, e.name), 'utf8').includes('UNUSED_data'))
-    expect(holding.map((e) => e.name)).toEqual([])
+    expect(unusedIn(join(root, 'dist'))).toEqual([])
     // Bun 1.4 forgets `sideEffects` for each import that a resolve hook matches and leaves to it. Newer versions do
     // not, so this asks the hooks as well.
     expect(filters.length).toBeGreaterThan(5)
     expect(filters.filter((filter) => filter.test('shelf/data')).map(String)).toEqual([])
   }, 120_000)
+
+  test.each(['cloudflare', 'vercel'])('is in no server for %s', async (host) => {
+    const adapter = `import { ${host}Adapter } from 'fyrqo/adapters/${host}'
+export default { adapter: ${host}Adapter() }
+`
+    const root = linkFyrqo(create({ ...app, 'fyrqo.config.ts': adapter }))
+    await buildApp(root)
+    expect(unusedIn(join(root, 'dist'))).toEqual([])
+  })
+
+  test("is not in the bundle of a Worker's own code", async () => {
+    const root = create(app)
+    const ctx = { outDir: join(root, 'dist'), serverEntry: join(root, 'src/lib/stock.ts') }
+    const code = "export { price } from __SERVER_ENTRY__\nexport { createHash } from 'crypto'"
+    await bundleServer(ctx, code, join(root, 'worker'), 'index.js', 'cloudflare')
+    const worker = readFileSync(join(root, 'worker/index.js'), 'utf8')
+    expect(worker).toContain('node:crypto')
+    expect(worker).not.toContain('UNUSED_data')
+  })
+
+  test('is not in the server of `fyrqo dev`, where other packages stay outside', async () => {
+    const root = create(app)
+    const page = join(root, 'src/page.ts')
+    writeFileSync(
+      page,
+      "import { at } from '@tools/reader'\nimport { price } from './lib/stock.ts'\nexport default [at, price(1)]\n",
+    )
+    const packages = new DevPackages()
+    // The first bundle finds the packages, the next ones are those after an edit.
+    for (const pass of ['first', 'edit']) {
+      const outdir = join(root, pass)
+      await packages.bundle({ entrypoints: [page], outdir, target: 'node', metafile: true })
+      expect(readFileSync(join(outdir, 'page.js'), 'utf8')).toContain('@tools/reader/index.js"')
+      expect(unusedIn(outdir)).toEqual([])
+    }
+  })
 })

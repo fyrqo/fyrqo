@@ -60,11 +60,11 @@ test('development retains installed JS across edits while imported CSS, public f
   const packages = new DevPackages()
   const transforms = new DevTransforms()
   const config = await loadConfig(root, 'dev')
-  const pass = async (edit: string) => {
+  const pass = async (edit: string, stable = 'stable') => {
     writeFileSync(
       join(root, 'src/routes/+page.tsx'),
       `
-      import { instance } from 'stable'
+      import { instance } from '${stable}'
       import { label } from 'styled'
       export const loader = () => instance
       export default function Page() { return <p>{label} ${edit}</p> }
@@ -84,6 +84,8 @@ test('development retains installed JS across edits while imported CSS, public f
   const first = await pass('first')
   expect(first).toEqual({})
   expect(await pass('second')).toBe(first)
+  // The same module by another name is the same instance.
+  expect(await pass('third', 'stable/index.js')).toBe(first)
   const production = await build(await loadConfig(root, 'production'), { env: {} })
   expect(await Bun.file(join(production.clientDir, 'icon.svg')).exists()).toBe(true)
   expect(await Bun.file(join(config.outDir, 'server', 'app.js')).text()).not.toContain(root)

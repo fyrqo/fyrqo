@@ -8,6 +8,7 @@ import { cpSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BuildConfig, BuildOutput, BunPlugin } from 'bun'
 import { parseSync } from 'oxc-parser'
+import { bundleForHost, exactly } from '#adapters/utils/host'
 import { isRecord } from '#config/guards'
 import type { Adapter, ResolvedConfig } from './config.ts'
 import { type BuildInputs, builtInputs } from './dev-packages.ts'
@@ -275,8 +276,7 @@ function leaveOut(inputs: BuildInputs, names: ReadonlyMap<string, string | undef
     setup(build) {
       // These imports and no others: a hook that matches a package and leaves it to Bun makes Bun 1.4 forget the
       // package's `sideEffects`, so modules nobody uses would be bundled, and run.
-      const filter = new RegExp(`^(?:${[...imports].map(RegExp.escape).join('|')})$`)
-      build.onResolve({ filter }, ({ path, importer, kind }) => {
+      build.onResolve({ filter: exactly(imports) }, ({ path, importer, kind }) => {
         const known = found.get(`${importer}\0${path}`)
         if (!known) return undefined
         if (kind === 'require-resolve') return { path: known.to, external: true }
@@ -327,7 +327,8 @@ export async function bundleServerPackages(
   },
   options: { dev?: boolean; inProcess?: boolean; outDir: string },
 ): Promise<{ server: BuildOutput; packages?: ServerPackages }> {
-  const server = await Bun.build(build)
+  // Only Workers and edge functions are bundled as for a browser.
+  const server = await (build.target === 'browser' ? bundleForHost(build) : Bun.build(build))
   // Dev loads packages on its own. Workers and edge functions have no files, and a Rust server no packages.
   const plain =
     (options.dev && !options.inProcess) ||

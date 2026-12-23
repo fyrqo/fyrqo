@@ -15,7 +15,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { hostBuild } from '#adapters/utils/host'
+import { hostBundle } from '#adapters/utils/host'
 import type { RenderReport } from '#adapters/utils/report'
 import { inlineEnvSource, localize } from '#compiler'
 import { compileRustApp, PortableError } from '#compiler/rust'
@@ -555,9 +555,8 @@ export async function buildWorker(
   }
   if (options.user) {
     // src/worker.ts: bundled for the Worker; `cloudflare:*` modules are the runtime's.
-    const result = await Bun.build({
+    const result = await hostBundle('cloudflare', {
       entrypoints: [options.user.module],
-      ...hostBuild('cloudflare'),
       format: 'esm',
       minify: true,
       external: ['cloudflare:*'],

@@ -1,8 +1,8 @@
 /** Server code for the hosts that run neither Node nor Bun: Cloudflare Workers and Vercel's Edge runtime. */
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import { dirname, join } from 'node:path'
-import type { BuildConfig, BunPlugin } from 'bun'
+import type { BuildConfig, BuildOutput, BunPlugin, PluginBuilder } from 'bun'
 import {
   CLOUDFLARE_CONDITIONS,
   VERCEL_EDGE_BUNDLED,
@@ -29,6 +29,12 @@ function nodeModule(path: string): string | undefined {
   if (path.startsWith('node:')) return path.slice('node:'.length)
   return BARE.has(path) ? path : undefined
 }
+
+type OnResolve = Parameters<PluginBuilder['onResolve']>[1]
+
+/** A filter for these imports and no others. */
+export const exactly = (imports: Iterable<string>): RegExp =>
+  new RegExp(`^(?:${[...imports].map(RegExp.escape).join('|')})$`)
 
 /** Whether functions on Vercel's Edge runtime cannot have this Node module. */
 export const edgeLacks = (name: string): boolean =>
@@ -109,6 +115,9 @@ function standalone(entry: string): boolean {
 export function hostModules(host: EdgeHost): BunPlugin {
   const manifest = manifests()
   const entries = new Map<string, string | undefined>()
+  /** The imports that got another entry, as they are written. */
+  const answered = new Set<string>()
+  let again = false
   const named = new RegExp(`"(${EDGE_CONDITIONS[host].join('|')}|bun)":`)
   const serverEntry = (path: string, from: string): string | undefined => {
     const key = `${from}\n${path}`
@@ -132,17 +141,26 @@ export function hostModules(host: EdgeHost): BunPlugin {
   return {
     name: `fyrqo:${host}`,
     setup(build) {
-      build.onResolve({ filter: /^[@\w]/ }, ({ path, importer, resolveDir, kind }) => {
+      // For a second bundle (`bundleForHost`), the packages this has an answer to are known.
+      const packages = again ? exactly(answered) : /^[@\w]/
+      again = true
+      const leave: OnResolve = ({ path, importer, kind }) => {
         const name = nodeModule(path)
-        if (name !== undefined) {
-          if (host === 'vercel' && edgeLacks(name) && replaced(importer, name)) return undefined
-          return kind === 'require-call'
-            ? { path: `${REQUIRED}${name}`, namespace: NAMESPACE }
-            : { path: `node:${name}`, external: true }
-        }
+        if (name === undefined) return undefined
+        if (host === 'vercel' && edgeLacks(name) && replaced(importer, name)) return undefined
+        return kind === 'require-call'
+          ? { path: `${REQUIRED}${name}`, namespace: NAMESPACE }
+          : { path: `node:${name}`, external: true }
+      }
+      build.onResolve({ filter: /^node:/ }, leave)
+      build.onResolve({ filter: exactly(BARE) }, leave)
+      build.onResolve({ filter: packages }, ({ path, resolveDir, kind }) => {
+        if (nodeModule(path) !== undefined) return undefined
         if (kind !== 'import-statement' && kind !== 'dynamic-import') return undefined
         const entry = serverEntry(path, resolveDir)
-        return entry === undefined ? undefined : { path: entry }
+        if (entry === undefined) return undefined
+        answered.add(path)
+        return { path: entry }
       })
       // An ES module has no `require`: what a CommonJS package requires is imported for it.
       build.onLoad({ filter: /.*/, namespace: NAMESPACE }, ({ path }) => ({
@@ -178,11 +196,25 @@ function edgeModules(): BunPlugin {
   }
 }
 
-/** The options of the bundle a host runs. */
-export function hostBuild(host: EdgeHost): Pick<BuildConfig, 'conditions' | 'plugins' | 'target'> {
-  return {
-    target: 'browser',
-    conditions: EDGE_CONDITIONS[host],
-    plugins: [host === 'vercel' ? edgeModules() : hostModules(host)],
-  }
+/** The first Bun that keeps to a package's `sideEffects` whatever a resolve hook asks about. */
+const KEEPS_SIDE_EFFECTS = '1.5.0'
+
+/**
+ * Bundles with `hostModules`. Bun 1.4 forgets the `sideEffects` of each package that a resolve hook matches, also when
+ * the hook leaves it to Bun, so modules that nobody uses would be in the bundle, and run. There a second bundle is made,
+ * for which the hook asks only about the imports it has an answer to.
+ */
+export async function bundleForHost(build: BuildConfig): Promise<BuildOutput> {
+  const first = await Bun.build(build)
+  if (!first.success || Bun.semver.order(Bun.version, KEEPS_SIDE_EFFECTS) >= 0) return first
+  if (build.outdir) for (const { path } of first.outputs) rmSync(path, { force: true })
+  return Bun.build(build)
+}
+
+/** Bundles what a host runs. */
+export function hostBundle(host: EdgeHost, build: BuildConfig): Promise<BuildOutput> {
+  const own = { target: 'browser', conditions: EDGE_CONDITIONS[host] } as const
+  // For Vercel, the server is one file by now, and imports no package.
+  if (host === 'vercel') return Bun.build({ ...build, ...own, plugins: [edgeModules()] })
+  return bundleForHost({ ...build, ...own, plugins: [hostModules(host)] })
 }

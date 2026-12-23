@@ -7,7 +7,7 @@
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { hostBuild } from '#adapters/utils/host'
+import { hostBundle } from '#adapters/utils/host'
 import { DEV_PATH_PREFIX } from '#config/defaults'
 import { records } from '#config/guards'
 import {
@@ -104,11 +104,10 @@ export async function startPlatformWorker(options: {
   mkdirSync(dir, { recursive: true })
   const entry = join(dir, 'entry.js')
   writeFileSync(entry, platformWorkerEntry(options.userWorker, options.exports, options.data))
-  const built = await Bun.build({
+  const built = await hostBundle('cloudflare', {
     entrypoints: [entry],
     outdir: join(dir, 'worker'),
     naming: 'index.js',
-    ...hostBuild('cloudflare'),
     format: 'esm',
     external: ['cloudflare:*'],
     throw: false,

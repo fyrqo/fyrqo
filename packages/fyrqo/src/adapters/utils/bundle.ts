@@ -1,8 +1,9 @@
 import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { BuildConfig } from 'bun'
 import { isRecord } from '#config/guards'
 import { HOST_FEATURES } from '#serve/types'
-import { type EdgeHost, hostBuild } from './host.ts'
+import { type EdgeHost, hostBundle } from './host.ts'
 
 /** Files `rust:` imports load next to the server bundle (see `fyrqo/src/crates.ts`). */
 const RUST_FILES = ['fyrqo-addon.wasm', 'fyrqo-addon.node']
@@ -56,18 +57,19 @@ export async function bundleServer(
   const names = packageNames(packages)
   await Bun.write(entry, code.replaceAll('__SERVER_ENTRY__', JSON.stringify(ctx.serverEntry)))
   try {
-    // Throws (with the build logs) when bundling fails.
-    await Bun.build({
+    const build: BuildConfig = {
       entrypoints: [entry],
       outdir,
       naming,
-      ...(target === 'cloudflare' || target === 'vercel' ? hostBuild(target) : { target }),
       format: 'esm',
       minify: true,
       define: hostDefines(ctx.serverEntry),
       // `rust:` imports: the Wasm module / Node-API addon stays a file next to the bundle.
       external: ['*.wasm', '*.node', ...names, ...external],
-    })
+    }
+    // Throws (with the build logs) when bundling fails.
+    if (target === 'cloudflare' || target === 'vercel') await hostBundle(target, build)
+    else await Bun.build({ ...build, target })
     for (const name of names) {
       // One that is there stays: `outdir` can be a folder with installed packages.
       const to = join(outdir, 'node_modules', name)

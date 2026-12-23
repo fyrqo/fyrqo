@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import type { BuildConfig, BuildMetafile, BuildOutput, BunPlugin } from 'bun'
+import { exactly } from '#adapters/utils/host'
 
 /** A file of an installed package. */
 export const installed = /(?:^|[\\/])node_modules[\\/]/
@@ -52,9 +53,18 @@ export function nativeEntries(inputs: BuildInputs): Set<string> {
   return entries
 }
 
+/** How the modules of a build write their imports of these entry points. */
+const importsOf = (inputs: BuildInputs, entries: ReadonlySet<string>): string[] =>
+  Object.values(inputs)
+    .flatMap(({ imports }) => imports)
+    .flatMap(({ path, original = '' }) =>
+      /^[@\w]/.test(original) && entries.has(resolve(path)) ? [original] : [],
+    )
+
 /** Keep installed modules in Bun's native module cache for this dev server's lifetime. */
 export class DevPackages {
   private entries?: Set<string>
+  private readonly imports = new Set<string>()
 
   async bundle(config: BuildConfig): Promise<BuildOutput> {
     // The first graph is also the eligibility check. Never evaluate that bundle and
@@ -62,15 +72,18 @@ export class DevPackages {
     if (!this.entries) {
       const probe = await Bun.build(config)
       if (!probe.success || !probe.metafile) return probe
-      this.entries = nativeEntries(probe.metafile.inputs)
+      const { inputs } = probe.metafile
+      this.entries = nativeEntries(inputs)
+      for (const path of importsOf(inputs, this.entries)) this.imports.add(path)
       if (!this.entries.size) return probe
     }
-    const entries = this.entries
+    const { entries, imports } = this
     if (!entries.size) return Bun.build(config)
     const packages: BunPlugin = {
       name: 'fyrqo:dev-packages',
       setup(build) {
-        build.onResolve({ filter: /^[@a-zA-Z0-9_]/ }, (args) => {
+        // These imports and no others, as in a production build (`leaveOut`).
+        build.onResolve({ filter: exactly(imports) }, (args) => {
           try {
             const path = Bun.resolveSync(args.path, args.resolveDir)
             if (entries.has(path)) return { path, external: true }
@@ -80,6 +93,10 @@ export class DevPackages {
         })
       },
     }
-    return Bun.build({ ...config, plugins: [...(config.plugins ?? []), packages] })
+    const known = imports.size
+    const result = await Bun.build({ ...config, plugins: [...(config.plugins ?? []), packages] })
+    // An edit can name an entry point in another way (`pkg/index.js` for `pkg`): it is the same instance too.
+    for (const path of importsOf(result.metafile?.inputs ?? {}, entries)) imports.add(path)
+    return imports.size === known ? result : this.bundle(config)
   }
 }
