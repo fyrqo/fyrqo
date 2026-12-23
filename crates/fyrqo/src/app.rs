@@ -2195,8 +2195,11 @@ impl Inner {
                 };
                 return Ok(with_headers(r, &Self::out_headers(ctx)));
             }
-            let allow: Vec<&str> =
-                ENDPOINT_METHODS.iter().copied().filter(|m| endpoint.handlers.contains_key(*m)).collect();
+            // A page beside it answers what the endpoint does not.
+            let by_page =
+                |m: &str| route.page.as_ref().is_some_and(|p| m == "GET" || (m == "POST" && p.action.is_some()));
+            let answered = |m: &&str| endpoint.handlers.contains_key(*m) || by_page(m);
+            let allow: Vec<&str> = ENDPOINT_METHODS.iter().copied().filter(answered).collect();
             return Err(ctx.refusal(405, "Method Not Allowed", &[("allow", &allow.join(", "))]));
         }
         if route.page.is_some() {

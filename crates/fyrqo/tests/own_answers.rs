@@ -254,6 +254,10 @@ fn beside_an_endpoint_without_get_the_page_answers_whoever_asks() {
         }
     }
     assert_eq!(ask(&app, "POST", "/contact", &[("accept", "*/*")], "").2, "true");
+    // What the page answers is allowed too, its action beside an endpoint without a POST as well.
+    assert_eq!(header(&ask(&app, "PUT", "/contact", &[], ""), "allow"), "GET, POST");
+    let app = self::app(vec![at("/contact", Some(posts()), Some(endpoint(vec![("DELETE", takes())])), "")], "{}");
+    assert_eq!(header(&ask(&app, "PUT", "/contact", &[], ""), "allow"), "GET, POST, DELETE");
 }
 
 #[test]

@@ -211,6 +211,13 @@ describe('a page and an endpoint at one address', () => {
         expect(res.headers.has('vary')).toBe(false)
       }
     expect(await (await ask('/contact', 'POST', { accept: '*/*' })).json()).toEqual({ sent: true })
+    // What the page answers is allowed too, its action beside an endpoint without a POST as well.
+    expect((await ask('/contact', 'PUT')).headers.get('allow')).toBe('GET, POST')
+    const both = route('/contact', {
+      page: { ...view, action: () => ({}) },
+      endpoint: { DELETE: () => json(true) },
+    })
+    expect((await app([both])('/contact', 'PUT')).headers.get('allow')).toBe('GET, POST, DELETE')
   })
 
   test('`Accept` picks between two, and caches learn of it whatever comes out', async () => {

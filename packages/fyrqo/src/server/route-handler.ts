@@ -173,6 +173,7 @@ export function hooksOf<T>(
  * `set`: the headers they set through `ctx`, which the caller puts on the answer.
  */
 async function answerEndpoint(
+  { page }: RouteDef,
   mod: EndpointModule,
   ctx: RequestContext,
   set: Headers,
@@ -183,7 +184,9 @@ async function answerEndpoint(
   const method = ENDPOINT_METHODS.find((m) => m === asked)
   const fn = method && mod[method]
   if (!fn) {
-    const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
+    // A page beside it answers what the endpoint does not.
+    const byPage = (m: string): unknown => page && (m === 'GET' || (m === 'POST' && page.action))
+    const allow = ENDPOINT_METHODS.filter((m) => mod[m] || byPage(m)).join(', ')
     throw refusal(set, 405, 'Method Not Allowed', { allow })
   }
   const response = await callEndpoint(fn, ctx)
@@ -209,7 +212,7 @@ export async function checkedAnswer(
   set: Headers,
   cache: string | undefined,
 ): Promise<Response> {
-  const response = await answerEndpoint(mod, ctx, set, cache)
+  const response = await answerEndpoint(route, mod, ctx, set, cache)
   const method = ctx.request.method
   return app.checkResponse && method !== 'HEAD'
     ? app.checkResponse(Reflect.get(mod, method), `${method} ${route.pattern}`, response)
