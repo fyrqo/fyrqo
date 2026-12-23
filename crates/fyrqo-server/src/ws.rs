@@ -158,11 +158,11 @@ mod tests {
     use fyrqo::realtime::{Channel, Conn, handler_fn};
     use fyrqo::{App, AppOptions, Value};
     use std::sync::{Arc, Mutex};
-    use std::time::Instant;
     use tokio::io::{AsyncReadExt, DuplexStream, duplex};
-    use tokio::time::sleep;
+    use tokio::time::{Instant, sleep};
 
-    /// Long enough for a busy machine: a client has a third of it to answer.
+    /// How long a client may be silent: it has a third of this to answer a ping. The clock of a test stands still while
+    /// something works, so no test depends on how busy the machine is.
     const IDLE: Duration = Duration::from_millis(1500);
     const WORK: &str = r#"{"t":"emit","e":"work"}"#;
     const TELL: &str = r#"{"t":"emit","e":"tell"}"#;
@@ -228,21 +228,11 @@ mod tests {
         from.elapsed()
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_client_out_of_reach_is_let_go() {
-        let answers = async {
-            let (server, client) = network(1024).await;
-            // Reading is all it does: the answers to pings go out with it.
-            let reads = client.for_each(async |_| {});
-            let open = connection(&Log::default(), 1000).await;
-            tokio::select! {
-                () = pump(server, &open, IDLE) => panic!("let go of a client that answers"),
-                () = reads => panic!("the server closed"),
-                () = sleep(IDLE * 3) => {}
-            }
-        };
-        let (silent, takes_nothing, busy, ()) =
-            tokio::join!(kept(None, 1024), kept(None, 16), kept(Some(WORK), 1024), answers);
+        let (server, client) = network(1024).await;
+        keeps(server, &*connection(&Log::default(), 1000).await, async { client }).await;
+        let (silent, takes_nothing, busy) = tokio::join!(kept(None, 1024), kept(None, 16), kept(Some(WORK), 1024));
         for time in [silent, takes_nothing] {
             assert!(time >= IDLE && time < IDLE * 2, "{time:?}");
         }
@@ -308,7 +298,7 @@ mod tests {
         keeps(server, &open, away).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn it_reads_on_while_the_app_works_until_too_much_waits() {
         let log = Log::default();
         let (server, client) = network(1024).await;
@@ -352,7 +342,7 @@ mod tests {
         assert_eq!(noted(&log), all);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn what_comes_with_the_end_is_handled_before_leave() {
         let log = Log::default();
         let (server, mut client) = network(4096).await;
@@ -397,13 +387,14 @@ mod tests {
             let mut heard = Vec::new();
             hear.read_to_end(&mut heard).await.map(|_| heard)
         };
-        let ((), sent, heard) = tokio::join!(pump(server, &open, IDLE), sends, hears);
+        // On a real network, whose time goes on.
+        let ((), sent, heard) = tokio::join!(pump(server, &open, Duration::from_secs(60)), sends, hears);
         sent.unwrap();
         assert!(heard.unwrap().ends_with(b"\x88\x13\x03\xf1Message too large"));
         assert_eq!(noted(&log), ["left undefined"]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_client_that_does_not_keep_up_hears_why() {
         let log = Log::default();
         let (server, mut client) = network(1024).await;
