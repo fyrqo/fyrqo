@@ -64,7 +64,9 @@ export const GET = async ({ params }: RequestContext<'/products/[id]'>) =>
   json(await publicProduct(params.id))
 ```
 
-Browsers asking for HTML get the page; `fetch('/products/42')` gets the JSON. Both answers carry `Vary: Accept`, so a CDN or browser cache keeps them apart.
+Browsers asking for HTML get the page; `fetch('/products/42')` gets the JSON. Both answers carry `Vary: Accept`, so a CDN or browser cache keeps them apart. Beside an endpoint without a `GET`, the page answers every `GET`.
+
+An endpoint returns a `Response`: `json(data)` for data. Data alone is an error (500) that says so, unless the app has [codecs](/docs/openapi#body-codecs).
 
 ## Actions (forms)
 

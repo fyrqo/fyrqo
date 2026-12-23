@@ -2,7 +2,7 @@
  * Body codecs (RFC 0031 §6): `codecs` in `src/hooks.ts` read request bodies by `Content-Type` and write the data an
  * endpoint returns by `Accept`. Without them, everything is as before.
  */
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { negotiate } from '#config/http'
 import type { EndpointModule, RouteDef } from '#router'
 import type { Codec } from '#router/codecs'
@@ -152,13 +152,15 @@ describe('with codecs', () => {
 
 describe('without codecs', () => {
   const handle = app()
-  test('as before: any type is parsed as JSON for a schema, no 415, and data is not written', async () => {
+  test('any type is parsed as JSON for a schema, no 415, and data is no answer', async () => {
     const r = await handle(post('/items', 'application/xml', '<items/>'))
     expect(r.status).toBe(400)
     expect((await r.json()).errors).toEqual([{ path: '/body', message: 'Invalid JSON' }])
-    // Not written by Accept: without codecs an endpoint answers with a `Response`, and data goes on as it is.
-    const data: unknown = await handle(get('/data', 'application/json'))
-    expect(data instanceof Response).toBe(false)
+    // Nothing writes it by `Accept`: without codecs an endpoint answers with a `Response`.
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    expect((await handle(get('/data', 'application/json'))).status).toBe(500)
+    expect(String(log.mock.calls[0]?.[1])).toContain('For data, return json(data).')
+    log.mockRestore()
   })
 })
 

@@ -91,7 +91,7 @@ pub(crate) fn check_cors(_: &crate::spec::CorsOptions) -> Result<(), String> {
 }
 
 #[cfg(feature = "rate-limit")]
-pub(crate) use crate::rate_limit::{Counts, append, check_in, too_many_requests};
+pub(crate) use crate::rate_limit::{Counts, Limited, append, check_in};
 
 /// The config's rate limits whose path matches `path`: the same with or without the feature, so a limit is seen.
 /// Named by their path, so all the ways to ask for an endpoint share a count.
@@ -131,14 +131,6 @@ pub(crate) async fn check_in(
     Err(crate::other(
         "a rate limit covers this request, but the server was built without the rate-limit feature (the rateLimit() plugin)",
     ))
-}
-
-/// Without `rate-limit`: never reached (`check_in` refuses first).
-#[cfg(not(feature = "rate-limit"))]
-pub(crate) fn too_many_requests(_: &Limited) -> crate::Response {
-    let mut r = http::Response::new(crate::Body::Empty);
-    *r.status_mut() = http::StatusCode::TOO_MANY_REQUESTS;
-    r
 }
 
 /// Without `rate-limit`: no headers.

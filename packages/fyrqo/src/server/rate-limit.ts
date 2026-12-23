@@ -113,20 +113,8 @@ export async function checkRateLimits(
   return out
 }
 
-/** The 429 for a refused request. */
-export function tooManyRequests(limited: RateLimited): Response {
-  const headers = new Headers({
-    'content-type': 'text/plain; charset=utf-8',
-    'cache-control': 'no-store',
-    'retry-after': String(limited.retryAfter ?? 1),
-  })
-  for (const [k, v] of limited.headers) headers.append(k, v)
-  return new Response('Too Many Requests', { status: 429, headers })
-}
-
 /** The `rateLimit()` plugin's code on the server (RFC 0031 §1): only an app with rate limits bundles it. */
 export const rateLimitCode = {
   matching: matchingRules,
   check: checkRateLimits,
-  refuse: tooManyRequests,
 }

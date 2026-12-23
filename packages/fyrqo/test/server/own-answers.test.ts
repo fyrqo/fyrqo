@@ -1,0 +1,275 @@
+/**
+ * What the server answers by itself: an API gets every error as one shape of JSON, with the text of `error()`, and a
+ * visitor gets the app's error page. The same cases on the Rust runtime: `crates/fyrqo/tests/own_answers.rs`.
+ */
+import { describe, expect, spyOn, test } from 'bun:test'
+import type { EndpointModule, PageModule, RouteDef } from '#router'
+import type { AppOptions } from '../../src/server/app-types.ts'
+import { createHandler, error, json } from '../../src/server/index.ts'
+import { SSRNode } from '../../src/server/runtime.ts'
+
+const HTML = { accept: 'text/html,*/*;q=0.8' }
+const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
+const ELSEWHERE = { ...FORM, origin: 'https://elsewhere.test' }
+const PAGE = 'text/html; charset=utf-8'
+const PROBLEM = 'application/problem+json'
+
+const view: PageModule = { default: () => new SSRNode('the page') as never }
+const posts: PageModule = { ...view, action: () => ({ ok: true }) }
+const route = (path: string, more: Partial<RouteDef>): RouteDef => ({
+  id: path,
+  pattern: path,
+  layouts: [],
+  ...more,
+})
+
+function app(routes: RouteDef[], options: AppOptions = {}) {
+  const boundary = {
+    page: { default: (p: { status: number; message: string }) => `${p.status}: ${p.message}` },
+    layouts: [],
+  }
+  const handler = createHandler({
+    routes: routes.map((r) => ({ ...r, error: boundary as never })),
+    fallbacks: [{ id: '/', pattern: '/', error: boundary as never }],
+    manifest: { islands: {}, loader: '' },
+    options,
+  })
+  return (path: string, method = 'GET', headers: Record<string, string> = {}, body?: BodyInit) =>
+    handler(new Request(`http://localhost${path}`, { method, headers, ...(body ? { body } : {}) }))
+}
+
+/** The JSON of an error, whoever gave it. */
+const problem = (status: number, title: string, detail: string): object => ({
+  type: 'about:blank',
+  title,
+  status,
+  detail,
+  message: detail,
+})
+
+describe('an error of an API', () => {
+  const orders: EndpointModule = {
+    GET: () => {
+      throw error(404, 'No such order')
+    },
+    POST: () => json({ ok: true }),
+  }
+  const once: Record<string, object> = { '/api/busy': { limit: 1, window: 60 } }
+  const ask = app(
+    [
+      route('/api/orders', { endpoint: orders }),
+      route('/api/orders/[id]', { endpoint: { GET: () => json(1) } }),
+      route('/api/busy', { endpoint: orders }),
+      route('/api/small', { endpoint: { ...orders, rules: { bodyLimit: 4 } } }),
+      route('/api/slow', { endpoint: { GET: () => new Promise(() => {}), rules: { timeout: 5 } } }),
+      route('/api/pay', { endpoint: { ...orders, idempotent: {} } }),
+      route('/api/broken', {
+        endpoint: {
+          GET: () => {
+            throw new Error('the password is wrong')
+          },
+        },
+      }),
+      route('/', { page: view }),
+    ],
+    { rateLimit: once as never },
+  )
+  const key = (value: string) => ({ 'idempotency-key': value, 'content-type': 'text/plain' })
+
+  test('is JSON in one shape, whether the app gave it or the server', async () => {
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    await ask('/api/busy', 'POST')
+    await ask('/api/pay', 'POST', key('k1'), 'one')
+    const stream = new Response('longer than four').body ?? undefined
+    const cases: [Response, object, Record<string, string>?][] = [
+      [await ask('/api/orders'), problem(404, 'Not Found', 'No such order')],
+      [await ask('/api/nothing'), problem(404, 'Not Found', 'Not found')],
+      [await ask('/api/orders/%E0'), problem(400, 'Bad Request', 'Malformed URL')],
+      [await ask('/api/broken'), problem(500, 'Internal Server Error', 'Something went wrong')],
+      [await ask('/api/slow'), problem(504, 'Gateway Timeout', 'Gateway Timeout')],
+      [
+        await ask('/api/orders', 'PUT'),
+        problem(405, 'Method Not Allowed', 'Method Not Allowed'),
+        { allow: 'GET, POST' },
+      ],
+      [
+        await ask('/api/orders', 'POST', ELSEWHERE, 'a=1'),
+        problem(403, 'Forbidden', 'Cross-site form submission'),
+      ],
+      [
+        await ask('/api/busy', 'POST'),
+        problem(429, 'Too Many Requests', 'Too Many Requests'),
+        { 'ratelimit-policy': '"/api/busy";q=1;w=60' },
+      ],
+      [
+        await ask('/api/small', 'POST', { 'content-length': '5' }, '12345'),
+        problem(413, 'Content Too Large', 'Payload Too Large'),
+        { connection: 'close' },
+      ],
+      [
+        await ask('/api/small', 'POST', {}, stream),
+        problem(413, 'Content Too Large', 'Payload Too Large'),
+        { connection: 'close' },
+      ],
+      [
+        await ask('/api/pay', 'POST', key('two words'), 'one'),
+        problem(400, 'Bad Request', 'Malformed Idempotency-Key'),
+      ],
+      [
+        await ask('/api/pay', 'POST', key('k1'), 'two'),
+        problem(422, 'Unprocessable Content', 'Idempotency-Key reused for a different request'),
+      ],
+    ]
+    log.mockRestore()
+    for (const [i, [res, body, headers = {}]] of cases.entries()) {
+      expect([res.headers.get('content-type'), await res.json()]).toEqual([PROBLEM, body])
+      expect(Object(body).status).toBe(res.status)
+      for (const [name, value] of Object.entries(headers)) expect(res.headers.get(name)).toBe(value)
+      // What the server refuses a request with is about that request alone.
+      if (i > 4) expect(res.headers.get('cache-control')).toBe('no-store')
+    }
+    expect(Number(cases[7]?.[0].headers.get('retry-after'))).toBeGreaterThan(0)
+  })
+
+  test('is the error page for a visitor who opens the address, as long as the app has pages', async () => {
+    const res = await ask('/api/orders', 'GET', HTML)
+    expect([res.status, res.headers.get('content-type')]).toEqual([404, PAGE])
+    expect(await res.text()).toContain('404: No such order')
+  })
+})
+
+test('what a page refuses is the error page', async () => {
+  const limited = { '/busy': { limit: 1, window: 60 } }
+  const ask = app(
+    [
+      route('/about', { page: view }),
+      route('/form', { page: posts }),
+      route('/busy', { page: view }),
+      route('/small', { page: { ...posts, rules: { bodyLimit: 4 } } }),
+      route('/pay', { page: { ...posts, idempotent: {} } }),
+    ],
+    { rateLimit: limited as never },
+  )
+  const post = (path: string, headers = {}, body = 'a=1') =>
+    ask(path, 'POST', { ...HTML, ...FORM, ...headers }, body)
+  await ask('/busy', 'GET', HTML)
+  await post('/pay', { 'idempotency-key': 'k1' })
+  const cases: [Response, string, Record<string, string>?][] = [
+    [await post('/about'), '405: Method Not Allowed', { allow: 'GET, HEAD' }],
+    [await ask('/form', 'DELETE', HTML), '405: Method Not Allowed', { allow: 'GET, HEAD, POST' }],
+    [await post('/form', ELSEWHERE), '403: Cross-site form submission'],
+    [await ask('/busy', 'GET', HTML), '429: Too Many Requests'],
+    [await post('/small', {}, 'name=ada'), '413: Payload Too Large', { connection: 'close' }],
+    [
+      await post('/pay', { 'idempotency-key': 'k1' }, 'a=2'),
+      '422: Idempotency-Key reused for a different request',
+    ],
+  ]
+  for (const [res, shown, headers = {}] of cases) {
+    expect([res.headers.get('content-type'), res.headers.get('cache-control')]).toEqual([
+      PAGE,
+      'no-store',
+    ])
+    expect(shown).toStartWith(`${res.status}: `)
+    expect(await res.text()).toContain(shown)
+    for (const [name, value] of Object.entries(headers)) expect(res.headers.get(name)).toBe(value)
+  }
+  expect(cases[3]?.[0].headers.has('retry-after')).toBe(true)
+})
+
+describe('a page and an endpoint at one address', () => {
+  const endpoint = (own: EndpointModule): RouteDef[] => [
+    route('/contact', { page: view, endpoint: own }),
+  ]
+  const accepts: Record<string, string>[] = [
+    HTML,
+    { accept: '*/*' },
+    { accept: 'application/json' },
+    {},
+  ]
+
+  test('the page answers whoever asks when the endpoint has no GET', async () => {
+    const ask = app(endpoint({ POST: () => json({ sent: true }) }))
+    for (const headers of accepts)
+      for (const method of ['GET', 'HEAD']) {
+        const res = await ask('/contact', method, headers)
+        expect([res.status, res.headers.get('content-type')]).toEqual([200, PAGE])
+        // There is one answer for all, so a cache needs one copy.
+        expect(res.headers.has('vary')).toBe(false)
+      }
+    expect(await (await ask('/contact', 'POST', { accept: '*/*' })).json()).toEqual({ sent: true })
+  })
+
+  test('`Accept` picks between two, and caches learn of it whatever comes out', async () => {
+    const answers: [EndpointModule['GET'], number][] = [
+      [() => json({ contact: 1 }), 200],
+      [
+        () => {
+          throw error(410, 'Gone')
+        },
+        410,
+      ],
+    ]
+    for (const [GET, status] of answers) {
+      const ask = app(endpoint({ GET: GET as never }))
+      const shown = await Promise.all(accepts.map((headers) => ask('/contact', 'GET', headers)))
+      expect(shown.map((res) => [res.status, res.headers.get('vary')])).toEqual([
+        [200, 'Accept'],
+        [status, 'Accept'],
+        [status, 'Accept'],
+        [status, 'Accept'],
+      ])
+    }
+    const late = app([
+      route('/contact', {
+        page: { ...view, loader: () => new Promise(() => {}), rules: { timeout: 5 } },
+        endpoint: { GET: () => json(1) },
+      }),
+    ])
+    const res = await late('/contact', 'GET', HTML)
+    expect([res.status, res.headers.get('vary')]).toEqual([504, 'Accept'])
+  })
+})
+
+describe('an endpoint that returns data in place of a `Response`', () => {
+  const returned: [unknown, string][] = [
+    [[{ id: 1 }], 'an array'],
+    [{ id: 1 }, 'an object'],
+    ['text', 'a string'],
+    [undefined, 'nothing'],
+    [null, 'nothing'],
+  ]
+  const says = (what: string) =>
+    `GET /users returned ${what}, not a Response. For data, return json(data).`
+
+  test('is an error that says so, in dev on the answer and in production in the log', async () => {
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    for (const [value, what] of returned)
+      for (const dev of [true, false]) {
+        log.mockClear()
+        const endpoint = { GET: () => value as never }
+        const res = await app([route('/users', { endpoint })], { dev })('/users')
+        expect(res.status).toBe(500)
+        expect(Object(await res.json()).detail).toBe(dev ? says(what) : 'Something went wrong')
+        expect(String(log.mock.calls[0]?.join(' '))).toContain(says(what))
+      }
+    log.mockRestore()
+  })
+
+  test('the `Response` of a package with a `fetch` of its own is one', async () => {
+    const theirs = Object.create(new Response('theirs', { status: 201 }), {
+      [Symbol.toStringTag]: { value: 'Response' },
+    })
+    expect(theirs instanceof Response).toBe(true)
+    class Other {
+      status = 201
+      headers = new Headers({ 'x-from': 'them' })
+      body = null
+      get [Symbol.toStringTag](): string {
+        return 'Response'
+      }
+    }
+    const res = await app([route('/x', { endpoint: { GET: () => new Other() as never } })])('/x')
+    expect([res.status, res.headers.get('x-from')]).toEqual([201, 'them'])
+  })
+})

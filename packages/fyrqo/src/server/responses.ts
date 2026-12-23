@@ -235,6 +235,21 @@ export function endpointAnswer(
   return versionHeader ? varyOn(out, versionHeader) : out
 }
 
+/**
+ * What a server refuses a request with, to throw: an error like the app's, so an API gets JSON and a browser the error
+ * page. `fields` go on the answer, and no cache keeps it.
+ */
+export function refusal(
+  headers: Pick<Headers, 'set'>,
+  status: number,
+  message: string,
+  fields: Record<string, string> = {},
+): HttpError {
+  headers.set('cache-control', 'no-store')
+  for (const [name, value] of Object.entries(fields)) headers.set(name, value)
+  return error(status, message)
+}
+
 /** Copies headers set during the request (cookies, etc.) onto a response thrown or returned early. */
 export function withHeaders(response: Response, headers: Headers): Response {
   if ([...headers].length === 0) return response

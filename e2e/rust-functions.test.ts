@@ -133,7 +133,13 @@ beforeAll(async () => {
   ;[clock, visits] = await Promise.all([worker(CLOCK), worker(VISITS)])
 }, 900_000)
 
-const wrong = { status: 500, message: 'Something went wrong' }
+const wrong = {
+  type: 'about:blank',
+  title: 'Internal Server Error',
+  status: 500,
+  detail: 'Something went wrong',
+  message: 'Something went wrong',
+}
 
 test.skipIf(!tools)('a panic answers its own request, and the next one goes on', async () => {
   expect(await clock('/api/items/1')).toEqual([200, 20])

@@ -243,7 +243,7 @@ metrics and profile endpoints answer at once, so an orchestrator still sees a li
 waits: the check is one comparison.
 
 **Its 503.** When the queue is full, a request gets `503` with `Retry-After: 1` (`server.retryAfter`) and
-`{"status":503,"message":"Service Unavailable"}`, counted in `fyrqo_requests_total{status="503"}`. It means this
+`Service Unavailable` as [JSON](/docs/error-handling), counted in `fyrqo_requests_total{status="503"}`. It means this
 server is at its limit: add instances or cores, or find what made requests slower. A `503` with `Retry-After: 5` is
 something else: the app's `init` failed, and is tried again (the server's log says why, once for each try).
 

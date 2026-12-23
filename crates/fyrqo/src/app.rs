@@ -35,7 +35,7 @@ use crate::options::{Css, RouteCss};
 use crate::paths::RequestPath;
 #[cfg(feature = "renderer")]
 use crate::render::{IslandUse, Region};
-use crate::response::{Buffered, html, json_status, redirect, text};
+use crate::response::{Buffered, html, redirect, text};
 use crate::router::{Matcher, Params};
 use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
@@ -1552,8 +1552,7 @@ impl App {
         if (self.inner.life.any() && !life.before(&platform, "", on_start).await)
             || (self.inner.init.is_some() && !init.before(&platform, "[fyrqo] init failed: ", on_init).await)
         {
-            let mut r =
-                crate::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
+            let mut r = crate::schema::error_json(503, "Service Unavailable");
             r.headers_mut().insert(http::header::RETRY_AFTER, d::START_RETRY_AFTER.into());
             return r;
         }
@@ -1902,10 +1901,15 @@ impl Inner {
         // An endpoint picked by its version header has the rules of that version's route, and its 504 still gets the
         // operation's headers below.
         let rules = self.answer_by(&route, &ctx, versioned);
+        // A page and an endpoint at one URL: `Accept` picks the answer, an error too, so caches must key on it.
+        let read = ctx.method == Method::GET || ctx.method == Method::HEAD;
+        let negotiated = read && route.page.is_some() && answers(&route, "GET");
+        let keyed = |r: Response| if negotiated { vary_on(r, "Accept") } else { r };
+        let failed = async |e: Error| keyed(self.from_thrown(e, &ctx, Some(&route)).await);
         let serving = self.serve_route(&route, &ctx);
-        let response = match self.within_timeout(&rules, &ctx, &route, serving).await {
-            Ok(r) => r,
-            Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
+        let response = match self.within_timeout(&rules, &ctx, serving).await {
+            Ok(r) => keyed(r),
+            Err(e) => failed(e).await,
         };
         let response = self.endpoint_answer(&route, &ctx, response);
         // `after` hooks, on any answer (error pages too): the route's, the layouts' innermost first, the global ones.
@@ -1924,12 +1928,15 @@ impl Inner {
             };
             match ctx.timed(Phase::Hooks, run).await {
                 Ok(r) => r,
-                Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
+                Err(e) => failed(e).await,
             }
         };
         // The plugins' `after` hooks (RFC 0031), outside the app's: those that entered, last first.
         if !self.plugins.is_empty() {
-            response = self.leave_plugins(&route, &ctx, response).await;
+            response = match self.leave_plugins(&route, &ctx, response).await {
+                Ok(r) => r,
+                Err(e) => failed(e).await,
+            };
         }
         if let Some(i) = &self.i18n
             && wants_page(&route, &ctx)
@@ -1995,16 +2002,13 @@ impl Inner {
     }
 
     /// The `after` hooks of the plugins that entered this request, last first; a throw answers with the error page.
-    async fn leave_plugins(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, response: Response) -> Response {
+    async fn leave_plugins(&self, route: &Route, ctx: &Arc<Ctx>, response: Response) -> Result<Response> {
         let entered = ctx.plugins_entered.lock().map(|mut e| std::mem::take(&mut *e)).unwrap_or_default();
         if entered.is_empty() {
-            return response;
+            return Ok(response);
         }
         let values = crate::plugin::rule_values(&self.plugins, &self.rules_of(route, ctx));
-        match crate::plugin::leave(&self.plugins, &values, ctx, &entered, response).await {
-            Ok(r) => r,
-            Err(e) => self.from_thrown(e, ctx, Some(route)).await,
-        }
+        crate::plugin::leave(&self.plugins, &values, ctx, &entered, response).await
     }
 
     /// An endpoint's answer, whatever gave it (the handler, a hook, a guard, an error): its operation's
@@ -2106,20 +2110,15 @@ impl Inner {
         if let Some(r) = self.parse_search(route, ctx) {
             return Ok(r);
         }
-        let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
         let wants_page = wants_page(route, ctx);
-        // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
-        let negotiated = get && route.page.is_some() && route.endpoint.is_some();
-        let answer = |r: Response| if negotiated { vary_on(r, "Accept") } else { r };
         if wants_page && let Some(response) = self.locale_response(ctx).await {
-            return Ok(answer(response));
+            return Ok(response);
         }
         if route.endpoint.is_none() && ctx.method != Method::GET && ctx.method != Method::HEAD {
             let action = route.page.as_ref().is_some_and(|p| p.action.is_some());
             if !action || ctx.method != Method::POST {
-                let mut r = text("Method Not Allowed", 405);
-                set_header(r.headers_mut(), "allow", if action { "GET, HEAD, POST" } else { "GET, HEAD" });
-                return Ok(r);
+                let allow = if action { "GET, HEAD, POST" } else { "GET, HEAD" };
+                return Err(ctx.refusal(405, "Method Not Allowed", &[("allow", allow)]));
             }
         }
         let Leaf { guard, idempotent, before, .. } = Leaf::of(route, wants_page);
@@ -2130,15 +2129,19 @@ impl Inner {
             format!("{}:{who}", route.id)
         };
         // Rate limits first: a refused request runs nothing of the app.
-        if let Some(r) = self.rate_limited(&self.limits_of(ctx, &rules), &route.id, ctx).await? {
-            return Ok(answer(r));
+        if let Some(limited) = self.rate_limited(&self.limits_of(ctx, &rules), &route.id, ctx).await? {
+            if let Ok(mut h) = ctx.out_headers.lock() {
+                crate::builtins::append(&mut h, &limited);
+            }
+            let wait = limited.retry_after.unwrap_or(1).to_string();
+            return Err(ctx.refusal(429, "Too Many Requests", &[("retry-after", &wait)]));
         }
         // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:
         // both read headers only, and a client that may not call the operation learns nothing of its limits (as
         // Fastify, whose auth runs in `onRequest`, before the body is parsed and its limit checked).
         let credentials = if wants_page { None } else { self.credentials(route, ctx) };
         if let Some(r) = credentials.and_then(|names| self.unauthorized(names, route, ctx)) {
-            return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
+            return Ok(with_headers(r, &Self::out_headers(ctx)));
         }
         // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
         // carries the visitor's cookies, so it passes the 401 when the scheme is a cookie. Like the 401 it reads
@@ -2149,19 +2152,19 @@ impl Inner {
             && refused_post(&self.options, ctx, &self.trusted)
         {
             ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
-            return Ok(text("Cross-site form submission", 403));
+            return Err(ctx.refusal(403, "Cross-site form submission", &[]));
         }
-        if let Some(r) = Self::over_body_limit(&rules, ctx) {
-            return Ok(answer(r));
+        if Self::over_body_limit(&rules, ctx) {
+            return Err(ctx.too_large());
         }
         let entered = self.enter_plugins(&rules, ctx).await?;
         if let Some(r) = entered.answer {
-            return Ok(answer(r));
+            return Ok(r);
         }
         let checks = checks_of(&self.before, &route.layouts, guard, before);
         ctx.access.enter();
         if let Some(r) = self.ask(route, &checks, ctx).await? {
-            return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
+            return Ok(with_headers(r, &Self::out_headers(ctx)));
         }
         // What may refuse a request comes before the cache, and a cache in front of the app asks none of it.
         let gated = entered.asked || credentials.is_some() || !checks.is_empty();
@@ -2171,7 +2174,7 @@ impl Inner {
                 // An endpoint `api.version` picked is answered for this request alone: the cache keys on the URL.
                 let by_url = ctx.paths().versioned.is_none();
                 if by_url && let Some(cached) = self.cached_route(route, ctx, &rules, true, gated) {
-                    return self.from_cache(cached).await.map(answer);
+                    return self.from_cache(cached).await;
                 }
                 // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
                 let r = match (idempotent, &ctx.kv) {
@@ -2181,25 +2184,23 @@ impl Inner {
                     }
                     _ => self.call_endpoint(route, ctx, &method).await?,
                 };
-                return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
+                return Ok(with_headers(r, &Self::out_headers(ctx)));
             }
             let allow: Vec<&str> =
                 ENDPOINT_METHODS.iter().copied().filter(|m| endpoint.handlers.contains_key(*m)).collect();
-            let mut r = text("Method Not Allowed", 405);
-            set_header(r.headers_mut(), "allow", &allow.join(", "));
-            return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
+            return Err(ctx.refusal(405, "Method Not Allowed", &[("allow", &allow.join(", "))]));
         }
         if route.page.is_some() {
             if let Some(cached) = self.cached_route(route, ctx, &rules, false, gated) {
-                return self.from_cache(cached).await.map(answer);
+                return self.from_cache(cached).await;
             }
             if let (Some(ttl), Some(kv)) = (idempotent, &ctx.kv) {
                 let run = || self.render_page(route, ctx, HeaderMap::new());
-                return self.replay.once(ctx, kv.as_ref(), &scope(), ttl, run).await.map(answer);
+                return self.replay.once(ctx, kv.as_ref(), &scope(), ttl, run).await;
             }
-            return self.render_page(route, ctx, HeaderMap::new()).await.map(answer);
+            return self.render_page(route, ctx, HeaderMap::new()).await;
         }
-        Ok(text("Method Not Allowed", 405))
+        Err(ctx.refusal(405, "Method Not Allowed", &[]))
     }
 
     /// The route's `search` schema (the page's, else the endpoint's), from operations.json: sets `ctx.search`, or
@@ -2266,10 +2267,7 @@ impl Inner {
             let _ = ctx.codecs.set(c.clone());
         }
         if let Some(op) = op {
-            let (input, issues, _) = match crate::schema::read_input_coded(&op.op, ctx, codecs, &op.program).await {
-                Ok(read) => read,
-                Err(unsupported) => return Ok(with_headers(unsupported, &Self::out_headers(ctx))),
-            };
+            let (input, issues, _) = crate::schema::read_input_coded(&op.op, ctx, codecs, &op.program).await?;
             if !issues.is_empty() {
                 return Ok(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx)));
             }
@@ -2313,23 +2311,17 @@ impl Inner {
         let mut status = 200;
         if ctx.method != Method::GET && ctx.method != Method::HEAD {
             let Some(action) = &page.action else {
-                let mut r = text("Method Not Allowed", 405);
-                set_header(r.headers_mut(), "allow", "GET, HEAD");
-                return Ok(r);
+                return Err(ctx.refusal(405, "Method Not Allowed", &[("allow", "GET, HEAD")]));
             };
             if refused_post(&self.options, ctx, &self.trusted) {
                 ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
-                return Ok(text("Cross-site form submission", 403));
+                return Err(ctx.refusal(403, "Cross-site form submission", &[]));
             }
             // An action that implements a contract (`ACTION <pattern>` in operations.json) validates the post:
             // invalid input renders the page again, with the values and field errors as `form`, and a 400.
             form = match self.operations.get(&format!("ACTION {}", route.pattern)) {
                 Some(op) => {
-                    let (input, issues, raw) =
-                        match crate::schema::read_input_coded(&op.op, ctx, None, &op.program).await {
-                            Ok(read) => read,
-                            Err(too_large) => return Ok(too_large),
-                        };
+                    let (input, issues, raw) = crate::schema::read_input_coded(&op.op, ctx, None, &op.program).await?;
                     if issues.is_empty() {
                         let _ = ctx.input.set(input);
                         settled_data(action(ctx.clone()).await?).await?
@@ -2909,8 +2901,7 @@ impl Inner {
                 page.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
                 return page;
             }
-            let body = Value::object([("status", Value::from(status)), ("message", Value::str(message))]);
-            with_headers(json_status(&body.to_json_value(), status), &Self::out_headers(ctx))
+            with_headers(crate::schema::error_json(status, &message), &Self::out_headers(ctx))
         })
     }
 }
@@ -3008,14 +2999,18 @@ pub(crate) fn report_error(
     crate::background::run(&ctx.platform, "handleError", || hook(ctx.clone(), input), || {});
 }
 
-/// Whether a request gets the route's page rather than its endpoint: a GET or HEAD that asks for HTML.
+/// Whether the route has an endpoint that answers `method`.
+fn answers(route: &Route, method: &str) -> bool {
+    route.endpoint.as_ref().is_some_and(|e| e.handlers.contains_key(method))
+}
+
+/// Whether a request gets the route's page rather than its endpoint: a GET or HEAD that asks for HTML. Beside an
+/// endpoint that answers no GET, the page is the one answer there is, whatever `Accept` says.
 fn wants_page(route: &Route, ctx: &Ctx) -> bool {
     let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
     route.page.as_ref().is_some_and(|page| {
-        (get && wants_html(&ctx.headers))
-            || (ctx.method == Method::POST
-                && page.action.is_some()
-                && route.endpoint.as_ref().is_none_or(|e| !e.handlers.contains_key("POST")))
+        (get && (wants_html(&ctx.headers) || (route.endpoint.is_some() && !answers(route, "GET"))))
+            || (ctx.method == Method::POST && page.action.is_some() && !answers(route, "POST"))
     })
 }
 

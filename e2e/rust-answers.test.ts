@@ -317,7 +317,8 @@ const sent = (way: string, name: string, value: string, note?: string) =>
   })
 
 test.skipIf(!cargo)('the text of an `Err` goes to the log and to handleError', async () => {
-  const generic = '{"status":500,"message":"Something went wrong"}'
+  const generic =
+    '{"type":"about:blank","title":"Internal Server Error","status":500,"detail":"Something went wrong","message":"Something went wrong"}'
   expect(await ask('/api/rows/1')).toEqual([200, '"one"'])
   expect(await ask('/api/rows/2')).toEqual([500, generic])
   expect(await ask('/api/called/3')).toEqual([500, generic])

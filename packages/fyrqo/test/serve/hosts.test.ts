@@ -236,9 +236,11 @@ test.each([
           method: 'POST',
           body: declared ? body : new Blob([body]).stream(),
         })
-        return [answer.status, await answer.text()]
+        return [answer.status, answer.headers.get('content-type'), await answer.text()]
       }
-      const refused = [413, '{"status":413,"message":"Request body is larger than 1000 bytes"}']
+      const says = 'Request body is larger than 1000 bytes'
+      const body = `{"type":"about:blank","title":"Content Too Large","status":413,"detail":"${says}","message":"${says}"}`
+      const refused = [413, 'application/problem+json', body]
       for (const declared of [true, false]) {
         expect((await upload(1000, declared))[0]).toBe(200)
         expect(await upload(1001, declared)).toEqual(refused)

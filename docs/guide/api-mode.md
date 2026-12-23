@@ -28,7 +28,7 @@ export default defineConfig({
 - **`include` first, then `exclude`.** Use either or both; with neither, every route is served.
 - **A route left out is not built.** It isn't bundled or prerendered, and its URL answers 404 like any unknown URL. The build lists how many routes it left out, and warns about a pattern that matches no route (most likely a typo).
 - **Files in `public/` are served, too.** The lists are about routes. One case is left: an `.html` file, or one without an ending, whose address a dynamic page of the build has as well (`[...path]`). It counts as that page.
-- **No page served, JSON errors.** When the lists leave no page, every error is JSON, browsers included.
+- **No page served, JSON errors.** When the lists leave no page, every error is [JSON](/docs/error-handling), browsers included.
 
 ## Endpoint-only builds
 

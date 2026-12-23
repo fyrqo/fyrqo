@@ -319,11 +319,14 @@ impl<'a> Admission<'a> {
             limits.retain(|(name, _)| !counted.contains(name));
             counted.extend(limits.iter().map(|(name, _)| name.clone()));
         }
-        let limited = self.app.rate_limited(&limits, &folder.id, at).await.unwrap_or_else(|e| {
-            self.report(&e, at);
-            Some(crate::Response::new(crate::Body::Empty))
-        });
-        if limited.is_some() || Inner::over_body_limit(&rules, self.ctx).is_some() {
+        let limited = match self.app.rate_limited(&limits, &folder.id, at).await {
+            Ok(limited) => limited.is_some(),
+            Err(e) => {
+                self.report(&e, at);
+                true
+            }
+        };
+        if limited || Inner::over_body_limit(&rules, self.ctx) {
             self.ctx.access.end();
             return None;
         }

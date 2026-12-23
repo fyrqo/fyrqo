@@ -259,10 +259,7 @@ pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String>
 }
 
 fn too_large(limit: u64) -> Response {
-    let mut r = fyrqo::json_status(
-        &serde_json::json!({ "status": 413, "message": format!("Request body is larger than {limit} bytes") }),
-        413,
-    );
+    let mut r = fyrqo::schema::error_json(413, &format!("Request body is larger than {limit} bytes"));
     r.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
     r
 }
@@ -736,8 +733,7 @@ impl Server {
         match while_here(gone.as_ref(), ready).await {
             Some(true) => {}
             Some(false) => {
-                let mut r =
-                    fyrqo::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
+                let mut r = fyrqo::schema::error_json(503, "Service Unavailable");
                 r.headers_mut().insert(header::RETRY_AFTER, d::START_RETRY_AFTER.into());
                 return (r, id, ip, log_path);
             }

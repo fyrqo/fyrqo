@@ -267,13 +267,13 @@ fn errors_html_json_and_dev_messages() {
     assert!(body.contains("<h1>404</h1><p>Not found</p>"));
     let (status, h, body) = send(&a, req("GET", "/blog/boom", &[], ""));
     assert_eq!(status, 500);
-    assert_eq!(body, "{\"status\":500,\"message\":\"Something went wrong\"}");
-    assert_eq!(h["content-type"], "application/json; charset=utf-8");
+    assert!(body.contains(r#""status":500,"detail":"Something went wrong""#), "{body}");
+    assert_eq!(h["content-type"], "application/problem+json");
     let dev = app(AppOptions { dev: true, ..AppOptions::default() });
     let (_, _, body) = send(&dev, req("GET", "/blog/boom", &[], ""));
     assert!(body.contains("database down"));
     let (status, h, body) = send(&a, req("GET", "/nowhere", &[], ""));
-    assert_eq!((status, body.as_str()), (404, "{\"status\":404,\"message\":\"Not found\"}"));
+    assert_eq!((status, body.contains(r#""detail":"Not found""#)), (404, true));
     // The next release may have the address. An endpoint's own error is the app's to keep or not.
     assert_eq!(h["cache-control"], "no-store");
     assert!(!send(&a, req("GET", "/blog/boom", &[], "")).1.contains_key("cache-control"));
@@ -362,8 +362,8 @@ fn route_lists_from_options_or_env() {
     };
     let api = app(AppOptions { routes: lists(Some(vec![rule("/api", false)]), None), ..AppOptions::default() });
     // No page is served: errors are JSON, even for browsers.
-    let (status, _, body) = send(&api, req("GET", "/blog/hi", &[HTML], ""));
-    assert_eq!((status, body.as_str()), (404, "{\"status\":404,\"message\":\"Not found\"}"));
+    let (status, h, _) = send(&api, req("GET", "/blog/hi", &[HTML], ""));
+    assert_eq!((status, h["content-type"].to_str().unwrap()), (404, "application/problem+json"));
     assert_eq!(send(&api, req("GET", "/api/hello", &[], "")).0, 200);
     let some = app(AppOptions { routes: lists(None, Some(vec![rule("/api", false)])), ..AppOptions::default() });
     assert_eq!(send(&some, req("GET", "/api/hello", &[], "")).0, 404);
@@ -1410,8 +1410,8 @@ fn rate_limits_answer_429_before_the_handler() {
     assert_eq!(status, 200);
     let policies: Vec<&str> = h.get_all("ratelimit-policy").iter().map(|v| v.to_str().unwrap()).collect();
     assert_eq!(policies, ["\"/api/*\";q=5;w=60", "\"/api/login\";q=1;w=60"]);
-    let (status, h, body) = send(&a, req("POST", "/api/login", &[], ""));
-    assert_eq!((status, body.as_str()), (429, "Too Many Requests"));
+    let (status, h, _) = send(&a, req("POST", "/api/login", &[], ""));
+    assert_eq!(status, 429);
     assert_eq!(h["cache-control"], "no-store");
     assert!(h["retry-after"].to_str().unwrap().parse::<u64>().unwrap() <= 60);
 }

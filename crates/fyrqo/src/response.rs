@@ -59,13 +59,10 @@ pub fn text(body: impl Into<String>, status: u16) -> Response {
     r
 }
 
-/// The 413 of a body over the route's `bodyLimit`, whether its `Content-Length` says so or its bytes do once read:
-/// plain text, and the connection closed (the rest of the body is not read).
+/// The 413 of a body over the route's `bodyLimit`, and the connection closed (the rest of the body is not read).
 pub fn payload_too_large() -> Response {
-    let mut r = text("Payload Too Large", 413);
-    let h = r.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
-    h.insert(header::CONNECTION, HeaderValue::from_static("close"));
+    let mut r = crate::schema::error_json(413, "Payload Too Large");
+    r.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
     r
 }
 

@@ -100,7 +100,7 @@ describe('bodyLimit', () => {
     const h = app([codec], { options: { rules: pathRules({ '/items': { bodyLimit: 16 } }) } })
     const long = '{"n":1}\n{"n":2}\n{"n":3}\n'
     const sized = await h(post('/items', long, { 'content-length': String(long.length) }))
-    expect([sized.status, await sized.text()]).toEqual([413, 'Payload Too Large'])
+    expect(await sized.json()).toMatchObject({ status: 413, detail: 'Payload Too Large' })
     const streamed = await h(post('/items', streamOf(long)))
     expect([streamed.status, streamed.headers.get('connection')]).toEqual([413, 'close'])
     expect(

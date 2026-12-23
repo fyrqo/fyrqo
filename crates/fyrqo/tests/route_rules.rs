@@ -132,8 +132,8 @@ fn a_body_over_the_limit_is_a_413() {
         serde_json::json!({ "methods": { "POST": { "bodyLimit": 4, "from": { "bodyLimit": "api/items/+server POST" } } } }),
         serde_json::json!({}),
     );
-    let (status, _, body) = send(&app, req("POST", "/api/items", &[("content-length", "10")], "0123456789"));
-    assert_eq!((status, body.as_str()), (413, "Payload Too Large"));
+    let (status, _, _) = send(&app, req("POST", "/api/items", &[("content-length", "10")], "0123456789"));
+    assert_eq!(status, 413);
     // Without a length, the body is cut at the limit when read.
     let (status, _, _) = send(&app, req("POST", "/api/items", &[], "0123456789"));
     assert_eq!(status, 413);

@@ -328,7 +328,7 @@ describe('a visitor who is refused', () => {
     expect(calls).not.toContain('action')
     // A client that does not ask for HTML gets JSON, as ever.
     const data = await ask({ admin }, '/admin/users', { accept: 'application/json' })
-    expect(JSON.parse(data.body)).toEqual({ status: 403, message: 'Forbidden' })
+    expect(JSON.parse(data.body)).toMatchObject({ status: 403, detail: 'Forbidden' })
   })
 
   test('leaves the `after` hooks the request as its hooks left it', async () => {

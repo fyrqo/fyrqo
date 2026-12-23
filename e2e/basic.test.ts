@@ -172,7 +172,7 @@ test('error(403) keeps headers set before it; nested +404 handles unknown URLs',
   expect(missing.status).toBe(404)
   expect(await missing.text()).toContain('Nothing at /errors/nowhere/at/all')
   const api = await fetch(`${origin}/errors/private`, { headers: { accept: 'application/json' } })
-  expect(await api.json()).toEqual({ status: 403, message: 'Members only' })
+  expect(await api.json()).toMatchObject({ status: 403, detail: 'Members only' })
 })
 
 test('an island that fails to mount keeps its server HTML and reports the error', async () => {

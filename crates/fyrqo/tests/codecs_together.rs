@@ -116,10 +116,10 @@ fn body_limit_counts_the_bytes_received_and_no_codec_decodes_past_it() {
     // A `Content-Length` over the limit: refused on the header.
     let (status, _, body) =
         send(&app, req("POST", "/items", &[("content-type", NDJSON), ("content-length", "24")], long));
-    assert_eq!((status, body.as_str()), (413, "Payload Too Large"));
+    assert_eq!((status, body.contains("Payload Too Large")), (413, true));
     // None: cut at the limit while read, before the codec gets the bytes.
     let (status, h, body) = send(&app, streamed("/items", "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n"));
-    assert_eq!((status, body.as_str()), (413, "Payload Too Large"));
+    assert_eq!((status, body.contains("Payload Too Large")), (413, true));
     assert_eq!(h.get("connection").and_then(|v| v.to_str().ok()), Some("close"));
     // A JSON body past the limit is a 413 too, not a missing body.
     let (status, _, _) = send(&app, req("POST", "/items", &[("content-type", "application/json")], &"[1]".repeat(9)));
