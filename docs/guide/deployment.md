@@ -178,6 +178,11 @@ of cookies and query strings. The first request fills the cache. Other routes ke
 Use simple segment names containing letters, digits, hyphens or underscores. The build rejects
 dynamic routes, actions, endpoints, prerendered files and the reserved paths `/index` and `/render`.
 
+With [languages in the path](/docs/i18n), `/news` stands for `/es/news` and `/es/noticias` too: each has a copy of its own.
+The copy of `/` is the same for every reader, so it sends nobody to another language. An address with other letters is
+rendered for each request, and the build names it. With `i18n.routing` `domain`, `query`
+or `none`, one path has several languages, so the build stops: use [`revalidate`](/docs/rendering) there.
+
 A normal page needs nothing for this: Vercel stores it for its interval, and browsers ask again each time. A page that is not
 for everybody is refused: one with `Cache-Control: private` or `no-store`, one that sets a cookie, one that is not HTML or
 does not answer 200. The function then answers 503 and logs the path with the reason, and Vercel keeps the last good copy

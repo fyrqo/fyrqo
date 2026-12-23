@@ -1,6 +1,13 @@
 /** Whole builds with the adapters of the hosts, as an app has them, and calls of the functions they write. */
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import { SourceMap } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -101,6 +108,65 @@ export default function Account() { return <h1>Account</h1> }
   } finally {
     errors.mockRestore()
   }
+})
+
+test('Vercel ISR: each language of a page has a stored copy of its own', async () => {
+  const site = (i18n: string) =>
+    app({
+      'fyrqo.config.ts': `import { vercelAdapter } from 'fyrqo/adapters/vercel'
+export default {
+  adapter: vercelAdapter({ isr: { origin: 'https://a.test', pages: { '/': 60, '/news': 60, '/news/people': 60 } } }),
+  i18n: { source: 'en', locales: ['en', 'es'], ${i18n} },
+}
+`,
+      'src/routes/+page.tsx': 'export default function Home() { return <h1>Home</h1> }\n',
+      'src/routes/news/+page.tsx':
+        'export default function News(props) { return <h1>News {props.url.pathname}</h1> }\n',
+      'src/routes/news/people/+page.tsx':
+        'export default function People() { return <h1>People</h1> }\n',
+      'src/locales/es.po':
+        'msgctxt "route"\nmsgid "news"\nmsgstr "noticias"\n\nmsgctxt "route"\nmsgid "people"\nmsgstr "compañía"\n',
+    })
+  const root = site('translatePaths: true')
+  const printed = await build(root)
+  const functions = join(root, '.vercel', 'output', 'functions')
+  for (const name of ['index', 'es', 'news', 'es/noticias', 'news/people'])
+    expect(json(join(functions, `${name}.prerender-config.json`)).expiration).toBe(60)
+  const { default: fn } = await import(join(functions, 'es', 'noticias.func', 'index.mjs'))
+  for (const [path, lang] of [
+    ['/', 'en'],
+    ['/news', 'en'],
+    ['/es', 'es'],
+    ['/es/noticias', 'es'],
+  ]) {
+    const page = await ask(fn, path ?? '')
+    expect([path, page.status, /<html lang="(\w+)"/.exec(await page.text())?.[1]]).toEqual([
+      path,
+      200,
+      lang,
+    ])
+  }
+  // A function's name has no such letters: the regular one renders this page.
+  expect(printed).toContain(
+    '/es/noticias/compa%C3%B1%C3%ADa (/news/people) is rendered for each request',
+  )
+  // With a prefix for every language, `/news` only leads to one of them.
+  const all = site("routing: 'prefix'")
+  await build(all)
+  const names = readdirSync(join(all, '.vercel', 'output', 'functions')).sort()
+  expect(names.filter((name) => name.endsWith('.func'))).toEqual([
+    'en.func',
+    'es.func',
+    'render.func',
+  ])
+  for (const routing of [
+    "'none'",
+    "'query'",
+    "'domain', domains: { 'a.test': 'en', 'b.test': 'es' }",
+  ])
+    await expect(build(site(`routing: ${routing}`))).rejects.toThrow(
+      'one address has several languages',
+    )
 })
 
 test('Netlify: a scheduled function ends when its jobs are done, with the ones they send', async () => {
