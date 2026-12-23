@@ -107,8 +107,8 @@ export function peer(
       ignored =
         options.initiator && data.sdp.type === 'offer' && pc.signalingState === 'have-local-offer'
     }
-    if (ignored) {
-      // With its candidates, which stand for nothing now.
+    // Before the first exchange its candidates stand for nothing, either.
+    if (ignored && (data.sdp || !remote)) {
       queued -= bytes
       return
     }
@@ -128,7 +128,10 @@ export function peer(
         early.push({ candidate: data.candidate, bytes })
         return
       }
-      await pc.addIceCandidate(data.candidate)
+      await pc.addIceCandidate(data.candidate).catch((error) => {
+        // It may be for the connection there is, or only for that offer.
+        if (!ignored) throw error
+      })
     }
     queued -= bytes
   }

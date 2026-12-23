@@ -61,6 +61,34 @@ test('a host peer serializes SDP and ICE, answers a remote offer and unsubscribe
   expect(listeners.size).toBe(0)
 })
 
+test('an offer that does not count takes only its own candidates with it', async () => {
+  const { conn, connection, log, notify } = harness()
+  const errors: unknown[] = []
+  const state: { signalingState: RTCSignalingState } = { signalingState: 'have-local-offer' }
+  const engine = Object.assign(state, {
+    ...connection,
+    signalingState: state.signalingState,
+    async addIceCandidate({ candidate = '' }: RTCIceCandidateInit) {
+      if (candidate.startsWith('unknown')) throw new Error('Unknown ufrag')
+      log.push(candidate)
+    },
+  })
+  const onError = (error: unknown) => errors.push(error)
+  peer(conn, { to: 'other', initiator: true, connection: engine, onError })
+  // Both offer at the start, and this side's counts.
+  notify({ sdp: { type: 'offer' } })
+  notify({ candidate: { candidate: 'unknown, of the first offer' } })
+  notify({ sdp: { type: 'answer' } })
+  notify({ candidate: { candidate: 'home address' } })
+  // Both offer again. The other side still finds addresses for the connection they have.
+  notify({ sdp: { type: 'offer' } })
+  notify({ candidate: { candidate: 'relay address' } })
+  notify({ candidate: { candidate: 'unknown, of the second offer' } })
+  await Bun.sleep(0)
+  expect(log).toEqual(['remote', 'home address', 'relay address'])
+  expect(errors).toEqual([])
+})
+
 test('early ICE is bounded and an overflow closes only its peer', async () => {
   const { conn, connection, log, notify, listeners } = harness()
   let failure: unknown
