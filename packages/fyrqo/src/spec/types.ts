@@ -657,6 +657,8 @@ export interface RateLimitRule {
   window: number
   /** Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together). */
   key?: RateLimitKey
+  /** How many bits of an IPv6 address are one client. Default 64. */
+  ipv6Prefix?: number
 }
 
 /** Realtime channels: heartbeat, message size limit, transports. */

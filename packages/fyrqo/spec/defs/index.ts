@@ -117,6 +117,10 @@ const RateLimitRule = s
     key: RateLimitKey.optional().describe(
       "Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together).",
     ),
+    ipv6Prefix: u64()
+      .max(128)
+      .optional()
+      .describe('How many bits of an IPv6 address are one client. Default 64.'),
   })
   .named('RateLimitRule')
   .describe(
@@ -1444,16 +1448,16 @@ const ServeOptions = s
     forwardedHeaders: ForwardedHeaders.optional().describe(
       'Header family written by the trusted proxy.',
     ),
-    trustProxy: s
-      .union([s.boolean(), nonNeg()])
-      .optional()
-      .describe(
     forwardedHost: s
       .boolean()
       .optional()
       .describe(
         "Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default.",
       ),
+    trustProxy: s
+      .union([s.boolean(), nonNeg()])
+      .optional()
+      .describe(
         "Trust the `X-Forwarded-*` (or `Forwarded`) headers of the proxies in front: their number. The visitor's address is the entry that the first of them wrote. `true` takes the first entry of all, which a visitor can write unless the proxy replaces the header. Off by default.",
       ),
     requestId: s

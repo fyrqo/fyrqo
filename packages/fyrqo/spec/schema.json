@@ -1696,6 +1696,12 @@
         "key": {
           "$ref": "#/$defs/RateLimitKey",
           "description": "Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together)."
+        },
+        "ipv6Prefix": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 128,
+          "description": "How many bits of an IPv6 address are one client. Default 64."
         }
       },
       "required": ["limit", "window"],
@@ -2275,16 +2281,16 @@
           "$ref": "#/$defs/ForwardedHeaders",
           "description": "Header family written by the trusted proxy."
         },
+        "forwardedHost": {
+          "type": "boolean",
+          "description": "Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default."
+        },
         "trustProxy": {
           "anyOf": [
             {
               "type": "boolean"
             },
             {
-        "forwardedHost": {
-          "type": "boolean",
-          "description": "Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default."
-        },
               "type": "integer",
               "minimum": 0
             }

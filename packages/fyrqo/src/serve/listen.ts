@@ -3,7 +3,8 @@
  * them the same way (`crates/fyrqo-server/src/listen.rs`); `crates/fyrqo/tests/fixtures/listen-addresses.json`
  * holds the cases both check.
  */
-import { canonicalName, ipBytes } from './x509.ts'
+import { ipBytes } from '#config/ip'
+import { canonicalName } from './x509.ts'
 
 /** One address: a TCP host and port, or a Unix socket's path. */
 export type Address =

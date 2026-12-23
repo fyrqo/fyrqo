@@ -594,6 +594,8 @@ export interface RateLimit {
   window: number
   /** `ip` (the default), `session` (`ctx.session.id`) or `global`. */
   key?: 'ip' | 'session' | 'global'
+  /** How many bits of an IPv6 address are one client. Default 64, the network that a home or a server usually has. */
+  ipv6Prefix?: number
 }
 
 /** `export const idempotent`: a repeated `Idempotency-Key` gets the first answer instead of running again. */

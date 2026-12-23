@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createHandler } from '../../src/server/handler.ts'
 import { checkRateLimits, matchingRules } from '../../src/server/rate-limit.ts'
 
@@ -37,6 +39,35 @@ describe('rate limits', () => {
     // Another client has its own count; the next window starts again.
     expect((await at(12_000, '2.2.2.2')).retryAfter).toBeUndefined()
     expect((await at(60_000)).retryAfter).toBeUndefined()
+  })
+
+  test('the addresses of one IPv6 network are one client', async () => {
+    const kv = memory()
+    const statuses = async (rule: { limit: number; window: number; ipv6Prefix?: number }) => {
+      const refused: boolean[] = []
+      for (const last of [1, 2, 3, 4, 5]) {
+        const who = () => `2001:db8:1:2::${last}`
+        refused.push((await checkRateLimits([['x', rule]], kv, who, 0)).retryAfter !== undefined)
+      }
+      return refused
+    }
+    expect(await statuses({ limit: 3, window: 60 })).toEqual([false, false, false, true, true])
+    expect(await statuses({ limit: 3, window: 60, ipv6Prefix: 128 })).not.toContain(true)
+  })
+
+  test('an address is counted under the name that the Rust runtime gives it', async () => {
+    const file = join(
+      import.meta.dir,
+      '../../../../crates/fyrqo/tests/fixtures/rate-limit-clients.json',
+    )
+    const { cases }: { cases: { address: string; ipv6Prefix?: number; client: string }[] } =
+      JSON.parse(readFileSync(file, 'utf8'))
+    for (const { address, client, ...rule } of cases) {
+      const keys: string[] = []
+      const kv = { ...memory(), set: async (key: string) => void keys.push(key) }
+      await checkRateLimits([['x', { limit: 1, window: 60, ...rule }]], kv, () => address, 0)
+      expect(keys).toEqual([`fyrqo:rate:x:${client}:0`])
+    }
   })
 
   test('global and session keys; names are structured-field strings', async () => {

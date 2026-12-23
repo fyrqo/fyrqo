@@ -373,6 +373,7 @@ pub const PWA_MANIFEST_PATH: &str = "/manifest.webmanifest";
 pub const PWA_OFFLINE: bool = true;
 pub const PWA_SCOPE: &str = "/";
 pub const PWA_START_URL: &str = "/";
+pub const RATE_LIMIT_IPV6_PREFIX: u64 = 64;
 pub const RATE_LIMIT_KEY: &str = "ip";
 pub const READY_PATH: &str = "/_fyrqo/ready";
 pub const REALTIME_CLOSE_TIMEOUT: u64 = 5_000;

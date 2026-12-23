@@ -1324,7 +1324,7 @@ fn rate_limits_answer_429_before_the_handler() {
     use fyrqo::app::{EndpointModule, handler_fn};
     let mut r = Route::new("/api/login");
     let mut e = EndpointModule {
-        rate_limit: Some(fyrqo::spec::RateLimitRule { limit: 1, window: 60, key: None }),
+        rate_limit: Some(fyrqo::spec::RateLimitRule { limit: 1, window: 60, key: None, ipv6_prefix: None }),
         ..Default::default()
     };
     e.handlers.insert("POST".to_string(), handler_fn(|_ctx| async move { Ok(json(&HashMap::from([("ok", true)]))) }));

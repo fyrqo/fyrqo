@@ -3,7 +3,7 @@
  * connection's own bytes, naming the client it accepted (`server.proxyProtocol`, RFC 0031 §4). One parser, fed what
  * has arrived so far; the Rust server's is the same, checked against `crates/fyrqo/tests/fixtures/proxy-protocol.json`.
  */
-import { ipBytes, ipText } from './x509.ts'
+import { ipBytes, ipText } from '#config/ip'
 
 /** What the bytes so far hold. */
 export type ProxyHeader =

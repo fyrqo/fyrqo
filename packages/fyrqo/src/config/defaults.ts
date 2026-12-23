@@ -383,6 +383,8 @@ export const COOKIE_MAX_BYTES = 4096
 export const SESSION_COOKIE_FULL = 3000
 /** `rateLimit` rules count per client address unless they say otherwise. */
 export const RATE_LIMIT_KEY = 'ip'
+/** Bits of an IPv6 address that are one client: a home or a server usually has a whole /64 (RFC 6177). */
+export const RATE_LIMIT_IPV6_PREFIX = 64
 /** `app.cdn`: each host's purge API (`{zone}`: the zone id), tag header and credential variables (`env`). */
 export const CDN_PURGE_CLOUDFLARE = 'https://api.cloudflare.com/client/v4/zones/{zone}/purge_cache'
 export const CDN_PURGE_VERCEL = 'https://api.vercel.com/v1/edge-cache/invalidate-by-tags'

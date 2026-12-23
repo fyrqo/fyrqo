@@ -410,7 +410,10 @@ export const rateLimit = { limit: 5, window: 60 }
 **How it counts.**
 - A fixed window: `limit` requests per `window` seconds.
 - The count is per `key`:
-  - `ip`, the default: the client's address (through `trustProxy` behind a proxy, `CF-Connecting-IP` on Cloudflare).
+  - `ip`, the default: the client's address (`CF-Connecting-IP` on Cloudflare). Behind a proxy, set the number of
+    proxies in [`server.trustProxy`](/docs/deployment#forwarded-request-headers): with `true` a visitor can pick the
+    address that is counted. IPv6 addresses count by their network, the first 64 bits, because a home or a server
+    usually has all addresses of one. `ipv6Prefix` in the rule sets another length, `128` for each address on its own.
   - `session`: `ctx.session.id`, or the address until the visitor has a session.
   - `global`: everyone together.
 - Every matching rule counts: the config's, those of the layouts and the route's.
