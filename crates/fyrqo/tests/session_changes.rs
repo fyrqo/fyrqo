@@ -14,7 +14,7 @@ const NOW: i64 = 1_800_000_000;
 
 fn config() -> SessionConfig {
     let secrets = vec![KEY.to_string()];
-    SessionConfig { cookie: "sid".into(), max_age: 86_400, idle: 1800, secrets, stored: true }
+    SessionConfig { cookie: "sid".into(), max_age: 86_400, idle: 1800, secrets, stored: true, dev: false }
 }
 
 /// A visitor with a stored session; `sid` is its cookie.

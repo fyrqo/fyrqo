@@ -203,6 +203,12 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable.',
   ),
   LOG_REDACTED: fixed('What log readers search for; the same from both servers.'),
+  COOKIE_MAX_BYTES: fixed(
+    "What browsers take in one cookie (RFC 6265bis). `sessions({ store: 'kv' })` keeps larger sessions on the server.",
+  ),
+  SESSION_COOKIE_FULL: fixed(
+    'When `fyrqo dev` warns, before a session is too large for its cookie.',
+  ),
   SESSION_KV_PREFIX: fixed(
     'Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys.',
   ),

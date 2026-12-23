@@ -78,6 +78,7 @@ pub struct SessionConfig {
     pub secrets: Vec<String>,
     /// The data is in a [`SessionStore`] (`store: 'kv'`, or the app's own), only the id in the cookie.
     pub stored: bool,
+    pub dev: bool,
 }
 
 static DEV_SECRET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -127,6 +128,7 @@ pub fn config(
         idle: options.idle.unwrap_or(d::SESSION_IDLE),
         secrets,
         stored: options.store.as_ref().map_or(d::SESSION_STORE, |s| s.as_str()) == "kv",
+        dev,
     })
 }
 
@@ -273,16 +275,50 @@ pub async fn load(
     })
 }
 
+/// What is wrong with the size of a session's cookie. A browser drops one that is too large without a word, and keeps the
+/// one before. So the request fails that would send it: its answer must not say that something was saved. In development
+/// the log says it before that, once.
+fn too_large(line: &str, data: &SessionData, dev: bool) -> Option<String> {
+    use crate::defaults::{COOKIE_MAX_BYTES, SESSION_COOKIE_FULL};
+    static TOLD: std::sync::Once = std::sync::Once::new();
+    // (Without the `=` between the name and the value.)
+    let size = line.find(';').unwrap_or(line.len()).saturating_sub(1) as u64;
+    let tell = dev && size >= SESSION_COOKIE_FULL && !TOLD.is_completed();
+    if size <= COOKIE_MAX_BYTES && !tell {
+        return None;
+    }
+    let mut largest: Vec<_> = data.iter().map(|(key, value)| (key, value.to_string().len())).collect();
+    largest.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+    let largest: Vec<_> = largest.iter().take(3).map(|(key, bytes)| format!("`{key}` ({bytes} bytes)")).collect();
+    let message = format!(
+        "[fyrqo] ctx.session: the session makes a cookie of {size} bytes, and browsers take {COOKIE_MAX_BYTES} at most. Its largest values: {}. Keep its data on the server with `sessions({{ store: 'kv' }})`, or keep less in it.",
+        largest.join(", ")
+    );
+    if size > COOKIE_MAX_BYTES {
+        return Some(message);
+    }
+    TOLD.call_once(|| eprintln!("{message}"));
+    None
+}
+
 /// Writes what the request changed, on top of what others have changed since it read the session; the `Set-Cookie` line
 /// to send. `Err` when the store failed: the answer must not claim a sign-in the store didn't keep, or a sign-out that
-/// left the session alive in it.
+/// left the session alive in it. `Err` also for a session that is too large for its cookie.
 pub async fn save(
     state: &Mutex<State>,
     cfg: &SessionConfig,
     store: Option<&dyn SessionStore>,
     now: i64,
 ) -> crate::Result<Option<String>> {
-    let Some(store) = store else { return Ok(locked(state).commit(cfg, now).cookie) };
+    let Some(store) = store else {
+        let mut state = locked(state);
+        let cookie = state.commit(cfg, now).cookie;
+        if let Some(message) = cookie.as_deref().and_then(|line| too_large(line, &state.data, cfg.dev)) {
+            eprintln!("{message}");
+            return Err(crate::Error::Other(message));
+        }
+        return Ok(cookie);
+    };
     let own = {
         let mut state = locked(state);
         match state.original.take() {
@@ -746,6 +782,7 @@ mod tests {
             idle: 40,
             secrets: vec!["k".repeat(32)],
             stored: false,
+            dev: false,
         };
         let sealed = seal(r#"{"i":"x","d":{"a":1},"c":1000,"a":1000}"#, &cfg.secrets, "sid").expect("random");
         let live = State::load(Some(&sealed), &cfg, 1010);
@@ -772,6 +809,41 @@ mod tests {
         assert_eq!(fresh.commit(&cfg, 1000).cookie, None);
         fresh.regenerate(1000);
         assert_eq!(fresh.auth_age(1005), Some(5));
+    }
+
+    #[test]
+    fn a_session_that_no_cookie_can_hold_is_an_error_that_says_what_is_in_it() {
+        let cfg = |dev| SessionConfig {
+            cookie: "sid".into(),
+            max_age: 86_400,
+            idle: 1800,
+            secrets: vec!["k".repeat(32)],
+            stored: false,
+            dev,
+        };
+        let save = |length: usize| {
+            let state = Mutex::new(State::fresh(1_000_000_000, false));
+            state.lock().unwrap().set("userId", "u1".into());
+            state.lock().unwrap().set("about", "x".repeat(length).into());
+            futures_executor::block_on(save(&state, &cfg(false), None, 1_000_000_000))
+        };
+        // 4,096 bytes of name and value: `sid`, `v1.` and 12 + 16 bytes more than the JSON, as base64.
+        let room = (4096 - "sid".len() - "v1.".len()) * 3 / 4 - 12 - 16;
+        let rest = r#"{"i":"","d":{"userId":"u1","about":""},"c":1000000000,"a":1000000000}"#.len() + 22;
+        assert!(save(room - rest).unwrap().is_some_and(|line| line.starts_with("sid=v1.")));
+        let message = save(room - rest + 1).unwrap_err().to_string();
+        let about = room - rest + 3;
+        assert!(
+            message.contains(&format!(
+                "a cookie of 4097 bytes, and browsers take 4096 at most. Its largest values: `about` ({about} bytes), \
+                 `userId` (4 bytes)"
+            )),
+            "{message}"
+        );
+        // In development the log says it before that, once, and the cookie is sent.
+        let data = SessionData::from_iter([("about".to_string(), "x".into())]);
+        let line = format!("sid={}; Path=/", "v".repeat(3000));
+        assert_eq!([false, true, true].map(|dev| too_large(&line, &data, dev)), [None, None, None]);
     }
 
     #[test]

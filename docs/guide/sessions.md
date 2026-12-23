@@ -137,8 +137,9 @@ declare module 'fyrqo/router' {
 
 ### Keeping sessions on the server
 
-By default the data is in the cookie: nothing to set up, but a cookie holds about 4 KB, and a session lives until it
-times out. With cookie storage, changing an ID or clearing the browser cookie cannot
+By default the data is in the cookie: nothing to set up, but browsers take 4,096 bytes of one, which is about 2,900
+letters of session data once they are encrypted. A request that puts more in fails with a `500`, and the log names the
+largest values. `fyrqo dev` warns before that. And a session lives until it times out. With cookie storage, changing an ID or clearing the browser cookie cannot
 revoke a copy held elsewhere. A request that is still running when the visitor signs out can bring the session back, if
 it changes or prolongs it and its answer comes last. Choose server storage for immediate revocation.
 `store: 'kv'` keeps the data in [`ctx.kv`](/docs/storage) instead, under `fyrqo:session:<id>`, and the
@@ -162,7 +163,8 @@ Both runtimes read and write the same keys.
 **Requests that change one stored session at the same time** (two tabs, a page and its islands) are all kept: each
 applies its own changes, the keys it set or deleted, to the newest stored data. For one key, the later request wins.
 
-- `regenerate()` and `destroy()` happen whatever another request has written meanwhile.
+- `regenerate()` and `destroy()` happen whatever another request has written meanwhile. Each ends the id that its
+  request came with: when both happen in the same moment, the answer that the browser gets last decides.
 - A change that comes after another request ended the session (a sign-out, or a `regenerate()` that gave it a new id)
   is not kept, so a session that ended does not come back. The log says so.
 - Of two sign-ins at the same moment (a double click), each gets a session: a request that calls `regenerate()` and sets

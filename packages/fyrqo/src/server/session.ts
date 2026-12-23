@@ -13,7 +13,9 @@
 
 import { readEnv } from '#config'
 import {
+  COOKIE_MAX_BYTES,
   SESSION_COOKIE,
+  SESSION_COOKIE_FULL,
   SESSION_IDLE,
   SESSION_KV_PREFIX,
   SESSION_MAX_AGE,
@@ -171,6 +173,7 @@ export interface SessionConfig {
   idle: number
   secretEnv: string
   store: 'cookie' | 'kv' | SessionStore
+  dev?: boolean
 }
 
 /**
@@ -191,6 +194,7 @@ export function sessionConfig(options: SessionSettings, dev: boolean): SessionCo
     idle: options.idle ?? SESSION_IDLE,
     secretEnv: options.secretEnv ?? SESSION_SECRET_ENV,
     store,
+    ...(dev ? { dev } : {}),
   }
 }
 
@@ -437,6 +441,26 @@ async function openPayload(
   return isRecord(data) ? { ...payload, d: data } : null
 }
 
+let toldFull = false
+
+/**
+ * A browser drops a cookie that is too large without a word, and keeps the one before. So the request fails that would
+ * send it: its answer must not say that something was saved. In development the log says it before that, once.
+ */
+function checkSize(size: number, data: SessionValues, dev: boolean | undefined): void {
+  const tooLarge = size > COOKIE_MAX_BYTES
+  if (!tooLarge && !(dev && size >= SESSION_COOKIE_FULL && !toldFull)) return
+  const largest = Object.entries(data)
+    .map(([key, value]) => ({ key, bytes: enc.encode(JSON.stringify(value)).length }))
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, 3)
+    .map(({ key, bytes }) => `\`${key}\` (${bytes} bytes)`)
+  const message = `[fyrqo] ctx.session: the session makes a cookie of ${size} bytes, and browsers take ${COOKIE_MAX_BYTES} at most. Its largest values: ${largest.join(', ')}. Keep its data on the server with \`sessions({ store: 'kv' })\`, or keep less in it.`
+  if (tooLarge) throw new Error(message)
+  toldFull = true
+  console.warn(message)
+}
+
 /** The session over `payload` (a new one when `null`), and what it writes to the response. */
 function sessionOf(
   payload: Payload | null,
@@ -452,6 +476,8 @@ function sessionOf(
     store && payload
       ? { id: payload.i, read: JSON.stringify(payload.d), signedIn: payload.r !== undefined }
       : undefined
+  // A store may give the object it keeps. This request changes one of its own, and the store learns of it at the end.
+  if (original && payload) payload.d = JSON.parse(original.read)
   /** The keys this request set or deleted. */
   const touched = new Set<string>()
   /** `destroy` ended the session the request came with: one that is written after all has nothing of it. */
@@ -517,11 +543,9 @@ function sessionOf(
       await guarded('set', () => store.set(idOf(), state.d, { ttl }))
       sealed = { ...state, d: {}, s: 1 }
     }
-    return serializeCookie(
-      config.cookie,
-      await sealSession(sealed, secrets[0] ?? '', config.cookie),
-      { ...options, maxAge: left },
-    )
+    const value = await sealSession(sealed, secrets[0] ?? '', config.cookie)
+    if (!store) checkSize(config.cookie.length + value.length, state.d, config.dev)
+    return serializeCookie(config.cookie, value, { ...options, maxAge: left })
   }
   // Kept alive: written again once a quarter of the idle time has passed, so busy sessions don't time out.
   const stale = () => now() - state.a >= Math.floor(config.idle / 4)

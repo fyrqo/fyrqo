@@ -737,6 +737,8 @@ These can't be changed, and this is why.
 | `IDEMPOTENCY_MAX_BYTES` | `32000000` | As `IDEMPOTENCY_MAX_ENTRIES`, for large answers. |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
+| `COOKIE_MAX_BYTES` | `4096` | What browsers take in one cookie (RFC 6265bis). `sessions({ store: 'kv' })` keeps larger sessions on the server. |
+| `SESSION_COOKIE_FULL` | `3000` | When `fyrqo dev` warns, before a session is too large for its cookie. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
 | `SOURCEMAP_DIR` | `"sourcemaps"` | A folder of `outDir` that is never served; error reporters' upload steps look for it there. |
 | `SBOM_FILE` | `"sbom.cdx.json"` | A file of `outDir` that is never served; a CI step that attests or uploads the SBOM looks for it there. |

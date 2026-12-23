@@ -375,6 +375,10 @@ export const SESSION_SECRET_ENV = 'SESSION_SECRET'
 export const SESSION_STORE = 'cookie'
 /** `app.session.store: 'kv'`: the `ctx.kv` key of a session's data is this and its id. */
 export const SESSION_KV_PREFIX = 'fyrqo:session:'
+/** Bytes of name and value a browser takes in one cookie (RFC 6265bis); it drops a larger one and keeps the last. */
+export const COOKIE_MAX_BYTES = 4096
+/** Bytes from which `fyrqo dev` says that the session's cookie is getting full. */
+export const SESSION_COOKIE_FULL = 3000
 /** `rateLimit` rules count per client address unless they say otherwise. */
 export const RATE_LIMIT_KEY = 'ip'
 /** `app.cdn`: each host's purge API (`{zone}`: the zone id), tag header and credential variables (`env`). */
