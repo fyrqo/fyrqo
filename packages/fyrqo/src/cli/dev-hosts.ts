@@ -3,10 +3,20 @@
  * reach it through the browser: so the request has to name a host that only this machine or the app itself can have.
  */
 import { isIP } from 'node:net'
+import { hostname } from 'node:os'
 import { DEV_PATH_PREFIX } from '#config/defaults'
 import type { ResolvedConfig } from './config.ts'
 import { MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
 import { STACK_PATH } from './dev-stack.ts'
+
+/** This machine's name, and the one that other devices of the network find it by (`my-laptop.local`). */
+const machine = [hostname(), `${hostname().split('.')[0]}.local`].map((name) => name.toLowerCase())
+
+/** A name as an address has it: `bücher.test` is `xn--bcher-kva.test`. */
+export function inAddress(name: string): string {
+  const dot = name.startsWith('.') ? '.' : ''
+  return dot + (URL.parse(`http://${name.slice(dot.length)}`)?.hostname ?? name)
+}
 
 /** The host names of the app: `dev.hosts`, its service's, its languages' domains and its site's. */
 export function devHosts({ dev, service, i18n }: ResolvedConfig): string[] {
@@ -16,7 +26,7 @@ export function devHosts({ dev, service, i18n }: ResolvedConfig): string[] {
     ...(service?.hosts ?? []),
     ...Object.keys(i18n?.domains ?? {}),
     ...(site ? [site] : []),
-  ].map((host) => host.toLowerCase().replace(/:\d+$/, ''))
+  ].map((host) => inAddress(host.trim()))
 }
 
 /** The host a request asks for. `undefined`: it names none, as in HTTP/1.0, or something else than a host. */
@@ -52,7 +62,8 @@ const isTool = (path: string): boolean =>
 
 /**
  * The answer to a request that the server does not serve: one for a host name that is not in `named` (nor `localhost`,
- * an address or `listening`, the name it listens on), and one for its own tools from a page of somebody else.
+ * an address, the machine's own name or `listening`, the name it listens on), and one for its own tools from a page of
+ * somebody else.
  */
 export function refuseHost(
   request: Request,
@@ -63,15 +74,15 @@ export function refuseHost(
   if (!url) return new Response('The request has no Host header', { status: 400 })
   const known = (name: string): boolean =>
     named.some((n) => n === name || (n.startsWith('.') && `.${name}`.endsWith(n)))
-  const { hostname } = url
+  const name = url.hostname
   if (
-    hostname !== 'localhost' &&
-    !hostname.endsWith('.localhost') &&
-    isIP(hostname.replace(/^\[|\]$/g, '')) === 0 &&
-    hostname !== listening.toLowerCase() &&
-    !known(hostname)
+    name !== 'localhost' &&
+    !name.endsWith('.localhost') &&
+    isIP(name.replace(/^\[|\]$/g, '')) === 0 &&
+    ![...machine, listening.toLowerCase()].includes(name) &&
+    !known(name)
   )
-    return refused('for the host name', hostname)
+    return refused('for the host name', name)
   if (!isTool(new URL(request.url).pathname)) return undefined
   const origin = request.headers.get('origin')
   const site = request.headers.get('sec-fetch-site')

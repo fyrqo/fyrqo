@@ -10,7 +10,7 @@ import { colour } from './colour.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type DevApp, devApp, serveDev, stopOnSignals } from './dev.ts'
 import { RELOAD_PATH, SERVICE_PARAM } from './dev-client.ts'
-import { devHosts } from './dev-hosts.ts'
+import { devHosts, inAddress } from './dev-hosts.ts'
 import { STACK_PATH } from './dev-stack.ts'
 import { candidate, movedNote } from './listen.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
@@ -23,7 +23,7 @@ function unavailable(name: string, message: string, config: ResolvedConfig): Dev
   return {
     name,
     hosts,
-    names: [...devHosts(config), ...hosts],
+    names: [...devHosts(config), ...hosts.map(inAddress)],
     prefixed: false,
     built: () => false,
     port: 0,
@@ -49,7 +49,7 @@ export function pickService(
 ): { app: DevApp; request: Request } | undefined {
   const url = new URL(request.url)
   const host = (request.headers.get('host') ?? url.host).replace(/:\d+$/, '').toLowerCase()
-  const byHost = apps.find((a) => a.hosts.some((h) => h.toLowerCase() === host))
+  const byHost = apps.find((a) => a.hosts.some((h) => inAddress(h) === host))
   if (byHost) return { app: byHost, request }
   const { pathname } = url
   const service = [RELOAD_PATH, STACK_PATH].includes(pathname)
