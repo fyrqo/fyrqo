@@ -36,6 +36,27 @@ function candidate(entry: PoEntry, previous?: string[]): boolean {
   )
 }
 
+/** Finds words in every script, also in those that write no spaces. */
+const words = new Intl.Segmenter('en', { granularity: 'word' })
+
+/** Whether the message has this term as a word: "Pro" is not in "Profile". */
+const hasTerm = (message: AppMessage, term: string): boolean =>
+  [message.msgid, message.plural ?? ''].some((text) => {
+    if (!text.includes(term)) return false
+    const edges = new Set([text.length, ...Array.from(words.segment(text), (word) => word.index)])
+    return [...edges].some((at) => text.startsWith(term, at) && edges.has(at + term.length))
+  })
+
+/** The glossary's translations that a proposal does without. It may be right: words are inflected, and move. */
+const otherWords = ({ message, entry }: Item, glossary: Options['glossary'] = {}) =>
+  Object.entries(glossary).flatMap(([term, translation]) =>
+    translation !== false &&
+    hasTerm(message, term) &&
+    entry.msgstr.some((text) => !text.toLowerCase().includes(translation.toLowerCase()))
+      ? [{ term, translation }]
+      : [],
+  )
+
 /** One validation path for provider results, imported drafts and local edits. */
 export function check(
   item: Pick<Item, 'message' | 'entry'>,
@@ -56,11 +77,13 @@ export function check(
   const problem = brokenTranslation(source, { ...item.entry, msgstr: strings }, protect)
   if (problem) fail(problem.startsWith('protected') ? problem : 'slots or markup')
   if (item.entry.msgctxt === 'route' && strings.some((s) => !validSegment(s))) fail('route segment')
-  for (const [term, translation] of Object.entries(glossary ?? {})) {
-    if (!source.msgid.includes(term) && !source.plural?.includes(term)) continue
-    if (strings.some((text) => !text.includes(translation === false ? term : translation)))
-      fail('glossary')
-  }
+  for (const [term, translation] of Object.entries(glossary ?? {}))
+    if (
+      translation === false &&
+      strings.some((text) => !text.includes(term)) &&
+      hasTerm(source, term)
+    )
+      fail(`glossary: "${term}" stays as it is`)
   return strings
 }
 
@@ -216,18 +239,22 @@ function itemsFor(
   return out
 }
 
-const review = (items: Item[]) =>
+const review = (items: Item[], glossary: Options['glossary']) =>
   items
     .filter((i) => i.entry.flags.some((f) => f === 'ai' || f === 'fuzzy'))
-    .map(({ message: m, entry: e, previous }) => ({
-      key: m.key,
-      source: m.msgid,
-      oldSource: e.previous?.msgid ?? null,
-      previousTranslation: previous ?? null,
-      proposal: e.msgstr,
-      flags: e.flags,
-      references: m.references,
-    }))
+    .map((item) => {
+      const { message: m, entry: e, previous } = item
+      return {
+        key: m.key,
+        source: m.msgid,
+        oldSource: e.previous?.msgid ?? null,
+        previousTranslation: previous ?? null,
+        proposal: e.msgstr,
+        flags: e.flags,
+        references: m.references,
+        glossary: otherWords(item, glossary),
+      }
+    })
 
 const estimate = (data: unknown) =>
   Math.ceil(new TextEncoder().encode(JSON.stringify(data)).length / 3)
@@ -433,7 +460,7 @@ export async function drafts(
   const save = checkpoint(i18n, locale, file, dry)
   const categories = pluralRule(i18n.metadata[locale]?.pluralLocale ?? locale).categories
   if (args[0] === 'review' || args[0] === 'approve') {
-    const list = review(all)
+    const list = review(all, ai?.glossary)
     if (args[0] === 'approve' || args.includes('--approve')) {
       if (!key && !args.includes('--all')) throw new Error('Choose a reviewed --key or --all')
       for (const item of all.filter(
@@ -449,10 +476,13 @@ export async function drafts(
     }
     if (json) log(JSON.stringify({ locale, entries: list }))
     else
-      for (const item of list)
+      for (const item of list) {
         log(
           `${item.key}\n  ${item.oldSource ?? '—'} → ${item.source}\n  ${item.previousTranslation?.join(' / ') ?? '—'} → ${item.proposal.join(' / ')}`,
         )
+        for (const { term, translation } of item.glossary)
+          log(`  glossary: "${term}" is "${translation}"`)
+      }
     return
   }
   if (i18n.authored.includes(locale)) throw new Error(`${locale} is an authored locale`)

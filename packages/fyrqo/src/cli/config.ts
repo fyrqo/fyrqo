@@ -592,6 +592,10 @@ export interface I18nConfig {
     timeoutMs?: number
     retries?: number
     costPerMillion?: number
+    /**
+     * Terms, matched as whole words. `false` keeps one as it is: a draft without it is refused. A text is its
+     * translation: the provider gets it, and `fyrqo i18n review` names it where a draft has another word.
+     */
     glossary?: Record<string, string | false>
     instructions?: string
   }

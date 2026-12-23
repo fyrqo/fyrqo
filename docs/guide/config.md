@@ -484,7 +484,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `i18n.ai.timeoutMs` | `number` | `60000` | Provider timeout per attempt. |
 | `i18n.ai.retries` | `number` | `4` | Retries after a provider error. |
 | `i18n.ai.costPerMillion` | `number` | — | Optional blended price per million tokens for cost estimates. |
-| `i18n.ai.glossary` | `object of string \| false` | — | Terms to keep unchanged (false) or translate exactly. |
+| `i18n.ai.glossary` | `object of string \| false` | — | Whole words: `false` keeps one as it is (a draft without it is refused), a text is its translation, which `fyrqo i18n review` names where a draft has another word. |
 | `i18n.ai.instructions` | `string` | — | Style notes sent with each batch. |
 | `i18n.authored` | `string[]` | — | Locales written by people, never machine-translated. |
 | `i18n.from` | `object of string` | — | The language each locale is translated from (`{ "pt-BR": "pt" }`). Default: `source`. |

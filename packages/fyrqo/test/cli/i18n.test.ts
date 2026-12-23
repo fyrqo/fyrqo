@@ -672,7 +672,7 @@ describe('explicit translation drafts', () => {
     const { root, config } = app({
       ai: {
         include: ['src/**'],
-        glossary: { Add: 'Sumar' },
+        glossary: { Add: false },
         provider: async () => ({ translations: ['Agregar uno'] }),
       },
     })
@@ -686,7 +686,7 @@ describe('explicit translation drafts', () => {
       join(root, 'x.json'),
       JSON.stringify({
         locale: 'es',
-        messages: { 'Add one': 'Sumar uno', 'Hello, {name}!': 'Hola' },
+        messages: { 'Add one': 'Add uno', 'Hello, {name}!': 'Hola' },
       }),
     )
     await expect(run(config, 'pull', ...locale, '--file', 'x.json')).rejects.toThrow(
@@ -695,7 +695,7 @@ describe('explicit translation drafts', () => {
     expect(readFileSync(file, 'utf8')).toEqual(old)
     writeFileSync(
       join(root, 'x.json'),
-      JSON.stringify({ locale: 'es', messages: { 'Add one': 'Sumar uno' } }),
+      JSON.stringify({ locale: 'es', messages: { 'Add one': 'Add uno' } }),
     )
     await run(config, 'import', ...locale, '--file', 'x.json')
     expect(readFileSync(file, 'utf8')).toContain('#, ai')

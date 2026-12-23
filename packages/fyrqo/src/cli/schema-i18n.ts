@@ -199,7 +199,7 @@ export const i18nOptions: Record<string, Spec> = {
           glossary: {
             type: 'record',
             of: { type: 'union', of: [{ type: 'string' }, { type: 'enum', values: [false] }] },
-            doc: 'Terms to keep unchanged (false) or translate exactly.',
+            doc: 'Whole words: `false` keeps one as it is (a draft without it is refused), a text is its translation, which `fyrqo i18n review` names where a draft has another word.',
           },
           instructions: str('Style notes sent with each batch.'),
         },
