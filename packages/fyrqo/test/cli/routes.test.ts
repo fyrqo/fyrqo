@@ -97,3 +97,65 @@ test("fyrqo routes: each route's effective rules, and where each value came from
     /\? revalidate \(.*admin\/api\/\+server\.ts\): not a literal, known when the route runs/,
   )
 })
+
+test('fyrqo routes: what only the server caches, why, and what to write when it is for everybody', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-routes-'))
+  const file = (path: string, ...lines: string[]): void => {
+    mkdirSync(join(dir, path, '..'), { recursive: true })
+    writeFileSync(join(dir, path), `${lines.join('\n')}\n`)
+  }
+  const revalidate = 'export const revalidate = 60'
+  const page = [revalidate, 'export default () => null']
+  const GET = 'export const GET = () => new Response()'
+  file('open/+page.tsx', ...page)
+  file('own/+page.tsx', ...page, 'export function guard() { return true }')
+  file('from/+page.tsx', ...page, "export { signedIn as guard } from '../../auth.ts'")
+  file('club/+layout.tsx', 'export const guard = () => true', 'export default () => null')
+  file('club/news/+page.tsx', ...page)
+  file('club/data/+server.ts', revalidate, GET)
+  file('hook/+server.ts', revalidate, 'export const before = [check]', GET)
+  file('empty/+page.tsx', ...page, 'export const before = []')
+  file('said/+page.tsx', ...page, 'export const guard = check', "export const cache = 'public'")
+  file(
+    'keyed/+server.ts',
+    revalidate,
+    "export const GET = route({ security: ['bearer'] }, () => new Response())",
+  )
+  const text = async (app?: Parameters<typeof routeReport>[5]): Promise<string[]> =>
+    formatRouteReport(
+      await routeReport(dir, undefined, undefined, undefined, undefined, app),
+      undefined,
+    )
+      .split('\n')
+      .filter((l) => l.includes('private, no-cache') || l.startsWith('✓'))
+      .map((l) => l.replace(/ \(for everybody: (.*)\)$/, '').replace(/ {2,}/g, ' '))
+  const own = [
+    '✓ /club/data endpoint',
+    ' GET cache: private, no-cache ← guard in club/+layout',
+    '✓ /club/news page',
+    ' page cache: private, no-cache ← guard in club/+layout',
+    '✓ /empty page',
+    '✓ /from page',
+    ' page cache: private, no-cache ← its own guard',
+    '✓ /hook endpoint',
+    ' GET cache: private, no-cache ← its own before',
+    '✓ /keyed endpoint',
+    ' GET cache: private, no-cache ← security',
+    '✓ /open page',
+    '✓ /own page',
+    ' page cache: private, no-cache ← its own guard',
+    '✓ /said page',
+  ]
+  expect(await text()).toEqual(own)
+  file('../hooks.ts', 'export const before = [log]')
+  const all = await text({ hooks: join(dir, '../hooks.ts') })
+  expect(all).toContain(" page cache: private, no-cache ← the app's before hooks")
+  expect(all.filter((l) => l.startsWith('✓') || l.includes('/said'))).toHaveLength(9)
+  expect(await text({ plugins: [{ name: 'gate', before: () => undefined }] })).toContain(
+    ' page cache: private, no-cache ← plugin gate',
+  )
+  const full = formatRouteReport(await routeReport(dir, undefined), undefined)
+  expect(full).toContain(
+    "  ← its own guard (for everybody: export const cache = 'public, max-age=0, s-maxage=60, stale-while-revalidate=86400')",
+  )
+})

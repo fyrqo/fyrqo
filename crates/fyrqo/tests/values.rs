@@ -3,10 +3,10 @@
 //! missing key. What the compiler refuses to read is in `packages/fyrqo/test/compiler/rust-values.test.ts`.
 
 use futures_executor::block_on;
+use fyrqo::answers::caught;
 use fyrqo::app::{Boundary, Fallback, error_fn, handler_fn};
 use fyrqo::data::{KvCalls, KvStore, MemoryKv, scalars};
 use fyrqo::jobs::job_fn;
-use fyrqo::answers::caught;
 use fyrqo::js::{add, loose_eq, passed_on, strict_eq};
 use fyrqo::url::{Url, search_param_of, search_params_of};
 use fyrqo::{App, Body, BoxFuture, Ctx, EndpointModule, PageModule, Platform, Request, Route, TestPlatform, Value};

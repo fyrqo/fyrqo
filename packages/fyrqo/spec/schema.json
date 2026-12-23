@@ -462,6 +462,10 @@
           "type": "string",
           "description": "Changes whenever client code changes; the router reloads fully across builds."
         },
+        "cacheId": {
+          "type": "string",
+          "description": "What the keys of the response cache start with. Changes whenever anything of the build does, so no build answers with another's copies."
+        },
         "loading": {
           "type": "string",
           "description": "Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON)."

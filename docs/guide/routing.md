@@ -176,7 +176,14 @@ method, and where each value came from:
     page    cache: private  ← admin/+layout
     GET     rateLimit: 20 per 60s by session  ← admin/+layout
     POST    bodyLimit: 1000000 bytes  ← /api/**
+✓ /club/news    page
+    page    revalidate: after 60s  ← club/news
+    page    cache: private, no-cache  ← guard in club/+layout (for everybody: export const cache = 'public, max-age=0, s-maxage=60, …')
 ```
+
+The last line is about a route with `revalidate` that only the server caches, because something
+[may refuse a visitor](/docs/rendering#behind-a-guard-or-a-hook) before its answer. It says what, and the `cache` to
+export when the answer is for everybody.
 
 A rule export that is not a literal (computed from other values) is listed as such: it is known when the route runs.
 The OpenAPI document shows each operation's rate limit (`x-rate-limit`, and the 429 with its `RateLimit` headers) and

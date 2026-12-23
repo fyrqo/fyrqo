@@ -300,6 +300,7 @@ export const init: Init = async ({ env }) => {
 ## Notes
 
 - **Prerendered pages and static files skip `handle`**: hosts serve them as files. `handle` runs once for each prerendered page at build time (with no cookies), never per visitor. Protect pages with a login by keeping them server-rendered.
+- **Cached routes.** A route with `revalidate` tells CDNs to keep its answer, unless a `guard` or a `before` hook comes before it ([Behind a guard or a hook](/docs/rendering#behind-a-guard-or-a-hook)). `handle` runs for every request, so it doesn't count. A method's own `before` runs only when the copy is rendered. So refuse the visitors of a cached route in a `guard`.
 - Keep it fast: it runs before every response. Load data in loaders, which run in parallel.
 - There's one `hooks.ts` per app. To compose several steps, list them in `before` and `after`, or combine them with `sequence(a, b)`.
 - Hooks get `ctx` as `HookRequestContext` (`fyrqo/server`): a `RequestContext` whose `route.id` is always set.

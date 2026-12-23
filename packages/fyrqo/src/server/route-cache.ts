@@ -1,13 +1,22 @@
 /** Shared rendering of cacheable pages and endpoints, including CDN invalidation. */
 import { readEnv } from '#config'
-import { CACHE_MAX_ENTRIES, PRERENDER_HEADER, REVALIDATE_STALE } from '#config/defaults'
 import {
+  CACHE_GUARDED,
+  CACHE_MAX_ENTRIES,
+  CACHE_PAGE,
+  PRERENDER_HEADER,
+  REVALIDATE_STALE,
+} from '#config/defaults'
+import {
+  derivedCacheControl,
   type EndpointModule,
   hostPlatform,
   type RequestContext,
+  type RevalidateRule,
   type RouteDef,
   requestLocals,
   revalidateRule,
+  routed,
   withPluginValues,
 } from '#router'
 import { buffered } from '#router/codecs'
@@ -17,14 +26,16 @@ import type { BuiltinCode } from './builtins.ts'
 import { cacheStore, isCacheStore, notShared } from './cache.ts'
 import { purgeOwn } from './cdn.ts'
 import { type checkCodecs, responseType } from './codecs.ts'
+import { needsCredential, operationOf } from './contract.ts'
 import { createCookies } from './cookies.ts'
+import { observeAs } from './observe.ts'
 import { type PageContext, renderPage } from './pages.ts'
-import { platformEnv, platformTls } from './platform.ts'
-import { requestIdOf } from './request-context.ts'
+import { platformTls, sharedPlatform } from './platform.ts'
+import { requestIdOf, requestObservers } from './request-context.ts'
 import { type CachedRoute, responseCache } from './response-cache.ts'
 import { withHeaders } from './responses.ts'
-import { callEndpoint, checkedAnswer } from './route-handler.ts'
-import { noSession } from './session.ts'
+import { checkedAnswer } from './route-handler.ts'
+import { nobodysSession } from './session.ts'
 
 /** The response cache's store from `app.cache`; a `CacheStore` given as `app.cache` itself is refused. */
 function storeOf(cache: AppOptions['cache'], bindings: () => Record<string, unknown> | undefined) {
@@ -38,12 +49,22 @@ function storeOf(cache: AppOptions['cache'], bindings: () => Record<string, unkn
 /**
  * `ctx` for a shared copy: the copy is for everyone, so nothing of the visitor who caused it gets in. The request
  * has no cookie or other header of theirs, and `locals` is empty (the hooks filled it for that visitor). What
- * remains is what the cache key names: the URL, its params and typed query, and the locale.
+ * remains is what the cache key names (the URL, its params and typed query, and the locale) and what is the
+ * host's or the app's.
  */
-function shared(ctx: RequestContext, request: Request, headers: Headers): RequestContext {
-  // Never spread a visitor's context. Plugin-derived values, TLS peers and host metadata
-  // belong to a single request. Only the application's bindings can cross this boundary.
+function shared(
+  ctx: RequestContext,
+  request: Request,
+  headers: Headers,
+  writeAudit: ReturnType<typeof requestObservers>['writeAudit'],
+): RequestContext {
+  // Never spread a visitor's context: what plugins derived, TLS peers and host metadata belong to one request.
   let id: string | undefined
+  const idOf = (): string => {
+    id ??= requestIdOf(request, undefined)
+    return id
+  }
+  const locals = requestLocals()
   return withPluginValues({
     request,
     url: new URL(request.url),
@@ -51,13 +72,12 @@ function shared(ctx: RequestContext, request: Request, headers: Headers): Reques
     search: ctx.search,
     route: ctx.route,
     locale: ctx.locale,
-    platform: hostPlatform({ env: platformEnv(ctx.platform) }),
+    platform: hostPlatform(sharedPlatform(ctx.platform)),
     tls: platformTls(undefined),
     get requestId() {
-      id ??= requestIdOf(request, undefined)
-      return id
+      return idOf()
     },
-    audit: ctx.audit,
+    audit: (event, details = {}) => writeAudit(event, details, idOf(), null, locals, undefined),
     defer: ctx.defer,
     kv: ctx.kv,
     db: ctx.db,
@@ -67,11 +87,56 @@ function shared(ctx: RequestContext, request: Request, headers: Headers): Reques
     get jobs() {
       return ctx.jobs
     },
-    locals: requestLocals(),
+    locals,
     setHeader: (k, v) => headers.set(k, v),
     cookies: createCookies(request, headers),
-    session: noSession,
+    session: nobodysSession,
   })
+}
+
+/**
+ * Makes the context of the render everybody gets, with what the plugins derive in it, as loaders and handlers expect.
+ * None when a plugin can't do that without a visitor: each visitor then gets a render of their own.
+ */
+function sharedContext({ app, dev, report }: PageContext) {
+  const { writeAudit } = requestObservers(app)
+  return async (
+    ctx: RequestContext,
+    request: Request,
+    headers: Headers,
+  ): Promise<RequestContext | undefined> => {
+    const copy = shared(ctx, request, headers, writeAudit)
+    if (dev) observeAs(request, ctx.request)
+    try {
+      await app.plugins?.derive(routed(copy))
+      return copy
+    } catch (e) {
+      const why = `a plugin's \`derive\` failed without a visitor, so ${ctx.url.pathname} is not cached`
+      report(e, ctx, 'regenerate', 200, why)
+      return undefined
+    }
+  }
+}
+
+/**
+ * What a cached answer says to the caches in front of the app. A route some requests are refused at (`gated`: it
+ * has a guard, a `before` hook, a credential to show) is for the server's own cache only: another cache would give
+ * the copy to everybody without asking. Only the route's own `cache` says otherwise.
+ */
+function outside(
+  { app, dev }: PageContext,
+  rule: RevalidateRule,
+  own: Spec.RouteRules,
+  endpoint: EndpointModule | undefined,
+  gated: boolean,
+): string {
+  if (own.cache !== undefined) return own.cache
+  if (dev) return CACHE_PAGE
+  return gated ||
+    app.plugins?.guards(own) ||
+    (endpoint && needsCredential(app.options?.api, operationOf(endpoint, 'GET')))
+    ? CACHE_GUARDED
+    : derivedCacheControl(rule)
 }
 
 /** Resolve cache policy once for this app and build per-request entries only when eligible. */
@@ -90,11 +155,13 @@ export function routeCache(
   const cdnPurge = cdn ? code.cache?.purge : undefined
   const cached = responseCache({
     store: storeOf(app.options?.cache, bindings),
+    build: app.manifest.cacheId,
+    dev,
     maxEntries: app.options?.cache?.maxEntries ?? CACHE_MAX_ENTRIES,
     maxHosts: app.options?.cache?.maxHosts,
     translated: i18n !== null,
     seed: app.seed,
-    report: (e, ctx, key) => report(e, ctx, 'regenerate', 200, `regenerating ${key} failed`),
+    report: (e, ctx, label) => report(e, ctx, 'regenerate', 200, label),
     buffered,
     ...(ownCdn
       ? { purge: (tags: readonly string[]) => purgeOwn(ownCdn, tags) }
@@ -109,10 +176,11 @@ export function routeCache(
         : {}),
   })
   const defaultStale = app.options?.revalidate?.stale ?? REVALIDATE_STALE
+  const everybody = sharedContext(pages)
   /**
-   * The cache entry of a page or GET endpoint with `revalidate`, when this request may be answered from it: not in
-   * dev, not a build render, not marked personal by the route's `cache` or by what the hooks set (a cookie,
-   * `private`, `no-store`; decided before the lookup).
+   * The cache entry of a page or GET endpoint with `revalidate`, when this request may be answered from it: not a
+   * build render, not marked personal by the route's `cache` or by what the hooks set (a cookie, `private`,
+   * `no-store`; decided before the lookup). `gated`: a guard or a `before` hook let the request in.
    */
   function cachedRoute(
     route: RouteDef,
@@ -120,46 +188,43 @@ export function routeCache(
     requestHeaders: Headers,
     endpoint: EndpointModule | undefined,
     own: Spec.RouteRules,
+    gated: boolean,
   ): CachedRoute | undefined {
     const leaf = endpoint ?? route.page
     const rule = revalidateRule(own.revalidate, defaultStale)
-    const cacheControl = own.cache
     const method = ctx.request.method
     if (
       !rule ||
       !leaf ||
-      dev ||
       (method !== 'GET' && method !== 'HEAD') ||
       ctx.request.headers.get(PRERENDER_HEADER) === '1' ||
-      notShared(cacheControl) ||
+      notShared(own.cache) ||
       requestHeaders.has('set-cookie') ||
       notShared(requestHeaders.get('cache-control'))
     )
       return undefined
     const url = ctx.request.url
+    const cacheControl = outside(pages, rule, own, endpoint, gated)
     if (endpoint) {
       // With codecs, data is written by `Accept`: one copy per type, rendered in that type; none when Accept names
       // no type the app writes (the 406 is the request's own).
       const type = codecs && responseType(codecs, ctx.request.headers.get('accept'))
       if (type === undefined && codecs) return undefined
+      const answered = async (by: RequestContext, set: Headers, cache: string | undefined) =>
+        withHeaders(await checkedAnswer(app, route, endpoint, by, set, cache), set)
       return {
         rule,
         cacheControl,
         endpoint: true,
         ...(type ? { type } : {}),
-        render: () => {
+        render: async () => {
+          const headers = new Headers()
           const request = new Request(url, type ? { headers: { accept: type } } : {})
-          return checkedAnswer(
-            app,
-            route,
-            endpoint,
-            withCodecs(shared(ctx, request, new Headers())),
-            undefined,
-            callEndpoint,
-          )
+          const copy = await everybody(ctx, request, headers)
+          // With what the handler set through `ctx`: a cookie or `private` there makes the answer personal too.
+          return copy && answered(withCodecs(copy), headers, undefined)
         },
-        alone: async () =>
-          withHeaders(await checkedAnswer(app, route, endpoint, ctx, cacheControl), requestHeaders),
+        alone: () => answered(ctx, requestHeaders, own.cache),
       }
     }
     const page = route.page
@@ -168,24 +233,19 @@ export function routeCache(
       rule,
       cacheControl,
       endpoint: false,
-      render: () => {
+      render: async () => {
         const headers = new Headers()
         // Complete HTML (no streaming): it's stored and replayed.
         const request = new Request(url, {
           headers: { accept: 'text/html', [PRERENDER_HEADER]: '1' },
         })
-        return renderPage(
-          pages,
-          page,
-          route.layouts,
-          shared(ctx, request, headers),
-          headers,
-          route.loading,
-          cacheControl,
+        const copy = await everybody(ctx, request, headers)
+        return (
+          copy && renderPage(pages, page, route.layouts, copy, headers, route.loading, own.cache)
         )
       },
       alone: () =>
-        renderPage(pages, page, route.layouts, ctx, requestHeaders, route.loading, cacheControl),
+        renderPage(pages, page, route.layouts, ctx, requestHeaders, route.loading, own.cache),
     }
   }
 

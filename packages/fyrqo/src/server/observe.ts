@@ -33,6 +33,12 @@ export function observed(request: Request): Observed | undefined {
   return records.get(request)
 }
 
+/** Times the render made with `request`, for everybody, as part of the request `by` that asked for it. */
+export function observeAs(request: Request, by: Request): void {
+  const record = records.get(by)
+  if (record) records.set(request, record)
+}
+
 /** `run`, its time added to `phase` when the request is timed; with no record, `run()` alone, no clock read. */
 export function timed<T>(request: Request, phase: Phase, run: () => Promise<T>): Promise<T> {
   const timing = records.get(request)?.timing

@@ -83,6 +83,7 @@ trailing slash 308 → handle → routing → search 400 → locale redirect
 
 - **A `before` that answers.** It skips what is inside. The `after` hooks of the plugins already entered still run, including its own.
 - **`locals`.** A `before` may return `{ locals }`, as hooks do.
+- **Cached routes.** The plugins run for every request, around the cached copy. A `before` may refuse one, so a route with `revalidate` that it runs for is [cached by the server alone](/docs/rendering#behind-a-guard-or-a-hook), not by a CDN.
 - **Errors.** A plugin that throws answers with the error page.
 
 ## Built-in plugins
@@ -183,6 +184,8 @@ A handler made by hand with `createHandler` from `fyrqo/server` has every built-
 `derive(ctx)` returns an object, and its keys are added to `ctx` for everything inside: later plugins, hooks, guards, loaders, actions and handlers.
 
 A key that `ctx` already has is an error, never an overwrite. That covers `ctx`'s own keys (`params`, `locals`, …) and another plugin's. `derive` runs before the plugin's `before`, and it still runs when the plugin's rule is `null`, so the type always holds.
+
+A route with `revalidate` is [rendered for everybody](/docs/rendering#what-a-cached-copy-is-made-from), and `derive` runs for that render too. Its `ctx` has the URL and the host's `platform`, and nothing of a visitor: no header, cookie or address. So `ctx.tenant` above is `'public'` there, whoever asks. A page that differs by tenant needs the tenant in its URL, or no `revalidate`. When `derive` throws there, the route is not cached, and the log says why.
 
 ## Rules
 

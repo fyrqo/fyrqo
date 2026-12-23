@@ -1,9 +1,9 @@
 //! The response cache of pages and GET endpoints with `revalidate`, like `@fyrqo/server` `cache.ts`.
 
-use crate::BoxFuture;
+use crate::{BoxFuture, Ctx};
 use indexmap::IndexMap;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// A cached response.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -83,17 +83,47 @@ pub struct Indexes {
     pub tagged: IndexMap<String, Vec<String>>,
     /// Only a retry deadline. A visitor-specific response never enters this map.
     pub uncacheable: IndexMap<String, f64>,
-    /// Copies the build rendered (`prerender` with `revalidate`), by path, until first used or invalidated.
+    /// Copies the build rendered (`prerender` with `revalidate`), by path, until a newer one is there. They stay in
+    /// memory: each instance has them all.
     pub seed: HashMap<String, CacheEntry>,
+    /// The copies on their way into the store, by cache key: until they are there, this instance answers from them.
+    pub(crate) writes: HashMap<String, Writing>,
+    /// When this instance last wrote a key (ms), for a second.
+    pub(crate) written: HashMap<String, f64>,
+}
+
+/// The copy this instance made last for a key, until the store is done with it.
+pub(crate) struct Writing {
+    /// `None` once an invalidation dropped it.
+    pub entry: Option<CacheEntry>,
+    /// The render it is of.
+    pub id: u64,
+    /// The seconds it can still be served.
+    pub ttl: f64,
+    /// An invalidation came while the store was writing.
+    pub dropped: bool,
+    /// When the store is surely done with it (ms): a host may end a request's work before that.
+    pub until: f64,
 }
 
 /// An app's [`Indexes`], shared with its requests.
 pub type Index = Arc<Mutex<Indexes>>;
 
-/// Where cached responses live: in memory by default; implement it over Redis, KV, a database...
+pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Where cached responses live: in memory by default; implement it over Redis, KV, a database... A cache is a help,
+/// never a condition: one that fails logs why and gives `None`, and the page is rendered.
 pub trait CacheStore: crate::MaybeSend + crate::MaybeSync {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Option<CacheEntry>>;
     fn set<'a>(&'a self, key: &'a str, entry: CacheEntry) -> BoxFuture<'a, ()>;
+    /// `set`, with the seconds the entry can still be served (fresh, then stale), for a store that expires. What the
+    /// cache calls: each build has keys of its own, so an earlier build's entries only leave a store this way.
+    fn set_with_ttl<'a>(&'a self, key: &'a str, entry: CacheEntry, ttl: f64) -> BoxFuture<'a, ()> {
+        let _ = ttl;
+        self.set(key, entry)
+    }
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, ()>;
     /// Lets `revalidate_path("/blog")` drop `/blog?page=2` too.
     fn keys(&self) -> BoxFuture<'_, Vec<String>> {
@@ -178,9 +208,55 @@ pub async fn revalidate_path(store: &dyn CacheStore, path: &str) {
     }
 }
 
-/// Whether a cache key (`host + path + query`, then `#<locale>` for a translated page, then ` <type>` for an
-/// endpoint's copy in a codec's type) holds `path` or one of its query-string variants, in any locale: `/es/blog#es`
-/// holds `/blog`.
+impl Ctx {
+    /// Drops a cached page (and its query variants): `revalidatePath('/news')`. A render of the page that is on
+    /// its way read the data before this call, and is not cached.
+    pub async fn revalidate_path(&self, path: &str) {
+        self.forget(|key| cached_path(key, path));
+        if let Some(store) = &self.store {
+            revalidate_path(store.as_ref(), path).await;
+        }
+    }
+
+    /// Drops every cached copy whose route lists `tag` in `revalidate.tags`: `revalidateTag('news')`. A render of
+    /// such a copy on its way is not cached. The tags are this instance's. With `app.cdn`, the CDN's copies are
+    /// purged too (a failure is logged).
+    pub async fn revalidate_tag(&self, tag: &str) {
+        let keys: HashSet<String> = self.cache_index.as_ref().map_or_else(HashSet::new, |index| {
+            let has = |tags: &Vec<String>| tags.iter().any(|t| t == tag);
+            locked(index).tagged.iter().filter(|(_, tags)| has(tags)).map(|(key, _)| key.clone()).collect()
+        });
+        self.forget(|key| keys.contains(key));
+        if let Some(store) = &self.store {
+            for key in &keys {
+                store.delete(key).await;
+            }
+        }
+        if let Some(cdn) = &self.cdn {
+            crate::builtins::purge(cdn, &[tag.to_string()], self.platform.clone()).await;
+        }
+    }
+
+    /// Takes the copies `names` says out of what this instance holds, and all of the build's. First, before anything
+    /// is awaited: from here on a render of one that is on its way no longer stores its result, and a request starts a
+    /// render of its own.
+    fn forget(&self, names: impl Fn(&str) -> bool) {
+        let (Some(renders), Some(index)) = (&self.regenerating, &self.cache_index) else { return };
+        // In one step, and in the order a render that stores its copy locks them.
+        let (mut renders, mut index) = (locked(renders), locked(index));
+        renders.retain(|key, _| !names(key));
+        index.seed.clear();
+        index.uncacheable.retain(|key, _| !names(key));
+        index.tagged.retain(|key, _| !names(key));
+        for (_, copy) in index.writes.iter_mut().filter(|(key, _)| names(key)) {
+            (copy.entry, copy.dropped) = (None, true);
+        }
+    }
+}
+
+/// Whether a cache key (its build, then `host + path + query`, then `#<locale>` for a translated page, then ` <type>`
+/// for an endpoint's copy in a codec's type) holds `path` or one of its query-string variants, in any locale:
+/// `/es/blog#es` holds `/blog`.
 pub fn cached_path(key: &str, path: &str) -> bool {
     let rest = key.find('/').map_or(key, |at| &key[at..]);
     // A URL's path and query never hold `#` or a space: what follows `#` is the locale, and a space the type.
@@ -205,6 +281,9 @@ mod tests {
         assert!(cached_path("localhost/es#es", "/"));
         assert!(!cached_path("localhost/es/blog#fr", "/blog"));
         assert!(!cached_path("localhost/es/blog", "/blog"));
+        // Of any build.
+        assert!(cached_path("k3v9:localhost/blog?page=2", "/blog"));
+        assert!(cached_path("k3v9:GET localhost/es/blog#es", "/blog"));
         // An endpoint's copy in a codec's type.
         assert!(cached_path("GET localhost/api/lines application/x-ndjson", "/api/lines"));
         assert!(cached_path("GET localhost/es/api/lines?a=1#es application/x-ndjson", "/api/lines"));

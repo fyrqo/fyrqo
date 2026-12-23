@@ -4,6 +4,8 @@
  * (RFC 0031 §1). Both runtimes must answer each the same.
  */
 
+import { CACHE_STATE_HEADER } from '../packages/fyrqo/src/config/defaults.ts'
+
 /** One request, sent to both runtimes. */
 export interface Case {
   path: string
@@ -181,6 +183,8 @@ export function headersToCompare(c: Case, compareVary: boolean): string[] {
     'content-type',
     'location',
     'cache-control',
+    // Whether a copy was used: also behind the app's hook, where only the server keeps one (`/api/lines`).
+    CACHE_STATE_HEADER,
     'etag',
     ...(c.path.startsWith('/api/transfer')
       ? ['content-range', 'accept-ranges', 'last-modified', 'link']

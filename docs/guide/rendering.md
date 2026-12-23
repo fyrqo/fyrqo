@@ -64,7 +64,7 @@ export async function loader() {
 3. After that, a visitor still gets the cached copy right away (`STALE`), and **one** fresh render starts in the background. On Cloudflare, Vercel and Netlify it runs under `waitUntil`, so it finishes after the response. AWS Lambda has no `waitUntil`: there the fresh render pauses with the function and completes on its next request.
 4. A copy older than `after` + `stale` (default a day) is never served: the next visitor waits for a fresh render (`MISS`).
 
-The response also carries `Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=86400`, so CDNs in front of your app cache it with the same rules. [`cache`](#the-header-cache) replaces it.
+The response also carries `Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=86400`, so CDNs in front of your app cache it with the same rules. [`cache`](#the-header-cache) replaces it. A route [behind a guard or a hook](#behind-a-guard-or-a-hook) is kept by your server alone.
 
 The object form says more:
 
@@ -118,6 +118,29 @@ export async function POST() {
 
 Change the data first, then call `revalidatePath` or `revalidateTag`. A render that was already on its way read the data as it was: the visitor it was for gets that copy, but it is not put in the cache, and the next request renders anew. The server that runs them knows its own renders and tags only: with a store shared between instances (Workers KV), call `revalidateTag` where the copies were made, and a render that another instance began before the call can still store its copy, which then lives until it is stale.
 
+### Behind a guard or a hook
+
+A route with a `guard` or a `before` hook can have `revalidate` too. The guard runs for every request, before the cache is read: a visitor it lets in gets the copy, the others get the guard's answer.
+
+A CDN in front of the app would give its copy away without asking the guard. So the answers of such a route say `Cache-Control: private, no-cache`: only your server keeps a copy for others, and a browser asks again each time. This holds for
+
+- a `guard` or a `before` hook of the page or endpoint, of a layout around it, or of the app (`before` in `src/hooks.ts`)
+- a [plugin](/docs/plugins) with a `before` hook, unless the route sets that plugin's rule to `null`
+- an endpoint whose `security`, or `api.defaultSecurity`, names a credential.
+
+When the answer is for everybody all the same (the hook only counts visits, say), write the header yourself:
+
+```ts
+export const cache = 'public, max-age=0, s-maxage=60, stale-while-revalidate=86400'
+```
+
+`fyrqo build` and [`fyrqo routes`](/docs/routing#route-rules) name these routes, what comes before their answer, and the line to write.
+
+The `before` of a single method (`route({ before })`) is not counted: it is part of the handler. It runs when the copy is rendered, without the visitor, and not for an answer from the cache. Put a check of the visitor in the endpoint's `guard`.
+
+> [!WARNING]
+> [`handle`](/docs/middleware) in `src/hooks.ts` runs for every request and can do anything, so it is not counted here. If yours refuses visitors at a cached route, move that check to a `guard`. A layout's covers every route below it.
+
 ### What a cached copy is made from
 
 The copy is for everyone, so it is rendered for no one in particular. Its loaders (the page's and the layouts' around it), or the endpoint's `GET`, get:
@@ -126,17 +149,23 @@ The copy is for everyone, so it is rendered for no one in particular. Its loader
 | --- | --- |
 | `ctx.url`, `ctx.params`, `ctx.search`, `ctx.locale` | The request's: they are what names the copy (host, path, query string, locale) |
 | `ctx.request` | A `GET` for the same URL with no cookie, no `Authorization` and no other header of the visitor's |
+| `ctx.cookies`, `ctx.tls` | No cookie, no client certificate |
+| `ctx.session` | An error that says why: the render has no session |
 | `ctx.locals` | Empty. What the hooks put there was for the visitor who happened to miss the cache |
-| `ctx.kv`, `ctx.db`, `ctx.files` | As in any request |
-| `ctx.platform`, `ctx.tls` | The host's bindings (`env`), and nothing about the visitor: no address, country or client certificate |
+| What plugins add to `ctx` | Made anew: each plugin's [`derive`](/docs/plugins#derive) runs for this render, without the visitor. Its `before` and `after` don't |
+| `ctx.platform` | The host's part: `env` with its bindings, `ctx.waitUntil`, timers. No client address, country or `cf`: they are the visitor's |
+| `ctx.requestId`, `ctx.audit` | An id of its own, and events without an address or a user |
+| `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.jobs`, `ctx.defer` | As in any request |
 
-So a route under `revalidate` can depend on its URL and on data everyone may see, and on nothing else. A loader that needs `ctx.locals` (a database client the hooks open, say) fails in that render: the page is then not cached, and every request renders it again. Create such things where the loader can reach them without the hooks.
+It is the same in `fyrqo dev`, in production and on both runtimes.
+
+So a route under `revalidate` can depend on its URL and on data everyone may see, and on nothing else. A loader that needs something of the visitor, or what the hooks put in `ctx.locals`, fails in that render: every visitor then gets the error page, which is not stored. You see it in `fyrqo dev` first, where each request gets this render too. What such loaders share (a database client, say) belongs in a plugin's `derive`, or in a module they import. When a plugin's `derive` itself can't do without a visitor, the route is not cached: each visitor gets a render of their own, and the log says why.
 
 What's never stored in the shared cache, so it can't leak one visitor's page to another:
 
 - responses that aren't `200` (errors, redirects, not found)
-- responses that set a cookie
-- responses marked `private` or `no-store`: a route's `cache`, or a loader's `ctx.setHeader('cache-control', 'private')`. That visitor gets their own render, with the directive kept
+- responses that set a cookie, on the response or through `ctx`
+- responses marked `private` or `no-store`: a route's `cache`, or what a loader or handler sets (`ctx.setHeader('cache-control', 'private')`). That visitor gets their own render, with the directive kept
 - `POST` and other non-`GET` requests
 - anything in `fyrqo dev`
 
@@ -171,17 +200,22 @@ export default defineConfig({
 })
 ```
 
-Entries live under `cache:` (`cache.store.prefix`: two apps that share one namespace need a prefix each) and expire once they are too old to serve even stale. KV is eventually consistent: after a `revalidatePath`, another location may serve the old copy for up to a minute.
+Entries live under `cache:` (`cache.store.prefix`: two apps that share one namespace need a prefix each) and expire once they are too old to serve even stale, or after 30 days when they never are. KV is eventually consistent: after a `revalidatePath`, another location may serve the old copy for up to a minute. [Its limits](/docs/cloudflare#storage-and-the-response-cache) are on the Cloudflare page.
 
-For anything else, give the handler a `CacheStore` of your own as `cache.store` (TS runtime). A store is four methods:
+For anything else, give the handler a `CacheStore` of your own as `cache.store`. A store is four methods:
 
 ```ts title="src/lib/cache.ts"
 import type { CacheStore } from 'fyrqo/server'
 
 export const redisCache: CacheStore = {
   get: async (key) => JSON.parse((await redis.get(`page:${key}`)) ?? 'null') ?? undefined,
-  set: (key, entry) => redis.set(`page:${key}`, JSON.stringify(entry)),
-  delete: (key) => redis.del(`page:${key}`),
+  // `ttl`: the seconds the copy can still be served. Let it expire, or the copies of earlier builds stay for good.
+  set: async (key, entry, { ttl = 86_400 } = {}) => {
+    await redis.set(`page:${key}`, JSON.stringify(entry), { EX: Math.ceil(ttl) })
+  },
+  delete: async (key) => {
+    await redis.del(`page:${key}`)
+  },
   // Optional: lets revalidatePath('/news') drop /news?page=2 as well.
   keys: () => redis.keys('page:*').then((k) => k.map((x) => x.slice(5))),
 }
@@ -196,9 +230,19 @@ import { redisCache } from './src/lib/cache.ts'
 export const handler = createApp(manifest, { ...options, cache: { store: redisCache } }, seed)
 ```
 
-The options of `fyrqo.config.ts` reach the built server as JSON, so a store object written there can't: the build says so. Use `memoryCache(max)` for an in-memory store with a different size.
+The options of `fyrqo.config.ts` reach the built server as JSON, so a store object written there can't: the build says so. Use `memoryCache(max)` for an in-memory store with a different size. In Rust, implement `fyrqo::cache::CacheStore` (`set_with_ttl` gets the seconds) and pass it to `App::builder().cache(Arc::new(…))`.
 
-A store may answer late: a write can show before its promise resolves, or after. When `revalidatePath` comes while a render's write is on its way, the server deletes that copy once the write is answered, and the next render writes only after that delete, so the late answer can't remove the newer copy or replace it. Both runtimes do this, per server instance.
+**A store that fails never stops a page.** A cache is a help, not a condition:
+
+- A read that fails, or takes longer than a second, counts as a miss: the page is rendered.
+- A copy is written behind the answer (under `waitUntil`, where the host has it), so no visitor waits for a slow store. Meanwhile this server gives out the copy it made.
+- One copy is written once a second at most. The newest wins.
+- A failure is reported once, to [`handleError`](/docs/error-handling) or the log, and again only after the store has worked.
+- When `revalidatePath` comes while a copy is being written, this server stops giving it out at once, and deletes it when the store is done with it. A late answer can't bring it back.
+
+**A copy belongs to the build that made it.** Its HTML names that build's files, so another build's copy counts as missing: a new build renders its pages anew, also when it shares a store with the servers of the last one, which go on with their own. The same app built twice counts as one build. `revalidatePath` drops the copies of every build, in a store with `keys`.
+
+A CDN in front of the app knows nothing of builds: it may go on with a page that names files the new build no longer has. Purge it when you deploy.
 
 ## The header: `cache`
 
@@ -212,7 +256,7 @@ export const cache = 'public, max-age=300'
 // export const cache = false // no-store
 ```
 
-The object takes `public`, `private`, `noStore`, `noCache`, `mustRevalidate`, `immutable` (flags) and `maxAge`, `sMaxAge`, `staleWhileRevalidate` (seconds). When set, it wins over the header `revalidate` derives. A route whose `cache` says `private` or `no-store` is never stored in the shared cache, whatever its `revalidate`. A loader's or handler's own `Cache-Control` still wins over both.
+The object takes `public`, `private`, `noStore`, `noCache`, `mustRevalidate`, `immutable` (flags) and `maxAge`, `sMaxAge`, `staleWhileRevalidate` (seconds). When set, it wins over the header `revalidate` derives, also where a [guard](#behind-a-guard-or-a-hook) made that `private`. A route whose `cache` says `private` or `no-store` is never stored in the shared cache, whatever its `revalidate`. A `Cache-Control` that a loader, a handler or a hook sets wins over `cache`. Answers from the shared cache are the exception: they send the route's `cache`, or the header `revalidate` derives.
 
 ## Streaming
 

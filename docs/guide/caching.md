@@ -97,6 +97,8 @@ The static adapter also writes a `_headers` file (Cloudflare Pages, Netlify) tha
 
 `export const revalidate = 60` on a page or `GET` endpoint keeps a rendered copy on the server and refreshes it, with an `x-fyrqo-cache: HIT | STALE | MISS` header and a `Cache-Control` that tells CDNs the same rules (`cache` replaces it). `{ after, every, stale, tags }` says when it goes stale, refreshes it on a timer, how long a stale copy may still be served (`stale: false`: never), and the names `revalidateTag()` drops it by. With `prerender` too, the build renders the first copy. See [Cached and refreshed](/docs/rendering#cached-and-refreshed-revalidate).
 
+Behind a `guard`, a `before` hook or a credential, only the server keeps the copy: the answer says `private, no-cache` ([Behind a guard or a hook](/docs/rendering#behind-a-guard-or-a-hook)). Each build has its own copies, and a store that fails never stops a page ([Where the cache lives](/docs/rendering#where-the-cache-lives)). A CDN keeps its copies when you deploy, so purge it then: a page of the last build names files the new one may not have.
+
 `revalidate` is a [route rule](/docs/routing#route-rules): a layout or the config's `rules` can set it for many
 routes at once.
 

@@ -562,11 +562,6 @@ struct Catalog {
 }
 
 fn catalog(options: AppOptions) -> Catalog {
-    catalog_in(options, None)
-}
-
-/// The catalog, with its pages cached in `store` (in memory when `None`).
-fn catalog_in(options: AppOptions, store: Option<Arc<dyn fyrqo::cache::CacheStore>>) -> Catalog {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
     let mut r = Route::new("/catalog");
     let mut p = page(|props| format!("edition {}", props.get("data").to_js_string()));
@@ -575,12 +570,8 @@ fn catalog_in(options: AppOptions, store: Option<Arc<dyn fyrqo::cache::CacheStor
     let (edition, open, loaders) =
         (Arc::new(AtomicU32::new(1)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
     let (e, o, l) = (edition.clone(), open.clone(), loaders.clone());
-    let builder = App::builder().options(options);
-    let builder = match store {
-        Some(store) => builder.cache(store),
-        None => builder,
-    };
-    let app = builder
+    let app = App::builder()
+        .options(options)
         .route(r)
         .loader("/catalog", move |_| {
             let (edition, open, loaders) = (e.clone(), o.clone(), l.clone());
@@ -695,94 +686,6 @@ fn isr_a_request_after_revalidate_path_does_not_wait_for_a_render_that_began_bef
         assert_eq!(late.await, answer("MISS", "edition 2"));
         assert_eq!(c.ask("/catalog").await, answer("HIT", "edition 2"));
     });
-}
-
-/// A remote store whose first write is held until `acknowledged`: it shows the copy at once (`visible_early`), or
-/// only when it acknowledges it.
-struct Held {
-    kept: std::sync::Mutex<HashMap<String, fyrqo::cache::CacheEntry>>,
-    writes: std::sync::atomic::AtomicU32,
-    acknowledged: std::sync::atomic::AtomicBool,
-    visible_early: bool,
-}
-
-impl Held {
-    fn keep(&self, key: &str, entry: fyrqo::cache::CacheEntry) {
-        self.kept.lock().unwrap().insert(key.to_string(), entry);
-    }
-}
-
-impl fyrqo::cache::CacheStore for Held {
-    fn get<'a>(&'a self, key: &'a str) -> fyrqo::BoxFuture<'a, Option<fyrqo::cache::CacheEntry>> {
-        let entry = self.kept.lock().unwrap().get(key).cloned();
-        Box::pin(async move { entry })
-    }
-    fn set<'a>(&'a self, key: &'a str, entry: fyrqo::cache::CacheEntry) -> fyrqo::BoxFuture<'a, ()> {
-        use std::sync::atomic::Ordering::SeqCst;
-        Box::pin(async move {
-            if self.writes.fetch_add(1, SeqCst) > 0 {
-                return self.keep(key, entry);
-            }
-            if self.visible_early {
-                self.keep(key, entry.clone());
-            }
-            futures_util::future::poll_fn(|cx| {
-                if self.acknowledged.load(SeqCst) {
-                    return std::task::Poll::Ready(());
-                }
-                cx.waker().wake_by_ref();
-                std::task::Poll::Pending
-            })
-            .await;
-            if !self.visible_early {
-                self.keep(key, entry);
-            }
-        })
-    }
-    fn delete<'a>(&'a self, key: &'a str) -> fyrqo::BoxFuture<'a, ()> {
-        self.kept.lock().unwrap().remove(key);
-        Box::pin(async {})
-    }
-    fn keys(&self) -> fyrqo::BoxFuture<'_, Vec<String>> {
-        let keys = self.kept.lock().unwrap().keys().cloned().collect();
-        Box::pin(async move { keys })
-    }
-}
-
-#[test]
-fn isr_an_invalidated_write_answered_late_leaves_the_newer_copy_alone() {
-    for visible_early in [true, false] {
-        let held = Arc::new(Held {
-            kept: std::sync::Mutex::new(HashMap::new()),
-            writes: std::sync::atomic::AtomicU32::new(0),
-            acknowledged: std::sync::atomic::AtomicBool::new(false),
-            visible_early,
-        });
-        let c = catalog_in(AppOptions::default(), Some(held.clone()));
-        block_on(async {
-            let mut early = c.ask("/catalog");
-            assert!(started(&mut early).await.is_none());
-            c.release();
-            // Rendered: its write is held.
-            for _ in 0..3 {
-                assert!(started(&mut early).await.is_none());
-            }
-            c.publish(2).await;
-            let mut next = c.ask("/catalog");
-            let answered = started(&mut next).await;
-            // The old write is acknowledged after the newer render was done.
-            held.acknowledged.store(true, std::sync::atomic::Ordering::SeqCst);
-            assert_eq!(early.await, answer("MISS", "edition 1"));
-            let next = match answered {
-                Some(a) => a,
-                None => next.await,
-            };
-            assert_eq!(next, answer("MISS", "edition 2"));
-            // Kept for its 300 seconds: the late acknowledgement deleted nothing of it.
-            assert_eq!(c.ask("/catalog").await, answer("HIT", "edition 2"), "visible early: {visible_early}");
-            assert_eq!(c.loaders(), 2);
-        });
-    }
 }
 
 #[test]

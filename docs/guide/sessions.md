@@ -235,6 +235,11 @@ a role away at once, read the user from your data on each request, as in [Middle
 
 `guard` is server-only: the compiler strips it from the browser bundle, like `loader`.
 
+**With `revalidate`.** A guarded route can be cached. The guard still runs for every request, and those it lets in share
+one copy, rendered without any of them: `ctx.session` can't be read there. The answers say
+`Cache-Control: private, no-cache`, so no CDN gives the copy to someone the guard would refuse. More on
+[Rendering](/docs/rendering#behind-a-guard-or-a-hook).
+
 **Step-up.** For a sensitive action, ask for a recent sign-in:
 
 ```ts

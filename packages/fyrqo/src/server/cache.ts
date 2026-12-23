@@ -2,6 +2,7 @@ import { CACHE_KV_PREFIX, CACHE_MAX_ENTRIES, CACHE_MAX_HOSTS } from '#config/def
 import { hasMethods } from '#config/guards'
 import { type Bindings, kvCache } from '#data'
 import type { CacheStoreOptions } from '#spec'
+import type { Writing } from './cache-io.ts'
 /**
  * The response cache: pages and GET endpoints with `revalidate` are rendered once, cached, and served from the
  * cache. Past `after` seconds, the stale copy is still served (fast) while a fresh one renders in the background.
@@ -94,8 +95,12 @@ export function cacheStore(
 /** What `revalidatePath` and `revalidateTag` reach of one app's cache. */
 export interface AppCache {
   store: CacheStore
+  /** What each of its keys starts with: the build the copies belong to. */
+  prefix: string
   /** The renders on their way into the store, by cache key: an invalidation takes a render out. */
   renders: Map<string, unknown>
+  /** The copies on their way into the store, by cache key: an invalidation drops their `entry`. */
+  writes: Map<string, Writing>
   /** The tags of each cached key (`revalidate.tags`), this instance's. */
   tagged: Map<string, readonly string[]>
   uncacheable: Map<string, number>
@@ -164,19 +169,20 @@ export async function revalidatePath(path: string): Promise<void> {
   // here, it no longer stores its result, and a request from now on starts a render of its own.
   for (const app of apps) {
     for (const key of [...app.renders.keys()]) if (cachedPath(key, path)) app.renders.delete(key)
+    for (const [key, copy] of app.writes) if (cachedPath(key, path)) copy.entry = undefined
     app.seed.clear()
   }
   for (const app of apps) {
-    const { store } = app
+    const { store, prefix } = app
     // An endpoint's copies in each type besides JSON too (`codecs`).
     const ends = ['', ...[...variants].map((t) => ` ${t}`)]
     for (const host of hosts)
       for (const at of ['', 'GET '])
         for (const end of at ? ends : ['']) {
-          await store.delete(at + host + path + end)
+          await store.delete(prefix + at + host + path + end)
           for (const locale of locales) {
-            await store.delete(`${at}${host}${path}#${locale}${end}`)
-            await store.delete(`${at}${host}${localized(path, locale)}#${locale}${end}`)
+            await store.delete(`${prefix}${at}${host}${path}#${locale}${end}`)
+            await store.delete(`${prefix}${at}${host}${localized(path, locale)}#${locale}${end}`)
           }
         }
     for (const key of app.uncacheable.keys()) if (cachedPath(key, path)) app.uncacheable.delete(key)
@@ -198,6 +204,8 @@ export async function revalidateTag(tag: string): Promise<void> {
     const keys = [...app.tagged].filter(([, tags]) => tags.includes(tag)).map(([key]) => key)
     for (const key of keys) {
       app.renders.delete(key)
+      const copy = app.writes.get(key)
+      if (copy) copy.entry = undefined
       app.uncacheable.delete(key)
       app.tagged.delete(key)
     }
@@ -213,8 +221,9 @@ const localized = (path: string, locale: string): string =>
   path === '/' ? `/${locale}` : `/${locale}${path}`
 
 /**
- * Whether a cache key (`host + path + query`, then `#<locale>` for a translated page, then ` <type>` for an endpoint's
- * copy in a codec's type) holds `path` or one of its query-string variants, in any locale: `/es/blog#es` holds `/blog`.
+ * Whether a cache key (its build, then `host + path + query`, then `#<locale>` for a translated page, then ` <type>`
+ * for an endpoint's copy in a codec's type) holds `path` or one of its query-string variants, in any locale:
+ * `/es/blog#es` holds `/blog`.
  */
 export function cachedPath(key: string, path: string): boolean {
   const at = key.indexOf('/')

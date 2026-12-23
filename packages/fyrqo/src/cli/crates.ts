@@ -267,6 +267,13 @@ export function crateDirs(root: string, crateDir: string): string[] {
   return [...dirs]
 }
 
+/** The files the app's crates are made of: each one's manifest, lock file, build script and Rust sources. */
+export const crateFiles = (root: string, crateDir: string): string[] =>
+  crateDirs(root, crateDir).flatMap((dir) => [
+    ...['Cargo.toml', 'Cargo.lock', 'build.rs'].map((f) => join(dir, f)).filter(existsSync),
+    ...rsFiles(join(dir, 'src')),
+  ])
+
 /** The app's crates: `backend.crate` (a crate or a workspace) and the root workspace members. */
 export function findCrates(root: string, crateDir: string): CrateInfo[] {
   const out: CrateInfo[] = []

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { PageModule, RouteDef } from '#router'
-import { CACHE_MAX_HOSTS } from '../../src/config/defaults.ts'
+import { CACHE_MAX_HOSTS, CACHE_WRITE_INTERVAL } from '../../src/config/defaults.ts'
 import type { CacheEntry, CacheStore } from '../../src/server/cache.ts'
 import { createHandler, memoryCache, revalidatePath } from '../../src/server/index.ts'
 import { SSRNode } from '../../src/server/runtime.ts'
@@ -286,6 +286,8 @@ describe('a render that began before revalidatePath', () => {
       const again = await app.ask('/catalog')
       app.release() // for a render, if one started: none should
       expect(await state(await again.response)).toEqual(['HIT', 'edition 2'])
+      // It reaches the store a second after the first write: a store may refuse two in one second.
+      await Bun.sleep(CACHE_WRITE_INTERVAL + 50)
       expect([...kept.values()].map((e) => e.body.match(/edition \d/)?.[0])).toEqual(['edition 2'])
     })
 
@@ -521,6 +523,8 @@ test('cache.store cloudflare-kv: pages in Workers KV, shared between handlers, w
   })
   expect((await shop(get('/kv'), platform)).headers.get('x-fyrqo-cache')).toBe('MISS')
   expect((await a(get('/kv'), platform)).headers.get('x-fyrqo-cache')).toBe('MISS')
+  // KV takes one write per second to a key: this copy's second one waits for that.
+  await Bun.sleep(CACHE_WRITE_INTERVAL + 50)
   expect([...map.keys()].sort()).toEqual(['cache:localhost/kv', 'shop:localhost/kv'])
   expect((await shop(get('/kv'), platform)).headers.get('x-fyrqo-cache')).toBe('HIT')
   expect(() =>

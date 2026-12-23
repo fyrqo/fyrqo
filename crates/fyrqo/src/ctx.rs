@@ -142,11 +142,6 @@ impl Ctx {
         out
     }
 
-    /// The same request with route params (the context passed past routing).
-    pub(crate) fn with_params(self: &Arc<Self>, params: Params) -> Arc<Ctx> {
-        self.routed(params, self.route_id.clone())
-    }
-
     /// The same request past routing: the route's params and `ctx.route.id`.
     pub(crate) fn routed(&self, params: Params, route_id: Option<Arc<str>>) -> Arc<Ctx> {
         Arc::new(Ctx {
@@ -458,67 +453,6 @@ impl Ctx {
     pub fn set_local(&self, name: &str, value: Value) {
         if let Ok(mut l) = self.locals.lock() {
             l.insert(name.to_string(), value);
-        }
-    }
-    /// Drops a cached page (and its query variants): `revalidatePath('/news')`. A render of the page that is on
-    /// its way read the data before this call, and is not cached.
-    pub async fn revalidate_path(&self, path: &str) {
-        // First, before anything is awaited: from here on that render no longer stores its result, and a
-        // request starts a render of its own.
-        if let Some(renders) = &self.regenerating
-            && let Ok(mut renders) = renders.lock()
-        {
-            renders.retain(|key, _| !crate::cache::cached_path(key, path));
-        }
-        if let Some(index) = &self.cache_index
-            && let Ok(mut index) = index.lock()
-        {
-            index.seed.clear();
-            index.uncacheable.retain(|key, _| !crate::cache::cached_path(key, path));
-            index.tagged.retain(|key, _| !crate::cache::cached_path(key, path));
-        }
-        if let Some(store) = &self.store {
-            crate::cache::revalidate_path(store.as_ref(), path).await;
-        }
-    }
-    /// Drops every cached copy whose route lists `tag` in `revalidate.tags`: `revalidateTag('news')`. A render of
-    /// such a copy on its way is not cached. The tags are this instance's. With `app.cdn`, the CDN's copies are
-    /// purged too (a failure is logged).
-    pub async fn revalidate_tag(&self, tag: &str) {
-        self.drop_tag(tag).await;
-        if let Some(cdn) = &self.cdn {
-            crate::builtins::purge(cdn, &[tag.to_string()], self.platform.clone()).await;
-        }
-    }
-    async fn drop_tag(&self, tag: &str) {
-        let keys: Vec<String> = self
-            .cache_index
-            .as_ref()
-            .and_then(|i| i.lock().ok())
-            .map(|mut index| {
-                index.seed.clear();
-                let keys: Vec<String> = index
-                    .tagged
-                    .iter()
-                    .filter(|(_, tags)| tags.iter().any(|t| t == tag))
-                    .map(|(k, _)| k.clone())
-                    .collect();
-                for k in &keys {
-                    index.uncacheable.shift_remove(k);
-                    index.tagged.shift_remove(k);
-                }
-                keys
-            })
-            .unwrap_or_default();
-        if let Some(renders) = &self.regenerating
-            && let Ok(mut renders) = renders.lock()
-        {
-            renders.retain(|key, _| !keys.contains(key));
-        }
-        if let Some(store) = &self.store {
-            for key in &keys {
-                store.delete(key).await;
-            }
         }
     }
     fn kv_store(&self) -> Result<&Arc<dyn crate::data::KvStore>> {

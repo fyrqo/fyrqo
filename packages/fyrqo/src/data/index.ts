@@ -306,7 +306,12 @@ export function kvCache<T = CachedPage>(
       return text === null ? undefined : (JSON.parse(text) as T)
     },
     async set(key, entry, options) {
-      await kv().put(prefix + key, JSON.stringify(entry), kvTtl(options?.ttl))
+      try {
+        await kv().put(prefix + key, JSON.stringify(entry), kvTtl(options?.ttl))
+      } catch (e) {
+        // KV takes one write per second to a key. Refused for that, another isolate has just stored its copy.
+        if (!/\b429\b/.test(String(e))) throw e
+      }
     },
     async delete(key) {
       await kv().delete(prefix + key)

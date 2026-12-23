@@ -17,21 +17,29 @@ const ctx = {
   clientDir,
   outDir: root,
   serverEntry,
-  pagePaths: ['/', '/news/start', '/private', '/other'],
+  pagePaths: ['/', '/news/start', '/private', '/personal', '/hooked', '/other'],
   prerendered: ['/other'],
   log: () => {},
 }
 mkdirSync(clientDir)
 writeFileSync(
   serverEntry,
-  `export const handler = req => new Response(req.url + ' ' + (req.headers.get('cookie') || 'anonymous'),{
- headers:{ 'content-type':'text/html',...(req.url.endsWith('private') ? {'set-cookie':'user=one'} : {})}
+  `const more = {
+  '/private': {'set-cookie':'user=one'},
+  '/personal': {'cache-control':'private, no-cache'},
+  '/hooked': {'cache-control':'private, no-cache','x-fyrqo-cache':'MISS'},
+}
+export const handler = req => new Response(req.url + ' ' + (req.headers.get('cookie') || 'anonymous'),{
+ headers:{ 'content-type':'text/html',...more[new URL(req.url).pathname]}
 })`,
 )
 
 test('Vercel ISR accepts public pages only and builds one callable function', async () => {
   await vercelAdapter({
-    isr: { origin, pages: { '/': 60, '/news/start': 120, '/private': 5 } },
+    isr: {
+      origin,
+      pages: { '/': 60, '/news/start': 120, '/private': 5, '/personal': 5, '/hooked': 5 },
+    },
   }).build(ctx)
   for (const [key, seconds] of [
     ['index', 60],
@@ -64,6 +72,13 @@ test('Vercel ISR accepts public pages only and builds one callable function', as
     expect(await head.text()).toBe('')
     expect((await request('/', 'POST')).status).toBe(404)
     expect((await request('/private')).status).toBe(503)
+    expect((await request('/personal')).status).toBe(503)
+    // The app's own copy for everybody, of a page a hook runs for.
+    const hooked = await request('/hooked')
+    expect([hooked.status, hooked.headers.get('cache-control')]).toEqual([
+      200,
+      'public, max-age=0, must-revalidate',
+    ])
     expect((await request('/api')).status).toBe(404)
   } finally {
     server.close()

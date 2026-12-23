@@ -11,6 +11,7 @@ use fyrqo::{
     App, Body, BoxFuture, Ctx, Method, PageModule, Platform, Request, Response, Revalidate, Route, TestPlatform, Value,
 };
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
@@ -354,11 +355,17 @@ fn a_copy_cached_for_everyone_is_rendered_for_nobody_in_particular() {
 fn a_copy_that_fails_is_reported_with_the_request_that_caused_it() {
     let list = Seen::default();
     let told = list.clone();
+    let runs = AtomicUsize::new(0);
+    // The first run gives the copy, the next one fails.
+    let answer = move |_ctx| {
+        let first = runs.fetch_add(1, Relaxed) == 0;
+        async move { if first { Ok(fyrqo::text("copy", 200)) } else { Err(fyrqo::other("down")) } }
+    };
     let mut endpoint = EndpointModule {
-        revalidate: Some(Revalidate { after: Some(60.0), ..Revalidate::default() }),
+        revalidate: Some(Revalidate { after: Some(0.0), stale: Some(3600.0), ..Revalidate::default() }),
         ..Default::default()
     };
-    endpoint.handlers.insert("GET".to_string(), handler_fn(|_ctx| async { Err::<Response, _>(fyrqo::other("down")) }));
+    endpoint.handlers.insert("GET".to_string(), handler_fn(answer));
     let mut route = Route::new("/copy");
     route.endpoint = Some(endpoint);
     let hook = fyrqo::app::error_fn(move |report| {
@@ -371,13 +378,15 @@ fn a_copy_that_fails_is_reported_with_the_request_that_caused_it() {
         }
     });
     let app = App::builder().route(route).on_error(hook).build().unwrap();
-    let ada = host("ada");
+    let (ada, grace) = (host("ada"), host("grace"));
     block_on(async {
-        get(&app, "/copy", &ada).await;
+        assert_eq!(get(&app, "/copy", &ada).await, "copy");
         ada.settle().await;
+        // Grace gets that copy too, and causes the refresh that fails.
+        assert_eq!(get(&app, "/copy", &grace).await, "copy");
+        grace.settle().await;
     });
-    // The copy for everyone fails, and then the answer for this visitor alone.
-    assert_eq!(seen(&list), ["regenerate ada, called on ada", "request ada, called on ada"]);
+    assert_eq!(seen(&list), ["regenerate grace, called on grace"]);
 }
 
 #[test]

@@ -16,7 +16,7 @@ import { generatePreviews } from './og.ts'
 import { checkPageBudgets } from './page-budgets.ts'
 import { prerenderPages } from './prerender.ts'
 import { hookNote } from './reactive-modules.ts'
-import { checkRenderOptions, storeObjectNote } from './render-options.ts'
+import { buildNotes, checkRenderOptions, storeObjectNote } from './render-options.ts'
 import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
 import { readCargo, writeAppSbom } from './sbom.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
@@ -83,6 +83,7 @@ export async function buildApp(
   const started = performance.now()
   const { root } = config
   const log = (m: string): void => console.log(`  ${m}`)
+  const warn = (m: string): void => console.warn(`  ${m}`)
   const name = config.service ? ` ${config.service.name}` : ''
   console.log(
     `\n  fyrqo build${name} · ${config.backend.runtime} → ${relative(root, config.outDir)}`,
@@ -105,15 +106,12 @@ export async function buildApp(
     routes: RouteDef[]
   }
   const serverless = serverlessHost(config)
-  checkRenderOptions(
-    routes,
-    { ...(serverless ? { serverless } : {}), static: isStatic },
-    (m) => console.warn(`  ${m}`),
-    config.app.rules,
-  )
+  const host = { ...(serverless ? { serverless } : {}), static: isStatic }
+  checkRenderOptions(routes, host, warn, config.app.rules)
+  if (!isStatic) for (const m of await buildNotes(config, routes, result.serverEntry)) log(m)
   report.routes(routes, config.app.rules, isStatic)
   const storeNote = storeObjectNote(config.app.cache)
-  if (storeNote) console.warn(`  ${storeNote}`)
+  if (storeNote) warn(storeNote)
   // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
   const native = rust ? await buildRust(config, log, [], report) : undefined
   const prerendered = native

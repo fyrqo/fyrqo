@@ -1120,6 +1120,12 @@ const ClientManifest = s
       .string()
       .optional()
       .describe('Changes whenever client code changes; the router reloads fully across builds.'),
+    cacheId: s
+      .string()
+      .optional()
+      .describe(
+        "What the keys of the response cache start with. Changes whenever anything of the build does, so no build answers with another's copies.",
+      ),
     loading: s
       .string()
       .optional()
