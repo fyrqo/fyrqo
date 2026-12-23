@@ -610,6 +610,16 @@ describe('only pages and files of the app are stored, and so many of them', () =
     w.offline()
     expect(await text(await w.fetch(ask('/_fyrqo/d.png', 'image')))).toHaveLength(40)
   })
+
+  test('the copies are looked through once for all the pictures of a page, not for each', async () => {
+    const w = worker({ maxEntries: 5 })
+    w.serve(() => answer('PNG', PNG))
+    const files = await w.caches.open('fyrqo-2.files')
+    const keys = spyOn(files, 'keys')
+    await Promise.all(Array.from({ length: 40 }, (_, i) => w.fetch(ask(`/${i}.png`, 'image'))))
+    expect(w.paths('files')).toEqual([35, 36, 37, 38, 39].map((i) => `/${i}.png`))
+    expect(keys.mock.calls.length).toBeLessThan(5)
+  })
 })
 
 describe('`keepPersonalPages`: a visitor’s own pages open offline until they sign out', () => {

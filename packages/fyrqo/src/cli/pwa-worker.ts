@@ -311,7 +311,11 @@ const drop = async (name, request) => {
   if (name && (await caches.has(name))) await (await caches.open(name)).delete(request, ANY)
 }
 
-const trim = async (cache) => {
+// The caches that grew since they were last looked through: a page may bring fifty pictures at once.
+const grown = new Set()
+const trim = async (name) => {
+  if (!grown.delete(name) || !(await caches.has(name))) return
+  const cache = await caches.open(name)
   const requests = await cache.keys()
   const copies = await cache.matchAll()
   let bytes = 0
@@ -368,8 +372,10 @@ const keep = async (name, request, response, from) => {
     if (!copy || (into === OWN && from !== era)) return
     const cache = await caches.open(into)
     await cache.put(request, copy)
-    await trim(cache)
+    grown.add(into)
   })
+  // After those that wait already.
+  if (grown.has(into)) await inTurn(() => trim(into))
   // (Where the address led to: a start page may redirect to its language.)
   if (shown && owner !== 'everybody') await withoutVisitor(request, response.url)
 }
