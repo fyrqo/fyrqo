@@ -29,6 +29,8 @@ let opened: string[] = []
 let said: string[] = []
 /** The lines of each POST. */
 let posts: string[][] = []
+/** The first one is on its way until then. */
+let arrives: Promise<void> | undefined
 let server: ReturnType<typeof serve>
 
 function serve() {
@@ -57,8 +59,7 @@ function serve() {
       if (request.method === 'GET') opened.push(request.headers.get('upgrade') ?? 'sse')
       else {
         posts.push((await request.clone().text()).split('\n'))
-        // A long message takes longer than a short one.
-        await Bun.sleep(posts.length === 1 ? 40 : 1)
+        if (posts.length === 1) await arrives
       }
       return app(request, { upgradeWebSocket: bunUpgrader(srv, request) })
     },
@@ -73,6 +74,7 @@ beforeEach(() => {
   opened = []
   said = []
   posts = []
+  arrives = undefined
   server = serve()
 })
 afterEach(async () => {
@@ -191,17 +193,20 @@ for (const transport of ['websocket', 'sse'] as const) {
 
   test(`${transport}: messages arrive in the order they were sent, also the last ones`, async () => {
     signedIn = true
+    // A long message takes longer than a short one.
+    const long = Promise.withResolvers<void>()
+    arrives = long.promise
     const c = connect<typeof chat>('chat', { baseUrl: server.url.origin, transport })
     const first = 'x'.repeat(60_000)
     c.emit('say', first)
-    await until(() => c.state === 'open')
-    await Bun.sleep(2)
+    await until(() => (transport === 'sse' ? posts.length === 1 : c.state === 'open'))
     const later = Array.from({ length: 30 }, (_, i) => `${i}`)
     for (const text of later) {
       c.emit('say', text)
       if (Number(text) % 10 === 0) await Bun.sleep(1)
     }
     c.close()
+    long.resolve()
     await until(() => said.length > later.length)
     expect(said).toEqual([first, ...later])
     if (transport === 'websocket') return
