@@ -1,4 +1,4 @@
-import { type FSWatcher, rmSync, watch } from 'node:fs'
+import { existsSync, type FSWatcher, rmSync, watch } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DevTransforms } from '#compiler'
 import { processEnv } from '#config'
@@ -71,6 +71,10 @@ export interface DevApp {
   hosts: string[]
   /** All host names that it answers for, besides `localhost` and addresses. */
   readonly names: readonly string[]
+  /** Its route list has `/<name>` in it: its addresses have the prefix without the shared port, too. */
+  readonly prefixed: boolean
+  /** Whether a path is one of its build's files, which pages ask for without the prefix `/<name>`. */
+  built(path: string): boolean
   /** Its port when it listens on its own (`dev.servicePorts`): its `port`, else the dev port. */
   port: number
   portAttempts: number
@@ -284,7 +288,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         modules,
         edits,
         dev: true,
-        devClient: devClient(),
+        devClient: devClient(null, options.service),
         transforms,
         told,
         packages,
@@ -365,6 +369,14 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     get names() {
       return devHosts(config)
     },
+    get prefixed() {
+      const own = `/${options.service}/`
+      return !!config.backend.routes?.include?.some(({ path }) => `${path}/`.startsWith(own))
+    },
+    built: (path) =>
+      path.startsWith(config.assetsPrefix) &&
+      (images.has(path) ||
+        [activeBuild, retired].some((dir) => dir && existsSync(join(dir, 'client', path)))),
     port: config.service?.port ?? config.port,
     portAttempts: config.portAttempts,
     topic,
@@ -430,7 +442,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       if (buildError && !(handler && page && request.method === 'GET')) {
         return page
           ? new Response(
-              `<!doctype html><meta charset="utf-8"><title>Build error</title>${config.app.head ?? ''}<body style="background:#100c0a">${devClient(buildError)}`,
+              `<!doctype html><meta charset="utf-8"><title>Build error</title>${config.app.head ?? ''}<body style="background:#100c0a">${devClient(buildError, options.service)}`,
               { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } },
             )
           : new Response(`Build error: ${buildError}`, { status: 500 })

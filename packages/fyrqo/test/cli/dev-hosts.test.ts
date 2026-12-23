@@ -105,6 +105,8 @@ test('a request without a Host header gets an answer, not an error', async () =>
     name: '',
     hosts: [],
     names: [],
+    prefixed: false,
+    built: () => false,
     port: 0,
     portAttempts: 1,
     topic: 'reload:',

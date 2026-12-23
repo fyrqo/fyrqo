@@ -314,7 +314,10 @@ export function catalogHeader(
 export const needs = (i18n: ResolvedI18n, m: AppMessage, locale: string): boolean =>
   locale !== (m.lang ?? i18n.source) && (!m.locales || m.locales.includes(locale))
 
-/** Brings every catalog in step with the code; writes the files that changed. */
+/**
+ * Brings every catalog in step with the code; writes the files that changed. In a folder that services share, a
+ * build only adds what is missing: the rest is the other services', whose dev servers would write it back again.
+ */
 export function syncCatalogs(
   i18n: ResolvedI18n,
   messages: AppMessage[],
@@ -325,7 +328,8 @@ export function syncCatalogs(
   for (const locale of i18n.locales) {
     if (scope?.locale && scope.locale !== locale) continue
     const own = messages.filter((m) => needs(i18n, m, locale))
-    if (!own.length && scope?.partial) continue
+    const partial = scope?.partial || i18n.shared
+    if (!own.length && partial) continue
     const path = catalogFile(i18n, locale)
     if (own.length === 0 && !existsSync(path)) continue
     const old = readCatalog(i18n, locale)
@@ -334,11 +338,15 @@ export function syncCatalogs(
       own,
       pluralRule(i18n.metadata[locale]?.pluralLocale ?? locale).categories.length,
       i18n.fuzzyMatch,
-      scope?.partial,
+      partial,
     )
     merged.header = catalogHeader(locale, old.header, i18n.metadata[locale]?.pluralLocale)
     const text = i18n.format === 'json' ? writeJsonCatalog(merged) : writePo(merged)
-    const changed = !existsSync(path) || readFileSync(path, 'utf8') !== text
+    const known = new Set(old.entries.flatMap((e) => (e.obsolete ? [] : [entryKey(e)])))
+    const changed =
+      i18n.shared && !scope
+        ? own.some((m) => !known.has(m.key))
+        : !existsSync(path) || readFileSync(path, 'utf8') !== text
     if (write && changed) {
       mkdirSync(dirname(path), { recursive: true })
       writeFileSync(path, text)

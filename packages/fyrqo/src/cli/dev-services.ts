@@ -8,7 +8,9 @@ import { watch } from 'node:fs'
 import { FORWARDED_PREFIX_HEADER } from '#config/defaults-services'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type DevApp, devApp, serveDev, stopOnSignals } from './dev.ts'
+import { RELOAD_PATH, SERVICE_PARAM } from './dev-client.ts'
 import { devHosts } from './dev-hosts.ts'
+import { STACK_PATH } from './dev-stack.ts'
 import { candidate, movedNote } from './listen.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { resolveService, runApps } from './services.ts'
@@ -21,6 +23,8 @@ function unavailable(name: string, message: string, config: ResolvedConfig): Dev
     name,
     hosts,
     names: [...devHosts(config), ...hosts],
+    prefixed: false,
+    built: () => false,
     port: 0,
     portAttempts: 1,
     topic: `reload:${name}`,
@@ -34,7 +38,10 @@ function unavailable(name: string, message: string, config: ResolvedConfig): Dev
   }
 }
 
-/** Picks the service of a request on the shared port: by `Host`, then by its `/<name>` prefix, then the first. */
+/**
+ * Picks the service of a request on the shared port: by `Host`, then the one whose build has the file or whose page
+ * wants its updates, then by its `/<name>` prefix, then the first.
+ */
 export function pickService(
   apps: readonly DevApp[],
   request: Request,
@@ -43,9 +50,17 @@ export function pickService(
   const host = (request.headers.get('host') ?? url.host).replace(/:\d+$/, '').toLowerCase()
   const byHost = apps.find((a) => a.hosts.some((h) => h.toLowerCase() === host))
   if (byHost) return { app: byHost, request }
+  const { pathname } = url
+  const service = [RELOAD_PATH, STACK_PATH].includes(pathname)
+    ? url.searchParams.get(SERVICE_PARAM)
+    : null
+  const own = apps.find((a) => (service === null ? a.built(pathname) : a.name === service))
+  if (own) return { app: own, request }
   for (const app of apps) {
     const prefix = `/${app.name}`
-    if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) continue
+    if (pathname !== prefix && !pathname.startsWith(`${prefix}/`)) continue
+    // Its routes have the prefix themselves (`admin` with `include: ['/admin']`): as in production.
+    if (app.prefixed) return { app, request }
     // A second slash belongs to the path. Resolving it as a URL could replace the host.
     url.pathname = url.pathname.slice(prefix.length) || '/'
     const inner = new Request(url, request)

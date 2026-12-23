@@ -684,6 +684,8 @@ export interface ResolvedI18n {
   fuzzyMatch: number
   /** Absolute. */
   dir: string
+  /** Several services keep their translations in `dir`: what one of them does not use belongs to another. */
+  shared?: boolean
   format: 'po' | 'json'
   attributes: string[]
   manifests: string[]
@@ -1515,10 +1517,10 @@ export async function loadConfig(
       overrides.trace,
     )
     appChecks(own, `services.${service}`)
-    return {
-      ...(await resolveConfig(root, stage, overrides, own, written, service)),
-      service: resolved,
-    }
+    const config = await resolveConfig(root, stage, overrides, own, written, service)
+    if (config.i18n && names.length > 1)
+      config.i18n.shared = config.i18n.dir === resolve(root, written.i18n?.dir ?? d.I18N_DIR)
+    return { ...config, service: resolved }
   } catch (cause) {
     throw new Error(
       `[fyrqo] Service ${service} (${resolved.entry ?? CONFIG_FILE}): ${cause instanceof Error ? cause.message : String(cause)}`,

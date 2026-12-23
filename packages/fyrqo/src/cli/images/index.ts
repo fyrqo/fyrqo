@@ -373,9 +373,7 @@ export class ImagePipeline {
 
   /** Dev: answers `/_fyrqo/img/<file>` (`images.prefix`), encoding it on first request. */
   async serve(pathname: string): Promise<Response | null> {
-    const { prefix } = this.images
-    if (!pathname.startsWith(prefix)) return null
-    const name = pathname.slice(prefix.length)
+    const name = this.name(pathname)
     const o = this.outputs.get(name)
     if (!o) return null
     let file = o.source
@@ -389,6 +387,16 @@ export class ImagePipeline {
         'cache-control': 'no-cache',
       },
     })
+  }
+
+  /** Whether a page of this app has the image at this path. */
+  has(pathname: string): boolean {
+    return this.outputs.has(this.name(pathname))
+  }
+
+  private name(pathname: string): string {
+    const { prefix } = this.images
+    return pathname.startsWith(prefix) ? pathname.slice(prefix.length) : ''
   }
 
   /** Stops the encoder workers. */
