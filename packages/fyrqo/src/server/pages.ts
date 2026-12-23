@@ -48,6 +48,7 @@ import {
   htmlResponse,
   plainError,
   refusal,
+  varyOn,
   withHeaders,
 } from './responses.ts'
 import {
@@ -565,8 +566,12 @@ export async function fromThrown(
   const status = known ? e.status : 500
   if (!known) report(e, ctx, 'request', 500, route ? `route ${route.id}` : ctx.url.pathname)
   const message = known ? e.message : dev && e instanceof Error ? e.message : 'Something went wrong'
-  if (!wantsHtml(ctx.request) || (!route?.page && !pagesServed(ctx.platform)))
-    return withHeaders(errorJson(status, message), headers)
+  const paged = Boolean(route?.page) || pagesServed(ctx.platform)
+  if (!paged || !wantsHtml(ctx.request)) {
+    const answer = withHeaders(errorJson(status, message), headers)
+    // A browser gets the error page: a cache that keeps a 404 must not give it this JSON.
+    return paged ? varyOn(answer, 'Accept') : answer
+  }
   const stack = !known && dev && e instanceof Error ? e.stack : undefined
   const page = await renderError(pages, status, message, ctx, headers, route, access, stack)
   // Whatever the hooks and the loaders around the page set: nobody keeps an error page.

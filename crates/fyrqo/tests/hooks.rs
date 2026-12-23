@@ -586,9 +586,11 @@ fn a_refusal_goes_out_with_what_the_hooks_around_the_guard_set() {
             format!("{} {} {}", r.status().as_u16(), header("location"), header("vary"))
         })
     };
-    assert_eq!(answers("/page"), ["403 - -", "401 - -", "303 /login -", "200 - -"]);
-    assert_eq!(answers("/api"), ["403 - -", "401 - -", "303 /login -", "200 - -"]);
+    // A browser gets the error page in place of the JSON of a refusal, so that varies by `Accept` everywhere.
+    let alone = ["403 - Accept", "401 - Accept", "303 /login -", "200 - -"];
+    assert_eq!(answers("/page"), alone);
+    assert_eq!(answers("/api"), alone);
     // Beside an endpoint without `GET`, the page is the one answer.
-    assert_eq!(answers("/post"), ["403 - -", "401 - -", "303 /login -", "200 - -"]);
+    assert_eq!(answers("/post"), alone);
     assert_eq!(answers("/both"), ["403 - Accept", "401 - Accept", "303 /login Accept", "200 - Accept"]);
 }

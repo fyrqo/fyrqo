@@ -183,6 +183,18 @@ fn an_error_of_an_api_is_json_in_one_shape_whether_the_app_gave_it_or_the_server
     let shown = ask(&app, "GET", "/api/orders", &[HTML], "");
     assert_eq!((shown.0, header(&shown, "content-type")), (404, PAGE));
     assert!(shown.2.contains("404: No such order"), "{}", shown.2);
+    // A cache that keeps the JSON of a 404 has to know that a browser gets something else.
+    for path in ["/api/orders", "/api/nothing", "/nowhere"] {
+        assert_eq!(header(&ask(&app, "GET", path, &[], ""), "vary"), "Accept", "{path}");
+    }
+    let alone = self::app(
+        vec![at("/api/orders", None, Some(orders()), ""), at("/", Some(page()), None, "")],
+        r#"{"routes":{"include":[{"path":"/api"}]}}"#,
+    );
+    for headers in [&[HTML][..], &[]] {
+        let same = ask(&alone, "GET", "/api/orders", headers, "");
+        assert_eq!((header(&same, "content-type"), header(&same, "vary")), (PROBLEM, ""));
+    }
 }
 
 #[test]

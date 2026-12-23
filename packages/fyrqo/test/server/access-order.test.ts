@@ -193,7 +193,8 @@ test('a refusal goes out with what the hooks around the guard set, whichever way
     }
     return all
   }
-  const alone = ['403 - -', '401 - -', '303 /login -', '303 /login -', '200 - -']
+  // A browser gets the error page in place of the JSON of a refusal, so that varies by `Accept` everywhere.
+  const alone = ['403 - Accept', '401 - Accept', '303 /login -', '303 /login -', '200 - -']
   expect(await answers('/page')).toEqual(alone)
   expect(await answers('/api')).toEqual(alone)
   // Beside an endpoint without `GET`, the page is the one answer.

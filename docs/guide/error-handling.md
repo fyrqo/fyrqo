@@ -145,7 +145,7 @@ Requests that don't accept HTML (`fetch` calls, API clients) get JSON instead, a
 { "type": "about:blank", "title": "Not Found", "status": 404, "detail": "No such order", "message": "No such order" }
 ```
 
-`message` repeats `detail`. The [typed client](/docs/openapi#typed-errors) has the text as its error's `message`.
+`message` repeats `detail`. The [typed client](/docs/openapi#typed-errors) has the text as its error's `message`. In an app with pages this JSON carries `Vary: Accept`, so a cache that keeps a 404 gives it to no browser.
 
 ### What a refused visitor sees
 

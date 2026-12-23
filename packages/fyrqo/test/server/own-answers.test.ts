@@ -135,6 +135,16 @@ describe('an error of an API', () => {
     const res = await ask('/api/orders', 'GET', HTML)
     expect([res.status, res.headers.get('content-type')]).toEqual([404, PAGE])
     expect(await res.text()).toContain('404: No such order')
+    // A cache that keeps the JSON of a 404 has to know that a browser gets something else.
+    for (const path of ['/api/orders', '/api/nothing', '/nowhere'])
+      expect((await ask(path)).headers.get('vary')).toBe('Accept')
+    const alone = app([route('/api/orders', { endpoint: orders }), route('/', { page: view })], {
+      routes: { include: ['/api'] },
+    })
+    for (const headers of [HTML, {}]) {
+      const same = await alone('/api/orders', 'GET', headers)
+      expect([same.headers.get('content-type'), same.headers.get('vary')]).toEqual([PROBLEM, null])
+    }
   })
 })
 

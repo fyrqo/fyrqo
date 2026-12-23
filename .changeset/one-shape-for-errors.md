@@ -14,4 +14,4 @@ Changes (API): an endpoint of the TypeScript server that returns data in place o
 
 Changes (Requests): a page beside a `+server.ts` without a `GET` answers every `GET` and `HEAD`. Clients that do not ask for HTML by name, such as link previews, uptime checks and `curl`, got a 405. `Allow` names what the page answers too.
 
-Changes (Servers): at an address that has a page and an endpoint with a `GET`, errors carry `Vary: Accept` as every other answer there does, so a cache keeps the two apart.
+Changes (Servers): in an app with pages, an error answered as JSON carries `Vary: Accept`, because a browser gets the error page at the same address: a cache that keeps a 404 for a while could give the JSON to a visitor. At an address that has a page and an endpoint with a `GET`, the error page carries it too, as every other answer there does.

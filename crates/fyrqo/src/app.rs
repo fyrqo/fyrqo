@@ -2896,9 +2896,12 @@ impl Inner {
                 }
             };
             #[cfg(feature = "renderer")]
-            if wants_html(&ctx.headers)
-                && (route.is_some_and(|r| r.page.is_some()) || self.pages_served(&*ctx.platform))
-            {
+            if route.is_some_and(|r| r.page.is_some()) || self.pages_served(&*ctx.platform) {
+                if !wants_html(&ctx.headers) {
+                    let answer = with_headers(crate::schema::error_json(status, &message), &Self::out_headers(ctx));
+                    // A browser gets the error page: a cache that keeps a 404 must not give it this JSON.
+                    return vary_on(answer, "Accept");
+                }
                 let mut page = self.render_error(status, &message, ctx, route, None).await;
                 // Whatever the hooks and the loaders around the page set: nobody keeps an error page.
                 page.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
