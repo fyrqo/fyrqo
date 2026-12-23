@@ -42,6 +42,8 @@ console.log(server.port ? 'fyrqo listening on ' + server.url : 'fyrqo: running j
         ctx.outDir,
         out,
         'bun',
+        [],
+        true,
       )
       const file = join(ctx.outDir, out)
       ctx.log(`bun server: ${file}  (run: NODE_ENV=production bun ${file})`)

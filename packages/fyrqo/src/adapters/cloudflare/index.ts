@@ -409,7 +409,8 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
               classes: [...exports.classes, ...built.classes],
               handlers: [...exports.handlers, ...built.handlers.filter(isHandler)],
             }
-        } else await bundleServer(ctx, entry, worker, 'index.js', 'cloudflare', ['cloudflare:*'])
+        } else
+          await bundleServer(ctx, entry, worker, 'index.js', 'cloudflare', ['cloudflare:*'], true)
         writeHeaders(assets, ctx)
         sayHeaderLimit(assets, (m) => ctx.log(`cloudflare: ${m}`))
         merged = mergeWranglerConfig(

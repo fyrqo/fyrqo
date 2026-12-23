@@ -43,6 +43,8 @@ export function denoAdapter(options: DenoAdapterOptions = {}): {
         out,
         'server.js',
         'node',
+        [],
+        true,
       )
       // Deno takes packages from `node_modules` only next to a package.json. It stays empty: Deno also asks it for the
       // kind of files in there that have none of their own.

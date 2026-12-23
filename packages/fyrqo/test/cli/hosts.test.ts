@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { SourceMap } from 'node:module'
 import { dirname, join } from 'node:path'
 import { build as bundle } from '../../src/cli/build.ts'
 import { buildApp, buildServices } from '../../src/cli/build-command.ts'
@@ -412,6 +413,87 @@ export const GET = () => new Response(createHash('sha256').update('a').digest('h
     const { handler } = await import(serverEntry)
     const response: Response = await handler(new Request('http://localhost/open'))
     expect(await response.text()).toBe(`${hash('a')}undefined`)
+  })
+
+  describe("with `sourcemap: 'hidden'`, the map of the file that runs leads to the source", () => {
+    const failing = {
+      boom: `import { order } from '../../lib/orders'
+export const GET = (ctx) => new Response(order(ctx.url.search))
+`,
+    }
+    const files = {
+      'src/lib/orders.ts': `/** One order. */
+export function order(id: string): string {
+  if (id.length < 9) {
+    throw new Error('orders: query failed')
+  }
+  return id
+}
+`,
+    }
+    const config = (host: string, name: string) => ({
+      'fyrqo.config.ts': `import * as host from 'fyrqo/adapters/${host}'
+export default { adapter: host.${name}Adapter(), sourcemap: 'hidden' }
+`,
+    })
+
+    test.each([
+      ['bun', 'bun', 'dist/index.js', 'dist/index.js.map'],
+      ['node', 'node', 'dist/node/index.js', 'dist/node/index.js.map'],
+      ['deno', 'deno', 'dist/deno/server.js', 'dist/deno/server.js.map'],
+      ['cloudflare', 'cloudflare', WORKER, `${WORKER}.map`],
+      ['aws-lambda', 'awsLambda', 'dist/lambda/index.mjs', 'dist/sourcemaps/server/index.mjs.map'],
+      ['vercel', 'vercel', EDGE, 'dist/sourcemaps/server/index.js.map'],
+      [
+        'netlify',
+        'netlify',
+        '.netlify/functions-internal/fyrqo-server.mjs',
+        'dist/sourcemaps/server/fyrqo-server.mjs.map',
+      ],
+    ])('%s', async (host, name, file, map) => {
+      const root = api('node', failing, { ...files, ...config(host, name) })
+      await build(root)
+      const code = readFileSync(join(root, file), 'utf8').split('\n')
+      const line = code.findIndex((text) => text.includes('orders: query failed'))
+      const column = code[line]?.lastIndexOf('throw', code[line].indexOf('orders: query failed'))
+      const read = json(join(root, map))
+      const found = new SourceMap(read).findEntry(line, column ?? 0)
+      if (!('originalSource' in found)) throw new Error('not in the map')
+      expect(join(root, dirname(map), found.originalSource)).toBe(join(root, 'src/lib/orders.ts'))
+      expect(found.originalLine + 1).toBe(4)
+      // Error reporters show the text, and match a file by the id that is in both.
+      const text = read.sourcesContent[read.sources.indexOf(found.originalSource)]
+      expect(text).toBe(files['src/lib/orders.ts'])
+      expect(code.join('\n')).toContain(`//# debugId=${read.debugId}`)
+      // A folder that is sent to a host has no map in it.
+      const beside = `${file}.map` === map
+      expect(existsSync(join(root, `${file}.map`))).toBe(beside)
+      expect(code.join('\n').includes('sourceMappingURL')).toBe(beside)
+    })
+
+    test("a server on Bun logs the source's own file and line", async () => {
+      const root = api('node', failing, { ...files, ...config('bun', 'bun') })
+      await build(root)
+      const server = Bun.spawn([process.execPath, join(root, 'dist/index.js'), '--port', '0'], {
+        cwd: root,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      try {
+        let printed = ''
+        for await (const chunk of server.stdout) {
+          printed += new TextDecoder().decode(chunk)
+          if (/http:\S+/.test(printed)) break
+        }
+        const response = await fetch(new URL('/boom', /http:\S+/.exec(printed)?.[0]))
+        expect(response.status).toBe(500)
+      } finally {
+        server.kill()
+      }
+      expect(await new Response(server.stderr).text()).toContain(
+        `${join(root, 'src/lib/orders.ts')}:4:`,
+      )
+    })
   })
 
   describe('code that only Bun runs, which `fyrqo dev` and the build do', () => {

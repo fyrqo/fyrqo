@@ -36,6 +36,8 @@ export function nodeAdapter(options: NodeAdapterOptions = {}): {
         out,
         'index.js',
         'node',
+        [],
+        true,
       )
       cpSync(ctx.clientDir, join(out, 'client'), { recursive: true })
       ctx.log(`node server: ${join(out, 'index.js')}  (run: node ${join(out, 'index.js')})`)

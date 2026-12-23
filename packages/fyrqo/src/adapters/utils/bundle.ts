@@ -4,6 +4,7 @@ import type { BuildConfig } from 'bun'
 import { isRecord } from '#config/guards'
 import { HOST_FEATURES } from '#serve/types'
 import { type EdgeHost, hostBundle } from './host.ts'
+import { finishMap, serverMap } from './source-map.ts'
 
 /** Files `rust:` imports load next to the server bundle (see `fyrqo/src/crates.ts`). */
 const RUST_FILES = ['fyrqo-addon.wasm', 'fyrqo-addon.node']
@@ -43,6 +44,7 @@ function packageNames(dir: string): string[] {
   )
 }
 
+/** Bundles the file that runs. `mapBeside`: where its source map goes, see `finishMap`. */
 export async function bundleServer(
   ctx: { outDir: string; serverEntry: string },
   code: string,
@@ -50,11 +52,13 @@ export async function bundleServer(
   naming: string,
   target: Target,
   external: string[] = [],
+  mapBeside = false,
 ): Promise<void> {
   const entry = join(ctx.outDir, `.adapter-entry-${naming.replace(/\W/g, '_')}.js`)
   // What the build left out of the server bundle (`cli/server-packages.ts`) stays an import here too.
   const packages = join(ctx.outDir, 'node_modules')
   const names = packageNames(packages)
+  const map = serverMap(ctx.serverEntry)
   await Bun.write(entry, code.replaceAll('__SERVER_ENTRY__', JSON.stringify(ctx.serverEntry)))
   try {
     const build: BuildConfig = {
@@ -64,6 +68,7 @@ export async function bundleServer(
       format: 'esm',
       minify: true,
       define: hostDefines(ctx.serverEntry),
+      ...(map ? { sourcemap: mapBeside ? 'linked' : 'external' } : {}),
       // `rust:` imports: the Wasm module / Node-API addon stays a file next to the bundle. `import('bun')`: code that
       // never runs on Node. The build warned about it.
       external: ['*.wasm', '*.node', ...names, ...external, ...(target === 'node' ? ['bun'] : [])],
@@ -71,6 +76,7 @@ export async function bundleServer(
     // Throws (with the build logs) when bundling fails.
     if (target === 'cloudflare' || target === 'vercel') await hostBundle(target, build)
     else await Bun.build({ ...build, target })
+    if (map) finishMap(ctx.outDir, join(outdir, naming), map, mapBeside)
     for (const name of names) {
       // One that is there stays: `outdir` can be a folder with installed packages.
       const to = join(outdir, 'node_modules', name)

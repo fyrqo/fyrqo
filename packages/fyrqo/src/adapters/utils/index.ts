@@ -90,8 +90,13 @@ export async function bundle(
   target: 'node' | 'browser' | 'bun',
   /** More imports to leave to the platform (`cloudflare:*` on Workers). */
   external: string[] = [],
+  /**
+   * With `sourcemap` in the config, the source map stays next to the file, linked: for a server that is started from
+   * its folder. Default: it goes to `dist/sourcemaps/server/`, since a host gets the whole folder of a function.
+   */
+  mapBeside = false,
 ): Promise<void> {
-  return bundleServer(ctx, code, outdir, naming, target, external)
+  return bundleServer(ctx, code, outdir, naming, target, external, mapBeside)
 }
 
 /** What the `_headers` file is made of. */

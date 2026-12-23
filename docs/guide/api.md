@@ -9221,7 +9221,12 @@ packages the build copied next to the server, because a bundle cannot hold them,
 ```ts
 function bundle(ctx: AdapterContext, code: string, outdir: string, naming: string, target: 'node' | 'browser' | 'bun', 
 /** More imports to leave to the platform (`cloudflare:*` on Workers). */
-external?: string[]): Promise<void>
+external?: string[], 
+/**
+ * With `sourcemap` in the config, the source map stays next to the file, linked: for a server that is started from
+ * its folder. Default: it goes to `dist/sourcemaps/server/`, since a host gets the whole folder of a function.
+ */
+mapBeside?: boolean): Promise<void>
 ```
 
 #### `checkOutputFiles`
