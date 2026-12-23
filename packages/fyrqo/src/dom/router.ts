@@ -61,6 +61,8 @@ interface Loaded {
   file?: Blob
   /** The response's `Cache-Control` said `no-store`: never kept for later. */
   noStore: boolean
+  /** When the server answered (`performance.now()`). */
+  at: number
   res: Response
 }
 
@@ -398,6 +400,7 @@ async function receive(
   const loaded: Loaded = {
     url: res.url || url.href,
     noStore: /no-store/i.test(headers.get('cache-control') ?? ''),
+    at: performance.now(),
     res,
   }
   if (headers.get('content-type')?.includes('text/html') && !kept(headers))
@@ -516,7 +519,7 @@ function swap(next: Document, same: boolean, left: boolean): void {
   restoreContent()
   files.clear()
   morph(document.body, next.body, restore, same)
-  // New server state for stores created on this page (live stores keep their values).
+  // The stores read what this page brought.
   const reg = (globalThis as Record<symbol, { serverState?: unknown }>)[STORES_KEY]
   if (reg) reg.serverState = undefined
 }
@@ -832,6 +835,9 @@ async function go(href: string, options: GoOptions): Promise<void> {
       // What is open over the page is done with, unless the app loads its page again or a form was refused on it.
       const stays = same && (options.form || options.type === 'code') && !loaded.res.redirected
       swap(next, same, !stays)
+      shared.answered = loaded.at
+      // For the stores in use, before an island of the new page starts. (Another version's can be of another shape.)
+      if (!other) emit('state', null)
       swapHooks()?.apply(next)
     }
     const doc = document as Document & { startViewTransition?: (fn: () => void) => ViewTransition }

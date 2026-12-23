@@ -340,10 +340,11 @@ export function setStoreSync(sync: StoreSync | undefined): void {
   registry().sync = sync
 }
 
-function serverSnapshot(id: string): Data | undefined {
+/** What the page on screen brought for a store. `whole`: all of the page is there, so it is read once for all stores. */
+function serverSnapshot(id: string, whole?: boolean): Data | undefined {
   const reg = registry()
   // Read again on a miss: a streamed page adds state for its later regions as they arrive.
-  if (!reg.serverState?.[id] && typeof document !== 'undefined') {
+  if (!(whole ? reg.serverState : reg.serverState?.[id]) && typeof document !== 'undefined') {
     const state: Data = {}
     for (const el of document.querySelectorAll('#fyrqo-state,[data-fyrqo-state]')) {
       try {
@@ -646,6 +647,33 @@ function create<T extends object>(
             if (to) reflect(document.documentElement, to, f.value)
           }
         })
+    }
+    // The next page of client navigation brings what the server says by then. A field takes it when that is not what the
+    // server said before, and nobody has changed the field here since (`$dirty`).
+    if (browser) {
+      const said = { ...(persist?.source !== 'server' && defaults), ...fromServer }
+      listen(document, 'fyrqo:state', () => {
+        const sent = serverSnapshot(id, true) ?? {}
+        const base = baseline.peek()
+        const fresh: Data = {}
+        for (const [k, s] of fields)
+          if (
+            Object.hasOwn(sent, k) &&
+            !deep(sent[k], said[k]) &&
+            (deep(s.peek(), base[k]) || deep(s.peek(), sent[k]))
+          )
+            fresh[k] = sent[k]
+        if (!Object.keys(fresh).length) return
+        Object.assign(said, fresh)
+        const taken: Data = {}
+        const settle = (): void => {
+          baseline.value = { ...baseline.peek(), ...taken }
+        }
+        batch(() => {
+          void arrive(fresh, 'the server snapshot', undefined, taken)?.then(settle)
+          settle()
+        })
+      })
     }
     // The request's session, and other server instances (`sync`): the browser's build has neither.
     if (server && request) reading = fromSession(id, request, fields, arrive)

@@ -223,6 +223,8 @@ async function save(): Promise<void> {
 
 `$commit()` without an argument takes the state of that moment. Give it some of the fields and only their baseline moves.
 
+With client navigation a store goes on from page to page, and the server's snapshot comes with each page. When the server says something else about a field than it said before, the field and its baseline take that. A field that differs from its baseline is the visitor's, and stays as it is until you save it or give it up.
+
 Equal data never counts as a change: an object replaced by an equal copy, or reconciled data from the server, leaves `$dirty` false. A saved copy that arrives later sets the baseline of the fields it brings. What was changed before it arrived stays a change, and a `$commit()` made before keeps its baseline.
 
 **Asking before leaving.** With `guard: 'dirty'`, a store that has unsaved changes asks before the page is left: a client navigation (refused, it is cancelled) and a reload or a closed tab (the browser's own question). `guard: { message }` words the question a client navigation asks; a function is read each time, for a translated message.

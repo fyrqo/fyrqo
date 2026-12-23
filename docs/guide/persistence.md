@@ -432,7 +432,8 @@ resource(() => id.value, getProduct, {
 
 Keys are arrays (or a string). Objects in them match whatever the order of their fields. A stale entry is shown
 while it is fetched again (`refreshing`); a fresh one is not fetched. `initial` with a `staleTime` counts as fresh,
-so a page that has the data from its loader makes no request on start.
+so a page that has the data from its loader makes no request on start. With client navigation, the `initial` of a page
+that came later than the entry takes its place: a price that changed on the server is the new one on the next page.
 
 The cache is bounded: an entry nothing uses is freed after `gcTime` (default 5 minutes), and past `maxEntries`
 unused entries (default 100) the least recently used goes first.

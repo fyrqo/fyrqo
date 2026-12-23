@@ -57,7 +57,7 @@ export default defineConfig({
 
 1. **Prefetch** the page on hover, focus or touch, or when links scroll into view.
 2. **Fetch** it, with `x-fyrqo-nav: 1` so your server can tell.
-3. **Morph** it into the current page. Only nodes that differ are touched, so the header, sidebars and their scroll positions, open `<details>`, and **live islands with unchanged props** all stay exactly as they are. What the server rendered [inside such an island](/docs/islands#static-children) becomes that of the new page. Global stores keep their state.
+3. **Morph** it into the current page. Only nodes that differ are touched, so the header, sidebars and their scroll positions, open `<details>`, and **live islands with unchanged props** all stay exactly as they are. What the server rendered [inside such an island](/docs/islands#static-children) becomes that of the new page. Global stores keep their state, and take [what the server changed](#stores-and-data-of-the-next-page).
 4. Update `<head>` (title, meta, styles), push a **real history entry**, restore or reset scroll, move focus to the new `<h1>` (or to the section a link names, and after Back to the link that was used), and announce the page title to screen readers.
 
 If anything unexpected happens (a non-HTML response, a network failure, a new deploy with different client code, a page that cannot be put in whole), the router falls back to a normal page load, once. After a form that is the page the form led to, so nothing is sent twice. When a newer version of the app answers a form itself ("Saved", or a field that is wrong), that answer is shown, without the scripts of the new version, and the next click loads the page. It never leaves the user stuck. That holds for Back to a place in a page (`/docs#install`) too.
@@ -123,6 +123,12 @@ import { dropPrefetched } from 'fyrqo/navigation'
 await fetch('/api/votes', { method: 'POST' })
 dropPrefetched()
 ```
+
+### Stores and data of the next page
+
+A store that is in use goes on with its state. When the server sends another value for one of its fields than it did before, the field takes it: after a form whose action filled the cart, the header shows it. A field that the visitor changed in the browser keeps its value, until your code says that it is saved or given up ([`$commit()`, `$revert()`](/docs/state-management#defaults-baseline-and-unsaved-changes)).
+
+What a page gives a [`resource`](/docs/persistence#one-request-for-every-reader-key) as `initial` is newer than what was asked for before that page came, so it takes the place of what is in memory.
 
 ### Opting out
 

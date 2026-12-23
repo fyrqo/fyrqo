@@ -5,7 +5,7 @@ import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
 import { isRecord } from '#config/guards'
 import { deserialize, stringify } from '#config/serial'
-import { computed, createRoot, runInScope, signal } from '#core'
+import { computed, createRoot, effect, runInScope, signal } from '#core'
 import type { StorageDriver, StoreOptions } from '../../src/store/index.ts'
 import {
   defineStore,
@@ -111,6 +111,69 @@ describe('global stores', () => {
     expect(store.seen.value.get('a')).toBe(1)
     expect(store.note.value).toBeUndefined()
     el.remove()
+  })
+
+  describe('the next page of client navigation', () => {
+    /** What the page says of the stores, and with `opens` what the next one says. */
+    const pages = (first: object) => {
+      const el = document.createElement('script')
+      el.id = 'fyrqo-state'
+      el.type = 'application/json'
+      el.textContent = JSON.stringify(first)
+      document.body.append(el)
+      Reflect.deleteProperty(globalThis, STORES_KEY)
+      return {
+        opens: (state: object) => {
+          el.textContent = JSON.stringify(state)
+          Reflect.set(Reflect.get(globalThis, STORES_KEY), 'serverState', undefined)
+          document.dispatchEvent(new CustomEvent('fyrqo:state'))
+        },
+        end: () => el.remove(),
+      }
+    }
+
+    test('a store in use takes what the server changed, but not where the visitor changed it', () => {
+      const id = uid('next')
+      const { opens, end } = pages({ [id]: { count: 1, label: 'a' } })
+      const store = useStore(counter(id))
+      const seen: unknown[] = []
+      createRoot(() => effect(() => seen.push([store.count.value, store.$dirty.value])))
+      opens({ [id]: { count: 2, label: 'a' } })
+      // At once, and nothing of it is a change made here.
+      expect(seen).toEqual([
+        [1, false],
+        [2, false],
+      ])
+      store.label.value = 'mine'
+      opens({ [id]: { count: 3, label: 'b' } })
+      expect([store.count.value, store.label.value]).toEqual([3, 'mine'])
+      expect(store.$changes()).toEqual({ label: { from: 'a', to: 'mine' } })
+      // Pages that say nothing new, or do not have the store.
+      opens({ [id]: { count: 3, label: 'b' } })
+      opens({})
+      expect([store.count.value, store.label.value]).toEqual([3, 'mine'])
+      // Given up, the field is the server's again.
+      store.$revert()
+      opens({ [id]: { count: 3, label: 'b' } })
+      expect([store.label.value, store.$dirty.value]).toEqual(['b', false])
+      end()
+    })
+
+    test('a saved store goes on with its copy until the server says something new, which is saved', async () => {
+      const id = uid('next-saved')
+      localStorage.setItem(`fyrqo:${id}`, JSON.stringify({ v: 1, d: { label: 'light' } }))
+      const { opens, end } = pages({ [id]: { label: 'dark' } })
+      const store = useStore(counter(id, { persist: { debounce: 0 } }))
+      await store.$ready
+      expect(store.label.value).toBe('light')
+      opens({ [id]: { label: 'dark' } })
+      expect(store.label.value).toBe('light')
+      opens({ [id]: { label: 'blue' } })
+      expect([store.label.value, store.$dirty.value]).toEqual(['blue', false])
+      await tick(10)
+      expect(open(JSON.parse(localStorage.getItem(`fyrqo:${id}`) ?? ''))?.d.label).toBe('blue')
+      end()
+    })
   })
 })
 
