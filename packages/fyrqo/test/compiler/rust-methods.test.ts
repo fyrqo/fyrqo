@@ -189,7 +189,30 @@ describe('.get()', () => {
     const code = emit(
       'const f = await d.x; return f\n}\nfunction read(form: FormData, name: string) { return form.get(name)',
     )
-    expect(code).toContain('fyrqo::js::get_or_null(&v_form, &v_name.clone())')
+    // `form!.get(…)` on a form that is not there throws, as in JavaScript.
+    expect(code).toMatch(
+      /let (\w+) = &v_form; \1\.there\("form\.get"\)\?; fyrqo::js::get_or_null\(\1, &v_name\.clone\(\)\)/,
+    )
+  })
+
+  test('also one that may be missing, is taken apart, or is a field of an object', () => {
+    for (const read of [
+      '(form: FormData | null) { return form?.get(1)',
+      '(form: (FormData | undefined)) { return form?.get(1)',
+      '({ form }: { form: FormData; id: string }) { return form.get(1)',
+      '(q: Query) { return q.form.get(1)',
+      '({ form: f }: Query) { return f.get(1)',
+    ])
+      expect(
+        emit(`return 1\n}\ninterface Query { form: FormData }\nfunction read${read}`),
+      ).toContain('fyrqo::js::get_or_null(')
+    for (const read of [
+      '(q: { form: string }) { return q.form.get(1)',
+      '(q: FormData | string) { return q.get(1)',
+    ])
+      expect(refused(`return 1\n}\nfunction read${read}`)).toContain(
+        '`.get()` is portable on a form',
+      )
   })
 
   test('stops the build on another value', () => {

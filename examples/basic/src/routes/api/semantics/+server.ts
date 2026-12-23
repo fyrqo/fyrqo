@@ -29,12 +29,17 @@ export async function POST(ctx: RequestContext) {
   const type = ctx.request.headers.get('content-type') ?? ''
   if (!type.startsWith('multipart/form-data')) return json(importRows(await ctx.request.text()))
   const form = await ctx.request.formData()
+  // The Rust server prints nothing, so what it lacks may stay in a line for the log.
+  console.debug('an import', new Date().toLocaleTimeString())
   const notes = form.get('notes')
   const logo = form.get('logo')
   return json({
     // A text field (the first of two with one name), and a name the form does not have.
     title: form.get('title'),
     missing: form.get('missing'),
+    // The same, by functions that get the form.
+    labels: [label({ form, name: 'title' }), label({ form, name: 'missing' }), titleOf(form)],
+    none: titleOf(null),
     // A file part is a File: an object, with the name, type and size the browser sent.
     kinds: [typeof notes, typeof logo, typeof form.get('title')],
     notes:
@@ -51,6 +56,14 @@ export async function POST(ctx: RequestContext) {
     asJson: { notes },
   })
 }
+
+/** A field of a form as a label. */
+function label({ form, name }: { form: FormData; name: string }): string {
+  return `${name}: ${form.get(name)}`
+}
+
+/** The title of a form, if there is one. */
+const titleOf = (form: FormData | null) => form?.get('title') ?? 'none'
 
 /** The rows of an import: the cells are trimmed, the amounts parsed. */
 function importRows(text: string) {

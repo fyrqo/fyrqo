@@ -613,6 +613,8 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::File(x), Value::File(y)) => Arc::ptr_eq(x, y),
         (Value::Response(x), Value::Response(y)) => Arc::ptr_eq(x, y),
         (Value::Error(x), Value::Error(y)) => Arc::ptr_eq(x, y),
+        (Value::Children(x), Value::Children(y)) => Arc::ptr_eq(x, y),
+        (Value::Promise(x), Value::Promise(y)) => x.0.ptr_eq(&y.0),
         // Every read of `ctx.url` makes a value, and compiled code gets a URL from its request only: one address, one URL.
         (Value::Url(x), Value::Url(y)) => Arc::ptr_eq(x, y) || x.href() == y.href(),
         _ => false,
@@ -1834,6 +1836,17 @@ mod tests {
         assert_eq!(status_or(&Value::Null, 303), 500);
         assert_eq!([text_or(&Value::Undefined, "Error"), text_or(&"".into(), "Error")], ["Error", ""]);
         assert_eq!(text_or(&Value::Null, "Error"), "null");
+    }
+
+    #[test]
+    fn a_child_of_an_island_and_a_promise_are_equal_to_themselves_only() {
+        let child = || Value::Children(Arc::new(Children { value: "a".into(), first: true, last: true }));
+        let promise = || Value::Promise(Promise::new(async { Ok(Value::Null) }));
+        for make in [child as fn() -> Value, promise] {
+            let one = make();
+            assert!(strict_eq(&one, &one.clone()) && loose_eq(&one, &one.clone()));
+            assert!(!strict_eq(&one, &make()));
+        }
     }
 
     #[test]

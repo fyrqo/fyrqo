@@ -52,15 +52,17 @@ const CHANGING = words(
   'push pop shift unshift splice sort reverse fill copyWithin set add delete clear',
 )
 /** Functions of `Object` and `Reflect` that change their first argument. */
-const WRITING = words('assign defineProperty defineProperties setPrototypeOf set deleteProperty')
+export const WRITING = words(
+  'assign defineProperty defineProperties setPrototypeOf set deleteProperty',
+)
 /** Those that only end changes: a change where nobody takes the object they give back. */
 const CLOSING = words('freeze seal preventExtensions')
 /** Methods that give a list of its own. */
-const COPYING = words(
+export const COPYING = words(
   'map flatMap filter slice concat flat toSorted toReversed toSpliced with keys values entries',
 )
 /** Methods that only read. They call what they are given, and that is followed. */
-const READING = words(
+export const READING = words(
   'forEach some every find findIndex findLast findLastIndex reduce reduceRight includes indexOf at get has join then catch finally toString',
 )
 const CLASS = /^Class(Expression|Declaration)$/

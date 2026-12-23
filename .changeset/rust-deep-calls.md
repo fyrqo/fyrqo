@@ -2,6 +2,14 @@
 "fyrqo": patch
 ---
 
-A function that calls itself too deep is a `RangeError` in the Rust build, as in JavaScript: that request ends with a 500, or your `catch` gets the error, and the server goes on. The threads of the server have 8 MiB of stack, so a function goes about as deep as in JavaScript. A Worker has room for more than a thousand calls. Data may be nested as deep as you build it. A value you keep in the session, send to a job or pass to a `rust:` function may be nested 100 levels deep; a deeper one is a `RangeError`.
+Changes: on the Rust runtime, a function that calls itself too deep is a `RangeError`, as in JavaScript: that request ends with a 500, or your `catch` gets the error, and the server goes on. There is room for about as many calls as in JavaScript, and in a Rust Worker for more than a thousand.
 
-In Rust code, `Value::Array` and `Value::Object` hold a `fyrqo::js::List` and a `fyrqo::js::Object`. They read like the `Vec<Value>` and the `IndexMap<String, Value>` they were. Make them with `Value::array(…)`, `Value::object(…)` or `.into()`. `value.json_tree()` is `to_json_value()` with an error for a value nested too deep, where `to_json_value()` panics.
+Changes: on the Rust runtime, a value you keep in the session, send to a job or pass to a `rust:` function may be nested 100 levels deep. A deeper one is a `RangeError`.
+
+**What to do:** keep deeper data as text, `JSON.stringify(tree)`, or as a flat list whose items name their parent.
+
+Changes: in Rust code, `Value::Array` and `Value::Object` hold a `fyrqo::js::List` and a `fyrqo::js::Object`. They read like the `Vec<Value>` and the `IndexMap<String, Value>` they were.
+
+**What to do:** make them with `Value::array(…)`, `Value::object(…)` or `.into()`. Where a value may be nested very deep, call `value.json_tree()`, which gives an error, instead of `to_json_value()`, which panics.
+
+An `async` function that awaits itself and a component that renders itself compile to Rust now.

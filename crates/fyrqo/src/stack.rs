@@ -57,10 +57,13 @@ pub(crate) fn exceeded() -> Fault {
     Fault::new("RangeError", "Maximum call stack size exceeded")
 }
 
-/// The limit of a thread, asked at the address `here`. `stack`: its lowest address and its size.
+/// The limit of a thread, asked at the address `here`. `stack`: its lowest address and its size. A host may run code
+/// on a stack it made itself (a fiber), which the system does not tell of: `here` is outside the thread's then.
 fn limit(stack: Option<(usize, usize)>, here: usize) -> usize {
     match stack {
-        Some((lowest, size)) if lowest < here => lowest + RESERVE.min(size / 4),
+        Some((lowest, size)) if here.checked_sub(lowest).is_some_and(|free| free < size) => {
+            lowest + RESERVE.min(size / 4)
+        }
         _ => here.saturating_sub(UNKNOWN),
     }
 }
@@ -217,6 +220,7 @@ mod tests {
         // Not known, or not this thread's: a guess.
         assert_eq!(limit(None, 5 * mib), 5 * mib - UNKNOWN);
         assert_eq!(limit(Some((6 * mib, mib)), 5 * mib), 5 * mib - UNKNOWN);
+        assert_eq!(limit(Some((mib, 2 * mib)), 5 * mib), 5 * mib - UNKNOWN);
         assert_eq!(limit(None, 9), 0);
     }
 

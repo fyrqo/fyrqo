@@ -65,7 +65,11 @@ const source = [
   `async function run(at, d) {\nswitch (at) {\n${bodies.map((body, i) => `case ${i}: return ${waits(body) ? 'await ' : ''}p${i}(d)`).join('\n')}\n}\n}`,
 ].join('\n')
 
-/** The program that answers for the Rust side: a list of what `answer` gives, as JSON. */
+/** What answer number `n` is the answer of: the program and the value it got. */
+const asked = (n: number): string =>
+  `${bodies[Math.floor(n / given.length)]}\n  with d = ${JSON.stringify(given[n % given.length])}`
+
+/** The program that answers for the Rust side: what `answer` gives, a line of JSON each, written as soon as it is known. */
 const main = (code: string): string => `#![allow(warnings)]
 ${code}
 use fyrqo::Value;
@@ -74,15 +78,13 @@ use std::task::{Context, Poll, Waker};
 fn main() {
     let text = std::io::read_to_string(std::io::stdin()).unwrap();
     let given = fyrqo::js::parse(&text).unwrap();
-    let mut all = Vec::new();
     for at in 0..${bodies.length} {
         for d in given.items() {
             let mut answer = std::pin::pin!(m_values::f_answer(Value::from(at), d.clone()));
             let Poll::Ready(answer) = answer.as_mut().poll(&mut Context::from_waker(Waker::noop())) else { panic!() };
-            all.push(answer.unwrap_or_else(|e| Value::str(format!("{e:?}"))));
+            println!("{}", answer.unwrap_or_else(|e| Value::str(format!("{e:?}"))).to_json().unwrap());
         }
     }
-    println!("{}", Value::array(all).to_json().unwrap());
 }
 `
 
@@ -120,10 +122,12 @@ debug = false
     stderr: 'inherit',
     timeout: TIME_LIMIT,
   })
+  const lines = run.stdout.toString().split('\n').slice(0, -1)
   if (run.exitCode !== 0)
-    throw new Error(`the Rust side ended with ${run.signalCode ?? run.exitCode}`)
-  const answers: unknown = JSON.parse(run.stdout.toString())
-  return Array.isArray(answers) ? answers.map(String) : []
+    throw new Error(
+      `the Rust side ended with ${run.signalCode ?? run.exitCode} in\n${asked(lines.length)}`,
+    )
+  return lines.map((line) => String(JSON.parse(line)))
 }
 
 async function typescript(dir: string): Promise<string[]> {
@@ -134,7 +138,8 @@ async function typescript(dir: string): Promise<string[]> {
   const answers: string[] = []
   for (const at of bodies.keys())
     for (const d of given) {
-      if (Date.now() > until) throw new Error('the TypeScript side ran out of time')
+      if (Date.now() > until)
+        throw new Error(`the TypeScript side ran out of time in\n${asked(answers.length)}`)
       answers.push(await answer(at, d))
     }
   return answers
@@ -145,7 +150,7 @@ let differ = 0
 try {
   const want = await typescript(dir)
   const got = rust(dir)
-  for (const [at, body] of bodies.entries()) {
+  for (const at of bodies.keys()) {
     const wrong = given.findIndex((_, i) => {
       const n = at * given.length + i
       return want[n] !== got[n]
@@ -154,9 +159,7 @@ try {
     differ++
     const n = at * given.length + wrong
     if (differ <= SHOWN)
-      console.log(
-        `\n${body}\n  with d = ${JSON.stringify(given[wrong])}\n  TypeScript: ${want[n]}\n  Rust:       ${got[n]}`,
-      )
+      console.log(`\n${asked(n)}\n  TypeScript: ${want[n]}\n  Rust:       ${got[n]}`)
   }
   console.log(
     `${want.length} answers of ${bodies.length} programs compared (seed ${flags.seed}), ${differ || 'no'} program${differ === 1 ? '' : 's'} differ${differ === 1 ? 's' : ''}`,

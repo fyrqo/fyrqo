@@ -7,8 +7,10 @@ import { type Program, parseSync } from 'oxc-parser'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import type { RevalidateOptions, Rules } from '#router'
 import type { RateLimit } from '#router/rules'
+import { asNode, asNodes } from '../ast.ts'
 import { findIslands, nameDefault } from '../islands.ts'
 import type { ReactiveLookup } from '../reactive-imports.ts'
+import { nameOf } from '../routes.ts'
 import { EXIT } from './answers.ts'
 import { isCodecLiteral } from './codecs.ts'
 import { constantBinding, imageConstant, stateBinding, TopLevel } from './constants.ts'
@@ -24,6 +26,7 @@ import {
   unwrapTs,
 } from './emit.ts'
 import { HINT, PortableError } from './errors.ts'
+import { objectTypes } from './form-types.ts'
 import { handler } from './handler.ts'
 import { jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
 import { given, propsOf, type Shape } from './members.ts'
@@ -36,6 +39,7 @@ import {
   routeHandler,
   routeHooks,
 } from './options.ts'
+import { boxedName, callsItself } from './recursion.ts'
 import { emitStore, preferenceName, storeOf } from './store-module.ts'
 import { checkTopLevel, isStyle } from './top-level.ts'
 
@@ -153,7 +157,7 @@ export function scanModule(
       for (const v of d.declarations as Node[]) {
         if (v.id.type !== 'Identifier')
           throw new PortableError(
-            'Destructuring at the top level is not portable.',
+            'Destructuring at the top level is not portable: declare each name, `const limit = CONFIG.limit`.',
             file,
             source,
             v.start,
@@ -210,7 +214,9 @@ export function scanModule(
     }
     if (d.type === 'ClassDeclaration')
       throw new PortableError(
-        'Classes are not portable: use plain objects and functions.',
+        nameOf(d.superClass)?.startsWith('HTML')
+          ? 'A custom element is code for the browser: name its module in `elements` (fyrqo.config.ts), and the build loads it there.'
+          : HINT.class,
         file,
         source,
         d.start,
@@ -280,7 +286,12 @@ export function scanModule(
           })
           scan.exports.set('default', 'default')
         } else
-          throw new PortableError('This default export is not portable.', file, source, d.start)
+          throw new PortableError(
+            'This default export is not portable: export it by a name, `export const config = …`.',
+            file,
+            source,
+            d.start,
+          )
         break
       }
       default:
@@ -288,8 +299,10 @@ export function scanModule(
     }
   }
   // Resolve aliases after the declarations. Missing hooks must never become an unguarded route.
+  const enums = enumsOf(program)
   for (const [name, at] of aliases) {
     const local = scan.locals.get(scan.exports.get(name) ?? '')
+    if (!local && enums.has(scan.exports.get(name) ?? '')) continue
     if (!local)
       throw new PortableError(
         `Re-export of \`${name}\` is not portable. Declare it in this module.`,
@@ -305,6 +318,14 @@ export function scanModule(
   scan.islands = findIslands(program, source, found).sites.map((i) => i.name)
   return scan
 }
+
+/** The enums a module declares: the type checker and the browser read them, and portable code can't. */
+const enumsOf = (program: Program): ReadonlySet<string> =>
+  new Set(
+    asNodes(program.body)
+      .map((s) => asNode(s.declaration) ?? s)
+      .flatMap((d) => (d.type === 'TSEnumDeclaration' ? [nameOf(d.id) ?? ''] : [])),
+  )
 
 /** Rust identifiers for declarations. */
 export const declRust = (d: Decl): string => {
@@ -399,6 +420,8 @@ export interface EmitOptions {
   isStyle?: (scan: ModuleScan, source: string) => boolean
   /** A check next to a dev bundle, where `import.meta.env.DEV` is `true`. In the app that is built it is not. */
   dev?: boolean
+  /** The app's modules whose top-level code only browsers need (`browserModules`). */
+  browser?: ReadonlySet<ModuleScan>
 }
 
 const isHooksCodecs = (scan: ModuleScan, name: string): boolean =>
@@ -442,6 +465,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   const ctx: EmitContext = {
     file: scan.file,
     source: scan.source,
+    types: objectTypes(scan.program),
     uses: new Set(),
     ...(options.bindings ? { bindings: options.bindings } : {}),
     ...(options.codecs ? { codecs: true } : {}),
@@ -449,6 +473,13 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   const scope = new Scope()
   const out: string[] = []
   const loads = new Set<ModuleScan>()
+  const boxed = (m: ModuleScan, d: Decl): boolean =>
+    (d.kind === 'component' || (d.kind === 'fn' && !!d.async)) &&
+    callsItself(m, d.name, options.resolve)
+  const bind = (m: ModuleScan, d: Decl): Binding => {
+    const b = bindingFor(m, d)
+    return (b.kind === 'fn' || b.kind === 'component') && boxed(m, d) ? { ...b, boxed: true } : b
+  }
   // Imports.
   for (const imp of scan.imports) {
     const node = imp.node
@@ -466,11 +497,14 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       }
       continue
     }
+    // `import './setup.ts'`: its constants are made, as JavaScript makes them when it loads the module.
+    const loaded = (node.specifiers ?? []).length === 0 ? options.resolve(scan, src) : undefined
+    if (loaded) loads.add(loaded)
     for (const spec of (node.specifiers ?? []) as Node[]) {
       if (spec.importKind === 'type') continue
       const local = spec.local.name as string
       if (spec.type === 'ImportNamespaceSpecifier') {
-        scope.set(local, { kind: 'npm', source: src })
+        scope.set(local, { kind: 'npm', source: src, whole: true })
         continue
       }
       const imported =
@@ -511,6 +545,10 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         loads.add(target)
         const localName = target.exports.get(imported)
         const decl = localName ? target.locals.get(localName) : undefined
+        if (!decl && enumsOf(target.program).has(localName ?? imported)) {
+          scope.set(local, { kind: 'enum' })
+          continue
+        }
         if (!decl)
           throw new PortableError(
             `"${src}" has no portable export \`${imported}\`.`,
@@ -518,12 +556,13 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
             scan.source,
             spec.start,
           )
-        scope.set(local, bindingFor(target, decl))
+        scope.set(local, bind(target, decl))
       } else scope.set(local, { kind: 'npm', source: src })
     }
   }
   // Top-level declarations.
-  for (const d of scan.locals.values()) scope.set(d.name, bindingFor(scan, d))
+  for (const name of enumsOf(scan.program)) scope.set(name, { kind: 'enum' })
+  for (const d of scan.locals.values()) scope.set(d.name, bind(scan, d))
   const top = new TopLevel(
     ctx,
     scope,
@@ -594,6 +633,14 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     }
     const fn = d.fn as Node
     if (d.kind === 'component') {
+      if (boxed(scan, d))
+        out.push(
+          boxedFn(
+            rustName,
+            ['r: fyrqo::Render', 'props: fyrqo::Value'],
+            'fyrqo::Result<fyrqo::Value>',
+          ),
+        )
       const island =
         islandSet.has(d.name) || (d.name === 'default' && islandSet.size > 0 && scan.clientOnly)
       if (scan.clientOnly && (islandSet.has(d.name) || scan.exports.get('default') === d.name)) {
@@ -702,22 +749,31 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       if (runs?.ctx) inner.set('\0ctx', { kind: 'ctx', rust: 'ctx', app: runs.ctx === 'app' })
       const about: About = runs ? { shape: runs.shape, known: 'object' } : {}
       const binds = list.map((p, i) => em.bindPattern(p, `p${i}`, inner, i === 0 ? about : {}))
+      const result = `fyrqo::Result<fyrqo::Value, ${EXIT}>`
       out.push(
-        `pub ${async ? 'async ' : ''}fn ${rustName}(${params.join(', ')}) -> fyrqo::Result<fyrqo::Value, ${EXIT}> { ${runs ? 'load()?; ' : ''}${binds.join('')} ${fnBody(em, fn, inner)} }`,
+        `pub ${async ? 'async ' : ''}fn ${rustName}(${params.join(', ')}) -> ${result} { ${runs ? 'load()?; ' : ''}${fnBody(em, fn, inner, binds.join(''))} }`,
       )
+      if (!runs?.ctx && boxed(scan, d)) out.push(boxedFn(rustName, params, result))
     }
   }
   out.push(top.load())
   return `${HEADER}\npub mod ${scan.rust} {\n${out.join('\n\n')}\n}\n`
 }
 
-function fnBody(em: Emitter, fn: Node, scope: Scope): string {
+/** `fn boxed_f_tree(…) -> BoxFuture<…>`: its future is `Send` or not, which Rust can't ask inside `f_tree`. */
+const boxedFn = (rustName: string, params: readonly string[], result: string): string => {
+  const names = params.map((p) => p.slice(0, p.indexOf(':'))).join(', ')
+  return `pub fn ${boxedName(rustName)}(${params.join(', ')}) -> fyrqo::BoxFuture<'static, ${result}> { Box::pin(${rustName}(${names})) }`
+}
+
+/** A function's body. `binds`: its parameters, whose defaults run after the check, as they may call it again. */
+function fnBody(em: Emitter, fn: Node, scope: Scope, binds = ''): string {
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
     em.keep(fn.body)
-    return em.guarded(em.result(em.expr(fn.body, scope)))
+    return em.guarded(`${binds} ${em.result(em.expr(fn.body, scope))}`)
   }
   return em.guarded(
-    `${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`,
+    `${binds} ${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`,
   )
 }
 
@@ -732,7 +788,7 @@ function component(
   const em = new Emitter(ctx, { async: true, ret: [{ kind: 'fn' }], island, render: true })
   const inner = scope.child()
   const binds = em.bindPattern(fn.params[0], 'props', inner, { shape, known: 'object' })
-  return `${binds} ${fnBody(em, fn, inner)}`
+  return fnBody(em, fn, inner, binds)
 }
 
 export { ident }

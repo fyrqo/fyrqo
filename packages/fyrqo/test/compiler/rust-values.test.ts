@@ -2,7 +2,7 @@
  * The values Fyrqo hands to an app's code, on the Rust runtime: each member of their public types reads as on the
  * TypeScript runtime or stops the build. None is `undefined` because the Rust runtime lacks it.
  */
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { emitModule, PortableError, scanModule } from '../../src/compiler/rust/index.ts'
 import type { JobContext, JobInfo } from '../../src/jobs/index.ts'
 import type { Conn } from '../../src/realtime/server.ts'
@@ -461,4 +461,44 @@ test('put() of R2 gives what it stored, and takes the options the Rust Worker pa
   expect(later("KV.put('a', 'b', options)")).toMatch(
     /js::passed_on\(&v_options\.clone\(\), "expirationTtl"\)\?/,
   )
+})
+
+describe('console', () => {
+  const log = (args: string): string => `
+let made = 0
+const count = (x) => { made = made + 1; return x }
+export const loader = ({ url }) => { console.log(${args}); return url.pathname }
+export default function Page(props) { return <p>{props.data}</p> }`
+  const plain = emit(log("'seen'"))
+
+  test('writes nothing in Rust, and what its arguments run does run there', () => {
+    expect(plain).not.toContain('seen')
+    expect(emit(log('count(url.pathname)'))).toMatch(/let _ = [\w:]*f_count\(/)
+  })
+
+  test('an argument that only reads may be one that Rust can not run', () => {
+    for (const args of [
+      'new Date()',
+      'new Date().toLocaleTimeString()',
+      'JSON.stringify(url.pathname, null, 2)',
+      'url.pathname.localeCompare("/a")',
+      'process.memoryUsage().heapUsed',
+      "new Intl.NumberFormat('en').format(made)",
+      "'© ' + new Date().getFullYear()",
+      '[new Map([[1, 2]]).size, url.pathname.normalize()]',
+    ])
+      expect(emit(log(args))).toBe(plain)
+  })
+
+  test('any other one stops the build', () => {
+    for (const args of [
+      'new Date(count(1))',
+      'JSON.stringify(count(1), null, 2)',
+      'Object.keys({ a: 1 }).map(count).toSorted()',
+      'new Intl.NumberFormat(count(1))',
+      'structuredClone((made = 2))',
+      'globalThis.start()',
+    ])
+      expect(refused(log(args))).toStartWith(`/app/${PAGE}:4:`)
+  })
 })

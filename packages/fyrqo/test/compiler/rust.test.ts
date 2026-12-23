@@ -889,9 +889,9 @@ test('what the Rust build cannot iterate stops the build', () => {
   fails(loader('return [...null]'), /`null` is not iterable/)
   fails(loader('for (const x of new Set([1])) console.log(x)'), /`new Set\(\)` is not portable/)
   fails(loader('for (const x of new Map()) console.log(x)'), /`new Map\(\)` is not portable/)
-  fails(loader('return Array.from("ab")'), /`Array` is not defined in portable code/)
+  fails(loader('return Array.from("ab")'), /`Array\.from\(\)` is not portable/)
   fails(loader('for await (const x of [1]) console.log(x)'), /`for await` is not portable/)
-  fails(loader('for (const k in { a: 1 }) console.log(k)'), /`ForInStatement` is not portable/)
+  fails(loader('for (const k in { a: 1 }) console.log(k)'), /`for … in` is not portable/)
   // URLSearchParams and FormData are iterable in JavaScript; here only `get(name)` reads them.
   const only = /`searchParams` of a URL is not portable: .* and `searchParams\.get\(name\)`/
   fails(loader('for (const [k, v] of ctx.url.searchParams) console.log(k, v)'), only)
@@ -902,6 +902,31 @@ test('what the Rust build cannot iterate stops the build', () => {
   fails(loader(`${form} for (const [k, v] of form) console.log(k, v)`), fields)
   fails(loader(`${form} return [...form]`), fields)
   fails(loader(`${form} const [first] = form; return first`), fields)
+  fails(loader(`${form} return [...form.entries()]`), fields)
+})
+
+test('a posted form has no fields as an object, so reading one that way stops the build', () => {
+  const loader = (body: string): string =>
+    `export async function loader(ctx) { ${body} }\nexport default function P() { return <p /> }`
+  const fields = /A form's fields are read by name in portable code: `form\.get\(name\)`/
+  for (const read of [
+    'form.email',
+    'form[ctx.params.name]',
+    '{ ...form }',
+    'Object.keys(form)',
+    'Object.entries(form)',
+    '(await ctx.request.formData()).email',
+  ])
+    fails(loader(`const form = await ctx.request.formData(); return ${read}`), fields)
+  fails(loader('const { email } = await ctx.request.formData(); return email'), fields)
+  fails(
+    `function email(form: FormData) { return form.email }\nexport default function P() { return <p /> }`,
+    fields,
+  )
+  // Its JSON has them where a FormData has a `toJSON`, as in Bun.
+  expect(
+    emit(loader(`const form = await ctx.request.formData(); return JSON.stringify(form)`)),
+  ).toContain('.to_json()')
 })
 
 test('a posted form keeps its files, and a file is read as text', () => {

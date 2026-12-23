@@ -54,6 +54,16 @@ test('a bare fetch passes no options, and the request signal goes with its reque
   )
 })
 
+test('a response in a `let` is read as a value that may be missing by now', () => {
+  const code = loader(`let res = await fetch('https://a.test')
+if (!res.ok) res = await fetch('https://b.test')
+if (ctx.url.searchParams.get('drop')) res = null
+return { status: res.status, body: await res.text() }`)
+  expect(code).toContain('.read("ok")?')
+  expect(code).toContain('.read("status")?')
+  expect(code).toContain('fyrqo::fetch::text(&')
+})
+
 test('Promise.all over fetches runs them at once, and its items are responses', () => {
   const code =
     loader(`const [a, b] = await Promise.all([fetch('https://a.test'), fetch('https://b.test')])

@@ -308,11 +308,12 @@ function persistVersion(p: Node | undefined, fail: (n: Node, message: string) =>
 const elements = (array: Node): (Node | null)[] => array.elements
 
 /** A function's body as the value it returns. */
-function bodyOf(em: Emitter, fn: Node, scope: Scope): string {
+function bodyOf(em: Emitter, fn: Node, scope: Scope, binds: string): string {
+  // The defaults of its parameters may call it again: they run after the check.
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody')
-    return em.guarded(`Ok(${em.expr(fn.body, scope)})`)
+    return em.guarded(`${binds} Ok(${em.expr(fn.body, scope)})`)
   return em.guarded(
-    `${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`,
+    `${binds} ${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`,
   )
 }
 
@@ -356,7 +357,7 @@ export function emitStore(decl: StoreDecl, ctx: EmitContext, module: Scope): str
     const binds = given.map((p, i) => fe.bindPattern(p, `p${i}`, scope)).join(' ')
     const slots = write ? '__s: &mut fyrqo::store::Slots' : '__s: &fyrqo::store::Slots'
     out.push(
-      `pub fn ${own(f.rust)}(${slots}${params}) -> fyrqo::Result<fyrqo::Value> { ${binds} ${bodyOf(fe, f.node, scope)} }`,
+      `pub fn ${own(f.rust)}(${slots}${params}) -> fyrqo::Result<fyrqo::Value> { ${bodyOf(fe, f.node, scope, binds)} }`,
     )
   }
   return out

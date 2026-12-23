@@ -74,7 +74,8 @@ export function knownOf(node: Node, scope: Scope): Known | undefined {
     case 'Identifier': {
       const b = scope.get(e.name)
       if (b?.kind !== 'value') return undefined
-      return b.known ?? (b.response || b.shape?.there ? 'some' : undefined)
+      // A `let` that held a response may hold `null` by now.
+      return b.known ?? ((b.response && !b.mutable) || b.shape?.there ? 'some' : undefined)
     }
     case 'AwaitExpression':
       return isResponse(e, scope) ? 'some' : undefined

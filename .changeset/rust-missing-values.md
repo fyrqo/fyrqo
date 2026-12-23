@@ -2,4 +2,6 @@
 "fyrqo": minor
 ---
 
-The Rust build reads a value that is not there as JavaScript does. A member of `null` or `undefined` (`user.name`, `user.tags.map(…)`, `const { name } = user`) throws a `TypeError`, and so does a method the value does not have. Such a read gave `undefined` before. The request ends with a 500, or your `catch` gets the error, the same on both runtimes. Write `user?.name` where a value may be missing.
+Changes: on the Rust runtime, a member of `null` or `undefined` (`user.name`, `user.tags.map(…)`, `const { name } = user`) throws a `TypeError`, as in JavaScript, and so does a method the value does not have. The request ends with a 500, or your `catch` gets the error. Such a read gave `undefined` before.
+
+**What to do:** write `user?.name` where a value may be missing. The TypeScript runtime, and so `fyrqo dev`, throws in the same places.

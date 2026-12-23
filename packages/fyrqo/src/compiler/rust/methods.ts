@@ -167,6 +167,9 @@ const INSTEAD: Readonly<Record<string, string>> = {
   findLast: 'search the reversed copy: `[...xs].reverse().find(…)`.',
   flat: 'use `xs.flatMap((x) => x)`.',
   forEach: 'use `for (const x of xs) { … }`.',
+  getAll:
+    'the Rust server keeps the first value of each name, so give every field a name of its own.',
+  has: 'ask for the value: `form.get(name) !== null`, `xs.includes(x)`.',
   hasOwnProperty: 'ask for the key: `Object.keys(o).includes(key)`.',
   pop: itself('`xs.slice(0, -1)`, and read the last item as `xs[xs.length - 1]`'),
   push: itself('`xs = [...xs, item]`'),
@@ -177,6 +180,8 @@ const INSTEAD: Readonly<Record<string, string>> = {
   splice: itself('`[...xs.slice(0, i), ...xs.slice(i + 1)]`'),
   substring: 'use `slice`.',
   substr: 'use `slice`.',
+  toLocaleDateString: 'use `date()` of `fyrqo/fmt`.',
+  toLocaleString: 'use `number()` or `date()` of `fyrqo/fmt`.',
   toReversed: 'use `[...xs].reverse()`.',
   toSorted: 'sort in the query that reads the data, or in a `rust:` function.',
   toSpliced: 'use `[...xs.slice(0, i), ...xs.slice(i + 1)]`.',

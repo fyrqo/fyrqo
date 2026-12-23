@@ -41,7 +41,10 @@ describe('what a module would run when it is loaded stops the build', () => {
     'a method that changes it, returning it too': ['ALL.reverse()', 'Give a constant'],
     'a call of a global': ['Object.assign(ALL, { a: 1 })', 'Give a constant its whole value'],
     'a call of a package': ["dayjs.extend('utc')", 'Give a constant its whole value'],
-    'the console': ["console.log('loaded')", 'Give a constant its whole value'],
+    'a log of what a function gives': ['console.log(setup())', 'Give a constant its whole value'],
+    'a log that counts': ['console.log(count++)', 'Give a constant its whole value'],
+    'a branch for servers': ["typeof window === 'undefined' && setup()", 'Give a constant'],
+    'a branch the build always takes': ["if ('a' === 'a') setup()", 'Give a constant'],
     'an assignment': ['count = 7', 'Give a constant its whole value'],
     'an assignment to a member': ['ALL[0] = 7', 'Give a constant its whole value'],
     'an increment': ['count++', 'Give a constant its whole value'],
@@ -100,6 +103,13 @@ describe('what adds nothing to run stays', () => {
     'one written the other way round': "if ('undefined' != typeof document) { setup() }",
     'one with more to ask': "if (!(typeof window === 'undefined') && ALL.length) setup()",
     'a branch for the dev stage of a build': 'if (false) setup()',
+    'one for all but production, inlined': "if ('production' !== 'production') setup()",
+    'a branch for browsers as one expression': "typeof window !== 'undefined' && setup()",
+    'one a server never takes': "typeof window === 'undefined' || setup()",
+    'the hot reload of a dev server': 'if (import.meta.hot) import.meta.hot.accept()',
+    'the same as a chain': 'import.meta.hot?.dispose(() => setup())',
+    'a line for the log': "console.log('loaded', ALL.length, new Date().toISOString())",
+    'one that a package colours': 'console.info(dayjs().format(), JSON.stringify(ALL, null, 2))',
   }
   for (const [name, code] of Object.entries(allowed))
     test(name, () => {
@@ -115,12 +125,14 @@ describe('what adds nothing to run stays', () => {
     const job = "import { job } from 'fyrqo/jobs'\nexport default job({ run: () => 1 })"
     expect(emit(job, 'src/jobs/mail.ts')).toContain('fyrqo::Value::Number(1.0)')
     expect(refusal(() => emit(`${HEAD}export default setup()`)).message).toContain(
-      'This default export is not portable.',
+      'This default export is not portable',
     )
   })
 
   test('a check beside a dev bundle, where a branch for the dev stage does run', () => {
     expect(emit(`${HEAD}if (true) setup()`, ID, true)).toBe(plain)
+    expect(emit(`${HEAD}if ('development' !== 'production') setup()`, ID, true)).toBe(plain)
+    expect(emit(`${HEAD}true && setup()`, ID, true)).toBe(plain)
     expect(refusal(() => emit(`${HEAD}if (true) setup()`)).message).toContain(TOP)
     expect(refusal(() => emit(`${HEAD}if (count) setup()`, ID, true)).message).toContain(TOP)
   })
@@ -191,14 +203,14 @@ describe('in an app', () => {
   afterAll(() => {
     for (const dir of folders) rmSync(dir, { recursive: true, force: true })
   })
-  const compile = (files: Record<string, string>) => {
+  const compile = (files: Record<string, string>, include = ['/api']) => {
     const root = mkdtempSync(join(tmpdir(), 'fyrqo-top-'))
     folders.push(root)
     for (const [f, s] of Object.entries(files)) {
       mkdirSync(dirname(join(root, f)), { recursive: true })
       writeFileSync(join(root, f), s)
     }
-    return compileRustApp({ root, srcDir: join(root, 'src'), routes: { include: ['/api'] } })
+    return compileRustApp({ root, srcDir: join(root, 'src'), routes: { include } })
   }
   const API = {
     'src/routes/api/+server.ts':
@@ -224,15 +236,54 @@ describe('in an app', () => {
     const layout = (code: string) => ({
       ...API,
       'src/routes/+layout.tsx': `${code}\nexport default function L(props) { return <main>{props.children}</main> }`,
-      'src/routes/setup.ts': 'export const ready = true',
+      'src/routes/setup.ts': 'export function start() {}\nstart()',
     })
     const guard = "export const guard = (ctx) => ctx.session.has('user')"
     // Only its rules are read: nothing of it is compiled.
     await compile(layout("import './setup'\nconsole.log('site')"))
     await compile(layout(guard))
     await expect(compile(layout(`import './setup'\n${guard}`))).rejects.toThrow(
-      "`import './setup'`",
+      'src/routes/setup.ts:2:1: Only imports, exports',
     )
-    await expect(compile(layout(`${guard}\nconsole.log('site')`))).rejects.toThrow(TOP)
+    await expect(compile(layout(`${guard}\nlet n = 1\nn = 2`))).rejects.toThrow(TOP)
+  })
+
+  const page = (code: string, more: Record<string, string>) =>
+    compile({ 'src/routes/+page.tsx': `${code}\nexport default () => <p>1</p>`, ...more }, ['/**'])
+
+  test('a module imported for what it does is loaded, and its own top level is checked', async () => {
+    const setup = "import '../lib/setup'"
+    const { code } = await page(setup, {
+      'src/lib/setup.ts': "export const at = Date.now()\nif (typeof window !== 'undefined') at()",
+    })
+    // Its constants are made where JavaScript makes them: before those of the page.
+    const own = code.slice(code.indexOf('pub mod m_src_routes_page {')).split('\npub mod ')[0]
+    expect(own).toContain('super::m_src_lib_setup::load()?')
+    await expect(page(setup, { 'src/lib/setup.ts': 'let n = 0\nn = 1' })).rejects.toThrow(
+      'src/lib/setup.ts:2:1: Only imports, exports',
+    )
+  })
+
+  test('the setup of packages for the browser may be in a file that only islands import', async () => {
+    const island = `import { signal } from 'fyrqo'
+import '../lib/charts'
+export function Sales() { const n = signal(1); return <button onClick={() => n.value++}>{n.value}</button> }`
+    const files = {
+      'src/lib/charts.ts':
+        "import { Chart, registerables } from 'chart.js'\nChart.register(...registerables)",
+      'src/components/Sales.tsx': island,
+    }
+    const shown = "import { Sales } from '../components/Sales'"
+    await page(shown, files)
+    await expect(
+      compile(
+        {
+          'src/routes/+page.tsx': `${shown}\nexport default () => <Sales />`,
+          'src/routes/about/+page.tsx': "import '../../lib/charts'\nexport default () => <p>2</p>",
+          ...files,
+        },
+        ['/**'],
+      ),
+    ).rejects.toThrow('src/lib/charts.ts:2:1: Only imports, exports')
   })
 })

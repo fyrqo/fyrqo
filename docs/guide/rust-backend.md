@@ -28,12 +28,20 @@ process. Read other inputs before the assignment. The compiler keeps callbacks a
 of these updates. Use transactional storage for multi-step updates across requests or replicas.
 
 At the top level of a module, imports, exports, types and declarations are portable. A statement there stops the build:
-`PLANS.push(free)`, `setup()`, an assignment, a loop, `if (!KEY) throw …`. So does an import that names nothing, such as
-`import './setup'`. JavaScript runs them when it loads the module, where the Rust build only makes the constants. Give a
-constant its whole value where it is declared (`const PLANS = ALL.filter(…).map(…)` or `const PLANS = makePlans()`). Put
-work to do once into `onStart` of `src/hooks.ts`, and code for the browser into `onMount`. These may stay: style sheets
-(`import './page.css'`), a branch only browsers take (`if (typeof window !== 'undefined') { … }`), and in a file with an
-island what concerns packages alone (`import 'chart.js/auto'`, `Chart.register(BarController)`).
+`PLANS.push(free)`, `setup()`, an assignment, a loop, `if (!KEY) throw …`. So does the import of a package that names
+nothing (`import 'dotenv/config'`). JavaScript runs them when it loads the module, where the Rust build only makes the
+constants. Give a constant its whole value where it is declared (`const PLANS = ALL.filter(…).map(…)` or
+`const PLANS = makePlans()`). Put work to do once into `onStart` of `src/hooks.ts`, and code for the browser into
+`onMount`. These may stay, as they are nothing a server has to do:
+
+- a style sheet (`import './page.css'`), and a module of yours that is there for its constants (`import './setup'`): the
+  same rules apply to its own top level
+- a branch only browsers take (`if (typeof window !== 'undefined') { … }`, `typeof window !== 'undefined' && setup()`),
+  or only `fyrqo dev` (`if (import.meta.env.DEV) …`, `if (process.env.NODE_ENV !== 'production') …`,
+  `if (import.meta.hot) …`)
+- a line for the log that calls no function of yours (`console.log('loaded', PLANS.length)`)
+- in a file with an island, and in a file that only such files import, what concerns packages alone
+  (`import 'chart.js/auto'`, `Chart.register(BarController)`)
 
 The constants and `let`s of a module are made once, in order, when a request first uses the module, after those of the
 modules it imports. They stay from then on, as in JavaScript: `const STARTED = Date.now()` is one time, and an object in a
@@ -52,7 +60,7 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - array callbacks: `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `flatMap`
 - arrays: `slice`, `concat`, `includes`, `indexOf`, `join`, and `reverse` on an array made in place (`[...xs].reverse()`). A method that changes the array itself stops the build (`push`, `pop`, `shift`, `unshift`, `splice`, `fill`, `sort`, and `reverse` on an array that has a name): everybody who holds the array would see the change. Make a new one: `xs = [...xs, item]`, `xs.slice(1)`
 - strings: `slice`, `concat`, `includes`, `indexOf`, `split`, `trim`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`; `toString` on all of them. A power (`a ** b`, `Math.pow`) has the digits Node gives; on Bun the last one can be another
-- functions that call themselves, directly or through others. One that goes too deep is a `RangeError`: the request ends with a 500, or your `catch` gets the error, and the server goes on. How deep that is differs between the engines too: the Rust server has room for more than ten thousand calls of a small function, a Rust Worker for more than a thousand. Data can be nested as deep as you build it, but `JSON.parse` reads only what the stack has room for, and a value in the session, the payload of a job or an argument of a `rust:` function may be nested 100 levels deep
+- functions that call themselves, directly or through others, `async` functions and components too. One that goes too deep is a `RangeError`: the request ends with a 500, or your `catch` gets the error, and the server goes on. How deep that is differs between the engines too: the Rust server has room for more than ten thousand calls of a small function, a Rust Worker for more than a thousand. Data can be nested as deep as you build it, but `JSON.parse` reads only what the stack has room for, and a value in the session, the payload of a job or an argument of a `rust:` function may be nested 100 levels deep
 - the fields an object has of its own. JavaScript gives every value some members more, such as `toString`, `constructor` and `hasOwnProperty`. Reading one of them without calling it stops the build, and with a key only known when the code runs (`o[key]`) it is `undefined`. An object that has a field called `toString` or `valueOf` is `[object Object]` as text all the same, where JavaScript throws
 - `split('')` stops the build: it gives the UTF-16 units of the text, and an emoji (any character outside the Basic Multilingual Plane) is two of them, halves a Rust string can't hold. Split into characters with `[...text]`. A separator only known when the code runs that turns out empty throws where JavaScript would give such a half. `text[0]`, `text.slice(0, 1)` and `{ ...text }` count in those units too: a half of an emoji is `�` there
 - `new Date(value).toISOString()` and `new Date().toISOString()`. A number is milliseconds since the epoch. A string is read in the [ECMAScript date-time format](https://tc39.es/ecma262/#sec-date-time-string-format): `2026-12-12`, `2026-12`, `2026-12-12T09:45:30.000Z`, `2026-12-12T15:15:30+05:30`, years as `±YYYYYY` too. A date alone is UTC. A date-time without an offset (`2026-12-12T10:00`) is local time in JavaScript, and the Rust runtime does not know the server's time zone, so it throws there, as it does for text outside the format, which each JavaScript engine reads its own way; written as a literal, either one stops the build. An Invalid Date throws a RangeError on both runtimes. `new Date(year, month, …)` (local time again) stops the build
@@ -63,15 +71,16 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - the hooks of `src/hooks.ts`, with what they get on the TypeScript runtime: `init({ env })`, `onStart` and `onStop` (`{ env, kv, db, files, kvs, dbs }`), `handleError({ error, ctx, status, where, job })`. `env` holds the environment variables, and on Workers the vars and secrets, not the bindings. Use a store where you need it (`await kv.set(…)`). A store can't be passed on, nor can `ctx` or the whole argument of `onStart`, `onStop` and `handleError`: pass on what you read from them
 - a caught error, in `catch (e)` and in an `<ErrorBoundary>`: `e.name`, `e.message`, the `e.status` of an `error(404)`, and `String(e)`. `e.stack` and `e.cause` are `undefined`. Any other member stops the build, `e.code` too: the Rust runtime doesn't have the fields a package adds to its errors
 - `head({ data, params, search, url, route, locals, locale })`. What depends on a cookie, the session or a header comes from the loader, through `data`
-- a posted form, in a variable or as an argument of your function (`(form: FormData)`): `form.get(name)` is the first value of that name, a string, or a file for a file field of a `multipart/form-data` form. A file has `name`, `type`, `size` and `lastModified`, and its contents are read as text with `await file.text()`. Its bytes stay in the request body, which [`server.limits.bodyBytes`](/docs/config) bounds; `arrayBuffer()`, `bytes()`, `stream()` and `instanceof File` stop the build
+- a posted form, in a variable or as an argument of your function, whose type has to say so: `(form: FormData)`, `({ form }: { form: FormData })`. `form.get(name)` is the first value of that name, a string, or a file for a file field of a `multipart/form-data` form. Fields are read by name only: `form.email`, `{ ...form }`, `form.entries()` and `form.getAll(name)` stop the build. Name them in an answer too, `json({ email: form.get('email') })`: the JSON of a whole form is `{}` on Node and has the fields on Bun. A file has `name`, `type`, `size` and `lastModified`, and its contents are read as text with `await file.text()`. Its bytes stay in the request body, which [`server.limits.bodyBytes`](/docs/config) bounds; `arrayBuffer()`, `bytes()`, `stream()` and `instanceof File` stop the build
 - stores (`defineStore`, `useStore`) with their signals, computeds, getters and synchronous actions, in every scope: see [stores on the Rust runtime](/docs/state-management#stores-on-the-rust-runtime)
+- `console.log(…)` and the like, which print nothing on the Rust server. What their arguments call runs all the same. An argument that calls no function of yours may use what portable code lacks, such as `new Date()`
 - `fyrqo/fmt` (`date`, `number`, `plural`, `bytes`) and `route()` from `fyrqo/openapi`. `date` and `toTime` read a number, or text (trimmed) in one grammar on both runtimes: `YYYY-MM-DD`, optionally `T` or a space and `HH:mm`, `:ss` and a fraction, optionally `Z`, `±HH:mm` or `±HHmm`, in UTC unless an offset is given. Anything else is `Invalid Date`
 
 Anything else is a compile error with a code frame and a way out. That includes a member that only the TypeScript runtime has, on a value Fyrqo gives you (`ctx`, `conn`, a URL, a hook's argument, an error, a D1 result): the build stops, so your code never reads `undefined` there. A function of your own that takes a URL can use the same members. The compiler can't check them there, and `searchParams` without `.get(name)` throws when it runs.
 
 ```text
-src/routes/+page.tsx:4:10: Date arithmetic is not portable: use `fyrqo/fmt` helpers, or compute it in a `rust:` function.
->    4 |   return Date.now() - created
+src/routes/+page.tsx:4:10: `Object.assign()` is not portable: write `{ ...a, ...b }`.
+>    4 |   return Object.assign({}, DEFAULTS, saved)
        |          ^
 ```
 

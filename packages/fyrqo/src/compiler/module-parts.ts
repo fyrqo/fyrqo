@@ -144,13 +144,17 @@ export function moduleParts(program: Program): ModulePart[] {
   return parts
 }
 
+/** Whether `node` itself assigns, loads a module or takes a field away. */
+export const isActing = (node: AnyNode): boolean =>
+  ACTING.has(node.type) || node.operator === 'delete'
+
 /** Whether running `node` does more than make a value: it calls something, or assigns. */
 export function acts(node: AnyNode): boolean {
   let found = false
   walkCode(node, (n) => {
     // What a function does happens when it is called.
     if (found || FUNCTIONS.has(n.type)) return false
-    found = callOf(n) !== undefined || ACTING.has(n.type) || n.operator === 'delete'
+    found = callOf(n) !== undefined || isActing(n)
     return undefined
   })
   return found

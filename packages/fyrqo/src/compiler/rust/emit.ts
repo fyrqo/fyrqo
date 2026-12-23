@@ -6,7 +6,7 @@
  */
 
 import { booleanText, escapeHtml } from '#config/text'
-import { type AnyNode, jsxAttrName, jsxName, unwrapTs } from '../ast.ts'
+import { type AnyNode, asNode, jsxAttrName, jsxName, unwrapTs } from '../ast.ts'
 import {
   cleanJsxText,
   decodeEntities,
@@ -15,10 +15,19 @@ import {
   RAW_TEXT_ELEMENTS,
   VOID_ELEMENTS,
 } from '../html.ts'
-import { acts } from '../module-parts.ts'
 import { ANSWERS, EXIT, leavingNames, outcomes } from './answers.ts'
 import { readIsoDate } from './date.ts'
-import { HINT, KIND_NAMES, notPortableBinding, PortableError } from './errors.ts'
+import {
+  ENUM,
+  foreign,
+  HINT,
+  hasInstead,
+  instead,
+  KIND_NAMES,
+  lacks,
+  notPortableBinding,
+  PortableError,
+} from './errors.ts'
 import {
   fetchCall,
   isFetchCall,
@@ -29,6 +38,7 @@ import {
   responseNames,
   responseRead,
 } from './fetch.ts'
+import { formFields, isFormType, type ObjectTypes } from './form-types.ts'
 import { fits, isFresh, isPlain, type Known, knownOf } from './known.ts'
 import {
   BINDING_RESULTS,
@@ -48,6 +58,8 @@ import {
   withContextFields,
 } from './members.ts'
 import { inherited, type Method, methodOf, notPortableMethod } from './methods.ts'
+import { type Origin, onlyReads } from './reads.ts'
+import { boxedName } from './recursion.ts'
 import { stateTransform } from './state.ts'
 import {
   type StoreMember,
@@ -77,6 +89,8 @@ export type Binding =
       localized?: boolean
       /** Holds `await ctx.request.formData()`: an object of fields in Rust, which nothing iterates. */
       form?: boolean
+      /** Its fields that hold such a form, as its type says: `{ form: FormData }`. */
+      forms?: ReadonlySet<string>
       /** Holds `form.get(name)` of such a form: a string, null, or an uploaded file (`await file.text()`). */
       field?: boolean
       /** Holds a `fetch` response: `ok`, `status`, `headers.get()`, `await text()` and `await json()` (RFC 0025). */
@@ -91,8 +105,9 @@ export type Binding =
   | { kind: 'signal'; rust: string }
   /** A keyed `<For>` row's item or position (`todo()`, `index()`): its value, read by calling it. */
   | { kind: 'accessor'; rust: string }
-  | { kind: 'component'; path: string }
-  | { kind: 'fn'; path: string; async: boolean; params: number }
+  /** `boxed`: it can come to call itself, so its future is boxed (`recursion.ts`). */
+  | { kind: 'component'; path: string; boxed?: true }
+  | { kind: 'fn'; path: string; async: boolean; params: number; boxed?: true }
   | { kind: 'builtin'; name: string }
   | { kind: 'rust'; path: string /** `#[fyrqo::export]` JSON wrapper. */; wrapper?: string }
   /** `app`: the context of no request that `onStart` and `onStop` get, which holds the stores. */
@@ -104,7 +119,9 @@ export type Binding =
   | { kind: 'resolve' }
   | { kind: 'response'; rust: string }
   | { kind: 'closure'; node: Node }
-  | { kind: 'npm'; source: string }
+  /** From a package. `whole`: a module of its own, `import * as name`, from anywhere. */
+  | { kind: 'npm'; source: string; whole?: true }
+  | { kind: 'enum' }
   | { kind: 'state'; rust: string; init: string }
   /** `preference()` from `fyrqo/store`: its `.value` is the reader's, read while rendering. */
   | { kind: 'preference'; name: string }
@@ -209,7 +226,18 @@ export interface About {
   known?: Known | undefined
   /** The value as the code has it, for the error when it is missing. */
   source?: string
+  /** It is a posted form, as the type of what it is taken from says. */
+  form?: boolean
 }
+
+/** Whether a name is the app's, a package's, or neither. */
+const originOf = (scope: Scope, name: string): Origin => {
+  const b = scope.get(name)
+  return b && (b.kind === 'npm' ? 'package' : 'app')
+}
+
+const FORM_FIELDS =
+  "A form's fields are read by name in portable code: `form.get(name)`. A FormData has no members for them, and going through all of its fields is not portable."
 
 const isComponentTag = (name: Node): boolean =>
   name.type === 'JSXMemberExpression' || (name.type === 'JSXIdentifier' && /^[A-Z]/.test(name.name))
@@ -311,6 +339,8 @@ export interface EmitContext {
   bindings?: Record<string, string>
   /** The app has `codecs` (RFC 0031 §6): an endpoint that returns data answers with it, written by `Accept`. */
   codecs?: boolean
+  /** The object types the module declares, for the fields that hold a posted form. */
+  types?: ObjectTypes
 }
 
 /** Compiles expressions and statements of one function. */
@@ -530,13 +560,23 @@ export class Emitter {
         "`.get()` is portable on a form, on `searchParams` and on headers, called where they are read: `const form = await ctx.request.formData()`, then `form.get('name')`. A function of yours that takes one says so: `(form: FormData)`. Read a field of an object as `o[name]`.",
       )
     this.arity(e, 1, '.get()')
-    return `fyrqo::js::get_or_null(${borrow(on)}, &${this.args(e, scope)[0] ?? U})`
+    const name = `&${this.args(e, scope)[0] ?? U}`
+    if (on.known) return `fyrqo::js::get_or_null(${borrow(on)}, ${name})`
+    const form = this.uid('__f')
+    return `{ let ${form} = ${borrow(on)}; ${form}.there(${rustStr(this.calleeOf(callee))})?; fyrqo::js::get_or_null(${form}, ${name}) }`
+  }
+
+  /** Stops the build where a form is read as an object: Rust would give its fields, and JavaScript gives nothing. */
+  private notAsObject(node: Node | undefined, scope: Scope): void {
+    if (node && this.isForm(node, scope)) this.fail(node, FORM_FIELDS)
   }
 
   private isForm(node: Node, scope: Scope): boolean {
     const e = unwrapTs(node)
-    const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
-    return (b?.kind === 'value' && b.form === true) || this.formRead(e, scope) !== undefined
+    const member = e.type === 'MemberExpression' && !e.computed ? unwrapTs(e.object) : e
+    const b = member.type === 'Identifier' ? scope.get(member.name) : undefined
+    if (b?.kind === 'value' && (member === e ? b.form : b.forms?.has(e.property.name))) return true
+    return this.formRead(e, scope) !== undefined
   }
 
   /* ------------------------------------------------------------ expressions */
@@ -589,7 +629,9 @@ export class Emitter {
         if (error) return `fyrqo::answers::caught(${error})`
         if (e.callee.type === 'Identifier' && e.callee.name === 'Date')
           this.fail(e, `\`new Date()\` is not portable. ${HINT.date}`)
-        return this.fail(e, `\`new ${e.callee.name ?? '…'}()\` is not portable. ${HINT.class}`)
+        const made = `\`new ${this.sourceOf(e.callee, '…')}()\` is not portable`
+        const of = e.callee.name ?? unwrapTs(e.callee).object?.name
+        return this.fail(e, hasInstead(of) ? instead(made, of) : `${made}. ${HINT.class}`)
       }
       case 'ArrowFunctionExpression':
       case 'FunctionExpression':
@@ -607,7 +649,7 @@ export class Emitter {
           '`import.meta` is not portable, except `import.meta.env.DEV` and the public variables (`import.meta.env.<prefix>NAME`), which the build inlines.',
         )
       default:
-        return this.fail(e, `\`${e.type}\` is not portable.`)
+        return this.fail(e, lacks(e.type))
     }
   }
 
@@ -639,7 +681,7 @@ export class Emitter {
           e,
           '`process` is not portable: the Rust runtime has no Node globals. Read a server variable as `ctx.platform.env.NAME`.',
         )
-      return this.fail(e, `\`${name}\` is not defined in portable code.`)
+      return this.fail(e, instead(`\`${name}\` is not defined in portable code`, name))
     }
     if (b.kind === 'value' && b.localized) this.page(e, name)
     switch (b.kind) {
@@ -656,11 +698,13 @@ export class Emitter {
       case 'state':
         return `${b.rust}.get(${b.init})`
       case 'npm':
-        return this.fail(e, `\`${name}\` comes from "${b.source}". ${HINT.npm}`)
+        return this.fail(e, foreign(name, b))
       case 'closure':
         return this.fail(e, `\`${name}\` is a function. ${HINT.closure}`)
       case 'field':
         return this.fail(e, notCopied(name))
+      case 'enum':
+        return this.fail(e, ENUM)
       case 'accessor':
         return this.fail(
           e,
@@ -910,6 +954,7 @@ export class Emitter {
   private member(e: Node, scope: Scope): string {
     const stored = storeMember(this, e, scope)
     if (stored !== undefined) return stored
+    this.notAsObject(e.object, scope)
     this.checkMember(e, scope)
     responseMember(this, e, scope)
     const ctx = this.ctxMember(e, scope)
@@ -964,7 +1009,8 @@ export class Emitter {
 
   private args(e: Node, scope: Scope): string[] {
     return e.arguments.map((a: Node) => {
-      if (a.type === 'SpreadElement') this.fail(a, 'Spread arguments are not portable.')
+      if (a.type === 'SpreadElement')
+        this.fail(a, 'Spread arguments are not portable: pass each one, `f(xs[0], xs[1])`.')
       return this.expr(a, scope)
     })
   }
@@ -975,7 +1021,7 @@ export class Emitter {
     this.calls = true
     const args = this.args(e, scope)
     while (args.length < fn.params) args.push(U)
-    const call = `${fn.path}(${args.join(', ')})`
+    const call = `${fn.boxed ? boxedName(fn.path) : fn.path}(${args.join(', ')})`
     return fn.async ? this.settled(call) : call
   }
 
@@ -1014,7 +1060,7 @@ export class Emitter {
         this.fail(e, 'Call components with JSX (`<Name />`), not as functions.')
       if (b?.kind === 'resolve')
         this.fail(e, '`resolve(ctx)` must be awaited: `await resolve(ctx)`.')
-      if (b?.kind === 'npm') this.fail(e, `\`${name}\` comes from "${b.source}". ${HINT.npm}`)
+      if (b?.kind === 'npm') this.fail(e, foreign(name, b))
       if (b) this.fail(e, `\`${name}\` can't be called here. ${HINT.closure}`)
       return this.globalCall(name, e, scope)
     }
@@ -1097,7 +1143,7 @@ export class Emitter {
         )
       return this.fail(callee.property, notPortableMethod(method))
     }
-    return this.fail(e, 'This call is not portable.')
+    return this.fail(e, HINT.unnamed)
   }
 
   /**
@@ -1178,6 +1224,7 @@ export class Emitter {
     if (obj === 'Object' && (method === 'keys' || method === 'values' || method === 'entries')) {
       const [value = U] = a(1)
       const of: Node | undefined = e.arguments[0]
+      this.notAsObject(of, scope)
       const known = of && knownOf(of, scope)
       // What the check gives is borrowed.
       const object = known ? value : `fyrqo::js::object(&${value})?`
@@ -1199,6 +1246,8 @@ export class Emitter {
     if (obj === 'Date' || obj === 'performance')
       this.fail(e, `\`${obj}.${method}()\` is not portable. ${HINT.date}`)
     if (obj === 'console') return `{ ${this.logged(e, scope)} ${U} }`
+    const lacking = `${obj}.${method}`
+    if (hasInstead(lacking)) this.fail(e, instead(`\`${name}\` is not portable`, lacking))
     return undefined
   }
 
@@ -1460,6 +1509,8 @@ export class Emitter {
   }
 
   private binary(e: Node, scope: Scope): string {
+    if (e.operator === 'in' || e.operator === 'instanceof')
+      this.fail(e, instead(`The \`${e.operator}\` operator is not portable`, e.operator))
     const plus = e.operator === '+'
     const l = plus ? this.expr(e.left, scope) : this.expr(e.left, scope)
     const r = plus ? this.expr(e.right, scope) : this.expr(e.right, scope)
@@ -1497,6 +1548,7 @@ export class Emitter {
   }
 
   private unary(e: Node, scope: Scope): string {
+    if (e.operator === 'delete') this.fail(e, instead('`delete` is not portable', 'delete'))
     if (e.operator === 'typeof') {
       const arg = unwrapTs(e.argument)
       if (arg.type === 'Identifier' && !scope.get(arg.name) && arg.name !== 'undefined') {
@@ -1535,12 +1587,16 @@ export class Emitter {
     for (const p of e.properties as Node[]) {
       if (p.type === 'SpreadElement') {
         flush()
+        this.notAsObject(p.argument, scope)
         groups.push(this.expr(p.argument, scope))
         spread = true
         continue
       }
       if (p.kind !== 'init' || p.method)
-        this.fail(p, 'Getters, setters and methods in object literals are not portable.')
+        this.fail(
+          p,
+          'Getters, setters and methods in object literals are not portable. Declare the function by its own name, and call it by that.',
+        )
       if (!p.computed && !p.shorthand && (p.key.name ?? p.key.value) === '__proto__')
         this.fail(p, '`__proto__` sets the prototype of an object, and portable objects have none.')
       let key: string
@@ -1598,11 +1654,7 @@ export class Emitter {
     if (e.type !== 'Identifier') return
     const b = scope.get(e.name)
     if (!b && e.name === 'undefined') this.fail(e, '`undefined` is not iterable.')
-    if (b?.kind === 'value' && b.form)
-      this.fail(
-        e,
-        `A form's fields are read by name in portable code: \`${e.name}.get(name)\`. Iterating a FormData is not portable.`,
-      )
+    if (b?.kind === 'value' && b.form) this.fail(e, FORM_FIELDS)
   }
 
   /**
@@ -1657,7 +1709,11 @@ export class Emitter {
   }
 
   private awaitExpr(e: Node, scope: Scope): string {
-    if (!this.fn.async) this.fail(e, '`await` is only portable inside async functions.')
+    if (!this.fn.async)
+      this.fail(
+        e,
+        '`await` is only portable inside async functions. What a constant of the module would wait for, load in the function that uses it.',
+      )
     const arg = unwrapTs(withContextFields(e.argument, scope))
     const binding = this.bindingCall(arg, scope)
     if (binding) return binding
@@ -1967,7 +2023,8 @@ export class Emitter {
     const method: string = callee.property.name
     // `thisArg` means nothing to an arrow function; refuse it rather than drop it.
     const cb = unwrapTs(e.arguments[0])
-    if (!cb || !isFn(cb)) this.fail(e, `\`.${method}()\` needs an inline arrow function.`)
+    if (!cb || !isFn(cb))
+      this.fail(e, `\`.${method}()\` needs an inline arrow function: \`xs.${method}((x) => …)\`.`)
     if (cb.async) this.fail(cb, 'Async callbacks are not portable.')
     const arr = this.uid('__arr')
     const out = this.uid('__out')
@@ -2053,8 +2110,17 @@ export class Emitter {
       const held = mutable
         ? {}
         : { ...(shape ? { shape } : {}), ...(about.known ? { known: about.known } : {}) }
-      const form = pat.typeAnnotation?.typeAnnotation?.typeName?.name === 'FormData'
-      scope.set(pat.name, { kind: 'value', rust, mutable, ...held, ...(form ? { form } : {}) })
+      const type = asNode(pat.typeAnnotation?.typeAnnotation)
+      const form = about.form || isFormType(type)
+      const forms = mutable ? undefined : formFields(type, this.ctx.types ?? new Map())
+      scope.set(pat.name, {
+        kind: 'value',
+        rust,
+        mutable,
+        ...held,
+        ...(form ? { form } : {}),
+        ...(forms?.size ? { forms } : {}),
+      })
       return `let ${mutable ? 'mut ' : ''}${rust}: fyrqo::Value = ${value};`
     }
     if (pat.type === 'AssignmentPattern') {
@@ -2068,6 +2134,10 @@ export class Emitter {
         ? value
         : `fyrqo::js::fields_of(${value}, ${rustStr(about.source ?? 'object')})?`
       let out = `let ${t} = ${from};`
+      const forms = formFields(
+        asNode(pat.typeAnnotation?.typeAnnotation),
+        this.ctx.types ?? new Map(),
+      )
       const used: string[] = []
       for (const prop of pat.properties as Node[]) {
         if (prop.type === 'RestElement') {
@@ -2086,6 +2156,7 @@ export class Emitter {
             mutable,
             shape: shapeIn(shape, key),
             source: key,
+            ...(forms.has(key) ? { form: true } : {}),
           })
         else if (name === '' && prop.value.type === 'ObjectPattern')
           out += this.bindContext(prop.value, '\0ctx', scope, mutable)
@@ -2113,6 +2184,8 @@ export class Emitter {
       })
       return out
     }
+    if (pat.type === 'RestElement')
+      this.fail(pat, 'A rest parameter is not portable: take a list, `(xs: string[])`.')
     return this.fail(pat, 'This pattern is not portable.')
   }
 
@@ -2219,6 +2292,7 @@ export class Emitter {
   private declare(id: Node, init: Node, scope: Scope, mutable: boolean): string {
     const ctx = id.type === 'ObjectPattern' ? contextName(init, scope) : undefined
     if (ctx !== undefined) return this.bindContext(id, ctx, scope, mutable)
+    if (id.type === 'ObjectPattern') this.notAsObject(init, scope)
     const on = id.type === 'ObjectPattern' ? this.holder(init, scope) : undefined
     const value = on?.place ? `${on.code}.clone()` : (on?.code ?? this.expr(init, scope))
     const bound = this.bindPattern(id, value, scope, {
@@ -2234,7 +2308,8 @@ export class Emitter {
   /** Notes what a declaration's names hold: a posted form, one of its fields, or a `fetch` response. */
   private markHeld(id: Node, init: Node, scope: Scope): void {
     const b = id.type === 'Identifier' ? scope.get(id.name) : undefined
-    if (b?.kind === 'value' && this.formRead(init, scope)) scope.set(id.name, { ...b, form: true })
+    if (b?.kind === 'value' && this.formRead(init, scope))
+      scope.set(id.name, { ...b, form: true, ...(b.mutable ? {} : { known: 'object' }) })
     else if (b?.kind === 'value' && this.formField(init, scope))
       scope.set(id.name, { ...b, field: true })
     for (const name of responseNames(id, init, scope)) {
@@ -2346,11 +2421,15 @@ export class Emitter {
         return this.tryStmt(s, scope)
       case 'BreakStatement': {
         const label = this.breaks[this.breaks.length - 1]
-        if (s.label || !label) return this.fail(s, '`break` is only portable inside `switch`.')
+        if (s.label || !label)
+          return this.fail(
+            s,
+            '`break` is only portable inside `switch`. Leave a loop with the `return` of a function, or look for the item with `xs.find((x) => …)`.',
+          )
         return `break '${label};`
       }
       default:
-        return this.fail(s, `\`${s.type}\` is not portable.`)
+        return this.fail(s, lacks(s.type))
     }
   }
 
@@ -2467,12 +2546,13 @@ export class Emitter {
       }
       return `let _ = ${this.call(e, scope)};`
     }
+    if (e.type === 'UnaryExpression' && e.operator === 'delete') return this.unary(e, scope)
     return this.fail(e, 'Expression statements without effects are not portable.')
   }
 
   /**
    * `console.log(a, b)` writes nothing on the Rust runtime. What its arguments do happens all the same: a call runs,
-   * and a member of `null` throws. One that only names what portable code lacks (`process.pid`) is left out.
+   * and a member of `null` throws. One that portable code can't run, and only reads (`new Date()`), is left out.
    */
   private logged(e: Node, scope: Scope): string {
     const given: Node[] = e.arguments
@@ -2483,8 +2563,9 @@ export class Emitter {
         try {
           return `let _ = ${this.expr(value, scope)};`
         } catch (error) {
-          if (!(error instanceof PortableError) || acts(value)) throw error
-          return ''
+          if (error instanceof PortableError && onlyReads(value, (name) => originOf(scope, name)))
+            return ''
+          throw error
         }
       })
       .join(' ')
@@ -2908,7 +2989,7 @@ export class Emitter {
     if (b?.kind === 'component') {
       this.ctx.uses.add(b.path)
       this.calls = true
-      return `${b.path}(r.clone(), ${this.props(node, scope)}).await?`
+      return `${b.boxed ? boxedName(b.path) : b.path}(r.clone(), ${this.props(node, scope)}).await?`
     }
     if (b?.kind === 'npm') this.fail(node, `<${name}> comes from "${b.source}". ${HINT.npm}`)
     if (b?.kind === 'closure')
