@@ -58,7 +58,7 @@ export default defineConfig({
 1. **Prefetch** the page on hover, focus or touch, or when links scroll into view.
 2. **Fetch** it, with `x-fyrqo-nav: 1` so your server can tell.
 3. **Morph** it into the current page. Only nodes that differ are touched, so the header, sidebars and their scroll positions, open `<details>`, and **live islands with unchanged props** all stay exactly as they are. What the server rendered [inside such an island](/docs/islands#static-children) becomes that of the new page. Global stores keep their state.
-4. Update `<head>` (title, meta, styles), push a **real history entry**, restore or reset scroll, move focus to the new `<h1>`, and announce the page title to screen readers.
+4. Update `<head>` (title, meta, styles), push a **real history entry**, restore or reset scroll, move focus to the new `<h1>` (or to the section a link names, and after Back to the link that was used), and announce the page title to screen readers.
 
 If anything unexpected happens (a non-HTML response, a network failure, a new deploy with different client code, a page that cannot be put in whole), the router falls back to a normal page load, once. After a form that is the page the form led to, so nothing is sent twice. It never leaves the user stuck. That holds for Back to a place in a page (`/docs#install`) too.
 
@@ -218,6 +218,8 @@ A guard can refuse Back and Forward as well. The browser has moved to the other 
 Every client navigation is a real history entry, so **Android's back button, the iOS edge swipe and browser back/forward** walk through the pages the user visited, with their scroll positions. Back never jumps out of the app.
 
 Each entry keeps the position its page was left at, whichever way it was left: Back returns to where the visitor was reading, and Forward after it does too. The position is written to the entry as scrolling ends, so a page loaded again (a reload, or Back from another site) also opens where it was. When the page is not tall enough yet to reach that position (part of it is still to come: a stream, an island, the page's own script), the browser stops short; the entry keeps the position the visitor left, the router goes there as the page grows, and it gives up once the visitor scrolls. A page left for another site goes into the browser's back/forward cache, and comes back from it exactly as it was: the router writes nothing to history as the page is put away, which would make Chrome evict it.
+
+The focus goes with the position: after Back or Forward it is on what had it when the page was left, so `Tab` goes on from the link that was used. After a link to a section it is on that section.
 
 Open overlays count too. In client mode, every `popover` and `<dialog>` gets a history entry while it's open, so **back closes the menu or dialog first**, as users expect on phones. A link followed or a form sent from inside an open overlay (a link to a place on the same page too) closes it and leaves its entry before the choice gets its own: back from the page chosen is the page it was chosen on, with the overlay closed. Opt out with `data-no-history`. For custom overlays (a drawer that isn't a popover), call `historyLayer`:
 

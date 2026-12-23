@@ -63,6 +63,7 @@ export const BOUNDS: Record<string, Bound> = {
   'dom/router.ts:files': emptied(
     'The addresses of the links on a page that turned out to be files, dropped when another page opens.',
   ),
+  'dom/router.ts:focused': limit('NAV_FOCUS_MAX_ENTRIES'),
   'dom/runtime.ts:made': keys(
     'The HTML of each template in the modules a page has loaded, taken over by `alike` when an island compares them.',
   ),

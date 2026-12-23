@@ -234,11 +234,13 @@ function syncAttributes(a: Element, b: Element, skip = '', was = a): void {
 }
 
 /**
- * Snapshot scrollers in one read phase. Never force a fresh layout after each custom element replacement.
+ * Snapshot scrollers in one read phase. Never force a fresh layout after each custom element replacement. They are put
+ * back more than once, as new elements are drawn later. One that is no longer where that left it was moved since, to a
+ * place in the page, a field or where the app wants it: it stays there.
  * @internal
  */
 export function scrolls(parent: Element): () => void {
-  const kept = new Map<Element, [left: number, top: number]>()
+  const kept = new Map<Element, [left: number, top: number, x?: number, y?: number]>()
   for (const el of parent.querySelectorAll('*')) {
     if (!own(el)) continue
     for (
@@ -249,8 +251,14 @@ export function scrolls(parent: Element): () => void {
       kept.set(box, [box.scrollLeft, box.scrollTop])
   }
   return () => {
-    for (const [box, [left, top]] of kept)
-      if ((left || top) && box.isConnected) box.scrollTo({ left, top, behavior: 'instant' })
+    for (const [box, [left, top, x, y]] of kept) {
+      if (!left && !top) continue
+      if (x !== undefined && (x !== box.scrollLeft || y !== box.scrollTop)) kept.delete(box)
+      else {
+        box.scrollTo({ left, top, behavior: 'instant' })
+        kept.set(box, [left, top, box.scrollLeft, box.scrollTop])
+      }
+    }
   }
 }
 

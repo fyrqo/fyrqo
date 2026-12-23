@@ -13,6 +13,7 @@
 import {
   NAV_CSS_TIMEOUT,
   NAV_FETCH_TIMEOUT,
+  NAV_FOCUS_MAX_ENTRIES,
   NAV_FRAME_TIMEOUT,
   NAV_HEADER,
   NAV_PREFETCH_MAX_BYTES,
@@ -527,10 +528,39 @@ function announce(): void {
 const find = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector)
 
 /** Moves the focus to `target`, and the page with it unless `preventScroll`. */
-function placeFocus(target: HTMLElement | null, preventScroll: boolean): void {
+function placeFocus(target: HTMLElement | null | undefined, preventScroll: boolean): void {
   if (!target) return
-  if (!target.matches('[tabindex],a,button,input,select,textarea')) target.tabIndex = -1
-  target.focus({ preventScroll })
+  const focus = (): void => target.focus({ preventScroll })
+  focus()
+  // One that takes no focus by itself. (An element that passes it on to a field in it would leave out that field.)
+  if (
+    Reflect.get(target.getRootNode(), 'activeElement') !== target &&
+    !target.matches('[tabindex],a,button,input,select,textarea')
+  ) {
+    target.tabIndex = -1
+    focus()
+  }
+  // It was not the visitor who pointed at a link.
+  clearTimeout(pointed)
+}
+
+const kind = (tag: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(tag)]
+/** What had the focus on the pages that were left, by the place of their entry: its tag, and which of those it is. */
+const focused = new Map<number, [tag: string, nth: number]>()
+
+/** Notes what has the focus on the page that is left. The pages left first are forgotten first. */
+function noteFocus(): void {
+  const { activeElement: el } = document
+  if (!(el instanceof HTMLElement)) return
+  // (Not what only a script gave the focus: the heading, the page itself.)
+  focused.set(at, [el.localName, el.tabIndex < 0 ? -1 : kind(el.localName).indexOf(el)])
+  for (const old of focused.keys()) if (focused.size > NAV_FOCUS_MAX_ENTRIES) focused.delete(old)
+}
+
+/** What had the focus when the page of the entry on screen was left. */
+function hadFocus(): HTMLElement | undefined {
+  const [tag, nth] = focused.get(at) ?? ['a', -1]
+  return kind(tag)[nth]
 }
 
 // Instant, like a real page load, even when the site sets `scroll-behavior: smooth`.
@@ -562,7 +592,12 @@ function owe(at: [number, number] | undefined): void {
   growing.observe(root)
 }
 
-function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): void {
+/** Scrolls to where the page of `to` opens. Gives the element that its #fragment names. */
+function scroll(
+  to: URL,
+  saved: [number, number] | undefined,
+  keep: boolean,
+): HTMLElement | null | undefined {
   owe(undefined)
   if (saved) {
     jump(...saved)
@@ -579,6 +614,7 @@ function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): vo
   const anchor = id ? document.getElementById(id) : null
   if (anchor) anchor.scrollIntoView({ behavior: 'instant' })
   else jump(0, 0)
+  return anchor
 }
 
 function saveScroll(): void {
@@ -765,6 +801,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       if (replace) history.replaceState(state, '', final)
       else history.pushState(state, '', final)
     }
+    noteFocus()
     at = entry().fyrqoIndex ?? at
     current = pageUrl()
     const run = (): void => {
@@ -789,14 +826,24 @@ async function go(href: string, options: GoOptions): Promise<void> {
       clearTimeout(late)
       if (signal.aborted) return
     } else run()
-    scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)
+    const place = scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)
     if (inPlace) {
       // The reading position and the focus (the field, the button) stay, unless the answer marks where to
       // look: the first field it calls invalid, or else an `autofocus` it did not have before.
       const auto = find('[autofocus]')
       placeFocus(find('[aria-invalid="true"]') ?? (auto === had ? null : auto), false)
-    } else if (!options.keepScroll)
-      placeFocus(find('[autofocus]') ?? find('main h1') ?? find('h1') ?? find('main'), true)
+    } else if (!options.keepScroll) {
+      // Tab goes on from there: from what had the focus when the page was left, or from the place the link names. The
+      // start of the page would take a visitor who reads further down back to its top.
+      placeFocus(
+        (options.pop && hadFocus()) ||
+          place ||
+          (options.pop && scrollY
+            ? null
+            : (find('[autofocus]') ?? find('main h1') ?? find('h1') ?? find('main'))),
+        true,
+      )
+    }
     announce()
     finish()
     // Where it ended: after a redirect that is not where it was asked to go.
