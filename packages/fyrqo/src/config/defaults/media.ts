@@ -53,10 +53,9 @@ export const IMAGE_LOADER = 'none'
 export const IMAGE_CACHE_MAX_AGE_DAYS = 30
 /** Largest source accepted, in pixels (decompression bombs, and memory on small machines). */
 export const IMAGE_MAX_PIXELS = 40_000_000
-/** Memory of an encoder worker, by measurement: its codecs, each pixel of the original, and each of the widest file. */
+/** Memory of an encoder worker, by measurement: its codecs, and what each pixel of the picture in it takes. */
 export const IMAGE_WORKER_BYTES = 100_000_000
 export const IMAGE_WORKER_PIXEL_BYTES = 45
-export const IMAGE_WORKER_OUTPUT_BYTES = 85
 
 // Progressive web app (`pwa` in the config)
 export const PWA_MANIFEST_PATH = '/manifest.webmanifest'

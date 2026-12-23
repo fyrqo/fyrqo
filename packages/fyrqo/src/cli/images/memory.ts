@@ -1,9 +1,5 @@
 import { freemem } from 'node:os'
-import {
-  IMAGE_WORKER_BYTES,
-  IMAGE_WORKER_OUTPUT_BYTES,
-  IMAGE_WORKER_PIXEL_BYTES,
-} from '#config/defaults/media'
+import { IMAGE_WORKER_BYTES, IMAGE_WORKER_PIXEL_BYTES } from '#config/defaults/media'
 import { hostCapacity } from '../resource-host.ts'
 
 /** The memory this process can still take: the machine's, or less in a container with a limit. */
@@ -15,7 +11,8 @@ export function freeMemory(root: string): number {
 
 /** What a worker takes for a picture with so many `pixels`, when the widest file made of it has `widest`. */
 export const memoryFor = (pixels: number, widest: number): number =>
-  IMAGE_WORKER_BYTES + pixels * IMAGE_WORKER_PIXEL_BYTES + widest * IMAGE_WORKER_OUTPUT_BYTES
+  // The encoders need twice as much for a pixel as the steps before them.
+  IMAGE_WORKER_BYTES + (pixels + 2 * widest) * IMAGE_WORKER_PIXEL_BYTES
 
 const gb = (bytes: number): string => `${(bytes / 1e9).toFixed(1)} GB`
 
