@@ -27,7 +27,7 @@ pub use ::edge_server::counter::Room;
 
 #[worker::event(scheduled)]
 async fn scheduled(event: worker::ScheduledEvent, env: worker::Env, ctx: worker::ScheduleContext) {
-    ::edge_server::nightly(event, env, ctx).await
+    ::fyrqo_worker::own_handler(env.clone(), ::edge_server::nightly(event, env, ctx)).await
 }
 
 mod __fyrqo_queue {
@@ -42,8 +42,8 @@ mod __fyrqo_queue {
         let name = ::worker::MessageBatch::<()>::from(batch.clone()).queue();
         let ctx = ::worker::Context::new(ctx);
         let done: ::worker::Result<()> = match name.as_str() {
-            "emails" => ::edge_server::jobs::emails(::worker::MessageBatch::from(batch), env, ctx).await,
-            "thumbs" => ::edge_server::jobs::thumbs(::worker::MessageBatch::from(batch), env, ctx).await,
+            "emails" => ::fyrqo_worker::own_handler(env.clone(), ::edge_server::jobs::emails(::worker::MessageBatch::from(batch), env, ctx)).await,
+            "thumbs" => ::fyrqo_worker::own_handler(env.clone(), ::edge_server::jobs::thumbs(::worker::MessageBatch::from(batch), env, ctx)).await,
             other => Err(::worker::Error::RustError(format!("no #[fyrqo::queue(\\"{other}\\")] consumer"))),
         };
         // A failed batch rejects, so the runtime retries it.

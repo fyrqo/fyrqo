@@ -1,0 +1,12 @@
+// The bindings of ../wrangler.jsonc, and what the Rust Worker's own handlers need (src/lib.rs).
+{
+  "name": "fyrqo-runtimes",
+  "vars": { "PLACE": "the Worker" },
+  "kv_namespaces": [{ "binding": "KV", "id": "local" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "e2e", "database_id": "local" }],
+  "triggers": { "crons": ["0 3 * * *"] },
+  "queues": {
+    "producers": [{ "queue": "mail", "binding": "MAIL" }],
+    "consumers": [{ "queue": "mail", "max_batch_timeout": 1 }]
+  }
+}

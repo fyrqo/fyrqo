@@ -275,11 +275,12 @@ pub fn unreported(
 fn deliver(monitor: &Monitor, report: &SecurityReport, platform: &Arc<dyn Platform>) {
     if let Some(hook) = &monitor.hook {
         let task = hook(Value::from_serde(report));
-        platform.wait_until(Box::pin(async move {
+        let task = Box::pin(async move {
             if let Err(e) = task.await {
                 eprintln!("[fyrqo] security.report failed: {e}");
             }
-        }));
+        });
+        crate::platform::background(platform, task);
     }
     if let Some(url) = &monitor.options.url {
         let init = Value::object([
@@ -378,9 +379,10 @@ pub fn watch(monitor: &Arc<Monitor>, path: &str, response: Response, platform: A
         Body::Stream(s) => {
             let done: Done = Box::new(move |bytes: Vec<u8>| {
                 let p = platform.clone();
-                platform.wait_until(Box::pin(async move {
+                let task = Box::pin(async move {
                     check(&m, &route, &path, Some(&crate::body::utf8(&bytes)), headers, &p);
-                }));
+                });
+                crate::platform::background(&platform, task);
             });
             Body::stream(Tee { inner: s, seen: Vec::new(), done: Some(done) })
         }
@@ -390,9 +392,10 @@ pub fn watch(monitor: &Arc<Monitor>, path: &str, response: Response, platform: A
                 _ => None,
             };
             let p = platform.clone();
-            platform.wait_until(Box::pin(async move {
+            let task = Box::pin(async move {
                 check(&m, &route, &path, text.as_deref(), headers, &p);
-            }));
+            });
+            crate::platform::background(&platform, task);
             other
         }
     };

@@ -20,6 +20,7 @@ use crate::js::Value;
 use crate::options::{AppOptions, ClientManifest};
 #[cfg(feature = "renderer")]
 use crate::options::{Css, RouteCss};
+use crate::platform::SharedRun;
 #[cfg(feature = "renderer")]
 use crate::render::IslandUse;
 use crate::response::{Buffered, html, json_status, redirect, text};
@@ -43,7 +44,7 @@ use std::sync::{Arc, Mutex};
 /// requests arrive. The request context shares it, so `revalidate_path` takes a page's render out: that render
 /// began before the change and is not stored, and the next request renders anew. A page is in it only while
 /// it renders, so it is as large as the renders running at once, never as the traffic so far.
-pub(crate) type Regenerating = Arc<Mutex<HashMap<String, (u64, Shared<BoxFuture<'static, Option<CacheEntry>>>)>>>;
+pub(crate) type Regenerating = Arc<Mutex<HashMap<String, (u64, SharedRun<Option<CacheEntry>>)>>>;
 
 macro_rules! shared_fn {
     ($(#[$m:meta])* $name:ident = $($sig:tt)*) => {
@@ -283,7 +284,7 @@ struct Inner {
     audit: Option<AuditFn>,
     /// `init` from `src/hooks.ts`, and its one run once started (every caller awaits the same one).
     init: Option<InitFn>,
-    started: std::sync::OnceLock<Shared<BoxFuture<'static, std::result::Result<(), String>>>>,
+    started: std::sync::OnceLock<SharedRun<std::result::Result<(), String>>>,
     #[cfg(feature = "renderer")]
     fallbacks: Vec<(PrefixMatcher, Fallback)>,
     #[cfg(feature = "renderer")]
@@ -336,7 +337,7 @@ struct Inner {
     plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
     /// `onStart` / `onStop` of the plugins and `src/hooks.ts`, and its one start (every caller awaits the same).
     life: Arc<crate::plugin::Lifecycle>,
-    life_started: std::sync::OnceLock<Shared<BoxFuture<'static, std::result::Result<(), String>>>>,
+    life_started: std::sync::OnceLock<SharedRun<std::result::Result<(), String>>>,
 }
 
 /// A Fyrqo app: a WinterTC-style fetch handler (`app.fetch(request, platform)`).
@@ -1390,7 +1391,6 @@ impl App {
         AppBuilder::default()
     }
 
-    /// Handles one request (the WinterTC `fetch`).
     /// Whether this deployment serves `path`: the build's route lists, narrowed by `FYRQO_ROUTES_INCLUDE` /
     /// `FYRQO_ROUTES_EXCLUDE` as `env` has them. Servers ask it before a prerendered page.
     pub fn served_with(&self, path: &str, env: &dyn Fn(&str) -> Option<String>) -> bool {
@@ -1409,13 +1409,12 @@ impl App {
         self.inner
             .started
             .get_or_init(move || {
-                let run = async move {
+                let run: BoxFuture<'static, _> = Box::pin(async move {
                     let Some(hook) = hook else { return Ok(()) };
                     let ran = hook(Value::object([("env".to_string(), env)])).await;
                     ran.and_then(unless_error).map(|_| ()).map_err(|e| e.to_string())
-                };
-                let boxed: BoxFuture<'static, std::result::Result<(), String>> = Box::pin(run);
-                boxed.shared()
+                });
+                crate::platform::outside(run).shared()
             })
             .clone()
     }
@@ -1444,9 +1443,8 @@ impl App {
         self.inner
             .life_started
             .get_or_init(move || {
-                let boxed: BoxFuture<'static, std::result::Result<(), String>> =
-                    Box::pin(async move { life.start(&app).await });
-                boxed.shared()
+                let run: BoxFuture<'static, _> = Box::pin(async move { life.start(&app).await });
+                crate::platform::outside(run).shared()
             })
             .clone()
     }
@@ -1456,7 +1454,19 @@ impl App {
         self.inner.life.stop(&self.running(env)).await;
     }
 
+    /// Handles one request (the WinterTC `fetch`). All of its code runs on `platform`: `platform::current()` is this
+    /// one in its handlers, in the work it leaves behind and in the body it streams.
     pub async fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> Response {
+        crate::platform::adopt(&platform);
+        let work = std::pin::pin!(self.answer(request, platform.clone()));
+        let response = crate::platform::scope(platform.clone(), work).await;
+        response.map(|body| match body {
+            Body::Stream(chunks) => Body::stream(crate::platform::scope(platform, chunks)),
+            whole => whole,
+        })
+    }
+
+    async fn answer(&self, request: Request, platform: Arc<dyn Platform>) -> Response {
         let unavailable = || {
             let mut r =
                 crate::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
@@ -1505,7 +1515,6 @@ impl App {
         let slash = slash_redirect(&mut url, crate::paths::slash_mode(inner.options.trailing_slash));
         let method = parts.method.clone();
         let req_headers = parts.headers.clone();
-        crate::platform::set_current(platform.clone());
         #[cfg(feature = "security-headers")]
         let host = platform.clone();
         let mut ctx = Ctx::new(parts, url, body, platform);
@@ -2954,11 +2963,12 @@ pub(crate) fn report_error(
     ]);
     // Called now (it sees the request as it was); what it awaits runs in the background.
     let task = hook(input);
-    ctx.platform.wait_until(Box::pin(async move {
+    let task = Box::pin(async move {
         if let Err(e) = task.await {
             eprintln!("[fyrqo] handleError failed: {e}");
         }
-    }));
+    });
+    crate::platform::background(&ctx.platform, task);
 }
 
 /// Whether a request gets the route's page rather than its endpoint: a GET or HEAD that asks for HTML.

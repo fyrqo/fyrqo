@@ -257,6 +257,8 @@ pub async fn visits(ctx: &fyrqo::Ctx, page: String) -> Result<u32, String> {
 
 `fyrqo_worker::bindings!()` includes `.fyrqo/rust/bindings.rs` (one method per binding, typed by kind; your crate is never edited), and needs `fyrqo-worker` as a `wasm32` dependency of the crate. `ctx.platform.cloudflare()` is `None` everywhere else, including the TS runtime's addon and Wasm builds, where `ctx` has no host bindings.
 
+On the Rust runtime `ctx.platform` also tells what the host knows of the visitor: `client_address()`, `country()`, `tls_peer()`, `request_id()` and `trace_id()`. They are those of the request the function was called for (in a channel's handlers, the one that opened the connection), also after an `.await` and in work you hand to `ctx.platform.wait_until`. All five are `None` where there is no visitor: in a job, in `init` and `onStart`, in your own cron and queue handlers on Cloudflare, in a copy cached for everyone (`revalidate`), in the Durable Object of a channel on Cloudflare, and in a task or thread you start yourself (`tokio::spawn`). The host's environment and bindings are there all the same. On Cloudflare, `init`, `onStart` and these handlers can also leave work to `ctx.platform.wait_until`: it finishes after they return. Read what your own task needs of the visitor before you start it.
+
 `fyrqo add crate:argon2` adds a crate (creating `server/` if needed). For an npm package on the server of a portable app, `fyrqo add` suggests a Rust equivalent, and `runtime({ ts, rust })` pairs the two per function.
 
 ## Exact types with `#[derive(fyrqo::Data)]`

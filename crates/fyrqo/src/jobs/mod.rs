@@ -375,12 +375,15 @@ impl Jobs {
             match self.mode.load(Ordering::Acquire) {
                 RUNNER => self.wake(),
                 BACKGROUND if self.driver != "cloudflare-queues" => {
-                    // Where no runner lives (a Worker), what is due runs in the background of the request.
+                    // Where no runner lives (a Worker), what is due runs in the background of the request, whoever
+                    // sent it: on its host, without its visitor.
                     let jobs = self.clone();
-                    let p = platform.clone();
-                    platform.wait_until(Box::pin(async move {
+                    let host = crate::platform::unvisited(platform);
+                    let p = host.clone();
+                    let task = Box::pin(async move {
                         jobs.drain(&p).await;
-                    }));
+                    });
+                    crate::platform::background(&host, task);
                 }
                 _ => {}
             }
@@ -427,8 +430,15 @@ impl Jobs {
         now + self.specs.get(name).map_or(0, |s| s.timeout) as f64 + d::JOBS_LEASE_MARGIN as f64
     }
 
-    /// Runs one claimed job and records what happened (done, retry, dead letter).
+    /// Runs one claimed job and records what happened (done, retry, dead letter). A job is no visitor's: it runs on
+    /// `platform` without one, also when a request's is handed in.
     pub async fn run(self: &Arc<Self>, job: JobRecord, platform: &Arc<dyn Platform>) -> RunResult {
+        let host = crate::platform::unvisited(platform);
+        let work = std::pin::pin!(self.run_on(job, &host));
+        crate::platform::scope(host.clone(), work).await
+    }
+
+    async fn run_on(self: &Arc<Self>, job: JobRecord, platform: &Arc<dyn Platform>) -> RunResult {
         let started = platform.now_ms();
         let (failure, ctx) = if self.specs.get(&job.name).is_some_and(|spec| job.attempts > u64::from(spec.attempts)) {
             (Some("Attempt limit exhausted after an expired lease".to_owned()), None)
@@ -529,13 +539,14 @@ impl Jobs {
             eprintln!("[fyrqo] handleError panicked");
             return;
         };
-        ctx.platform.wait_until(Box::pin(async move {
+        let task = Box::pin(async move {
             match AssertUnwindSafe(task).catch_unwind().await {
                 Ok(Ok(_)) => {}
                 Ok(Err(e)) => eprintln!("[fyrqo] handleError failed: {e}"),
                 Err(_) => eprintln!("[fyrqo] handleError panicked"),
             }
-        }));
+        });
+        crate::platform::background(&ctx.platform, task);
     }
 
     /// One event of a job: a readable line in dev; one JSON line per finished run otherwise (queued is quiet).

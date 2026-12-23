@@ -7,8 +7,8 @@
  *   bun run e2e:runtimes            # all
  *   bun run e2e:runtimes deno node  # some
  */
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import type { Subprocess } from 'bun'
 import { build } from '../../packages/fyrqo/src/cli/build.ts'
 import { loadConfig } from '../../packages/fyrqo/src/cli/config.ts'
@@ -29,9 +29,24 @@ const WORKERS_DATA = {
 } as const
 const workersData = <T extends { app: object }>(config: T, name: string): T =>
   name === 'cloudflare' ? { ...config, app: { ...config.app, data: WORKERS_DATA } } : config
-/** Adapter options per target: Cloudflare reads this folder's wrangler.jsonc. */
-const adapterOptions = (name: string): Record<string, unknown> | undefined =>
-  name === 'cloudflare' ? { config: join(here, 'wrangler.jsonc') } : undefined
+/** The Rust Worker's own crate and wrangler.jsonc: what `checkVisitors` calls. */
+const workerCrate = join(here, 'worker')
+
+/** A copy of that crate, as deep in the repository, whose workspace has the example's crate too: the app's crates. */
+function workerCrates(): string {
+  const dir = join(tools, 'worker')
+  cpSync(workerCrate, dir, { recursive: true })
+  const manifest = readFileSync(join(workerCrate, 'Cargo.toml'), 'utf8')
+  const member = relative(dir, join(example, 'server'))
+  writeFileSync(join(dir, 'Cargo.toml'), `${manifest}members = [${JSON.stringify(member)}]\n`)
+  return relative(example, dir)
+}
+
+/** Adapter options per target: Cloudflare reads this folder's wrangler.jsonc, or another. */
+const adapterOptions = (
+  name: string,
+  config = join(here, 'wrangler.jsonc'),
+): Record<string, unknown> | undefined => (name === 'cloudflare' ? { config } : undefined)
 
 /** `wrangler dev` for a build: its generated config, under Node when installed (else Bun). */
 function wranglerDev(out: string, port: number): string[] {
@@ -73,9 +88,10 @@ async function buildRustWith(name: string): Promise<string> {
   const factory = Object.values(mod).find(
     (v) => typeof v === 'function' && /Adapter$/.test((v as { name: string }).name),
   ) as (options?: Record<string, unknown>) => { build: (ctx: unknown) => Promise<void> }
-  const adapter = factory(adapterOptions(name))
+  const adapter = factory(adapterOptions(name, join(workerCrate, 'wrangler.jsonc')))
   const outDir = join(example, '.fyrqo', `runtime-rust-${name}`)
   const loaded = await loadConfig(example, 'production', { runtime: 'rust' })
+  if (name === 'cloudflare') loaded.backend.crate = workerCrates()
   const config = workersData({ ...loaded, adapter: adapter as never, outDir }, name)
   const result = await build(config)
   const log = (m: string): void => console.log(`  ${m}`)
@@ -134,6 +150,8 @@ type Target = {
   channels?: true
   /** examples/cloudflare: the binding checks instead of the basic smoke test. */
   bindings?: true
+  /** The crate in `worker/`: whom the platform names on the Rust Worker. */
+  visitors?: true
 }
 
 /**
@@ -317,6 +335,44 @@ async function checkChannels(origin: string): Promise<boolean> {
   return ok
 }
 
+/** Runs the Worker's cron, as Wrangler does locally. */
+const CRON = `/cdn-cgi/handler/scheduled?cron=${encodeURIComponent('0 3 * * *')}`
+
+/**
+ * Whom `ctx` names in a Rust function on the Worker (`worker/src/lib.rs`): its own visitor in requests that overlap and
+ * in the work they leave behind, and nobody in the Worker's cron and queue handlers and in a task the app spawns, also
+ * after a request that panicked. Each has the Worker's variables, and what it hands to `wait_until` finishes.
+ */
+async function checkVisitors(origin: string): Promise<boolean> {
+  const get = (path: string, visitor = '10.0.0.9') =>
+    fetch(`${origin}/worker/${path}`, { headers: { 'cf-connecting-ip': visitor } })
+  // The cron was this isolate's first event, before the app was built.
+  const want = ['cron: nobody', 'cron, later: nobody']
+  const visit = async (visitor: string): Promise<boolean> => {
+    want.push(`request of ${visitor}: ${visitor}`, `request of ${visitor}, later: ${visitor}`)
+    want.push(`task of ${visitor}: nobody`, `task of ${visitor}, later: nobody`)
+    return (await (await get('visit', visitor)).json()) === `${visitor} in the Worker`
+  }
+  const read = async () => ((await (await get('notes')).json()) as string[]).sort()
+  const noted = async (): Promise<boolean> => {
+    await until(read, (notes) => notes.length >= want.length)
+    const notes = await read()
+    const all = want.map((line) => `${line} in the Worker`).sort()
+    if (Bun.deepEquals(notes, all)) return true
+    console.log({ missing: all.filter((n) => !notes.includes(n)), notes })
+    return false
+  }
+  const answers = await Promise.all(['10.0.0.1', '10.0.0.2', '10.0.0.3'].map(visit))
+  await get('send')
+  want.push('queue: nobody', 'queue, later: nobody')
+  const own = !answers.includes(false) && (await noted())
+  console.log(`${own ? '✓' : '✗'} the platform of a Rust function: its own request's, or nobody's`)
+  const panicked = (await get('panic', '10.0.0.66')).status === 500
+  const after = panicked && (await visit('10.0.0.4')) && (await noted())
+  console.log(`${after ? '✓' : '✗'} the same after a request that panicked`)
+  return own && after
+}
+
 const targets: Record<string, Target> = {
   node: {
     port: 5101,
@@ -466,6 +522,7 @@ const targets: Record<string, Target> = {
     port: 5108,
     data: true,
     channels: true,
+    visitors: true,
     start: async () => {
       ensureTools()
       const out = await buildRustWith('cloudflare')
@@ -489,7 +546,7 @@ for (const name of wanted) {
   try {
     proc = await target.start()
     const origin = `http://localhost:${target.port}`
-    await waitFor(origin, proc)
+    await waitFor(target.visitors ? origin + CRON : origin, proc)
     if (target.bindings) {
       homes.set(name, await (await fetch(origin, { headers: { accept: 'text/html' } })).text())
       if (!(await checkBindings(origin)) || (target.channels && !(await checkChannels(origin))))
@@ -503,7 +560,8 @@ for (const name of wanted) {
     if (
       smoke.exitCode !== 0 ||
       (target.data && !(await checkData(origin))) ||
-      (target.channels && !(await checkChannels(origin)))
+      (target.channels && !(await checkChannels(origin))) ||
+      (target.visitors && !(await checkVisitors(origin)))
     )
       failed.push(name)
   } catch (e) {

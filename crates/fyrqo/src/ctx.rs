@@ -398,11 +398,12 @@ impl Ctx {
         match &self.audit_sink {
             Some(sink) => {
                 let task = sink(entry);
-                self.platform.wait_until(Box::pin(async move {
+                let task = Box::pin(async move {
                     if let Err(e) = task.await {
                         eprintln!("[fyrqo] audit failed: {e}");
                     }
-                }));
+                });
+                crate::platform::background(&self.platform, task);
             }
             None => println!("{}", Value::object([("audit", entry)]).to_json().unwrap_or_default()),
         }
@@ -429,7 +430,7 @@ impl Ctx {
         if DEFERRED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= self.defer_max {
             run.await;
         } else {
-            self.platform.wait_until(Box::pin(run));
+            crate::platform::background(&self.platform, Box::pin(run));
         }
     }
 
@@ -650,10 +651,11 @@ impl Ctx {
         self.host_bindings(name)?.queue(name)
     }
 
-    /// A context with no request, on the current platform (or a [`TestPlatform`] when there is
-    /// none): what a `#[fyrqo::export]` function's `ctx: &Ctx` parameter receives, so it can
-    /// reach `ctx.platform` and its bindings.
+    /// A context with no request, on the platform of the request that runs now ([`current`], or a
+    /// [`TestPlatform`] when there is none): what a `#[fyrqo::export]` function's `ctx: &Ctx`
+    /// parameter receives, so it can reach `ctx.platform` and its bindings.
     ///
+    /// [`current`]: crate::platform::current
     /// [`TestPlatform`]: crate::TestPlatform
     pub fn detached() -> Ctx {
         let platform = crate::platform::current().unwrap_or_else(|| Arc::new(crate::TestPlatform::default()));

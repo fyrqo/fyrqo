@@ -50,9 +50,10 @@ pub struct File {
     pub bytes: bytes::Bytes,
 }
 
-/// A shared, awaitable value: `defer(async { ... })` in a loader.
+/// A shared, awaitable value: `defer(async { ... })` in a loader. Its work is that of the request that made it,
+/// whichever one waits for it.
 #[derive(Clone)]
-pub struct Promise(pub futures_util::future::Shared<crate::BoxFuture<'static, Result<Value, String>>>);
+pub struct Promise(pub crate::platform::SharedRun<Result<Value, String>>);
 
 impl std::fmt::Debug for Promise {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -67,7 +68,7 @@ impl Promise {
     {
         use futures_util::FutureExt;
         let boxed: crate::BoxFuture<'static, Result<Value, String>> = Box::pin(future);
-        Promise(boxed.shared())
+        Promise(crate::platform::inherit(boxed).shared())
     }
     /// The settled value, if it has settled.
     pub fn peek(&self) -> Option<Result<Value, String>> {
