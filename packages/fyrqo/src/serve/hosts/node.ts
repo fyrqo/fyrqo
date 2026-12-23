@@ -12,6 +12,7 @@ import {
 import { logError } from '#config/log'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import { endSocket } from '../end-socket.ts'
+import { watchBody } from '../failures.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, certificateNames } from '../listen.ts'
 import { keepLogging } from '../log.ts'
@@ -501,6 +502,7 @@ export async function serveNode(
   const server = serverWith(app, opts, {
     host: 'node',
     memory: nodeMemory,
+    watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
     cpu: role.cpu,
     cores: role.cores,

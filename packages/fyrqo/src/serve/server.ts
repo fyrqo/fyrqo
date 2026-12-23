@@ -90,6 +90,13 @@ export interface FyrqoServer {
    * `onStop` runs, and the telemetry that is left is sent.
    */
   stop(ms: number): Promise<void>
+  /**
+   * Tells the app of an error that reached the server in its place, and what it was (for the log). `false`: the app
+   * does not know which request it came from.
+   */
+  failed(error: unknown, where: 'stream' | 'background', what: string): boolean
+  /** Writes an error to the log, as this server writes it. */
+  log(error: unknown, what: string): void
 }
 
 /** What the host knows of a request's connection. */
@@ -122,6 +129,8 @@ export interface ServerInternals {
   capacity?: Capacity
   /** Where slow-request lines go (`profile.slow`): one JSON line on stderr by default. */
   slow?: (entry: SlowEntry) => void
+  /** How the host learns of an answer that breaks half-way. */
+  watchBody?: Platform['watchBody']
 }
 
 function stageOf(): Stage {
@@ -549,6 +558,7 @@ export function serverWith(
       trace,
       host,
       observe,
+      watchBody: internals.watchBody,
       ...log,
       ...(peer ? { tls: { peer } } : {}),
     }
@@ -601,6 +611,8 @@ export function serverWith(
       // After `onStop`: a collector that is away never takes the time the app needs.
       await exporter?.stop(Math.min(left(), telemetry?.stopTimeout ?? OTLP_STOP_TIMEOUT))
     },
+    failed: (error, where, what) => app.failed?.(error, where, what) ?? false,
+    log: (error, what) => logError(log, what, error),
     async idle() {
       await settled()
       if (channelsClosed) {

@@ -227,4 +227,9 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
   closeChannels?(): Promise<void>
   /** With several workers on one machine: the server gives the app its line to the others, before it listens. */
   workers?(line: WorkerLine): Promise<void>
+  /**
+   * Tells the app (`handleError`, the log) of an error that reached the server in its place. `false`: the runtime does
+   * not know which request it came from.
+   */
+  failed?(error: unknown, where: 'stream' | 'background', what: string): boolean
 }

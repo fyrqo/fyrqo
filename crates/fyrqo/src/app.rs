@@ -44,9 +44,9 @@ use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
 #[cfg(feature = "renderer")]
 use bytes::Bytes;
-use futures_util::FutureExt;
 #[cfg(feature = "renderer")]
 use futures_util::stream::{FuturesUnordered, StreamExt};
+use futures_util::{FutureExt, TryStreamExt};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use indexmap::IndexMap;
 use std::collections::HashMap;
@@ -2231,7 +2231,7 @@ impl Inner {
                     }
                     _ => self.call_endpoint(route, ctx, &method).await?,
                 };
-                return Ok(with_headers(r, &Self::out_headers(ctx)));
+                return Ok(with_headers(self.watched(r, ctx), &Self::out_headers(ctx)));
             }
             let allow: Vec<&str> =
                 ENDPOINT_METHODS.iter().copied().filter(|m| endpoint.handlers.contains_key(*m)).collect();
@@ -2300,6 +2300,18 @@ impl Inner {
             Error::Response(r) => Ok(Some(r)),
             e => Err(e),
         }
+    }
+
+    /// `response`, whose stream tells `handleError` when it breaks half-way: its status has gone out by then, and the
+    /// server closes the connection without a word to the app.
+    fn watched(self: &Arc<Self>, response: Response, ctx: &Arc<Ctx>) -> Response {
+        let (app, ctx, status) = (self.clone(), ctx.clone(), response.status().as_u16());
+        response.map(|body| match body {
+            Body::Stream(chunks) => Body::stream(chunks.inspect_err(move |e| {
+                app.report(&e.to_string(), &ctx, "stream", status, "an answer broke off half-way");
+            })),
+            whole => whole,
+        })
     }
 
     /// An endpoint's handler for `method`, after its `route()` input is validated; with its `cache` when the

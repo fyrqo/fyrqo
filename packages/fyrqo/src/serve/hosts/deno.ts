@@ -1,5 +1,6 @@
 import { SERVER_RESERVE } from '#config/defaults'
 import { hasMethods, isRecord } from '#config/guards'
+import { BROKEN_ANSWER } from '#config/log'
 import { withDeployArgs } from '../args.ts'
 import type { CpuClock } from '../capacity.ts'
 import { serveJobsOnly } from '../jobs.ts'
@@ -53,6 +54,8 @@ interface DenoLike {
       path?: string
       signal?: AbortSignal
       onListen?: () => void
+      /** Called for a handler that throws, and for the body of an answer that breaks half-way. */
+      onError?: (error: unknown) => Response
       reusePort?: boolean
       cert?: string
       key?: string
@@ -348,6 +351,11 @@ export async function serveDeno(
             : { port: address.port, hostname: address.host }),
           signal: abort.signal,
           onListen: () => {},
+          // The app's own errors are answers before they come here: this is a body, whose status has gone out.
+          onError: (e) => {
+            if (!server.failed(e, 'stream', BROKEN_ANSWER)) server.log(e, BROKEN_ANSWER)
+            return new Response('Internal Server Error', { status: 500 })
+          },
           ...(count > 1 && address.kind === 'tcp' ? { reusePort: true } : {}),
           // HTTPS: Deno picks HTTP/2 or HTTP/1.1 per connection; it reads the certificate at start.
           ...(secure && tls ? { cert: tls.cert, key: tls.key } : {}),

@@ -2,6 +2,7 @@ import cluster from 'node:cluster'
 import { existsSync } from 'node:fs'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
 import { type Deployed, withDeployArgs } from '../args.ts'
+import { watchBody } from '../failures.ts'
 import type { Files } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
@@ -304,6 +305,7 @@ export async function serveBun(
     files: bunFiles,
     host: 'bun',
     memory: bunMemory,
+    watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
     cpu: role.cpu,
     cores: role.cores,

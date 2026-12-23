@@ -1496,6 +1496,44 @@ fn unexpected_errors_reach_on_error_with_the_request_id() {
 }
 
 #[test]
+fn an_endpoints_stream_that_breaks_half_way_is_told_to_on_error_once() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let sink = seen.clone();
+    let rows = |fails: bool| {
+        let rows = futures_util::stream::iter(0..3);
+        Body::stream(futures_util::StreamExt::map(rows, move |row| match row {
+            1 if fails => Err("the database is gone".into()),
+            row => Ok(format!("row {row}\n").into()),
+        }))
+    };
+    let a = App::builder()
+        .api(Method::GET, "/export", move |_ctx| async move {
+            Ok(fyrqo::http::Response::builder().status(206).body(rows(true)).unwrap())
+        })
+        .api(Method::GET, "/whole", move |_ctx| async move { Ok(Response::new(rows(false))) })
+        .on_error(fyrqo::app::error_fn(move |v| {
+            sink.lock().unwrap().push(v);
+            async { Ok(Value::Undefined) }
+        }))
+        .build()
+        .unwrap();
+    assert_eq!(send(&a, req("GET", "/whole", &[], "")).2, "row 0\nrow 1\nrow 2\n");
+    let export = req("GET", "/export", &[("x-request-id", "r-9")], "");
+    let read = block_on(async { a.fetch(export, platform(&[])).await.into_body().bytes(None).await });
+    assert_eq!(read.unwrap_err().to_string(), "the database is gone");
+    let seen = seen.lock().unwrap();
+    let heard: Vec<String> = seen
+        .iter()
+        .map(|v| {
+            let of = |value: Value| value.to_js_string();
+            let (error, id) = (v.get("error").get("message"), v.get("ctx").get("requestId"));
+            [of(v.get("where")), of(v.get("status")), of(id), of(error)].join(" ")
+        })
+        .collect();
+    assert_eq!(heard, ["stream 206 r-9 the database is gone"]);
+}
+
+#[test]
 fn audit_events_carry_who_and_the_request_and_fyrqo_writes_its_own() {
     use fyrqo::app::{EndpointModule, handler_fn, load_fn};
     let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));

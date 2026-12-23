@@ -9,7 +9,7 @@ import {
 } from '#config/defaults'
 import { wantsNonce } from '#config/headers'
 import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
-import { logError } from '#config/log'
+import { BROKEN_ANSWER, logError } from '#config/log'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, createQueue, deferredKv } from '#data'
 import { closeChannels } from '#realtime/server'
@@ -25,7 +25,7 @@ import {
   withPluginValues,
 } from '#router'
 import { unlessError } from '#router/answers'
-import { bindCodecs, bindErrors, buffered } from '#router/codecs'
+import { bindCodecs, bindErrors, bodies, buffered } from '#router/codecs'
 import { folderParams } from '#router/match'
 import { verifyHookLists } from '#router/rules'
 import type * as Spec from '#spec'
@@ -49,7 +49,7 @@ import { appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
 import { fromThrown, renderPage } from './pages.ts'
-import { field, platformEnv, platformTls } from './platform.ts'
+import { field, platformEnv, platformTls, watchBody } from './platform.ts'
 import { rateLimitCode } from './rate-limit.ts'
 import {
   clientAddress,
@@ -95,7 +95,7 @@ import {
 } from './route-handler.ts'
 import { type Found, routeFinder } from './routing.ts'
 import { jsonInput, limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
-import { runInRequest } from './runtime.ts'
+import { requestScope, runInRequest } from './runtime.ts'
 import { securityCode } from './security.ts'
 import { type LoadedSession, noSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
@@ -266,6 +266,8 @@ export function createAppHandler(app: App): Handler {
     withCodecs,
     () => bindings,
   )
+  /** The requests by their scopes: an error that reaches the server in place of the app finds its own. */
+  const asked = new WeakMap<object, { ctx: HookContext; status: number }>()
   const hook = app.hooks?.handle
   async function handle(
     request: Request,
@@ -372,7 +374,13 @@ export function createAppHandler(app: App): Handler {
               }
             }
           : (): Promise<Response> => run(base)
-    return inRequest(url, platform, loaded, waitFor, answer, failed)
+    const at = { ctx: base, status: 200 }
+    const response = await inRequest(at, platform, loaded, waitFor, answer, failed)
+    at.status = response.status
+    // One that is whole already can't break, and a page tells of its own regions.
+    if (!bodies.has(response))
+      watchBody(platform, response, (e) => report(e, base, 'stream', at.status, BROKEN_ANSWER))
+    return response
   }
 
   /**
@@ -382,7 +390,7 @@ export function createAppHandler(app: App): Handler {
    * is an error's, with none of the headers of the first: they may say that somebody signed in.
    */
   async function inRequest(
-    url: URL,
+    at: { ctx: HookContext; status: number },
     platform: unknown,
     loaded: LoadedSession | undefined,
     waitFor: readonly Promise<unknown>[],
@@ -390,7 +398,7 @@ export function createAppHandler(app: App): Handler {
     failed: (e: unknown, sent: Headers) => Promise<Response>,
   ): Promise<Response> {
     const data = new Map<unknown, unknown>()
-    data.set(URL_KEY, url)
+    data.set(URL_KEY, at.ctx.url)
     data.set(STORES_KEY, new Map())
     data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(platform, task))
     const ends = loaded ? new Set<() => void>() : undefined
@@ -399,7 +407,9 @@ export function createAppHandler(app: App): Handler {
       data.set(SESSION_KEY, loaded)
       data.set(END_KEY, ends)
     }
-    const response = await runInRequest({ data }, answer)
+    const scope = { data }
+    asked.set(scope, at)
+    const response = await runInRequest(scope, answer)
     if (waitFor.length > 0) await Promise.allSettled(waitFor)
     if (!loaded || !ends) return response
     try {
@@ -409,7 +419,7 @@ export function createAppHandler(app: App): Handler {
       const cookie = committing instanceof Promise ? await committing : committing
       return cookie ? withCookie(response, cookie) : response
     } catch (e) {
-      return runInRequest({ data }, () => failed(e, new Headers()))
+      return runInRequest(scope, () => failed(e, new Headers()))
     }
   }
 
@@ -761,6 +771,12 @@ export function createAppHandler(app: App): Handler {
   if (channels) respond.closeChannels = () => closeChannels(channels)
   if (init) respond.init = (env) => init.run(env)
   if (app.workers) respond.workers = app.workers
+  respond.failed = (error, where, what) => {
+    const scope = requestScope()
+    const at = scope && asked.get(scope)
+    if (at) report(error, at.ctx, where, at.status, what)
+    return at !== undefined
+  }
   // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
   const life = app.lifecycle?.(respond, app, (env) => {
     // The app starts before the first request is handled: its stores may be bindings of this `env`.
