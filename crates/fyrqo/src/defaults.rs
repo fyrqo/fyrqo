@@ -288,6 +288,7 @@ pub const JOBS_QUEUE_BINDING: &str = "FYRQO_JOBS_QUEUE";
 pub const JOBS_QUEUE_PATIENCE: u64 = 100;
 pub const JOBS_QUEUE_TIMEOUT: u64 = 10_000;
 pub const JOBS_SCHEDULE_KEY: &str = "@schedule";
+pub const JOBS_SCHEDULE_TTL: u64 = 315_360_000_000;
 pub const JOBS_TABLE: &str = "fyrqo_jobs";
 pub const JOBS_ZONE_YEARS: u64 = 30;
 pub const JS_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs"];

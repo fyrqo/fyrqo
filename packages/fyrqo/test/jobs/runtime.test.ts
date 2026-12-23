@@ -4,6 +4,7 @@ import { describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { memoryKv, sqlite } from '#data'
 import {
   createJobs,
+  databaseQueue,
   drain,
   enqueueTick,
   type Job,
@@ -200,6 +201,58 @@ describe('schedules', () => {
     expect(
       await queue.claim('daily', 5, Date.parse('2026-03-03T00:00:00Z'), Infinity),
     ).toHaveLength(2)
+  })
+  test('a run that was due while no server was there is made up for, once', async () => {
+    const queue = databaseQueue(sqlite(':memory:'))
+    const now = spyOn(Date, 'now')
+    const said = spyOn(console, 'warn').mockImplementation(() => {})
+    let ran = 0
+    /** How many runs two servers make that start at `time`, with this queue and schedule. */
+    const started = async (
+      time: string,
+      driver = queue,
+      schedule = '0 2 * * *',
+      catchUp = true,
+    ) => {
+      now.mockReturnValue(Date.parse(time))
+      ran = 0
+      const nightly = job({ schedule, run: () => void ran++ })
+      const runners = [1, 2].map(() =>
+        startRunner(runtime({ nightly }, { options: { driver } }).rt, {
+          platform: {},
+          poll: 5,
+          catchUp,
+        }),
+      )
+      await Bun.sleep(30)
+      for (const runner of runners) await runner.stop(100)
+      return ran
+    }
+    try {
+      // The app is new: nobody has missed last night's run.
+      expect(await started('2026-03-01T01:00:00Z')).toBe(0)
+      expect(await started('2026-03-01T02:00:05Z')).toBe(1)
+      expect(said.mock.calls).toEqual([
+        ['[fyrqo] job nightly: no server ran it at 2026-03-01T02:00:00.000Z, so it runs now'],
+      ])
+      expect(await started('2026-03-01T02:00:30Z')).toBe(0)
+      // An outage of three days: the latest run, and only that.
+      expect(await started('2026-03-04T09:00:00Z')).toBe(1)
+      expect(await started('2026-03-04T23:00:00Z')).toBe(0)
+      // Another schedule is a new one, and a development server makes nothing up.
+      expect(await started('2026-03-06T09:00:00Z', queue, '0 8 * * 1')).toBe(0)
+      expect(await started('2026-03-12T09:00:00Z', queue, '0 8 * * 1', false)).toBe(0)
+      // The run of a week ago is still known, and the one of this week was missed.
+      expect(await started('2026-03-12T10:00:00Z', queue, '0 8 * * 1')).toBe(1)
+      expect(await started('2026-03-15T10:00:00Z', queue, '0 8 * * 1')).toBe(0)
+      // Nobody remembers what this process's memory does not have.
+      const memory = memoryQueue()
+      expect(await started('2026-03-01T01:00:00Z', memory)).toBe(0)
+      expect(await started('2026-03-01T02:00:05Z', memory)).toBe(0)
+    } finally {
+      now.mockRestore()
+      said.mockRestore()
+    }
   })
   test('a job slower than its schedule: one run waits or goes on at a time, unless the job wants them all', async () => {
     const at = (minute: number) => Date.parse('2026-03-01T02:00:01Z') + minute * 60_000

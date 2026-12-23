@@ -839,7 +839,8 @@ These can't be changed, and this is why.
 | `JOBS_SCHEDULE_KEY` | `"@schedule"` | Fyrqo's own `key`, beside those the app sends with: every instance and both runtimes must use the same one. |
 | `JOBS_TABLE` | `"fyrqo_jobs"` | The `database` driver's table: every instance and both runtimes must find the same one. An app that wants another layout writes its own `JobQueue`. |
 | `JOBS_LOCK_TABLE` | `"fyrqo_job_locks"` | The `database` driver's lock table, for the same reason as its jobs table. |
-| `JOBS_LOCK_TTL` | `86400000` | How long a schedule tick stays claimed: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow. |
+| `JOBS_LOCK_TTL` | `86400000` | How long a schedule tick stays claimed after the next one: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow. |
+| `JOBS_SCHEDULE_TTL` | `315360000000` | How long a schedule counts as known: longer than any pause of an app. It is one row for each schedule. |
 | `JOBS_KEY_PREFIX` | `"fyrqo:job-key:"` | The `ctx.kv` keys the `cloudflare-queues` driver keeps a job's `key` under: Fyrqo's own, apart from the app's. |
 | `JOBS_CRON_PATH` | `"/_fyrqo/jobs/cron"` | One of Fyrqo's own paths (`/_fyrqo/…`): the build writes it into the host's cron config, so it must not move under it. |
 | `JOBS_CRON_SECRET_ENV` | `"CRON_SECRET"` | The variable Vercel sends as the bearer token of its cron calls. |

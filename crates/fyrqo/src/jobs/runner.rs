@@ -60,7 +60,7 @@ enum Question {
 }
 
 enum Answer {
-    /// The schedule's ticks up to this time are queued, here or by another instance.
+    /// The schedule's ticks up to this time are done with: queued, here or by another instance, or left out.
     Queued(i64),
     Claimed(Vec<JobRecord>),
 }
@@ -175,6 +175,8 @@ struct Asking {
     jobs: Arc<Jobs>,
     platform: Arc<dyn Platform>,
     poll: f64,
+    /// When the runner started. A tick before that was missed.
+    started: i64,
     /// Each schedule's next tick.
     next: Vec<Option<i64>>,
     /// The runs of each job.
@@ -202,11 +204,17 @@ struct Asking {
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
 impl Asking {
     fn new(jobs: Arc<Jobs>, platform: Arc<dyn Platform>, poll: u64) -> Asking {
-        let started = platform.now_ms();
+        let now = platform.now_ms();
+        let started = now as i64;
         let mut mark = [0; 2];
         crate::random::fill(&mut mark);
+        // Where all instances share the queue's locks, a run that was due while none of them was there is made up for:
+        // the latest one of each schedule. Whoever starts `fyrqo dev` in the morning wants no nightly report.
+        let catch_up = jobs.queue.is_shared() && !jobs.dev;
+        let next = jobs.schedules.iter().map(|s| s.last(started).filter(|_| catch_up).or_else(|| s.next(started)));
         Asking {
-            next: jobs.schedules.iter().map(|s| s.next(started as i64)).collect(),
+            started,
+            next: next.collect(),
             jobs,
             platform,
             poll: poll as f64,
@@ -219,7 +227,7 @@ impl Asking {
             look_at: 0.0,
             failing: HashMap::new(),
             failing_since: None,
-            answered_at: started,
+            answered_at: now,
             mark: u16::from_le_bytes(mark),
         }
     }
@@ -283,11 +291,12 @@ impl Asking {
             Question::Schedule(i) => {
                 let at = now as i64;
                 let due = self.next[i].filter(|due| *due <= at)?;
-                let tick = jobs.schedules[i].latest(due, at);
-                let notes = TickNotes { mark: self.mark, again: self.failing.contains_key(&question) };
+                let missed = due <= self.started;
+                let notes = TickNotes { mark: self.mark, again: self.failing.contains_key(&question), missed };
+                let (tick, upto) = if missed { (due, self.started) } else { (jobs.schedules[i].latest(due, at), at) };
                 Some(Box::pin(async move {
                     jobs.enqueue_tick(&platform, &jobs.schedules[i], tick, now, notes).await?;
-                    Ok(Answer::Queued(at))
+                    Ok(Answer::Queued(upto))
                 }))
             }
             Question::Job(i) => {

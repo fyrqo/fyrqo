@@ -784,8 +784,13 @@ export const JOBS_SCHEDULE_KEY = '@schedule'
 /** The `database` driver's tables: the jobs (queued, running and dead letters) and the schedule locks. */
 export const JOBS_TABLE = 'fyrqo_jobs'
 export const JOBS_LOCK_TABLE = 'fyrqo_job_locks'
-/** Milliseconds a schedule's lock on one tick is kept, so a slow instance can't take the same tick later. */
+/**
+ * Milliseconds a schedule's lock on one tick is kept after the next tick: until then it says that this one was run, to
+ * a slow instance and to a server that starts.
+ */
 export const JOBS_LOCK_TTL = 86_400_000
+/** Milliseconds the queue remembers that it has seen a schedule (ten years): only one it knows can have missed a run. */
+export const JOBS_SCHEDULE_TTL = 315_360_000_000
 /** `jobs.binding`: the Workers binding of the Cloudflare Queues producer the `cloudflare-queues` driver sends to. */
 export const JOBS_QUEUE_BINDING = 'FYRQO_JOBS_QUEUE'
 /** `ctx.kv` keys that remember a `key`'s job on Cloudflare Queues (it has no lookup of its own). */

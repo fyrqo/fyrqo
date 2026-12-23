@@ -438,7 +438,10 @@ export const CLASSES: Record<string, DefaultClass> = {
     "The `database` driver's lock table, for the same reason as its jobs table.",
   ),
   JOBS_LOCK_TTL: fixed(
-    'How long a schedule tick stays claimed: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow.',
+    'How long a schedule tick stays claimed after the next one: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow.',
+  ),
+  JOBS_SCHEDULE_TTL: fixed(
+    'How long a schedule counts as known: longer than any pause of an app. It is one row for each schedule.',
   ),
   JOBS_KEY_PREFIX: fixed(
     "The `ctx.kv` keys the `cloudflare-queues` driver keeps a job's `key` under: Fyrqo's own, apart from the app's.",

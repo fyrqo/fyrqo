@@ -146,6 +146,16 @@ impl Schedule {
         }
     }
 
+    /// The latest tick up to `at`, if there was one in the last year.
+    fn last(&self, at: i64) -> Option<i64> {
+        const HOUR: i64 = 3_600_000;
+        // Near ones first: a schedule for each minute has half a million in a year.
+        [1, 24, 32 * 24, 366 * 24].into_iter().find_map(|hours| {
+            let due = self.next(at - hours * HOUR).filter(|due| *due <= at)?;
+            Some(self.latest(due, at))
+        })
+    }
+
     /// The latest tick from `due` on that is not past `at`: ticks missed while the process was away run once.
     fn latest(&self, due: i64, at: i64) -> i64 {
         let mut last = due;
@@ -163,6 +173,8 @@ struct TickNotes {
     mark: u16,
     /// The queue has failed at this schedule. A lock may be left of it, taken for a job that is not there.
     again: bool,
+    /// It was due before the runner started.
+    missed: bool,
 }
 
 /// The stores a job's context gets.
@@ -664,13 +676,24 @@ impl Jobs {
     ) -> Result<bool> {
         let name = &schedule.name;
         let overlap = self.specs.get(name).and_then(|spec| spec.overlap).unwrap_or(d::JOB_OVERLAP);
-        let until = tick as f64 + d::JOBS_LOCK_TTL as f64 + f64::from(notes.mark);
+        let next = schedule.next(tick).unwrap_or(tick);
+        let until = next as f64 + d::JOBS_LOCK_TTL as f64 + f64::from(notes.mark);
         let key = format!("{name}@{tick}");
         if notes.again {
             in_time(platform, self.queue.unlock(&key, until)).await?;
         }
         if !self.lock(platform, &key, now, until).await? {
             return Ok(false);
+        }
+        if notes.missed {
+            // The first one to look for a schedule gets this lock: it is new, or has changed, and has missed nothing.
+            let spec = self.specs.get(name);
+            let expression = spec.and_then(|spec| spec.schedule.as_deref()).unwrap_or_default();
+            let zone = spec.and_then(|spec| spec.timezone.as_deref()).unwrap_or("UTC");
+            let seen = format!("{name}@{expression} {zone}");
+            if self.lock(platform, &seen, now, now + d::JOBS_SCHEDULE_TTL as f64).await? {
+                return Ok(false);
+            }
         }
         let job = JobRecord {
             id: crate::app::uuid(),
@@ -691,6 +714,10 @@ impl Jobs {
         if id != job.id {
             self.log("skipped", &JobRecord { id, ..job }, None, None);
             return Ok(false);
+        }
+        if notes.missed {
+            let time = crate::js::iso_string(tick as f64);
+            eprintln!("[fyrqo] job {name}: no server ran it at {time}, so it runs now");
         }
         self.log("queued", &job, None, None);
         Ok(true)

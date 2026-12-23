@@ -112,7 +112,8 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
     client: (platform, requestId) => runtime.client(platform, requestId),
     start(platform) {
       o.bind(platform)
-      return startRunner(runtime, { platform, poll: o.options?.poll })
+      // Whoever starts `fyrqo dev` in the morning wants no nightly report.
+      return startRunner(runtime, { platform, poll: o.options?.poll, catchUp: !o.dev })
     },
     scheduled,
     async consume(batch, platform) {

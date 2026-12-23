@@ -523,6 +523,54 @@ async fn whichever_statement_is_lost_each_job_starts_one_time_and_ends_well() {
     }
 }
 
+/// A run that was due while no server was there is made up for, once: the same cases as in
+/// `packages/fyrqo/test/jobs/runtime.test.ts`.
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_was_due_while_no_server_was_there_is_made_up_for_once() {
+    let db: Arc<dyn fyrqo::data::Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
+    // How many runs two servers make that start at `time`, with this schedule.
+    let started = async |time: u64, driver: &str, schedule: &str, dev: bool| {
+        let runs = Arc::new(AtomicU64::new(0));
+        let mut tasks = Vec::new();
+        for _ in 0..2 {
+            let count = runs.clone();
+            let run = jobs::job_fn(move |_, _| {
+                count.fetch_add(1, Ordering::SeqCst);
+                async { Ok(Value::Undefined) }
+            });
+            let mut manifest = manifest();
+            manifest.jobs["work"].schedule = Some(schedule.into());
+            let options = serde_json::from_value(serde_json::json!({ "driver": driver })).unwrap();
+            let stores = jobs::Stores { db: Some(db.clone()), ..jobs::Stores::default() };
+            let jobs = Jobs::new(manifest, HashMap::from([("work".into(), run)]), Some(&options), stores, None);
+            let clock = Arc::new(Still(AtomicU64::new(time)));
+            let (runner, look) = jobs::runner(Arc::new(jobs.with_reporting(None, dev)), clock, 5);
+            tasks.push((runner, tokio::spawn(look)));
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        for (runner, task) in tasks {
+            runner.stop(100);
+            soon("the runner's end", task).await.unwrap();
+        }
+        runs.load(Ordering::SeqCst)
+    };
+    // Midnight on 1 March 2026, a Sunday.
+    let at = |day: u64, hour: u64, second: u64| 1_772_323_200_000 + ((day * 24 + hour) * 3600 + second) * 1000;
+    let (nightly, weekly) = ("0 2 * * *", "0 8 * * 1");
+    assert_eq!(started(at(0, 1, 0), "database", nightly, false).await, 0, "the app is new");
+    assert_eq!(started(at(0, 2, 5), "database", nightly, false).await, 1, "a restart at two");
+    assert_eq!(started(at(0, 2, 30), "database", nightly, false).await, 0);
+    assert_eq!(started(at(3, 9, 0), "database", nightly, false).await, 1, "an outage of three days");
+    assert_eq!(started(at(3, 23, 0), "database", nightly, false).await, 0);
+    assert_eq!(started(at(5, 9, 0), "database", weekly, false).await, 0, "another schedule is a new one");
+    assert_eq!(started(at(11, 9, 0), "database", weekly, true).await, 0, "a development server");
+    assert_eq!(started(at(11, 10, 0), "database", weekly, false).await, 1);
+    assert_eq!(started(at(14, 10, 0), "database", weekly, false).await, 0, "the run of this week is known");
+    assert_eq!(started(at(0, 1, 0), "memory", nightly, false).await, 0);
+    assert_eq!(started(at(0, 2, 5), "memory", nightly, false).await, 0, "nobody remembers");
+}
+
 /// The tick's lock is taken and nobody knows, or the job is not stored and the lock stays: it runs all the same, once.
 #[cfg(feature = "sqlite")]
 #[tokio::test(flavor = "multi_thread")]

@@ -9,6 +9,7 @@ import {
   JOBS_POLL,
   JOBS_QUEUE_PATIENCE,
   JOBS_SCHEDULE_KEY,
+  JOBS_SCHEDULE_TTL,
 } from '#config/defaults'
 import type { JobRecord, JobSpec } from '#spec'
 import { type Cron, nextRun, type OffsetAt, parseCron, utc } from './cron.ts'
@@ -43,6 +44,8 @@ interface TickNotes {
   mark: number
   /** The queue has failed at this schedule. A lock may be left of it, taken for a job that is not there. */
   again: boolean
+  /** It was due before the runner started. */
+  missed: boolean
 }
 
 /**
@@ -52,15 +55,22 @@ interface TickNotes {
  */
 export async function enqueueTick(
   rt: JobsRuntime,
-  { name }: Schedule,
+  s: Schedule,
   tick: number,
   now: number,
-  { mark, again }: TickNotes = { mark: 0, again: false },
+  { mark, again, missed }: TickNotes = { mark: 0, again: false, missed: false },
 ): Promise<boolean> {
+  const { name } = s
   const key = `${name}@${tick}`
-  const until = tick + JOBS_LOCK_TTL + mark
+  const until = (nextRun(s.cron, tick, s.offsetAt) ?? tick) + JOBS_LOCK_TTL + mark
   if (again) await rt.queue.unlock?.(key, until)
   if (!(await rt.queue.lock(key, now, until))) return false
+  if (missed) {
+    // The first one to look for a schedule gets this lock: it is new, or has changed, and has missed nothing.
+    const { schedule = '', timezone = 'UTC' } = rt.specs[name] ?? {}
+    const seen = `${name}@${schedule} ${timezone}`
+    if (await rt.queue.lock(seen, now, now + JOBS_SCHEDULE_TTL)) return false
+  }
   const job: JobRecord = { id: crypto.randomUUID(), name, attempts: 0, runAt: tick, createdAt: now }
   // On Cloudflare Queues a key lasts a day when its message is lost, and that would be a day without a run.
   if (!rt.specs[name]?.overlap && rt.driver !== 'cloudflare-queues') job.key = JOBS_SCHEDULE_KEY
@@ -75,6 +85,10 @@ export async function enqueueTick(
     rt.log({ event: 'skipped', name, id, attempt: 0 })
     return false
   }
+  if (missed)
+    console.warn(
+      `[fyrqo] job ${name}: no server ran it at ${new Date(tick).toISOString()}, so it runs now`,
+    )
   rt.log({ event: 'queued', name, id, attempt: 0, runAt: tick })
   return true
 }
@@ -88,6 +102,7 @@ export function throwFailures(failures: readonly unknown[]): void {
 }
 
 const MINUTE = 60_000
+const DAY = 1440 * MINUTE
 
 /**
  * A host's cron fired at `time`: queues the schedules that are due. Returns how many. Where all instances share the
@@ -232,17 +247,34 @@ function latestDue(s: Schedule, due: number, now: number): number {
   return last
 }
 
-/** Starts polling the queue and running the schedules. */
+/** The latest tick of `s` up to `now`, if there was one in the last year. */
+function lastTick(s: Schedule, now: number): number | undefined {
+  // Near ones first: a schedule for each minute has half a million in a year.
+  for (const days of [1 / 24, 1, 32, 366]) {
+    const due = nextRun(s.cron, now - days * DAY, s.offsetAt)
+    if (due !== undefined && due <= now) return latestDue(s, due, now)
+  }
+  return undefined
+}
+
+/**
+ * Starts polling the queue and running the schedules. Where all instances share the queue's locks, a run that was due
+ * while none of them was there is made up for, unless `catchUp` is false: the latest one of each schedule.
+ */
 export function startRunner(
   rt: JobsRuntime,
-  options: { platform: unknown; poll?: number | undefined },
+  options: { platform: unknown; poll?: number | undefined; catchUp?: boolean },
 ): Runner {
   const poll = options.poll ?? JOBS_POLL
   const scheduled = schedules(rt)
   const started = Date.now()
   const mark = Math.floor(Math.random() * MINUTE)
+  const catchUp = options.catchUp !== false && isShared(rt.queue)
   const next = new Map<string, number | undefined>(
-    scheduled.map((s) => [s.name, nextRun(s.cron, started, s.offsetAt)]),
+    scheduled.map((s) => [
+      s.name,
+      (catchUp ? lastTick(s, started) : undefined) ?? nextRun(s.cron, started, s.offsetAt),
+    ]),
   )
   /** Each run, also two of one job: a queue may give a job twice. */
   const running = new Set<{ job: JobRecord; done: Promise<unknown> }>()
@@ -320,9 +352,10 @@ export function startRunner(
     const now = Date.now()
     const due = next.get(s.name)
     if (due === undefined) return
-    const again = failing.has(tickOf(s))
-    await enqueueTick(rt, s, latestDue(s, due, now), now, { mark, again })
-    next.set(s.name, nextRun(s.cron, now, s.offsetAt))
+    const missed = due <= started
+    const notes = { mark, again: failing.has(tickOf(s)), missed }
+    await enqueueTick(rt, s, missed ? due : latestDue(s, due, now), now, notes)
+    next.set(s.name, nextRun(s.cron, missed ? started : now, s.offsetAt))
   }
 
   const free = (name: string, spec: JobSpec): number => spec.concurrency - (busy.get(name) ?? 0)
