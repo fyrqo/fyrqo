@@ -173,6 +173,13 @@ describe('jobs of the same name in one queue', () => {
     ],
     ['one file is one job', 'web: {}, admin: {}', database, [undefined, undefined], ['', '']],
     [
+      'one database, its path written in two ways',
+      `web: {}, own: { entry: 'own/server.ts', data: { db: { driver: 'sqlite', path: './app.db' } } }`,
+      database,
+      ['web/nightly', 'own/nightly'],
+      ['own/nightly', 'web/nightly'],
+    ],
+    [
       'two databases',
       `web: {}, own: { entry: 'own/server.ts', data: { db: { driver: 'sqlite', path: 'own.db' } } }`,
       database,

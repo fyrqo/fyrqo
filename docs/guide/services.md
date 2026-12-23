@@ -66,7 +66,8 @@ export default defineConfig({
 })
 ```
 
-`fyrqo build`, `fyrqo dev` and `fyrqo start` say which app it is. With one [queue](/docs/jobs#drivers) for all
+`fyrqo build`, `fyrqo dev` and `fyrqo start` say which app it is. The build decides it, so also choose another app
+when you start the first one with `--jobs off`. With one [queue](/docs/jobs#drivers) for all
 apps (`jobs.driver: 'database'` and the same `data.db`), each of them takes jobs from it, and a run of a
 schedule still happens once. For jobs of its own, give an app a folder with
 [`jobs.dir`](#a-services-options).

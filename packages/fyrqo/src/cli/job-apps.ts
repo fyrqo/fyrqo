@@ -4,7 +4,7 @@
  * apps with one queue would take each other's jobs where two have one of the same name.
  */
 import { readFileSync } from 'node:fs'
-import { relative } from 'node:path'
+import { relative, resolve } from 'node:path'
 import { JOBS_DRIVER } from '#config/defaults'
 import { realPath } from '#config/fs'
 import { isRecord } from '#config/guards'
@@ -60,7 +60,7 @@ const keepsTime = ({ adapter }: ResolvedConfig): boolean =>
   adapter?.name !== 'fyrqo/adapters/static' && !(isRecord(adapter) && adapter.target === 'pages')
 
 /** What an app's queue is known by to other apps: its database, or the queue of its own. `undefined`: only it sees it. */
-function sharedQueue({ app, hooksFile, rustDrivers }: ResolvedConfig): string | undefined {
+function sharedQueue({ root, app, hooksFile, rustDrivers }: ResolvedConfig): string | undefined {
   const own = ownDrivers(hooksFile)
   if (own('queue')) return `the queue in ${hooksFile}`
   if ((app.jobs?.driver ?? JOBS_DRIVER) === 'memory') return undefined
@@ -68,7 +68,9 @@ function sharedQueue({ app, hooksFile, rustDrivers }: ResolvedConfig): string | 
   const native = rustDrivers?.find((driver) => driver.store === 'db')
   if (native) return native.maker
   const db = app.data?.db
-  return db && !local(db) ? JSON.stringify([db.driver, db.path, db.binding]) : undefined
+  if (!db || local(db)) return undefined
+  // One file, however an app writes its path (`app.db`, `./app.db`).
+  return JSON.stringify([db.driver, db.path && resolve(root, db.path), db.binding])
 }
 
 /**
