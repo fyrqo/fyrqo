@@ -153,6 +153,8 @@ export const cache = 'public, max-age=0, s-maxage=60, stale-while-revalidate=864
 
 `fyrqo build` and [`fyrqo routes`](/docs/routing#route-rules) name these routes, what comes before their answer, and the line to write.
 
+A `cache` counts wherever it is written, so `rules: { '/**': { cache: 'public, max-age=60' } }` in the config makes guarded pages public too. The build warns when such a `cache` comes from outside the guard: from the config, or from a layout further out. Write `export const cache = 'private, no-cache'` beside the guard.
+
 The `before` of a single method (`route({ before })`) is not counted: it is part of the handler. It runs when the copy is rendered, without the visitor, and not for an answer from the cache. Put a check of the visitor in the endpoint's `guard`.
 
 > [!WARNING]

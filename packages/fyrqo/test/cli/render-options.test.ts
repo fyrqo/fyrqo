@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import {
   checkRenderOptions,
+  outerCacheNotes,
   serverCachedNotes,
   storeObjectNote,
 } from '../../src/cli/render-options.ts'
@@ -98,4 +99,47 @@ test('the build names the routes only the server caches, and what to write when 
   // A path rule of the config may say it for them all.
   const paths = pathRules({ '/**': { cache: 'public, max-age=5' } })
   expect(serverCachedNotes(routes, { before }, paths)).toEqual([])
+})
+
+test('the build warns when a cache in front of the app would give guarded answers to everybody', () => {
+  const view = { default: () => null as never }
+  const GET = () => new Response()
+  const guard = () => true
+  const cache = 'public, max-age=60'
+  const admin = { ...view, guard }
+  const routes = [
+    route('/open', { page: view }),
+    route('/own', { page: { ...view, guard } }),
+    route('/data', { endpoint: { GET, guard } }),
+    route('/under', {
+      page: view,
+      layouts: [view, admin],
+      layoutIds: ['+layout', 'admin/+layout'],
+    }),
+    // Said beside the guard or below it: for these routes.
+    route('/meant', { page: { ...view, guard, cache } }),
+    route('/below', { page: { ...view, cache }, layouts: [admin] }),
+    route('/private', {
+      page: view,
+      layouts: [{ ...admin, rules: { cache: 'private, no-cache' } }],
+    }),
+  ]
+  expect(outerCacheNotes(routes)).toEqual([])
+  const notes = outerCacheNotes(routes, pathRules({ '/**': { cache } }))
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toStartWith('[fyrqo] warning: /own, GET /data, /under: ')
+  expect(notes[0]).toContain(
+    "`Cache-Control: public, max-age=60` from `rules['/**']` in the config",
+  )
+  for (const asks of ['no-cache', 'public, max-age=0, must-revalidate', 'private, max-age=60'])
+    expect(outerCacheNotes(routes, pathRules({ '/**': { cache: asks } }))).toEqual([])
+  // A layout further out than the guard is outside of it, one in between two guards of the inner one.
+  const outer = { ...view, rules: { cache } }
+  const layouts = [admin, outer, admin]
+  const ids = ['+layout', 'shop/+layout', 'shop/orders/+layout']
+  const inner = route('/shop/orders', { page: view, layouts, layoutIds: ids })
+  const shop = route('/shop', { page: view, layouts: layouts.slice(0, 2), layoutIds: ids })
+  expect(outerCacheNotes([inner, shop])).toEqual([
+    expect.stringMatching(/warning: \/shop\/orders: .* from `shop\/\+layout` a cache/),
+  ])
 })
