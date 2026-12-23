@@ -184,11 +184,16 @@ impl ChannelsObject {
         for ws in object.state.get_websockets() {
             object.restore(&ws);
         }
+        // The clients ping all the time. The host answers them, and the object sleeps on.
+        match worker::WebSocketRequestResponsePair::new(realtime::PING, realtime::PONG) {
+            Ok(pair) => object.state.set_websocket_auto_response(&pair),
+            Err(e) => worker::console_error!("[fyrqo] channel pings: {e:?}"),
+        }
         object
     }
 
-    fn max(&self) -> usize {
-        realtime::max_message_bytes(self.app.as_ref().and_then(|a| a.realtime_options()))
+    fn options(&self) -> Option<&realtime::RealtimeOptions> {
+        self.app.as_ref().and_then(|a| a.realtime_options())
     }
 
     fn place_for(&self, name: &str, room: &str) -> Option<Place> {
@@ -216,7 +221,7 @@ impl ChannelsObject {
     }
 
     /// Keeps the session's state on its socket, for after hibernation.
-    fn save(&self, s: &Session, ws: &worker::WebSocket) {
+    fn save(&self, s: &Arc<Session>, ws: &worker::WebSocket) {
         let Some(place) = self.place.borrow().clone() else { return };
         // Kept in memory until the object hibernates; past that, the last state that fit.
         let too_large = || {
@@ -291,7 +296,7 @@ impl ChannelsObject {
             .and_then(|h| serde_json::from_str::<serde_json::Value>(&h).ok())
             .filter(serde_json::Value::is_object)
             .map_or_else(|| Value::object(Vec::<(String, Value)>::new()), Value::from);
-        let options = self.app.as_ref().and_then(|a| a.realtime_options());
+        let options = self.options();
         let fyrqo_url = fyrqo::Url::parse(url.as_str()).unwrap_or_else(|| fyrqo::Url::new("https", "localhost", "/"));
         let upgrade = req.headers().get("upgrade")?.is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
         if upgrade {
@@ -394,8 +399,18 @@ impl ChannelsObject {
             worker::WebSocketIncomingMessage::Binary(_) => String::new(),
         };
         if let Some(s) = self.session(&ws) {
-            scope(self.platform.clone(), pin!(s.receive(&text, self.max()))).await;
-            self.save(&s, &ws);
+            if text != realtime::PING && !s.takes(&[&text]) {
+                // The connection is over: the socket's last events don't bring it back.
+                ws.serialize_attachment(None::<Attachment>)?;
+                ws.close(Some(1008), Some(realtime::TOO_MANY))?;
+                scope(self.platform.clone(), pin!(s.close())).await;
+                return Ok(());
+            }
+            let max = realtime::max_message_bytes(self.options());
+            scope(self.platform.clone(), pin!(s.receive(&text, max))).await;
+            if s.is_open() {
+                self.save(&s, &ws);
+            }
         }
         Ok(())
     }
@@ -403,7 +418,7 @@ impl ChannelsObject {
     /// `DurableObject::websocket_close` (and `websocket_error`, with 1011).
     pub async fn websocket_close(&self, ws: worker::WebSocket, code: usize, reason: String) -> worker::Result<()> {
         if let Some(s) = self.session(&ws) {
-            scope(self.platform.clone(), pin!(s.close())).await;
+            scope(self.platform.clone(), pin!(s.left())).await;
         }
         // Already closed is fine.
         let _ = ws.close(Some(u16::try_from(code).unwrap_or(1000)), Some(reason));

@@ -322,6 +322,8 @@ struct Inner {
     codecs: Option<crate::codec::Codecs>,
     /// `src/channels/<name>.ts`, by name.
     channels: HashMap<String, Arc<crate::realtime::Channel>>,
+    /// The rules of every channel's address: CORS for the origins whose connections it takes.
+    channel_rules: Arc<crate::spec::RouteRules>,
     /// `src/jobs/<name>.ts`: `ctx.jobs`, and what the hosts run.
     jobs: Option<Arc<crate::jobs::Jobs>>,
     regenerating: Regenerating,
@@ -961,6 +963,8 @@ impl AppBuilder {
         if let Some(c) = self.options.cors_options() {
             trusted.extend(c.origins.iter().filter(|o| *o != "*").cloned());
         }
+        let channel_rules = Arc::new(channel_rules(&trusted));
+        let realtime = self.options.realtime.clone();
         let max = self
             .options
             .cache
@@ -1037,25 +1041,8 @@ impl AppBuilder {
                 named,
                 operations: crate::schema::compiled::link(self.operations, self.validators),
                 codecs: self.codecs.map(Into::into),
-                channels: {
-                    let mut schemas = self.channel_schemas;
-                    // `sync` stores and rooms reach the other instances through the app's broker, if it has one.
-                    crate::store::set_pubsub(self.pubsub.clone());
-                    let pubsub = self.pubsub;
-                    self.channels
-                        .into_iter()
-                        .map(|mut c| {
-                            if let Some(ps) = &pubsub {
-                                c.relay_through(ps.clone());
-                            }
-                            let c = match schemas.remove(&c.name) {
-                                Some(s) if c.schemas.is_none() => c.schemas(s),
-                                _ => c,
-                            };
-                            (c.name.clone(), Arc::new(c))
-                        })
-                        .collect()
-                },
+                channel_rules,
+                channels: opened(self.channels, self.channel_schemas, realtime, self.pubsub),
                 regenerating: Arc::new(Mutex::new(HashMap::new())),
                 renders: std::sync::atomic::AtomicU64::new(0),
                 writing: Default::default(),
@@ -1068,6 +1055,42 @@ impl AppBuilder {
                 life_started: starting::Starting::default(),
             }),
         })
+    }
+}
+
+/// The app's channels by name, each with its contract, the app's `realtime` options and its broker.
+fn opened(
+    channels: Vec<crate::realtime::Channel>,
+    mut schemas: HashMap<String, crate::realtime::ContractSchemas>,
+    options: Option<crate::spec::RealtimeOptions>,
+    pubsub: Option<Arc<dyn crate::pubsub::PubSub>>,
+) -> HashMap<String, Arc<crate::realtime::Channel>> {
+    // `sync` stores and rooms reach the other instances through the app's broker, if it has one.
+    crate::store::set_pubsub(pubsub.clone());
+    let open = |mut channel: crate::realtime::Channel| {
+        channel.within(options.clone());
+        if let Some(broker) = &pubsub {
+            channel.relay_through(broker.clone());
+        }
+        let channel = match schemas.remove(&channel.name) {
+            Some(contract) if channel.schemas.is_none() => channel.schemas(contract),
+            _ => channel,
+        };
+        (channel.name.clone(), Arc::new(channel))
+    };
+    channels.into_iter().map(open).collect()
+}
+
+/// Channels answer the pages of the origins the app trusts, whatever its own `cors` says.
+fn channel_rules(trusted: &[String]) -> crate::spec::RouteRules {
+    let shared = (!trusted.is_empty()).then(|| crate::spec::CorsOptions {
+        origins: trusted.to_vec(),
+        credentials: true,
+        ..Default::default()
+    });
+    crate::spec::RouteRules {
+        cors: Some(shared.map_or(crate::spec::Toggle::Off, crate::spec::Toggle::On)),
+        ..Default::default()
     }
 }
 
@@ -1927,6 +1950,8 @@ impl Inner {
         name: &str,
         channel: &Arc<crate::realtime::Channel>,
     ) -> Response {
+        // The pages of the origins it trusts read its answers, whatever its path's CORS says.
+        let _ = ctx.answered_by.set(ruled::AnsweredBy { rules: self.channel_rules.clone(), versioned: None });
         // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
         if cross_site(ctx, &self.trusted) {
             return text("Cross-site channel connection", 403);
@@ -1947,7 +1972,8 @@ impl Inner {
             return forwarded.await;
         }
         let can_upgrade = ctx.platform.can_upgrade();
-        crate::realtime::serve(channel, ctx, self.options.realtime.as_ref(), can_upgrade).await
+        let options = self.options.realtime.as_ref();
+        crate::realtime::serve_app(channel, ctx, options, can_upgrade, self.on_error.as_ref()).await
     }
 
     /// The plugins (RFC 0031) for a routed request, just before the app's hooks and the guards: `derive` and `before`

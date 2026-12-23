@@ -340,7 +340,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `realtime` | `object` | — | Realtime channels (`src/channels/<name>.ts`), the same on both runtimes. |
 | `realtime.heartbeat` | `number` | `25000` | Milliseconds between SSE keep-alive comments. |
 | `realtime.maxMessageBytes` | `number` | `65536` | Largest accepted message, in bytes. |
-| `realtime.maxQueuedBytes` | `number` | `1048576` | Bytes one connection may have waiting, each way: frames its client has not read (a phone in a tunnel, a stalled tab), and messages a TypeScript handler has not got to. Above it the connection is closed and the client reconnects: nothing is buffered without end. |
+| `realtime.maxQueuedBytes` | `number` | `1048576` | Bytes one connection may have waiting, each way: frames its client has not read (a phone in a tunnel, a stalled tab), and messages its handlers have not got to. Above it the connection is closed and the client reconnects (the Rust server reads the next message later instead): nothing is buffered without end. |
 | `realtime.transports` | `"websocket" \| "sse" \| "webtransport"[]` | `["websocket","sse"]` | Transports offered. WebTransport requires an explicit client and host stream. Automatic clients use WebSocket then SSE. |
 | `data` | `object` | — | `ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers or a native factory such as `driver: { rust: "my_store::driver" }`. Supply TypeScript counterparts in `drivers` in your hooks module. |
 | `data.kv` | `object` | — | Key-value store. Default: in memory. |

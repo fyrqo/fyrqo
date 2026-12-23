@@ -1716,7 +1716,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "description": "Bytes one connection may have waiting, each way: frames its client has not read, and messages a TypeScript handler has not got to. Above it the connection is closed (the client reconnects)."
+          "description": "Bytes one connection may have waiting, each way: frames its client has not read, and messages its handlers have not got to. Above it the connection is closed (the client reconnects); the Rust server reads the next message later instead."
         },
         "transports": {
           "type": "array",

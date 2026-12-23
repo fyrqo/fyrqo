@@ -663,7 +663,7 @@ export interface RealtimeOptions {
   heartbeat?: number
   /** Largest accepted message, in bytes. */
   maxMessageBytes?: number
-  /** Bytes one connection may have waiting, each way: frames its client has not read, and messages a TypeScript handler has not got to. Above it the connection is closed (the client reconnects). */
+  /** Bytes one connection may have waiting, each way: frames its client has not read, and messages its handlers have not got to. Above it the connection is closed (the client reconnects); the Rust server reads the next message later instead. */
   maxQueuedBytes?: number
   /** Transports offered: `websocket`, `sse`, `webtransport` (explicit host stream). */
   transports?: Transport[]

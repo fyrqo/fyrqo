@@ -41,6 +41,9 @@ export const WAYS: Record<string, (request: Request) => Promise<unknown>> = {
   text: (request) => request.text(),
 }
 
+/** Handlers of `held` that are at work, by their room: `GET /go?room=…` ends one. */
+const held = new Map<string | null, () => void>()
+
 /** One channel, `box`: calls that take their time, or for ever. */
 const channels = createHandler({
   routes: [],
@@ -50,6 +53,8 @@ const channels = createHandler({
   channels: {
     box: {
       never: () => new Promise(() => {}),
+      held: (conn: Conn) =>
+        new Promise<void>((resolve) => held.set(conn.url.searchParams.get('room'), resolve)),
       slow: async (_: Conn, data: unknown) => {
         await sleep(50)
         return data
@@ -66,6 +71,7 @@ export const app: AppLike = async (request, platform) => {
   const status = Number(url.searchParams.get('status') ?? 200)
   const id = url.searchParams.get('id')
   if (url.pathname === '/log') return Response.json(log)
+  if (url.pathname === '/go') held.get(url.searchParams.get('room'))?.()
   const ms = Number(url.searchParams.get('ms'))
   // Works for a while, and reads the body before that (`read`), after it (`late`) or never.
   if (url.pathname === '/work') {

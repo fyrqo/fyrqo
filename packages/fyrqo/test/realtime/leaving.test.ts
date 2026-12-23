@@ -151,7 +151,9 @@ function socketOf(mod: ChannelModule, hub: Hub, bufferedAmount = 0) {
   let code: number | undefined
   const socket: UpgradedSocket = {
     bufferedAmount,
-    addEventListener: (type: string, fn: () => void) => Object.assign(listeners, { [type]: fn }),
+    addEventListener: (type: string, fn: (e: { data: unknown }) => void) => {
+      Object.assign(listeners, { [type]: fn })
+    },
     send: (text) => sent.push(text),
     close: (c) => {
       code = c

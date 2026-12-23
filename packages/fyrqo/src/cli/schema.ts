@@ -322,7 +322,7 @@ export const configSpec: Spec = {
         heartbeat: num('Milliseconds between SSE keep-alive comments.', d.REALTIME_HEARTBEAT),
         maxMessageBytes: num('Largest accepted message, in bytes.', d.REALTIME_MAX_MESSAGE_BYTES),
         maxQueuedBytes: num(
-          'Bytes one connection may have waiting, each way: frames its client has not read (a phone in a tunnel, a stalled tab), and messages a TypeScript handler has not got to. Above it the connection is closed and the client reconnects: nothing is buffered without end.',
+          'Bytes one connection may have waiting, each way: frames its client has not read (a phone in a tunnel, a stalled tab), and messages its handlers have not got to. Above it the connection is closed and the client reconnects (the Rust server reads the next message later instead): nothing is buffered without end.',
           d.REALTIME_MAX_QUEUED_BYTES,
         ),
         transports: {

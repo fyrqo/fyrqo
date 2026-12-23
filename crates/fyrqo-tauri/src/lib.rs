@@ -165,11 +165,11 @@ impl Bridge {
         }
     }
 
-    /// Ends a session (runs the channel's `leave`).
+    /// Ends a session: what its page sent is handled, then the channel's `leave` runs.
     pub async fn close(&self, id: u64) {
         let session = self.sessions.lock().ok().and_then(|mut s| s.remove(&id));
         if let Some(s) = session {
-            s.close().await;
+            s.left().await;
         }
     }
 }

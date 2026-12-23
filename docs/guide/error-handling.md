@@ -45,8 +45,9 @@ export default function ErrorPage({ status, message, stack, requestId }: ErrorPr
 
 `handleError` in `src/hooks.ts` hears of every unexpected error on the server: loaders, actions, endpoints, an `Err`
 of a [Rust function](/docs/rust-backend#errors-of-a-rust-function), rendering, streamed regions, [deferred data](/docs/streaming#errors) that no page showed, background regeneration, error
-pages that fail themselves, and [jobs](/docs/jobs#retries-and-dead-letters) that fail their last attempt
-(`where: 'job'`). Send them to Sentry or your own system:
+pages that fail themselves, the functions of a [channel](/docs/realtime) (`where: 'channel'`, with the `ctx` of the
+request that opened the connection; on Cloudflare they run in a Durable Object, whose errors go to the log), and
+[jobs](/docs/jobs#retries-and-dead-letters) that fail their last attempt (`where: 'job'`). Send them to Sentry or your own system:
 
 ```ts
 // src/hooks.ts

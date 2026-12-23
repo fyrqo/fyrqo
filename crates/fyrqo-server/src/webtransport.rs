@@ -42,17 +42,25 @@ async fn write_frame(writer: &mut (impl AsyncWrite + Unpin), frame: &str, max: u
     writer.flush().await
 }
 
-/// Hands the client's messages to the channel, until the client ends its stream or `stop`.
+/// Hands the client's messages to the channel, until the client has ended its stream and all are handled, or `stop`.
+/// While more wait than may, the client waits too.
 async fn inbound(stream: &WsSession, mut reader: impl AsyncRead + Unpin, stop: &Notify) -> io::Result<()> {
+    let session = &stream.session;
     loop {
-        // Only the wait for a message is given up, never a handler that runs.
+        let next = async {
+            session.room().await;
+            read_frame(&mut reader, stream.max_bytes).await
+        };
         let frame = tokio::select! {
-            frame = read_frame(&mut reader, stream.max_bytes) => frame,
+            frame = next => frame,
             () = stop.notified() => return Ok(()),
         };
         match frame {
-            Ok(text) => stream.session.receive(&text, stream.max_bytes).await,
-            Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(()),
+            Ok(text) => session.accept(&text, stream.max_bytes),
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => {
+                session.settled().await;
+                return Ok(());
+            }
             Err(error) => return Err(error),
         }
     }
@@ -155,7 +163,7 @@ async fn serve_until(
         result = pump(&upgrade.stream, reader, writer, timeout) => result,
         () = late => Err(ErrorKind::TimedOut.into()),
     };
-    upgrade.stream.session.close().await;
+    upgrade.stream.session.left().await;
     result
 }
 

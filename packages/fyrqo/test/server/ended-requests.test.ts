@@ -212,8 +212,8 @@ describe('a request the host ends at any of its calls to the outside', () => {
       await first.ended.catch(() => {})
       expect((await say(new Visit(), 'two')).status).toBe(204)
       expect(await Promise.race([read(), Bun.sleep(400)])).toContain('"d":"two"')
-      // The host keeps the handlers alive after the answers.
-      expect(kept).toHaveLength(2)
+      // The host keeps alive what goes on without the visitor: how the connection began, and the two handlers.
+      expect(kept).toHaveLength(3)
       await reader?.cancel()
     }
   })

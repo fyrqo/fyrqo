@@ -369,7 +369,7 @@ for (const [name, start] of HOSTS)
             body,
           })
         ).status
-      expect(await post(emit('never'))).toBe(204)
+      expect(await post(emit('held'))).toBe(204)
       const statuses: number[] = []
       for (let i = 0; i < 175; i++) statuses.push(await post(emit('echo', part)))
       // `realtime.maxQueuedBytes`, 1 MiB.
@@ -378,6 +378,8 @@ for (const [name, start] of HOSTS)
       // Several messages in one body are taken together or not at all.
       expect(await post(Array(20).fill(emit('echo', part)).join('\n'))).toBe(429)
       await reader?.cancel()
+      // What the server has taken is handled first.
+      await fetch(`http://127.0.0.1:${host.port}/go?room=${room}`)
       expect(await logged(room)).toBe('left')
     })
 

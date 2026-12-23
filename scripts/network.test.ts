@@ -150,8 +150,9 @@ test('every place that can open a connection is reviewed', () => {
   ].filter((f) => connects(f, readFileSync(join(ROOT, f), 'utf8')))
   const rust = files(join(ROOT, 'crates'), /\/src\/.*\.rs$/).filter((f) =>
     RUST_CONNECTS.test(
-      // Code, not its comments (`//!` docs name the clients they talk about).
+      // Code, not its comments (`//!` docs name the clients they talk about) nor the tests at its end.
       readFileSync(join(ROOT, f), 'utf8')
+        .replace(/^#\[cfg\(test\)\]\nmod \w+ \{[\s\S]*/m, '')
         .split('\n')
         .filter((l) => !l.trimStart().startsWith('//'))
         .join('\n'),
