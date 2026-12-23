@@ -141,10 +141,12 @@ const cached = async (request, names, options) => {
 }
 
 // A page as the worker and the client router ask for it. A browser's visit lists more types in Accept, and wants
-// the same representation: the page.
+// the same representation: the page. In Firefox it lists the visitor's languages too, which a request of the worker's
+// own has only on its way to the server.
 const asPage = (request) => {
   const headers = new Headers(typeof request === 'string' ? undefined : request.headers)
   headers.set('accept', 'text/html')
+  headers.delete('accept-language')
   return new Request(typeof request === 'string' ? new URL(request, self.location.origin) : request.url, { headers })
 }
 

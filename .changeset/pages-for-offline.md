@@ -12,4 +12,6 @@ Changes (Apps): the service worker stores pages and files only. A download was s
 
 Changes (Apps): a new version is stored completely before the one before it goes. When the connection was lost, or the server was still starting, while the new worker installed, the app was left without its start page and its offline page until the next build. Now the old version goes on with all it has, and the browser tries again later.
 
+Changes (Apps): in Firefox the start page of an app with languages opens offline, before a first visit too. The worker did not find its copy there and showed the fallback.
+
 Changes (Apps): with client navigation, a link to a page that is not stored shows the `fallback` page at the address that was asked for. The address changed to that of the fallback, and a reload with the network back still said that there was none.

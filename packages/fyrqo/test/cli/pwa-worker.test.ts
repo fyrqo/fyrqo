@@ -278,6 +278,16 @@ describe('offline reads honour Vary', () => {
     expect(await text(offline)).toBe('<p>en</p>')
   })
 
+  test('the browser’s languages do not tell copies of a page apart', async () => {
+    const w = worker({ precache: ['/'] })
+    w.serve((path) => answer(`<p>${path}</p>`, { vary: 'Accept, Accept-Language' }))
+    await w.install()
+    w.offline()
+    // Firefox shows them to the worker with every request of a page. What the install asked for has none.
+    const headers = { 'accept-language': 'es-ES,es;q=0.8' }
+    expect(await text(await w.fetch(ask('/', 'navigate', { headers })))).toBe('<p>/</p>')
+  })
+
   test('a header the page varies on, other than Accept, still has to match', async () => {
     const w = worker()
     w.serve((_, request) =>
