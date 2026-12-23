@@ -4,8 +4,8 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { isRecord } from '#config/guards'
 import type { Action, Change, Control, Plan } from './engine.ts'
-import { checkRoute, proxyRequest, waitForDrain } from './proxy.ts'
-import type { SwitchUnit } from './runtime.ts'
+import { checkRoute, connectionsEnd, proxyRequest, waitForDrain } from './proxy.ts'
+import { type SwitchUnit, stopLimit } from './runtime.ts'
 
 const execute = promisify(execFile)
 
@@ -14,12 +14,12 @@ export async function requestHost(
   dir: string,
   phase: Action,
   request: Change | Plan,
+  timeout = phase === 'drain' ? request.drainTimeout : request.timeout,
 ): Promise<Record<string, unknown>> {
   const path = join(dir, 'control')
   const props = lstatSync(path)
   if (!props.isFile() || (props.mode & 0o022) !== 0)
     throw new Error('Unsafe deployment control executable')
-  const timeout = phase === 'drain' ? request.drainTimeout : request.timeout
   let stdout: string
   try {
     const result = await execute(path, [phase, JSON.stringify(request)], {
@@ -88,10 +88,19 @@ export function hostDriver(dir: string, plan: Plan, switchUnit?: SwitchUnit): Co
       }
       if (phase === 'drain') {
         // A server that is told to stop finishes its requests and sends the clients of channels away, who come back
-        // over the new release. What it waits for ends when the proxy closes it, so it may take a little longer.
-        const stopped = switchUnit?.(change.from, false, change.drainTimeout + change.timeout)
-        const [closed] = await Promise.all([waitForDrain(dir, change), stopped])
-        return { ...(await requestHost(dir, phase, change)), closed }
+        // over the new release. After its own `stopTimeout` it ends what is left: it is told when no more than that
+        // remains here, so that a long download has all of `drainTimeout`.
+        const deadline = performance.now() + change.drainTimeout
+        await connectionsEnd(dir, change, change.drainTimeout - change.stopTimeout)
+        const drainTimeout = Math.max(0, deadline - performance.now())
+        const stopped = switchUnit?.(change.from, false, stopLimit(change))
+        const [closed] = await Promise.all([
+          waitForDrain(dir, { ...change, drainTimeout }),
+          stopped,
+        ])
+        // The waiting is over: the operator's answer has the time of any phase.
+        const reply = await requestHost(dir, phase, change, change.timeout)
+        return { ...reply, closed }
       }
     }
     return requestHost(dir, phase, change)

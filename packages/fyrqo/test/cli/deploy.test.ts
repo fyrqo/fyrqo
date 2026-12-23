@@ -249,12 +249,13 @@ test('launchers address two fixed operator slots without accepting application c
   const { runtimeCommands } = await import('../../src/cli/deploy/runtime.ts')
   const slots = { blue: 'app-a', green: 'app-b' }
   for (const provider of ['podman', 'docker']) {
-    expect(runtimeCommands({ ...slots, provider })('green', true)).toEqual({
-      file: provider,
-      args: ['start', 'app-b'],
-    })
+    const command = runtimeCommands({ ...slots, provider })
+    expect(command('green', true, 30_000)).toEqual({ file: provider, args: ['start', 'app-b'] })
+    // Without `-t` a container has ten seconds, however long its server may take.
+    expect(command('blue', false, 90_000).args).toEqual(['stop', '-t', '89', 'app-a'])
+    expect(command('blue', false, 1500).args).toEqual(['stop', '-t', '1', 'app-a'])
   }
-  expect(runtimeCommands({ ...slots, provider: 'systemd' })('blue', false).args).toEqual([
+  expect(runtimeCommands({ ...slots, provider: 'systemd' })('blue', false, 9000).args).toEqual([
     '--user',
     'stop',
     'app-a.service',
@@ -263,6 +264,7 @@ test('launchers address two fixed operator slots without accepting application c
     runtimeCommands({ ...slots, provider: 'kubernetes', namespace: 'team', replicas: 2 })(
       'green',
       true,
+      9000,
     ).args,
   ).toEqual(['--namespace', 'team', 'scale', 'deployment/app-b', '--replicas=2'])
   for (const profile of [

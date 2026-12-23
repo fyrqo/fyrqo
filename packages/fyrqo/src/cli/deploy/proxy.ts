@@ -333,17 +333,23 @@ export function checkRoute(route: Route, change: Change) {
   return promoted
 }
 
+/** Waits up to `time` milliseconds until the previous release has no connection left: whether it has none. */
+export async function connectionsEnd(dir: string, change: Change, time: number): Promise<boolean> {
+  const deadline = performance.now() + time
+  while (performance.now() < deadline) {
+    const route = await proxyRequest(dir, change)
+    if (!checkRoute(route, change)) throw new Error('Proxy no longer serves the promoted release')
+    if (!route.counts[change.from]) return true
+    await delay(Math.min(100, Math.max(0, deadline - performance.now())))
+  }
+  return false
+}
+
 /**
  * Waits until the previous release has no connection left. The proxy closes what still is there after `drainTimeout`,
  * so that no client holds this deployment or the next: resolves with how many that were.
  */
 export async function waitForDrain(dir: string, change: Change): Promise<number> {
-  const deadline = performance.now() + change.drainTimeout
-  while (performance.now() < deadline) {
-    const route = await proxyRequest(dir, change)
-    if (!checkRoute(route, change)) throw new Error('Proxy no longer serves the promoted release')
-    if (!route.counts[change.from]) return 0
-    await delay(Math.min(100, Math.max(0, deadline - performance.now())))
-  }
+  if (await connectionsEnd(dir, change, change.drainTimeout)) return 0
   return (await proxyRequest(dir, change, change, true)).closed
 }

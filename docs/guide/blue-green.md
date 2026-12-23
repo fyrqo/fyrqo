@@ -120,6 +120,8 @@ Use `docker` or `podman` for existing containers, or `kubernetes` with a namespa
 replicas for two existing Deployments. Behind the [built-in proxy](#built-in-tcp-proxy) the old unit is
 stopped as soon as the new release is verified, so its server has to finish its requests on `SIGTERM`,
 as Fyrqo's does. Without that proxy it is stopped when `drain` has reported `idle`.
+Give a systemd unit (`TimeoutStopSec`) and pods (`terminationGracePeriodSeconds`) more time for their stop than
+`server.shutdown.timeout`. For containers Fyrqo does that itself (`docker stop -t`).
 The operator still prepares the verified version, applies
 resource constraints, supplies health checks and manages ownership. Go, Python and other servers can
 use the same lifecycle through the operator. Their builds remain external.
@@ -162,15 +164,19 @@ nor fall back to an unfenced writer when a backend fails.
 
 ### Connections to the old release
 
-They end in this order, so that no client holds a deployment:
+They end in this order, so that no client holds a deployment. All of it takes at most `deploy.drainTimeout`
+(10 seconds):
 
 1. With `runtime.json` the old unit is told to stop once the new release is verified. A Fyrqo server
-   finishes its requests, closes idle connections and [sends the clients of channels away](/docs/containers#graceful-shutdown).
+   finishes its requests, closes idle connections and sends the clients of channels away.
    They connect again through the proxy, to the new release. Without `runtime.json`, do the same from your
    control program or in the `retire` phase of the [application handoff](#application-handoff).
-2. What is left has `deploy.drainTimeout` (10 seconds) from then on.
-3. The proxy closes the rest: a slow download, a stream without an end, a client that reads nothing. The
+2. The proxy closes the rest: a slow download, a stream without an end, a client that reads nothing. The
    deployment ends well, and says how many connections that were. `deploy logs` has the number too (`closed`).
+
+A server that is told to stop ends everything after its own [`server.shutdown.timeout`](/docs/containers#graceful-shutdown).
+So where `deploy.drainTimeout` is longer, for uploads and downloads that take their time, the unit is told so much
+later. Set both to the same value, and it is told at once.
 
 ### Visitors' addresses
 
@@ -249,7 +255,7 @@ With peers enabled, the app supplies snapshot and delta acknowledgements in plac
 `sync` and `seal`. The operator still enforces fencing and activation. For uninterrupted writes
 use a compatible shared store or a bounded durable admission queue while ownership changes.
 The application and the proxy share the drain deadline. The operator's `drain` comes after them, with
-as much time. The last reported counts are available in `deploy logs` and `deploy status` once a drain
+the time of every phase (`deploy.readiness.timeout`). The last reported counts are available in `deploy logs` and `deploy status` once a drain
 finishes or fails. An application that still reports pending work at the deadline leaves the old instance
 available for inspection and blocks a new deployment.
 Recover the same transaction after resolving the outstanding work. Never force a stale instance

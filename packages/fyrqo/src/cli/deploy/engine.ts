@@ -46,6 +46,8 @@ export interface Plan {
   timeout: number
   successes: number
   drainTimeout: number
+  /** The longest that the app's own server takes to stop. */
+  stopTimeout: number
   retain: number
 }
 
@@ -65,6 +67,7 @@ export function planFor(config: ResolvedConfig): Plan {
     !ownDrivers(config.hooksFile)('queue')
   if (inMemory && jobFiles(config).length)
     throw new Error(`${service}: use a durable queue before switching releases`)
+  const stopTimeout = config.server.shutdown?.timeout ?? d.SHUTDOWN_TIMEOUT
   return {
     version: 1,
     ...(deploy.peers ? { peers: true } : {}),
@@ -77,7 +80,8 @@ export function planFor(config: ResolvedConfig): Plan {
     runtime: config.backend.runtime === 'rust' ? 'rust' : (config.adapter?.name ?? 'ts'),
     timeout: deploy.readiness?.timeout ?? d.DEPLOY_READINESS,
     successes: deploy.readiness?.successes ?? d.DEPLOY_SUCCESSES,
-    drainTimeout: deploy.drainTimeout ?? config.server.shutdown?.timeout ?? d.SHUTDOWN_TIMEOUT,
+    drainTimeout: deploy.drainTimeout ?? stopTimeout,
+    stopTimeout,
     retain: deploy.retain ?? d.DEPLOY_RETAIN,
   }
 }
@@ -103,9 +107,10 @@ export interface Journal {
 }
 export function remainingDrain(change: Change, started: number) {
   const drainTimeout = Math.ceil(change.drainTimeout - (performance.now() - started))
-  if (drainTimeout <= 0)
+  // The built-in proxy closes what is left then.
+  if (drainTimeout <= 0 && !change.proxy)
     throw new Error('Drain deadline exceeded. Inspect the previous owner before recovery.')
-  return { ...change, drainTimeout }
+  return { ...change, drainTimeout: Math.max(0, drainTimeout) }
 }
 export type RecordStep = (journal: Journal) => void
 

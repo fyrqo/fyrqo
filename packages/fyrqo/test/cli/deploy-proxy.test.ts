@@ -224,6 +224,43 @@ test('the unit of the old release is stopped first, and sends the clients of cha
   }
 }, 20000)
 
+test('a download has all of drainTimeout, also where the server that is told to stop ends sooner', async () => {
+  const file = () =>
+    new Response(
+      new ReadableStream({
+        async start(out) {
+          out.enqueue(new TextEncoder().encode('first '))
+          await Bun.sleep(900)
+          out.enqueue(new TextEncoder().encode('last'))
+          out.close()
+        },
+      }),
+    )
+  const release = () =>
+    serveBun(
+      createHandler({
+        routes: [{ id: '/file', pattern: '/file', layouts: [], endpoint: { GET: file } }],
+        manifest: { islands: {}, loader: '' },
+      }),
+      { port: 0, host: '127.0.0.1', shutdown: { signals: false, timeout: 200 } },
+    )
+  const servers = { blue: await release(), green: await release() }
+  const { plan, url, dir, change, proxy } = await proxied(servers.blue.port, servers.green.port)
+  operator(dir)
+  try {
+    const download = await fetch(`${url}/file`, { keepalive: false })
+    await proxyRequest(dir, plan, change)
+    const unit = (slot: 'blue' | 'green') => servers[slot].stop()
+    const times = { drainTimeout: 3000, stopTimeout: 200 }
+    const done = hostDriver(dir, plan, unit)('drain', { ...change, ...times })
+    expect(await download.text()).toBe('first last')
+    expect(await done).toMatchObject({ idle: true, closed: 0 })
+  } finally {
+    await proxy.stop()
+    await Promise.all([servers.blue.stop(), servers.green.stop()])
+  }
+}, 20000)
+
 function applicationPeers(dir: string, events: string[]) {
   const path = join(dir, 'blue.sock')
   let value = 'snapshot'
@@ -430,6 +467,25 @@ test('recovery after a lost drain reply can finish after the source has shut dow
     expect(checkpoint.status).toBe('live')
     expect(drains).toBe(2)
     expect(events.filter((event) => event === 'blue retire')).toHaveLength(1)
+  } finally {
+    await peers.stop()
+    await stop()
+  }
+})
+
+test('with no time to wait, the old app is asked once, and the proxy closes what is left', async () => {
+  const { change, plan, url, dir, stop } = await setup()
+  const peers = applicationPeers(dir, [])
+  const journal: Journal = { change, status: 'pending', steps: [] }
+  operator(dir)
+  try {
+    const events = await fetch(url + '/events', { keepalive: false })
+    await proxyRequest(dir, plan, change)
+    const control = withPeers(dir, hostDriver(dir, plan), journal, () => {})
+    const now = { ...change, drainTimeout: 0, stopTimeout: 0 }
+    await expect(control('drain', now)).rejects.toThrow('still has pending work')
+    expect(await control('drain', now)).toMatchObject({ idle: true, closed: 1 })
+    await expect(events.text()).rejects.toThrow()
   } finally {
     await peers.stop()
     await stop()
