@@ -3,8 +3,9 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { isRecord } from '#config/guards'
-import { type Action, type Change, type Control, type Plan, remainingDrain } from './engine.ts'
+import type { Action, Change, Control, Plan } from './engine.ts'
 import { checkRoute, proxyRequest, waitForDrain } from './proxy.ts'
+import type { SwitchUnit } from './runtime.ts'
 
 const execute = promisify(execFile)
 
@@ -71,8 +72,11 @@ export function deploymentDir(root: string, home: string | undefined, plan: Plan
   return path
 }
 
-/** Proxy operations replace just the traffic phases. The app and operator own state and fencing. */
-export function hostDriver(dir: string, plan: Plan): Control {
+/**
+ * Proxy operations replace just the traffic phases. The app and operator own state and fencing. `switchUnit`: the units
+ * Fyrqo runs itself, if it does.
+ */
+export function hostDriver(dir: string, plan: Plan, switchUnit?: SwitchUnit): Control {
   return async (phase, change) => {
     if (plan.proxy) {
       if (phase === 'route' || phase === 'promote' || phase === 'activate' || phase === 'abort') {
@@ -83,9 +87,11 @@ export function hostDriver(dir: string, plan: Plan): Control {
         if (phase === 'promote') return route
       }
       if (phase === 'drain') {
-        const started = performance.now()
-        await waitForDrain(dir, change)
-        return requestHost(dir, phase, remainingDrain(change, started))
+        // A server that is told to stop finishes its requests and sends the clients of channels away, who come back
+        // over the new release. What it waits for ends when the proxy closes it, so it may take a little longer.
+        const stopped = switchUnit?.(change.from, false, change.drainTimeout + change.timeout)
+        const [closed] = await Promise.all([waitForDrain(dir, change), stopped])
+        return { ...(await requestHost(dir, phase, change)), closed }
       }
     }
     return requestHost(dir, phase, change)

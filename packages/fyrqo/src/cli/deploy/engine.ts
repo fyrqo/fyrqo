@@ -98,6 +98,8 @@ export interface Journal {
   status: 'pending' | 'live' | 'aborted' | 'incomplete'
   failed?: Action
   pending?: { requests: number; jobs: number; transfers: number }
+  /** Connections to the previous release that the proxy closed when their time was up. */
+  closed?: number
 }
 export function remainingDrain(change: Change, started: number) {
   const drainTimeout = Math.ceil(change.drainTimeout - (performance.now() - started))
@@ -214,6 +216,7 @@ async function finish(change: Change, call: (a: Action) => Promise<Record<string
     throw new Error('Live release did not pass verification')
   const done = await call('drain')
   if (done.idle !== true) throw new Error('Previous release still has active work')
+  return done
 }
 
 /** Every mutation is journaled first. The target must deduplicate each (id, phase). */
@@ -260,7 +263,8 @@ export async function switchRelease(
       await call('promote')
       if ((await route()) !== change.to) throw new Error('Proxy did not confirm the switch')
     }
-    await finish(change, call)
+    const { closed } = await finish(change, call)
+    if (typeof closed === 'number' && closed > 0) journal.closed = closed
     journal.status = 'live'
     delete journal.failed
     save(journal)

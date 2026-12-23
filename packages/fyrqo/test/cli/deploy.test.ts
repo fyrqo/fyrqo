@@ -228,6 +228,23 @@ test('deployment CLI locks and records one service, inspects and rolls back a ve
   expect(cli('apply', 'api', '--release', next).stderr.toString()).toContain('locked')
 }, 15000)
 
+test('the built-in proxy says at its start when limits take all visitors for one', () => {
+  const says = (server: string, limits = `app:{rateLimit:{'/login':{limit:5,window:60}}},`) => {
+    const root = create({
+      'fyrqo.config.ts': `export default {${limits}server:${server},deploy:{target:'test',proxy:{listen:5601,blue:5602,green:5603}},services:{api:{}}}`,
+    })
+    const command = [process.execPath, join(import.meta.dir, '../../bin/fyrqo.ts')]
+    return Bun.spawnSync([...command, 'deploy', 'proxy', 'api', '--root', root], {
+      env: { ...process.env, FYRQO_DEPLOY_HOME: '' },
+    }).stderr.toString()
+  }
+  expect(says('{}')).toContain('api: rateLimit takes all visitors for one')
+  for (const quiet of [says('{trustProxy:1}'), says('{proxyProtocol:true}'), says('{}', '')]) {
+    expect(quiet).toContain('FYRQO_DEPLOY_HOME')
+    expect(quiet).not.toContain('takes all visitors')
+  }
+}, 20000)
+
 test('launchers address two fixed operator slots without accepting application commands', async () => {
   const { runtimeCommands } = await import('../../src/cli/deploy/runtime.ts')
   const slots = { blue: 'app-a', green: 'app-b' }

@@ -117,7 +117,7 @@ const local = (store: { driver: string; path?: string | undefined } | undefined)
       /[?&]mode=memory(?:&|$)/.test(store.path)))
 
 /** What the app's sources and its config say about its stores. */
-function usesOf(config: ResolvedConfig) {
+export function usesOf(config: ResolvedConfig) {
   const kept: Kept = {
     idempotency: false,
     webhooks: false,

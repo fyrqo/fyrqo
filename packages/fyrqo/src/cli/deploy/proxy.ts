@@ -62,12 +62,11 @@ type Options = ReturnType<typeof proxyOptions>
 function forward(
   client: Socket,
   slot: Slot,
-  counts: Record<Slot, number>,
   options: Options,
   plan: Pick<Plan, 'timeout' | 'drainTimeout'>,
 ) {
-  counts[slot]++
-  client.setNoDelay(true).setKeepAlive(true)
+  // A client that vanished says nothing. The system asks after two hours unless it is told when.
+  client.setNoDelay(true).setKeepAlive(true, d.PROXY_KEEP_ALIVE)
   const backend = createConnection({ ...options[slot], allowHalfOpen: true })
   backend.setNoDelay(true).setKeepAlive(true)
   const close = () => {
@@ -90,7 +89,6 @@ function forward(
   client.once('close', () => {
     clearTimeout(timer)
     backend.destroy()
-    counts[slot]--
   })
   backend.once('close', () => {
     if (!backend.readableEnded) close()
@@ -134,10 +132,22 @@ async function checkControlSocket(path: string, timeout: number) {
   unlinkSync(path)
 }
 
-function drain(server: ReturnType<typeof createServer>, clients: Set<Socket>, timeout: number) {
+type Clients = Record<Slot, Set<Socket>>
+
+/** Closes these connections, and resolves with how many there were. */
+async function cut(clients: Set<Socket>): Promise<number> {
+  const left = [...clients]
+  await Promise.all(
+    left.map((client) => new Promise((closed) => client.once('close', closed).destroy())),
+  )
+  return left.length
+}
+
+function drain(server: ReturnType<typeof createServer>, clients: Clients, timeout: number) {
   return new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
-      for (const client of clients) client.destroy()
+      void cut(clients.blue)
+      void cut(clients.green)
     }, timeout)
     server.close(() => {
       clearTimeout(timer)
@@ -159,12 +169,12 @@ export async function serveProxy(dir: string, plan: Plan, initial: Route, pendin
       throw new Error('Stored proxy route disagrees with operator')
     current = saved
   } else persist(file, JSON.stringify(current))
-  const counts = { blue: 0, green: 0 }
-  const clients = new Set<Socket>()
+  const clients: Clients = { blue: new Set(), green: new Set() }
   const server = createServer({ allowHalfOpen: true }, (client) => {
-    clients.add(client)
-    client.once('close', () => clients.delete(client))
-    forward(client, current.slot, counts, options, plan)
+    const own = clients[current.slot]
+    own.add(client)
+    client.once('close', () => own.delete(client))
+    forward(client, current.slot, options, plan)
   })
   if (options.maxConnections) server.maxConnections = options.maxConnections
   await new Promise<void>((resolve, reject) => {
@@ -176,11 +186,12 @@ export async function serveProxy(dir: string, plan: Plan, initial: Route, pendin
   })
   let stopping: Promise<void> | undefined
   let uncertain = false
-  function status() {
+  function status(closed?: number) {
     if (uncertain || stopping) throw new Error('Proxy unavailable')
     return Response.json({
       ...current,
-      counts,
+      counts: { blue: clients.blue.size, green: clients.green.size },
+      closed,
       service: plan.service,
       target: plan.target,
       proxy: options,
@@ -193,7 +204,8 @@ export async function serveProxy(dir: string, plan: Plan, initial: Route, pendin
       async fetch(req) {
         try {
           if (req.method === 'GET') return status()
-          if (req.method !== 'POST') return new Response(null, { status: 405 })
+          const closing = req.method === 'DELETE'
+          if (req.method !== 'POST' && !closing) return new Response(null, { status: 405 })
           const data: unknown = await req.json()
           if (
             !isRecord(data) ||
@@ -204,6 +216,11 @@ export async function serveProxy(dir: string, plan: Plan, initial: Route, pendin
             throw new Error()
           const before = parseRoute(data.before),
             next = parseRoute(data.next)
+          // The change is made, and the time of the release before it is over.
+          if (closing) {
+            if (!matches(next, current) || next.slot === before.slot) throw new Error()
+            return status(await cut(clients[before.slot]))
+          }
           if (
             stopping ||
             uncertain ||
@@ -211,7 +228,7 @@ export async function serveProxy(dir: string, plan: Plan, initial: Route, pendin
             next.generation !== before.generation + 1 ||
             next.slot === before.slot ||
             next.revision === before.revision ||
-            counts[next.slot] !== 0
+            clients[next.slot].size !== 0
           )
             throw new Error()
           // A failed fsync may mean the route is already durable. Hold both slots until reconciliation.
@@ -250,22 +267,20 @@ export async function serveProxy(dir: string, plan: Plan, initial: Route, pendin
   }
 }
 
-/** Control operations run outside the data path. Reject replies from another deployment or generation. */
-export async function proxyRequest(
-  dir: string,
-  plan: Plan,
-  change?: Change,
-  timeout = plan.timeout,
-) {
+/**
+ * Control operations run outside the data path. Reject replies from another deployment or generation. `change` switches
+ * to a release, and with `close` ends what is left of the connections to the one before it.
+ */
+export async function proxyRequest(dir: string, plan: Plan, change?: Change, close = false) {
   const unix = proxyPath(dir)
   const res = await fetch('http://localhost/', {
     unix,
-    signal: AbortSignal.timeout(timeout),
+    signal: AbortSignal.timeout(plan.timeout),
     redirect: 'error',
     keepalive: false,
     ...(change
       ? {
-          method: 'POST',
+          method: close ? 'DELETE' : 'POST',
           body: JSON.stringify({
             service: plan.service,
             target: plan.target,
@@ -280,6 +295,10 @@ export async function proxyRequest(
         }
       : {}),
   })
+  if (res.status === 405)
+    throw new Error(
+      'Old connections remain open, and the running proxy comes from an older version that cannot close them. Restart it, then run deploy recover.',
+    )
   if (!res.ok) throw new Error('Proxy refused the operation. Check the active slot and generation.')
   const data: unknown = await res.json()
   if (
@@ -300,7 +319,8 @@ export async function proxyRequest(
     green < 0
   )
     throw new Error('Invalid proxy connection counts')
-  return { ...parseRoute(data), counts: { blue, green } }
+  const closed = typeof data.closed === 'number' ? data.closed : 0
+  return { ...parseRoute(data), counts: { blue, green }, closed }
 }
 
 export function checkRoute(route: Route, change: Change) {
@@ -313,14 +333,17 @@ export function checkRoute(route: Route, change: Change) {
   return promoted
 }
 
-export async function waitForDrain(dir: string, change: Change) {
+/**
+ * Waits until the previous release has no connection left. The proxy closes what still is there after `drainTimeout`,
+ * so that no client holds this deployment or the next: resolves with how many that were.
+ */
+export async function waitForDrain(dir: string, change: Change): Promise<number> {
   const deadline = performance.now() + change.drainTimeout
   while (performance.now() < deadline) {
-    const remaining = Math.ceil(deadline - performance.now())
-    const route = await proxyRequest(dir, change, undefined, Math.max(1, remaining))
+    const route = await proxyRequest(dir, change)
     if (!checkRoute(route, change)) throw new Error('Proxy no longer serves the promoted release')
-    if (!route.counts[change.from]) return
+    if (!route.counts[change.from]) return 0
     await delay(Math.min(100, Math.max(0, deadline - performance.now())))
   }
-  throw new Error('Old connections remain open. Resume with deploy recover after draining.')
+  return (await proxyRequest(dir, change, change, true)).closed
 }

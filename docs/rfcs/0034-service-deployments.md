@@ -32,7 +32,8 @@ A worker count alone cannot bound CPU time, storage or the cost of two simultane
 5. Allow a service to run an independent TCP proxy. Pin each connection to its original slot,
    record changes durably by generation and verify the live route before granting ownership.
    Let app-defined private handlers negotiate and transfer state, acknowledge activation and
-   report remaining work. Wait for both app and proxy drain before stopping a slot.
+   report remaining work. Wait for that before stopping a slot. A slot that stops sends the clients
+   of channels to the new one, and the proxy closes what is left after the drain timeout.
 
 ## Cost
 

@@ -1,7 +1,10 @@
 import { afterAll, expect, test } from 'bun:test'
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
+import { connect } from '#realtime'
+import { serveBun } from '#serve/bun'
+import { createHandler } from '#server'
 import { loadConfig } from '../../src/cli/config.ts'
 import {
   type Control,
@@ -13,6 +16,7 @@ import {
 import { hostDriver } from '../../src/cli/deploy/host.ts'
 import { withPeers } from '../../src/cli/deploy/peers.ts'
 import { proxyRequest, serveProxy, waitForDrain } from '../../src/cli/deploy/proxy.ts'
+import { managedRuntime } from '../../src/cli/deploy/runtime.ts'
 import { defineDeploymentPeer, defineDeploymentState } from '../../src/server/deployment.ts'
 import { projects } from './fixtures/app.ts'
 
@@ -38,6 +42,8 @@ function backend(slot: string) {
           }),
           { headers: { 'content-type': 'text/event-stream' } },
         )
+      // More than the network holds for a client that reads none of it.
+      if (new URL(req.url).pathname === '/large') return new Response(new Uint8Array(30_000_000))
       return new Response(slot)
     },
     websocket: {
@@ -49,20 +55,29 @@ function backend(slot: string) {
   return { server, release: () => gate.resolve() }
 }
 
-async function setup() {
-  const blue = backend('blue'),
-    green = backend('green'),
-    spare = backend('spare')
+/** A proxy in front of two servers, given by their ports. */
+async function proxied(blue: number | undefined, green: number | undefined) {
+  const spare = backend('spare')
   const listen = spare.server.port
   await spare.server.stop(true)
   const dir = create({
-    'fyrqo.config.ts': `export default {resources:{workers:1},deploy:{target:'test',peers:true,state:'transfer',readiness:{successes:1},proxy:{listen:${listen},blue:${blue.server.port},green:${green.server.port}}},services:{site:{deploy:{proxy:{maxConnections:20}}}}}`,
+    'fyrqo.config.ts': `export default {resources:{workers:1},deploy:{target:'test',peers:true,state:'transfer',readiness:{successes:1},proxy:{listen:${listen},blue:${blue},green:${green}}},services:{site:{deploy:{proxy:{maxConnections:20}}}}}`,
   })
   const plan = planFor(await loadConfig(dir, 'production', {}, 'site'))
   const url = 'http://127.0.0.1:' + listen
   const initial = { slot: 'blue', generation: 3, revision: 'a'.repeat(40) } as const
   const change = nextChange(plan, 'blue', initial.revision, initial.generation, 'b'.repeat(40))
   const proxy = await serveProxy(dir, plan, initial)
+  return { plan, initial, url, dir, change, proxy }
+}
+
+async function setup() {
+  const blue = backend('blue'),
+    green = backend('green')
+  const { plan, initial, url, dir, change, proxy } = await proxied(
+    blue.server.port,
+    green.server.port,
+  )
   const request = async () =>
     (await fetch(url, { keepalive: false, signal: AbortSignal.timeout(3000) })).text()
   const stop = async () => {
@@ -87,7 +102,6 @@ test('new connections switch, existing streams drain before retirement and rollb
     expect(await proxyRequest(dir, plan, change)).toMatchObject({ slot: 'green', generation: 4 })
     await expect(proxyRequest(dir, plan, change)).rejects.toThrow('refused')
     expect(await request()).toBe('green')
-    await expect(waitForDrain(dir, { ...change, drainTimeout: 20 })).rejects.toThrow()
     blue.release()
     expect(new TextDecoder().decode((await reader?.read())?.value)).toBe(' done')
     await reader?.read()
@@ -137,6 +151,78 @@ test('WebSockets stay on their chosen backend, a restart checks the durable rout
     await proxy.stop()
   }
 }, 10000)
+
+/** A control program of the operator, which confirms every phase. */
+function operator(dir: string) {
+  const path = join(dir, 'control')
+  writeFileSync(
+    path,
+    `#!${process.execPath}
+const { service, id } = JSON.parse(process.argv[3])
+console.log(JSON.stringify({ ok: true, version: 1, service, id, idle: true }))
+`,
+  )
+  chmodSync(path, 0o700)
+}
+
+test('a deployment ends although clients hold the release before it, and so does the next', async () => {
+  const { plan, initial, url, dir, change, stop, request } = await setup()
+  operator(dir)
+  const silent = createConnection({ port: Number(new URL(url).port), host: '127.0.0.1' })
+  silent.on('error', () => {}).pause()
+  try {
+    silent.write('GET /large HTTP/1.1\r\nhost: site\r\n\r\n')
+    const events = await fetch(url + '/events', { keepalive: false })
+    expect((await proxyRequest(dir, plan)).counts.blue).toBe(2)
+    await expect(proxyRequest(dir, plan, change, true)).rejects.toThrow('refused')
+    await proxyRequest(dir, plan, change)
+    const drained = hostDriver(dir, plan)('drain', { ...change, drainTimeout: 300 })
+    expect(await request()).toBe('green')
+    expect(await drained).toMatchObject({ idle: true, closed: 2 })
+    await expect(events.text()).rejects.toThrow()
+    const back = nextChange(plan, 'green', change.revision, change.generation, initial.revision)
+    expect((await proxyRequest(dir, plan, back)).counts).toEqual({ blue: 0, green: 0 })
+    expect(await request()).toBe('blue')
+  } finally {
+    silent.destroy()
+    await stop()
+  }
+}, 10000)
+
+test('the unit of the old release is stopped first, and sends the clients of channels to the new one', async () => {
+  const release = (slot: string) =>
+    serveBun(
+      createHandler({
+        routes: [],
+        manifest: { islands: {}, loader: '' },
+        channels: { chat: { which: () => slot } },
+      }),
+      { port: 0, host: '127.0.0.1', shutdown: { signals: false, timeout: 1500 } },
+    )
+  const servers = { blue: await release('blue'), green: await release('green') }
+  const { plan, url, dir, change, proxy } = await proxied(servers.blue.port, servers.green.port)
+  operator(dir)
+  const client = connect<never>('chat', { baseUrl: url })
+  try {
+    expect(await client.call('which', null)).toBe('blue')
+    await proxyRequest(dir, plan, change)
+    const units: string[] = []
+    const unit = async (slot: 'blue' | 'green', start: boolean) => {
+      units.push(`${slot} ${start ? 'starts' : 'stops'}`)
+      await servers[slot].stop()
+    }
+    const asked = performance.now()
+    const done = await managedRuntime(unit, hostDriver(dir, plan, unit))('drain', change)
+    expect(done).toMatchObject({ idle: true, closed: 0 })
+    expect(performance.now() - asked).toBeLessThan(4000)
+    expect(units).toEqual(['blue stops'])
+    expect(await client.call('which', null)).toBe('green')
+  } finally {
+    client.close()
+    await proxy.stop()
+    await Promise.all([servers.blue.stop(), servers.green.stop()])
+  }
+}, 20000)
 
 function applicationPeers(dir: string, events: string[]) {
   const path = join(dir, 'blue.sock')

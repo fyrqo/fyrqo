@@ -37,3 +37,5 @@ export const DEPLOY_ISOLATION = 'standard' as const
 
 /** Private bind and backend address when a proxy endpoint is given as a port. */
 export const PROXY_HOST = '127.0.0.1'
+/** Milliseconds a client of the built-in proxy may be silent before the system asks whether it is still there. */
+export const PROXY_KEEP_ALIVE = 60_000
