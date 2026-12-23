@@ -423,6 +423,42 @@ export function Reveal() {
     expect(reports).toEqual([])
   })
 
+  test('only the templates that are shown are parsed, and no icon', async () => {
+    const items = Array.from(
+      { length: 20 },
+      (_, i) => `const Item${i} = () => <li class="i${i}"><b>${i}</b></li>`,
+    )
+    const source = `${items.join('\n')}
+const icon = '<svg viewBox="0 0 24 24"><path d="M0 0h3"/><circle r="2"/></svg>'
+export function Menu(props) {
+  'use island'
+  return <ul><Item3 /><Item4 />{Array.from({ length: 9 }, () => <li class="icon" innerHTML={icon} />)}</ul>
+}`
+    const { el, Comp } = await serve(source, 'Menu')
+    const before = nodes(el)
+    const parsed: string[] = []
+    const kinds = [Element.prototype, HTMLTemplateElement.prototype].flatMap((proto) => {
+      const own = Object.getOwnPropertyDescriptor(proto, 'innerHTML')
+      return own ? [{ proto, own }] : []
+    })
+    for (const { proto, own } of kinds)
+      Object.defineProperty(proto, 'innerHTML', {
+        ...own,
+        set(html: string) {
+          parsed.push(html)
+          own.set?.call(this, html)
+        },
+      })
+    try {
+      hydrate(() => Comp({}), el)
+    } finally {
+      for (const { proto, own } of kinds) Object.defineProperty(proto, 'innerHTML', own)
+    }
+    expect(identical(nodes(el), before)).toBe(true)
+    // The list, two items, and the item around an icon.
+    expect(parsed).toHaveLength(4)
+  })
+
   test('nothing is written where nothing differs', async () => {
     const { el, Comp } = await serve(VIEW, 'Page')
     const written: string[] = []

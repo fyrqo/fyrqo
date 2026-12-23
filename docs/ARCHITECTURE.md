@@ -110,7 +110,7 @@ The server wraps island output in `<fyrqo-island data-c=chunk data-e=export data
 
 - `fyrqo-island{display:contents}`
 - a `modulepreload` for `client:load` islands
-- the inlined loader, under 1.46 KB
+- the inlined loader, under 1.49 KB
 
 Pages without islands get none of these.
 
