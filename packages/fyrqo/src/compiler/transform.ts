@@ -223,6 +223,7 @@ class Transformer {
     const name = jsxName(node.openingElement.name)
     const props = this.componentProps(node.openingElement.attributes, node.children)
     this.components.add(name)
+    if (name === 'For' && this.mode === 'dom') this.helper('rows')
     return `${this.helper('c')}(${name}, ${props})`
   }
 
@@ -744,7 +745,8 @@ function importsFor(t: Transformer, options: CompileOptions): string {
   }
   for (const [i, html] of templateTexts(t.hoisted.keys()).entries())
     prelude += `const _tmpl$${i} = _$template(${jsLiteral(html)});\n`
-  for (const name of ['compare', 'fields']) if (t.helpers.has(name)) prelude += `_$${name}();\n`
+  for (const name of ['compare', 'fields', 'rows'])
+    if (t.helpers.has(name)) prelude += `_$${name}();\n`
   if (t.delegated.size > 0) prelude += `_$delegate(${jsLiteral([...t.delegated].sort())});\n`
   return prelude
 }

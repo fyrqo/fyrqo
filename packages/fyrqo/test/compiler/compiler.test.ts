@@ -152,6 +152,13 @@ describe('dom mode', () => {
     expect(code).not.toContain('children: () => (i)')
   })
 
+  test('only a module with a `<For>` loads what moves the fewest rows', () => {
+    const called = (jsx: string) =>
+      dom(`import { For } from 'fyrqo'; export const A = (p) => ${jsx}`).code.includes('_$rows();')
+    expect(called('<ul><For each={p.list}>{(x) => <li>{x}</li>}</For></ul>')).toBe(true)
+    expect(called('<ul>{p.list.map((x) => <li>{x}</li>)}</ul>')).toBe(false)
+  })
+
   test('fragments become arrays', () => {
     const { code } = dom('export const A = (p) => <><a /> {p.x}</>')
     expect(code).toMatch(/\[_tmpl\$0\(\), " ", \(\) => p\.x\]/)

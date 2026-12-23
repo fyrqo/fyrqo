@@ -16,6 +16,7 @@ export {
   on,
   prop,
   render,
+  rows,
   select,
   staticSlot,
   style,

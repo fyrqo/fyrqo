@@ -417,12 +417,56 @@ function toNodes(value: Value, out: Node[], prev: Node[]): void {
   out.push(t)
 }
 
+type Parent = Node & ParentNode
+type Place = (parent: Parent, nodes: Node[], at: Node | null, end: Node | null) => void
+
+/** Puts `nodes` into `parent`, in this order. `at`: the first of them that is there, or `end`, what comes after them. */
+let place: Place = (parent, nodes, at) => {
+  for (const n of nodes)
+    if (n === at) at = n.nextSibling
+    else parent.insertBefore(n, at)
+}
+
+/**
+ * Moves the fewest nodes when a list changes its order. One that moves keeps its state where the browser can move it:
+ * the focus, a frame, a video, an animation. Called by every module with a `<For>`.
+ */
+export function rows(): void {
+  place = (parent, nodes, at, end) => {
+    /** Those that stay: the most of them that stand in the wanted order. */
+    let stay: Set<Node> | undefined
+    for (const n of nodes) {
+      const here = n.parentNode === parent
+      if (here && n !== at && !stay) {
+        const now = new Map<Node, number>()
+        for (let n = at; n && n !== end; n = n.nextSibling) now.set(n, now.size)
+        // The last one of the best run of each length: that with the lowest place, and the one before it.
+        type Run = [node: Node, place: number, before: Run | undefined]
+        const runs: Run[] = []
+        for (const n of nodes) {
+          const i = now.get(n)
+          if (i === undefined) continue
+          // From the longest one: most rows stand in order.
+          let long = runs.length
+          while ((runs[long - 1]?.[1] ?? 0) > i) long--
+          runs[long] = [n, i, runs[long - 1]]
+        }
+        stay = new Set()
+        for (let run = runs.at(-1); run; run = run[2]) stay.add(run[0])
+      }
+      if (n === at || stay?.has(n)) at = n.nextSibling
+      else if (here && parent.moveBefore) parent.moveBefore(n, at)
+      else parent.insertBefore(n, at)
+    }
+  }
+}
+
 /**
  * Inserts `value` into `parent` before `marker`, updating it when its signals change. Without a marker it comes last.
  * `all`: in the place of what is there.
  */
 export function insert(
-  parent: Node,
+  parent: Parent,
   value: Value,
   marker?: Node | null,
   all: unknown = left,
@@ -448,12 +492,11 @@ export function insert(
     try {
       const next: Node[] = []
       toNodes(value, next, current)
-      next.reverse()
       // Firefox takes every comment out when it translates a page.
       if (end && !here(end))
         parent.insertBefore(end, current.find(here)?.nextSibling ?? (here(after) ? after : null))
       // Mostly the server's nodes are the wanted ones, and stay.
-      if (own?.length !== 0 || next.some((n, i) => n !== current[i])) {
+      if (own?.length !== 0 || next.some((n, i) => n !== current.at(~i))) {
         const keep = new Set(next)
         const old: Node[] = []
         let ref: Node | null = end
@@ -471,14 +514,11 @@ export function insert(
           if (isMark(n, '{')) document.createDocumentFragment().append(...(marked(n) ?? []))
           else if (here(n)) parent.removeChild(n)
         }
-        ref = end
-        for (const n of next) {
-          if (!here(n) || n.nextSibling !== ref) parent.insertBefore(n, ref)
-          ref = n
-        }
-        current = next
+        // In this order the first option of a `<select>` is the chosen one, and elements start as in a page.
+        place(parent, next, old.find((n) => keep.has(n) && here(n)) ?? end, end)
+        current = next.reverse()
       }
-      if (!next[0]) for (after = end; after?.nodeType === 8; ) after = after.nextSibling
+      if (!current[0]) for (after = end; after?.nodeType === 8; ) after = after.nextSibling
       if (own?.length) mismatch()
     } finally {
       left = outer

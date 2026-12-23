@@ -53,7 +53,10 @@ export const BUDGETS = {
   // fields (320 B), children (210 B). Every island has about 100 B more.
   // 5.8 KB until an island took all of its children away with it, also those that came after it started, and handed
   // them to a page change: +50 B, 5,938 → 5,988 B, of which about 30 load only with an island that has children.
-  runtime: 5.85 * 1024,
+  // 5.85 KB until a list moved the fewest rows, with `moveBefore()` where the browser has it, and a spread followed the
+  // signals that it reads, with their names: +530 B, 5,985 → 6,515 B. An island without either loads 25 B more, one
+  // with a `<For>` 210 B, one with a spread 120 B, and one whose spread reads a signal 415 B.
+  runtime: 6.38 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.
