@@ -117,8 +117,8 @@ const APP_SCRIPT = /^(?!.*[\\/]node_modules[\\/]).*\.[cm]?[jt]s$/
 const ROUTE_SCRIPT = /[\\/]\+(server|page|layout)\.[jt]s$/
 /** Those that answer with HTML, so may be imported by an island. */
 const PAGE_SCRIPT = /[\\/]\+(?!server\.)[\w-]+\.[jt]s$/
-/** What a module imports: `from '…'`, `import '…'`, `import('…')`. One in a comment does no harm. */
-const IMPORT = /\b(?:from|import)\s*\(?\s*(['"])([^'"\n]+)\1/g
+/** What a module imports: `from '…'`, `import '…'`, `import('…')`, `require('…')`. One in a comment does no harm. */
+const IMPORT = /\b(?:from|import|require)\s*\(?\s*(['"`])([^'"`\n]+)\1/g
 /** An import that may lead to a route file: `../routes/+layout.tsx`, `./+page`, a name of the app's own (`#layout`). */
 const ROUTE_IMPORT = /(^|[\\/])\+[\w-]+(\.[jt]sx?)?(\?.*)?$|^(?!fyrqo(\/|$))[^./\\]/
 const ROUTE_FILE = /[\\/]\+[^\\/]+$/
