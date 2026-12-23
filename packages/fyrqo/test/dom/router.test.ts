@@ -2165,3 +2165,44 @@ describe('each page its own stylesheet (`css.split`)', () => {
     expect(document.querySelector('x-row')?.textContent).toBe('rows-b')
   })
 })
+
+// The last ones: from then on, the router of this file leaves the pages to the browser.
+describe('what comes from another version of the app, or for another session', () => {
+  const post = async (path: string, html: string, by = '"b1"'): Promise<void> => {
+    pages[path] = { html: doc_('Form', `<form method="post" action="${path}"></form>`) }
+    if (location.pathname !== path) await navigate(path)
+    pages[path] = { html: doc_('Answer', html).replace('"b1"', by) }
+    const done = ended()
+    submit(document.querySelector('form') as HTMLFormElement)
+    await done
+  }
+
+  test('what a newer version answers to a form is shown, without its scripts; the next page is loaded', async () => {
+    const assigned: string[] = []
+    const assign = spyOn(location, 'assign').mockImplementation((to) => {
+      assigned.push(new URL(to, location.href).pathname)
+    })
+    try {
+      const before = requests.length
+      const html = `<h1>Sent</h1><script>globalThis.ranNewer = 1</script><script type="application/ld+json">{}</script><form method="post" action="/contact"></form>`
+      await post('/contact', html, '"b2"')
+      expect(document.querySelector('h1')?.textContent).toBe('Sent')
+      expect(document.querySelectorAll('fyrqo-outlet script').length).toBe(1)
+      expect(Reflect.get(globalThis, 'ranNewer')).toBeUndefined()
+      // So is the next answer on that page.
+      const done = ended()
+      submit(document.querySelector('form') as HTMLFormElement)
+      await done
+      expect(requests.slice(before).map((r) => `${r.method} ${r.path}`)).toEqual([
+        'GET /contact',
+        'POST /contact',
+        'POST /contact',
+      ])
+      expect(assigned).toEqual([])
+      await navigate('/a')
+      expect(assigned).toEqual(['/a'])
+    } finally {
+      assign.mockRestore()
+    }
+  })
+})

@@ -107,6 +107,13 @@ const meta = (doc: Document): Config => {
   }
 }
 const config = meta(document)
+/** The rules for the page's policy, in the mark of its build (`build#rules`). */
+const policyOf = (build = ''): string => build.split('#')[1] ?? ''
+/** From now on the browser loads the pages: this one is of an older version of the app. */
+const outdated = (): void => {
+  config.build = `#${policyOf(config.build)}`
+}
+
 const SHOW_AFTER = config.showAfter ?? NAV_SHOW_AFTER
 const PREFETCH_TTL = config.prefetchTtl ?? NAV_PREFETCH_TTL
 const maxPages = config.prefetchMaxEntries ?? NAV_PREFETCH_MAX_ENTRIES
@@ -728,6 +735,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     if (signal.aborted) return
     const final = new URL(loaded.url)
     final.hash ||= to.hash
+    const { build } = config
     const out = headers.get('location')
     if (options.form && status === 204 && headers.get(NAV_HEADER) === 'redirect' && out) {
       const target = new URL(out, final)
@@ -769,7 +777,19 @@ async function go(href: string, options: GoOptions): Promise<void> {
       return
     }
     const next = parsePage(html)
-    if (meta(next).build !== config.build || !ready(next, headers)) {
+    const theirs = meta(next).build
+    // What another version of the app answers to a form is in this answer only: it is shown, without the scripts of
+    // that version. Not under another policy, nor after a redirect: the page it led to can be loaded again.
+    const other =
+      theirs !== build &&
+      options.form &&
+      !loaded.res.redirected &&
+      policyOf(theirs) === policyOf(build)
+    if (other) {
+      for (const el of next.querySelectorAll('script:not([type*=json])')) el.remove()
+      outdated()
+    }
+    if ((theirs !== build && !other) || !ready(next, headers)) {
       // A new deploy, or scripts that only the browser can judge: let it load the page.
       browse(final.href)
       return
