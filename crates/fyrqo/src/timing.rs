@@ -124,7 +124,7 @@ pub fn phases_of(entries: &str) -> Vec<(&'static str, f64)> {
 }
 
 /// One request's record: what was asked, the phases measured, and the route once matched. Shared by the request's
-/// contexts (`Ctx::with_params` keeps it), so routing, renders and endpoints write into one.
+/// contexts (`Ctx::routed` keeps it), so routing, renders and endpoints write into one.
 pub struct Observed {
     pub(crate) asked: Observe,
     pub(crate) dev: bool,

@@ -10,6 +10,7 @@ import type {
   PageModule,
   PluginContext,
   RouteDef,
+  RouteInfo,
 } from '#router'
 import type { Codec } from '#router/codecs'
 import type * as Spec from '#spec'
@@ -45,9 +46,15 @@ export type ResponseChecker = (
   response: Response,
 ) => Response | Promise<Response>
 
-/** What `handle` in `src/hooks.ts` receives: the request, before routing. */
-// The context of `handle`, which runs before routing and the plugins: none of their values yet.
-export type HookContext = Omit<PluginContext, 'params' | 'search' | 'route'>
+/** What `handle` in `src/hooks.ts` receives: the request before its route runs, so without `params` and `search`. */
+// `handle` runs before the plugins: none of their values yet.
+export type HookContext = Omit<PluginContext, 'params' | 'search' | 'route'> & {
+  /**
+   * The route that will answer, as the hooks after `handle` see it: `ctx.route.id` is `'/v2/users'` also for `/users`
+   * with a version header, and `'/blog/[slug]'` also behind a locale prefix. `null` where no route answers (a 404).
+   */
+  route: RouteInfo
+}
 
 /**
  * Parses a query string with a route module's `search` schema: the value for `ctx.search`, or

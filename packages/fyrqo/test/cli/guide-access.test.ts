@@ -344,17 +344,15 @@ describe('middleware.md, "Protect a section"', () => {
   })
 
   test('the route by its name, as the page reads it: in `before`, and in `handle`', async () => {
-    const [, inBefore] = /`(ctx\.route\.id)`/.exec(text) ?? []
-    const [, inHandle] = /`(localeRoute\(.*?\)\.id)`/.exec(text) ?? []
-    const hooks = `import { localeRoute } from 'fyrqo/i18n'
-      export const handle = async ({ ctx, resolve }) => {
+    const [, id] = /`(ctx\.route\.id)`, in `handle` and in every other hook/.exec(text) ?? []
+    const hooks = `export const handle = async ({ ctx, resolve }) => {
         ctx.locals.user = { role: 'admin' }
-        const id = ${inHandle}
+        const id = ${id}
         const response = await resolve(ctx)
         response.headers.set('x-handle', id)
         return response
       }
-      export const before = [(ctx) => ctx.setHeader('x-before', ${inBefore})]`
+      export const before = [(ctx) => ctx.setHeader('x-before', ${id})]`
     const names = async (app: LoadedApp, url: string, headers: Record<string, string> = {}) => {
       const request = new Request(new URL(url, 'http://localhost'), {
         headers: { accept: 'text/html', 'accept-language': 'en', ...headers },
@@ -372,10 +370,10 @@ describe('middleware.md, "Protect a section"', () => {
       '/es/%67esti%c3%b3n/usuarios',
     ])
       expect([url, ...(await names(prefixed, url))]).toEqual([url, ...users])
-    // Only the route knows the version a header picks.
+    // The version a header picks is in the name.
     expect(await names(prefixed, '/admin/report', { 'api-version': '1' })).toEqual([
       '/v1/admin/report',
-      '/admin/report',
+      '/v1/admin/report',
     ])
 
     const domains = await from(

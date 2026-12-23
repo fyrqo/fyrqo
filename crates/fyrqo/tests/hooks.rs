@@ -55,6 +55,128 @@ fn ctx_route_id_is_the_routes_id_in_hooks_and_handlers_and_null_where_none_match
     assert_eq!(fyrqo::Ctx::detached().route_value().to_json_value(), json!({ "id": null }));
 }
 
+/// What `handle` and then the global `before` read as `ctx.route.id` for a request, in an app with an endpoint of a
+/// version, a page, a channel and a built-in page.
+fn ids_seen(options: serde_json::Value) -> impl Fn(&str, &[(&str, &str)]) -> Vec<Option<String>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut users = Route::new("/v1/admin/users");
+    let mut endpoint = fyrqo::EndpointModule::default();
+    endpoint.handlers.insert("GET".to_string(), handler_fn(|_| async { Ok(fyrqo::json(&true)) }));
+    users.endpoint = Some(endpoint);
+    let mut post = Route::new("/blog/[slug]");
+    post.page = Some(empty_page());
+    let (first, then) = (seen.clone(), seen.clone());
+    let id = |ctx: &fyrqo::Ctx| ctx.route_id().map(str::to_string);
+    let app = App::builder()
+        .options(serde_json::from_value(options).unwrap())
+        .route(users)
+        .route(post)
+        .channel(Channel::new("chat"))
+        .hooks(Arc::new(move |ctx, next| {
+            first.lock().unwrap().push(id(&ctx));
+            Box::pin(async move { Ok(next.resolve(ctx).await) })
+        }))
+        .before(before_fn(move |ctx: Arc<fyrqo::Ctx>| {
+            then.lock().unwrap().push(id(&ctx));
+            async { Ok(Before::Next(Value::Undefined)) }
+        }))
+        .build()
+        .unwrap();
+    move |path, headers| {
+        seen.lock().unwrap().clear();
+        drop(fetch(&app, req(path, headers)));
+        seen.lock().unwrap().clone()
+    }
+}
+
+const VERSIONS: &str = r#"{ "header": "Api-Version", "prefix": "", "segment": "v{version}", "default": "1" }"#;
+
+#[test]
+fn ctx_route_id_in_handle_is_the_route_that_answers_of_a_version_however_it_is_named() {
+    let version: serde_json::Value = serde_json::from_str(VERSIONS).unwrap();
+    let ids = ids_seen(json!({ "api": { "version": version } }));
+    let both = |id: &str| vec![Some(id.to_string()); 2];
+    assert_eq!(ids("/v1/admin/users", &[]), both("/v1/admin/users"));
+    assert_eq!(ids("/admin/users", &[("api-version", "1")]), both("/v1/admin/users"));
+    assert_eq!(ids("/admin/users", &[]), both("/v1/admin/users"));
+    assert_eq!(ids("/blog/a", &[]), both("/blog/[slug]"));
+    assert_eq!(ids("/_fyrqo/ch/chat", &[("accept", "text/event-stream")]), both("/_fyrqo/ch/chat"));
+}
+
+#[test]
+fn ctx_route_id_in_handle_is_null_where_no_route_answers() {
+    let version: serde_json::Value = serde_json::from_str(VERSIONS).unwrap();
+    let ids = ids_seen(json!({
+        "api": { "version": version },
+        "routes": { "exclude": [{ "path": "/v1/admin" }] },
+        "builtins": [{ "path": "/docs/api", "type": "text/html", "body": "docs" }]
+    }));
+    for path in ["/nope", "/blog/%E0", "/v1/admin/users", "/admin/users", "/docs/api"] {
+        assert_eq!(ids(path, &[]), [None], "{path}");
+    }
+    assert_eq!(ids("/blog/a", &[]).len(), 2);
+}
+
+#[test]
+fn what_handle_resolves_gets_its_own_route_each_time() {
+    let mut route = Route::new("/posts/[slug]");
+    let mut endpoint = fyrqo::EndpointModule::default();
+    let slug = |ctx: Arc<fyrqo::Ctx>| async move { Ok(fyrqo::json(&json!(ctx.param("slug")))) };
+    endpoint.handlers.insert("GET".to_string(), handler_fn(slug));
+    route.endpoint = Some(endpoint);
+    let app = App::builder()
+        .route(route)
+        .hooks(Arc::new(|ctx, next| {
+            Box::pin(async move {
+                let (parts, ()) = req("/posts/other", &[]).map(|_| ()).into_parts();
+                let url = fyrqo::Url::parse("http://site.test/posts/other").unwrap();
+                let other = Arc::new(fyrqo::Ctx::new(parts, url, Body::Empty, ctx.platform.clone()));
+                let mut answers = Vec::new();
+                for ctx in [ctx.clone(), ctx, other] {
+                    let body = next.resolve(ctx).await.into_body().bytes(None).await.unwrap();
+                    answers.push(String::from_utf8(body.to_vec()).unwrap());
+                }
+                Ok(fyrqo::json(&json!(answers)))
+            })
+        }))
+        .build()
+        .unwrap();
+    assert_eq!(text(fetch(&app, req("/posts/one", &[]))), r#"["\"one\"","\"one\"","\"other\""]"#);
+}
+
+/// A page that renders nothing.
+fn empty_page() -> fyrqo::PageModule {
+    fyrqo::PageModule::new(Arc::new(|_, _| Box::pin(async { Ok(Value::html("")) })))
+}
+
+#[test]
+fn the_error_page_of_an_error_thrown_in_handle_has_no_route() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let loaded = seen.clone();
+    let layout = fyrqo::app::LayoutModule {
+        render: Arc::new(|_, props: Value| Box::pin(async move { Ok(props.get("children")) })),
+        load: Some(Arc::new(move |ctx: Arc<fyrqo::Ctx>| {
+            loaded.lock().unwrap().push(ctx.route_id().map(str::to_string));
+            Box::pin(async { Ok(Value::Null) })
+        })),
+        head: None,
+        guard: None,
+        before: Vec::new(),
+        after: Vec::new(),
+    };
+    let error = fyrqo::app::Boundary { page: empty_page(), layouts: vec![Arc::new(layout)] };
+    let mut post = Route::new("/blog/[slug]");
+    post.page = Some(empty_page());
+    let app = App::builder()
+        .route(post)
+        .fallback(fyrqo::app::Fallback { pattern: "/".into(), error: Some(Arc::new(error)), not_found: None })
+        .hooks(Arc::new(|_ctx, _next| Box::pin(async { Err(fyrqo::error(403, "Not you")) })))
+        .build()
+        .unwrap();
+    assert_eq!(fetch(&app, req("/blog/a", &[("accept", "text/html")])).status(), 403);
+    assert_eq!(*seen.lock().unwrap(), [None::<String>]);
+}
+
 /// The app of the channel tests: the global `before` and the channel's own, with what they saw.
 fn channel_app(seen: &Arc<Mutex<Vec<String>>>) -> App {
     let (global, own, joined) = (seen.clone(), seen.clone(), seen.clone());

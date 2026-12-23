@@ -207,7 +207,7 @@ pub async fn fetch_on(
     for hops in 0.. {
         let sent = request.clone();
         let exchange = deadline.within(&*platform, platform.fetch(sent)).await?.map_err(failed)?;
-        let location = exchange.headers.get(http::header::LOCATION).map(|l| latin1(l.as_bytes()));
+        let location = exchange.headers.get(http::header::LOCATION).map(|l| address(l.as_bytes()));
         let Some(location) = location.filter(|_| matches!(exchange.status, 301 | 302 | 303 | 307 | 308)) else {
             return Ok(Value::Response(Arc::new(Response {
                 status: exchange.status,
@@ -248,6 +248,11 @@ fn deadline(platform: &dyn crate::Platform, limits: &Limits, signal_ms: &Value) 
 /// Bytes as a JavaScript ByteString reads them: each byte a character (Fetch's isomorphic decode).
 fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
+}
+
+/// The address a redirect names: its bytes past ASCII are UTF-8.
+fn address(bytes: &[u8]) -> String {
+    std::str::from_utf8(bytes).map_or_else(|_| latin1(bytes), str::to_string)
 }
 
 /// Text as a ByteString: each character a byte, `None` past U+00FF (where JavaScript throws a TypeError).

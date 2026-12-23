@@ -63,6 +63,35 @@ fn matches_from(want: &[&str], got: &[&str], exact: bool) -> bool {
     }
 }
 
+/// The paths that the config's rules (`rules`, `headers`, `rateLimit`) match a request by: the one it asked for, and
+/// that of the version that answers it (`/v2/users`, for `/users` with a version header). An endpoint keeps the rules
+/// written for it, however a request names its version (`pathCovers` in TS).
+#[derive(Clone, Copy, Debug)]
+pub struct RequestPath<'a> {
+    pub asked: &'a str,
+    pub versioned: Option<&'a str>,
+}
+
+impl RequestPath<'_> {
+    /// True if `pattern` covers the request.
+    pub fn under(&self, pattern: &str) -> bool {
+        let covers = |path: &str| path_matches(pattern, path, false);
+        covers(self.asked) || self.versioned.is_some_and(covers)
+    }
+}
+
+impl<'a> From<&'a str> for RequestPath<'a> {
+    fn from(asked: &'a str) -> Self {
+        RequestPath { asked, versioned: None }
+    }
+}
+
+impl<'a> From<&'a String> for RequestPath<'a> {
+    fn from(asked: &'a String) -> Self {
+        asked.as_str().into()
+    }
+}
+
 /// True if `path` matches one of `rules`.
 pub fn matches_any(rules: &[PathRule], path: &str) -> bool {
     rules.iter().any(|r| path_matches(&r.path, path, r.exact))

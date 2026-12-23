@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test'
 import { createHandler, error, redirect } from '#server'
 import fixture from '../../../../crates/fyrqo/tests/fixtures/rpc.json'
 import { contract, s, unaryRpc } from '../../src/openapi/index.ts'
+import { fetch as serverFetch } from '../../src/server/outbound.ts'
 
 const schema = s.object({
   text: s.string(),
@@ -129,6 +130,26 @@ test('typed caller sends an explicit Connect request, handles negative limits an
   await expect(
     rpc.call(url, fixture.value, { fetch: async () => new Response(null, { status: 401 }) }),
   ).rejects.toThrow()
+})
+
+test('a redirect fails the call, through the fetch of server code too', async () => {
+  const asked: string[] = []
+  const site = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(req) {
+      asked.push(new URL(req.url).pathname)
+      return new Response(null, { status: 303, headers: { location: '/elsewhere' } })
+    },
+  })
+  const origin = `http://127.0.0.1:${site.port}`
+  try {
+    for (const send of [fetch, serverFetch])
+      await expect(rpc.call(origin, fixture.value, { fetch: send })).rejects.toThrow()
+    expect(asked).toEqual([spec.path, spec.path])
+  } finally {
+    site.stop(true)
+  }
 })
 
 test('rejects malformed, truncated, oversized and compressed input before invoking the handler', async () => {

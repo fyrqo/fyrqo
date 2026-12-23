@@ -214,7 +214,7 @@ export const POST = route({ rules: { tenant: { required: true } } }, handler) //
 - **Precedence.** The most specific level that sets a key wins, as for every key. `fyrqo routes` shows a plugin's rule and the level it came from with the built-in ones.
 - **Config values.** A path rule in the config is JSON, and its key must name a listed plugin; an unknown key is an error that lists the keys there are.
 - **Names.** A plugin can't be named after a built-in key (`cache`, `cors`, …): `definePlugin` refuses it.
-- **API versions.** An endpoint picked by its `Api-Version` header gets the rules of the version's route, the plugins' keys included.
+- **API versions.** An endpoint picked by its `Api-Version` header gets the rules of the version's route, the plugins' keys included, over the config's for the path requested (`/users`) and for its own (`/v2/users`).
 - **`undefined`.** No level sets the key: `before` and `after` get `undefined`.
 - **`null`.** Turns the plugin's `before` and `after` off for that request. Its `derive` still runs.
 - **Checking.** The value is checked against the plugin's schema, once per route and method. The hooks get the parsed value, with defaults applied. A value the schema refuses answers with the error page, naming the plugin and the route.

@@ -94,14 +94,16 @@ pub(crate) fn check_cors(_: &crate::spec::CorsOptions) -> Result<(), String> {
 pub(crate) use crate::rate_limit::{append, check, too_many_requests};
 
 /// The config's rate limits whose path matches `path`: the same with or without the feature, so a limit is seen.
-pub fn matching_rules(
+/// Named by their path, so all the ways to ask for an endpoint share a count.
+pub fn matching_rules<'a>(
     rules: Option<&indexmap::IndexMap<String, crate::spec::RateLimitRule>>,
-    path: &str,
+    path: impl Into<crate::paths::RequestPath<'a>>,
 ) -> Vec<(String, crate::spec::RateLimitRule)> {
+    let path = path.into();
     rules
         .into_iter()
         .flatten()
-        .filter(|(pattern, _)| crate::headers::path_matches(pattern, path))
+        .filter(|(pattern, _)| path.under(pattern))
         .map(|(n, r)| (n.clone(), r.clone()))
         .collect()
 }

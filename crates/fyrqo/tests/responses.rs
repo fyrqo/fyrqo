@@ -104,3 +104,38 @@ fn the_app_checks_endpoint_answers_when_operations_json_has_response_schemas() {
     // A production build writes no response schemas: answers go out unchecked.
     assert_eq!(get(&app(false), "GET", "/api/n/two"), (200, r#"{"n":"two"}"#.to_string()));
 }
+
+#[test]
+fn a_file_is_sent_with_nosniff_unless_the_app_set_the_header() {
+    // The same answers as `file()` in `packages/fyrqo/test/openapi/data-client.test.ts`.
+    let sent = |status: u16, own: &'static [(&'static str, &'static str)], method: &str, ask: (&str, &str)| {
+        let a = App::builder()
+            .api(Method::GET, "/file", move |ctx| async move {
+                let mut r = http::Response::new(fyrqo::Body::from("<b>file"));
+                *r.status_mut() = http::StatusCode::from_u16(status).unwrap();
+                for (name, value) in own {
+                    r.headers_mut().insert(*name, value.parse().unwrap());
+                }
+                let options = fyrqo::Value::object([("range", fyrqo::Value::Bool(true)), ("etag", "\"v1\"".into())]);
+                Ok(fyrqo::download::file(&ctx, r, &options))
+            })
+            .build()
+            .unwrap();
+        let r = http::Request::builder().method(method).uri("http://site.test/file").header(ask.0, ask.1);
+        let res = block_on(a.fetch(r.body(fyrqo::Body::Empty).unwrap(), Arc::new(TestPlatform::default())));
+        let sniff = res.headers().get("x-content-type-options").map(|v| v.to_str().unwrap().to_string());
+        (res.status().as_u16(), sniff)
+    };
+    let nosniff = || Some("nosniff".to_string());
+    let any = ("accept", "*/*");
+    assert_eq!(sent(200, &[], "GET", any), (200, nosniff()));
+    assert_eq!(sent(200, &[], "HEAD", any), (200, nosniff()));
+    assert_eq!(sent(200, &[], "GET", ("range", "bytes=1-2")), (206, nosniff()));
+    assert_eq!(sent(200, &[], "GET", ("range", "bytes=99-")), (416, nosniff()));
+    assert_eq!(sent(200, &[], "GET", ("if-none-match", "\"v1\"")), (304, nosniff()));
+    // Encoded by the app: its body goes as it is, the header with it.
+    assert_eq!(sent(200, &[("content-encoding", "identity")], "GET", any), (200, nosniff()));
+    assert_eq!(sent(200, &[("x-content-type-options", "off")], "GET", any), (200, Some("off".to_string())));
+    // Anything but a file's own answer passes through.
+    assert_eq!(sent(404, &[], "GET", any), (404, None));
+}

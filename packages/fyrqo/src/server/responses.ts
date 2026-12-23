@@ -82,17 +82,21 @@ export function htmlResponse(html: string, status: number, headers: Headers): Re
 /** Headers the framework set as defaults on a response, which `headers` rules may replace. */
 export const defaulted = new WeakMap<Response, Set<string>>()
 
-/** The config's `headers` and `security` rules (see @fyrqo/config/headers), on a response. */
+/**
+ * The config's `headers` and `security` rules (see @fyrqo/config/headers), on a response: those for the request's path,
+ * and for the path of the version that answered it (`versioned`).
+ */
 export function withHeaderRules(
   request: Request,
   response: Response,
   rules: readonly Spec.HeaderRule[],
   nonce?: { value: string; apply: (headers: Headers, nonce: string) => void },
   path = new URL(request.url).pathname,
+  versioned?: string,
 ): Response {
   const own = defaulted.get(response)
   const apply = (headers: Headers): void => {
-    applyHeaderRules(headers, path, rules, own)
+    applyHeaderRules(headers, path, rules, own, versioned)
     if (nonce) nonce.apply(headers, nonce.value)
   }
   try {

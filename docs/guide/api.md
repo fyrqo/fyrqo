@@ -2554,10 +2554,16 @@ type HandleError = (input: {
 
 #### `HookContext`
 
-What `handle` in `src/hooks.ts` receives: the request, before routing.
+What `handle` in `src/hooks.ts` receives: the request before its route runs, so without `params` and `search`.
 
 ```ts
-type HookContext = Omit<PluginContext, 'params' | 'search' | 'route'>
+type HookContext = Omit<PluginContext, 'params' | 'search' | 'route'> & {
+    /**
+     * The route that will answer, as the hooks after `handle` see it: `ctx.route.id` is `'/v2/users'` also for `/users`
+     * with a version header, and `'/blog/[slug]'` also behind a locale prefix. `null` where no route answers (a 404).
+     */
+    route: RouteInfo;
+}
 ```
 
 #### `HookLocals`
@@ -4563,7 +4569,7 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `contractMismatches` | Endpoints whose `implement(contract, …)` names another method or path than their route's (`"GET /api/users/[id]. |
 | `createClient` | Creates the typed client. |
 | `EnumSchema` | A selection of literal strings or numbers, created by `s.enum(values)`. |
-| `file` | Return a download from an endpoint. |
+| `file` | Return a download from an endpoint, with `X-Content-Type-Options. |
 | `implement` | The server side of a contract. |
 | `invalid` | The 400 every validated route can answer with (same bytes on the Rust runtime). |
 | `LiteralSchema` | A single allowed primitive value, created by `s.literal(value)`. |
@@ -4715,7 +4721,7 @@ class EnumSchema<T extends string | number> extends Schema<T> {
 
 #### `file`
 
-Return a download from an endpoint. Blob slices and streams with known length and validators support ranges without buffering the whole response.
+Return a download from an endpoint, with `X-Content-Type-Options: nosniff`. Blob slices and streams with known length and validators support ranges without buffering the whole response.
 
 ```ts
 function file(source: Response | Blob, options?: Download): Response

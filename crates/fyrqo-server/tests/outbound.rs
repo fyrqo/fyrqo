@@ -68,6 +68,11 @@ async fn upstream(req: Request) -> fyrqo::Response {
             fyrqo::response::redirect(to, status.parse().unwrap())
         }
         "/loop" => fyrqo::response::redirect("/loop", 302),
+        "/utf-8" => {
+            let mut res = fyrqo::text("", 302);
+            res.headers_mut().insert("location", http::HeaderValue::from_bytes("/ü?q=ü".as_bytes()).unwrap());
+            res
+        }
         _ => fyrqo::text("not found", 404),
     }
 }
@@ -209,6 +214,11 @@ async fn redirects_follow_the_fetch_standard() {
     let only = Limits { allow: Some(vec!["127.0.0.1".into()]), ..Limits::default() };
     let (_, message) = thrown(call(&p, &only, &format!("{base}/to?302&{other}"), Value::Undefined).await.unwrap_err());
     assert_eq!(message, format!("fetch: localhost:{port} is not in server.fetch.allow"));
+    // An address sent as UTF-8, not percent-encoded.
+    let Value::Response(res) = call(&p, &limits, &format!("{base}/utf-8"), Value::Undefined).await.unwrap() else {
+        panic!("no response");
+    };
+    assert_eq!(res.url, format!("{base}/%C3%BC?q=%C3%BC"));
     running.stop().await;
 }
 

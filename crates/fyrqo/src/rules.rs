@@ -98,10 +98,16 @@ fn merge_headers(base: Option<&RuleHeaders>, next: &RuleHeaders) -> RuleHeaders 
 /// The rules of a request at `path`: `base` (`backend.cors`), the path rules that match it in order, then the
 /// route's own (`None` where no route answers).
 #[must_use]
-pub fn effective(base: &RouteRules, paths: &[RulesByPath], path: &str, own: Option<&RouteRules>) -> RouteRules {
+pub fn effective<'a>(
+    base: &RouteRules,
+    paths: &[RulesByPath],
+    path: impl Into<crate::paths::RequestPath<'a>>,
+    own: Option<&RouteRules>,
+) -> RouteRules {
+    let path = path.into();
     let mut out = base.clone();
     for p in paths {
-        if crate::paths::path_matches(&p.path, path, false) {
+        if path.under(&p.path) {
             out = overlay(&out, &p.rules);
         }
     }

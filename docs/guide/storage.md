@@ -232,22 +232,30 @@ and return the ones that failed.
 `ctx.files` stores files by key: R2 on Cloudflare Workers, a folder on servers.
 
 ```ts title="src/routes/api/avatar/[user]/+server.ts"
+import type { RequestContext } from 'fyrqo/server'
+
+// The types this endpoint takes and sends. SVG is not one of them: opened on its own, it can run scripts.
+const PICTURES = ['image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/webp']
+
 export async function PUT(ctx: RequestContext) {
-  await ctx.files.put(`avatars/${ctx.params.user}`, ctx.request.body ?? '', {
-    type: ctx.request.headers.get('content-type') ?? 'application/octet-stream',
-  })
+  // `locals.user` comes from your sign-in hook. People change their own picture only.
+  if (ctx.locals.user?.id !== ctx.params.user) return new Response('Forbidden', { status: 403 })
+  const type = ctx.request.headers.get('content-type') ?? ''
+  if (!PICTURES.includes(type)) return new Response('Not a picture', { status: 415 })
+  await ctx.files.put(`avatars/${ctx.params.user}`, ctx.request.body ?? '', { type })
   return new Response(null, { status: 204 })
 }
 
 export async function GET(ctx: RequestContext) {
   const file = await ctx.files.get(`avatars/${ctx.params.user}`)
-  if (!file) return new Response('Not found', { status: 404 })
+  if (!file?.type || !PICTURES.includes(file.type)) return new Response('Not found', { status: 404 })
   return new Response(file.body, {
-    headers: { 'content-type': file.type ?? 'application/octet-stream', etag: file.etag },
+    headers: { 'content-type': file.type, 'x-content-type-options': 'nosniff', etag: file.etag },
   })
 }
 ```
 
+- `ctx.locals.user` is what your sign-in puts there. [Declare its type](/docs/sessions#guards) once in the app.
 - `get(key)` returns `{ body, size, type?, etag, text(), json() }` or `null`; `put(key, body, { type })` takes a string, bytes or a stream; `delete(key)`; `list(prefix)` returns the keys, sorted.
 - Keys are paths like `avatars/ann.png`; `..` and absolute paths are refused.
 
@@ -263,6 +271,19 @@ export default defineConfig({
 ```
 
 `ctx.files` is off unless configured. On the Rust runtime bodies are text: `put(key, string, { type })`, `(await ctx.files.get(key))?.text()` or `.json()`, `delete` and `list` compile; reading `body` as a stream doesn't.
+
+### Files from visitors
+
+A browser runs a page it gets from your address as part of your site, with the reader's session, whoever uploaded it.
+So check who writes, take only types from a list, and send a file with that type and
+`X-Content-Type-Options: nosniff`, as the endpoint above does. With `nosniff` the browser keeps to the type you send
+and does not guess another one from the bytes. [`file()`](/docs/openapi#download-ranges) sends it for you. To serve
+any other type of file, pick one of these:
+
+- **A download:** `Content-Disposition: attachment`. The browser saves the file and does not open it.
+- **A page without rights:** `Content-Security-Policy: sandbox`. The browser shows the file, runs no script in it and
+  keeps it apart from your site.
+- **Another origin:** a domain of its own for files, where your app sets no cookies.
 
 ## Bindings on Cloudflare
 

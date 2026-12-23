@@ -116,12 +116,7 @@ impl UnaryRpc {
     async fn read(&self, ctx: &Ctx, grpc: bool, json: bool) -> Result<Json, Fault> {
         let body = ctx.body.lock().ok().and_then(|mut slot| slot.take()).unwrap_or_default();
         let max = self.max_bytes.saturating_add(if grpc { 5 } else { 0 });
-        let limit = ctx
-            .rules
-            .get()
-            .and_then(|r| r.body_limit)
-            .and_then(|n| usize::try_from(n).ok())
-            .map_or(max, |n| n.min(max));
+        let limit = ctx.body_limit().map_or(max, |n| n.min(max));
         let bytes = body.bytes(Some(limit)).await.map_err(|e| {
             if e.to_string() == crate::body::TOO_LARGE { Fault::ResourceExhausted } else { Fault::InvalidArgument }
         })?;

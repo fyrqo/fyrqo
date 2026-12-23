@@ -39,11 +39,13 @@ export default defineConfig({
     static: { etag: true },
   },
   budgets: { clientJs: 6 },
-  // Route rules by path (RFC 0019 §7): /api/rules sets its own over these.
+  // Route rules by path (RFC 0019 §7): /api/rules sets its own over these. Those of /api/v2 also hold for
+  // `Api-Version: 2` at /api/greeting.
   rules: {
     '/api/rules/**': {
       cache: 'no-store',
       headers: { 'X-Rules': 'path', 'X-Path': 'yes', 'X-Robots-Tag': 'noindex' },
     },
+    '/api/v2/**': { cache: 'public, max-age=60' },
   },
 })

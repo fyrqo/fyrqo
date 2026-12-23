@@ -403,9 +403,9 @@ export const POST = route({ body: Order, rules: { rateLimit: { limit: 10, window
   (`api.securityCheck: 'enforce'`), then `bodyLimit`'s 413, all before guards and hooks; the 401 first because both
   read headers only, and a caller that may not call the operation learns nothing of its limits nor has its body read
   (as Fastify, whose auth runs in `onRequest`, before the body's limit is checked). An endpoint picked by its version
-  header has its version route's rules over the path rules of the URL requested; its `timeout` 504 is the
-  operation's answer (`Deprecation`, `Sunset`, `Vary`); a preflight, which has no version header, gets the default
-  version's CORS.
+  header has its version route's rules over the path rules of the URL requested and of its own path; its `timeout`
+  504 is the operation's answer (`Deprecation`, `Sunset`, `Vary`); a preflight, which has no version header, gets the
+  default version's CORS.
 - **Rate limits:** the RFC 0018 design, under this model.
   - `key`: `'ip'`, `'user'`, `'session'`, a header, or a function.
   - `store`: memory, `ctx.kv`, Durable Objects, Cloudflare's rate-limiting binding, Redis/Valkey, or the app's

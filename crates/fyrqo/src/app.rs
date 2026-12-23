@@ -4,11 +4,14 @@
 mod access;
 mod cache_io;
 mod cached;
+mod routing;
 mod ruled;
 mod starting;
 pub(crate) use access::Access;
 #[cfg(feature = "renderer")]
 use access::{Admission, Folder, at_home, drawn_with, hand_back, pages_of, root_of};
+pub(crate) use routing::Found;
+pub(crate) use ruled::AnsweredBy;
 pub use ruled::rule_set;
 
 use crate::Render;
@@ -27,6 +30,7 @@ use crate::js::Value;
 use crate::options::{AppOptions, ClientManifest};
 #[cfg(feature = "renderer")]
 use crate::options::{Css, RouteCss};
+use crate::paths::RequestPath;
 use crate::platform::Joint;
 #[cfg(feature = "renderer")]
 use crate::render::IslandUse;
@@ -1590,7 +1594,7 @@ impl App {
             ctx.defer_max = usize::try_from(max).unwrap_or(usize::MAX);
         }
         ctx.cdn = inner.cdn.clone();
-        let answered_by = ctx.rules.clone();
+        let answered_by = ctx.answered_by.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
         // A store that fails fails the request: `Err`, answered with a 500 in place of the route.
         let store = inner.session_store.as_deref();
@@ -1622,6 +1626,9 @@ impl App {
         // `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts.
         let nonce = crate::builtins::nonce_for(rules);
         ctx.nonce = nonce.clone();
+        if inner.hooks.is_some() {
+            inner.look_ahead(&mut ctx);
+        }
         let ctx = Arc::new(ctx);
         let path = ctx.route_path().to_owned();
         let mut answer = match &session {
@@ -1655,12 +1662,14 @@ impl App {
         let defaulted =
             response.extensions().get::<crate::headers::Defaulted>().map(|d| d.0.clone()).unwrap_or_default();
         // The route's rules: its headers after the config's, its CDN tags, its CORS (else the path's).
-        let own = answered_by.get().cloned();
+        let answered = answered_by.get();
+        let own = answered.map(|a| a.rules.clone());
         if let Some(cdn) = inner.cdn.as_deref().filter(|_| method == Method::GET || method == Method::HEAD) {
             response = ruled::with_cdn_tags(response, cdn, own.as_deref());
         }
         let rules = ruled::route_header_rules(rules, own.as_deref());
-        crate::headers::apply_header_rules(response.headers_mut(), &path, &rules, &defaulted);
+        let paths = RequestPath { asked: &path, versioned: answered.and_then(|a| a.versioned.as_deref()) };
+        crate::headers::apply_header_rules(response.headers_mut(), paths, &rules, &defaulted);
         if let Some(i) = &inner.i18n {
             crate::i18n::finish_page(&i.options, &mut response);
         }
@@ -1674,7 +1683,7 @@ impl App {
         }
         let own = own.unwrap_or_else(|| {
             let canonical = crate::paths::canonical_path(&path, crate::paths::slash_mode(inner.options.trailing_slash));
-            Arc::new(inner.rules_at(None, true, "", &canonical))
+            Arc::new(inner.rules_at(None, true, "", canonical.as_str().into()))
         });
         let mut response = match own.cors.as_ref().and_then(crate::spec::Toggle::on) {
             Some(c) => with_cors(&req_headers, response, c),
@@ -1799,7 +1808,8 @@ impl Inner {
         let Some(hook) = self.hooks.clone() else { return self.run(ctx).await };
         match hook(ctx.clone(), Next { app: self.clone() }).await {
             Ok(r) => r,
-            Err(e) => self.from_thrown(e, &ctx, None).await,
+            // `ctx.route` said which route would answer: none did.
+            Err(e) => self.from_thrown(e, &ctx.routed(Params::new(), None), None).await,
         }
     }
 
@@ -1824,68 +1834,22 @@ impl Inner {
     }
 
     async fn dispatch(self: &Arc<Self>, base: Arc<Ctx>) -> Response {
-        if let Some(name) = base.url.pathname.strip_prefix(d::CHANNEL_PREFIX) {
-            let name = crate::router::decode_uri_component(name).unwrap_or_else(|_| name.to_string());
-            if let Some(channel) = self.channels.get(&name).cloned() {
-                // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
-                if cross_site(&base, &self.trusted) {
-                    return text("Cross-site channel connection", 403);
-                }
-                let ctx = base.routed(Params::new(), Some(Arc::from(format!("{}{name}", d::CHANNEL_PREFIX))));
-                // Opening a connection runs the hooks a route would: the global `before`, then the channel's own. An
-                // SSE session's frames (POST) belong to a connection they let through.
-                if ctx.method == Method::GET {
-                    let hooks: Vec<BeforeFn> = self.before.iter().chain(channel.before.iter()).cloned().collect();
-                    if !hooks.is_empty() {
-                        match ctx.timed(Phase::Hooks, run_befores(&hooks, &ctx)).await {
-                            Ok(None) => {}
-                            Ok(Some(r)) => return with_headers(r, &Self::out_headers(&ctx)),
-                            Err(e) => return self.from_thrown(e, &ctx, None).await,
-                        }
-                    }
-                }
-                if let Some(forwarded) = base.platform.forward_channel(&name, &ctx) {
-                    return forwarded.await;
-                }
-                let can_upgrade = ctx.platform.can_upgrade();
-                return crate::realtime::serve(&channel, &ctx, self.options.realtime.as_ref(), can_upgrade).await;
-            }
+        if let Some((name, channel)) = self.channel_at(&base.url.pathname) {
+            return self.open_channel(&base, &name, &channel).await;
         }
-        if (base.method == Method::GET || base.method == Method::HEAD)
-            && (cfg!(feature = "openapi") || cfg!(feature = "api-docs"))
-            && let Some(b) = self.options.builtins.iter().find(|b| b.path == base.url.pathname)
-        {
+        if let Some(b) = self.builtin_at(&base.method, &base.url.pathname) {
             let mut r = Response::new(Body::from(b.body.clone()));
             set_header(r.headers_mut(), "content-type", &b.r#type);
             set_header(r.headers_mut(), "cache-control", crate::defaults::CACHE_BUILTIN);
             return with_headers(r, &Self::out_headers(&base));
         }
-        let loc = base.resolution.clone();
-        // `api.version`: the endpoint of the version the request's header (or the default) names, when there is one.
-        let picked = self.version_pick(&base.url.pathname, |h| base.header(h), &*base.platform);
-        let by_version = picked.is_some();
-        let found = match picked {
-            Some(f) => Some(f),
-            None => match self.matcher.find(loc.as_ref().map_or(base.url.pathname.as_str(), |l| l.path.as_str())) {
-                Ok(f) => f,
-                Err(_) => {
-                    return self.from_thrown(crate::error(400, "Malformed URL"), &self.elsewhere(&base), None).await;
-                }
-            },
+        let Found { route, params, versioned } = match self.find_route(&base) {
+            Ok(Some(found)) => found,
+            Ok(None) => return self.from_thrown(crate::not_found(), &self.elsewhere(&base), None).await,
+            Err(_) => {
+                return self.from_thrown(crate::error(400, "Malformed URL"), &self.elsewhere(&base), None).await;
+            }
         };
-        // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
-        let first = |p: &str| p.split('/').nth(1).map(str::to_string);
-        let unknown_locale = loc.as_ref().is_some_and(|l| l.not_found)
-            && found.as_ref().is_some_and(|(r, _)| first(&r.pattern) != first(&base.url.pathname));
-        let Some((route, params)) = found.filter(|_| {
-            by_version
-                || (!unknown_locale
-                    && self
-                        .served(loc.as_ref().map_or(base.url.pathname.as_str(), |l| l.path.as_str()), &*base.platform))
-        }) else {
-            return self.from_thrown(crate::not_found(), &self.elsewhere(&base), None).await;
-        };
-        let route = route.clone();
         if let Some(o) = &base.observed {
             let _ = o.route.set(route.pattern.clone());
         }
@@ -1893,8 +1857,8 @@ impl Inner {
         // `timeout`: past it, the 504 error page; the route's work is dropped, and only a render for the cache goes on.
         // An endpoint picked by its version header has the rules of that version's route, and its 504 still gets the
         // operation's headers below.
-        let rules = self.rules_of(&route, &ctx);
-        let serving = self.serve_route(&route, &ctx, by_version);
+        let rules = self.answer_by(&route, &ctx, versioned);
+        let serving = self.serve_route(&route, &ctx);
         let response = match self.within_timeout(&rules, &ctx, &route, serving).await {
             Ok(r) => r,
             Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
@@ -1936,20 +1900,35 @@ impl Inner {
         response
     }
 
-    /// `api.version`: the served endpoint, and its params, of the version that `header` (the version header's value,
-    /// if any) or the default names at `path`; `None` when there is none, and `path` is routed as it is.
-    fn version_pick<'h>(
-        &self,
-        path: &str,
-        header: impl FnOnce(&str) -> Option<&'h str>,
-        platform: &dyn Platform,
-    ) -> Option<(&Arc<Route>, crate::router::Params)> {
-        let rule = self.options.api.as_ref().and_then(|a| a.version.as_ref())?;
-        let versioned = crate::api_rules::versioned_path(rule, path, header(&rule.header))?;
-        match self.matcher.find(&versioned) {
-            Ok(Some(f)) if f.0.endpoint.is_some() && self.served(&versioned, platform) => Some(f),
-            _ => None,
+    /// Opens a connection to a realtime channel, after the origin check and the hooks.
+    async fn open_channel(
+        self: &Arc<Self>,
+        base: &Arc<Ctx>,
+        name: &str,
+        channel: &Arc<crate::realtime::Channel>,
+    ) -> Response {
+        // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
+        if cross_site(base, &self.trusted) {
+            return text("Cross-site channel connection", 403);
         }
+        let ctx = base.routed(Params::new(), Some(routing::channel_id(name)));
+        // Opening a connection runs the hooks a route would: the global `before`, then the channel's own. An
+        // SSE session's frames (POST) belong to a connection they let through.
+        if ctx.method == Method::GET {
+            let hooks: Vec<BeforeFn> = self.before.iter().chain(channel.before.iter()).cloned().collect();
+            if !hooks.is_empty() {
+                match ctx.timed(Phase::Hooks, run_befores(&hooks, &ctx)).await {
+                    Ok(None) => {}
+                    Ok(Some(r)) => return with_headers(r, &Self::out_headers(&ctx)),
+                    Err(e) => return self.from_thrown(e, &ctx, None).await,
+                }
+            }
+        }
+        if let Some(forwarded) = base.platform.forward_channel(name, &ctx) {
+            return forwarded.await;
+        }
+        let can_upgrade = ctx.platform.can_upgrade();
+        crate::realtime::serve(channel, &ctx, self.options.realtime.as_ref(), can_upgrade).await
     }
 
     /// The plugins (RFC 0031) for a routed request, just before its guards: `derive` and `before` in order. What
@@ -2083,7 +2062,7 @@ impl Inner {
         })
     }
 
-    async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, by_version: bool) -> Result<Response> {
+    async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>) -> Result<Response> {
         if let Some(r) = self.parse_search(route, ctx) {
             return Ok(r);
         }
@@ -2156,8 +2135,9 @@ impl Inner {
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
             if endpoint.handlers.contains_key(&method) {
-                // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
-                if !by_version && let Some(cached) = self.cached_route(route, ctx, &rules, true, gated) {
+                // An endpoint `api.version` picked is answered for this request alone: the cache keys on the URL.
+                let by_url = ctx.paths().versioned.is_none();
+                if by_url && let Some(cached) = self.cached_route(route, ctx, &rules, true, gated) {
                     return self.from_cache(cached).await.map(answer);
                 }
                 // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.

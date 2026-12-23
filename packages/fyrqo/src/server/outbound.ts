@@ -10,6 +10,10 @@
  * time. Its errors are the same on every host: a `TypeError` (`fetch failed`, or which limit), or the `TimeoutError`
  * of `timeoutMs`. A call's turn at its origin ends when the answer's head arrives, as on the Rust runtime: code that
  * waits for several calls before reading any (`Promise.all`) never holds turns another request waits for.
+ *
+ * The rest is the platform's: each option of the call goes to each of its requests, the standard's (`cache`,
+ * `credentials`) and the host's own (`proxy`, `tls`, `dispatcher`, `cf`). `redirect: 'manual'` and `'error'` are one
+ * request, which the platform answers.
  */
 import * as d from '#config/defaults'
 import type * as Spec from '#spec'
@@ -53,6 +57,18 @@ const CONNECTION_HEADERS = [
   'content-length',
 ]
 const FORBIDDEN_METHODS = new Set(['CONNECT', 'TRACE', 'TRACK'])
+/** The options a call's requests get from here; the others go to the platform as they are. */
+const OWN_OPTIONS = ['method', 'headers', 'body', 'redirect', 'signal', 'integrity']
+/** What a `Request` says of the way it is fetched. */
+const REQUEST_OPTIONS = [
+  'cache',
+  'cf',
+  'credentials',
+  'keepalive',
+  'mode',
+  'referrer',
+  'referrerPolicy',
+]
 
 /** The calls in flight to each origin, and those waiting their turn. */
 const origins = new Map<string, { active: number; waiting: (() => void)[] }>()
@@ -138,8 +154,8 @@ class Call {
   }
 
   /**
-   * One request and its response's head, in the origin's turn. `input` is the URL, or the caller's own request
-   * when its body is a stream. Errors other than the signal's are `fetch failed`.
+   * One request and its response's head, in the origin's turn. `input` is the URL, or the caller's own request.
+   * Errors other than the signal's are `fetch failed`, the platform's as the cause.
    */
   async exchange(url: URL, input: URL | Request, init: RequestInit): Promise<Response> {
     await acquire(url.origin, this.perHost, this.signal)
@@ -149,9 +165,11 @@ class Call {
       throw this.signal.reason
     }
     try {
-      return await globalThis.fetch(input, { ...init, redirect: 'manual', signal: this.signal })
+      return await globalThis.fetch(input, { ...init, signal: this.signal })
     } catch (e) {
       if (this.signal.aborted) throw this.signal.reason
+      // Node's own error is this one already, its reason in `cause`.
+      if (e instanceof TypeError && e.message === 'fetch failed') throw e
       throw new TypeError('fetch failed', { cause: e })
     }
   }
@@ -171,15 +189,46 @@ class Call {
   }
 }
 
-/** The body a 307 or 308 sends again: one the call gave as a value, not a stream (Fetch: a body with a source). */
-function source(
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
-): BodyInit | null | 'stream' {
-  const body = init?.body
-  if (body === undefined) return input instanceof Request && input.body ? 'stream' : null
-  if (body === null) return null
-  return body instanceof ReadableStream ? 'stream' : body
+/** A body that can be read once: the one of a `Request`, a stream or an async iterable. */
+const ONCE = Symbol('once')
+type Body = BodyInit | null | typeof ONCE
+
+/** The body a 307 or 308 sends again: one the call gave as a value (Fetch: a body with a source). */
+function source(input: RequestInfo | URL, init: RequestInit | undefined): Body {
+  const body = init?.body ?? null
+  if (body === null) return input instanceof Request && input.body ? ONCE : null
+  return typeof body === 'object' && Symbol.asyncIterator in body ? ONCE : body
+}
+
+/**
+ * The call's options for each of its requests. A `Request`, as the input or in place of the options, gives what it says
+ * beyond a plain one: a platform refuses an option it doesn't have.
+ */
+function optionsOf(input: RequestInfo | URL, init: RequestInit | undefined): RequestInit {
+  const out: RequestInit = {}
+  for (const from of [input, init]) {
+    if (from instanceof Request) {
+      const plain = new Request(from.url)
+      for (const name of REQUEST_OPTIONS) {
+        const value: unknown = Reflect.get(from, name)
+        if (value !== Reflect.get(plain, name)) Reflect.set(out, name, value)
+      }
+    } else if (from === init) Object.assign(out, init)
+  }
+  for (const name of OWN_OPTIONS) Reflect.deleteProperty(out, name)
+  return out
+}
+
+/** The address a redirect names. A header shows its bytes one by one: those past ASCII are UTF-8. */
+function locationOf(headers: Headers): string | null {
+  const text = headers.get('location')
+  if (text === null || !/[\x80-\xff]/.test(text)) return text
+  try {
+    const bytes = Uint8Array.from(text, (c) => c.charCodeAt(0))
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    return text
+  }
 }
 
 /** The next request of a redirect (Fetch, HTTP-redirect fetch), or a `TypeError` where Fetch fails it. */
@@ -189,8 +238,8 @@ function follow(
   location: string,
   method: string,
   headers: Headers,
-  body: BodyInit | null | 'stream',
-): { url: URL; method: string; headers: Headers; body: BodyInit | null | 'stream' } {
+  body: Body,
+): { url: URL; method: string; headers: Headers; body: Body } {
   let url: URL
   try {
     url = new URL(location, from)
@@ -208,8 +257,7 @@ function follow(
     b = null
     for (const h of BODY_HEADERS) next.delete(h)
   }
-  if (b === 'stream')
-    throw new TypeError('fetch: a streamed body cannot be sent again on a redirect')
+  if (b === ONCE) throw new TypeError('fetch: a streamed body cannot be sent again on a redirect')
   if (url.origin !== from.origin) for (const h of CROSS_ORIGIN_DROPPED) next.delete(h)
   return { url, method: m, headers: next, body: b }
 }
@@ -305,6 +353,33 @@ function bounded(res: Response, redirected: boolean, call: Call, max: number): R
   return res
 }
 
+/**
+ * Fetch's integrity check, on the answer the call ends with: a platform would check a redirect's own body, or nothing
+ * (Bun). The strongest algorithm named counts, and with none known there is nothing to check.
+ */
+async function intact(res: Response, integrity: string): Promise<Response> {
+  const body = await res.arrayBuffer()
+  const named = [...integrity.matchAll(/(?<=^|\s)sha(256|384|512)-([\w+/-]+)/gi)]
+  const strongest = named
+    .map((m) => m[1])
+    .sort()
+    .at(-1)
+  if (strongest) {
+    const digest = new Uint8Array(await crypto.subtle.digest(`SHA-${strongest}`, body))
+    const hash = btoa(String.fromCharCode(...digest)).replace(/=+$/, '')
+    // Written in base64 or base64url.
+    const fits = named.some(
+      ([, size, value]) =>
+        size === strongest && value?.replaceAll('-', '+').replaceAll('_', '/') === hash,
+    )
+    if (!fits) throw new TypeError('fetch failed', { cause: new Error('integrity mismatch') })
+  }
+  const whole = new Response(body.byteLength > 0 ? body : null, res)
+  for (const name of ['url', 'type', 'redirected'] as const)
+    Object.defineProperty(whole, name, { value: res[name] })
+  return whole
+}
+
 /** The method as Fetch normalizes it, refusing the ones it forbids. */
 function methodOf(request: Request): string {
   const m = request.method
@@ -318,40 +393,54 @@ export async function fetch(input: RequestInfo | URL, init?: RequestInit): Promi
   const href = input instanceof Request ? input.url : String(input)
   // The message the Rust runtime gives, not the platform's own (Bun's names no URL).
   if (!URL.canParse(href)) throw new TypeError(`fetch: ${href} is not a valid URL`)
+  // The platform checks the options here. This request itself goes out when its body is read once, and for a `Request`,
+  // which may hold what cannot be read from it (Node's `dispatcher`).
   const first = new Request(input, init)
   let method = methodOf(first)
   let body = source(input, init)
   if (body !== null && (method === 'GET' || method === 'HEAD'))
     throw new TypeError(`fetch: a ${method} request cannot have a body`)
-  let headers = new Headers(first.headers)
+  // The call's own headers, not `first`'s: those name the type of its body, whose boundary the next one's differs from.
+  let headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
   for (const h of CONNECTION_HEADERS) headers.delete(h)
   // Fetch's type for a text body, which some platforms leave out.
   if (typeof body === 'string' && !headers.has('content-type'))
     headers.set('content-type', 'text/plain;charset=UTF-8')
   // One `User-Agent` on every runtime, unless the call sets its own.
   if (!headers.has('user-agent')) headers.set('user-agent', d.FETCH_USER_AGENT)
+  const options = optionsOf(input, init)
+  const follows = first.redirect === 'follow'
+  options.redirect = follows ? 'manual' : first.redirect
+  // Checked here, on the last answer (`intact`). Bun's `Request` forgets it.
+  const integrity = first.integrity || init?.integrity
+  if (first.integrity) options.integrity = ''
+  const own = init?.signal
   const call = new Call(
     at.timeoutMs,
     at.perHost,
-    init?.signal ?? (input instanceof Request ? input.signal : null),
+    own === undefined && input instanceof Request ? input.signal : (own ?? null),
   )
   try {
     let url = target(first.url, at)
     for (let hops = 0; ; hops++) {
-      // A streamed body goes once, in the caller's own request; a 307 or 308 then fails (`follow`).
+      // A body that is read once goes in the caller's own request; a 307 or 308 then fails (`follow`).
       const res =
-        body === 'stream'
-          ? await call.exchange(url, first, { headers })
-          : await call.exchange(url, url, { method, headers, body })
+        body === ONCE || (hops === 0 && input instanceof Request && body === null)
+          ? await call.exchange(url, first, { ...options, headers })
+          : await call.exchange(url, url, { ...options, method, headers, body })
       // The answer is here: the origin's next call may go.
       call.free()
-      const location = res.headers.get('location')
-      if (!REDIRECT_STATUSES.has(res.status) || location === null)
-        return bounded(res, hops > 0, call, at.responseBytes)
+      const location = locationOf(res.headers)
+      if (!follows || !REDIRECT_STATUSES.has(res.status) || location === null) {
+        const answer = bounded(res, hops > 0, call, at.responseBytes)
+        return integrity ? await intact(answer, integrity) : answer
+      }
       await res.body?.cancel().catch(() => {})
       if (hops >= at.redirects)
         throw new TypeError(`fetch: more than ${at.redirects} redirects (server.fetch.redirects)`)
       const next = follow(res.status, url, location, method, headers, body)
+      // A socket is the first origin's (Bun).
+      if (next.url.origin !== url.origin) Reflect.deleteProperty(options, 'unix')
       url = target(next.url.href, at)
       ;({ method, headers, body } = next)
     }

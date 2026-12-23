@@ -245,7 +245,12 @@ unsatisfiable one `416`. A HEAD request describes the entire file. A matching co
 `304`. The body stays empty and the server uses the original byte length to match the GET's compression
 and ETag. `If-Range` needs the current strong tag or the exact modification date. The helper preserves existing
 validators and derives a weak ETag when needed. Provide `lastModified` in Unix milliseconds when the time
-is known. A `File` supplies its own. Responses already encoded or outside `200` pass through.
+is known. A `File` supplies its own. A response already encoded is sent whole, and one outside `200` passes
+through.
+
+`file` sends `X-Content-Type-Options: nosniff`, so the browser keeps to the `Content-Type` you give and does
+not guess one from the bytes. A value your response sets stays. For files that visitors uploaded, read
+[Files from visitors](/docs/storage#files-from-visitors).
 
 A TypeScript endpoint can also pass a `Blob` or `File` directly. For large response streams supply
 `Content-Length` and an ETag or modification time to avoid buffering. A byte window on a stream skips the
@@ -874,7 +879,8 @@ To send a token with every call instead, `onRequest` sets it (see [hooks](#timeo
   - `path` (default `'/v{version}'`) says where the versions are, below `api.base`: `'/api/v{version}'` for `src/routes/api/v2/…`, `'/{version}'` for date folders such as `src/routes/2026-12-01/…`. A version is letters, digits, `_`, `.` and `-`, a letter or digit first.
   - Every endpoint answer gets `Vary: Api-Version`, so caches keep the versions apart, and an endpoint picked by the header is never served from the [response cache](/docs/caching), which keys on the URL.
   - A browser on another origin sends the header after a CORS preflight: when `cors()`'s `headers` lists the allowed headers, add it there. The preflight itself has no version header, so it gets the CORS of the version a request without one would get (`default`).
-  - The endpoint picked by the header has its own [route rules](/docs/routing#route-rules) (its layouts', its own, its method's), over the config's `rules` for the URL requested.
+  - The endpoint picked has its own [route rules](/docs/routing#route-rules) (its layouts', its own, its method's), over the config's rules by path (`rules`, `rateLimit`, `headers`). Those for the path asked for (`/users`) and those for the endpoint's own path (`/v2/users`) both hold. So write a rule for the versioned path: it holds however a request names its version, and a rate limit counts all of those requests together. A rule for `/users` alone does not hold for a request to `/v2/users`.
+  - `ctx.route.id` is the endpoint's own path (`/v2/users`) in every hook, `handle` included; `ctx.url.pathname` is the path asked for (`/users`).
   - Such an endpoint answers at two addresses, `/v2/users` and `/users`. Protect it with a [guard in its folder](/docs/middleware#protect-a-section), which holds for both.
 
 ## Deprecation and sunset

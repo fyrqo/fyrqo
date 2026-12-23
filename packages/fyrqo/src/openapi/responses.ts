@@ -1,3 +1,4 @@
+import { CONTENT_TYPE_OPTIONS } from '#config/defaults'
 import { etagCode, fileEtag, ifRangeHolds, parseRange } from '#config/download'
 import { noneMatch } from '#config/http'
 import { buffered, onRequest, reportError } from '#router/codecs'
@@ -47,8 +48,12 @@ async function download(
   source: Blob | undefined,
   options: Download,
 ): Promise<Response> {
-  if (response.status !== 200 || response.headers.has('content-encoding')) return response
+  if (response.status !== 200) return response
   const headers = new Headers(response.headers)
+  // A file can hold anything: the browser keeps to the type it is sent with. The app's own value stays.
+  if (!headers.has('x-content-type-options'))
+    headers.set('x-content-type-options', CONTENT_TYPE_OPTIONS)
+  if (headers.has('content-encoding')) return new Response(response.body, { headers })
   const modified =
     options.lastModified ??
     (source && 'lastModified' in source && typeof source.lastModified === 'number'
@@ -116,7 +121,7 @@ async function download(
   return new Response(body, { headers, status: part ? 206 : 200 })
 }
 
-/** Return a download from an endpoint. Blob slices and streams with known length and validators support ranges without buffering the whole response. */
+/** Return a download from an endpoint, with `X-Content-Type-Options: nosniff`. Blob slices and streams with known length and validators support ranges without buffering the whole response. */
 export function file(source: Response | Blob, options: Download = {}): Response {
   const response = source instanceof Response ? source : new Response(source)
   return onRequest(response, (request) =>

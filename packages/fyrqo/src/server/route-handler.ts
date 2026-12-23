@@ -41,13 +41,13 @@ import type { securityCode } from './security.ts'
 const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
 
 /** The context of a request no route matched (an error page for it): no params, `ctx.route.id` is `null`. */
-const NO_ROUTE: RouteInfo = Object.freeze({ id: null })
+export const NO_ROUTE: RouteInfo = Object.freeze({ id: null })
 export const unrouted = (base: HookContext): RequestContext =>
   withPluginValues({ ...base, params: {}, search: {}, route: NO_ROUTE })
 
 /** `ctx.route` of a channel connection: the channel's path. */
 const channelInfos = new Map<string, HookRequestContext['route']>()
-function channelInfo(name: string): HookRequestContext['route'] {
+export function channelInfo(name: string): HookRequestContext['route'] {
   let info = channelInfos.get(name)
   if (!info) {
     info = Object.freeze({ id: `${CHANNEL_PREFIX}${name}` })
@@ -91,10 +91,16 @@ type Limits = readonly [string, Spec.RateLimitRule][]
 const NO_LIMITS: Limits = []
 
 /** The limits a request counts against: the app's for its path, then the one of its own rules. */
-export function limitsOf(app: App, code: BuiltinCode, own: Spec.RouteRules, path: string): Limits {
+export function limitsOf(
+  app: App,
+  code: BuiltinCode,
+  own: Spec.RouteRules,
+  path: string,
+  versioned?: string,
+): Limits {
   const paths = app.options?.rateLimit
   if (!paths && !own.rateLimit) return NO_LIMITS
-  const limits = rateLimiter(code).matching(paths, path)
+  const limits = rateLimiter(code).matching(paths, path, versioned)
   if (own.rateLimit) limits.push([own.rateLimit.name, own.rateLimit.rule])
   return limits
 }

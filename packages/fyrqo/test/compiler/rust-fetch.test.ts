@@ -120,6 +120,28 @@ test('what portable fetch does not do stops the build with what to write', () =>
   fails('const xs = []\nawait Promise.all(xs)\nreturn {}', /array literal/)
 })
 
+test("every option that only a platform's own fetch has stops the build", () => {
+  const options = {
+    redirect: "'error'",
+    cache: "'reload'",
+    credentials: "'omit'",
+    integrity: "'sha256-x'",
+    keepalive: 'true',
+    mode: "'cors'",
+    referrer: "''",
+    proxy: "'http://proxy.test'",
+    tls: '{}',
+    unix: "'/run/api.sock'",
+    dispatcher: '{}',
+    cf: '{ cacheTtl: 5 }',
+  }
+  for (const [name, value] of Object.entries(options))
+    fails(
+      `await fetch('https://a.test', { ${name}: ${value} })\nreturn {}`,
+      name === 'redirect' ? /is not portable/ : `\`${name}\` is not a portable fetch option`,
+    )
+})
+
 test('the error points at the call', () => {
   const e = fails(
     "const x = 1\nconst res = await fetch('https://a.test', { cache: 'no-store' })\nreturn {}",

@@ -14,14 +14,15 @@ pub struct Ctx {
     pub url: Url,
     pub headers: HeaderMap,
     pub params: Params,
-    /// `ctx.route.id`: the matched route's id (`/blog/[slug]`), a channel connection's path, `None` before routing
-    /// and where no route matched.
+    /// `ctx.route.id`: the matched route's id (`/blog/[slug]`), a channel connection's path, `None` where no route
+    /// matched.
     pub(crate) route_id: Option<Arc<str>>,
     pub platform: Arc<dyn Platform>,
     pub(crate) body: Mutex<Option<Body>>,
-    /// The route rules of this request (RFC 0019 §7), once routed: its body limit, and what `App::fetch` puts on the
-    /// answer (headers, CORS, the CDN's tags). Shared by the copies made past routing.
-    pub(crate) rules: Arc<std::sync::OnceLock<Arc<crate::spec::RouteRules>>>,
+    /// The route found ahead for `handle` (its `ctx.route.id`), until routing takes it.
+    pub(crate) ahead: Mutex<Option<crate::app::Found>>,
+    /// What answers this request, once routed: its rules (RFC 0019 §7). Shared by the copies made past routing.
+    pub(crate) answered_by: Arc<std::sync::OnceLock<crate::app::AnsweredBy>>,
     /// `app.cdn`: where `revalidate_tag` purges the CDN's copies too.
     pub(crate) cdn: Option<Arc<crate::spec::CdnOptions>>,
     /// Values hooks put here for loaders (`ctx.locals.user`).
@@ -100,7 +101,8 @@ impl Ctx {
             route_id: None,
             platform,
             body: Mutex::new(Some(body)),
-            rules: Arc::default(),
+            ahead: Mutex::default(),
+            answered_by: Arc::default(),
             cdn: None,
             locals: Mutex::new(Object::new()),
             derived: Mutex::new(Object::new()),
@@ -141,50 +143,6 @@ impl Ctx {
         let out = f.await;
         timing.add(phase, self.platform.now_ms() - since);
         out
-    }
-
-    /// The same request past routing: the route's params and `ctx.route.id`.
-    pub(crate) fn routed(&self, params: Params, route_id: Option<Arc<str>>) -> Arc<Ctx> {
-        Arc::new(Ctx {
-            method: self.method.clone(),
-            url: self.url.clone(),
-            headers: self.headers.clone(),
-            params,
-            route_id,
-            platform: self.platform.clone(),
-            body: Mutex::new(self.body.lock().ok().and_then(|mut b| b.take())),
-            rules: self.rules.clone(),
-            cdn: self.cdn.clone(),
-            locals: Mutex::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()),
-            derived: Mutex::new(self.derived.lock().map(|l| l.clone()).unwrap_or_default()),
-            plugins_entered: Mutex::new(Vec::new()),
-            access: crate::app::Access::default(),
-            extensions: Mutex::new(self.extensions.lock().map(|e| e.clone()).unwrap_or_default()),
-            out_headers: Mutex::new(self.out_headers.lock().map(|h| h.clone()).unwrap_or_default()),
-            store: self.store.clone(),
-            regenerating: self.regenerating.clone(),
-            cache_index: self.cache_index.clone(),
-            kv: self.kv.clone(),
-            db: self.db.clone(),
-            files: self.files.clone(),
-            named: self.named.clone(),
-            jobs: self.jobs.clone(),
-            job: self.job.clone(),
-            input: self.input.clone(),
-            search: self.search.clone(),
-            locale: self.locale.clone(),
-            resolution: self.resolution.clone(),
-            session: self.session.clone(),
-            stores: self.stores.clone(),
-            session_error: self.session_error.clone(),
-            nonce: self.nonce.clone(),
-            request_id: self.request_id.clone(),
-            audit_sink: self.audit_sink.clone(),
-            on_error: self.on_error.clone(),
-            defer_max: self.defer_max,
-            observed: self.observed.clone(),
-            codecs: self.codecs.clone(),
-        })
     }
 
     /// The validated input of a `route()` endpoint (`{ params, query, body }`).
@@ -609,7 +567,7 @@ impl Ctx {
     }
     pub(crate) async fn bytes_while(&self, inspect: impl FnMut(&[u8]) -> bool) -> Result<Bytes> {
         let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();
-        let limit = self.rules.get().and_then(|r| r.body_limit).and_then(|n| usize::try_from(n).ok());
+        let limit = self.body_limit();
         body.bytes_while(limit, inspect).await.map_err(|e| match limit {
             Some(_) if e.to_string() == crate::body::TOO_LARGE => crate::error(413, "Payload Too Large"),
             _ => Error::Other(e.to_string()),

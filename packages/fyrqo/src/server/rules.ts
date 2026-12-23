@@ -4,7 +4,7 @@
  * merged once per route and target; the config's path rules go under them per request, as on the Rust runtime
  * (crates/fyrqo/src/rules.rs).
  */
-import { pathMatches } from '#config/paths'
+import { pathCovers } from '#config/paths'
 import type { RouteDef } from '#router'
 import {
   ACTION,
@@ -21,8 +21,16 @@ import { error } from './responses.ts'
 export type Ruled = Pick<RouteDef, 'id' | 'layouts' | 'ruleLayouts' | 'page' | 'endpoint'> & {
   layoutIds?: readonly string[] | undefined
 }
-/** For `route`'s page (`'page'`) or one method of its endpoint, at `path`; `route` `null`: the path's alone. */
-export type RulesOf = (route: Ruled | null, target: string, path: string) => ResolvedRules
+/**
+ * The rules of the requests an app answers: for `route`'s page (`'page'`) or one method of its endpoint, at `path` (and
+ * at `versioned`, the path of the version that answers it); `route` `null`: the path's alone.
+ */
+export type RulesOf = (
+  route: Ruled | null,
+  target: string,
+  path: string,
+  versioned?: string,
+) => ResolvedRules
 
 /**
  * What answers a request to `route`: its page (its `action` for a POST), or the method of its endpoint (`HEAD` is
@@ -64,9 +72,9 @@ export function rulesOf(options: {
     }
     return rules
   }
-  return (route, target, path) => {
+  return (route, target, path, versioned) => {
     let out = base
-    for (const p of paths) if (pathMatches(p.path, path)) out = overlay(out, p.rules)
+    for (const p of paths) if (pathCovers(p.path, path, versioned)) out = overlay(out, p.rules)
     if (!route) return out
     const mine = own(route, target)
     return Object.keys(mine.from).length === 0 ? out : overlay(out, mine)

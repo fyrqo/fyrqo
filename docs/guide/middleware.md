@@ -97,12 +97,12 @@ warning.
 | Show an error page | `throw error(503, 'Back in an hour')`: renders the nearest `+error` page |
 | Change the response | `const res = await resolve(ctx)`, then `res.headers.set(…)` |
 
-`ctx` has `request`, `url`, `locals`, `platform` (Cloudflare bindings and the like, typed by `fyrqo sync`) and `setHeader`. Route `params` don't exist yet: routing happens inside `resolve`.
+`ctx` has `request`, `url`, `route`, `locals`, `platform` (Cloudflare bindings and the like, typed by `fyrqo sync`) and `setHeader`. Route `params` don't exist yet: `resolve` reads them.
 
 ## Before and after hooks
 
-`handle` runs before routing, for everything. A hook runs after routing, so it knows the route: export `before` and
-`after` lists from `src/hooks.ts` (every route), a `+layout` (every route below it), a `+page` or `+server` (that
+`handle` runs for every request, also where no route answers. A hook runs for a route, and has its `params`: export
+`before` and `after` lists from `src/hooks.ts` (every route), a `+layout` (every route below it), a `+page` or `+server` (that
 route), or a method's `route()` (that method):
 
 ```ts title="src/hooks.ts"

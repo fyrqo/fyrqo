@@ -161,9 +161,9 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
   413, before any plugin, guard or hook runs. Rules and versions match the path without the trailing slash. The 401 comes first because both only read headers, and a caller that may not call the
   operation learns nothing of its limits, nor has a body without `Content-Length` read. An endpoint picked by its
   version header (`Api-Version: 2` at `/users`) has the rules of its version's route (`v2/+layout`, `v2/users/+server`,
-  its method) over the config's rules for the URL requested (`/users`), and its `timeout`'s 504 carries the
-  operation's `Deprecation`, `Sunset` and `Vary`. A preflight has no version header, so it gets the CORS of the
-  version a request without one would get (`api.version.default`).
+  its method) over the config's rules for both paths, the one requested (`/users`) and its own (`/v2/users`), and its
+  `timeout`'s 504 carries the operation's `Deprecation`, `Sunset` and `Vary`. A preflight has no version header, so it
+  gets the CORS of the version a request without one would get (`api.version.default`).
 - Both runtimes follow the same rules: the build resolves the levels once, and the Rust runtime gets them with the
   route.
 - On the static adapter, `cache` and `headers` go into `_headers`; a rate limit is a build error (the paths would be

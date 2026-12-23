@@ -103,6 +103,7 @@ export const apiCases: Case[] = [
   { path: '/api/greeting', headers: { 'api-version': '1' } },
   { path: '/api/greeting', headers: { 'api-version': '1', authorization: 'Bearer t' } },
   { path: '/api/greeting?name=Ada', headers: { 'api-version': '2' } },
+  { path: '/api/v2/greeting' },
   { path: '/api/v2/greeting', headers: { 'api-version': '1' } },
   { path: '/api/greeting', headers: { 'api-version': '3' } },
   { path: '/api/greeting', headers: { 'api-version': '../x' } },
@@ -217,12 +218,13 @@ export function headersToCompare(c: Case, compareVary: boolean): string[] {
     CACHE_STATE_HEADER,
     'etag',
     ...(c.path.startsWith('/api/transfer')
-      ? ['content-range', 'accept-ranges', 'last-modified', 'link']
+      ? ['content-range', 'accept-ranges', 'last-modified', 'link', 'x-content-type-options']
       : []),
     'allow',
-    // Set by the `after` hooks of examples/basic (RFC 0019 §6).
+    // Set by the `after` hooks of examples/basic (RFC 0019 §6), and by its `handle` (`ctx.route.id`).
     'x-hooks',
     'x-hooks-route',
+    'x-route',
     // RFC 0019: the 401's challenges, an operation's lifecycle, and the version header's Vary.
     'www-authenticate',
     'deprecation',

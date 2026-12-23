@@ -21,6 +21,14 @@ export {
   served,
 } from './selection.ts'
 
+/**
+ * Whether a pattern of the config (`rules`, `headers`, `rateLimit`) covers a request: by the path asked for, or by the
+ * path of the version that answers it (`versioned`: `/v2/users`, for `/users` with a version header). An endpoint
+ * keeps the rules written for it, however a request names its version.
+ */
+export const pathCovers = (pattern: string, path: string, versioned?: string): boolean =>
+  pathMatches(pattern, path) || (versioned !== undefined && pathMatches(pattern, versioned))
+
 /** `app.trailingSlash`: where `/about/` and `/about` lead. */
 export type TrailingSlash = 'never' | 'always' | 'ignore'
 

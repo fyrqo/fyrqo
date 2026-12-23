@@ -84,7 +84,7 @@ What compiles to Rust:
 - **the response:** `ok`, `status`, `statusText`, `headers.get(name)` (every value of the name, joined with `, `), `await res.text()` and `await res.json()`.
 - **several at once:** `const [a, b] = await Promise.all([fetch(x), fetch(y)])` sends them together. `Promise.all` takes any awaited calls written in the array (`ctx.kv.get(k)`, an async function of yours).
 
-Anything else stops the build and says what to write instead: a `Request` or `URL` object, `FormData` and binary bodies, a `Headers` object, `res.body`, `arrayBuffer()`, `blob()`, `clone()`, `redirect: 'manual'`, `.then()` on the call. Binary bodies and the other cases go through a [`rust:` function](#calling-rust-from-ts). An island's `fetch` runs in the browser and is not affected.
+Anything else stops the build and says what to write instead: a `Request` or `URL` object, `FormData` and binary bodies, a `Headers` object, any other option (`redirect: 'manual'`, `cache`, `integrity`, `proxy`), `res.body`, `arrayBuffer()`, `blob()`, `clone()`, `.then()` on the call. Binary bodies and the other cases go through a [`rust:` function](#calling-rust-from-ts). An island's `fetch` runs in the browser and is not affected.
 
 **Limits.** Every call has the limits of [`server.fetch`](/docs/config), on both runtimes, with the same errors:
 
@@ -102,6 +102,16 @@ A refused connection or a TLS failure is `TypeError: fetch failed`, its reason i
 **Throughput.** The Rust server has one client per process, shared by every request: connections are kept per origin and reused, so a call to an API the app called a moment ago skips the TCP and TLS handshakes, and HTTP/2 is used where the other side offers it (ALPN), so calls to one origin share a connection. Certificates are checked against Mozilla's root store, bundled, so a binary in a scratch container works the same. On Cloudflare the Worker sends through `worker::Fetch`, Cloudflare's own client (`connectionsPerHost` and the pool settings don't apply there). `fyrqo build` puts the client in the binary only when the app calls `fetch`.
 
 In the TS runtime the call is the platform's `fetch` with these limits added: the build points the free `fetch` of your server modules at it. Tests that replace the global (`mockFetch` from `fyrqo/testing`) still answer.
+
+**Options.** On the TS runtime each option does what it does with the platform's own `fetch`: the standard ones, and those a host adds (`proxy`, `tls` and `unix` on Bun, `dispatcher` on Node, `cf` on Cloudflare). They go to every request of the call, the redirects too.
+
+- `redirect: 'manual'` sends one request and gives you its answer: a redirect with its `Location` and `Set-Cookie`. `redirect: 'error'` makes a redirect fail the call.
+- `integrity` reads the whole body first, within `responseBytes`, and fails the call when the hash does not match. This works on Bun too, whose own `fetch` ignores the option.
+- An option that a host's `fetch` ignores does nothing here either: Bun has no HTTP cache, so `cache` changes nothing there. One that it refuses throws: Cloudflare refuses `integrity`, and `redirect: 'error'` without the `fetch_redirect_error` compatibility flag.
+- A 307 or 308 sends the body again. That works for a body you pass as a value (text, a form, bytes). It fails the call for a stream and for the body of a `Request`, which can be read once.
+- Give `dispatcher` to `fetch` itself, not to a `Request`. Node lets nobody read it back from a `Request`, so after a redirect the next request goes without it.
+
+An app that loads any address a visitor types (a link preview) can't list its hosts in `allow`. A check of the address alone is not enough: a public name can point to a private address, and so can a redirect. Send these calls through a proxy that refuses private addresses (`proxy` on Bun, `dispatcher` on Node).
 
 ## Rust-first endpoints
 

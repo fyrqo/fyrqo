@@ -3,7 +3,7 @@
  * (draft-ietf-httpapi-ratelimit-headers). The Rust runtime counts and answers the same (crates/fyrqo/src/rate_limit.rs).
  */
 import { RATE_LIMIT_KEY } from '#config/defaults'
-import { pathMatches } from '#config/headers'
+import { pathCovers } from '#config/paths'
 import type { KvStore } from '#data'
 import { keyedWrite } from './keyed-write.ts'
 
@@ -26,12 +26,16 @@ export interface RateLimited {
 /** A structured-field string: `"…"`, with `"` and `\` escaped. */
 const sfString = (s: string): string => `"${s.replace(/[\\"]/g, (c) => `\\${c}`)}"`
 
-/** The config rules whose path matches `path`, named by their path. */
+/**
+ * The config rules whose path matches `path`, or `versioned`, the path of the version that answers it. Named by their
+ * path, so both ways to ask for an endpoint share a count.
+ */
 export function matchingRules(
   rules: Record<string, RateLimitRule> | undefined,
   path: string,
+  versioned?: string,
 ): [string, RateLimitRule][] {
-  return Object.entries(rules ?? {}).filter(([pattern]) => pathMatches(pattern, path))
+  return Object.entries(rules ?? {}).filter(([pattern]) => pathCovers(pattern, path, versioned))
 }
 
 /**

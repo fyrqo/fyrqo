@@ -150,6 +150,10 @@ Nothing changes for code that builds today. Code that used a `rust:` function fo
   container works. `Client::with_tls` takes a `rustls::ClientConfig` of the host's own (a private CA).
 - **Private addresses:** not refused, as the design says; `server.fetch.allow` is the protection, checked on every
   redirect too.
+- **Other options on the TypeScript runtime:** each goes to the platform's `fetch`, for every request of the call:
+  the standard's, and the host's own (`proxy`, `tls`, `unix`, `dispatcher`, `cf`). `redirect: 'manual'` and `'error'`
+  are one request, which the platform answers. `integrity` is checked on the last answer, also where the platform
+  ignores it. The Rust build refuses all of these.
 - **The cargo feature:** `fetch` in `fyrqo-server`, which `fyrqo build` turns on when the compiled app calls `fetch`
   (an app that doesn't carries no TLS client); `fyrqo-tauri` has it on by default, since a Tauri app's manifest is
   its own.

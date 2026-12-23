@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 #[cfg(feature = "renderer")]
 use {
-    super::{BeforeFn, Boundary, Fallback, LayoutModule, Leaf, LoadFn, Route, before_result, race, wants_page},
+    super::{
+        AnsweredBy, BeforeFn, Boundary, Fallback, LayoutModule, Leaf, LoadFn, Route, before_result, race, wants_page,
+    },
     crate::answers::decision,
     crate::js::Value,
     crate::router::PrefixMatcher,
@@ -285,7 +287,7 @@ impl<'a> Admission<'a> {
     /// At an address without a route, the rules a page in `folder` would have. They come before what is asked for it:
     /// the rate limits, each counted once, and `bodyLimit`. `None` for a request past one of them.
     async fn rules_first(&self, folder: &Folder, at: &mut Arc<Ctx>) -> Option<Arc<RouteRules>> {
-        let rules = Arc::new(self.app.rules_in(folder.rules.page.as_ref(), self.ctx.route_path()));
+        let rules = Arc::new(self.app.rules_in(folder.rules.page.as_ref(), self.ctx.route_path().into()));
         let mut limits = self.app.limits_of(self.ctx, &rules);
         if let Ok(mut counted) = self.ctx.access.counted.lock() {
             limits.retain(|(name, _)| !counted.contains(name));
@@ -301,7 +303,7 @@ impl<'a> Admission<'a> {
         }
         // A body without `Content-Length` is cut at the limit when a check reads it.
         if let Some(at) = Arc::get_mut(at) {
-            at.rules = Arc::new(rules.clone().into());
+            at.answered_by = Arc::new(AnsweredBy { rules: rules.clone(), versioned: None }.into());
         }
         Some(rules)
     }

@@ -172,6 +172,101 @@ fn a_preflight_gets_the_default_versions_cors() {
     assert!(h.get("access-control-allow-origin").is_none());
 }
 
+/// `/v1/items` and `/v2/items`, each with a GET and a POST.
+fn items(extra: serde_json::Value) -> App {
+    let ok = || handler_fn(|_ctx| async move { Ok(json(&true)) });
+    let at = |path: &str| endpoint(path, serde_json::json!({}), vec![("GET", ok()), ("POST", ok())]);
+    app(vec![at("/v1/items"), at("/v2/items")], vec![], extra)
+}
+
+type Asked<'a> = (&'a str, &'a [(&'a str, &'a str)]);
+
+/// `/v1/items`: by its path, by the header, and as the default version.
+const AS_V1: [Asked; 3] = [("/v1/items", &[]), ("/items", &[("api-version", "1")]), ("/items", &[])];
+const AS_V2: [Asked; 2] = [("/v2/items", &[]), ("/items", &[("api-version", "2")])];
+
+#[test]
+fn a_rate_limit_for_an_endpoints_path_counts_all_of_its_requests_together() {
+    let a = items(serde_json::json!({ "rateLimit": { "/v1/items": { "limit": 3, "window": 60 } } }));
+    for (path, headers) in AS_V1 {
+        assert_eq!(send(&a, req("GET", path, headers, "")).0, 200, "{path} {headers:?}");
+    }
+    for (path, headers) in AS_V1 {
+        let (status, h, _) = send(&a, req("GET", path, headers, ""));
+        assert_eq!(status, 429, "{path} {headers:?}");
+        assert_eq!(h["ratelimit-policy"], r#""/v1/items";q=3;w=60"#);
+    }
+    for (path, headers) in AS_V2 {
+        assert_eq!(send(&a, req("GET", path, headers, "")).0, 200, "{path} {headers:?}");
+    }
+}
+
+#[test]
+fn the_config_and_header_rules_for_a_versions_path_hold_however_the_request_names_it() {
+    let a = items(serde_json::json!({
+        "rules": [{ "path": "/v1/**", "rules": {
+            "cache": "no-store",
+            "bodyLimit": 2,
+            "cors": { "origins": ["https://app.test"] },
+            "from": { "cache": "/v1/**", "bodyLimit": "/v1/**", "cors": "/v1/**" }
+        } }],
+        "headers": [{ "path": "/v1/**", "set": { "X-Version": "one" }, "remove": [] }]
+    }));
+    let seen = |(path, headers): Asked| {
+        let mut asked = headers.to_vec();
+        asked.push(("origin", "https://app.test"));
+        let (_, h, _) = send(&a, req("GET", path, &asked, ""));
+        let header = |name: &str| h.get(name).map(|v| v.to_str().unwrap().to_string());
+        let mut posted = headers.to_vec();
+        posted.extend([("content-type", "application/json"), ("content-length", "12")]);
+        let (status, _, _) = send(&a, req("POST", path, &posted, r#""0123456789""#));
+        (header("cache-control"), header("x-version"), header("access-control-allow-origin"), status)
+    };
+    let some = |v: &str| Some(v.to_string());
+    for asked in AS_V1 {
+        assert_eq!(seen(asked), (some("no-store"), some("one"), some("https://app.test"), 413), "{asked:?}");
+    }
+    for asked in AS_V2 {
+        assert_eq!(seen(asked), (None, None, None, 200), "{asked:?}");
+    }
+}
+
+#[test]
+fn a_rule_for_the_path_asked_for_holds_there_and_leaves_the_versions_path_alone() {
+    let a = items(serde_json::json!({
+        "rateLimit": { "/items": { "limit": 2, "window": 60 } },
+        "headers": [{ "path": "/items", "set": { "X-Asked": "yes" }, "remove": [] }]
+    }));
+    for headers in [&[][..], &[("api-version", "2")][..]] {
+        assert_eq!(send(&a, req("GET", "/items", headers, "")).1["x-asked"], "yes");
+    }
+    assert_eq!(send(&a, req("GET", "/items", &[], "")).0, 429);
+    let (status, h, _) = send(&a, req("GET", "/v2/items", &[], ""));
+    assert_eq!((status, h.get("x-asked")), (200, None));
+}
+
+#[test]
+fn a_preflight_for_the_default_version_gets_the_cors_of_that_versions_path() {
+    let a = items(serde_json::json!({ "rules": [{ "path": "/v1/**", "rules": {
+        "cors": { "origins": ["https://app.test"] }, "from": { "cors": "/v1/**" }
+    } }] }));
+    let ask = [("origin", "https://app.test"), ("access-control-request-method", "POST")];
+    for path in ["/v1/items", "/items"] {
+        let (status, h, _) = send(&a, req("OPTIONS", path, &ask, ""));
+        assert_eq!((status, h["access-control-allow-origin"].to_str().unwrap()), (204, "https://app.test"), "{path}");
+    }
+}
+
+#[test]
+fn a_malformed_param_of_a_version_is_a_400_as_on_its_own_path() {
+    let ok = handler_fn(|_ctx| async move { Ok(json(&true)) });
+    let a =
+        app(vec![endpoint("/v1/users/[id]", serde_json::json!({}), vec![("GET", ok)])], vec![], serde_json::json!({}));
+    for path in ["/v1/users/%E0", "/users/%E0"] {
+        assert_eq!(send(&a, req("GET", path, &[], "")).0, 400, "{path}");
+    }
+}
+
 /// `POST /upload`: a bearer token, a body of at most 4 bytes, 2 requests a minute; `reads` counts its handler's runs.
 fn upload(reads: Arc<AtomicUsize>) -> App {
     let route = endpoint(

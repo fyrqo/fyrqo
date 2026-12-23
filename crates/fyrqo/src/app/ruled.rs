@@ -2,10 +2,31 @@
 //! limit and timeout, and what they put on the answer (the route's headers, CORS, the CDN's tags).
 
 use super::{Inner, Route, wants_page};
+use crate::paths::RequestPath;
 use crate::spec::{HeaderRule, NamedRateLimit, RateLimitKey, RateLimitRule, RouteRules, RuleRevalidate, Toggle};
 use crate::{Ctx, Platform, Response, Result, Value};
 use http::{HeaderMap, HeaderValue, Method};
 use std::sync::Arc;
+
+/// What answers a request, once routed.
+pub(crate) struct AnsweredBy {
+    pub rules: Arc<RouteRules>,
+    /// The path of the version that answers it (`/v2/users`), when `api.version` picked it.
+    pub versioned: Option<String>,
+}
+
+impl Ctx {
+    /// The paths that the config's rules match this request by.
+    pub(super) fn paths(&self) -> RequestPath<'_> {
+        let versioned = self.answered_by.get().and_then(|a| a.versioned.as_deref());
+        RequestPath { asked: self.route_path(), versioned }
+    }
+
+    /// `bodyLimit` of the rules that answer this request.
+    pub(crate) fn body_limit(&self) -> Option<usize> {
+        self.answered_by.get().and_then(|a| a.rules.body_limit).and_then(|n| usize::try_from(n).ok())
+    }
+}
 
 /// Builds a route's rules from the JSON the build wrote (`r.rules = fyrqo::app::rule_set(…)`).
 #[must_use]
@@ -63,18 +84,24 @@ impl Inner {
     }
 
     /// The rules at `path` for `route`'s page or `method` (none: the path's alone).
-    pub(super) fn rules_at(&self, route: Option<&Route>, page: bool, method: &str, path: &str) -> RouteRules {
+    pub(super) fn rules_at(
+        &self,
+        route: Option<&Route>,
+        page: bool,
+        method: &str,
+        path: RequestPath<'_>,
+    ) -> RouteRules {
         self.rules_in(route.and_then(|r| own_rules(r, page, method)).as_ref(), path)
     }
 
     /// The rules at `path` of a route or a folder with these of its own.
-    pub(super) fn rules_in(&self, own: Option<&RouteRules>, path: &str) -> RouteRules {
+    pub(super) fn rules_in(&self, own: Option<&RouteRules>, path: RequestPath<'_>) -> RouteRules {
         crate::rules::effective(&self.base_rules(), self.options.rules.as_deref().unwrap_or(&[]), path, own)
     }
 
     /// The rate limits a request counts against: the app's for its path, then the one of its own rules.
     pub(super) fn limits_of(&self, ctx: &Ctx, rules: &RouteRules) -> Vec<(String, RateLimitRule)> {
-        let mut limits = crate::builtins::matching_rules(self.options.rate_limit.as_ref(), ctx.route_path());
+        let mut limits = crate::builtins::matching_rules(self.options.rate_limit.as_ref(), ctx.paths());
         limits.extend(rules.rate_limit.iter().map(|r| (r.name.clone(), r.rule.clone())));
         limits
     }
@@ -104,14 +131,19 @@ impl Inner {
 
     /// The rules of this routed request, kept on it (its copies share them) for its body and its answer.
     pub(super) fn rules_of(&self, route: &Route, ctx: &Ctx) -> Arc<RouteRules> {
-        if let Some(r) = ctx.rules.get() {
-            return r.clone();
-        }
-        let page = wants_page(route, ctx) || route.endpoint.is_none();
-        let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
-        let rules = Arc::new(self.rules_at(Some(route), page, &method, ctx.route_path()));
-        let _ = ctx.rules.set(rules.clone());
-        ctx.rules.get().cloned().unwrap_or(rules)
+        self.answer_by(route, ctx, None)
+    }
+
+    /// The same, for a request that `route` answers at `versioned` when `api.version` picked it.
+    pub(super) fn answer_by(&self, route: &Route, ctx: &Ctx, versioned: Option<String>) -> Arc<RouteRules> {
+        let by = ctx.answered_by.get_or_init(|| {
+            let page = wants_page(route, ctx) || route.endpoint.is_none();
+            let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
+            let path = RequestPath { asked: ctx.route_path(), versioned: versioned.as_deref() };
+            let rules = Arc::new(self.rules_at(Some(route), page, &method, path));
+            AnsweredBy { rules, versioned }
+        });
+        by.rules.clone()
     }
 
     /// The CORS a preflight gets: its path's, and the route's for the method it asks about. Under `api.version`, the
@@ -130,12 +162,11 @@ impl Inner {
         let path = unprefixed.as_deref().unwrap_or(path);
         let asked = headers.get("access-control-request-method").and_then(|v| v.to_str().ok()).unwrap_or("");
         let asked = asked.to_ascii_uppercase();
-        let found = self
-            .version_pick(path, |h| headers.get(h).and_then(|v| v.to_str().ok()), platform)
-            .or_else(|| self.matcher.find(path).ok().flatten());
-        let route = found.map(|(r, _)| r.clone());
-        let page = route.as_ref().is_none_or(|r| r.endpoint.as_ref().is_none_or(|e| !e.handlers.contains_key(&asked)));
-        let rules = self.rules_at(route.as_deref(), page, &asked, path);
+        let found = self.route_at(path, |h| headers.get(h).and_then(|v| v.to_str().ok()), platform).ok().flatten();
+        let route = found.as_ref().map(|f| &*f.route);
+        let page = route.is_none_or(|r| r.endpoint.as_ref().is_none_or(|e| !e.handlers.contains_key(&asked)));
+        let path = RequestPath { asked: path, versioned: found.as_ref().and_then(|f| f.versioned.as_deref()) };
+        let rules = self.rules_at(route, page, &asked, path);
         rules.cors.as_ref().and_then(Toggle::on).cloned()
     }
 

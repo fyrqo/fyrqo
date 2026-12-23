@@ -1,6 +1,7 @@
 //! Response headers from the config (`headers` and `security`), applied as `@fyrqo/config/headers` applies them in
 //! the TS runtime: the same path matching, the same order, the same precedence.
 
+use crate::paths::RequestPath;
 use crate::spec::HeaderRule;
 use http::{HeaderMap, HeaderName, HeaderValue};
 
@@ -56,13 +57,14 @@ pub fn apply_nonce(headers: &mut HeaderMap, nonce: &str) {
 
 /// What the rules that match `path` say about each header, by its name in lower case: the value of the last rule that
 /// sets it, or `None` when the last rule to name it removes it (`resolveHeaders` in TS).
-pub fn resolve_headers(rules: &[HeaderRule], path: &str) -> Vec<(String, Option<String>)> {
+pub fn resolve_headers<'a>(rules: &[HeaderRule], path: impl Into<RequestPath<'a>>) -> Vec<(String, Option<String>)> {
+    let path = path.into();
     let mut out: Vec<(String, Option<String>)> = Vec::new();
     let mut put = |name: String, value: Option<String>| match out.iter_mut().find(|(n, _)| *n == name) {
         Some(entry) => entry.1 = value,
         None => out.push((name, value)),
     };
-    for rule in rules.iter().filter(|r| path_matches(&r.path, path)) {
+    for rule in rules.iter().filter(|r| path.under(&r.path)) {
         for (name, value) in &rule.set {
             put(name.to_ascii_lowercase(), Some(value.clone()));
         }
@@ -75,7 +77,12 @@ pub fn resolve_headers(rules: &[HeaderRule], path: &str) -> Vec<(String, Option<
 
 /// Applies the rules that match `path`, in order; a later rule wins for a header. A header is set when the response
 /// lacks it or when it is one of the framework's `defaults`; headers the app set itself are kept. Removing always applies.
-pub fn apply_header_rules(headers: &mut HeaderMap, path: &str, rules: &[HeaderRule], defaults: &[&str]) {
+pub fn apply_header_rules<'a>(
+    headers: &mut HeaderMap,
+    path: impl Into<RequestPath<'a>>,
+    rules: &[HeaderRule],
+    defaults: &[&str],
+) {
     for (name, value) in resolve_headers(rules, path) {
         let Ok(key) = HeaderName::from_bytes(name.as_bytes()) else { continue };
         match value {
