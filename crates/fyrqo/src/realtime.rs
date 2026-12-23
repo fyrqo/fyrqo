@@ -922,11 +922,11 @@ impl Session {
         if let crate::Error::Response(answer) = e {
             return answer;
         }
-        let (status, detail) = http_parts(&e).unwrap_or_else(|| {
-            self.report(&e, "join");
-            (500, String::new())
-        });
-        refuse(status, Some(&*detail).filter(|detail| !detail.is_empty()))
+        if let Some((status, detail)) = http_parts(&e) {
+            return refuse(status, Some(&detail));
+        }
+        self.report(&e, "join");
+        refuse(500, None)
     }
 
     /// Runs the channel's `leave`.

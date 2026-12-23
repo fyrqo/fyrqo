@@ -227,6 +227,15 @@ fn a_refused_connection_never_leaves() {
 }
 
 #[test]
+fn a_refusal_without_a_message_is_the_one_of_the_javascript_runtime() {
+    let refuse = handler_fn(|_, _| async { Err(fyrqo::error(403, "")) });
+    let (channel, hub) = (Arc::new(Channel::new("notes").handler("join", refuse)), Hub::new(None));
+    let refused = open_with(&channel, &hub, Value::Null, url(), None, false).now_or_never().unwrap().err().unwrap();
+    let body = refused.into_body().bytes(None).now_or_never().unwrap().unwrap();
+    assert_eq!(body, r#"{"type":"about:blank","title":"Forbidden","status":403,"detail":""}"#);
+}
+
+#[test]
 fn a_ping_is_answered_while_a_handler_works() {
     let (host, log) = (Arc::new(Host::default()), Log::default());
     let (session, frames) = open(&host, Channel::new("notes").handler("save", slow(&host, &log, 50, "saved")));
