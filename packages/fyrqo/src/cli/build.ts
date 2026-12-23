@@ -1332,7 +1332,11 @@ export async function build(
     generated += icons.head
     manifestIcons = icons.manifest
   }
-  if (config.pwa) generated += writePwa(config.pwa, manifestIcons, clientDir, dev, assetsPrefix)
+  if (config.pwa)
+    generated += writePwa(config.pwa, manifestIcons, clientDir, dev, {
+      assetsPrefix,
+      publicDir: config.publicDir,
+    })
   const head = mergeHead(config.app.head ?? '', generated) + (live ? options.devClient : '')
   // 8. Translation and reader preferences: what both runtimes render them with.
   const baseOptions = {

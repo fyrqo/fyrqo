@@ -3,8 +3,8 @@
  * the app working offline. Both are static files, so they work the same on every host and both
  * runtimes; the build adds their tags to `head`, which both runtimes render.
  */
-import { readdirSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import {
   PWA_DISPLAY,
@@ -341,6 +341,20 @@ export function registerScript(path: string, scope: string): string {
   )
 }
 
+/** Writes a file the app may want in a folder that nothing else has made yet. */
+function write(clientDir: string, path: string, text: string): void {
+  const file = join(clientDir, path.replace(/^\//, ''))
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, text)
+}
+
+/** What `writePwa` has to know of the app beside its `pwa`. */
+export interface PwaApp {
+  assetsPrefix?: string
+  /** Its files are copied over the build's. */
+  publicDir?: string
+}
+
 /**
  * Writes the manifest and (unless `dev` or `offline: false`) the service worker into `clientDir`;
  * returns the tags for `<head>`.
@@ -350,20 +364,19 @@ export function writePwa(
   icons: ManifestIcon[],
   clientDir: string,
   dev: boolean,
-  assetsPrefix: string = ASSETS_PREFIX,
+  { assetsPrefix = ASSETS_PREFIX, publicDir }: PwaApp = {},
 ): string {
   const manifest = {
     ...pwa.manifest,
     ...(icons.length > 0 && !pwa.manifest.icons ? { icons } : {}),
   }
-  if (!dev && !manifest.icons && pwa.manifest.display !== 'browser')
+  // A manifest of the app's own takes the place of this one, with icons or without.
+  const own = publicDir !== undefined && existsSync(join(publicDir, pwa.manifestPath))
+  if (!dev && !own && !manifest.icons && pwa.manifest.display !== 'browser')
     console.warn(
       "[fyrqo] `pwa` has no icon, so browsers do not offer to install the app. Set `icon` in fyrqo.config.ts, or `pwa: { display: 'browser' }` if the app only has to open offline.",
     )
-  writeFileSync(
-    join(clientDir, pwa.manifestPath.replace(/^\//, '')),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-  )
+  write(clientDir, pwa.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
   let head = `<link rel="manifest" href="${pwa.manifestPath}">`
   if (pwa.themeColor) head += `<meta name="theme-color" content="${pwa.themeColor}">`
   // No worker in dev: it would serve old builds from its cache while you edit.
@@ -388,10 +401,7 @@ export function writePwa(
     // go on reading what that one stored.
     const rules = serviceWorker({ ...options, cache: '' })
     const cache = `${pwa.offline.cachePrefix}${Bun.hash(JSON.stringify([assets, precache, pwa.offline.fallback, rules])).toString(36)}`
-    writeFileSync(
-      join(clientDir, pwa.offline.path.replace(/^\//, '')),
-      serviceWorker({ ...options, cache }),
-    )
+    write(clientDir, pwa.offline.path, serviceWorker({ ...options, cache }))
     head += registerScript(pwa.offline.path, pwa.offline.scope)
   }
   return head

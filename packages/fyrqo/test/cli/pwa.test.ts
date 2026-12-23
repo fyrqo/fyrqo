@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isRecord } from '#config/guards'
@@ -15,6 +15,7 @@ import {
   writePwa,
 } from '../../src/cli/pwa.ts'
 import { scriptJson } from '../../src/config/text.ts'
+import { buildApp, linkFyrqo, projects } from './fixtures/app.ts'
 
 test('the worker precaches what a page loads: build files named in its HTML', () => {
   const html =
@@ -272,6 +273,42 @@ test('a build says when browsers will not offer to install the app: it has no ic
   } finally {
     warn.mockRestore()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a build with its worker and its manifest in a folder, and with a manifest of the app’s own', async () => {
+  const { create, remove } = projects()
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  const app = (pwa: string, files: Record<string, string> = {}): string =>
+    linkFyrqo(
+      create({
+        'fyrqo.config.ts': `import { sessions } from 'fyrqo/plugins'
+        export default {
+          i18n: { source: 'en', locales: ['en', 'es'], routing: 'none', detect: ['cookie'] },
+          plugins: [sessions()],
+          pwa: ${pwa},
+        }`,
+        'src/routes/+page.tsx': 'export default function Page() { return <p>Home</p> }',
+        ...files,
+      }),
+    )
+  const icon = () => warn.mock.calls.some(([line]) => String(line).includes('`pwa` has no icon'))
+  try {
+    const manifestPath = '/shop/app.webmanifest'
+    const nested = `{ name: 'Shop', serviceWorker: '/shop/sw.js', manifestPath: '${manifestPath}' }`
+    const { clientDir } = await buildApp(app(nested))
+    const read = (path: string) => readFileSync(join(clientDir, path), 'utf8')
+    expect(JSON.parse(read(manifestPath))).toMatchObject({ name: 'Shop', scope: '/shop/' })
+    expect(read('/shop/sw.js')).toContain('const PRECACHE = ["/shop/"]')
+    expect(icon()).toBe(true)
+    warn.mockClear()
+    const own = '{"name":"Mine","icons":[{"src":"/i.png","sizes":"512x512"}]}'
+    const built = await buildApp(app(nested, { [`public${manifestPath}`]: own }))
+    expect(readFileSync(join(built.clientDir, manifestPath), 'utf8')).toBe(own)
+    expect(icon()).toBe(false)
+  } finally {
+    warn.mockRestore()
+    remove()
   }
 })
 
