@@ -8,4 +8,4 @@ Changes (Build): an import of `bun` or `bun:…` in server code stops the build 
 
 **What to do:** use a module that the host has (`node:sqlite`), or `bunAdapter()`.
 
-Changes (Build): the global `Bun` in your own server code, and `await import('bun:…')`, are a warning for these hosts. That code works in `fyrqo dev`, which runs on Bun, and fails on the host. See [Code that needs Bun](/docs/runtimes#code-that-needs-bun).
+Changes (Build): for every host but Bun, the global `Bun` in your own server code and `await import('bun:…')` are a warning. That code works in `fyrqo dev`, which runs on Bun, and fails on the host. A file that asks first (`typeof Bun !== 'undefined'`) gets no warning. See [Code that needs Bun](/docs/runtimes#code-that-needs-bun).

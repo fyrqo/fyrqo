@@ -64,6 +64,8 @@ A package that needs Node's own modules runs on Bun, Node, Deno, Netlify and AWS
     src/routes/report/+page.tsx → src/lib/db.ts → bun:sqlite
 ```
 
-Use a module that the host has (`node:sqlite`, `node:fs/promises`), or ask first with `typeof Bun !== 'undefined'`. The
-build itself renders pages with `prerender`, so they can use `Bun`, and load its modules where they need them:
-`await import('bun:sqlite')`. A [static export](/docs/deployment#static) can use all of it.
+Use a module that the host has (`node:sqlite`, `node:fs/promises`), or ask first with `typeof Bun !== 'undefined'`. A
+file that asks gets no warning. The build itself renders pages with `prerender`, so they can use `Bun`, and load its
+modules where they need them: `await import('bun:sqlite')`. The server renders some of them too: a page with
+`revalidate`, and one like `/posts/[slug]` for an address that is not in its `entries`. A
+[static export](/docs/deployment#static) can use all of it.

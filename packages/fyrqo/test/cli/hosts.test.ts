@@ -30,6 +30,9 @@ function app(files: Record<string, string>): string {
 
 /** `fyrqo build` in `root`, of the services `names` when the app has some (all without names); what it printed. */
 async function build(root: string, ...names: string[]): Promise<string> {
+  // Where an app is built: the bundler names its modules from there.
+  const from = process.cwd()
+  process.chdir(root)
   const lines: string[] = []
   const print = (line: unknown) => void lines.push(String(line))
   const spies = [
@@ -42,6 +45,7 @@ async function build(root: string, ...names: string[]): Promise<string> {
     if (Object.keys(config.services).length > 0) await buildServices(root, {}, names, options)
     else await buildApp(config, options)
   } finally {
+    process.chdir(from)
     for (const spy of spies) spy.mockRestore()
   }
   return lines.join('\n')
@@ -648,8 +652,11 @@ export const GET = async () => new Response(typeof Bun === 'undefined' ? 'other'
 `,
             size: `import { size } from '../../lib/size'\nexport const GET = () => new Response(String(size()))\n`,
             open: `export const GET = async () => new Response(typeof (await import('bun:ffi')).dlopen + typeof (await import('bun')).serve)\n`,
+            // A module without a file: the build makes it.
+            logo: `import logo from '../../lib/logo.svg'\nexport const GET = () => new Response(logo.src)\n`,
           },
           {
+            'src/lib/logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>',
             'src/lib/size.ts': 'export const size = () => Bun.file("package.json").size\n',
             // Rendered by the build, which is Bun.
             'src/routes/+page.tsx': `export const prerender = true
@@ -680,6 +687,50 @@ export default function Home(props) { return <h1>{props.data.n}</h1> }
         expect(existsSync(join(root, file))).toBe(true)
       },
     )
+
+    test('the warning names what the host runs, and no code that asks first whether Bun is there', async () => {
+      const page = (exported: string) => `${exported}
+export async function loader() { return { there: await Bun.file('package.json').exists() } }
+export default function Page(props) { return <p>{String(props.data.there)}</p> }
+`
+      const answer = (asks: string) =>
+        `export const GET = async () => new Response(${asks} ? Bun.version + typeof (await import('bun')).serve : 'other')\n`
+      const root = api(
+        'node',
+        {
+          typed: `export const GET = async () => new Response(typeof Bun === 'undefined' ? 'other' : typeof (await import('bun:jsc')).heapSize)\n`,
+          versions: answer('process.versions.bun'),
+          global: answer('globalThis.Bun'),
+          member: answer("'Bun' in globalThis"),
+          // Types are gone when the code runs.
+          types: `import type { Database } from 'bun:sqlite'
+import { type Server } from 'bun'
+const names: (keyof Database | keyof Server<unknown>)[] = ['query', 'port']
+export const GET = () => new Response(names.join())
+`,
+        },
+        {
+          // The build renders all of it.
+          'src/routes/about/+page.tsx': page('export const prerender = true'),
+          // The server renders these too: at each request, for an address that has no file, and for a new copy.
+          'src/routes/never/+page.tsx': page('export const prerender = false'),
+          'src/routes/posts/[slug]/+page.tsx': page(
+            "export const prerender = { entries: () => [{ slug: 'a' }] }",
+          ),
+          'src/routes/news/+page.tsx': page(
+            'export const prerender = true\nexport const revalidate = 60',
+          ),
+        },
+      )
+      const printed = await build(root)
+      const named = printed.split('This code fails there when it runs:\n')[1]?.split('\n') ?? []
+      expect(
+        named.filter((line) => line.endsWith('→ Bun') || line.includes('bun:')).sort(),
+      ).toEqual(
+        ['never', 'news', 'posts/[slug]'].map((route) => `    src/routes/${route}/+page.tsx → Bun`),
+      )
+      expect(printed).not.toMatch(/routes\/(?:typed|versions|global|member|types|about)\/.*→/)
+    })
 
     test('a static export and a server on Bun have all of it', async () => {
       const page = `import { count } from '../lib/db'

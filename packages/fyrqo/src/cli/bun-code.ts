@@ -1,5 +1,5 @@
 /** What only Bun has, in the server code for another host. `fyrqo dev` and the build run on Bun, so it works there. */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { BuildMetafile, BunPlugin } from 'bun'
 import { parseSync } from 'oxc-parser'
@@ -7,7 +7,7 @@ import { BUN_MODULE, EDGE_NAMES } from '#adapters/utils/host'
 import { usedNames } from '#compiler'
 import { anyNode } from '#compiler/ast'
 import { within } from '#config/fs'
-import { importReaches, importsOf, type ServerOnlyReach } from './boundary.ts'
+import { display, importReaches, importsOf, type ServerOnlyReach } from './boundary.ts'
 
 /** The hosts without Bun, by adapter, as messages name them. A static export has no server: the build makes it. */
 const HOSTS: Record<string, string> = {
@@ -48,14 +48,28 @@ function keeping(
 const ways = (found: readonly ServerOnlyReach[], end = ''): string[] =>
   found.map((f) => `    ${f.chain.join(' → ')}${end}`)
 
+/** The source of a module. One that the build makes (a picture, `cloudflare:workers`) has no file. */
+const sourceOf = (file: string): string => (existsSync(file) ? readFileSync(file, 'utf8') : '')
+
 /** A page that is rendered while the app is built, by Bun. */
-const PRERENDERED = /^export\s+const\s+prerender\b[^=]*=\s*(?!false\b|null\b)/m
+const PRERENDERED = /^export\s+const\s+prerender\b[^=]*=(?!\s*(?:false|null)\b)/m
+const REVALIDATED = /^export\s+const\s+revalidate\b/m
+
+/** Whether the server renders a route too: a page with `[slug]` for the addresses that the build did not name. */
+function rendered(file: string, root: string): boolean {
+  const source = sourceOf(file)
+  return !PRERENDERED.test(source) || REVALIDATED.test(source) || display(root, file).includes('[')
+}
+
+/** How a module asks whether it runs on Bun. One that does has something for the other hosts. */
+const ASKS =
+  /\btypeof\s+Bun\b|\bglobalThis\s*\??\.\s*Bun\b|(['"`])Bun\1\s+in\s+globalThis\b|\bversions\s*\??\.\s*bun\b|\bisBun\b/
 
 /** Whether a module uses the global `Bun` and never asks whether it is there. */
 function usesBun(file: string): boolean {
-  const text = readFileSync(file, 'utf8')
-  if (!/\bBun\b/.test(text) || /typeof\s+Bun\b/.test(text)) return false
-  return usedNames(anyNode(parseSync(file, text).program)).has('Bun')
+  const source = sourceOf(file)
+  if (!/\bBun\b/.test(source) || ASKS.test(source)) return false
+  return usedNames(anyNode(parseSync(file, source).program)).has('Bun')
 }
 
 /**
@@ -87,7 +101,7 @@ ${ways(found).join('\n')}
   \`fyrqo dev\` and the build run on Bun, the finished server does not. Use a module that ${host} has, or \`bunAdapter()\`. A page rendered at build time can load it where it uses it: \`await import('${[...stops][0]}')\`.`
   }
   const own = (file: string): boolean => within(root, file) && !file.includes('node_modules')
-  const live = entries.filter((file) => !PRERENDERED.test(readFileSync(file, 'utf8')))
+  const live = entries.filter((file) => rendered(file, root))
   const later = [
     ...ways(
       importReaches(metafile, live, {
@@ -99,7 +113,10 @@ ${ways(found).join('\n')}
     // A package that loads one looks first where it runs.
     ...ways(
       importReaches(
-        keeping(metafile, (_, importer) => own(resolve(importer))),
+        keeping(metafile, (_, importer) => {
+          const file = resolve(importer)
+          return own(file) && !ASKS.test(sourceOf(file))
+        }),
         live,
         { root, why: () => undefined, builtIn: (name) => (BUN_MODULE.test(name) ? '' : undefined) },
       ),
