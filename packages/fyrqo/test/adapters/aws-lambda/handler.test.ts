@@ -218,6 +218,70 @@ test.each(Object.entries(CALLERS))(
   },
 )
 
+/** A load balancer's event: it passes on the path and the headers as the visitor wrote them. */
+const balanced = (path: string, headers: Record<string, string> = {}) => ({
+  path,
+  httpMethod: 'GET',
+  headers: { host: 'x.dev', 'x-forwarded-for': '192.0.2.1', ...headers },
+  requestContext: { elb: {} },
+})
+
+test.each([
+  ['/ä b', '/%C3%A4%20b'],
+  ['/a%2Fb', '/a%2Fb'],
+  ['/what?', '/what%3F'],
+  ['/c#', '/c%23'],
+  ['/50%', '/50%25'],
+  ['/a\\b', '/a%5Cb'],
+  ['/a\nb ', '/a%0Ab%20'],
+])('a path that AWS decoded (%j) stays the one that was asked for', async (rawPath, path) => {
+  const { body } = await lambda((r) => Response.json(new URL(r.url).pathname), {
+    ...EVENT,
+    rawPath,
+  })
+  expect(JSON.parse(body)).toBe(path)
+})
+
+test('a `Host` that is no host is answered with a 400, like on the other servers', async () => {
+  let asked = 0
+  const { handler } = await load((request) => {
+    asked++
+    return Response.json(request.url)
+  })
+  for (const host of ['x.dev/other', 'x.dev?', 'x.dev#', 'name@x.dev', 'x dev', '']) {
+    const answer = await handler(balanced('/data', { host }), {})
+    expect(answer).toMatchObject({ statusCode: 400, body: 'Bad Request: invalid Host header' })
+  }
+  expect(asked).toBe(0)
+  for (const host of ['x.dev:8080', '192.0.2.8', '[2001:db8::1]:8080'])
+    expect(JSON.parse((await handler(balanced('/data', { host }), {})).body)).toBe(
+      `https://${host}/data`,
+    )
+})
+
+test('a header is one, in whatever capitals and letters it comes', async () => {
+  const { body } = await lambda((request) => Response.json(Object.fromEntries(request.headers)), {
+    ...balanced('/data'),
+    multiValueHeaders: {
+      Host: ['x.dev'],
+      Cookie: ['a=1'],
+      cookie: ['b=2', 'c=3'],
+      Accept: ['text/html'],
+      accept: ['image/png'],
+      'X-Empty': [''],
+      'X-Name': ['é→'],
+    },
+  })
+  expect(JSON.parse(body)).toEqual({
+    host: 'x.dev',
+    cookie: 'a=1; b=2; c=3',
+    accept: 'text/html, image/png',
+    'x-empty': '',
+    // The bytes of the letters, as Node reads them.
+    'x-name': Buffer.from('é→').toString('latin1'),
+  })
+})
+
 test('an event without a path is no request: no page answers it, and the log says why', async () => {
   const warn = spyOn(console, 'warn').mockImplementation(() => {})
   try {
@@ -246,23 +310,19 @@ test('server.trustProxy: visitors behind one CDN have their own addresses, and n
   // Without the setting the header is only what somebody wrote.
   expect(await asked({}, from('192.0.2.1'))).toBe('203.0.113.9')
   // A load balancer names nobody itself: the last entry is its own.
-  const balancer = (forwarded: string) => ({
-    path: '/data',
-    httpMethod: 'GET',
-    headers: { host: 'x.dev', 'x-forwarded-for': forwarded },
-    requestContext: { elb: {} },
-  })
+  const balancer = (forwarded: string) => balanced('/data', { 'x-forwarded-for': forwarded })
   expect(await asked({}, balancer('198.51.100.7, 192.0.2.3'))).toBe('192.0.2.3')
   expect(await asked(behind, balancer('192.0.2.4, 203.0.113.9'))).toBe('192.0.2.4')
 })
 
 test('a realtime channel is refused at once: a function keeps no connection open', async () => {
-  const open: App = () => new Response(new ReadableStream())
-  const event = { ...EVENT, rawPath: '/_fyrqo/ch/chat' }
-  const { handler } = await load(open)
-  const answer = await Promise.race([handler(event, {}), Bun.sleep(1000)])
-  expect(answer).toMatchObject({ statusCode: 501, isBase64Encoded: false })
-  expect(JSON.parse(answer?.body ?? '')).toMatchObject({ status: 501, title: 'Not Implemented' })
+  const { handler } = await load(() => new Response(new ReadableStream()))
+  // Escaped too: the app reads both as one address.
+  for (const path of ['/_fyrqo/ch/chat', '/%5Ffyrqo/c%68/chat']) {
+    const answer = await Promise.race([handler(balanced(path), {}), Bun.sleep(1000)])
+    expect(answer).toMatchObject({ statusCode: 501, isBase64Encoded: false })
+    expect(JSON.parse(answer?.body ?? '')).toMatchObject({ status: 501, title: 'Not Implemented' })
+  }
 })
 
 /** An app that defers work, sends jobs (one from a schedule), and writes down what ran. */

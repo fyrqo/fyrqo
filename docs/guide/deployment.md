@@ -233,7 +233,8 @@ The function has two handlers:
 
 - **A REST API** needs the binary media type `*/*`. Without it, pictures and compressed answers arrive as text.
 - **A load balancer** keeps only the last of several values with one name. Turn on *multi value headers* in its target
-  group to get them all.
+  group to get them all. Leave its setting for `X-Forwarded-For` on *append*, the default: the visitor's address comes
+  from there. It takes answers of up to 1 MB from a function.
 - **The stage of an HTTP API** is taken off the path. The links of the site do not have it: use the stage `$default`, or
   a domain of your own.
 

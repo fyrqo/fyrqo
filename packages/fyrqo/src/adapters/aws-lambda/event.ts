@@ -4,6 +4,7 @@
  * own, close to 1.0. AWS documents them for each service.
  */
 import { CHANNEL_PREFIX, FORWARDED_HEADERS } from '#config/defaults'
+import { normalizedPath } from '#config/paths'
 import { clientAddress, readForwarded, validHost } from '#serve/proxy'
 import type { ServeOptions } from '#spec'
 
@@ -50,8 +51,16 @@ function values(many?: Many | null, one?: One | null): [string, string[]][] {
 
 function headersOf(event: HttpEvent): Headers {
   const headers = new Headers()
-  for (const [name, list] of values(event.multiValueHeaders, event.headers))
-    if (list.length > 0) headers.set(name, list.join(name.toLowerCase() === 'cookie' ? '; ' : ', '))
+  for (const [name, list] of values(event.multiValueHeaders, event.headers)) {
+    if (list.length === 0) continue
+    // A REST API keeps the capitals of the names, so one header can come under two of them.
+    const before = headers.get(name)
+    const all = before === null ? list : [before, ...list]
+    const value = all.join(name.toLowerCase() === 'cookie' ? '; ' : ', ')
+    // A header holds bytes: letters beyond them are read as theirs, as on a server of your own.
+    const letters = /[\u0100-\uffff]/.test(value)
+    headers.set(name, letters ? Buffer.from(value).toString('latin1') : value)
+  }
   if (event.cookies?.length) headers.set('cookie', event.cookies.join('; '))
   return headers
 }
@@ -64,8 +73,8 @@ function pathOf(event: HttpEvent): string {
     const prefix = `/${stage}`
     if (path === prefix || path.startsWith(`${prefix}/`)) path = path.slice(prefix.length) || '/'
   }
-  // Some callers send the path decoded: these two would end it.
-  return path.replace(/[?#]/g, encodeURIComponent)
+  // Some callers send the path decoded: what a URL would end at, drop or read as `/` is written as it was.
+  return path.replace(/[?#\\\s]|%(?![\da-f]{2})/gi, encodeURIComponent)
 }
 
 function queryOf(event: HttpEvent): string {
@@ -79,11 +88,15 @@ function queryOf(event: HttpEvent): string {
     : new URLSearchParams(pairs).toString()
 }
 
-/** The request that `event` holds and the visitor's address, or `undefined` when it is no HTTP request. */
-export function toRequest(
-  event: HttpEvent,
-  options: ProxyOptions = {},
-): { request: Request; clientAddress: string | undefined } | undefined {
+/** The request that `event` holds and the visitor's address; `refused`: the answer to one that the app does not get. */
+interface Asked {
+  request: Request
+  clientAddress: string | undefined
+  refused: Response | undefined
+}
+
+/** What `event` asks, or `undefined` when it is no HTTP request. */
+export function toRequest(event: HttpEvent, options: ProxyOptions = {}): Asked | undefined {
   if (event.rawPath === undefined && event.path === undefined) return undefined
   const { http, identity, elb, domainName } = event.requestContext ?? {}
   const headers = headersOf(event)
@@ -93,6 +106,9 @@ export function toRequest(
   // Only a load balancer can be asked without TLS.
   let protocol = elb && headers.get('x-forwarded-proto') === 'http' ? 'http' : 'https'
   let host = headers.get('host') ?? domainName ?? 'localhost'
+  // It becomes a part of the address, where anything else would choose another path.
+  const named = validHost(host)
+  if (!named) host = 'localhost'
   let visitor = source
   const trust = options.trustProxy ?? false
   if (trust !== false && trust !== 0) {
@@ -107,14 +123,13 @@ export function toRequest(
   const query = queryOf(event)
   const method = http?.method ?? event.httpMethod ?? 'GET'
   const body = method === 'GET' || method === 'HEAD' ? undefined : event.body || undefined
-  return {
-    clientAddress: visitor,
-    request: new Request(`${protocol}://${host}${pathOf(event)}${query && `?${query}`}`, {
-      method,
-      headers,
-      ...(body ? { body: event.isBase64Encoded ? Buffer.from(body, 'base64') : body } : {}),
-    }),
-  }
+  const request = new Request(`${protocol}://${host}${pathOf(event)}${query && `?${query}`}`, {
+    method,
+    headers,
+    ...(body ? { body: event.isBase64Encoded ? Buffer.from(body, 'base64') : body } : {}),
+  })
+  const refused = named ? refuseChannel(request) : unnamed()
+  return { request, clientAddress: visitor, refused }
 }
 
 /** `set-cookie` in another mix of capitals for each cookie: a caller that takes one value a name sends them all then. */
@@ -141,12 +156,20 @@ export function answerHead(event: HttpEvent, response: Response): Record<string,
   return { statusCode, multiValueHeaders: Object.fromEntries(lists) }
 }
 
+/** The answer to a request whose `Host` is none, the same as from the servers of your own. */
+const unnamed = (): Response =>
+  new Response('Bad Request: invalid Host header', {
+    status: 400,
+    headers: { 'content-type': 'text/plain; charset=utf-8' },
+  })
+
 /**
  * The answer to a client that opens a realtime channel, `undefined` for any other request. A function answers and ends,
  * so the client would wait for the first event until the function's timeout, and then connect again.
  */
-export function refuseChannel(request: Request): Response | undefined {
-  if (!new URL(request.url).pathname.startsWith(CHANNEL_PREFIX)) return undefined
+function refuseChannel(request: Request): Response | undefined {
+  // The spelling that the app's own routing reads.
+  if (!normalizedPath(new URL(request.url).pathname).startsWith(CHANNEL_PREFIX)) return undefined
   return Response.json(
     {
       type: 'about:blank',

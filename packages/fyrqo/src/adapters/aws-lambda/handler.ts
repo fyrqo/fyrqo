@@ -12,7 +12,7 @@ import { LAMBDA_ANSWER_MARGIN } from '#config/defaults-hosts'
  */
 export const HANDLER = `import { pipeline } from 'node:stream/promises'
 import { handler as app, serveOptions } from __SERVER_ENTRY__
-import { answerHead, refuseChannel, toRequest } from ${JSON.stringify(join(import.meta.dir, 'event.ts'))}
+import { answerHead, toRequest } from ${JSON.stringify(join(import.meta.dir, 'event.ts'))}
 import { background } from ${JSON.stringify(join(import.meta.dir, '..', 'utils', 'background.ts'))}
 
 const TEXT = /^(text\\/|application\\/(([\\w.-]+\\+)?(json|xml)|javascript)|image\\/svg)/
@@ -40,8 +40,8 @@ async function answer(event, context, waitUntil) {
     console.warn('[fyrqo] this event is no HTTP request (it has no rawPath and no path), so there is no answer')
     return {}
   }
-  const { request, clientAddress } = asked
-  const response = refuseChannel(request) ?? await app(request, { ...platform, clientAddress })
+  const { request, clientAddress, refused } = asked
+  const response = refused ?? await app(request, { ...platform, clientAddress })
   return { response, head: answerHead(event, response) }
 }
 
