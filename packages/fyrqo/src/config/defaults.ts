@@ -245,6 +245,7 @@ export const TELEMETRY_SAMPLE = 1
 export const OTEL_ENDPOINT_ENV = 'OTEL_EXPORTER_OTLP_ENDPOINT'
 export const OTEL_SERVICE_NAME_ENV = 'OTEL_SERVICE_NAME'
 export const OTEL_HEADERS_ENV = 'OTEL_EXPORTER_OTLP_HEADERS'
+export const OTEL_RESOURCE_ATTRIBUTES_ENV = 'OTEL_RESOURCE_ATTRIBUTES'
 /** Request id header, when `requestId` is enabled. */
 export const REQUEST_ID_HEADER = 'x-request-id'
 /** Bytes of log lines Node holds for a reader of its output that is slow; past this, lines are lost (and counted). */

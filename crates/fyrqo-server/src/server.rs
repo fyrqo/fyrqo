@@ -279,7 +279,9 @@ pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String>
     let endpoint = setting(options, d::OTEL_ENDPOINT_ENV)
         .or_else(|| text("endpoint"))
         .unwrap_or_else(|| d::OTLP_ENDPOINT.to_string());
+    let given = crate::otlp::otel_headers(setting(options, d::OTEL_RESOURCE_ATTRIBUTES_ENV).as_deref());
     let service = setting(options, d::OTEL_SERVICE_NAME_ENV)
+        .or_else(|| given.iter().rfind(|(key, name)| key == "service.name" && !name.is_empty()).map(|(_, n)| n.clone()))
         .or_else(|| text("serviceName"))
         .unwrap_or_else(|| d::TELEMETRY_SERVICE_NAME.to_string());
     let mut headers: Vec<(String, String)> = o
@@ -290,13 +292,16 @@ pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String>
     headers.extend(crate::otlp::otel_headers(setting(options, d::OTEL_HEADERS_ENV).as_deref()));
     let count = |k: &str, default: u64| o.get(k).and_then(serde_json::Value::as_u64).unwrap_or(default);
     Ok(Some(Telemetry {
-        exporter: Arc::new(crate::otlp::Exporter::new(
-            &endpoint,
-            service,
-            headers,
-            count("batch", d::OTLP_BATCH),
-            count("queue", d::OTLP_QUEUE),
-        )?),
+        exporter: Arc::new(
+            crate::otlp::Exporter::new(
+                &endpoint,
+                service.clone(),
+                headers,
+                count("batch", d::OTLP_BATCH),
+                count("queue", d::OTLP_QUEUE),
+            )?
+            .named(&service, &given),
+        ),
         sample: o.get("sample").and_then(serde_json::Value::as_f64).unwrap_or(d::TELEMETRY_SAMPLE as f64),
         interval: std::time::Duration::from_millis(count("interval", d::OTLP_INTERVAL)),
         stop_timeout: std::time::Duration::from_millis(count("stopTimeout", d::OTLP_STOP_TIMEOUT)),

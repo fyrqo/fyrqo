@@ -385,7 +385,7 @@ export const serverSpec: Spec = {
               d.OTLP_ENDPOINT,
             ),
             serviceName: str(
-              `\`service.name\` on everything sent. \`${d.OTEL_SERVICE_NAME_ENV}\` overrides it.`,
+              `\`service.name\` on everything sent. \`${d.OTEL_SERVICE_NAME_ENV}\` overrides it, and so does a \`service.name\` in \`${d.OTEL_RESOURCE_ATTRIBUTES_ENV}\`.`,
               d.TELEMETRY_SERVICE_NAME,
             ),
             headers: {

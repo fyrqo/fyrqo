@@ -301,7 +301,7 @@ export async function serveBun(
     ready.catch(() => {})
     return running
   }
-  await joinOthers(app)
+  const others = await joinOthers(app)
   const server = serverWith(app, opts, {
     files: bunFiles,
     host: 'bun',
@@ -309,6 +309,7 @@ export async function serveBun(
     watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
     cpu: cpuClocks(opts, role.cores),
+    worker: others,
   })
   const streams = new EventStreams()
   const servers = openAll(server, opts, tls, worker, streams)

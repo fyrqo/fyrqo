@@ -266,7 +266,8 @@ next request can reach another one:
 | The memory job queue | jobs wait, and schedules run, in every worker | `jobs: { driver: 'database' }` |
 
 The workers tell each other the rest: [`revalidatePath()` and `revalidateTag()`](/docs/rendering#refresh-on-demand) drop
-the copies of all workers, and an [`app` store](/docs/state-management#across-server-instances) is the same in all.
+the copies of all workers, an [`app` store](/docs/state-management#across-server-instances) is the same in all, and a
+scrape of the [metrics](#health-readiness-and-metrics) has the counts of all.
 
 When it starts more than one worker, the server names what your app uses of the table, and starts. Share them, or set
 `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
@@ -599,6 +600,10 @@ several replicas share. For a network with no internet access, see [Air-gapped i
 URL no route matched (a 404, a static file). Labels come from fixed sets and your app's routes, never from the URLs
 requested, so memory stays flat whatever the traffic. Health checks and scrapes are not counted.
 
+With several TypeScript workers a scrape reaches one of them and has the counts of all. The main process adds them up,
+and keeps what a worker had counted that has ended, so no counter goes back when another takes its place. If the main
+process does not answer, the scrape gets a `503`.
+
 The last two should stay 0: log lines that could not be written ([Access logs](#access-logs)), and, with telemetry on,
 spans that never reached the collector ([Tracing](#tracing-opentelemetry)).
 
@@ -765,7 +770,11 @@ export default defineConfig({
 - In TS, `platform.trace.traceparent` is the header to send on your own calls to other services, so they join the
   trace.
 - The standard variables win over the config: `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` and
-  `OTEL_EXPORTER_OTLP_HEADERS` (`api-key=…`; keep keys there, not in the config).
+  `OTEL_EXPORTER_OTLP_HEADERS` (`api-key=…`; keep keys there, not in the config). `OTEL_RESOURCE_ATTRIBUTES` adds to
+  what names the service: `deployment.environment.name=production,service.version=1.4.0`.
+- Each process, and each TypeScript worker, sends a `service.instance.id` of its own, a new random one at every start.
+  So the metrics of two workers or two replicas are two series: add them up in your queries. You can name the instance
+  in `OTEL_RESOURCE_ATTRIBUTES`; each of several workers then puts its number behind that name (`web-1-2`).
 - Spans are sent in batches of `telemetry.batch` (512), when one is full and every `telemetry.interval` ms (5000), one
   send at a time. At most `telemetry.queue` (2048) wait while the collector is slow or away; the oldest go first, so
   memory stays bounded.

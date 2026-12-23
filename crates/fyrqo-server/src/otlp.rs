@@ -93,7 +93,8 @@ pub type Counts = (Snapshot, usize, u128);
 pub struct Exporter {
     endpoint: Endpoint,
     url: String,
-    service: String,
+    /// What names this process on everything it sends ([`resource_of`]).
+    resource: Value,
     headers: Vec<(String, String)>,
     /// Spans per request to the collector: `telemetry.batch`, or fewer once that was too large for it.
     size: AtomicUsize,
@@ -126,6 +127,25 @@ fn pause(failures: u32) -> u64 {
     half + u64::from_le_bytes(random) % (half + 1)
 }
 
+/// What names a process of the service `name` on everything it sends, with the `given` attributes
+/// (`OTEL_RESOURCE_ATTRIBUTES`). `service.instance.id` keeps the metrics of two processes apart: under one name each
+/// send would replace the other's.
+fn resource_of(name: &str, given: &[(String, String)]) -> Value {
+    const OWN: [&str; 4] = ["service.name", "service.instance.id", "telemetry.sdk.name", "telemetry.sdk.language"];
+    let id = given.iter().rfind(|(key, id)| key == OWN[1] && !id.is_empty()).map(|(_, id)| id.clone());
+    let id = id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let others = given
+        .iter()
+        .enumerate()
+        .filter(|&(i, (key, _))| !OWN.contains(&key.as_str()) && !given[i + 1..].iter().any(|(later, _)| later == key));
+    let all = [(OWN[0], name), (OWN[1], &id)]
+        .into_iter()
+        .chain(others.map(|(_, (key, value))| (key.as_str(), value.as_str())))
+        .chain([(OWN[2], "fyrqo"), (OWN[3], "rust")])
+        .map(|(key, value)| json!({ "key": key, "value": { "stringValue": value } }));
+    json!({ "attributes": all.collect::<Vec<Value>>() })
+}
+
 impl Exporter {
     /// An exporter to `url` that sends `batch` spans per request and holds at most `queue` (both at least 1).
     pub fn new(
@@ -139,7 +159,7 @@ impl Exporter {
         Ok(Exporter {
             endpoint: Endpoint::parse(url)?,
             url: url.trim_end_matches('/').to_string(),
-            service,
+            resource: resource_of(&service, &[]),
             headers,
             size: AtomicUsize::new(size(batch)),
             bound: size(queue),
@@ -152,6 +172,12 @@ impl Exporter {
             last: AtomicBool::new(false),
             over: tokio_util::sync::CancellationToken::new(),
         })
+    }
+
+    /// Adds `given` (`OTEL_RESOURCE_ATTRIBUTES`) to what names this process as one of `service`.
+    #[must_use]
+    pub fn named(self, service: &str, given: &[(String, String)]) -> Exporter {
+        Exporter { resource: resource_of(service, given), ..self }
     }
 
     /// How many spans never reached the collector.
@@ -170,14 +196,6 @@ impl Exporter {
 
     fn paused(&self) -> bool {
         self.now() < self.paused_until.load(Ordering::Relaxed)
-    }
-
-    fn resource(&self) -> Value {
-        json!({ "attributes": attributes(&[
-            ("service.name", Value::String(self.service.clone())),
-            ("telemetry.sdk.name", json!("fyrqo")),
-            ("telemetry.sdk.language", json!("rust")),
-        ]) })
     }
 
     /// Adds a finished span; the oldest go when the queue is full. A full batch is sent in the background, unless a
@@ -235,7 +253,7 @@ impl Exporter {
                 span
             })
             .collect();
-        json!({ "resourceSpans": [{ "resource": self.resource(), "scopeSpans": [{ "scope": { "name": "fyrqo" }, "spans": spans }] }] })
+        json!({ "resourceSpans": [{ "resource": self.resource, "scopeSpans": [{ "scope": { "name": "fyrqo" }, "spans": spans }] }] })
     }
 
     /// The OTLP JSON for the metrics as they are now (cumulative, from `start`).
@@ -272,7 +290,7 @@ impl Exporter {
                     "attributes": attributes(&[("state", json!(st))]) })
             })
             .collect();
-        json!({ "resourceMetrics": [{ "resource": self.resource(), "scopeMetrics": [{ "scope": { "name": "fyrqo" }, "metrics": [
+        json!({ "resourceMetrics": [{ "resource": self.resource, "scopeMetrics": [{ "scope": { "name": "fyrqo" }, "metrics": [
             { "name": "fyrqo.requests", "description": "Requests answered, by method, route and status.", "unit": "{request}",
               "sum": { "aggregationTemporality": 2, "isMonotonic": true, "dataPoints": requests } },
             { "name": "fyrqo.request.duration", "description": "Time to answer a request.", "unit": "s",
@@ -458,7 +476,8 @@ impl Exporter {
     }
 }
 
-/// `OTEL_EXPORTER_OTLP_HEADERS`: `k=v,k2=v2`, values percent-encoded, as the OpenTelemetry specification writes it.
+/// `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_RESOURCE_ATTRIBUTES`: `k=v,k2=v2`, values percent-encoded, as the
+/// OpenTelemetry specification writes them.
 pub fn otel_headers(value: Option<&str>) -> Vec<(String, String)> {
     value
         .unwrap_or("")

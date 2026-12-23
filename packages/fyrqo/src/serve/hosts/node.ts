@@ -499,13 +499,14 @@ export async function serveNode(
     await ready
     return running
   }
-  await joinOthers(app)
+  const others = await joinOthers(app)
   const server = serverWith(app, opts, {
     host: 'node',
     memory: nodeMemory,
     watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
     cpu: cpuClocks(opts, role.cores),
+    worker: others,
   })
   const answers = new Answers()
   const { fronts, bound, port } = await openAll(server, opts, tls, answers)

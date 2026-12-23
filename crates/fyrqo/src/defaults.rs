@@ -350,6 +350,7 @@ pub const OPENAPI_PATH: &str = "/openapi.json";
 pub const OPENAPI_SERVE: bool = true;
 pub const OTEL_ENDPOINT_ENV: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 pub const OTEL_HEADERS_ENV: &str = "OTEL_EXPORTER_OTLP_HEADERS";
+pub const OTEL_RESOURCE_ATTRIBUTES_ENV: &str = "OTEL_RESOURCE_ATTRIBUTES";
 pub const OTEL_SERVICE_NAME_ENV: &str = "OTEL_SERVICE_NAME";
 pub const OTLP_BATCH: u64 = 512;
 pub const OTLP_ENDPOINT: &str = "http://localhost:4318";

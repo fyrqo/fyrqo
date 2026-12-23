@@ -4,7 +4,7 @@ import { ENV_WORKERS } from '#config/defaults'
 import { ENV_SUPERVISOR } from '#config/defaults-hosts'
 import { assertEnv } from '../env.ts'
 import type { Address } from '../listen.ts'
-import { workerLine, workerRelay } from '../relay.ts'
+import { type ServerLine, workerLine, workerRelay } from '../relay.ts'
 import { onSignals, type Running, STOP_WORKER, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { perProcessWarning, restartDelay, type Workers, workerCount } from '../workers.ts'
@@ -56,13 +56,17 @@ export function plan(
   return { role: 'primary', count, cores: machine / count }
 }
 
-/** In a worker of this server: gives the app its line to the other workers, before anybody can ask it something. */
-export async function joinOthers(app: AppLike): Promise<void> {
+/**
+ * In a worker of this server: gives the app its line to the other workers, before anybody can ask it something, and
+ * returns the server's own.
+ */
+export async function joinOthers(app: AppLike): Promise<(ServerLine & { id: number }) | undefined> {
   if (!cluster.isWorker || process.env[ENV_SUPERVISOR] !== String(process.ppid)) return
   // A supervisor that is gone ends its workers: what can't be sent then is lost with them.
   const line = workerLine((m) => process.send?.(m, undefined, undefined, () => {}))
   process.on('message', line.receive)
   await app.workers?.(line)
+  return { ...line, id: cluster.worker?.id ?? process.pid }
 }
 
 /** A worker tells its supervisor it listens. */

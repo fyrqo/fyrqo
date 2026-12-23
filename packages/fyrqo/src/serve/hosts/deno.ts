@@ -80,19 +80,19 @@ function denoGlobal(): DenoLike {
   throw new Error('serveDeno runs on Deno: `Deno` is missing or not the one it knows')
 }
 
-/** A worker thread of this server is named `fyrqo-worker:<count>`. */
+/** A worker thread of this server is named `fyrqo-worker:<count>:<number>`. The main thread is number 1. */
 const WORKER_NAME = 'fyrqo-worker:'
 const STOP = 'fyrqo:stop'
 const STOPPED = 'fyrqo:stopped'
 /** What a thread says that has ended by itself, after an error that nobody caught. */
 const FAILED = 'fyrqo:failed'
 
-/** The count, in a worker thread this server started; `undefined` in the main thread. */
-function threadCount(): number | undefined {
+/** The count and its own number, in a worker thread this server started; `undefined` in the main thread. */
+function thread(): { count: number; id: number } | undefined {
   const name: unknown = Reflect.get(globalThis, 'name')
-  return typeof name === 'string' && name.startsWith(WORKER_NAME)
-    ? Number(name.slice(WORKER_NAME.length))
-    : undefined
+  if (typeof name !== 'string' || !name.startsWith(WORKER_NAME)) return undefined
+  const [count, id] = name.slice(WORKER_NAME.length).split(':').map(Number)
+  return { count: count ?? 1, id: id ?? 1 }
 }
 
 /** Whether servers in several threads can share a port. Without its flag, Deno ends a process that asks for it. */
@@ -136,8 +136,8 @@ function scope(name: string, ...args: unknown[]): void {
 type Peer = Pick<Worker, 'postMessage'>
 
 /**
- * Gives the app of this thread its line to the other threads, before anybody can ask it something. The main thread is
- * one of them, and passes on what any of them tells: it has the `relay`.
+ * Gives the app of this thread its line to the other threads, before anybody can ask it something, and returns the
+ * server's own. The main thread is one of them, and passes on what any of them tells: it has the `relay`.
  */
 async function joinThreads(app: AppLike, relay?: ReturnType<typeof workerRelay<Peer>>) {
   const line = workerLine((m) => (relay ? relay.receive(main, m) : scope('postMessage', m)))
@@ -147,6 +147,7 @@ async function joinThreads(app: AppLike, relay?: ReturnType<typeof workerRelay<P
       if (e instanceof MessageEvent) line.receive(e.data)
     })
   await app.workers?.(line)
+  return line
 }
 
 /**
@@ -162,9 +163,11 @@ function threads(
 ): { stop(): Promise<void> } {
   let stopping = false
   const live = new Set<Worker>()
+  let started = 1
   const start = (): void => {
     if (stopping) return
-    const worker = new Worker(main, { type: 'module', name: `${WORKER_NAME}${count}` })
+    const name = `${WORKER_NAME}${count}:${++started}`
+    const worker = new Worker(main, { type: 'module', name })
     live.add(worker)
     const failed = (): void => {
       live.delete(worker)
@@ -305,19 +308,20 @@ export async function serveDeno(
     throw new Error(
       "[fyrqo] server.proxyProtocol: Deno.serve can't read PROXY protocol headers. Run on Bun, Node or the Rust server.",
     )
-  const inThread = threadCount()
+  const inThread = thread()
   const cores = availableCpu(Math.max(1, navigator.hardwareConcurrency || 1))
-  const count = inThread ?? mainThreadCount(opts, deno, cores)
+  const count = inThread?.count ?? mainThreadCount(opts, deno, cores)
   // Deno has no heap snapshot API for a running program: readings only. CPU profiles come from its `node:inspector`
   // where that has a session; where not, the endpoint answers 501 with Deno's reason. The threads share one process:
   // its CPU time is measured against every core, and that of each thread against one.
   const relay = workerRelay<Peer>((peer, m) => peer.postMessage(m))
-  if (count > 1) await joinThreads(app, inThread === undefined ? relay : undefined)
+  const line = count > 1 ? await joinThreads(app, inThread ? undefined : relay) : undefined
   const server = serverWith(app, opts, {
     host: 'deno',
     memory: { read: () => deno.memoryUsage() },
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
     cpu: cpuClocks(opts, cores),
+    worker: line && { ...line, id: inThread?.id ?? 1 },
   })
   if (inThread === undefined) for (const note of opts.notes) console.warn(note)
   const tls = opts.tls

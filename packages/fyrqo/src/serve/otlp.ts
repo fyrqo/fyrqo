@@ -29,7 +29,8 @@ export interface ServerSpan {
 
 export interface ExporterOptions {
   endpoint: string
-  serviceName: string
+  /** What names this process on everything it sends (`resourceOf`). */
+  resource: Record<string, string>
   headers: Record<string, string>
   fetch: typeof fetch
   /** `telemetry.interval`: milliseconds between sends. */
@@ -40,6 +41,26 @@ export interface ExporterOptions {
   queue: number
   /** Where `fyrqo.requests.in_flight` is read when metrics are sent. */
   metrics: (() => { snapshot: MetricsSnapshot; inflight: number; start: string }) | undefined
+}
+
+/**
+ * What names a process of the service `name` on everything it sends, with the `given` attributes
+ * (`OTEL_RESOURCE_ATTRIBUTES`). `service.instance.id` keeps the metrics of two processes apart: under one name each
+ * send would replace the other's. A given one is that of the machine, so each of several workers adds its number.
+ */
+export function resourceOf(
+  name: string,
+  given: Record<string, string>,
+  worker?: number,
+): Record<string, string> {
+  const { 'service.name': _, 'service.instance.id': id, ...others } = given
+  return {
+    'service.name': name,
+    'service.instance.id': id ? (worker ? `${id}-${worker}` : id) : crypto.randomUUID(),
+    ...others,
+    'telemetry.sdk.name': 'fyrqo',
+    'telemetry.sdk.language': 'webjs',
+  }
 }
 
 /** Now as Unix nanoseconds, a decimal string. */
@@ -145,13 +166,7 @@ export class Exporter {
   }
 
   private resource() {
-    return {
-      attributes: attributes({
-        'service.name': this.o.serviceName,
-        'telemetry.sdk.name': 'fyrqo',
-        'telemetry.sdk.language': 'webjs',
-      }),
-    }
+    return { attributes: attributes(this.o.resource) }
   }
 
   /** Adds a finished span; the oldest go when the queue is full. A full batch is sent, unless a send runs or waits. */
@@ -402,8 +417,11 @@ export class Exporter {
   }
 }
 
-/** `OTEL_EXPORTER_OTLP_HEADERS`: `k=v,k2=v2`, values percent-encoded, as the OpenTelemetry specification writes it. */
-export function otelHeaders(value: string | undefined): Record<string, string> {
+/**
+ * `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_RESOURCE_ATTRIBUTES`: `k=v,k2=v2`, values percent-encoded, as the
+ * OpenTelemetry specification writes them.
+ */
+export function otelPairs(value: string | undefined): Record<string, string> {
   const out: Record<string, string> = {}
   for (const pair of (value ?? '').split(',')) {
     const at = pair.indexOf('=')

@@ -35,7 +35,7 @@ function exporting(answer: Answer, metrics = false) {
   }
   const exporter = new Exporter({
     endpoint: 'http://collector:4318',
-    serviceName: 'shop',
+    resource: { 'service.name': 'shop' },
     headers: {},
     fetch: Object.assign(send, { preconnect: fetch.preconnect }),
     interval: 60_000,

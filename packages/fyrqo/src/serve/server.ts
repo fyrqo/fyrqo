@@ -15,6 +15,7 @@ import {
   METRICS_TOKEN_ENV,
   OTEL_ENDPOINT_ENV,
   OTEL_HEADERS_ENV,
+  OTEL_RESOURCE_ATTRIBUTES_ENV,
   OTEL_SERVICE_NAME_ENV,
   OTLP_BATCH,
   OTLP_ENDPOINT,
@@ -43,15 +44,17 @@ import type { TlsPeer } from '#spec'
 import { limitBody } from './body-limit.ts'
 import { busy, Capacity, type CpuClocks, watchCpu } from './capacity.ts'
 import { type Compressor, compressor } from './compress.ts'
+import type { Counts } from './counts.ts'
 import { assertEnv } from './env.ts'
 import { type Files, listed, nodeFiles } from './files.ts'
 import { Init } from './init.ts'
 import { redactNames, redactQuery, writeLine } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
-import { Exporter, nowNanos, otelHeaders } from './otlp.ts'
+import { Exporter, nowNanos, otelPairs, resourceOf } from './otlp.ts'
 import { type CpuProfiler, type Memory, type Profile, profileResponse } from './profile.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
+import type { ServerLine } from './relay.ts'
 import { within } from './shutdown.ts'
 import { serveStatic } from './static.ts'
 import type {
@@ -129,6 +132,8 @@ export interface ServerInternals {
   slow?: (entry: SlowEntry) => void
   /** How the host learns of an answer that breaks half-way. */
   watchBody?: Platform['watchBody']
+  /** This server is one of several workers: its number, and its line to the others. */
+  worker?: (ServerLine & { id: number }) | undefined
 }
 
 function stageOf(): Stage {
@@ -335,13 +340,17 @@ export function serverWith(
     const v = env[name] ?? readEnv(name)
     return typeof v === 'string' && v !== '' ? v : undefined
   }
+  const resource = (name: string): Record<string, string> => {
+    const given = otelPairs(setting(OTEL_RESOURCE_ATTRIBUTES_ENV))
+    const service = setting(OTEL_SERVICE_NAME_ENV) || given['service.name'] || name
+    return resourceOf(service, given, internals.worker?.id)
+  }
   const exporter =
     import.meta.fyrqoHostTelemetry !== false && telemetry
       ? new Exporter({
           endpoint: setting(OTEL_ENDPOINT_ENV) ?? telemetry.endpoint ?? OTLP_ENDPOINT,
-          serviceName:
-            setting(OTEL_SERVICE_NAME_ENV) ?? telemetry.serviceName ?? TELEMETRY_SERVICE_NAME,
-          headers: { ...telemetry.headers, ...otelHeaders(setting(OTEL_HEADERS_ENV)) },
+          resource: resource(telemetry.serviceName ?? TELEMETRY_SERVICE_NAME),
+          headers: { ...telemetry.headers, ...otelPairs(setting(OTEL_HEADERS_ENV)) },
           fetch: internals.fetch ?? fetch,
           interval: telemetry.interval ?? OTLP_INTERVAL,
           batch: Math.max(1, telemetry.batch ?? OTLP_BATCH),
@@ -351,6 +360,9 @@ export function serverWith(
             : undefined,
         })
       : null
+  /** What this worker has counted. */
+  const counts = (): Counts => metrics?.counts(inflight, exporter?.dropped) ?? {}
+  if (metricsPath) internals.worker?.counting(counts)
   // `init` in `src/hooks.ts`: run now; readiness and every request wait for it. One that fails keeps the instance out
   // of rotation (503) instead of serving half started, until a later try works.
   const init = new Init(app.init && (() => app.init?.(env)), restartDelay(options), timer, () =>
@@ -505,15 +517,24 @@ export function serverWith(
       const auth = request.headers.get('authorization') ?? ''
       // Not found rather than unauthorized: the endpoint does not say it is there.
       if (metricsToken && !sameSecret(auth, `Bearer ${metricsToken}`)) return notFound()
-      // Without the scrape itself, which the other counts leave out as well.
-      return new Response(metrics.text(inflight - 1, exporter?.dropped), {
-        headers: {
-          'content-type': 'text/plain; version=0.0.4; charset=utf-8',
-          'cache-control': 'no-store',
-        },
-      })
+      return scrape(metrics)
     }
     return undefined
+  }
+
+  /** The metrics: of this server, or of all workers together. */
+  async function scrape(metrics: Metrics): Promise<Response> {
+    // Without the scrape itself, which the other counts leave out as well.
+    const own = metrics.counts(inflight - 1, exporter?.dropped)
+    const all = internals.worker ? await internals.worker.counted(own) : own
+    // Those of one worker would look like counters that went back.
+    if (!all) return busy(retryAfter)
+    return new Response(metrics.text(all), {
+      headers: {
+        'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+        'cache-control': 'no-store',
+      },
+    })
   }
 
   /** Body limits, static files, then the app. */
@@ -603,6 +624,7 @@ export function serverWith(
       if (jobsStopped) await within(jobsStopped, ms / 2)
       if (app.stop && !(await within(app.stop(), left())))
         console.error('[fyrqo] shutdown timeout: onStop did not finish in time')
+      if (metricsPath) internals.worker?.ended(counts())
       // After `onStop`: a collector that is away never takes the time the app needs.
       await exporter?.stop(Math.min(left(), telemetry?.stopTimeout ?? OTLP_STOP_TIMEOUT))
     },
