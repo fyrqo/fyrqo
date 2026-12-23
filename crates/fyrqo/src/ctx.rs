@@ -291,7 +291,7 @@ impl Ctx {
     }
     /// `ctx.session.set(key, value)`.
     pub fn session_set(&self, key: &str, value: &Value) -> Result<Value> {
-        let json = value.to_json_value();
+        let json = value.json_tree()?;
         self.with_session(|s| s.set(key, json)).map(|()| Value::Undefined)
     }
     /// `ctx.session.delete(key)`.

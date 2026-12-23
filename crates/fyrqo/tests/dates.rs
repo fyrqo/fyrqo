@@ -13,7 +13,7 @@ fn strings_read_as_javascript_reads_them() {
         let want = case["rust"].as_str().unwrap();
         let got = date_iso(&Value::str(input));
         let ok = match (want, &got) {
-            ("invalid", Err(e)) => e.to_string() == "Invalid time value",
+            ("invalid", Err(e)) => e.to_string() == "RangeError: Invalid time value",
             ("local", Err(e)) => e.to_string().contains("local time zone"),
             ("format", Err(e)) => e.to_string().contains("ECMAScript date-time string format"),
             (iso, Ok(v)) => v.to_js_string() == iso,
@@ -50,8 +50,8 @@ fn other_values_convert_as_the_date_constructor_does() {
         Value::Number(8.64e15 + 1.0),
         Value::Number(-8.64e15 - 1.0),
     ] {
-        assert_eq!(iso(v).unwrap_err(), "Invalid time value");
+        assert_eq!(iso(v).unwrap_err(), "RangeError: Invalid time value");
     }
     // An object is "[object Object]": not a date.
-    assert!(iso(Value::object([("a", Value::from(1))])).unwrap_err().starts_with("Invalid time value"));
+    assert!(iso(Value::object([("a", Value::from(1))])).unwrap_err().starts_with("RangeError: Invalid time value"));
 }

@@ -15,7 +15,7 @@ pub async fn call_export(
     f: fn(Vec<serde_json::Value>) -> crate::BoxFuture<'static, std::result::Result<serde_json::Value, String>>,
     args: &[Value],
 ) -> Result<Value> {
-    let json = args.iter().map(Value::to_json_value).collect();
+    let json = args.iter().map(Value::json_tree).collect::<Result<_>>()?;
     match f(json).await {
         Ok(v) => Ok(Value::from(v)),
         Err(e) => Err(crate::error(500, e)),
@@ -44,7 +44,7 @@ fn apply_init(res: &mut Response, init: &Value) {
 
 /// `json(data, init)`.
 pub fn json_response(data: &Value, init: &Value) -> Response {
-    let mut res = crate::response::json(data);
+    let mut res = crate::response::json_text(data.to_json());
     apply_init(&mut res, init);
     res
 }

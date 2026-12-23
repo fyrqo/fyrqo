@@ -14,6 +14,7 @@ export async function GET(ctx: RequestContext) {
     replacements: replacements(),
     keyOrder: keyOrder(),
     iteration: iteration(),
+    originals: originals(),
     dates: dates(),
     optional: optional(ctx.url.searchParams.get('city')),
     splits: splits(),
@@ -149,7 +150,7 @@ function args() {
   }
 }
 
-/** `Math.round` around the halves, and the sign `toFixed` keeps when every digit rounds to zero. */
+/** `Math.round` around the halves, the sign `toFixed` keeps when every digit rounds to zero, and powers of one. */
 function rounding() {
   // The doubles just under, at and just over a half; past 2^52 every double is an integer.
   const halves = [
@@ -161,6 +162,8 @@ function rounding() {
     round: halves.map((n) => Math.round(n)),
     // JSON has no -0: the sign of a rounded zero shows in what it divides.
     zeroSign: [-0.2, -0.5, 0.2].map((n) => String(1 / Math.round(n))),
+    powers: [NaN, 1 / 0, -1 / 0, 0, 3].map((n) => [1 ** n, (-1) ** n, 2 ** n, NaN ** n].join()),
+    zeros: [0, -0].map((n) => [1 / Math.min(n, 0), 1 / Math.min(0, n), 1 / Math.max(n, -0)].join()),
     fixed: [
       (-0.001).toFixed(2),
       (-0.0001).toFixed(0),
@@ -273,6 +276,28 @@ function iteration() {
     methods: [[...xs.keys()], [...xs.values()], [...xs.entries()]],
     ofArray: [Object.keys(xs), Object.values(xs), Object.entries(xs)],
     ofString: [Object.keys('ab'), Object.values('ab'), Object.entries('ab')],
+  }
+}
+
+/** What methods leave of the value they are called on, and a spread that is a new object, whatever it copies. */
+function originals() {
+  const xs = [3, 1, 2]
+  const o = { b: 1, a: 2 }
+  const same = { ...o }
+  const [first, ...rest] = xs
+  return {
+    reversed: [...xs].reverse(),
+    chained: xs
+      .map((x) => x * 2)
+      .reverse()
+      .concat(xs.slice(1)),
+    joined: xs.concat([4]).join(),
+    parts: [first, rest, 'a,b'.split(',').reverse()],
+    xs,
+    // The same array is equal to itself, a copy is not.
+    equal: [xs === xs.slice(), same === o, [o].indexOf(o), [same].indexOf(o)],
+    // Text a caller sent where an object was expected.
+    letters: { ...JSON.parse('"ab"') },
   }
 }
 

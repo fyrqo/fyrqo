@@ -49,11 +49,7 @@ fn write(out: &mut String, v: &Value, marks: bool) {
             }
         }
         Value::Html(h) => out.push_str(h),
-        Value::Array(items) => {
-            for item in items.iter() {
-                write(out, item, marks);
-            }
-        }
+        Value::Array(items) => crate::js::each_leaf(items, &mut |item| write(out, item, marks)),
         Value::Children(c) => {
             if marks && c.first {
                 out.push_str("<!--{-->");

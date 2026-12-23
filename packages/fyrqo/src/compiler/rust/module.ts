@@ -7,12 +7,13 @@ import { type Program, parseSync } from 'oxc-parser'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import type { RevalidateOptions, Rules } from '#router'
 import type { RateLimit } from '#router/rules'
-import { isNode } from '../ast.ts'
 import { findIslands, nameDefault } from '../islands.ts'
 import type { ReactiveLookup } from '../reactive-imports.ts'
 import { EXIT } from './answers.ts'
 import { isCodecLiteral } from './codecs.ts'
+import { constantBinding, imageConstant, stateBinding, TopLevel } from './constants.ts'
 import {
+  type About,
   type Binding,
   type EmitContext,
   Emitter,
@@ -36,6 +37,7 @@ import {
   routeHooks,
 } from './options.ts'
 import { emitStore, preferenceName, storeOf } from './store-module.ts'
+import { checkTopLevel, isStyle } from './top-level.ts'
 
 export { type ModuleKind, moduleKind, rustModName } from './kind.ts'
 export type { HookRef } from './options.ts'
@@ -127,6 +129,8 @@ export function scanModule(
     options: {},
   }
   const declare = (d: Node, exported: boolean, isDefault = false): void => {
+    // `declare const X: string`: for the type checker only.
+    if (d.declare) return
     if (d.type === 'FunctionDeclaration') {
       const name = d.id?.name ?? 'default'
       const component =
@@ -312,15 +316,6 @@ export const declRust = (d: Decl): string => {
   return `S_${safe}`
 }
 
-/** A translated data initializer needs the request's locale, including through an import. */
-function localizedValue(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(localizedValue)
-  if (!isNode(value)) return false
-  if (value.type === 'CallExpression' && isNode(value.callee) && value.callee.name === '__fq_t')
-    return true
-  return Object.entries(value).some(([key, child]) => key !== 'parent' && localizedValue(child))
-}
-
 /** The name a declaration is exported under. */
 const exportedAs = (scan: ModuleScan, d: Decl): string | undefined =>
   [...scan.exports].find(([, local]) => local === d.name)?.[0]
@@ -351,14 +346,9 @@ export function bindingFor(scan: ModuleScan, d: Decl): Binding {
       return { kind: 'fn', path, async: !!d.async, params: Math.max(d.params ?? 0, runs ? 1 : 0) }
     }
     case 'const':
-      if (localizedValue(d.init)) return { kind: 'value', rust: `${path}(&r)?`, localized: true }
-      return { kind: 'value', rust: `${path}()?` }
+      return constantBinding(scan.rust, d.name, d.init)
     case 'state':
-      return {
-        kind: 'state',
-        rust: path,
-        init: `super::${scan.rust}::s_${d.name.replace(/\$/g, '_d')}_init`,
-      }
+      return stateBinding(scan.rust, d.name, d.init)
   }
 }
 
@@ -405,6 +395,10 @@ export interface EmitOptions {
   image?: (scan: ModuleScan, source: string) => unknown
   /** The app has `codecs` in src/hooks.ts: an endpoint may return data, written by `Accept`. */
   codecs?: boolean
+  /** Whether an import of `scan` names a package that is a style sheet (`import '@fontsource/inter'`). */
+  isStyle?: (scan: ModuleScan, source: string) => boolean
+  /** A check next to a dev bundle, where `import.meta.env.DEV` is `true`. In the app that is built it is not. */
+  dev?: boolean
 }
 
 const isHooksCodecs = (scan: ModuleScan, name: string): boolean =>
@@ -444,6 +438,7 @@ const HEADER =
   '#[allow(non_upper_case_globals, unused_variables, unused_mut, unused_labels, unused_braces, unused_parens, non_snake_case, unreachable_code, dead_code, unused_imports, clippy::all)]'
 
 export function emitModule(scan: ModuleScan, options: EmitOptions): string {
+  checkTopLevel(scan, options)
   const ctx: EmitContext = {
     file: scan.file,
     source: scan.source,
@@ -453,24 +448,21 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   }
   const scope = new Scope()
   const out: string[] = []
+  const loads = new Set<ModuleScan>()
   // Imports.
   for (const imp of scan.imports) {
     const node = imp.node
     if (node.importKind === 'type') continue
     const src = imp.source as string
-    if (/\.(css|scss|sass|less)(\?.*)?$/.test(src)) continue
+    if (isStyle(src)) continue
     if (IMAGE_IMPORT.test(src)) {
       // The build's `ImageSource`, as a constant (the default import; there are no others).
       const image = options.image?.(scan, src)
       for (const spec of (node.specifiers ?? []) as Node[]) {
         const local = spec.local.name as string
-        const fn = `img_${local.replace(/\$/g, '_d')}`
-        const value =
-          image === undefined
-            ? 'fyrqo::Value::Undefined'
-            : `fyrqo::image::source(${rustStr(JSON.stringify(image))})`
-        out.push(`pub fn ${fn}() -> fyrqo::Result<fyrqo::Value> { Ok(${value}) }`)
-        scope.set(local, { kind: 'value', rust: `super::${scan.rust}::${fn}()?` })
+        const { items, binding } = imageConstant(scan.rust, local, image)
+        out.push(...items)
+        scope.set(local, binding)
       }
       continue
     }
@@ -516,6 +508,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         const target = options.resolve(scan, src)
         if (!target)
           throw new PortableError(`Cannot resolve "${src}".`, scan.file, scan.source, spec.start)
+        loads.add(target)
         const localName = target.exports.get(imported)
         const decl = localName ? target.locals.get(localName) : undefined
         if (!decl)
@@ -531,6 +524,11 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   }
   // Top-level declarations.
   for (const d of scan.locals.values()) scope.set(d.name, bindingFor(scan, d))
+  const top = new TopLevel(
+    ctx,
+    scope,
+    [...loads].map((m) => m.rust),
+  )
 
   const islandSet = new Set(scan.islands)
   for (const d of scan.locals.values()) {
@@ -590,23 +588,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       out.push(...emitStore(store, ctx, scope))
       continue
     }
-    if (d.kind === 'const') {
-      const render = localizedValue(d.init)
-      const em = new Emitter(ctx, { async: false, ret: [{ kind: 'fn' }], island: false, render })
-      const value = d.init ? em.expr(d.init, scope.child()) : 'fyrqo::Value::Undefined'
-      out.push(
-        `pub fn ${rustName}(${render ? 'r: &fyrqo::Render' : ''}) -> fyrqo::Result<fyrqo::Value> { Ok(${value}) }`,
-      )
-      continue
-    }
-    if (d.kind === 'state') {
-      const em = new Emitter(ctx, { async: false, ret: [{ kind: 'fn' }], island: false })
-      const value = d.init ? em.expr(d.init, scope.child()) : 'fyrqo::Value::Undefined'
-      const safe = d.name.replace(/\$/g, '_d')
-      out.push(`pub static ${rustName}: fyrqo::js::State = fyrqo::js::State::new();`)
-      out.push(
-        `pub fn s_${safe}_init() -> fyrqo::Value { (|| -> fyrqo::Result<fyrqo::Value> { Ok(${value}) })().unwrap_or_default() }`,
-      )
+    if (d.kind === 'const' || d.kind === 'state') {
+      out.push(...(d.kind === 'const' ? top.constant(d.name, d.init) : top.state(d.name, d.init)))
       continue
     }
     const fn = d.fn as Node
@@ -620,6 +603,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         )
         continue
       }
+      // The app starts with a module's default component, and a component of its own has run its module by then.
+      const load = scan.exports.get('default') === d.name ? 'load()?; ' : ''
       let body: string
       try {
         const shape = scan.exports.get('default') === d.name ? propsOf(scan.kind) : undefined
@@ -635,14 +620,14 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       }
       if (island) {
         out.push(
-          `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { let p = r.island_props(${rustStr(scan.id)}, &props); r.island(${rustStr(scan.id)}, ${rustStr(d.name)}, props, move |r| ${rustName}__body(r, p), None).await }`,
+          `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${load}let p = r.island_props(${rustStr(scan.id)}, &props); r.island(${rustStr(scan.id)}, ${rustStr(d.name)}, props, move |r| ${rustName}__body(r, p), None).await }`,
         )
         out.push(
           `async fn ${rustName}__body(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${body} }`,
         )
       } else
         out.push(
-          `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${body} }`,
+          `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${load}${body} }`,
         )
       continue
     }
@@ -662,11 +647,11 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     const role = hookRole(scan.options, d.name)
     if (role === 'before') {
       out.push(
-        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::app::Before> { ${handler(ctx, fn, scope, 'before')} }`,
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::app::Before> { load()?; ${handler(ctx, fn, scope, 'before')} }`,
       )
     } else if (role === 'after') {
       out.push(
-        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, response: fyrqo::Response) -> fyrqo::Result<fyrqo::Response> { ${handler(ctx, fn, scope, 'after')} }`,
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, response: fyrqo::Response) -> fyrqo::Result<fyrqo::Response> { load()?; ${handler(ctx, fn, scope, 'after')} }`,
       )
     } else if (channelFn) {
       // Channel handlers: `(conn)` for join/leave, `(conn, data)` for events and calls.
@@ -684,23 +669,23 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       if (cp) inner.set(cp.name, { kind: 'conn', rust: 'conn' })
       const binds = data ? em.bindPattern(data, 'data', inner) : ''
       out.push(
-        `pub async fn ${rustName}(conn: fyrqo::realtime::Conn, data: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${binds} ${fnBody(em, fn, inner)} }`,
+        `pub async fn ${rustName}(conn: fyrqo::realtime::Conn, data: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { load()?; ${binds} ${fnBody(em, fn, inner)} }`,
       )
     } else if (jobFn) {
       out.push(
-        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, payload: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${handler(ctx, fn, scope, 'job')} }`,
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, payload: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { load()?; ${handler(ctx, fn, scope, 'job')} }`,
       )
     } else if (routeFn) {
       out.push(
-        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Value> { ${handler(ctx, fn, scope, 'data')} }`,
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Value> { load()?; ${handler(ctx, fn, scope, 'data')} }`,
       )
     } else if (endpoint) {
       out.push(
-        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Response> { ${handler(ctx, fn, scope, 'response')} }`,
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Response> { load()?; ${handler(ctx, fn, scope, 'response')} }`,
       )
     } else if (hook) {
       out.push(
-        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, __next: fyrqo::Next) -> fyrqo::Result<fyrqo::Response> { ${handler(ctx, fn, scope, 'hook')} }`,
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, __next: fyrqo::Next) -> fyrqo::Result<fyrqo::Response> { load()?; ${handler(ctx, fn, scope, 'hook')} }`,
       )
     } else {
       const runs = given(scan.kind, exported)
@@ -715,21 +700,25 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       const em = new Emitter(ctx, { async, ret: [{ kind: 'own' }], island: false })
       const inner = scope.child()
       if (runs?.ctx) inner.set('\0ctx', { kind: 'ctx', rust: 'ctx', app: runs.ctx === 'app' })
-      const binds = list.map((p, i) => em.bindPattern(p, `p${i}`, inner, false, runs?.shape))
+      const about: About = runs ? { shape: runs.shape, known: 'object' } : {}
+      const binds = list.map((p, i) => em.bindPattern(p, `p${i}`, inner, i === 0 ? about : {}))
       out.push(
-        `pub ${async ? 'async ' : ''}fn ${rustName}(${params.join(', ')}) -> fyrqo::Result<fyrqo::Value, ${EXIT}> { ${binds.join('')} ${fnBody(em, fn, inner)} }`,
+        `pub ${async ? 'async ' : ''}fn ${rustName}(${params.join(', ')}) -> fyrqo::Result<fyrqo::Value, ${EXIT}> { ${runs ? 'load()?; ' : ''}${binds.join('')} ${fnBody(em, fn, inner)} }`,
       )
     }
   }
+  out.push(top.load())
   return `${HEADER}\npub mod ${scan.rust} {\n${out.join('\n\n')}\n}\n`
 }
 
 function fnBody(em: Emitter, fn: Node, scope: Scope): string {
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
     em.keep(fn.body)
-    return em.result(em.expr(fn.body, scope))
+    return em.guarded(em.result(em.expr(fn.body, scope)))
   }
-  return `${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`
+  return em.guarded(
+    `${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`,
+  )
 }
 
 /** A component's body. `shape`: the members of the props the runtime gives it. */
@@ -742,7 +731,7 @@ function component(
 ): string {
   const em = new Emitter(ctx, { async: true, ret: [{ kind: 'fn' }], island, render: true })
   const inner = scope.child()
-  const binds = em.bindPattern(fn.params[0], 'props', inner, false, shape)
+  const binds = em.bindPattern(fn.params[0], 'props', inner, { shape, known: 'object' })
   return `${binds} ${fnBody(em, fn, inner)}`
 }
 

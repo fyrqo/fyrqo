@@ -211,8 +211,10 @@ impl KvSessionStore {
 impl SessionStore for KvSessionStore {
     fn get<'a>(&'a self, id: &'a str) -> crate::BoxFuture<'a, crate::Result<Option<SessionData>>> {
         Box::pin(async move {
-            Ok(match self.kv.get(&self.key(id)).await?.to_json_value() {
-                serde_json::Value::Object(map) => Some(map),
+            Ok(match self.kv.get(&self.key(id)).await? {
+                crate::js::Value::Object(o) => Some(
+                    o.iter().map(|(k, v)| Ok((k.clone(), v.json_tree()?))).collect::<crate::Result<SessionData>>()?,
+                ),
                 _ => None,
             })
         })

@@ -205,6 +205,23 @@ export const PUT = (ctx) => (ctx.locals.user ? json({ ok: true }) : notFound('No
   ).toThrow('Throw an answer a variable holds')
 })
 
+test('an argument that may be left out has its default when it is `undefined` as the code runs', () => {
+  const of = (answer: string): string =>
+    body(endpoint(`export function GET({ locals }) { ${answer} }`), 'f_GET')
+  expect(of('return error(403, locals.why)')).toMatch(/js::text_or\(&[^;]*"why"\)[^;]*, "Error"\)/)
+  expect(of('throw notFound(locals.why)')).toMatch(/text_or\(&[^;]*, "Not found"\)/)
+  expect(of('throw new Error(locals.why)')).toMatch(
+    /fyrqo::other\(fyrqo::js::text_or\(&[^;]*, ""\)/,
+  )
+  for (const way of ['return', 'throw'])
+    expect(of(`${way} redirect('/new', locals.moved ? 308 : undefined)`)).toMatch(
+      /redirect\(&[^;]*js::status_or\(&[^;]*, fyrqo::defaults::REDIRECT_STATUS as u16\)/,
+    )
+  // Nothing to ask where the text is there.
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the source of an app
+  expect(of('throw new Error(`No ${locals.why}`)')).not.toContain('text_or')
+})
+
 test('with codecs, an endpoint that returns data answers with an answer in its place', () => {
   const code = endpoint(
     `const check = (user) => { if (!user) return error(403) }

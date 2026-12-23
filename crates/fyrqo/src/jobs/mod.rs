@@ -335,7 +335,7 @@ impl Jobs {
             }
             None => payload.clone(),
         };
-        let json = if matches!(value, Value::Undefined) { None } else { Some(value.to_json_value()) };
+        let json = if matches!(value, Value::Undefined) { None } else { Some(value.json_tree()?) };
         let bytes = json.as_ref().map_or(0, |j| j.to_string().len());
         if bytes > self.max_payload {
             return Err(crate::other(format!(

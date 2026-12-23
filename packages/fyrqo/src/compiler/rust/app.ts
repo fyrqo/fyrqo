@@ -69,6 +69,8 @@ export interface RustAppOptions {
   transform?: (file: string, source: string) => string
   /** Says whether an imported hook uses reactive state, as for the TypeScript build: both find the same islands. */
   reactive?: ReactiveLookup
+  /** A check next to a dev bundle, where `import.meta.env.DEV` is `true`. */
+  dev?: boolean
 }
 
 export interface RustApp {
@@ -105,6 +107,15 @@ function resolveFile(from: string, spec: string): string | undefined {
     if (existsSync(f) && statSync(f).isFile()) return f
   }
   return undefined
+}
+
+/** The file that `import 'pkg'` loads, when the package is there. */
+function packageFile(from: string, spec: string): string | undefined {
+  try {
+    return Bun.resolveSync(spec, dirname(from))
+  } catch {
+    return undefined
+  }
 }
 
 /** An endpoint inherits layout guards and hooks, but never executes a layout's loader, head or component. */
@@ -227,6 +238,8 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
         ...(rustExports ? { rustExports } : {}),
         ...(options.bindings ? { bindings: options.bindings } : {}),
         ...(listed ? { codecs: true } : {}),
+        ...(options.dev ? { dev: true } : {}),
+        isStyle: (from, spec) => packageFile(from.file, spec)?.endsWith('.css') === true,
       }),
     )
   }
@@ -249,7 +262,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     const f = `${m.rust}::${declRust(d)}`
     return d.kind === 'fn'
       ? `Some(fyrqo::app::head_fn(|v| Ok(${f}(v)?)))`
-      : `Some(fyrqo::app::head_fn(|_v| ${f}()))`
+      : `Some(fyrqo::app::head_fn(|_v| Ok(${f}()?.clone())))`
   }
   /** A module's `before` or `after` hooks, as the runtime takes them. */
   const hooksOf = (m: ModuleScan, which: 'before' | 'after'): string[] =>

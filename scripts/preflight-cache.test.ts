@@ -364,6 +364,7 @@ describe("one CI job's units (--no-main, --only, --except)", () => {
     expect(crates).toContain('wasm32')
     expect(crates.some((id) => id.startsWith('parity:'))).toBe(false)
     expect(parity).toEqual([
+      'parity:values',
       'parity:basic',
       'parity:rust-app',
       'parity:i18n',

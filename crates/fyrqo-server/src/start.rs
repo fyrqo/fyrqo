@@ -239,7 +239,7 @@ pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<(
     let dist = dist_dir();
     let app = load(builder, &dist)?;
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let build_rt = || tokio::runtime::Builder::new_multi_thread().enable_all().build();
+    let build_rt = || crate::capacity::threads().build();
     if args.first().map(String::as_str) == Some("prerender") {
         let rt = build_rt()?;
         let out = args.get(1).map_or_else(|| dist.join("client"), PathBuf::from);

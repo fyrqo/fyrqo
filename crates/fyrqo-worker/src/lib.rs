@@ -612,11 +612,11 @@ pub struct Queue(pub worker::Queue);
 
 impl RawQueue for Queue {
     fn send<'a>(&'a self, body: &'a Value) -> BoxFuture<'a, fyrqo::Result<()>> {
-        Box::pin(async move { self.0.send(body.to_json_value()).await.map_err(other) })
+        Box::pin(async move { self.0.send(body.json_tree()?).await.map_err(other) })
     }
     fn send_batch<'a>(&'a self, bodies: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<()>> {
         Box::pin(async move {
-            let messages: Vec<serde_json::Value> = bodies.iter().map(Value::to_json_value).collect();
+            let messages = bodies.iter().map(Value::json_tree).collect::<fyrqo::Result<Vec<_>>>()?;
             self.0.send_batch(messages).await.map(|_| ()).map_err(other)
         })
     }

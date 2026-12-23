@@ -71,12 +71,10 @@ export interface StoreDecl {
   sync: boolean
   /** `persist.version`: changes from other instances are taken from the same version only. */
   version: number
-  /** Each signal's first value (`signal(init)`), by slot. */
-  slots: { local: string; init: Node | undefined }[]
+  /** The first value of each signal (`signal(init)`), and each plain value of the setup, by slot. */
+  slots: { local: string; init: Node | undefined; signal: boolean }[]
   /** Computeds, getters and actions: the Rust function and the JS function it compiles. */
   fns: { rust: string; kind: 'computed' | 'getter' | 'action'; node: Node }[]
-  /** Plain values of the setup: the Rust function and the expression. */
-  consts: { rust: string; local: string; init: Node }[]
   /** The setup's own names, as its functions see them. */
   locals: Map<string, StoreMember>
   /** The signals the store returns: name and slot, in order. */
@@ -123,7 +121,6 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
     ...options(optionsNode, call, fail),
     slots: [],
     fns: [],
-    consts: [],
     locals: new Map(),
     fields: [],
   }
@@ -132,7 +129,7 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
     const rust = `${base}__${prefix}${safe(local)}`
     const made = builtinCalled(scan, init, REACTIVE_SOURCES)
     if (made === 'signal') {
-      decl.slots.push({ local, init: init.arguments[0] })
+      decl.slots.push({ local, init: init.arguments[0], signal: true })
       return { kind: 'signal', slot: decl.slots.length - 1 }
     }
     if (made === 'computed') {
@@ -148,8 +145,9 @@ function analyze(scan: ModuleScan, d: Decl, call: Node): StoreDecl {
     if (made !== undefined)
       return fail(init, `\`${made}()\` in a store is not portable yet. ${TS_ONLY}`)
     if (isFn(init)) return actionOf(local, init, prefix)
-    decl.consts.push({ rust, local, init })
-    return { kind: 'const', fn: rust }
+    // Made with the instance, once, and out of reach of `$reset`.
+    decl.slots.push({ local, init, signal: false })
+    return { kind: 'const', slot: decl.slots.length - 1 }
   }
   const actionOf = (local: string, fn: Node, prefix: string): StoreMember => {
     if (fn.async || fn.generator)
@@ -312,8 +310,10 @@ const elements = (array: Node): (Node | null)[] => array.elements
 /** A function's body as the value it returns. */
 function bodyOf(em: Emitter, fn: Node, scope: Scope): string {
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody')
-    return `Ok(${em.expr(fn.body, scope)})`
-  return `${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`
+    return em.guarded(`Ok(${em.expr(fn.body, scope)})`)
+  return em.guarded(
+    `${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`,
+  )
 }
 
 /** The Rust items of a store: its `Def`, its setup, and a function per computed, getter, value and action. */
@@ -328,21 +328,12 @@ export function emitStore(decl: StoreDecl, ctx: EmitContext, module: Scope): str
   out.push(
     `pub static ${own(decl.shape.def)}: fyrqo::store::Def = fyrqo::store::Def { id: ${rustStr(decl.shape.id)}, scope: fyrqo::store::Scope::${decl.scope}, handoff: ${handoff}, fields: &[${fields}], setup: ${setup}, sync: ${decl.sync}, version: ${decl.version}_f64 };`,
   )
-  // The setup's plain values, read where they are used (as module constants are).
-  const values = module.child()
-  for (const c of decl.consts) values.set(c.local, { kind: 'value', rust: `${c.rust}()?` })
-  for (const c of decl.consts) {
-    const em = new Emitter(ctx, { async: false, ret: [{ kind: 'fn' }], island: false })
-    out.push(
-      `pub fn ${own(c.rust)}() -> fyrqo::Result<fyrqo::Value> { Ok(${em.expr(c.init, values.child())}) }`,
-    )
-  }
-  // The first values, in order: a signal's may read the ones before it.
-  const first = values.child()
+  // The values of the setup, in order: one may read those before it.
+  const first = module.child()
   const em = new Emitter(ctx, { async: false, ret: [{ kind: 'fn' }], island: false })
-  const lets = decl.slots.map(({ local, init }, i) => {
+  const lets = decl.slots.map(({ local, init, signal }, i) => {
     const code = init ? em.expr(init, first) : 'fyrqo::Value::Undefined'
-    first.set(local, { kind: 'signal', rust: `__slot${i}` })
+    first.set(local, { kind: signal ? 'signal' : 'value', rust: `__slot${i}` })
     return `let __slot${i}: fyrqo::Value = ${code};`
   })
   out.push(

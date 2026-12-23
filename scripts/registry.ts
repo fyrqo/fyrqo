@@ -906,14 +906,16 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       cmd: ['bun', 'scripts/guide-rust.ts'],
       roots: ['scripts/guide-rust.ts', ...RUNTIME_CONFIG],
     }
-  // `e2e:rust`: one unit per example it compares.
+  // `e2e:rust`: one unit per example it compares, and one for `rust-parity-values.ts`, which needs none.
   for (const cmd of run['e2e:rust'] ?? []) {
-    const app = cmd.at(-1) ?? ''
-    out[`parity:${posix.basename(app)}`] = {
+    const [, script = '', app] = cmd
+    const name = app ?? posix.basename(script, '.ts').replace('rust-parity-', '')
+    const builds = app === undefined ? ['crate:fyrqo'] : [`app:${app}`, ...RUNTIME_CONFIG]
+    out[`parity:${posix.basename(name)}`] = {
       kind: 'step',
       job: 'rust',
       cmd,
-      roots: [...cmd.slice(1).filter((a) => a.endsWith('.ts')), `app:${app}`, ...RUNTIME_CONFIG],
+      roots: [script, ...builds],
     }
   }
 

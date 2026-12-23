@@ -1,6 +1,6 @@
 //! The request URL, as `new URL(request.url)` gives it.
 
-use crate::js::Value;
+use crate::js::{Value, thrown};
 use std::fmt;
 use std::sync::Arc;
 
@@ -115,7 +115,7 @@ fn escaped(target: &str) -> Option<String> {
 pub fn search_param_of(value: &Value, name: &Value) -> crate::Result<Value> {
     match value {
         Value::Url(url) => Ok(url.query(&name.to_js_string()).map_or(Value::Null, Value::str)),
-        _ => Err(crate::other("TypeError: `searchParams.get(name)` is read from a URL, and this value is none")),
+        _ => Err(thrown("TypeError", "`searchParams.get(name)` is read from a URL, and this value is none")),
     }
 }
 
@@ -123,10 +123,11 @@ pub fn search_param_of(value: &Value, name: &Value) -> crate::Result<Value> {
 /// here, and says so where it is read rather than give `undefined`.
 pub fn search_params_of(value: &Value) -> crate::Result<Value> {
     match value {
-        Value::Url(_) => Err(crate::other(
-            "TypeError: a URL's `searchParams` is read by name in portable code: `url.searchParams.get(name)`",
+        Value::Url(_) => Err(thrown(
+            "TypeError",
+            "a URL's `searchParams` is read by name in portable code: `url.searchParams.get(name)`",
         )),
-        _ => Ok(value.get("searchParams")),
+        _ => Ok(value.read("searchParams")?),
     }
 }
 

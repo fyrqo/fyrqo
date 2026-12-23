@@ -81,7 +81,10 @@ pub async fn before_json(out: Before, ctx: &Ctx) -> Result<Json, String> {
     let headers = header_pairs(&ctx.out_headers.lock().map(|h| h.clone()).unwrap_or_default());
     match out {
         Before::Answer(r) => Ok(json!({ "response": response_json(r).await?, "headers": headers })),
-        Before::Next(v) => Ok(json!({ "locals": v.get("locals").to_json_value(), "headers": headers })),
+        Before::Next(v) => {
+            let locals = v.get("locals").json_tree().map_err(|e| e.to_string())?;
+            Ok(json!({ "locals": locals, "headers": headers }))
+        }
     }
 }
 

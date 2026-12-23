@@ -23,13 +23,25 @@ pub fn null_body_status(status: StatusCode) -> bool {
     matches!(status.as_u16(), 101 | 204 | 205 | 304)
 }
 
+const JSON: &str = "application/json; charset=utf-8";
+
 /// A JSON response (`application/json; charset=utf-8`), serialized like `JSON.stringify`.
 pub fn json<T: serde::Serialize + ?Sized>(data: &T) -> Response {
     json_status(data, 200)
 }
 
 pub fn json_status<T: serde::Serialize + ?Sized>(data: &T, status: u16) -> Response {
-    build(status, "application/json; charset=utf-8", crate::js::stringify(data))
+    build(status, JSON, crate::js::stringify(data))
+}
+
+/// `json(data)` in compiled code. `text`: what `JSON.stringify(data)` gives, which is nothing for `undefined`.
+pub(crate) fn json_text(text: Option<String>) -> Response {
+    if let Some(text) = text {
+        return build(200, JSON, text);
+    }
+    let mut none = empty(200);
+    none.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(JSON));
+    none
 }
 
 /// An HTML response.

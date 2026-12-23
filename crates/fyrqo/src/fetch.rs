@@ -420,7 +420,7 @@ pub async fn text(res: &Value) -> Result<Value> {
 /// `await res.json()`: the body parsed as JSON; a `SyntaxError` when it isn't.
 pub async fn json(res: &Value) -> Result<Value> {
     let text = crate::body::utf8(&read(res).await?);
-    crate::js::parse(&text).map_err(|e| Error::Thrown { name: "SyntaxError", message: e.to_string(), cause: None })
+    crate::js::json_parse(&text)
 }
 
 /// `res.headers.get(name)`: every value of the header, joined with `, `, or `null`.

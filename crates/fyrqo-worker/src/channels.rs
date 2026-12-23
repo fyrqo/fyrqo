@@ -218,21 +218,24 @@ impl ChannelsObject {
     /// Keeps the session's state on its socket, for after hibernation.
     fn save(&self, s: &Session, ws: &worker::WebSocket) {
         let Some(place) = self.place.borrow().clone() else { return };
+        // Kept in memory until the object hibernates; past that, the last state that fit.
+        let too_large = || {
+            let detail = format!("Connection state over {ATTACHMENT_MAX_BYTES} bytes (rooms and data)");
+            s.fail(realtime::problem(413, &detail), None);
+        };
+        let (Ok(data), Ok(locals)) = (s.data().json_tree(), s.locals().json_tree()) else { return too_large() };
         let a = Attachment {
             id: s.id().to_string(),
             channel: place.name,
             room: place.room,
             rooms: s.rooms(),
-            data: s.data().to_json_value(),
-            locals: s.locals().to_json_value(),
+            data,
+            locals,
             url: s.url().href(),
         };
         let size = serde_json::to_string(&a).map_or(usize::MAX, |j| j.len());
         if size > ATTACHMENT_MAX_BYTES {
-            // Kept in memory until the object hibernates; past that, the last state that fit.
-            let detail = format!("Connection state over {ATTACHMENT_MAX_BYTES} bytes (rooms and data)");
-            s.fail(realtime::problem(413, &detail), None);
-            return;
+            return too_large();
         }
         if let Err(e) = ws.serialize_attachment(&a) {
             worker::console_error!("[fyrqo] channel attachment: {e}");

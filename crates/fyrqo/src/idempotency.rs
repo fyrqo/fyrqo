@@ -313,9 +313,9 @@ impl Record<'_> {
             .headers
             .iter()
             .filter(|(k, _)| *k != header::SET_COOKIE)
-            .map(|(k, v)| Value::Array(Arc::new(vec![Value::str(k.as_str()), Value::str(latin1(v.as_bytes()))])))
+            .map(|(k, v)| Value::array(vec![Value::str(k.as_str()), Value::str(latin1(v.as_bytes()))]))
             .collect();
-        let headers = Value::Array(Arc::new(headers));
+        let headers = Value::array(headers);
         self.keep(status, [("h", headers), ("b", Value::str(crate::session::b64url(&bytes)))]).await;
         let empty = crate::response::null_body_status(parts.status);
         Ok(http::Response::from_parts(parts, if empty { Body::Empty } else { Body::from(bytes) }))

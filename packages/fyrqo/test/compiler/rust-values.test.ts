@@ -272,7 +272,7 @@ test('a URL is a value: assigned, destructured and passed on', () => {
     function all(u) { return u.searchParams }
     function part({ searchParams }) { return searchParams }
     ${loader('return [query(ctx.url), all(ctx.url), part(ctx.url)]')}`)
-  expect(helper).toContain('fyrqo::url::search_param_of(&v_u.clone(), &fyrqo::Value::str("q"))?')
+  expect(helper).toContain('fyrqo::url::search_param_of(&v_u, &fyrqo::Value::str("q"))?')
   expect(helper.match(/fyrqo::url::search_params_of\(&/g)).toHaveLength(2)
 })
 
@@ -348,7 +348,7 @@ test('the hooks run in Rust with what they are given, taken or not', () => {
     }`,
     HOOKS,
   )
-  expect(code).toContain('ctx.kv_set(&fyrqo::Value::str("a"), &v_env.clone().get("A")')
+  expect(code).toContain('ctx.kv_set(&fyrqo::Value::str("a"), &v_env.get("A")')
   expect(code).toContain('ctx.kv_get(&fyrqo::Value::str("b")).await?')
   expect(code).toContain('ctx.db_run(&fyrqo::Value::str("DELETE FROM b")')
   // Only a request has a cache to renew.
@@ -360,7 +360,7 @@ test('the hooks run in Rust with what they are given, taken or not', () => {
 })
 
 test('the argument of a hook is not passed on without the context it goes with', () => {
-  const helper = 'async function warm(x) { return await x.kv.get("a") }\n'
+  const helper = 'async function warm(x) { return x.kv }\n'
   const passedOn = (name: string): RegExp => new RegExp(`\`${name}\` can't be passed on: use it`)
   for (const use of ['await warm(app)', 'return { ...app }', 'const a = app', 'return [app]'])
     expect(refused(helper + started(use), HOOKS)).toMatch(passedOn('app'))

@@ -1,7 +1,8 @@
 /**
  * The cases of `scripts/rust-parity.ts` for examples/basic's returned answers, error pages and API contract (RFC 0019):
- * security, versions and deprecation, route rules, and where they meet; and examples/rust-app's built-in plugins
- * (RFC 0031 §1). Both runtimes must answer each the same.
+ * security, versions and deprecation, route rules, and where they meet; for what compiled code does with values that
+ * are not there, with constants and with deep calls; and for examples/rust-app's built-in plugins (RFC 0031 §1). Both
+ * runtimes must answer each the same.
  */
 
 import { CACHE_STATE_HEADER } from '../packages/fyrqo/src/config/defaults.ts'
@@ -18,6 +19,36 @@ export interface Case {
 
 /** A JSON body's content type. */
 export const json = { 'content-type': 'application/json' }
+
+/** examples/basic: what portable code must do as JavaScript does. More of it is in `/api/semantics` itself. */
+const semanticsCases: Case[] = [
+  { path: '/api/semantics/missing' },
+  { path: '/api/semantics/missing?name=x' },
+  ...['error', 'none', 'redirect', 'caught'].flatMap((as) => [
+    { path: `/api/semantics/missing?as=${as}` },
+    { path: `/api/semantics/missing?as=${as}&name=x` },
+  ]),
+  // A body that is what its type says, and three that are not.
+  ...[
+    '{"name":"Ada","tags":["ab","c"],"team":{"name":"blue"}}',
+    '{"name":"Bo","tags":[],"team":null}',
+    '{"name":5,"tags":["ab"]}',
+    'null',
+  ].flatMap((body) =>
+    ['', '?caught'].map((query) => ({
+      path: `/api/semantics/missing${query}`,
+      method: 'POST',
+      headers: json,
+      body,
+    })),
+  ),
+  // Twice: what a module makes when it is loaded is the same on the next request.
+  { path: '/api/semantics/constants' },
+  { path: '/api/semantics/constants' },
+  // A function that never ends is one request's error: the server goes on.
+  { path: '/api/semantics/deep?throw' },
+  { path: '/api/semantics/deep' },
+]
 
 /**
  * examples/basic: an answer (`error()`, `notFound()`, `redirect()`) a guard, a loader, an action, a hook or an
@@ -70,6 +101,7 @@ const errorPageCases: Case[] = [
 
 /** Those, then `/api/v1/greeting`, `/api/v2/greeting`, `/api/rules` and `/api/v1/drafts`, in order. */
 export const apiCases: Case[] = [
+  ...semanticsCases,
   ...answerCases,
   ...errorPageCases,
   { path: '/api/transfer?q=a+b' },

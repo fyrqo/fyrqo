@@ -23,7 +23,7 @@ futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["alloc", "std"] }
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip`: numbers parse to the nearest double, as `JSON.parse` does (the default is a faster, inexact parse).
-serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "unbounded_depth"] }
 indexmap = { version = "2", features = ["serde"] }
 regex-lite = "0.1"
 # WHATWG URLs for `fetch` (RFC 0025): what `new URL()` parses, redirects resolved as browsers and undici do.

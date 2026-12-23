@@ -225,6 +225,7 @@ function sourceTransform(
   buildEnv: BuildEnv,
   dev: boolean,
 ): {
+  dev: boolean
   transform: (file: string, source: string) => string
 } {
   const env = { ...publicEnv(config.env, buildEnv), dev }
@@ -232,6 +233,7 @@ function sourceTransform(
   const options = i18n ? localizeOptions(config, i18n, extract(config, i18n)) : undefined
   const browserOnly = browserElements(config.root)
   return {
+    dev,
     transform: (file, source) => {
       const code = inlineEnvSource(file, browserOnly.source(file, source), env).code
       const o = options?.(file)
