@@ -121,7 +121,7 @@ import {
 import { jobFiles, jobsEntry, writeJobsManifest } from './jobs-build.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles } from './modules.ts'
-import { dataForTypes, driverSource } from './native-data.ts'
+import { dataForTypes, dataIn, driverSource } from './native-data.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
 import {
@@ -1320,6 +1320,7 @@ export async function build(
   // 8. Translation and reader preferences: what both runtimes render them with.
   const baseOptions = {
     ...config.app,
+    ...(dev && config.app.data ? { data: dataIn(config.root, config.app.data) } : {}),
     ...(apiOnly && !config.app.routes ? { routes: {} } : {}),
     ...(head ? { head } : {}),
     images: imageOptions,

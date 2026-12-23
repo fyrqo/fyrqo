@@ -96,7 +96,11 @@ function flag(args: string[], name: string): string | undefined {
   return i >= 0 ? args[i + 1] : args.find((s) => s.startsWith(`${name}=`))?.slice(name.length + 1)
 }
 
-export async function run(args: string[]): Promise<void> {
+/**
+ * Runs a command. `enter`: what brings the process into the app's folder before the app's code runs, as a server does.
+ * There `data/app.db` is the same file, wherever the command was started.
+ */
+export async function run(args: string[], enter: (root: string) => void = () => {}): Promise<void> {
   const [command] = args
   // Help must precede scaffolding, environment overrides, config evaluation and port selection.
   const end = args.indexOf('--')
@@ -178,7 +182,10 @@ export async function run(args: string[]): Promise<void> {
   if (command === 'dev' || command === 'preview' || command === 'build' || command === 'start') {
     const selection = appArguments(args.slice(1))
     const { names: given, parallel, all } = selection
-    if (command === 'start') return startCommand(root, given, selection.flags)
+    if (command === 'start') {
+      enter(root)
+      return startCommand(root, given, selection.flags)
+    }
     // Under resource limits the build runs again in a process of its own, which gets these values as its environment.
     if (command === 'build' && !process.env.FYRQO_TRANSIENT_SCOPE) console.log(`  ${envNote(env)}`)
     if (overrides.resources && Object.keys(overrides.resources).length) {
@@ -194,6 +201,7 @@ export async function run(args: string[]): Promise<void> {
       overrides,
       command === 'build' ? undefined : single,
     )
+    if (command !== 'dev') enter(root)
     const names = given.length || all ? given : chooseApps(config.services, config.defaultService)
     if (!names) return
     for (const name of names)
@@ -499,6 +507,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
     // It reads and changes the queue of this environment: say which one that is.
     console.log(`  ${envNote(env)}`)
     const config = await loadConfig(root, 'production', overrides)
+    enter(root)
     return jobsCommand(config, args.slice(1))
   }
   console.error(`Unknown command "${command}".\n`)

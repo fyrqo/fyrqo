@@ -1641,7 +1641,7 @@ async function resolveConfig(
   const { app, beforePaint, beforePaintMaxBytes } = resolveApp(config)
   const api = await resolveApi(root, config.api, stage)
   noteReferencePages(api, config.api ?? {}, Object.keys(written.services ?? {}))
-  const { data, rustDrivers } = resolveData(root, config.data)
+  const { data, rustDrivers } = resolveData(config.data)
   const resolved: ResolvedConfig = {
     root,
     stage,

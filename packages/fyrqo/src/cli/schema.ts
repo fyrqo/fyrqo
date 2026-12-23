@@ -31,7 +31,7 @@ const kvStore: Spec = {
       doc: 'Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare).',
       default: d.KV_DRIVER,
     },
-    path: str('SQLite file.', d.SQLITE_PATH),
+    path: str('SQLite file, from the folder the server is started in.', d.SQLITE_PATH),
     binding: str('Workers KV binding name (`cloudflare-kv`).'),
   },
 }
@@ -46,7 +46,7 @@ const database: Spec = {
       of: [{ type: 'enum', values: ['sqlite', 'd1'] }, rustFactory],
       doc: 'The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare).',
     },
-    path: str('SQLite file.', d.SQLITE_PATH),
+    path: str('SQLite file, from the folder the server is started in.', d.SQLITE_PATH),
     binding: str('D1 binding name (`d1`).'),
   },
 }
@@ -348,7 +348,10 @@ export const configSpec: Spec = {
               of: [{ type: 'enum', values: ['r2', 'fs'] }, rustFactory],
               doc: 'Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers).',
             },
-            path: str('Folder of the `fs` store, relative to the root.', d.DATA_FILES_DIR),
+            path: str(
+              'Folder of the `fs` store, from the folder the server is started in.',
+              d.DATA_FILES_DIR,
+            ),
             binding: str('R2 binding name (`r2`).'),
           },
         },

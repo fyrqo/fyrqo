@@ -43,6 +43,11 @@ export default defineConfig({
 
 `ctx.db` is off unless configured. Workers KV keeps values at least 60 seconds when a `ttl` is set.
 
+A relative `path`, such as `data/app.db`, starts in the folder the server is started in, on both runtimes. In a
+container that is its `WORKDIR`. `fyrqo dev`, `fyrqo preview`, `fyrqo start` and `loadApp()` in tests use the app's
+folder. The build itself stores no path of the machine it ran on. If a service manager starts your server in another
+folder, set its working directory, or write an absolute path.
+
 ## Transactions and batches
 
 `batch` runs statements in order, all of them or none. It is portable (both runtimes, SQLite and D1). `ctx.db` has the
