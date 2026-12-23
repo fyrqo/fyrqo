@@ -338,7 +338,9 @@ test.skipIf(!cargo)('the text of an `Err` goes to the log and to handleError', a
       'request 500 /rows/4 Error: db.internal has no row 4',
     ])
     const logged = printed.split('\n').filter((line) => line.startsWith('[fyrqo] route '))
-    expect(logged.map((line) => line.replace(/ \(request .*\)/, ''))).toEqual([
+    // `GenericFailure`: the `code` Node-API gives an error that has none.
+    const said = logged.map((line) => line.replace(/ \((?:request [\w-]+|GenericFailure)\)/g, ''))
+    expect(said).toEqual([
       expect.stringMatching(/ api\/rows\/\[id\]: .*db\.internal has no row 2$/),
       expect.stringMatching(/ api\/called\/\[id\]: .*db\.internal has no row 3$/),
       expect.stringMatching(/ rows\/\[id\]: .*db\.internal has no row 4$/),
