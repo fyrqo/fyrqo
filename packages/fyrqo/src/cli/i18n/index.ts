@@ -19,6 +19,7 @@ import { type ScanResult, scanRoutes } from '#router/scan'
 import type { I18nOptions } from '#spec'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { importClosure } from '../fresh.ts'
+import { warnOnce } from '../warn-once.ts'
 import { catalogFile, catalogHeader, catalogText, readCatalog } from './catalog.ts'
 import { componentAttributes, contentMessages, pathMatcher, sourceLanguage } from './content.ts'
 import { localeInfo, scriptHints } from './locale-info.ts'
@@ -48,7 +49,15 @@ export interface Extraction {
   ids: Map<string, number>
   attributes: ComponentAttributes
   deferred: Map<string, Map<string, string>>
+  /** Texts that look translated and are not, by `file:line`. */
+  warnings: { reference: string; text: string }[]
 }
+
+/** Whether a file is the app's own code, not a test or a declaration. */
+const isSource = (config: ResolvedConfig, file: string): boolean =>
+  !relative(config.srcDir, file).startsWith('..') &&
+  !file.includes('/node_modules/') &&
+  !/\.(test|spec|d)\.[cm]?[jt]sx?$/.test(file)
 
 /** Absolute file → its globbed options, for the compiler. */
 export function localizeOptions(
@@ -61,12 +70,7 @@ export function localizeOptions(
   const scripts = i18n.scripts.map(pathMatcher)
   const language = sourceLanguage(i18n)
   return (file) => {
-    if (
-      relative(config.srcDir, file).startsWith('..') ||
-      file.includes('/node_modules/') ||
-      /\.(test|spec|d)\.[cm]?[jt]sx?$/.test(file)
-    )
-      return undefined
+    if (!isSource(config, file)) return undefined
     const rel = relative(config.root, file).split('\\').join('/')
     const declared = scripts.some((test) => test(rel))
     if (!declared && !/\.[jt]sx$/.test(file)) return undefined
@@ -159,6 +163,18 @@ export const fileOf = (ref: string): string => ref.replace(/:\d+$/, '')
 
 /** Scope extraction to the selected app and apply the same publication rules as the runtime. */
 export async function extractProject(
+  config: ResolvedConfig,
+  i: ResolvedI18n,
+  known?: Routes,
+  scanned?: ScanResult,
+): Promise<Extraction> {
+  const extraction = await scoped(config, i, known, scanned)
+  for (const { reference, text } of extraction.warnings)
+    warnOnce(config.root, `i18n: ${reference}: ${text}`)
+  return extraction
+}
+
+async function scoped(
   config: ResolvedConfig,
   i: ResolvedI18n,
   known?: Routes,
@@ -262,18 +278,41 @@ export function extract(config: ResolvedConfig, i18n: ResolvedI18n, only?: Route
       ...(m.head ? { head: true } : {}),
     })
   }
+  const warnings: Extraction['warnings'] = []
   for (const file of sourceFiles(config.srcDir)) {
-    const o = options(file)
-    if (!o) continue
     const ref = relative(config.root, file).split('\\').join('/')
-    if (only && !only.has(ref)) continue
-    const found = localize(readFileSync(file, 'utf8'), ref, o)
+    if (!isSource(config, file) || (only && !only.has(ref))) continue
+    const o = options(file)
+    const source = readFileSync(file, 'utf8')
+    if (!o) {
+      const line = unreadText(source, ref)
+      if (line) warnings.push({ reference: `${ref}:${line}`, text: UNREAD })
+      continue
+    }
+    const found = localize(source, ref, o)
     if (found.deferred) deferred.set(file, found.deferred)
     for (const message of found.messages) add(ref, message)
+    for (const w of found.warnings ?? [])
+      warnings.push({ reference: `${ref}:${w.line}`, text: w.text })
   }
   for (const { file, message, routes } of contentMessages(config, i18n)) add(file, message, routes)
   const messages = [...byKey.values()]
-  return { messages, attributes, deferred, ids: new Map(messages.map((m, i) => [m.key, i])) }
+  const ids = new Map(messages.map((m, i) => [m.key, i]))
+  return { messages, attributes, deferred, ids, warnings }
+}
+
+const UNREAD =
+  'the texts of this file are not translated. They are found in .tsx files and in those that `i18n.scripts` names: add this file there, or mark it with /* @i18n-ignore-file */.'
+
+/** The line of the first marked text of a module that is not searched for texts. */
+function unreadText(source: string, ref: string): number | undefined {
+  if (!/fyrqo\/i18n|@i18n\b/.test(source)) return undefined
+  try {
+    return localize(source, ref).messages.find((m) => !m.head)?.line
+  } catch {
+    // What is wrong in it is said when it is searched, or by the bundler.
+    return undefined
+  }
 }
 
 export { catalogFile, readCatalog } from './catalog.ts'
@@ -372,12 +411,13 @@ export function brokenTranslation(
   entry: PoEntry,
   protect?: ResolvedI18n['protect'],
 ): string | undefined {
-  const want = shape(m.msgid)
+  // A value can stand in one form of a plural only: each form of a translation is like one of the source's.
+  const wanted = [m.msgid, m.plural ?? m.msgid].map(shape)
   const tokens = (text: string) => protect && JSON.stringify([...protect(text)].sort())
   const original = tokens(m.msgid)
   const plural = m.plural && tokens(m.plural)
   for (const s of entry.msgstr) {
-    if (s && (want === undefined || shape(s) !== want))
+    if (s && !wanted.some((w) => w !== undefined && w === shape(s)))
       return `placeholders or tags differ from the source ("${s}")`
     if (s && protect) {
       const found = tokens(s)

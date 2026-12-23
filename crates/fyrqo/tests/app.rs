@@ -870,6 +870,7 @@ fn translated_with(options: AppOptions) -> App {
                 &Value::object([("one", "# file".into()), ("other", "# files".into())]),
                 Some(2),
                 None,
+                &Value::Undefined,
             );
             let link = fyrqo::i18n::l(page, &Value::str("/about"), &Value::Undefined);
             Ok(Value::html(format!(

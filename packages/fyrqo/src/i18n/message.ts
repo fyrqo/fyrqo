@@ -33,9 +33,9 @@ export function parts(
   for (const m of message.matchAll(TOKEN)) {
     text(message.slice(last, m.index))
     last = m.index + m[0].length
-    if (m[1] !== undefined) text(m[1])
-    else if (m[2] !== undefined) out.push(slots?.[m[2]])
-    else if (m[4] === undefined) text(count ?? '#')
+    if (m[1]) text(m[1])
+    else if (m[2]) out.push(slots?.[m[2]])
+    else if (!m[4]) text(count ?? '#')
     else if (m[5]) out.push(tags?.[+m[4]]?.())
     else if (!m[3]) {
       stack.push(out)

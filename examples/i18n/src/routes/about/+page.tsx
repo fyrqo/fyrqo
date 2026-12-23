@@ -1,10 +1,11 @@
 import type { HeadData } from 'fyrqo'
-import { formatLocale, localeRoute, localesFor, message, resolveMessage } from 'fyrqo/i18n'
+import { formatLocale, localeRoute, localesFor, message, plural, resolveMessage } from 'fyrqo/i18n'
 import { content } from '../../content.ts'
 
 const labels = [{ title: /* @i18n */ 'Team network' }] as const
 
 const availability = message('Available now')
+const harbour = 'Ålesund'
 export const head: HeadData = { title: 'About us' }
 
 export default function About() {
@@ -19,6 +20,12 @@ export default function About() {
       {/* @i18n-note: "Fyrqo" is the product name. */}
       <p>
         We build <span translate="no">Fyrqo</span> in the open.
+      </p>
+      <p>
+        {plural(3, {
+          one: `# office near ${harbour} (<5 km)`,
+          other: `# offices near ${harbour} (<5 km)`,
+        })}
       </p>
       {/* @i18n-context: navigation */}
       <a href="/">Home</a>

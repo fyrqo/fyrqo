@@ -715,7 +715,7 @@ export default function P(props: { n: number; g: string }) {
   expect(code).toContain('fyrqo::i18n::Token::Tag(')
   expect(code).toContain('fyrqo::i18n::l(r.i18n(), &fyrqo::Value::str("/about")')
   expect(code).toContain('fyrqo::i18n::plural(r.i18n(), &')
-  expect(code).toContain(', Some(2u32), None)')
+  expect(code).toContain(', Some(2u32), None, &fyrqo::Value::Undefined)')
   expect(code).toContain('fyrqo::i18n::select(&')
   expect(code).toContain('fyrqo::i18n::locale(r.i18n())')
   expect(code).toContain('fyrqo::i18n::locales(r.i18n())')

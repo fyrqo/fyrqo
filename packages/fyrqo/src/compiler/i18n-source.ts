@@ -46,6 +46,8 @@ export interface LocalizeResult {
   code: string
   messages: ExtractedMessage[]
   deferred?: Map<string, string>
+  /** Texts that stay as they are in every language, by the 1-based line of their call. */
+  warnings?: { line: number; text: string }[]
 }
 
 /** The key of a message: gettext's `msgctxt \u0004 msgid`. */
@@ -74,6 +76,7 @@ export const merge = (a: Directives, b: Directives): Directives => ({
 
 export class MessageSource {
   readonly messages: ExtractedMessage[] = []
+  readonly warnings: { line: number; text: string }[] = []
   private edits: Edit[] = []
   private lines: number[] = [0]
   private comments: { value: string; start: number; end: number }[]
@@ -95,6 +98,10 @@ export class MessageSource {
       else hi = mid - 1
     }
     return lo + 1
+  }
+
+  warn(start: number, text: string): void {
+    this.warnings.push({ line: this.line(start), text })
   }
 
   /** Directives in comments between `from` and `to`. */

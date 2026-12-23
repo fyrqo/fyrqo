@@ -6402,14 +6402,15 @@ function navigateLocale(code: string): Promise<void>
 
 #### `plural`
 
-The form for `n`, with `#` replaced by it: `plural(count, { one: '# item', other: '# items' })`.
-Extracted as one message; the compiler adds its `id` (and `lang`, for code in another language).
+The form for `n`, with `#` replaced by it: `plural(count, { one: '# item', other: '# items' })`. Extracted as one
+message. The compiler writes the forms as message texts and adds the `id`, `lang` for code in another language and
+`slots` for the other values in them. Forms without an `id` are plain text.
 
 ```ts
 function plural(n: number, forms: {
     [category: string]: string | undefined;
     other: string;
-}, id?: number, lang?: string): string
+}, id?: number, lang?: string, slots?: Record<string, unknown>): string
 ```
 
 #### `rememberLocale`

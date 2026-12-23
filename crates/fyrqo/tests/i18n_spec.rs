@@ -178,11 +178,21 @@ fn messages() {
             Some(count) => {
                 let n = fyrqo::Value::Number(count.parse().unwrap());
                 let forms = fyrqo::Value::object([("other", fyrqo::Value::str(message))]);
-                i18n::plural(None, &n, &forms, None, None)
+                i18n::plural(None, &n, &forms, Some(0), None, &slots)
             }
             None => i18n::t(None, 0, message, &slots),
         };
         assert_eq!(got.as_str(), str_of(c, "expect"), "{name}");
+    }
+}
+
+#[test]
+fn plural_calls() {
+    for c in vectors()["plurals"].as_array().unwrap() {
+        let value = |name: &str| c.get(name).map_or(fyrqo::Value::Undefined, |v| fyrqo::Value::from(v.clone()));
+        let id = c["id"].as_u64().map(|id| id as u32);
+        let got = i18n::plural(None, &value("n"), &value("forms"), id, Some(""), &value("slots"));
+        assert_eq!(got.as_str(), str_of(c, "expect"), "{}", str_of(c, "name").unwrap());
     }
 }
 

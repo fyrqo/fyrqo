@@ -3,7 +3,7 @@ import { runInScope } from '#core'
 import type { I18nOptions } from '#spec'
 import vectors from '../../spec/fixtures/i18n.json'
 import { builtAddress } from '../../src/config/paths.ts'
-import { I18N_KEY, l, localeRoute } from '../../src/i18n/index.ts'
+import { I18N_KEY, l, localeRoute, plural } from '../../src/i18n/index.ts'
 import { parts, plain } from '../../src/i18n/message.ts'
 import {
   linkOptions,
@@ -94,5 +94,13 @@ describe('messages (spec vectors)', () => {
       const slots = 'slots' in c ? (c.slots as Record<string, unknown>) : undefined
       const count = 'count' in c ? (c.count as string) : undefined
       expect(plain(parts(c.message, slots, undefined, count))).toBe(c.expect)
+    })
+})
+
+describe('plural() calls (spec vectors)', () => {
+  for (const c of vectors.plurals)
+    test(c.name, () => {
+      const slots = 'slots' in c ? { ...c.slots } : undefined
+      expect(plural(c.n, c.forms, c.id ?? undefined, '', slots)).toBe(c.expect)
     })
 })

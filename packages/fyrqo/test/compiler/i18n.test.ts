@@ -217,6 +217,75 @@ describe('rewrite', () => {
     )
   })
 
+  describe('the forms of plural()', () => {
+    const call = (forms: string, count = 'n') =>
+      `import { plural } from 'fyrqo/i18n'\nconst s = () => plural(${count}, ${forms})`
+    /** The message, and the call as it is compiled. */
+    const of = (forms: string, count?: string) => {
+      const { messages, code } = run(call(forms, count))
+      return [messages.map((m) => [m.msgid, m.plural]), /=> (.*)/.exec(code)?.[1]]
+    }
+
+    test('hold other values: templates and sums, one slot for one value', () => {
+      expect(of('{ one: `# file in ${folder}`, other: `# files in ${folder}` }')).toEqual([
+        [['# file in {folder}', '# files in {folder}']],
+        'plural(n, { one: "# file in {folder}", other: "# files in {folder}" }, 0, "", { folder: folder })',
+      ])
+      expect(of("{ one: 'One row', other: n + ' rows of ' + size(all) }")).toEqual([
+        [['One row', '{n} rows of {0}']],
+        `plural(n, { one: 'One row', other: "{n} rows of {0}" }, 0, "", { n: n, 0: size(all) })`,
+      ])
+      expect(of('{ one: `# in ${a.name}, ${f(a)}`, other: `# in ${b.name}, ${f(a)}` }')).toEqual([
+        [['# in {name}, {0}', '# in {1}, {0}']],
+        'plural(n, { one: "# in {name}, {0}", other: "# in {1}, {0}" }, 0, "", { name: a.name, 0: f(a), 1: b.name })',
+      ])
+    })
+    test('hold another plural()', () => {
+      const inner = "plural(b, { one: '# folder', other: '# folders' })"
+      const [messages, code] = of(
+        `{ one: \`# file in \${${inner}}\`, other: \`# files in \${${inner}}\` }`,
+      )
+      expect(messages).toEqual([
+        ['# folder', '# folders'],
+        ['# folder', '# folders'],
+        ['# file in {0}', '# files in {0}'],
+      ])
+      expect(code).toBe(
+        `plural(n, { one: "# file in {0}", other: "# files in {0}" }, 1, "", { 0: ${inner.slice(0, -1)}, 0) })`,
+      )
+    })
+    test('are texts: what looks like a slot, a tag or an escape stays', () => {
+      expect(of(String.raw`{ few: '# <0>', other: '# points <5 km {a} \\' }`)).toEqual([
+        [[String.raw`# points \<5 km \{a} \\`, String.raw`# points \<5 km \{a} \\`]],
+        String.raw`plural(n, { few: "# \\<0>", other: "# points \\<5 km \\{a} \\\\" }, 0)`,
+      ])
+    })
+    test('without words of their own are left as they are', () => {
+      const forms = '{ one: `# ${labels.file}`, other: `# ${labels.files}` }'
+      expect(run(call(forms))).toEqual({ code: call(forms), messages: [] })
+    })
+    test('written elsewhere are named with their line, unless the call says why', () => {
+      for (const forms of [
+        'FORMS',
+        '{ one, other }',
+        "{ one: '# file', other: many }",
+        "{ one: '# file', other: a + b + ' files' }",
+        "{ one: '# file', ...more }",
+        "{ [key]: '# file', other: '# files' }",
+        "{ one: '# file' }",
+      ]) {
+        const { code, messages, warnings } = run(call(forms))
+        expect([forms, code, messages]).toEqual([forms, call(forms), []])
+        expect(warnings).toEqual([
+          { line: 2, text: expect.stringContaining('`plural()` is not translated here.') },
+        ])
+      }
+      expect(run(call('FORMS').replace('plural(n', '/* @i18n-ignore */ plural(n')).warnings).toBe(
+        undefined,
+      )
+    })
+  })
+
   test('nothing to translate: the module is unchanged', () => {
     const src = 'const A = () => <div class="x">{n}</div>'
     expect(run(src).code).toBe(src)

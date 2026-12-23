@@ -4942,5 +4942,73 @@
       },
       "expect": "1.5/1e+21/0"
     }
+  ],
+  "plurals": [
+    {
+      "name": "the form of the number, with it",
+      "n": 1,
+      "id": 0,
+      "forms": {
+        "one": "# file",
+        "other": "# files"
+      },
+      "expect": "1 file"
+    },
+    {
+      "name": "other values",
+      "n": 3,
+      "id": 0,
+      "forms": {
+        "one": "# file in {folder}",
+        "other": "# files in {folder} ({0})"
+      },
+      "slots": {
+        "folder": "C# <0> \\ {x}",
+        "0": 1.5
+      },
+      "expect": "3 files in C# <0> \\ {x} (1.5)"
+    },
+    {
+      "name": "compiled forms are messages: marks in a text are escaped",
+      "n": 2,
+      "id": 0,
+      "forms": {
+        "one": "",
+        "other": "# points \\<5 km \\{a} \\\\ \\<0>x\\</0>"
+      },
+      "expect": "2 points <5 km {a} \\ <0>x</0>"
+    },
+    {
+      "name": "a value that is not there",
+      "n": 2,
+      "id": 0,
+      "forms": {
+        "other": "# in {folder}."
+      },
+      "slots": {
+        "folder": null
+      },
+      "expect": "2 in ."
+    },
+    {
+      "name": "forms without an id are text, but for the number",
+      "n": 3,
+      "id": null,
+      "forms": {
+        "one": "# point",
+        "other": "# of # points <5 km {a} \\ <0>x</0>"
+      },
+      "expect": "3 of 3 points <5 km {a} \\ <0>x</0>"
+    },
+    {
+      "name": "a fraction takes the last form",
+      "n": 1.5,
+      "id": null,
+      "forms": {
+        "one": "# file",
+        "other": "# files"
+      },
+      "expect": "1.5 files"
+    }
   ]
 }

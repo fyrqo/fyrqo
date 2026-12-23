@@ -36,6 +36,7 @@ import {
   sentencePieces,
   TEXT_ONLY,
   tagHasContent,
+  textParts,
   trimmed,
   unwrap,
 } from './i18n-nodes.ts'
@@ -244,7 +245,7 @@ class Localizer extends MessageSource {
         this.frozen(node)
     }
     if (callee.type === 'Identifier' && this.plurals.has(callee.name as string)) {
-      pluralForms(node, this, this.leading(node.start))
+      pluralForms(node, this, this.leading(node.start), (value) => this.walk(value, inFunction))
       if (args[0]) this.walk(args[0], inFunction)
       return true
     }
@@ -514,33 +515,13 @@ class Localizer extends MessageSource {
 
   /** `'Hello ' + name + '!'`: one message with slots, when a literal with letters is in it. */
   private concat(node: Node, d: Directives): boolean {
-    const operands: Node[] = []
-    const flat = (n: Node): void => {
-      const e = unwrap(n)
-      if (e.type === 'BinaryExpression' && e.operator === '+') {
-        flat(e.left as Node)
-        // The right operand can be a parenthesised sum. JS adds it before coercing to text.
-        operands.push(unwrap(e.right as Node))
-      } else operands.push(e)
-    }
-    flat(node)
-    if (
-      !operands.some(
-        (o) => o.type === 'Literal' && typeof o.value === 'string' && LETTER.test(o.value),
-      )
-    )
-      return false
-    if (
-      !(operands[0]?.type === 'Literal' && typeof operands[0].value === 'string') &&
-      !(operands[1]?.type === 'Literal' && typeof operands[1].value === 'string')
-    )
-      return false
+    const operands = textParts(node)
+    if (!operands?.some((o) => typeof o === 'string' && LETTER.test(o))) return false
     let msg = ''
     const slots = new Slots()
-    for (const o of operands) {
-      if (o.type === 'Literal' && typeof o.value === 'string') msg += escapeMessage(o.value)
-      else msg += `{${slots.add(o, this.code(o.start, o.end))}}`
-    }
+    for (const o of operands)
+      msg +=
+        typeof o === 'string' ? escapeMessage(o) : `{${slots.add(o, this.code(o.start, o.end))}}`
     const id = this.add(msg, node.start, d)
     if (id !== undefined) {
       this.used.add('t')
@@ -765,17 +746,21 @@ export function localize(
       `${filename}:${l.line(error.labels[0]?.start ?? 0)}: cannot extract translations: ${error.message}`,
     )
   if (options.imported || comments.some((c) => c.value.includes('@i18n'))) l.prepare(body)
-  const data = l.deferred.size ? { deferred: l.deferred } : {}
   for (const stmt of body) {
     if (l.leading(stmt.start).ignore) continue
     if (headExport(stmt, l)) continue
     l.walk(stmt, false)
   }
-  if (!options.id || !l.changed) return { code: source, messages: l.messages, ...data }
+  const found = {
+    messages: l.messages,
+    ...(l.deferred.size ? { deferred: l.deferred } : {}),
+    ...(l.warnings.length ? { warnings: l.warnings } : {}),
+  }
+  if (!options.id || !l.changed) return { code: source, ...found }
   const names = [...l.used].sort().map((n) => `${n} as __fq_${n}`)
   const runtime = scriptJson(options.runtime ?? '@fyrqo/i18n')
   const code = names.length
     ? `${l.result()}\nimport { ${names.join(', ')} } from ${runtime};\n`
     : l.result()
-  return { code, messages: l.messages, ...data }
+  return { code, ...found }
 }

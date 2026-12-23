@@ -1,6 +1,7 @@
 /** JSX sentence boundaries, slots and language-bearing literals in a parsed module. */
+import { isRecord } from '#config/guards'
 import { escapeMessage } from '#config/text'
-import { type AnyNode, isNode, jsxAttrName, jsxName } from './ast.ts'
+import { type AnyNode, asNode, asNodes, isNode, jsxAttrName, jsxName } from './ast.ts'
 import { cleanJsxText, decodeEntities } from './html.ts'
 import type { MessageSource } from './i18n-source.ts'
 
@@ -224,6 +225,34 @@ export function trimmed(first: Node, last: Node): [number, number] {
 }
 
 /** Slots of one message: simple names keep their last name (`{seats}`), anything else is numbered. */
+/** A string, a template or a sum that is text from its first or second operand on: its texts and values in order. */
+export function textParts(node: Node): (string | Node)[] | undefined {
+  const e = unwrap(node)
+  if (e.type === 'Literal') return typeof e.value === 'string' ? [e.value] : undefined
+  if (e.type === 'TemplateLiteral') {
+    const values = asNodes(e.expressions)
+    return asNodes(e.quasis).flatMap((quasi, i) => {
+      const cooked = isRecord(quasi.value) ? quasi.value.cooked : undefined
+      const value = values[i]
+      return [typeof cooked === 'string' ? cooked : '', ...(value ? [value] : [])]
+    })
+  }
+  const parts = operands(e).map((o) =>
+    o.type === 'Literal' && typeof o.value === 'string' ? o.value : o,
+  )
+  return parts.length > 1 && parts.slice(0, 2).some((o) => typeof o === 'string')
+    ? parts
+    : undefined
+}
+
+/** What a sum adds, from left to right. A parenthesised sum on the right is one: JS adds it before it is text. */
+function operands(node: Node): Node[] {
+  const [left, right] = [asNode(node.left), asNode(node.right)]
+  return node.type === 'BinaryExpression' && node.operator === '+' && left && right
+    ? [...operands(unwrap(left)), unwrap(right)]
+    : [node]
+}
+
 export class Slots {
   private names = new Map<string, string>()
   private n = 0

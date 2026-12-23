@@ -1442,7 +1442,7 @@ export class Emitter {
       case 'plural': {
         const id = lit(args[2], 'number')
         const lang = lit(args[3], 'string')
-        return `fyrqo::i18n::plural(${this.page(e, f)}, &${value(args[0])}, &${value(args[1])}, ${id ? `Some(${id})` : 'None'}, ${lang ? `Some(${lang})` : 'None'})`
+        return `fyrqo::i18n::plural(${this.page(e, f)}, &${value(args[0])}, &${value(args[1])}, ${id ? `Some(${id})` : 'None'}, ${lang ? `Some(${lang})` : 'None'}, &${value(args[4])})`
       }
       case 'select':
         return `fyrqo::i18n::select(&${value(args[0])}, &${value(args[1])})`

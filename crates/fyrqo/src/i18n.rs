@@ -1151,8 +1151,16 @@ pub fn resolve_message(page: Option<&Page>, value: &Value, catalog: &Value) -> V
     t(page, id.to_number() as u32, &source, &Value::Undefined)
 }
 
-/// `plural(n, forms, id, lang)`: the form for `n`, with `#` replaced by it.
-pub fn plural(page: Option<&Page>, n: &Value, forms: &Value, id: Option<u32>, lang: Option<&str>) -> Value {
+/// `plural(n, forms, id, lang, slots)`: the form for `n`, with `#` replaced by it. The compiler writes the forms as
+/// message texts and gives them an `id`: without one they are plain text.
+pub fn plural(
+    page: Option<&Page>,
+    n: &Value,
+    forms: &Value,
+    id: Option<u32>,
+    lang: Option<&str>,
+    slots: &Value,
+) -> Value {
     let count = n.to_js_string();
     let translated = match (page, id) {
         (Some(p), Some(id)) => match p.i18n.entry(&p.locale, id) {
@@ -1175,7 +1183,10 @@ pub fn plural(page: Option<&Page>, n: &Value, forms: &Value, id: Option<u32>, la
         let v = forms.get(&cat);
         if v.is_nullish() { forms.get("other").to_js_string() } else { v.to_js_string() }
     };
-    Value::str(render_plain(&msg, &Value::Undefined, Some(&count)))
+    if id.is_none() {
+        return Value::str(msg.replace('#', &count));
+    }
+    Value::str(render_plain(&msg, slots, Some(&count)))
 }
 
 fn english(n: &Value) -> String {
