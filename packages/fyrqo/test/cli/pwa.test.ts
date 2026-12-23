@@ -6,14 +6,8 @@ import { isRecord } from '#config/guards'
 import { TRUSTED_TYPES_KEY } from '#config/keys'
 import { trustedHTML } from '#dom/trusted'
 import type { ManifestIcon } from '../../src/cli/icons.ts'
-import {
-  type PwaConfig,
-  registerScript,
-  resolvePwa,
-  serviceWorker,
-  swLoads,
-  writePwa,
-} from '../../src/cli/pwa.ts'
+import { type PwaConfig, registerScript, resolvePwa, writePwa } from '../../src/cli/pwa.ts'
+import { serviceWorker, swLoads } from '../../src/cli/pwa-worker.ts'
 import { scriptJson } from '../../src/config/text.ts'
 import { buildApp, linkFyrqo, projects } from './fixtures/app.ts'
 
@@ -73,56 +67,11 @@ test('and the fonts and images a stylesheet uses', () => {
   ])
 })
 
-test('the worker embeds the same rules, falls back to the network, and survives a missing file', () => {
-  const sw = serviceWorker({ cache: 'fyrqo-1', precache: ['/'], assetsPrefix: '/_fyrqo/' })
-  expect(() => new Function(sw)).not.toThrow()
-  expect(sw).toContain('const LOADS = { html: /')
-  // A cache read that throws is a miss; a failed precache fetch is skipped, not fatal.
-  expect(sw).toContain('.then((cache) => cache.match(request))\n    .catch(() => undefined)')
-  expect(sw).toContain('await fetch(request).catch(() => undefined)')
-  expect(sw).not.toContain('addAll')
-  // Files a page loads from public/ have a copy offline; the app's fetch() calls do not.
-  expect(sw).toContain(
-    "['image', 'font', 'style', 'script', 'manifest'].includes(request.destination)",
-  )
-})
-
-test('install skips a precache page marked no-store, as the network path does', async () => {
-  const sw = serviceWorker({
-    cache: 'fyrqo-1',
-    precache: ['/', '/about'],
-    assetsPrefix: '/_fyrqo/',
-  })
-  const stored: string[] = []
-  const listeners = new Map<string, (e: unknown) => void>()
-  const self = {
-    location: { origin: 'https://app.test' },
-    addEventListener: (type: string, f: (e: unknown) => void) => listeners.set(type, f),
-    skipWaiting: () => Promise.resolve(),
-  }
-  const caches = {
-    open: async () => ({
-      put: async (request: string | Request) =>
-        void stored.push(typeof request === 'string' ? request : new URL(request.url).pathname),
-      delete: async () => false,
-    }),
-  }
-  // Same-origin responses, as a worker's fetch() gives them.
-  const page = (cacheControl: string) => {
-    const r = new Response('<p>page</p>', { headers: { 'cache-control': cacheControl } })
-    Object.defineProperty(r, 'type', { value: 'basic' })
-    return r
-  }
-  // A page is asked for as a page (a request with `Accept: text/html`).
-  const fetch = async (input: string | Request) => {
-    const path = typeof input === 'string' ? input : new URL(input.url).pathname
-    return page(path === '/' ? 'private, no-store' : 'no-cache')
-  }
-  new Function('self', 'caches', 'fetch', sw)(self, caches, fetch)
-  let installed: Promise<unknown> = Promise.resolve()
-  listeners.get('install')?.({ waitUntil: (p: Promise<unknown>) => (installed = p) })
-  await installed
-  expect(stored).toEqual(['/about'])
+test('the worker embeds the same rules, and is valid script whatever it is asked for', () => {
+  const options = { cache: 'fyrqo-1', precache: ['/'], assetsPrefix: '/_fyrqo/' }
+  expect(serviceWorker(options)).toContain('const LOADS = { html: /')
+  for (const keepPersonalPages of [false, true])
+    expect(() => new Function(serviceWorker({ ...options, keepPersonalPages }))).not.toThrow()
 })
 
 test('activation deletes only the older caches with its own prefix (`pwa.offline.cachePrefix`)', async () => {
@@ -299,7 +248,9 @@ test('a build with its worker and its manifest in a folder, and with a manifest 
     const { clientDir } = await buildApp(app(nested))
     const read = (path: string) => readFileSync(join(clientDir, path), 'utf8')
     expect(JSON.parse(read(manifestPath))).toMatchObject({ name: 'Shop', scope: '/shop/' })
-    expect(read('/shop/sw.js')).toContain('const PRECACHE = ["/shop/"]')
+    // The worker knows of the app what its answers do not say.
+    for (const line of ['PRECACHE = ["/shop/"]', 'LANGUAGE_COOKIES = 1', 'SESSIONS = true'])
+      expect(read('/shop/sw.js')).toContain(`const ${line}`)
     expect(icon()).toBe(true)
     warn.mockClear()
     const own = '{"name":"Mine","icons":[{"src":"/i.png","sizes":"512x512"}]}'

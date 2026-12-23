@@ -1336,6 +1336,8 @@ export async function build(
     generated += writePwa(config.pwa, manifestIcons, clientDir, dev, {
       assetsPrefix,
       publicDir: config.publicDir,
+      sessions: Boolean(config.app.session),
+      languageCookie: Boolean(i18n?.cookie && i18n.detect.includes('cookie')),
     })
   const head = mergeHead(config.app.head ?? '', generated) + (live ? options.devClient : '')
   // 8. Translation and reader preferences: what both runtimes render them with.

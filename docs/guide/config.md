@@ -295,6 +295,9 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `pwa.offline.fallback` | `string` | — | Page shown offline for a page never visited, e.g. `/offline`. |
 | `pwa.offline.precache` | `string[]` | — | Pages fetched at install, to open offline before a visit. Default: the start URL. |
 | `pwa.offline.cachePrefix` | `string` | `"fyrqo-"` | Name prefix of the service worker's caches. A new build deletes older caches with it, so two apps on one origin need a prefix each. |
+| `pwa.offline.keepPersonalPages` | `boolean` | `false` | Also keep a visitor's own pages (`Cache-Control: private`) for offline. The risk: whoever has the device can read them without signing in, until a sign-out clears them. |
+| `pwa.offline.maxEntries` | `number` | `100` | Visited pages kept at most, and as many of the files they show. The oldest go first. |
+| `pwa.offline.maxBytes` | `number` | `25000000` | Bytes the visited pages take at most, and as many the files they show. |
 | `pwa.manifestPath` | `string` | `"/manifest.webmanifest"` | Where the manifest is served. |
 | `pwa.serviceWorker` | `string` | `"/sw.js"` | Where the service worker is served. A nested worker defaults to its directory for scope and start URL. |
 | `images` | `object` | — | `fyrqo/image`: how imported images are encoded, and how `<Image>` renders. |

@@ -173,6 +173,9 @@ too. Back loads the page again that was open. What is left is for your app to de
 - **A call of your own** that ends the session (`fetch('/api/logout', { method: 'POST' })`) is not the router's. Load the
   next page as a document after it: `location.assign('/')`.
 
+An [installed app](/docs/pwa#pages-of-a-signed-in-visitor) keeps no page of a signed-in visitor for offline, unless you
+turn that on. Then they go with the sign-out, if it is a form or a call and not a link.
+
 ### Keeping sessions on the server
 
 By default the data is in the cookie: nothing to set up, but a cookie holds about 4 KB, and a session lives until it

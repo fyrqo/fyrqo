@@ -122,21 +122,29 @@ registers it after the page has loaded, so it costs nothing on the way to the fi
   ones the `precache` pages load (what their HTML names, and what those import statically), not the whole build:
   an app with a thousand lazy chunks downloads only what its start page uses. Any other build file is cached the first
   time a page uses it.
-- **Files from `public/` a page shows** (its icon, images, fonts, the manifest) are fetched with the `precache` pages
-  that name them, then come from the network with the last copy kept for offline, like pages. The app's own `fetch()`
-  calls are left to the network.
-- **The cache never breaks the app.** A cache that cannot answer is treated as a miss and the request goes to the
-  network, and a `precache` page that fails to load is skipped instead of stopping the worker from installing.
 - **Pages** come from the network, so they are always current. The last copy of each page visited is kept, and it is
   shown when the network is not there.
+- **Files a page shows** (its icon, images, fonts, the manifest) are fetched with the `precache` pages that name them,
+  then come from the network with the last copy kept for offline, like pages. A file is told by a name with an extension:
+  `/photo.png` is one, a picture from `/api/photo/3` is not. The app's own `fetch()` calls are left to the network.
+- **Nothing else is stored, and only so much.** A download (an answer to a visit that is not `text/html`, or has
+  `Content-Disposition: attachment`) is not. Of the pages visited, the last `maxEntries` (100) stay, with `maxBytes`
+  (25 MB) together, and of the files they show as many again. The oldest go first. The `precache` pages and the scripts,
+  stylesheets and fonts of the build do not count.
 - **`precache`**: pages fetched at install, so they open offline before a first visit. Default: the start URL.
-- **Personal pages are never kept.** A page answered with `Cache-Control: no-store` or `private` (a signed-in dashboard, say) is not stored, at install or later, so it can't outlive a sign-out in the cache. Mark such pages with either (`export const cache = 'private, no-store'`). A page with `revalidate` [behind a guard](/docs/rendering#behind-a-guard-or-a-hook) says `private` by itself. When a URL that was stored starts to answer that way, the copies from before are deleted as that answer arrives.
-- **A copy answers only the request it was stored for.** The worker reads its own cache and no other on the origin, and follows the stored response's `Vary`: a URL that answers by `Accept` (a page and an endpoint at one address) or by a header of your own never shows one representation in place of another. A visit, the client router and the worker's own `precache` all ask for a page with `Accept: text/html`, and count as the same request for it.
 - **`fallback`**: a page shown offline for a page never visited. Make it a normal route, e.g.
-  `src/routes/offline/+page.tsx`.
-- **Each build has its own cache.** A new build's worker takes over at once and deletes the older caches: those
-  whose name starts with `offline.cachePrefix` (`fyrqo-`). Two apps on one origin (`/shop` and `/docs`) share the
-  origin's caches, so give each its own prefix, or each deletes the other's.
+  `src/routes/offline/+page.tsx`. It is shown at the address that was asked for, so a reload opens the page once the
+  network is back.
+- **A new version is stored completely before the one before it goes.** When a `precache` page or a build file it loads
+  does not arrive (no network, a server that is just starting), the new worker does not install. The old one goes on with
+  all it has, and the browser tries again at a later visit. A `precache` page that is not there (404) is left out, and the
+  browser's console says so.
+- **The cache never breaks the app.** A cache that cannot answer is treated as a miss, and the request goes to the
+  network.
+- **A copy answers only the request it was stored for.** The worker reads its own caches and no other on the origin, and follows the stored response's `Vary`: a URL that answers by `Accept` (a page and an endpoint at one address) or by a header of your own never shows one representation in place of another. A visit, the client router and the worker's own `precache` all ask for a page with `Accept: text/html`, and share one copy of it.
+- **Each build has its own caches.** A new build's worker takes over once it has all it needs, and deletes the older
+  caches: those whose name starts with `offline.cachePrefix` (`fyrqo-`). Two apps on one origin (`/shop` and `/docs`)
+  share the origin's caches, so give each its own prefix, or each deletes the other's.
 - Requests to other origins and requests other than `GET` (forms, API calls) are left to the network.
 - **Not in dev**: the worker would serve old builds from its cache while you edit. `fyrqo dev` writes the manifest
   only. Try offline with `fyrqo preview`.
@@ -153,3 +161,33 @@ browsers have already installed. Deploy one that unregisters itself first, for e
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', () => self.registration.unregister())
 ```
+
+### Pages of a signed-in visitor
+
+**They are not kept**, so that the next person on the device cannot open them after a sign-out. A page answered with
+`Cache-Control: private` or `no-store`, or with a `Vary` that names `Cookie` or `Authorization`, is not stored. (The
+`Cookie` that the server names for the [language](/docs/i18n) of a page does not count.) The server says `private` by
+itself when the page [read the session or a cookie, or set one](/docs/rendering#the-header-cache), or is
+behind a guard with [`revalidate`](/docs/rendering#behind-a-guard-or-a-hook). Two things are yours to say:
+
+- A page that reads `ctx.request.headers` itself is personal: `export const cache = 'private, no-cache'`.
+- A page that looks at the session or a cookie but shows everybody the same is not:
+  `export const cache = 'public, no-cache'`.
+
+The `precache` pages and the `fallback` are stored as everybody gets them: when they turn out to be personal, the worker
+asks for them once more without the visitor's cookies. When a page that was stored turns personal, or answers with a
+redirect, 401, 403, 404 or 410, the copy from before is deleted as that answer arrives.
+
+**`offline.keepPersonalPages: true`** keeps them all the same, for an app whose users need their own pages on the way.
+**The risk: whoever has the device can read these pages without signing in**, for as long as they are kept. They are
+deleted when the visitor signs out:
+
+- with a form or a call of your app (`fetch`) that ends the session: `ctx.session.destroy()` or `regenerate()`;
+- with any form that the browser sends by itself (without the [client router](/docs/navigation#client-mode)), since it
+  does not tell the worker what the answer was;
+- when one of these pages answers with a redirect, 401 or 403, or with a page that is not personal.
+
+Sign out with a form, not with a link: the worker does not notice a visit to `/logout`, only what the pages answer after
+it. An app that signs in without `sessions()` answers its sign-out with a redirect or `Clear-Site-Data: "cache"`. A page
+with `no-store` is never kept. For the worker to see a sign-out, requests other than `GET` pass through it with this
+option. Uploads do not (`multipart/form-data`, files), so that a page can show their progress.
