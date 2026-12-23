@@ -260,9 +260,9 @@ An observer installed after the event can read `host.dataset.fyrqoState`. Use
 `fyrqo-island[data-fyrqo-state="loading"]` in CSS to show a nearby indicator. Keep the
 server content accessible for slow networks and visitors without JavaScript. The existing
 [`fyrqo:island-error` event](/docs/error-handling) still carries the original error.
-A failed connection never retries automatically. Moving a host in the same turn keeps its
-state. Removing it clears the snapshot and cancels pending work for that connection.
-Reconnecting starts at `waiting`.
+A failed connection never retries automatically, except once while the browser sends a form
+that waited for it. Moving a host in the same turn keeps its state. Removing it clears the
+snapshot and cancels pending work for that connection. Reconnecting starts at `waiting`.
 
 ## Hydration
 
