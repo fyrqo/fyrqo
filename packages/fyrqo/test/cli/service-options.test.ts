@@ -74,6 +74,34 @@ test('nested defaults, plugin replacement, selective reset, generated modules an
   expect(readFileSync(join(gen, 'plugins-0.ts'), 'utf8')).not.toContain('omitted')
 })
 
+test('a service that leaves a plugin out inherits the rules without the key of that plugin', async () => {
+  const root = project(
+    `{
+    plugins:[{name:'tenant'},{name:'audit'}],
+    rules:{'/shop/**':{tenant:'eu',audit:true,timeout:100}},
+    services:{
+      all:{},
+      some:{excludePlugins:['tenant'],rules:{'/shop/**':{timeout:200}}},
+      none:{inherit:{plugins:false}},
+      own:{excludePlugins:['tenant'],rules:{'/shop/**':{tenant:'us'}}}
+    }
+ }`,
+  )
+  const rules = async (name: string) =>
+    (await loadConfig(root, 'dev', {}, name)).app.rules?.map(({ rules }) => rules)
+  expect(await rules('all')).toMatchObject([
+    { timeout: 100, plugins: { tenant: 'eu', audit: true } },
+  ])
+  const [some] = (await rules('some')) ?? []
+  expect(some).toMatchObject({ timeout: 200 })
+  expect(some?.plugins).toEqual({ audit: true })
+  const [none] = (await rules('none')) ?? []
+  expect(none).toMatchObject({ timeout: 100 })
+  expect(none?.plugins).toBeUndefined()
+  // A rule of its own for a plugin it leaves out is a mistake.
+  await expect(rules('own')).rejects.toThrow('`rules.tenant` is not a rule')
+})
+
 test('invalid exclusions, groups, aliases, duplicate definitions and unsafe values identify their service', async () => {
   for (const [field, expected] of [
     ["excludePlugins:['missing']", 'inherited plugin'],

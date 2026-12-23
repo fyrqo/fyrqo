@@ -532,7 +532,7 @@ function textProblems(sample: Sample): { line: number; reason: string }[] {
     kind === 'data'
       ? dataProblem(sample)
       : page && !hasDefault(sample.code)
-        ? 'a page or a layout without a component: fyrqo build refuses it'
+        ? 'a page or a layout without a component: fyrqo build names it'
         : undefined
   return reason ? [{ line: 0, reason }] : []
 }

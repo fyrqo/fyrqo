@@ -257,8 +257,6 @@ export function serviceConfig(
     ...(i18n !== undefined ? { i18n } : {}),
     plugins: named.plugins,
   })
-  const config = overlay(first, local)
-  service.ownAdapter = config.adapter !== undefined && config.adapter !== app.adapter
   const { plugins, selection } = selectPlugins(
     entry.inherit !== false && entry.inherit?.plugins !== false,
     base.plugins,
@@ -266,6 +264,12 @@ export function serviceConfig(
     named.plugins,
     excludePlugins,
   )
+  // A plugin it leaves out takes its key in the inherited rules along.
+  const taken = new Set(plugins.map((p) => p.name))
+  for (const { name } of [...(app.plugins ?? []), ...(file.plugins ?? [])])
+    if (!taken.has(name)) for (const rules of Object.values(first.rules ?? {})) delete rules[name]
+  const config = overlay(first, local)
+  service.ownAdapter = config.adapter !== undefined && config.adapter !== app.adapter
   config.plugins = plugins
   service.pluginSelection = selection
   applyLocale(config, service, i18n)

@@ -70,11 +70,14 @@ type HasKeys<T> = [keyof T] extends [never] ? false : string extends keyof T ? f
 /** An endpoint function's operation: from `route()`'s types, else from the route and `json()`. */
 type HandlerOp<R extends string, Fn> = Placed<TypedOp<Fn, PlainOp<R, Fn>>, RouteParams<R>>
 /** An operation at its path, whose params `P` a call fills in: also when its `route()` has no schema for them. */
-type Placed<O, P> = O extends { params: unknown }
-  ? O
-  : HasKeys<P> extends true
-    ? O & { params: P }
-    : O
+type Placed<O, P> = O extends { params: unknown } ? O : O & InPath<P>
+/** The `params` of a call: none for a path without any, and optional where each of them is (`[[lang]]`). */
+type InPath<P> =
+  HasKeys<P> extends true
+    ? Record<never, never> extends P
+      ? { params?: P }
+      : { params: P }
+    : unknown
 /** `route()`'s types, when `Fn` has them; `Plain` otherwise. */
 type TypedOp<Fn, Plain> = Fn extends {
   readonly '~types'?: infer T
@@ -87,7 +90,7 @@ type TypedOp<Fn, Plain> = Fn extends {
   : Plain
 /** A `route()`'s or contract's types as the client takes them: only the parts it has. */
 type CallArgs<T> = T extends { params: infer P; query: infer Q; body: infer B; response: infer Res }
-  ? (HasKeys<P> extends true ? { params: P } : unknown) &
+  ? InPath<P> &
       (HasKeys<Q> extends true ? { query: Q } : unknown) &
       ([B] extends [undefined] ? unknown : { body: B }) & { response: Res } & (T extends {
         responses: infer Rs
@@ -97,7 +100,7 @@ type CallArgs<T> = T extends { params: infer P; query: infer Q; body: infer B; r
   : never
 type PlainOp<R extends string, Fn> = ParamsOp<RouteParams<R>, SearchInput<R>, Fn>
 /** A plain handler's operation, from its params, its query and what it returns (`json()`'s data). */
-type ParamsOp<P, Q, Fn> = (HasKeys<P> extends true ? { params: P } : unknown) & {
+type ParamsOp<P, Q, Fn> = InPath<P> & {
   query: Q
   response: Fn extends (...a: never[]) => infer Ret
     ? Awaited<Ret> extends { readonly '~data'?: () => infer D }
@@ -172,7 +175,7 @@ export interface CallOptions {
 // A server File need not have a filename on the sending side. Only multipart fields widen.
 type UploadField<T> = T extends File ? Blob : T
 type UploadBody<T> = T extends object ? { [K in keyof T]: UploadField<T[K]> } : T
-type Input<O> = (O extends { params: infer X } ? { params: X } : { params?: undefined }) &
+type Input<O> = ('params' extends keyof O ? Pick<O, keyof O & 'params'> : { params?: undefined }) &
   (O extends { query: infer X } ? { query?: X } : { query?: undefined }) &
   (O extends { body: infer X } ? { body: UploadBody<X> } : { body?: undefined }) &
   CallOptions

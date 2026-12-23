@@ -83,16 +83,23 @@ const getInvoice = route(
 const payInvoice = route({ body: s.object({ cents: s.number() }) }, async () =>
   json({ paid: true }),
 )
+const listInvoices = route({ responses: { 200: s.object({ cents: s.number() }) } }, async () =>
+  json({ cents: 5 }),
+)
 type Billing = ServiceApi<{
   '/invoices/[id]': {
     params: { id: string }
     endpoint: { GET: typeof getInvoice; POST: typeof payInvoice }
   }
+  '/of/[[year]]': {
+    params: { year?: string }
+    endpoint: { GET: typeof listInvoices; POST: () => Promise<Response> }
+  }
   '/health': { params: Record<string, never>; endpoint: { GET: () => Promise<Response> } }
   '/about': { params: Record<string, never> }
 }>
 expectTypeOf<keyof ServiceApi<{ '/a': { params: Record<string, never> } }>>().toEqualTypeOf<never>()
-expectTypeOf<keyof Billing>().toEqualTypeOf<'/invoices/[id]' | '/health'>()
+expectTypeOf<keyof Billing>().toEqualTypeOf<'/invoices/[id]' | '/of/[[year]]' | '/health'>()
 const client = createClient<Billing>({ baseUrl: 'http://billing' })
 expectTypeOf(client.get('/invoices/[id]', { params: { id: '1' } })).resolves.toEqualTypeOf<{
   cents: number
@@ -104,6 +111,12 @@ expectTypeOf(
 ).resolves.toEqualTypeOf<{ paid: boolean }>()
 // @ts-expect-error there too
 client.post('/invoices/[id]', { body: { cents: 5 } })
+// `[[year]]` may be left out, and then the call needs nothing more.
+client.get('/of/[[year]]')
+client.get('/of/[[year]]', { params: { year: '2026' }, timeout: 100 })
+client.post('/of/[[year]]')
+// @ts-expect-error but it is a string
+client.get('/of/[[year]]', { params: { year: 2026 } })
 // @ts-expect-error a page is no endpoint
 client.get('/about')
 // What `fyrqo sync` augments: an interface of service names, empty until it does.

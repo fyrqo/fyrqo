@@ -92,7 +92,10 @@ test('an island keeps the server HTML that Chrome translated before it started',
   expect(reports).toEqual([])
   expect(el.querySelector('button') === button).toBe(true)
   expect([...el.querySelectorAll('li')].every((li, i) => li === items[i])).toBe(true)
-  expect(el.querySelector('font')).toBeNull()
+  // Each value is the island's own. A fixed text stays translated, unless `compare()` runs on the page.
+  const fixed = ['Total: ', ' euros', ' of ', ', ', '!', 'first', 'No ', 'last', 'One more']
+  const translated = [...el.querySelectorAll('font')].map((font) => font.textContent)
+  expect(translated.filter((text) => !fixed.includes(text))).toEqual([])
 })
 
 test('the children of a translated island stay translated', async () => {

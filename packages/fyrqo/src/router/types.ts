@@ -45,12 +45,16 @@ type OwnDrivers = DataRegistry extends { hooks: { drivers: infer D } } ? D : unk
 type Slot<K extends string, Fallback> = OwnDrivers extends { [P in K]?: infer S }
   ? Made<Exclude<S, undefined>, Fallback>
   : Fallback
-/** A database with methods another driver may lack. */
-type DatabaseWith<K extends keyof Database> = Database & Required<Pick<Database, K>>
+/** `d1` has batches. */
+type D1Driver = Database & Required<Pick<Database, 'dialect' | 'batch'>>
+/** `sqlite` has transactions too. A function that takes `ctx.db` takes their `tx` as well. */
+interface SqliteDriver extends D1Driver {
+  transaction<T>(fn: (tx: SqliteDriver) => Promise<T>): Promise<T>
+}
 /** The built-in databases by the `driver` of their `data` option. */
 interface BuiltInDatabases {
-  sqlite: DatabaseWith<'dialect' | 'batch' | 'transaction'>
-  d1: DatabaseWith<'dialect' | 'batch'>
+  sqlite: SqliteDriver
+  d1: D1Driver
 }
 type DatabaseOf<Driver> = Driver extends keyof BuiltInDatabases
   ? BuiltInDatabases[Driver]
@@ -67,9 +71,12 @@ type Named<K extends 'kvs' | 'dbs', Fallback> = [
 ] extends [never]
   ? Readonly<Record<string, Fallback>>
   : {
-      readonly [N in Exclude<keyof OptionStores<K>, keyof OwnNamed<K>>]: K extends 'dbs'
-        ? DatabaseOf<OptionStores<K>[N]>
-        : Fallback
+      // A driver of the app's own takes the place of the option's. `drivers: Drivers` does not say which it has.
+      readonly [N in keyof OptionStores<K>]: N extends keyof OwnNamed<K>
+        ? Made<OwnNamed<K>[N], Fallback>
+        : K extends 'dbs'
+          ? DatabaseOf<OptionStores<K>[N]>
+          : Fallback
     } & { readonly [N in keyof OwnNamed<K>]: Made<OwnNamed<K>[N], Fallback> }
 
 /** `ctx.kv`: the `KvStore` of `data.kv`, or the type of `drivers.kv`. */

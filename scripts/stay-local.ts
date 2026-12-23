@@ -1,6 +1,7 @@
 /**
  * Loaded before every test (`bunfig.toml`). A test never sends anything to another machine: one that does fails,
- * also when the code under test handles the error. It would send it on every run, here and in CI.
+ * also when the code under test handles the error. It would send it on every run, here and in CI. `WebSocket` and
+ * `Bun.connect` are not watched.
  */
 import { afterEach } from 'bun:test'
 import { Socket } from 'node:net'

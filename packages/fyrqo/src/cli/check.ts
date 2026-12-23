@@ -56,8 +56,8 @@ async function checkTarget(
       routes: config.backend.routes,
       endpoints: rustApiFiles(config, undefined, warn),
     })
-    for (const message of withoutComponent(scan, root))
-      issues.push({ level: 'error', message, fix: 'Export the component' })
+    for (const missing of withoutComponent(scan, root))
+      issues.push({ ...missing, fix: 'Export the component' })
   } catch (e) {
     issues.push({
       level: 'error',

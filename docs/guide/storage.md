@@ -47,7 +47,8 @@ export default defineConfig({
 
 `batch` runs statements in order, all of them or none. It is portable (both runtimes, SQLite and D1). `ctx.db` has the
 type of your driver, so TypeScript knows whether it has `batch` and `transaction` (the table below). A plain `Database`
-may lack both: ask first, with `if (db.batch)`.
+may lack both: ask first, with `if (db.batch)`. The driver is the one in the config that `fyrqo sync` last read. If yours
+names another one in production, write the functions that run on both for a `Database`.
 
 ```ts title="src/routes/api/orders/+server.ts"
 import type { RequestContext } from 'fyrqo/server'

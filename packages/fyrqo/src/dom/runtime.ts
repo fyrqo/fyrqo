@@ -450,17 +450,17 @@ export function insert(
       // Mostly the server's nodes are the wanted ones, and stay.
       if (own?.length !== 0 || next.some((n, i) => n !== current[i])) {
         const keep = new Set(next)
-        const gone: Node[] = []
+        const old: Node[] = []
         let ref: Node | null = end
         for (const n of current) {
           const at = here(n) ? n : ref ? ref.previousSibling : parent.lastChild
           if (at === n || at?.nodeName === 'FONT') {
-            if (!keep.has(at)) gone.push(at)
+            old.push(at)
             ref = at
           }
         }
-        // The first one first: browsers take much longer from the end.
-        for (const n of gone.reverse()) parent.removeChild(n)
+        // The first one first: browsers take much longer from the end. One that leaves may take another along.
+        for (const n of old.reverse()) if (!keep.has(n) && here(n)) parent.removeChild(n)
         ref = end
         for (const n of next) {
           if (!here(n) || n.nextSibling !== ref) parent.insertBefore(n, ref)

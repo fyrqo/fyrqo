@@ -2,6 +2,6 @@
 'fyrqo': patch
 ---
 
-Changes: `fyrqo sync` declares Cloudflare's own modules for TypeScript (`cloudflare:workers`, `cloudflare:sockets` and the others), and `env` of `cloudflare:workers` has your bindings. So the classes of `src/worker.ts` type-check without a declaration of yours.
+Changes: `fyrqo sync` declares Cloudflare's own modules for TypeScript (`cloudflare:workers`, `cloudflare:sockets` and the others), and `env` of `cloudflare:workers` has your bindings. So `src/worker.ts` extends `DurableObject` and the other classes without a declaration of yours. An app that has these declarations already keeps them: those of the `types` in its `tsconfig.json`, of the file that `wrangler types` writes, or its own.
 
-**What to do:** nothing, unless your app declares one of these modules itself, or names `@cloudflare/workers-types` in a `/// <reference>`. Remove that line then: TypeScript refuses a module that is declared twice.
+**What to do:** nothing, unless a `// @ts-expect-error` stands above such an import. Remove that line.

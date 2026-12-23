@@ -46,6 +46,9 @@ const uncommented = (source: string): string => source.replace(/\/\*[\s\S]*?\*\/
  * `.fyrqo/types/cloudflare-modules.d.ts`: Cloudflare's own modules (`cloudflare:workers`, `cloudflare:sockets`…) as
  * `globals` declares them, the package's `index.d.ts`. An app can't reference that file: it also replaces `Request` and
  * the other globals of `lib.dom`. `exported` says which names the module next to it has, to import here instead.
+ *
+ * Each name ends in a `*`: TypeScript takes such a module only when no other file declares the name itself. So an app
+ * that has the package's globals, the file of `wrangler types` or a declaration of its own keeps those.
  */
 export function modulesDts(globals: string, exported: (name: string) => boolean): string {
   let out = '// Written by fyrqo sync from @cloudflare/workers-types. Do not edit.\n'
@@ -62,7 +65,7 @@ export function modulesDts(globals: string, exported: (name: string) => boolean)
       .filter((n) => exported(n) && !own.has(n))
       .sort()
     const imports = names.length ? `  import { ${names.join(', ')} } from '${WORKERS_TYPES}'\n` : ''
-    out += `\ndeclare module '${name}' {\n${imports}${body}}\n`
+    out += `\ndeclare module '${name}*' {\n${imports}${body}}\n`
   }
   return out
 }
@@ -247,16 +250,10 @@ export async function writeCloudflareTypes(
     ? workersTypesExports(readFileSync(join(workersTypes.dir, 'index.ts'), 'utf8'))
     : new Set<string>()
   const modules = join(workDir, 'types', 'cloudflare-modules.d.ts')
-  const tsconfig = join(ctx.root, 'tsconfig.json')
-  // An app whose `types` name the package has the declarations already: a second one is an error.
-  const hasModules =
-    existsSync(tsconfig) && readFileSync(tsconfig, 'utf8').includes('"@cloudflare/workers-types"')
   const writeModules = (from: string) =>
     writeIfChanged(
       modules,
-      modulesDts(hasModules ? '' : readFileSync(join(from, 'index.d.ts'), 'utf8'), (n) =>
-        exported.has(n),
-      ),
+      modulesDts(readFileSync(join(from, 'index.d.ts'), 'utf8'), (n) => exported.has(n)),
     )
   if (!wrangler || !workersTypes) {
     if (!warned) ctx.log(MISSING_TOOLS)
@@ -269,7 +266,7 @@ export async function writeCloudflareTypes(
   const envDts = join(work, 'env.d.ts')
   const stamp = join(work, 'types.hash')
   const hash = createHash('sha256')
-  hash.update(`${wrangler.version}\0${workersTypes.version}\0${options.env ?? ''}\0${hasModules}\0`)
+  hash.update(`${wrangler.version}\0${workersTypes.version}\0${options.env ?? ''}\0`)
   if (file) {
     hash.update(readFileSync(file))
     for (const f of secretFiles(dirname(file), options.env))

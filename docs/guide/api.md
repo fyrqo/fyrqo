@@ -7481,10 +7481,10 @@ What `platformContext` returns: the stores loaders get, and the platform they ca
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `kv` | `KvStore` |  |
-| `db` | `Database` |  |
-| `kvs` | `Readonly<Record<string, KvStore>>` |  |
-| `dbs` | `Readonly<Record<string, Database>>` |  |
+| `kv` | `AppKv` |  |
+| `db` | `AppDatabase` |  |
+| `kvs` | `AppKvs` |  |
+| `dbs` | `AppDbs` |  |
 | `platform` | `{ env: E; ctx: C; }` |  |
 
 <!-- api:end -->

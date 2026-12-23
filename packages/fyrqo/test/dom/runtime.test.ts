@@ -114,6 +114,25 @@ describe('runtime primitives', () => {
     el.remove()
   })
 
+  test('a row that takes another along when it leaves', () => {
+    class Pair extends HTMLElement {
+      other?: Element
+      disconnectedCallback() {
+        this.other?.remove()
+      }
+    }
+    customElements.define('x-pair', Pair)
+    const [first, second, third] = [new Pair(), new Pair(), new Pair()]
+    first.other = second
+    const rows = signal([first, second, third])
+    const dispose = render(() => () => rows.value, document.body)
+    expect([...document.body.childNodes]).toEqual([first, second, third])
+    rows.value = [third]
+    expect([...document.body.childNodes]).toEqual([third])
+    dispose()
+    document.body.replaceChildren()
+  })
+
   test('template clones parsed html', () => {
     const t = template('<p class="a">hi</p>')
     const a = t() as HTMLElement

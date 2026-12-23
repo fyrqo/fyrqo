@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   cloudflareDts,
   envBody,
@@ -109,12 +109,12 @@ test('modulesDts declares the runtime’s own modules with what they need, and n
   expect(modulesDts(GLOBALS, (n) => names.has(n))).toBe(
     `// Written by fyrqo sync from @cloudflare/workers-types. Do not edit.
 
-declare module 'cloudflare:workers' {
+declare module 'cloudflare:workers*' {
   import { CloudflareWorkersModule } from '@cloudflare/workers-types/index.ts'
   export = CloudflareWorkersModule;
 }
 
-declare module 'cloudflare:sockets' {
+declare module 'cloudflare:sockets*' {
   import { Socket, SocketAddress } from '@cloudflare/workers-types/index.ts'
   /** Opens a Socket, and says Hidden nowhere else. */
   export function connect(address: string | SocketAddress): Socket;
@@ -147,25 +147,50 @@ test('without wrangler: a fallback that still compiles, and one warning per proc
   expect(readFileSync(join(workDir, 'types', 'cloudflare.d.ts'), 'utf8')).toBe(fallbackDts(false))
 })
 
-test('the modules are written with the package installed, unless the app has its globals already', async () => {
+/** The type errors of an app whose `src/worker.ts` extends Cloudflare's class, after `fyrqo sync`. */
+async function check(worker: string, options: object, files: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-cf-modules-'))
   afterAll(() => rmSync(root, { recursive: true, force: true }))
-  const types = join(root, 'node_modules', '@cloudflare', 'workers-types')
-  mkdirSync(types, { recursive: true })
-  writeFileSync(
-    join(types, 'package.json'),
-    '{ "name": "@cloudflare/workers-types", "version": "1.0.0" }',
+  const installed = dirname(
+    Bun.resolveSync('@cloudflare/workers-types/package.json', import.meta.dir),
   )
-  writeFileSync(join(types, 'index.ts'), 'export declare namespace CloudflareWorkersModule {}\n')
-  writeFileSync(join(types, 'index.d.ts'), GLOBALS)
-  const written = async () => {
-    await writeCloudflareTypes({ root, log: () => {} }, {})
-    return readFileSync(join(root, '.fyrqo', 'types', 'cloudflare-modules.d.ts'), 'utf8')
+  mkdirSync(join(root, 'node_modules', '@cloudflare'), { recursive: true })
+  symlinkSync(installed, join(root, 'node_modules', '@cloudflare', 'workers-types'))
+  const base = { module: 'esnext', moduleResolution: 'bundler', strict: true, skipLibCheck: true }
+  const written = {
+    'tsconfig.base.json': JSON.stringify({ compilerOptions: { ...base, ...options } }),
+    'tsconfig.json': JSON.stringify({
+      extends: './tsconfig.base.json',
+      include: ['*.ts', '.fyrqo/types'],
+    }),
+    'worker.ts': `import { DurableObject } from 'cloudflare:workers'\n${worker}`,
+    ...files,
   }
-  expect(await written()).toContain("declare module 'cloudflare:workers'")
-  writeFileSync(
-    join(root, 'tsconfig.json'),
-    '{ "compilerOptions": { "types": ["@cloudflare/workers-types"] } }',
-  )
-  expect(await written()).not.toContain('declare module')
-})
+  for (const [name, text] of Object.entries(written)) writeFileSync(join(root, name), text)
+  await writeCloudflareTypes({ root, log: () => {} }, {})
+  const tsc = join(dirname(Bun.resolveSync('typescript/package.json', import.meta.dir)), 'bin/tsc')
+  const proc = Bun.spawnSync([process.execPath, tsc, '-p', root, '--noEmit'], { cwd: root })
+  return proc.stdout.toString() + proc.stderr.toString()
+}
+
+test('an app has the modules next to the types of the browser (tsc)', async () => {
+  const worker = `export class Counter extends DurableObject {
+  value = () => this.ctx.storage.get<number>('value')
+}
+export const title = document.title`
+  expect(await check(worker, { lib: ['esnext', 'dom'], types: [] })).toBe('')
+}, 60_000)
+
+test('an app that has the modules already keeps its own (tsc)', async () => {
+  // With the package's globals, `fetch` takes and returns those: the class has to be the one declared with them.
+  const worker = `export class Door extends DurableObject {
+  fetch = async (request: Request): Promise<Response> => new Response(request.url)
+}`
+  const lib = ['esnext']
+  expect(await check(worker, { lib, types: ['@cloudflare/workers-types'] })).toBe('')
+  expect(await check(worker, { lib, types: ['@cloudflare/workers-types/experimental'] })).toBe('')
+  // What `wrangler types` writes has them too.
+  const installed = Bun.resolveSync('@cloudflare/workers-types/index.d.ts', import.meta.dir)
+  const own = { 'worker-configuration.d.ts': readFileSync(installed, 'utf8') }
+  expect(await check(worker, { lib, types: [] }, own)).toBe('')
+}, 120_000)

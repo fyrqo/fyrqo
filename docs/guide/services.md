@@ -178,7 +178,8 @@ to discard the whole root server group before applying local values.
 
 Plugins normally run in project, start-file and named order. A later plugin with the same name
 replaces the earlier instance and runs in the later layer. Duplicates within a layer fail.
-Use `excludePlugins` to remove individual inherited plugins. When an app replaces or excludes some
+Use `excludePlugins` to remove individual inherited plugins. The `rules` the app inherits go without the
+keys of plugins it leaves out. When an app replaces or excludes some
 plugins of a list, write each plugin of that list as an element of its own, in the config or in a
 constant. The build leaves the others out of the app's server, and stops at a list it can't split
 (see [The list on the server](/docs/plugins#the-list-on-the-server)). Use `inherit: { plugins: false }`

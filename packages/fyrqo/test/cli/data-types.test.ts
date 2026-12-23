@@ -47,6 +47,10 @@ test('types ctx.db as the driver, and the named stores by name (tsc)', () => {
   expect(check(app, data)).toBe('')
 }, 120_000)
 
+test('names the stores of the options next to `drivers: Drivers` (tsc)', () => {
+  expect(check(join(import.meta.dir, 'fixtures', 'typed-named-drivers'), data)).toBe('')
+}, 120_000)
+
 test('types the databases of the options by what their driver has (tsc)', () => {
   const options = {
     db: { driver: 'sqlite' as const },
