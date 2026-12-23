@@ -1,7 +1,7 @@
 import '../dom/setup.ts'
 
 import { describe, expect, test } from 'bun:test'
-import { createRoot, signal } from '#core'
+import { createRoot, effect, signal } from '#core'
 import { linked, mutation, reactive, resource, set } from '../../src/store/index.ts'
 import { uid } from './rows.ts'
 
@@ -197,6 +197,22 @@ describe('an error in the app’s own functions', () => {
       false,
       'Error: a mistake',
     ])
+  })
+
+  test('in what reads the result: what was saved stays', async () => {
+    const list = signal(['a'])
+    const save = mutation(async (_: string) => 'saved', {
+      optimistic: (x) => list.update((l) => [...l, x]),
+    })
+    const stop = createRoot((dispose) => {
+      effect(() => {
+        if (save.data.value) throw new Error('a mistake')
+      })
+      return dispose
+    })
+    await save.run('b')
+    stop()
+    expect([list.value, String(save.error.value)]).toEqual([['a', 'b'], 'Error: a mistake'])
   })
 
   test('in `invalidate`: what was saved stays, also while an earlier write runs', async () => {

@@ -690,18 +690,19 @@ export function mutation<I, R>(
         })
         const result = await write(input)
         dropPrefetched()
-        data.value = result
+        // Saved, whatever goes wrong in what reads the result.
         if (layer) {
           layer.settled = true
           settle()
         }
+        data.value = result
         await refresh(typeof stale === 'function' ? stale(result, input) : stale)
         return result
       } catch (e) {
         let mixed = false
         batch(() => {
           error.value = e
-          // One that was saved stays, also when `invalidate` throws.
+          // One that was saved stays.
           if (layer && !layer.settled) mixed = rollback(layer)
         })
         settle()
