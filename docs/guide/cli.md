@@ -309,16 +309,17 @@ that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or T
   props did not change keeps its state, and stores keep their values. A changed island binds the
   new code with compatible local signal values.
 - **Only CSS:** the stylesheets are swapped; nothing else in the page is touched.
+- **The code of a store**, in a module with `defineStore` or one that such a module imports, reloads the open pages that hold a store: they would go on with its old functions and fields.
 - **Configuration changes** reload the page. Dev follows `fyrqo.config.ts`, the selected service’s start file and their statically resolved local imports, including nested settings and JSON files. It switches to new source and public folders and releases the old watchers. A broken config leaves the last good build running. Restart after changing installed packages or computed dynamic imports.
 - **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
 
 For example, editing the button label or click handler in a component with
 `const count = signal(0)` keeps the current count. Changing the initializer to `signal(5)`
 or renaming the binding starts a new signal. This applies to direct declarations inside
-the island function, including an imported alias for `signal`. Values are copied into fresh
-signals before the replacement binds its effects. Keep that state to primitives, arrays and
-plain, cloneable data. Functions, DOM handles, class instances and signals created inside
-loops or callbacks start fresh. A different component, changed props, a different number
+the island function, including an imported alias for `signal`. The fresh signals get the same
+values, not copies, before the replacement binds its effects: an object that two signals share is still one object.
+Keep that state to primitives, arrays and plain data. A value that is a class instance itself starts fresh, and so do
+functions, DOM handles, whatever holds one of them, and signals created inside loops or callbacks. A different component, changed props, a different number
 of otherwise identical instances or a full reload resets local state. Identical repeated
 instances match by document order. CSS edits never perform a state transfer.
 

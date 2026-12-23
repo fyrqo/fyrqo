@@ -29,6 +29,7 @@ import { DevPackages } from './dev-packages.ts'
 import { DevStack, STACK_PATH } from './dev-stack.ts'
 import {
   changeKind,
+  changesStores,
   DevConfig,
   inputWatches,
   inside,
@@ -606,7 +607,16 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         JSON.stringify(
           buildError
             ? { type: 'error', message: buildError }
-            : { type: kind, swap, patterns: kind === 'update' ? styles?.patterns : undefined },
+            : {
+                type: kind,
+                swap,
+                ...(kind === 'update'
+                  ? {
+                      patterns: styles?.patterns,
+                      stores: changesStores(files, reuse?.browser.graph ?? new Map()),
+                    }
+                  : {}),
+              },
         ),
       )
     } finally {

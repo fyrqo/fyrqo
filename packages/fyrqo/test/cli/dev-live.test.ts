@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { changeKind, devApp, inputWatches } from '../../src/cli/dev.ts'
 import { DevConfig } from '../../src/cli/dev-watch.ts'
-import { projects } from './fixtures/app.ts'
+import { linkFyrqo, projects } from './fixtures/app.ts'
+import { devServer } from './fixtures/dev.ts'
 
 const temp = mkdtempSync(join(tmpdir(), 'fyrqo-dev-inputs-'))
 afterAll(() => rmSync(temp, { recursive: true, force: true }))
@@ -321,3 +322,51 @@ export default (p) => <p>{p.data}</p>
     ['/kept', null],
   ])
 }, 15000)
+
+test('pages are told when an edit changes a store, not when it changes who uses one', async () => {
+  const { create, remove } = projects()
+  const step = 'export const step = 1'
+  const store = `import { signal } from 'fyrqo'
+import { defineStore } from 'fyrqo/store'
+import { step } from '../step.ts'
+export const cart = defineStore('cart', () => {
+  const count = signal(0)
+  return { count, add: () => { count.value += step } }
+})`
+  const button = `import { useStore } from 'fyrqo/store'
+import { cart } from '../stores/cart.ts'
+export function Add() {
+  const { count, add } = useStore(cart)
+  return <button onClick={add}>{count.value}</button>
+}`
+  const root = linkFyrqo(
+    create({
+      'src/step.ts': step,
+      'src/stores/cart.ts': store,
+      'src/components/Add.tsx': button,
+      'src/routes/+page.tsx': `import { Add } from '../components/Add.tsx'
+export default () => <Add />`,
+    }),
+  )
+  const dev = await devServer(root)
+  const told = async (file: string, source: string): Promise<unknown> => {
+    const { type, stores } = JSON.parse(await dev.edit(file, source))
+    return { type, stores }
+  }
+  try {
+    const update = (stores: boolean) => ({ type: 'update', stores })
+    expect(await told('src/components/Add.tsx', button.replace('{count', 'Add {count'))).toEqual(
+      update(false),
+    )
+    expect(
+      await told(
+        'src/stores/cart.ts',
+        store.replace('return { count', "return { label: signal('Cart'), count"),
+      ),
+    ).toEqual(update(true))
+    expect(await told('src/step.ts', 'export const step = 10')).toEqual(update(true))
+  } finally {
+    await dev.stop()
+    remove()
+  }
+}, 15_000)
