@@ -143,7 +143,10 @@ export function workerEntry(
     '',
     'export default {',
     '  fetch(request, env, ctx) {',
-    '    return handler(request, { env, ctx, cf: request.cf })',
+    '    const response = handler(request, { env, ctx, cf: request.cf })',
+    '    // The request ends also when its visitor leaves: others may be waiting for what it began.',
+    '    ctx?.waitUntil?.(response.then(() => {}, () => {}))',
+    '    return response',
     '  },',
     ...(jobs ? jobHandlers(exports.handlers, jobs) : []),
     ...exports.handlers

@@ -250,7 +250,7 @@ describe('the render everybody gets', () => {
         const res = await ask(h, { cookie: 'id=1' }, platform)
         expect([res.status, state(res)]).toEqual([200, dev ? null : 'MISS'])
         expect(await res.text()).toContain('posts')
-        expect(await tasks[0]).toBe('kept seen')
+        expect(await Promise.all(tasks)).toContain('kept seen')
         expect(seen.splice(0)).toEqual([
           ['ctx', 'env'],
           ['passThroughOnException', 'waitUntil'],

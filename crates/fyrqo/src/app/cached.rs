@@ -6,14 +6,15 @@
 use super::{Inner, Rendered, Route, set_header};
 use crate::cache::{CacheEntry, Rule, cache_key, locked, not_shared, variant_key};
 use crate::defaults as d;
-use crate::platform::SharedRun;
+use crate::platform::Joint;
 use crate::response::html;
 use crate::{Body, BoxFuture, Ctx, Error, Response, Result};
-use futures_util::future::FutureExt;
+use futures_util::FutureExt;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use indexmap::IndexMap;
 use std::borrow::Cow;
-use std::sync::atomic::Ordering::Relaxed;
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 /// Why `ctx.session` can't be used in the render everybody gets.
@@ -121,7 +122,7 @@ impl Inner {
     pub(super) async fn from_cache(self: &Arc<Self>, cached: Cached) -> Result<Response> {
         let c = Arc::new(cached);
         if self.dev() {
-            return match self.regenerate(&c).await.map_err(|e| again(&e))? {
+            return match self.copy(&c).await.map_err(|e| again(&e))? {
                 Some(made) => Ok(Self::send(&c, made, None, 0.0)),
                 None => self.rendered(&c, &c.ctx).await,
             };
@@ -145,7 +146,7 @@ impl Inner {
             }
         }
         let unshared = locked(&self.index).uncacheable.get(&c.key).is_some_and(|until| *until > now);
-        if !unshared && let Some(fresh) = self.regenerate(&c).await.map_err(|e| again(&e))? {
+        if !unshared && let Some(fresh) = self.copy(&c).await.map_err(|e| again(&e))? {
             return Ok(Self::send(&c, fresh, Some("MISS"), now));
         }
         // Not cacheable (a cookie was set, a binary body): answered for this visitor alone.
@@ -242,34 +243,81 @@ impl Inner {
 
     /// Renders a copy nobody waits for. When that fails, the copy there is stays, and who began the render reports it.
     fn refresh(self: &Arc<Self>, c: &Arc<Cached>) -> BoxFuture<'static, ()> {
-        let joins = locked(&self.regenerating).contains_key(&c.key);
-        let (this, copy, render) = (self.clone(), c.clone(), self.regenerate(c));
+        let (this, copy, mut begun) = (self.clone(), c.clone(), self.regenerate(c));
         Box::pin(async move {
-            if let Err(e) = render.await
-                && !joins
+            let platform = &*copy.ctx.platform;
+            loop {
+                let (render, first) = begun;
+                // Where a request's I/O is its own, the one that began the render ends it.
+                if !first && render.goes_on(platform) {
+                    return;
+                }
+                match render.wait(platform, first).await {
+                    Some(Err(e)) if first => {
+                        let label = format!("regenerating {} failed", &copy.key[this.build.len()..]);
+                        let message = locked(&e).to_string();
+                        return this.report(&message, &copy.ctx, "regenerate", 200, &label);
+                    }
+                    Some(_) => return,
+                    None => begun = this.regenerate(&copy),
+                }
+            }
+        })
+    }
+
+    /// What one render gives everybody who asks while it runs.
+    async fn copy(self: &Arc<Self>, c: &Arc<Cached>) -> Rendered {
+        let platform = &c.ctx.platform;
+        loop {
+            let (render, first) = self.regenerate(c);
+            let got = Arc::new(AtomicBool::new(false));
+            if first && render.work().now_or_never().is_none() {
+                platform.wait_until(self.behind(c, &render, got.clone()));
+            }
+            if let Some(made) = render.wait(&**platform, first).await {
+                got.store(true, Relaxed);
+                return made;
+            }
+        }
+    }
+
+    /// A render goes on for the others and the cache when its request is answered before, by the route's `timeout`.
+    /// `got`: the request has what the render gave. One that went without it can't report an error any more.
+    fn behind(
+        self: &Arc<Self>,
+        c: &Arc<Cached>,
+        render: &Joint<Rendered>,
+        got: Arc<AtomicBool>,
+    ) -> BoxFuture<'static, ()> {
+        let (this, copy, render) = (self.clone(), c.clone(), render.work());
+        Box::pin(async move {
+            if let Some(Err(e)) = render.await
+                && Arc::into_inner(got).is_some_and(|got| !got.into_inner())
             {
-                let label = format!("regenerating {} failed", &copy.key[this.build.len()..]);
-                let message = locked(&e).to_string();
-                this.report(&message, &copy.ctx, "regenerate", 200, &label);
+                this.report_thrown(&locked(&e), &copy.ctx, Some(&copy.route));
             }
         })
     }
 
     /// Renders a copy into the cache, once however many requests ask at the same time; `None` when it must not be
-    /// stored.
-    fn regenerate(self: &Arc<Self>, c: &Arc<Cached>) -> SharedRun<Rendered> {
+    /// stored. With whether this call began the render.
+    fn regenerate(self: &Arc<Self>, c: &Arc<Cached>) -> (Joint<Rendered>, bool) {
         let mut renders = locked(&self.regenerating);
-        if let Some((_, running)) = renders.get(&c.key) {
-            return running.clone();
+        if let Some((_, running)) = renders.get(&c.key).filter(|(_, render)| !render.lost(&*c.ctx.platform)) {
+            return (running.clone(), false);
         }
         let id = self.renders.fetch_add(1, Relaxed);
         self.remember_tags(c);
         let (this, copy) = (self.clone(), c.clone());
         let run: BoxFuture<'static, Rendered> = Box::pin(async move {
-            let made = match this.render_shared(&copy).await {
-                Ok(answer) => Ok(this.keep(&copy, id, answer).await),
-                Err(e) => Err(Arc::new(Mutex::new(e))),
+            let work = async {
+                let answer = this.render_shared(&copy).await?;
+                Ok(this.keep(&copy, id, answer).await)
             };
+            // A panic fails this render alone: an error to all who wait for it, and the next request renders anew.
+            let made = AssertUnwindSafe(work).catch_unwind().await;
+            let made = made.unwrap_or_else(|_| Err(crate::other("the route panicked")));
+            let made = made.map_err(|e| Arc::new(Mutex::new(e)));
             // Not the render a later request started for the same copy after an invalidation.
             if this.renders_still(&copy.key, id) {
                 locked(&this.regenerating).remove(&copy.key);
@@ -277,9 +325,10 @@ impl Inner {
             made
         });
         // On the host of the request that caused it, without its visitor: the copy is for everyone.
-        let run = crate::platform::scope(crate::platform::unvisited(&c.ctx.platform), run).shared();
+        let host = crate::platform::unvisited(&c.ctx.platform);
+        let run = Joint::new(Some(host.clone()), crate::platform::scope(host, run));
         renders.insert(c.key.clone(), (id, run.clone()));
-        run
+        (run, true)
     }
 
     /// Whether render `id` is still the one on its way for `key`: an invalidation has not taken it out.

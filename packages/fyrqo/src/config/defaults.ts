@@ -380,6 +380,10 @@ export const CACHE_READ_TIMEOUT = 1000
 export const CACHE_WRITE_TIMEOUT = 10_000
 /** Milliseconds between two writes of one copy by an instance: Workers KV takes one write per second to a key. */
 export const CACHE_WRITE_INTERVAL = 1000
+/** Milliseconds without a sign of life after which others begin anew what a Rust Worker's request did for them too. */
+export const SHARED_RUN_SILENCE = 3000
+/** Milliseconds a Rust Worker's request keeps the other writes of a session or a counter waiting at most. */
+export const WRITE_TURN_TIMEOUT = 5000
 /** Most seconds a copy stays in a store that expires, so those of earlier builds leave it: 30 days. */
 export const CACHE_TTL_MAX = 2_592_000
 /** `Cache-Control` of a cached route behind a guard or a `before` hook: caches in front would not ask either. */

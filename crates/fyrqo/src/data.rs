@@ -30,14 +30,58 @@ pub trait KvStore: MaybeSend + MaybeSync {
     }
 }
 
+/// A turn to write: the next one's when it drops.
+#[allow(dead_code)] // Held, never read.
+pub(crate) enum WriteTurn {
+    Lock(futures_util::lock::MutexGuard<'static, ()>),
+    Lease(Lease),
+}
+
+/// The turn where a request can end without a word: whoever comes next goes on after `until` (ms).
+pub(crate) struct Lease {
+    slot: usize,
+    until: f64,
+}
+
+/// Until when each lease is held; 0 when it is free.
+static LEASES: std::sync::Mutex<[f64; 256]> = std::sync::Mutex::new([0.0; 256]);
+
+impl Lease {
+    #[allow(clippy::cast_precision_loss)]
+    async fn take(platform: &dyn crate::Platform, slot: usize) -> Lease {
+        crate::platform::look_for(platform, crate::platform::TURN_PAUSE, || {
+            let (now, mut held) = (platform.now_ms(), LEASES.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+            (held[slot] <= now).then(|| {
+                held[slot] = now + crate::defaults::WRITE_TURN_TIMEOUT as f64;
+                Lease { slot, until: held[slot] }
+            })
+        })
+        .await
+    }
+}
+
+impl Drop for Lease {
+    #[allow(clippy::float_cmp)] // The very number it wrote.
+    fn drop(&mut self) {
+        let mut held = LEASES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if held[self.slot] == self.until {
+            held[self.slot] = 0.0;
+        }
+    }
+}
+
 /// Bound lock memory independently of the number of visitors. No lock on ordinary KV reads.
-pub(crate) async fn write_lock(key: &str) -> futures_util::lock::MutexGuard<'static, ()> {
+pub(crate) async fn write_lock(key: &str) -> WriteTurn {
     use std::hash::{BuildHasher, RandomState};
     use std::sync::OnceLock;
     static KEYS: OnceLock<RandomState> = OnceLock::new();
     static LOCKS: OnceLock<[futures_util::lock::Mutex<()>; 256]> = OnceLock::new();
-    let slot = KEYS.get_or_init(RandomState::new).hash_one(key).to_le_bytes()[0];
-    LOCKS.get_or_init(|| std::array::from_fn(|_| futures_util::lock::Mutex::new(())))[usize::from(slot)].lock().await
+    let slot = usize::from(KEYS.get_or_init(RandomState::new).hash_one(key).to_le_bytes()[0]);
+    if let Some(platform) = crate::platform::current().filter(|p| p.io_per_request()) {
+        return WriteTurn::Lease(Lease::take(&*platform, slot).await);
+    }
+    let locks = LOCKS.get_or_init(|| std::array::from_fn(|_| futures_util::lock::Mutex::new(())));
+    WriteTurn::Lock(locks[slot].lock().await)
 }
 
 /// One statement of a [`Database::batch`]: SQL with `?` placeholders, and its values.

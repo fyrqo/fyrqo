@@ -14,6 +14,7 @@ import { build } from '../../packages/fyrqo/src/cli/build.ts'
 import { loadConfig } from '../../packages/fyrqo/src/cli/config.ts'
 import { prerenderPages } from '../../packages/fyrqo/src/cli/prerender.ts'
 import type { RustWorkerOptions } from '../../packages/fyrqo/src/cli/rust.ts'
+import { pathRules } from '../../packages/fyrqo/src/router/rules.ts'
 
 const root = join(import.meta.dir, '..', '..')
 const example = join(root, 'examples', 'basic')
@@ -91,7 +92,15 @@ async function buildRustWith(name: string): Promise<string> {
   const adapter = factory(adapterOptions(name, join(workerCrate, 'wrangler.jsonc')))
   const outDir = join(example, '.fyrqo', `runtime-rust-${name}`)
   const loaded = await loadConfig(example, 'production', { runtime: 'rust' })
-  if (name === 'cloudflare') loaded.backend.crate = workerCrates()
+  if (name === 'cloudflare') {
+    loaded.backend.crate = workerCrates()
+    const rules = pathRules({
+      '/worker/copy': { revalidate: 60 },
+      '/worker/broken': { revalidate: 60 },
+      '/worker/limited': { rateLimit: { limit: 5, window: 60 } },
+    })
+    loaded.app.rules = [...(loaded.app.rules ?? []), ...rules]
+  }
   const config = workersData({ ...loaded, adapter: adapter as never, outDir }, name)
   const result = await build(config)
   const log = (m: string): void => console.log(`  ${m}`)
@@ -386,6 +395,30 @@ async function checkVisitors(origin: string): Promise<boolean> {
   return own && after
 }
 
+/**
+ * Requests that come at once and wait for the same work: one run of an endpoint kept for everyone, another one when the
+ * first panics, turns in KV.
+ */
+async function checkShared(origin: string): Promise<boolean> {
+  const at = async (path: string, read: (r: Response) => unknown): Promise<unknown[]> => {
+    const six = Array.from({ length: 6 }, () => fetch(`${origin}/worker/${path}`))
+    return (await Promise.all((await Promise.all(six)).map(read))).sort()
+  }
+  const got = {
+    copy: await at('copy', (r) => r.text()),
+    broken: await at('broken', (r) => (r.ok ? r.text() : r.status)),
+    limited: await at('limited', (r) => r.status),
+  }
+  const ok = Bun.deepEquals(got, {
+    copy: Array(6).fill('1'),
+    broken: [...Array(5).fill('2'), 500],
+    limited: [...Array(5).fill(200), 429],
+  })
+  console.log(`${ok ? '✓' : '✗'} requests that wait for the same work are all answered`)
+  if (!ok) console.log(got)
+  return ok
+}
+
 const targets: Record<string, Target> = {
   node: {
     port: 5101,
@@ -574,7 +607,7 @@ for (const name of wanted) {
       smoke.exitCode !== 0 ||
       (target.data && !(await checkData(origin))) ||
       (target.channels && !(await checkChannels(origin))) ||
-      (target.visitors && !(await checkVisitors(origin)))
+      (target.visitors && !((await checkVisitors(origin)) && (await checkShared(origin))))
     )
       failed.push(name)
   } catch (e) {

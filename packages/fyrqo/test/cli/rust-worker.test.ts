@@ -82,7 +82,7 @@ test('without entries the crate is fetch only, and the shim exports nothing else
   expect(files['Cargo.toml']).not.toContain('wasm-bindgen')
   const shim = workerShim([], rustWorkerEntries(crates, false))
   expect(shim).not.toContain('export {')
-  expect(shim).toContain('return imports.fetch(request, env, ctx)')
+  expect(shim).toContain('imports.fetch(request, env, ctx)')
   rmSync(root, { recursive: true, force: true })
 })
 

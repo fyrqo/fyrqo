@@ -131,6 +131,9 @@ impl Platform for Unvisited {
     fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<Cancel> {
         self.0.timer(ms, task)
     }
+    fn io_per_request(&self) -> bool {
+        self.0.io_per_request()
+    }
     fn now_ms(&self) -> f64 {
         self.0.now_ms()
     }

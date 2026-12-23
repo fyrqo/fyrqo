@@ -272,7 +272,13 @@ export function workerShim(
     email: 'message, env, ctx',
     tail: 'events, env, ctx',
   }
-  let defaults = handler('fetch', 'request, env, ctx', 'imports')
+  let defaults = `  fetch(request, env, ctx) {
+    const response = imports.fetch(request, env, ctx)
+    // The request ends also when its visitor leaves: others may be waiting for what it began.
+    ctx?.waitUntil?.(response.then(() => {}, () => {}))
+    return response
+  },
+`
   for (const h of rust.handlers) defaults += handler(h, event[h] as string, 'imports')
   for (const h of user?.handlers ?? []) defaults += handler(h, event[h] as string, 'user')
   return [

@@ -1,9 +1,10 @@
 //! Whom `ctx` names on a Rust Worker, and whether the work handed to `wait_until` finishes: in requests that overlap, in
 //! a task the app spawns itself, and in the Worker's own cron and queue handlers. `checkVisitors` in `../run.ts` reads
-//! the notes.
+//! the notes. Then what requests that come at once wait for together (`checkShared`).
 
 use fyrqo::Ctx;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// What ran in this isolate.
 static NOTES: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -40,6 +41,30 @@ pub async fn visit(ctx: &Ctx) -> String {
 pub async fn fail(ctx: &Ctx) -> String {
     ctx.platform.sleep(20).await;
     panic!("on purpose")
+}
+
+/// Which run of it this is. `../run.ts` gives it `revalidate`: requests that come at once share one run.
+#[fyrqo::api(GET, "/worker/copy")]
+pub async fn copy(ctx: &Ctx) -> usize {
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    ctx.platform.sleep(100).await;
+    RUNS.fetch_add(1, Relaxed) + 1
+}
+
+/// The same, but its first run panics: that ends the request which runs it, and another one runs it anew.
+#[fyrqo::api(GET, "/worker/broken")]
+pub async fn broken(ctx: &Ctx) -> usize {
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    ctx.platform.sleep(100).await;
+    let run = RUNS.fetch_add(1, Relaxed) + 1;
+    assert!(run > 1, "on purpose");
+    run
+}
+
+/// `../run.ts` limits it to five a minute, counted in Workers KV: requests that come at once take turns.
+#[fyrqo::api(GET, "/worker/limited")]
+pub fn limited() -> bool {
+    true
 }
 
 /// Sends the queue a message.

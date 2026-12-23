@@ -4,10 +4,12 @@ use crate::{BoxFuture, MaybeSend, MaybeSync, Result, Value};
 use std::sync::Arc;
 
 mod current;
+mod shared;
 #[doc(hidden)]
 pub use current::forget_running;
 pub use current::{Scoped, current, inherit, scope, set_current};
 pub(crate) use current::{SharedRun, adopt, background, outside, running, unvisited};
+pub(crate) use shared::{Joint, TURN_PAUSE, look_for};
 
 /// Cancels a timer `Platform::timer` armed.
 pub type Cancel = Box<dyn FnOnce() + Send>;
@@ -45,6 +47,13 @@ pub trait Platform: MaybeSend + MaybeSync {
     fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<Cancel> {
         let _ = (ms, task);
         None
+    }
+    /// Whether each request has its I/O for itself, as on Cloudflare Workers: one thread runs them all, each can wait
+    /// for its own I/O only, and its work ends with it. A request then looks with timers of its own whether what
+    /// another one began is done. If such a host calls [`App::start`](crate::App::start) or
+    /// [`App::init`](crate::App::init) itself, it calls [`set_current`] before, for the clock and the timers they need.
+    fn io_per_request(&self) -> bool {
+        false
     }
     /// Milliseconds since the Unix epoch.
     fn now_ms(&self) -> f64;
