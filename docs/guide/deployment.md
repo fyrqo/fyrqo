@@ -326,7 +326,7 @@ export default defineConfig({ server: { trustProxy: 1 } })
 Each proxy adds the address it was asked from to the end of `X-Forwarded-For`, after what the visitor sent. So the
 server counts from the end. nginx sends nothing by itself and needs these lines:
 
-```nginx
+```text
 location / {
   proxy_pass http://127.0.0.1:3000;
   proxy_set_header Host $host;
