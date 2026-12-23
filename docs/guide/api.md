@@ -2501,6 +2501,7 @@ export const drivers = {
 | `kvs?` | `Record<string, DriverSource<KvStore>>` | Named KV stores, `ctx.kvs.<name>`, next to those of `data.kvs`. |
 | `dbs?` | `Record<string, DriverSource<Database>>` | Named databases, `ctx.dbs.<name>`, next to those of `data.dbs`. |
 | `pubsub?` | `DriverSource<PubSub>` | The broker between the app's server instances (RFC 0016): `app` stores with `sync: true` and realtime rooms reach every instance through it. None by default: each instance keeps its own. |
+| `queue?` | `DriverSource<JobQueue>` | Where the jobs of `src/jobs` wait, in place of `jobs.driver`: a broker's queue, or `databaseQueue(db)` on a database of its own. Its `lock` has to hold for every instance of the app. |
 
 #### `DriverSource`
 

@@ -519,15 +519,22 @@ const only = (data: Data, keys?: readonly string[]): Data =>
   keys ? Object.fromEntries(Object.entries(data).filter(([k]) => keys.includes(k))) : data
 
 /**
- * Whether a browser has to wait for the saved copy of a store. The server then says it is not there yet, so the HTML
+ * On the server: whether the browser has to wait for the saved copy of a store. It is not there yet then, so the HTML
  * holds what the app shows meanwhile, not an empty state. An app's own driver may be asynchronous: only it knows.
+ * `provideStore` gives no `request`: its stores are not saved.
  */
-function readLater<T extends object>({
-  persist,
-  scope,
-}: StoreDefinition<T, boolean>['options']): boolean {
+function readLater<T extends object>(
+  { persist, scope }: StoreDefinition<T, boolean>['options'],
+  request: unknown,
+  browser: boolean,
+): boolean {
   const storage = typeof persist === 'object' ? persist.storage : undefined
-  return scope !== 'app' && (storage === 'indexeddb' || typeof storage === 'object')
+  return (
+    !browser &&
+    request !== undefined &&
+    scope !== 'app' &&
+    (storage === 'indexeddb' || typeof storage === 'object')
+  )
 }
 
 function create<T extends object>(
@@ -650,9 +657,7 @@ function create<T extends object>(
     // The request's session, and other server instances (`sync`): the browser's build has neither.
     if (server && request) reading = fromSession(id, request, fields, arrive)
     if (server && !browser) registry().sync?.(id, def.options, fields, arrive, told)
-    // `provideStore` gives no `request`: its stores are not saved.
-    const later = server && !browser && request !== undefined && readLater(def.options)
-    const hydrated = signal(!reading && !later)
+    const hydrated = signal(server && readLater(def.options, request, browser) ? false : !reading)
     const dirty = computed(() => {
       const base = baseline.value
       return fields.some(([k, f]) => !deep(f.value, base[k]))
@@ -691,7 +696,7 @@ function create<T extends object>(
       $id: id,
       $ready: Promise.resolve(reading).then(() => {
         starting = false
-        if (!later) hydrated.value = true
+        if (!(server && readLater(def.options, request, browser))) hydrated.value = true
       }),
       $hydrated: hydrated,
       $snapshot: () => values(fields),

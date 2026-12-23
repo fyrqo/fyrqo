@@ -103,11 +103,11 @@ Fyrqo ships the queue interface and these drivers; a driver for another product 
 ```ts title="src/hooks.ts"
 import { databaseQueue } from 'fyrqo/jobs'
 import type { Drivers } from 'fyrqo/server'
-import { postgres } from './lib/postgres.ts' // a `Database` of yours
+import { postgres } from '@acme/fyrqo-postgres' // any package with a `Database`, or your own file
 
 export const drivers = {
   // The built-in queue on a database of its own, apart from the app's.
-  queue: ({ env }) => databaseQueue(postgres(String(env.JOBS_DATABASE_URL))),
+  queue: ({ env }) => databaseQueue(postgres({ url: String(env.JOBS_DATABASE_URL) })),
 } satisfies Drivers
 ```
 

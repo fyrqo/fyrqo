@@ -1006,7 +1006,6 @@ export default job({
       method: 'POST',
       body,
       headers: { 'content-type': 'application/json', ...signed },
-      redirect: 'manual', // a redirect is a failure: followed, a 301 would turn into an empty GET
     })
     if (!answer.ok) throw new Error(`receiver ${receiver} answered ${answer.status}`) // so the job runs again
   },
@@ -1014,6 +1013,8 @@ export default job({
 ```
 
 `sign(payload, secret, { id, timestamp })` returns the three headers for `payload`, which must be the exact body you send (a string or bytes). `id` defaults to `msg_` and 128 random bits, and `timestamp` to now. When you retry a delivery, keep its `id` and sign it again: the receiver uses the id to tell a retry from a new message.
+
+`fetch` follows redirects, and behind a 301 or 302 a `POST` becomes a `GET` without the event. So ask receivers for their final address. On the TypeScript runtime, `redirect: 'manual'` in the call makes a redirect a failure.
 
 **Addresses that customers enter** can name a service inside your own network. Fyrqo doesn't refuse private addresses, and [`server.fetch.allow`](/docs/config) only helps with hosts you know ahead. So take only `https:` addresses, and send from a place that can't reach your internal services, or through a proxy that refuses private addresses. The specification has [a section on this](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md#server-side-request-forgery-ssrf).
 
