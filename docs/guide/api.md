@@ -3600,6 +3600,7 @@ Overrides from the command line; they win over the environment and the config fi
 | `resources?` | `Resources` |  |
 | `runtime?` | `string \| undefined` |  |
 | `hosts?` | `string[] \| undefined` | `--allow-host`: names besides `dev.hosts`. |
+| `routes?` | `RouteLists \| undefined` | `fyrqo build --include / --exclude`: besides `backend.routes`. |
 
 #### `CssOptions`
 

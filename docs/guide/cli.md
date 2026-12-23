@@ -59,8 +59,8 @@ loading project configuration. Arguments after `--` do not request help.
 | Option | What it does |
 | --- | --- |
 | `--runtime <ts\|rust>` | Build for this runtime (env `FYRQO_RUNTIME`; default `backend.runtime`) |
-| `--include <paths>` | Serve only the routes under these comma-separated paths (env `FYRQO_ROUTES_INCLUDE`) |
-| `--exclude <paths>` | Leave out the routes under these paths (env `FYRQO_ROUTES_EXCLUDE`) |
+| `--include <paths>` | Serve only the routes under these comma-separated paths. `fyrqo build` leaves the others out of the build; `dev`, `preview`, `start`, `routes` and the built server [narrow what is served](/docs/api-mode#narrow-a-deployment) (env `FYRQO_ROUTES_INCLUDE`) |
+| `--exclude <paths>` | Leave out the routes under these paths, in the same places (env `FYRQO_ROUTES_EXCLUDE`) |
 | `--service <name>`, `--all` | Select named apps for `dev`, `build` and `preview`. Use `--service` for a single app in translation commands |
 | `--parallel[=N]` | Run selected apps concurrently, or all apps when no names are given. Defaults to two at a time when present |
 | `--host <address>` | Bind dev or preview to an interface. Defaults to `127.0.0.1`. Use a LAN IP only on a network you trust. |
@@ -73,6 +73,10 @@ loading project configuration. Arguments after `--` do not request help.
 | `--sbom` | `build`: also write the app's SBOM, CycloneDX JSON, to `dist/sbom.cdx.json` (config `sbom`). See [Supply chain](/docs/security#supply-chain) |
 | `-v`, `--version` | Prints the version |
 | `-h`, `--help` | Prints usage |
+
+A command stops at an option it does not read, such as a misspelt `--exlude`, and at one without a value, such as
+`--exclude "$NOT_SET"`. The built server does the same. Options of your own go after `--`:
+`bun dist/index.js --port 8080 -- --my-option`.
 
 ## Resource controls
 

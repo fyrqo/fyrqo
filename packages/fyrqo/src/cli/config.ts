@@ -41,6 +41,7 @@ import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
 import { type DataConfig, resolveData } from './native-data.ts'
 import type { OgOptions } from './og.ts'
+import { withBuildLists } from './options.ts'
 import { CONFIG_FILE, checkOutDir, otherConfigs } from './out-dir.ts'
 import { checkPlugins } from './plugins.ts'
 import { type PublicAssets, type PublicAssetsConfig, publicAssets } from './public-assets.ts'
@@ -970,6 +971,8 @@ export interface ConfigOverrides {
   runtime?: string | undefined
   /** `--allow-host`: names besides `dev.hosts`. */
   hosts?: string[] | undefined
+  /** `fyrqo build --include / --exclude`: besides `backend.routes`. */
+  routes?: RouteLists | undefined
 }
 
 /**
@@ -1646,7 +1649,7 @@ async function resolveConfig(
 ): Promise<ResolvedConfig> {
   const { config, plugins, oldKeys, idempotency } = resolvePlugins(input, root)
   const { runtime } = resolveBackend(config.backend, overrides)
-  const routes = routeLists(config.backend?.routes)
+  const routes = routeLists(withBuildLists(config.backend?.routes, overrides.routes))
   const workspace = Object.keys(input.services ?? {}).length > 0
   if (!workspace) checkAdapter(config.adapter, runtime)
   if (!workspace && runtime === 'rust' && config.portable === false)
