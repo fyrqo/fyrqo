@@ -114,6 +114,10 @@ export const flags = defineStore('flags', () => ({}), { scope: 'app', sync: true
     expect(await own("export { drivers } from './own.ts'")).toEqual([])
     expect(await own('export const drivers = { db: store }')).toEqual(['idempotency'])
     expect(await own('export const handle = store')).toEqual(['idempotency'])
+    const jobs = (drivers: string) =>
+      state({}, { 'jobs/mail.ts': 'export default {}', 'hooks.ts': drivers })
+    expect(await jobs('export const drivers = { db: store }')).toEqual(['jobs'])
+    expect(await jobs('export const drivers = { queue: store }')).toEqual([])
   })
 })
 

@@ -28,12 +28,14 @@ export function serverlessNote(config: ResolvedConfig): string | undefined {
 export function serverlessJobsNotes(
   config: Pick<ResolvedConfig, 'adapter' | 'app'>,
   jobs: number,
+  /** The app has a queue of its own (`drivers.queue`). */
+  own = false,
 ): string[] {
   const host = serverlessHost(config)
   if (!host || jobs === 0) return []
   const driver = config.app.jobs?.driver ?? JOBS_DRIVER
   const notes: string[] = []
-  if (driver === 'memory')
+  if (driver === 'memory' && !own)
     notes.push(
       `[fyrqo] jobs: the memory driver on ${host} keeps a queued job in one instance's memory: a retry or a delayed job is lost when the instance stops${host === 'cloudflare' ? '' : ', and a scheduled run whose call comes late is left out'}. jobs.driver 'database' keeps them${host === 'cloudflare' ? ", and 'cloudflare-queues' uses the Worker's queue" : ''}.`,
     )

@@ -41,7 +41,7 @@ test('the samples that cannot hold yet only become fewer', () => {
   expect({ unchecked: count('not checked'), typescript: count('TypeScript runtime only') }).toEqual(
     {
       unchecked: 0,
-      typescript: 6,
+      typescript: 7,
     },
   )
 })

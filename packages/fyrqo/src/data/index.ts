@@ -16,6 +16,7 @@ export {
   checksOnAccess,
   createData,
   createPubSub,
+  createQueue,
   type Data,
   type DriverInput,
   type DriverSource,

@@ -93,9 +93,23 @@ export default defineConfig({
 | `memory` (default) | In the process. Fine for development and tests; a queued job is lost on restart, and with several instances each runs its own |
 | `database` | A table in [`ctx.db`](/docs/storage) (`fyrqo_jobs`, created on first use): every instance shares it, and each job is taken by one. Any `Database` works: SQLite, D1, or your own driver ([Your own driver](/docs/storage#your-own-driver)) |
 | `cloudflare-queues` | The Worker's own queue ([Cloudflare](#cloudflare-workers)) |
-| a `JobQueue` object | Your own queue: any object with the methods of the `JobQueue` interface (`push`, `claim`, `complete`, `fail`, `release`, `failed`, `retry`, `lock`). `memoryQueue()` and `databaseQueue(db)` are the built-in ones |
+| your own | `drivers.queue` in `src/hooks.ts`, see below |
 
 Fyrqo ships the queue interface and these drivers; a driver for another product (a broker, a hosted queue) is the app's or that product's code.
+
+**Your own queue** is any object with the methods of the `JobQueue` interface: `push`, `claim`, `complete`, `fail`, `release`, `failed`, `retry` and `lock`. Export it with your [other drivers](/docs/storage#your-own-driver), as the object or as a function of the environment that makes it. It takes the place of `jobs.driver`, on the TypeScript runtime:
+
+<!-- TypeScript runtime only: a driver of the Rust server is written in Rust -->
+```ts title="src/hooks.ts"
+import { databaseQueue } from 'fyrqo/jobs'
+import type { Drivers } from 'fyrqo/server'
+import { postgres } from './lib/postgres.ts' // a `Database` of yours
+
+export const drivers = {
+  // The built-in queue on a database of its own, apart from the app's.
+  queue: ({ env }) => databaseQueue(postgres(String(env.JOBS_DATABASE_URL))),
+} satisfies Drivers
+```
 
 ## Schedules
 

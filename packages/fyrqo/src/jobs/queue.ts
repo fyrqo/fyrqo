@@ -40,8 +40,28 @@ export function markLocal(queue: JobQueue): void {
   local.add(queue)
 }
 
+/** The queues made on first use, and what makes each. */
+const later = new WeakMap<JobQueue, () => JobQueue>()
+
 /** Whether all instances of the app see the locks of `queue`. A queue of the app's own has to see to that (`lock`). */
-export const isShared = (queue: JobQueue): boolean => !local.has(queue)
+export const isShared = (queue: JobQueue): boolean => !local.has(later.get(queue)?.() ?? queue)
+
+/** A queue looked up on each call: the app's own may need the host's bindings, which come with the first request. */
+export function deferredQueue(get: () => JobQueue): JobQueue {
+  const queue: JobQueue = {
+    push: async (job) => get().push(job),
+    claim: async (name, limit, now, until) => get().claim(name, limit, now, until),
+    complete: async (id) => get().complete(id),
+    fail: async (job, error, runAt, now) => get().fail(job, error, runAt, now),
+    release: async (jobs) => get().release(jobs),
+    failed: async (limit) => get().failed(limit),
+    retry: async (id, now) => get().retry(id, now),
+    lock: async (key, now, until) => get().lock(key, now, until),
+    unlock: async (key, until) => get().unlock?.(key, until),
+  }
+  later.set(queue, get)
+  return queue
+}
 
 /** Encode both names unambiguously, using the same representation on both runtimes. */
 export const scopedKey = (name: string, key: string): string => `${JSON.stringify(name)}:${key}`

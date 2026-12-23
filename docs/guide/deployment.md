@@ -257,7 +257,7 @@ next request can reach another one:
 | Rate limit counts | a client gets the limit once per worker | the same `data.kv` |
 | Sessions with `store: 'kv'` | the visitor is signed out at another worker | the same `data.kv` (cookie sessions need nothing) |
 | `ctx.kv`'s memory driver | each worker has its own values | the same `data.kv` |
-| The response cache (`revalidate`) | each worker renders its own copy | a `cache({ store })` |
+| The response cache (`revalidate`) | each worker renders its own copy | a [store of your own](/docs/rendering#where-the-cache-lives), in a handler you make |
 | Realtime channels and [`app` stores](/docs/state-management#across-server-instances) | a message or a change stays in its worker | `drivers.pubsub` in `src/hooks.ts` |
 | The memory job queue | jobs wait, and schedules run, in every worker | `jobs: { driver: 'database' }` |
 

@@ -8,6 +8,7 @@
 import { processEnv } from '#config'
 import { KV_DRIVER } from '#config/defaults'
 import { hasMethods } from '#config/guards'
+import type { JobQueue } from '#jobs'
 import type { DataOptions, DriverOptions } from '#spec'
 import { type Bindings, cloudflareKv, d1, fsFiles, memoryKv, r2 } from './index.ts'
 import type { PubSub } from './pubsub.ts'
@@ -52,6 +53,11 @@ export interface Drivers {
    * reach every instance through it. None by default: each instance keeps its own.
    */
   pubsub?: DriverSource<PubSub>
+  /**
+   * Where the jobs of `src/jobs` wait, in place of `jobs.driver`: a broker's queue, or `databaseQueue(db)` on a
+   * database of its own. Its `lock` has to hold for every instance of the app.
+   */
+  queue?: DriverSource<JobQueue>
 }
 
 /** An app's stores: `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.kvs` and `ctx.dbs`. A driver function runs on first use. */
@@ -80,6 +86,7 @@ const METHODS = {
   db: ['query', 'run'],
   files: ['get', 'put', 'delete', 'list'],
   pubsub: ['publish', 'subscribe'],
+  queue: ['push', 'claim', 'complete', 'fail', 'release', 'failed', 'retry', 'lock'],
 } as const
 
 const KINDS: Record<keyof typeof METHODS, string> = {
@@ -87,12 +94,14 @@ const KINDS: Record<keyof typeof METHODS, string> = {
   db: 'Database',
   files: 'FileStore',
   pubsub: 'PubSub',
+  queue: 'JobQueue',
 }
 
 const isKv = (v: unknown): v is KvStore => hasMethods(v, ...METHODS.kv)
 const isDb = (v: unknown): v is Database => hasMethods(v, ...METHODS.db)
 const isFiles = (v: unknown): v is FileStore => hasMethods(v, ...METHODS.files)
 const isPubSub = (v: unknown): v is PubSub => hasMethods(v, ...METHODS.pubsub)
+const isQueue = (v: unknown): v is JobQueue => hasMethods(v, ...METHODS.queue)
 
 const isFactory = <T>(s: DriverSource<T>): s is (input: DriverInput) => T => typeof s === 'function'
 
@@ -267,6 +276,17 @@ export function createPubSub(
   if (source === undefined) return () => undefined
   const env = (): Record<string, unknown> => ({ ...processEnv(), ...bindings() })
   return lazy('drivers.pubsub', source, () => missing('drivers.pubsub'), isPubSub, 'pubsub', env)
+}
+
+/** The app's own job queue (`drivers.queue`), made on first use; `undefined` when `jobs.driver` names the queue. */
+export function createQueue(
+  drivers: Drivers = {},
+  bindings: Bindings = () => undefined,
+): (() => JobQueue) | undefined {
+  const source = drivers.queue
+  if (source === undefined) return undefined
+  const env = (): Record<string, unknown> => ({ ...processEnv(), ...bindings() })
+  return lazy('drivers.queue', source, () => missing('drivers.queue'), isQueue, 'queue', env)
 }
 
 /** A database whose driver is looked up on each call: for code made before the first request (job queues). */

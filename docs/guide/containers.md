@@ -322,6 +322,19 @@ spec:
     - { name: http, port: 80, targetPort: http }
 ```
 
+### While a release rolls out
+
+During a rolling update both releases answer. A page of one names style sheets and scripts that the pods of the other
+don't have. A visitor whose requests reach both gets a page without its styles, or with buttons that do nothing, until
+the next load. There are two ways around it:
+
+- **Keep a visitor on one pod:** `sessionAffinity: ClientIP` in the `spec` of the Service. An ingress that sends its
+  requests to the pods by itself needs its own setting for that, usually a cookie.
+- **Serve `/_fyrqo/` from a storage that keeps the files of the last releases,** such as a bucket behind your CDN. Every
+  name has a hash of the content, so the files of two releases can lie side by side.
+
+A file that a pod doesn't have is a 404 with `Cache-Control: no-store`, so no cache in front of the app keeps it.
+
 ### Resources
 
 The requests above are examples, not measurements. Measure your app instead: turn on
@@ -366,21 +379,19 @@ work on any replica, as long as every replica has the same `SESSION_SECRET`. The
 | State | With several replicas | To share it |
 | --- | --- | --- |
 | response cache (`revalidate`) | each replica renders and caches its own copy; `revalidatePath` clears the copy of the replica that ran it | a [store of your own](/docs/rendering#where-the-cache-lives) |
-| `ctx.kv` (`memory`) | each replica has its own values | no network driver yet (below) |
-| rate limits | each replica counts on its own, so a client gets up to `limit` requests on each replica | through `ctx.kv`, as above |
-| idempotency keys | a retry that lands on another replica runs again | through `ctx.kv`, as above |
-| sessions with `store: 'kv'` | a session exists on one replica only | use the default cookie sessions, or share `ctx.kv` |
-| webhook deliveries seen by `verifyWebhook()` | a copy that lands on another replica passes | `store: ctx.kv`, shared as above |
+| `ctx.kv` (`memory`) | each replica has its own values | `drivers.kv` in `src/hooks.ts`: [a driver of your own](/docs/storage#your-own-driver) for a store every replica reaches |
+| rate limits | each replica counts on its own, so a client gets up to `limit` requests on each replica | the same `drivers.kv` |
+| idempotency keys | a retry that lands on another replica runs again | the same `drivers.kv` |
+| sessions with `store: 'kv'` | a session exists on one replica only | the same `drivers.kv`, or the default cookie sessions, which need nothing |
+| webhook deliveries seen by `verifyWebhook()` | a copy that lands on another replica passes | the same `drivers.kv`, and `store: ctx.kv` in the call |
 | realtime channels | a message reaches the clients of its own replica only | `drivers.pubsub`, a broker every replica shares ([across instances](/docs/realtime#across-instances)) |
 | `app` stores | each replica has its own copy | `sync: true` and `drivers.pubsub` ([across server instances](/docs/state-management#across-server-instances)) |
-| jobs (`memory` driver) | each replica runs its own queue and its own schedules, so a schedule runs once per replica | `jobs.driver: 'database'` on a database every replica shares |
+| jobs (`memory` driver) | each replica runs its own queue and its own schedules, so a schedule runs once per replica | `jobs.driver: 'database'` on a database every replica shares (`drivers.db`), or [a queue of your own](/docs/jobs#drivers) |
 
 `sqlite` is shared by the processes of one pod (a file), not by pods. Kubernetes volumes that several pods write to
-at once are not a place for SQLite. Drivers for a network store (Postgres, Redis, …) are the app's own, through the
-driver interfaces of [RFC 0023](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0023-data-drivers-and-jobs.md),
-which `ctx.kv` and `ctx.db` don't take yet. Channels and `app` stores reach every replica through a pub/sub
-broker the app brings (`drivers.pubsub`); keep anything else that needs shared state on one replica, or in your own
-code.
+at once are not a place for SQLite. Fyrqo has the interfaces for a network store (Postgres, Redis, …), and no driver
+for one: write it over the client you use, or take a package's. `drivers` works on the TypeScript servers. The Rust
+server takes [a driver written in Rust](/docs/storage#on-the-rust-runtime).
 
 Splitting HTTP from jobs works on Kubernetes as two Deployments of the same image: one with `--jobs off`
 (`FYRQO_JOBS=off`) for HTTP, and one with `--jobs only` for the jobs. See

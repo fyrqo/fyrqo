@@ -4,7 +4,7 @@
  */
 import { readEnv } from '#config'
 import type { Data } from '#data'
-import type { Job, Jobs, JobsConfig, JobsHost, jobsHost } from '#jobs'
+import type { Job, JobQueue, Jobs, JobsConfig, JobsHost, jobsHost } from '#jobs'
 import type { Hooks } from './app-types.ts'
 import { inBackground } from './background.ts'
 import { waitUntil } from './cache.ts'
@@ -29,6 +29,8 @@ export function appJobs(o: {
   data: Data
   /** `data.db` or `drivers.db` is set. */
   hasDb: boolean
+  /** `drivers.queue`, if the app has one. */
+  queue: (() => JobQueue) | undefined
   bindings: () => Record<string, unknown> | undefined
   bind: (platform: unknown) => void
   hooks: Hooks | undefined
@@ -44,6 +46,7 @@ export function appJobs(o: {
     waitUntil,
     unvisited: sharedPlatform,
     hasDb: o.hasDb,
+    own: o.queue,
     report: (error, ctx) =>
       inBackground(
         ctx.platform,

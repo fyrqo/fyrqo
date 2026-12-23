@@ -4,8 +4,7 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { JOBS_DRIVER, JOBS_FAILED_LIST } from '#config/defaults'
-import { isRecord } from '#config/guards'
+import { JOBS_FAILED_LIST } from '#config/defaults'
 import type { JobsHost } from '#jobs'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { runCloudflareModules } from './host-modules.ts'
@@ -79,7 +78,7 @@ export async function jobsCommand(config: ResolvedConfig, args: string[]): Promi
   const entry = join(config.outDir, 'server', 'entry.js')
   if (!existsSync(entry)) throw new Error('No build found. Run `fyrqo build` first.')
   runCloudflareModules(config)
-  const mod: { handler?: { jobs?: JobsHost }; options?: { jobs?: unknown } } = await import(entry)
+  const mod: { handler?: { jobs?: JobsHost } } = await import(entry)
   const host = mod.handler?.jobs
   const {
     words: [sub = 'list', ...rest],
@@ -90,9 +89,7 @@ export async function jobsCommand(config: ResolvedConfig, args: string[]): Promi
     return
   }
   if (!host) throw new Error('This app has no jobs (src/jobs/<name>.ts).')
-  const options = isRecord(mod.options?.jobs) ? mod.options.jobs : {}
-  const driver = typeof options.driver === 'string' ? options.driver : JOBS_DRIVER
-  const cannot = unreachable(driver)
+  const cannot = unreachable(host.driver)
   if (cannot && sub !== 'help') throw new Error(`fyrqo jobs ${sub}: ${cannot}`)
   const jobs = host.client({ env: {} })
   if (sub === 'failed') {

@@ -144,7 +144,7 @@ import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
 import { validatorCode } from './validator-code.ts'
 import { warnOnce } from './warn-once.ts'
-import { perProcessState, workersKvNote } from './worker-state.ts'
+import { ownDrivers, perProcessState, workersKvNote } from './worker-state.ts'
 import { serverlessJobsNotes, serverlessNote } from './workers.ts'
 
 /**
@@ -1475,7 +1475,9 @@ function writeHost(
   )
   const serverless = serverlessNote(config)
   if (serverless) console.warn(`  ${serverless}`)
-  for (const note of serverlessJobsNotes(config, jobFiles(config).length)) console.warn(`  ${note}`)
+  const ownQueue = ownDrivers(config.hooksFile)('queue')
+  for (const note of serverlessJobsNotes(config, jobFiles(config).length, ownQueue))
+    console.warn(`  ${note}`)
   const serveOptions = {
     ...config.server,
     static: {

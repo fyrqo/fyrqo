@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test'
-import { jobsHost } from '#jobs'
+import { expect, spyOn, test } from 'bun:test'
+import { type JobQueue, jobsHost, memoryQueue } from '#jobs'
 import { json } from '#server'
 import { job } from '../../src/jobs/job.ts'
 import { createHandler } from '../../src/server/handler.ts'
@@ -84,6 +84,54 @@ test('ctx.jobs.send queues a job that runs after the response; a failed run reac
     status: 500,
     job: { name: 'flaky', attempt: 1, attempts: 1 },
   })
+})
+
+test("`drivers.queue`: the app's own queue holds its jobs, made once the host's bindings are known", async () => {
+  const pushed: string[] = []
+  const made: unknown[] = []
+  const app = (queue: (input: { env: Record<string, unknown> }) => JobQueue, driver?: 'database') =>
+    createHandler({
+      manifest,
+      routes: [
+        {
+          id: '/api',
+          pattern: '/api',
+          layouts: [],
+          endpoint: { POST: async (ctx) => json({ id: await ctx.jobs.send('email') }) },
+        },
+      ],
+      hooks: { drivers: { queue } },
+      jobs: { modules: { email: job({ run() {} }) }, host: jobsHost },
+      ...(driver ? { options: { jobs: { driver } } } : {}),
+    })
+  const own = ({ env }: { env: Record<string, unknown> }): JobQueue => {
+    made.push(env.BROKER)
+    const queue = memoryQueue()
+    return {
+      ...queue,
+      push: (job) => {
+        pushed.push(job.name)
+        return queue.push(job)
+      },
+    }
+  }
+  const said = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const handler = app(own)
+    expect([handler.jobs?.driver, made, said.mock.calls]).toEqual(['custom', [], []])
+    const p = platform({ BROKER: 'nats://one' })
+    for (let n = 0; n < 2; n++)
+      await handler(new Request('http://localhost/api', { method: 'POST' }), p)
+    await p.settled()
+    expect([made, pushed]).toEqual([['nats://one'], ['email', 'email']])
+    // The option that names a queue too is replaced, and said so.
+    app(own, 'database')
+    expect(said.mock.calls).toEqual([
+      ['[fyrqo] `jobs.driver` in fyrqo.config.ts is replaced by `drivers.queue` in src/hooks.ts'],
+    ])
+  } finally {
+    said.mockRestore()
+  }
 })
 
 test('an app without jobs: ctx.jobs.send rejects and says why', async () => {

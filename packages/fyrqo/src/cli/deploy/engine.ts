@@ -4,6 +4,7 @@ import * as d from '#config/all-defaults'
 import type { ResolvedConfig } from '../config.ts'
 import { jobFiles } from '../jobs-build.ts'
 import type { Deployment, Resources } from '../resource-options.ts'
+import { ownDrivers } from '../worker-state.ts'
 import { checkRoute, parseRoute, proxyOptions } from './proxy.ts'
 
 export type Slot = 'blue' | 'green'
@@ -59,7 +60,10 @@ export function planFor(config: ResolvedConfig): Plan {
   const workers = config.resources?.workers ?? config.server.workers
   if (state === 'transfer' && workers !== 1)
     throw new Error(`${service}: transfer requires one state owner, set resources.workers to 1`)
-  if ((config.app.jobs?.driver ?? d.JOBS_DRIVER) === 'memory' && jobFiles(config).length)
+  const inMemory =
+    (config.app.jobs?.driver ?? d.JOBS_DRIVER) === 'memory' &&
+    !ownDrivers(config.hooksFile)('queue')
+  if (inMemory && jobFiles(config).length)
     throw new Error(`${service}: use a durable queue before switching releases`)
   return {
     version: 1,

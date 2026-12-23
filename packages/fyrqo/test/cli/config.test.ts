@@ -190,6 +190,10 @@ describe('loadConfig', () => {
     await expect(
       loadConfig(project(`export default { data: { kv: () => ({}) } }`)),
     ).rejects.toThrow('`data.kv` is a driver object.')
+    const queue = project(`export default { jobs: { driver: { push() {}, claim() {} } } }`)
+    await expect(loadConfig(queue)).rejects.toThrow(
+      '`jobs.driver` is a driver object. The options reach the built server as JSON, where it would lose its methods: export it from src/hooks.ts instead, `export const drivers = { queue: … } satisfies Drivers`',
+    )
     const ok = project(
       `export default { data: { kvs: { cache: { driver: 'sqlite', path: 'cache.db' } }, dbs: { a: { driver: 'sqlite', path: ':memory:' } } } }`,
     )

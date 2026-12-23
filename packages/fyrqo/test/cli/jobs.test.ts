@@ -72,6 +72,10 @@ test('serverless builds say what their host does with jobs', () => {
   expect(vercel[0]).toContain('a scheduled run whose call comes late is left out')
   expect(vercel[1]).toContain('/_fyrqo/jobs/cron')
   expect(vercel[1]).toContain('CRON_SECRET')
+  // With a queue of the app's own, nothing is kept in one instance's memory.
+  expect(serverlessJobsNotes({ adapter: adapter('vercel'), app: app() }, 2, true)).toEqual([
+    String(vercel[1]),
+  ])
   const cf = serverlessJobsNotes({ adapter: adapter('cloudflare'), app: app('database') }, 1)
   expect(cf).toEqual([])
   expect(serverlessJobsNotes({ adapter: adapter('bun'), app: app() }, 3)).toEqual([])

@@ -1394,10 +1394,10 @@ function sessionStoreObject(app: unknown, file: string): void {
 }
 
 /**
- * A driver object in `data` is refused with where it goes: the options reach the built server as JSON, where it
- * would lose its methods. `drivers` in src/hooks.ts is bundled into every server instead.
+ * A driver object in `data` or `jobs.driver` is refused with where it goes: the options reach the built server as
+ * JSON, where it would lose its methods. `drivers` in src/hooks.ts is bundled into every server instead.
  */
-function driverObjects(data: unknown, file: string): void {
+function driverObjects({ data, jobs }: FyrqoConfig, file: string): void {
   /** A function, a class instance, or an object with methods: not options. */
   const isDriverObject = (v: unknown): boolean =>
     typeof v === 'function' ||
@@ -1405,6 +1405,12 @@ function driverObjects(data: unknown, file: string): void {
       v !== null &&
       (![Object.prototype, null].includes(Object.getPrototypeOf(v)) ||
         Object.values(v).some((x) => typeof x === 'function')))
+  const refuse = (option: string, drivers: string): never => {
+    throw new Error(
+      `[fyrqo] ${file}: \`${option}\` is a driver object. The options reach the built server as JSON, where it would lose its methods: export it from src/hooks.ts instead, \`export const drivers = { ${drivers} } satisfies Drivers\` (\`import type { Drivers } from 'fyrqo/server'\`).`,
+    )
+  }
+  if (isDriverObject(jobs?.driver)) refuse('jobs.driver', 'queue: …')
   if (typeof data !== 'object' || data === null) return
   const slots: [string, unknown][] = []
   for (const key of ['kv', 'db', 'files']) slots.push([key, Reflect.get(data, key)])
@@ -1416,11 +1422,9 @@ function driverObjects(data: unknown, file: string): void {
   for (const [where, slot] of slots) {
     const driver: unknown =
       typeof slot === 'object' && slot !== null ? Reflect.get(slot, 'driver') : undefined
-    const object = isDriverObject(slot) || isDriverObject(driver)
-    if (object)
-      throw new Error(
-        `[fyrqo] ${file}: \`data.${where}\` is a driver object. The options reach the built server as JSON, where it would lose its methods: export it from src/hooks.ts instead, \`export const drivers = { ${where.includes('.') ? `${where.split('.')[0]}: { ${where.split('.')[1]}: … }` : `${where}: …`} } satisfies Drivers\` (\`import type { Drivers } from 'fyrqo/server'\`).`,
-      )
+    const [group, name] = where.split('.')
+    if (isDriverObject(slot) || isDriverObject(driver))
+      refuse(`data.${where}`, name ? `${group}: { ${name}: … }` : `${group}: …`)
   }
 }
 
@@ -1428,7 +1432,7 @@ function driverObjects(data: unknown, file: string): void {
 function appChecks(config: FyrqoConfig, file: string): void {
   movedCacheOptions(config.app, file)
   sessionStoreObject(config.app, file)
-  driverObjects(config.data, file)
+  driverObjects(config, file)
   cdnPurgeFunction(config.app, file)
 }
 

@@ -10,7 +10,7 @@ import {
 import { wantsNonce } from '#config/headers'
 import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
-import { createData, createPubSub, deferredKv } from '#data'
+import { createData, createPubSub, createQueue, deferredKv } from '#data'
 import {
   type After,
   type Cookies,
@@ -189,6 +189,7 @@ export function createAppHandler(app: App): Handler {
     options: app.options?.jobs,
     data,
     hasDb: app.options?.data?.db !== undefined || app.hooks?.drivers?.db !== undefined,
+    queue: createQueue(app.hooks?.drivers, () => bindings),
     bindings: () => bindings,
     bind: (platform) => {
       bindings = platformEnv(platform) ?? bindings

@@ -28,7 +28,7 @@ export async function GET(ctx: RequestContext) {
 | Driver | `kv` | `db` | Where |
 | --- | --- | --- | --- |
 | `memory` *(default)* | yes | — | anywhere, per process |
-| `sqlite` | yes | yes | Bun, Node 22.5+, Deno 2.2+, the Rust server (`path`, or `:memory:`) |
+| `sqlite` | yes | yes | Bun, Node 22.5+, Deno 2.2+, the Rust server (`path`, or `:memory:`; a missing folder is made) |
 | `cloudflare-kv` | yes | — | Cloudflare, both runtimes (`binding`) |
 | `d1` | — | yes | Cloudflare, both runtimes (`binding`) |
 
@@ -123,6 +123,8 @@ await ctx.kvs.cache.set(`page:${slug}`, html, { ttl: 300 })
 `KvStore`, `Database` and `FileStore` (from `fyrqo/server`) are the interfaces every store implements, built-in or
 not. A driver of your own (a package's, or your code over any client) is exported as `drivers` from
 `src/hooks.ts`; each one takes the place of the `data` option of the same name, and `kvs` and `dbs` add named ones.
+Two more go there: `pubsub`, the broker between [server instances](/docs/realtime#across-instances), and `queue`, where
+[jobs](/docs/jobs#drivers) wait.
 It runs on the TypeScript runtime. [The Rust one](#on-the-rust-runtime) takes a driver written in Rust:
 
 <!-- TypeScript runtime only: a driver of the Rust server is written in Rust -->

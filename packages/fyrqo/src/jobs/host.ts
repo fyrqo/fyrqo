@@ -11,7 +11,7 @@ import { cloudflareQueue, consume, type QueueBatch } from './cloudflare.ts'
 import { nextRun } from './cron.ts'
 import { databaseQueue } from './database.ts'
 import type { Jobs } from './job.ts'
-import { isShared, memoryQueue } from './queue.ts'
+import { deferredQueue, isShared, type JobQueue, memoryQueue } from './queue.ts'
 import { drain, type Runner, schedules, startRunner, tick } from './runner.ts'
 import { createJobs, type JobsRuntime, type JobsRuntimeOptions } from './runtime.ts'
 
@@ -26,6 +26,8 @@ export interface JobsHostOptions extends Omit<JobsRuntimeOptions, 'queue'> {
   unvisited(platform: unknown): unknown
   /** `data.db` is set: the `cloudflare-queues` driver keeps its dead letters there. */
   hasDb: boolean
+  /** The app's own queue (`drivers.queue` in `src/hooks.ts`), in place of the one `jobs.driver` names. */
+  own?: (() => JobQueue) | undefined
 }
 
 /** A job, as `fyrqo jobs` lists it. */
@@ -68,7 +70,12 @@ export interface JobsHost {
 
 /** The jobs of an app, as its handler and hosts use them. */
 export function jobsHost(o: JobsHostOptions): JobsHost {
-  const driver = o.options?.driver
+  const options = o.own ? { ...o.options, driver: deferredQueue(o.own) } : o.options
+  if (o.own && o.options?.driver !== undefined)
+    (o.warn ?? console.warn)(
+      '[fyrqo] `jobs.driver` in fyrqo.config.ts is replaced by `drivers.queue` in src/hooks.ts',
+    )
+  const driver = options?.driver
   const cf =
     driver === 'cloudflare-queues'
       ? cloudflareQueue({
@@ -78,7 +85,7 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
           kv: deferredKv(() => o.data.kv),
         })
       : undefined
-  const runtime = createJobs({ ...o, ...(cf ? { queue: cf } : {}) })
+  const runtime = createJobs({ ...o, options, ...(cf ? { queue: cf } : {}) })
   // Where no runner lives (serverless hosts), a send runs what is due in the background of its request; a server's
   // runner takes this over when it starts. Cloudflare's consumer runs the queue's jobs itself.
   const background = (platform: unknown): void => {

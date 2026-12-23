@@ -83,7 +83,7 @@ function read(file: string, text: string, kept: Kept): void {
  * Which drivers the app brings itself (`drivers` in src/hooks.ts), shared or not as the app says. A list that can't be
  * read there, such as one made by a call, may have any of them.
  */
-function ownDrivers(hooksFile: string): (name: string) => boolean {
+export function ownDrivers(hooksFile: string): (name: string) => boolean {
   const hooks = ['.ts', '.js'].map((ext) => hooksFile + ext).find((f) => existsSync(f))
   if (!hooks) return () => false
   const { program, module } = parseSync(hooks, readFileSync(hooks, 'utf8'))
@@ -174,7 +174,7 @@ export function perProcessState(config: ResolvedConfig, channels: number, jobs =
   // `undefined`: the app's own store, shared or not as it says.
   const cache =
     store === undefined ? CACHE_STORE_DRIVER : 'driver' in store ? store.driver : undefined
-  const queue = app.jobs?.driver ?? JOBS_DRIVER
+  const queue = own('queue') ? undefined : (app.jobs?.driver ?? JOBS_DRIVER)
   const transports = app.realtime?.transports ?? REALTIME_TRANSPORTS
   const state: Record<string, boolean> = {
     cache: cache === 'memory' && (ruled(config, 'revalidate') || names('revalidate')),
