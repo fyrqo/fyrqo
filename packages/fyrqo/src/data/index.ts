@@ -6,6 +6,11 @@
  * `kvCache` keeps the response cache in Workers KV.
  */
 
+import {
+  IDEMPOTENCY_KV_PREFIX,
+  IDEMPOTENCY_MAX_BYTES,
+  IDEMPOTENCY_MAX_ENTRIES,
+} from '#config/defaults'
 import type { DataOptions, DriverOptions } from '#spec'
 import { tooSoon } from './pace.ts'
 import { bind } from './sqlite.ts'
@@ -236,23 +241,34 @@ export function kvCache<T = CachedPage>(
 
 /** KV in memory, per process. */
 export function memoryKv(): KvStore {
-  const kept = new Expiring<string>()
+  const values = new Expiring<string>()
+  // Clients choose these keys, so any number of them can come.
+  const answers = new Expiring<string>({
+    entries: IDEMPOTENCY_MAX_ENTRIES,
+    bytes: IDEMPOTENCY_MAX_BYTES,
+    bytesOf: (text) => text.length,
+    full: () =>
+      console.warn(
+        '[fyrqo] ctx.kv in memory has no room for more Idempotency-Keys, so the oldest are dropped before their `ttl` and a repeat of one runs again. Keep them in a stored driver (`data.kv`), and limit such routes with `rateLimit`.',
+      ),
+  })
+  const of = (key: string) => (key.startsWith(IDEMPOTENCY_KV_PREFIX) ? answers : values)
   return {
     async get(key) {
-      const text = kept.get(key)
+      const text = of(key).get(key)
       return text === undefined ? null : JSON.parse(text)
     },
     async set(key, value, options) {
-      kept.set(key, encode(value), options?.ttl)
+      of(key).set(key, encode(value), options?.ttl)
     },
     async increment(key, { ttl }) {
-      const count = Number(kept.get(key) ?? 0) + 1
+      const count = Number(of(key).get(key) ?? 0) + 1
       if (!Number.isSafeInteger(count)) throw new TypeError('Expected an integer counter')
-      kept.set(key, String(count), ttl)
+      of(key).set(key, String(count), ttl)
       return count
     },
     async delete(key) {
-      kept.delete(key)
+      of(key).delete(key)
     },
   }
 }

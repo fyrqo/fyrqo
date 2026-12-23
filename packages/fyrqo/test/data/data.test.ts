@@ -1,7 +1,12 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import {
+  IDEMPOTENCY_KV_PREFIX,
+  IDEMPOTENCY_MAX_BYTES,
+  IDEMPOTENCY_MAX_ENTRIES,
+} from '../../src/config/defaults.ts'
 import { createData, fsFiles, kvCache, memoryKv, sqlite, sqliteKv } from '../../src/data/index.ts'
 import { fakeKv, fakeR2 } from './fakes.ts'
 
@@ -26,6 +31,47 @@ for (const [name, make] of [
     expect(kv.set('f', () => 1)).rejects.toThrow('not JSON-serializable')
   })
 }
+
+test('memory keeps the newest answers to idempotency keys, and all that is not one', async () => {
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const kv = memoryKv()
+    const id = (n: number) => `${IDEMPOTENCY_KV_PREFIX}:${n}`
+    await kv.set('own', 'value')
+    await kv.set(id(0), 'first')
+    await kv.set(id(1), 'second')
+    // Written again, it is not the oldest any more.
+    await kv.set(id(0), 'again')
+    for (let n = 2; n < IDEMPOTENCY_MAX_ENTRIES; n++) await kv.set(id(n), n, { ttl: 60 })
+    expect([await kv.get(id(1)), warn.mock.calls.length]).toEqual(['second', 0])
+    await kv.set(id(-1), 'one more')
+    expect(await Promise.all([1, 0, 2, -1].map((n) => kv.get(id(n))))).toEqual([
+      null,
+      'again',
+      2,
+      'one more',
+    ])
+    // Large ones: a third of the bytes each.
+    const large = 'x'.repeat(IDEMPOTENCY_MAX_BYTES / 3 - 100)
+    for (const n of [-2, -3, -4, -5]) await kv.set(id(n), large)
+    const left = async (keys: number[]) =>
+      (await Promise.all(keys.map((n) => kv.get(id(n))))).map((value) => value !== null)
+    expect(await left([-1, -2, -3, -4, -5])).toEqual([false, false, true, true, true])
+    // One that never fits is not kept, and takes no other's place.
+    await kv.set(id(-5), 'x'.repeat(IDEMPOTENCY_MAX_BYTES))
+    expect(await left([-3, -4, -5])).toEqual([true, true, false])
+    // What is deleted makes room.
+    await kv.delete(id(-4))
+    await kv.set(id(-6), large)
+    expect(await left([-3, -4, -6])).toEqual([true, false, true])
+    expect(await kv.get('own')).toBe('value')
+    expect(warn.mock.calls).toEqual([
+      [expect.stringContaining('no room for more Idempotency-Keys')],
+    ])
+  } finally {
+    warn.mockRestore()
+  }
+})
 
 test('reading an expired sqlite key never erases a refresh written meanwhile', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-kv-'))

@@ -397,6 +397,14 @@ export const IDEMPOTENCY_TTL = 86_400
 export const IDEMPOTENCY_PENDING_TTL = 300
 /** Seconds (`Retry-After`) after which to repeat a request whose `Idempotency-Key` is in use by one that still runs. */
 export const IDEMPOTENCY_RETRY_AFTER = 1
+/** What each `ctx.kv` key of an `Idempotency-Key` begins with. */
+export const IDEMPOTENCY_KV_PREFIX = 'fyrqo:idem'
+/**
+ * What `ctx.kv` in memory keeps for `Idempotency-Key`s at most, per process: entries, two for each request, and the
+ * bytes of their keys and values. Past either, the oldest are dropped first.
+ */
+export const IDEMPOTENCY_MAX_ENTRIES = 50_000
+export const IDEMPOTENCY_MAX_BYTES = 32_000_000
 /** Seconds a `webhook-timestamp` may be from now, either way (`verifyWebhook(…, { tolerance })`): Standard Webhooks' 5 min. */
 export const WEBHOOK_TOLERANCE = 300
 /**

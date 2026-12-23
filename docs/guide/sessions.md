@@ -440,7 +440,7 @@ A client sends an `Idempotency-Key` header (a fresh random value per operation).
 
 - **A repeat** with the same key and the same request gets the first answer again, without running the handler.
   Replayed responses carry `Idempotency-Replayed: true` and omit `Set-Cookie`.
-  A thrown 4xx is raised again through error handling. A returned redirect keeps its status and location.
+  A redirect keeps its status and location, also a thrown one.
 - **While the first still runs,** a repeat gets a `409` with `Retry-After: 1`. The first runs to its end when its visitor has left, so a
   repeat after that gets its answer. If the server or the host ends the first on its way, nobody knows how much it
   did: repeats get the `409` for five minutes, and then the next one runs.
@@ -452,7 +452,8 @@ A client sends an `Idempotency-Key` header (a fresh random value per operation).
   boundary of a `multipart/form-data` body does not count: a client makes a new one each time it sends the same form.
 - **An event stream** is delivered immediately. A repeat gets a `409` until the key expires.
 - **A malformed key** gets a `400`.
-- **A first answer that is a server error (5xx)** isn't kept, so the client can retry with the same key.
+- **A first answer that refuses the request or fails (4xx, 5xx)** isn't kept, so the client can try again with the
+  same key, also with a corrected request. Refuse before you write: what a handler did before a `409` is done again.
 - **Without the header,** or for `GET` and `HEAD`, the request runs as usual.
 
 **With several processes, share `ctx.kv`.** The keys are kept there, in memory by default. A built TypeScript server
@@ -462,6 +463,11 @@ again. On one machine a file is enough:
 ```ts title="fyrqo.config.ts"
 export default defineConfig({ data: { kv: { driver: 'sqlite', path: 'state.db' } } })
 ```
+
+**Keys take room.** Clients choose them, and each answer stays for its whole `ttl`: about 1 KB in memory for a small one.
+The memory driver keeps the newest: at most 32 MB, and those of about 25,000 requests, in each process. Then it drops the
+oldest, says so once in the log, and a repeat of one that is gone runs again. For a route that everybody can call, use a
+stored driver, and add a [rate limit](#rate-limits) so that one client cannot fill it.
 
 Keys are kept in `ctx.kv` per route and session, falling back to the visitor's address. The fingerprint is a
 digest. Credentials are never added to the storage key. Use a fresh unpredictable key per operation and

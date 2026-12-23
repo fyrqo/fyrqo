@@ -158,6 +158,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   IDEMPOTENCY_RETRY_AFTER: fixed(
     '`Retry-After` in seconds while the first request with the key runs',
   ),
+  IDEMPOTENCY_KV_PREFIX: fixed(
+    'A key in `ctx.kv` that servers of both runtimes share. Give the app a `ctx.kv` of its own to keep it apart.',
+  ),
+  IDEMPOTENCY_MAX_ENTRIES: fixed(
+    'Guards the memory of a server whose `ctx.kv` is in memory. A stored driver (`data.kv`) has no such limit.',
+  ),
+  IDEMPOTENCY_MAX_BYTES: fixed('As `IDEMPOTENCY_MAX_ENTRIES`, for large answers.'),
   IDEMPOTENCY_TTL: option('`export const idempotent = { ttl }` in the route'),
   WEBHOOK_TOLERANCE: option('`verifyWebhook(request, secret, { tolerance })`'),
   WEBHOOK_REPLAY_MAX_ENTRIES: option(

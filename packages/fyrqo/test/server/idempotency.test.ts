@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { memoryKv } from '../../src/data/index.ts'
-import { createHandler } from '../../src/server/handler.ts'
+import { createClient } from '../../src/openapi/client.ts'
+import { contract } from '../../src/openapi/contract.ts'
+import { backoff } from '../../src/openapi/retry.ts'
+import { s } from '../../src/openapi/schema.ts'
+import { createHandler, error } from '../../src/server/handler.ts'
 import { idempotencyKey } from '../../src/server/idempotency.ts'
 
 describe('idempotency keys', () => {
@@ -327,4 +331,85 @@ test('a completed write that redirects is replayed', async () => {
     expect(response.headers.get('location')).toBe('/ok')
   }
   expect(writes).toBe(1)
+})
+
+describe('a request that is refused takes no key', () => {
+  /** An endpoint that gives each of `first` in turn, and takes the order after them. */
+  const shop = (...first: (() => Response)[]) => {
+    const kv = memoryKv()
+    let runs = 0
+    const handle = createHandler({
+      manifest: { islands: {}, loader: '' },
+      hooks: { drivers: { kv } },
+      routes: [
+        {
+          id: '/orders',
+          pattern: '/orders',
+          layouts: [],
+          endpoint: {
+            idempotent: {},
+            POST: async (ctx) => {
+              const { item } = await ctx.request.json()
+              return first[runs++]?.() ?? Response.json({ item, runs }, { status: 201 })
+            },
+          },
+        },
+      ],
+    })
+    const order = async (item: string) => {
+      const res = await handle(
+        new Request('http://localhost/orders', {
+          method: 'POST',
+          headers: { 'idempotency-key': 'k', 'content-type': 'application/json' },
+          body: JSON.stringify({ item }),
+        }),
+      )
+      return [res.status, res.headers.get('idempotency-replayed')]
+    }
+    return { handle, order, kept: () => kv.get('fyrqo:idem-run:/orders::k') }
+  }
+
+  test.each<[string, number, () => Response]>([
+    [
+      'thrown',
+      402,
+      () => {
+        throw error(402, 'Declined')
+      },
+    ],
+    ['returned', 422, () => Response.json({ stock: 0 }, { status: 422 })],
+  ])('%s: the next request with the key runs, also a corrected one', async (_, status, refuse) => {
+    const { order, kept } = shop(refuse, refuse)
+    expect(await order('lamp')).toEqual([status, null])
+    expect(await kept()).toBeNull()
+    expect(await order('lamp')).toEqual([status, null])
+    expect(await order('chair')).toEqual([201, null])
+    expect(await order('chair')).toEqual([201, 'true'])
+    expect(await order('lamp')).toEqual([422, null])
+  })
+
+  test('the typed client gets past an endpoint that is busy at first', async () => {
+    const busy = (): never => {
+      throw error(429, 'Busy')
+    }
+    const { handle } = shop(busy, () => new Response('Too early', { status: 425 }))
+    const placeOrder = contract({
+      method: 'POST',
+      path: '/orders',
+      body: s.object({ item: s.string() }),
+      responses: { 201: s.object({ item: s.string(), runs: s.number() }) },
+    })
+    const api = createClient<Record<never, never>>({
+      baseUrl: 'http://localhost',
+      fetch: Object.assign(
+        async (url: string | URL | Request, init?: RequestInit) => handle(new Request(url, init)),
+        { preconnect: () => {} },
+      ),
+      retry: backoff({ delay: 1 }),
+    })
+    const headers = { 'Idempotency-Key': '"k"' }
+    const placed = { item: 'lamp', runs: 3 }
+    expect(await api.call(placeOrder, { body: { item: 'lamp' }, headers })).toEqual(placed)
+    expect(await api.call(placeOrder, { body: { item: 'lamp' }, headers })).toEqual(placed)
+  })
 })
