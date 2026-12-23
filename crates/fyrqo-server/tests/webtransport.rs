@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::{Notify, Semaphore, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use wtransport::endpoint::{ConnectOptions, endpoint_side};
@@ -384,6 +384,8 @@ async fn a_second_stream_or_a_datagram_ends_only_the_session_it_belongs_to() {
     host.stop().await;
 }
 
+/// More bytes both ways than any window holds. Of the calls so many are under way at once that their answers stay below
+/// what may wait for a client: one that has more to take is closed.
 #[tokio::test]
 async fn a_long_burst_of_large_messages_arrives_whole_and_in_order() {
     const MESSAGES: usize = 60;
@@ -391,8 +393,10 @@ async fn a_long_burst_of_large_messages_arrives_whole_and_in_order() {
     let host = host(room, 8, Duration::from_secs(4)).await;
     let Visitor { connection: _connection, mut tx, mut rx } = host.visit().await;
     let filler = "x".repeat(60_000);
+    let under_way = Semaphore::new(12);
     let sending = async {
         for id in 1..=MESSAGES {
+            under_way.acquire().await.unwrap().forget();
             let call = format!(r#"{{"t":"rpc","id":{id},"m":"echo","d":"{id} {filler}"}}"#);
             tx.write_all(&frame(&call)).await.unwrap();
         }
@@ -400,6 +404,7 @@ async fn a_long_burst_of_large_messages_arrives_whole_and_in_order() {
     let reading = async {
         for id in 1..=MESSAGES {
             assert_eq!(read(&mut rx).await, format!(r#"{{"t":"rpc","id":{id},"d":"{id} {filler}"}}"#));
+            under_way.add_permits(1);
         }
     };
     within(async { tokio::join!(sending, reading) }).await;
