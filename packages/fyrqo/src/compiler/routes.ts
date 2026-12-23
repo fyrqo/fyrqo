@@ -7,7 +7,8 @@ import type { Program } from 'oxc-parser'
 import { href } from '#router'
 import { type AnyNode, anyNode, asNode, asNodes, isNode } from './ast.ts'
 
-function visit(node: AnyNode, fn: (child: AnyNode) => boolean | undefined): void {
+/** Visits the nodes below `node`. Return `false` from `fn` to skip a subtree. */
+export function visit(node: AnyNode, fn: (child: AnyNode) => boolean | undefined): void {
   for (const key in node) {
     if (key === 'parent') continue
     const value = node[key]
@@ -16,6 +17,9 @@ function visit(node: AnyNode, fn: (child: AnyNode) => boolean | undefined): void
     } else if (isNode(value) && fn(value) !== false) visit(value, fn)
   }
 }
+
+/** `+page.tsx`, `+layout.tsx`, `+error.tsx`...: route modules, which may hold server code. */
+export const isRouteModule = (file: string): boolean => /(^|[\\/])\+[\w-]+\.[jt]sx$/.test(file)
 
 /** A route file and the id its types must name. */
 export interface RouteFileId {
@@ -145,13 +149,13 @@ function inlined(n: AnyNode): string | undefined {
 }
 
 /** The name of an `Identifier` node. */
-const nameOf = (v: unknown): string | undefined => {
+export const nameOf = (v: unknown): string | undefined => {
   const n = asNode(v)
   return n?.type === 'Identifier' && typeof n.name === 'string' ? n.name : undefined
 }
 
 /** The names a binding pattern declares: `a`, `{ a, b: [c] }`, `...rest`, `a = 1`. */
-function patternNames(v: unknown, out: string[]): string[] {
+export function patternNames(v: unknown, out: string[]): string[] {
   const p = asNode(v)
   if (!p) return out
   const name = nameOf(p)

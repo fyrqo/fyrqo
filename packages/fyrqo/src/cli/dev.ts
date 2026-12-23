@@ -108,6 +108,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   let devHeaders: Required<HeaderRule>[] | undefined
   let buildError: string | null = null
   const transforms = new DevTransforms()
+  const told = new Set<string>()
   const stack = new DevStack()
   let packages = new DevPackages()
   let generation = 0
@@ -265,6 +266,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         dev: true,
         devClient: devClient(),
         transforms,
+        told,
         packages,
         ...(edits.length && styles ? { previous: { styles, dir: clientDir } } : {}),
         ...(edits.length && reuse && edits.every((file) => !reuse?.inputs.includes(file))

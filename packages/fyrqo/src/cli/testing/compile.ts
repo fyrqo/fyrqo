@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import type { BunPlugin } from 'bun'
 import { compile } from '#compiler'
+import { reactiveModules } from '../reactive-modules.ts'
 import { areaSpecifier } from '../resolve.ts'
 
 const here = import.meta.dir
@@ -18,6 +19,7 @@ const ROUTE_FILE = /[\\/]\+[\w.-]+\.[jt]sx$/
 export function browserCompile(root: string): BunPlugin {
   const domRuntime = runtime('@fyrqo/dom')
   const ssrRuntime = runtime('@fyrqo/server/runtime')
+  const reactive = reactiveModules()
   return {
     name: 'fyrqo:test-dom',
     setup(build) {
@@ -26,8 +28,8 @@ export function browserCompile(root: string): BunPlugin {
         const source = await Bun.file(args.path).text()
         const id = relative(root, args.path).split('\\').join('/')
         const { code } = ROUTE_FILE.test(args.path)
-          ? compile(source, args.path, { mode: 'ssr', id, ssrRuntime })
-          : compile(source, args.path, { mode: 'dom', id, domRuntime })
+          ? compile(source, args.path, { mode: 'ssr', id, ssrRuntime, reactive })
+          : compile(source, args.path, { mode: 'dom', id, domRuntime, reactive })
         return { contents: code, loader: args.path.endsWith('.jsx') ? 'js' : 'ts' }
       })
     },
@@ -47,6 +49,7 @@ export async function importForServer(
   const outdir = join(root, '.fyrqo', 'test', String(process.pid))
   mkdirSync(outdir, { recursive: true })
   const ssrRuntime = runtime('@fyrqo/server/runtime')
+  const reactive = reactiveModules()
   const out = await Bun.build({
     entrypoints: [file],
     outdir,
@@ -65,7 +68,7 @@ export async function importForServer(
           build.onLoad({ filter: /\.[jt]sx$/ }, async (args) => {
             const source = await Bun.file(args.path).text()
             const id = relative(root, args.path).split('\\').join('/')
-            const { code } = compile(source, args.path, { mode: 'ssr', id, ssrRuntime })
+            const { code } = compile(source, args.path, { mode: 'ssr', id, ssrRuntime, reactive })
             return { contents: code, loader: args.path.endsWith('.jsx') ? 'js' : 'ts' }
           })
         },

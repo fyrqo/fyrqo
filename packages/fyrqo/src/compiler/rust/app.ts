@@ -18,6 +18,7 @@ import {
 } from '#router/rules'
 import { type BoundaryFile, type RouteFile, scanRoutes } from '#router/scan'
 import type { RouteRuleSet, RulesByPath } from '#spec'
+import type { ReactiveLookup } from '../reactive-imports.ts'
 import { codecsLine, codecWarnings, hooksCodecs, type RustCodec } from './codecs.ts'
 import { driverLines, nativeHooks, type RustDriver } from './drivers.ts'
 import { type Node, namesIn, rustStr } from './emit.ts'
@@ -66,6 +67,8 @@ export interface RustAppOptions {
   image?: (file: string) => unknown
   /** Rewrites a module's source before it is translated (`i18n`: messages to compiled lookups). */
   transform?: (file: string, source: string) => string
+  /** Says whether an imported hook uses reactive state, as for the TypeScript build: both find the same islands. */
+  reactive?: ReactiveLookup
 }
 
 export interface RustApp {
@@ -151,6 +154,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       id(file),
       options.transform ? options.transform(file, source) : source,
       moduleKind(file, { hooks: hooksFile, channels: channelDir, jobs: jobDir }),
+      options.reactive,
     )
     if (hooksOnly) {
       if (!retainLayoutHooks(m)) {

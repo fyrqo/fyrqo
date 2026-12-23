@@ -1,9 +1,11 @@
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSync } from 'oxc-parser'
 import { compile, envReads, mayReadEnv } from '#compiler'
 import { SERVER_ONLY_DIR, SRC_DIR } from '#config/defaults'
 import { within } from '#config/fs'
+import type { ResolverOptions } from './module-resolver.ts'
+import { reactiveModules } from './reactive-modules.ts'
 
 /** Options for the Fyrqo component compiler in a Vite project. */
 export interface FyrqoViteOptions {
@@ -19,9 +21,14 @@ interface ViteConfig {
   root: string
   env: Record<string, unknown>
   envPrefix?: string | string[] | undefined
+  resolve?: Pick<ResolverOptions, 'alias'>
 }
 interface TransformContext {
   ssr?: boolean | undefined
+}
+/** The dev server's modules, of which this plugin needs only which file each comes from. */
+interface HotContext<Module> {
+  environment: { moduleGraph: { getModulesByFile(file: string): Iterable<Module> | undefined } }
 }
 
 const DOM = 'virtual:fyrqo/dom'
@@ -50,6 +57,8 @@ function checkEnv(file: string, code: string, config: ViteConfig): void {
 export function fyrqo(options: FyrqoViteOptions = {}) {
   let config: ViteConfig
   let dirs: string[]
+  /** The components whose hooks led to a file, by that file. */
+  const callers = new Map<string, Set<string>>()
   return {
     name: 'fyrqo',
     enforce: 'pre' as const,
@@ -105,11 +114,28 @@ export function fyrqo(options: FyrqoViteOptions = {}) {
         id: path,
         domRuntime: DOM,
         ssrRuntime: SSR,
+        // Vite has no start of a rebuild to renew this at: made for each module, it sees every edit.
+        reactive: reactiveModules({
+          root: config.root,
+          alias: config.resolve?.alias,
+          onRead: (read) => callers.set(read, (callers.get(read) ?? new Set()).add(file)),
+        }),
       })
       // The client compiler has first removed route loaders, actions and their private imports.
       if (mode === 'dom') checkEnv(file, code, config)
       options.onIslands?.(path, islands, mode)
       return { code, map: null }
+    },
+    /** Vite keeps the compiled importers of an edited file. A hook decides what its callers are: compile them again. */
+    hotUpdate<Module>(
+      this: HotContext<Module>,
+      { file, modules }: { file: string; modules: Module[] },
+    ): Module[] | undefined {
+      const { moduleGraph } = this.environment
+      const again = [...(callers.get(resolve(file)) ?? [])].flatMap((caller) => [
+        ...(moduleGraph.getModulesByFile(caller) ?? []),
+      ])
+      return again.length > 0 ? [...new Set([...modules, ...again])] : undefined
     },
   }
 }

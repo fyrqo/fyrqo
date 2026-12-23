@@ -20,6 +20,20 @@ test('only the latest graph is retained, with independent SSR and browser transf
   expect(third(source.replace('Count</', 'Total</'), path, { mode: 'ssr' }).code).toContain('Total')
 })
 
+test('a new answer about an imported hook compiles its callers again', () => {
+  const cache = new DevTransforms()
+  const code = "import { useCart } from './cart'\nexport const Cart = () => <p>{useCart().n}</p>"
+  const rebuild = (reactive: boolean) =>
+    cache.begin('ssr')(code, path, { mode: 'ssr', reactive: () => reactive })
+  const first = rebuild(false)
+  expect(first.islands).toEqual([])
+  expect(rebuild(false)).toBe(first)
+  const live = rebuild(true)
+  expect(live.islands).toEqual(['Cart'])
+  expect(rebuild(true)).toBe(live)
+  expect(rebuild(false).islands).toEqual([])
+})
+
 test('public definitions, diagnostics and island discovery survive incremental rebuilds', () => {
   const cache = new DevTransforms()
   const code =

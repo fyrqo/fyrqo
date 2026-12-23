@@ -1,6 +1,9 @@
+import type { ReactiveLookup } from './reactive-imports.ts'
 import { type CompileMode, type CompileResult, compile } from './transform.ts'
 
-type Graph = Map<string, { fingerprint: string; result: CompileResult }>
+/** A question about an imported hook, and the answer the result was compiled with. */
+type Asked = [question: Parameters<ReactiveLookup>, answer: ReturnType<ReactiveLookup>]
+type Graph = Map<string, { fingerprint: string; asked: Asked[]; result: CompileResult }>
 
 /** One dev app's transforms. Each pass replaces the graph, so removed files and old edits fall out. */
 export class DevTransforms {
@@ -12,7 +15,22 @@ export class DevTransforms {
     const current: Graph = new Map()
     this.graphs[mode] = current
     return (source, path, options) => {
-      const live = { ...options, live: true }
+      const asked: Asked[] = []
+      const { reactive } = options
+      const live = {
+        ...options,
+        live: true,
+        // An edit of the hook's module changes the answer, and with it this module.
+        ...(reactive
+          ? {
+              reactive: (...question: Parameters<ReactiveLookup>) => {
+                const answer = reactive(...question)
+                asked.push([question, answer])
+                return answer
+              },
+            }
+          : {}),
+      }
       // Translation depends on the whole catalog, including messages in other files.
       if (options.i18n) return compile(source, path, live)
       const fingerprint = new Bun.CryptoHasher('sha256')
@@ -20,10 +38,10 @@ export class DevTransforms {
         .update(JSON.stringify(options))
         .digest('hex')
       const prior = current.get(path) ?? previous.get(path)
-      const entry =
-        prior?.fingerprint === fingerprint
-          ? prior
-          : { fingerprint, result: compile(source, path, live) }
+      const same =
+        prior?.fingerprint === fingerprint &&
+        prior.asked.every(([question, answer]) => reactive?.(...question) === answer)
+      const entry = same ? prior : { fingerprint, asked, result: compile(source, path, live) }
       current.set(path, entry)
       return entry.result
     }

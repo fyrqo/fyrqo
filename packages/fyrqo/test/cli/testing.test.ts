@@ -24,7 +24,7 @@ test('an app runs its tests with fyrqo/test', async () => {
     ])
     const code = await proc.exited
     if (code !== 0) console.error(out, err)
-    expect(err).toContain('11 pass')
+    expect(err).toContain('12 pass')
     expect(code).toBe(0)
   } finally {
     rmSync(app, { recursive: true, force: true })

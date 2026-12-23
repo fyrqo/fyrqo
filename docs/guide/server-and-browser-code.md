@@ -23,7 +23,7 @@ Besides the HTML your pages render, the browser receives exactly this:
 
 Nothing else. Loaders, actions, `head`, `search` schemas, middleware, endpoints and channels run on the server, and so does everything only they import.
 
-A page with [`ssr = false`](/docs/rendering) is itself an island: what its loader returns is its props, so all of it is in the HTML.
+A page or layout can be an [island](/docs/islands) itself: it binds an event, calls a function such as `signal`, says `'use island'`, or is a page with [`ssr = false`](/docs/rendering). What its loader returns is its props, so all of it is in the HTML. Put the interactive part in a component of its own to send only what that part shows.
 
 ## Server-only modules
 

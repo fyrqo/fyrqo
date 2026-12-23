@@ -100,8 +100,10 @@ Vite config. The compiler and its parser stay out of the app's runtime bundles.
   in the other JSX plugin. IDs are project-relative and use forward slashes.
 - `onIslands(id, names, mode)` reports reactive components for each compilation.
   Replace the previous list for that ID and mode (`dom` or `ssr`), including when the
-  list is empty. This integration hydrates the chosen root together. Your Vite entry
-  controls dynamic imports and activation.
+  list is empty. [Imported hooks](/docs/islands#imported-hooks) are followed through your
+  files, packages, `resolve.alias` and tsconfig `paths`, not through other plugins. This
+  integration hydrates the chosen root together. Your Vite entry controls dynamic imports
+  and activation.
 - Keep secrets in server modules. Browser imports of `*.server.ts`, `src/server/`,
   `fyrqo/server-only` and server entry points fail. Use `serverOnly: ['backend']` to
   add folders. The compiler removes server exports such as `loader` and their exclusive

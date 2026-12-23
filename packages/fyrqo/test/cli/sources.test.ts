@@ -33,6 +33,13 @@ test('follows extends chains', () => {
   })
   write('abs/tsconfig.json', JSON.stringify({ extends: join(root, 'base.json') }))
   expect(compilerOptions(join(root, 'abs', 'tsconfig.json'))).toMatchObject({ strict: true })
+  // A package's name alone means its tsconfig.json.
+  write('node_modules/@acme/preset/package.json', '{ "name": "@acme/preset" }')
+  write('node_modules/@acme/preset/tsconfig.json', '{ "compilerOptions": { "strict": true } }')
+  write('preset.json', '{ "extends": "@acme/preset" }')
+  expect(compilerOptions(join(root, 'preset.json'))).toEqual({ strict: true })
+  write('none.json', '{ "extends": "@acme/none" }')
+  expect(() => compilerOptions(join(root, 'none.json'))).toThrow('@acme/none')
   write('loop.json', '{ "extends": "./loop.json" }')
   expect(() => compilerOptions(join(root, 'loop.json'))).toThrow('extends itself')
 })

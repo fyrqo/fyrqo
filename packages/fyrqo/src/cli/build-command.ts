@@ -15,6 +15,7 @@ import { LoadingReport } from './loading-report.ts'
 import { generatePreviews } from './og.ts'
 import { checkPageBudgets } from './page-budgets.ts'
 import { prerenderPages } from './prerender.ts'
+import { hookNote } from './reactive-modules.ts'
 import { checkRenderOptions, storeObjectNote } from './render-options.ts'
 import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
 import { readCargo, writeAppSbom } from './sbom.ts'
@@ -91,6 +92,7 @@ export async function buildApp(
     log(`[${Math.round(performance.now() - started)} ms] ${phase}…`)
   const { result, loading } = await compile(config, mode, progress)
   const report = buildReport(mode, log, result.routeSizes, loading)
+  for (const use of result.hookIslands) log(hookNote(use))
   checkBudgets(config, result, log, mode === 'files')
   const rust = config.backend.runtime === 'rust'
   const adapter =

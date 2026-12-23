@@ -121,6 +121,7 @@ import {
 import { writeSeed } from './prerender.ts'
 import { copyPublic } from './public-assets.ts'
 import { mergeHead, writePwa } from './pwa.ts'
+import { type HookUse, reactiveModules, reportHooks } from './reactive-modules.ts'
 import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
@@ -227,6 +228,8 @@ export interface BuildOptions {
   modules?: DevModules
   edits?: string[]
   transforms?: DevTransforms
+  /** What the last dev build warned about: the next one says only what is new. */
+  told?: Set<string>
   /** Only after a code edit with unchanged CSS inputs and compilation options. */
   previous?: { styles: NonNullable<BuildResult['devStyles']>; dir: string }
   /** Only provided by the watcher for edits confined to known server modules. */
@@ -275,6 +278,8 @@ export interface BuildResult {
   inputs: string[]
   /** The files the browser build bundled or inlined (absolute paths): what the SBOM marks as client code. */
   clientInputs: string[]
+  /** Components that are islands only because of a hook they import. */
+  hookIslands: HookUse[]
 }
 
 /** Stops a build that breaks the line between server and browser code, leaving no browser files behind. */
@@ -765,6 +770,8 @@ export async function build(
   options.progress?.('bundling server modules')
   // 1. Server bundle. Compiling it also discovers islands and imported CSS.
   const discovered: [id: string, file: string][] = []
+  const reactive = reactiveModules()
+  const hooks: HookUse[] = []
   const cssFiles: string[] = []
   const {
     file: entry,
@@ -803,7 +810,9 @@ export async function build(
         env,
         ...(i18nCompile ? { i18n: i18nCompile } : {}),
         routes: { dir: config.routesDir, checkIds: config.routes.checkIds },
+        reactive,
         onIslands: (file, id) => discovered.push([id, file]),
+        onHooks: (file, calls) => hooks.push(...calls.map((call) => ({ file, ...call }))),
         onCss: (file) => {
           if (!cssFiles.includes(file)) cssFiles.push(file)
         },
@@ -847,6 +856,7 @@ export async function build(
   const islands = new Map(
     apiOnly ? [] : discovered.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   )
+  const hookIslands = reportHooks(apiOnly ? [] : hooks, options.told)
 
   const cssGraph = importGraph(server.metafile, process.cwd())
   const sources = cssSources(routeScan, config.routesDir)
@@ -941,6 +951,7 @@ export async function build(
           mode: 'dom',
           root: config.root,
           env,
+          reactive,
           onServerEnv: (file, reads) => serverEnv.set(file, reads),
           ...(i18nCompile
             ? {
@@ -1374,6 +1385,7 @@ export async function build(
     head,
     inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
     clientInputs: [...clientInputs].filter((f) => !f.startsWith(genDir)).sort(),
+    hookIslands,
   }
 }
 
