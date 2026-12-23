@@ -606,6 +606,9 @@ async function leaveLayers(stay?: unknown): Promise<void> {
 }
 
 async function go(href: string, options: GoOptions): Promise<void> {
+  // The app can have changed the address of its page (`history.replaceState`). After Back or Forward it is that of the
+  // page to come.
+  if (!options.pop && !(pendingPop && controller)) current = pageUrl()
   const to = new URL(href, location.href)
   const from = current
   let cancelled = false
@@ -914,7 +917,8 @@ window.addEventListener('submit', (e) => {
             headers: {
               ...HEADERS,
               // One key per submission: a server that keeps them (`export const idempotent`) runs a retried one once.
-              'idempotency-key': `"${crypto.randomUUID()}"`,
+              // (Pages over plain http, on a network address, have no `crypto.randomUUID`.)
+              'idempotency-key': `"${crypto.getRandomValues(new Uint32Array(4)).join('-')}"`,
               // As a form sends it: a request adds a charset to its own.
               ...(text && { 'content-type': 'application/x-www-form-urlencoded' }),
             },
@@ -965,7 +969,9 @@ window.addEventListener('popstate', (e) => {
 
 // A link to a #hash of this page: the browser adds the entry. Give it its place, so a step over it is counted.
 addEventListener('hashchange', () => {
-  if (!history.state) history.replaceState({ fyrqo: 1, fyrqoIndex: ++at }, '')
+  if (history.state) return
+  current = pageUrl()
+  history.replaceState({ fyrqo: 1, fyrqoIndex: ++at }, '')
 })
 
 // Popovers and dialogs get a history entry while open, so the back button (Android back,

@@ -385,6 +385,32 @@ describe('client router', () => {
     await navigate('/a')
   })
 
+  test('an address that the app gave its page itself is that of the page on screen', async () => {
+    pages['/list'] = {
+      html: doc_('List', '<h1>List</h1><form method="post"><button>Mark as read</button></form>'),
+    }
+    await navigate('/list')
+    // As a filter does that keeps itself in the address.
+    history.replaceState(history.state, '', '/list?unread')
+    const from: string[] = []
+    const off = beforeNavigate((nav) => void from.push(nav.from.search))
+    const entries = history.length
+    const button = document.querySelector('button')
+    button?.focus()
+    const done = ended()
+    submit(document.querySelector('form') as HTMLFormElement)
+    await done
+    // Answered where it was sent: the visitor has not gone anywhere.
+    expect([document.activeElement === button, history.length, location.search]).toEqual([
+      true,
+      entries,
+      '?unread',
+    ])
+    await navigate('/a')
+    off()
+    expect(from).toEqual(['?unread', '?unread'])
+  })
+
   test('after a redirect, afterNavigate and navigate-end report where the navigation ended', async () => {
     pages['/legacy'] = { html: doc_('Record 2', '<h1>Record 2</h1>'), url: '/records/2' }
     const seen: string[] = []
@@ -1356,6 +1382,9 @@ describe('client router', () => {
     const errors: string[] = []
     const heard = (e: Event): void => void errors.push(String((e as CustomEvent).detail.error))
     document.addEventListener('fyrqo:navigate-error', heard)
+    // A page over plain http, on an address of the local network, has no `crypto.randomUUID`.
+    const uuid = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(crypto), 'randomUUID')
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true })
     /** Sends the form, and gives its request once the router is done with it. */
     const send = async () => {
       submit(form)
@@ -1372,7 +1401,7 @@ describe('client router', () => {
       expect(form.hasAttribute('data-nav-error')).toBe(true)
       expect(navigation.error.value).toBeInstanceOf(TypeError)
       // The same key and the same bytes, the boundary between the fields included.
-      expect(first?.key).toMatch(/^"[\w-]{36}"$/)
+      expect(first?.key).toMatch(/^"\d+(-\d+){3}"$/)
       expect(await send()).toEqual(first)
       // Something else is another order.
       item.value = 'chair'
@@ -1433,6 +1462,7 @@ describe('client router', () => {
       expect(next?.key).not.toBe(last?.key)
     } finally {
       down.delete('/order')
+      if (uuid) Object.defineProperty(crypto, 'randomUUID', uuid)
       document.removeEventListener('fyrqo:navigate-error', heard)
       await navigate('/a')
     }
