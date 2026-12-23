@@ -1,22 +1,17 @@
-import type {
-  Expression,
-  JSXAttributeItem,
-  JSXChild,
-  JSXElement,
-  JSXFragment,
-  Program,
-} from 'oxc-parser'
+import type { Expression, JSXAttributeItem, JSXChild, JSXElement, Program } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
 import { booleanText, delegated } from '#config/text'
 import {
   type AnyNode,
-  isNode,
+  isJsx,
   isScalar,
+  type JSXRoot,
   jsxAttrName,
   jsxName,
   literalValue,
   type Spanned,
   unwrapTs,
+  walk,
 } from './ast.ts'
 import { type ChildPart, isComponentName, meaningfulChildren } from './children.ts'
 import type { CodeFiles } from './code-files.ts'
@@ -35,6 +30,7 @@ import {
 } from './html.ts'
 import { type ExtractedMessage, type LocalizeOptions, localize } from './i18n.ts'
 import { findIslands, type Islands, nameDefault } from './islands.ts'
+import { checkNesting } from './nesting.ts'
 import type { ReactiveLookup } from './reactive-imports.ts'
 import {
   inlineHref,
@@ -91,25 +87,13 @@ export class CompileError extends Error {
   override name = 'CompileError'
 }
 
-type JSXRoot = JSXElement | JSXFragment
-
-/** Visits child nodes of `node` (not `node` itself). Return `false` from `fn` to skip a subtree. */
-export function walk(
-  node: Spanned,
-  fn: (child: AnyNode, parent: Spanned) => boolean | undefined,
-): void {
-  for (const key in node) {
-    if (key === 'parent') continue
-    const value: unknown = Reflect.get(node, key)
-    if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item) && fn(item, node) !== false) walk(item, fn)
-    } else if (isNode(value) && fn(value, node) !== false) {
-      walk(value, fn)
-    }
+/** What stops the build at a node, with its line. */
+const stopAt =
+  (source: string, filename: string) =>
+  (node: Spanned, message: string): never => {
+    const line = source.slice(0, node.start).split('\n').length
+    throw new CompileError(`${filename}:${line}: ${message}`)
   }
-}
-
-const isJsx = (n: Spanned): n is JSXRoot => n.type === 'JSXElement' || n.type === 'JSXFragment'
 
 /** True if evaluating `expr` may read reactive state, so it must be wrapped in a function. */
 function isDynamic(node: Spanned): boolean {
@@ -573,56 +557,6 @@ class Transformer {
   }
 }
 
-/** Reject structures that the HTML parser implicitly rewrites before hydration. */
-function validateJsx(root: JSXRoot, filename: string, source: string): void {
-  const fail = (node: Spanned, message: string): never => {
-    throw new CompileError(
-      `${filename}:${source.slice(0, node.start).split('\n').length}: ${message}`,
-    )
-  }
-  const check = (el: JSXElement): void => {
-    const tag = jsxName(el.openingElement.name)
-    if (
-      tag === 'script' &&
-      el.children.some(
-        (c) => c.type === 'JSXExpressionContainer' && c.expression.type !== 'JSXEmptyExpression',
-      ) &&
-      !el.openingElement.attributes.some(
-        (a) =>
-          a.type === 'JSXAttribute' &&
-          jsxAttrName(a) === 'type' &&
-          a.value?.type === 'Literal' &&
-          /^application\/(?:ld\+)?json$/i.test(String(a.value.value)),
-      )
-    )
-      fail(
-        el,
-        'Use a static JSON script type for dynamic script children. For trusted executable code use explicit innerHTML.',
-      )
-    for (const child of el.children) {
-      if (child.type !== 'JSXElement') continue
-      const name = jsxName(child.openingElement.name)
-      if (tag === 'table' && name === 'tr')
-        fail(child, 'Wrap <tr> in an explicit <tbody>, <thead> or <tfoot> inside <table>.')
-      if (
-        (tag === 'a' && name === 'a') ||
-        (tag === 'button' && name === 'button') ||
-        (tag === 'p' &&
-          /^(?:div|p|table|section|article|h[1-6]|ul|ol|form|header|footer|nav|main)$/.test(name))
-      )
-        fail(child, `Invalid HTML nesting, <${name}> cannot be a child of <${tag}>.`)
-    }
-  }
-  if (root.type === 'JSXElement') check(root)
-  walk(root, (n) => {
-    if (isJsx(n) && n.type === 'JSXElement') check(n)
-    if (n.type === 'AwaitExpression')
-      fail(n, 'Move await above the JSX and pass its result as a value.')
-    if (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') return false
-    return undefined
-  })
-}
-
 /** Compiles the JSX in a TS/TSX module. Non-JSX code is left untouched (types included). */
 function parse(filename: string, source: string): Program {
   const parsed = parseSync(filename, source, { lang: filename.endsWith('.jsx') ? 'jsx' : 'tsx' })
@@ -722,7 +656,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   if (roots.length === 0 && islands.length === 0) return { code: source, islands: [], ...extra }
 
   for (const root of roots) {
-    validateJsx(root, filename, source)
+    checkNesting(root, stopAt(source, filename))
     let jsx = t.jsx(root)
     if (keepLines) {
       const lines = source.slice(root.start, root.end).split('\n').length - jsx.split('\n').length

@@ -1,5 +1,4 @@
-import { type AnyNode, asNode, asNodes, unwrapTs } from '../ast.ts'
-import { walk } from '../transform.ts'
+import { type AnyNode, asNode, asNodes, unwrapTs, walk } from '../ast.ts'
 import type { Decl, EmitOptions, ModuleScan } from './module.ts'
 
 /** Constants used exclusively by the build's operation schemas need no Rust value. */

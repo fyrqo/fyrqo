@@ -4,9 +4,8 @@
  * app's hooks do it (`cli/i18n/path-checks.ts`). Code that only reads the path, for a log line say, is not found.
  */
 import { parseSync } from 'oxc-parser'
-import { type AnyNode, anyNode, asNode, asNodes, unwrapTs } from './ast.ts'
+import { type AnyNode, anyNode, asNode, asNodes, unwrapTs, walk } from './ast.ts'
 import { nameOf, scopeNames } from './routes.ts'
-import { walk } from './transform.ts'
 
 export interface SourceFile {
   file: string
