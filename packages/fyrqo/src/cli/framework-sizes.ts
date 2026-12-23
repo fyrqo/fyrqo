@@ -140,7 +140,9 @@ export const BUDGETS = {
   // apps that import `reactive` load it: +2,115 B, 11,758 → 13,873 B.
   // 13.55 KB until saved state survived Back, other tabs and slow storage (see `store`), an undo step held only the
   // fields it changed, and a `cacheKey` had an entry for each value of the source: +313 B, 13,837 → 14,150 B.
-  'store-full': 13.82 * 1024,
+  // 13.82 KB until `searchParam` read the address after the router's step out of a closed menu, not in the middle of it,
+  // in an island that started before the router: +32 B, 14,127 → 14,159 B.
+  'store-full': 13.83 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
