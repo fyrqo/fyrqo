@@ -2,6 +2,18 @@
 
 ## 0.22.0
 
+### Security
+
+This release closes holes of earlier versions. Update soon when one of these describes your app.
+
+- **Guards of a layout and endpoints.** A `guard`, `before` or `after` in a `+layout` now runs for the endpoints (`+server.ts`) below it. An endpoint in a guarded folder answered every visitor. ([GHSA-6w5p-8mwp-gjqw](https://github.com/fyrqo/fyrqo/security/advisories/GHSA-6w5p-8mwp-gjqw))
+- **Pages cached for everyone.** A page with `revalidate` no longer sees anything of the visitor who caused the render: values a plugin derived from the request, stores of the session or the request. ([GHSA-883g-whp9-vjp5](https://github.com/fyrqo/fyrqo/security/advisories/GHSA-883g-whp9-vjp5))
+- **`persisted()` and `resource()`.** Data passed as `initial` on the server stays with its own request. The first visitor's data was in the HTML of the visitors after them. ([GHSA-h379-4fcj-jcvv](https://github.com/fyrqo/fyrqo/security/advisories/GHSA-h379-4fcj-jcvv))
+- **Realtime rooms.** A client that asks for a room when it connects joins it only when the channel's own code says so. ([GHSA-j7w2-76g7-pw3w](https://github.com/fyrqo/fyrqo/security/advisories/GHSA-j7w2-76g7-pw3w))
+- **Imported guards on the Rust server.** A `guard`, `before`, `loader` or `action` that a route imports and exports again was left out of the build without a message. ([GHSA-6qvw-8pmr-2qmj](https://github.com/fyrqo/fyrqo/security/advisories/GHSA-6qvw-8pmr-2qmj))
+- **Addresses behind a proxy.** With `trustProxy`, only the headers your proxy writes are read, `X-Forwarded-*` unless you set `server.forwardedHeaders`. A client could choose the address the app saw with a `Forwarded` header of its own. ([GHSA-f9mc-hg8p-3836](https://github.com/fyrqo/fyrqo/security/advisories/GHSA-f9mc-hg8p-3836))
+- **`set()` on reactive objects** ignores a `__proto__` key in the data. ([GHSA-x4r7-hwfp-2w3j](https://github.com/fyrqo/fyrqo/security/advisories/GHSA-x4r7-hwfp-2w3j))
+
 ### Minor Changes
 
 - 92fe56f: Keep browser hydration and both server renderers consistent for prop spreads, form values, boolean attributes, raw text and reactive imports. Type event targets per element, isolate render state, recover store writes, and bound navigation waits with `app.navigation.fetchTimeout`.
