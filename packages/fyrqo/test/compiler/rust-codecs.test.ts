@@ -52,7 +52,7 @@ test('with codecs: data returned is written by Accept; the TS codecs are left ou
     { 'src/hooks.ts': HOOKS, 'src/csv.ts': CSV, 'src/routes/api/items/+server.ts': ENDPOINT },
     [{ type: 'application/x-ndjson', path: 'app_server::codecs::Ndjson' }],
   )
-  expect(app.code).toContain('fyrqo::codec::data(')
+  expect(app.code).toContain('fyrqo::codec::returned(')
   // A response is answered as it is.
   expect(app.code).toContain('fyrqo::bridge::json_response(')
   expect(app.code).toContain('fyrqo::response::redirect(')

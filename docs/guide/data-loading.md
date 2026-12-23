@@ -38,6 +38,8 @@ export default function Product({ data }: PageProps<'/products/[id]'>) {
 
 A page's loader and all its layouts' loaders run **in parallel**. Throw `notFound()`, `error(403)` or `redirect('/login')` to short-circuit; see [Error handling](/docs/error-handling).
 
+Such an answer counts the same when a loader or an action **returns** it: the visitor gets the redirect or the error page, and the page never renders with it as `data` or `form`. The samples throw, because `throw` also ends the request from inside a function that the loader calls.
+
 ### Server code stays on the server
 
 Loaders, actions, `head` and the other page options run only on the server. When a page file also defines an [island](/docs/islands), the client build removes those exports **and everything only they use**: helper functions, and imports such as your database client or API keys. They never reach the browser.
@@ -172,5 +174,5 @@ itself, handle parsing errors before processing the fields.
 | Helper (`fyrqo/server`) | What it does |
 | --- | --- |
 | `json(data, init?)` | JSON `Response` |
-| `redirect(location, status = 303)` | Redirect `Response` |
-| `error(status, message?)` | Throw to answer with an HTTP error |
+| `redirect(location, status = 303)` | Redirect `Response`, to throw or return |
+| `error(status, message?)` | HTTP error, to throw or return |

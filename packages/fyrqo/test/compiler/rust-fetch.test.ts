@@ -129,8 +129,8 @@ test('the error points at the call', () => {
 })
 
 test('a catch binds the error before its block, so the handler stays Send', () => {
-  // The block is async: borrowing the error inside it would need `fyrqo::Error: Sync`, which it isn't. The
-  // example's /api/upstream failed to compile that way.
+  // The block is async: borrowing the error inside it would need `fyrqo::Error: Sync`, which it isn't. The value
+  // that holds it is.
   const code = loader(`try {
   const res = await fetch('https://a.test')
   return { t: await res.text() }
@@ -139,6 +139,6 @@ test('a catch binds the error before its block, so the handler stays Send', () =
   return { name: err.name }
 }`)
   expect(code).toMatch(
-    /Err\(__err\d+\) => \{ let v_e: fyrqo::Value = fyrqo::js::caught\(&__err\d+\); \(async \{/,
+    /Thrown\(__err\d+\)\) => \{ let v_e: fyrqo::Value = fyrqo::answers::caught\(__err\d+\); \(async \{/,
   )
 })

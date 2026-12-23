@@ -1,7 +1,7 @@
 /**
- * The cases of `scripts/rust-parity.ts` for examples/basic's API contract (RFC 0019): security, versions and
- * deprecation, route rules, and where they meet; and examples/rust-app's built-in plugins (RFC 0031 §1). Both
- * runtimes must answer each the same.
+ * The cases of `scripts/rust-parity.ts` for examples/basic's returned answers and its API contract (RFC 0019):
+ * security, versions and deprecation, route rules, and where they meet; and examples/rust-app's built-in plugins
+ * (RFC 0031 §1). Both runtimes must answer each the same.
  */
 
 /** One request, sent to both runtimes. */
@@ -15,8 +15,29 @@ export interface Case {
 /** A JSON body's content type. */
 export const json = { 'content-type': 'application/json' }
 
-/** examples/basic: `/api/v1/greeting`, `/api/v2/greeting`, `/api/rules` and `/api/v1/drafts`, in order. */
+/**
+ * examples/basic: an answer (`error()`, `notFound()`, `redirect()`) a guard, a loader, an action, a hook or an
+ * endpoint returns, however it is written.
+ */
+const answerCases: Case[] = [
+  ...['variable', 'choice', 'try', 'caught', 'none'].flatMap((as): Case[] => [
+    { path: `/errors/returned?at=guard&as=${as}`, headers: { accept: 'text/html' } },
+    { path: `/errors/returned?at=loader&as=${as}`, headers: { accept: 'text/html' } },
+    {
+      path: `/errors/returned?as=${as}`,
+      method: 'POST',
+      headers: { ...json, accept: 'text/html', origin: 'http://localhost' },
+      body: '{}',
+    },
+  ]),
+  ...['?hook=error', '?hook=redirect', '', '?id=1', '?id=2'].map((query) => ({
+    path: `/api/returned${query}`,
+  })),
+]
+
+/** Those, then `/api/v1/greeting`, `/api/v2/greeting`, `/api/rules` and `/api/v1/drafts`, in order. */
 export const apiCases: Case[] = [
+  ...answerCases,
   { path: '/api/transfer?q=a+b' },
   { path: '/api/transfer?cursor=second+%2B+page' },
   { path: '/api/transfer/events', headers: { accept: 'text/event-stream' } },

@@ -10,6 +10,7 @@ import { type HeaderRule, inlineScripts, policyKey, withNonce } from '#config/he
 import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
 import type { HeadData, RequestContext } from '#router'
+import { dataOf, unlessError } from '#router/answers'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation, RouteCss } from '#spec'
 import type { App, AppOptions } from './app-types.ts'
@@ -28,9 +29,8 @@ export function resolveHead(
   data: unknown,
   into: HeadData,
 ): void {
-  const h = (typeof mod.head === 'function' ? mod.head({ ...ctx, data }) : mod.head) as
-    | HeadData
-    | undefined
+  const given = typeof mod.head === 'function' ? mod.head({ ...ctx, data }) : mod.head
+  const h = dataOf(unlessError(given)) as HeadData | undefined
   if (!h) return
   if (h.title !== undefined) into.title = h.title
   if (h.description !== undefined) into.description = h.description

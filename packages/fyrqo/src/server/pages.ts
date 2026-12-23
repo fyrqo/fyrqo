@@ -1,7 +1,7 @@
 /** Run page actions and layout loaders, render the document and recover through the nearest boundary. */
 import { CACHE_PAGE, LANG, PRERENDER_HEADER, RENDER_TIMEOUT } from '#config/defaults'
 import { I18N_KEY, PREFS_KEY, STATE_KEY, URL_KEY } from '#config/keys'
-import { currentScope, type JSX, Suspense } from '#core'
+import { currentScope, isThenable, type JSX, Suspense } from '#core'
 import type {
   Boundary,
   createPrefixMatcher,
@@ -14,6 +14,7 @@ import type {
   RequestContext,
   RouteDef,
 } from '#router'
+import { dataOf } from '#router/answers'
 import type { App, AppOptions } from './app-types.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
 import {
@@ -123,6 +124,25 @@ function pageScope(
 }
 
 /**
+ * Runs the loaders at once and waits for their data. The first that fails or answers, thrown or returned, ends the
+ * wait. A loader that returns a plain value adds no promise.
+ */
+async function loadAll(loaders: readonly (() => unknown)[]): Promise<unknown[]> {
+  const running: unknown[] = []
+  try {
+    for (const load of loaders) {
+      const out = load()
+      running.push(isThenable(out) ? out.then(dataOf) : dataOf(out))
+    }
+  } catch (e) {
+    // Answered at once: nobody waits for the loaders already running, so a failure of theirs has no other handler.
+    void Promise.allSettled(running)
+    throw e
+  }
+  return Promise.all(running)
+}
+
+/**
  * Runs layout loaders (and the leaf's) in parallel, then renders the document. `leafLoads`: the leaf has a loader
  * of its own (an error page's data is its props), so that `load` is timed only when a loader ran.
  */
@@ -137,7 +157,7 @@ async function renderTree(
   leafLoads: boolean,
   view: (data: unknown) => unknown,
 ): Promise<Response> {
-  const loading = () => Promise.all([...layouts.map((l) => l.loader?.(ctx)), loadLeaf()])
+  const loading = () => loadAll([...layouts.map((l) => () => l.loader?.(ctx)), loadLeaf])
   const loads = leafLoads || layouts.some((l) => l.loader !== undefined)
   const results = await (loads ? timed(ctx.request, 'load', loading) : loading())
   return timed(ctx.request, 'render', () =>
@@ -195,7 +215,7 @@ async function renderDocument(
     for (let i = layouts.length - 1; i >= 0; i--) {
       const layout = layouts[i] as LayoutModule
       const children = node as JSX.Element
-      node = layout.default({ ...base, data: results[i] as never, children })
+      node = dataOf(layout.default({ ...base, data: results[i] as never, children }))
     }
     if (ctx.route.id !== null) {
       const id = `:elements:${ctx.route.id}`
@@ -282,8 +302,7 @@ export async function renderPage(
     if ('invalid' in outcome) {
       form = outcome.invalid
       status = 400
-    } else if (outcome.value instanceof Response) return withHeaders(outcome.value, headers)
-    else form = outcome.value
+    } else form = dataOf(outcome.value)
   }
   const response = await renderTree(
     pages,
@@ -310,7 +329,7 @@ export async function renderPage(
           'client:only': loading ? () => loading.default() : true,
         } as never)
       // A page that is an island is the page itself, on screen from the start: it comes to life at load.
-      const view = (): unknown => page.default({ ...props, 'client:load': true } as never)
+      const view = (): unknown => dataOf(page.default({ ...props, 'client:load': true } as never))
       // With a `+loading` page, a page that waits for data streams: layouts and the
       // loading page first, the page when its data arrives.
       return loading
@@ -385,7 +404,8 @@ async function renderError(
     requestId: ctx.requestId,
   }
   if (stack) props.stack = stack
-  const view = (): unknown => boundary.page.default({ ...props, 'client:load': true } as never)
+  const view = (): unknown =>
+    dataOf(boundary.page.default({ ...props, 'client:load': true } as never))
   for (const layouts of [boundary.layouts, []]) {
     try {
       return await renderTree(

@@ -6,7 +6,7 @@
  */
 
 import { booleanText, escapeHtml } from '#config/text'
-import { jsxAttrName, jsxName, unwrapTs } from '../ast.ts'
+import { type AnyNode, jsxAttrName, jsxName, unwrapTs } from '../ast.ts'
 import {
   cleanJsxText,
   decodeEntities,
@@ -15,6 +15,7 @@ import {
   RAW_TEXT_ELEMENTS,
   VOID_ELEMENTS,
 } from '../html.ts'
+import { ANSWERS, EXIT, leavingNames, outcomes } from './answers.ts'
 import { readIsoDate } from './date.ts'
 import { HINT, KIND_NAMES, notPortableBinding, PortableError } from './errors.ts'
 import {
@@ -53,7 +54,6 @@ export type Binding =
       rust: string
       mutable?: boolean
       localized?: boolean
-      error?: string
       /** Holds `await ctx.request.formData()`: an object of fields in Rust, which nothing iterates. */
       form?: boolean
       /** Holds `form.get(name)` of such a form: a string, null, or an uploaded file (`await file.text()`). */
@@ -103,9 +103,10 @@ export class Scope {
 /** How `return` is compiled where we are. */
 type Ret =
   | { kind: 'fn' } // `return Ok(v)`
+  | { kind: 'own' } // a function of the app: `return fyrqo::answers::given(v)`
   | { kind: 'endpoint' } // `return Ok(response)`
   | { kind: 'label'; label: string } // inside a callback: `break 'l v`
-  | { kind: 'try'; response: boolean } // inside `try`: `return Ok(Some(v))`
+  | { kind: 'try'; response: boolean } // inside `try`: `return Ok(Some(v))`, a response as a `Result`
   | { kind: 'before' } // a `before` hook: `return Ok(Before::Answer(response))` or `Ok(Before::Next(v))`
 
 export interface FnState {
@@ -350,6 +351,10 @@ export class Emitter {
   private breaks: (string | null)[] = []
   /** The optional chains being emitted, innermost last: a `?.` that finds nullish leaves its chain with `undefined`. */
   private chains: { label: string; used: boolean }[] = []
+  /** The calls of `error()`, `notFound()` and `redirect()` whose answer is not lost: see `keep`. */
+  private kept = new Set<AnyNode>()
+  /** The variables the function returns or throws, read at its first block. */
+  private leaving: Set<unknown> | undefined
   constructor(
     readonly ctx: EmitContext,
     readonly fn: FnState,
@@ -419,8 +424,13 @@ export class Emitter {
   }
 
   private await(code: string): string {
+    return `${this.settled(code)}?`
+  }
+
+  /** The `Result` of a future. */
+  private settled(code: string): string {
     if (!this.fn.async) throw new Error('await in sync context')
-    return `${code}.await?`
+    return `${code}.await`
   }
 
   /**
@@ -495,12 +505,13 @@ export class Emitter {
         return this.jsx(e, scope)
       case 'AwaitExpression':
         return this.awaitExpr(e, scope)
-      case 'NewExpression':
-        if (e.callee.type === 'Identifier' && e.callee.name === 'Error')
-          return `fyrqo::js::error_value(&${e.arguments[0] ? this.expr(e.arguments[0], scope) : 'fyrqo::Value::str("")'})`
+      case 'NewExpression': {
+        const error = this.errorOf(e, scope)
+        if (error) return `fyrqo::answers::caught(${error})`
         if (e.callee.type === 'Identifier' && e.callee.name === 'Date')
           this.fail(e, `\`new Date()\` is not portable. ${HINT.date}`)
         return this.fail(e, `\`new ${e.callee.name ?? '…'}()\` is not portable. ${HINT.class}`)
+      }
       case 'ArrowFunctionExpression':
       case 'FunctionExpression':
         return this.fail(e, `A function value here is not portable. ${HINT.closure}`)
@@ -841,6 +852,15 @@ export class Emitter {
     })
   }
 
+  /** A call of a function of the app, as the `Result` it gives: a value, or how it ended (`fyrqo::answers::Exit`). */
+  private ownCall(e: Node, fn: Extract<Binding, { kind: 'fn' }>, scope: Scope): string {
+    this.ctx.uses.add(fn.path)
+    const args = this.args(e, scope)
+    while (args.length < fn.params) args.push(U)
+    const call = `${fn.path}(${args.join(', ')})`
+    return fn.async ? this.settled(call) : call
+  }
+
   private call(e: Node, scope: Scope): string {
     const callee = unwrapTs(e.callee)
     // `f?.()` asks whether `f` is a function: every one portable code can call exists, and a method of a value
@@ -856,13 +876,7 @@ export class Emitter {
     if (callee.type === 'Identifier') {
       const name = callee.name as string
       const b = scope.get(name)
-      if (b?.kind === 'fn') {
-        this.ctx.uses.add(b.path)
-        const args = this.args(e, scope)
-        while (args.length < b.params) args.push('fyrqo::Value::Undefined')
-        const call = `${b.path}(${args.slice(0, Math.max(b.params, args.length)).join(', ')})`
-        return b.async ? this.await(call) : `${call}?`
-      }
+      if (b?.kind === 'fn') return `${this.ownCall(e, b, scope)}?`
       if (b?.kind === 'rust') {
         this.ctx.uses.add(b.path)
         const args = this.args(e, scope)
@@ -1123,6 +1137,44 @@ export class Emitter {
     }
   }
 
+  /** Lets the answers in `node` be values: its value leaves the function, which counts as throwing it does. */
+  keep(node: Node): void {
+    for (const e of outcomes(node)) this.kept.add(e)
+  }
+
+  /** The value of the variable `id`: an answer in it is kept when the function returns or throws that variable. */
+  private held(id: Node, value: Node): void {
+    if (id.type === 'Identifier' && this.leaving?.has(id.name) && this.answersByReturn())
+      this.keep(value)
+  }
+
+  /** Whether an answer returned here ends the callers. A callback and a function of a store give them a value. */
+  private answersByReturn(): boolean {
+    return !this.fn.store && this.fn.ret.every((r) => r.kind !== 'label')
+  }
+
+  /**
+   * The `fyrqo::Error` of `error(…)`, `notFound(…)`, `redirect(…)` or `new Error(…)`: what throwing it gives, and
+   * what `fyrqo::answers::caught` makes a value of. `undefined` for any other expression.
+   */
+  private errorOf(e: Node, scope: Scope): string | undefined {
+    const callee =
+      e.type === 'CallExpression' || e.type === 'NewExpression' ? unwrapTs(e.callee) : undefined
+    if (callee?.type !== 'Identifier') return undefined
+    const text = (v: string | undefined, or: string): string => (v ? `${v}.to_js_string()` : or)
+    if (e.type === 'NewExpression')
+      return callee.name === 'Error'
+        ? `fyrqo::other(${text(this.args(e, scope)[0], 'String::new()')})`
+        : undefined
+    const b = scope.get(callee.name)
+    if (b?.kind !== 'builtin' || !ANSWERS.has(b.name)) return undefined
+    const [first, second] = this.args(e, scope)
+    if (b.name === 'error')
+      return `fyrqo::error(fyrqo::js::status(&${first ?? U}), ${text(second, '"Error"')})`
+    if (b.name === 'notFound') return `fyrqo::error(404, ${text(first, '"Not found"')})`
+    return `fyrqo::redirect(&${first ?? U}.to_js_string(), ${second ? `fyrqo::js::status(&${second})` : 'fyrqo::defaults::REDIRECT_STATUS as u16'})`
+  }
+
   private builtinCall(name: string, e: Node, scope: Scope): string {
     const a = (): string[] => this.args(e, scope)
     if (REACTIVE.has(name)) {
@@ -1147,7 +1199,12 @@ export class Emitter {
       case 'error':
       case 'notFound':
       case 'redirect':
-        return this.fail(e, `\`${name}()\` must be thrown: \`throw ${name}(…)\`.`)
+        if (!this.kept.has(e))
+          this.fail(
+            e,
+            `\`${name}()\` must be thrown${this.fn.store ? '' : ' or returned'}: \`throw ${name}(…)\`.`,
+          )
+        return `fyrqo::answers::caught(${this.errorOf(e, scope)})`
       case 'defer':
         return this.defer(e, scope)
       case 'sleep': {
@@ -1883,15 +1940,27 @@ export class Emitter {
   }
 
   block(stmts: Node[], scope: Scope): string {
+    this.leaving ??= leavingNames(stmts)
     return stmts.map((s) => this.stmt(s, scope)).join('\n')
   }
 
   private returnValue(v: string): string {
     const r = this.fn.ret[this.fn.ret.length - 1] as Ret
     if (r.kind === 'label') return `break '${r.label} ${v};`
-    if (r.kind === 'try') return `return Ok(Some(${v}));`
+    if (r.kind === 'try') return `return Ok(Some(${r.response ? `Ok(${v})` : v}));`
     if (r.kind === 'before') return `return Ok(fyrqo::app::Before::Next(${v}));`
-    return `return Ok(${v});`
+    return `return ${this.result(v)};`
+  }
+
+  /** The `Result` of a function that returns `v`. An answer ends the caller too, and no component renders one. */
+  result(v: string): string {
+    if (this.fn.ret[0]?.kind === 'own') return `fyrqo::answers::given(${v})`
+    return this.fn.render ? `fyrqo::answers::data_of(${v})` : `Ok(${v})`
+  }
+
+  /** Returns the `Result` of an answer, where `returnsResponse()`: an error it holds is caught by no `try` around. */
+  private returnAnswer(result: string): string {
+    return this.fn.ret.at(-1)?.kind === 'try' ? `return Ok(Some(${result}));` : `return ${result};`
   }
 
   /** Whether `return` here gives a Response (endpoints, hooks) rather than a value. */
@@ -1909,8 +1978,8 @@ export class Emitter {
     const response = this.returnsResponse()
     const t = this.uid('__try')
     const err = this.uid('__err')
-    const ty = response ? 'fyrqo::Response' : 'fyrqo::Value'
-    /** A block that completes with `Ok(None)`, `Ok(Some(returned))` or `Err(thrown)`. */
+    const ty = response ? 'fyrqo::Result<fyrqo::Response>' : 'fyrqo::Value'
+    /** A block that completes with `Ok(None)`, `Ok(Some(returned))` or `Err(exit)`: only what is thrown is caught. */
     const completion = (emit: () => string): string => {
       this.fn.ret.push({ kind: 'try', response })
       let body: string
@@ -1921,27 +1990,22 @@ export class Emitter {
         this.fn.ret.pop()
       }
       return this.fn.async
-        ? `(async { ${body} #[allow(unreachable_code)] Ok::<Option<${ty}>, fyrqo::Error>(None) }).await`
-        : `(|| -> fyrqo::Result<Option<${ty}>> { ${body} #[allow(unreachable_code)] Ok(None) })()`
+        ? `(async { ${body} #[allow(unreachable_code)] Ok::<Option<${ty}>, ${EXIT}>(None) }).await`
+        : `(|| -> fyrqo::Result<Option<${ty}>, ${EXIT}> { ${body} #[allow(unreachable_code)] Ok(None) })()`
     }
     const run = completion(() => this.block(s.block.body, scope.child()))
     let handle = ''
     if (s.handler) {
       const inner = scope.child()
-      let bind = ''
-      const param = s.handler.param as Node | null
-      if (param?.type === 'Identifier') {
-        const rust = ident(param.name)
-        inner.set(param.name, { kind: 'value', rust, error: err })
-        bind = `let ${rust}: fyrqo::Value = fyrqo::js::caught(&${err});`
-      } else if (param) bind = this.bindPattern(param, `fyrqo::js::caught(&${err})`, inner)
-      // Bound before the handler's block: an async block that only borrowed the error would need it `Sync`, and
-      // an error can hold a response whose body is a stream.
+      const param = s.handler.param as Node | undefined
+      // Before the handler's block, which may be async: it can borrow the value, not the error (it is not `Sync`).
+      const bind = this.bindPattern(param, `fyrqo::answers::caught(${err})`, inner)
       const caught = completion(() => this.block(s.handler.body.body, inner))
-      handle = `let ${t} = match ${t} { Err(${err}) => { ${bind} ${caught} } done => done };`
+      handle = `let ${t} = match ${t} { Err(${EXIT}::Thrown(${err})) => { ${bind} ${caught} } done => done };`
     }
     const fin = s.finalizer ? this.block(s.finalizer.body, scope.child()) : ''
-    return `let ${t} = ${run}; ${handle} ${fin} match ${t} { Ok(Some(__v)) => { ${this.returnValue('__v')} } Ok(None) => {} Err(${err}) => { return Err(${err}); } }`
+    const done = response ? this.returnAnswer('__v') : this.returnValue('__v')
+    return `let ${t} = ${run}; ${handle} ${fin} match ${t} { Ok(Some(__v)) => { ${done} } Ok(None) => {} Err(${err}) => { return Err(${err}.into()); } }`
   }
 
   /** Notes what a declaration's names hold: a posted form, one of its fields, or a `fetch` response. */
@@ -2001,37 +2065,29 @@ export class Emitter {
               }
             }
             if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
+            this.held(d.id, init)
             const bound = this.bindPattern(d.id, this.expr(init, scope), scope, s.kind !== 'const')
             this.markHeld(d.id, init, scope)
             return bound
           })
           .join('\n')
       case 'ReturnStatement': {
+        if (this.answersByReturn()) this.keep(s.argument)
         // A `before` hook answers with a response, or goes on with what it returns (`{ locals }`).
         if (
           this.fn.ret[this.fn.ret.length - 1]?.kind === 'before' &&
           s.argument &&
-          this.isResponse(s.argument, scope)
+          this.answers(s.argument, scope)
         )
           return `return Ok(fyrqo::app::Before::Answer(${this.response(s.argument, scope)}));`
         if (this.returnsResponse()) {
           if (!s.argument)
             this.fail(s, 'Endpoints return a Response: `json(data)`, `new Response(body)`...')
           if (this.ctx.codecs && !this.answers(s.argument, scope))
-            return this.returnValue(`fyrqo::codec::data(${this.expr(s.argument, scope)})`)
+            return this.returnAnswer(`fyrqo::codec::returned(${this.expr(s.argument, scope)})`)
           return this.returnValue(this.response(s.argument, scope))
         }
-        if (!s.argument) return this.returnValue('fyrqo::Value::Undefined')
-        const arg = unwrapTs(s.argument)
-        if (arg.type === 'CallExpression' && unwrapTs(arg.callee).type === 'Identifier') {
-          const b = scope.get(unwrapTs(arg.callee).name)
-          if (
-            b?.kind === 'builtin' &&
-            (b.name === 'redirect' || b.name === 'error' || b.name === 'notFound')
-          )
-            return this.throwStmt(arg, scope)
-        }
-        return this.returnValue(this.expr(arg, scope))
+        return this.returnValue(s.argument ? this.expr(s.argument, scope) : U)
       }
       case 'ExpressionStatement':
         return this.exprStmt(s.expression, scope)
@@ -2113,34 +2169,21 @@ export class Emitter {
   }
 
   private throwStmt(arg: Node, scope: Scope): string {
-    // `catch (e) { throw e }`: the original error, unchanged.
-    if (arg.type === 'Identifier') {
-      const b = scope.get(arg.name)
-      if (b?.kind === 'value' && b.error) return `return Err(${b.error});`
-    }
-    if (arg.type === 'CallExpression' && unwrapTs(arg.callee).type === 'Identifier') {
-      const b = scope.get(unwrapTs(arg.callee).name)
-      const a = this.args(arg, scope)
-      if (b?.kind === 'builtin') {
-        if (b.name === 'error')
-          return `return Err(fyrqo::error(fyrqo::js::status(&${a[0]}), ${a[1] ? `${a[1]}.to_js_string()` : '"Error"'}));`
-        if (b.name === 'notFound')
-          return `return Err(fyrqo::error(404, ${a[0] ? `${a[0]}.to_js_string()` : '"Not found"'}));`
-        if (b.name === 'redirect')
-          return `return Err(fyrqo::redirect(&${a[0]}.to_js_string(), ${a[1] ? `fyrqo::js::status(&${a[1]})` : 'fyrqo::defaults::REDIRECT_STATUS as u16'}));`
-      }
-    }
-    if (
-      arg.type === 'NewExpression' &&
-      unwrapTs(arg.callee).type === 'Identifier' &&
-      unwrapTs(arg.callee).name === 'Error'
-    ) {
-      const msg = arg.arguments[0]
-        ? `${this.expr(arg.arguments[0], scope)}.to_js_string()`
-        : 'String::new()'
-      return `return Err(fyrqo::other(${msg}));`
-    }
-    return `return Err(fyrqo::other(${this.expr(arg, scope)}.to_js_string()));`
+    this.keep(arg)
+    const error = this.errorOf(arg, scope) ?? this.thrown(arg, scope)
+    // In a function of the app and in a `try`, an error is one of two ways to end.
+    const from = this.fn.ret.filter((r) => r.kind !== 'label').at(-1)?.kind
+    return `return Err(${error}${from === 'own' || from === 'try' ? '.into()' : ''});`
+  }
+
+  /** The `fyrqo::Error` of any value thrown. What a function of the app gives (`throw denied()`) is thrown as well. */
+  private thrown(arg: Node, scope: Scope): string {
+    const call = arg.type === 'AwaitExpression' ? unwrapTs(arg.argument) : arg
+    const callee = call.type === 'CallExpression' ? unwrapTs(call.callee) : undefined
+    const b = callee?.type === 'Identifier' ? scope.get(callee.name) : undefined
+    return b?.kind === 'fn'
+      ? `fyrqo::answers::raised(${this.ownCall(call, b, scope)})`
+      : `fyrqo::answers::thrown(&${this.expr(arg, scope)})`
   }
 
   private exprStmt(e0: Node, scope: Scope): string {
@@ -2232,6 +2275,7 @@ export class Emitter {
       )
     }
     if (target.type !== 'Identifier') this.fail(e, 'This assignment is not portable.')
+    this.held(target, e.right)
     const b = scope.get(target.name)
     if (b?.kind === 'state') {
       const ops: Record<string, string> = {
@@ -2292,14 +2336,16 @@ export class Emitter {
     )
   }
 
-  /** Whether `node` is an answer `response()` compiles: a response, `redirect(url)`, or `resolve(ctx)` in a hook. */
-  private answers(node: Node, scope: Scope): boolean {
+  /** Whether `response()` compiles `node`: a response, `redirect()`, `error()`, `notFound()`, a hook's `resolve(ctx)`. */
+  answers(node: Node, scope: Scope): boolean {
     if (this.isResponse(node, scope)) return true
     const e = unwrapTs(node)
+    if (e.type === 'ConditionalExpression')
+      return this.answers(e.consequent, scope) && this.answers(e.alternate, scope)
     const call = e.type === 'AwaitExpression' ? unwrapTs(e.argument) : e
     if (call.type !== 'CallExpression' || unwrapTs(call.callee).type !== 'Identifier') return false
     const b = scope.get(unwrapTs(call.callee).name)
-    return b?.kind === 'resolve' || (b?.kind === 'builtin' && b.name === 'redirect')
+    return b?.kind === 'resolve' || (b?.kind === 'builtin' && ANSWERS.has(b.name))
   }
 
   /** An endpoint's return value: `json(data, init?)`, `new Response(body, init?)`, `redirect(url)`. */
@@ -2337,6 +2383,9 @@ export class Emitter {
         const [to, status] = this.args(e, scope)
         return `fyrqo::response::redirect(&${to}.to_js_string(), ${status ? `fyrqo::js::status(&${status})` : 'fyrqo::defaults::REDIRECT_STATUS as u16'})`
       }
+      // `error()` and `notFound()`: the error page, or problem JSON, as when thrown.
+      const error = this.errorOf(e, scope)
+      if (error) return `{ ${this.returnAnswer(`Err(${error})`)} }`
     }
     if (
       e.type === 'NewExpression' &&
@@ -2350,7 +2399,7 @@ export class Emitter {
       return (scope.get(e.name) as { rust: string }).rust
     return this.fail(
       e,
-      'Endpoints return `json(data)`, `new Response(body, init)`, `file`, `paginate`, `stream`, `problem` or `redirect` in portable code.',
+      'Endpoints return `json(data)`, `new Response(body, init)`, `file`, `paginate`, `stream`, `problem`, `redirect`, `error` or `notFound` in portable code. Throw an answer a variable holds or a function of yours gives.',
     )
   }
 
@@ -2653,11 +2702,7 @@ export class Emitter {
             const ef = unwrapTs(errorFn)
             if (!isFn(ef)) this.fail(errorFn, '`error` must be a function.')
             const es = s.child()
-            const eb = this.bindPattern(
-              ef.params[0],
-              'fyrqo::js::error_value(&fyrqo::Value::str(e))',
-              es,
-            )
+            const eb = this.bindPattern(ef.params[0], 'fyrqo::answers::caught(fyrqo::other(e))', es)
             onErr = `Err(e) => { ${eb} ${this.fnBodyValue(ef, es, [])} }`
           }
           return `match fyrqo::js::settle_result(${this.expr(value, s)}).await { Ok(${v}) => { ${bind} ${this.fnBodyValue(render, inner, [])} } ${onErr} }`
@@ -2712,11 +2757,7 @@ export class Emitter {
         let onErr = 'fyrqo::Value::Undefined'
         if (f && isFn(f)) {
           const es = scope.child()
-          const eb = this.bindPattern(
-            f.params[0],
-            'fyrqo::js::error_value(&fyrqo::Value::str(e.to_string()))',
-            es,
-          )
+          const eb = this.bindPattern(f.params[0], 'fyrqo::answers::caught(e)', es)
           if (f.params[1]) es.set(f.params[1].name, { kind: 'closure', node: f })
           onErr = `{ ${eb} ${this.fnBodyValue(f, es, [])} }`
         } else if (f) onErr = this.expr(f, scope)

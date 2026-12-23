@@ -16,6 +16,7 @@ import {
   settled,
   untrack,
 } from '#core'
+import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
 
 export { mergeProps } from '#core'
@@ -183,10 +184,10 @@ export function ssrTag(
   }
 }
 
-/** Calls a component without tracking. */
+/** Calls a component without tracking. An answer it returns (`return notFound()`) is thrown, never rendered. */
 export function c<P>(component: (props: P) => unknown, props: P): unknown {
   const r = state
-  if (!r) return untrack(() => component(props))
+  if (!r) return dataOf(untrack(() => component(props)))
   // Each call gets a key from its place in the tree, the same in every render pass, so an
   // async component is called once: later passes reuse its promise.
   const key = `${path}.${counter++}`
@@ -196,7 +197,7 @@ export function c<P>(component: (props: P) => unknown, props: P): unknown {
   try {
     const cached = r.calls.get(key)
     if (cached) return cached
-    const result = untrack(() => component(props))
+    const result = dataOf(untrack(() => component(props)))
     if (isThenable(result)) r.calls.set(key, result)
     return result
   } finally {
@@ -303,13 +304,21 @@ let counter = 0
 function suspend<T>(value: T): T {
   if (!isThenable(value)) return value
   let p = value as PromiseLike<unknown>
+  const key = `${path}.${counter}`
   if (state) {
-    const key = `${path}.${counter++}`
+    counter++
     const first = state.calls.get(key) as PromiseLike<unknown> | undefined
     if (first) p = first
     else state.calls.set(key, p)
   }
-  if (settled(p).status === 'pending') region?.pending.add(p)
+  let outcome = settled(p)
+  // An answer in place of the value (`return error(404)`) fails it, as a thrown one does: from the next pass on.
+  if (outcome.status === 'fulfilled' && isAnswer(outcome.value)) {
+    p = Promise.reject(outcome.value)
+    state?.calls.set(key, p)
+    outcome = settled(p)
+  }
+  if (outcome.status === 'pending') region?.pending.add(p)
   return p as T
 }
 

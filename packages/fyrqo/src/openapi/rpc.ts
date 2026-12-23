@@ -1,5 +1,6 @@
 import { BODY_LIMIT, RPC_MAX_VALUES } from '#config/defaults'
 import type { RequestContext } from '#router'
+import { dataOf } from '#router/answers'
 import { reportError } from '#router/codecs'
 import type { Contract } from './contract.ts'
 import {
@@ -133,7 +134,7 @@ function transport<I, O>(d: Descriptor, input: Schema<I>, output: Schema<O>) {
       return failure(grpc, e instanceof TooLarge ? 'resource_exhausted' : 'invalid_argument')
     }
     try {
-      const result = output.parse(await handler(value))
+      const result = output.parse(dataOf(await handler(value)))
       const payload = encode(d.response.fields, result, d)
       if (type === jsonType) {
         const bytes = new TextEncoder().encode(JSON.stringify(result))

@@ -414,7 +414,7 @@ impl Ctx {
     pub async fn defer(self: &Arc<Self>, task: crate::BoxFuture<'static, Result<Value>>) {
         let ctx = self.clone();
         let run = async move {
-            if let Err(e) = task.await {
+            if let Err(e) = task.await.and_then(crate::answers::unless_error) {
                 crate::app::report_error(
                     ctx.on_error.as_ref(),
                     &e.to_string(),

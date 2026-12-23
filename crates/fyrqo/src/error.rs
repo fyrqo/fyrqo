@@ -21,6 +21,17 @@ pub enum Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+impl Error {
+    /// The status it answers a request with, when it was made to answer one: `error()` or a response.
+    pub(crate) fn status(&self) -> Option<u16> {
+        match self {
+            Error::Http { status, .. } => Some(*status),
+            Error::Response(r) => Some(r.status().as_u16()),
+            Error::Timeout | Error::Other(_) | Error::Thrown { .. } => None,
+        }
+    }
+}
+
 impl<E: std::error::Error> From<E> for Error {
     fn from(e: E) -> Error {
         Error::Other(e.to_string())

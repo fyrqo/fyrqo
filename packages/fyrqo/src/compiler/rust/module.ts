@@ -9,6 +9,7 @@ import type { RevalidateOptions, Rules } from '#router'
 import type { RateLimit } from '#router/rules'
 import { isNode } from '../ast.ts'
 import { findIslands, nameDefault } from '../islands.ts'
+import { EXIT } from './answers.ts'
 import { isCodecLiteral } from './codecs.ts'
 import {
   type Binding,
@@ -690,14 +691,14 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       )
     } else {
       const params = (fn.params as Node[]).map((_, i) => `p${i}: fyrqo::Value`).join(', ')
-      const em = new Emitter(ctx, { async: !!d.async, ret: [{ kind: 'fn' }], island: false })
+      const em = new Emitter(ctx, { async: !!d.async, ret: [{ kind: 'own' }], island: false })
       const inner = scope.child()
       let binds = ''
       ;(fn.params as Node[]).forEach((p, i) => {
         binds += em.bindPattern(p, `p${i}`, inner)
       })
       out.push(
-        `pub ${d.async ? 'async ' : ''}fn ${rustName}(${params}) -> fyrqo::Result<fyrqo::Value> { ${binds} ${fnBody(em, fn, inner)} }`,
+        `pub ${d.async ? 'async ' : ''}fn ${rustName}(${params}) -> fyrqo::Result<fyrqo::Value, ${EXIT}> { ${binds} ${fnBody(em, fn, inner)} }`,
       )
     }
   }
@@ -705,8 +706,10 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
 }
 
 function fnBody(em: Emitter, fn: Node, scope: Scope): string {
-  if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody')
-    return `Ok(${em.expr(fn.body, scope)})`
+  if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
+    em.keep(fn.body)
+    return em.result(em.expr(fn.body, scope))
+  }
   return `${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`
 }
 

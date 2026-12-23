@@ -244,7 +244,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     if (!d) return 'None'
     const f = `${m.rust}::${declRust(d)}`
     return d.kind === 'fn'
-      ? `Some(fyrqo::app::head_fn(${f}))`
+      ? `Some(fyrqo::app::head_fn(|v| Ok(${f}(v)?)))`
       : `Some(fyrqo::app::head_fn(|_v| ${f}()))`
   }
   /** A module's `before` or `after` hooks, as the runtime takes them. */
@@ -426,12 +426,12 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
         ...hooksOf(hooks, 'after').map((h) => `  b = b.after(${h});\n`),
       ].join('')
     : ''
-  /** A hook of `src/hooks.ts` taking one value (`handleError`, `audit`…): async, or a plain function wrapped into one. */
+  /** A hook of `src/hooks.ts` taking one value (`handleError`, `audit`…), async or not. */
   const valueHook = (name: string, method: string): string => {
     const fn = hooks ? exportFn(hooks, name) : undefined
     if (!hooks || !fn) return ''
     const isAsync = hooks.locals.get(hooks.exports.get(name) ?? '')?.async === true
-    return `  b = b.${method}(fyrqo::app::error_fn(${isAsync ? fn : `|v| async move { ${fn}(v) }`}));\n`
+    return `  b = b.${method}(fyrqo::app::error_fn(|v| async move { Ok(${fn}(v)${isAsync ? '.await' : ''}?) }));\n`
   }
   const errorHook = valueHook('handleError', 'on_error')
   // `ctx.audit` events, `security.report`'s change reports, and `init`, run once before the first request.
@@ -471,15 +471,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     )
     .join('')
   // `onStart` and `onStop` in src/hooks.ts (RFC 0031 §5): run with `{ env }`.
-  const lifecycleHooks = (['onStart', 'onStop'] as const)
-    .map((name) => {
-      const f = hooks ? exportFn(hooks, name) : undefined
-      if (!f) return ''
-      const async = hooks?.locals.get(hooks.exports.get(name) ?? '')?.async === true
-      const method = name === 'onStart' ? 'on_start' : 'on_stop'
-      return `  b = b.${method}(fyrqo::app::error_fn(${async ? f : `|v| async move { ${f}(v) }`}));\n`
-    })
-    .join('')
+  const lifecycleHooks = valueHook('onStart', 'on_start') + valueHook('onStop', 'on_stop')
   const loading = scan.loading.map((l) => `    (${rustStr(l.pattern)}, ${renderOf(mod(l.file))})`)
 
   parts.push(`/// Every route, as \`fyrqo build\` found them in src/routes.

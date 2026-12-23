@@ -10,6 +10,7 @@
  * - `await Promise.all([…])` over calls: they run at once.
  */
 import { unwrapTs } from '../ast.ts'
+import { EXIT } from './answers.ts'
 import type { Node, Scope } from './emit.ts'
 
 /** What this module needs of the emitter. */
@@ -222,7 +223,7 @@ export function promiseAll(em: FetchEmitter, call: Node, scope: Scope): string {
         el ?? list,
         '`Promise.all` is portable over the calls written in the array, without holes or spread.',
       )
-    return `Box::pin(async { Ok::<fyrqo::Value, fyrqo::Error>(${em.awaited(el, scope)}) }) as fyrqo::BoxFuture<'_, fyrqo::Result<fyrqo::Value>>`
+    return `Box::pin(async { Ok::<fyrqo::Value, ${EXIT}>(${em.awaited(el, scope)}) }) as fyrqo::BoxFuture<'_, fyrqo::Result<fyrqo::Value, ${EXIT}>>`
   })
   return `fyrqo::js::all(vec![${tasks.join(', ')}]).await?`
 }

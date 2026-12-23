@@ -3,27 +3,21 @@ import { LANG, REDIRECT_STATUS, VIEWPORT } from '#config/defaults'
 import { NAV_HEADER } from '#config/defaults-navigation'
 import { applyHeaderRules } from '#config/headers'
 import { noneMatch, varyWith } from '#config/http'
+import { HttpError } from '#router/answers'
 import { bodies, buffered } from '#router/codecs'
 import type * as Spec from '#spec'
 import { lifecycleOf, type Operation } from './contract.ts'
 import { escapeHtml } from './runtime.ts'
 import { isUpgrade } from './upgrade.ts'
 
-/** Throw from a loader, action or endpoint to respond with an HTTP error. */
-export class HttpError extends Error {
-  readonly status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
+export { HttpError } from '#router/answers'
 
-/** Creates an `HttpError` to throw. */
+/** Creates an `HttpError` to throw or return. */
 export function error(status: number, message = 'Error'): HttpError {
   return new HttpError(status, message)
 }
 
-/** Creates a 404 `HttpError` to throw: renders the nearest `+404` page. */
+/** Creates a 404 `HttpError` to throw or return: renders the nearest `+404` page. */
 export function notFound(message = 'Not found'): HttpError {
   return new HttpError(404, message)
 }
@@ -56,7 +50,7 @@ export function runtime<F extends (...args: never[]) => unknown>(impls: {
   return impls.ts
 }
 
-/** Creates a redirect `Response` to throw or return. */
+/** Creates a redirect `Response` to throw or return: from a loader, action, guard, hook or endpoint. */
 export function redirect(
   location: string,
   status: 301 | 302 | 303 | 307 | 308 = REDIRECT_STATUS,

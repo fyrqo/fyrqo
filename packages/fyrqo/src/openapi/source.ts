@@ -5,6 +5,7 @@
  */
 import { SCHEMA_MAX_ISSUES } from '#config/defaults'
 import type { StandardIssue, StandardSchemaV1 } from '#config/standard-schema'
+import { dataOf } from '#router/answers'
 import { checkRules } from './fields.ts'
 import type { FromSchema } from './from-schema.ts'
 import { built, type Infer, type JsonSchema, type Schema } from './schema.ts'
@@ -164,7 +165,7 @@ function resolveUncached(source: SchemaSource | object): Resolved {
             .slice(0, SCHEMA_MAX_ISSUES)
             .map((i) => ({ path: pointer(at, i), message: i.message })),
         }
-      return { value: r.value, issues: [] }
+      return { value: dataOf(r.value), issues: [] }
     }
     return {
       json,

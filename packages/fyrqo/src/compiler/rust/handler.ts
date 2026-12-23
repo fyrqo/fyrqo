@@ -123,13 +123,16 @@ export function handler(
         if (!existing.has(name) && binding.kind === 'value') binding.field = true
   }
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
+    em.keep(fn.body)
     if (kind === 'data' || kind === 'job') return `${binds} Ok(${em.expr(fn.body, inner)})`
+    const answers = em.answers(fn.body, inner)
     if (kind === 'before')
-      return em.isResponse(fn.body, inner)
+      return answers
         ? `${binds} Ok(fyrqo::app::Before::Answer(${em.response(fn.body, inner)}))`
         : `${binds} Ok(fyrqo::app::Before::Next(${em.expr(fn.body, inner)}))`
-    // An `after` arrow without a block returns what its expression is only when that is a response.
-    if (kind === 'after') return `${binds} { let _ = ${em.expr(fn.body, inner)}; } Ok(${given})`
+    // An `after` arrow without a block returns what its expression is only when that is an answer.
+    if (kind === 'after' && !answers)
+      return `${binds} let __v = ${em.expr(fn.body, inner)}; fyrqo::answers::decision(__v).await?; Ok(${given})`
     return `${binds} Ok(${em.response(fn.body, inner)})`
   }
   const tail =

@@ -357,7 +357,7 @@ const checks = codecConformance(() => ndjson, { samples: [[{ n: 1 }, 'two', null
 for (const c of checks) test(c.name, c.run)
 ```
 
-**On the Rust server**, a codec is a type implementing `fyrqo::codec::Codec` in one of the app's crates, marked with its type. `fyrqo build` registers it on the server and leaves the TS codec of that type out of the compiled code. A handler that returns data is compiled to `fyrqo::codec::data(value)` and written by `Accept` the same way, with the same bytes and problems.
+**On the Rust server**, a codec is a type implementing `fyrqo::codec::Codec` in one of the app's crates, marked with its type. `fyrqo build` registers it on the server and leaves the TS codec of that type out of the compiled code. A handler that returns data is compiled to `fyrqo::codec::returned(value)` and written by `Accept` the same way, with the same bytes and problems.
 
 ```rust title="server/src/codecs.rs"
 use fyrqo::Value;

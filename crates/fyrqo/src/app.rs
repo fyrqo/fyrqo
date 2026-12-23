@@ -6,6 +6,9 @@ mod ruled;
 pub use ruled::rule_set;
 
 use crate::Render;
+#[cfg(feature = "renderer")]
+use crate::answers::data_of;
+use crate::answers::{caught, decision, unless_error};
 use crate::builtins::{is_preflight, preflight, with_cors};
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
 use crate::defaults as d;
@@ -244,9 +247,11 @@ pub struct HeadData {
 
 #[cfg(feature = "renderer")]
 impl HeadData {
-    fn merge(&mut self, h: &Value) {
+    /// Adds what a [`HeadFn`] gave. An error it threw, or an answer it returned, is the page's.
+    fn merge(&mut self, h: Value) -> Result<()> {
+        let h = data_of(unless_error(h)?)?;
         if !matches!(h, Value::Object(_)) {
-            return;
+            return Ok(());
         }
         let title = h.get("title");
         if !matches!(title, Value::Undefined) {
@@ -259,6 +264,7 @@ impl HeadData {
         let attrs = |v: &Value| v.entries().into_iter().map(|(k, v)| (k, v.to_js_string())).collect::<Vec<_>>();
         self.meta.extend(h.get("meta").items().iter().map(attrs));
         self.links.extend(h.get("links").items().iter().map(attrs));
+        Ok(())
     }
 }
 
@@ -416,27 +422,43 @@ pub fn background_before(f: BeforeFn) -> BeforeFn {
         let f = f.clone();
         Box::pin(async move {
             let hook_ctx = ctx.clone();
-            // Called inside the deferred task: nothing of the hook runs before the answer.
-            ctx.defer(Box::pin(async move { f(hook_ctx).await.map(|_| Value::Undefined) })).await;
+            // Called inside the deferred task: nothing of the hook runs before the answer. An error it gives is reported.
+            let run = async move {
+                Ok(match f(hook_ctx).await? {
+                    Before::Next(v) => v,
+                    Before::Answer(_) => Value::Undefined,
+                })
+            };
+            ctx.defer(Box::pin(run)).await;
             Ok(Before::Next(Value::Undefined))
         })
     })
 }
 
-/// Runs `before` hooks in order. `{ locals }` one gives is added to `ctx.locals`; an answer one gives is the
-/// response, and the hooks after it and the handler don't run.
+/// Runs `before` hooks in order: the first answer is the response, and the hooks after it and the handler don't run.
 async fn run_befores(hooks: &[BeforeFn], ctx: &Arc<Ctx>) -> Result<Option<Response>> {
     for hook in hooks {
-        match hook(ctx.clone()).await? {
-            Before::Answer(r) => return Ok(Some(r)),
-            Before::Next(v) => {
-                if let Value::Object(add) = v.get("locals")
-                    && let Ok(mut locals) = ctx.locals.lock()
-                {
-                    locals.extend(add.iter().map(|(k, v)| (k.clone(), v.clone())));
-                }
-            }
+        if let Some(r) = before_result(hook(ctx.clone()).await?, ctx).await? {
+            return Ok(Some(r));
         }
+    }
+    Ok(None)
+}
+
+/// What a `before` hook gave: its answer, or `None` to go on, `{ locals }` added to `ctx.locals`. An error it returned
+/// is thrown.
+pub(crate) async fn before_result(out: Before, ctx: &Ctx) -> Result<Option<Response>> {
+    let next = match out {
+        Before::Answer(r) => return Ok(Some(r)),
+        Before::Next(v) => match decision(v).await {
+            Err(Error::Response(r)) => return Ok(Some(r)),
+            v => v?,
+        },
+    };
+    if let Value::Object(add) = next.get("locals")
+        && let Ok(mut locals) = ctx.locals.lock()
+    {
+        locals.extend(add.iter().map(|(k, v)| (k.clone(), v.clone())));
     }
     Ok(None)
 }
@@ -523,12 +545,13 @@ where
     Arc::new(move |ctx, next| Box::pin(f(ctx, next)))
 }
 
-/// A [`HeadFn`] from a `head` export (a function of `{ params, url, data }`, or a constant).
+/// A [`HeadFn`] from a `head` export (a function of `{ params, url, data }`, or a constant): an error it throws is
+/// the value it gives.
 pub fn head_fn<F>(f: F) -> HeadFn
 where
     F: Fn(Value) -> Result<Value> + MaybeSend + crate::MaybeSync + 'static,
 {
-    Arc::new(move |v| f(v.clone()).unwrap_or_default())
+    Arc::new(move |v| f(v.clone()).unwrap_or_else(caught))
 }
 
 fn boxed<F, Fut, T>(f: F) -> impl Fn(Arc<Ctx>) -> BoxFuture<'static, Result<T>>
@@ -1388,7 +1411,8 @@ impl App {
             .get_or_init(move || {
                 let run = async move {
                     let Some(hook) = hook else { return Ok(()) };
-                    hook(Value::object([("env".to_string(), env)])).await.map(|_| ()).map_err(|e| e.to_string())
+                    let ran = hook(Value::object([("env".to_string(), env)])).await;
+                    ran.and_then(unless_error).map(|_| ()).map_err(|e| e.to_string())
                 };
                 let boxed: BoxFuture<'static, std::result::Result<(), String>> = Box::pin(run);
                 boxed.shared()
@@ -2076,7 +2100,7 @@ impl Inner {
         if let Some(r) = self.enter_plugins(&rules, ctx).await? {
             return Ok(answer(r));
         }
-        // The route's guards, outermost layout first: `false` is a 403, a thrown redirect or error answers.
+        // The route's guards, outermost layout first: `false` is a 403, a redirect or an error answers.
         let guards: Vec<&LoadFn> = route.layouts.iter().filter_map(|l| l.guard.as_ref()).chain(leaf).collect();
         if !guards.is_empty() {
             ctx.timed(Phase::Guard, self.run_guards(route, &guards, ctx)).await?;
@@ -2138,23 +2162,29 @@ impl Inner {
         }
     }
 
-    /// Whether this request may be answered from the shared cache: not in dev, a GET or HEAD, not a build render,
-    /// and not marked personal by the hooks (a cookie, `private`, `no-store`; decided before the lookup, so such a
-    /// request gets a render of its own whatever copy the cache holds). The route's own `cache` is checked with it.
-    /// The guards in order: the first that answers `false` is a 403.
+    /// The guards in order: the first that refuses answers. `false` is a 403; an answer counts the same returned or
+    /// thrown.
     async fn run_guards(&self, route: &Route, guards: &[&LoadFn], ctx: &Arc<Ctx>) -> Result<()> {
         for g in guards {
-            if matches!(g(ctx.clone()).await?, Value::Bool(false)) {
+            let refusal = match async { decision(g(ctx.clone()).await?).await }.await {
+                Ok(Value::Bool(false)) => crate::error(403, "Forbidden"),
+                Ok(_) => continue,
+                Err(e) => e,
+            };
+            if let Some(status) = refusal.status() {
                 ctx.audit(
                     "guard.denied",
-                    Value::object([("route", Value::str(route.id.as_str())), ("status", Value::from(403u16))]),
+                    Value::object([("route", Value::str(route.id.as_str())), ("status", Value::from(status))]),
                 );
-                return Err(Error::Http { status: 403, message: "Forbidden".to_string() });
             }
+            return Err(refusal);
         }
         Ok(())
     }
 
+    /// Whether this request may be answered from the shared cache: not in dev, a GET or HEAD, not a build render,
+    /// and not marked personal by the hooks (a cookie, `private`, `no-store`; decided before the lookup, so such a
+    /// request gets a render of its own whatever copy the cache holds). The route's own `cache` is checked with it.
     fn may_cache(&self, get: bool, ctx: &Ctx) -> bool {
         !self.dev()
             && get
@@ -2238,13 +2268,13 @@ impl Inner {
                         };
                     if issues.is_empty() {
                         let _ = ctx.input.set(input);
-                        action(ctx.clone()).await?
+                        settled_data(action(ctx.clone()).await?).await?
                     } else {
                         status = 400;
                         crate::schema::form_state(&raw, &issues)
                     }
                 }
-                None => action(ctx.clone()).await?,
+                None => settled_data(action(ctx.clone()).await?).await?,
             };
         }
         let loading = route.loading.clone();
@@ -2343,13 +2373,20 @@ impl Inner {
         loads.push(load_leaf());
         let timeout = self.options.render_timeout.unwrap_or(d::RENDER_TIMEOUT);
         let deadline = ctx.platform.now_ms() + timeout as f64;
-        let loading = race(futures_util::future::join_all(loads), ctx.platform.sleep(timeout));
+        let load = async {
+            let mut results = Vec::with_capacity(loads.len());
+            for data in futures_util::future::join_all(loads).await {
+                results.push(settled_data(data?).await?);
+            }
+            Ok::<_, Error>(results)
+        };
+        let loading = race(load, ctx.platform.sleep(timeout));
         let results = if leaf_loads || layouts.iter().any(|l| l.load.is_some()) {
             ctx.timed(Phase::Load, loading).await
         } else {
             loading.await
         };
-        let results: Vec<Value> = results.ok_or(Error::Timeout)?.into_iter().collect::<Result<_>>()?;
+        let results: Vec<Value> = results.ok_or(Error::Timeout)??;
         ctx.timed(Phase::Render, self.render_document(leaf_head, layouts, ctx, status, view, results, deadline)).await
     }
 
@@ -2373,12 +2410,12 @@ impl Inner {
         let mut head = HeadData::default();
         for (i, l) in layouts.iter().enumerate() {
             if let Some(h) = &l.head {
-                head.merge(&h(&with_data(&cv, &results[i])));
+                head.merge(h(&with_data(&cv, &results[i])))?;
             }
         }
         let leaf_data = results.last().cloned().unwrap_or_default();
         if let Some(h) = &leaf_head {
-            head.merge(&h(&with_data(&cv, &leaf_data)));
+            head.merge(h(&with_data(&cv, &leaf_data)))?;
         }
         let prerender = ctx.header(crate::defaults::PRERENDER_HEADER) == Some("1");
         let (extras, page, prefs) = self.page_extras(ctx, &mut head, prerender, status);
@@ -2818,6 +2855,12 @@ impl Inner {
     fn renders_still(&self, key: &str, id: u64) -> bool {
         self.regenerating.lock().is_ok_and(|m| m.get(key).is_some_and(|(n, _)| *n == id))
     }
+}
+
+/// The data a loader or an action gave, once settled: an answer it returned is thrown, never rendered.
+#[cfg(feature = "renderer")]
+async fn settled_data(v: Value) -> Result<Value> {
+    data_of(crate::js::settle(v).await?)
 }
 
 /// Loader data as a JS value. Values (with deferred parts) are kept as they are.

@@ -485,8 +485,7 @@ impl Jobs {
         let run_ctx = ctx.clone();
         let run = std::pin::pin!(AssertUnwindSafe(async move { handler(run_ctx, payload).await }).catch_unwind());
         let failure = match select(run, platform.sleep(spec.timeout)).await {
-            Either::Left((Ok(Ok(_)), _)) => None,
-            Either::Left((Ok(Err(e)), _)) => Some(e.to_string()),
+            Either::Left((Ok(ran), _)) => ran.and_then(crate::answers::unless_error).err().map(|e| e.to_string()),
             Either::Left((Err(_), _)) => Some("Job handler panicked".into()),
             Either::Right(_) => Some(format!("timed out after {} ms", spec.timeout)),
         };

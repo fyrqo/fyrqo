@@ -114,8 +114,8 @@ Postgres, the app's own).
 
 Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't become an identity provider.
 
-- **Guards next to the route:** `export const guard = (ctx) => ctx.session.get('role') === 'admin' || redirect('/login')`
-  in a page, layout or endpoint.
+- **Guards next to the route:** `export const guard = (ctx) => ctx.session.get('role') === 'admin'`
+  in a page, layout or endpoint. `throw redirect('/login')` sends the visitor elsewhere.
   - A layout's guard covers everything below it.
   - Guards run before loaders and actions, in both runtimes.
   - Server-only, so the export is stripped from the client.

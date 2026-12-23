@@ -140,7 +140,7 @@ Hydration adopts the server markup inside the island ([RFC 0006](rfcs/0006-islan
    - head: inlined CSS (when ≤ 14 KB, which saves a round trip), View Transitions, Speculation Rules
    - security headers and `Cache-Control`
 
-`+server.ts` endpoints receive the same `RequestContext`. Thrown `Response`s (for example `redirect()`) and `HttpError`s become responses.
+`+server.ts` endpoints receive the same `RequestContext`. `Response`s (for example `redirect()`) and `HttpError`s become responses, thrown or returned: every value that app code gives back passes `unlessError` or `dataOf` (`src/router/answers.ts`; `crates/fyrqo/src/answers.rs` in Rust).
 
 ## Dev server
 

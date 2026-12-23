@@ -21,6 +21,7 @@ import {
   tick,
 } from '#jobs'
 import { s } from '#openapi'
+import { error } from '#server'
 import { memoryFiles } from '../../src/cli/testing/context.ts'
 
 const data = () => ({
@@ -140,6 +141,19 @@ describe('a run', () => {
     expect(await jobs.retry(id)).toBe(true)
     await drain(rt, {})
     expect(runs).toBe(4)
+  })
+  test('an error that a run returns is a failure too; a response it returns is not', async () => {
+    const { rt, events } = runtime({
+      mail: job({ ...quick, run: async () => error(502, 'the mail server') }),
+      ping: job({ ...quick, run: () => new Response('pong') }),
+    })
+    await rt.client({}).send('mail')
+    await rt.client({}).send('ping')
+    await drain(rt, {})
+    const of = (name: string) => events.filter((e) => e.name === name).map((e) => e.event)
+    expect(of('mail')).toEqual(['queued', 'retry', 'failed'])
+    expect(of('ping')).toEqual(['queued', 'done'])
+    expect(await rt.client({}).failed()).toMatchObject([{ name: 'mail', error: 'the mail server' }])
   })
   test('a run past its timeout fails, its signal aborted', async () => {
     let signal: AbortSignal | undefined

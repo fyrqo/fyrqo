@@ -22,6 +22,7 @@ import {
   runBefore,
   withPluginValues,
 } from '#router'
+import { isAnswer, unlessError } from '#router/answers'
 import { answerFor, bodies, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
 import type { App, HookContext } from './app-types.ts'
@@ -127,10 +128,6 @@ export function decodedOr(s: string): string {
   }
 }
 
-/**
- * The route's guards, outermost layout first, then the page's or endpoint's own: the first that refuses answers.
- * A returned `Response` is the answer; `false` is a 403 (thrown, so the error page renders).
- */
 const NO_HOOKS: readonly never[] = []
 export const layoutBefore = (l: LayoutModule): readonly Before[] | undefined => l.before
 export const layoutAfter = (l: LayoutModule): readonly After[] | undefined => l.after
@@ -168,17 +165,29 @@ export function guard(
     : undefined
 }
 
+/**
+ * The route's guards, outermost layout first, then the page's or endpoint's own: the first that refuses answers.
+ * `false` is a 403. An answer counts the same returned or thrown: an error renders the error page.
+ */
 async function runGuards(
   route: RouteDef,
   ctx: RequestContext,
   guards: Guard[],
 ): Promise<Response | undefined> {
   for (const g of guards) {
-    const result = await g(ctx)
-    if (result instanceof Response || result === false)
-      ctx.audit('guard.denied', { route: route.id, status: result === false ? 403 : result.status })
-    if (result instanceof Response) return result
-    if (result === false) throw new HttpError(403, 'Forbidden')
+    let refusal: Response | HttpError | undefined
+    try {
+      const result = unlessError(await g(ctx))
+      if (result === false) refusal = new HttpError(403, 'Forbidden')
+      else if (result instanceof Response) refusal = result
+    } catch (e) {
+      if (!isAnswer(e)) throw e
+      refusal = e
+    }
+    if (!refusal) continue
+    ctx.audit('guard.denied', { route: route.id, status: refusal.status })
+    if (refusal instanceof Response) return refusal
+    throw refusal
   }
   return undefined
 }
@@ -225,7 +234,7 @@ export async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Pr
     const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
     return new Response('Method Not Allowed', { status: 405, headers: { allow } })
   }
-  const out = await timed(ctx.request, 'handler', async () => fn(ctx))
+  const out = unlessError(await timed(ctx.request, 'handler', async () => fn(ctx)))
   // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
   const codecs = out instanceof Response ? undefined : codecsOf(ctx)
   return codecs ? codecs.respond(out) : answerFor(out, ctx.request)

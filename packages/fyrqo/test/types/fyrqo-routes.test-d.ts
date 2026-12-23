@@ -36,6 +36,7 @@ import {
   type SessionData,
 } from 'fyrqo'
 import type * as router from 'fyrqo/router'
+import { error, type HttpError, notFound, redirect } from 'fyrqo/server'
 
 // Ids: no routes declared, so none is valid.
 expectTypeOf<RouteId>().toBeNever()
@@ -91,12 +92,27 @@ export const noResponse: EndpointHandler = () => 'text'
 // Guard: any answer; `false` means 403.
 expectTypeOf<Guard>().toEqualTypeOf<(ctx: RequestContext) => unknown>()
 
-// LoaderData and ActionData: from a module's functions (a `Response` the action returns is not data).
+// LoaderData and ActionData: from a module's functions. An answer they return (a `Response`, `error()`) is not data.
 interface Module {
-  loader: () => Promise<{ title: string }>
-  action: () => Promise<{ saved: true } | Response>
+  loader: () => Promise<{ title: string } | Response | HttpError>
+  action: () => Promise<{ saved: true } | Response | HttpError>
 }
 expectTypeOf<LoaderData<Module>>().toEqualTypeOf<{ title: string }>()
+const loader = async (ctx: RequestContext) => {
+  if (!ctx.locals.user) return redirect('/login')
+  if (ctx.params.id === 'x') return notFound()
+  return ctx.params.id ? { title: ctx.params.id } : error(400)
+}
+expectTypeOf<LoaderData<{ loader: typeof loader }>>().toEqualTypeOf<{ title: string }>()
+expectTypeOf<LoaderData<{ loader: () => Response }>>().toBeNever()
+// Data that has an error's fields, or a response's, is data.
+interface Row {
+  name: string
+  message: string
+  status: number
+}
+expectTypeOf<LoaderData<{ loader: () => Row | HttpError }>>().toEqualTypeOf<Row>()
+expectTypeOf<ActionData<{ action: () => Row | Response }>>().toEqualTypeOf<Row>()
 expectTypeOf<LoaderData<{ other: 1 }>>().toBeUndefined()
 expectTypeOf<ActionData<Module>>().toEqualTypeOf<{ saved: true }>()
 expectTypeOf<ActionData<{ loader: () => 1 }>>().toBeNever()

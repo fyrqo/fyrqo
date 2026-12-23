@@ -62,6 +62,14 @@ pub fn data(value: Value) -> Response {
     r
 }
 
+/// The answer for what a handler returned in portable code: [`data`], unless it is an answer itself.
+///
+/// # Errors
+/// The error or answer the handler returned (`return error(403)`).
+pub fn returned(value: Value) -> crate::Result<Response> {
+    crate::answers::unless_error(value).and_then(crate::answers::data_of).map(data)
+}
+
 /// Whether the server reads a body of this type itself (the built-in types, as before codecs).
 fn built_in(ty: &str) -> bool {
     ty == JSON_TYPE

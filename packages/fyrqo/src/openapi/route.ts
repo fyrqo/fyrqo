@@ -18,6 +18,7 @@ import {
   runAfter,
   runBefore,
 } from '#router'
+import { type HttpError, unlessError } from '#router/answers'
 import { answerFor, codecsOf } from '#router/codecs'
 import { fields, formField, queryValues } from './fields.ts'
 import { type FormInvalid, type FormOutcome, formState } from './form.ts'
@@ -167,16 +168,19 @@ export interface TypedRouteHandler<P, Q, B, R, Rs = Record<never, never>> extend
   readonly '~form'?: FormOutcome<FormInvalid<InferInput<B>>, Response>
 }
 
+/** What a handler answers with when it succeeds: an `error()` it may return instead is no data of the client's. */
+type Answered<T> = Exclude<Awaited<T>, HttpError>
+
 /**
  * The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`, and the data itself when
  * the handler returns data (written by `Accept`, with `codecs` in `src/hooks.ts`).
  */
 export type ResponseData<T> =
-  Awaited<T> extends Response
-    ? Awaited<T> extends { readonly '~data'?: () => infer D }
+  Answered<T> extends Response
+    ? Answered<T> extends { readonly '~data'?: () => infer D }
       ? D
       : unknown
-    : Awaited<T>
+    : Answered<T>
 
 /** What a schema parses to (keys with a default always set), `{}` without one. */
 type In<S> = S extends { readonly '~output': infer O }
@@ -537,7 +541,7 @@ export function validated<
           hooked,
         )
       : undefined
-    let out = early ?? (await handler(hooked, typed))
+    let out = early ?? unlessError(await handler(hooked, typed))
     // Data rather than a `Response`, as an endpoint: written by `Accept` with the app's codecs, before `after`.
     const codecs = out instanceof Response ? undefined : codecsOf(ctx)
     if (codecs) out = await codecs.respond(out)

@@ -11,6 +11,7 @@ import { randomHex, sameSecret } from '#config/text'
 import type { PubSub } from '#data'
 import { resolveSchema } from '#openapi'
 import type { Before, Platform } from '#router'
+import { dataOf, unlessError } from '#router/answers'
 import type { RealtimeOptions } from '#spec'
 import type { Contract } from './channel.ts'
 import {
@@ -55,10 +56,11 @@ export interface Conn {
 export interface ChannelModule {
   contract?: Contract
   /**
-   * Run when a connection opens, after `src/hooks.ts`'s `before` (RFC 0019 §6): one can refuse it (return a
-   * `Response`, `throw error(…)`) or add to `locals`.
+   * Run when a connection opens, after `src/hooks.ts`'s `before` (RFC 0019 §6): one can refuse it (a `Response` or
+   * `error(…)`, thrown or returned) or add to `locals`.
    */
   before?: readonly Before[]
+  /** Runs once the hooks let a connection through: a `Response` or `error(…)`, thrown or returned, still refuses it. */
   join?: (conn: Conn) => unknown
   leave?: (conn: Conn) => unknown
   [handler: string]: unknown
@@ -194,8 +196,8 @@ export class Session {
         if (r.issues.length > 0) return this.fail(problemOf(400, 'Invalid message', r.issues), id)
         data = r.value
       }
-      const out = await (fn as (c: Conn, d: unknown) => unknown)(this.conn(), data)
-      if (frame.t === 'rpc') this.send({ t: 'rpc', id: frame.id, d: out ?? null })
+      const out = unlessError(await (fn as (c: Conn, d: unknown) => unknown)(this.conn(), data))
+      if (frame.t === 'rpc') this.send({ t: 'rpc', id: frame.id, d: dataOf(out) ?? null })
     } catch (e) {
       if (isHttp(e)) return this.fail(problemOf(e.status, e.message), id)
       console.error(`[fyrqo] channel ${this.url.pathname} ${name}:`, e)
@@ -284,7 +286,7 @@ export class Hub {
     for (const room of [...s.rooms]) this.leave(s, room)
     if (!this.sessions.size) this.relay?.empty?.()
     try {
-      if (runLeave) await s.mod.leave?.(s.conn())
+      if (runLeave) unlessError(await s.mod.leave?.(s.conn()))
     } catch (e) {
       console.error('[fyrqo] channel leave:', e)
     }
@@ -299,8 +301,8 @@ const subscriptions = new Map<string, () => void>()
 export const ROOM_PARAM = 'room'
 
 /**
- * @internal Opens a session: joins only `conn:<id>`, then runs `join`; a thrown
- * HTTP error refuses the connection. `sse`: the session gets a token for its POSTs.
+ * @internal Opens a session: joins only `conn:<id>`, then runs `join`; an HTTP error or a
+ * `Response` it throws or returns refuses the connection. `sse`: the session gets a token for its POSTs.
  */
 export async function open(
   name: string,
@@ -323,10 +325,11 @@ export async function open(
   if (signal?.aborted) abort()
   else signal?.addEventListener('abort', abort, { once: true })
   try {
-    if (!s.closed) await mod.join?.(s.conn())
+    if (!s.closed) dataOf(unlessError(await mod.join?.(s.conn())))
     if (s.closed) return problemResponse(503, 'Connection closed before upgrade')
   } catch (e) {
     await hub.close(s, false)
+    if (e instanceof Response) return e
     if (!isHttp(e)) console.error(`[fyrqo] channel ${name} join:`, e)
     const p = isHttp(e) ? problemOf(e.status, e.message) : problemOf(500)
     return problemJson(p, p.status)

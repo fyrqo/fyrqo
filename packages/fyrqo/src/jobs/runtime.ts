@@ -15,6 +15,7 @@ import { duration } from '#config/duration'
 import { type Data, type Database, deferredDb } from '#data'
 import { resolveSchema } from '#openapi'
 import { contextStores, hostPlatform } from '#router'
+import { unlessError } from '#router/answers'
 import type { JobDriver, JobRecord, JobSpec, JobsOptions } from '#spec'
 import { databaseQueue } from './database.ts'
 import {
@@ -369,7 +370,7 @@ async function timed(
     }, ms)
   })
   try {
-    await Promise.race([Promise.resolve().then(fn), timeout])
+    unlessError(await Promise.race([Promise.resolve().then(fn), timeout]))
     return undefined
   } catch (error) {
     return { error }
