@@ -60,12 +60,12 @@ export const BUDGETS = {
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.
   // 1.47 KB until it kept what it knows of an island on the element, not in a map: -10 B, 1,505 → 1,495 B.
-  // 1.46 KB until the start of each island was a task of its own, apart from its code: +28 B, 1,495 → 1,523 B.
+  // 1.46 KB until the start of each island was a task of its own, apart from its code: +22 B, 1,495 → 1,517 B.
   loader: 1.49 * 1024,
   // It notes the markup of the custom elements before an island defines them, for the router: +33 B.
-  'loader-router': 1.54 * 1024,
+  'loader-router': 1.52 * 1024,
   // RFC 0032. Only sites that opt in ship state reporting.
-  'loader-lifecycle': 1.57 * 1024,
+  'loader-lifecycle': 1.55 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).

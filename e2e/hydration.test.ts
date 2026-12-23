@@ -248,6 +248,23 @@ test('the code of islands and the start of each are tasks of their own: input an
   await page.close()
 })
 
+test('an island that waits for an idle moment also starts on a page that has none', async () => {
+  const page = await open()
+  await page.addInitScript(() => {
+    // One task after the other until the island has started, for 10 s at most.
+    const work = (): void => {
+      for (const end = performance.now() + 10; performance.now() < end; );
+      if (document.querySelector('fyrqo-island[data-fyrqo-state=ready]'))
+        document.documentElement.dataset.started = 'while busy'
+      else if (performance.now() < 10_000) setTimeout(work)
+    }
+    for (let i = 0; i < 2; i++) setTimeout(work)
+  })
+  await page.goto('/cart')
+  await page.waitForSelector('[data-started="while busy"]', { timeout: 15_000 })
+  await page.close()
+}, 30000)
+
 test('what a visitor does while the code of an island loads is told as if it were there', async () => {
   const code = Promise.withResolvers<void>()
   const page = await open()
