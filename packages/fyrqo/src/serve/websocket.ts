@@ -154,6 +154,33 @@ function closeFrame(code: number, reason: string): Buffer {
 
 const TOO_LARGE = 'Message too large'
 
+/** What has come and is not read yet. Its room doubles: a large message is not copied again for every piece of it. */
+class Unread {
+  private room: Buffer = Buffer.alloc(0)
+  private size = 0
+  get bytes(): Buffer {
+    return this.room.subarray(0, this.size)
+  }
+  add(piece: Buffer): void {
+    const size = this.size + piece.length
+    if (this.size === 0) this.room = piece
+    else {
+      if (size > this.room.length) {
+        const larger = Buffer.allocUnsafe(size * 2)
+        this.room.copy(larger, 0, 0, this.size)
+        this.room = larger
+      }
+      piece.copy(this.room, this.size)
+    }
+    this.size = size
+  }
+  /** The first `length` bytes are read. A connection that waits for its next message keeps no room. */
+  take(length: number): void {
+    this.size -= length
+    this.room = this.size > 0 ? this.room.subarray(length) : Buffer.alloc(0)
+  }
+}
+
 /**
  * A client out of reach closes nothing, so one that is silent is asked, and has a third of `idle` seconds to answer
  * before its connection is let go. Returns what to call when it was heard.
@@ -186,7 +213,8 @@ export function nodeWebSocket(
   idle: number = WEBSOCKET_IDLE_TIMEOUT,
 ): SocketShim {
   const shim = new SocketShim()
-  let buf: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0)
+  const unread = new Unread()
+  if (head.length > 0) unread.add(Buffer.from(head))
   let parts: Buffer[] = []
   let partsLen = 0
   let fragments = 0
@@ -200,7 +228,7 @@ export function nodeWebSocket(
     if (ended) return
     ended = true
     parts = []
-    buf = Buffer.alloc(0)
+    unread.take(unread.bytes.length)
     socket.write(closeFrame(code, reason))
     endSocket(socket)
     shim.ended()
@@ -229,8 +257,9 @@ export function nodeWebSocket(
   const consume = (chunk: Buffer) => {
     if (ended) return
     heard()
-    buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk])
+    unread.add(chunk)
     while (!ended) {
+      const buf = unread.bytes
       if (buf.length < 2) return
       const b0 = buf[0] as number
       const b1 = buf[1] as number
@@ -257,7 +286,7 @@ export function nodeWebSocket(
       const payload = Buffer.alloc(len)
       for (let i = 0; i < len; i++)
         payload[i] = (buf[at + 4 + i] as number) ^ (mask[i & 3] as number)
-      buf = buf.subarray(at + 4 + len)
+      unread.take(at + 4 + len)
       if (opcode === 0x8) return end(1000)
       if (opcode === 0x9) {
         pong(payload)
