@@ -11,7 +11,14 @@ import { cloudflareQueue, consume, type QueueBatch } from './cloudflare.ts'
 import { nextRun } from './cron.ts'
 import { databaseQueue } from './database.ts'
 import type { Jobs } from './job.ts'
-import { deferredQueue, isShared, type JobQueue, memoryQueue } from './queue.ts'
+import {
+  deferredQueue,
+  isShared,
+  type JobQueue,
+  memoryQueue,
+  type QueueNames,
+  renamed,
+} from './queue.ts'
 import { drain, type Runner, schedules, startRunner, throwFailures, tick } from './runner.ts'
 import { createJobs, type JobsRuntime, type JobsRuntimeOptions } from './runtime.ts'
 
@@ -28,6 +35,8 @@ export interface JobsHostOptions extends Omit<JobsRuntimeOptions, 'queue'> {
   hasDb: boolean
   /** The app's own queue (`drivers.queue` in `src/hooks.ts`), in place of the one `jobs.driver` names. */
   own?: (() => JobQueue) | undefined
+  /** The jobs that have another name in the queue, which other apps use too. */
+  names?: QueueNames | undefined
 }
 
 /** A job, as `fyrqo jobs` lists it. */
@@ -70,22 +79,26 @@ export interface JobsHost {
 
 /** The jobs of an app, as its handler and hosts use them. */
 export function jobsHost(o: JobsHostOptions): JobsHost {
-  const options = o.own ? { ...o.options, driver: deferredQueue(o.own) } : o.options
+  const options = o.own
+    ? { ...o.options, driver: renamed(deferredQueue(o.own), o.names) }
+    : o.options
   if (o.own && o.options?.driver !== undefined)
     (o.warn ?? console.warn)(
       '[fyrqo] `jobs.driver` in fyrqo.config.ts is replaced by `drivers.queue` in src/hooks.ts',
     )
   const driver = options?.driver
+  const inDatabase = (): JobQueue => renamed(databaseQueue(deferredDb(() => o.data.db)), o.names)
   const cf =
     driver === 'cloudflare-queues'
       ? cloudflareQueue({
           bindings: o.bindings,
           binding: o.options?.binding ?? JOBS_QUEUE_BINDING,
-          store: o.hasDb ? databaseQueue(deferredDb(() => o.data.db)) : memoryQueue(),
+          store: o.hasDb ? inDatabase() : memoryQueue(),
           kv: deferredKv(() => o.data.kv),
         })
       : undefined
-  const runtime = createJobs({ ...o, options, ...(cf ? { queue: cf } : {}) })
+  const queue = cf ?? (driver === 'database' ? inDatabase() : undefined)
+  const runtime = createJobs({ ...o, options, ...(queue ? { queue } : {}) })
   // Where no runner lives (serverless hosts), a send runs what is due in the background of its request; a server's
   // runner takes this over when it starts. Cloudflare's consumer runs the queue's jobs itself.
   const background = (platform: unknown): void => {

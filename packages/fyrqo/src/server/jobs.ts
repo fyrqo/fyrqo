@@ -14,6 +14,8 @@ import { platformEnv, sharedPlatform } from './platform.ts'
 export interface AppJobs {
   modules: Record<string, Job>
   host: typeof jobsHost
+  /** What jobs are called in a queue that another app uses too, which has jobs of the same names. */
+  names?: Readonly<Record<string, string>>
 }
 
 const none = (): Promise<never> =>
@@ -39,6 +41,7 @@ export function appJobs(o: {
   if (!o.jobs) return undefined
   return o.jobs.host({
     jobs: o.jobs.modules,
+    names: o.jobs.names,
     options: o.options,
     data: o.data,
     bindings: o.bindings,

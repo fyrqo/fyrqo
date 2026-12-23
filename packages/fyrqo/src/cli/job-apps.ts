@@ -1,12 +1,14 @@
 /**
- * Named apps with one jobs folder. Each app runs the jobs of its folder, so without a rule each would run every
- * schedule in it. One of them does: the first in the config, unless `server.jobs` of an app says otherwise.
+ * Named apps with one jobs folder, or one queue. Each app runs the jobs of its folder, so without a rule each would run
+ * every schedule in it. One of them does: the first in the config, unless `server.jobs` of an app says otherwise. And
+ * apps with one queue would take each other's jobs where two have one of the same name.
  */
 import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
 import { JOBS_DRIVER } from '#config/defaults'
 import { realPath } from '#config/fs'
 import { isRecord } from '#config/guards'
+import type { QueueNames } from '#jobs'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { jobFiles, jobsEntry } from './jobs-build.ts'
 import { type SharedSchedules, schedulesNote } from './run-build.ts'
@@ -94,13 +96,36 @@ export async function sharedSchedules(
   }
 }
 
+/**
+ * What the jobs of `config` are called in a queue that other apps use too: where one of them has a job of the same name
+ * from another file, the name there begins with the app's. Apps with one file for it have one name for it.
+ */
+export async function queueNames(config: ResolvedConfig): Promise<QueueNames> {
+  const own = config.service && sharedQueue(config)
+  if (!config.service || own === undefined) return {}
+  const { apps } = await projectOf(config, config.service)
+  const jobs = apps
+    .filter((app) => sharedQueue(app) === own)
+    .flatMap((app) =>
+      jobFiles(app).map(({ name, file }) => ({ app: nameOf(app), name, file: realPath(file) })),
+    )
+  const names: Record<string, string> = {}
+  for (const { name, file } of jobFiles(config)) {
+    const known = jobs.filter((job) => job.name === name)
+    const first = known.find((job) => job.file === realPath(file))
+    if (first && known.some((job) => job.file !== first.file)) names[name] = `${first.app}/${name}`
+  }
+  return names
+}
+
 /** The server entry's part for the jobs of `config`, without the schedules that another app runs. */
 export async function entryJobs(
   config: ResolvedConfig,
   importPath: (file: string) => string,
 ): Promise<ReturnType<typeof jobsEntry>> {
   const schedules = await sharedSchedules(config)
-  return jobsEntry(jobFiles(config), importPath, !schedules?.left.includes(nameOf(config)))
+  const scheduled = !schedules?.left.includes(nameOf(config))
+  return jobsEntry(jobFiles(config), importPath, scheduled, await queueNames(config))
 }
 
 /** `sharedSchedules` for what a build says and notes: only where a job has a schedule, as its file is written. */

@@ -73,7 +73,7 @@ fn app(told: PathBuf) -> App {
             Ok(text("sent", 200))
         })
         .job("mail", job_fn(|_ctx, _payload| async { Err(fyrqo::other("the mail server is away")) }))
-        .jobs_manifest(JobsManifest { jobs: [("mail".to_string(), once)].into(), zones: Default::default() })
+        .jobs_manifest(JobsManifest { jobs: [("mail".to_string(), once)].into(), ..Default::default() })
         .on_error(Arc::new(move |e: Value| {
             let job = e.get("where").to_js_string() == "job";
             let work = failed_job("handleError");

@@ -893,6 +893,9 @@ pub struct JobsManifest {
     /// The schedules' time zones: `[[from, offset], …]`, the UTC offset in minutes from each instant (ms), for the Rust runtime, which has no time zone database.
     #[serde(default)]
     pub zones: IndexMap<String, Vec<Vec<f64>>>,
+    /// What jobs are called in the queue, by their names here: where another app with the same queue has a job of that name.
+    #[serde(default)]
+    pub names: IndexMap<String, String>,
 }
 
 /// Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds.

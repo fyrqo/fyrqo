@@ -1726,6 +1726,12 @@ const JobsManifest = s
       .describe(
         "The schedules' time zones: `[[from, offset], …]`, the UTC offset in minutes from each instant (ms), for the Rust runtime, which has no time zone database.",
       ),
+    names: s
+      .record(s.string())
+      .default({})
+      .describe(
+        'What jobs are called in the queue, by their names here: where another app with the same queue has a job of that name.',
+      ),
   })
   .named('JobsManifest')
   .describe('`jobs.json`: the jobs the Rust runtime runs, as the TS build read them.')

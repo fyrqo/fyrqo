@@ -71,6 +71,12 @@ apps (`jobs.driver: 'database'` and the same `data.db`), each of them takes jobs
 schedule still happens once. For jobs of its own, give an app a folder with
 [`jobs.dir`](#a-services-options).
 
+Apps with folders of their own can have a job of the same name, and one queue for all of them. Each app runs
+its own: in the queue, the name of such a job has the app in front (`billing/cleanup`), as `ctx.jobs.failed()`
+of another app shows it. Fyrqo knows of the one queue when the apps have the same `data.db`, or the same
+`src/hooks.ts` with your own driver. When each app has a hooks file for your database, give the jobs different
+names.
+
 ## Public assets
 
 Use `publicAssets` when apps share a public directory. Route filters select pages and

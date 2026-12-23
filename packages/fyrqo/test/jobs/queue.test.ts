@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sqlite } from '#data'
 import { databaseQueue, type JobQueue, type JobRecord, memoryQueue } from '#jobs'
+import { renamed } from '../../src/jobs/queue.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-jobs-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -23,6 +24,8 @@ const record = (name: string, extra: Partial<JobRecord> = {}): JobRecord => ({
 const drivers: [string, () => JobQueue][] = [
   ['memory', () => memoryQueue()],
   ['database', () => databaseQueue(sqlite(join(dir, `q${++n}.db`)))],
+  // An app whose jobs have other names there does not notice.
+  ['renamed', () => renamed(memoryQueue(), { mail: 'web/mail', daily: 'web/daily', x: 'web/x' })],
 ]
 
 for (const [driver, make] of drivers)
@@ -121,6 +124,23 @@ for (const [driver, make] of drivers)
       expect(await q.lock('daily@1', 2000, 6000)).toBe(false)
       expect(await q.lock('daily@2', 2000, 6000)).toBe(true)
       expect(await q.lock('daily@1', 5001, 9000)).toBe(true)
+    })
+    test('two apps with a job of the same name: each takes its own, and has its own ticks', async () => {
+      const q = make()
+      const web = renamed(q, { send: 'web/send' })
+      const billing = renamed(q, { send: 'billing/send' })
+      const job = record('send')
+      await web.push(job)
+      expect(await billing.claim('send', 5, 2000, 9000)).toEqual([])
+      const [got] = await web.claim('send', 5, 2000, 9000)
+      expect(got).toEqual({ ...job, attempts: 1 })
+      if (got) await web.fail(got, 'down', null, 2000)
+      expect((await web.failed(5)).map((j) => j.name)).toEqual(['send'])
+      expect((await billing.failed(5)).map((j) => j.name)).toEqual(['web/send'])
+      const locks = [web, billing, web].map((app) => app.lock('send@1', 1000, 5000))
+      expect(await Promise.all(locks)).toEqual([true, true, false])
+      await web.unlock?.('send@1', 5000)
+      expect(await web.lock('send@1', 1000, 5000)).toBe(true)
     })
     test('dead letters, newest first, limited', async () => {
       const q = make()

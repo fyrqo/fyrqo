@@ -119,7 +119,7 @@ fn memory_queue_contract() {
 }
 
 fn manifest(jobs: &[(&str, JobSpec)]) -> JobsManifest {
-    JobsManifest { jobs: jobs.iter().map(|(n, s)| (n.to_string(), s.clone())).collect(), zones: Default::default() }
+    JobsManifest { jobs: jobs.iter().map(|(n, s)| (n.to_string(), s.clone())).collect(), ..Default::default() }
 }
 
 #[test]
@@ -255,6 +255,43 @@ fn in_memory_only_the_minute_of_the_call_counts() {
             runs += jobs.tick((ms("2026-03-01T02:00:03Z") + minute * 60_000) as f64).await.unwrap();
         }
         assert_eq!(runs, 1);
+    });
+}
+
+/// Two apps on one queue, each with a job `mail` of its own: each has its own ticks, and takes what is its own.
+#[test]
+fn apps_with_one_queue_keep_jobs_of_the_same_name_apart() {
+    block_on(async {
+        let queue: Arc<dyn JobQueue> = Arc::new(MemoryQueue::new(10, 10));
+        let ran = Arc::new(Mutex::new(Vec::new()));
+        let app = |app: &'static str| {
+            let ran = ran.clone();
+            let mail = jobs::job_fn(move |ctx, _| {
+                ran.lock().unwrap().push(format!("{app} {}", ctx.job.as_ref().unwrap().name));
+                async { Err(fyrqo::other("down")) }
+            });
+            let mut s = spec(Backoff::Fixed, 0, 0);
+            s.attempts = 1;
+            s.schedule = Some("0 2 * * *".into());
+            let names = [("mail".to_string(), format!("{app}/mail"))].into();
+            let manifest = JobsManifest { names, ..manifest(&[("mail", s)]) };
+            let handlers = HashMap::from([("mail".to_string(), mail)]);
+            let jobs = Jobs::new(manifest, handlers, None, jobs::Stores::default(), Some(queue.clone()));
+            jobs.queue_only();
+            Arc::new(jobs)
+        };
+        let (web, billing) = (app("web"), app("billing"));
+        let at = ms("2026-03-01T02:00:20Z") as f64;
+        assert_eq!(web.tick(at).await.unwrap(), 1);
+        assert_eq!(billing.tick(at).await.unwrap(), 1);
+        let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+        billing.send(&platform, None, "mail", &Value::Undefined, &Value::Undefined).await.unwrap();
+        assert_eq!(web.drain(&platform).await.len(), 1);
+        assert_eq!(billing.drain(&platform).await.len(), 2);
+        assert_eq!(*ran.lock().unwrap(), ["web mail", "billing mail", "billing mail"]);
+        let failed = web.failed(10).await.unwrap();
+        let names: Vec<String> = failed.items().iter().map(|job| job.get("name").to_js_string()).collect();
+        assert_eq!(names, ["billing/mail", "billing/mail", "mail"]);
     });
 }
 

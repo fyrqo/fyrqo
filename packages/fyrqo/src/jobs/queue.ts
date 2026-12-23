@@ -40,11 +40,14 @@ export function markLocal(queue: JobQueue): void {
   local.add(queue)
 }
 
-/** The queues made on first use, and what makes each. */
+/** The queues that stand for another one: made on first use, or with a limit. */
 const later = new WeakMap<JobQueue, () => JobQueue>()
 
 /** Whether all instances of the app see the locks of `queue`. A queue of the app's own has to see to that (`lock`). */
-export const isShared = (queue: JobQueue): boolean => !local.has(later.get(queue)?.() ?? queue)
+export function isShared(queue: JobQueue): boolean {
+  const own = later.get(queue)
+  return own ? isShared(own()) : !local.has(queue)
+}
 
 /** A queue looked up on each call: the app's own may need the host's bindings, which come with the first request. */
 export function deferredQueue(get: () => JobQueue): JobQueue {
@@ -65,6 +68,38 @@ export function deferredQueue(get: () => JobQueue): JobQueue {
 
 /** Encode both names unambiguously, using the same representation on both runtimes. */
 export const scopedKey = (name: string, key: string): string => `${JSON.stringify(name)}:${key}`
+
+/** What an app's jobs are called in the queue, by their own names: those that have another name there. */
+export type QueueNames = Readonly<Record<string, string>>
+
+/**
+ * `queue`, where the jobs in `names` have another name: apps with one queue can each have a job `cleanup`, and each
+ * takes its own and has its own locks.
+ */
+export function renamed(queue: JobQueue, names: QueueNames = {}): JobQueue {
+  const there = new Map(Object.entries(names))
+  if (there.size === 0) return queue
+  const here = new Map([...there].map(([name, inQueue]) => [inQueue, name]))
+  const sent = (job: JobRecord): JobRecord => ({ ...job, name: there.get(job.name) ?? job.name })
+  const taken = (job: JobRecord): JobRecord => ({ ...job, name: here.get(job.name) ?? job.name })
+  /** The key of a schedule's lock is `<name>@<tick>`. */
+  const lock = (key: string): string =>
+    key.replace(/^[^@]+(?=@)/, (name) => there.get(name) ?? name)
+  const out: JobQueue = {
+    push: async (job) => queue.push(sent(job)),
+    claim: async (name, limit, now, until) =>
+      (await queue.claim(there.get(name) ?? name, limit, now, until)).map(taken),
+    complete: async (id) => queue.complete(id),
+    fail: async (job, error, runAt, now) => queue.fail(sent(job), error, runAt, now),
+    release: async (jobs) => queue.release(jobs.map(sent)),
+    failed: async (limit) => (await queue.failed(limit)).map(taken),
+    retry: async (id, now) => queue.retry(id, now),
+    lock: async (key, now, until) => queue.lock(lock(key), now, until),
+    unlock: async (key, until) => queue.unlock?.(lock(key), until),
+  }
+  later.set(out, () => queue)
+  return out
+}
 
 /** Options of the memory driver. */
 export interface MemoryQueueOptions {

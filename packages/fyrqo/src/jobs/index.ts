@@ -32,7 +32,13 @@ export {
   type SendArgs,
   type SendOptions,
 } from './job.ts'
-export { type JobQueue, type JobRecord, type MemoryQueueOptions, memoryQueue } from './queue.ts'
+export {
+  type JobQueue,
+  type JobRecord,
+  type MemoryQueueOptions,
+  memoryQueue,
+  type QueueNames,
+} from './queue.ts'
 export {
   drain,
   enqueueTick,

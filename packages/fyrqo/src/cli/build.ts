@@ -119,7 +119,7 @@ import {
   writeInventory,
   writeSizes,
 } from './inventory.ts'
-import { entryJobs } from './job-apps.ts'
+import { entryJobs, queueNames } from './job-apps.ts'
 import { jobFiles, writeJobsManifest } from './jobs-build.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles, servedChannels } from './modules.ts'
@@ -1324,6 +1324,7 @@ export async function build(
       serverDir,
       join(serverDir, 'app.js'),
       config.portable || config.backend.runtime === 'rust',
+      await queueNames(config),
     )
   // 7. App icons and PWA files; their tags join `head`, which both runtimes render.
   let generated = ''

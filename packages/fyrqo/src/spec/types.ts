@@ -514,6 +514,8 @@ export interface JobsManifest {
   jobs?: Record<string, JobSpec>
   /** The schedules' time zones: `[[from, offset], …]`, the UTC offset in minutes from each instant (ms), for the Rust runtime, which has no time zone database. */
   zones?: Record<string, number[][]>
+  /** What jobs are called in the queue, by their names here: where another app with the same queue has a job of that name. */
+  names?: Record<string, string>
 }
 
 export type JobsMode = 'on' | 'off' | 'only'

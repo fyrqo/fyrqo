@@ -23,7 +23,7 @@ use crate::spec::{Backoff, JobDriver, JobRecord, JobSpec, JobsManifest, JobsOpti
 use crate::{BoxFuture, Ctx, MaybeSend, MaybeSync, Platform, Result, Value};
 
 pub use database::DatabaseQueue;
-pub use queue::{JobQueue, MemoryQueue, scoped_key};
+pub use queue::{JobQueue, MemoryQueue, renamed, scoped_key};
 pub use runner::{Runner, runner};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -202,9 +202,9 @@ impl Jobs {
         let driver = options.and_then(|o| o.driver);
         let (queue, name): (Arc<dyn JobQueue>, String) = match (queue, driver, &stores.db) {
             (Some(q), Some(JobDriver::CloudflareQueues), _) => (q, "cloudflare-queues".into()),
-            (Some(q), _, _) => (q, "custom".into()),
+            (Some(q), _, _) => (renamed(q, &manifest.names), "custom".into()),
             (None, Some(JobDriver::Database), Some(db)) => {
-                (Arc::new(DatabaseQueue::new(db.clone())), "database".into())
+                (renamed(Arc::new(DatabaseQueue::new(db.clone())), &manifest.names), "database".into())
             }
             (None, driver, _) => {
                 if driver.is_some_and(|d| d != JobDriver::Memory) {

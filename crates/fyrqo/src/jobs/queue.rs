@@ -3,7 +3,9 @@
 //! counts the attempt, so a job whose worker died is claimed again and still runs out of attempts.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+use indexmap::IndexMap;
 
 use crate::spec::JobRecord;
 use crate::{BoxFuture, MaybeSend, MaybeSync, Result};
@@ -45,6 +47,92 @@ pub trait JobQueue: MaybeSend + MaybeSync {
     #[doc(hidden)]
     fn is_shared(&self) -> bool {
         true
+    }
+}
+
+/// `queue`, where the jobs in `names` have another name (`JobsManifest::names`): apps with one queue can each have a
+/// job `cleanup`, and each takes its own and has its own locks.
+pub fn renamed(queue: Arc<dyn JobQueue>, names: &IndexMap<String, String>) -> Arc<dyn JobQueue> {
+    if names.is_empty() {
+        return queue;
+    }
+    let there = names.iter().map(|(name, in_queue)| (name.clone(), in_queue.clone())).collect();
+    let here = names.iter().map(|(name, in_queue)| (in_queue.clone(), name.clone())).collect();
+    Arc::new(Renamed { queue, there, here })
+}
+
+struct Renamed {
+    queue: Arc<dyn JobQueue>,
+    /// The names in the queue, by those of the app.
+    there: HashMap<String, String>,
+    /// The names of the app, by those in the queue.
+    here: HashMap<String, String>,
+}
+
+fn named(mut job: JobRecord, names: &HashMap<String, String>) -> JobRecord {
+    if let Some(name) = names.get(&job.name) {
+        job.name.clone_from(name);
+    }
+    job
+}
+
+impl Renamed {
+    fn sent(&self, job: &JobRecord) -> JobRecord {
+        named(job.clone(), &self.there)
+    }
+    fn taken(&self, jobs: Vec<JobRecord>) -> Vec<JobRecord> {
+        jobs.into_iter().map(|job| named(job, &self.here)).collect()
+    }
+    /// The key of a schedule's lock is `<name>@<tick>`.
+    fn lock_key(&self, key: &str) -> String {
+        match key.split_once('@').and_then(|(name, tick)| Some((self.there.get(name)?, tick))) {
+            Some((name, tick)) => format!("{name}@{tick}"),
+            None => key.to_owned(),
+        }
+    }
+}
+
+impl JobQueue for Renamed {
+    fn push(&self, job: JobRecord) -> BoxFuture<'_, Result<String>> {
+        self.queue.push(named(job, &self.there))
+    }
+    fn claim<'a>(&'a self, name: &'a str, limit: usize, now: f64, until: f64) -> BoxFuture<'a, Result<Vec<JobRecord>>> {
+        let name = self.there.get(name).map_or(name, String::as_str);
+        Box::pin(async move { Ok(self.taken(self.queue.claim(name, limit, now, until).await?)) })
+    }
+    fn complete<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>> {
+        self.queue.complete(id)
+    }
+    fn fail<'a>(
+        &'a self,
+        job: &'a JobRecord,
+        error: &'a str,
+        run_at: Option<f64>,
+        now: f64,
+    ) -> BoxFuture<'a, Result<()>> {
+        let job = self.sent(job);
+        Box::pin(async move { self.queue.fail(&job, error, run_at, now).await })
+    }
+    fn release<'a>(&'a self, jobs: &'a [JobRecord]) -> BoxFuture<'a, Result<()>> {
+        let jobs: Vec<JobRecord> = jobs.iter().map(|job| self.sent(job)).collect();
+        Box::pin(async move { self.queue.release(&jobs).await })
+    }
+    fn failed(&self, limit: usize) -> BoxFuture<'_, Result<Vec<JobRecord>>> {
+        Box::pin(async move { Ok(self.taken(self.queue.failed(limit).await?)) })
+    }
+    fn retry<'a>(&'a self, id: &'a str, now: f64) -> BoxFuture<'a, Result<bool>> {
+        self.queue.retry(id, now)
+    }
+    fn lock<'a>(&'a self, key: &'a str, now: f64, until: f64) -> BoxFuture<'a, Result<bool>> {
+        let key = self.lock_key(key);
+        Box::pin(async move { self.queue.lock(&key, now, until).await })
+    }
+    fn unlock<'a>(&'a self, key: &'a str, until: f64) -> BoxFuture<'a, Result<()>> {
+        let key = self.lock_key(key);
+        Box::pin(async move { self.queue.unlock(&key, until).await })
+    }
+    fn is_shared(&self) -> bool {
+        self.queue.is_shared()
     }
 }
 
