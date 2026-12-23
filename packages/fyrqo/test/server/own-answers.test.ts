@@ -273,3 +273,39 @@ describe('an endpoint that returns data in place of a `Response`', () => {
     expect([res.status, res.headers.get('x-from')]).toEqual([201, 'them'])
   })
 })
+
+describe('a rule of the config holds however an address is escaped', () => {
+  const rest: EndpointModule = { GET: ({ params }) => json(params) }
+  const ask = app(
+    [
+      route('/caf%C3%A9', { endpoint: rest }),
+      route('/users/[name]', { endpoint: rest }),
+      route('/api/[...rest]', { endpoint: rest }),
+      route('/%C3%BCber', { endpoint: rest }),
+    ],
+    {
+      rateLimit: { '/café': { limit: 1, window: 60 }, '/users/@me': { limit: 1, window: 60 } },
+      headers: [{ path: '/café', set: { 'x-rule': 'yes' }, remove: [] }],
+      rules: [{ path: '/café', rules: { off: [], from: { cache: '/café' }, cache: 'no-store' } }],
+      routes: { exclude: [{ path: '/api/internal' }, { path: '/über' }] },
+    },
+  )
+
+  test('a folder with other letters, written like the folder', async () => {
+    const first = await ask('/café')
+    expect([first.status, first.headers.get('x-rule'), first.headers.get('cache-control')]).toEqual(
+      [200, 'yes', 'no-store'],
+    )
+    expect((await ask('/caf%c3%a9')).status).toBe(429)
+    expect((await ask('/über')).status).toBe(404)
+  })
+
+  test('a value of a param, with a mark that need not be escaped, or a slash', async () => {
+    expect((await ask('/users/@me')).status).toBe(200)
+    expect((await ask('/users/%40me')).status).toBe(429)
+    expect((await ask('/users/ann')).status).toBe(200)
+    for (const path of ['/api/internal/x', '/api/internal%2Fx', '/api/%69nternal%2fx'])
+      expect((await ask(path)).status).toBe(404)
+    expect(await (await ask('/api/files%2Fx')).json()).toEqual({ rest: 'files/x' })
+  })
+})

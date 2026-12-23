@@ -4,7 +4,10 @@
 //! A pattern is a base: `/api` is `/api` and every path under it, by whole segments (never `/apiary`). `/` and
 //! `/*` are every path. Elsewhere `*` is any one segment, and inside a segment any run of characters. `**` is any
 //! number of segments, none included; at the end it adds nothing to the base (`/api/**` is `/api`). `exact`
-//! matches the pattern's own path alone.
+//! matches the pattern's own path alone. How a path is escaped makes no difference (`readable`): `/café` is what a
+//! browser asks for as `/caf%C3%A9`.
+
+use std::borrow::Cow;
 
 use crate::spec::{PathRule, RouteLists};
 
@@ -46,10 +49,50 @@ pub(crate) fn segment_matches(want: &str, got: &str) -> bool {
     got.len() - at >= last.len() && got.ends_with(last)
 }
 
-/// True if `path` is the pattern's path or under it; with `exact`, that path alone.
-pub fn path_matches(pattern: &str, path: &str, exact: bool) -> bool {
+/// A path or a pattern as it reads: `/caf%C3%A9` is `/café`, `/users/%40me` is `/users/@me`, as a route gets its
+/// params. `%25`, `%2F` and `%2A` stay, because `%`, `/` and `*` mean something else here (`readable` in TS).
+pub(crate) fn readable(path: &str) -> Cow<'_, str> {
+    if !path.contains('%') {
+        return Cow::Borrowed(path);
+    }
+    let segment = |s: &str| {
+        let mut kept = String::with_capacity(s.len() + 8);
+        let mut parts = s.split('%');
+        kept.push_str(parts.next().unwrap_or_default());
+        for part in parts {
+            let hex = part.get(..2).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
+            match hex.map(str::to_ascii_uppercase).as_deref() {
+                None => {
+                    kept.push_str("%2525");
+                    kept.push_str(part);
+                }
+                Some(escape @ ("25" | "2F" | "2A")) => {
+                    kept.push_str("%25");
+                    kept.push_str(escape);
+                    kept.push_str(&part[2..]);
+                }
+                Some(_) => {
+                    kept.push('%');
+                    kept.push_str(part);
+                }
+            }
+        }
+        crate::router::decode_uri_component(&kept).unwrap_or_else(|_| s.to_owned())
+    };
+    Cow::Owned(path.split('/').map(segment).collect::<Vec<_>>().join("/"))
+}
+
+/// `path_matches` for a path that is `readable` already.
+fn reads(pattern: &str, path: &str, exact: bool) -> bool {
     // `**` takes any number of segments: a last one is the base and everything under it, `exact` or not.
-    matches_from(&rule_segments(pattern), &segments(path), exact)
+    matches_from(&rule_segments(&readable(pattern)), &segments(path), exact)
+}
+
+/// True if `path` is the pattern's path or under it; with `exact`, that path alone. However the two are escaped; and a
+/// param with an encoded `/` (`/files/a%2Fb`) is under `/files/a` too: the app reads `a/b`.
+pub fn path_matches(pattern: &str, path: &str, exact: bool) -> bool {
+    let asked = readable(path);
+    reads(pattern, &asked, exact) || (asked.contains("%2F") && reads(pattern, &asked.replace("%2F", "/"), exact))
 }
 
 /// The pattern's segments from here against the path's: `**` takes any number of them.
@@ -110,10 +153,12 @@ pub fn rules_of(value: &str) -> Vec<PathRule> {
 /// True if the lists serve `path`: in `include` (when given), and not in `exclude`.
 pub fn served(lists: Option<&RouteLists>, path: &str) -> bool {
     let Some(lists) = lists else { return true };
-    if let Some(include) = &lists.include
-        && !matches_any(include, path)
-    {
-        return false;
+    // `include` opens: an encoded `/` brings nothing in that is not under one of its paths as it was asked for.
+    if let Some(include) = &lists.include {
+        let asked = readable(path);
+        if !include.iter().any(|r| reads(&r.path, &asked, r.exact)) {
+            return false;
+        }
     }
     !lists.exclude.as_deref().is_some_and(|exclude| matches_any(exclude, path))
 }
@@ -276,6 +321,32 @@ mod tests {
                 c.exact
             );
         }
+    }
+
+    #[test]
+    fn the_shared_cases_of_escaped_paths() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            pattern: String,
+            path: String,
+            #[serde(default)]
+            exact: bool,
+            matches: bool,
+            included: Option<bool>,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../tests/fixtures/encoded-paths.json")).unwrap();
+        for c in cases {
+            let at = format!("{} {} exact={}", c.pattern, c.path, c.exact);
+            let rules = || Some(vec![PathRule { path: c.pattern.clone(), exact: c.exact }]);
+            let include = RouteLists { include: rules(), exclude: None };
+            let exclude = RouteLists { include: None, exclude: rules() };
+            assert_eq!(path_matches(&c.pattern, &c.path, c.exact), c.matches, "{at}");
+            assert_eq!(served(Some(&include), &c.path), c.included.unwrap_or(c.matches), "include {at}");
+            assert_eq!(served(Some(&exclude), &c.path), !c.matches, "exclude {at}");
+        }
+        // A folder's name in the address is escaped, a rule of the config is written like the folder.
+        check_route("/caf%C3%A9/menu", "/café", false, true, true);
+        check_route("/caf%C3%A9/[dish]", "/café/*", false, true, true);
     }
 
     #[test]

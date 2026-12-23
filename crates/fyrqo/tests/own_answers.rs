@@ -257,3 +257,35 @@ fn accept_picks_between_a_page_and_an_endpoint_and_caches_learn_of_it_whatever_c
     let late = ask(&app, "GET", "/contact", &[HTML], "");
     assert_eq!((late.0, header(&late, "vary")), (504, "Accept"));
 }
+
+#[test]
+fn a_rule_of_the_config_holds_however_an_address_is_escaped() {
+    let rest = || {
+        endpoint(vec![(
+            "GET",
+            handler_fn(|ctx| async move { Ok(json(&ctx.params.iter().map(|(_, v)| v).collect::<Vec<_>>())) }),
+        )])
+    };
+    let route = |pattern: &str| at(pattern, None, Some(rest()), "");
+    let a = app(
+        vec![route("/caf%C3%A9"), route("/users/[name]"), route("/api/[...rest]"), route("/%C3%BCber")],
+        r#"{
+            "rateLimit": { "/café": { "limit": 1, "window": 60 }, "/users/@me": { "limit": 1, "window": 60 } },
+            "headers": [{ "path": "/café", "set": { "x-rule": "yes" }, "remove": [] }],
+            "rules": [{ "path": "/café", "rules": { "off": [], "from": { "cache": "/café" }, "cache": "no-store" } }],
+            "routes": { "exclude": [{ "path": "/api/internal" }, { "path": "/über" }] }
+        }"#,
+    );
+    // A folder with other letters, written like the folder.
+    let first = ask(&a, "GET", "/caf%C3%A9", &[], "");
+    assert_eq!((first.0, header(&first, "x-rule"), header(&first, "cache-control")), (200, "yes", "no-store"));
+    let status = |path: &str| ask(&a, "GET", path, &[], "").0;
+    assert_eq!(status("/caf%c3%a9"), 429);
+    assert_eq!(status("/%C3%BCber"), 404);
+    // A value of a param, with a mark that need not be escaped, or a slash.
+    assert_eq!([status("/users/@me"), status("/users/%40me"), status("/users/ann")], [200, 429, 200]);
+    for path in ["/api/internal/x", "/api/internal%2Fx", "/api/%69nternal%2fx"] {
+        assert_eq!(status(path), 404, "{path}");
+    }
+    assert_eq!(ask(&a, "GET", "/api/files%2Fx", &[], "").2, r#"["files/x"]"#);
+}
