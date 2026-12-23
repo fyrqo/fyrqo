@@ -76,7 +76,7 @@ The router knows the rules in `headers` and `security`, because the build reads 
 
 **Scripts obey the policy of the page they come with.** Under [the strict preset](/docs/security#the-strict-preset) every kind of page opens in place: with islands, with streamed content, with JSON-LD, with a script of your own. A script runs only when that page's policy allows it. A policy with `'strict-dynamic'` lets every script run that another script puts in, so a page under one opens in place when all of its scripts have the page's nonce, and by a normal page load otherwise. A page with a script of your own that has a nonce opens by a normal page load, too, when the page on screen has no nonce to give it, as a prerendered page has none.
 
-**A page that has to be kept apart is the browser's.** A page with `Content-Security-Policy: sandbox`, such as [HTML that visitors wrote](/docs/storage#files-from-visitors), is never put into the page that is open. The router stops at its headers and lets the browser load it.
+**A page that has to be kept apart is the browser's.** A page with `Content-Security-Policy: sandbox`, such as [HTML that visitors wrote](/docs/storage#files-from-visitors), is never put into the page that is open. The router lets the browser load it.
 
 Links in open shadow roots also use client navigation. Set `data-reload` on a host to opt out. A link with `data-reload` is not prefetched either. Leaving such a page needs the same mark on its links back, or the stricter policy stays in force for pages morphed in after it.
 

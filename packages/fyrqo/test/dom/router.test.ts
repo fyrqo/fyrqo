@@ -2236,14 +2236,36 @@ describe('each page its own stylesheet (`css.split`)', () => {
 
 // The last ones: from then on, the router of this file leaves the pages to the browser.
 describe('what comes from another version of the app, or for another session', () => {
+  const sheet = (name: string): string => `<link rel="stylesheet" href="/${name}.css">`
   const post = async (path: string, html: string, by = '"b1"'): Promise<void> => {
-    pages[path] = { html: doc_('Form', `<form method="post" action="${path}"></form>`) }
+    pages[path] = {
+      html: doc_('Form', `<form method="post" action="${path}"></form>`, sheet('b1')),
+    }
     if (location.pathname !== path) await navigate(path)
-    pages[path] = { html: doc_('Answer', html).replace('"b1"', by) }
+    pages[path] = { html: doc_('Answer', html, sheet('b2')).replace('"b1"', by) }
     const done = ended()
     submit(document.querySelector('form') as HTMLFormElement)
     await done
   }
+
+  test("HTML that is no page of the app is the browser's to show, also as the answer to a form", async () => {
+    const assign = spyOn(location, 'assign').mockImplementation(() => {})
+    try {
+      pages['/pay'] = {
+        html: doc_('Pay', '<h1>Pay</h1><form method="post" action="/bank"></form>'),
+      }
+      pages['/bank'] = { html: '<!doctype html><title>Bank</title><h1>Bank</h1>' }
+      await navigate('/pay')
+      submit(document.querySelector('form') as HTMLFormElement)
+      await Bun.sleep(20)
+      expect([document.title, document.querySelector('h1')?.textContent]).toEqual(['Pay', 'Pay'])
+      expect(assign.mock.calls.map(([to]) => new URL(to, location.href).pathname)).toEqual([
+        '/bank',
+      ])
+    } finally {
+      assign.mockRestore()
+    }
+  })
 
   test('what a newer version answers to a form is shown, without its scripts; the next page is loaded', async () => {
     const assigned: string[] = []
@@ -2257,6 +2279,9 @@ describe('what comes from another version of the app, or for another session', (
       expect(document.querySelector('h1')?.textContent).toBe('Sent')
       expect(document.querySelectorAll('fyrqo-outlet script').length).toBe(1)
       expect(Reflect.get(globalThis, 'ranNewer')).toBeUndefined()
+      // Its styles are still to load: the ones the page had stay until then, before them.
+      const sheets = [...document.head.querySelectorAll('link[rel=stylesheet]')]
+      expect(sheets.map((el) => el.getAttribute('href'))).toEqual(['/b1.css', '/b2.css'])
       // So is the next answer on that page.
       const done = ended()
       submit(document.querySelector('form') as HTMLFormElement)

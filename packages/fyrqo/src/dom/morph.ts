@@ -100,7 +100,7 @@ const said = (el: Element): string =>
  * What is noted on the nodes of the document (there, as the dev server's client has a copy of this module). `$$page`: a
  * page brought it into `<head>` or `<body>`. `$$tag`, on `<body>`: its tag as the server sent it last.
  */
-type Marked = Node & { $$page?: boolean; $$tag?: Element }
+export type Marked = Node & { $$page?: boolean; $$tag?: Element }
 const page = (): Marked => document.body
 
 /**

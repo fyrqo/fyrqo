@@ -24,7 +24,17 @@ import {
 } from '#config/defaults-navigation'
 import { RESOURCE_COPY, STORES_KEY, SWAP_KEY } from '#config/keys'
 import { leave } from './leave.ts'
-import { attr, begin, mergeHead, morph, type Noted, ready, scrolls, served } from './morph.ts'
+import {
+  attr,
+  begin,
+  type Marked,
+  mergeHead,
+  morph,
+  type Noted,
+  ready,
+  scrolls,
+  served,
+} from './morph.ts'
 import {
   closeLayers,
   historyLayer,
@@ -170,7 +180,7 @@ const files = new Set<string>()
 declare const __FYRQO_CSS_SPLIT__: boolean | undefined
 
 const headLinks = (doc: Document) =>
-  doc.head.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]')
+  doc.head.querySelectorAll<HTMLLinkElement & Marked>('link[rel=stylesheet]')
 
 /** Sheets loading for the next page, and the media each had: off (`not all`) until the swap. */
 let loadingSheets: [HTMLLinkElement, string | null][] = []
@@ -798,14 +808,18 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const next = parsePage(html)
     const theirs = meta(next).build
     // What another version of the app answers to a form is in this answer only: it is shown, without the scripts of
-    // that version. Not under another policy, nor after a redirect: the page it led to can be loaded again.
+    // that version. Not under another policy, nor after a redirect: the page it led to can be loaded again. HTML that
+    // says no version is no page of the app.
     const other =
+      theirs &&
       theirs !== build &&
       options.form &&
       !loaded.res.redirected &&
       policyOf(theirs) === policyOf(build)
     if (other) {
       for (const el of next.querySelectorAll('script:not([type*=json])')) el.remove()
+      // Its styles are still to load. Those of the page that is open stay beside them.
+      for (const el of headLinks(document)) el.$$page = false
       outdated()
     }
     if ((theirs !== build && !other) || !ready(next, headers)) {
