@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test'
+import { expect, jest, test } from 'bun:test'
+import { PEER_FIRST_OFFER } from '#config/defaults'
 import { peer } from '../../src/realtime/rtc.ts'
 
 function harness() {
@@ -87,6 +88,34 @@ test('an offer that does not count takes only its own candidates with it', async
   await Bun.sleep(0)
   expect(log).toEqual(['remote', 'home address', 'relay address'])
   expect(errors).toEqual([])
+})
+
+test('the first offer is left to who calls, for a moment', async () => {
+  const settled = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+  }
+  jest.useFakeTimers()
+  try {
+    for (const answers of [false, true]) {
+      const { conn, connection, log, notify } = harness()
+      const asks: { onnegotiationneeded: (() => void) | null } = { onnegotiationneeded: null }
+      const { onnegotiationneeded } = asks
+      const engine = Object.assign(asks, { ...connection, onnegotiationneeded })
+      const pc = peer(conn, { to: 'other', initiator: false, connection: engine })
+      engine.onnegotiationneeded?.()
+      jest.advanceTimersByTime(PEER_FIRST_OFFER - 1)
+      if (answers) notify({ sdp: { type: 'offer' } })
+      await settled()
+      const before = answers ? ['remote', 'answer', 'local', 'send'] : []
+      expect(log).toEqual(before)
+      jest.advanceTimersByTime(1)
+      await settled()
+      expect(log).toEqual(answers ? before : ['local', 'send'])
+      pc.close()
+    }
+  } finally {
+    jest.useRealTimers()
+  }
 })
 
 test('early ICE is bounded and an overflow closes only its peer', async () => {

@@ -343,6 +343,7 @@ pub const OTLP_RETRY_STATUSES: &[u64] = &[408, 429, 502, 503, 504];
 pub const OTLP_SEND_TIMEOUT: u64 = 10_000;
 pub const OTLP_STOP_TIMEOUT: u64 = 2_000;
 pub const OUT_DIR: &str = "dist";
+pub const PEER_FIRST_OFFER: u64 = 1_000;
 pub const PERMISSIONS_POLICY: &[&str] = &["camera=()", "microphone=()", "geolocation=()", "payment=()", "usb=()"];
 pub const PORT_ATTEMPTS: u64 = 20;
 pub const PORTABLE: bool = false;

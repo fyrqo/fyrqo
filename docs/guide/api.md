@@ -5949,7 +5949,7 @@ Where `peer` connects to, and how.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `to` | `string` | The other connection's id (`connection.id` on its side). |
-| `initiator` | `boolean` | Either side may offer. When both do at once, the offer of this one counts. `true` on one side only. |
+| `initiator` | `boolean` | Either side may offer. When both do at once, the offer of this one counts. The other side also leaves it the first one, for a second. `true` on one side only. |
 | `rtc?` | `RTCConfiguration` |  |
 | `event?` | `string` | Event name used for signalling. Default `signal`. |
 | `signal?` | `AbortSignal` | Abort to detach signalling and close the peer, also when leaving a page or shutting down a host. |

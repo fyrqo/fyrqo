@@ -765,6 +765,7 @@ These can't be changed, and this is why.
 | `CHANNEL_PREFIX` | `"/_fyrqo/ch/"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
 | `CHANNEL_TOKEN_HEADER` | `"x-fyrqo-channel-token"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
 | `REALTIME_HANDSHAKE_TIMEOUT` | `5000` | Only when a client goes on with SSE. `transport` picks one transport, and then nothing is timed. |
+| `PEER_FIRST_OFFER` | `1000` | How long `peer()` with `initiator: false` waits for the first offer of the other side before it sends its own. With `initiator: true` it waits for nothing. |
 | `REALTIME_CLOSE_TIMEOUT` | `5000` | `close()` returns at once. This only ends a connection whose other side takes nothing. |
 | `PUBSUB_STORE_TOPIC` | `"fyrqo:store:"` | What every instance of the app subscribes to, on either runtime, so they must agree. An app that shares its broker with others namespaces the topics in its `PubSub` adapter. |
 | `PUBSUB_CHANNEL_TOPIC` | `"fyrqo:ch:"` | What every instance of the app subscribes to, on either runtime, so they must agree. An app that shares its broker with others namespaces the topics in its `PubSub` adapter. |
