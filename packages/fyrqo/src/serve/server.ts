@@ -34,6 +34,7 @@ import {
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { isRequestId } from '#config/http'
 import { sameSecret } from '#config/text'
+import { startTimer } from '#config/timer'
 import type { Observe } from '#config/timing'
 import type { TlsPeer } from '#spec'
 import { limitBody } from './body-limit.ts'
@@ -296,23 +297,22 @@ export function serverWith(
   let draining = false
   let inflight = 0
   /** The response cache's timers (`revalidate.every`) and the next try of `init`: cleared when the server drains. */
-  const timers = new Set<ReturnType<typeof setTimeout>>()
+  const timers = new Set<() => void>()
   const timer = (ms: number, run: () => void): (() => void) => {
     if (draining) return () => {}
-    const t = setTimeout(() => {
-      timers.delete(t)
-      run()
-    }, ms)
     // Never what keeps the process running.
-    const handle: unknown = t
-    if (typeof handle === 'object' && handle !== null && 'unref' in handle) {
-      const unref = handle.unref
-      if (typeof unref === 'function') unref.call(handle)
-    }
-    timers.add(t)
+    const stop = startTimer(
+      ms,
+      () => {
+        timers.delete(stop)
+        run()
+      },
+      false,
+    )
+    timers.add(stop)
     return () => {
-      clearTimeout(t)
-      timers.delete(t)
+      stop()
+      timers.delete(stop)
     }
   }
   const setting = (name: string): string | undefined => {
@@ -550,7 +550,7 @@ export function serverWith(
     },
     drain() {
       draining = true
-      for (const t of timers) clearTimeout(t)
+      for (const stop of timers) stop()
       timers.clear()
       jobsStopped ??= jobs?.stop(options.shutdown?.timeout ?? SHUTDOWN_TIMEOUT)
     },
