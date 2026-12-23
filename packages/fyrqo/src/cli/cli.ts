@@ -1,6 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
-import { DEV_PORT, ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, WORKSPACE_TYPES } from '#config/defaults'
+import {
+  BODY_LIMIT,
+  DEV_PORT,
+  ENV_ROUTES_EXCLUDE,
+  ENV_ROUTES_INCLUDE,
+  WORKSPACE_TYPES,
+} from '#config/defaults'
 import { SERVICE_PARALLEL } from '#config/defaults-services'
 import { FEATURE_PACKAGES } from '#config/packages'
 import { add } from './add.ts'
@@ -38,6 +44,7 @@ import { chooseApps } from './services.ts'
 import { startCommand } from './start.ts'
 import { typeGenerators } from './type-generators.ts'
 import { warnOnce } from './warn-once.ts'
+import { serverlessHost } from './workers.ts'
 
 const PKG: unknown = await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json()
 const VERSION: string = field(PKG, 'version') ?? '0.0.0'
@@ -482,6 +489,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
             { ...configGates(config), hooks: hooksModule(config.hooksFile) },
           ),
           lists,
+          serverlessHost(config) ? undefined : (config.server.limits?.bodyBytes ?? BODY_LIMIT),
         ),
       )
     }

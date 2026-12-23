@@ -36,6 +36,7 @@ import { isRequestId } from '#config/http'
 import { sameSecret } from '#config/text'
 import type { Observe } from '#config/timing'
 import type { TlsPeer } from '#spec'
+import { limitBody } from './body-limit.ts'
 import { busy, Capacity, type CpuClock, watchCpu } from './capacity.ts'
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
@@ -110,8 +111,6 @@ export interface ServerInternals {
   /** Where slow-request lines go (`profile.slow`): one JSON line on stderr by default. */
   slow?: (entry: SlowEntry) => void
 }
-
-class BodyTooLarge extends Error {}
 
 function stageOf(): Stage {
   const s = readEnv(ENV_STAGE)
@@ -497,36 +496,10 @@ export function serverWith(
     observe: Observe | undefined,
     peer: TlsPeer | undefined,
   ): Promise<Response> {
-    // Body size: refuse declared oversize bodies up front; count streamed ones as they are read.
-    const declared = request.headers.get('content-length')
-    if (declared !== null && Number(declared) > limit) return tooLarge(limit)
-    let exceeded = false
-    if (declared === null && request.body) {
-      let seen = 0
-      // A pull-based wrapper, not pipeThrough: a pipe left running after the error rejects
-      // with nobody listening, which some hosts report as an unhandled rejection.
-      const reader = request.body.getReader()
-      const counted = new ReadableStream<Uint8Array>(
-        {
-          async pull(controller) {
-            const { done, value } = await reader.read()
-            if (done) return controller.close()
-            seen += value.byteLength
-            if (seen > limit) {
-              exceeded = true
-              void reader.cancel().catch(() => {})
-              controller.error(new BodyTooLarge(`Request body over ${limit} bytes`))
-            } else controller.enqueue(value)
-          },
-          cancel(reason) {
-            return reader.cancel(reason)
-          },
-        },
-        // Nothing is read ahead: a body the app never asks for stays with the host.
-        { highWaterMark: 0 },
-      )
-      request = new Request(request, { body: counted, duplex: 'half' } as RequestInit)
-    }
+    // Declared oversize bodies are refused up front; streamed ones are counted as they are read.
+    const body = limitBody(request, limit)
+    if (body instanceof Response) return body
+    request = body.request
 
     if (options.static) {
       const file = await serveStatic(request, options.static, files, (path) => {
@@ -557,14 +530,15 @@ export function serverWith(
     try {
       response = await handler(request, platform)
     } catch (e) {
-      if (exceeded || e instanceof BodyTooLarge) return tooLarge(limit)
+      const refused = body.refused()
+      if (refused) return refused
       console.error('[fyrqo] unhandled error:', e)
       response = new Response('Internal Server Error', {
         status: 500,
         headers: { 'content-type': 'text/plain; charset=utf-8' },
       })
     }
-    return exceeded ? tooLarge(limit) : response
+    return body.refused() ?? response
   }
 
   return {
@@ -726,13 +700,6 @@ export function serverWith(
 
 /** Not found rather than unauthorized or forbidden: what isn't served here doesn't say it exists. */
 const notFound = (): Response => new Response('Not Found', { status: 404 })
-
-function tooLarge(limit: number): Response {
-  return Response.json(
-    { status: 413, message: `Request body is larger than ${limit} bytes` },
-    { status: 413, headers: { connection: 'close' } },
-  )
-}
 
 function withHeaders(response: Response, set: [string, string][], close: boolean): Response {
   let out = response

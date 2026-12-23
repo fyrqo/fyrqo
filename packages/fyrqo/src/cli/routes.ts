@@ -99,12 +99,13 @@ export async function routeReport(
 export function formatRouteReport(
   report: { routes: RouteLine[]; unmatched: string[] },
   lists: RouteLists | undefined,
+  bodyBytes?: number,
 ): string {
   const width = Math.max(5, ...report.routes.map((r) => r.pattern.length))
   const rows = report.routes.flatMap((r) => [
     `${r.served ? '✓' : '·'} ${r.pattern.padEnd(width)}  ${r.kind}${r.served ? '' : '  (left out)'}`,
     ...(r.layouts ? [`    layouts ${r.layouts.join(', ') || 'none'}`] : []),
-    ...r.rules.flatMap(ruleLines),
+    ...r.rules.flatMap((rule) => ruleLines(rule, bodyBytes)),
     ...r.computed.map((c) => `    ? ${c}: not a literal, known when the route runs`),
   ])
   const served = report.routes.filter((r) => r.served).length
@@ -120,12 +121,15 @@ export function formatRouteReport(
  * One line per rule of a page or method: its value, and where it came from. A plugin's key (RFC 0031) as JSON. A route
  * only the server caches says so, with the `cache` to export when its answer is for everybody.
  */
-function ruleLines({ target, rules, cached }: RouteLine['rules'][number]): string[] {
+function ruleLines(
+  { target, rules, cached }: RouteLine['rules'][number],
+  bodyBytes: number | undefined,
+): string[] {
   const line = (key: string, value: string, from = rules.from[key]) =>
     `    ${target.padEnd(7)} ${key}: ${value}  ← ${from}`
   return [
     ...RULE_KEYS.filter((key) => rules.from[key] !== undefined).map((key) =>
-      line(key, rules.off.includes(key) ? 'off' : describeRule(rules, key)),
+      line(key, rules.off.includes(key) ? 'off' : describeRule(rules, key, bodyBytes)),
     ),
     ...(cached
       ? [
@@ -143,7 +147,11 @@ function ruleLines({ target, rules, cached }: RouteLine['rules'][number]): strin
 }
 
 /** A rule's value in words. */
-function describeRule(rules: ResolvedRules, key: (typeof RULE_KEYS)[number]): string {
+function describeRule(
+  rules: ResolvedRules,
+  key: (typeof RULE_KEYS)[number],
+  bodyBytes = Number.POSITIVE_INFINITY,
+): string {
   switch (key) {
     case 'rateLimit': {
       const r = rules.rateLimit?.rule
@@ -159,7 +167,7 @@ function describeRule(rules: ResolvedRules, key: (typeof RULE_KEYS)[number]): st
       return c ? `origins ${c.origins.join(', ')}` : 'off'
     }
     case 'bodyLimit':
-      return `${rules.bodyLimit} bytes`
+      return `${rules.bodyLimit} bytes${(rules.bodyLimit ?? 0) > bodyBytes ? ` (server.limits.bodyBytes stops at ${bodyBytes})` : ''}`
     case 'timeout':
       return `${rules.timeout} ms`
     case 'revalidate': {

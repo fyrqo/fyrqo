@@ -3,11 +3,17 @@ import { isIP } from 'node:net'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DevTransforms } from '#compiler'
 import { processEnv } from '#config'
-import { DEV_BATCH_MS, DEV_PATH_PREFIX, PREVIEW_HOST, PROFILE_TOKEN_ENV } from '#config/defaults'
+import {
+  BODY_LIMIT,
+  DEV_BATCH_MS,
+  DEV_PATH_PREFIX,
+  PREVIEW_HOST,
+  PROFILE_TOKEN_ENV,
+} from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
-import { isUpgraded, profileOf, profileResponse, serveStatic } from '#serve'
+import { isUpgraded, limitBody, profileOf, profileResponse, serveStatic } from '#serve'
 import { bunFiles, bunMemory, bunProfiler, bunUpgrader, bunWebSocket } from '#serve/bun'
 import { BoundaryError, type BuildResult, build } from './build.ts'
 import {
@@ -38,6 +44,7 @@ import { hookNote } from './reactive-modules.ts'
 import { buildAddon, checkPortable } from './rust.ts'
 import { releaseBuildModules, removeStaleSessions } from './sessions.ts'
 import { typeGenerators } from './type-generators.ts'
+import { serverlessHost } from './workers.ts'
 
 type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
   jobs?: JobsHost
@@ -423,15 +430,22 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           : new Response(`Build error: ${buildError}`, { status: 500 })
       }
       if (!handler) return new Response('Starting…', { status: 503 })
-      await platformChain
-      // Channels can upgrade to WebSocket in dev too.
-      const response = await handler(request, {
-        waitUntil,
-        ...platform?.platform,
-        env: envWith(bindings),
-        upgradeWebSocket: bunUpgrader(srv, request),
+      const answer = handler
+      // As the built server does it, so that an upload which works here works there. A serverless host has its own limit.
+      const limit = serverlessHost(config)
+        ? Number.POSITIVE_INFINITY
+        : (config.server.limits?.bodyBytes ?? BODY_LIMIT)
+      return withinLimit(request, limit, say, async (counted) => {
+        await platformChain
+        // Channels can upgrade to WebSocket in dev too.
+        const response = await answer(counted, {
+          waitUntil,
+          ...platform?.platform,
+          env: envWith(bindings),
+          upgradeWebSocket: bunUpgrader(srv, request),
+        })
+        return isUpgraded(response) ? undefined : response
       })
-      return isUpgraded(response) ? undefined : response
     },
     async stop() {
       stopped = true
@@ -643,6 +657,32 @@ function devRequestAllowed(request: Request, app: DevApp, listenHost: string): b
     : origin === new URL(request.url).origin
 }
 
+/** `answer` for a request whose body is within the server's limit. The console says which option stopped a larger one. */
+async function withinLimit(
+  request: Request,
+  limit: number,
+  say: string,
+  answer: (request: Request) => Promise<Response | undefined>,
+): Promise<Response | undefined> {
+  const body = limitBody(request, limit)
+  const refuse = (response: Response): Response => {
+    console.warn(
+      `  ${say}${request.method} ${new URL(request.url).pathname}: 413, its body is larger than server.limits.bodyBytes (${limit})`,
+    )
+    return response
+  }
+  if (body instanceof Response) return refuse(body)
+  try {
+    const response = await answer(body.request)
+    const refused = body.refused()
+    return refused ? refuse(refused) : response
+  } catch (e) {
+    const refused = body.refused()
+    if (refused) return refuse(refused)
+    throw e
+  }
+}
+
 /** Serves dev apps on one port: `pick` chooses the app of each request (and the request it gets). */
 export function serveDev(
   pick: (request: Request) => { app: DevApp; request: Request } | undefined,
@@ -654,6 +694,8 @@ export function serveDev(
       Bun.serve<DevSocket>({
         port: p,
         hostname: options.host ?? PREVIEW_HOST,
+        // Each app holds its own limit (`withinLimit`).
+        maxRequestBodySize: Number.MAX_SAFE_INTEGER,
         async fetch(request, srv) {
           const to = pick(request)
           if (!to) return new Response('Not found', { status: 404 })

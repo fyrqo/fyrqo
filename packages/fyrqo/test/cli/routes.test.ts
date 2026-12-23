@@ -88,6 +88,11 @@ test("fyrqo routes: each route's effective rules, and where each value came from
   expect(text).toContain('    GET     cache: private  ← admin/+layout')
   expect(text).toContain('    GET     rateLimit: 5 per 60s by ip  ← admin/api')
   expect(text).toContain('    POST    bodyLimit: 1024 bytes  ← admin/api POST')
+  // The server's own limit comes first: a larger one of a route never counts.
+  expect(formatRouteReport(report, undefined, 1000)).toContain(
+    '    POST    bodyLimit: 1024 bytes (server.limits.bodyBytes stops at 1000)  ← admin/api POST',
+  )
+  expect(formatRouteReport(report, undefined, 1024)).toContain('bodyLimit: 1024 bytes  ←')
   expect(text).toContain('    POST    timeout: off  ← admin/api POST')
   // A plugin's key (RFC 0031) with the built-in ones; a page's action is a target of its own.
   expect(text).toContain('    page    tenant: {"required":true}  ← admin/form')

@@ -135,6 +135,10 @@ export const POST = route(
 )
 ```
 
+The server's own limit comes before a route's, and is 10 MB. Files of 20 MB need both, so the config gets
+`server: { limits: { bodyBytes: 20_100_000 } }`. `fyrqo dev` holds that limit as the built server does, and
+`fyrqo routes` says which `bodyLimit` is above it. A serverless host has a limit of its own.
+
 | Key | What | Default |
 | --- | --- | --- |
 | `cache` | `Cache-Control` when the handler sets none: a string, the directives as an object, `false` for `no-store` | pages `no-cache` |
