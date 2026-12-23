@@ -449,10 +449,12 @@ describe('the dev server on one port', () => {
   test('apps that share the sources: the printed addresses are those of production, islands and updates work', async () => {
     const root = create({
       'fyrqo.config.ts': `export default { services: {
-  web: { routes: { exclude: ['/admin', '/api'] } },
-  admin: { routes: { include: ['/admin'], exclude: ['/admin/internal'] } },
+  web: { routes: { exclude: ['/admin', '/api', '/_fyrqo/ch/ops'] } },
+  admin: { routes: { include: ['/admin', '/_fyrqo/ch'], exclude: ['/admin/internal'] } },
   api: { routes: { include: ['/api/users', '/api/teams'] } },
 } }`,
+      'src/channels/chat.ts': 'export const join = () => {}',
+      'src/channels/ops.ts': 'export const join = () => {}',
       'src/routes/+page.tsx': PAGE,
       'src/routes/admin/+page.tsx': `import { Badge } from '../../components/Badge.tsx'
 export default () => <Badge />`,
@@ -483,6 +485,12 @@ export default () => <Badge />`,
       const [api, users] = await get('/api/users')
       expect([api, await users?.text()]).toEqual(['api', 'Ada'])
       expect((await get('/admin/internal'))[1]?.status).toBe(404)
+      // A page's channel is on the page's own address: the first app that serves it answers.
+      for (const [channel, name] of Object.entries({ chat: 'web', ops: 'admin' })) {
+        const [app, stream] = await get(`/_fyrqo/ch/${channel}`)
+        expect([app, stream?.status]).toEqual([name, 200])
+        await stream?.body?.cancel()
+      }
       expect((await get('/web'))[1]?.status).toBe(200)
     } finally {
       for (const app of running) await app.stop()
