@@ -134,6 +134,39 @@ test("`drivers.queue`: the app's own queue holds its jobs, made once the host's 
   }
 })
 
+test('a queue that fails behind a request is told, also on a host that waits for nothing', async () => {
+  const queue: JobQueue = {
+    ...memoryQueue(),
+    claim: async () => {
+      throw new Error('the broker is away')
+    },
+  }
+  const handler = createHandler({
+    manifest,
+    routes: [
+      {
+        id: '/api',
+        pattern: '/api',
+        layouts: [],
+        endpoint: { POST: async (ctx) => json({ id: await ctx.jobs.send('email') }) },
+      },
+    ],
+    hooks: { drivers: { queue } },
+    jobs: { modules: { email: job({ run() {} }) }, host: jobsHost },
+  })
+  const said = spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const answer = await handler(new Request('http://localhost/api', { method: 'POST' }), {})
+    expect(answer.status).toBe(200)
+    for (let i = 0; i < 100 && said.mock.calls.length === 0; i++) await Bun.sleep(5)
+    expect(said.mock.calls.map((line) => line.join(' '))).toEqual([
+      '[fyrqo] jobs: the queue failed: Error: the broker is away',
+    ])
+  } finally {
+    said.mockRestore()
+  }
+})
+
 test('an app without jobs: ctx.jobs.send rejects and says why', async () => {
   const handler = createHandler({
     manifest,

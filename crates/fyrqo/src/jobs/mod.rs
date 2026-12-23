@@ -601,21 +601,22 @@ impl Jobs {
 
     /// A host's cron fired at `time` (ms): queues the schedules that are due. Returns how many. Where all instances
     /// share the queue's locks, this makes up the latest run missed in the last hour. Otherwise only the minute of the
-    /// call counts: nothing here can tell a missed run from one that another instance made.
+    /// call counts: nothing here can tell a missed run from one that another instance made. A queue that fails for one
+    /// schedule does not keep the others from their run: what failed is the answer after them.
     #[allow(clippy::cast_possible_truncation)]
     pub async fn tick(&self, time: f64) -> Result<usize> {
         let minute = (time as i64).div_euclid(60_000) * 60_000;
         let lookback = if self.queue.is_shared() { i64::try_from(d::JOBS_CRON_CATCHUP).unwrap_or(1) } else { 1 };
         let mut queued = 0;
+        let mut failed = Vec::new();
         for s in &self.schedules {
-            if let Some(due) = s.next(minute - lookback * 60_000)
-                && due <= minute
-                && self.enqueue_tick(&s.name, s.latest(due, minute), time).await?
-            {
-                queued += 1;
+            let Some(due) = s.next(minute - lookback * 60_000).filter(|due| *due <= minute) else { continue };
+            match self.enqueue_tick(&s.name, s.latest(due, minute), time).await {
+                Ok(new) => queued += usize::from(new),
+                Err(e) => runner::note(&mut failed, &e),
             }
         }
-        Ok(queued)
+        if failed.is_empty() { Ok(queued) } else { Err(crate::other(failed.join("\n"))) }
     }
 
     /// Runs every due job, each job's `concurrency` at a time, until none is left (passes are bounded): where no

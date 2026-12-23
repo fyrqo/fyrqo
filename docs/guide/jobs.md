@@ -111,6 +111,8 @@ export const drivers = {
 } satisfies Drivers
 ```
 
+When it fails for one job or schedule, the others still run. The log has each error once, until it changes.
+
 ## Schedules
 
 A job with a `schedule` runs on it. It is a job like any other, with the same retries, logs and drivers:

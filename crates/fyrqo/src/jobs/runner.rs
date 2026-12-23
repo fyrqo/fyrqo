@@ -54,8 +54,8 @@ async fn run(jobs: Arc<Jobs>, platform: Arc<dyn Platform>, poll: u64, state: Run
     let mut running = FuturesUnordered::new();
     let mut held: HashMap<String, JobRecord> = HashMap::new();
     let mut busy: HashMap<String, u32> = HashMap::new();
-    // The last failure, said once until it changes (a database that is down fails every poll).
-    let mut last_error = String::new();
+    // What failed in the last cycle, if anything: said once until it changes (a database that is down fails every poll).
+    let mut failing: Option<Vec<String>> = None;
     while !state.stopping.load(Ordering::Acquire) {
         // A send from now on wakes the runner, also one that comes while it looks for jobs.
         let (tx, rx) = futures_channel::oneshot::channel();
@@ -64,41 +64,37 @@ async fn run(jobs: Arc<Jobs>, platform: Arc<dyn Platform>, poll: u64, state: Run
         }
         let now = platform.now_ms().floor();
         let look = async {
-            cycle(&jobs, now, &mut next).await?;
-            claim(&jobs, now, &busy).await
+            let mut failed = Vec::new();
+            cycle(&jobs, now, &mut next, &mut failed).await;
+            (claim(&jobs, now, &busy, &mut failed).await, failed)
         };
-        let (claimed, ended) = driving(&mut running, look).await;
+        let ((claimed, failed), ended) = driving(&mut running, look).await;
         for (name, id) in &ended {
             done(&mut busy, &mut held, name, id);
         }
-        match claimed {
-            Ok(list) => {
-                last_error.clear();
-                for job in list {
-                    *busy.entry(job.name.clone()).or_default() += 1;
-                    held.insert(job.id.clone(), job.clone());
-                    let (jobs, platform) = (jobs.clone(), platform.clone());
-                    running.push(async move {
-                        let (name, id) = (job.name.clone(), job.id.clone());
-                        jobs.run(job, &platform).await;
-                        (name, id)
-                    });
-                }
-            }
-            Err(e) => {
-                let message = e.to_string();
-                if message != last_error {
-                    eprintln!("[fyrqo] jobs: the queue failed: {message}");
-                }
-                last_error = message;
+        for job in claimed {
+            *busy.entry(job.name.clone()).or_default() += 1;
+            held.insert(job.id.clone(), job.clone());
+            let (jobs, platform) = (jobs.clone(), platform.clone());
+            running.push(async move {
+                let (name, id) = (job.name.clone(), job.id.clone());
+                jobs.run(job, &platform).await;
+                (name, id)
+            });
+        }
+        let failed = (!failed.is_empty()).then_some(failed);
+        if failed != failing {
+            for message in failed.iter().flatten() {
+                eprintln!("[fyrqo] jobs: the queue failed: {message}");
             }
         }
+        failing = failed;
         if !ended.is_empty() {
             // There is room again.
             continue;
         }
         let mut wait = poll as i64;
-        for t in next.iter().flatten().filter(|_| last_error.is_empty()) {
+        for t in next.iter().flatten().filter(|_| failing.is_none()) {
             wait = wait.min(t - now as i64);
         }
         let idle = select(rx, platform.sleep(u64::try_from(wait.max(0)).unwrap_or(0)));
@@ -157,23 +153,33 @@ fn done(busy: &mut HashMap<String, u32>, held: &mut HashMap<String, JobRecord>, 
     held.remove(id);
 }
 
-/// Queues the ticks due by `now`: ticks missed while the process was away run once (the latest).
+/// Adds what failed to what is said of it, each text once.
+pub(super) fn note(failed: &mut Vec<String>, e: &crate::Error) {
+    let text = e.to_string();
+    if !failed.contains(&text) {
+        failed.push(text);
+    }
+}
+
+/// Queues the ticks due by `now`: ticks missed while the process was away run once (the latest). One that fails stays
+/// due, and keeps none of the others waiting.
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-async fn cycle(jobs: &Jobs, now: f64, next: &mut [Option<i64>]) -> crate::Result<()> {
+async fn cycle(jobs: &Jobs, now: f64, next: &mut [Option<i64>], failed: &mut Vec<String>) {
     let at = now as i64;
     for (s, slot) in jobs.schedules.iter().zip(next.iter_mut()) {
         let Some(due) = *slot else { continue };
         if due > at {
             continue;
         }
-        jobs.enqueue_tick(&s.name, s.latest(due, at), now).await?;
-        *slot = s.next(at);
+        match jobs.enqueue_tick(&s.name, s.latest(due, at), now).await {
+            Ok(_) => *slot = s.next(at),
+            Err(e) => note(failed, &e),
+        }
     }
-    Ok(())
 }
 
-/// Claims what each job has room for.
-async fn claim(jobs: &Jobs, now: f64, busy: &HashMap<String, u32>) -> crate::Result<Vec<JobRecord>> {
+/// Claims what each job has room for. A queue that fails for one job keeps none of the others waiting.
+async fn claim(jobs: &Jobs, now: f64, busy: &HashMap<String, u32>, failed: &mut Vec<String>) -> Vec<JobRecord> {
     let mut out = Vec::new();
     for (name, spec) in &jobs.specs {
         let free = spec.concurrency.saturating_sub(busy.get(name).copied().unwrap_or(0));
@@ -181,7 +187,10 @@ async fn claim(jobs: &Jobs, now: f64, busy: &HashMap<String, u32>) -> crate::Res
             continue;
         }
         let limit = usize::try_from(free).unwrap_or(usize::MAX);
-        out.extend(jobs.queue.claim(name, limit, now, jobs.lease_until(name, now)).await?);
+        match jobs.queue.claim(name, limit, now, jobs.lease_until(name, now)).await {
+            Ok(list) => out.extend(list),
+            Err(e) => note(failed, &e),
+        }
     }
-    Ok(out)
+    out
 }

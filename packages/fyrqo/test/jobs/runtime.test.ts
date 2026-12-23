@@ -1,6 +1,6 @@
 // `ctx.jobs` and one run of a job: payload checks, retries with backoff, dead letters and `handleError`'s report,
 // timeouts; the runner's polling and schedules; the hosts' calls (cron path, Cloudflare batches).
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { memoryKv, sqlite } from '#data'
 import {
   createJobs,
@@ -10,6 +10,7 @@ import {
   type JobContext,
   type JobEvent,
   JobPayloadError,
+  type JobQueue,
   type JobsRuntimeOptions,
   job,
   jobsHost,
@@ -234,6 +235,156 @@ describe('schedules', () => {
     await runner.stop(10)
     const [back] = await rt.queue.claim('hang', 1, Date.now(), Date.now() + 1000)
     expect(back?.attempts).toBe(1)
+  })
+})
+
+describe("a queue of the app's own that fails", () => {
+  /** What was said as an error while `run` went on. */
+  const heard = async (run: (said: () => string[]) => Promise<void>): Promise<string[]> => {
+    const spy = spyOn(console, 'error').mockImplementation(() => {})
+    const said = (): string[] => spy.mock.calls.map((line) => line.join(' '))
+    try {
+      await run(said)
+      return said()
+    } finally {
+      spy.mockRestore()
+    }
+  }
+  /** One topic for each job, as a broker has them: `mail` has none yet. */
+  const broker = (failure = new Error('no topic "mail"')) => {
+    const queue = memoryQueue()
+    let asked = 0
+    const own: JobQueue = {
+      ...queue,
+      claim: async (name, ...rest) => {
+        if (name !== 'mail') return queue.claim(name, ...rest)
+        asked++
+        throw failure
+      },
+    }
+    return { own, asked: () => asked }
+  }
+  const ran: string[] = []
+  const jobs = {
+    first: job({ run: () => void ran.push('first') }),
+    mail: job({ run: () => void ran.push('mail') }),
+    report: job({ run: () => void ran.push('report') }),
+  }
+  const started = async (queue: JobQueue, more: Record<string, Job> = {}) => {
+    ran.length = 0
+    const { rt } = runtime({ ...jobs, ...more }, { options: { driver: queue } })
+    for (const name of ['first', 'mail', 'report']) await rt.client({}).send(name)
+    return rt
+  }
+
+  test('for one job: the others run, and it is told once', async () => {
+    const { own, asked } = broker()
+    const said = await heard(async () => {
+      const runner = startRunner(await started(own), { platform: {}, poll: 5 })
+      for (let i = 0; i < 100 && (ran.length < 2 || asked() < 3); i++) await Bun.sleep(5)
+      await runner.stop(100)
+    })
+    expect(ran).toEqual(['first', 'report'])
+    expect(said).toEqual(['[fyrqo] jobs: the queue failed: Error: no topic "mail"'])
+  })
+  test('behind a request too, and whoever waits hears of it', async () => {
+    const rt = await started(broker().own)
+    await expect(drain(rt, {})).rejects.toThrow('no topic "mail"')
+    expect(ran).toEqual(['first', 'report'])
+  })
+  test('for a schedule: the jobs run, and the schedule is tried at each poll, not without a pause', async () => {
+    // A refused connection has no message on Node.
+    const failure = new AggregateError([new Error('connect ECONNREFUSED')])
+    let locks = 0
+    const own: JobQueue = {
+      ...memoryQueue(),
+      lock: async () => {
+        locks++
+        throw failure
+      },
+    }
+    const at = Date.parse('2026-03-01T01:59:59.990Z')
+    const now = spyOn(Date, 'now').mockReturnValue(at)
+    const said = await heard(async () => {
+      const rt = await started(own, { daily: job({ schedule: '0 2 * * *', run() {} }) })
+      const runner = startRunner(rt, { platform: {}, poll: 20 })
+      now.mockReturnValue(at + 60_000)
+      await Bun.sleep(150)
+      await runner.stop(100)
+    }).finally(() => now.mockRestore())
+    expect(ran).toEqual(['first', 'mail', 'report'])
+    expect(said).toEqual(['[fyrqo] jobs: the queue failed: AggregateError'])
+    expect(locks).toBeGreaterThan(1)
+    expect(locks).toBeLessThan(20)
+  })
+  test("for one of the schedules at a host's cron: the others run, and the host hears of all that failed", async () => {
+    ran.length = 0
+    const own: JobQueue = {
+      ...broker().own,
+      lock: async (key) => {
+        if (key.startsWith('mail@')) throw new Error('no locks')
+        return true
+      },
+    }
+    const schedule = '0 2 * * *'
+    const h = jobsHost({
+      jobs: {
+        first: jobs.first,
+        mail: job({ schedule, run() {} }),
+        nightly: job({ schedule, run: () => void ran.push('nightly') }),
+      },
+      options: {},
+      own: () => own,
+      data: data(),
+      bindings: () => ({}),
+      bind() {},
+      waitUntil() {},
+      unvisited: (platform) => platform,
+      hasDb: false,
+      log() {},
+    })
+    h.queueOnly()
+    await h.client({}).send('first')
+    await expect(h.scheduled(Date.parse('2026-03-01T02:00:20Z'), {})).rejects.toThrow(
+      'Error: no locks\nError: no topic "mail"',
+    )
+    expect(ran).toEqual(['first', 'nightly'])
+  })
+  test('at the end of a run: that is told, and nothing else ends by it', async () => {
+    const own: JobQueue = {
+      ...memoryQueue(),
+      complete: async () => {
+        throw new Error('gone')
+      },
+    }
+    const said = await heard(async () => {
+      expect(await drain(await started(own), {})).toEqual([])
+    })
+    expect(ran).toEqual(['first', 'mail', 'report'])
+    expect(said).toEqual(ran.map((name) => `[fyrqo] job ${name}: the queue failed: Error: gone`))
+  })
+  test('that gives a job twice: a stop waits for both runs', async () => {
+    const ends = [20, 60]
+    const done: number[] = []
+    const queue = memoryQueue()
+    const own: JobQueue = {
+      ...queue,
+      claim: async (...input) => (await queue.claim(...input)).flatMap((one) => [one, { ...one }]),
+    }
+    const slow = job({
+      concurrency: 2,
+      run: async () => {
+        const ms = ends.shift() ?? 0
+        await Bun.sleep(ms)
+        done.push(ms)
+      },
+    })
+    const { rt } = runtime({ slow }, { options: { driver: own } })
+    const runner = startRunner(rt, { platform: {}, poll: 1000 })
+    await rt.client({}).send('slow')
+    for (let i = 0; i < 100 && done.length < 1; i++) await Bun.sleep(5)
+    await runner.stop(1000)
+    expect(done).toEqual([20, 60])
   })
 })
 

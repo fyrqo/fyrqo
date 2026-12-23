@@ -8,6 +8,7 @@ use fyrqo::{BoxFuture, Result, Value};
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
 
@@ -189,6 +190,118 @@ async fn a_job_cut_off_at_the_stop_lets_go_of_what_it_holds_before_it_goes_back(
     let back = queue.queue.claim("work", 1, f64::MAX, f64::MAX).await.unwrap();
     assert_eq!(back.len(), 1, "back in the queue");
     assert_eq!(back[0].attempts, 1, "the run that was cut off is not counted");
+}
+
+/// [`Timers`] with a clock that is this many milliseconds ahead.
+struct Ahead(AtomicU64);
+
+impl Platform for Ahead {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: BoxFuture<'static, ()>) {
+        Timers.wait_until(task);
+    }
+    fn now_ms(&self) -> f64 {
+        Timers.now_ms() + self.0.load(Ordering::Relaxed) as f64
+    }
+    fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
+        Timers.sleep(ms)
+    }
+}
+
+/// A queue with one topic for each job, as a broker has them: `mail` has none.
+struct Broker(MemoryQueue);
+
+fn no_topic<T: Send + 'static>() -> BoxFuture<'static, Result<T>> {
+    Box::pin(async { Err(fyrqo::other("no topic \"mail\"")) })
+}
+
+impl JobQueue for Broker {
+    fn push(&self, job: JobRecord) -> BoxFuture<'_, Result<String>> {
+        self.0.push(job)
+    }
+    fn claim<'a>(&'a self, name: &'a str, limit: usize, now: f64, until: f64) -> BoxFuture<'a, Result<Vec<JobRecord>>> {
+        if name == "mail" { no_topic() } else { self.0.claim(name, limit, now, until) }
+    }
+    fn complete<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>> {
+        self.0.complete(id)
+    }
+    fn fail<'a>(&'a self, job: &'a JobRecord, e: &'a str, at: Option<f64>, now: f64) -> BoxFuture<'a, Result<()>> {
+        self.0.fail(job, e, at, now)
+    }
+    fn release<'a>(&'a self, jobs: &'a [JobRecord]) -> BoxFuture<'a, Result<()>> {
+        self.0.release(jobs)
+    }
+    fn failed(&self, limit: usize) -> BoxFuture<'_, Result<Vec<JobRecord>>> {
+        self.0.failed(limit)
+    }
+    fn retry<'a>(&'a self, id: &'a str, now: f64) -> BoxFuture<'a, Result<bool>> {
+        self.0.retry(id, now)
+    }
+    fn lock<'a>(&'a self, key: &'a str, now: f64, until: f64) -> BoxFuture<'a, Result<bool>> {
+        if key.starts_with("mail@") { no_topic() } else { self.0.lock(key, now, until) }
+    }
+}
+
+/// `first` and `report`, and the schedules `mail` and `minutely` between them, in the queue where `mail` fails; and the
+/// names of those that ran. A runner looks for the jobs in this order.
+fn beside_mail() -> (Arc<Jobs>, tokio::sync::mpsc::UnboundedReceiver<&'static str>) {
+    let spec = |schedule: Option<&str>| {
+        serde_json::json!({
+            "schedule": schedule,
+            "attempts": 1, "backoff": "fixed", "minDelay": 0, "maxDelay": 0, "timeout": 60_000, "concurrency": 1
+        })
+    };
+    let minute = Some("* * * * *");
+    let (ran, runs) = tokio::sync::mpsc::unbounded_channel();
+    let handlers = ["first", "mail", "minutely", "report"].map(|name| {
+        let ran = ran.clone();
+        let run = jobs::job_fn(move |_, _| {
+            let _ = ran.send(name);
+            async { Ok(Value::Undefined) }
+        });
+        (name.to_string(), run)
+    });
+    let manifest: JobsManifest = serde_json::from_value(serde_json::json!({
+        "jobs": { "first": spec(None), "mail": spec(minute), "minutely": spec(minute), "report": spec(None) }
+    }))
+    .unwrap();
+    let queue: Arc<dyn JobQueue> = Arc::new(Broker(MemoryQueue::new(10, 10)));
+    (Arc::new(Jobs::new(manifest, HashMap::from(handlers), None, jobs::Stores::default(), Some(queue))), runs)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queue_that_fails_for_one_job_keeps_none_of_the_others_from_running() {
+    let (jobs, mut runs) = beside_mail();
+    let clock = Arc::new(Ahead(AtomicU64::new(0)));
+    let platform: Arc<dyn Platform> = clock.clone();
+    let (runner, run) = jobs::runner(jobs.clone(), platform.clone(), 20);
+    // Both wait when the runner looks for the first time: from its making on, nothing runs behind a send.
+    for name in ["first", "report"] {
+        jobs.send(&platform, None, name, &Value::Undefined, &Value::Undefined).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(runs.is_empty(), "the runner's jobs");
+    let task = tokio::spawn(run);
+    let mut seen = [soon("a job", runs.recv()).await, soon("the other job", runs.recv()).await];
+    seen.sort_unstable();
+    assert_eq!(seen, [Some("first"), Some("report")]);
+    // Both schedules are due from now on.
+    clock.0.store(61_000, Ordering::Relaxed);
+    assert_eq!(soon("the other schedule", runs.recv()).await, Some("minutely"));
+    runner.stop(0);
+    soon("the runner's end", task).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_s_cron_makes_the_other_runs_when_the_queue_fails_for_one_schedule() {
+    let (jobs, mut runs) = beside_mail();
+    let platform: Arc<dyn Platform> = Arc::new(Timers);
+    let failed = jobs.tick(platform.now_ms()).await.unwrap_err();
+    assert_eq!(failed.to_string(), "no topic \"mail\"");
+    jobs.scheduled(platform.now_ms(), &platform).await;
+    assert_eq!(runs.try_recv().ok(), Some("minutely"));
 }
 
 /// The jobs in `ctx.db` itself: a request holds the database, the job waits for it, and the runner looks for more.

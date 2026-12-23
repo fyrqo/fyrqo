@@ -12,7 +12,7 @@ import { nextRun } from './cron.ts'
 import { databaseQueue } from './database.ts'
 import type { Jobs } from './job.ts'
 import { deferredQueue, isShared, type JobQueue, memoryQueue } from './queue.ts'
-import { drain, type Runner, schedules, startRunner, tick } from './runner.ts'
+import { drain, type Runner, schedules, startRunner, throwFailures, tick } from './runner.ts'
 import { createJobs, type JobsRuntime, type JobsRuntimeOptions } from './runtime.ts'
 
 export interface JobsHostOptions extends Omit<JobsRuntimeOptions, 'queue'> {
@@ -89,14 +89,21 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
   // Where no runner lives (serverless hosts), a send runs what is due in the background of its request; a server's
   // runner takes this over when it starts. Cloudflare's consumer runs the queue's jobs itself.
   const background = (platform: unknown): void => {
-    // Whoever sent them: they are no jobs of this visitor's.
-    if (!cf) o.waitUntil(platform, drain(runtime, o.unvisited(platform)))
+    if (cf) return
+    // Whoever sent them: they are no jobs of this visitor's. And nobody else hears of a queue that fails here.
+    const ran = drain(runtime, o.unvisited(platform)).catch((e) =>
+      console.error('[fyrqo] jobs: the queue failed:', e),
+    )
+    o.waitUntil(platform, ran)
   }
   runtime.onSend(background)
   const scheduled = async (time: number, platform: unknown, jobsCron = true): Promise<void> => {
     o.bind(platform)
-    if (jobsCron || isShared(runtime.queue)) await tick(runtime, time)
-    if (!cf) await drain(runtime, platform)
+    const failures: unknown[] = []
+    const failed = (e: unknown): void => void failures.push(e)
+    if (jobsCron || isShared(runtime.queue)) await tick(runtime, time).catch(failed)
+    if (!cf) await drain(runtime, platform).catch(failed)
+    throwFailures(failures)
   }
   return {
     runtime,
