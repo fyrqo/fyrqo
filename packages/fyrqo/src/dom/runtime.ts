@@ -543,7 +543,7 @@ export function select(el: Element, value: Value): void {
     keep = false
   })
   // Choices can arrive later than the binding, for example in a list filled by a resource.
-  if (getOwner() && typeof MutationObserver !== 'undefined') {
+  if (getOwner()) {
     const observer = new MutationObserver(apply)
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ['value'] })
     onCleanup(() => observer.disconnect())
@@ -555,9 +555,11 @@ export function html(el: Element, value: Value): void {
   bindValue(value, (v) => {
     v ??= ''
     if (left) {
-      // The server's HTML stays with what others made of it, if it has the same text, or no text and the same HTML.
-      const t = parse(String(v))
-      if ((el.textContent || el.innerHTML) === (t.content.textContent || t.innerHTML)) return
+      // The server's HTML stays with what others made of it, if it has the same text, or no text and the same HTML. An
+      // element like it, which belongs to no page, tells: what is in an `svg` is not read as HTML.
+      const own = parse('').content.ownerDocument.importNode(el)
+      own.innerHTML = trustedHTML(String(v))
+      if ((el.textContent || el.innerHTML) === (own.textContent || own.innerHTML)) return
     }
     if (el.innerHTML !== v) Reflect.set(el, 'innerHTML', v)
   })

@@ -52,6 +52,19 @@ const fixture = {
     </form>
   }
   export default function Page() { return <Controls client:load /> }`,
+  // HTML of an island's own, in elements whose inside is not read as HTML on its own: an icon, a part of one, a row.
+  'src/routes/markup/+page.tsx': `import { signal } from 'fyrqo'
+  const ICON = '<path d="M1 1h9"/><circle cx="5" cy="5" r="2"/>'
+  function Markup() {
+    'use island'
+    const n = signal(0)
+    return <div onClick={() => n.value++}>
+      <svg viewBox="0 0 9 9" innerHTML={ICON} /><svg><title>{n.value}</title><g innerHTML={ICON} /></svg>
+      <math innerHTML="<mi>x</mi>" /><table innerHTML="<tbody><tr><td>1</td></tr></tbody>" />
+      <p innerHTML={'<img alt="" src="data:,"><br/>'} />
+    </div>
+  }
+  export default function Page() { return <main><Markup client:load /></main> }`,
   'src/routes/cart/+page.tsx': `import { For, Show, signal } from 'fyrqo'
   function Cart({ children }) {
     'use island'
@@ -178,6 +191,32 @@ test('what a visitor types while the page still arrives stays, and Save sends it
     rest.resolve()
     await page.close()
   }
+}, 30000)
+
+test('the HTML an island writes itself is not drawn again when it is the same', async () => {
+  const page = await open()
+  await page.addInitScript(() => {
+    const changed: string[] = []
+    addEventListener(
+      'readystatechange',
+      () => {
+        if (document.readyState !== 'interactive') return
+        // Everything the server sent is there, and no module has run yet.
+        new MutationObserver((records) => {
+          for (const { target } of records) changed.push(target.nodeName)
+          document.documentElement.dataset.changed = changed.join(' ')
+        }).observe(document.querySelector('main') ?? document, { childList: true, subtree: true })
+      },
+      true,
+    )
+  })
+  await page.goto('/markup')
+  await live(page)
+  expect(await page.evaluate(() => document.documentElement.dataset.changed)).toBeUndefined()
+  await page.click('main svg')
+  expect(await page.textContent('main title')).toBe('1')
+  expect(await page.locator('svg circle').count()).toBe(2)
+  await page.close()
 }, 30000)
 
 test('what a visitor does while the code of an island loads is told as if it were there', async () => {
