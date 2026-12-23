@@ -146,7 +146,7 @@ Authorize room membership in the channel’s `join` and check each send, RPC and
 `csp: true` sends a strict policy:
 
 ```text
-default-src 'self'; script-src 'self' 'sha256-…'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
+default-src 'self'; script-src 'self' 'sha256-…'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;
 font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';
 frame-ancestors 'self'
 ```
@@ -178,7 +178,7 @@ export default defineConfig({
   plugins: [
     securityHeaders({
         csp: {
-          'img-src': ["'self'", 'data:', 'https://images.example.com'],
+          'img-src': ["'self'", 'data:', 'blob:', 'https://images.example.com'],
           'script-src': ["'self'", 'https://plausible.io'],
           'connect-src': ["'self'", 'https://plausible.io'],
           'report-uri': ['/csp-report'],
@@ -188,6 +188,8 @@ export default defineConfig({
 })
 ```
 
+- **Pictures the page makes**, such as the preview of a file before its upload, have a `blob:` address
+  (`URL.createObjectURL`). Only the page's own scripts can make one. Keep `blob:` in a list of your own if you show any.
 - **Scripts you can't hash** (a third-party tag manager, a widget that injects scripts): turn on
   `cspNonce: true`. Every rendered page then gets a fresh nonce:
   - The policy's `script-src` carries it.
