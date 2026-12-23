@@ -128,14 +128,20 @@ const constants = (stmt: AnyNode): (readonly [string, AnyNode])[] =>
     return name && isNode(decl.init) ? [[name, unwrapTs(decl.init)] as const] : []
   })
 
-/** The tags of a module's JSX: `div`, `Menu`, `Menu.Item`. */
-function tagsOf(program: Program): Set<string> {
-  const tags = new Set<string>()
-  visit(anyNode(program), (n) => {
-    if (n.type === 'JSXOpeningElement') tags.add(jsxName(n.name))
-    return undefined
-  })
-  return tags
+/** Whether a module's own JSX names a component `Menu` or `Menu.Item`. Its tags are read once, when somebody asks. */
+function tagsOf(program: Program): (name: string) => boolean {
+  let tags: Set<string> | undefined
+  return (name) => {
+    if (!tags) {
+      const found = new Set<string>()
+      visit(anyNode(program), (n) => {
+        if (n.type === 'JSXOpeningElement') found.add(jsxName(n.name))
+        return undefined
+      })
+      tags = found
+    }
+    return tags.has(name)
+  }
 }
 
 /** What a module imports that can make a component an island, by local name. */
@@ -226,12 +232,7 @@ export function findIslands(
     return island
   }
 
-  let tags: Set<string> | undefined
-  /** Whether the module's own JSX names a component `Menu` or `Menu.Item`. */
-  const isTag = (name: string): boolean => {
-    tags ??= tagsOf(program)
-    return tags.has(name)
-  }
+  const isTag = tagsOf(program)
   /** Stops at a component that needs the browser and that only a call or an object makes. */
   const refuse = (name: string, value: AnyNode, shown = name): void => {
     const found = wrapped(value)

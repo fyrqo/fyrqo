@@ -188,7 +188,7 @@ describe('image pipeline', () => {
       pool.limit(900)
       await Promise.all([run('a', 600), run('b', 600), run('c', 200), run('d', 200), run('e', 200)])
       expect(started.slice(0, 2)).toEqual(['a', 'c'])
-      expect(started.toSorted()).toEqual(['a', 'b', 'c', 'd', 'e'])
+      expect([...started].sort()).toEqual(['a', 'b', 'c', 'd', 'e'])
       expect(most).toBeLessThanOrEqual(900)
       // One that needs more than there is runs alone, and gives its memory back.
       expect(ended).toHaveBeenCalledTimes(0)

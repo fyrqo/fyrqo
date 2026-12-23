@@ -383,7 +383,7 @@ export async function bundleServerPackages(
 }
 
 /** The lines about them at the end of a build. */
-export function packageNotes(packages: ServerPackages | undefined): string[] {
+export function packageNotes(packages: Omit<ServerPackages, 'folders'> | undefined): string[] {
   if (!packages) return []
   const { copied, bytes, native, left } = packages
   const kb = bytes / 1024

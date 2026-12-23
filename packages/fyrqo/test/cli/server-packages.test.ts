@@ -394,13 +394,7 @@ test('output that only runs here imports the installed packages and copies nothi
 test('what a build says: the names, the size and the kind of machine', () => {
   expect(packageNotes(undefined)).toEqual([])
   expect(
-    packageNotes({
-      copied: ['a', 'b'],
-      folders: [],
-      bytes: 3 * 1024 * 1024,
-      native: true,
-      left: [],
-    }),
+    packageNotes({ copied: ['a', 'b'], bytes: 3 * 1024 * 1024, native: true, left: [] }),
   ).toEqual([
     'packages copied next to the server, because a bundle cannot hold them: a, b (3.0 MB with what they need)',
     `native parts among them are for ${process.platform} ${process.arch}: build on the kind of machine the server runs on`,
