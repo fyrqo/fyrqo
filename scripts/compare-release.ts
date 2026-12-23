@@ -417,8 +417,9 @@ function buildsOf(dir: string): string[] {
 /** One build of an app that answers, or what its server said when it did not start. */
 type Started = { proc: Bun.Subprocess; version: Version } | { said: string }
 
-/** What Fyrqo says when an app does not start. */
-const STOPPED = /^(?:.{0,60}Error: )?(\[fyrqo\] .*\bfailed\b.*)$/m
+/** Fyrqo's reason in what a server said when it did not start: alone, or behind the name of the runtime's error. */
+export const reasonIn = (said: string): string | undefined =>
+  /^.{0,60}?(\[fyrqo\] .*\bfailed\b.*)$/m.exec(said)?.[1]
 
 /** What a server said. Node also prints the line that threw: in a bundle that is all of its code. */
 const saidIn = (log: string): string =>
@@ -482,7 +483,7 @@ async function askApp(
     try {
       if ('said' in a) {
         // As with a build: every app starts on Bun, and another host may not have what one needs.
-        const why = host === HOSTS.bun ? undefined : STOPPED.exec(a.said)?.[1]
+        const why = host === HOSTS.bun ? undefined : reasonIn(a.said)
         if (!why) throw new Error(`${name} of the last release does not start:\n${a.said}`)
         console.log(`${name}: does not start on this host. ${why}`)
       } else if ('said' in b) {

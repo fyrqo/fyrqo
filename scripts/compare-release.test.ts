@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { FOLLOWS, headersToCompare } from './compare-answers.ts'
-import { author, compareSides, lasting, report } from './compare-release.ts'
+import { author, compareSides, lasting, reasonIn, report } from './compare-release.ts'
 import { type Change, changesIn, type Difference, groups } from './release-changes.ts'
 
 const work = realpathSync(mkdtempSync(join(tmpdir(), 'fyrqo-compare-test-')))
@@ -136,6 +136,15 @@ test('each difference is found once, and nothing else', () => {
   expect(start?.new).toContain('[fyrqo] onStart of src/hooks.ts failed: no oil')
   expect(start?.new).not.toContain(work)
   expect(start?.new.length).toBeLessThan(4000)
+})
+
+test("the reason for an app that does not start is found in each server's words", () => {
+  const reason = '[fyrqo] onStart of src/hooks.ts failed: no oil'
+  const node = `/app/dist/server/app.js:1\nThrown code\n     ^\n\nError: ${reason}\n    at start (…)`
+  expect(reasonIn(node)).toBe(reason)
+  const rust = `[fyrqo] data.kv: memory KV here\nError: Custom { kind: Other, error: "${reason}" }`
+  expect(reasonIn(rust)).toStartWith(reason)
+  expect(reasonIn('error: port 3000 is in use')).toBeUndefined()
 })
 
 test('an app of the last release that does not start stops the check, except on a host that cannot run it', async () => {
