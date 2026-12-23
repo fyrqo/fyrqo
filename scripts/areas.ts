@@ -28,6 +28,8 @@ export const AREAS = {
     guards: 'guards.ts',
     headers: 'headers.ts',
     http: 'http.ts',
+    // Addresses as bytes and as text, for the servers and the rate limits.
+    ip: 'ip.ts',
     log: 'log.ts',
     packages: 'packages.ts',
     paths: 'paths.ts',
