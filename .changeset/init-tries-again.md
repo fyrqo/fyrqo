@@ -2,9 +2,9 @@
 "fyrqo": minor
 ---
 
-An `init` in `src/hooks.ts` that fails is tried again until it works. Before, a server whose `init` threw once (the
-database was a moment late) answered 503 until somebody restarted it, and with several workers a part of the visitors
-got that 503 while the others were served.
+Changes: an `init` in `src/hooks.ts` that fails is tried again until it works. Before, a server whose `init` threw once
+(the database was a moment late) answered 503 until somebody restarted it, and with several workers a part of the
+visitors got that 503 while the others were served.
 
 - The TypeScript and the Rust server try again after 1 second (`server.restartDelay`), then 2, 4 and so on, up to 30.
   Readiness (`/_fyrqo/ready`) says 503 `failed` meanwhile, and the log names the error once for each try. Background

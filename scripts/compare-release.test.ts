@@ -1,0 +1,185 @@
+// Two versions of three small apps: a header, a text and a build differ. Each is found once, and accepted once a
+// changeset tells it. The apps are built and served as `compare-release.ts` does it for the examples and starters.
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { FOLLOWS } from './compare-answers.ts'
+import { author, compareSides, lasting, report } from './compare-release.ts'
+import { type Change, changesIn, type Difference, groups } from './release-changes.ts'
+
+const work = realpathSync(mkdtempSync(join(tmpdir(), 'fyrqo-compare-test-')))
+afterAll(() => rmSync(work, { recursive: true, force: true }))
+
+/** What every app has. */
+const COMMON = {
+  'package.json': '{ "private": true, "type": "module" }',
+  'tsconfig.json': JSON.stringify({
+    extends: join(import.meta.dir, '..', 'tsconfig.base.json'),
+    compilerOptions: { jsxImportSource: 'fyrqo' },
+  }),
+  'fyrqo.config.ts': `import { defineConfig } from 'fyrqo/config'\n\nexport default defineConfig({})\n`,
+}
+
+const NAMES = ['examples/same', 'examples/shop', 'examples/till']
+
+/** The files of the apps. What a version of `fyrqo` would change is written into the apps here. */
+const apps = (old: boolean): Record<string, string> => ({
+  'examples/shop/public/robots.txt': 'User-agent: *\n',
+  // A date that is not of today is content like any other.
+  'examples/shop/src/routes/+page.tsx': `export default () => (
+  <main>
+    <h1>Shop</h1>
+    <p>Open since ${old ? '2019' : '2020'}-05-01T08:00:00Z</p>
+  </main>
+)
+`,
+  // The time and the id differ in every answer: neither counts.
+  'examples/shop/src/routes/api/stock/+server.ts': `export const GET = () =>
+  Response.json(
+    { id: crypto.randomUUID(), at: Date.now(), today: new Date(), apples: 3 },
+    { headers: { 'x-shelf': '${old ? 'left' : 'right'}' } },
+  )
+`,
+  'examples/till/src/routes/+page.tsx': `${old ? '' : "import { sum } from '../sum.ts'\n\n"}export default () => <p>{${old ? '3' : 'sum()'}}</p>\n`,
+  'examples/same/src/routes/+page.tsx': 'export default () => <p>The same</p>\n',
+  // Fails in both versions. Its message holds the app's folder and how long it took: neither counts.
+  'examples/same/package.json':
+    '{ "private": true, "type": "module", "scripts": { "test": "bun test" } }',
+  'examples/same/src/same.test.ts': `import { test } from 'bun:test'
+
+test('fails', () => {
+  throw new Error(import.meta.path)
+})
+`,
+})
+
+function makeSide(name: string): string {
+  const side = join(work, name)
+  const common = NAMES.flatMap((app) =>
+    Object.entries(COMMON).map(([file, text]) => [join(app, file), text] as const),
+  )
+  for (const [file, text] of [...common, ...Object.entries(apps(name === 'old'))]) {
+    mkdirSync(dirname(join(side, file)), { recursive: true })
+    writeFileSync(join(side, file), text)
+  }
+  mkdirSync(join(side, 'node_modules'))
+  symlinkSync(join(import.meta.dir, '..', 'packages', 'fyrqo'), join(side, 'node_modules', 'fyrqo'))
+  return side
+}
+
+let found: Difference[] = []
+
+beforeAll(async () => {
+  const [old, now] = [makeSide('old'), makeSide('new')]
+  const results = Object.fromEntries(NAMES.map((app) => [app, author(old, app, 'bun')]))
+  // The last release's side is kept: its files are older than those of a build of today.
+  const files = join(old, 'examples/shop/dist/client')
+  const then = new Date(Date.now() - 30 * 86_400_000)
+  for (const file of readdirSync(files)) utimesSync(join(files, file), then, then)
+  utimesSync(files, then, then)
+  found = await compareSides({ dir: old, results }, now, () => false)
+}, 60_000)
+
+const TELL = {
+  header: 'Changes: the answers of `/api/stock` say `X-Shelf: right`.',
+  text: 'Changes: the page `examples/shop /` says `Open since 2020…`.',
+  build: 'Changes: `fyrqo build` stops when an import is not there (`../sum.ts`).',
+}
+const told = (...texts: string[]): Change[] => texts.flatMap(changesIn)
+
+test('each difference is found once, and nothing else', () => {
+  const all = groups(found)
+    .map(({ first }) => first)
+    .sort((a, b) => a.part.localeCompare(b.part))
+  expect(all.map((d) => [d.app, d.address, d.part])).toEqual([
+    ['examples/shop', '/', 'body'],
+    ['examples/till', '', 'result'],
+    ['examples/shop', '/api/stock', 'x-shelf'],
+  ])
+  const [text, build, header] = all
+  expect([header?.old, header?.new]).toEqual(['left', 'right'])
+  expect(text?.old).toBe('Open since 2019-05-01T08:00:00Z')
+  expect(text?.new).toBe('Open since 2020-05-01T08:00:00Z')
+  // What the author of the app sees, without the folder it was built in.
+  expect(build?.request).toBe('fyrqo build')
+  expect(build?.old).toBe('works')
+  expect(build?.new).toContain('../sum.ts')
+  expect(build?.new).not.toContain(work)
+})
+
+test('a difference that no changeset tells fails the check, with both sides', () => {
+  const { ok, text } = report(found, told(TELL.header, TELL.build), '1.2.3')
+  expect(ok).toBe(false)
+  expect(text).toContain('1 difference that no changeset tells')
+  expect(text).toContain('✗ body: examples/shop / (GET, ')
+  expect(text).toContain('  1.2.3      Open since 2019-05-01T08:00:00Z\n')
+  expect(text).toContain('  this tree  Open since 2020-05-01T08:00:00Z\n')
+  expect(text).toContain('✓ the answers of `/api/stock` say `X-Shelf: right`.\n')
+  expect(text).toContain('    x-shelf: examples/shop /api/stock\n')
+})
+
+test('a paragraph tells its own difference and no other', () => {
+  for (const [name, tell] of Object.entries(TELL)) {
+    const others = Object.entries(TELL).flatMap(([other, text]) => (other === name ? [] : [text]))
+    expect(report(found, told(tell), '1.2.3').text).toContain('2 differences that no')
+    expect(report(found, told(...others), '1.2.3').text).toContain('1 difference that no')
+  }
+  // Another value, another address and a paragraph without `code` tell nothing.
+  const wrong = [
+    'Changes: the answers of `/api/stock` say `X-Shelf: left and right`.',
+    'Changes: the answers of `/api/till` say `X-Shelf: right`.',
+    'Changes: answers have another shelf.',
+  ]
+  expect(report(found, told(...wrong), '1.2.3').text).toContain('3 differences that no')
+})
+
+test('a difference that nobody told counts when a second look finds one at the same place', () => {
+  const page = { app: 'examples/shop', request: 'GET', part: 'body', old: '' }
+  const told = { ...page, address: '/', new: 'told' }
+  const silent = { ...page, address: '/', new: 'by chance' }
+  const elsewhere = { ...silent, address: '/about' }
+  const look = (again: Difference[]): Difference[] =>
+    lasting([told, silent, elsewhere], again, (d) => d === told)
+  expect(look([told])).toEqual([told])
+  expect(look([told, { ...silent, new: 'by chance again' }])).toEqual([told, silent])
+})
+
+test('a number that the last release itself does not say twice is no difference', () => {
+  const at = { app: 'examples/shop', request: 'GET', address: '/visits', part: 'body' }
+  const lasts = (first: [string, string], again: [string, string]): boolean => {
+    const [a, b] = [first, again].map(([old, now]) => ({ ...at, old, new: now }))
+    return a !== undefined && b !== undefined && lasting([a], [b], () => false).length > 0
+  }
+  expect(lasts(['Visit 3', 'Visit 4'], ['Visit 8', 'Visit 9'])).toBe(false)
+  // The same number each time is no count, and the words around one always say the same.
+  expect(lasts(['3 apples', '4 apples'], ['3 apples', '4 apples'])).toBe(true)
+  expect(lasts(['Visit 3', 'Visits: 4'], ['Visit 8', 'Visits: 9'])).toBe(true)
+})
+
+test('a copy may be fresh in one version and stale in the other, when its age says the same', () => {
+  const state = (value: string, age: string, rule = 'public, max-age=0, s-maxage=2'): string =>
+    FOLLOWS['x-fyrqo-cache']?.(value, { age, 'cache-control': rule }) ?? ''
+  expect(state('HIT', '1')).toBe(state('STALE', '2'))
+  expect(state('HIT', '9', 'private, no-cache')).toBe(state('HIT', '1'))
+  // A server that calls every copy stale, or none, is another server.
+  expect(state('STALE', '1')).toBe('STALE')
+  expect(state('HIT', '2')).toBe('HIT')
+  expect(state('MISS', '0', 'no-store')).toBe('MISS')
+  expect(state('NEVER', '0', 'no-store')).toBe('NEVER')
+})
+
+test('the check passes once every difference is told', () => {
+  const { ok, text } = report(found, told(...Object.values(TELL)), '1.2.3')
+  expect(ok).toBe(true)
+  expect(text).toEndWith('A changeset tells every difference.')
+})

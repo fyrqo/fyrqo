@@ -6,6 +6,6 @@ Stop an OpenTelemetry collector that is slow, away or overloaded from slowing do
 
 `fyrqo_telemetry_spans_dropped_total` in the metrics counts the spans that never arrived.
 
-A stop runs `onStop` first and then sends what is left. It waits at most `telemetry.stopTimeout` for that, 2000 ms unless you set it. A silent collector could use up the whole `shutdown.timeout` before and leave `onStop` no time. Raise `stopTimeout` if your collector needs longer to take the last spans.
+Changes: a stop runs `onStop` first and then sends what is left. It waits at most `telemetry.stopTimeout` for that, 2000 ms unless you set it. A silent collector could use up the whole `shutdown.timeout` before and leave `onStop` no time.
 
-A Rust program that drives `fyrqo_server::Server` itself has to call the new `stop_telemetry()` at its end: `idle()` no longer sends the last spans. `fyrqo_server::serve()` does it for you.
+**What to do:** raise `stopTimeout` if your collector needs longer to take the last spans. A Rust program that drives `fyrqo_server::Server` itself has to call the new `stop_telemetry()` at its end: `idle()` no longer sends the last spans. `fyrqo_server::serve()` does it for you.

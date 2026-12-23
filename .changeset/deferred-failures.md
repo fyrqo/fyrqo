@@ -2,10 +2,10 @@
 "fyrqo": patch
 ---
 
-A promise that a loader hands to its page can fail at any time without ending the server process. Before, a `defer`red
-promise that failed while the loader still ran, or that the page never showed (`throw notFound()`, a layout that
-redirected, a value without an `<Await>`), was an unhandled rejection. Bun, Node and Deno then ended the process, and
-every other visitor's answer with it.
+Changes: a promise that a loader hands to its page can fail at any time without ending the server process. Before, a
+`defer`red promise that failed while the loader still ran, or that the page never showed (`throw notFound()`, a layout
+that redirected, a value without an `<Await>`), was an unhandled rejection. Bun, Node and Deno then ended the process,
+and every other visitor's answer with it.
 
 - `<Await error>`, the nearest `<ErrorBoundary>` or the region's fallback shows the failure, whenever it came.
 - `handleError` hears a failure that the page did not show, once, with `where: 'stream'`.

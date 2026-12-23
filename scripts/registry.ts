@@ -927,6 +927,19 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       roots: [f, ...RUNTIME_CONFIG],
       tests: [f],
     }
+  // The apps of the last release, with it and with this tree: what is packed, and the changesets that tell of it.
+  out['last-release'] = {
+    kind: 'step',
+    job: 'e2e',
+    cmd: ['bun', 'scripts/compare-release.ts'],
+    roots: [
+      'scripts/compare-release.ts',
+      ...['src/', 'bin/', 'package.json', 'CHANGELOG.md'].map((path) => `packages/fyrqo/${path}`),
+      'packages/create-fyrqo/CHANGELOG.md',
+      '.changeset/',
+      ...RUNTIME_CONFIG,
+    ],
+  }
   out.codeql = { kind: 'step', job: 'codeql', cmd: ['bun', 'scripts/codeql.ts'], inputs: 'scanned' }
   return out
 }

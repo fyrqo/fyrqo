@@ -12,6 +12,10 @@ test('freePort gives a port nothing listens on', async () => {
   await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow()
 })
 
+test('and never the same one twice: servers that start at once would meet', () => {
+  expect(new Set(Array.from({ length: 500 }, freePort)).size).toBe(500)
+})
+
 test('startLocal waits until the server answers', async () => {
   const { proc, origin } = await startLocal('test server', serve, '/')
   try {

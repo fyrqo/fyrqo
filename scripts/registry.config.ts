@@ -211,6 +211,10 @@ export const EXTERNAL: Record<string, { units: 'all' | 'rust' | 'e2e' | string[]
     units: ['e2e:cloudflare'],
     why: 'the Wrangler and workers-types that e2e/cloudflare.test.ts installs once into .fyrqo/cloudflare-e2e',
   },
+  release: {
+    units: ['last-release'],
+    why: 'the versions of fyrqo and create-fyrqo that npm has last: their apps are compared with this tree',
+  },
   base: {
     units: ['feature-docs'],
     why: 'the commit the branch left main at: the changesets are compared with it',

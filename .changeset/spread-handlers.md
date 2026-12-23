@@ -6,4 +6,6 @@ A handler next to a spread or inside it (`<div {...rest} onClick={open}>`) now b
 
 `onTouchStart` and `onTouchMove` attach to their element everywhere, so `event.preventDefault()` in them holds back scrolling. Such a handler can delay scrolling on its element. If you only want to follow a finger, use `onPointerDown` and `onPointerMove` with the CSS property `touch-action`.
 
+Changes: an app with islands loads other `client code` than before, `at most 0.1 KB more` with Brotli.
+
 Handlers also run in elements you put into an open shadow root. In development, a live update no longer makes a click run its handler twice on pages that stream.
