@@ -381,6 +381,9 @@ goes when the server stops. An address the server can't open (taken, not an addr
 on Windows) stops the start, naming it. That holds with any number of [workers](#capacity), and for a Unix socket
 that another server still answers on. For a release without a gap, see [blue-green deployment](/docs/blue-green).
 
+Deno has no sockets for IPv6 alone. Beside `0.0.0.0` its `[::]` serves both, and beside one IPv4 address on the same
+port, such as `127.0.0.1:3000`, it does not open: name an IPv6 address there, such as `[::1]:3000`.
+
 Which wins, from the first:
 
 1. `--port` / `--host` (or `PORT` / `HOST`): one address, as on every deploy target. Set with `server.listen`,
@@ -388,7 +391,8 @@ Which wins, from the first:
 2. `server.listen`: it replaces `server.port` and `server.host`, and the server says so when those are set too.
 3. `server.port` and `server.host`.
 
-Every host listens on every address, Unix sockets included. `fyrqo preview` keeps to localhost on its own port.
+Every host listens on every address, Unix sockets included. With one of those Bun runs one process, and Deno serves the
+socket in one thread. `fyrqo preview` keeps to localhost on its own port.
 
 ### The admin port
 

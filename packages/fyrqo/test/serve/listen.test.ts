@@ -15,7 +15,7 @@ import {
 import { parseProxyHeader } from '../../src/serve/proxy-protocol.ts'
 import type { Running } from '../../src/serve/shutdown.ts'
 import type { ServeOptions } from '../../src/serve/types.ts'
-import { endProcesses, RUNTIMES, serveProcess } from './processes.ts'
+import { endProcesses, RUNTIMES, serveProcess, until } from './processes.ts'
 
 const fixtures = join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures')
 const fixture = (name: string): unknown => JSON.parse(readFileSync(join(fixtures, name), 'utf8'))
@@ -197,6 +197,26 @@ const freePort = (): Promise<number> =>
     })
   })
 
+/** The path of a Unix socket whose server was killed. */
+function socketLeftBehind(name: string): string {
+  const path = join(dir, name)
+  const leave = `Bun.listen({ unix: ${JSON.stringify(path)}, socket: { data() {} } }); process.kill(process.pid, 'SIGKILL')`
+  Bun.spawnSync([process.execPath, '-e', leave])
+  expect(existsSync(path)).toBe(true)
+  return path
+}
+
+/** How many processes (on Deno, threads) of a `serveProcess` answer at `where`: it waits for `count` of them. */
+async function answering(count: number, where: Parameters<typeof rawGet>[0]): Promise<number> {
+  const seen = new Set<string>()
+  await until(async () => {
+    const [status, id] = (await rawGet(where, '/pid')) ?? []
+    if (status === 200 && id) seen.add(id)
+    return seen.size >= count
+  }, 6000)
+  return seen.size
+}
+
 const quiet = { workers: 1, shutdown: { signals: false as const, timeout: 2000 } }
 type Serve = (app: typeof whoami, options: ServeOptions) => Promise<Running>
 const hosts: [string, Serve][] = [
@@ -244,10 +264,7 @@ for (const [host, serve] of hosts) {
     })
 
     test('a Unix socket left behind is replaced, and one that a server answers on is taken', async () => {
-      const path = join(dir, `${host}-live.sock`)
-      const leave = `Bun.listen({ unix: ${JSON.stringify(path)}, socket: { data() {} } }); process.kill(process.pid, 'SIGKILL')`
-      Bun.spawnSync([process.execPath, '-e', leave])
-      expect(existsSync(path)).toBe(true)
+      const path = socketLeftBehind(`${host}-live.sock`)
       const options = { ...quiet, listen: [`unix:${path}`] }
       const running = await serve(whoami, options)
       try {
@@ -332,6 +349,76 @@ for (const [host, serve] of hosts) {
     })
   })
 }
+
+// Threads share a port with Deno's `reusePort`, and a Unix socket has one of them. One thread has neither.
+describe.if(RUNTIMES.includes('deno'))('server.listen on deno', () => {
+  const start = (workers: number, listen: string[]) =>
+    serveProcess('deno', "async (_, platform) => new Response(platform.clientAddress ?? 'none')", {
+      workers,
+      listen,
+    })
+
+  for (const workers of [1, 2])
+    withIpv6(
+      `IPv4 and IPv6 wildcards on one port, with workers: ${workers}`,
+      async () => {
+        const port = await freePort()
+        const server = await start(workers, [`0.0.0.0:${port}`, `[::]:${port}`])
+        for (const host of ['127.0.0.1', '::1']) {
+          expect(await answering(workers, { host, port })).toBe(workers)
+          expect(await rawGet({ host, port })).toEqual([200, host])
+        }
+        server.signalAll('SIGTERM')
+        expect(await server.exited).toBe(0)
+      },
+      20_000,
+    )
+
+  test('a Unix socket beside a port, with workers', async () => {
+    const [port, path] = [await freePort(), join(dir, 'deno.sock')]
+    const server = await start(2, [`127.0.0.1:${port}`, `unix:${path}`])
+    expect(await answering(2, { host: '127.0.0.1', port })).toBe(2)
+    expect(await rawGet({ path })).toEqual([200, 'none'])
+    expect(server.log()).not.toContain('failed')
+    server.signalAll('SIGTERM')
+    expect(await server.exited).toBe(0)
+  }, 20_000)
+
+  test('nothing but a Unix socket has one thread', async () => {
+    const path = join(dir, 'deno-alone.sock')
+    const server = await start(2, [`unix:${path}`])
+    expect(await answering(1, { path })).toBe(1)
+    expect(server.log()).toContain('workers: 2 needs')
+    expect(server.log()).not.toContain('failed')
+  }, 20_000)
+})
+
+/** An app whose worker waits before it removes a file, the second one longer than the first. */
+const SLOW_TO_REMOVE = `(() => {
+  const [fs, cluster, { syncBuiltinESMExports }] = ['node:fs', 'node:cluster', 'node:module'].map((name) =>
+    process.getBuiltinModule(name))
+  const remove = fs.unlinkSync
+  fs.unlinkSync = (path) => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500 * (cluster.worker?.id ?? 0))
+    remove(path)
+  }
+  syncBuiltinESMExports()
+  return async () => new Response('ok')
+})()`
+
+test.if(RUNTIMES.includes('node'))(
+  'a Unix socket left behind is replaced once, not by each worker',
+  async () => {
+    const path = socketLeftBehind('node-workers.sock')
+    const listen = [`unix:${path}`]
+    const server = await serveProcess('node', SLOW_TO_REMOVE, { workers: 2, listen })
+    expect(await answering(2, { path })).toBe(2)
+    server.signalAll('SIGTERM')
+    expect(await server.exited).toBe(0)
+    expect(existsSync(path)).toBe(false)
+  },
+  20_000,
+)
 
 test('--port and --host win over server.listen', async () => {
   const running = await serveNode(whoami, { ...quiet, listen: ['127.0.0.1:1', '127.0.0.1:2'] }, [
