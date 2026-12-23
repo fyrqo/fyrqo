@@ -179,6 +179,6 @@ export function supervise(
     port: opts.port,
     stop,
   }
-  onSignals(opts, stop, end)
+  onSignals(opts, stop, { end })
   return { running, ready: started }
 }

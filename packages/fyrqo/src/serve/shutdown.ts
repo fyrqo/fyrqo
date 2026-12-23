@@ -6,6 +6,7 @@ import {
   SHUTDOWN_SIGNALS,
   SHUTDOWN_TIMEOUT,
 } from '#config/defaults'
+import { hearFailures } from './failures.ts'
 import type { FyrqoServer } from './server.ts'
 import type { ServeOptions } from './types.ts'
 
@@ -134,7 +135,8 @@ const atTerminal = (): boolean => [0, 1, 2].some((fd) => isatty(fd))
 /**
  * Stops the server gracefully on a signal, or when the supervisor of several workers asks, then exits. A signal that
  * comes again changes nothing: a service manager sends it to every process of the group, and the supervisor asks its
- * workers as well. Only a second Ctrl+C at a terminal ends the process at once, `end` first.
+ * workers as well. Only a second Ctrl+C at a terminal ends the process at once, `end` first. An error that nobody caught
+ * stops it like a signal, with exit code 1; `server` tells its app of it.
  *
  * Returns what a stop calls as it begins. The handlers stay until it has ended: without them a signal that comes
  * meanwhile would end the process, with requests in flight.
@@ -142,7 +144,7 @@ const atTerminal = (): boolean => [0, 1, 2].some((fd) => isatty(fd))
 export function onSignals(
   options: ServeOptions,
   stop: () => Promise<void>,
-  end?: () => void,
+  { server, end }: { server?: FyrqoServer; end?: () => void } = {},
 ): () => void {
   const signals =
     options.shutdown?.signals === false ? [] : (options.shutdown?.signals ?? SHUTDOWN_SIGNALS)
@@ -187,7 +189,13 @@ export function onSignals(
   }
   // Only a process started with a channel to its parent has `send`.
   if (proc?.send) proc.on('message', asked)
+  // An app that handles the signals has the process to itself, these errors too.
+  const deaf =
+    options.shutdown?.signals === false
+      ? undefined
+      : hearFailures({ server, end: () => stop().finally(() => exit(1)) })
   const remove = (): void => {
+    deaf?.()
     for (const [s, handler] of handlers) {
       if (deno?.removeSignalListener) deno.removeSignalListener(s, handler)
       else proc?.off(s, handler)

@@ -560,7 +560,7 @@ export async function serveNode(
         () => answers.count,
       ),
   }
-  removeSignals = onSignals(opts, running.stop)
+  removeSignals = onSignals(opts, running.stop, { server })
   listening()
   return running
 }

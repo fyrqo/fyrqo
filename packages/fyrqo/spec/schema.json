@@ -2738,7 +2738,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "description": "Milliseconds in-flight requests get to finish. Default 10 000."
+          "description": "Milliseconds a stop takes at most. Requests and jobs have all but the last second of it. Default 10 000."
         }
       },
       "description": "Graceful shutdown on signals: stop accepting, finish in-flight requests, exit."

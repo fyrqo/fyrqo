@@ -1029,7 +1029,7 @@ export interface SessionOptions {
 export interface ShutdownOptions {
   /** Signals that stop the server. Default `['SIGTERM', 'SIGINT']`; `false` for none. */
   signals?: string[] | false
-  /** Milliseconds in-flight requests get to finish. Default 10 000. */
+  /** Milliseconds a stop takes at most. Requests and jobs have all but the last second of it. Default 10 000. */
   timeout?: number
 }
 

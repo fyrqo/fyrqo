@@ -3,6 +3,7 @@ import { hasMethods, isRecord } from '#config/guards'
 import { BROKEN_ANSWER } from '#config/log'
 import { withDeployArgs } from '../args.ts'
 import type { CpuClock } from '../capacity.ts'
+import { hearFailures } from '../failures.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
 import { keepLogging } from '../log.ts'
@@ -85,6 +86,8 @@ function denoGlobal(): DenoLike {
 const WORKER_NAME = 'fyrqo-worker:'
 const STOP = 'fyrqo:stop'
 const STOPPED = 'fyrqo:stopped'
+/** What a thread says that has ended by itself, after an error that nobody caught. */
+const FAILED = 'fyrqo:failed'
 
 /** The count, in a worker thread this server started; `undefined` in the main thread. */
 function threadCount(): number | undefined {
@@ -179,15 +182,21 @@ function threads(
     if (stopping) return
     const worker = new Worker(main, { type: 'module', name: `${WORKER_NAME}${count}` })
     live.add(worker)
-    worker.addEventListener('message', (e) => relay.receive(worker, e.data))
-    worker.addEventListener('error', (e) => {
-      e.preventDefault()
+    const failed = (): void => {
       live.delete(worker)
       relay.gone(worker)
       worker.terminate()
       if (stopping) return
       console.error('[fyrqo] a worker thread failed: starting another')
       setTimeout(start, delay)
+    }
+    worker.addEventListener('message', (e) => {
+      if (e.data === FAILED) failed()
+      else relay.receive(worker, e.data)
+    })
+    worker.addEventListener('error', (e) => {
+      e.preventDefault()
+      failed()
     })
   }
   for (let i = 1; i < count; i++) start()
@@ -200,7 +209,7 @@ function threads(
       }
       const late = setTimeout(done, timeout)
       worker.addEventListener('message', (e) => {
-        if (e.data === STOPPED) done()
+        if (e.data === STOPPED || e.data === FAILED) done()
       })
       worker.postMessage(STOP)
     })
@@ -405,15 +414,18 @@ export async function serveDeno(
     inThread === undefined && count > 1 && deno.mainModule
       ? threads(count, deno.mainModule, shutdownTimeout(opts), restartDelay(opts), relay)
       : null
-  if (inThread === undefined) removeSignals = onSignals(opts, running.stop)
-  // A thread stops when the main one asks.
-  else
+  if (inThread === undefined) removeSignals = onSignals(opts, running.stop, { server })
+  else {
+    const end = async (said: string): Promise<void> => {
+      await running.stop()
+      scope('postMessage', said)
+      scope('close')
+    }
+    // A thread stops when the main one asks, and when an error that nobody caught leaves it half done.
     globalThis.addEventListener('message', (e) => {
-      if (e instanceof MessageEvent && e.data === STOP)
-        void running.stop().then(() => {
-          scope('postMessage', STOPPED)
-          scope('close')
-        })
+      if (e instanceof MessageEvent && e.data === STOP) void end(STOPPED)
     })
+    if (opts.shutdown?.signals !== false) hearFailures({ server, end: () => end(FAILED) })
+  }
   return running
 }

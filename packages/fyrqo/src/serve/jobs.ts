@@ -35,6 +35,6 @@ export async function serveJobsOnly(
     port: 0,
     stop: () => drainAndClose(server, shutdownTimeout(options), close, () => {}),
   }
-  removeSignals = onSignals(options, running.stop)
+  removeSignals = onSignals(options, running.stop, { server })
   return running
 }

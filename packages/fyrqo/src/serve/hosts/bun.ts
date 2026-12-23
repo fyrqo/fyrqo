@@ -343,7 +343,7 @@ export async function serveBun(
         () => listeners.reduce((sum, s) => sum + s.pendingRequests, -streams.count()),
       ),
   }
-  removeSignals = onSignals(opts, running.stop)
+  removeSignals = onSignals(opts, running.stop, { server })
   listening()
   return running
 }

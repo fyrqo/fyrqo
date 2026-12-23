@@ -240,7 +240,7 @@ pub struct ShutdownOptions {
     /// Signals that stop the server. Default `['SIGTERM', 'SIGINT']`; `false` for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signals: Option<fyrqo::spec::Toggle<Vec<String>>>,
-    /// Milliseconds in-flight requests get to finish. Default 10 000.
+    /// Milliseconds a stop takes at most. Requests and jobs have all but the last second of it. Default 10 000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u64>,
 }

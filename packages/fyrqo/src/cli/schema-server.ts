@@ -454,7 +454,7 @@ export const serverSpec: Spec = {
             { type: 'array', of: { type: 'string' } },
             { type: 'enum', values: [false] },
           ],
-          doc: 'Signals that stop the server.',
+          doc: 'Signals that stop the server. `false`: your own program handles them, and the [errors that nobody caught](/docs/error-handling#reporting-errors).',
           default: d.SHUTDOWN_SIGNALS,
         },
         timeout: num(
