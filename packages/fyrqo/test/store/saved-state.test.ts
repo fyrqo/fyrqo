@@ -448,9 +448,20 @@ describe('writing to a slow storage', () => {
   })
 
   test('leaving or hiding the page starts what waits at once', async () => {
+    const hide = (): void => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      Reflect.deleteProperty(document, 'hidden')
+    }
+    const pagehide = () => window.dispatchEvent(new Event('pagehide'))
     const leave = [
-      () => window.dispatchEvent(new Event('pagehide')),
-      () => document.dispatchEvent(new Event('visibilitychange')),
+      hide,
+      pagehide,
+      // A tab that is closed is hidden first: nothing goes out twice.
+      () => {
+        hide()
+        pagehide()
+      },
     ]
     for (const go of leave) {
       // The first write takes longer than the second: it arrives last, with the older state.
@@ -596,6 +607,34 @@ describe('a page the browser kept and shows again', () => {
       items: [],
     })
     expect(writes.at(-1)).toEqual({ title: 'Ada Lovelace', body: 'Typed after Back', items: [] })
+    store.$dispose()
+  })
+
+  test('what a later page saved stays, also if writes were on their way as this one was left', async () => {
+    let copy: unknown
+    const storage: StorageDriver = {
+      get: () => copy,
+      // It is in the storage at once, and the page hears of it later: when it is shown again.
+      set: (_key, value) => {
+        copy = value
+        return Bun.sleep(30)
+      },
+      remove: () => {},
+    }
+    const store = doc({ persist: { storage, sync: false } })
+    await store.$ready
+    store.title.value = 'Ada'
+    await tick()
+    store.title.value = 'Ada Lovelace'
+    await tick()
+    window.dispatchEvent(new Event('pagehide'))
+    expect(fieldsOf(copy).title).toBe('Ada Lovelace')
+    copy = copyOf({ title: 'Ada Lovelace', body: 'Paris', items: [] }, Date.now() + 1)
+    document.dispatchEvent(new Event('visibilitychange'))
+    shown(true)
+    await tick(120)
+    const all = { title: 'Ada Lovelace', body: 'Paris', items: [] }
+    expect([store.$snapshot(), fieldsOf(copy)]).toEqual([all, all])
     store.$dispose()
   })
 

@@ -987,9 +987,10 @@ function setupPersistence(
   const tab = Math.random()
   // When this tab last wrote to storage.
   let wrote = 0
-  // How many writes are on their way, and whether a newer state waits for them.
+  // How many writes are on their way, and whether a newer state waits for them (1). Or it went out beside them when the
+  // page was left (2): either can arrive last then, so it is written once more after them.
   let writing = 0
-  let waits = false
+  let waits = 0
   // The store's pages are left: its copy goes.
   let gone = false
   // Whether the browser kept this page and has shown it again (Back).
@@ -1019,9 +1020,9 @@ function setupPersistence(
   // Writes the store as it is now, or removes the copy. One at a time: a slow write can't bring the copy back after a
   // removal, and what waits needs no line of its own, since every write holds the whole store of its moment. One that
   // fails, at once or later, is reported (the page's `error` event), and the next goes on.
-  const save = (now?: boolean): void => {
-    waits = !now && writing > 0
-    if (waits) return
+  const save = (how = 1): void => {
+    waits = writing && how
+    if (waits === 1) return
     try {
       wrote = clock = Math.max(Date.now() + tab, clock)
       // Web storage writes synchronously, including the final pagehide flush.
@@ -1040,8 +1041,9 @@ function setupPersistence(
         .catch(reportError)
         .then(() => {
           if (--writing) return
-          if (waits) save()
-          else if (back && loaded === 1) void load()
+          // Shown again: read before anything is written, so that what later pages saved stays.
+          if (back && loaded === 1) void load()
+          else if (waits) save()
         })
     } catch (e) {
       reportError(e)
@@ -1064,7 +1066,7 @@ function setupPersistence(
   }
   // Writes what waits for its time.
   const due = (): void => {
-    if (timer === undefined) return
+    if (!timer) return
     clearTimeout(timer)
     timer = undefined
     flush()
@@ -1074,17 +1076,14 @@ function setupPersistence(
     timer = setTimeout(due, opts.debounce ?? STORE_DEBOUNCE)
   }
   if (typeof document !== 'undefined' && typeof addEventListener === 'function') {
-    // The page may end here, on a phone also one that is only hidden: there is no later for what waits. Of two writes
-    // on their way either can arrive last, so if the page lives on, it writes again after them.
+    // The page may end here, on a phone also one that is only hidden: there is no later for what waits.
     const leave = (): void => {
       due()
-      if (waits) {
-        save(true)
-        waits = true
-      }
+      if (waits === 1) save(2)
     }
-    // Also as it is shown again, when nothing is left to write.
-    listen(document, 'visibilitychange', leave)
+    listen(document, 'visibilitychange', () => {
+      if (document.hidden) leave()
+    })
     listen(globalThis, 'pagehide', leave)
     // Pages after this one may have changed the copy, and told it nothing while it was kept.
     listen(globalThis, 'pageshow', (e) => {
@@ -1105,7 +1104,7 @@ function setupPersistence(
   // are saved with what was read. Without consent, the copy goes.
   const done = (): void => {
     loaded = 2
-    if (edited || !on()) schedule()
+    if (edited || waits || !on()) schedule()
   }
   const apply = (raw: unknown): Promise<void> | undefined => {
     // Consent withdrawn while an async read was on its way: the read is dropped, and so is the copy.
