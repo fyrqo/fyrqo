@@ -156,9 +156,9 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.compression.cacheEntries` | `number` | `1000` | Compressed copies of files kept in memory (`0`: none). |
 | `server.limits` | `object` | — | Request limits. |
 | `server.limits.bodyBytes` | `number` | `10485760` | Largest request body (413 above). |
-| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers on the Node listener and the Rust server. Bun and Deno use their native listener policies. |
-| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request on the Node listener and the Rust server. Bun and Deno use their native listener policies. |
-| `server.limits.keepAliveTimeout` | `number` | `5` | Seconds an idle connection stays open. |
+| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. On Bun `keepAliveTimeout` holds for them; Deno has limits of its own. |
+| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Deno has limits of its own. |
+| `server.limits.keepAliveTimeout` | `number` | `5` | Seconds a connection stays open without a request. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. |
 | `server.fetch` | `object` | — | `fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes. |
 | `server.fetch.timeoutMs` | `number` | `10000` | Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner. |
 | `server.fetch.responseBytes` | `number` | `5242880` | Bytes `text()` and `json()` read into memory, after decompression; past it they throw. |
@@ -337,7 +337,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `realtime` | `object` | — | Realtime channels (`src/channels/<name>.ts`), the same on both runtimes. |
 | `realtime.heartbeat` | `number` | `25000` | Milliseconds between SSE keep-alive comments. |
 | `realtime.maxMessageBytes` | `number` | `65536` | Largest accepted message, in bytes. |
-| `realtime.maxQueuedBytes` | `number` | `1048576` | Bytes of outgoing frames one connection may have waiting. A client further behind (a phone in a tunnel, a stalled tab) is disconnected and reconnects: it is not buffered without end. |
+| `realtime.maxQueuedBytes` | `number` | `1048576` | Bytes one connection may have waiting, each way: frames its client has not read (a phone in a tunnel, a stalled tab), and messages a TypeScript handler has not got to. Above it the connection is closed and the client reconnects: nothing is buffered without end. |
 | `realtime.transports` | `"websocket" \| "sse" \| "webtransport"[]` | `["websocket","sse"]` | Transports offered. WebTransport requires an explicit client and host stream. Automatic clients use WebSocket then SSE. |
 | `data` | `object` | — | `ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers or a native factory such as `driver: { rust: "my_store::driver" }`. Supply TypeScript counterparts in `drivers` in your hooks module. |
 | `data.kv` | `object` | — | Key-value store. Default: in memory. |
@@ -715,6 +715,8 @@ These can't be changed, and this is why.
 | `SHUTDOWN_AGAIN` | `500` | Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it. |
 | `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
 | `WEBSOCKET_FRAGMENTS` | `1024` | WebSocket message fragment safety limit |
+| `REALTIME_MESSAGE_COST` | `64` | About what a waiting message costs in memory, however short it is. |
+| `BODY_READ_PAUSE` | `1000` | Work after the answer may read on; a body nobody reads any more holds up the next request on the connection. |
 | `IDEMPOTENCY_PENDING_TTL` | `300` | maximum age in seconds of a pending idempotency marker |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |

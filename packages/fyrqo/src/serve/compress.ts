@@ -207,11 +207,17 @@ export function streamCompress(
       ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: brotliQuality } })
       : createGzip({ level: gzipLevel })
   let open = true
+  /** The client got something since `pull` was asked: the stream only asks again after that. */
+  let given = false
   const reader = body.getReader()
   return new ReadableStream({
     start(controller) {
       // After the client goes away, nothing may touch the controller again.
-      z.on('data', (d: Buffer) => open && controller.enqueue(new Uint8Array(d)))
+      z.on('data', (d: Buffer) => {
+        if (!open) return
+        given = true
+        controller.enqueue(new Uint8Array(d))
+      })
       z.on('end', () => {
         if (open) controller.close()
         open = false
@@ -223,15 +229,22 @@ export function streamCompress(
       })
     },
     async pull() {
-      if (!open) return
-      const { done, value } = await reader.read()
-      if (!open) return
-      if (done) {
-        await new Promise<void>((resolve) => z.end(() => resolve()))
-        return
+      given = false
+      try {
+        // A piece without text gives nothing to send, so the next one is read right away.
+        while (open && !given) {
+          const { done, value } = await reader.read()
+          if (!open) return
+          if (done) return await new Promise<void>((resolve) => z.end(() => resolve()))
+          if (value.byteLength === 0) continue
+          z.write(value)
+          await new Promise<void>((resolve) => z.flush(() => resolve()))
+        }
+      } catch (e) {
+        open = false
+        z.destroy()
+        throw e
       }
-      z.write(value)
-      await new Promise<void>((resolve) => z.flush(() => resolve()))
     },
     cancel(reason) {
       open = false

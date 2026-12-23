@@ -1,5 +1,5 @@
 import cluster from 'node:cluster'
-import { ALT_SVC_MAX_AGE, KEEP_ALIVE_TIMEOUT } from '#config/defaults'
+import { ALT_SVC_MAX_AGE } from '#config/defaults'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import type { Files } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
@@ -16,6 +16,7 @@ import {
 import { type TlsMaterial, tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
+import { idleLimit, keepAliveSeconds } from './bun-idle.ts'
 import { loadTls } from './certs.ts'
 import { listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
@@ -116,14 +117,14 @@ function openAll(
   worker: boolean,
 ): ReturnType<typeof Bun.serve>[] {
   const opened: ReturnType<typeof Bun.serve>[] = []
-  if ((opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT) > 255)
-    throw new Error('[fyrqo] Bun keepAliveTimeout must be at most 255 seconds')
-  if (opts.limits?.headersTimeout !== undefined || opts.limits?.requestTimeout !== undefined)
+  const idle = keepAliveSeconds(opts.limits)
+  if (opts.limits?.headersTimeout !== undefined)
     console.warn(
-      '[fyrqo] Bun uses native request timeouts. Configure headersTimeout and requestTimeout on a Node listener or at your reverse proxy.',
+      '[fyrqo] Bun has no headersTimeout: keepAliveTimeout holds for the headers too. Set headersTimeout on a Node listener or at your reverse proxy.',
     )
   const open = (address: Address): ReturnType<typeof Bun.serve> => {
     if (address.kind === 'unix') clearSocketFile(address.path)
+    const limit = idleLimit(opts.limits, address.kind === 'unix' ? 0 : idle, tls !== undefined)
     // Bun takes an idle timeout for TCP only; a Unix socket's peer is a local proxy that closes its own.
     const where =
       address.kind === 'unix'
@@ -134,7 +135,7 @@ function openAll(
             ...(tls?.http3 ? { http3: true, http2: true } : {}),
             hostname: address.host,
             ipv6Only: address.v6Only ?? false,
-            idleTimeout: opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT,
+            idleTimeout: idle,
             // Workers share the port; Linux spreads the connections over them.
             ...(worker ? { reusePort: true } : {}),
           }
@@ -146,17 +147,19 @@ function openAll(
         ? { maxRequestBodySize: opts.limits.bodyBytes + 1 }
         : {}),
       async fetch(request, srv) {
-        // A handler waiting for its first byte is active, even without a streaming content type.
-        srv.timeout(request, 0)
-        const response = await server.fetch(request, {
-          remoteAddress: srv.requestIP(request)?.address,
-          upgradeWebSocket: bunUpgrader(srv, request),
-          // A CPU profile answers after its seconds; Bun's idle timeout would cut it.
-          untimed: () => srv.timeout(request, 0),
-        })
-        // Upgraded: Bun has answered the handshake.
-        if (isUpgraded(response)) return undefined
-        return response
+        let upgraded = false
+        limit.begin(request, srv)
+        try {
+          const response = await server.fetch(request, {
+            remoteAddress: srv.requestIP(request)?.address,
+            upgradeWebSocket: bunUpgrader(srv, request),
+          })
+          upgraded = isUpgraded(response)
+          // Upgraded: Bun has answered the handshake.
+          return upgraded ? undefined : response
+        } finally {
+          if (!upgraded) limit.end(request, srv)
+        }
       },
       websocket: bunWebSocket,
     })
@@ -178,17 +181,27 @@ function openAll(
 function openAdmin(
   server: FyrqoServer,
   admin: NonNullable<Deployed['admin']>,
-  host: string,
+  { host, limits }: Deployed,
   worker: boolean,
 ): ReturnType<typeof Bun.serve> {
   const address: Address = { kind: 'tcp', host: admin.host ?? host, port: admin.port }
+  const idle = keepAliveSeconds(limits)
+  const limit = idleLimit(limits, idle, false)
   try {
     return Bun.serve({
       port: address.port,
       hostname: address.host,
       ...(worker ? { reusePort: true } : {}),
-      fetch: (request, srv) =>
-        server.fetch(request, { remoteAddress: srv.requestIP(request)?.address, admin: true }),
+      idleTimeout: idle,
+      async fetch(request, srv) {
+        limit.begin(request, srv)
+        try {
+          const connection = { remoteAddress: srv.requestIP(request)?.address, admin: true }
+          return await server.fetch(request, connection)
+        } finally {
+          limit.end(request, srv)
+        }
+      },
     })
   } catch (e) {
     throw new Error(
@@ -259,7 +272,7 @@ export async function serveBun(
     cores: role.cores,
   })
   const servers = openAll(server, opts, tls, worker)
-  const admin = opts.admin ? openAdmin(server, opts.admin, opts.host, worker) : undefined
+  const admin = opts.admin ? openAdmin(server, opts.admin, opts, worker) : undefined
   const listeners = [...servers, ...(admin ? [admin] : [])]
   // `onStart` (RFC 0031 §5) once every listener is open; a throw closes them and stops the start.
   await startOrClose(server, () => {

@@ -190,6 +190,25 @@ The managed adapters pass the visitor address from the Lambda v2 HTTP event, Net
 or Vercel’s forwarded visitor header. A missing address makes IP limits share a bucket and
 triggers a warning. Lambda strips a matching named stage prefix from API Gateway’s raw path.
 
+### Slow and silent clients
+
+A client that keeps the server waiting too long loses its connection:
+
+- **Between two requests** a connection may be silent for `server.limits.keepAliveTimeout` (5 seconds).
+- **In the middle of a request** it has `headersTimeout` (30 seconds) and `requestTimeout` (60 seconds). Raise the
+  second one for long uploads over slow lines. On Node and in Rust it counts from the start of the request, so read a
+  large body before you do other slow work.
+- **While your code works or a stream is open** nothing is closed, however long it takes.
+
+The [config reference](/docs/config) says how Bun and Deno count each limit.
+
+A proxy or load balancer in front keeps its connections open too. Set `keepAliveTimeout` higher than its time, for
+example to 75 seconds when it keeps them for 60. Otherwise it may send a request just when the server closes the
+connection, and the visitor gets a 502.
+
+An answer may go out before the request's body has arrived: a 401, or a 404. The server drops the rest of the body and
+the connection takes the next request. On Node, more than 10 MiB that nobody reads end the connection after the answer.
+
 ### Forwarded request headers
 
 Keep `server.trustProxy` off on a directly reachable host. Behind a trusted proxy that overwrites

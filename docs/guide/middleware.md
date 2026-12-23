@@ -210,6 +210,7 @@ what a hook adds. `sequence(a, b)` keeps what `a` and `b` add.
 - **`background(hook)`** in a list runs that hook after the response has been sent, never delaying it. A `before` in
   the background can't add `locals` or answer; an `after` in the background sees the status and headers.
 - **`ctx.defer(task)`** does the same from a handler or hook: `ctx.defer(() => sendEmail(user))`.
+- Read the request's body before you answer. The host drops what is left of it with the response.
 
 The host keeps such work alive (`waitUntil` on Workers, Vercel and Netlify; Fyrqo's server finishes it before a
 graceful stop). A failure goes to `handleError` with `where: 'background'`. At most `app.deferMaxTasks` (1024) run at

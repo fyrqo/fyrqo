@@ -126,6 +126,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   PORTABLE_STRING_LIMIT: fixed('Bound memory for a single string expansion in portable code.'),
   WEBSOCKET_FRAGMENTS: fixed('WebSocket message fragment safety limit'),
+  REALTIME_MESSAGE_COST: fixed(
+    'About what a waiting message costs in memory, however short it is.',
+  ),
+  BODY_READ_PAUSE: fixed(
+    'Work after the answer may read on; a body nobody reads any more holds up the next request on the connection.',
+  ),
   IDEMPOTENCY_PENDING_TTL: fixed('maximum age in seconds of a pending idempotency marker'),
   IDEMPOTENCY_TTL: option('`export const idempotent = { ttl }` in the route'),
   WEBHOOK_TOLERANCE: option('`verifyWebhook(request, secret, { tolerance })`'),

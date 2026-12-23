@@ -98,7 +98,7 @@ const RealtimeOptions = s
     maxQueuedBytes: u64()
       .optional()
       .describe(
-        'Bytes of outgoing frames one connection may have waiting: a client further behind is disconnected (it reconnects).',
+        'Bytes one connection may have waiting, each way: frames its client has not read, and messages a TypeScript handler has not got to. Above it the connection is closed (the client reconnects).',
       ),
     transports: s
       .array(Transport)

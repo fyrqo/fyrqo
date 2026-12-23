@@ -88,8 +88,6 @@ export interface Connection {
   /** The request came to the admin listener (`server.admin`): only the internal endpoints answer there. */
   admin?: boolean | undefined
   upgradeWebSocket?: UpgradeWebSocket | undefined
-  /** Lifts the host's idle timeout for this request, for a response that takes long to start (a CPU profile). */
-  untimed?: (() => void) | undefined
 }
 
 export interface ServerInternals {
@@ -432,7 +430,7 @@ export function serverWith(
     // With an admin listener, the internal endpoints answer there only, and nothing else does.
     const internal = !admin || connection?.admin === true
     if (internal) {
-      const answer = internalEndpoint(request, url, read, connection)
+      const answer = internalEndpoint(request, url, read)
       if (answer) return { response: await answer, id, ip }
     }
     if (connection?.admin) return { response: notFound(), id, ip }
@@ -456,7 +454,6 @@ export function serverWith(
     request: Request,
     url: URL,
     read: boolean,
-    connection: Connection | undefined,
   ): Response | Promise<Response> | undefined {
     if (import.meta.fyrqoHostHealth !== false && healthPath && url.pathname === healthPath && read)
       return Response.json(
@@ -475,7 +472,6 @@ export function serverWith(
         runtime: host,
         memory: internals.memory,
         cpu: internals.profiler,
-        untimed: connection?.untimed,
       })
     if (import.meta.fyrqoHostMetrics !== false && metrics && url.pathname === metricsPath && read) {
       const auth = request.headers.get('authorization') ?? ''
@@ -505,26 +501,30 @@ export function serverWith(
     const declared = request.headers.get('content-length')
     if (declared !== null && Number(declared) > limit) return tooLarge(limit)
     let exceeded = false
-    if (request.body && declared === null) {
+    if (declared === null && request.body) {
       let seen = 0
       // A pull-based wrapper, not pipeThrough: a pipe left running after the error rejects
       // with nobody listening, which some hosts report as an unhandled rejection.
       const reader = request.body.getReader()
-      const counted = new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          const { done, value } = await reader.read()
-          if (done) return controller.close()
-          seen += value.byteLength
-          if (seen > limit) {
-            exceeded = true
-            void reader.cancel().catch(() => {})
-            controller.error(new BodyTooLarge(`Request body over ${limit} bytes`))
-          } else controller.enqueue(value)
+      const counted = new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            const { done, value } = await reader.read()
+            if (done) return controller.close()
+            seen += value.byteLength
+            if (seen > limit) {
+              exceeded = true
+              void reader.cancel().catch(() => {})
+              controller.error(new BodyTooLarge(`Request body over ${limit} bytes`))
+            } else controller.enqueue(value)
+          },
+          cancel(reason) {
+            return reader.cancel(reason)
+          },
         },
-        cancel(reason) {
-          return reader.cancel(reason)
-        },
-      })
+        // Nothing is read ahead: a body the app never asks for stays with the host.
+        { highWaterMark: 0 },
+      )
       request = new Request(request, { body: counted, duplex: 'half' } as RequestInit)
     }
 

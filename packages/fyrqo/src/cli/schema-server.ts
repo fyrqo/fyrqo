@@ -232,14 +232,17 @@ export const serverSpec: Spec = {
       keys: {
         bodyBytes: num('Largest request body (413 above).', d.BODY_LIMIT),
         headersTimeout: num(
-          'Milliseconds to receive the headers on the Node listener and the Rust server. Bun and Deno use their native listener policies.',
+          'Milliseconds to receive the headers. On Bun `keepAliveTimeout` holds for them; Deno has limits of its own.',
           d.HEADERS_TIMEOUT,
         ),
         requestTimeout: num(
-          'Milliseconds to receive the whole request on the Node listener and the Rust server. Bun and Deno use their native listener policies.',
+          'Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Deno has limits of its own.',
           d.REQUEST_TIMEOUT,
         ),
-        keepAliveTimeout: num('Seconds an idle connection stays open.', d.KEEP_ALIVE_TIMEOUT),
+        keepAliveTimeout: num(
+          'Seconds a connection stays open without a request. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own.',
+          d.KEEP_ALIVE_TIMEOUT,
+        ),
       },
     },
     fetch: {

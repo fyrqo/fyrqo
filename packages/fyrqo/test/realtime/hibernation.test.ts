@@ -19,11 +19,13 @@ import type { ChannelModule, Conn } from '../../src/realtime/server.ts'
 class FakeSocket {
   sent: string[] = []
   closed = false
+  code: number | undefined
   private attachment: unknown = null
   send(text: string): void {
     this.sent.push(text)
   }
-  close(): void {
+  close(code?: number): void {
+    this.code ??= code
     this.closed = true
   }
   addEventListener(): void {}
@@ -89,6 +91,9 @@ afterAll(() => {
   globalThis.Response = RealResponse
 })
 
+/** The urls whose `leave` ran. */
+const left: string[] = []
+
 const chat: ChannelModule = {
   async join(conn: Conn) {
     const requested = conn.url.searchParams.get('room')
@@ -107,6 +112,10 @@ const chat: ChannelModule = {
   },
   async grow(conn: Conn, size: number) {
     conn.set({ blob: 'x'.repeat(size) })
+  },
+  hang: () => new Promise(() => {}),
+  leave(conn: Conn) {
+    left.push(conn.url.href)
   },
 }
 
@@ -284,4 +293,19 @@ test('a relay before first join leaves a usable room, including SSE cleanup', as
   await post('once')
   await world.settle()
   expect(next.frames().filter((f) => f.d === 'once')).toHaveLength(1)
+})
+
+test('messages that wait for a handler have a limit: above it the socket is closed, and `leave` runs once', async () => {
+  const world = namespace()
+  const a = await connect(world, 'busy')
+  const object = world.object(roomObjectName('chat', 'busy'))
+  void object.webSocketMessage(a, rpc(1, 'hang', null))
+  const shout = JSON.stringify({ t: 'emit', e: 'shout', d: 'x'.repeat(60_000) })
+  let sent = 0
+  for (; !a.closed && sent < 100; sent++) void object.webSocketMessage(a, shout)
+  expect({ code: a.code, sent }).toEqual({ code: 1008, sent: 18 })
+  // The socket's last events, one of them after the object has slept.
+  await object.webSocketMessage(a, shout)
+  await world.wake(roomObjectName('chat', 'busy')).webSocketClose(a, 1008, '')
+  expect(left.filter((url) => url.endsWith('room=busy'))).toHaveLength(1)
 })

@@ -659,7 +659,7 @@ export interface RealtimeOptions {
   heartbeat?: number
   /** Largest accepted message, in bytes. */
   maxMessageBytes?: number
-  /** Bytes of outgoing frames one connection may have waiting: a client further behind is disconnected (it reconnects). */
+  /** Bytes one connection may have waiting, each way: frames its client has not read, and messages a TypeScript handler has not got to. Above it the connection is closed (the client reconnects). */
   maxQueuedBytes?: number
   /** Transports offered: `websocket`, `sse`, `webtransport` (explicit host stream). */
   transports?: Transport[]

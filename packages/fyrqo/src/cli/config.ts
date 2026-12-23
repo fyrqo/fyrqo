@@ -343,7 +343,7 @@ export interface FyrqoConfig {
   realtime?: {
     heartbeat?: number
     maxMessageBytes?: number
-    /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */
+    /** Bytes one connection may have waiting, each way, before it is closed. Default 1 MiB. */
     maxQueuedBytes?: number
     transports?: ('websocket' | 'sse' | 'webtransport')[]
   }

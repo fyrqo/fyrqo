@@ -5,7 +5,12 @@
  */
 import { lstatSync, unlinkSync } from 'node:fs'
 import { createServer as createHttpServer, Server as HttpServer } from 'node:http'
-import { createSecureServer, type Http2SecureServer, type Http2Session } from 'node:http2'
+import {
+  constants,
+  createSecureServer,
+  type Http2SecureServer,
+  type Http2Session,
+} from 'node:http2'
 import { createServer as createNetServer, type Server, type Socket } from 'node:net'
 import type { TlsPeer } from '#spec'
 import type { Deployed } from '../args.ts'
@@ -191,6 +196,37 @@ export function makeFront(tls: TlsMaterial | undefined, listener: Listener): Fro
     })
   }
   return front
+}
+
+/**
+ * One HTTP/2 connection's limits in milliseconds (0: none), which Node has for HTTP/1.1 only: how long it may be
+ * silent without a request (`idle`), and while the app waits for more of a request's body (`body`).
+ */
+export function limitSession(session: Http2Session, idle: number, body: number): void {
+  let open = 0
+  /** The time was up while a request was open: it starts again once none is. */
+  let late = false
+  session.on('stream', (stream) => {
+    open++
+    stream.once('close', () => {
+      open--
+      if (open > 0 || !late) return
+      late = false
+      session.setTimeout(idle)
+    })
+    if (stream.endAfterHeaders) return
+    const silent = (): void => {
+      if (stream.state.remoteClose) return
+      if (stream.readableFlowing) stream.close(constants.NGHTTP2_CANCEL)
+      else stream.setTimeout(body, silent)
+    }
+    stream.setTimeout(body, silent)
+  })
+  session.setTimeout(idle)
+  session.on('timeout', () => {
+    if (open === 0) session.destroy()
+    else late = true
+  })
 }
 
 /**

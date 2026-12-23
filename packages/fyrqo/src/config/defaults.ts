@@ -111,6 +111,8 @@ export const HTTP3_HEADERS_AT_ONCE = 8
 export const HTTP3_RECEIVE_BYTES = 8 * 1024 * 1024
 /** Seconds an idle keep-alive connection stays open. */
 export const KEEP_ALIVE_TIMEOUT = 5
+/** Milliseconds between two reads of a request's body once it is answered; after more, the rest is dropped (Node). */
+export const BODY_READ_PAUSE = 1000
 /** Family the reverse proxy supplies when trust is enabled. */
 export const FORWARDED_HEADERS = 'x-forwarded'
 /** Upper bound on fragmentation independent of the message byte count. */
@@ -601,10 +603,15 @@ export const CHANNEL_PREFIX = '/_fyrqo/ch/'
 export const REALTIME_HEARTBEAT = 25_000
 /** Largest accepted channel message, in bytes. */
 export const REALTIME_MAX_MESSAGE_BYTES = 65_536
-/** Bytes of outgoing frames one realtime connection may have waiting: a client further behind is disconnected (it reconnects). */
+/**
+ * Bytes one realtime connection may have waiting, each way: frames its client has not read, and messages a handler has
+ * not got to. Above it the connection is closed (the client reconnects).
+ */
 export const REALTIME_MAX_QUEUED_BYTES = 1_048_576
 /** Milliseconds the end of a channel connection waits for the other side to take the next of the last messages. */
 export const REALTIME_CLOSE_TIMEOUT = 5_000
+/** What a received message takes of `realtime.maxQueuedBytes` besides its text, while it waits for its handler. */
+export const REALTIME_MESSAGE_COST = 64
 export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
 /**
  * The header an SSE client's POSTs carry its session's token in (from its `hello` frame): only the

@@ -5,7 +5,11 @@
  * broadcasts reach the hubs of the other instances too (`./relay.ts`).
  */
 
-import { CHANNEL_TOKEN_BYTES, REALTIME_MAX_QUEUED_BYTES } from '#config/defaults'
+import {
+  CHANNEL_TOKEN_BYTES,
+  REALTIME_MAX_QUEUED_BYTES,
+  REALTIME_MESSAGE_COST,
+} from '#config/defaults'
 import { problemJson } from '#config/http'
 import { randomHex, sameSecret } from '#config/text'
 import type { PubSub } from '#data'
@@ -82,7 +86,10 @@ export class Session {
   private buffer: string[] | null = []
   private bytes = 0
   private sink: ((text: string) => void) | null = null
-  private queue: Promise<void> = Promise.resolve()
+  /** Received messages whose turn has not come, oldest first, and how much of `maxQueued` they take. */
+  private inbox: string[] = []
+  private waiting = 0
+  private work: Promise<void> | null = null
   closed = false
   /** SSE sessions: the secret their POSTs must carry, sent only to this client in `hello`. */
   token: string | null = null
@@ -150,9 +157,30 @@ export class Session {
     }
   }
 
-  /** Frames are handled one at a time, in order. */
+  /**
+   * Whether these messages may wait for the handler that runs. What waits is limited as what is sent is, or a client
+   * could fill the memory; a message on its own always may.
+   */
+  takes(messages: readonly string[]): boolean {
+    const cost = messages.reduce((sum, text) => sum + text.length + REALTIME_MESSAGE_COST, 0)
+    return (
+      this.waiting + cost <= this.maxQueued || (messages.length === 1 && this.inbox.length === 0)
+    )
+  }
+
+  /** Frames are handled one at a time, in order. Resolves once none waits. */
   receive(text: string, max: number): Promise<void> {
-    this.queue = this.queue.then(async () => {
+    this.inbox.push(text)
+    this.waiting += text.length + REALTIME_MESSAGE_COST
+    this.work ??= this.handleAll(max)
+    return this.work
+  }
+
+  private async handleAll(max: number): Promise<void> {
+    // Never within the host's own event.
+    await undefined
+    for (let text = this.inbox.shift(); text !== undefined; text = this.inbox.shift()) {
+      this.waiting -= text.length + REALTIME_MESSAGE_COST
       try {
         await this.handle(text, max)
         if (!this.closed) this.afterFrame?.()
@@ -160,8 +188,15 @@ export class Session {
         console.error('[fyrqo] channel delivery:', e)
         await this.hub.close(this)
       }
-    })
-    return this.queue
+    }
+    this.work = null
+  }
+
+  /** The connection is over: what still waits is let go, a handler that never ends or not. */
+  end(): void {
+    this.closed = true
+    this.inbox = []
+    this.waiting = 0
   }
 
   /** Sends an error frame. */
@@ -270,8 +305,9 @@ export class Hub {
     platform: unknown,
     data: unknown,
     rooms: string[],
+    maxQueued?: number,
   ): Session {
-    const s = new Session(id, this, mod, locals, url, platform)
+    const s = new Session(id, this, mod, locals, url, platform, maxQueued)
     s.data = data
     this.sessions.set(id, s)
     for (const room of rooms) this.join(s, room)
@@ -280,7 +316,7 @@ export class Hub {
   /** Ends a session; `leave` runs unless the connection was refused by `join`. */
   async close(s: Session, runLeave = true): Promise<void> {
     if (s.closed) return
-    s.closed = true
+    s.end()
     this.sessions.delete(s.id)
     // Out of every room first, so `leave` sees the presence without this connection.
     for (const room of [...s.rooms]) this.leave(s, room)
@@ -296,6 +332,9 @@ export class Hub {
 const hubs = new Map<string, Hub>()
 /** The pub/sub subscription of each channel's hub, by channel name. */
 const subscriptions = new Map<string, () => void>()
+
+/** Why a connection that sends faster than its handlers work is closed, or its POST refused. */
+const TOO_MANY = 'Too many messages waiting'
 
 /** The room a connection asked for (`connect(name, { room })`), never proof of membership. */
 export const ROOM_PARAM = 'room'
@@ -337,6 +376,20 @@ export async function open(
     signal?.removeEventListener('abort', abort)
   }
   return s
+}
+
+/** A WebSocket's message gets its turn, or ends the connection when too many wait already. */
+export async function receiveOr(
+  close: (code: number, reason: string) => void,
+  s: Session,
+  data: unknown,
+  max: number,
+): Promise<void> {
+  const text = typeof data === 'string' ? data : ''
+  if (s.takes([text])) return s.receive(text, max)
+  const left = s.hub.close(s)
+  close(1008, TOO_MANY)
+  await left
 }
 
 /** The process's hub of channel `name`, relayed through `pubsub` when the app has one. */
@@ -436,9 +489,8 @@ async function upgradeChannel(
       socket = server
       response = new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
     }
-    socket.addEventListener('message', (e) =>
-      s.receive(typeof e.data === 'string' ? e.data : '', max),
-    )
+    const close = (code: number, reason: string): void => socket.close(code, reason)
+    socket.addEventListener('message', (e) => void receiveOr(close, s, e.data, max))
     socket.addEventListener('close', () => void s.hub.close(s))
     s.attach((text) => {
       // A client that can't keep up (hosts that report what's still unsent): disconnected, not
@@ -477,8 +529,9 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     const s = (r.hub ?? hubs.get(r.name))?.sessions.get(sid)
     const token = r.request.headers.get(CHANNEL_TOKEN_HEADER) ?? ''
     if (!s?.token || !sameSecret(token, s.token)) return problemResponse(404, 'Unknown session')
-    const text = await r.request.text()
-    for (const line of text.split('\n')) if (line.trim()) s.receive(line, max)
+    const lines = (await r.request.text()).split('\n').filter((line) => line.trim())
+    if (!s.takes(lines)) return problemResponse(429, TOO_MANY)
+    for (const line of lines) void s.receive(line, max)
     return new Response(null, { status: 204 })
   }
   if (method !== 'GET')
