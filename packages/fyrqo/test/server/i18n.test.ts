@@ -174,6 +174,25 @@ describe('prefix-except-source', () => {
     expect(bot.headers.get('vary')).toBe('Cookie, Accept-Language')
   })
 
+  test('the home page in the source language is one link away, whatever the browser prefers', async () => {
+    // As the guide writes the languages of a page without JavaScript: <a href="/" hreflang="en">.
+    const picker = await load<PageModule>(`
+      import { l } from 'fyrqo/i18n'
+      export default function Picker() { return <a href={l('/', 'en')}>English</a> }`)
+    const h = handler(options('prefix-except-source'), {
+      routes: [...routes, { id: '/picker', pattern: '/picker', page: picker, layouts: [] }],
+    })
+    for (const reader of [{ 'accept-language': 'es-ES' }, { cookie: 'fyrqo-locale=es' }]) {
+      const html = await (await h(get('/es/picker', reader))).text()
+      const link = html.match(/<a href="([^"]+)">English/)?.[1] ?? ''
+      const home = await h(get(link, reader))
+      expect([link, home.status, home.headers.get('vary')]).toEqual(['/en', 200, null])
+      const page = await home.text()
+      expect(page).toContain('<html lang="en" dir="ltr">')
+      expect(page).toContain('<link rel="canonical" href="https://acme.dev/">')
+    }
+  })
+
   test('the source’s prefix, unknown locales and redirects', async () => {
     const en = await h(get('/en/about?x=1'))
     expect([en.status, en.headers.get('location')]).toEqual([308, '/about?x=1'])

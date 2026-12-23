@@ -172,6 +172,8 @@ test('server-side features send no JavaScript: pages without islands have no scr
     '/missing',
     '/news',
     '/report',
+    // `/` opens in the reader's language: `/en` is its page for who asks for the source language.
+    'en.html',
     'es.html',
     'index.html',
   ])

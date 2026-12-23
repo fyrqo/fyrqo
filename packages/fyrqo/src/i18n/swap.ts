@@ -12,22 +12,23 @@ import { leave } from '#dom/leave'
 import { mergeHead, morph, ready } from '#dom/morph'
 import { parsePage } from '#dom/trusted'
 import type { I18nConfig, SwapHooks } from './index.ts'
-import { type LinkOptions, localizeHref, routeSpelling, splitPrefix } from './link.ts'
+import { type LinkOptions, pageAddress, routeSpelling, splitPrefix } from './link.ts'
 
 declare const __FYRQO_I18N_PATHS__: boolean
 
-/** `setLocale(code)`, from `current`: the same page in `code`. */
+/** `setLocale(code)`, from `current`: the same page in `code`. `named`: its address has to say the language. */
 export async function switchLocale(
   config: I18nConfig,
   links: LinkOptions,
   code: string,
   current: string,
+  named: boolean,
 ): Promise<void> {
   const { pathname, search, hash, href } = location
   let path = config.routing.startsWith('prefix') ? splitPrefix(links, pathname)[1] : pathname
   if (typeof __FYRQO_I18N_PATHS__ === 'undefined' || __FYRQO_I18N_PATHS__)
     path = routeSpelling(links, path, current, true)
-  const url = localizeHref(links, path + search + hash, code, current, location.protocol)
+  const url = pageAddress(links, path, search + hash, code, current, location.protocol, named)
   const to = new URL(url, href)
   if (config.switch === 'reload' || to.origin !== location.origin) return leave(to.href)
   const go = (globalThis as Record<symbol, { go?: (u: string, o: object) => Promise<void> }>)[

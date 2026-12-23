@@ -6541,6 +6541,7 @@ What the build defines in server and client bundles: the `i18n` options the runt
 | `cookie` | `I18nCookie \| false` |  |
 | `switch` | `'swap' \| 'reload'` |  |
 | `unlocalized` | `string[]` | Path prefixes links never localize (the app's API folders). |
+| `neutral?` | `string` | The pages that open in the reader's language (`LinkOptions.neutral`). |
 
 #### `I18nState`
 

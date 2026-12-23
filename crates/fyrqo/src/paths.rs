@@ -48,8 +48,13 @@ pub(crate) fn segment_matches(want: &str, got: &str) -> bool {
 
 /// True if `path` is the pattern's path or under it; with `exact`, that path alone.
 pub fn path_matches(pattern: &str, path: &str, exact: bool) -> bool {
+    let want = rule_segments(pattern);
+    // One slash at the end is the path's own; a second one is an empty segment, which `**` alone takes.
+    if exact && path.ends_with("//") && want.last() != Some(&"**") {
+        return false;
+    }
     // `**` takes any number of segments: a last one is the base and everything under it, `exact` or not.
-    matches_from(&rule_segments(pattern), &segments(path), exact)
+    matches_from(&want, &segments(path), exact)
 }
 
 /// The pattern's segments from here against the path's: `**` takes any number of them.

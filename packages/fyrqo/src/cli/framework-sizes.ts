@@ -25,6 +25,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
 import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin } from '#compiler'
+import { resolveI18n } from './config.ts'
+import { runtimeConfig } from './i18n/index.ts'
 
 /** Brotli bytes each bundle may weigh. */
 export const BUDGETS = {
@@ -277,24 +279,14 @@ export interface Size {
 
 const at = (specifier: string): string => Bun.resolveSync(specifier, import.meta.dir)
 
-/** What the build defines in a translated app (two locales). */
+/** What the build defines in a translated app (two locales, every other option at its default). */
 const I18N_DEFINE = {
   __FYRQO_I18N_PATHS__: 'false',
   __FYRQO_I18N_PAGES__: 'false',
   __FYRQO_I18N_ONE_ADDRESS__: 'false',
-  __FYRQO_I18N__: JSON.stringify({
-    source: 'en',
-    locales: [
-      { code: 'en', name: 'English', dir: 'ltr' },
-      { code: 'es', name: 'Español', dir: 'ltr' },
-    ],
-    routing: 'prefix-except-source',
-    domains: {},
-    queryParam: 'lang',
-    detect: ['url', 'cookie', 'header'],
-    cookie: { name: 'fyrqo-locale', maxAge: 31536000 },
-    switch: 'swap',
-  }),
+  __FYRQO_I18N__: JSON.stringify(
+    runtimeConfig(resolveI18n('.', { source: 'en', locales: ['en', 'es'] })),
+  ),
 }
 
 function size(name: keyof typeof BUDGETS, bytes: Uint8Array): Size {

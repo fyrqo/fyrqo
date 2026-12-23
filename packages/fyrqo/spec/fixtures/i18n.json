@@ -2446,6 +2446,86 @@
         "path": "/about",
         "matched": "url"
       }
+    },
+    {
+      "name": "prefix-except-source: the source's prefix opens the home page in the source language, whatever the reader prefers",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "request": {
+        "url": "http://localhost/en?x=1",
+        "cookie": "fyrqo-locale=es",
+        "acceptLanguage": "es-ES,es;q=0.9"
+      },
+      "expect": { "locale": "en", "path": "/", "matched": "url" }
+    },
+    {
+      "name": "neutralPaths: the source's prefix opens a listed page in the source language",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "neutralPaths": ["/", "/help/**"]
+      },
+      "request": {
+        "url": "http://localhost/en/help/start",
+        "cookie": "fyrqo-locale=es",
+        "acceptLanguage": "es-ES,es;q=0.9"
+      },
+      "expect": { "locale": "en", "path": "/help/start", "matched": "url" }
+    },
+    {
+      "name": "neutralPaths: any other page of the source language has one address",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "neutralPaths": ["/", "/help/**"]
+      },
+      "request": {
+        "url": "http://localhost/en/pricing",
+        "cookie": "fyrqo-locale=es",
+        "acceptLanguage": "es-ES,es;q=0.9"
+      },
+      "expect": {
+        "locale": "en",
+        "path": "/pricing",
+        "redirect": "/pricing",
+        "status": 308,
+        "matched": "url"
+      }
+    },
+    {
+      "name": "prefix-except-source without detection: the home page has one address in the source language",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "request": {
+        "url": "http://localhost/en",
+        "cookie": "fyrqo-locale=es",
+        "acceptLanguage": "es-ES,es;q=0.9"
+      },
+      "expect": { "locale": "en", "path": "/", "redirect": "/", "status": 308, "matched": "url" }
     }
   ],
   "links": [
@@ -3520,6 +3600,375 @@
       "current": "en",
       "protocol": "https:",
       "expect": "/x"
+    },
+    {
+      "name": "a page whose address ends in a number",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "href": "/releases/1.2",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/es/releases/1.2"
+    },
+    {
+      "name": "a page with a dot in its last segment",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "href": "/blog/node.js-tips?a=1.pdf#b",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/es/blog/node.js-tips?a=1.pdf#b"
+    },
+    {
+      "name": "a page in a folder with a dot",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "href": "/v1.x/setup",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/es/v1.x/setup"
+    },
+    {
+      "name": "a file whose extension starts with a digit is left",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "href": "/archive.7z",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/archive.7z"
+    },
+    {
+      "name": "a file's extension in capitals is left",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "href": "/SONG.MP3?dl=1",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/SONG.MP3?dl=1"
+    },
+    {
+      "name": "a file with two dots is left",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "href": "/build/app.tar.gz#x",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/build/app.tar.gz#x"
+    }
+  ],
+  "named": [
+    {
+      "name": "the home page in the source language, from another",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "locale": "es",
+      "href": "/",
+      "hreflang": "en",
+      "expect": "/en"
+    },
+    {
+      "name": "and from a page in the source language",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "locale": "en",
+      "href": "/?x=1#top",
+      "hreflang": "en",
+      "expect": "/en?x=1#top"
+    },
+    {
+      "name": "a page that never opens in the reader's language needs no prefix",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "locale": "es",
+      "href": "/pricing",
+      "hreflang": "en",
+      "expect": "/pricing"
+    },
+    {
+      "name": "a listed neutral page",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "neutralPaths": ["/", "/help/**"]
+      },
+      "locale": "es",
+      "href": "/help/start",
+      "hreflang": "en",
+      "expect": "/en/help/start"
+    },
+    {
+      "name": "nothing to detect, so no prefix",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "locale": "es",
+      "href": "/",
+      "hreflang": "en",
+      "expect": "/"
+    },
+    {
+      "name": "another language",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "locale": "en",
+      "href": "/",
+      "hreflang": "es",
+      "expect": "/es"
+    },
+    {
+      "name": "a link that names no language stays in the page's",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "locale": "en",
+      "href": "/",
+      "expect": "/"
+    },
+    {
+      "name": "a language the app does not have names none",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "locale": "es",
+      "href": "/",
+      "hreflang": "fr",
+      "expect": "/es"
+    },
+    {
+      "name": "a file is left",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "neutralPaths": ["/**"]
+      },
+      "locale": "es",
+      "href": "/report.pdf",
+      "hreflang": "en",
+      "expect": "/report.pdf"
+    },
+    {
+      "name": "prefix routing has one address for each language",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix"
+      },
+      "locale": "es",
+      "href": "/",
+      "hreflang": "en",
+      "expect": "/en"
+    },
+    {
+      "name": "domain routing: the page's own language stays relative",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": { "acme.dev": "en", "acme.es": "es" },
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "domain"
+      },
+      "locale": "es",
+      "href": "/x",
+      "hreflang": "es",
+      "expect": "/x"
+    }
+  ],
+  "head": [
+    {
+      "name": "the home page of the source language is the one without a prefix",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en", "og": "en_US" }, { "code": "es", "og": "es_ES" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "site": "https://acme.dev"
+      },
+      "locale": "en",
+      "path": "/",
+      "search": "",
+      "expect": "<link rel=\"alternate\" hreflang=\"en\" href=\"https://acme.dev/\"><link rel=\"alternate\" hreflang=\"es\" href=\"https://acme.dev/es\"><link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/\"><link rel=\"canonical\" href=\"https://acme.dev/\"><meta property=\"og:locale\" content=\"en_US\"><meta property=\"og:locale:alternate\" content=\"es_ES\">"
+    },
+    {
+      "name": "a page whose address ends like a file",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en", "og": "en_US" }, { "code": "es", "og": "es_ES" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "site": "https://acme.dev"
+      },
+      "locale": "es",
+      "path": "/blog/a.b",
+      "search": "",
+      "expect": "<link rel=\"alternate\" hreflang=\"en\" href=\"https://acme.dev/blog/a.b\"><link rel=\"alternate\" hreflang=\"es\" href=\"https://acme.dev/es/blog/a.b\"><link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/blog/a.b\"><link rel=\"canonical\" href=\"https://acme.dev/es/blog/a.b\"><meta property=\"og:locale\" content=\"es_ES\"><meta property=\"og:locale:alternate\" content=\"en_US\">"
+    },
+    {
+      "name": "a page whose address ends in a number, with a query",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en", "og": "en_US" }, { "code": "es", "og": "es_ES" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "site": "https://acme.dev"
+      },
+      "locale": "es",
+      "path": "/releases/1.2",
+      "search": "?x=1",
+      "expect": "<link rel=\"alternate\" hreflang=\"en\" href=\"https://acme.dev/releases/1.2?x=1\"><link rel=\"alternate\" hreflang=\"es\" href=\"https://acme.dev/es/releases/1.2?x=1\"><link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/releases/1.2?x=1\"><link rel=\"canonical\" href=\"https://acme.dev/es/releases/1.2?x=1\"><meta property=\"og:locale\" content=\"es_ES\"><meta property=\"og:locale:alternate\" content=\"en_US\">"
+    },
+    {
+      "name": "a page links to it leave alone",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en", "og": "en_US" }, { "code": "es", "og": "es_ES" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "unlocalized": ["/guide"],
+        "site": "https://acme.dev"
+      },
+      "locale": "es",
+      "path": "/guide",
+      "search": "",
+      "expect": "<link rel=\"alternate\" hreflang=\"en\" href=\"https://acme.dev/guide\"><link rel=\"alternate\" hreflang=\"es\" href=\"https://acme.dev/es/guide\"><link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/guide\"><link rel=\"canonical\" href=\"https://acme.dev/es/guide\"><meta property=\"og:locale\" content=\"es_ES\"><meta property=\"og:locale:alternate\" content=\"en_US\">"
+    },
+    {
+      "name": "query routing replaces the language the address names",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en", "og": "en_US" }, { "code": "es", "og": "es_ES" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "query",
+        "site": "https://acme.dev"
+      },
+      "locale": "es",
+      "path": "/blog/a.b",
+      "search": "?lang=en&x=1",
+      "expect": "<link rel=\"alternate\" hreflang=\"en\" href=\"https://acme.dev/blog/a.b?x=1&amp;lang=en\"><link rel=\"alternate\" hreflang=\"es\" href=\"https://acme.dev/blog/a.b?x=1&amp;lang=es\"><link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/blog/a.b?x=1&amp;lang=en\"><link rel=\"canonical\" href=\"https://acme.dev/blog/a.b?x=1&amp;lang=es\"><meta property=\"og:locale\" content=\"es_ES\"><meta property=\"og:locale:alternate\" content=\"en_US\">"
     }
   ],
   "static": [
@@ -3653,6 +4102,10 @@
         {
           "url": "/",
           "file": "index.html"
+        },
+        {
+          "url": "/en",
+          "file": "en.html"
         },
         {
           "url": "/es",
@@ -3883,6 +4336,73 @@
           "url": "/fil/limited",
           "file": "fil/limited.html"
         }
+      ]
+    },
+    {
+      "name": "a page of the source language is one file",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "path": "/pricing",
+      "expect": [
+        { "url": "/pricing", "file": "pricing.html" },
+        { "url": "/es/pricing", "file": "es/pricing.html" }
+      ]
+    },
+    {
+      "name": "a listed neutral page has the source's own address too",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "neutralPaths": ["/", "/help/**"]
+      },
+      "path": "/help/start",
+      "expect": [
+        { "url": "/help/start", "file": "help/start.html" },
+        { "url": "/en/help/start", "file": "en/help/start.html" },
+        { "url": "/es/help/start", "file": "es/help/start.html" }
+      ]
+    },
+    {
+      "name": "without detection the source's home page is one file",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "path": "/",
+      "expect": [{ "url": "/", "file": "index.html" }, { "url": "/es", "file": "es.html" }]
+    },
+    {
+      "name": "a page with a dot in its address",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "path": "/releases/1.2",
+      "expect": [
+        { "url": "/releases/1.2", "file": "releases/1.2.html" },
+        { "url": "/es/releases/1.2", "file": "es/releases/1.2.html" }
       ]
     }
   ],

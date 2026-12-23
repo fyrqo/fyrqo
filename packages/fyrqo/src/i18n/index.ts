@@ -38,6 +38,8 @@ export interface I18nConfig {
   switch: 'swap' | 'reload'
   /** Path prefixes links never localize (the app's API folders). */
   unlocalized: string[]
+  /** The pages that open in the reader's language (`LinkOptions.neutral`). */
+  neutral?: string
 }
 
 /** A translation: a message, or a plural's forms. */
@@ -185,9 +187,9 @@ export function l(href: unknown, target?: unknown): unknown {
   const o = s?.links ?? links
   if (typeof href !== 'string' || !o) return href
   const cur = locale()
-  const to = typeof target === 'string' && o.codes.includes(target) ? target : cur
+  const named = typeof target === 'string' && o.codes.includes(target)
   const protocol = s?.protocol ?? (browser ? location.protocol : 'https:')
-  return localizeHref(o, href, to, cur, protocol)
+  return localizeHref(o, href, named ? target : cur, cur, protocol, named)
 }
 
 /** What the client router (or the swap) calls around a page swap: catalogs first, then the locale. */
@@ -301,7 +303,9 @@ async function changeLocale(code: string, remember: boolean) {
   }
   if (remember) writePreference(code)
   if (code === locale()) return
-  return (await import('./swap.ts')).switchLocale(config, links, code, locale())
+  // Without a saved choice, only the address can say the language.
+  const named = !remember || !config.cookie
+  return (await import('./swap.ts')).switchLocale(config, links, code, locale(), named)
 }
 
 /** The locale-neutral pathname (id) and the same path with search and fragment for a link. */

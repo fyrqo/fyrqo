@@ -580,7 +580,8 @@ async function sessionStores(): Promise<void> {
 
 /** The pages the binary prerendered, one file per locale, match the TS render of each. */
 async function i18nOnly(): Promise<void> {
-  for (const code of ['', 'es', 'ar', 'fr']) {
+  // `/en` too: `/` opens in the reader's language, so the source's page has an address of its own.
+  for (const code of ['', 'en', 'es', 'ar', 'fr']) {
     const path = `/${code}`
     const file = `${code || 'index'}.html`
     const written = normalize(readFileSync(join(dist, 'client', file), 'utf8'))

@@ -100,6 +100,34 @@ fn links() {
     }
 }
 
+/// A page of `locale` that renders a link with `hreflang`.
+#[test]
+fn a_link_that_names_its_language() {
+    for c in vectors()["named"].as_array().unwrap() {
+        let i18n = std::sync::Arc::new(i18n::I18n::new(options(&c["options"])));
+        let page = i18n::Page { i18n, locale: str_of(c, "locale").unwrap().into(), protocol: "https:".into() };
+        let hreflang = str_of(c, "hreflang").map_or(fyrqo::Value::Undefined, fyrqo::Value::str);
+        let got = i18n::l(Some(&page), &fyrqo::Value::str(str_of(c, "href").unwrap()), &hreflang);
+        assert_eq!(got.as_str(), str_of(c, "expect"), "{}", str_of(c, "name").unwrap());
+    }
+}
+
+/// The links and `og:locale` of the head.
+#[test]
+fn head() {
+    for c in vectors()["head"].as_array().unwrap() {
+        let page = i18n::SeoPage {
+            locale: str_of(c, "locale").unwrap(),
+            path: str_of(c, "path").unwrap(),
+            search: str_of(c, "search").unwrap(),
+            origin: None,
+            protocol: "https:",
+        };
+        let got = i18n::I18n::new(options(&c["options"])).seo_tags(&page, false);
+        assert_eq!(got, str_of(c, "expect").unwrap(), "{}", str_of(c, "name").unwrap());
+    }
+}
+
 #[test]
 fn static_pages() {
     for c in vectors()["static"].as_array().unwrap() {

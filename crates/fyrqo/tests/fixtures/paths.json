@@ -52,5 +52,9 @@
   { "pattern": "/docs/**/edit", "path": "/docs/a/edit/x", "exact": true, "matches": false },
   { "pattern": "/**/*.xml", "path": "/feeds/news.xml", "matches": true },
   { "pattern": "/**/*.xml", "path": "/news.xml", "matches": true },
-  { "pattern": "/**/*.xml", "path": "/feeds/news.json", "matches": false }
+  { "pattern": "/**/*.xml", "path": "/feeds/news.json", "matches": false },
+  { "pattern": "/", "path": "///", "exact": true, "matches": false },
+  { "pattern": "/api", "path": "/api//", "exact": true, "matches": false },
+  { "pattern": "/api", "path": "/api//", "matches": true },
+  { "pattern": "/api/**", "path": "/api//", "exact": true, "matches": true }
 ]

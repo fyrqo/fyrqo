@@ -9,7 +9,7 @@ import { type ExtractedMessage, type LocalizeOptions, localize } from '#compiler
 import { I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { pathExpression, pathMatches } from '#config/paths'
 import { scriptJson } from '#config/text'
-import { besideSource, matchRange } from '#i18n/resolve'
+import { besideSource, matchRange, neutralPages } from '#i18n/resolve'
 import { type ScanResult, scanRoutes } from '#router/scan'
 import type { I18nOptions } from '#spec'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
@@ -597,6 +597,7 @@ export function runtimeConfig(
   unlocalized: string[] = [],
   pathTranslations?: I18nOptions['pathTranslations'],
 ): Record<string, unknown> {
+  const neutral = neutralPages(i18n)
   return {
     source: i18n.source,
     locales: i18n.locales.map((code) => {
@@ -616,6 +617,7 @@ export function runtimeConfig(
     ...(i18n.cookie && i18n.detect.includes('cookie') ? { cookie: i18n.cookie } : {}),
     ...(besideSource(i18n) ? { detect: i18n.detect } : {}),
     switch: i18n.switch,
+    ...(neutral ? { neutral } : {}),
     ...publication(i18n),
     ...(pathTranslations ? { pathTranslations } : {}),
     ...(unlocalized.length ? { unlocalized } : {}),

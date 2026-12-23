@@ -916,6 +916,29 @@ fn i18n_locales_render_and_route() {
     assert_eq!(body, "{\"locale\":\"es\"}");
 }
 
+/// The home page in the source language is one link away, whatever the browser prefers.
+#[test]
+fn the_source_language_has_an_address_for_the_home_page() {
+    let mut picker = Route::new("/picker");
+    picker.page = Some(PageModule::new(Arc::new(|r: fyrqo::Render, _props| {
+        Box::pin(async move {
+            let link = fyrqo::i18n::l(r.i18n(), &Value::str("/"), &Value::str("en"));
+            Ok(Value::html(format!("<a href=\"{}\">English</a>", esc(&link))))
+        })
+    })));
+    let mut home = Route::new("/");
+    home.page = Some(page(|_| "home".into()));
+    let a = App::builder().route(home).route(picker).options(translated_options()).build().unwrap();
+    for reader in [("accept-language", "es-ES"), ("cookie", "fyrqo-locale=es")] {
+        let (_, _, body) = send(&a, req("GET", "/es/picker", &[HTML, reader], ""));
+        assert!(body.contains("<a href=\"/en\">English</a>"), "{body}");
+        let (status, h, body) = send(&a, req("GET", "/en", &[HTML, reader], ""));
+        assert_eq!((status, h.get("vary")), (200, None));
+        assert!(body.contains("<html lang=\"en\" dir=\"ltr\""), "{body}");
+        assert!(body.contains("<link rel=\"canonical\" href=\"https://acme.dev/\">"), "{body}");
+    }
+}
+
 #[test]
 fn isr_regenerates_with_the_locale_and_typed_search_of_the_request() {
     let mut r = Route::new("/news");
