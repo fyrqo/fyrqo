@@ -784,5 +784,6 @@ These can't be changed, and this is why.
 | `JOBS_CRON_SECRET_ENV` | `"CRON_SECRET"` | The variable Vercel sends as the bearer token of its cron calls. |
 | `JOBS_ZONE_YEARS` | `30` | How far ahead the build writes a time zone's offsets for the Rust runtime; the next build writes them again. |
 | `NAV_STEP_TIMEOUT` | `1000` | How long the client router waits for a history step of its own that the browser never delivered. It only ends a wait that would otherwise never end; a browser delivers the step within a few milliseconds. |
+| `NAV_FRAME_TIMEOUT` | `500` | How long the client router waits for the frame its animation begins with. It only ends a wait that has no end while the browser draws nothing (a covered window, a busy graphics process): the page then changes without the animation. |
 
 <!-- defaults:end -->

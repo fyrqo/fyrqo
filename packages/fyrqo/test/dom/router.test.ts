@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
   NAV_CSS_TIMEOUT,
   NAV_FETCH_TIMEOUT,
+  NAV_FRAME_TIMEOUT,
   NAV_PREFETCH_TTL,
   NAV_STEP_TIMEOUT,
 } from '#config/defaults-navigation'
@@ -1271,6 +1272,101 @@ describe('client router', () => {
     expect(wrapped).toBe(1)
     expect(document.querySelector('h1')?.textContent).toBe('VT')
     expect(document.head.querySelector('script[data-analytics]')).not.toBeNull()
+  })
+
+  test('a browser that draws nothing: the page changes without its animation', async () => {
+    // As in a covered window: the animation begins with a frame, and none comes until it is skipped.
+    const doc = document as unknown as { startViewTransition?: unknown }
+    let skipped = 0
+    doc.startViewTransition = (run: () => void) => {
+      const changed = Promise.withResolvers<void>()
+      const ended = Promise.reject(new DOMException('Transition was skipped', 'AbortError'))
+      ended.catch(() => {})
+      return {
+        ready: ended,
+        finished: ended,
+        updateCallbackDone: changed.promise,
+        skipTransition: () => {
+          skipped++
+          run()
+          changed.resolve()
+        },
+      }
+    }
+    pages['/no-frame'] = { html: doc_('No frame', '<h1>Changed</h1>') }
+    const began = performance.now()
+    await navigate('/no-frame')
+    delete doc.startViewTransition
+    expect(skipped).toBe(1)
+    expect(document.querySelector('h1')?.textContent).toBe('Changed')
+    expect(navigation.state.value).toBe('idle')
+    expect(performance.now() - began).toBeGreaterThanOrEqual(NAV_FRAME_TIMEOUT - 5)
+  })
+
+  test('a drawn animation is not skipped afterwards', async () => {
+    const doc = document as unknown as { startViewTransition?: unknown }
+    let skipped = 0
+    doc.startViewTransition = (run: () => void) => {
+      run()
+      const done = Promise.resolve()
+      return {
+        ready: done,
+        finished: done,
+        updateCallbackDone: done,
+        skipTransition: () => skipped++,
+      }
+    }
+    pages['/framed'] = { html: doc_('Framed', '<h1>Framed</h1>') }
+    await navigate('/framed')
+    delete doc.startViewTransition
+    await Bun.sleep(NAV_FRAME_TIMEOUT + 50)
+    expect(skipped).toBe(0)
+  })
+
+  test('a page change writes to <html> only what changes: every element of the page follows it', async () => {
+    const html = document.documentElement
+    pages['/same'] = { html: doc_('Same', '<h1>Same</h1>') }
+    pages['/deutsch'] = {
+      html: doc_('Deutsch', '<h1>Hallo</h1>').replace('lang="en"', 'lang="de" dir="ltr"'),
+    }
+    await navigate('/same')
+    const written: string[] = []
+    const set = html.setAttribute
+    html.setAttribute = (name: string, value: string) => {
+      written.push(`${name}=${value}`)
+      set.call(html, name, value)
+    }
+    try {
+      await navigate('/framed')
+      expect(written.filter((w) => !w.startsWith('data-'))).toEqual([])
+      await navigate('/deutsch')
+      expect([html.lang, html.dir]).toEqual(['de', 'ltr'])
+      await navigate('/same')
+      expect([html.lang, html.getAttribute('dir')]).toEqual(['en', null])
+    } finally {
+      html.setAttribute = set
+    }
+  })
+
+  test('the progress variable is on the page only while the navigation shows', async () => {
+    const html = document.documentElement
+    const variable = (): string => html.style.getPropertyValue('--fyrqo-nav-progress')
+    pages['/late'] = { html: doc_('Late', '<h1>Late</h1>') }
+    pages['/later'] = { html: doc_('Later', '<h1>Later</h1>') }
+    const held = Promise.withResolvers<void>()
+    gate = held.promise
+    const going = navigate('/late')
+    while (!html.dataset.nav) await Bun.sleep(1)
+    expect(Number(variable())).toBe(navigation.progress.value)
+    gate = null
+    held.resolve()
+    await going
+    // Full, so that a bar ends full while it fades out. The next navigation starts without it.
+    expect(variable()).toBe('1')
+    const next = navigate('/later')
+    expect(variable()).toBe('')
+    expect(navigation.progress.value).toBeGreaterThan(0)
+    await next
   })
 
   test('viewport prefetch: links that scroll into view are fetched ahead', async () => {

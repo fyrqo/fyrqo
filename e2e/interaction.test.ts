@@ -159,6 +159,45 @@ test(`a client navigation with a morph ends within ${BUDGET.navigation} ms`, asy
   }
 }, 60_000)
 
+test('a navigation works out the style of the page being left once, not at every step', async () => {
+  const page = await browser.newPage()
+  const cdp = await browser.newBrowserCDPSession()
+  try {
+    await page.goto(`${origin}/`)
+    await page.waitForSelector('#rows[data-ready]')
+    const elements = await page.locator('*').count()
+    // Counted by the browser's own trace, not timed: the number is the same on a slow machine.
+    const counts: number[] = []
+    cdp.on('Tracing.dataCollected', ({ value }) => {
+      for (const event of value) {
+        if (event.name !== 'UpdateLayoutTree') continue
+        counts.push(Number(/"elementCount":(\d+)/.exec(JSON.stringify(event))?.[1] ?? 0))
+      }
+    })
+    const complete = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve))
+    await cdp.send('Tracing.start', {
+      transferMode: 'ReportEvents',
+      traceConfig: { includedCategories: ['devtools.timeline'] },
+    })
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          document.addEventListener('fyrqo:navigate-end', resolve, { once: true })
+          document.querySelector<HTMLElement>('#to-other')?.click()
+        }),
+    )
+    await cdp.send('Tracing.end')
+    await complete
+    expect(await page.locator('#other').count()).toBe(1)
+    const whole = counts.filter((n) => n > elements / 2)
+    console.log(`navigation: ${elements} elements left, styled ${counts.join(', ')}`)
+    expect(whole.length).toBeLessThanOrEqual(1)
+  } finally {
+    await cdp.detach()
+    await page.close()
+  }
+}, 60_000)
+
 test('only activation loads an optional tool, once, with cancellation and a separate export', async () => {
   const page = await browser.newPage({ hasTouch: true })
   const gate = Promise.withResolvers<void>()
