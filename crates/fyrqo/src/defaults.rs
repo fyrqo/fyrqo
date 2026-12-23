@@ -371,6 +371,7 @@ pub const PWA_START_URL: &str = "/";
 pub const RATE_LIMIT_KEY: &str = "ip";
 pub const READY_PATH: &str = "/_fyrqo/ready";
 pub const REALTIME_CLOSE_TIMEOUT: u64 = 5_000;
+pub const REALTIME_HANDSHAKE_TIMEOUT: u64 = 5_000;
 pub const REALTIME_HEARTBEAT: u64 = 25_000;
 pub const REALTIME_MAX_MESSAGE_BYTES: u64 = 65_536;
 pub const REALTIME_MAX_QUEUED_BYTES: u64 = 1_048_576;

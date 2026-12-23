@@ -377,6 +377,12 @@ pub struct ContractSchemas {
     /// RPC name → schema of its input.
     #[serde(default)]
     pub rpc: IndexMap<String, serde_json::Value>,
+    /// The events whose data may be left out.
+    #[serde(rename = "clientOptional", default, skip_serializing_if = "Option::is_none")]
+    pub client_optional: Option<Vec<String>>,
+    /// The RPCs whose input may be left out.
+    #[serde(rename = "rpcOptional", default, skip_serializing_if = "Option::is_none")]
+    pub rpc_optional: Option<Vec<String>>,
 }
 
 /// Cross-origin access (CORS) for browsers on other origins. Off unless configured.

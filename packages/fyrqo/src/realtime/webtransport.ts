@@ -275,6 +275,6 @@ export async function acceptWebTransport(
   } finally {
     if (!stream.readable.locked) void stream.readable.cancel().catch(() => {})
     if (!stream.writable.locked) void stream.writable.abort().catch(() => {})
-    if (accepted.session) await accepted.session.hub.close(accepted.session)
+    await accepted.session?.left()
   }
 }

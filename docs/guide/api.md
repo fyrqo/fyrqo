@@ -2546,8 +2546,8 @@ Files by key (`avatars/ann.png`): R2 on Workers, a folder on servers.
 #### `HandleError`
 
 `handleError` in `src/hooks.ts`: told of every unexpected error on the server (loaders, actions, endpoints,
-rendering, streaming, regeneration, error pages), to report it (Sentry, your own system). What it returns is not
-used, and an error it throws is logged, never shown.
+rendering, streaming, regeneration, error pages, channels), to report it (Sentry, your own system). What it returns
+is not used, and an error it throws is logged, never shown.
 
 ```ts
 type HandleError = (input: {
@@ -2556,7 +2556,7 @@ type HandleError = (input: {
     /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
     status: number;
     /** Where it happened. */
-    where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background';
+    where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background' | 'channel';
 } | {
     error: unknown;
     /** The job's context (`src/jobs`): its last attempt failed, and it is a dead letter now. */
@@ -5900,7 +5900,7 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `transport` | `Transport \| null` |  |
 | `id` | `string \| null` | This connection's id (from the server's hello). |
 | `on` | `<K extends keyof ServerEvents<T> & string>(event: K, fn: (data: ServerEvents<T>[K]) => void): () => void` |  |
-| `onError` | `(fn: (problem: Problem) => void): () => void` | Errors the server sent for events (RPC errors reject the call instead). |
+| `onError` | `(fn: (problem: Problem) => void): () => void` | Errors the server sent for events (RPC errors reject the call instead), and why it refused the connection (401, 403): then the state is `closed`, and the next try comes after the next client navigation. |
 | `onState` | `(fn: (state: State) => void): () => void` |  |
 | `emit` | `<K extends keyof ClientEvents<T> & string>(event: K, data: ClientEvents<T>[K]): void` |  |
 | `rpc` | `RpcCalls<T>` |  |
@@ -5915,7 +5915,7 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `transport?` | `Exclude<Transport, 'webtransport'> \| 'auto' \| StreamTransport` | `auto` (default): the IPC transport when one is set, else WebSocket, then SSE. |
 | `ipc?` | `IpcTransport` | An in-process transport for this connection (default: the one `setIpcTransport` set). |
 | `reconnect?` | `{ min?: number; max?: number; } \| false` | Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. |
-| `heartbeat?` | `number` | Milliseconds between pings (WebSocket). |
+| `heartbeat?` | `number` | Milliseconds between pings (WebSocket). A connection that has answered none by the next one is opened again. |
 | `timeout?` | `number` | Milliseconds an RPC may take. A call that times out (or meets `close()`) before it was sent is never sent. One that was sent may still run on the server: retry a mutation with an id of your own that the server checks. |
 | `room?` | `string` | A room to request. The channel must authorize and join it. On Cloudflare each room is its own Durable Object, and a connection lives in the one of the room it connected with. |
 

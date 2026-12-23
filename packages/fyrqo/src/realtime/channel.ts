@@ -4,7 +4,7 @@
  * the same schemas, and clients get the types.
  */
 
-import type { Infer, Schema } from '#openapi'
+import { type Infer, resolveSchema, type Schema } from '#openapi'
 import type { ContractSchemas } from '#spec'
 
 type Events = Record<string, Schema<unknown>>
@@ -46,11 +46,22 @@ export function channel<
 export type { ContractSchemas } from '#spec'
 
 export function contractSchemas(contract: Contract): ContractSchemas {
-  const map = <T>(o: Record<string, T>, f: (v: T) => Record<string, unknown>) =>
-    Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)]))
+  const inputs = Object.fromEntries(
+    Object.entries(contract.rpc).map(([name, call]) => [name, call.input]),
+  )
+  const json = (schemas: Events) =>
+    Object.fromEntries(Object.entries(schemas).map(([name, s]) => [name, s.toJsonSchema()]))
+  // JSON Schema has no word for a value that may be left out altogether.
+  const optional = (schemas: Events): string[] | undefined => {
+    const names = Object.entries(schemas).filter(([, s]) => resolveSchema(s).optional())
+    return names.length > 0 ? names.map(([name]) => name) : undefined
+  }
+  const [clientOptional, rpcOptional] = [optional(contract.client), optional(inputs)]
   return {
-    client: map(contract.client, (s) => s.toJsonSchema()),
-    rpc: map(contract.rpc, (r) => r.input.toJsonSchema()),
+    client: json(contract.client),
+    rpc: json(inputs),
+    ...(clientOptional ? { clientOptional } : {}),
+    ...(rpcOptional ? { rpcOptional } : {}),
   }
 }
 

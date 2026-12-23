@@ -240,6 +240,10 @@ export interface ContractSchemas {
   client: Record<string, JsonSchema>
   /** RPC name → schema of its input. */
   rpc: Record<string, JsonSchema>
+  /** The events whose data may be left out. */
+  clientOptional?: string[]
+  /** The RPCs whose input may be left out. */
+  rpcOptional?: string[]
 }
 
 /** Cross-origin access (CORS) for browsers on other origins. Off unless configured. */
@@ -966,6 +970,7 @@ export type ServerFrame =
       t: 'hello'
       id: string
       token?: string
+      heartbeat?: number
     }
   | {
       t: 'emit'

@@ -143,7 +143,9 @@ expectTypeOf<Handle>().returns.toEqualTypeOf<Response | Promise<Response>>()
 expectTypeOf<HandleError>()
   .parameter(0)
   .toHaveProperty('where')
-  .toEqualTypeOf<'request' | 'stream' | 'regenerate' | 'error-page' | 'background' | 'job'>()
+  .toEqualTypeOf<
+    'request' | 'stream' | 'regenerate' | 'error-page' | 'background' | 'channel' | 'job'
+  >()
 expectTypeOf<Init>().toEqualTypeOf<(input: { env: Record<string, unknown> }) => unknown>()
 expectTypeOf<AuditSink>().toEqualTypeOf<(event: router.AuditEvent) => unknown>()
 // `cdn`: the app's own purge by tag, for any CDN; the tag header is optional.

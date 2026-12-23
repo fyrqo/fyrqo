@@ -617,6 +617,20 @@
             "description": "A JSON Schema 2020-12 document."
           },
           "description": "RPC name → schema of its input."
+        },
+        "clientOptional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The events whose data may be left out."
+        },
+        "rpcOptional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The RPCs whose input may be left out."
         }
       },
       "required": ["client", "rpc"],
@@ -2553,6 +2567,11 @@
             },
             "token": {
               "type": "string"
+            },
+            "heartbeat": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           },
           "required": ["t", "id"]

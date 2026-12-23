@@ -1617,6 +1617,11 @@ const ContractSchemas = s
   .object({
     client: s.record(JsonSchema).describe('Event name → schema of what clients send.'),
     rpc: s.record(JsonSchema).describe('RPC name → schema of its input.'),
+    clientOptional: s
+      .array(s.string())
+      .optional()
+      .describe('The events whose data may be left out.'),
+    rpcOptional: s.array(s.string()).optional().describe('The RPCs whose input may be left out.'),
   })
   .named('ContractSchemas')
   .describe(
@@ -1657,8 +1662,10 @@ const ServerFrame = s
     s.object({
       t: s.literal('hello'),
       id: s.string(),
-      // SSE sessions only: the secret its POSTs carry (`x-fyrqo-channel-token`).
+      // SSE sessions only: the secret its POSTs carry (`x-fyrqo-channel-token`), and the milliseconds between two
+      // signs of life of the stream.
       token: s.string().optional(),
+      heartbeat: u64().optional(),
     }),
     s.object({ t: s.literal('emit'), e: s.string(), d: s.unknown() }),
     s.object({ t: s.literal('rpc'), id: nonNeg(), d: s.unknown() }),

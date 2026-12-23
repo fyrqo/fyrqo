@@ -13,6 +13,7 @@ import {
   LOCALS_HEADER,
   roomObjectName,
 } from '../../src/realtime/cloudflare.ts'
+import { PING } from '../../src/realtime/protocol.ts'
 import type { ChannelModule, Conn } from '../../src/realtime/server.ts'
 
 /** The server end of a pair: what it sends, and an attachment like workerd's. */
@@ -46,6 +47,10 @@ class FakeSocket {
 
 class FakeState implements ChannelsState {
   sockets: FakeSocket[] = []
+  answers: unknown
+  setWebSocketAutoResponse(pair: unknown): void {
+    this.answers = pair
+  }
   store = new Map<string, unknown>()
   pending: Promise<unknown>[] = []
   acceptWebSocket(ws: unknown): void {
@@ -64,9 +69,15 @@ class FakeState implements ChannelsState {
 }
 
 let last: FakeSocket | undefined
-const g = globalThis as { WebSocketPair?: unknown }
-const before = g.WebSocketPair
+const g = globalThis as { WebSocketPair?: unknown; WebSocketRequestResponsePair?: unknown }
+const before = { ...g }
 beforeAll(() => {
+  g.WebSocketRequestResponsePair = class {
+    constructor(
+      readonly request: string,
+      readonly response: string,
+    ) {}
+  }
   g.WebSocketPair = class {
     0 = {}
     1 = new FakeSocket()
@@ -76,7 +87,8 @@ beforeAll(() => {
   }
 })
 afterAll(() => {
-  g.WebSocketPair = before
+  g.WebSocketPair = before.WebSocketPair
+  g.WebSocketRequestResponsePair = before.WebSocketRequestResponsePair
 })
 // Bun's Response refuses status 101 outside a server; the runtime allows it with `webSocket`.
 const RealResponse = Response
@@ -210,6 +222,17 @@ test('a hibernated object rebuilds its hub from the attachments: rooms, data, lo
   await woken.webSocketClose(a, 1000, 'bye')
   await woken.webSocketMessage(b, rpc(4, 'enter', 'lobby'))
   expect(b.frames().at(-1)).toEqual({ t: 'rpc', id: 4, d: [{ user: 'bob' }] })
+})
+
+test('the pings of the clients do not wake the object: its host answers them', async () => {
+  const world = namespace()
+  await connect(world)
+  const name = roomObjectName('chat', '')
+  const answers = { request: PING, response: '{"t":"pong"}' }
+  expect(world.state(name).answers).toEqual(answers)
+  world.state(name).answers = undefined
+  world.wake(name)
+  expect(world.state(name).answers).toEqual(answers)
 })
 
 test('locals in any script reach the room object: the header carries them as ASCII JSON', async () => {

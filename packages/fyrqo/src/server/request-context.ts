@@ -151,7 +151,7 @@ export function requestObservers(app: App) {
   const report = (
     error: unknown,
     ctx: HookContext,
-    where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background',
+    where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background' | 'channel',
     status: number,
     label: string,
   ): void => {

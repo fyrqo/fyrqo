@@ -625,6 +625,8 @@ export const REALTIME_MAX_MESSAGE_BYTES = 65_536
  * not got to. Above it the connection is closed (the client reconnects).
  */
 export const REALTIME_MAX_QUEUED_BYTES = 1_048_576
+/** Milliseconds a WebSocket may take to open before a client that can falls back to SSE. */
+export const REALTIME_HANDSHAKE_TIMEOUT = 5_000
 /** Milliseconds the end of a channel connection waits for the other side to take the next of the last messages. */
 export const REALTIME_CLOSE_TIMEOUT = 5_000
 /** What a received message takes of `realtime.maxQueuedBytes` besides its text, while it waits for its handler. */

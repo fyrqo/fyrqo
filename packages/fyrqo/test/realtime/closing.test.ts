@@ -151,14 +151,18 @@ test('sse: a server that answers no more of the last messages is left at the dea
     }
     const c = connect<typeof chat>('chat', { baseUrl: 'https://test.invalid', transport: 'sse' })
     c.emit('say', 'one')
-    c.emit('say', 'two')
     await settled()
     expect(c.state).toBe('open')
+    // It waits for the answer to the one before.
+    c.emit('say', 'two')
     c.close()
+    await settled()
+    expect(answers).toHaveLength(1)
     jest.advanceTimersByTime(REALTIME_CLOSE_TIMEOUT - 1)
     // It is slow, and still there: the time starts again.
     answers[0]?.(new Response(null, { status: 204 }))
     await settled()
+    expect(answers).toHaveLength(2)
     jest.advanceTimersByTime(REALTIME_CLOSE_TIMEOUT - 1)
     expect(ended).toBe(false)
     jest.advanceTimersByTime(1)

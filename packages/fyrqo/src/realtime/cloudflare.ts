@@ -11,7 +11,7 @@
 
 import { CHANNEL_LOCALS_HEADER } from '#config/defaults'
 import type { RealtimeOptions } from '#spec'
-import { CHANNEL_PREFIX, problemOf, type ServerFrame } from './protocol.ts'
+import { CHANNEL_PREFIX, PING, PONG, problemOf, type ServerFrame } from './protocol.ts'
 import {
   type ChannelModule,
   Hub,
@@ -50,11 +50,15 @@ export interface ChannelsState {
   acceptWebSocket(socket: unknown, tags?: string[]): void
   getWebSockets(tag?: string): HibernatingSocket[]
   waitUntil(promise: Promise<unknown>): void
+  setWebSocketAutoResponse?(pair: unknown): void
   storage: {
     get<T>(key: string): Promise<T | undefined>
     put(key: string, value: unknown): Promise<void>
   }
 }
+
+/** `WebSocketRequestResponsePair`: a message that the host answers by itself. */
+type AutoResponse = new (request: string, response: string) => unknown
 
 /** What each socket keeps across hibernation. */
 interface Attachment {
@@ -175,6 +179,9 @@ export function channelsObject(
     ) {
       // Woken from hibernation: the hub comes back from the sockets' attachments.
       for (const ws of state.getWebSockets()) this.restore(ws)
+      // The clients ping all the time. The host answers them, and the object sleeps on.
+      const Pair: AutoResponse | undefined = Reflect.get(globalThis, 'WebSocketRequestResponsePair')
+      if (Pair) state.setWebSocketAutoResponse?.(new Pair(PING, PONG))
     }
 
     /** What the Worker passes as `ctx.platform`: its bindings, `waitUntil`, and the request's `cf`. */
@@ -269,16 +276,9 @@ export function channelsObject(
       const hub = this.hubFor(a.channel, a.room)
       const existing = hub.sessions.get(a.id)
       if (existing) return existing
-      const s = hub.restore(
-        a.id,
-        mod,
-        a.locals,
-        new URL(a.url),
-        this.platform(),
-        a.data,
-        a.rooms,
-        options.realtime?.maxQueuedBytes,
-      )
+      const s = hub.restore(a.id, mod, a.locals, new URL(a.url), this.platform(), a.data, a.rooms, {
+        maxQueued: options.realtime?.maxQueuedBytes,
+      })
       s.attach((text) => ws.send(text))
       s.afterFrame = () => this.save(s, ws)
       return s
@@ -363,7 +363,7 @@ export function channelsObject(
 
     async webSocketClose(ws: HibernatingSocket, code: number, reason: string): Promise<void> {
       const s = this.session(ws)
-      if (s) await s.hub.close(s)
+      if (s) await s.left()
       try {
         ws.close(code, reason)
       } catch {

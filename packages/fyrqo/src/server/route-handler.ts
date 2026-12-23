@@ -277,6 +277,7 @@ export async function channelResponse(
     locals: ctx.locals,
     platform: ctx.platform,
     waitUntil: (task) => waitUntil(ctx.platform, task),
+    report: (error, fn) => pages.report(error, ctx, 'channel', 500, `channel ${name} ${fn}`),
     upgrade,
     pubsub,
     ...(app.options?.realtime ? { options: app.options.realtime } : {}),

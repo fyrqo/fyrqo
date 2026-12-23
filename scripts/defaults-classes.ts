@@ -254,6 +254,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_CHANNELS_BINDING: fixed('The binding of the Durable Object class above.'),
   CHANNEL_PREFIX: fixed(CHANNEL_PROTOCOL),
   CHANNEL_TOKEN_HEADER: fixed(CHANNEL_PROTOCOL),
+  REALTIME_HANDSHAKE_TIMEOUT: fixed(
+    'Only when a client goes on with SSE. `transport` picks one transport, and then nothing is timed.',
+  ),
   REALTIME_CLOSE_TIMEOUT: fixed(
     '`close()` returns at once. This only ends a connection whose other side takes nothing.',
   ),

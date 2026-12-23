@@ -218,6 +218,10 @@ export function createAppHandler(app: App): Handler {
     ...(app.options?.trustedOrigins ?? []),
     ...(cors?.origins.filter((o) => o !== '*') ?? []),
   ]
+  /** A channel's address answers the pages of every origin whose connections it takes, whatever its path's CORS says. */
+  const channelRules: Spec.RouteRules = {
+    cors: trusted.length > 0 && { origins: trusted, credentials: true },
+  }
   const i18n = app.options?.i18n && app.i18n ? { o: app.options.i18n, rt: app.i18n } : null
   // Only page responses participate. Apply preferences after hooks, the cache, conditional requests and header rules.
   const localePages =
@@ -427,7 +431,10 @@ export function createAppHandler(app: App): Handler {
     const { request, url } = base
     // Realtime channels: after hooks (auth, `ctx.locals`), before routes.
     const channel = routes.channel(url.pathname)
-    if (channel) return channelResponse(pages, base, headers, pubsub, channel.name, channel.mod)
+    if (channel) {
+      answeredBy.set(request, channelRules)
+      return channelResponse(pages, base, headers, pubsub, channel.name, channel.mod)
+    }
     const builtin = routes.builtin(request, url.pathname)
     if (builtin) {
       const response = new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
@@ -631,6 +638,7 @@ export function createAppHandler(app: App): Handler {
   const preflightCors = (request: Request, platform: unknown): Spec.CorsOptions | undefined => {
     const url = new URL(request.url)
     url.pathname = canonicalPath(url.pathname, slashes)
+    if (routes.channel(url.pathname)) return channelRules.cors || undefined
     const path = i18n?.rt.resolveLocale(i18n.o, { url: url.href }).path ?? url.pathname
     let found: Found | null
     try {

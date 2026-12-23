@@ -84,8 +84,8 @@ export type SearchParser = (
  */
 /**
  * `handleError` in `src/hooks.ts`: told of every unexpected error on the server (loaders, actions, endpoints,
- * rendering, streaming, regeneration, error pages), to report it (Sentry, your own system). What it returns is not
- * used, and an error it throws is logged, never shown.
+ * rendering, streaming, regeneration, error pages, channels), to report it (Sentry, your own system). What it returns
+ * is not used, and an error it throws is logged, never shown.
  */
 export type HandleError = (
   input:
@@ -95,7 +95,7 @@ export type HandleError = (
         /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
         status: number
         /** Where it happened. */
-        where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background'
+        where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background' | 'channel'
       }
     | {
         error: unknown

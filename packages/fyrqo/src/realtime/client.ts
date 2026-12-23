@@ -4,13 +4,18 @@
  * back to SSE + POST, reconnects with backoff, and sends heartbeats. Works in islands, separate
  * frontends and Tauri apps (pass `baseUrl`). While a server renders a page it does nothing.
  */
-import { REALTIME_CLOSE_TIMEOUT } from '#config/defaults'
+import {
+  REALTIME_CLOSE_TIMEOUT,
+  REALTIME_HANDSHAKE_TIMEOUT,
+  REALTIME_MAX_MESSAGE_BYTES,
+} from '#config/defaults'
 import { SSR_HOOKS } from '#core'
 import type { ClientEvents, RpcCalls, ServerEvents } from './channel.ts'
 import {
   CHANNEL_PREFIX,
   CHANNEL_TOKEN_HEADER,
   type ClientFrame,
+  PING,
   type Problem,
   type ServerFrame,
 } from './protocol.ts'
@@ -49,7 +54,7 @@ export interface ConnectOptions {
   ipc?: IpcTransport
   /** Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. */
   reconnect?: { min?: number; max?: number } | false
-  /** Milliseconds between pings (WebSocket). */
+  /** Milliseconds between pings (WebSocket). A connection that has answered none by the next one is opened again. */
   heartbeat?: number
   /**
    * Milliseconds an RPC may take. A call that times out (or meets `close()`) before it was sent is never sent. One
@@ -80,7 +85,10 @@ export interface Connection<T> {
     event: K,
     fn: (data: ServerEvents<T>[K]) => void,
   ): () => void
-  /** Errors the server sent for events (RPC errors reject the call instead). */
+  /**
+   * Errors the server sent for events (RPC errors reject the call instead), and why it refused the connection (401,
+   * 403): then the state is `closed`, and the next try comes after the next client navigation.
+   */
   onError(fn: (problem: Problem) => void): () => void
   onState(fn: (state: State) => void): () => void
   emit<K extends keyof ClientEvents<T> & string>(event: K, data: ClientEvents<T>[K]): void
@@ -91,12 +99,42 @@ export interface Connection<T> {
 }
 
 interface Link {
-  /** `false` from a stream: it did not take the frame. */
+  /** `false`: it did not take the frame. */
   send(text: string): unknown
-  close(): void
+  /** `rest`: frames that wait for their turn on this link, to be sent before it ends. */
+  close(rest: string[]): void
 }
 
 const DEFAULTS = { min: 250, max: 10_000, heartbeat: 25_000, timeout: 15_000 }
+
+const problem = (title: string, status: number): Problem => ({ type: 'about:blank', title, status })
+const DISCONNECTED = problem('Disconnected', 503)
+
+/** Whether the server lets this visitor in no better the next time. Not for "try later" and "not this transport". */
+const refuses = (status: number): boolean =>
+  status > 400 && status < 500 && ![408, 425, 426, 429].includes(status)
+
+/** What an answer says is wrong: an RFC 9457 problem, the JSON of `error(status, message)`, or its status only. */
+async function problemIn(response: Response): Promise<Problem> {
+  const body: unknown = await response.json().catch(() => undefined)
+  const { title, detail, message = response.statusText }: Record<string, unknown> = Object(body)
+  return {
+    ...problem(String(title ?? (message || 'Refused')), response.status),
+    ...(typeof detail === 'string' ? { detail } : {}),
+  }
+}
+
+/** Tells the app's functions. An error in one is reported as any uncaught one is, and the others hear all the same. */
+function tell<T>(fns: Iterable<(value: T) => void>, value: T): void {
+  for (const fn of fns)
+    try {
+      fn(value)
+    } catch (e) {
+      queueMicrotask(() => {
+        throw e
+      })
+    }
+}
 
 /** Whether a server renders the page this code is for. */
 const rendering = (): boolean => SSR_HOOKS.rendering?.() === true
@@ -160,11 +198,12 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
   let closedByUser = false
   let delay = options.reconnect === false ? 0 : (options.reconnect?.min ?? DEFAULTS.min)
   let ping: ReturnType<typeof setInterval> | undefined
-  let wsWorked = false
+  /** Why calls fail once the connection is closed. */
+  let ended = DISCONNECTED
 
   const setState = (s: State): void => {
     state = s
-    for (const fn of stateFns) fn(s)
+    tell(stateFns, s)
   }
 
   /**
@@ -178,17 +217,19 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       outbox.shift()
       queued -= bytes
       if (p) p.sent = true
-      if (link.send(text) !== false || !stream) continue
-      // The stream's queue is full, and it ends once that has left: the frame waits for the next connection.
+      if (link.send(text) !== false) continue
       if (p) p.sent = false
       outbox.unshift(next)
       queued += bytes
-      link = null
+      // An SSE link asks for it later. A stream whose queue is full ends once that has left: the frame waits for the
+      // next connection.
+      if (stream) link = null
+      return
     }
   }
 
   /** Fails a call. One that never left is taken out of the outbox: a later hello must not send it after all. */
-  const fail = (n: number, title: string, status: number): void => {
+  const fail = (n: number, why: Problem): void => {
     const p = pending.get(n)
     if (!p) return
     pending.delete(n)
@@ -198,7 +239,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       const [removed] = outbox.splice(at, 1)
       if (removed) queued -= removed[2]
     }
-    p.reject(new ChannelError({ type: 'about:blank', title, status }))
+    p.reject(new ChannelError(why))
   }
 
   const onFrame = (text: string): void => {
@@ -214,7 +255,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       setState('open')
       delay = options.reconnect === false ? 0 : (options.reconnect?.min ?? DEFAULTS.min)
       drain()
-    } else if (f.t === 'emit') for (const fn of listeners.get(f.e) ?? []) fn(f.d)
+    } else if (f.t === 'emit') tell(listeners.get(f.e) ?? [], f.d)
     else if (f.t === 'rpc' || (f.t === 'error' && f.id !== undefined)) {
       const p = pending.get(f.id as number)
       if (!p) return
@@ -222,13 +263,13 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       clearTimeout(p.timer)
       if (f.t === 'rpc') p.resolve(f.d)
       else p.reject(new ChannelError(f.problem))
-    } else if (f.t === 'error') for (const fn of errorFns) fn(f.problem)
+    } else if (f.t === 'error') tell(errorFns, f.problem)
   }
 
   const send = (frame: ClientFrame, call = 0): void => {
     if (absent) return
     if (state === 'closed') {
-      fail(call, 'Disconnected', 503)
+      fail(call, ended)
       return
     }
     const text = JSON.stringify(frame)
@@ -236,14 +277,9 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     if (stream) {
       bytes = stream.size(text)
       if (bytes > stream.maxMessageBytes || queued + bytes > stream.maxQueuedBytes) {
-        if (call) fail(call, 'WebTransport queue or message limit exceeded', 413)
-        else
-          for (const fn of errorFns)
-            fn({
-              type: 'about:blank',
-              title: 'WebTransport queue or message limit exceeded',
-              status: 413,
-            })
+        const full = problem('WebTransport queue or message limit exceeded', 413)
+        if (call) fail(call, full)
+        else tell(errorFns, full)
         return
       }
       queued += bytes
@@ -252,19 +288,26 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     drain()
   }
 
-  const lost = (): void => {
+  /** The connection is over. `refused`: the server does not let this visitor in, so asking on is of no use. */
+  const lost = (refused?: Problem): void => {
     if (state === 'closed') return
     clearInterval(ping)
     link = null
     id = null
-    const ending = closedByUser || options.reconnect === false
+    ended = refused ?? DISCONNECTED
+    const ending = closedByUser || refused || options.reconnect === false
     // A call that was sent may or may not have run: it fails, and retrying it is the caller's choice. One that
     // never left waits for the next connection, within its own timeout, unless there is none.
-    for (const [n, p] of pending) if (p.sent || ending) fail(n, 'Disconnected', 503)
+    for (const [n, p] of pending) if (p.sent || ending) fail(n, ended)
     if (ending || options.reconnect === false) {
       outbox.length = 0
       queued = 0
       setState('closed')
+      if (!refused || closedByUser) return
+      tell(errorFns, refused)
+      // By then the visitor may have signed in.
+      if (typeof document !== 'undefined')
+        document.addEventListener('fyrqo:navigate-end', again, { once: true })
       return
     }
     setState('connecting')
@@ -272,79 +315,135 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     delay = Math.min(delay * 2, options.reconnect?.max ?? DEFAULTS.max)
     setTimeout(open, wait)
   }
+  const again = (): void => {
+    if (closedByUser) return
+    setState('connecting')
+    open()
+  }
 
   const openWs = (): void => {
     const ws = new WebSocket(path.replace(/^http/, 'ws'))
+    const alone = options.transport === 'websocket'
     let opened = false
-    link = { send: (t) => ws.send(t), close: () => ws.close() }
-    ws.onopen = () => {
-      opened = wsWorked = true
-      transport = 'websocket'
-      ping = setInterval(
-        () => ws.readyState === 1 && ws.send('{"t":"ping"}'),
-        options.heartbeat ?? DEFAULTS.heartbeat,
-      )
-    }
-    ws.onmessage = (e) => onFrame(String(e.data))
-    ws.onclose = ({ code }) => {
-      if (!opened && !closedByUser && !wsWorked && options.transport !== 'websocket')
-        return openSse()
+    let over = false
+    let heard = true
+    /** Ends it once: a socket whose network died reports that minutes later. */
+    const end = (code?: number): void => {
+      if (over) return
+      over = true
+      clearTimeout(late)
+      ws.close()
+      // Why the handshake failed is known to nobody but the browser. SSE works where WebSockets don't, or is told.
+      if (!opened && !closedByUser && !alone) {
+        openSse()
+        return
+      }
       // Node and the Rust server end the connection at a message over `maxMessageBytes`, others say so in a frame.
-      if (code === 1009)
-        for (const fn of errorFns)
-          fn({ type: 'about:blank', title: 'Message too large', status: 413 })
+      if (code === 1009) tell(errorFns, problem('Message too large', 413))
       lost()
     }
+    // A proxy can take the handshake and never answer it. The browser waits for minutes.
+    const late = alone ? undefined : setTimeout(end, REALTIME_HANDSHAKE_TIMEOUT)
+    link = { send: (t) => ws.send(t), close: () => ws.close() }
+    ws.onopen = () => {
+      clearTimeout(late)
+      opened = true
+      transport = 'websocket'
+      ping = setInterval(() => {
+        if (!heard) return end()
+        heard = false
+        if (ws.readyState === 1) ws.send(PING)
+      }, options.heartbeat ?? DEFAULTS.heartbeat)
+    }
+    ws.onmessage = (e) => {
+      heard = true
+      onFrame(String(e.data))
+    }
+    ws.onclose = (e) => end(e.code)
   }
 
   /** SSE read with `fetch` (works where `EventSource` doesn't: Node, Bun, Tauri, workers). */
   const openSse = (): void => {
     const abort = new AbortController()
+    // Another origin gets the cookies too, as it does over a WebSocket. The server decides which origins it takes.
+    const request = { credentials: 'include', signal: abort.signal } as const
     transport = 'sse'
-    let sid: string | null = null
-    // The session's secret from `hello`: the server takes POSTs only with it.
-    let token = ''
-    /** POSTs the server has not answered. */
-    let waiting = 0
+    // The session, and its secret from `hello`: the server takes POSTs only with it.
+    let session = { id: '', token: '', heartbeat: 0 }
+    /** Frames for the next POST, and whether one is on its way. */
+    const lines: string[] = []
+    let size = 0
+    let busy = false
     let deadline: ReturnType<typeof setTimeout> | undefined
+    let silence: ReturnType<typeof setTimeout> | undefined
+    const cut = (refused?: Problem): void => {
+      if (abort.signal.aborted) return
+      abort.abort()
+      lost(refused)
+    }
+    /** The server says something in every heartbeat. When it has not for two of them, the network died. */
+    const alive = (): void => {
+      clearTimeout(silence)
+      if (session.heartbeat) silence = setTimeout(cut, session.heartbeat * 2)
+    }
     /** The server takes a message for a session that lives: its stream ends after the last answer. */
     const end = (): void => {
       clearTimeout(deadline)
-      if (waiting) deadline = setTimeout(() => abort.abort(), REALTIME_CLOSE_TIMEOUT)
+      if (busy || lines.length) deadline = setTimeout(() => abort.abort(), REALTIME_CLOSE_TIMEOUT)
       else abort.abort()
     }
-    const post = (text: string): void => {
-      waiting++
-      void fetch(`${path}${room ? '&' : '?'}sid=${encodeURIComponent(sid ?? '')}`, {
-        method: 'POST',
-        headers: { [CHANNEL_TOKEN_HEADER]: token },
-        body: text,
-        signal: abort.signal,
-      })
-        .then(
-          (response) => {
-            if (!response.ok) refused(response.status)
-          },
-          () => refused(503),
-        )
-        .then(() => {
-          waiting--
-          if (closedByUser) end()
-        })
-      function refused(status: number) {
-        if (abort.signal.aborted || closedByUser) return
-        abort.abort()
-        for (const fn of errorFns) fn({ type: 'about:blank', title: 'SSE message refused', status })
-        lost()
-      }
+    /**
+     * One POST at a time, or a short message overtakes a long one. What comes meanwhile waits in the outbox, and leaves
+     * with the next.
+     */
+    const post = async (): Promise<void> => {
+      busy = true
+      size = 0
+      let body = lines.shift() ?? ''
+      while (lines[0] && body.length + lines[0].length < REALTIME_MAX_MESSAGE_BYTES)
+        body += `\n${lines.shift()}`
+      const status = await fetch(
+        `${path}${room ? '&' : '?'}sid=${encodeURIComponent(session.id)}`,
+        {
+          ...request,
+          method: 'POST',
+          headers: { [CHANNEL_TOKEN_HEADER]: session.token },
+          body,
+        },
+      ).then(
+        (response) => (response.ok ? 0 : response.status),
+        () => 503,
+      )
+      busy = false
+      if (closedByUser) {
+        if (lines.length) void post()
+        end()
+      } else if (abort.signal.aborted) return
+      else if (status) {
+        tell(errorFns, problem('SSE message refused', status))
+        cut()
+      } else if (lines.length) void post()
+      else drain()
     }
-    link = { send: post, close: end }
+    const later = (): void => queueMicrotask(() => void post())
+    link = {
+      send(text) {
+        if (busy || size > REALTIME_MAX_MESSAGE_BYTES) return false
+        if (!lines.length) later()
+        size += text.length
+        lines.push(text)
+      },
+      close(rest) {
+        if (!busy && !lines.length && rest.length) later()
+        lines.push(...rest)
+        end()
+      },
+    }
     void (async () => {
+      let refused: Problem | undefined
       try {
-        const res = await fetch(path, {
-          headers: { accept: 'text/event-stream' },
-          signal: abort.signal,
-        })
+        const res = await fetch(path, { ...request, headers: { accept: 'text/event-stream' } })
+        if (refuses(res.status)) refused = await problemIn(res)
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
         const reader = res.body.getReader()
         const dec = new TextDecoder()
@@ -352,6 +451,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
         for (;;) {
           const { value, done } = await reader.read()
           if (done || abort.signal.aborted) break
+          alive()
           buf += dec.decode(value, { stream: true })
           for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
             const event = buf.slice(0, i)
@@ -362,15 +462,18 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
               .map((l) => l.slice(5).replace(/^ /, ''))
               .join('\n')
             if (!data) continue
-            if (data.startsWith('{"t":"hello"'))
-              ({ id: sid, token = '' } = JSON.parse(data) as { id: string; token?: string })
+            if (data.startsWith('{"t":"hello"')) {
+              session = { ...session, ...JSON.parse(data) }
+              alive()
+            }
             onFrame(data)
           }
         }
       } catch {
         // Closed or failed: reconnect below.
       }
-      if (!abort.signal.aborted) lost()
+      clearTimeout(silence)
+      cut(refused)
     })()
   }
 
@@ -392,7 +495,10 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     promise.then((l) => {
       if (ended || closedByUser) return l.close()
       link = {
-        send: l.send,
+        send: (text) => {
+          const taken: unknown = l.send(text)
+          return taken !== false || !stream
+        },
         close: () => {
           ended = true
           l.close()
@@ -431,11 +537,11 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       }
       const n = nextId++
       const timer = setTimeout(
-        () => fail(n, 'Request Timeout', 408),
+        () => fail(n, problem('Request Timeout', 408)),
         options.timeout ?? DEFAULTS.timeout,
       )
       pending.set(n, { resolve, reject, timer })
-      send({ t: 'rpc', id: n, m: method, d: input ?? null }, n)
+      send({ t: 'rpc', id: n, m: method, d: input }, n)
     })
 
   const listen = <F>(fns: Set<F>, fn: F): (() => void) => {
@@ -475,8 +581,9 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     close() {
       closedByUser = true
       opening?.abort()
-      link?.close()
-      // Calls still waiting fail now, and what never left stays unsent.
+      // Over SSE a message can wait for its turn. What waits for a connection stays unsent, and calls without an
+      // answer fail now.
+      link?.close(state === 'open' ? outbox.map(([text]) => text) : [])
       lost()
     },
   }
