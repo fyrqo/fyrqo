@@ -632,12 +632,14 @@ export function html(el: Element, value: Value): void {
     v ??= ''
     if (el.innerHTML === v) return
     if (left) {
-      // The server's HTML stays with what others made of it, if it has the same text. If it has no text, or a drawing,
-      // whose text is only a title: the same HTML, up to a second drawing. An element like it, which belongs to no page,
-      // tells: what is in an `svg` is not read as HTML.
+      // The server's HTML stays with what others made of it, if it has the same text and the same drawings, whose text is
+      // only a title. If it has neither: the same HTML. An element like it, which belongs to no page, tells: what is in
+      // an `svg` is not read as HTML.
       const own = parse('').content.ownerDocument.importNode(el)
       own.innerHTML = trustedHTML(String(v))
-      const shown = (e: Element) => e.outerHTML.split('<svg')[1] ?? (e.textContent || e.innerHTML)
+      const shown = (e: Element) =>
+        e.textContent + Array.from(e.querySelectorAll('svg,svg>*'), (x) => x.outerHTML).join() ||
+        e.innerHTML
       if (shown(el) === shown(own)) return
     }
     Reflect.set(el, 'innerHTML', v)

@@ -449,6 +449,7 @@ export function Reveal() {
     const views: [view: string, html: (d: string) => string][] = [
       ['<i innerHTML={props.html} />', svg],
       ['<svg viewBox="0 0 9 9" innerHTML={props.html} />', path],
+      ['<i innerHTML={props.html} />', (d) => `${svg('M0 0')} Theme ${svg(d)}`],
     ]
     for (const [view, html] of views) {
       const source = `export function Theme(props) { 'use island'; return ${view} }`
@@ -460,10 +461,24 @@ export function Reveal() {
         const { el, Comp } = await serve(source, 'Theme', { html: html('M1 1') })
         const before = nodes(el)
         hydrate(() => Comp({ html: html(d) }), el)
-        expect(el.querySelector('path')?.getAttribute('d')).toBe(d)
+        expect([...el.querySelectorAll('path')].at(-1)?.getAttribute('d')).toBe(d)
         expect(identical(nodes(el), before)).toBe(same)
       }
     }
+  })
+
+  test('a text beside a drawing is the one of the state, and what others changed around it stays', async () => {
+    const source = `export function Count(props) { 'use island'; return <div innerHTML={props.html} /> }`
+    const html = (n: number): string =>
+      `${n} items <svg><path d="M1 1"/></svg><details><summary>More</summary>Text</details>`
+    const { el, Comp } = await serve(source, 'Count', { html: html(2) })
+    hydrate(() => Comp({ html: html(3) }), el)
+    expect(el.textContent).toBe('3 items MoreText')
+    const { el: same, Comp: Same } = await serve(source, 'Count', { html: html(2) })
+    same.querySelector('details')?.setAttribute('open', '')
+    const before = nodes(same)
+    hydrate(() => Same({ html: html(2) }), same)
+    expect(identical(nodes(same), before)).toBe(true)
   })
 
   test('details the visitor opened, and a text written in place', async () => {
