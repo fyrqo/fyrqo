@@ -978,6 +978,46 @@
       }
     },
     {
+      "name": "domain: a translated path on a host without its port",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          }
+        ],
+        "domains": {
+          "one.test": "en",
+          "two.test": "es"
+        },
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "domain",
+        "pathTranslations": {
+          "es": {
+            "/pricing/[id]": "/precios/[id]",
+            "/help/[[section]]/page": "/ayuda/[[section]]/pagina",
+            "/guide/[...rest]": "/guia/[...rest]"
+          }
+        }
+      },
+      "request": {
+        "url": "https://two.test:3000/ayuda/abc/pagina"
+      },
+      "expect": {
+        "locale": "es",
+        "path": "/help/abc/page",
+        "matched": "url"
+      }
+    },
+    {
       "name": "domain: an unknown host detects",
       "options": {
         "source": "en",

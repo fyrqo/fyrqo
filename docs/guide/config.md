@@ -405,7 +405,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `api.webhooks` | `object of object` | — | The webhooks the app sends, by event name: the document's `webhooks`, each with its payload's schema. Sign deliveries with `sign()` from `fyrqo/server`. |
 | `api.openapi` | `object` | — | The OpenAPI 3.2 document. Use `openapi()` from `fyrqo/plugins`. This key works until 1.0. |
 | `api.openapi.enabled` | `boolean (or per stage)` | `false` | Generate the document. |
-| `api.openapi.serve` | `boolean (or per stage)` | `true` | Serve it over HTTP (else only written at build time). |
+| `api.openapi.serve` | `boolean (or per stage)` | `true` | Serve it over HTTP (else only written at build time). No guard and no `before` hook runs for it: if it needs auth, check its path in `handle`. |
 | `api.openapi.path` | `string` | `"/openapi.json"` | Where it is served. |
 | `api.openapi.output` | `string` | — | Also write it to this file at build time. |
 | `api.openapi.info` | `object` | — | `info` (title, version, description, contact, license). Default: package.json. |
@@ -414,7 +414,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `api.openapi.include` | `string[]` | — | Path globs or tags to include. |
 | `api.openapi.exclude` | `string[]` | — | Path globs or tags to leave out. |
 | `api.docs` | `object` | — | The API reference page. Use `apiDocs()` from `fyrqo/plugins`. This key works until 1.0. |
-| `api.docs.enabled` | `boolean (or per stage)` | `false` | Serve the page. |
+| `api.docs.enabled` | `boolean (or per stage)` | `false` | Serve the page. No guard and no `before` hook runs for it: if it needs auth, check its path in `handle`. |
 | `api.docs.path` | `string` | `"/docs/api"` | Where it is served. |
 | `api.docs.title` | `string` | — | Page title. Default: `info.title`. |
 | `api.docs.logo` | `string` | — | Logo URL. |

@@ -261,6 +261,11 @@ fn hostname(host: &str) -> &str {
     host.rsplit_once(':').map_or(host, |(h, _)| h)
 }
 
+/// The locale of a host under domain routing: the entry with its port, else the one without.
+fn domain_locale<'a>(o: &'a I18nOptions, host: &str) -> Option<&'a String> {
+    o.domains.get(host).or_else(|| o.domains.get(hostname(host)))
+}
+
 /// The request's locale and the path its routes are matched against.
 pub fn resolve(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>) -> Resolution {
     resolve_with_country(o, url, req, None)
@@ -336,7 +341,7 @@ pub fn resolve_with_country(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>, 
             named = Some(o.source.clone());
         }
     } else if o.routing == I18nRouting::Domain {
-        named = o.domains.get(url.host.as_str()).or_else(|| o.domains.get(hostname(&url.host))).cloned();
+        named = domain_locale(o, &url.host).cloned();
     } else if o.routing == I18nRouting::Query {
         named = url.query(&o.query_param).filter(|q| has_code(o, q));
     }
@@ -1112,7 +1117,7 @@ pub fn locale_route(page: Option<&Page>, href: &Value) -> Value {
                 url.pathname = code.map_or_else(|| path.clone(), |c| spelling(o, &path, c, true).into_owned());
             }
             I18nRouting::Domain => {
-                let code = o.domains.get(&url.host).unwrap_or(&p.locale);
+                let code = domain_locale(o, &url.host).unwrap_or(&p.locale);
                 url.pathname = spelling(o, &url.pathname, code, true).into_owned();
             }
             I18nRouting::Query => {

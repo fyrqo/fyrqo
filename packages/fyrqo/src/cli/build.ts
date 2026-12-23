@@ -95,6 +95,7 @@ import {
   writeIslandChunks,
 } from './i18n/index.ts'
 import { writeLocaleManifest } from './i18n/manifest.ts'
+import { pathCheckWarning } from './i18n/path-checks.ts'
 import { translatedPatterns } from './i18n/paths.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
@@ -719,6 +720,8 @@ export async function build(
   let catalogs: Record<string, (Entry | null)[]> = {}
   if (i18n) {
     for (const warning of localeWarnings(i18n)) console.warn(`  [fyrqo] i18n: ${warning}`)
+    const pathCheck = pathCheckWarning(config, i18n)
+    if (pathCheck) console.warn(`  [fyrqo] i18n: ${pathCheck}`)
     extraction = await extractProject(config, i18n, undefined, translated)
     const synced = syncCatalogs(i18n, extraction.messages)
     const compiled = compileCatalogs(

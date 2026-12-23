@@ -117,6 +117,51 @@ fn a_channel_connection_runs_the_global_hooks_then_the_channels_and_they_may_ref
     assert_eq!(*seen.lock().unwrap(), ["global /_fyrqo/ch/chat GET", "global /_fyrqo/ch/chat GET", "channel ada"]);
 }
 
+/// A header and a cookie a `before` hook sets go out with the answer it gives itself, as they do with the handler's: a
+/// 401 needs its `WWW-Authenticate`.
+#[test]
+fn what_a_before_hook_set_goes_out_with_its_own_answer() {
+    let mut endpoint = Route::new("/endpoint");
+    let mut module = fyrqo::EndpointModule::default();
+    module.handlers.insert("GET".to_string(), handler_fn(|_| async { Ok(fyrqo::response::text("Hello", 200)) }));
+    endpoint.endpoint = Some(module);
+    let mut page = Route::new("/page");
+    page.page = Some(fyrqo::PageModule::new(Arc::new(|_r, _props| Box::pin(async { Ok(Value::html("Hello")) }))));
+    let app = App::builder()
+        .route(endpoint)
+        .route(page)
+        .before(before_fn(|ctx: Arc<fyrqo::Ctx>| {
+            ctx.set_header("www-authenticate", "Bearer");
+            ctx.set_header("x-from", "the hook");
+            ctx.set_cookie("seen", "1", &Value::Undefined);
+            let signed_in = ctx.header("authorization").is_some();
+            async move {
+                if signed_in {
+                    return Ok(Before::Next(Value::Undefined));
+                }
+                let mut answer = fyrqo::response::text("Sign in", 401);
+                answer.headers_mut().insert("x-from", fyrqo::http::HeaderValue::from_static("the answer"));
+                Ok(Before::Answer(answer))
+            }
+        }))
+        .build()
+        .unwrap();
+    for path in ["/endpoint", "/page"] {
+        // The hook's answer, then the route's. What an answer sets itself wins.
+        for (token, status, from) in [(&[][..], 401, "the answer"), (&[("authorization", "t")], 200, "the hook")] {
+            let answer = fetch(&app, req(path, token));
+            let all = |name: &str| {
+                answer.headers().get_all(name).iter().map(|v| v.to_str().unwrap().to_string()).collect::<Vec<_>>()
+            };
+            assert_eq!(answer.status(), status, "{path}");
+            assert_eq!(all("www-authenticate"), ["Bearer"], "{path} {status}");
+            assert_eq!(all("x-from"), [from], "{path} {status}");
+            assert_eq!(all("set-cookie").len(), 1, "{path} {status}");
+            assert!(all("set-cookie")[0].starts_with("seen=1;"), "{path} {status}");
+        }
+    }
+}
+
 /// A crate's hooks: the Rust runtime calls them as they are; the TS runtime through the JSON wrapper.
 #[fyrqo::before]
 pub async fn tenant(ctx: Arc<fyrqo::Ctx>) -> fyrqo::Result<Before> {

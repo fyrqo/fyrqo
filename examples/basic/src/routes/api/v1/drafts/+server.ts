@@ -16,7 +16,10 @@ export function GET() {
   return json({ drafts })
 }
 
-/** POST /api/v1/drafts: a bearer token, and a body of at most 32 bytes. */
+/**
+ * POST /api/v1/drafts: a bearer token, and a body of at most 32 bytes. Fyrqo checks that a token is there. An app
+ * verifies it too, in a `before` hook of the folder's `+layout.ts`.
+ */
 export const POST = route(
   {
     security: ['bearer'],

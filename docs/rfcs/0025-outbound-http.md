@@ -28,8 +28,9 @@ message recommended `ctx.fetch`, which doesn't exist. The message is fixed (it n
 The global `fetch`, awaited, with a literal options object. No new name on `ctx`.
 
 ```ts
-export async function loader(ctx: RequestContext) {
-  const res = await fetch(`${ctx.platform.env.CMS_URL}/posts/${ctx.params.slug}`, {
+export async function loader(ctx: RequestContext<'/blog/[slug]'>) {
+  const slug = encodeURIComponent(ctx.params.slug)
+  const res = await fetch(`${ctx.platform.env.CMS_URL}/posts/${slug}`, {
     method: 'GET',
     headers: { authorization: `Bearer ${ctx.platform.env.CMS_TOKEN}` },
     signal: ctx.request.signal,

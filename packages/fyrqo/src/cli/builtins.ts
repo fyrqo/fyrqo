@@ -6,12 +6,20 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertValid } from '#config'
-import { CSP_NONCE_SOURCE, ETAG } from '#config/defaults'
+import {
+  API_DOCS_ENABLED,
+  API_DOCS_PATH,
+  CSP_NONCE_SOURCE,
+  ETAG,
+  OPENAPI_ENABLED,
+  OPENAPI_PATH,
+  OPENAPI_SERVE,
+} from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { Plugin } from '#server'
 import { BUILTIN_PLUGINS, type BuiltinPluginName, isBuiltinName } from '#server'
 import type { CachePluginOptions } from '#server/builtin-plugins'
-import type { FyrqoConfig, ResolvedConfig } from './config.ts'
+import type { ApiConfig, FyrqoConfig, ResolvedApi, ResolvedConfig } from './config.ts'
 import type { BuiltinFeatures } from './crate-version.ts'
 import { CONFIG_FILE } from './out-dir.ts'
 import { cors as corsSpec } from './schema-app.ts'
@@ -299,6 +307,31 @@ function apply(config: FyrqoConfig, b: AnyBuiltin): void {
     case 'securityHeaders':
       config.security = b.options
   }
+}
+
+/** `referencePages` of each app, by its resolved `api`: that type is public, and this is for the build alone. */
+const pagesOf = new WeakMap<ResolvedApi, string[]>()
+
+/**
+ * Where `openapi()` and `apiDocs()` serve, in any stage: the document, the reference page and, below it, those of its
+ * `clients` and of the other services. They are not routes: no guard and no `before` hook runs for them.
+ */
+export const referencePages = (api: ResolvedApi): string[] => pagesOf.get(api) ?? []
+
+/** Notes them, from the options and the names of the services. */
+export function noteReferencePages(
+  api: ResolvedApi,
+  { openapi, docs }: ApiConfig,
+  services: string[],
+): void {
+  // An option with a value per stage counts as on: the same hooks run in every stage.
+  const document = (openapi?.enabled ?? OPENAPI_ENABLED) && (openapi?.serve ?? OPENAPI_SERVE)
+  const page = (docs?.path ?? API_DOCS_PATH).replace(/\/+$/, '')
+  const others = [...(docs?.clients ?? []), ...services].map((name) => `${page}/${name}`)
+  pagesOf.set(api, [
+    ...(document ? [openapi?.path ?? OPENAPI_PATH] : []),
+    ...((docs?.enabled ?? API_DOCS_ENABLED) ? [page || '/', ...others] : []),
+  ])
 }
 
 /** Which built-ins the server needs the code of (and the Rust binary the feature of). */

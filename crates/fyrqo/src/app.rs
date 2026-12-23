@@ -2142,7 +2142,7 @@ impl Inner {
             ctx.timed(Phase::Guard, self.run_guards(route, &guards, ctx)).await?;
         }
         if let Some(r) = self.run_before(route, before, ctx).await? {
-            return Ok(answer(r));
+            return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
         }
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };

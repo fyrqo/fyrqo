@@ -8,7 +8,10 @@ export function GET(ctx: RequestContext) {
   return json({ user: ctx.session.get('user') ?? null, isNew: ctx.session.isNew })
 }
 
-/** Sign in: a new session id first (no session fixation), then who it is. */
+/**
+ * Sign in: a new session id first (no session fixation), then who it is. A demo, so it believes the name and the role
+ * it is sent. An app checks a password or a passkey here first, and reads the role from its own data.
+ */
 export async function POST(ctx: RequestContext) {
   let body: { name?: unknown; role?: unknown }
   try {

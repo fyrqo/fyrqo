@@ -107,6 +107,7 @@ After you change data, from an action or an endpoint:
 ```ts title="src/routes/admin/publish/+server.ts"
 import { json, revalidatePath, revalidateTag } from 'fyrqo/server'
 
+// The guard in src/routes/admin/+layout.tsx decides who may call it.
 export async function POST() {
   await db.stories.publish()
   await revalidatePath('/news') // also drops /news?page=2, other query strings and /es/news

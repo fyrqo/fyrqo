@@ -287,7 +287,7 @@ export const after = [securityHeaders, background(audit)]
 export const before = [requireRole('admin')]
 
 // src/routes/orders/+server.ts: one route, or one method
-export const before = [rateLimit({ limit: 10, window: '1m' })]
+export const before = [signedIn, rateLimit({ limit: 10, window: '1m' })]
 export const POST = route(
   { body: Order, before: [checkStock], after: [background(sendConfirmation)] },
   async (ctx, { body }) => json(await createOrder(ctx.locals.user, body), { status: 201 }),

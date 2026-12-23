@@ -56,6 +56,7 @@ export async function action(ctx: RequestContext) {
   const user = await signIn(await ctx.request.formData())
   await ctx.session.regenerate() // a new session id after sign-in: no session fixation
   ctx.session.set('userId', user.id)
+  ctx.session.set('role', user.role)
   return redirect('/account')
 }
 
@@ -108,6 +109,7 @@ no `Domain`, so a subdomain can't set or read it. `fyrqo dev` drops the prefix. 
 declare module 'fyrqo/router' {
   interface SessionData {
     userId: string
+    role: 'admin' | 'member'
     cart: string[]
   }
 }
@@ -218,6 +220,9 @@ export function guard(ctx: RequestContext) {
 }
 ```
 
+`role` is what the [sign-in](#sessions) stored. An open session keeps it, even after you change the user's role. To take
+a role away at once, read the user from your data on each request, as in [Middleware](/docs/middleware).
+
 **When guards run.**
 - After routing and before any loader, action or endpoint handler.
 - Layout guards run first, outermost first, then the page's or endpoint's own.
@@ -246,7 +251,7 @@ loader sees the type:
 // src/app.d.ts
 declare module 'fyrqo/router' {
   interface Locals {
-    user?: { id: string; name: string }
+    user?: { id: string; name: string; role: 'admin' | 'member' }
   }
 }
 ```
@@ -413,7 +418,9 @@ it, what, when, from where, in which request.
 
 ```ts
 // src/routes/api/orders/[id]/refund/+server.ts
-export async function POST(ctx: RequestContext) {
+export const guard = (ctx: RequestContext) => ctx.session.get('role') === 'admin'
+
+export async function POST(ctx: RequestContext<'/api/orders/[id]/refund'>) {
   await refund(ctx.params.id)
   ctx.audit('order.refunded', { order: ctx.params.id })
   return json({ ok: true })

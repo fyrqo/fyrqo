@@ -439,6 +439,24 @@ The page is Fyrqo's own, rendered on the server from the document at build time,
 - **Light and dark**: it follows the system, with a toggle (kept in `localStorage`).
 - **Small**: about 3.9 kB of script (gzip) for search, the switchers and Try it. Without JavaScript, everything else still reads.
 
+**Who may read it.** Everybody, unless your app refuses. The document and the reference page are not routes: they have no layout, and no `guard` and no `before` hook runs for them. Compare `ctx.url.pathname` in [`handle`](/docs/middleware). Here that is enough, since each has one address, with no locale prefix and no translation:
+
+```ts title="src/hooks.ts"
+import { error, type Handle } from 'fyrqo/server'
+
+/** The document, the page, and those of `clients` and other services below it. */
+const isReference = (path: string): boolean =>
+  path === '/openapi.json' || path === '/docs/api' || path.startsWith('/docs/api/')
+
+export const handle: Handle = async ({ ctx, resolve }) => {
+  if (isReference(ctx.url.pathname) && ctx.session.get('role') !== 'admin')
+    throw error(403, 'Admins only')
+  return resolve(ctx)
+}
+```
+
+Use your own addresses if you set `path`. `ctx.session` comes from [`sessions()`](/docs/sessions#sessions).
+
 ### Groups
 
 Without anything said, the route folders are the groups, below the folders every path shares (`/api`) and without the version (`/v1`). `api.docs.groups: 'tags'` groups by tag instead; tags nest with OpenAPI 3.2's `parent`.
@@ -781,19 +799,46 @@ export const OPTIONS = route({ security: [] }, async () => new Response(null, { 
   - `mutualTLS`: the TLS layer's, which the app never sees, so it passes.
 
   The refusal is an audit event, `security.missing`.
-- **Verifying the credential is your app's:** Fyrqo has no token format, user store or identity provider. Check it in a [guard](/docs/sessions#guards) or a `before` hook (under `'enforce'`, they run only once a credential is present):
+- **Verifying the credential is your app's:** Fyrqo has no token format, user store or identity provider, and `'enforce'` accepts any text in the header. Check the credential in a [`before` hook](/docs/middleware#before-and-after-hooks) in the layout of the API's folder. It then covers every endpoint below it, new ones too, whatever `securityCheck` says. A hook does not see an operation's `security`, and a missing token does not make a route public. So name what differs from your `defaultSecurity`, and refuse everything else:
 
-  ```ts title="src/hooks.ts"
-  export const before = [
-    async (ctx: HookRequestContext) => {
-      const token = ctx.request.headers.get('authorization')?.slice('Bearer '.length)
-      if (!token) return // a public route: no credential, nothing to verify
-      const user = await verifyToken(token) // your JWT library, your session store...
-      if (!user) return problem(401, { detail: 'The token is not valid.' })
-      return { locals: { user } }
-    },
-  ]
+  ```ts title="src/routes/api/+layout.ts"
+  import { problem } from 'fyrqo/openapi'
+  import type { HookRequestContext } from 'fyrqo/server'
+  import { type User, userOfKey, userOfToken } from '../../lib/auth.ts' // your code
+
+  /** What a route accepts, as its `security` says. A route that is not listed needs a token. */
+  const accepts: Record<string, string[]> = {
+    'GET /api/me': ['bearer', 'apiKey'],
+    'OPTIONS /api/me': [], // public
+  }
+
+  /** How the 401 names each scheme: a client learns from it what to send. */
+  const challenges: Record<string, string> = {
+    bearer: 'Bearer',
+    apiKey: 'ApiKey name="X-Api-Key", in="header"',
+  }
+
+  async function signedIn(ctx: HookRequestContext) {
+    const method = ctx.request.method === 'HEAD' ? 'GET' : ctx.request.method
+    const schemes = accepts[`${method} ${ctx.route.id}`] ?? ['bearer']
+    if (schemes.length === 0) return
+
+    let user: User | undefined
+    const [type = '', token] = (ctx.request.headers.get('authorization') ?? '').split(' ')
+    if (token && type.toLowerCase() === 'bearer' && schemes.includes('bearer'))
+      user = await userOfToken(token)
+    const key = ctx.request.headers.get('x-api-key')
+    if (!user && key && schemes.includes('apiKey')) user = await userOfKey(key)
+    if (user) return { locals: { user } }
+
+    ctx.setHeader('www-authenticate', schemes.map((name) => challenges[name]).join(', '))
+    return problem(401, { detail: 'Send a valid token or API key.' })
+  }
+
+  export const before = [signedIn]
   ```
+
+  `userOfToken` and `userOfKey` give the user, or `undefined`. [API keys and bearer tokens](/docs/sessions#api-keys-and-bearer-tokens) has an example of each: the token's signature is verified, and the key is looked up by its SHA-256 digest. Check what the user may do in the handler or in a `before` hook that runs after this one. A `guard` runs earlier and does not see this `user`.
 - **Types:** `fyrqo sync` writes `.fyrqo/types/security.d.ts`, so `security` takes only the names `api.security` declares. A name it doesn't declare also stops the build, since no request could pass it.
 
 ### Credentials in the typed client
@@ -830,6 +875,7 @@ To send a token with every call instead, `onRequest` sets it (see [hooks](#timeo
   - Every endpoint answer gets `Vary: Api-Version`, so caches keep the versions apart, and an endpoint picked by the header is never served from the [response cache](/docs/caching), which keys on the URL.
   - A browser on another origin sends the header after a CORS preflight: when `cors()`'s `headers` lists the allowed headers, add it there. The preflight itself has no version header, so it gets the CORS of the version a request without one would get (`default`).
   - The endpoint picked by the header has its own [route rules](/docs/routing#route-rules) (its layouts', its own, its method's), over the config's `rules` for the URL requested.
+  - Such an endpoint answers at two addresses, `/v2/users` and `/users`. Protect it with a [guard in its folder](/docs/middleware#protect-a-section), which holds for both.
 
 ## Deprecation and sunset
 

@@ -3,12 +3,15 @@ import { json, type RequestContext } from 'fyrqo/server'
 
 /**
  * Runs after the guards: what it returns in `locals` the handler reads. A hook can answer itself, too: then neither
- * the handler nor the hooks after it run, and the `after` hooks still do. (The global hooks are in examples/rust-app,
- * so this example's benchmark measures the framework, not hooks.)
+ * the handler nor the hooks after it run, and the `after` hooks still do. The headers it set go out with its answer.
+ * (The global hooks are in examples/rust-app, so this example's benchmark measures the framework, not hooks.)
  */
 async function tagRoute(ctx: RequestContext) {
   const name = ctx.url.searchParams.get('name')
-  if (name === 'nobody') return json({ refused: name }, { status: 403 })
+  if (name === 'nobody') {
+    ctx.setHeader('www-authenticate', 'Bearer')
+    return json({ refused: name }, { status: 401 })
+  }
   return { locals: { route: name ?? 'anyone' } }
 }
 
