@@ -404,14 +404,17 @@ function intact(a?: Node, b?: Node, was?: Node): boolean {
   )
 }
 
+/** Whether it is the page that is open, answered again. */
+let again: boolean | undefined
+
 /**
- * Whether the custom element `a` can stay and take what the server changed: it is in a layout, it hears about its own
- * attributes, it is not another field, and it left the rest as it came.
+ * Whether the custom element `a` can stay and take what the server changed: it is in a layout or its page is still open
+ * (a field gets its error), it hears about its own attributes, it is not another field, and it left the rest as it came.
  */
 function follows(a: Element, b: Element, was: Element): boolean {
   const heard = String(says(a, 'observedAttributes')).split(',')
   return (
-    b.ownerDocument.querySelector('fyrqo-outlet')?.contains(b) === false &&
+    (again || b.ownerDocument.querySelector('fyrqo-outlet')?.contains(b) === false) &&
     // (A field with another name or value is another one, and keeps what was typed where the morph cannot reach it.)
     !(custom(a) && field(was) !== field(b)) &&
     [...was.attributes, ...b.attributes].every(
@@ -578,10 +581,19 @@ function merge(
   }
 }
 
-/** Morphs `current` (an element in the page) into `next` (from a fetched document). */
-export function morph(current: Element, next: Element, restore = scrolls(current)): void {
+/**
+ * Morphs `current` (an element in the page) into `next` (from a fetched document). `same`: it is the page that is open,
+ * answered again.
+ */
+export function morph(
+  current: Element,
+  next: Element,
+  restore = scrolls(current),
+  same?: boolean,
+): void {
   changed = new WeakSet()
   tied = []
+  again = same
   // What other scripts set on `<body>` stays too: the server's word is compared with what it said before.
   const was = current === document.body ? page().$$tag : undefined
   syncAttributes(current, next, was && 'class', was)

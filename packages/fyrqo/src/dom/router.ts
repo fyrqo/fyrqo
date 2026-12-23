@@ -465,24 +465,27 @@ function prefetch(url: URL): void {
 
 /* ---------------------------------------------------------------- render */
 
+/** The elements of the page in their order, each before those in its shadow root. */
+const deep = (root: ParentNode): (Noted & HTMLElement)[] =>
+  [...root.querySelectorAll<HTMLElement>('*')].flatMap((el) =>
+    el.shadowRoot ? [el, ...deep(el.shadowRoot)] : el,
+  )
+
 /**
  * Closes what the visitor opened over the page in the shadow roots of its elements, which may stay. What is open because
  * the server says so (`open` on the element) is part of the page, and a manual popover (messages) closes by itself.
  */
-function closeInside(root: ParentNode): void {
-  for (const { shadowRoot: inside, $$html } of root.querySelectorAll<Noted>('*')) {
-    if (!inside) continue
-    if (!/^<[^>]* open\b/.test($$html ?? ''))
-      for (const over of inside.querySelectorAll<HTMLDialogElement>(
+function closeInside(): void {
+  for (const { shadowRoot, $$html } of deep(document))
+    if (shadowRoot && !/^<[^>]* open\b/.test($$html ?? ''))
+      for (const over of shadowRoot.querySelectorAll<HTMLDialogElement>(
         'dialog:modal,:popover-open:not([popover=manual])',
       ))
         over.matches(':modal') ? over.close() : over.hidePopover()
-    closeInside(inside)
-  }
 }
 
-/** Puts `next` in. `same`: it is the page that is open, loaded again. */
-function swap(next: Document, same: boolean): void {
+/** Puts `next` in. `same`: it is the page that is open, answered again. `left`: what it had open is done with. */
+function swap(next: Document, same: boolean, left: boolean): void {
   // Read while the page is as it was drawn: with the next page's sheets in, all of it would be styled again for that.
   const restore = scrolls(document.body)
   // Overlays belong to the page being left. A dialog the server sent open is not one: it is part of the page,
@@ -490,7 +493,7 @@ function swap(next: Document, same: boolean): void {
   for (const el of document.querySelectorAll<HTMLElement>(':popover-open')) el.hidePopover()
   for (const el of document.querySelectorAll<HTMLDialogElement>('dialog[open]'))
     if (!served.get(el)) el.close()
-  if (!same) closeInside(document)
+  if (left) closeInside()
   if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) settleSheets()
   mergeHead(next)
   // The language and its direction (`fyrqo/i18n`): a page in another locale brings both.
@@ -505,7 +508,7 @@ function swap(next: Document, same: boolean): void {
   // without it. What both have (an island with the same inputs) lives on; what goes is disposed, once.
   restoreContent()
   files.clear()
-  morph(document.body, next.body, restore)
+  morph(document.body, next.body, restore, same)
   // New server state for stores created on this page (live stores keep their values).
   const reg = (globalThis as Record<symbol, { serverState?: unknown }>)[STORES_KEY]
   if (reg) reg.serverState = undefined
@@ -806,7 +809,9 @@ async function go(href: string, options: GoOptions): Promise<void> {
     current = pageUrl()
     const run = (): void => {
       if (signal.aborted) return
-      swap(next, same)
+      // What is open over the page is done with, unless the app loads its page again or a form was refused on it.
+      const stays = same && (options.form || options.type === 'code') && !loaded.res.redirected
+      swap(next, same, !stays)
       swapHooks()?.apply(next)
     }
     const doc = document as Document & { startViewTransition?: (fn: () => void) => ViewTransition }
@@ -829,9 +834,16 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const place = scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)
     if (inPlace) {
       // The reading position and the focus (the field, the button) stay, unless the answer marks where to
-      // look: the first field it calls invalid, or else an `autofocus` it did not have before.
+      // look: the first field it calls invalid, or else an `autofocus` it did not have before. The field of a
+      // component library has the mark in its shadow root, once it is drawn: a moment later.
+      await new Promise((drawn) => setTimeout(drawn))
+      if (signal.aborted) return
       const auto = find('[autofocus]')
-      placeFocus(find('[aria-invalid="true"]') ?? (auto === had ? null : auto), false)
+      placeFocus(
+        deep(document).find((el) => el.matches('[aria-invalid="true"]')) ??
+          (auto === had ? null : auto),
+        false,
+      )
     } else if (!options.keepScroll) {
       // Tab goes on from there: from what had the focus when the page was left, or from the place the link names. The
       // start of the page would take a visitor who reads further down back to its top.
