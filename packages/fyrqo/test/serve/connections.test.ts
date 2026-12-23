@@ -4,12 +4,13 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { connect as connectHttp2 } from 'node:http2'
+import { connect as connectHttp2, constants } from 'node:http2'
 import { connect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { connect as connectTls } from 'node:tls'
+import { connect as connectChannel } from '../../src/realtime/client.ts'
 import { CHANNEL_TOKEN_HEADER } from '../../src/realtime/protocol.ts'
 import { serveBun } from '../../src/serve/hosts/bun.ts'
 import { serveNode } from '../../src/serve/hosts/node.ts'
@@ -271,6 +272,34 @@ for (const [name, start] of HOSTS)
       expect(ws.closed()).toBe('cleanly')
     })
 
+    test('a message may be as large as its channel allows; the sender hears of a larger one', async () => {
+      const box = connectChannel<never>('box', {
+        baseUrl: `http://127.0.0.1:${host.port}`,
+        transport: 'websocket',
+      })
+      const errors: number[] = []
+      box.onError(({ status }) => errors.push(status))
+      try {
+        const large = 'x'.repeat(90_000)
+        expect(await box.call('echo', large)).toBe(large)
+        box.call('echo', 'x'.repeat(110_000)).catch(() => {})
+        await until(() => errors.length > 0)
+        expect(errors).toEqual([413])
+        expect(await box.call('echo', 'still here')).toBe('still here')
+      } finally {
+        box.close()
+      }
+    })
+
+    test('an offer of another protocol is left aside: the request and the next ones are answered', async () => {
+      const { got } = await talk(dial(host.port), OFFERS, 'done 1234')
+      expect(statuses(got)).toEqual(OFFERS.map(() => '200'))
+      // HTTP/1.0 knows no upgrades, and no more than one request on a connection.
+      const old = await talk(dial(host.port), [OFFERS[0].replace('HTTP/1.1', 'HTTP/1.0')])
+      expect(old.got).toEndWith('second')
+      expect(old.closedAfter).toBeLessThan(5)
+    })
+
     const emit = (e: string, d: unknown = null) => JSON.stringify({ t: 'emit', e, d })
     const rpc = (id: number, m: string, d: unknown = null) => JSON.stringify({ t: 'rpc', id, m, d })
     const part = 'x'.repeat(60_000)
@@ -460,6 +489,28 @@ for (const [name, start] of HOSTS)
             })
             expect(line).toContain(why)
           }
+          // One that asked without a body, and closes its request or the whole connection.
+          for (const all of [false, true]) {
+            const id = crypto.randomUUID()
+            const leaving = open()
+            const asked = leaving.request({ ':path': `/work?ms=60000&id=${id}` })
+            asked.on('error', () => {})
+            await Bun.sleep(200)
+            if (all) leaving.destroy()
+            else asked.close(constants.NGHTTP2_CANCEL)
+            const left = async () => (await text(session.request({ ':path': '/log' }))).includes(id)
+            expect(await until(left)).toBe(true)
+            leaving.destroy()
+          }
+          // gRPC looks for the status of a failed call in headers that end the answer.
+          const empty = session.request({ ':path': '/unread?status=401', ':method': 'POST' })
+          const ends = new Promise<boolean>((resolve) => {
+            empty.on('response', (_, flags) => {
+              resolve((flags & constants.NGHTTP2_FLAG_END_STREAM) !== 0)
+            })
+          })
+          empty.end('half')
+          expect(await ends).toBe(true)
         } finally {
           session.close()
           secure.stop()
@@ -493,6 +544,15 @@ for (const [name, start] of HOSTS)
       }, 20_000)
   })
 
+const OFFER =
+  'Connection: Upgrade, HTTP2-Settings\r\nUpgrade: h2c\r\nHTTP2-Settings: AAMAAABkAAQAAP__\r\n'
+/** Requests that offer to go on in another protocol, with a body and without, and one that does not. */
+const OFFERS = [
+  `GET /second HTTP/1.1\r\nHost: a\r\n${OFFER}\r\n`,
+  `POST /read HTTP/1.1\r\nHost: a\r\n${OFFER}Content-Length: 5\r\n\r\n12345`,
+  `POST /read HTTP/1.1\r\nHost: a\r\n${OFFER}Transfer-Encoding: chunked\r\n\r\n5\r\n12345\r\n0\r\n\r\n`,
+  'POST /work?read=text HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\n1234',
+] as const
 /** Uploads to the port it is given on one HTTP/2 connection of Node's, and prints each answer once its stream ends. */
 const NODE_CLIENT = `
 const session = require('node:http2').connect('https://localhost:' + process.argv[1])
@@ -514,6 +574,8 @@ void (async () => {
 /** A connection to `port`, over TLS or not. */
 const dial = (port: number, tls = false): Socket =>
   tls ? connectTls({ port, host: 'localhost', ca: readFileSync(cert) }) : connect(port, '127.0.0.1')
+
+const statuses = (got: string) => [...got.matchAll(/HTTP\/1\.1 (\d+)/g)].map(([, status]) => status)
 
 /**
  * Sends `requests` on one connection, each after the answer to the one before. Waits for `last` in the answers, or for
@@ -651,6 +713,11 @@ describe.concurrent('the time limits of a connection', () => {
       test(`${name}, HTTPS: a client that falls silent ${when} is let go`, async () => {
         expect((await talk(dial(port(), true), requests)).closedAfter).toBeLessThan(soon)
       }, 30_000)
+
+    test(`${name}, HTTPS: an offer of another protocol is left aside`, async () => {
+      const { got } = await talk(dial(port(), true), OFFERS, 'done 1234')
+      expect(statuses(got)).toEqual(OFFERS.map(() => '200'))
+    }, 30_000)
 
     // Bun has the request's own methods time the body over TLS, so each is tried.
     const ways = name === 'bun' ? Object.keys(WAYS) : ['text']

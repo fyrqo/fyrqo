@@ -139,6 +139,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   PORTABLE_STRING_LIMIT: fixed('Bound memory for a single string expansion in portable code.'),
   WEBSOCKET_FRAGMENTS: fixed('WebSocket message fragment safety limit'),
+  WEBSOCKET_IDLE_TIMEOUT: fixed(
+    'How long a connection is kept whose client is out of reach. One that is there answers a ping, whatever the app does.',
+  ),
   REALTIME_MESSAGE_COST: fixed(
     'About what a waiting message costs in memory, however short it is.',
   ),

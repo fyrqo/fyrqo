@@ -424,7 +424,10 @@ export interface UpgradedSocket {
 }
 
 /** Host hook: `platform.upgradeWebSocket(request)` (Bun, Deno, Node through @fyrqo/serve). */
-export type UpgradeWebSocket = (request: Request) => { socket: UpgradedSocket; response: Response }
+export type UpgradeWebSocket = (
+  request: Request,
+  options?: { maxMessageBytes?: number },
+) => { socket: UpgradedSocket; response: Response }
 
 export interface ChannelRequest {
   name: string
@@ -490,7 +493,7 @@ async function upgradeChannel(
     }
     let socket: UpgradedSocket
     let response: Response
-    if (r.upgrade) ({ socket, response } = r.upgrade(r.request))
+    if (r.upgrade) ({ socket, response } = r.upgrade(r.request, { maxMessageBytes: max }))
     else {
       const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
       const server = p[1] as UpgradedSocket & { accept(): void }

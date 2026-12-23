@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { Socket } from 'node:net'
-import { WEBSOCKET_FRAGMENTS } from '#config/defaults'
+import { WEBSOCKET_FRAGMENTS, WEBSOCKET_IDLE_TIMEOUT } from '#config/defaults'
 import { endSocket } from './end-socket.ts'
 
 export interface ServerSocket {
@@ -17,7 +17,18 @@ export interface ServerSocket {
   addEventListener(type: 'close', fn: () => void): void
 }
 
-export type UpgradeWebSocket = (request: Request) => { socket: ServerSocket; response: Response }
+export interface UpgradeOptions {
+  /**
+   * The largest message, in bytes. Node ends the connection (code 1009) before a larger one has come. The other hosts
+   * hand it over, up to their own limit.
+   */
+  maxMessageBytes?: number
+}
+
+export type UpgradeWebSocket = (
+  request: Request,
+  options?: UpgradeOptions,
+) => { socket: ServerSocket; response: Response }
 
 /** A socket whose sends wait until the host has opened the connection. */
 export class SocketShim implements ServerSocket {
@@ -141,11 +152,39 @@ function closeFrame(code: number, reason: string): Buffer {
   return frame(0x8, body.subarray(0, 2 + written))
 }
 
+const TOO_LARGE = 'Message too large'
+
+/**
+ * A client out of reach closes nothing, so one that is silent is asked, and has a third of `idle` seconds to answer
+ * before its connection is let go. Returns what to call when it was heard.
+ */
+function watched(socket: Socket, idle: number, open: () => boolean): () => void {
+  let silent = 0
+  const watch = setInterval(
+    () => {
+      if (++silent > 2) socket.destroy()
+      else if (silent === 2 && open()) socket.write(frame(0x9, Buffer.alloc(0)))
+    },
+    (idle * 1000) / 3,
+  )
+  watch.unref()
+  socket.once('close', () => clearInterval(watch))
+  return () => {
+    silent = 0
+  }
+}
+
 /**
  * RFC 6455 server framing for Node's `upgrade` event: text and binary messages, fragments,
- * ping/pong, close, client masking required, and a message size limit.
+ * ping/pong, close, client masking required, a message size limit, and an end for a client that is `idle` seconds
+ * silent and answers no ping.
  */
-export function nodeWebSocket(socket: Socket, head: Buffer, maxBytes: number): SocketShim {
+export function nodeWebSocket(
+  socket: Socket,
+  head: Buffer,
+  maxBytes: number,
+  idle: number = WEBSOCKET_IDLE_TIMEOUT,
+): SocketShim {
   const shim = new SocketShim()
   let buf: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0)
   let parts: Buffer[] = []
@@ -155,6 +194,7 @@ export function nodeWebSocket(socket: Socket, head: Buffer, maxBytes: number): S
   /** A pong is on its way out, and the newest ping since. */
   let ponging = false
   let ping: Buffer | undefined
+  const heard = watched(socket, idle, () => !ended && socket.writable)
 
   const end = (code = 1000, reason = ''): void => {
     if (ended) return
@@ -188,6 +228,7 @@ export function nodeWebSocket(socket: Socket, head: Buffer, maxBytes: number): S
   )
   const consume = (chunk: Buffer) => {
     if (ended) return
+    heard()
     buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk])
     while (!ended) {
       if (buf.length < 2) return
@@ -205,12 +246,12 @@ export function nodeWebSocket(socket: Socket, head: Buffer, maxBytes: number): S
       } else if (len === 127) {
         if (buf.length < 10) return
         const big = Number(buf.readBigUInt64BE(2))
-        if (big > maxBytes) return end(1009)
+        if (big > maxBytes) return end(1009, TOO_LARGE)
         len = big
         at = 10
       }
       if (opcode >= 8 && (!fin || len > 125)) return end(1002)
-      if (opcode < 8 && (len > maxBytes || partsLen + len > maxBytes)) return end(1009)
+      if (opcode < 8 && (len > maxBytes || partsLen + len > maxBytes)) return end(1009, TOO_LARGE)
       if (buf.length < at + 4 + len) return
       const mask = buf.subarray(at, at + 4)
       const payload = Buffer.alloc(len)

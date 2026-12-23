@@ -191,6 +191,8 @@ export function makeFront(tls: TlsMaterial | undefined, listener: Listener): Fro
       session.once('close', () => front.sessions.delete(session))
     })
     secure.on('secureConnection', (socket: Socket) => {
+      // It comes again when a request on it offers another protocol (`withoutUpgrade`).
+      if (front.sockets.has(socket)) return
       front.sockets.add(socket)
       socket.once('close', () => front.sockets.delete(socket))
     })

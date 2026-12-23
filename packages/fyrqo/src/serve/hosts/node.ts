@@ -54,6 +54,7 @@ export type NodeRequest = Readable & {
   rawHeaders: string[]
   url?: string | undefined
   method?: string | undefined
+  httpVersion: string
   /** The whole request has arrived. */
   complete: boolean
   /** The client broke the request off. */
@@ -73,6 +74,12 @@ export type NodeRequest = Readable & {
 /** Its response: the methods both `node:http` and `node:http2` have. */
 export type NodeResponse = Writable & {
   readonly headersSent: boolean
+  /** HTTP/2: what the answer is written to. */
+  stream?: {
+    readonly closed: boolean
+    readonly destroyed: boolean
+    respond(headers: OutgoingHttpHeaders, options: { endStream: boolean }): void
+  }
   addTrailers?(headers: OutgoingHttpHeaders): void
   setHeader(name: string, value: string): unknown
   writeHead(status: number, message: string | undefined, headers: OutgoingHttpHeaders): unknown
@@ -87,6 +94,9 @@ const HTTP1_ONLY = new Set([
   'upgrade',
 ])
 
+const isSecure = (req: NodeRequest): boolean =>
+  (req.socket as { encrypted?: boolean }).encrypted === true
+
 /**
  * The request's URL: the scheme and `Host`, then the path and query of the request target, set
  * one by one so the target can never name another host (`//evil.example/a` is a path). `null`
@@ -97,8 +107,7 @@ export function requestUrl(req: NodeRequest): URL | null {
   const authority = req.headers[':authority']
   const host = req.headers.host ?? (typeof authority === 'string' ? authority : 'localhost')
   if (!validHost(host)) return null
-  const secure = (req.socket as { encrypted?: boolean }).encrypted === true
-  const url = new URL(`${secure ? 'https' : 'http'}://${host}/`)
+  const url = new URL(`${isSecure(req) ? 'https' : 'http'}://${host}/`)
   // A target has no fragment; the absolute form (RFC 9112 §3.2.2) only lends its path and query;
   // `*` (OPTIONS) is `/`.
   let target = (req.url ?? '/').split('#')[0] as string
@@ -120,8 +129,11 @@ export function toRequest(
   if (!url) return null
   const headers = headersOf(req)
   const controller = new AbortController()
+  const left = (): void => controller.abort()
+  // HTTP/2 finishes the answer of a request that the client broke off, before `close`.
+  req.once('aborted', left)
   res.once('close', () => {
-    if (!res.writableFinished) controller.abort()
+    if (!res.writableFinished) left()
   })
   const body =
     req.method !== 'GET' && req.method !== 'HEAD' ? requestBody(req, controller) : undefined
@@ -150,7 +162,7 @@ export async function writeResponse(
   res: NodeResponse,
   head: boolean,
 ): Promise<void> {
-  const http2 = 'stream' in res
+  const { stream: http2 } = res
   const out: Record<string, string | string[]> = {}
   response.headers.forEach((v, k) => {
     if (k !== 'set-cookie' && !(http2 && HTTP1_ONLY.has(k))) out[k] = v
@@ -173,6 +185,12 @@ export async function writeResponse(
         Reflect.deleteProperty(out, key)
       }
     }
+  }
+  if (http2 && !response.body) {
+    // The headers end the answer themselves: gRPC reads the status of a failed call from such headers only.
+    if (!http2.closed && !http2.destroyed)
+      http2.respond({ ...out, ':status': response.status }, { endStream: true })
+    return
   }
   res.writeHead(response.status, response.statusText || undefined, out)
   if (trailers['grpc-status'] !== undefined) res.addTrailers?.(trailers)
@@ -261,6 +279,29 @@ export function nodeListener(
   }
 }
 
+/**
+ * A server may ignore an `Upgrade` (RFC 9110 §7.8), and Node does since 22.21 and 24.9 (`shouldUpgradeCallback`).
+ * Before, it stops at the headers and hands the connection over: the request goes back to the server without the
+ * header, with what came behind it.
+ */
+export function withoutUpgrade(server: Front['http'], req: NodeRequest, rest: Buffer): void {
+  const { socket } = req
+  let text = `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n`
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    const name = req.rawHeaders[i] ?? ''
+    let value = req.rawHeaders[i + 1] ?? ''
+    if (/^(?:upgrade|http2-settings)$/i.test(name)) continue
+    if (/^connection$/i.test(name)) {
+      const kept = value.split(',').filter((v) => !/^(?:upgrade|http2-settings)$/i.test(v.trim()))
+      if (kept.length === 0) continue
+      value = kept.join(',')
+    }
+    text += `${name}: ${value}\r\n`
+  }
+  socket.unshift(Buffer.concat([Buffer.from(`${text}\r\n`, 'latin1'), rest]))
+  server.emit(isSecure(req) ? 'secureConnection' : 'connection', socket)
+}
+
 /** `upgrade` events: the app decides; a 101 from `upgradeWebSocket` completes the handshake. */
 export function nodeUpgradeListener(
   server: FyrqoServer,
@@ -300,14 +341,15 @@ export function nodeUpgradeListener(
       const facts = connection(req)
       const response = await server.fetch(request, {
         ...(facts instanceof Promise ? await facts : facts),
-        upgradeWebSocket: () => {
+        upgradeWebSocket: (_request, options) => {
           if (socket.destroyed || !socket.writable)
             throw new Error('Connection closed during upgrade')
           upgraded = true
           socket.write(
             `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
           )
-          return { socket: nodeWebSocket(socket, head, maxBytes), response: upgradedResponse() }
+          const max = options?.maxMessageBytes ?? maxBytes
+          return { socket: nodeWebSocket(socket, head, max), response: upgradedResponse() }
         },
       })
       if (upgraded) return
@@ -383,7 +425,10 @@ async function openAll(
   )
   const front = (): Front => {
     const f = makeFront(tls, listener)
-    f.http.on('upgrade', upgrade)
+    f.http.on('upgrade', (req: NodeRequest, socket: Duplex, rest: Buffer) => {
+      if (req.headers.upgrade?.toLowerCase() === 'websocket') upgrade(req, socket, rest)
+      else withoutUpgrade(f.http, req, rest)
+    })
     applyLimits(f, opts)
     return f
   }

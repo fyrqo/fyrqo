@@ -101,9 +101,9 @@ test('a WebSocket that reports its end inside close(), as Node does, is not foll
   const real = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket }
   let requests = 0
   class Connecting {
-    onclose: (() => void) | null = null
+    onclose: ((event: { code: number }) => void) | null = null
     close(): void {
-      this.onclose?.()
+      this.onclose?.({ code: 1006 })
     }
   }
   Object.assign(globalThis, {

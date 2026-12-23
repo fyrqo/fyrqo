@@ -117,6 +117,8 @@ export const BODY_READ_PAUSE = 1000
 export const FORWARDED_HEADERS = 'x-forwarded'
 /** Upper bound on fragmentation independent of the message byte count. */
 export const WEBSOCKET_FRAGMENTS = 1024
+/** Seconds a WebSocket's client may be silent before it is let go, as with `Bun.serve`. A ping asks it before. */
+export const WEBSOCKET_IDLE_TIMEOUT = 120
 /** How many run requests in parallel (RFC 0026): `'auto'` is every core the process may use. */
 export const SERVER_WORKERS = 'auto' as const
 /** The part of the machine's CPU the server leaves free: above `1 - reserve`, new requests wait. */

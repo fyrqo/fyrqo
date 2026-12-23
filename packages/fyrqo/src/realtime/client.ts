@@ -286,9 +286,13 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       )
     }
     ws.onmessage = (e) => onFrame(String(e.data))
-    ws.onclose = () => {
+    ws.onclose = ({ code }) => {
       if (!opened && !closedByUser && !wsWorked && options.transport !== 'websocket')
         return openSse()
+      // Node and the Rust server end the connection at a message over `maxMessageBytes`, others say so in a frame.
+      if (code === 1009)
+        for (const fn of errorFns)
+          fn({ type: 'about:blank', title: 'Message too large', status: 413 })
       lost()
     }
   }

@@ -45,6 +45,8 @@ export const WAYS: Record<string, (request: Request) => Promise<unknown>> = {
 const channels = createHandler({
   routes: [],
   manifest: { islands: {}, loader: '' },
+  // More than the default, 64 KiB.
+  options: { realtime: { maxMessageBytes: 100_000 } },
   channels: {
     box: {
       never: () => new Promise(() => {}),
@@ -67,6 +69,7 @@ export const app: AppLike = async (request, platform) => {
   const ms = Number(url.searchParams.get('ms'))
   // Works for a while, and reads the body before that (`read`), after it (`late`) or never.
   if (url.pathname === '/work') {
+    if (id) request.signal.addEventListener('abort', () => log.push(`${id}: the visitor left`))
     try {
       const body = await WAYS[url.searchParams.get('read') ?? '']?.(request)
       await sleep(ms)
