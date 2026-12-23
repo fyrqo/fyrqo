@@ -428,9 +428,9 @@ test('an island of a streamed page keeps its state, and one click counts once', 
   const count = Number((await tap.textContent())?.replace(/\D+/, ''))
   for (const word of ['Press', 'Push']) {
     writeFileSync(tapFile, (await Bun.file(tapFile).text()).replace(/>\w+ \{/, `>${word} {`))
-    await until(async () => (await tap.textContent())?.startsWith(word) === true)
+    // The server's HTML, which counts from 0, is there first.
+    await until(async () => (await tap.textContent()) === `${word} ${count}`)
   }
-  expect(await tap.textContent()).toBe(`Push ${count}`)
   await tap.click()
   expect(await tap.textContent()).toBe(`Push ${count + 1}`)
   await stream.close()
