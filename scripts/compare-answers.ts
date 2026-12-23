@@ -191,6 +191,13 @@ export const FOLLOWS: Record<string, (value: string, headers: Answer['headers'])
   },
 }
 
+/** The names of the headers two answers have. How a body is cut and how long it is follow from how it is compressed. */
+export function headersToCompare(old: Answer['headers'], now: Answer['headers']): string[] {
+  const all = [...new Set([...Object.keys(old), ...Object.keys(now)])]
+  if (old['content-encoding'] === now['content-encoding']) return all
+  return all.filter((name) => name !== 'content-length' && name !== 'transfer-encoding')
+}
+
 const literally = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
 
 /** Every file below a folder, as a path from it. */
@@ -514,10 +521,10 @@ class Comparison {
       ask(this.app.old.port, at.old, what, from),
       ask(this.app.new.port, at.new, own, from),
     ])
-    const headers = new Set([...Object.keys(old.headers), ...Object.keys(now.headers)])
+    const headers = headersToCompare(old.headers, now.headers)
     this.add(what.name, at.shown, [
       ...part('status', String(old.status), String(now.status)),
-      ...[...headers].flatMap((h) => part(h, this.old.header(h, old), this.now.header(h, now))),
+      ...headers.flatMap((h) => part(h, this.old.header(h, old), this.now.header(h, now))),
       ...(body
         ? bodies(
             now.headers['content-type'] ?? '',
@@ -567,7 +574,8 @@ class Comparison {
       method: 'GET',
       headers: { ...HTML, 'if-none-match': etag },
     })
-    if (old.headers.etag ?? now.headers.etag)
+    // One that only one version sends is a difference itself, and the 304 only follows from it.
+    if (old.headers.etag && now.headers.etag)
       await this.ask(at, again(old.headers.etag), { own: again(now.headers.etag), body })
     await this.reads(at, READS.slice(1), { body })
     return old.headers['content-type']?.includes('html') ? old.body : ''

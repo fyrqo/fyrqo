@@ -12,6 +12,10 @@ Changes (Pages): an error page always has `Cache-Control: no-store`, on both ser
 
 Changes (Rust): the short texts of the Rust server, such as `Cross-site form submission`, and `fyrqo::text()` in a crate have `Content-Type: text/plain;charset=UTF-8`, as `new Response('text')` does.
 
-Changes (API): on the TypeScript server, a 405 of an endpoint goes without the `cache` of its `rules`, as on the Rust server.
+Changes (API): on the TypeScript server, the 405 of an endpoint has no `Cache-Control` from the `cache` of its rules any more, as on the Rust server. So nothing in front of the app keeps it.
 
-Changes (Servers): a `Cache-Control` for pages in the config's `headers` is also on their 304 answers, and on the TypeScript server on the answers to `HEAD`. They said `no-cache`. And with the `etag()` plugin, a `json()` answer has its `ETag` also when the app set a header or a cookie through `ctx`.
+Changes (Servers): a `Cache-Control` for pages in the config's `headers` is also on their 304 answers, and on the TypeScript server on the answers to `HEAD`. They said `no-cache`.
+
+Changes (Servers): on the TypeScript server with the etag plugin, an answer made with json() has its `ETag` also when the app set a header or a cookie for it. So a client that has the answer already gets a 304.
+
+Changes (Servers): on the TypeScript server, such an answer goes out without `Content-Encoding` when it is only a few bytes long. Compressed, it was longer.

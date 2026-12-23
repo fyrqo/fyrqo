@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { FOLLOWS } from './compare-answers.ts'
+import { FOLLOWS, headersToCompare } from './compare-answers.ts'
 import { author, compareSides, lasting, report } from './compare-release.ts'
 import { type Change, changesIn, type Difference, groups } from './release-changes.ts'
 
@@ -43,12 +43,14 @@ const apps = (old: boolean): Record<string, string> => ({
   </main>
 )
 `,
-  // The time and the id differ in every answer: neither counts.
-  'examples/shop/src/routes/api/stock/+server.ts': `export const GET = () =>
-  Response.json(
-    { id: crypto.randomUUID(), at: Date.now(), today: new Date(), apples: 3 },
-    { headers: { 'x-shelf': '${old ? 'left' : 'right'}' } },
-  )
+  // The time and the id differ in every answer: neither counts. Only one version sends an ETag, and a 304 for it.
+  'examples/shop/src/routes/api/stock/+server.ts': `export const GET = ({ request }) =>
+  request.headers.get('if-none-match') === '"3"'
+    ? new Response(null, { status: 304 })
+    : Response.json(
+        { id: crypto.randomUUID(), at: Date.now(), today: new Date(), apples: 3 },
+        { headers: { ${old ? "'x-shelf': 'left'" : "'x-shelf': 'right', etag: '\"3\"'"} } },
+      )
 `,
   'examples/till/src/routes/+page.tsx': `${old ? '' : "import { sum } from '../sum.ts'\n\n"}export default () => <p>{${old ? '3' : 'sum()'}}</p>\n`,
   'examples/same/src/routes/+page.tsx': 'export default () => <p>The same</p>\n',
@@ -92,6 +94,7 @@ beforeAll(async () => {
 
 const TELL = {
   header: 'Changes: the answers of `/api/stock` say `X-Shelf: right`.',
+  tag: 'Changes: the answers of `/api/stock` have an `ETag`.',
   text: 'Changes: the page `examples/shop /` says `Open since 2020…`.',
   build: 'Changes: `fyrqo build` stops when an import is not there (`../sum.ts`).',
 }
@@ -103,10 +106,11 @@ test('each difference is found once, and nothing else', () => {
     .sort((a, b) => a.part.localeCompare(b.part))
   expect(all.map((d) => [d.app, d.address, d.part])).toEqual([
     ['examples/shop', '/', 'body'],
+    ['examples/shop', '/api/stock', 'etag'],
     ['examples/till', '', 'result'],
     ['examples/shop', '/api/stock', 'x-shelf'],
   ])
-  const [text, build, header] = all
+  const [text, , build, header] = all
   expect([header?.old, header?.new]).toEqual(['left', 'right'])
   expect(text?.old).toBe('Open since 2019-05-01T08:00:00Z')
   expect(text?.new).toBe('Open since 2020-05-01T08:00:00Z')
@@ -118,7 +122,7 @@ test('each difference is found once, and nothing else', () => {
 })
 
 test('a difference that no changeset tells fails the check, with both sides', () => {
-  const { ok, text } = report(found, told(TELL.header, TELL.build), '1.2.3')
+  const { ok, text } = report(found, told(TELL.header, TELL.tag, TELL.build), '1.2.3')
   expect(ok).toBe(false)
   expect(text).toContain('1 difference that no changeset tells')
   expect(text).toContain('✗ body: examples/shop / (GET, ')
@@ -131,7 +135,7 @@ test('a difference that no changeset tells fails the check, with both sides', ()
 test('a paragraph tells its own difference and no other', () => {
   for (const [name, tell] of Object.entries(TELL)) {
     const others = Object.entries(TELL).flatMap(([other, text]) => (other === name ? [] : [text]))
-    expect(report(found, told(tell), '1.2.3').text).toContain('2 differences that no')
+    expect(report(found, told(tell), '1.2.3').text).toContain('3 differences that no')
     expect(report(found, told(...others), '1.2.3').text).toContain('1 difference that no')
   }
   // Another value, another address and a paragraph without `code` tell nothing.
@@ -140,7 +144,21 @@ test('a paragraph tells its own difference and no other', () => {
     'Changes: the answers of `/api/till` say `X-Shelf: right`.',
     'Changes: answers have another shelf.',
   ]
-  expect(report(found, told(...wrong), '1.2.3').text).toContain('3 differences that no')
+  expect(report(found, told(...wrong), '1.2.3').text).toContain('4 differences that no')
+})
+
+test('how long a body is counts, unless one version compresses it', () => {
+  const plain = { 'content-type': 'text/plain', 'content-length': '9' }
+  const cut = { 'content-type': 'text/plain', 'transfer-encoding': 'chunked' }
+  expect(headersToCompare(plain, cut)).toEqual([
+    'content-type',
+    'content-length',
+    'transfer-encoding',
+  ])
+  expect(headersToCompare(plain, { ...cut, 'content-encoding': 'br' })).toEqual([
+    'content-type',
+    'content-encoding',
+  ])
 })
 
 test('a difference that nobody told counts when a second look finds one at the same place', () => {
