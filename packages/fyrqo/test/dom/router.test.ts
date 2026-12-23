@@ -26,6 +26,8 @@ interface Page {
   cacheControl?: string
   disposition?: string
   retryAfter?: string
+  /** The connection is lost after the first piece of it. */
+  cut?: boolean
 }
 const pages: Record<string, Page> = {
   '/_fyrqo/loading.json': {
@@ -68,6 +70,18 @@ const doc_ = (title: string, main: string, extraHead = ''): string =>
 const submit = (form: HTMLFormElement): void => {
   const submitter = form.querySelector('button')
   form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter }))
+}
+
+/** Whether the router takes a click on `link`. (Heard after it, so that the browser does not follow the link here.) */
+const takes = (link: Element | null | undefined): boolean => {
+  let taken = false
+  const last = (e: Event): void => {
+    taken = e.defaultPrevented
+    e.preventDefault()
+  }
+  addEventListener('click', last, { once: true })
+  link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+  return taken
 }
 
 const ended = (): Promise<CustomEvent> =>
@@ -120,7 +134,8 @@ beforeAll(async () => {
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {
         if (sent) {
-          controller.close()
+          if (page.cut) controller.error(new TypeError('network down'))
+          else controller.close()
           whole()
         } else {
           sent = true
@@ -128,19 +143,20 @@ beforeAll(async () => {
         }
       },
     })
-    return {
-      url: page.url ? new URL(page.url, location.href).href : url.href,
-      status: page.status ?? 200,
-      headers: new Headers({
+    const { status = 200 } = page
+    const res = new Response(status === 204 ? null : stream, {
+      status,
+      headers: {
         'content-type': page.type ?? 'text/html; charset=utf-8',
         ...(page.cacheControl ? { 'cache-control': page.cacheControl } : {}),
         ...(page.disposition ? { 'content-disposition': page.disposition } : {}),
         ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}),
-      }),
-      body: stream,
-      blob: () => new Response(page.html).blob(),
-      json: async () => JSON.parse(page.html),
-    } as unknown as Response
+      },
+    })
+    return Object.defineProperties(res, {
+      url: { value: page.url ? new URL(page.url, location.href).href : url.href },
+      redirected: { value: page.url !== undefined },
+    })
   }) as typeof fetch
   document.documentElement.innerHTML = new DOMParser().parseFromString(
     doc_('Start', '<h1>Start</h1>'),
@@ -214,11 +230,7 @@ describe('client router', () => {
       const wrap = document.createElement('div')
       wrap.innerHTML = html
       document.body.append(wrap)
-      const a = wrap.querySelector('a') as HTMLAnchorElement
-      const event = new MouseEvent('click', { bubbles: true, cancelable: true })
-      // Stop the browser (happy-dom) from following it: only the router's decision matters here.
-      wrap.addEventListener('click', (e) => e.preventDefault())
-      a.dispatchEvent(event)
+      expect(takes(wrap.querySelector('a'))).toBe(false)
       wrap.remove()
     }
     expect(requests.length).toBe(before)
@@ -827,11 +839,20 @@ describe('client router', () => {
       .querySelector('fyrqo-outlet')
       ?.insertAdjacentHTML('beforeend', '<a id="to-quick" href="/quick">Quick</a>')
     const link = document.getElementById('to-quick') as HTMLAnchorElement
+    const point = async (): Promise<void> => {
+      link.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+      await Bun.sleep(90)
+    }
+    delays['/quick'] = 150
     const done = ended()
     link.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
     link.click()
+    // Pointed at again while its page is on its way, and once that is the page on screen.
+    await point()
     await done
-    await Bun.sleep(90)
+    delete delays['/quick']
+    document.querySelector('fyrqo-outlet')?.append(link)
+    await point()
     expect(requests.filter((r) => r.path === '/quick').length).toBe(1)
   })
 
@@ -1252,6 +1273,47 @@ describe('client router', () => {
     expect(assigned.map((u) => new URL(u).pathname)).toEqual(['/new', '/data'])
   })
 
+  test('a file that a link leads to is not read here: the browser asks for it, now and the next time', async () => {
+    const assigned: string[] = []
+    const assign = spyOn(location, 'assign').mockImplementation((to) => {
+      assigned.push(new URL(to, location.href).pathname)
+    })
+    pages['/report'] = { html: 'a;b', type: 'text/csv' }
+    // A page to keep is a file as well.
+    pages['/copy'] = { html: doc_('Copy', '<h1>Copy</h1>'), disposition: 'attachment' }
+    const seen: string[] = []
+    const heard = (e: Event): void => void seen.push(e.type)
+    const events = ['start', 'cancel', 'end', 'error'].map((name) => `fyrqo:navigate-${name}`)
+    for (const name of events) document.addEventListener(name, heard)
+    const outlet = document.querySelector('fyrqo-outlet')
+    const count = (path: string) => requests.filter((r) => r.path === path).length
+    try {
+      for (const path of ['/report', '/copy']) {
+        outlet?.insertAdjacentHTML('beforeend', `<a href="${path}">File</a>`)
+        const link = outlet?.querySelector<HTMLAnchorElement>(`a[href="${path}"]`)
+        const point = async (): Promise<void> => {
+          link?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+          await Bun.sleep(90)
+        }
+        // Fetched ahead, it stops at its first bytes, and is not asked for ahead again.
+        await point()
+        expect([count(path), signals[path]?.aborted]).toEqual([1, true])
+        await point()
+        expect(count(path)).toBe(1)
+        await navigate(path)
+        expect([count(path), signals[path]?.aborted]).toEqual([2, true])
+        expect(navigation.state.value).toBe('idle')
+        expect(takes(link)).toBe(false)
+      }
+      expect(assigned).toEqual(['/report', '/copy'])
+      expect(seen).toEqual([...events.slice(0, 2), ...events.slice(0, 2)])
+    } finally {
+      for (const name of events) document.removeEventListener(name, heard)
+      assign.mockRestore()
+      await navigate('/a')
+    }
+  })
+
   test('the progress shows on until the page that the browser loads is there', async () => {
     const assigned: string[] = []
     const assign = spyOn(location, 'assign').mockImplementation((url) => {
@@ -1444,6 +1506,13 @@ describe('client router', () => {
         ])
         expect(errors.at(-1)).toBe(`Error: HTTP ${status}`)
       }
+      // So is one that breaks after its first bytes, whatever it was to be.
+      for (const type of ['text/html', 'application/json']) {
+        pages['/order'] = { html: '{"order":', type, cut: true }
+        expect(await send()).toEqual(last)
+        expect(form.hasAttribute('data-nav-error')).toBe(true)
+        expect(errors.at(-1)).toBe('TypeError: network down')
+      }
       // The page may be loaded again meanwhile: that does not answer the form.
       pages['/order'] = { html: page }
       await refresh()
@@ -1520,7 +1589,7 @@ describe('client router', () => {
     pages['/export'] = {
       html: 'invoice,total',
       type: 'text/csv',
-      disposition: 'attachment; filename="invoices.csv"',
+      disposition: `attachment; filename="invoices.csv"; filename*=UTF-8''f%C3%A9vrier.csv`,
     }
     const outlet = document.querySelector('fyrqo-outlet') as HTMLElement
     outlet.insertAdjacentHTML(
@@ -1545,7 +1614,7 @@ describe('client router', () => {
     await settle()
     HTMLAnchorElement.prototype.click = click
     expect(clicked.length).toBe(1)
-    expect(clicked[0]?.download).toBe('invoices.csv')
+    expect(clicked[0]?.download).toBe('février.csv')
     expect(clicked[0]?.href).toStartWith('blob:')
     expect(requests.slice(before).map((r) => `${r.method} ${r.path}`)).toEqual([
       'POST /receipt',

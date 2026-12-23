@@ -93,7 +93,9 @@ A form that sends different records to one address, with nothing in its markup t
 
 **An open `<details>` stays open while the server sends the same.** `open` is where the server writes its default and where the visitor's click lands, so the router remembers what the server last sent. A `<details>` in a shared layout that the visitor opened stays open from page to page, and one they closed stays closed, for as long as the server sends the same `open` (or none) as before; once the server sends the other, it follows the server. A `<dialog open>` the server sends (a notice) is treated the same way: dismissed, it stays dismissed. A dialog or popover the visitor opened is an overlay of the page being left, and [navigation closes it](#mobile-and-the-back-button).
 
-A successful empty response (204) leaves the current page visible and resets the progress state. Attachment responses use the existing response body. After a POST, a cross-origin redirect is handed to the browser as a document navigation, preserving a single submission.
+**A link to a file is the browser's.** Many files are known by their address (`/report.pdf`). Of any other the answer tells: it is not HTML, or it has `Content-Disposition: attachment`. The router stops at the headers then and lets the browser ask for the file, which shows how far a download is and can stop it. Your server gets two requests for such a link, and the first one ends at its headers. With `download` on the link there is only one. After an empty response (204) the page stays as it is.
+
+After a POST, a cross-origin redirect is handed to the browser as a document navigation, preserving a single submission.
 
 A navigation waits up to 30 seconds for headers or the next HTML chunk, including when it takes over a pending prefetch. Then the browser loads the page itself. Set `app.navigation.fetchTimeout` in milliseconds to change this deadline or use `0` to disable it.
 
@@ -122,7 +124,7 @@ dropPrefetched()
 | --- | --- |
 | `<a data-reload>` | Always a full page load (also on any ancestor, and on forms) |
 | `target`, `download`, modifier keys | Native behaviour |
-| Links to files (`.pdf`, `.svg`, …) and other origins | Native behaviour |
+| Links to files (`.pdf`, `.svg`, …) and other origins | Native behaviour. A file at an address without an extension: `download` |
 | `data-no-prefetch` | Don't prefetch this link |
 | `data-persist="id"` | Keep this element and its contents across pages, even if the next page's HTML differs |
 
@@ -174,7 +176,7 @@ export function NavSpinner() {
 | `progress` | 0 to 1: estimated while waiting, exact while the page downloads |
 | `error` | The last navigation error |
 
-**3. Events**, for analytics or third-party scripts: `fyrqo:navigate-start`, `fyrqo:navigate-end`, `fyrqo:navigate-cancel` and `fyrqo:navigate-error` on `document`.
+**3. Events**, for analytics or third-party scripts: `fyrqo:navigate-start`, `fyrqo:navigate-end`, `fyrqo:navigate-cancel` and `fyrqo:navigate-error` on `document`. A navigation to which no page came (a file, a 204) ends with `fyrqo:navigate-cancel`.
 
 A page's scripts run when navigation brings them in, as they would on a document load, with one exception: an inline `<script type="module">` with the same text as one navigation has already run is not run again. A module is evaluated once per document, as one loaded from a URL is, and the browser keeps every inline module it runs until the page closes, so running the same one on every visit would grow the page. Code that should run on every page listens to `fyrqo:navigate-end`.
 
@@ -245,7 +247,7 @@ Without JavaScript, the same forms post normally. See [Loaders, actions & endpoi
 
 ### A form without an answer
 
-The connection is gone, a `fetchTimeout` you set has passed, or a proxy answers for your server (`502`, `503`, `504`). The form then stays on the page with everything that was typed, and has the attribute `data-nav-error` until it is sent again. Say so next to the button:
+The connection is gone, also in the middle of the answer, a `fetchTimeout` you set has passed, or a proxy answers for your server (`502`, `503`, `504`). The form then stays on the page with everything that was typed, and has the attribute `data-nav-error` until it is sent again. Say so next to the button:
 
 ```tsx
 export default function Checkout() {

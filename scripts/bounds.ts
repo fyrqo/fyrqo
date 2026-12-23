@@ -60,6 +60,9 @@ export const BOUNDS: Record<string, Bound> = {
     "The next page's new stylesheets (`css.split`), added before its swap and dropped at the swap.",
   ),
   'dom/router.ts:prefetched': limit('NAV_PREFETCH_MAX_ENTRIES', 'NAV_PREFETCH_MAX_BYTES'),
+  'dom/router.ts:files': emptied(
+    'The addresses of the links on a page that turned out to be files, dropped when another page opens.',
+  ),
   'dom/runtime.ts:made': keys(
     'The HTML of each template in the modules a page has loaded, taken over by `alike` when an island compares them.',
   ),

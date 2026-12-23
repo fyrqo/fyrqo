@@ -54,11 +54,12 @@ interface Config {
 
 interface Loaded {
   url: string
-  type: string
-  html: string
+  /** The page, if it is one. */
+  html?: string
+  /** What else a form was answered with. That of a link is unread: the browser asks for it. */
+  file?: Blob
   /** The response's `Cache-Control` said `no-store`: never kept for later. */
   noStore: boolean
-  /** The response itself. Its body is unread unless it was HTML. */
   res: Response
 }
 
@@ -135,6 +136,8 @@ let skeleton: ReturnType<typeof setTimeout> | undefined
 let handed: ReturnType<typeof setTimeout> | undefined
 
 const keyOf = (url: URL): string => url.pathname + url.search
+/** The addresses that turned out to be no pages (a file): links to them are the browser's. */
+const files = new Set<string>()
 
 /* ---------------------------------------------------------------- stylesheets */
 
@@ -366,28 +369,50 @@ async function receive(
     body: form?.text ?? null,
   })
   reset()
-  const received = res.headers
-  const type = received.get('content-type') ?? ''
+  const { headers, body } = res
   // Exact progress only for uncompressed bodies: otherwise the length is of the compressed bytes.
-  const total = received.get('content-encoding') ? 0 : Number(received.get('content-length')) || 0
-  let html = ''
-  if (
-    type.includes('text/html') &&
-    !/^attachment/i.test(received.get('content-disposition') ?? '') &&
-    res.body
-  ) {
-    // Read as it arrives: exact progress, and streamed pages show up as soon as they're complete.
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      reset()
-      html += value
-      if (total) setProgress(Math.max(shared.progress.value, 0.2 + (0.75 * html.length) / total))
-    }
+  const total = headers.get('content-encoding') ? 0 : Number(headers.get('content-length'))
+  let size = 0
+  const whole = (): Response =>
+    new Response(
+      body?.pipeThrough(
+        new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+          transform(chunk, out) {
+            reset()
+            size += chunk.length
+            if (total) setProgress(Math.max(shared.progress.value, 0.2 + (0.75 * size) / total))
+            out.enqueue(chunk)
+          },
+        }),
+      ),
+      { headers },
+    )
+  const loaded: Loaded = {
+    url: res.url || url.href,
+    noStore: /no-store/i.test(headers.get('cache-control') ?? ''),
+    res,
   }
-  const noStore = /no-store/i.test(received.get('cache-control') ?? '')
-  return { url: res.url || url.href, type, html, noStore, res }
+  if (headers.get('content-type')?.includes('text/html') && !kept(headers))
+    loaded.html = await whole().text()
+  else if (form) loaded.file = await whole().blob()
+  else files.add(keyOf(url))
+  return loaded
+}
+
+const disposition = (headers: Headers): string => headers.get('content-disposition') ?? ''
+/** Whether the answer is a file to keep, whatever is in it. */
+const kept = (headers: Headers): boolean => /^attachment/i.test(disposition(headers))
+
+/** The name of a file as browsers read it: `filename*` first, which can hold any letter. */
+function nameOf(headers: Headers): string | undefined {
+  const text = disposition(headers)
+  try {
+    const name = /filename\*=utf-8'[^']*'([^\s;]+)/i.exec(text)?.[1]
+    if (name) return decodeURIComponent(name)
+  } catch {
+    // It is not what it says: the plain one.
+  }
+  return /filename="?([^";]+)/i.exec(text)?.[1]
 }
 
 /** Lets go of a prefetched page. Unless a navigation `took` it, its request stops too: nothing waits for it. */
@@ -422,11 +447,12 @@ function prefetch(url: URL): void {
     timer: setTimeout(() => drop(key), PREFETCH_TTL),
   }
   prefetched.set(key, hit)
-  // Once it has answered: counted by its size, or let go when it failed or is `no-store` (such a page is used only
-  // by a navigation already waiting for it). Not if it went meanwhile (expired, pushed out, taken).
+  // Once it has answered: counted by its size, or let go when it failed, is a file (which stops there) or is
+  // `no-store` (such a page is used only by a navigation already waiting for it). Not if it went meanwhile (expired,
+  // pushed out, taken).
   const settle = (p?: Loaded): void => {
     if (prefetched.get(key) !== hit) return
-    if (!p || p.noStore) drop(key)
+    if (!p?.html || p.noStore) drop(key)
     else {
       prefetchedBytes += hit.size = p.html.length * 2
       trim()
@@ -477,6 +503,7 @@ function swap(next: Document, same: boolean): void {
   // The `+loading` page was a placeholder: the page under it is morphed into the new one, as it would have been
   // without it. What both have (an island with the same inputs) lives on; what goes is disposed, once.
   restoreContent()
+  files.clear()
   morph(document.body, next.body, restore)
   // New server state for stores created on this page (live stores keep their values).
   const reg = (globalThis as Record<symbol, { serverState?: unknown }>)[STORES_KEY]
@@ -650,10 +677,11 @@ async function go(href: string, options: GoOptions): Promise<void> {
       ? load(to, signal, options.form)
       : (drop(keyOf(to), signal) ?? load(to, signal))
     const loaded = await page
+    const { html, file } = loaded
     const { status, headers } = loaded.res
     if (options.form) {
       // Nobody answered for the app (a proxy's `502`), or it asks to come again (`Retry-After`): no answer yet.
-      if (!/fyrqo-nav/.test(loaded.html) && (status > 501 || headers.has('retry-after')))
+      if (!html?.includes('fyrqo-nav') && (status > 501 || headers.has('retry-after')))
         throw Error(`HTTP ${status}`)
       options.form.fields = ''
       shared.drop?.()
@@ -669,46 +697,41 @@ async function go(href: string, options: GoOptions): Promise<void> {
       leave(target.href)
       return
     }
-    const keep = headers.get('content-disposition') ?? ''
-    const attachment = /^attachment/i.test(keep)
-    const next =
-      !attachment && loaded.type.includes('text/html') && final.origin === location.origin
-        ? parsePage(loaded.html)
-        : null
-    if (!next && (options.form || attachment || status === 204)) {
-      // A form answered with something that is not a page (JSON, a file). Asking the browser to load its URL
-      // would be a second request, and a GET where the form had posted: show the answer that is here, as the
-      // browser would have. One it is told to keep is downloaded, and the visitor stays on the page; so they do
-      // when there is nothing to show (204).
+    if (html === undefined || final.origin !== location.origin) {
+      // No page: the one on screen stays, also when there is nothing to show (204).
+      finish()
+      emit('navigate-cancel', nav)
+      if (status === 204) return
+      if (!file) {
+        // The browser asks for it: it shows how far a file is, and can stop it. Nothing more of it comes here.
+        ctl.abort()
+        leave(final.href)
+        return
+      }
+      // A form's answer that is no page (JSON, a file). Asking the browser to load its URL would be a second request,
+      // and a GET where the form had posted: show the answer that is here, as the browser would have. One it is told
+      // to keep is downloaded.
       // Only what cannot run a script is opened from the copy held here (JSON, text, a PDF, a picture). Anything
       // else (SVG, XML) would run as a page of the app without the headers its response came with: downloaded.
-      const show = /^(text\/(plain|csv)|application\/(pdf|\S*json)|image\/(?!svg))/i.test(
-        loaded.type,
-      )
-      if (status !== 204) {
-        const file = URL.createObjectURL(await loaded.res.blob())
-        if (signal.aborted) {
-          URL.revokeObjectURL(file)
-          return
-        }
-        if (show && !attachment) {
-          finish()
-          location.assign(file)
-          return
-        }
-        const a = document.createElement('a')
-        a.href = file
-        a.download = /filename="?([^";]*)/i.exec(keep)?.[1] ?? ''
-        a.click()
-        // The download has the bytes by then: let go of the page's copy.
-        setTimeout(URL.revokeObjectURL, 4e4, file)
+      const copy = URL.createObjectURL(file)
+      if (
+        /^(text\/(plain|csv)|application\/(pdf|\S*json)|image\/(?!svg))/i.test(file.type) &&
+        !kept(headers)
+      ) {
+        location.assign(copy)
+        return
       }
-      finish()
+      const a = document.createElement('a')
+      a.href = copy
+      a.download = nameOf(headers) || final.pathname.replace(/.*\//, '')
+      a.click()
+      // The download has the bytes by then: let go of the page's copy.
+      setTimeout(URL.revokeObjectURL, 4e4, copy)
       return
     }
-    if (!next || meta(next).build !== config.build || !ready(next, headers)) {
-      // Not a page, a new deploy, or scripts that only the browser can judge: let it load the page.
-      if (!next) finish()
+    const next = parsePage(html)
+    if (meta(next).build !== config.build || !ready(next, headers)) {
+      // A new deploy, or scripts that only the browser can judge: let it load the page.
       browse(final.href)
       return
     }
@@ -818,7 +841,14 @@ function linkTarget(e: Event | Element, ahead = false): URL | null {
   if (!a || a.hasAttribute('download')) return null
   if (a.target && a.target !== '_self') return null
   const url = new URL(a.href, location.href)
-  if (url.origin !== location.origin || (ahead && keyOf(url) === keyOf(current))) return null
+  const key = keyOf(url)
+  // (Ahead, not the page that is open, nor the one that is on its way.)
+  if (
+    url.origin !== location.origin ||
+    files.has(key) ||
+    (ahead && [current, shared.to.value].some((to) => to && keyOf(to) === key))
+  )
+    return null
   // Files (images, PDFs, feeds) load natively.
   if (/\.\w+$/.test(url.pathname) && !/\.html?$/.test(url.pathname)) return null
   return url
