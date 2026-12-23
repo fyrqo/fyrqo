@@ -1,6 +1,6 @@
 /**
  * The SQLite drivers: `ctx.db` on SQLite, and `ctx.kv` in a SQLite table. `bun:sqlite` on Bun, `node:sqlite` on
- * Node (22.5+) and Deno (2.2+). One connection per store, opened on first use. Stores may share a file: reads pass a
+ * Node (22.13+) and Deno (2.2+). One connection per store, opened on first use. Stores may share a file: reads pass a
  * transaction that is open on another connection, and writes take turns (`turns.ts`).
  */
 
@@ -42,6 +42,11 @@ export const bind = (params: readonly unknown[]): unknown[] =>
     return p === undefined ? null : typeof p === 'boolean' ? (p ? 1 : 0) : p === 0 ? 0 : p
   })
 
+/** Node has SQLite from 22.5 on, and without a flag from 22.13 on. */
+const missing = (cause: unknown): never => {
+  throw new Error('SQLite needs Node 22.13 or later (or Bun, or Deno 2.2 or later).', { cause })
+}
+
 async function driver(path: string): Promise<Connection> {
   // Module names built at run time (bundlers fold plain constants): each runtime loads its own,
   // and edge bundles never see them.
@@ -51,7 +56,7 @@ async function driver(path: string): Promise<Connection> {
     return new Database(path)
   }
   const name = ['node', 'sqlite'].join(':')
-  const { DatabaseSync } = (await import(name)) as {
+  const { DatabaseSync } = (await import(name).catch(missing)) as {
     DatabaseSync: new (path: string) => NodeConnection
   }
   const c = new DatabaseSync(path)

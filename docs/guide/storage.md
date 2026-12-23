@@ -28,7 +28,7 @@ export async function GET(ctx: RequestContext) {
 | Driver | `kv` | `db` | Where |
 | --- | --- | --- | --- |
 | `memory` *(default)* | yes | — | anywhere, per process |
-| `sqlite` | yes | yes | Bun, Node 22.5+, Deno 2.2+, the Rust server (`path`, or `:memory:`; a missing folder is made) |
+| `sqlite` | yes | yes | Bun, Node 22.13+, Deno 2.2+, the Rust server (`path`, or `:memory:`; a missing folder is made) |
 | `cloudflare-kv` | yes | — | Cloudflare, both runtimes (`binding`) |
 | `d1` | — | yes | Cloudflare, both runtimes (`binding`) |
 

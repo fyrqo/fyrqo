@@ -1,7 +1,7 @@
 /**
  * `ctx.kv`, `ctx.db` and `ctx.files`: storage that portable server code uses, with the same
  * behaviour on the TS and Rust runtimes. Drivers: `memory` (KV), `sqlite` (KV and database) and
- * `fs` (files) on Bun, Node (22.5+) and Deno (2.2+), via `bun:sqlite` or `node:sqlite`; on
+ * `fs` (files) on Bun, Node (22.13+) and Deno (2.2+), via `bun:sqlite` or `node:sqlite`; on
  * Cloudflare Workers, `cloudflare-kv` (Workers KV), `d1` (D1) and `r2` (R2), through a binding.
  * `kvCache` keeps the response cache in Workers KV.
  */

@@ -3,7 +3,7 @@
  * Rust server is tested against too (`crates/fyrqo-server/tests/sqlite_values.rs`). People develop on Bun, so a
  * difference on another server shows in data that is written already.
  */
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,7 +25,8 @@ const RUNTIMES: [string, string[]][] = [
   ...(deno ? [['deno', [deno, 'run', '-A']] satisfies [string, string[]]] : []),
 ]
 
-test.each(RUNTIMES)('%s', async (_, command) => {
+const app = join(work, 'values.mjs')
+beforeAll(async () => {
   const built = await Bun.build({
     entrypoints: [join(import.meta.dir, 'sqlite-values-app.ts')],
     outdir: work,
@@ -33,7 +34,10 @@ test.each(RUNTIMES)('%s', async (_, command) => {
     naming: 'values.mjs',
   })
   expect(built.logs).toEqual([])
-  const { stdout, stderr } = run([...command, join(work, 'values.mjs')])
+})
+
+test.each(RUNTIMES)('%s', (_, command) => {
+  const { stdout, stderr } = run([...command, app])
   const text = stdout.toString()
   expect(text, stderr.toString()).toStartWith('{')
   expect(JSON.parse(text)).toEqual({
@@ -45,4 +49,12 @@ test.each(RUNTIMES)('%s', async (_, command) => {
     queries: vectors.queries.map(({ rows }) => rows),
     beyond: 'SQLite has 64 bits for a whole number: 9223372036854775808 does not fit.',
   })
+})
+
+test('a Node without SQLite says which one has it', () => {
+  if (!node) return
+  const without = hasSqlite ? ['--no-experimental-sqlite'] : []
+  const { exitCode, stderr } = run([node, ...without, app])
+  expect(exitCode).not.toBe(0)
+  expect(stderr.toString()).toContain('SQLite needs Node 22.13 or later')
 })
