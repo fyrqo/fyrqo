@@ -24,7 +24,13 @@ import {
 import { writeLocaleManifest } from '../../src/cli/i18n/manifest.ts'
 import { translatedPatterns } from '../../src/cli/i18n/paths.ts'
 import type { PoFile } from '../../src/cli/i18n/po.ts'
-import { bestFit, localePage, localeRedirect, resolveLocale } from '../../src/i18n/resolve.ts'
+import {
+  bestFit,
+  localePage,
+  localeRedirect,
+  resolveLocale,
+  routeSpelling,
+} from '../../src/i18n/resolve.ts'
 
 const dirs: string[] = []
 afterAll(() => {
@@ -120,6 +126,57 @@ describe('fyrqo i18n', () => {
     for (const unsafe of ['..', 'a/b', '%2f', 'x?y', 'api', 'news', 'en'])
       expect(() => convert(unsafe)).toThrow('translatePaths')
   })
+  test('translatePaths spells every page, a static one beside a dynamic one too, in both directions', async () => {
+    const { config, root } = app({ translatePaths: true })
+    const spanish: Record<string, string> = {
+      products: 'productos',
+      new: 'nuevo',
+      shop: 'tienda',
+      cart: 'carrito',
+      docs: 'documentos',
+      search: 'buscar',
+    }
+    // As the build reads them from the folders: `[id]` before `new`.
+    const patterns = [
+      '/docs/[...path]',
+      '/docs/search',
+      '/products/[id]',
+      '/products/new',
+      '/shop/[[page]]',
+      '/shop/cart',
+    ]
+    for (const pattern of patterns) {
+      const dir = join(root, 'src/routes', pattern)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, '+page.tsx'), 'export default function Page(){return <p>x</p>}')
+    }
+    const i18n = config.i18n
+    if (!i18n) throw new Error('missing i18n')
+    const out = await extractProject(config, i18n)
+    const es = out.messages.map((m) => (m.context === 'route' ? (spanish[m.msgid] ?? null) : null))
+    const pathTranslations = translatedPatterns(i18n, out, { es }, patterns, ['/api'])
+    const table = { pathTranslations }
+    for (const [path, local] of [
+      ['/products/new', '/productos/nuevo'],
+      ['/products/41', '/productos/41'],
+      ['/shop/cart', '/tienda/carrito'],
+      ['/shop/2', '/tienda/2'],
+      ['/shop', '/tienda'],
+      ['/docs/search', '/documentos/buscar'],
+      ['/docs/a/b', '/documentos/a/b'],
+      ['/docs', '/documentos'],
+    ] as const) {
+      expect([path, routeSpelling(table, path, 'es')]).toEqual([path, local])
+      expect([local, routeSpelling(table, local, 'es', true)]).toEqual([local, path])
+    }
+    // What links named before their pages were translated opens them still.
+    expect(routeSpelling(table, '/productos/new', 'es', true)).toBe('/products/new')
+    expect(routeSpelling(table, '/docs/a/b', 'es', true)).toBe('/docs/a/b')
+    // A folder of endpoints, and an address that is a file, keep theirs.
+    const kept = ['/api/[...path]', '/docs/feed.xml']
+    expect(translatedPatterns(i18n, out, { es }, kept, ['/api'])).toBeUndefined()
+  })
+
   test('extract writes the catalogs; a second run changes nothing', async () => {
     const { config, root } = app()
     expect(await run(config, 'extract')).toEqual(['5 messages', 'src/locales/es.po: updated'])
