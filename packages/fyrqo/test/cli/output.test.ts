@@ -215,11 +215,14 @@ describe('an app that gets services', () => {
     expect(partly.said).toContain('dist still holds the app as it was built before it had services')
     expect(partly.said).toContain('(not yet: server)')
     expect(existsSync(join(root, 'dist/index.js'))).toBe(true)
+    // Another machine is building one of them.
+    const building = '.server.fyrqo-other-1-1a2b3c4d'
+    mkdirSync(join(root, 'dist', building))
     const all = await services([])
     expect(all.error).toBe('')
     expect(all.said).toContain('dist: removed the build from before the app had services (client,')
     expect(all.said).toContain('fyrqo start main')
-    expect(readdirSync(join(root, 'dist')).sort()).toEqual(['main', 'server'])
+    expect(readdirSync(join(root, 'dist')).sort()).toEqual([building, 'main', 'server'])
     expect(existsSync(join(root, 'dist/server/service.json'))).toBe(true)
   }, 60_000)
 })
