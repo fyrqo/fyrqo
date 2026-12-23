@@ -166,6 +166,16 @@ impl Schedule {
     }
 }
 
+/// How many jobs of an unknown name are taken at once.
+const UNKNOWN_BATCH: usize = 100;
+
+fn tell_unknown(name: &str, jobs: u64) {
+    eprintln!(
+        "[fyrqo] jobs: {jobs} due under the name \"{name}\", which this build does not have: they wait for one that does, and become dead letters {} days after their time",
+        d::JOBS_UNKNOWN_KEPT / 86_400_000
+    );
+}
+
 /// What the runner knows of a tick.
 #[derive(Clone, Copy, Default)]
 struct TickNotes {
@@ -815,13 +825,50 @@ impl Jobs {
         Ok(self.drain(platform).await)
     }
 
+    /// Looks for due jobs under names that this build does not have: renamed, or removed, since they were sent. They
+    /// wait, as another build may still run them (a deployment that goes on, or is taken back), but not for good: the
+    /// second part of the answer are those that have waited for long enough.
+    #[allow(clippy::cast_precision_loss)]
+    async fn unknown_jobs(
+        &self,
+        platform: &Arc<dyn Platform>,
+        now: f64,
+    ) -> Result<(Vec<(String, u64)>, Vec<JobRecord>)> {
+        let mut names = in_time(platform, self.queue.names(now)).await?;
+        names.retain(|(name, _)| !self.specs.contains_key(name));
+        let mut overdue = Vec::new();
+        for (name, _) in &names {
+            let before = now - d::JOBS_UNKNOWN_KEPT as f64;
+            let until = self.lease_until(name, now);
+            overdue.extend(in_time(platform, self.queue.claim(name, UNKNOWN_BATCH, before, until)).await?);
+        }
+        Ok((names, overdue))
+    }
+
+    /// What a host without a runner does once an hour: tells of the jobs that no build knows, and ends the oldest.
+    async fn sort_out(self: &Arc<Self>, platform: &Arc<dyn Platform>) {
+        match self.unknown_jobs(platform, platform.now_ms().floor()).await {
+            Ok((names, overdue)) => {
+                for (name, jobs) in &names {
+                    tell_unknown(name, *jobs);
+                }
+                futures_util::future::join_all(overdue.into_iter().map(|job| self.run(job, platform))).await;
+            }
+            Err(e) => eprintln!("[fyrqo] jobs: the queue failed: {e}"),
+        }
+    }
+
     /// A host's cron: the ticks, then (where the queue is this runtime's) the runs.
+    #[allow(clippy::cast_possible_truncation)]
     pub async fn scheduled(self: &Arc<Self>, time: f64, platform: &Arc<dyn Platform>) {
         if let Err(e) = self.tick(platform, time).await {
             eprintln!("[fyrqo] jobs: the schedule's tick failed: {e}");
         }
         if self.driver != "cloudflare-queues" {
             self.drain(platform).await;
+            if (time as i64).div_euclid(60_000).rem_euclid(60) == 0 {
+                self.sort_out(platform).await;
+            }
         }
     }
 }

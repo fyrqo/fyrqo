@@ -84,6 +84,8 @@ export const handleError: HandleError = (failed) => {
 
 `ctx.jobs.failed(limit?)` lists the dead letters, newest first (100 by default; the memory driver keeps `jobs.maxFailed`, 1000), and `ctx.jobs.retry(id)` queues one again with its attempts counted from zero. `fyrqo jobs failed` and `fyrqo jobs retry <id>` do the same from the terminal.
 
+**Renaming or removing a job.** Jobs that wait under a name the build does not have stay in the queue: while a deployment goes on, the old version still runs them, and so it does when you take the deployment back. The server's log says how many there are, at its start and once an hour. Seven days after its time such a job becomes a dead letter, which `handleError` hears of. To run them all, keep the old module until its jobs are done. On Cloudflare Queues such a job is a dead letter at once.
+
 ## Drivers
 
 Where queued jobs wait is `jobs.driver`, in `fyrqo.config.ts`:
@@ -106,7 +108,7 @@ export default defineConfig({
 
 Fyrqo ships the queue interface and these drivers; a driver for another product (a broker, a hosted queue) is the app's or that product's code.
 
-**Your own queue** is any object with the methods of the `JobQueue` interface: `push`, `claim`, `complete`, `fail`, `release`, `failed`, `retry` and `lock`. Export it with your [other drivers](/docs/storage#your-own-driver), as the object or as a function of the environment that makes it. It takes the place of `jobs.driver`, on the TypeScript runtime:
+**Your own queue** is any object with the methods of the `JobQueue` interface: `push`, `claim`, `complete`, `fail`, `release`, `failed`, `retry` and `lock` (`unlock` and `names` are optional). Export it with your [other drivers](/docs/storage#your-own-driver), as the object or as a function of the environment that makes it. It takes the place of `jobs.driver`, on the TypeScript runtime:
 
 <!-- TypeScript runtime only: a driver of the Rust server is written in Rust -->
 ```ts title="src/hooks.ts"

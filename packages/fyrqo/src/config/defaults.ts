@@ -779,6 +779,13 @@ export const JOBS_QUEUE_PATIENCE = 100
  * while the job is held.
  */
 export const JOBS_NOTE_PAUSE = 100
+/** Milliseconds between two looks for queued jobs that the build does not have (renamed or removed since). */
+export const JOBS_UNKNOWN_EVERY = 3_600_000
+/**
+ * Milliseconds after its time that a job of an unknown name becomes a dead letter (a week): long enough for a
+ * deployment that is taken back, and nobody has to find the row by hand.
+ */
+export const JOBS_UNKNOWN_KEPT = 604_800_000
 /** The `key` of a schedule's run: one waits or runs at a time, unless the job says `overlap`. */
 export const JOBS_SCHEDULE_KEY = '@schedule'
 /** The `database` driver's tables: the jobs (queued, running and dead letters) and the schedule locks. */

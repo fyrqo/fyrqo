@@ -52,17 +52,20 @@ pub fn runner(jobs: Arc<Jobs>, platform: Arc<dyn Platform>, poll: u64) -> (Runne
 }
 
 /// What the runner asks the queue about: the due tick of a schedule, or the due jobs of a name (their places in the
-/// app's lists).
+/// app's lists), or the names that this build does not have.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Question {
     Schedule(usize),
     Job(usize),
+    Unknown,
 }
 
 enum Answer {
     /// The schedule's ticks up to this time are done with: queued, here or by another instance, or left out.
     Queued(i64),
     Claimed(Vec<JobRecord>),
+    /// Due jobs of names that this build does not have: how many of each, and those that have waited for long enough.
+    Unknown(Vec<(String, u64)>, Vec<JobRecord>),
 }
 
 enum Event {
@@ -148,7 +151,7 @@ async fn run(jobs: Arc<Jobs>, platform: Arc<dyn Platform>, poll: u64, state: Run
                     Event::Ended(_, id) => {
                         held.remove(&id);
                     }
-                    Event::Answered(_, Ok(Answer::Claimed(jobs))) => {
+                    Event::Answered(_, Ok(Answer::Claimed(jobs) | Answer::Unknown(_, jobs))) => {
                         held.extend(jobs.into_iter().map(|job| (job.id.clone(), job)));
                     }
                     _ => {}
@@ -199,6 +202,9 @@ struct Asking {
     answered_at: f64,
     /// Marks the locks of this runner ([`TickNotes`]).
     mark: u16,
+    /// The unknown names that were told, and when to look for more.
+    told: HashSet<String>,
+    unknown_at: f64,
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, clippy::cast_sign_loss)]
@@ -229,6 +235,8 @@ impl Asking {
             failing_since: None,
             answered_at: now,
             mark: u16::from_le_bytes(mark),
+            told: HashSet::new(),
+            unknown_at: 0.0,
         }
     }
 
@@ -240,7 +248,8 @@ impl Asking {
             if self.line.is_empty() && self.next_look() <= now {
                 self.look_at = f64::INFINITY;
                 let schedules = (0..self.next.len()).map(Question::Schedule);
-                self.line = schedules.chain((0..self.jobs.specs.len()).map(Question::Job)).collect();
+                let names = (0..self.jobs.specs.len()).map(Question::Job);
+                self.line = schedules.chain(names).chain([Question::Unknown]).collect();
             }
             while self.waiting.is_none()
                 && let Some(question) = self.line.pop_front()
@@ -306,6 +315,12 @@ impl Asking {
                 let name = name.clone();
                 Some(Box::pin(async move { jobs.claim(&platform, &name, limit, now).await.map(Answer::Claimed) }))
             }
+            Question::Unknown => (now >= self.unknown_at).then(|| -> BoxFuture<'static, Result<Answer>> {
+                Box::pin(async move {
+                    let (names, overdue) = jobs.unknown_jobs(&platform, now).await?;
+                    Ok(Answer::Unknown(names, overdue))
+                })
+            }),
         }
     }
 
@@ -340,6 +355,18 @@ impl Asking {
                 Vec::new()
             }
             (_, Answer::Claimed(jobs)) => jobs,
+            (_, Answer::Unknown(names, overdue)) => {
+                for (name, jobs) in names {
+                    if !self.told.contains(&name) {
+                        super::tell_unknown(&name, jobs);
+                        self.told.insert(name);
+                    }
+                }
+                // There may be more of them.
+                let more = overdue.len() >= super::UNKNOWN_BATCH;
+                self.unknown_at = now + if more { 0.0 } else { d::JOBS_UNKNOWN_EVERY as f64 };
+                overdue
+            }
             _ => Vec::new(),
         }
     }

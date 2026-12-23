@@ -428,6 +428,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   JOBS_NOTE_PAUSE: fixed(
     'The first pause before the queue is asked again to note what a run did. A job that has ended must not run again because its database was away for a moment.',
   ),
+  JOBS_UNKNOWN_EVERY: fixed(
+    'How often the queue is looked through for names that the build does not have: it reads every queued row once.',
+  ),
+  JOBS_UNKNOWN_KEPT: fixed(
+    'How long such a job waits for a build that has it. It is a dead letter afterwards, which `ctx.jobs.retry()` queues again.',
+  ),
   JOBS_SCHEDULE_KEY: fixed(
     "Fyrqo's own `key`, beside those the app sends with: every instance and both runtimes must use the same one.",
   ),

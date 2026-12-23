@@ -571,6 +571,38 @@ async fn a_run_that_was_due_while_no_server_was_there_is_made_up_for_once() {
     assert_eq!(started(at(0, 2, 5), "memory", nightly, false).await, 0, "nobody remembers");
 }
 
+/// Jobs of a name that this build does not have wait for one that does, and are dead letters a week after their time.
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_whose_name_no_build_has_is_a_dead_letter_after_a_week() {
+    const WEEK: f64 = 604_800_000.0;
+    let db: Arc<dyn fyrqo::data::Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
+    let queue = Arc::new(jobs::DatabaseQueue::new(db));
+    let platform: Arc<dyn Platform> = Arc::new(Timers);
+    let now = platform.now_ms().floor();
+    for (id, run_at) in [("old", now - WEEK - 1000.0), ("due", now - WEEK + 60_000.0), ("later", now + 60_000.0)] {
+        let job = JobRecord { id: id.into(), name: "send-mail".into(), run_at, ..JobRecord::default() };
+        queue.push(job).await.unwrap();
+    }
+    assert_eq!(queue.names(now).await.unwrap(), [("send-mail".to_string(), 2)]);
+    let (told, mut reports) = tokio::sync::mpsc::unbounded_channel();
+    let on_error = jobs::job_fn(move |_, input| {
+        let _ = told.send(input.get("error").to_js_string());
+        async { Ok(Value::Undefined) }
+    });
+    let run = jobs::job_fn(|_, _| async { Ok(Value::Undefined) });
+    let jobs = work(run, serde_json::json!({}), jobs::Stores::default(), Some(queue.clone()));
+    let (runner, look) = jobs::runner(Arc::new(jobs.with_reporting(Some(on_error), false)), platform, 5);
+    let task = tokio::spawn(look);
+    let report = soon("the report", reports.recv()).await.unwrap();
+    assert!(report.contains("no job named \"send-mail\" in this build"), "{report}");
+    runner.stop(100);
+    soon("the runner's end", task).await.unwrap();
+    let dead = queue.failed(10).await.unwrap();
+    assert_eq!(dead.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(), ["old"]);
+    assert_eq!(queue.claim("send-mail", 9, now + 60_000.0, f64::MAX).await.unwrap().len(), 2, "the others wait");
+}
+
 /// The tick's lock is taken and nobody knows, or the job is not stored and the lock stays: it runs all the same, once.
 #[cfg(feature = "sqlite")]
 #[tokio::test(flavor = "multi_thread")]

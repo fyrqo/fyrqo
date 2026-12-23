@@ -836,6 +836,8 @@ These can't be changed, and this is why.
 | `JOBS_QUEUE_TIMEOUT` | `10000` | How long one statement of the queue may take: under the margin of a job's lease, so a claimed job starts while its lease covers its `timeout`. A driver with a limit of its own fails sooner. |
 | `JOBS_QUEUE_PATIENCE` | `100` | When the runner asks the queue its next question beside one that takes its time: long for a statement on an index, short for the jobs behind it. |
 | `JOBS_NOTE_PAUSE` | `100` | The first pause before the queue is asked again to note what a run did. A job that has ended must not run again because its database was away for a moment. |
+| `JOBS_UNKNOWN_EVERY` | `3600000` | How often the queue is looked through for names that the build does not have: it reads every queued row once. |
+| `JOBS_UNKNOWN_KEPT` | `604800000` | How long such a job waits for a build that has it. It is a dead letter afterwards, which `ctx.jobs.retry()` queues again. |
 | `JOBS_SCHEDULE_KEY` | `"@schedule"` | Fyrqo's own `key`, beside those the app sends with: every instance and both runtimes must use the same one. |
 | `JOBS_TABLE` | `"fyrqo_jobs"` | The `database` driver's table: every instance and both runtimes must find the same one. An app that wants another layout writes its own `JobQueue`. |
 | `JOBS_LOCK_TABLE` | `"fyrqo_job_locks"` | The `database` driver's lock table, for the same reason as its jobs table. |

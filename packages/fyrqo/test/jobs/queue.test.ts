@@ -14,6 +14,7 @@ import {
   type JobQueue,
   type JobRecord,
   job,
+  jobsHost,
   memoryQueue,
   schedules,
   startRunner,
@@ -155,6 +156,76 @@ describe('memory driver bounds', () => {
     await expect(q.push(record('a'))).rejects.toThrow('maxQueued')
     for (const c of await q.claim('a', 2, 1000, 9000)) await q.fail(c, 'x', null, 1000)
     expect(await q.failed(10)).toHaveLength(1)
+  })
+})
+
+describe('a queued job whose name no build has any more', () => {
+  const week = 604_800_000
+  const said = () => {
+    const spies = [spyOn(console, 'warn'), spyOn(console, 'log'), spyOn(console, 'error')]
+    for (const spy of spies) spy.mockImplementation(() => {})
+    return {
+      warned: () => spies[0]?.mock.calls.flat(),
+      end: () => spies.map((s) => s.mockRestore()),
+    }
+  }
+  const app = (queue: JobQueue, reported: unknown[] = []) =>
+    createJobs({
+      jobs: { email: job({ run() {} }) },
+      data: { kv: memoryKv(), db: sqlite(':memory:'), files: memoryFiles(), kvs: {}, dbs: {} },
+      options: { driver: queue },
+      report: (error, ctx) => reported.push([String(error), ctx.job.name]),
+      log() {},
+    })
+  const message = (jobs: number, name: string) =>
+    `[fyrqo] jobs: ${jobs} due under the name "${name}", which this build does not have: they wait for one that does, and become dead letters 7 days after their time`
+
+  test('the runner says so once, and it is a dead letter a week after its time', async () => {
+    const queue = databaseQueue(sqlite(':memory:'))
+    const now = Date.now()
+    for (const runAt of [now - week - 1000, now - week + 60_000, now - 1000, now + 60_000])
+      await queue.push(record('send-mail', { runAt }))
+    await queue.push(record('email', { runAt: now }))
+    const reported: unknown[] = []
+    const heard = said()
+    try {
+      const runner = startRunner(app(queue, reported), { platform: {}, poll: 5 })
+      for (let i = 0; i < 100 && reported.length === 0; i++) await Bun.sleep(5)
+      await Bun.sleep(30)
+      await runner.stop(100)
+      expect(heard.warned()).toEqual([message(3, 'send-mail')])
+      expect(reported).toEqual([['Error: no job named "send-mail" in this build', 'send-mail']])
+      expect((await queue.failed(10)).map((job) => job.runAt)).toEqual([now - week - 1000])
+      // The others wait for a build that has it.
+      expect(await queue.claim('send-mail', 9, now + 60_000, now + 60_001)).toHaveLength(3)
+    } finally {
+      heard.end()
+    }
+  })
+
+  test("a host's cron looks for them once an hour", async () => {
+    const queue = databaseQueue(sqlite(':memory:'))
+    await queue.push(record('send-mail', { runAt: Date.now() - week - 1000 }))
+    const host = jobsHost({
+      jobs: { email: job({ run() {} }) },
+      own: () => queue,
+      data: { kv: memoryKv(), db: sqlite(':memory:'), files: memoryFiles(), kvs: {}, dbs: {} },
+      bindings: () => ({}),
+      bind() {},
+      waitUntil() {},
+      unvisited: (platform) => platform,
+      hasDb: false,
+    })
+    const heard = said()
+    try {
+      await host.scheduled(Date.parse('2026-03-01T02:59:20Z'), {})
+      expect(heard.warned()).toEqual([])
+      await host.scheduled(Date.parse('2026-03-01T03:00:20Z'), {})
+      expect(heard.warned()).toEqual([message(1, 'send-mail')])
+      expect(await queue.failed(10)).toHaveLength(1)
+    } finally {
+      heard.end()
+    }
   })
 })
 

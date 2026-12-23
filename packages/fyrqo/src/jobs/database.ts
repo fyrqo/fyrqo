@@ -137,6 +137,12 @@ export function databaseQueue(db: Database): JobQueue {
       await init()
       await db.run(SQL.unlockTick, [key, Math.floor(until)])
     },
+    async names(now) {
+      await init()
+      const t = Math.floor(now)
+      const rows = await db.query(SQL.names, [t, t])
+      return rows.map((row) => ({ name: String(row.name), jobs: num(row.jobs) }))
+    },
     async lock(key, now, until) {
       await init()
       await db.run(SQL.unlock, [Math.floor(now)])

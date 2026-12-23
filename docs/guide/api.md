@@ -6198,6 +6198,7 @@ claimed again once that has passed. `claim` counts the attempt, so a job that ki
 | `retry` | `(id: string, now: number): Promise<boolean>` | A dead letter queued again, due now, its attempts from zero. False when there is none with that id. |
 | `lock` | `(key: string, now: number, until: number): Promise<boolean>` | Takes `key` until `until` (ms): true for the first caller only. One run per schedule tick across instances. |
 | `unlock?` | `(key: string, until: number): Promise<void>` | Undo a schedule reservation when storing its job failed. |
+| `names?` | `(now: number): Promise<{ name: string; jobs: number; }[]>` | How many jobs of each name are due at `now` and not held: the log tells of those that no build knows any more. |
 
 #### `JobRecord`
 

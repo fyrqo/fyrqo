@@ -41,6 +41,10 @@ pub trait JobQueue: MaybeSend + MaybeSync {
     fn unlock<'a>(&'a self, _key: &'a str, _until: f64) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
+    /// How many jobs of each name are due at `now` and not held: the log tells of those that no build knows any more.
+    fn names(&self, _now: f64) -> BoxFuture<'_, Result<Vec<(String, u64)>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     /// Whether all instances of the app see these locks. A queue of the app's own has to see to that.
     #[doc(hidden)]
     fn is_shared(&self) -> bool {

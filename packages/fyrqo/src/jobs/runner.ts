@@ -10,6 +10,8 @@ import {
   JOBS_QUEUE_PATIENCE,
   JOBS_SCHEDULE_KEY,
   JOBS_SCHEDULE_TTL,
+  JOBS_UNKNOWN_EVERY,
+  JOBS_UNKNOWN_KEPT,
 } from '#config/defaults'
 import type { JobRecord, JobSpec } from '#spec'
 import { type Cron, nextRun, type OffsetAt, parseCron, utc } from './cron.ts'
@@ -126,6 +128,44 @@ export async function tick(rt: JobsRuntime, time: number): Promise<number> {
   }
   throwFailures(failures)
   return queued
+}
+
+/** Due jobs that this build does not have: their names, how many, and those that have waited for long enough. */
+interface Unknown {
+  names: { name: string; jobs: number }[]
+  overdue: JobRecord[]
+}
+
+/** How many of them are taken at once. */
+const UNKNOWN_BATCH = 100
+
+/**
+ * Looks for due jobs under names that this build does not have: renamed, or removed, since they were sent. They wait,
+ * as another build may still run them (a deployment that goes on, or is taken back), but not for good.
+ */
+async function unknownJobs(rt: JobsRuntime): Promise<Unknown> {
+  const now = Date.now()
+  const all = (await rt.queue.names?.(now)) ?? []
+  const names = all.filter(({ name }) => !Object.hasOwn(rt.specs, name))
+  const overdue: JobRecord[] = []
+  for (const { name } of names) {
+    const before = now - JOBS_UNKNOWN_KEPT
+    const until = rt.leaseUntil(name, now)
+    overdue.push(...(await rt.queue.claim(name, UNKNOWN_BATCH, before, until)))
+  }
+  return { names, overdue }
+}
+
+const tellUnknown = ({ name, jobs }: Unknown['names'][number]): void =>
+  console.warn(
+    `[fyrqo] jobs: ${jobs} due under the name "${name}", which this build does not have: they wait for one that does, and become dead letters ${JOBS_UNKNOWN_KEPT / DAY} days after their time`,
+  )
+
+/** What a host without a runner does once an hour: tells of the jobs that no build knows, and ends the oldest. */
+export async function sortOut(rt: JobsRuntime, platform: unknown): Promise<void> {
+  const { names, overdue } = await unknownJobs(rt)
+  names.forEach(tellUnknown)
+  await Promise.all(overdue.map((job) => runOf(rt, job, platform)))
 }
 
 /** Says what the queue refused to note of `job`. */
@@ -366,6 +406,21 @@ export function startRunner(
     else for (const job of jobs) start(job)
   }
 
+  /** The names that were told, and when to look for more. */
+  const told = new Set<string>()
+  let unknownAt = started
+  const unknown = async (): Promise<void> => {
+    const { names, overdue } = await unknownJobs(rt)
+    for (const found of names) {
+      if (!told.has(found.name)) tellUnknown(found)
+      told.add(found.name)
+    }
+    // There may be more of them.
+    unknownAt = Date.now() + (overdue.length < UNKNOWN_BATCH ? JOBS_UNKNOWN_EVERY : 0)
+    if (stopping && overdue.length > 0) await rt.queue.release(overdue)
+    else overdue.forEach(start)
+  }
+
   /** The next look: after `poll`, or at the next tick. One that failed is tried again after `poll`. */
   const arm = (): void => {
     if (stopping || looking) return
@@ -392,6 +447,7 @@ export function startRunner(
         if (!stopping && isDue(s, Date.now())) await ask(tickOf(s), () => schedule(s))
       for (const [name, spec] of Object.entries(rt.specs))
         if (!stopping && free(name, spec) > 0) await ask(name, () => claim(name, spec))
+      if (!stopping && Date.now() >= unknownAt) await ask('the names', unknown)
     } while (again)
     looking = false
     arm()

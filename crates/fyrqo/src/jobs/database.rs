@@ -44,6 +44,10 @@ pub const SQL: &[(&str, &str)] = &[
     ),
     ("release", "UPDATE fyrqo_jobs SET held_until = 0, attempts = attempts - 1 WHERE id = ? AND attempts > 0"),
     (
+        "names",
+        "SELECT name, COUNT(*) AS jobs FROM fyrqo_jobs WHERE state = 'queued' AND run_at <= ? AND held_until <= ? GROUP BY name",
+    ),
+    (
         "failed",
         "SELECT id, name, payload, attempts, run_at, created_at, job_key, request_id, error, failed_at FROM fyrqo_jobs WHERE state = 'failed' ORDER BY failed_at DESC LIMIT ?",
     ),
@@ -240,6 +244,14 @@ impl JobQueue for DatabaseQueue {
             self.init().await?;
             self.db.run(sql("unlockTick"), &[Value::str(key), ms(until)]).await?;
             Ok(())
+        })
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn names(&self, now: f64) -> BoxFuture<'_, Result<Vec<(String, u64)>>> {
+        Box::pin(async move {
+            self.init().await?;
+            let rows = self.db.query(sql("names"), &[ms(now), ms(now)]).await?;
+            Ok(rows.iter().map(|row| (row.get("name").to_js_string(), row.get("jobs").to_number() as u64)).collect())
         })
     }
     fn lock<'a>(&'a self, key: &'a str, now: f64, until: f64) -> BoxFuture<'a, Result<bool>> {

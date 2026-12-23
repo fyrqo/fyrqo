@@ -30,6 +30,8 @@ export interface JobQueue {
   lock(key: string, now: number, until: number): Promise<boolean>
   /** Undo a schedule reservation when storing its job failed. */
   unlock?(key: string, until: number): Promise<void>
+  /** How many jobs of each name are due at `now` and not held: the log tells of those that no build knows any more. */
+  names?(now: number): Promise<{ name: string; jobs: number }[]>
 }
 
 /** The queues that only this process sees. */
@@ -61,6 +63,7 @@ export function deferredQueue(get: () => JobQueue): JobQueue {
     retry: async (id, now) => get().retry(id, now),
     lock: async (key, now, until) => get().lock(key, now, until),
     unlock: async (key, until) => get().unlock?.(key, until),
+    names: async (now) => get().names?.(now) ?? [],
   }
   later.set(queue, get)
   return queue
@@ -103,6 +106,7 @@ export function limited(queue: JobQueue): JobQueue {
     lock: async (key, now, until) =>
       inTime(queue.lock(key, now, until), (got) => (got ? queue.unlock?.(key, until) : undefined)),
     unlock: async (key, until) => inTime(Promise.resolve(queue.unlock?.(key, until))),
+    names: async (now) => inTime(Promise.resolve(queue.names?.(now) ?? [])),
   }
   later.set(out, () => queue)
   return out
