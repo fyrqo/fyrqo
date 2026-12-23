@@ -256,6 +256,15 @@ test('server.trustProxy: visitors behind one CDN have their own addresses, and n
   expect(await asked(behind, balancer('192.0.2.4, 203.0.113.9'))).toBe('192.0.2.4')
 })
 
+test('a realtime channel is refused at once: a function keeps no connection open', async () => {
+  const open: App = () => new Response(new ReadableStream())
+  const event = { ...EVENT, rawPath: '/_fyrqo/ch/chat' }
+  const { handler } = await load(open)
+  const answer = await Promise.race([handler(event, {}), Bun.sleep(1000)])
+  expect(answer).toMatchObject({ statusCode: 501, isBase64Encoded: false })
+  expect(JSON.parse(answer?.body ?? '')).toMatchObject({ status: 501, title: 'Not Implemented' })
+})
+
 /** An app that defers work, sends jobs (one from a schedule), and writes down what ran. */
 function working(ran: string[]): App {
   const slowly = async (name: string): Promise<void> => {

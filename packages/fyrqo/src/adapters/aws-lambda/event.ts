@@ -3,7 +3,7 @@
  * function URL and an HTTP API send payload 2.0, a REST API (and an HTTP API set to it) 1.0, a load balancer one of its
  * own, close to 1.0. AWS documents them for each service.
  */
-import { FORWARDED_HEADERS } from '#config/defaults'
+import { CHANNEL_PREFIX, FORWARDED_HEADERS } from '#config/defaults'
 import { clientAddress, readForwarded, validHost } from '#serve/proxy'
 import type { ServeOptions } from '#spec'
 
@@ -139,4 +139,21 @@ export function answerHead(event: HttpEvent, response: Response): Record<string,
   const lists = headers.map(([name, value]) => [name, [value]])
   if (cookies.length > 0) lists.push(['set-cookie', cookies])
   return { statusCode, multiValueHeaders: Object.fromEntries(lists) }
+}
+
+/**
+ * The answer to a client that opens a realtime channel, `undefined` for any other request. A function answers and ends,
+ * so the client would wait for the first event until the function's timeout, and then connect again.
+ */
+export function refuseChannel(request: Request): Response | undefined {
+  if (!new URL(request.url).pathname.startsWith(CHANNEL_PREFIX)) return undefined
+  return Response.json(
+    {
+      type: 'about:blank',
+      title: 'Not Implemented',
+      status: 501,
+      detail: 'AWS Lambda keeps no connection open, so realtime channels need another host.',
+    },
+    { status: 501, headers: { 'content-type': 'application/problem+json' } },
+  )
 }

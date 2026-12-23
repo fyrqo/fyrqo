@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +9,7 @@ import { serverlessJobsNotes } from '../../src/cli/workers.ts'
 import { createData } from '../../src/data/index.ts'
 import { job } from '../../src/jobs/job.ts'
 import { routeTypes, scanRoutes } from '../../src/router/scan.ts'
+import { buildApp, linkFyrqo, projects } from './fixtures/app.ts'
 
 const adapter = (name: string) => ({ name: `fyrqo/adapters/${name}`, build: async () => {} })
 
@@ -79,6 +80,33 @@ test('serverless builds say what their host does with jobs', () => {
   const cf = serverlessJobsNotes({ adapter: adapter('cloudflare'), app: app('database') }, 1)
   expect(cf).toEqual([])
   expect(serverlessJobsNotes({ adapter: adapter('bun'), app: app() }, 3)).toEqual([])
+})
+
+test('a build for a host without channels names those of the app', async () => {
+  const { create, remove } = projects()
+  const said: string[] = []
+  const warn = spyOn(console, 'warn').mockImplementation((line) => void said.push(String(line)))
+  try {
+    for (const host of ['vercel', 'netlify', 'aws-lambda', 'bun']) {
+      const root = linkFyrqo(
+        create({
+          'fyrqo.config.ts': `export default { adapter: { name: 'fyrqo/adapters/${host}', build: async () => {} } }`,
+          'src/routes/+page.tsx': 'export default () => <p>Hello</p>\n',
+          'src/channels/chat.ts': `import { channel } from 'fyrqo/realtime'
+export const contract = channel({ client: {}, server: {} })
+`,
+        }),
+      )
+      await buildApp(root)
+    }
+  } finally {
+    warn.mockRestore()
+    remove()
+  }
+  const notes = said.filter((line) => line.includes('channels:'))
+  expect(notes).toHaveLength(3)
+  for (const [at, host] of ['vercel', 'netlify', 'aws-lambda'].entries())
+    expect(notes[at]).toContain(`chat will not work on ${host}`)
 })
 
 test('fyrqo jobs lists the jobs, their options and next runs', () => {

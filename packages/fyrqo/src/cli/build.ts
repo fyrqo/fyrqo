@@ -154,7 +154,7 @@ import { UrlFiles, type UrlScript } from './url-files.ts'
 import { validatorCode } from './validator-code.ts'
 import { warnOnce } from './warn-once.ts'
 import { ownDrivers, perProcessState, workersKvNote } from './worker-state.ts'
-import { serverlessJobsNotes, serverlessNote } from './workers.ts'
+import { serverlessChannelsNote, serverlessJobsNotes, serverlessNote } from './workers.ts'
 
 /**
  * `rust:` imports in the TS server bundle: the dev addon, a release addon next to the
@@ -1532,11 +1532,16 @@ function writeHost(
     channelFiles(config.channelsDir).length,
     jobFiles(config).length,
   )
-  const serverless = serverlessNote(config)
-  if (serverless) console.warn(`  ${serverless}`)
   const ownQueue = ownDrivers(config.hooksFile)('queue')
-  for (const note of serverlessJobsNotes(config, jobFiles(config).length, ownQueue))
-    console.warn(`  ${note}`)
+  for (const note of [
+    serverlessNote(config),
+    serverlessChannelsNote(
+      config,
+      channelFiles(config.channelsDir).map((c) => c.name),
+    ),
+    ...serverlessJobsNotes(config, jobFiles(config).length, ownQueue),
+  ])
+    if (note) console.warn(`  ${note}`)
   const serveOptions = {
     ...config.server,
     static: {

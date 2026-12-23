@@ -151,6 +151,29 @@ for (const status of [400, 408, 425, 426, 429, 500, 503]) {
   })
 }
 
+test('a host without channels (501) is asked once', async () => {
+  let asked = 0
+  Object.assign(globalThis, {
+    fetch: async () => {
+      asked++
+      return Response.json({ title: 'Not Implemented', detail: 'Another host' }, { status: 501 })
+    },
+  })
+  const c = connect<typeof chat>('chat', {
+    baseUrl: server.url.origin,
+    transport: 'sse',
+    reconnect: { min: 1, max: 1 },
+  })
+  const errors: unknown[] = []
+  c.onError((problem) => errors.push(problem))
+  await until(() => c.state === 'closed')
+  await Bun.sleep(20)
+  expect(asked).toBe(1)
+  expect(errors).toEqual([
+    { type: 'about:blank', title: 'Not Implemented', status: 501, detail: 'Another host' },
+  ])
+})
+
 for (const transport of ['websocket', 'sse'] as const) {
   test(`${transport}: a function of the app that throws stops neither the others nor the connection`, async () => {
     signedIn = true
