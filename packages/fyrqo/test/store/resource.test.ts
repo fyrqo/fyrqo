@@ -91,6 +91,21 @@ describe('resource: source', () => {
     expect([r.data.value, r.status.value]).toEqual(['from loader', 'success'])
     expect(api.calls).toEqual([])
   })
+
+  test('on the server it loads without initial, as the browser does first', () => {
+    const api = server(1, () => 'fetched')
+    const seen = [() => 'x', () => null].map((source) =>
+      runInScope({ data: new Map() }, () => {
+        const r = resource(source, api.fetch, { cacheKey: uid('ssr') })
+        return [r.data.value, r.status.value, r.loading.value]
+      }),
+    )
+    expect(seen).toEqual([
+      [undefined, 'loading', true],
+      [undefined, 'idle', false],
+    ])
+    expect(api.calls).toEqual([])
+  })
 })
 
 describe('resource: shared cache', () => {

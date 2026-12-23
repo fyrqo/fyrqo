@@ -396,8 +396,9 @@ releases.updatedAt.value // when data last arrived (Date.now()), 0 before
 await releases.refetch()
 ```
 
-In the browser a resource fetches at once. During server rendering it shows `initial` and fetches nothing: load
-server data with a route [`loader`](/docs/data-loading), and pass it as `initial`.
+In the browser a resource fetches at once. The server fetches nothing: load server data with a route
+[`loader`](/docs/data-loading), and pass it as `initial`. The page then arrives with it. Without `initial`, a resource is
+`loading` on the server too, so the page arrives with your placeholder.
 
 ### From a source
 
@@ -545,7 +546,7 @@ function searchParam(name: string, initial?: string): Signal<string>
 ### `resource`
 
 Async data with its state. In the browser it fetches at once (or when `source` gives a value, and again when the
-value changes, aborting the old request); during server rendering it stays at `initial` and fetches nothing.
+value changes, aborting the old request). The server fetches nothing: there it shows `initial`, or it is `loading`.
 
 ```ts
 const product = resource(() => id.value, (id, { signal }) => api(`/products/${id}`, { signal }), { key: (id) => ['product', id] })

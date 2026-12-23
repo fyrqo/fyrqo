@@ -69,7 +69,7 @@ export function Weather() {
 }
 ```
 
-Ask for the data, not for `loading`: that is `true` during a refresh too, while the cached copy could be shown.
+Ask for the data, not for `loading`: that is `true` during a refresh too, while the cached copy could be shown. The placeholder is in the page's HTML already: on the server, a resource without `initial` is `loading`.
 
 Stores saved to IndexedDB load asynchronously too: `store.$hydrated` is a signal that turns `true` once saved data is back, and stays `false` in the server's HTML. See [Persistence & sync](/docs/persistence).
 

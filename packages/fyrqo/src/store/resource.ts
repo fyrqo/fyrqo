@@ -3,6 +3,10 @@
  * refetches when the page comes back, and `invalidate` marks entries stale. `mutation` runs a write with an
  * optimistic update that is undone, on its own, when the write fails.
  */
+declare const __FYRQO_BROWSER__: true | undefined
+// What only a server needs: the build of browser code defines the constant, and leaves it out.
+const server = typeof __FYRQO_BROWSER__ === 'undefined'
+
 import {
   RESOURCE_GC_TIME,
   RESOURCE_MAX_ENTRIES,
@@ -305,9 +309,13 @@ type Sourced<S, T> = [
 const fromSource = <S, T>(args: Plain<T> | Sourced<S, T>): args is Sourced<S, T> =>
   typeof args[1] === 'function'
 
+/** Whether a source has nothing to fetch. */
+const nothing = (value: unknown): value is null | false | undefined =>
+  value == null || value === false
+
 /**
  * Async data with its state. In the browser it fetches at once (or when `source` gives a value, and again when the
- * value changes, aborting the old request); during server rendering it stays at `initial` and fetches nothing.
+ * value changes, aborting the old request). The server fetches nothing: there it shows `initial`, or it is `loading`.
  *   const product = resource(() => id.value, (id, { signal }) => api(`/products/${id}`, { signal }), { key: (id) => ['product', id] })
  */
 export function resource<T>(
@@ -387,11 +395,14 @@ function sourced<S, T>(
     return { ...entry(key, copy.value), free: copy.$dispose }
   }
 
-  // On the server, nothing is fetched or shared between requests: the resource shows `initial`.
-  if (!isBrowser()) {
-    const value = source()
-    if (value !== null && value !== false && value !== undefined)
-      current.value = make(value, initial)
+  // On the server, nothing is fetched or shared between requests: the resource shows `initial`, or without one what
+  // the browser shows first, a fetch that runs.
+  if (server && !isBrowser()) {
+    if (!nothing(source())) {
+      const e = entry([], signal<T | undefined>(initial))
+      if (initial === undefined) e.status.value = 'loading'
+      current.value = e
+    }
     return out
   }
 
@@ -422,7 +433,7 @@ function sourced<S, T>(
 
   const attach = (value: S | null | false | undefined): void => {
     const old = current.peek()
-    if (value === null || value === false || value === undefined) {
+    if (nothing(value)) {
       current.value = undefined
       own = undefined
       if (old) release(old)

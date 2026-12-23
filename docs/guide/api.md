@@ -1085,7 +1085,7 @@ function remove<U>(target: Writable<U[]>, which: ((item: U, index: number) => bo
 #### `resource`
 
 Async data with its state. In the browser it fetches at once (or when `source` gives a value, and again when the
-value changes, aborting the old request); during server rendering it stays at `initial` and fetches nothing.
+value changes, aborting the old request). The server fetches nothing: there it shows `initial`, or it is `loading`.
 
 ```ts
 const product = resource(() => id.value, (id, { signal }) => api(`/products/${id}`, { signal }), { key: (id) => ['product', id] })
