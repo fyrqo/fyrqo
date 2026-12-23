@@ -111,6 +111,14 @@ focus traversal and links keep their native behavior. The loader queues key pres
 button clicks and form submissions for the mounted handlers. A replayed key cannot cancel an earlier
 browser action. Use `client:load` for shortcuts that must intercept the first key immediately.
 
+**An early click goes only to what was pressed.** Mounting can change an island: a saved cart or a newer
+list puts other texts into its buttons, or other buttons in their place. The click is repeated on the
+element with the same `id`, `name` and label, in the same row of a list. When that element is gone, or
+when two could be meant, nothing is pressed. A number in a label may change, as in `Cart (2)`.
+
+**Custom elements** with fields of their own, such as those of a design system, show at once what is
+typed in them. A press inside one waits for the island, like a press on the island's own buttons.
+
 ### Tune loading for a whole application
 
 Keep immediately required state in a small `client:load` component near the shared layout. A

@@ -1,5 +1,5 @@
 /**
- * Island loader, inlined into pages that contain islands (about 1 KB with Brotli).
+ * Island loader, inlined into pages that contain islands (about 1.5 KB with Brotli).
  *
  * Each `<fyrqo-island>` names its client chunk (`data-c`), component export (`data-e`),
  * serialized props (`data-p`) and strategy (`data-s`): `load`, `idle`, `visible` (default) or
@@ -85,46 +85,112 @@ function hydrate(island: HTMLElement, entry: Connection): Promise<void> {
   return entry.loading
 }
 
-function path(root: Element, el: Element): number[] {
-  const out: number[] = []
-  for (let n = el; n !== root && n.parentElement; n = n.parentElement)
-    out.unshift(Array.prototype.indexOf.call(n.parentElement.children, n))
-  return out
-}
+/** `el` and the elements around it, up to `root`. */
+const chain = (el: Element | null, root: Node): Element[] =>
+  el && el !== root ? [el, ...chain(el.parentElement, root)] : []
 
-function replay(island: HTMLElement, e: Event, p: number[], value: unknown): void {
-  let target: Element | undefined = island
-  for (const i of p) target = target?.children[i]
-  if (!target) return
-  if (value !== undefined && 'value' in target) target.value = value
-  if (e.type === 'submit') (target as HTMLFormElement).requestSubmit()
-  else if (e.type === 'focusin') {
-    if (document.activeElement === document.body) (target as HTMLElement).focus()
-  } else target.dispatchEvent(new (e.constructor as typeof Event)(e.type, e))
+const say = (el: Element): string => (el.getAttribute('aria-label') || el.textContent).trim()
+/** The text of an element without numbers: they may change, as in `Cart (2)`. */
+const words = (el: Element): string => say(el).replace(/[\p{N}\s]+/gu, '')
+
+/**
+ * Remembers the element of an early event. Mounting can change the island (a saved cart, a newer list): it puts other
+ * texts into the same elements, or draws all of them again. A press then goes to the one element with the same `id`,
+ * name and label, in the same row if there are rows, or to none. `named`: what was pressed inside `el` has a label.
+ */
+function remember(
+  el: Element,
+  island: Element,
+  press: boolean,
+  named?: unknown,
+): () => Element | undefined {
+  const root = el.getRootNode()
+  const inside = root instanceof ShadowRoot
+  const all = inside ? root : island
+  // A press on an icon is meant for its button.
+  const pressed = press && (named ? el : chain(el, all).find((x) => say(x) || 'value' in x))
+  // The custom element around it has to be the same too.
+  const outer = inside && remember(root.host, island, press, named || pressed)
+  const own = pressed || el
+  const like = (key: (x: Element) => string, text: string, root: ParentNode): Element[] =>
+    [...root.querySelectorAll(own.localName)].filter((x) => key(x) === text)
+  const label = words(own)
+  const twins = like(words, label, all)
+  const row = chain(own, all).findIndex(
+    (x) =>
+      (x.matches('li,tr') && words(x) !== label) ||
+      twins.some((twin) => !twin.contains(own) && x.parentNode?.contains(twin)),
+  )
+  // In a row all of its text counts, also the numbers. (Without one the last part is the same for all.)
+  const key = (x: Element): string =>
+    x.id + x.getAttribute('name') + (row < 0 ? words : say)(x) + chain(x, all)[row]?.textContent
+  const was = key(own)
+  return () => {
+    const host = outer ? outer() : island
+    const now = outer ? host?.shadowRoot : island
+    if (!now) return host
+    const found = like(key, was, now)
+    // What was typed stays in its field.
+    return (pressed ? found.includes(own) : now.contains(el)) ? el : found[1] ? undefined : found[0]
+  }
 }
 
 const INTENT = ['pointerover', 'touchstart']
+/** The last `input` of each field in a custom element. The element itself has `null` then, else its own last event. */
+const last = new WeakMap<EventTarget, Event | null>()
 
 function capture(e: Event): void {
   const { target, type } = e
-  if (!(target instanceof Element)) return
+  const path = e.composedPath()
+  // What was pressed. For an event from inside a custom element (an open shadow root), `target` is that element.
+  const [part] = path
+  if (!(target instanceof Element && part instanceof Element)) return
   const island = target.closest<HTMLElement>(ISLAND)
   const entry = island && active.get(island)
   if (!entry || entry.dispose !== undefined) return
+  const click = type === 'click'
   // Let the browser edit text, drive focus and activate plain links even if the import never arrives.
-  if (INTENT.includes(type) || (type === 'click' && target.closest('a[href]'))) {
+  if (
+    target === island ||
+    INTENT.includes(type) ||
+    (click && path.some((x) => x instanceof Element && x.matches('a[href]')))
+  ) {
     hydrate(island, entry)
     return
   }
-  if (type === 'click' || type === 'submit') e.preventDefault()
-  // Keep native editing and focus traversal, then deliver the key to the mounted handler once.
-  if (type !== 'focusin') e.stopPropagation()
-  // A synchronous loading listener can replace the control. Capture its path and value first.
-  const p = path(island, target)
-  const value =
-    (type === 'input' || type === 'change') && 'value' in target ? target.value : undefined
-  hydrate(island, entry).then(
-    () => current(island, entry) && replay(island, e, p, value),
+  const typed = type === 'input' || type === 'change'
+  // A custom element hears at once what is typed in it, or it would draw its field without the text.
+  const told = typed && target.localName.includes('-')
+  if (told) {
+    // Its own event after that of a field in it says nothing new.
+    if (part === target && last.get(target) === null) return
+    last.set(target, null).set(part, e)
+  } else {
+    // Keep native editing and focus traversal, then deliver the key to the mounted handler once.
+    if (type !== 'keydown') e.preventDefault()
+    if (type !== 'focusin') e.stopPropagation()
+  }
+  // A synchronous loading listener can replace the control. Remember it and its value first.
+  const find = remember(part, island, click)
+  const value = 'value' in part && part.value
+  // A closed shadow root hides its field, and its element has not read it yet.
+  const hidden = told && part === target && e.isTrusted
+  const found = hydrate(island, entry).then(find)
+  // What was typed in a custom element comes first: a press may use it.
+  ;(told ? found : found.then()).then(
+    (to) => {
+      if (!to || !current(island, entry) || (told && last.get(part) !== e)) return
+      if (type === 'submit') (to as HTMLFormElement).requestSubmit()
+      else if (type === 'focusin') {
+        if (document.activeElement === document.body) (to as HTMLElement).focus()
+      } else {
+        if (typed && !hidden && 'value' in to && to.value !== value) to.value = value
+        to.dispatchEvent(new (e.constructor as typeof Event)(told ? 'input' : type, e))
+        // A text field says `change` when it is left.
+        if (told && !('inputType' in e && to.matches(':focus')))
+          to.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+    },
     () => {},
   )
 }

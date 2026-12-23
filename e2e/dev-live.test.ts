@@ -228,6 +228,27 @@ test('replacement state survives a hydration retry and belongs to the working in
   )
 })
 
+test('a handler passed with a spread runs once after live updates', async () => {
+  const original = await Bun.file(counterFile).text()
+  const count = async () => Number.parseInt((await text('button')).replace(/\D+/, ''), 10)
+  for (const word of ['Spread', 'Again']) {
+    await change(
+      counterFile,
+      () =>
+        original.replace(/onClick=\{(.+?)\}\s*>/, '{...{ onClick: $1 }}>').replace('Pressed', word),
+      async () => (await text('button')).startsWith(word),
+    )
+    const before = await count()
+    await page.locator('button').click()
+    expect(await count()).toBe(before + 2)
+  }
+  await change(
+    counterFile,
+    () => original,
+    async () => (await text('button')).startsWith('Pressed'),
+  )
+})
+
 test('a browser error resolves to the source component in the dev overlay', async () => {
   const original = await Bun.file(counterFile).text()
   const source = original

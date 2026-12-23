@@ -67,32 +67,6 @@ export const SVG_ELEMENTS: ReadonlySet<string> = new Set([
   'view',
 ])
 
-/** Bubbling events handled by one listener on `document` instead of one per element. */
-export const DELEGATED_EVENTS: ReadonlySet<string> = new Set([
-  'beforeinput',
-  'click',
-  'contextmenu',
-  'dblclick',
-  'focusin',
-  'focusout',
-  'input',
-  'keydown',
-  'keyup',
-  'mousedown',
-  'mousemove',
-  'mouseout',
-  'mouseover',
-  'mouseup',
-  'pointerdown',
-  'pointermove',
-  'pointerout',
-  'pointerover',
-  'pointerup',
-  'touchend',
-  'touchmove',
-  'touchstart',
-])
-
 /** Attributes set as DOM properties rather than attributes. */
 export const DOM_PROPERTIES: ReadonlySet<string> = new Set([
   'value',

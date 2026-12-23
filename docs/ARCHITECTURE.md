@@ -122,7 +122,7 @@ The loader defines the `fyrqo-island` custom element. On connect it schedules hy
 | `load` | immediately |
 | `interaction` | on first interaction |
 
-Pointer-over, focus or touch start loading early. Click, input, change, submit or keydown events that arrive before the island is live are captured, and replayed after rendering on the element at the same child-index path.
+Pointer-over, focus or touch start loading early. Click, input, change, submit or keydown events that arrive before the island is live are captured. The loader remembers what was pressed (its tag, `id`, `name`, label and the text of its row), and after rendering repeats the event on that element, or on none when it is gone or two could be meant. Typing stays in its field. For an event from an open shadow root it does the same inside the custom element.
 
 Every wait is bounded: idle callbacks also get a timer (`ISLAND_IDLE_TIMEOUT`), and a `visible` island whose content has no box (`display: none`) hydrates when idle, since it can never intersect.
 

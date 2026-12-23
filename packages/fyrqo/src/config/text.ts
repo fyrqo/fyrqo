@@ -85,3 +85,14 @@ export function scriptJson(value: unknown): string {
 export function booleanText(name: string): boolean {
   return /^aria-|^(?:draggable|spellcheck|contenteditable|writingsuggestions)$/i.test(name)
 }
+
+/**
+ * Whether one listener on the document handles an event for every element (`$$event` handlers), so that all of them run
+ * in the order of the tree. The others attach to their element. So do `touchstart` and `touchmove`: a browser ignores
+ * `preventDefault()` in a touch listener on the document.
+ */
+export function delegated(event: string): boolean {
+  return /^((before)?input|(dbl)?click|contextmenu|focus(in|out)|key(down|up)|(mouse|pointer)(down|move|out|over|up)|touchend)$/.test(
+    event,
+  )
+}

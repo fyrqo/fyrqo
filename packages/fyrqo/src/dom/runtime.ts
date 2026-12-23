@@ -1,4 +1,5 @@
-import { booleanText, cssProperty } from '#config/text'
+import { DISPATCH_KEY } from '#config/keys'
+import { booleanText, cssProperty, delegated } from '#config/text'
 import {
   createRoot,
   effect,
@@ -339,11 +340,12 @@ export function spread(
     } else if (key === 'ref') {
       if (typeof props.ref === 'function') props.ref(el)
     } else if (/^on[A-Z:]/.test(key)) {
-      on(
-        el,
-        key[2] === ':' ? key.slice(3) : key.slice(2).toLowerCase(),
-        props[key] as EventListener,
-      )
+      const event = key[2] === ':' ? key.slice(3) : key.slice(2).toLowerCase()
+      // As the compiler writes a handler that stands alone: one order, one `stopPropagation()` for all of them.
+      if (delegated(event)) {
+        Reflect.set(el, `$$${event}`, props[key])
+        delegate([event])
+      } else on(el, event, props[key] as EventListener)
     } else if (!key.startsWith('client:') && !/^on.|[\s"'<>/=\p{Cc}]|^$/iu.test(key)) {
       // Not `onclick: "…"` (script from data) nor a name no attribute has, as on the server (ssrSpread).
       const name = key === 'className' ? 'class' : key === 'htmlFor' ? 'for' : key
@@ -358,7 +360,8 @@ export function spread(
 function dispatch(e: Event): void {
   // biome-ignore lint/style/useTemplate: the runtime compresses 3 B smaller with it (the size budget).
   const key = '$$' + e.type
-  let node: unknown = e.target
+  // Not `e.target`: for an event from inside an open shadow root that is the host, here on the document.
+  let node: unknown = e.composedPath()[0]
   Object.defineProperty(e, 'currentTarget', { configurable: true, get: () => node })
   while (node instanceof Node) {
     const handler: unknown = Reflect.get(node, key)
@@ -370,11 +373,25 @@ function dispatch(e: Event): void {
   }
 }
 
-/** Installs one document-level listener per event type for compiled `$$event` handlers. */
+const isListener = (value: unknown): value is EventListener => typeof value === 'function'
+
+/**
+ * Development only: a live update loads this module again. All copies use the first one's dispatcher, or a handler
+ * would run once for each of them.
+ */
+function shared(): EventListener {
+  const first: unknown = Reflect.get(document, DISPATCH_KEY)
+  if (isListener(first)) return first
+  Reflect.set(document, DISPATCH_KEY, dispatch)
+  return dispatch
+}
+
+/** Installs one document-level listener per event type for `$$event` handlers. */
 export function delegate(events: string[]): void {
   if (typeof document === 'undefined') return
   // EventTarget already deduplicates the same listener and capture flag on this document.
-  for (const name of events) document.addEventListener(name, dispatch)
+  for (const name of events)
+    document.addEventListener(name, import.meta.env.DEV ? shared() : dispatch)
 }
 
 /** Renders `fn()` into `container`, replacing its content. Returns a disposer. */

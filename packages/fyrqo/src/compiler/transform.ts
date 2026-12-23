@@ -8,14 +8,13 @@ import type {
   Program,
 } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
-import { booleanText } from '#config/text'
+import { booleanText, delegated } from '#config/text'
 import { type AnyNode, isNode, jsxAttrName, jsxName, type Spanned, unwrapTs } from './ast.ts'
-import { DEV_SIGNALS, devSignals } from './dev-signals.ts'
+import { devSignals } from './dev-signals.ts'
 import { SourceEdits } from './edits.ts'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import {
   cleanJsxText,
-  DELEGATED_EVENTS,
   DOM_PROPERTIES,
   decodeEntities,
   escapeAttr,
@@ -434,7 +433,7 @@ class Transformer {
     }
     if (/^on[A-Z:]/.test(name)) {
       const event = name.startsWith('on:') ? name.slice(3) : name.slice(2).toLowerCase()
-      if (DELEGATED_EVENTS.has(event)) {
+      if (delegated(event)) {
         this.delegated.add(event)
         ops.push(`${el()}.$$${event} = ${code}`)
       } else {
@@ -775,14 +774,7 @@ function importsFor(t: Transformer, options: CompileOptions): string {
     prelude += `import { ${names.join(', ')} } from ${jsLiteral(runtime)};\n`
   }
   if (t.hoisted.length > 0) prelude += `${t.hoisted.join(';\n')};\n`
-  if (t.delegated.size > 0) {
-    // One document listener across hot copies of the runtime. The dispatcher reads the
-    // current handler from the event target and never closes over a component.
-    const delegate = options.live
-      ? `((globalThis[Symbol.for(${jsLiteral(DEV_SIGNALS)})] ?? {}).delegate ??= _$delegate)`
-      : '_$delegate'
-    prelude += `${delegate}(${jsLiteral([...t.delegated].sort())});\n`
-  }
+  if (t.delegated.size > 0) prelude += `_$delegate(${jsLiteral([...t.delegated].sort())});\n`
   return options.live ? prelude.replaceAll('\n', ' ') : prelude
 }
 

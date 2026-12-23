@@ -321,6 +321,203 @@ test('an old visibility notification cannot activate a reconnected interaction i
   expect(timers).toHaveLength(0)
 })
 
+/** Runs `act` in an island of `html` before its code is there. Returns which elements hear `type` after `mount`. */
+async function early(
+  html: string,
+  type: string,
+  act: (island: HTMLElement) => void,
+  mount: (island: HTMLElement) => void,
+): Promise<Element[]> {
+  const entry = join(dir, 'early-island.ts')
+  await Bun.write(
+    entry,
+    `export const __fi_Early = () => null
+export const __fh = (_, island) => { globalThis.__early(island); return () => {} }
+`,
+  )
+  const heard: Element[] = []
+  const { island } = connect(` data-s="interaction">${html}`)
+  Object.assign(island.dataset, { c: entry, e: 'Early' })
+  Object.assign(globalThis, {
+    __early: (el: HTMLElement) => {
+      mount(el)
+      el.addEventListener(type, ({ target }) => target instanceof Element && heard.push(target))
+    },
+  })
+  try {
+    act(island)
+    await settle()
+    return heard
+  } finally {
+    island.remove()
+    Reflect.deleteProperty(globalThis, '__early')
+  }
+}
+
+/** As hydration does where the structure fits: the same elements, with the texts and labels of `html`. */
+const patch = (html: string) => (island: HTMLElement) => {
+  const next = document.createElement('div')
+  next.innerHTML = html
+  const walk = (from: Node, to: Node): void => {
+    if (to.nodeType === Node.TEXT_NODE) from.textContent = to.textContent
+    const label = to instanceof Element && to.getAttribute('aria-label')
+    if (label && from instanceof Element) from.setAttribute('aria-label', label)
+    for (const [i, child] of to.childNodes.entries()) {
+      const same = from.childNodes[i]
+      if (same) walk(same, child)
+    }
+  }
+  walk(island, next)
+}
+const draw = (html: string) => (island: HTMLElement) => {
+  island.innerHTML = html
+}
+const list = (...names: string[]) =>
+  `<ul>${names.map((name) => `<li>${name} <button>Remove</button></li>`).join('')}</ul>`
+const cards = (...names: string[]) =>
+  names
+    .map((name) => `<div><b>${name}</b><p><button>Edit</button><button>Remove</button></p></div>`)
+    .join('')
+const icons = (...names: string[]) =>
+  names
+    .map((name) => `<div><button aria-label="Remove ${name}"><svg></svg></button></div>`)
+    .join('')
+
+for (const { name, html, press, mount, heard } of [
+  {
+    name: 'goes to the pressed button when nothing else changed',
+    html: '<h2>Cart</h2><button>Open</button>',
+    press: 'button',
+    mount: () => {},
+    heard: ['Open'],
+  },
+  {
+    name: 'goes to the same button when only a number in it changed',
+    html: '<button>Cart (0)</button><p>Empty</p>',
+    press: 'button',
+    mount: patch('<button>Cart (2)</button><p>Lamp</p>'),
+    heard: ['Cart (2)'],
+  },
+  {
+    name: 'finds the button in an island that was drawn again',
+    html: '<button>Cart (0)</button><button>Browse</button>',
+    press: 'button',
+    mount: draw('<b>Hello</b><button>Clear</button><button>Cart (2)</button>'),
+    heard: ['Cart (2)'],
+  },
+  {
+    name: 'is dropped when another button stands in its place',
+    html: '<h2>Cart</h2><button>Browse products</button>',
+    press: 'button',
+    mount: draw('<h2>Cart</h2><button>Remove Lamp</button><button>Remove Chair</button>'),
+    heard: [],
+  },
+  {
+    name: 'is dropped when the button itself now says something else',
+    html: '<button>Save</button>',
+    press: 'button',
+    mount: patch('<button>Saved</button>'),
+    heard: [],
+  },
+  {
+    name: 'follows its row when the rows changed in place',
+    html: list('Lamp', 'Chair'),
+    press: 'li:last-child button',
+    mount: patch(list('Chair', 'Sofa')),
+    heard: ['Chair Remove'],
+  },
+  {
+    name: 'follows its row when the list was drawn again',
+    html: list('Order 1001', 'Order 1002'),
+    press: 'li:last-child button',
+    mount: draw(list('Order 1002', 'Order 1003', 'Order 1004')),
+    heard: ['Order 1002 Remove'],
+  },
+  {
+    name: 'is dropped when its row is gone',
+    html: list('Order 1001', 'Order 1002'),
+    press: 'li:last-child button',
+    mount: patch(list('Order 1003', 'Order 1004')),
+    heard: [],
+  },
+  {
+    name: 'is dropped when the only row is another one',
+    html: list('Lamp'),
+    press: 'button',
+    mount: patch(list('Chair')),
+    heard: [],
+  },
+  {
+    name: 'knows rows that are no list',
+    html: cards('Lamp', 'Chair'),
+    press: 'div:last-child button:last-child',
+    mount: patch(cards('Chair', 'Sofa')),
+    heard: ['Remove in Chair'],
+  },
+  {
+    name: 'on an icon counts for its button',
+    html: icons('Lamp', 'Chair'),
+    press: 'div:last-child svg',
+    mount: patch(icons('Chair', 'Sofa')),
+    heard: ['Remove Chair'],
+  },
+  {
+    name: 'on an icon is dropped when its button is gone',
+    html: icons('Lamp', 'Chair'),
+    press: 'div:last-child svg',
+    mount: patch(icons('Sofa', 'Table')),
+    heard: [],
+  },
+  {
+    name: 'is dropped when two elements could be meant',
+    html: list('Lamp', 'Chair'),
+    press: 'button',
+    mount: draw(list('Lamp', 'Lamp')),
+    heard: [],
+  },
+]) {
+  test(`an early click ${name}`, async () => {
+    const elements = await early(
+      html,
+      'click',
+      (island) =>
+        island.querySelector(press)?.dispatchEvent(new MouseEvent('click', { bubbles: true })),
+      mount,
+    )
+    const read = (el: Element): string => {
+      const button = el.closest('button')
+      const row = el.closest('li')
+      const card = el.closest('div')?.querySelector('b')
+      return card
+        ? `${el.textContent} in ${card.textContent}`
+        : (((row ?? button)?.textContent || button?.getAttribute('aria-label')) ?? '')
+    }
+    expect(elements.map(read)).toEqual(heard)
+  })
+}
+
+test('early typing stays in its field, also when the island was drawn again', async () => {
+  const form = (note: string, first = '') =>
+    `<p>${note}</p>${first}<input name="mail"><input name="city"><textarea></textarea>`
+  const type = (selector: string) => (island: HTMLElement) => {
+    const field = island.querySelector(selector)
+    if (!field || !('value' in field)) throw new Error('missing field')
+    field.value = 'Bonn'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  for (const mount of [
+    patch(form('Your saved address')),
+    draw(form('Your saved address', '<input name="name">')),
+  ]) {
+    for (const selector of ['[name=city]', 'textarea']) {
+      const [field, ...more] = await early(form('Your address'), 'input', type(selector), mount)
+      expect(field?.matches(selector)).toBe(true)
+      expect(field && Reflect.get(field, 'value')).toBe('Bonn')
+      expect(more).toEqual([])
+    }
+  }
+})
+
 test('typing and links keep their native defaults while the island module is loading', () => {
   const { island } = connect(' data-s="interaction"><input><a href="#now">Link</a>')
   for (const key of ['x', 'Tab', 'Enter', 'F5']) {

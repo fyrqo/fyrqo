@@ -71,6 +71,16 @@ An event's `currentTarget` has the element's own type. For example, `<input onIn
 <button type="button" onClick={() => save()}>Save</button>
 ```
 
+A handler behaves the same whether it stands alone, next to a spread or inside it. The handler of the inner element runs first, and `event.stopPropagation()` in it keeps the outer ones from running:
+
+```tsx
+<article {...rest} onClick={open}>
+  <button type="button" onClick={(e) => { e.stopPropagation(); remove() }}>Delete</button>
+</article>
+```
+
+Delegated handlers need their element in the document, and they run after the listeners you add yourself with `addEventListener`. `onTouchStart` and `onTouchMove` attach to the element: `event.preventDefault()` can hold back scrolling there, but not in a touch listener on the document.
+
 ## Props stay reactive
 
 Dynamic props are passed as getters, so a child reads the latest value without the parent re-running:

@@ -64,6 +64,16 @@ describe('dom mode', () => {
     expect(code).toContain('_$delegate(["click"])')
   })
 
+  test('attaches touchstart and touchmove to their element, where they can hold back scrolling', () => {
+    const { code } = dom(
+      'export const A = (p) => <div onTouchStart={p.a} onTouchMove={p.b} onTouchEnd={p.c} />',
+    )
+    expect(code).toContain('_$on(_el$0, "touchstart", p.a)')
+    expect(code).toContain('_$on(_el$0, "touchmove", p.b)')
+    expect(code).toContain('_el$0.$$touchend = p.c')
+    expect(code).toContain('_$delegate(["touchend"])')
+  })
+
   test("sets a select's value once its options are in", () => {
     const { code } = dom(
       `const f = (p) => <select value={p.v} onChange={p.f}>{p.list.map((o) => <option value={o}>{o}</option>)}</select>`,

@@ -159,7 +159,9 @@ describe('runtime primitives', () => {
       children: 'go',
       'client:load': true,
     })
+    document.body.append(el)
     el.click()
+    el.remove()
     expect(el.outerHTML).toBe('<button class="x">go</button>')
     expect(clicked).toBe(1)
     expect(ref as Element | null).toBe(el)
@@ -172,6 +174,16 @@ describe('runtime primitives', () => {
     el.dispatchEvent(new CustomEvent('item-select'))
     el.dispatchEvent(new CustomEvent('item-Select'))
     expect(calls).toBe(1)
+  })
+
+  test('spread attaches touchstart and touchmove to the element, where they can hold back scrolling', () => {
+    const el = document.createElement('div')
+    const log: string[] = []
+    const handler = (e: Event) => log.push(e.type)
+    spread(el, { onTouchStart: handler, onTouchMove: handler })
+    el.dispatchEvent(new Event('touchstart'))
+    el.dispatchEvent(new Event('touchmove'))
+    expect(log).toEqual(['touchstart', 'touchmove'])
   })
 
   test('spread sets no handler from a string and skips names no attribute has', () => {
@@ -252,5 +264,66 @@ describe('compiled components', () => {
     outer.click()
     expect(log).toEqual(['inner', 'outer'])
     outer.remove()
+  })
+
+  test('copies of the runtime that live updates load run a handler once', async () => {
+    const dev = process.env.DEV
+    process.env.DEV = 'true'
+    const button = document.createElement('button')
+    document.body.append(button)
+    let calls = 0
+    try {
+      for (const copy of ['1', '2']) {
+        const runtime: { spread: typeof spread } = await import(
+          `../../src/dom/runtime.ts?copy=${copy}`
+        )
+        expect(runtime.spread).not.toBe(spread)
+        runtime.spread(button, { onDblClick: () => calls++ })
+      }
+    } finally {
+      if (dev === undefined) delete process.env.DEV
+      else process.env.DEV = dev
+    }
+    button.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    expect(calls).toBe(1)
+    button.remove()
+  })
+
+  test('a handler behaves the same alone, next to a spread and inside one', async () => {
+    const mod = await load(`
+      const Alone = (p) => <div onClick={p.onClick} onKeyDown={p.onKeyDown}>{p.children}</div>
+      const Next = ({ onClick, onKeyDown, ...rest }) =>
+        <div {...rest} onClick={onClick} onKeyDown={onKeyDown} />
+      const Inside = (p) => <div {...p} />
+      export const ways = { Alone, Next, Inside }`)
+    const ways = mod.ways as Record<string, (p: Record<string, unknown>) => Node>
+    const root = document.createElement('main')
+    document.body.append(root)
+    const run = (outer: string, inner: string, stop: boolean): string[] => {
+      const log: string[] = []
+      const props = (name: string, children: unknown) => {
+        const handler = (e: Event) => {
+          log.push(`${name} ${e.type}`)
+          if (stop) e.stopPropagation()
+        }
+        return { onClick: handler, onKeyDown: handler, children }
+      }
+      const view = () => ways[inner]?.(props('inner', 'x'))
+      const dispose = render(() => ways[outer]?.(props('outer', view)), root)
+      const target = root.firstElementChild?.firstElementChild
+      target?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      target?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
+      dispose()
+      return log
+    }
+    for (const outer of Object.keys(ways))
+      for (const inner of Object.keys(ways)) {
+        const way = `outer ${outer}, inner ${inner}: `
+        expect(way + run(outer, inner, false)).toBe(
+          `${way}inner click,outer click,inner keydown,outer keydown`,
+        )
+        expect(way + run(outer, inner, true)).toBe(`${way}inner click,inner keydown`)
+      }
+    root.remove()
   })
 })

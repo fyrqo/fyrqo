@@ -58,6 +58,10 @@ regular script report and can include shared dependencies. Do not add them to pa
 
 The default `visible` waits for the first matching element near the viewport. It uses
 `app.islands.visibleMargin` and loads immediately when IntersectionObserver is unavailable.
+An element without a box can never come near it: a closed dialog, menu or tooltip that the
+stylesheet hides. Its definition loads when the browser is idle, or at once when the element is
+shown or a button with `commandfor` or `popovertarget` opens it. The press is not lost: the
+element opens as soon as it is defined.
 Choose `idle` to use the island idle timeout and fallback, or `load` for controls needed on
 arrival. Definitions still wait until a matching tag exists. The observer covers late additions
 and disconnects when the route is removed or every tag is handled. An import failure dispatches

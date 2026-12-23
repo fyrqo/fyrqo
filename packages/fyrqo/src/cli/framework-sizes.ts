@@ -44,11 +44,15 @@ export const BUDGETS = {
   // 3.93 KB until stores on the server (RFC 0016): `currentScope` finds a request's scope after an `await`
   // (`setScopeLookup`, set by the server runtime): +35 B, 4,022 → 4,057 B.
   // Recover failed computations, bound reactive cycles and preserve pre-hydration input and selection.
-  runtime: 4.6 * 1024,
+  // 4.6 KB until a handler in a spread waited at the document like one that stands alone, which takes the compiler's
+  // rule for those events into the browser: +96 B, 4,707 → 4,803 B.
+  runtime: 4.7 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
-  loader: 1.03 * 1024,
+  // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
+  // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.
+  loader: 1.47 * 1024,
   // RFC 0032. Only sites that opt in ship state reporting.
-  'loader-lifecycle': 1.15 * 1024,
+  'loader-lifecycle': 1.53 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).
