@@ -604,14 +604,26 @@ impl Session {
     /// Logs an unexpected error of the channel's function `name`, and tells the app.
     fn report(&self, error: &crate::Error, name: &str) {
         let place = format!("channel {} {name}", self.channel.name);
-        let of = match &self.reporter {
+        let text = error.to_string();
+        let request = match &self.reporter {
             Some(Reporter::App(hook, ctx)) => {
-                return crate::app::report_error(Some(hook), &error.to_string(), ctx, "channel", 500, &place);
+                return crate::app::report_error(Some(hook), &text, ctx, "channel", 500, &place);
             }
-            Some(Reporter::Log(request)) => format!("request {request}"),
-            None => self.id.clone(),
+            Some(Reporter::Log(request)) => Some(request),
+            None => None,
         };
-        eprintln!("[fyrqo] {place} ({of}): {error}");
+        // The line of `report_error`, for a connection that keeps no request.
+        if let Some(host) = self.host().filter(|host| host.json_log()) {
+            let mut entry =
+                vec![("at", Value::from(crate::js::iso_string(host.now_ms()))), ("what", Value::from(place))];
+            entry.extend(request.map(|id| ("requestId", Value::str(id.as_str()))));
+            entry.extend([("where", Value::str("channel")), ("status", Value::from(500_u16))]);
+            entry.extend([("name", Value::str("Error")), ("message", Value::from(text))]);
+            eprintln!("{}", Value::object([("error", Value::object(entry))]).to_json().unwrap_or_default());
+        } else {
+            let of = request.map_or_else(|| self.id.clone(), |id| format!("request {id}"));
+            eprintln!("[fyrqo] {place} ({of}): {}", crate::log::one_line(&text));
+        }
     }
 
     /// Runs one of the channel's handlers. A frame may come with another request (a POST) or from the host's own task:

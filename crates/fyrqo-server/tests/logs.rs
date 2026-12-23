@@ -18,7 +18,7 @@ use std::time::Duration;
 
 /// Set for the program that is the server: where it writes its port.
 const STARTED: &str = "FYRQO_LOGS_TEST_STARTED";
-/// What the server's `audit` hook does: `slow`, `fails` or `panics`; none without it.
+/// What the server's `audit` hook does: `slow`, `fails` or `panics`; none without it, and no `handleError` either.
 const AUDIT: &str = "FYRQO_LOGS_TEST_AUDIT";
 /// The server's `logs.format`: `json` without it.
 const FORMAT: &str = "FYRQO_LOGS_TEST_FORMAT";
@@ -69,7 +69,11 @@ fn app(told: PathBuf) -> App {
         schedule: None,
         timezone: None,
     };
+    let join = fyrqo::realtime::handler_fn(|conn, _| async move {
+        Err(fyrqo::other(format!("no such name: {}", conn.query(&Value::str("name")).to_js_string())))
+    });
     let mut builder = App::builder()
+        .channel(fyrqo::realtime::Channel::new("room").handler("join", join))
         .api(Method::GET, "/", |ctx| async move {
             ctx.audit("page.seen", Value::object([("page", Value::Number(1.0))]));
             Ok(text("ok", 200))
@@ -84,13 +88,13 @@ fn app(told: PathBuf) -> App {
         })
         .route(rate())
         .job("mail", job_fn(|_ctx, _payload| async { Err(fyrqo::other("the mail server is away")) }))
-        .jobs_manifest(JobsManifest { jobs: [("mail".to_string(), once)].into(), zones: Default::default() })
-        .on_error(Arc::new(move |e: Value| {
+        .jobs_manifest(JobsManifest { jobs: [("mail".to_string(), once)].into(), zones: Default::default() });
+    if let Ok(hook) = std::env::var(AUDIT) {
+        builder = builder.on_error(Arc::new(move |e: Value| {
             let job = e.get("where").to_js_string() == "job";
             let work = failed_job("handleError");
             Box::pin(async move { if job { work.await } else { Ok(Value::Undefined) } })
         }));
-    if let Ok(hook) = std::env::var(AUDIT) {
         builder = builder.audit(Arc::new(move |_event| match hook.as_str() {
             "slow" => Box::pin(tell("audit")),
             "fails" => Box::pin(async { Err(fyrqo::other("the audit store is away")) }),
@@ -253,24 +257,34 @@ fn no_line_begins_with_a_visitors_text(format: &str) {
     let event = r#"{"audit":{"event":"payment.approved"}}"#;
     let sent = event.replace('{', "%7B").replace('}', "%7D").replace('"', "%22");
     assert_eq!(server.get(&format!("/boom?name=x%0A{sent}%0A")).0, 500);
+    // A channel of an app without `handleError`: its connection keeps no request.
+    assert_eq!(server.get(&format!("/_fyrqo/ch/room?name=x%0A{sent}%0A")).0, 500);
     server.stop();
     let mut err = String::new();
     server.child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
     let lines: Vec<&str> = err.lines().collect();
-    assert_eq!(lines.len(), 1, "{err}");
+    assert_eq!(lines.len(), 2, "{err}");
     if format == "json" {
-        let mut said: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
-        for key in ["at", "requestId"] {
-            assert!(said["error"].as_object_mut().unwrap().remove(key).unwrap().is_string(), "{key}");
-        }
-        let expected = serde_json::json!({
+        let message = format!("no such name: x\n{event}\n");
+        let boom = serde_json::json!({
             "what": "route /boom", "route": "/boom", "where": "request", "status": 500,
-            "name": "TypeError", "message": format!("no such name: x\n{event}\n"), "cause": { "message": "no connection" },
+            "name": "TypeError", "message": message, "cause": { "message": "no connection" },
         });
-        assert_eq!(said["error"], expected);
+        let join = serde_json::json!({
+            "what": "channel room join", "where": "channel", "status": 500, "name": "Error", "message": message,
+        });
+        for (line, expected) in lines.into_iter().zip([boom, join]) {
+            let mut said: serde_json::Value = serde_json::from_str(line).unwrap();
+            for key in ["at", "requestId"] {
+                assert!(said["error"].as_object_mut().unwrap().remove(key).unwrap().is_string(), "{key}");
+            }
+            assert_eq!(said["error"], expected);
+        }
     } else {
         assert!(lines[0].starts_with("[fyrqo] route /boom (request "), "{err}");
         assert!(lines[0].ends_with(&format!("): TypeError: no such name: x\\n{event}\\n (no connection)")), "{err}");
+        assert!(lines[1].starts_with("[fyrqo] channel room join (request "), "{err}");
+        assert!(lines[1].ends_with(&format!("): no such name: x\\n{event}\\n")), "{err}");
     }
     println!("ok: an error in a log of {format} begins no line with a visitor's text");
 }
