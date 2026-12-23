@@ -331,6 +331,8 @@ test('a constant with JSX is data, and what shows it needs the browser', () => {
     `const COLUMNS = defineColumns((column) => [column({ ${cell} })])`,
     `const COLUMNS = NAMES.map((name) => ({ name, ${cell} }))`,
     'const COLUMNS = <button onClick={go}>Go</button>',
+    `const columns = [{ ${cell} }]\nconst COLUMNS = { all: columns }`,
+    `const button = wrap(() => <button onClick={go}>Go</button>)\nconst COLUMNS = [button]`,
   ])
     expect([
       constant,
@@ -338,6 +340,12 @@ test('a constant with JSX is data, and what shows it needs the browser', () => {
         export function Table(p) { return <table>{show(COLUMNS, p.rows)}</table> }
         export function Title() { return <h1>Rows</h1> }`).islands,
     ]).toEqual([constant, ['Table']])
+  expect(
+    ssr(`const columns = [{ ${cell} }]
+      export function Users() { return <table>{show(columns)}</table> }
+      export function Table({ columns }) { return <table>{show(columns)}</table> }
+      export function Title(p) { return <h1>{p.columns}</h1> }`).islands,
+  ).toEqual(['Users'])
   expect(
     ssr(`'use island'
       const Icon = <svg />

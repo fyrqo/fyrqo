@@ -1,5 +1,6 @@
 import type { Program } from 'oxc-parser'
 import { type AnyNode, anyNode, asNode, asNodes, isNode, jsxName, some, unwrapTs } from './ast.ts'
+import { usedNames } from './module-parts.ts'
 import {
   type ImportedName,
   importedName,
@@ -10,7 +11,7 @@ import {
   type ReactiveLookup,
   renamed,
 } from './reactive-imports.ts'
-import { isRouteModule, nameOf } from './routes.ts'
+import { isRouteModule, nameOf, visit } from './routes.ts'
 
 export type IslandSite =
   | { kind: 'declaration'; name: string; end: number }
@@ -120,14 +121,22 @@ function wrapped(value: AnyNode): AnyNode | undefined {
   }
 }
 
-/** The constants of a statement that are named like a component, with their values. */
+/** The constants of a statement, with their values. */
 const constants = (stmt: AnyNode): (readonly [string, AnyNode])[] =>
   (stmt.type === 'VariableDeclaration' ? asNodes(stmt.declarations) : []).flatMap((decl) => {
     const name = nameOf(decl.id)
-    return name && isComponentIdent(name) && isNode(decl.init)
-      ? [[name, unwrapTs(decl.init)] as const]
-      : []
+    return name && isNode(decl.init) ? [[name, unwrapTs(decl.init)] as const] : []
   })
+
+/** The tags of a module's JSX: `div`, `Menu`, `Menu.Item`. */
+function tagsOf(program: Program): Set<string> {
+  const tags = new Set<string>()
+  visit(anyNode(program), (n) => {
+    if (n.type === 'JSXOpeningElement') tags.add(jsxName(n.name))
+    return undefined
+  })
+  return tags
+}
 
 /** What a module imports that can make a component an island, by local name. */
 function reactiveNames(program: Program): {
@@ -185,10 +194,11 @@ export function findIslands(
 
   /** Constants with interactive JSX, such as the cells of a table's columns: what shows them needs the browser. */
   const interactive = new Set<string>()
+  const shows = (code: AnyNode): boolean =>
+    interactive.size > 0 && [...usedNames(code)].some((name) => interactive.has(name))
   /** Whether code binds an event or a ref, or calls a reactive function. Notes the imported hooks that it calls. */
   const acts = (code: AnyNode, called?: Map<string, ImportedName>): boolean =>
     some(code, (n) => {
-      if (n.type === 'Identifier') return interactive.has(nameOf(n) ?? '')
       if (n.type === 'JSXAttribute') {
         const attr = jsxName(n.name)
         return attr === 'ref' || /^on[A-Z:]/.test(attr)
@@ -202,7 +212,7 @@ export function findIslands(
   const needsClient = (component: string, fn: AnyNode): boolean => {
     if (fileWide || hasDirective(asNode(fn.body), 'use island')) return true
     const called = new Map<string, ImportedName>()
-    if (acts(fn, called)) return true
+    if (acts(fn, called) || shows(fn)) return true
     const calls = [...called].map(([hook, from]) => ({
       hook,
       reactive: reactive(file, from.source, from.name),
@@ -216,9 +226,12 @@ export function findIslands(
     return island
   }
 
+  let tags: Set<string> | undefined
   /** Whether the module's own JSX names a component `Menu` or `Menu.Item`. */
-  const isTag = (name: string): boolean =>
-    some(anyNode(program), (n) => n.type === 'JSXOpeningElement' && jsxName(n.name) === name)
+  const isTag = (name: string): boolean => {
+    tags ??= tagsOf(program)
+    return tags.has(name)
+  }
   /** Stops at a component that needs the browser and that only a call or an object makes. */
   const refuse = (name: string, value: AnyNode, shown = name): void => {
     const found = wrapped(value)
@@ -227,8 +240,8 @@ export function findIslands(
         `${file}:${source.slice(0, found.start).split('\n').length}: ${shown} needs the browser, but it is not a function of its own. Declare interactive components as named top-level functions or arrows so they can load as islands.`,
       )
   }
-  /** A constant that no function declares: components, or data that has JSX in it. */
-  const constant = (name: string, value: AnyNode): void => {
+  /** Refuses the components in a constant: itself, or members of its object. */
+  const refuseParts = (name: string, value: AnyNode): void => {
     // `COLUMNS`, `STEPS`: the usual name of data.
     const component = /[a-z]/.test(name)
     if (component || isTag(name)) refuse(name, value)
@@ -238,7 +251,11 @@ export function findIslands(
       if ((component && isComponentIdent(key)) || isTag(`${name}.${key}`))
         refuse(name, member.value, `${name}.${key}`)
     }
-    if (some(value, isElement) && acts(value)) interactive.add(name)
+  }
+  /** A constant that no function declares: components, or data that has JSX in it (always, as `columns`). */
+  const constant = (name: string, value: AnyNode): void => {
+    if (isComponentIdent(name)) refuseParts(name, value)
+    if (shows(value) || (some(value, isElement) && acts(value))) interactive.add(name)
   }
   const sites: IslandSite[] = []
   const consider = (stmt: AnyNode): void => {
@@ -249,7 +266,7 @@ export function findIslands(
       return
     }
     for (const [name, init] of constants(stmt))
-      if (isFunction(init) && needsClient(name, init))
+      if (isComponentIdent(name) && isFunction(init) && needsClient(name, init))
         sites.push({ kind: 'initializer', name, initStart: init.start, initEnd: init.end })
   }
 
