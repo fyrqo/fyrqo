@@ -3,6 +3,7 @@
  * link, a link to share) is in its file for good.
  */
 import { PRERENDER_ORIGIN } from '#config/defaults'
+import { firstOf } from '#config/text'
 
 /** The origin the site runs at, by the first setting that names it. */
 export function siteOrigin(...named: readonly (string | undefined)[]): string | undefined {
@@ -44,9 +45,7 @@ export function sayLocalhost(
   log: (message: string) => void,
 ): void {
   if (pages.length === 0) return
-  const shown = 5
-  const more = pages.length > shown ? ` and ${pages.length - shown} more` : ''
   log(
-    `warning: links or tags of these prerendered pages point to ${PRERENDER_ORIGIN}, which is what \`url\` says while the build does not know where the site runs. Set ${setting}, or write the address of the site in them: ${pages.slice(0, shown).join(', ')}${more}`,
+    `warning: links or tags of these prerendered pages point to ${PRERENDER_ORIGIN}, which is what \`url\` says while the build does not know where the site runs. Set ${setting}, or write the address of the site in them: ${firstOf(pages)}`,
   )
 }

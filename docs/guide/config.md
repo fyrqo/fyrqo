@@ -276,7 +276,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `og.background` | `string` | — | Background colour of the built-in card. |
 | `og.foreground` | `string` | — | Text colour of the built-in card. |
 | `og.accent` | `string` | — | Accent colour of the built-in card. |
-| `og.fonts` | `object[]` | — | Fonts the card uses. Default: Inter 400 and 700. |
+| `og.fonts` | `object[]` | — | Fonts the card uses. Default: Inter 400 and 700, with its Latin, Greek and Cyrillic letters. |
 | `og.width` | `number` | `1200` | Image width. |
 | `og.height` | `number` | `630` | Image height. |
 | `og.dir` | `string` | `"og"` | Folder of the images in the output: the image of `/docs/routing` is served at `/og/docs/routing.png`. |

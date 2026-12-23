@@ -7,6 +7,7 @@ import { hostRoot } from '#adapters/utils/paths'
 import { unremovable } from '#adapters/utils/rules'
 import { CHANNEL_PREFIX, JOBS_CRON_PATH } from '#config/defaults'
 import { VERCEL_STATIC_HEADERS } from '#config/defaults-hosts'
+import { firstOf } from '#config/text'
 import { builtJobs, hostCrons, jobsManifest } from '#jobs'
 import { fileFor } from '#router'
 import { checkPrerenders, writePrerenders } from './prerenders.ts'
@@ -65,10 +66,9 @@ function staticUrls(dir: string, prerendered: readonly string[]): string[] {
  */
 function checkRemovals(ctx: AdapterContext): void {
   const urls = staticUrls(ctx.clientDir, ctx.prerendered ?? [])
-  const shown = 5
   const lines = unremovable(ctx, urls, VERCEL_STATIC_HEADERS).map(
     (r) =>
-      `headers[${JSON.stringify(r.path)}] removes ${r.header}, which Vercel adds to the static files it serves and a route cannot take away: ${r.urls.slice(0, shown).join(', ')}${r.urls.length > shown ? ` and ${r.urls.length - shown} more` : ''}`,
+      `headers[${JSON.stringify(r.path)}] removes ${r.header}, which Vercel adds to the static files it serves and a route cannot take away: ${firstOf(r.urls)}`,
   )
   if (lines.length > 0)
     throw new Error(

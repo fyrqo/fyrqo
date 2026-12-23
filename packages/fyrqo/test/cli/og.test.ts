@@ -13,11 +13,14 @@ import {
   checkOgPackages,
   generatePreviews,
   imageFile,
+  type OgFont,
   previewTags,
   readHead,
   splitTitle,
   toNodes,
 } from '../../src/cli/og.ts'
+import { bunFiles } from '../../src/serve/hosts/bun.ts'
+import { serveStatic } from '../../src/serve/static.ts'
 import { projects } from './fixtures/app.ts'
 
 const page = (head: string) =>
@@ -142,6 +145,70 @@ describe('og', () => {
     })
     expect(drawn).toBe(1)
     expect(readFileSync(join(client, 'og', 'index.png')).length).toBeGreaterThan(1000)
+  }, 60_000)
+
+  test('has the letters of the page, or the build names the page and what is missing', async () => {
+    const inter = (letters: string): OgFont => ({
+      path: `@fontsource/inter/files/inter-${letters}-700-normal.woff`,
+      name: 'Inter',
+      weight: 700,
+    })
+    const root = mkdtempSync(join(tmpdir(), 'fyrqo-og-letters-'))
+    const client = join(root, 'dist', 'client')
+    mkdirSync(client, { recursive: true })
+    /** Draws a page for each title. Gives the number drawn, then the warnings. */
+    async function build(titles: Record<string, string>, fonts?: OgFont[]) {
+      for (const [name, title] of Object.entries(titles))
+        writeFileSync(join(client, `${name}.html`), page(`<title>${title}</title>`))
+      const log: string[] = []
+      const drawn = await generatePreviews({
+        root,
+        clientDir: client,
+        paths: Object.keys(titles).map((name) => `/${name}`),
+        options: { site: 'https://acme.dev', ...(fonts ? { fonts } : {}) },
+        log: (line) => log.push(line),
+      })
+      return [drawn, ...log.filter((line) => line.startsWith('warning'))]
+    }
+    const europe = {
+      pl: 'Zażółć gęślą jaźń',
+      cs: 'Příliš žluťoučký kůň',
+      tr: 'Işığı değiştir',
+      vi: 'Tiếng Việt',
+      el: 'Ξεσκεπάζω',
+      uk: 'Ґанок їжака',
+      // Nothing is drawn for these, so nothing is missing.
+      soft: 'a\u00ad\u202f\u200fb',
+    }
+    expect(await build(europe)).toEqual([7])
+    const [drawn, warning, ...more] = await build({ ja: '日本語', pl: europe.pl })
+    expect([drawn, more]).toEqual([1, []])
+    expect(warning).toContain(': /ja (日本語). ')
+    // The picture is taken from the cache, with what is said about it.
+    expect(await build({ ja: '日本語' })).toEqual([0, warning ?? ''])
+    // A family in several files: each has letters of its own, whatever name the app gives them.
+    const files = [inter('latin'), inter('latin-ext')]
+    expect(await build({ pl: europe.pl }, files)).toEqual([1])
+    const [, latin] = await build({ pl: europe.pl }, files.slice(0, 1))
+    expect(latin).toContain(': /pl (żłćęśąźń). ')
+  }, 60_000)
+
+  test('is served at the address the page names, whatever letters that has', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'fyrqo-og-address-'))
+    const dir = join(root, 'dist', 'client')
+    mkdirSync(join(dir, 'blog'), { recursive: true })
+    for (const name of ['über', 'b c'])
+      writeFileSync(join(dir, 'blog', `${name}.html`), page('<title>Post</title>'))
+    const paths = ['/blog/%C3%BCber', '/blog/b%20c']
+    const options = { site: 'https://acme.dev' }
+    await generatePreviews({ root, clientDir: dir, paths, options, log: () => {} })
+    for (const path of paths) {
+      const html = await serveStatic(new Request(`https://acme.dev${path}`), { dir }, bunFiles)
+      const image = readHead((await html?.text()) ?? '').images[0] ?? ''
+      expect(image).toBe(`https://acme.dev/og${path}.png`)
+      const answer = await serveStatic(new Request(image), { dir }, bunFiles)
+      expect([answer?.status, answer?.headers.get('content-type')]).toEqual([200, 'image/png'])
+    }
   }, 60_000)
 })
 

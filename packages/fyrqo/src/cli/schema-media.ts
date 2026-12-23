@@ -92,7 +92,7 @@ export const mediaOptions: Record<string, Spec> = {
                 style: { type: 'enum', values: ['normal', 'italic'], doc: 'Style.' },
               },
             },
-            doc: 'Fonts the card uses. Default: Inter 400 and 700.',
+            doc: 'Fonts the card uses. Default: Inter 400 and 700, with its Latin, Greek and Cyrillic letters.',
           },
           width: { type: 'number', doc: 'Image width.', default: d.OG_WIDTH },
           height: { type: 'number', doc: 'Image height.', default: d.OG_HEIGHT },
