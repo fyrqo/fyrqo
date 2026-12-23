@@ -64,8 +64,9 @@ export async function bundleServer(
       format: 'esm',
       minify: true,
       define: hostDefines(ctx.serverEntry),
-      // `rust:` imports: the Wasm module / Node-API addon stays a file next to the bundle.
-      external: ['*.wasm', '*.node', ...names, ...external],
+      // `rust:` imports: the Wasm module / Node-API addon stays a file next to the bundle. `import('bun')`: code that
+      // never runs on Node. The build warned about it.
+      external: ['*.wasm', '*.node', ...names, ...external, ...(target === 'node' ? ['bun'] : [])],
     }
     // Throws (with the build logs) when bundling fails.
     if (target === 'cloudflare' || target === 'vercel') await hostBundle(target, build)

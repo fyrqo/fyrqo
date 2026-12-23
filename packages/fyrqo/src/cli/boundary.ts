@@ -14,8 +14,8 @@ const ADAPTERS = join(here, '..', 'adapters') + sep
 
 /** `x.server.ts` and `x.server.tsx`. */
 const SERVER_FILE = /\.server\.tsx?$/
-/** `node:fs`, `bun:sqlite`: what only a server runtime has. */
-const BUILT_IN = /^(node|bun):/
+/** `node:fs`, `bun:sqlite`, `bun`: what only a server runtime has. */
+const BUILT_IN = /^(?:node:|bun(?::|$))/
 
 export interface ServerOnlyOptions {
   /** The project root: messages name files relative to it. */

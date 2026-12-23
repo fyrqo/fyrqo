@@ -906,7 +906,7 @@ export async function build(
         }
       : await bundleServerPackages(serverConfig, config, { ...options, outDir })
   if (!server.success) fail('Server build', server.logs)
-  const misplaced = host.check(server.metafile, entry)
+  const misplaced = host.check(server, entry)
   if (misplaced) refuse(clientDir, misplaced)
   // A service's runtime imports of another service's code (RFC 0031 §3): the app's `isolation` decides.
   if (config.service && config.service.isolation !== 'off' && server.metafile) {

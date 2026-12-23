@@ -48,3 +48,22 @@ On the TypeScript runtime, `dev` and `build` allow TypeScript and npm packages b
 A package that needs Node's own modules runs on Bun, Node, Deno, Netlify and AWS Lambda. Cloudflare Workers has
 [most of these modules](/docs/cloudflare#nodes-modules-and-npm-packages), Vercel's Edge runtime
 [only a few](/docs/deployment#nodes-modules-on-vercel).
+
+### Code that needs Bun
+
+`fyrqo dev` and `fyrqo build` run on Bun, whatever the adapter is. The finished server runs on the adapter's host. So
+`bun:sqlite` or `Bun.file` works while you develop, and fails on Node. The build tells you:
+
+- An `import` of `bun` or `bun:…` in server code stops the build for every host but Bun, because the server could not
+  start. The message names the files that lead to it.
+- The global `Bun` in your own code, and `await import('bun:…')`, are a warning. Only that code fails, when a request
+  runs it.
+
+```
+✖ Node does not have bun:sqlite, but the server code imports it:
+    src/routes/report/+page.tsx → src/lib/db.ts → bun:sqlite
+```
+
+Use a module that the host has (`node:sqlite`, `node:fs/promises`), or ask first with `typeof Bun !== 'undefined'`. The
+build itself renders pages with `prerender`, so they can use `Bun`, and load its modules where they need them:
+`await import('bun:sqlite')`. A [static export](/docs/deployment#static) can use all of it.

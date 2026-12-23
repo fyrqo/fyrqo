@@ -317,13 +317,13 @@ export default { services: { web: { adapter: adapter('a.jsonc') }, api: { adapte
 describe('the modules of server code', () => {
   /** An app for `host` with an endpoint for each of `endpoints`. */
   const api = (
-    host: 'cloudflare' | 'vercel' | 'netlify',
+    host: 'aws-lambda' | 'cloudflare' | 'deno' | 'netlify' | 'node' | 'vercel',
     endpoints: Record<string, string>,
     files: Record<string, string> = {},
   ) =>
     app({
-      'fyrqo.config.ts': `import { ${host}Adapter } from 'fyrqo/adapters/${host}'
-export default { adapter: ${host}Adapter() }
+      'fyrqo.config.ts': `import * as host from 'fyrqo/adapters/${host}'
+export default { adapter: host.${host === 'aws-lambda' ? 'awsLambda' : host}Adapter() }
 `,
       ...Object.fromEntries(
         Object.entries(endpoints).map(([name, code]) => [`src/routes/${name}/+server.ts`, code]),
@@ -412,6 +412,116 @@ export const GET = () => new Response(createHash('sha256').update('a').digest('h
     const { handler } = await import(serverEntry)
     const response: Response = await handler(new Request('http://localhost/open'))
     expect(await response.text()).toBe(`${hash('a')}undefined`)
+  })
+
+  describe('code that only Bun runs, which `fyrqo dev` and the build do', () => {
+    const hosts = [
+      ['node', 'Node', 'dist/node/index.js'],
+      ['deno', 'Deno', 'dist/deno/server.js'],
+      ['aws-lambda', 'AWS Lambda', 'dist/lambda/index.mjs'],
+      ['netlify', 'Netlify', '.netlify/functions-internal/fyrqo-server.mjs'],
+      ['vercel', "Vercel's Edge runtime", EDGE],
+      ['cloudflare', 'Cloudflare', WORKER],
+    ] as const
+    const db = `import { Database } from 'bun:sqlite'
+export const count = () => new Database(':memory:').query('select 1 as n').values().join()
+`
+
+    test.each(hosts)(
+      '%s: an import of its modules stops the build, which names the files',
+      async (host, name) => {
+        const root = api(
+          host,
+          {
+            report: `import { count } from '../../lib/db'\nexport const GET = () => new Response(count())\n`,
+          },
+          { 'src/lib/db.ts': db },
+        )
+        await expect(build(root)).rejects.toThrow(
+          `✖ ${name} does not have bun:sqlite, but the server code imports it:
+    src/routes/report/+server.ts → src/lib/db.ts → bun:sqlite
+`,
+        )
+        // The bundler moves an import to the top of the file, also from a module that is loaded later.
+        const late = api(
+          host,
+          {
+            report: `import { spawnSync } from 'bun'
+export const GET = async () => new Response((await import('../../lib/db')).count() + spawnSync.name)
+`,
+          },
+          { 'src/lib/db.ts': db },
+        )
+        await expect(build(late)).rejects.toThrow(
+          /→ src\/lib\/db\.ts → bun:sqlite\n(?:.*\n)*?.*\+server\.ts → bun\n|\+server\.ts → bun\n(?:.*\n)*?.*→ src\/lib\/db\.ts → bun:sqlite\n/,
+        )
+      },
+    )
+
+    test.each(hosts)(
+      '%s: what may never run is a warning, and the rest of the app works',
+      async (host, name, file) => {
+        const root = api(
+          host,
+          {
+            fine: `import { size } from 'looks'
+// Not Bun.file.
+export const GET = async () => new Response(typeof Bun === 'undefined' ? 'other' : typeof (await size()))
+`,
+            size: `import { size } from '../../lib/size'\nexport const GET = () => new Response(String(size()))\n`,
+            open: `export const GET = async () => new Response(typeof (await import('bun:ffi')).dlopen + typeof (await import('bun')).serve)\n`,
+          },
+          {
+            'src/lib/size.ts': 'export const size = () => Bun.file("package.json").size\n',
+            // Rendered by the build, which is Bun.
+            'src/routes/+page.tsx': `export const prerender = true
+export async function loader() {
+  const { Database } = await import('bun:sqlite')
+  return { n: String(new Database(':memory:').query('select 7 as n').values()), name: await Bun.file('package.json').exists() }
+}
+export default function Home(props) { return <h1>{props.data.n}</h1> }
+`,
+            ...installed(
+              'looks',
+              { type: 'module', exports: './index.js' },
+              {
+                'index.js': `export const size = async () => (typeof Bun === 'undefined' ? undefined : (await import('bun:jsc')).heapSize)\n`,
+              },
+            ),
+          },
+        )
+        const printed = await build(root)
+        expect(printed).toContain(
+          `[fyrqo] \`fyrqo dev\` and the build run on Bun, ${name} does not. This code fails there when it runs:
+    src/routes/size/+server.ts → src/lib/size.ts → Bun
+    src/routes/open/+server.ts → bun:ffi
+    src/routes/open/+server.ts → bun
+`.trimEnd(),
+        )
+        expect(printed).not.toContain('looks')
+        expect(existsSync(join(root, file))).toBe(true)
+      },
+    )
+
+    test('a static export and a server on Bun have all of it', async () => {
+      const page = `import { count } from '../lib/db'
+export const loader = async () => ({ n: count(), there: await Bun.file('package.json').exists() })
+export default function Home(props) { return <h1>{props.data.n}</h1> }
+`
+      for (const [host, call] of [
+        ['static', 'staticAdapter()'],
+        ['bun', 'bunAdapter()'],
+      ]) {
+        const root = app({
+          'fyrqo.config.ts': `import { ${call?.slice(0, -2)} } from 'fyrqo/adapters/${host}'
+export default { adapter: ${call} }
+`,
+          'src/lib/db.ts': db,
+          'src/routes/+page.tsx': page,
+        })
+        expect(await build(root)).not.toContain('This code fails')
+      }
+    })
   })
 
   test('Vercel: a function imports the Node modules its runtime has, with what Node gives as their default', async () => {
