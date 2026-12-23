@@ -324,7 +324,7 @@ impl Value {
             Value::Number(n) => serde_json::Number::from_f64(*n)
                 .map(|n| {
                     // Keep integers as integers so `u32`/`i64` fields deserialize.
-                    if n.as_f64().is_some_and(|f| f.fract() == 0.0 && f.abs() < 9.0e15) {
+                    if n.as_f64().is_some_and(is_safe_integer) {
                         serde_json::Value::Number(serde_json::Number::from(n.as_f64().unwrap_or(0.0) as i64))
                     } else {
                         serde_json::Value::Number(n)
@@ -429,6 +429,11 @@ impl<T: Into<Value>> From<Vec<T>> for Value {
     fn from(v: Vec<T>) -> Value {
         Value::array(v.into_iter().map(Into::into).collect())
     }
+}
+
+/// `Number.isSafeInteger`: whole, and no other whole number has the same `f64`.
+pub fn is_safe_integer(n: f64) -> bool {
+    n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0
 }
 
 /// `Number.prototype.toString()` (ECMAScript Number::toString).
@@ -1275,7 +1280,7 @@ impl Serialize for Value {
             Value::Undefined | Value::Null => s.serialize_unit(),
             Value::Bool(b) => s.serialize_bool(*b),
             Value::Number(n) => {
-                if n.fract() == 0.0 && n.abs() < 9.0e15 {
+                if is_safe_integer(*n) {
                     #[allow(clippy::cast_possible_truncation)]
                     s.serialize_i64(*n as i64)
                 } else if n.is_finite() {
@@ -1961,6 +1966,18 @@ mod tests {
         // Without an index among the keys, the order is the insertion order.
         let plain = Value::object([("b", Value::from(1)), ("a", Value::from(2))]);
         assert_eq!(plain.keys().to_json().unwrap(), r#"["b","a"]"#);
+    }
+
+    #[test]
+    fn every_safe_integer_is_a_whole_number_to_serde() {
+        for n in [0_i64, -5, 9_007_199_254_740_991, -9_007_199_254_740_991] {
+            let value = Value::from(n);
+            assert_eq!(value.to_serde::<i64>().unwrap(), n);
+            assert_eq!(serde_json::to_string(&value).unwrap(), n.to_string());
+        }
+        for n in [9_007_199_254_740_992.0, 0.5, f64::NAN, f64::INFINITY] {
+            assert!(!is_safe_integer(n), "{n}");
+        }
     }
 
     #[test]

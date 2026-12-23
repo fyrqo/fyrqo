@@ -41,7 +41,7 @@ fn to_sql(v: &Value) -> Sql {
     match v {
         Value::Undefined | Value::Null => Sql::Null,
         Value::Bool(b) => Sql::Integer(i64::from(*b)),
-        Value::Number(n) if n.fract() == 0.0 && n.abs() < 9.0e15 => Sql::Integer(*n as i64),
+        Value::Number(n) if fyrqo::js::is_safe_integer(*n) => Sql::Integer(*n as i64),
         Value::Number(n) => Sql::Real(*n),
         other => Sql::Text(other.to_js_string()),
     }

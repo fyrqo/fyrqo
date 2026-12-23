@@ -1,0 +1,31 @@
+{
+  "values": [
+    { "value": 4711, "text": "4711", "type": "integer" },
+    { "value": 0, "text": "0", "type": "integer" },
+    { "value": -0.0, "text": "0", "type": "integer" },
+    { "value": -5, "text": "-5", "type": "integer" },
+    { "value": 2.5, "text": "2.5", "type": "real" },
+    { "value": true, "text": "1", "type": "integer" },
+    { "value": false, "text": "0", "type": "integer" },
+    { "value": 2147483648, "text": "2147483648", "type": "integer" },
+    { "value": 9007199254740991, "text": "9007199254740991", "type": "integer" },
+    { "value": -9007199254740991, "text": "-9007199254740991", "type": "integer" },
+    { "value": 9007199254740992, "text": "9007199254740992.0", "type": "real" },
+    { "value": 1e21, "text": "1.0e+21", "type": "real" },
+    { "value": "007", "text": "007", "type": "text" },
+    { "value": null, "text": null, "type": "null" }
+  ],
+  "queries": [
+    { "sql": "SELECT 7 / ? AS pages", "params": [2], "rows": [{ "pages": 3 }] },
+    {
+      "sql": "SELECT json_object('n', ?) AS json",
+      "params": [5],
+      "rows": [{ "json": "{\"n\":5}" }]
+    },
+    {
+      "sql": "SELECT 9223372036854775807 AS big",
+      "params": [],
+      "rows": [{ "big": 9223372036854775807 }]
+    }
+  ]
+}

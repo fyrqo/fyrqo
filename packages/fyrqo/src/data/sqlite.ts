@@ -29,14 +29,14 @@ interface Opened {
   file: string
 }
 
-/** Values as SQLite takes them: `undefined` is `NULL`, booleans are 0 and 1 (as on the Rust runtime). */
+/** Values as SQLite takes them: `undefined` is `NULL`, booleans are 0 and 1, `-0` is 0 (as on the Rust runtime). */
 export const bind = (params: readonly unknown[]): unknown[] =>
   params.map((p) => {
     if (p != null && typeof p === 'object' && !ArrayBuffer.isView(p) && !(p instanceof ArrayBuffer))
       throw new TypeError(
         'SQLite parameters must be scalar. Encode arrays and objects as JSON first.',
       )
-    return p === undefined ? null : typeof p === 'boolean' ? (p ? 1 : 0) : p
+    return p === undefined ? null : typeof p === 'boolean' ? (p ? 1 : 0) : p === 0 ? 0 : p
   })
 
 async function driver(path: string): Promise<Connection> {
@@ -49,17 +49,42 @@ async function driver(path: string): Promise<Connection> {
   }
   const name = ['node', 'sqlite'].join(':')
   const { DatabaseSync } = (await import(name)) as {
-    DatabaseSync: new (path: string) => Connection
+    DatabaseSync: new (path: string) => NodeConnection
   }
-  return new DatabaseSync(path)
+  const c = new DatabaseSync(path)
+  return {
+    close: () => c.close(),
+    prepare: (sql) => {
+      const statement = c.prepare(sql)
+      statement.setReadBigInts(true)
+      return {
+        all: (...params) => statement.all(...params.map(whole)),
+        run: (...params) => statement.run(...params.map(whole)),
+      }
+    },
+  }
 }
+
+interface NodeConnection extends Connection {
+  prepare(sql: string): Prepared & { setReadBigInts(enabled: boolean): void }
+}
+
+/**
+ * `node:sqlite` stores every number as a decimal, so `4711` in a text column became "4711.0", and it refuses to read
+ * a whole number that JavaScript would round. As BigInts, whole numbers go in and out as on Bun and in Rust.
+ */
+const whole = (p: unknown): unknown => (Number.isSafeInteger(p) ? BigInt(Number(p)) : p)
 
 /** Plain objects, column order kept (like the Rust driver). */
 const rows = <T>(c: Connection, sql: string, params: readonly unknown[]): T[] =>
   c
     .prepare(sql)
     .all(...bind(params))
-    .map((r) => ({ ...(r as object) })) as T[]
+    .map((r) => {
+      const row: Record<string, unknown> = { ...(r as object) }
+      for (const name in row) if (typeof row[name] === 'bigint') row[name] = Number(row[name])
+      return row
+    }) as T[]
 
 function exec(c: Connection, sql: string, params: readonly unknown[]): RunResult {
   const r = c.prepare(sql).run(...bind(params))

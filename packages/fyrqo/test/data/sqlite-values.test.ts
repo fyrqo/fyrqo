@@ -1,0 +1,47 @@
+/**
+ * Values go into SQLite and come back alike on every runtime: the vectors in `spec/fixtures/sqlite.json`, which the
+ * Rust server is tested against too (`crates/fyrqo-server/tests/sqlite_values.rs`). People develop on Bun, so a
+ * difference on another server shows in data that is written already.
+ */
+import { afterAll, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import vectors from '../../spec/fixtures/sqlite.json'
+
+const work = mkdtempSync(join(tmpdir(), 'fyrqo-sqlite-values-'))
+afterAll(() => rmSync(work, { recursive: true, force: true }))
+
+const run = (command: string[]) =>
+  Bun.spawnSync(command, { env: { ...process.env, DENO_NO_UPDATE_CHECK: '1' }, stderr: 'pipe' })
+
+/** Node has `node:sqlite` since 22.5, without a flag since 22.13. */
+const node = Bun.which('node')
+const hasSqlite = node !== null && run([node, '-e', "require('node:sqlite')"]).exitCode === 0
+const deno = Bun.which('deno')
+const RUNTIMES: [string, string[]][] = [
+  ['bun', [process.execPath]],
+  ...(node && hasSqlite ? [['node', [node]] satisfies [string, string[]]] : []),
+  ...(deno ? [['deno', [deno, 'run', '-A']] satisfies [string, string[]]] : []),
+]
+
+test.each(RUNTIMES)('%s', async (_, command) => {
+  const built = await Bun.build({
+    entrypoints: [join(import.meta.dir, 'sqlite-values-app.ts')],
+    outdir: work,
+    target: 'node',
+    naming: 'values.mjs',
+  })
+  expect(built.logs).toEqual([])
+  const { stdout, stderr } = run([...command, join(work, 'values.mjs')])
+  const text = stdout.toString()
+  expect(text, stderr.toString()).toStartWith('{')
+  expect(JSON.parse(text)).toEqual({
+    values: vectors.values.map(({ value, text: written, type }) => ({
+      written,
+      type,
+      kept: typeof value === 'boolean' ? Number(value) : value === 0 ? 0 : value,
+    })),
+    queries: vectors.queries.map(({ rows }) => rows),
+  })
+})
