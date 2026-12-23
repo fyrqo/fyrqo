@@ -275,6 +275,7 @@ async function runWorkerFirst(
  */
 export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
   name: string
+  target: 'workers' | 'pages'
   serverTarget: 'browser'
   runtimes: ['ts', 'rust']
   serverOnly: string[]
@@ -285,15 +286,16 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
   const env = (): string | undefined => options.env ?? (process.env.CLOUDFLARE_ENV || undefined)
   const workerModule = options.worker ?? WORKER_ENTRY
   const maxGzip = options.maxGzip === undefined ? {} : { maxGzip: options.maxGzip }
+  const target = options.target ?? CLOUDFLARE_TARGET
   // A service's own adapter with one of these names its Worker itself.
   const picked = options.config !== undefined || options.env !== undefined
   return {
     name: 'fyrqo/adapters/cloudflare',
+    target,
     serverTarget: 'browser',
     runtimes: ['ts', 'rust'],
     serverOnly: [workerModule],
     async build(ctx) {
-      const target = options.target ?? CLOUDFLARE_TARGET
       // Emptied before it is written: it must be a folder of its own inside outDir.
       const out = outputFolder(
         ctx.outDir,

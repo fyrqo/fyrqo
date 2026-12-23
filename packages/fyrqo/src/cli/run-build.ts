@@ -46,6 +46,33 @@ function readJson(file: string): Record<string, unknown> | undefined {
   return isRecord(value) ? value : undefined
 }
 
+/** Who runs the schedules of a jobs folder that several named apps have. */
+export interface SharedSchedules {
+  /** The folder, from the root of the project. */
+  folder: string
+  /** The apps that run them. */
+  run: string[]
+  /** The others: their servers run only what is sent to them. */
+  left: string[]
+}
+
+const listed = new Intl.ListFormat('en')
+
+/** What the build and the start say of them. */
+export const schedulesNote = ({ folder, run, left }: SharedSchedules): string =>
+  `jobs: the schedules of ${folder} run in ${listed.format(run)}, not in ${listed.format(left)} (another app runs them with \`server: { jobs: 'on' }\` of its own)`
+
+const isNames = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((name) => typeof name === 'string')
+
+/** Who runs the schedules of the jobs folder that the built service in `dir` shares with others, if it does. */
+export function builtSchedules(dir: string): SharedSchedules | undefined {
+  const facts = readJson(join(dir, SERVICE_FILE))?.schedules
+  if (!isRecord(facts) || typeof facts.folder !== 'string') return undefined
+  const { folder, run, left } = facts
+  return isNames(run) && isNames(left) ? { folder, run, left } : undefined
+}
+
 /** The server options the build in `dir` wrote (`{}` without a build). */
 export function builtOptions(dir: string): ServeOptions {
   const written = readJson(join(dir, 'server', 'serve.json'))

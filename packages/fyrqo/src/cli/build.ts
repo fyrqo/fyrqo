@@ -119,7 +119,8 @@ import {
   writeInventory,
   writeSizes,
 } from './inventory.ts'
-import { jobFiles, jobsEntry, writeJobsManifest } from './jobs-build.ts'
+import { entryJobs } from './job-apps.ts'
+import { jobFiles, writeJobsManifest } from './jobs-build.ts'
 import { cssCoverage, type LoadingReport } from './loading-report.ts'
 import { moduleFiles, servedChannels } from './modules.ts'
 import { dataForTypes, dataIn, driverSource } from './native-data.ts'
@@ -437,7 +438,7 @@ async function writeServerEntry(
     imports.push(`import * as ch${i} from ${JSON.stringify(importPath(genDir, c.file))}`)
   const channelMap = channels.map((c, i) => `${JSON.stringify(c.name)}: ch${i}`).join(', ')
   // Jobs: src/jobs/<name>.ts.
-  const jobs = jobsEntry(jobFiles(config), (f) => importPath(genDir, f))
+  const jobs = await entryJobs(config, (f) => importPath(genDir, f))
   imports.push(...jobs.imports)
   const { plugins, lifecycle } = pluginImports(config, genDir, hooks, imports, dev)
   // The built-in plugins' code (RFC 0031 §1): only the parts the app uses.

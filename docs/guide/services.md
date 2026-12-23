@@ -50,6 +50,27 @@ Services with a start file of their own share the catalogs of the root, unless o
 each service only adds its texts: a build of one cannot know whether another still uses a text, so none is marked as
 obsolete. `fyrqo i18n prune` and the marks work for a service with a folder of its own.
 
+## Shared jobs
+
+Apps with one source folder have its `src/jobs` in common. Every app can send these jobs, and what an app
+sends runs in that app. The schedules run in one app: the first in the config. An app without a server of
+its own (a static site, Cloudflare Pages) and one with `server: { jobs: 'off' }` are passed over. To choose
+another app, set `server.jobs` there:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  services: {
+    web: { routes: { exclude: ['/api'] } },
+    api: { routes: { include: ['/api'] }, server: { jobs: 'on' } }, // the schedules run here
+  },
+})
+```
+
+`fyrqo build`, `fyrqo dev` and `fyrqo start` say which app it is. With one [queue](/docs/jobs#drivers) for all
+apps (`jobs.driver: 'database'` and the same `data.db`), each of them takes jobs from it, and a run of a
+schedule still happens once. For jobs of its own, give an app a folder with
+[`jobs.dir`](#a-services-options).
+
 ## Public assets
 
 Use `publicAssets` when apps share a public directory. Route filters select pages and
@@ -302,8 +323,6 @@ Vercel and Netlify want the project or site to exist: create it once. If yours h
 When two services would still take the same name, domain, queue or folder of a host, the build stops and names both.
 
 **Builds on the host's machines** (a Git repository connected to Vercel, Netlify or Cloudflare): one project there is for one service. Set its build command to `fyrqo build web`. The output then goes where the host looks for it, so its own deploy step needs no options.
-
-Services that share a source folder share its `src/jobs` too, and each deployment runs the schedules in it. To run them once, move the jobs to the folder of one service, or point the others at a folder of their own with [`jobs.dir`](#a-services-options).
 
 ## Calls between services
 

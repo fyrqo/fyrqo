@@ -12,7 +12,7 @@ export {
 export { type Cron, CronError, nextRun, type OffsetAt, parseCron, utc } from './cron.ts'
 export { databaseQueue } from './database.ts'
 export { type JobSummary, type JobsHost, type JobsHostOptions, jobsHost } from './host.ts'
-export { builtJobs, hostCrons, jobsManifest } from './hosts.ts'
+export { builtJobs, hostCrons, jobsManifest, unscheduled } from './hosts.ts'
 export {
   backoffDelay,
   type Duration,

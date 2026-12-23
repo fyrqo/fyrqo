@@ -15,20 +15,24 @@ export const jobFiles = (
   config: Pick<ResolvedConfig, 'jobsDir'>,
 ): { name: string; file: string }[] => moduleFiles(config.jobsDir)
 
-/** The server entry's part for the jobs: imports, the `jobs` export, and what `createHandler` gets. */
+/**
+ * The server entry's part for the jobs: imports, the `jobs` export, and what `createHandler` gets. `scheduled` is false
+ * when another app runs the schedules of the folder.
+ */
 export function jobsEntry(
   files: { name: string; file: string }[],
   importPath: (file: string) => string,
+  scheduled = true,
 ): { imports: string[]; exports: string; arg: string } {
   if (files.length === 0) return { imports: [], exports: '', arg: '' }
   const imports = [
-    "import { jobsHost } from '@fyrqo/jobs'",
+    `import { jobsHost${scheduled ? '' : ', unscheduled'} } from '@fyrqo/jobs'`,
     ...files.map((j, i) => `import * as job${i} from ${JSON.stringify(importPath(j.file))}`),
   ]
   const map = files.map((j, i) => `${JSON.stringify(j.name)}: job${i}.default`).join(', ')
   return {
     imports,
-    exports: `/** \`src/jobs/*\` modules: what each default-exports (\`job()\`). */\nexport const jobs = { ${map} }\n`,
+    exports: `/** \`src/jobs/*\` modules: what each default-exports (\`job()\`). */\nexport const jobs = ${scheduled ? `{ ${map} }` : `unscheduled({ ${map} })`}\n`,
     arg: ', jobs: { modules: jobs, host: jobsHost }',
   }
 }

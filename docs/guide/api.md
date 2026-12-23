@@ -8966,6 +8966,7 @@ Bindings reach loaders as `ctx.platform.env`, typed by `fyrqo sync`.
 ```ts
 function cloudflareAdapter(options?: CloudflareAdapterOptions): {
     name: string;
+    target: 'workers' | 'pages';
     serverTarget: 'browser';
     runtimes: ['ts', 'rust'];
     serverOnly: string[];

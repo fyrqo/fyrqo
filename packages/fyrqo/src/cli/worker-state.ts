@@ -107,7 +107,7 @@ export function ownDrivers(hooksFile: string): (name: string) => boolean {
 }
 
 /** Whether a built-in store is one process's own: in memory, or SQLite without a file. */
-const local = (store: { driver: string; path?: string | undefined } | undefined): boolean =>
+export const local = (store: { driver: string; path?: string | undefined } | undefined): boolean =>
   !store ||
   store.driver === 'memory' ||
   (store.driver === 'sqlite' &&
