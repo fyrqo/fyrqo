@@ -196,7 +196,7 @@ export function varyOn(response: Response, field: string): Response {
 }
 
 /** `edit` applied to the response's headers, or to a copy's when they are immutable (a fetched response). */
-function editHeaders(response: Response, edit: (headers: Headers) => void): Response {
+export function editHeaders(response: Response, edit: (headers: Headers) => void): Response {
   try {
     edit(response.headers)
     return response
@@ -258,6 +258,10 @@ export function clearPagesAhead(request: Request, response: Response): Response 
   return editHeaders(response, (h) => h.append('clear-site-data', CLEAR_PAGES_AHEAD))
 }
 
+/** Says that the visitor's session ended or another one began: to the router, and to the service worker of `pwa`. */
+const told = (response: Response): Response =>
+  editHeaders(response, (h) => h.set(NAV_HEADER, 'session'))
+
 /**
  * What the client router has to be told, as its `fetch` follows a redirect without a word: a form that leads to another
  * origin, which only a document can follow without CORS, and (`session`) that the visitor's session ended or another one
@@ -269,7 +273,7 @@ export function navigationRedirect(
   response: Response,
   session = false,
 ): Response {
-  if (request.headers.get(NAV_HEADER) !== '1') return response
+  if (request.headers.get(NAV_HEADER) !== '1') return session ? told(response) : response
   const target = response.headers.get('location')
   const leads = [301, 302, 303, ...(UNSAFE.has(request.method) ? [] : [307, 308])]
   const to =
@@ -278,7 +282,7 @@ export function navigationRedirect(
       : null
   const away = to?.origin !== new URL(request.url).origin
   if (!to || !/^https?:$/.test(to.protocol) || !(session || (away && request.method === 'POST')))
-    return session ? editHeaders(response, (h) => h.set(NAV_HEADER, 'session')) : response
+    return session ? told(response) : response
   const headers = new Headers(response.headers)
   headers.delete('content-length')
   if (away) headers.set('location', to.href)

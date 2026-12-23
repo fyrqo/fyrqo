@@ -377,7 +377,10 @@ impl Stores {
     /// A `session` store starts from its copy in the session, when there is one it can read.
     fn load(&self, store: &mut Instance) {
         let Some(session) = &self.session else { return };
-        let saved = session.lock().ok().and_then(|s| s.get(&session_key(&store.id)).cloned());
+        let saved = session.lock().ok().and_then(|mut s| {
+            s.used = true;
+            s.get(&session_key(&store.id)).cloned()
+        });
         if let Some(data) = saved.and_then(|json| crate::serial::parse(&json).ok()) {
             store.patch(&data);
         }

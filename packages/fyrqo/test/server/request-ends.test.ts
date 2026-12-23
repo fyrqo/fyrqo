@@ -96,7 +96,8 @@ describe('an answer in place of the route’s', () => {
         'application/json; charset=utf-8',
       ])
       expect(refused.headers.get('x-route'), path).toBe('1')
-      expect(refused.headers.has('cache-control'), path).toBe(false)
+      // Not the page's: it says that the cookie is for this visitor.
+      expect(refused.headers.get('cache-control'), path).toBe('private')
     }
   })
 

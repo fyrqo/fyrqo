@@ -437,13 +437,13 @@ describe('the handler', () => {
       ...told,
       ['/again', 307, '/me', 'session'],
     ])
-    // Without the router the browser follows the redirects itself.
+    // Without the router the browser follows the redirects itself. A service worker reads the word.
     const plain = [
-      ['/in', 303, '/me', null],
-      ['/out', 303, 'https://other.example/', null],
-      ['/stay', 200, null, null],
+      ['/in', 303, '/me', 'session'],
+      ['/out', 303, 'https://other.example/', 'session'],
+      ['/stay', 200, null, 'session'],
       ['/keep', 303, '/me', null],
-      ['/again', 307, '/me', null],
+      ['/again', 307, '/me', 'session'],
     ]
     expect(await answers()).toEqual([...plain, ...plain])
   })

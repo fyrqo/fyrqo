@@ -278,6 +278,13 @@ export const cache = 'public, max-age=300'
 
 The object takes `public`, `private`, `noStore`, `noCache`, `mustRevalidate`, `immutable` (flags) and `maxAge`, `sMaxAge`, `staleWhileRevalidate` (seconds). When set, it wins over the header `revalidate` derives, also where a [guard](#behind-a-guard-or-a-hook) made that `private`. A route whose `cache` says `private` or `no-store` is never stored in the shared cache, whatever its `revalidate`. A `Cache-Control` that a loader, a handler or a hook sets wins over `cache`. Answers from the shared cache are the exception: they send the route's `cache`, or the header `revalidate` derives.
 
+**An answer that is one visitor's says `private`.** A page goes out with `private, no-cache` instead of `no-cache`, and a `GET` endpoint with `private` instead of nothing, when its answer
+
+- was made from the session the visitor came with (`ctx.session`, a `session` store) or from a cookie he sent (`ctx.cookies.get`), in the route or in a hook before it: a hook that reads the session on every request makes every page of a signed-in visitor his own;
+- sets a cookie.
+
+So no CDN, no proxy and no [service worker](/docs/pwa#offline) shows it to the next visitor. Whatever your app says about caches wins: `cache`, `ctx.setHeader('cache-control', …)` or the [`headers`](/docs/security#headers) of the config. `public, no-cache` is how to say that everybody may have a page that looked at the session. A route that reads `ctx.request.headers` itself has to say `private` itself.
+
 ## Streaming
 
 Send everything that's ready at once, and stream slow parts in when their data arrives. See [Streaming & Suspense](/docs/streaming).

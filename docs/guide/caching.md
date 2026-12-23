@@ -21,7 +21,7 @@ Deploys never invalidate unchanged files.
 
 ## HTML
 
-Pages default to `Cache-Control: no-cache` (always revalidated). A page or `GET` endpoint sets its own with `export const cache`: a string, the directives as an object, or `false` for `no-store`:
+Pages default to `Cache-Control: no-cache` (always revalidated), or to `private, no-cache` when they were [made for one visitor](/docs/rendering#the-header-cache). A page or `GET` endpoint sets its own with `export const cache`: a string, the directives as an object, or `false` for `no-store`:
 
 ```ts
 export const cache = 'public, max-age=0, s-maxage=300, stale-while-revalidate=86400'

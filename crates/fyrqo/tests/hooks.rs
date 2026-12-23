@@ -205,6 +205,9 @@ fn handle_goes_on_after_resolve_with_what_the_route_set() {
             assert_eq!(of("x-route"), ["1"], "{path}{late}");
             assert_eq!(of("set-cookie"), ["seen=1; Path=/; Secure; HttpOnly; SameSite=Lax"], "{path}{late}");
         }
+        // Not the page's: it says that the cookie is for this visitor.
+        let refused = fetch(&app, req(&format!("{path}?late=refused"), &[]));
+        assert_eq!(refused.headers()["cache-control"], "private", "{path}");
     }
 }
 

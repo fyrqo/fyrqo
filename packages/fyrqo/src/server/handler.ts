@@ -97,6 +97,7 @@ import { securityCode } from './security.ts'
 import { type LoadedSession, noSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
+import { ownAnswer } from './visitor.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
 // the Rust types). Only what can't be JSON (an app's own cache store) is added here.
@@ -285,6 +286,8 @@ export function createAppHandler(app: App): Handler {
     if (loc || slash || headerRules.length) resolvedPaths.set(request, loc?.path ?? url.pathname)
     // The jar is made when `ctx.cookies` is read; the session needs only its own cookie, found without it.
     let jar: Cookies | undefined
+    /** The answer is made from a cookie that the visitor sent. */
+    let fromCookie = false
     const cookieHeader = sessions ? request.headers.get('cookie') : null
     // Drawn when read (a log, an audit event, an error page): most requests are none of those.
     let requestId: string | undefined
@@ -336,7 +339,9 @@ export function createAppHandler(app: App): Handler {
       // A configured locale (resolution only returns those), or the app's `lang`.
       locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
       get cookies() {
-        jar ??= createCookies(request, headers)
+        jar ??= createCookies(request, headers, () => {
+          fromCookie = true
+        })
         return jar
       },
       // Read when used: a request that never touches its session makes none.
@@ -374,7 +379,8 @@ export function createAppHandler(app: App): Handler {
           return loc && own.headers.get('location') !== sent ? localized(own, base) : own
         }
       : (): Promise<Response> => run(base)
-    return inRequest(url, platform, loaded, waitFor, answer)
+    const response = await inRequest(url, platform, loaded, waitFor, answer)
+    return ownAnswer(request, response, loaded, fromCookie)
   }
 
   /**
