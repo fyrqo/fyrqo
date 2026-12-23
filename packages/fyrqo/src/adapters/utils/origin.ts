@@ -2,7 +2,7 @@
  * Where a build says its pages are. A prerendered page reads it as its `url`, and what the page makes of it (a canonical
  * link, a link to share) is in its file for good.
  */
-import { PRERENDER_ORIGIN } from '#config/defaults'
+import { PRERENDER_ORIGIN } from '#config/defaults-hosts'
 import { firstOf } from '#config/text'
 
 /** The origin the site runs at, by the first setting that names it. */

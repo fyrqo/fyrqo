@@ -3,7 +3,7 @@
  * worker tells the main process, which passes it to all the others and answers once each has taken it in. The same
  * messages go between the processes of `node:cluster` and between Deno's threads: a host gives each end its `send`.
  */
-import { WORKER_TELL_TIMEOUT } from '#config/defaults'
+import { WORKER_TELL_TIMEOUT } from '#config/defaults-hosts'
 import { isRecord } from '#config/guards'
 import type { WorkerLine } from './types.ts'
 

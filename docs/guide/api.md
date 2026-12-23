@@ -3722,7 +3722,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `scripts?` | `string[]` |  |
 | `translatePaths?` | `boolean` | Collect route segments and publish translated links with prefix or domain routing. |
 | `switch?` | `'swap' \| 'reload'` |  |
-| `site?` | `string` | Absolute origin for alternate, canonical and sitemap URLs. |
+| `site?` | `string` | Absolute origin for alternate, canonical and sitemap URLs, and in the `url` of prerendered pages. |
 | `crawlers?` | `string[]` | User agents never redirected by `Accept-Language`, as substrings (any case): crawlers index every locale from its own URL. Replaces the built-in list of search and link-preview bots. A client that sends no `Accept-Language` is never redirected either way. |
 | `redirectStatus?` | `301 \| 302 \| 303 \| 307 \| 308` | Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale. Default 302. |
 
@@ -8926,7 +8926,7 @@ function staticAdapter(options?: StaticAdapterOptions): {
 | Member | Type | What it is |
 | --- | --- | --- |
 | `dir?` | `string` | Output directory, relative to `outDir`. Default `static`. |
-| `origin?` | `string` | Origin used for prerender requests. Default `http://localhost`. |
+| `origin?` | `string` | Origin of the pages while they are rendered, which they read as their `url`. Default `i18n.site` or `og.site`, else `http://localhost`. |
 | `paths?` | `string[]` | Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. |
 | `localeWorker?` | `boolean` | Bundle the locale Worker and concrete page rules for Cloudflare Pages. Off by default. |
 
@@ -9271,10 +9271,11 @@ function remoteRegex(pattern: string): string
 
 #### `renderNative`
 
-Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin).
+Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). `answers`: a file for the
+headers of the endpoints' answers, as JSON by the job's file.
 
 ```ts
-function renderNative(binary: string, outDir: string, out: string, jobs: readonly NativeRenderJob[]): Promise<void>
+function renderNative(binary: string, outDir: string, out: string, jobs: readonly NativeRenderJob[], answers?: string): Promise<void>
 ```
 
 #### `staticPathRules`

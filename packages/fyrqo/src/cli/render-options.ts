@@ -190,7 +190,8 @@ export function outerCacheNotes(
     const { cache, from } = buildRules(route, target, paths)
     if (!keptElsewhere(cache)) continue
     const own = target === 'page' ? route.page : route.endpoint
-    const guard = [...(route.ruleLayouts ?? route.layouts), own].findLastIndex((l) => l?.guard)
+    const levels = [...(route.ruleLayouts ?? route.layouts), own]
+    const guard = levels.map((level) => Boolean(level?.guard)).lastIndexOf(true)
     const at = routeLevels(route, target).findIndex((level) => level.from === from.cache)
     if (at >= guard) continue
     const where = at === -1 ? `\`rules['${from.cache}']\` in the config` : `\`${from.cache}\``

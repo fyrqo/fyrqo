@@ -18,13 +18,8 @@
  *   another shape.
  * - `$queue` orders steps on one instance only: two instances can each run one at the same time.
  */
-import {
-  PUBSUB_STORE_TOPIC,
-  STORE_VERSION,
-  WORKER_STORE_INTERVAL,
-  WORKER_STORE_SIZE,
-  WORKER_STORES,
-} from '#config/defaults'
+import { PUBSUB_STORE_TOPIC, STORE_VERSION } from '#config/defaults'
+import { WORKER_STORE_INTERVAL, WORKER_STORE_SIZE, WORKER_STORES } from '#config/defaults-hosts'
 import { isRecord } from '#config/guards'
 import { deserialize, serialize } from '#config/serial'
 import { randomHex } from '#config/text'

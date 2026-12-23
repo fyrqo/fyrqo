@@ -11,7 +11,7 @@ import { localizedRules } from '#i18n/static'
 import type { RouteDef } from '#router'
 import type { I18nOptions } from '#spec'
 import { sharedInConfig } from './addresses.ts'
-import { build, checkBudgets } from './build.ts'
+import { type BuildResult, build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { tauriIcons } from './icons.ts'
@@ -87,6 +87,16 @@ function publicPages(routes: RouteDef[]): string[] {
     .map((r) => r.pattern)
 }
 
+/** Header rules for a host that sends the files itself: the app's, and what prerendered endpoints said of theirs. */
+function fileRules(
+  result: BuildResult,
+  i18n: I18nOptions | undefined,
+  prerendered: readonly string[],
+) {
+  const rules = localizedRules(result.fileHeaders, i18n, prerendered)
+  return [...rules, ...endpointRules(builtEndpoints(dirname(result.serverEntry)), rules)]
+}
+
 /**
  * Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. `taken`: what the
  * services of this run have on their hosts.
@@ -118,29 +128,23 @@ export async function buildApp(
       ? (await import('#adapters/rust')).rustAdapter()
       : (await import('#adapters/bun')).bunAdapter())
   const isStatic = adapter.name === 'fyrqo/adapters/static'
-  const { routes, options: app } = await builtApp(result.serverEntry)
+  const { serverEntry, clientDir } = result
+  const { routes, options: app } = await builtApp(serverEntry)
   const serverless = serverlessHost(config)
   const host = { ...(serverless ? { serverless } : {}), static: isStatic }
   checkRenderOptions(routes, host, warn, config.app.rules)
-  if (!isStatic) for (const m of await buildNotes(config, routes, result.serverEntry)) log(m)
+  if (!isStatic) for (const m of await buildNotes(config, routes, serverEntry)) log(m)
   report.routes(routes, config.app.rules, isStatic)
   for (const note of [storeObjectNote(config.app.cache), refusedPolicies(root, result)])
     if (note) warn(note)
+  const { og } = config
   // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
   const native = rust ? await buildRust(config, log, [], report) : undefined
   const prerendered = native
     ? native.prerendered
     : isStatic
       ? []
-      : await prerenderPages(
-          result.serverEntry,
-          result.clientDir,
-          log,
-          undefined,
-          report,
-          config.og?.site,
-        )
-  const og = config.og
+      : await prerenderPages(serverEntry, clientDir, log, undefined, report, og?.site)
   const previews = og
     ? async (dir: string, paths: string[]) => {
         progress('generating link previews')
@@ -154,9 +158,8 @@ export async function buildApp(
         })
       }
     : undefined
-  if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
+  if (previews && prerendered.length > 0) await previews(clientDir, prerendered)
   const icon = config.icon
-  const headers = localizedRules(result.fileHeaders, app?.i18n, prerendered)
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
     ...(isStatic ? { report, ...(og?.site ? { ogSite: og.site } : {}) } : {}),
@@ -174,14 +177,14 @@ export async function buildApp(
     root,
     outDir: config.outDir,
     workDir: config.workDir,
-    clientDir: result.clientDir,
+    clientDir,
     srcDir: config.srcDir,
     assetsPrefix: config.assetsPrefix,
     ...(config.app.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
-    serverEntry: result.serverEntry,
+    serverEntry,
     pagePaths: publicPages(routes),
     prerendered,
-    headers: [...headers, ...endpointRules(builtEndpoints(dirname(result.serverEntry)), headers)],
+    headers: fileRules(result, app?.i18n, prerendered),
     immutable: {
       prefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
       cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,

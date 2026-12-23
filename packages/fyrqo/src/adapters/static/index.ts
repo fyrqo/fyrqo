@@ -24,7 +24,7 @@ import { builtJobs } from '#jobs'
 import type { RouteDef } from '#router'
 import { buildPath, fileFor, prerenderEntries } from '#router'
 import { buildRules, routeTargets } from '#router/rules'
-import type { RateLimitRule, RulesByPath } from '#spec'
+import type { I18nOptions, RateLimitRule, RulesByPath } from '#spec'
 import { writeLocaleWorker } from './locale-worker.ts'
 
 export interface StaticAdapterOptions {
@@ -232,6 +232,27 @@ async function staticJobs(routes: readonly RouteDef[], paths: readonly string[] 
   return jobs
 }
 
+/** The files of the jobs, translated: every page once per locale (RFC 0007 §6). Then the 404 page. */
+function staticFiles(
+  jobs: Awaited<ReturnType<typeof staticJobs>>,
+  i18n: I18nOptions | undefined,
+): Job[] {
+  const files: Job[] = jobs.flatMap(({ path, isPage, owner, pattern }) =>
+    i18n && isPage
+      ? staticPages(i18n, path).map((p) => ({
+          path: p.url,
+          file: p.file,
+          page: true,
+          pattern,
+          owner: p.url === path ? owner : `${owner} (${p.url})`,
+          ...(p.headers ? { headers: p.headers } : {}),
+        }))
+      : [{ path, file: fileFor(path, isPage), page: isPage, owner, pattern }],
+  )
+  const notFound = { file: '404.html', page: true, anyStatus: true, owner: 'the 404 page' }
+  return [...files, { path: '/__fyrqo_404__', ...notFound }]
+}
+
 /** Prerenders every page (and static GET endpoints) to files that any static host can serve. */
 export function staticAdapter(options: StaticAdapterOptions = {}): {
   name: string
@@ -261,34 +282,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       cpSync(ctx.clientDir, out, { recursive: true })
       const site = siteOrigin(options.origin, app?.i18n?.site, ctx.ogSite)
 
-      // Translated: every page once per locale (RFC 0007 §6).
-      const all: Job[] = jobs.flatMap((j) =>
-        i18n && j.isPage
-          ? staticPages(i18n, j.path).map((p) => ({
-              path: p.url,
-              file: p.file,
-              page: true,
-              pattern: j.pattern,
-              owner: p.url === j.path ? j.owner : `${j.owner} (${p.url})`,
-              ...(p.headers ? { headers: p.headers } : {}),
-            }))
-          : [
-              {
-                path: j.path,
-                file: fileFor(j.path, j.isPage),
-                page: j.isPage,
-                owner: j.owner,
-                pattern: j.pattern,
-              },
-            ],
-      )
-      all.push({
-        path: '/__fyrqo_404__',
-        file: '404.html',
-        page: true,
-        anyStatus: true,
-        owner: 'the 404 page',
-      })
+      const all = staticFiles(jobs, i18n)
       // Pages written as files: link preview images (`og`) are drawn from them; with i18n, the
       // prefix root page and the sitemap list them.
       const written = all
