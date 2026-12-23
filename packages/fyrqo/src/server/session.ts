@@ -552,15 +552,18 @@ function sessionOf(
         return commit()
       }
       if (changed) return keyedWrite(store, own.id, () => paced(update))
-      // It was read as it is, so the request goes on. The next one tries again.
-      return keyedWrite(store, own.id, update).catch((e) => {
-        if (!unprolonged.has(store)) console.error('[fyrqo] a session was not prolonged:', e)
-        unprolonged.add(store)
-        return null
-      })
+      return prolonged(store, keyedWrite(store, own.id, update))
     },
   }
 }
+
+/** The session was read as it is, so the request goes on when keeping it alive fails. The next one tries again. */
+const prolonged = (store: SessionStore, written: Promise<string | null>): Promise<string | null> =>
+  written.catch((e) => {
+    if (!unprolonged.has(store)) console.error('[fyrqo] a session was not prolonged:', e)
+    unprolonged.add(store)
+    return null
+  })
 
 /** Ends the stored sessions `ids`. Each is listed until it is gone: a refused one is tried again. */
 async function forget(store: SessionStore, ids: string[]): Promise<void> {
