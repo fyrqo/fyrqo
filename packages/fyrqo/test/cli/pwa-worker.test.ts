@@ -532,6 +532,39 @@ describe('a new version is stored completely before the one before it goes', () 
       expect(w.paths('').sort()).toEqual([...stored])
     }
   })
+
+  test('on a full disk what was visited with the version before makes room for the next one', async () => {
+    const w = worker({ precache: ['/'] })
+    const before = {
+      'fyrqo-1': ['/', '/_fyrqo/old.js', '/news', '/a.png'],
+      'fyrqo-1.pages': ['/about'],
+    }
+    for (const [name, paths] of Object.entries(before))
+      for (const path of paths) await (await w.caches.open(name)).put(path, answer(path))
+    const next = await w.caches.open('fyrqo-2')
+    const put = next.put.bind(next)
+    let room = 0
+    next.put = async (request, response) => {
+      const all = [...w.caches.named.values()].flatMap(({ entries }) => entries)
+      if (all.length >= room) throw new DOMException('full', 'QuotaExceededError')
+      await put(request, response)
+    }
+    w.serve(without(''))
+    // Too little for this version, whatever goes: the one before keeps its start page and its code.
+    room = 4
+    expect(await w.install().catch(String)).toContain('full')
+    expect(w.log).not.toContain('active')
+    const old = (await (await w.caches.open('fyrqo-1')).keys()).map(
+      ({ url }) => new URL(url).pathname,
+    )
+    expect(old).toEqual(['/', '/_fyrqo/old.js'])
+    next.entries = []
+    await (await w.caches.open('fyrqo-1')).put('/news', answer('/news'))
+    room = 6
+    await w.install()
+    expect(w.log.at(-1)).toBe('active')
+    expect(w.paths('').sort()).toEqual(Object.keys(files).sort())
+  })
 })
 
 describe('only pages and files of the app are stored, and so many of them', () => {

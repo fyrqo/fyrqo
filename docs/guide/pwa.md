@@ -137,8 +137,10 @@ registers it after the page has loaded, so it costs nothing on the way to the fi
   network is back.
 - **A new version is stored completely before the one before it goes.** When a `precache` page or a build file it loads
   does not arrive (no network, a server that is just starting), the new worker does not install. The old one goes on with
-  all it has, and the browser tries again at a later visit. A `precache` page that is not there (404) is left out, and the
-  browser's console says so.
+  all it has, and the browser tries again at a later visit. On a full disk, the pages and files visited with the old one
+  make room. A `precache` page that is not there (404), or not for everybody, is left out, and the browser's console says
+  so. One that sends its visitors to a sign-in on another origin does not arrive: leave it out of `precache`, which has
+  the start URL when you do not set it.
 - **The cache never breaks the app.** A cache that cannot answer is treated as a miss, and the request goes to the
   network.
 - **A copy answers only the request it was stored for.** The worker reads its own caches and no other on the origin, and follows the stored response's `Vary`: a URL that answers by `Accept` (a page and an endpoint at one address) or by a header of your own never shows one representation in place of another. A visit, the client router and the worker's own `precache` all ask for a page with `Accept: text/html`, and share one copy of it.

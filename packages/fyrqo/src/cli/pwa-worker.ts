@@ -249,10 +249,30 @@ const precache = async (cache) => {
   }
 }
 
+const older = (name) => name.startsWith(PREFIX) && name !== CACHE && !name.startsWith(CACHE + '.')
+
+// What was visited with the versions before goes when this one takes over. On a full disk it goes now, or there would
+// never be room for a new version. Their start pages and their code stay: they are still in use.
+const makeRoom = async () => {
+  const visited = ({ url }) => {
+    const { pathname } = new URL(url)
+    return !CODE.test(pathname) && !PRECACHE.includes(pathname)
+  }
+  for (const name of (await caches.keys()).filter(older)) {
+    const cache = await caches.open(name)
+    await Promise.all((await cache.keys()).filter(visited).map((request) => cache.delete(request, ANY)))
+  }
+}
+
 const install = async () => {
   const inUse = await caches.has(CACHE)
+  const cache = await caches.open(CACHE)
   try {
-    await precache(await caches.open(CACHE))
+    await precache(cache).catch(async (error) => {
+      if (error.name !== 'QuotaExceededError') throw error
+      await makeRoom()
+      await precache(cache)
+    })
   } catch (error) {
     // The version before goes on with all it has, and the browser tries this one again at a later visit.
     if (!inUse) await caches.delete(CACHE)
@@ -266,11 +286,10 @@ self.addEventListener('install', (event) => {
 })
 
 self.addEventListener('activate', (event) => {
-  const old = (name) => name.startsWith(PREFIX) && name !== CACHE && !name.startsWith(CACHE + '.')
   event.waitUntil(
     caches
       .keys()
-      .then((names) => Promise.all(names.filter(old).map((name) => caches.delete(name))))
+      .then((names) => Promise.all(names.filter(older).map((name) => caches.delete(name))))
       .then(() => self.clients.claim()),
   )
 })
