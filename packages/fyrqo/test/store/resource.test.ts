@@ -160,17 +160,20 @@ describe('resource: shared cache', () => {
   })
 
   test('an unused entry is freed after gcTime, and past maxEntries the least recently used goes', async () => {
-    const key = uid('gc')
-    const api = server(1, (n: number) => n)
-    const [, dispose] = createRoot(
-      (d) =>
-        [resource(() => 1, api.fetch, { key: [key], gcTime: 10, staleTime: 60_000 }), d] as const,
-    )
-    await tick(5)
-    dispose()
-    await tick(20)
-    resource(() => 1, api.fetch, { key: [key], staleTime: 60_000 })
-    expect(api.calls.length).toBe(2)
+    // `Infinity`, which a timer takes for no wait, is as long as the page is open.
+    for (const [gcTime, asked] of [[10, 2] as const, [Number.POSITIVE_INFINITY, 1] as const]) {
+      const key = uid('gc')
+      const api = server(1, (n: number) => n)
+      const [, dispose] = createRoot(
+        (d) =>
+          [resource(() => 1, api.fetch, { key: [key], gcTime, staleTime: 60_000 }), d] as const,
+      )
+      await tick(5)
+      dispose()
+      await tick(20)
+      resource(() => 1, api.fetch, { key: [key], staleTime: 60_000 })
+      expect(api.calls.length).toBe(asked)
+    }
 
     const lru = uid('lru')
     const many = server(1, (n: number) => n)
