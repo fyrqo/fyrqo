@@ -313,10 +313,12 @@ for (const [name, start] of HOSTS)
       await new Promise((resolve) => {
         ws.onopen = resolve
       })
-      ws.send(emit('never'))
+      ws.send(emit('held'))
       for (let i = 0; i < 175; i++) ws.send(emit('echo', part))
       const { code, reason } = await closed
       expect({ code, reason }).toEqual({ code: 1008, reason: 'Too many messages waiting' })
+      // `leave` runs once the handler that works has ended.
+      await fetch(`http://127.0.0.1:${host.port}/go?room=${room}`)
       expect(await logged(room)).toBe('left')
     })
 
@@ -329,9 +331,9 @@ for (const [name, start] of HOSTS)
         await new Promise((resolve) => {
           ws.onopen = resolve
         })
-        // More than a channel takes, less than the server does.
+        // Its length needs the longest of the three forms that a frame has for it.
         ws.send(rpc(1, 'echo', 'x'.repeat(70_000)))
-        expect(await until(() => got.includes('error'))).toBe(true)
+        expect(await until(() => got.includes('rpc'))).toBe(true)
         ws.close()
       } finally {
         running.stop()

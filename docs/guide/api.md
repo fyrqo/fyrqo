@@ -5898,11 +5898,11 @@ sends the contract's `server` events only, with their data.
 | `url` | `URL` | Route-like params: `{ name }` of the channel. |
 | `platform` | `Platform` | The host's bindings for the request that opened this connection (`ctx.platform`). |
 | `data` | `unknown` | This connection's presence data (`set()` it; others see it in `presence()`). |
-| `emit` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<ServerEvents<T>[K]>): void` | Sends an event to this connection. |
+| `emit` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<Given<ServerEvents<T>[K]>>): void` | Sends an event to this connection. |
 | `join` | `(room: string): void` |  |
 | `leave` | `(room: string): void` |  |
 | `to` | `(room: string): Pick<Conn<T>, 'emit'>` | Sends to everyone in a room (this connection too, if it is in it). |
-| `broadcast` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<ServerEvents<T>[K]>): void` | Sends to every connection of this channel. |
+| `broadcast` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<Given<ServerEvents<T>[K]>>): void` | Sends to every connection of this channel. |
 | `presence` | `(room: string): unknown[]` | Presence data of a room's members, in join order. |
 | `set` | `(data: unknown): void` |  |
 
@@ -5929,7 +5929,7 @@ sends the contract's `server` events only, with their data.
 | `transport?` | `Exclude<Transport, 'webtransport'> \| 'auto' \| StreamTransport` | `auto` (default): the IPC transport when one is set, else WebSocket, then SSE. |
 | `ipc?` | `IpcTransport` | An in-process transport for this connection (default: the one `setIpcTransport` set). |
 | `reconnect?` | `{ min?: number; max?: number; } \| false` | Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. |
-| `heartbeat?` | `number` | Milliseconds between pings (WebSocket). A connection that has answered none by the next one is opened again. |
+| `heartbeat?` | `number` | Milliseconds between pings (WebSocket). A connection that has answered none by the next one is opened again, and the new one has twice the time: a long message on a slow network looks the same. |
 | `timeout?` | `number` | Milliseconds an RPC may take. A call that times out (or meets `close()`) before it was sent is never sent. One that was sent may still run on the server: retry a mutation with an id of your own that the server checks. |
 | `room?` | `string` | A room to request. The channel must authorize and join it. On Cloudflare each room is its own Durable Object, and a connection lives in the one of the room it connected with. |
 
