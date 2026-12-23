@@ -1555,7 +1555,9 @@ const ServeOptions = s
     env: s
       .record(s.string())
       .default({})
-      .describe("Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_ROUTES_INCLUDE: '/api' }`."),
+      .describe(
+        "Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_ROUTES_INCLUDE: '/api' }`.",
+      ),
     jobs: JobsMode.optional().describe(
       'Where jobs run in this server: `on` (default: next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it.',
     ),
