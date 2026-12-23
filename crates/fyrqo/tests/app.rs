@@ -503,6 +503,100 @@ fn streaming_suspense_sends_the_shell_then_regions() {
     });
 }
 
+/// A platform whose timers end.
+struct KeepsTime;
+
+impl Platform for KeepsTime {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: fyrqo::BoxFuture<'static, ()>) {
+        drop(task);
+    }
+    fn now_ms(&self) -> f64 {
+        real_now_ms()
+    }
+    #[allow(clippy::cast_precision_loss)]
+    fn sleep(&self, ms: u64) -> fyrqo::BoxFuture<'static, ()> {
+        let end = real_now_ms() + ms as f64;
+        Box::pin(std::future::poll_fn(move |cx| {
+            cx.waker().wake_by_ref();
+            if real_now_ms() < end { std::task::Poll::Pending } else { std::task::Poll::Ready(()) }
+        }))
+    }
+}
+
+/// A region that streams, and fails or never ends: `<Suspense><Await value={data.late}>…`.
+async fn late_region(r: fyrqo::Render, late: Value) -> fyrqo::Result<Value> {
+    r.suspense(
+        move |r| Box::pin(async move { Ok(Value::html(esc(&r.wait(late).await?))) }),
+        |_| async { Ok(Value::html("…")) },
+    )
+    .await
+}
+
+#[test]
+fn a_region_that_fails_while_it_streams_shows_what_the_boundary_around_it_shows() {
+    use fyrqo::BoxFuture;
+    type Shows = fn(fyrqo::Render, Value) -> BoxFuture<'static, fyrqo::Result<Value>>;
+    let says: Shows = |_, e| Box::pin(async move { Ok(Value::html(format!("[{}]", esc(&e.get("message"))))) });
+    let fails: Shows = |_, _| Box::pin(async { Err(fyrqo::other("worse")) });
+    // What the page has around its region, the inner one first, what takes the place of the region, and what is reported.
+    let cases: [(&[Shows], &str, Option<&str>, usize); 6] = [
+        (&[says], "/fails", Some("[down]"), 0),
+        (&[says, fails], "/fails", Some("[down]"), 0),
+        (&[fails, says], "/fails", Some("[worse]"), 0),
+        (&[says], "/hangs", Some("[The page took too long to load]"), 0),
+        (&[], "/fails", None, 1),
+        (&[], "/hangs", None, 1),
+    ];
+    for (around, path, shown, reported) in cases {
+        let mut route = Route::new("/[how]");
+        let around = around.to_vec();
+        route.page = Some(PageModule::new(Arc::new(move |r: fyrqo::Render, props: Value| {
+            let late = props.get("data").get("late");
+            let mut view: Box<dyn FnOnce(fyrqo::Render) -> BoxFuture<'static, fyrqo::Result<Value>> + Send> =
+                Box::new(move |r| Box::pin(late_region(r, late)));
+            for shows in around.clone() {
+                let inner = view;
+                view = Box::new(move |r| Box::pin(async move { r.error_boundary(inner, shows).await }));
+            }
+            view(r)
+        })));
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let told = heard.clone();
+        let a = App::builder()
+            .route(route)
+            .loader("/[how]", |ctx| async move {
+                let hangs = ctx.param("how") == Some("hangs");
+                let late = fyrqo::defer(async move {
+                    let mut asked = 0;
+                    std::future::poll_fn(move |cx| {
+                        asked += 1;
+                        cx.waker().wake_by_ref();
+                        if hangs || asked < 3 { std::task::Poll::Pending } else { std::task::Poll::Ready(()) }
+                    })
+                    .await;
+                    Err::<String, _>(fyrqo::other("down"))
+                });
+                Ok(HashMap::from([("late", late)]))
+            })
+            .on_error(fyrqo::app::error_fn(move |e: Value| {
+                told.lock().unwrap().push(e.get("where").to_js_string());
+                async { Ok(Value::Undefined) }
+            }))
+            .options(serde_json::from_str(r#"{ "renderTimeout": 40 }"#).unwrap())
+            .build()
+            .unwrap();
+        let (status, _, body) = send_on(&a, req("GET", path, &[HTML], ""), Arc::new(KeepsTime));
+        assert_eq!(status, 200);
+        assert!(body.contains("<fyrqo-suspense id=\"fq1\">…</fyrqo-suspense>"), "{body}");
+        let sent = body.split_once("<template data-fq=\"1\">").and_then(|(_, rest)| rest.split_once("</template>"));
+        assert_eq!(sent.map(|(html, _)| html), shown, "{path}");
+        assert_eq!(*heard.lock().unwrap(), vec!["stream"; reported], "{path}");
+    }
+}
+
 /// A one-shot signal usable from the test thread.
 fn futures_channel_like() -> (impl FnOnce(), futures_util::future::Shared<fyrqo::BoxFuture<'static, ()>>) {
     use futures_util::FutureExt;

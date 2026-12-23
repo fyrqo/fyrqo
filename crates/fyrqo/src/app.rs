@@ -34,7 +34,7 @@ use crate::options::{AppOptions, ClientManifest};
 use crate::options::{Css, RouteCss};
 use crate::paths::RequestPath;
 #[cfg(feature = "renderer")]
-use crate::render::IslandUse;
+use crate::render::{IslandUse, Region};
 use crate::response::{Buffered, html, json_status, redirect, text};
 use crate::router::{Matcher, Params};
 use crate::timing::Phase;
@@ -2660,7 +2660,7 @@ impl Inner {
         head: &HeadData,
         shell: String,
         islands: &[IslandUse],
-        pending: Vec<(u32, BoxFuture<'static, Result<Value>>)>,
+        pending: Vec<Region>,
         render: Render,
         status: u16,
         mut headers: HeaderMap,
@@ -2693,25 +2693,22 @@ impl Inner {
         );
         let running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>> = FuturesUnordered::new();
         let wrap = move |platform: Arc<dyn Platform>,
-                         id: u32,
-                         fut: BoxFuture<'static, Result<Value>>,
+                         region: Region,
                          on_error: StreamErrorFn|
               -> BoxFuture<'static, (u32, Option<String>)> {
             Box::pin(async move {
-                let left = (deadline - platform.now_ms()).max(0.0);
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                match race(fut, platform.sleep(left as u64)).await {
-                    Some(Ok(v)) => (id, Some(crate::html::esc(&v))),
-                    Some(Err(e)) => {
+                let id = region.id;
+                match region.finish(&*platform, deadline).await {
+                    Ok(v) => (id, Some(crate::html::esc(&v))),
+                    Err(e) => {
                         on_error(format!("region {id}: {e}"));
                         (id, None)
                     }
-                    None => (id, None),
                 }
             })
         };
-        for (id, fut) in pending {
-            running.push(wrap(platform.clone(), id, fut, on_error.clone()));
+        for region in pending {
+            running.push(wrap(platform.clone(), region, on_error.clone()));
         }
         struct S {
             running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>>,
@@ -2737,8 +2734,8 @@ impl Inner {
                     return Some((Ok(Bytes::from_static(b"</body></html>")), s));
                 };
                 // A finished region may contain regions of its own: they stream too.
-                for (nid, fut) in s.render.take_deferred() {
-                    s.running.push(wrap(s.platform.clone(), nid, fut, s.on_error.clone()));
+                for region in s.render.take_deferred() {
+                    s.running.push(wrap(s.platform.clone(), region, s.on_error.clone()));
                 }
                 if let Some(h) = html {
                     let fresh = state_chunk(&s.render, false, &s.on_error);
@@ -2944,7 +2941,7 @@ fn with_data(ctx: &Value, data: &Value) -> Value {
 }
 
 /// The first of two futures to finish: `Some(a)` or `None` if `b` (a timer) won.
-async fn race<A: Future, B: Future>(a: A, b: B) -> Option<A::Output> {
+pub(crate) async fn race<A: Future, B: Future>(a: A, b: B) -> Option<A::Output> {
     use futures_util::future::{Either, select};
     let (a, b) = (std::pin::pin!(a), std::pin::pin!(b));
     match select(a, b).await {

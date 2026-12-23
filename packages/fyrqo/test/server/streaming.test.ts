@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import { STATE_KEY } from '#config/keys'
-import { Await, currentScope, ErrorBoundary, Suspense } from '#core'
+import {
+  Await,
+  createContext,
+  currentScope,
+  ErrorBoundary,
+  provide,
+  Suspense,
+  useContext,
+} from '#core'
 import type { LayoutModule, PageModule } from '#router'
 import { createHandler, defer } from '../../src/server/index.ts'
 import {
@@ -203,6 +211,114 @@ describe('renderToStream', () => {
       rctx(),
     )
     expect(out).toBe('[db down]{db down}')
+  })
+
+  describe('a region that fails when the page is sent already', () => {
+    type View = () => unknown
+    const fails = (why = 'down'): Promise<string> =>
+      new Promise((_, reject) => setTimeout(() => reject(new Error(why)), 5))
+    const waits = (value: unknown, show = (v: unknown): unknown => html(`${v}`)): unknown =>
+      Await({ value, children: (v) => show(v) as never })
+    const region = (children: View): unknown =>
+      Suspense({
+        fallback: html('…') as never,
+        get children() {
+          return children() as never
+        },
+      })
+    const around = (children: View, fallback: (e: Error) => unknown): unknown =>
+      ErrorBoundary({
+        fallback: (e) => fallback(e as Error) as never,
+        get children() {
+          return children() as never
+        },
+      })
+    const says = (e: Error): unknown => html(`[${e.message}]`)
+    const throws = (): never => {
+      throw new Error('worse')
+    }
+    /** What replaces the regions of `view`, in the order they finish, and what `onError` heard. */
+    async function sent(view: View, timeout = 1000): Promise<[parts: string[], heard: string[]]> {
+      const heard: string[] = []
+      const onError = (e: unknown): void => void heard.push((e as Error).message)
+      const stream = await renderToStream(() => join(view()), rctx(), { timeout, onError })
+      expect(stream.shell).toContain('…')
+      const chunks = await collect(stream.chunks)
+      const html = chunks.map((c) => c.slice(c.indexOf('>') + 1, c.indexOf('</template>')))
+      return [html, heard]
+    }
+
+    test('shows what the boundary around it shows, and nobody else hears of the error', async () => {
+      const views: [View, string[]][] = [
+        [() => around(() => region(() => waits(fails())), says), ['[down]']],
+        // It fails while it renders what came.
+        [() => around(() => region(() => waits(later(1, 5), throws)), says), ['[worse]']],
+        // Two regions, each with its own error.
+        [
+          () =>
+            around(
+              () => [region(() => waits(fails('one'))), region(() => waits(fails('two')))],
+              says,
+            ),
+          ['[one]', '[two]'],
+        ],
+        // The nearest one, also from a region inside a region.
+        [() => around(() => region(() => around(() => waits(fails()), says)), throws), ['[down]']],
+        [
+          () =>
+            around(
+              () => region(() => waits(later(1, 5), () => region(() => waits(fails())))),
+              says,
+            ),
+          ['<fyrqo-suspense id="fq2">…</fyrqo-suspense>', '[down]'],
+        ],
+        // One that fails itself leaves it to the next one.
+        [() => around(() => around(() => region(() => waits(fails())), throws), says), ['[worse]']],
+        // What it shows may wait too, and its components are its own.
+        [
+          () => {
+            const Failing = async (): Promise<unknown> => html(await fails())
+            const Shown = async (): Promise<unknown> => html(await later('sorry', 5))
+            return around(
+              () => region(() => c(Failing, {})),
+              () => c(Shown, {}),
+            )
+          },
+          ['sorry'],
+        ],
+      ]
+      for (const [view, parts] of views) {
+        expect(await sent(view)).toEqual([parts, []])
+      }
+    })
+
+    test('data that takes too long is such an error; without a boundary the fallback stays', async () => {
+      const late = (): unknown => region(() => waits(new Promise(() => {})))
+      const [shown, unheard] = await sent(() => around(late, () => html('later')), 20)
+      expect([shown, unheard]).toEqual([['later'], []])
+      const [none, heard] = await sent(late, 20)
+      expect([none, heard.length]).toEqual([[], 1])
+      expect(await sent(() => region(() => waits(fails())))).toEqual([[], ['down']])
+    })
+
+    test('a region has the contexts around it also when it streams', async () => {
+      const Theme = createContext('light')
+      const themed = (): unknown => html(useContext(Theme))
+      const [parts] = await sent(() =>
+        provide(Theme, 'dark', () =>
+          region(() =>
+            waits(later(1, 5), () =>
+              join(
+                themed(),
+                region(() => waits(later(1, 5), themed)),
+              ),
+            ),
+          ),
+        ),
+      )
+      expect(parts[0]).toStartWith('dark')
+      expect(parts[1]).toBe('dark')
+    })
   })
 
   test('timeouts: the shell fails; a late region keeps its fallback', async () => {

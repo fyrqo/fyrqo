@@ -216,6 +216,7 @@ test('streaming: the shell arrives first, regions replace their fallbacks, islan
   await page.waitForSelector('.comments li')
   expect(await page.locator('.comments li').count()).toBe(2)
   expect(await page.textContent('.failed')).toBe('The recommendations service is down')
+  expect(await page.textContent('.offers')).toBe('No offers: The recommendations service is down')
   // The counter arrived in a streamed region: it still becomes interactive.
   await page.click('[aria-label="Increment"]')
   await page.waitForFunction(

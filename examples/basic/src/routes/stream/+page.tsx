@@ -1,4 +1,4 @@
-import { Await, type HeadData, Suspense } from 'fyrqo'
+import { Await, ErrorBoundary, type HeadData, Suspense } from 'fyrqo'
 import { defer, type RequestContext, sleep } from 'fyrqo/server'
 import { Counter } from '../../components/Counter.tsx'
 
@@ -22,6 +22,7 @@ export function loader(ctx: RequestContext) {
     stats: defer(sleep(slow, { visits: 1284, sales: 37 })),
     comments: defer(sleep(slow * 2, ['Fast first paint!', 'Streams in order of arrival.'])),
     failing: defer(recommendations(slow)),
+    offers: defer(recommendations(slow * 3)),
   }
 }
 
@@ -59,6 +60,12 @@ export default function StreamPage(props: { data: ReturnType<typeof loader> }) {
       >
         {() => <p>never</p>}
       </Await>
+      {/* The boundary around a region also catches what fails after the page was sent. */}
+      <ErrorBoundary fallback={(e) => <p class="offers">No offers: {(e as Error).message}</p>}>
+        <Suspense fallback={<p class="loading">Loading offers…</p>}>
+          <Await value={props.data.offers}>{() => <p>never</p>}</Await>
+        </Suspense>
+      </ErrorBoundary>
     </>
   )
 }

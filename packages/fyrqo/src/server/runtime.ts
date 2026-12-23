@@ -7,16 +7,19 @@ import { booleanText, cssProperty, escapeHtml } from '#config/text'
  * the per-render context can live in a module variable for the duration of one render call.
  */
 import {
+  getOwner,
   isSignal,
   isThenable,
   runInScope,
+  runWithOwner,
   type Scope,
   SSR_HOOKS,
   setScopeLookup,
   settled,
   untrack,
 } from '#core'
-import { setScopeCarrier } from '#core/reactive'
+import { CAUGHT } from '#core/flow'
+import { type Owner, setScopeCarrier } from '#core/reactive'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
 import { childrenTag } from './children-tag.ts'
@@ -322,15 +325,15 @@ interface Region {
   pending: Set<PromiseLike<unknown>>
 }
 
-/** A Suspense region sent as its fallback, to be rendered again and streamed when ready. */
-interface Deferred {
-  id: number
+/** A part of the page that streams: a region, or what an `<ErrorBoundary>` shows in its place. */
+interface Part extends Position {
   render: () => unknown
-  path: string
-  counter: number
-  /** Inside an island: the region renders the same way when it streams. */
-  depth: number
   pending: Set<PromiseLike<unknown>>
+}
+
+/** A Suspense region sent as its fallback, to be rendered again and streamed when ready. */
+interface Deferred extends Part {
+  id: number
 }
 
 interface RenderState {
@@ -380,7 +383,7 @@ function boundary(render: () => unknown, fallback: () => unknown): SSRNode {
   const r = state as RenderState
   const outer = region
   const own: Region = { pending: new Set() }
-  const start = { path, counter, depth: islandDepth }
+  const start = { path, counter, depth: islandDepth, owner: getOwner() }
   region = own
   // Images in a region never take the automatic priority: it may stream after the shell.
   const image = SSR_HOOKS.image
@@ -403,11 +406,26 @@ function boundary(render: () => unknown, fallback: () => unknown): SSRNode {
   return new SSRNode(`<fyrqo-suspense id="fq${id}">${esc(fallback())}</fyrqo-suspense>`)
 }
 
-/** Where a render pass starts: its place in the tree and its island depth. */
+/** Where a render pass starts: its place in the tree, its island depth, and what is around it there. */
 interface Position {
   path: string
   counter: number
   depth: number
+  /** Contexts and `<ErrorBoundary>`s. */
+  owner: Owner | null
+}
+
+/** What the nearest `<ErrorBoundary>` around a part that failed shows in its place; nothing without one. */
+function caught({ path, counter, depth, owner }: Part, error: unknown): Part | undefined {
+  for (let o = owner; o; o = o.owner) {
+    const show = o.context?.get(CAUGHT)
+    if (typeof show !== 'function') continue
+    // It is outside of its boundary: an error of its own goes on to the next one. And its place in the tree is not the
+    // part's: what that one called there is not what it calls.
+    const at = { path: `${path}!`, counter, depth, owner: o.owner }
+    return { ...at, render: () => show(error), pending: new Set() }
+  }
+  return undefined
 }
 
 /**
@@ -436,7 +454,8 @@ function pass(
   ctx.scope ??= { data: new Map<unknown, unknown>([[STATE_KEY, new Map()]]) }
   try {
     const scope = ctx.scope
-    const run = (): string => runInScope(scope, () => esc(untrack(fn)))
+    const show = (): string => esc(untrack(fn))
+    const run = (): string => runInScope(scope, at ? () => runWithOwner(at.owner, show) : show)
     const html = storage ? storage.run(ctx, run) : run()
     return { html, pending: own.pending }
   } finally {
@@ -538,7 +557,8 @@ export const SWAP_SCRIPT =
 
 /**
  * Renders the page shell (waiting only for data outside any Suspense region), then streams
- * each region as its data arrives. Regions that miss the timeout keep their fallback.
+ * each region as its data arrives. One that fails or misses the timeout shows what the nearest `<ErrorBoundary>`
+ * around it shows, and keeps its fallback without one.
  */
 export async function renderToStream(
   fn: () => unknown,
@@ -548,19 +568,28 @@ export async function renderToStream(
   const deadline = Date.now() + (options.timeout ?? RENDER_TIMEOUT)
   const r: RenderState = { stream: true, deferred: [], ids: 0, calls: new Map() }
   const shell = await complete(ctx, r, fn, deadline)
+  /** The HTML of a part, or of what an `<ErrorBoundary>` around it shows when it fails or takes too long. */
+  const finished = async (part: Part): Promise<string> => {
+    try {
+      await settle(part.pending, deadline)
+      return await complete(ctx, r, part.render, deadline, part)
+    } catch (e) {
+      const instead = caught(part, e)
+      if (!instead) throw e
+      return finished(instead)
+    }
+  }
   async function* chunks(): AsyncGenerator<string> {
     const running = new Map<number, Promise<{ id: number; html: string | null }>>()
     const start = (d: Deferred): void => {
-      const task = settle(d.pending, deadline)
-        .then(() => complete(ctx, r, d.render, deadline, d))
-        .then(
-          (html) => ({ id: d.id, html }),
-          (e) => {
-            if (options.onError) options.onError(e, d.id)
-            else console.error(`[fyrqo] streamed region ${d.id} failed:`, e)
-            return { id: d.id, html: null }
-          },
-        )
+      const task = finished(d).then(
+        (html) => ({ id: d.id, html }),
+        (e) => {
+          if (options.onError) options.onError(e, d.id)
+          else console.error(`[fyrqo] streamed region ${d.id} failed:`, e)
+          return { id: d.id, html: null }
+        },
+      )
       running.set(d.id, task)
     }
     let next = 0

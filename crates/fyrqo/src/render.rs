@@ -1,10 +1,12 @@
 //! Server rendering: what compiled TSX calls. Mirrors `@fyrqo/server/runtime` — escaping,
 //! islands, `<Suspense>` streaming — so the HTML is identical to the TypeScript runtime's.
 
+use crate::answers::caught;
+use crate::app::{RenderFn, race};
 use crate::html::{esc, esc_into, escape, text_into};
 use crate::js::{Children, Value};
 use crate::options::ClientManifest;
-use crate::{BoxFuture, Error, Result};
+use crate::{BoxFuture, Error, MaybeSend, MaybeSync, Platform, Result};
 use futures_util::task::noop_waker;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -20,7 +22,40 @@ pub struct IslandUse {
     pub catalog: Option<String>,
 }
 
-type Region = (u32, BoxFuture<'static, Result<Value>>);
+type Html = BoxFuture<'static, Result<Value>>;
+
+/// An `<ErrorBoundary>`: what it shows for an error, and what is around it.
+struct Boundary {
+    show: RenderFn,
+    outside: Render,
+}
+
+/// A `<Suspense>` region that went out as its fallback, with the `<ErrorBoundary>` it is in.
+pub(crate) struct Region {
+    pub id: u32,
+    html: Html,
+    boundary: Option<Arc<Boundary>>,
+}
+
+impl Region {
+    /// What takes the fallback's place. When the region fails or is not there by `deadline`, that is what the nearest
+    /// boundary around it shows, or the next one when that fails too; the error without one.
+    pub async fn finish(self, platform: &dyn Platform, deadline: f64) -> Result<Value> {
+        let (mut html, mut around) = (self.html, self.boundary);
+        loop {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let left = (deadline - platform.now_ms()).max(0.0) as u64;
+            let got = race(html, platform.sleep(left)).await.unwrap_or(Err(Error::Timeout));
+            match (got, around) {
+                (Err(e), Some(boundary)) => {
+                    html = (boundary.show)(boundary.outside.clone(), caught(e));
+                    around = boundary.outside.boundary.clone();
+                }
+                (got, _) => return got,
+            }
+        }
+    }
+}
 
 pub(crate) struct State {
     pub islands: Vec<IslandUse>,
@@ -63,6 +98,8 @@ pub struct Render {
     prefs: Arc<Vec<(String, String)>>,
     /// The request's store instances (`useStore`), shared with its loaders and hooks.
     stores: Arc<crate::store::Stores>,
+    /// The `<ErrorBoundary>` around what renders with this.
+    boundary: Option<Arc<Boundary>>,
 }
 
 impl Render {
@@ -80,6 +117,7 @@ impl Render {
             i18n: None,
             prefs: Arc::default(),
             stores: Arc::default(),
+            boundary: None,
         }
     }
 
@@ -179,11 +217,25 @@ impl Render {
         self.state.lock().map(|mut s| std::mem::take(&mut s.deferred)).unwrap_or_default()
     }
 
+    /// `<ErrorBoundary fallback={...}>children</ErrorBoundary>`: `fallback` in place of children that fail. A region
+    /// among them that streams has it too.
+    pub async fn error_boundary<C, F>(&self, children: C, fallback: F) -> Result<Value>
+    where
+        C: FnOnce(Render) -> Html,
+        F: Fn(Render, Value) -> Html + MaybeSend + MaybeSync + 'static,
+    {
+        let boundary = Arc::new(Boundary { show: Arc::new(fallback), outside: self.clone() });
+        match children(Render { boundary: Some(boundary.clone()), ..self.clone() }).await {
+            Err(e) => (boundary.show)(self.clone(), caught(e)).await,
+            shown => shown,
+        }
+    }
+
     /// `<Suspense fallback={...}>children</Suspense>`. When streaming and the children wait for
     /// data, sends the fallback now and the children later (`<template data-fq>` + `<fyrqo-swap>`).
     pub async fn suspense<C, F, FF>(&self, children: C, fallback: F) -> Result<Value>
     where
-        C: FnOnce(Render) -> BoxFuture<'static, Result<Value>>,
+        C: FnOnce(Render) -> Html,
         F: FnOnce(Render) -> FF,
         FF: Future<Output = Result<Value>>,
     {
@@ -200,7 +252,7 @@ impl Render {
             let mut s = self.state.lock().map_err(|_| Error::Other("render state poisoned".into()))?;
             s.ids += 1;
             let id = s.ids;
-            s.deferred.push((id, fut));
+            s.deferred.push(Region { id, html: fut, boundary: self.boundary.clone() });
             id
         };
         let fb = fallback(self.clone()).await?;
