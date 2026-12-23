@@ -153,6 +153,8 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
   number of segments (`'/**'`, `'/api/**'`, `'/docs/**/edit'`).
 - A rate limit counts per place it was written: the config path (`/api/**`), the layout (`admin/+layout`), the route.
   The config's `rateLimit` option still adds its own limits on top.
+- At an address that does not exist, `rateLimit`, `bodyLimit` and `timeout` hold for the guards and hooks of
+  [its folder](/docs/error-handling#what-a-refused-visitor-sees).
 - **With the API's [security and versions](/docs/openapi#versions).** A request is refused in this order: the
   [trailing slash](#trailing-slashes) 308, a rate limit's 429, then under `api.securityCheck: 'enforce'` a missing
   credential's 401, then a [cross-site form post](/docs/security#cross-site-form-posts)'s 403, then a body limit's

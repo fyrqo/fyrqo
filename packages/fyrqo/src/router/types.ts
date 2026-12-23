@@ -644,9 +644,13 @@ export interface Boundary {
   layouts: LayoutModule[]
 }
 
-/** Error pages for URLs that match no route, chosen by URL prefix (deepest first). */
+/** A folder's error pages, its own or the nearest above it: for the URLs in it that no route matches (deepest first). */
 export interface Fallback {
+  /** Its path under `src/routes`, as a route's `id`; `/` for the root. Without it, the one its pattern says. */
+  id?: string
   pattern: string
+  /** The files of the layouts around its own error page, outermost first (`RouteDef.layoutIds`). */
+  layoutIds?: string[]
   error?: Boundary
   notFound?: Boundary
 }

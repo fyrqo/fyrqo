@@ -229,7 +229,7 @@ a role away at once, read the user from your data on each request, as in [Middle
 - The first guard that refuses answers the request.
 
 **What a guard returns.**
-- `false`: a 403, rendered by the nearest `+error` page.
+- `false`: a 403, rendered by the nearest `+error` page whose layouts [let the visitor in](/docs/error-handling#what-a-refused-visitor-sees).
 - `redirect()`, `error()` or any `Response`, thrown or returned: that answer. Another error is a 500.
 - Anything else: the request goes on.
 
@@ -361,7 +361,9 @@ export const rateLimit = { limit: 5, window: 60 }
   - `ip`, the default: the client's address (through `trustProxy` behind a proxy, `CF-Connecting-IP` on Cloudflare).
   - `session`: `ctx.session.id`, or the address until the visitor has a session.
   - `global`: everyone together.
-- Every matching rule counts: the config's and the route's.
+- Every matching rule counts: the config's, those of the layouts and the route's.
+- Addresses that do not exist count too, once a guard or hook of [their folder](/docs/error-handling#what-a-refused-visitor-sees)
+  would be asked. Past the limit it is not, and the answer is the 404 page anybody gets there, not a `429`.
 - Counts live in `ctx.kv`. In memory (the default), that's per instance. Point `data.kv` at a shared store to count
   across instances.
 

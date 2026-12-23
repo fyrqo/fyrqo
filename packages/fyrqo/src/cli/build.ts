@@ -356,9 +356,12 @@ async function writeServerEntry(
     if (r.loading) parts.push(`loading: ${name(r.loading)}`)
     return `  { ${boundaries(r, parts).join(', ')} }`
   })
-  const fallbacks = scan.fallbacks.map(
-    (f) => `  { ${boundaries(f, [`pattern: ${JSON.stringify(f.pattern)}`]).join(', ')} }`,
-  )
+  const fallbacks = scan.fallbacks.map((f) => {
+    const parts = [`id: ${JSON.stringify(f.id)}`, `pattern: ${JSON.stringify(f.pattern)}`]
+    const chain = f.layouts.map((l) => layoutSource(config.routesDir, l))
+    if (chain.length > 0) parts.push(`layoutIds: ${JSON.stringify(chain)}`)
+    return `  { ${boundaries(f, parts).join(', ')} }`
+  })
   // Middleware: `handle` from src/hooks.ts (or .js), or the module `hooksFile` names.
   const hooks = ['.ts', '.js'].map((ext) => config.hooksFile + ext).find((f) => existsSync(f))
   if (hooks) imports.push(`import * as hooks from ${JSON.stringify(importPath(genDir, hooks))}`)

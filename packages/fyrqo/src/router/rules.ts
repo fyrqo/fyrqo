@@ -400,7 +400,7 @@ export function routeLevels(
     id: string
     layouts: readonly { rules?: Rules }[]
     ruleLayouts?: readonly { rules?: Rules }[]
-    layoutIds?: readonly string[]
+    layoutIds?: readonly string[] | undefined
     page?: RuleExports
     endpoint?: RuleExports
   },

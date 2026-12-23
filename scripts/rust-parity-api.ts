@@ -1,5 +1,5 @@
 /**
- * The cases of `scripts/rust-parity.ts` for examples/basic's returned answers and its API contract (RFC 0019):
+ * The cases of `scripts/rust-parity.ts` for examples/basic's returned answers, error pages and API contract (RFC 0019):
  * security, versions and deprecation, route rules, and where they meet; and examples/rust-app's built-in plugins
  * (RFC 0031 §1). Both runtimes must answer each the same.
  */
@@ -39,9 +39,39 @@ const answerCases: Case[] = [
   })),
 ]
 
+/**
+ * examples/basic: guarded folders, asked as a visitor, a member of the team, another team's member and the owner. An
+ * error page is drawn inside the layouts that let the visitor in. At an address without a route the guards decide which
+ * 404 it is, and their answer is not sent.
+ */
+const errorPageCases: Case[] = [
+  '/blue',
+  '/blue?as=blue',
+  '/blue/xyz',
+  '/blue/xyz?as=red',
+  '/blue/xyz?as=blue',
+  '/a%20b/xyz?as=a%20b',
+  '/%E0/xyz?as=blue',
+  '/blue/billing?role=owner',
+  '/blue/billing?as=blue',
+  '/blue/billing/xyz?as=blue',
+  '/blue/billing/xyz?as=blue&role=owner',
+  '/blue/billing?as=blue&role=owner&invoice=7',
+  // The folder's rate limit (14) counts all but the malformed address above: this is the last it lets pass. After it
+  // the guard is not asked, the 404 does not tell, and a page of the folder is a 429.
+  ...[
+    '/blue/xyz?as=blue',
+    '/blue?as=blue',
+    '/blue/abc?as=blue',
+    '/blue/abc?as=blue',
+    '/blue?as=blue',
+  ],
+].map((path) => ({ path: `/errors/teams${path}`, headers: { accept: 'text/html' } }))
+
 /** Those, then `/api/v1/greeting`, `/api/v2/greeting`, `/api/rules` and `/api/v1/drafts`, in order. */
 export const apiCases: Case[] = [
   ...answerCases,
+  ...errorPageCases,
   { path: '/api/transfer?q=a+b' },
   { path: '/api/transfer?cursor=second+%2B+page' },
   { path: '/api/transfer/events', headers: { accept: 'text/event-stream' } },

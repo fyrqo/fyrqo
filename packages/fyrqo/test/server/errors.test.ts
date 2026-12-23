@@ -47,8 +47,8 @@ function app(page: PageModule, extra: Partial<RouteDef> = {}, dev = false) {
   return createHandler({
     routes,
     fallbacks: [
-      { pattern: '/docs', error: docsError, notFound: docs404 },
-      { pattern: '/', error: rootError },
+      { id: 'docs', pattern: '/docs', error: docsError, notFound: docs404 },
+      { id: '/', pattern: '/', error: rootError },
     ],
     manifest,
     options: { dev },

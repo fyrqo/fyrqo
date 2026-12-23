@@ -30,6 +30,7 @@ pub struct Ctx {
     pub derived: Mutex<Object>,
     /// The plugins whose `after` runs on this request's answer (their index), in the order they entered.
     pub(crate) plugins_entered: Mutex<Vec<usize>>,
+    pub(crate) access: crate::app::Access,
     /// Typed values for Rust code (`ctx.extensions.lock().insert(user)`).
     pub extensions: Mutex<http::Extensions>,
     pub(crate) out_headers: Mutex<HeaderMap>,
@@ -55,8 +56,7 @@ pub struct Ctx {
     pub input: std::sync::OnceLock<Value>,
     /// The query string parsed with the route's `search` schema (`ctx.search`).
     pub search: std::sync::OnceLock<Value>,
-    /// The request's locale (`ctx.locale`): resolved from the URL, cookie or header with `i18n`,
-    /// else the app's `lang`.
+    /// The request's locale (`ctx.locale`): resolved from the URL, cookie or header with `i18n`, else the app's `lang`.
     pub locale: String,
     /// The locale resolution (`i18n`), read when routing and rendering.
     pub(crate) resolution: Option<Arc<crate::i18n::Resolution>>,
@@ -105,6 +105,7 @@ impl Ctx {
             locals: Mutex::new(Object::new()),
             derived: Mutex::new(Object::new()),
             plugins_entered: Mutex::new(Vec::new()),
+            access: crate::app::Access::default(),
             extensions: Mutex::new(parts.extensions),
             out_headers: Mutex::new(HeaderMap::new()),
             store: None,
@@ -157,6 +158,7 @@ impl Ctx {
             locals: Mutex::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()),
             derived: Mutex::new(self.derived.lock().map(|l| l.clone()).unwrap_or_default()),
             plugins_entered: Mutex::new(Vec::new()),
+            access: crate::app::Access::default(),
             extensions: Mutex::new(self.extensions.lock().map(|e| e.clone()).unwrap_or_default()),
             out_headers: Mutex::new(self.out_headers.lock().map(|h| h.clone()).unwrap_or_default()),
             store: self.store.clone(),

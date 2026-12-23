@@ -72,7 +72,7 @@ export interface RustAppOptions {
 }
 
 export interface RustApp {
-  /** One Rust file: `pub mod m_…` per module, plus `routes()`, `fallbacks()` and `app()`. */
+  /** One Rust file: `pub mod m_…` per module, plus `app()`. */
   code: string
   /** Source files compiled (for watching and cache keys). */
   files: string[]
@@ -318,7 +318,16 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     }
     return `{ ${lines.join(' ')} p }`
   }
-  const layout = (file: string): string => {
+  // Each layout and each error page is made once, as its module is in TypeScript: an error page asks the guards and
+  // hooks of its layouts only when the route did not, so both must have the same ones.
+  const layouts = new Map<string, string>()
+  const boundaries = new Map<string, string>()
+  const shared = (made: Map<string, string>, list: string, file: string, make: () => string) => {
+    if (!made.has(file)) made.set(file, make())
+    return `${list}[${[...made.keys()].indexOf(file)}].clone()`
+  }
+  const layout = (file: string): string => shared(layouts, 'layouts', file, () => layoutOf(file))
+  const layoutOf = (file: string): string => {
     const m = mod(file)
     const view = hookLayouts.has(file)
       ? 'render: std::sync::Arc::new(|_, _| Box::pin(async { Err(fyrqo::other("Endpoint layouts cannot render")) })), load: None, head: None'
@@ -326,7 +335,13 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     return `std::sync::Arc::new(fyrqo::LayoutModule { ${view}, guard: ${loadOf(m, 'guard')}, before: vec![${hooksOf(m, 'before').join(', ')}], after: vec![${hooksOf(m, 'after').join(', ')}] })`
   }
   const boundary = (b: BoundaryFile): string =>
-    `std::sync::Arc::new(fyrqo::Boundary { page: ${page(b.file)}, layouts: vec![${b.layouts.map(layout).join(', ')}] })`
+    shared(
+      boundaries,
+      'boundaries',
+      b.file,
+      () =>
+        `std::sync::Arc::new(fyrqo::Boundary { page: ${page(b.file)}, layouts: vec![${b.layouts.map(layout).join(', ')}] })`,
+    )
   const endpoint = (file: string): string => {
     const m = mod(file)
     const lines = [
@@ -370,27 +385,28 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     }
   }
   const ruleRoute = (r: RouteFile) => fileRoute(r, routesDir, fileRules)
-  /** `r.rules = …;`: the route's rules as the build resolved them (layouts, the route, each method). */
-  const ruleLines = (r: RouteFile): string[] => {
-    const { route, method } = ruleRoute(r)
+  /** The rules of a route as the build resolved them (layouts, the route, each method). A folder: those of a page in it. */
+  const ruleSetOf = (r: Parameters<typeof fileRoute>[0], folder = false): string | undefined => {
+    const { route, method } = fileRoute(r, routesDir, fileRules)
     const methods: RouteRuleSet['methods'] = {}
     const set: RouteRuleSet = { methods }
-    for (const target of routeTargets(route)) {
+    for (const target of folder ? ['page'] : routeTargets(route)) {
       const rules = mergeRules(routeLevels(route, target, method))
       if (Object.keys(rules.from).length === 0) continue
       if (target === 'page') set.page = rules
       else if (target === ACTION) set.action = rules
       else methods[target] = rules
     }
-    if (!set.page && !set.action && Object.keys(methods).length === 0) return []
-    return [`r.rules = fyrqo::app::rule_set(${rustStr(JSON.stringify(set))});`]
+    if (!set.page && !set.action && Object.keys(methods).length === 0) return undefined
+    return `fyrqo::app::rule_set(${rustStr(JSON.stringify(set))})`
   }
 
   const routes = scan.routes.map((r) => {
+    const rules = ruleSetOf(r)
     const lines = [
       `let mut r = fyrqo::Route::new(${rustStr(r.pattern)});`,
       `r.id = ${rustStr(r.id)}.to_string();`,
-      ...ruleLines(r),
+      ...(rules ? [`r.rules = ${rules};`] : []),
     ]
     if (r.page) lines.push(`r.page = Some(${page(r.page)});`)
     if (r.endpoint) lines.push(`r.endpoint = Some(${endpoint(r.endpoint)});`)
@@ -401,10 +417,13 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     if (r.notFound) lines.push(`r.not_found = Some(${boundary(r.notFound)});`)
     return `    { ${lines.join(' ')} r }`
   })
-  const fallbacks = scan.fallbacks.map(
-    (f) =>
-      `    fyrqo::Fallback { pattern: ${rustStr(f.pattern)}.to_string(), error: ${f.error ? `Some(${boundary(f.error)})` : 'None'}, not_found: ${f.notFound ? `Some(${boundary(f.notFound)})` : 'None'} }`,
-  )
+  const fallbacks = scan.fallbacks.map((f) => {
+    const [error, notFound] = [f.error, f.notFound].map((b) =>
+      b ? `Some(${boundary(b)})` : 'None',
+    )
+    const pages = `fyrqo::Fallback { pattern: ${rustStr(f.pattern)}.to_string(), error: ${error}, not_found: ${notFound} }`
+    return `    (${rustStr(f.id)}, ${ruleSetOf(f, true) ?? 'fyrqo::app::rule_set("{}")'}, ${pages})`
+  })
   // Static pages to prerender (the same rules as the TS build's prerender step).
   const prerender: string[] = []
   const skipped: string[] = []
@@ -486,17 +505,39 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     contextHook('onStart', 'on_start_ctx') + contextHook('onStop', 'on_stop_ctx')
   const loading = scan.loading.map((l) => `    (${rustStr(l.pattern)}, ${renderOf(mod(l.file))})`)
 
-  parts.push(`/// Every route, as \`fyrqo build\` found them in src/routes.
+  const rustList = (made: Map<string, string>) =>
+    [...made.values()].map((v) => `    ${v}`).join(',\n')
+
+  parts.push(`type Layouts = Vec<std::sync::Arc<fyrqo::LayoutModule>>;
+type Boundaries = Vec<std::sync::Arc<fyrqo::Boundary>>;
+
+/// The layouts, each once: routes and error pages share them.
 #[allow(clippy::all)]
-pub fn routes() -> Vec<fyrqo::Route> {
+fn layouts() -> Layouts {
+  vec![
+${rustList(layouts)}
+  ]
+}
+
+/// The error pages, each once.
+#[allow(clippy::all, unused_variables)]
+fn boundaries(layouts: &Layouts) -> Boundaries {
+  vec![
+${rustList(boundaries)}
+  ]
+}
+
+/// Every route, as \`fyrqo build\` found them in src/routes.
+#[allow(clippy::all, unused_variables)]
+fn routes(layouts: &Layouts, boundaries: &Boundaries) -> Vec<fyrqo::Route> {
   vec![
 ${routes.join(',\n')}
   ]
 }
 
 /// Error pages for URLs that match no route.
-#[allow(clippy::all)]
-pub fn fallbacks() -> Vec<fyrqo::Fallback> {
+#[allow(clippy::all, unused_variables)]
+fn fallbacks(boundaries: &Boundaries) -> Vec<(&'static str, fyrqo::spec::RouteRuleSet, fyrqo::Fallback)> {
   vec![
 ${fallbacks.join(',\n')}
   ]
@@ -517,11 +558,13 @@ pub const PRERENDER: &[&str] = &[${prerender.map(rustStr).join(', ')}];
 /// The app: add the client manifest and options, then \`.build()\`.
 pub fn app() -> fyrqo::AppBuilder {
   let mut b = fyrqo::App::builder()${options.validators ? '.validators(validators::RULES)' : ''};
-  for r in routes() {
+  let layouts = layouts();
+  let boundaries = boundaries(&layouts);
+  for r in routes(&layouts, &boundaries) {
     b = b.route(r);
   }
-  for f in fallbacks() {
-    b = b.fallback(f);
+  for (id, rules, f) in fallbacks(&boundaries) {
+    b = b.folder(id, rules, f);
   }
 ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${registration}${plugins}${listed ? codecsLine(rustCodecs) : ''}${globalHooks}${errorHook}${auditHook}${securityHook}${initHook}${lifecycleHooks}${channels.join('')}${jobs.join('')}  b
 }

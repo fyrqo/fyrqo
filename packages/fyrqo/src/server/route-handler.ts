@@ -25,6 +25,8 @@ import {
 import { isAnswer, unlessError } from '#router/answers'
 import { answerFor, bodies, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
+import type { Access } from './access.ts'
+import { rateLimiter } from './app-options.ts'
 import type { App, HookContext } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
 import { waitUntil } from './cache.ts'
@@ -85,14 +87,27 @@ export function reportChanges(
   check(target, route, new URL(request.url).pathname, html, response.headers)
 }
 
+type Limits = readonly [string, Spec.RateLimitRule][]
+const NO_LIMITS: Limits = []
+
+/** The limits a request counts against: the app's for its path, then the one of its own rules. */
+export function limitsOf(app: App, code: BuiltinCode, own: Spec.RouteRules, path: string): Limits {
+  const paths = app.options?.rateLimit
+  if (!paths && !own.rateLimit) return NO_LIMITS
+  const limits = rateLimiter(code).matching(paths, path)
+  if (own.rateLimit) limits.push([own.rateLimit.name, own.rateLimit.rule])
+  return limits
+}
+
 /** Apply matched limits before body parsing. A refusal carries only the limiter's response headers. */
 export async function applyLimits(
-  limiter: NonNullable<BuiltinCode['rateLimit']>,
-  limits: readonly [string, Spec.RateLimitRule][],
+  code: BuiltinCode,
+  limits: Limits,
   ctx: RequestContext,
   routeId: string,
   headers: Headers,
 ): Promise<Response | undefined> {
+  const limiter = rateLimiter(code)
   const limited = await limiter.check(
     limits,
     ctx.kv,
@@ -151,17 +166,28 @@ export function hooksOf<T>(
   return out ?? NO_HOOKS
 }
 
-/** Runs the route's guards, layouts' first; `undefined` (not a promise) when it has none, the common case. */
+/** What a route asks of a request, its layouts' first: the guards, then the `before` hooks. */
+export function accessTo(
+  app: App,
+  route: RouteDef,
+  leaf: { guard?: Guard; before?: readonly Before[] } | undefined,
+): Access {
+  const layouts = route.ruleLayouts ?? route.layouts
+  const guards: Guard[] = []
+  for (const l of layouts) if (l.guard) guards.push(l.guard)
+  if (leaf?.guard) guards.push(leaf.guard)
+  const before = hooksOf(app.hooks?.before, layouts, layoutBefore, leaf?.before)
+  return { guards, before, asked: 0, passed: 0 }
+}
+
+/** Runs the route's guards; `undefined` (not a promise) when it has none, the common case. */
 export function guard(
   route: RouteDef,
   ctx: RequestContext,
-  leaf: { guard?: Guard } | undefined,
+  access: Access,
 ): Promise<Response | undefined> | undefined {
-  const guards: Guard[] = []
-  for (const l of route.ruleLayouts ?? route.layouts) if (l.guard) guards.push(l.guard)
-  if (leaf?.guard) guards.push(leaf.guard)
-  return guards.length > 0
-    ? timed(ctx.request, 'guard', () => runGuards(route, ctx, guards))
+  return access.guards.length > 0
+    ? timed(ctx.request, 'guard', () => runGuards(route, ctx, access))
     : undefined
 }
 
@@ -172,9 +198,10 @@ export function guard(
 async function runGuards(
   route: RouteDef,
   ctx: RequestContext,
-  guards: Guard[],
+  access: Access,
 ): Promise<Response | undefined> {
-  for (const g of guards) {
+  for (const g of access.guards) {
+    access.asked++
     let refusal: Response | HttpError | undefined
     try {
       const result = unlessError(await g(ctx))
@@ -184,10 +211,12 @@ async function runGuards(
       if (!isAnswer(e)) throw e
       refusal = e
     }
-    if (!refusal) continue
-    ctx.audit('guard.denied', { route: route.id, status: refusal.status })
-    if (refusal instanceof Response) return refusal
-    throw refusal
+    if (refusal) {
+      ctx.audit('guard.denied', { route: route.id, status: refusal.status })
+      if (refusal instanceof Response) return refusal
+      throw refusal
+    }
+    access.passed++
   }
   return undefined
 }

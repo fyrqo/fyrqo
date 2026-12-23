@@ -234,11 +234,13 @@ describe('the route tree', () => {
       endpoints: rustApiFiles(native),
     })
     expect(srcDir).not.toBe(native.srcDir)
-    const route = rust
-      .split('\n')
-      .find((l) => l.includes('Route::new("/orgs/[orgId]/files/[file_id]")'))
+    const lines = rust.split('\n')
+    const route = lines.find((l) => l.includes('Route::new("/orgs/[orgId]/files/[file_id]")')) ?? ''
     expect(route).toContain('orgs/[orgId]/+layout')
-    expect(route).toMatch(/r\.layouts = vec!\[[^\]]*guard/)
+    // The app makes each layout once. The route names their places in that list, the folder's own last.
+    const [places = ''] = /r\.layouts = vec!\[.*?\.clone\(\)\];/.exec(route) ?? []
+    const own = Number([...places.matchAll(/layouts\[(\d+)\]/g)].at(-1)?.[1])
+    expect(lines[lines.indexOf('fn layouts() -> Layouts {') + 2 + own]).toContain('guard: Some(')
   })
 
   test('fyrqo routes and the MCP list name the layouts of each endpoint', async () => {

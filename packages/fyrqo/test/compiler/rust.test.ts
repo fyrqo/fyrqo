@@ -1212,6 +1212,39 @@ test('plugin rules, plugins and onStart / onStop (RFC 0031): wired only where wr
   expect(bare.code).not.toContain('made_plugin')
 })
 
+test('a folder with an error page is wired in with its path and the rules of a page in it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-rs-'))
+  const page = 'export default function P() { return <p>page</p> }'
+  const files: Record<string, string> = {
+    'src/routes/+error.tsx': page,
+    'src/routes/(staff)/+layout.tsx':
+      'export const rules = { rateLimit: { limit: 5, window: 60 } }\nexport default function L(props) { return <main>{props.children}</main> }',
+    'src/routes/(staff)/+404.tsx': page,
+    'src/routes/(staff)/reports/+page.tsx': page,
+  }
+  for (const [f, s] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, f)), { recursive: true })
+    writeFileSync(join(root, f), s)
+  }
+  const app = await compileRustApp({ root, srcDir: join(root, 'src') })
+  const folder =
+    /\("([^"]+)", fyrqo::app::rule_set\(("(?:[^"\\]|\\.)*")\), fyrqo::Fallback \{ pattern: "([^"]+)"/g
+  const found = [...app.code.matchAll(folder)].map(([, id, rules, pattern]) => [
+    id,
+    pattern,
+    JSON.parse(JSON.parse(rules ?? '')),
+  ])
+  // Its layout's limit, counted under the name it has for the routes there.
+  const name = '(staff)/+layout'
+  const rateLimit = { name, rule: { limit: 5, window: 60 } }
+  const staff = { methods: {}, page: { off: [], from: { rateLimit: name }, rateLimit } }
+  expect(found).toEqual([
+    ['(staff)/reports', '/reports', staff],
+    ['/', '/', {}],
+    ['(staff)', '/', staff],
+  ])
+})
+
 test('rules a Rust build cannot read are not portable', () => {
   fails(
     'const level = { tenant: null }\nexport const rules = level\nexport default function P() { return <p /> }',

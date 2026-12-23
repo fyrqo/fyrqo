@@ -466,6 +466,16 @@ impl PrefixMatcher {
     pub fn test(&self, pathname: &str) -> bool {
         self.0.spans(pathname, End::Boundary).is_some()
     }
+    /// The folder's params at a pathname inside it. `None` outside it, or when one has a malformed escape.
+    #[cfg(feature = "renderer")]
+    pub(crate) fn params(&self, pathname: &str) -> Option<Params> {
+        params(&self.0, pathname, &self.0.spans(pathname, End::Boundary)?).ok()
+    }
+    /// The folder's params, out of those of a route in it.
+    #[cfg(feature = "renderer")]
+    pub(crate) fn of(&self, route: &Params) -> Params {
+        route.iter().filter(|(key, _)| self.0.keys.contains(key)).map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
 }
 
 /// The file a prerendered URL is written to: `/` → `index.html`, `/about` → `about.html`.

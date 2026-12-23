@@ -1,9 +1,13 @@
 //! The app: routes, layouts, loaders, actions, endpoints, hooks, error pages, the response cache. A port of
 //! `@fyrqo/server` `createHandler`, answering the same requests with the same responses.
 
+mod access;
 mod cache_io;
 mod cached;
 mod ruled;
+pub(crate) use access::Access;
+#[cfg(feature = "renderer")]
+use access::{Admission, Folder, at_home, drawn_with, hand_back, pages_of, root_of};
 pub use ruled::rule_set;
 
 use crate::Render;
@@ -26,8 +30,6 @@ use crate::platform::SharedRun;
 #[cfg(feature = "renderer")]
 use crate::render::IslandUse;
 use crate::response::{Buffered, html, json_status, redirect, text};
-#[cfg(feature = "renderer")]
-use crate::router::PrefixMatcher;
 use crate::router::{Matcher, Params};
 use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
@@ -225,11 +227,14 @@ pub struct Fallback {
     pub not_found: Option<Arc<Boundary>>,
 }
 
+/// A folder as the build knows it: its path under `src/routes`, and the rules a page in it has of its layouts.
+type BuiltFolder = (Option<String>, crate::spec::RouteRuleSet, Fallback);
+
 /// Deepest folder first, like the TypeScript build.
 #[cfg(feature = "renderer")]
-fn sorted_fallbacks(mut fallbacks: Vec<Fallback>) -> Vec<(PrefixMatcher, Fallback)> {
-    fallbacks.sort_by_key(|f| std::cmp::Reverse(f.pattern.split('/').filter(|s| !s.is_empty()).count()));
-    fallbacks.into_iter().map(|f| (PrefixMatcher::new(&f.pattern), f)).collect()
+fn sorted_folders(mut folders: Vec<BuiltFolder>) -> Vec<Folder> {
+    folders.sort_by_key(|(_, _, f)| std::cmp::Reverse(f.pattern.split('/').filter(|s| !s.is_empty()).count()));
+    folders.into_iter().map(Folder::new).collect()
 }
 
 /// Continues a request past `handle` in hooks.
@@ -292,7 +297,7 @@ struct Inner {
     init: Option<InitFn>,
     started: std::sync::OnceLock<Started>,
     #[cfg(feature = "renderer")]
-    fallbacks: Vec<(PrefixMatcher, Fallback)>,
+    folders: Vec<Folder>,
     #[cfg(feature = "renderer")]
     not_found: Option<PageModule>,
     #[cfg(feature = "renderer")]
@@ -370,7 +375,7 @@ pub struct AppBuilder {
     audit: Option<AuditFn>,
     security_report: Option<AuditFn>,
     init: Option<InitFn>,
-    fallbacks: Vec<Fallback>,
+    folders: Vec<BuiltFolder>,
     not_found: Option<PageModule>,
     manifest: ClientManifest,
     options: AppOptions,
@@ -452,9 +457,11 @@ pub fn background_before(f: BeforeFn) -> BeforeFn {
 /// Runs `before` hooks in order: the first answer is the response, and the hooks after it and the handler don't run.
 async fn run_befores(hooks: &[BeforeFn], ctx: &Arc<Ctx>) -> Result<Option<Response>> {
     for hook in hooks {
+        ctx.access.ask();
         if let Some(r) = before_result(hook(ctx.clone()).await?, ctx).await? {
             return Ok(Some(r));
         }
+        ctx.access.pass();
     }
     Ok(None)
 }
@@ -772,7 +779,14 @@ impl AppBuilder {
         self
     }
     pub fn fallback(mut self, f: Fallback) -> Self {
-        self.fallbacks.push(f);
+        self.folders.push((None, crate::spec::RouteRuleSet::default(), f));
+        self
+    }
+    /// As [`AppBuilder::fallback`], with what the build knows of the folder: its path under `src/routes` (`/` for the
+    /// root), and the rules its layouts give a page in it.
+    #[doc(hidden)]
+    pub fn folder(mut self, id: &str, rules: crate::spec::RouteRuleSet, f: Fallback) -> Self {
+        self.folders.push((Some(id.to_string()), rules, f));
         self
     }
     pub fn not_found(mut self, page: PageModule) -> Self {
@@ -908,7 +922,7 @@ impl AppBuilder {
             .routes
             .iter()
             .any(|r| r.page.is_some() || r.error.is_some() || r.not_found.is_some() || r.loading.is_some())
-            || !self.fallbacks.is_empty()
+            || !self.folders.is_empty()
             || self.not_found.is_some()
         {
             return Err("HTML routes require fyrqo's renderer Cargo feature".into());
@@ -999,7 +1013,7 @@ impl AppBuilder {
                 init: self.init,
                 started: std::sync::OnceLock::new(),
                 #[cfg(feature = "renderer")]
-                fallbacks: sorted_fallbacks(self.fallbacks),
+                folders: sorted_folders(self.folders),
                 #[cfg(feature = "renderer")]
                 not_found: self.not_found,
                 #[cfg(feature = "renderer")]
@@ -1869,7 +1883,9 @@ impl Inner {
             Some(f) => Some(f),
             None => match self.matcher.find(loc.as_ref().map_or(base.url.pathname.as_str(), |l| l.path.as_str())) {
                 Ok(f) => f,
-                Err(_) => return self.from_thrown(crate::error(400, "Malformed URL"), &base, None).await,
+                Err(_) => {
+                    return self.from_thrown(crate::error(400, "Malformed URL"), &self.elsewhere(&base), None).await;
+                }
             },
         };
         // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
@@ -1882,7 +1898,7 @@ impl Inner {
                     && self
                         .served(loc.as_ref().map_or(base.url.pathname.as_str(), |l| l.path.as_str()), &*base.platform))
         }) else {
-            return self.from_thrown(crate::not_found(), &base, None).await;
+            return self.from_thrown(crate::not_found(), &self.elsewhere(&base), None).await;
         };
         let route = route.clone();
         if let Some(o) = &base.observed {
@@ -2055,51 +2071,30 @@ impl Inner {
         Some(r)
     }
 
-    fn locale_response(&self, ctx: &Ctx) -> Result<Option<Response>> {
-        let Some(loc) = &ctx.resolution else { return Ok(None) };
+    /// The answer for a page that is at another URL in the request's locale (a redirect), or that the locale does not
+    /// have: then the 404 of an address without a route.
+    async fn locale_response(self: &Arc<Self>, ctx: &Arc<Ctx>) -> Option<Response> {
+        let loc = ctx.resolution.as_ref()?;
         if loc.not_found
             && self.i18n.as_ref().is_some_and(|i| {
                 i.options.pages.is_some()
                     && (loc.path != ctx.url.pathname || !i.options.routing.as_str().starts_with("prefix"))
             })
         {
-            return Err(crate::not_found());
+            let alone = self.elsewhere(ctx);
+            let answer = self.from_thrown(crate::not_found(), &alone, None).await;
+            #[cfg(feature = "renderer")]
+            hand_back(&alone, ctx);
+            return Some(answer);
         }
-        Ok(loc.redirect.as_ref().map(|to| {
+        loc.redirect.as_ref().map(|to| {
             let mut response = crate::response::redirect(to, loc.status.unwrap_or(302));
             set_header(response.headers_mut(), "cache-control", "no-store");
             for v in &loc.vary {
                 response.headers_mut().append(header::VARY, HeaderValue::from_static(v));
             }
             response
-        }))
-    }
-
-    /// The rate limits of the path and the route: the 429 of a request past one, else their headers go on its answer.
-    async fn rate_limited(
-        &self,
-        route: &Route,
-        ctx: &Ctx,
-        rules: &crate::spec::RouteRules,
-    ) -> Result<Option<Response>> {
-        let mut limits = crate::builtins::matching_rules(self.options.rate_limit.as_ref(), ctx.route_path());
-        if let Some(r) = &rules.rate_limit {
-            limits.push((r.name.clone(), r.rule.clone()));
-        }
-        let Some(kv) = ctx.kv.as_ref().filter(|_| !limits.is_empty()) else { return Ok(None) };
-        let who = |key: &crate::spec::RateLimitKey| match key {
-            crate::spec::RateLimitKey::Session => ctx.known_session_id().or_else(|| ctx.platform.client_address()),
-            _ => ctx.platform.client_address(),
-        };
-        let limited = crate::builtins::check(&limits, kv.as_ref(), who, ctx.platform.now_ms()).await?;
-        if limited.retry_after.is_some() {
-            ctx.audit("rate.limited", Value::object([("route", Value::str(route.id.as_str()))]));
-            return Ok(Some(crate::builtins::too_many_requests(&limited)));
-        }
-        if let Ok(mut h) = ctx.out_headers.lock() {
-            crate::builtins::append(&mut h, &limited);
-        }
-        Ok(None)
+        })
     }
 
     async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, by_version: bool) -> Result<Response> {
@@ -2111,7 +2106,7 @@ impl Inner {
         // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
         let negotiated = get && route.page.is_some() && route.endpoint.is_some();
         let answer = |r: Response| if negotiated { vary_on(r, "Accept") } else { r };
-        if wants_page && let Some(response) = self.locale_response(ctx)? {
+        if wants_page && let Some(response) = self.locale_response(ctx).await {
             return Ok(answer(response));
         }
         if route.endpoint.is_none() && ctx.method != Method::GET && ctx.method != Method::HEAD {
@@ -2130,7 +2125,7 @@ impl Inner {
             format!("{}:{who}", route.id)
         };
         // Rate limits first: a refused request runs nothing of the app.
-        if let Some(r) = self.rate_limited(route, ctx, &rules).await? {
+        if let Some(r) = self.rate_limited(&self.limits_of(ctx, &rules), &route.id, ctx).await? {
             return Ok(answer(r));
         }
         // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:
@@ -2160,6 +2155,7 @@ impl Inner {
         }
         // The route's guards, outermost layout first: `false` is a 403, a redirect or an error answers.
         let guards: Vec<&LoadFn> = route.layouts.iter().filter_map(|l| l.guard.as_ref()).chain(leaf).collect();
+        ctx.access.enter();
         if !guards.is_empty() {
             ctx.timed(Phase::Guard, self.run_guards(route, &guards, ctx)).await?;
         }
@@ -2225,9 +2221,13 @@ impl Inner {
     /// thrown.
     async fn run_guards(&self, route: &Route, guards: &[&LoadFn], ctx: &Arc<Ctx>) -> Result<()> {
         for g in guards {
+            ctx.access.ask();
             let refusal = match async { decision(g(ctx.clone()).await?).await }.await {
                 Ok(Value::Bool(false)) => crate::error(403, "Forbidden"),
-                Ok(_) => continue,
+                Ok(_) => {
+                    ctx.access.pass();
+                    continue;
+                }
                 Err(e) => e,
             };
             if let Some(status) = refusal.status() {
@@ -2741,30 +2741,49 @@ impl Inner {
         r
     }
 
+    /// The error page for a status with the layouts it is drawn in, and the context these get. For a request that was
+    /// let in, the route's nearest one. Else the nearest whose layouts would let it in to a page in that folder, with
+    /// what such a page would get: one of the route's own folders, or at an address without a route of those it falls
+    /// under.
     #[cfg(feature = "renderer")]
-    fn boundary_for(&self, status: u16, route: Option<&Route>, pathname: &str) -> Option<Arc<Boundary>> {
+    async fn boundary_for(
+        &self,
+        status: u16,
+        ctx: &Arc<Ctx>,
+        route: Option<&Route>,
+    ) -> (Option<Arc<Boundary>>, Arc<Ctx>) {
         let pick = |e: &Option<Arc<Boundary>>, n: &Option<Arc<Boundary>>| {
             if status == 404 { n.clone().or_else(|| e.clone()) } else { e.clone() }
         };
-        if let Some(r) = route {
-            if let Some(b) = pick(&r.error, &r.not_found) {
-                return Some(b);
-            }
-        } else {
-            for (test, f) in &self.fallbacks {
-                if test.test(pathname)
-                    && let Some(b) = pick(&f.error, &f.not_found)
-                {
-                    return Some(b);
-                }
-            }
-        }
-        if status == 404
-            && let Some(p) = &self.not_found
+        let picked = |f: &Fallback| pick(&f.error, &f.not_found);
+        let admission = Admission::of(self, status, ctx, route);
+        let own = route.and_then(|r| pick(&r.error, &r.not_found));
+        if let Some(b) = own.as_ref().filter(|_| admission.admitted)
+            && admission.may_show(&b.layouts, None, &mut ctx.clone()).await
         {
-            return Some(Arc::new(Boundary { page: p.clone(), layouts: Vec::new() }));
+            return (own, ctx.clone());
         }
-        None
+        let folders = match route {
+            // A route without an error page has none around it either.
+            Some(r) => own.as_ref().map(|_| Folder::of(r, &self.folders)).unwrap_or_default(),
+            None => Folder::at(ctx.route_path(), &self.folders),
+        };
+        // One copy after the other: the headers the hooks set go on.
+        let mut at = ctx.clone();
+        for (page, home) in pages_of(own.as_ref(), &folders, picked) {
+            at = at_home(&at, ctx, home);
+            if admission.may_show(&page.layouts, home, &mut at).await {
+                let params = at.params.clone();
+                return (Some(page), drawn_with(ctx, &at, params));
+            }
+        }
+        // None of them lets the request in: the page at the root, on its own.
+        let page = match root_of(&folders, picked) {
+            Some(b) => Some(b.page.clone()),
+            None => self.not_found.clone().filter(|_| status == 404),
+        };
+        let alone = page.map(|page| Arc::new(Boundary { page, layouts: Vec::new() }));
+        (alone, drawn_with(ctx, &at, ctx.params.clone()))
     }
 
     #[cfg(feature = "renderer")]
@@ -2776,16 +2795,18 @@ impl Inner {
         route: Option<&Route>,
         stack: Option<String>,
     ) -> Response {
-        if let Ok(mut h) = ctx.out_headers.lock() {
+        let (boundary, at) = self.boundary_for(status, ctx, route).await;
+        // After the hooks around the page, which may set headers.
+        if let Ok(mut h) = at.out_headers.lock() {
             h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         }
-        let Some(boundary) = self.boundary_for(status, route, ctx.route_path()) else {
-            return plain_error(status, message, Self::out_headers(ctx));
+        let Some(boundary) = boundary else {
+            return plain_error(status, message, Self::out_headers(&at));
         };
         let mut props = vec![
             ("status", Value::from(status)),
             ("message", Value::str(message)),
-            ("params", ctx.params_value()),
+            ("params", if route.is_some() { ctx } else { &at }.params_value()),
             ("url", ctx.url.to_value()),
             ("requestId", Value::str(ctx.request_id())),
         ];
@@ -2805,7 +2826,7 @@ impl Inner {
                 .render_tree(
                     page.head.clone(),
                     &layouts,
-                    ctx,
+                    &at,
                     status,
                     move || Box::pin(async move { Ok(p1) }),
                     false,
@@ -2822,7 +2843,7 @@ impl Inner {
                 }
             }
         }
-        plain_error(status, message, Self::out_headers(ctx))
+        plain_error(status, message, Self::out_headers(&at))
     }
 
     // Endpoint caching shares the revalidation path with pages. No page passes build() without the renderer.
