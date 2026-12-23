@@ -33,6 +33,7 @@ import {
   webTransportHost,
 } from './protocol.ts'
 import { pubsubRelay } from './relay.ts'
+import { Room, type Way } from './way.ts'
 
 /**
  * What a channel handler receives: this connection, its rooms, and the request it came from. `Conn<typeof contract>`
@@ -118,6 +119,7 @@ export class Session {
   private buffer: string[] | null = []
   private bytes = 0
   private sink: ((text: string) => void) | null = null
+  private readonly room: Room
   /** Received messages whose turn has not come, oldest first, and how much of `maxQueued` they take. */
   private inbox: string[] = []
   private waiting = 0
@@ -142,6 +144,7 @@ export class Session {
     // The one place a channel says so, as the request handler does for `ctx.platform`.
     this.platform = platform as Platform
     this.maxQueued = options.maxQueued ?? REALTIME_MAX_QUEUED_BYTES
+    this.room = new Room(this.maxQueued / 2)
   }
 
   send(frame: ServerFrame): void {
@@ -176,8 +179,9 @@ export class Session {
     else console.error(`[fyrqo] channel ${this.url.pathname} ${name} (${this.id}):`, error)
   }
 
-  attach(sink: (text: string) => void): void {
+  attach(sink: (text: string) => void, way?: Way): void {
     this.sink = sink
+    this.room.begin(way)
     for (const text of this.buffer ?? []) {
       if (this.closed) break
       sink(text)
@@ -246,7 +250,10 @@ export class Session {
   }
 
   private async handleAll(): Promise<void> {
-    for (let text = this.inbox.shift(); text !== undefined; text = this.inbox.shift()) {
+    for (;;) {
+      while (this.inbox.length > 0 && this.room.full) await this.room.taken()
+      const text = this.inbox.shift()
+      if (text === undefined) break
       this.waiting -= text.length + REALTIME_MESSAGE_COST
       try {
         await this.handle(text)
@@ -280,6 +287,7 @@ export class Session {
   async left(): Promise<void> {
     this.buffer = null
     this.sink = null
+    this.room.end()
     await this.finish()
     if (this.inbox.length > 0)
       console.warn(
@@ -293,6 +301,7 @@ export class Session {
     this.closed = true
     this.inbox = []
     this.waiting = 0
+    this.room.end()
   }
 
   /** Runs the channel's `leave`. */
@@ -546,8 +555,7 @@ function hubFor(name: string, pubsub?: () => PubSub | undefined): Hub {
 }
 
 /** A WebSocket-like socket a host hands over after an upgrade. */
-export interface UpgradedSocket {
-  readonly bufferedAmount?: number
+export interface UpgradedSocket extends Way {
   send(text: string): void
   close(code?: number, reason?: string): void
   addEventListener(type: 'message', fn: (e: { data: unknown }) => void): void
@@ -580,8 +588,8 @@ export interface ChannelRequest {
   /** The app's broker (`drivers.pubsub`): the process's hub reaches the other instances through it. */
   pubsub?: () => PubSub | undefined
   /**
-   * Takes the server end of a `WebSocketPair` instead of `accept()` and listeners: the Durable
-   * Object host accepts it for hibernation and delivers its messages itself.
+   * Takes the server end of a `WebSocketPair` in place of `upgrade`: the Durable Object host
+   * accepts it for hibernation and delivers its messages itself.
    */
   hibernate?: (socket: UpgradedSocket, session: Session) => void
   options?: RealtimeOptions
@@ -614,37 +622,30 @@ function gone(r: ChannelRequest, s: Session): void {
   r.waitUntil?.(left)
 }
 
-async function upgradeChannel(
+/** What makes the two ends of a WebSocket on Workers. */
+const socketPair = () =>
+  (globalThis as { WebSocketPair?: new () => { 0: unknown; 1: UpgradedSocket } }).WebSocketPair
+
+/**
+ * What gives a session its WebSocket: the room's Durable Object or the host, if one of them can. The isolate of a
+ * Worker cannot: a socket belongs to the request that opened it there, and what another visitor sends fails on it.
+ */
+function socketFor(
   r: ChannelRequest,
   max: number,
   maxQueued: number,
-): Promise<Response> {
-  const pair = (
-    globalThis as {
-      WebSocketPair?: new () => Record<number, UpgradedSocket & { accept(): void }>
+): ((s: Session) => Response) | undefined {
+  const { hibernate, upgrade } = r
+  const Pair = hibernate && socketPair()
+  if (Pair)
+    return (s) => {
+      const { 0: webSocket, 1: socket } = new Pair()
+      hibernate(socket, s)
+      return new Response(null, { status: 101, webSocket } as ResponseInit)
     }
-  ).WebSocketPair
-  if (!r.upgrade && !pair)
-    return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
-  const opened = await openFor(r, maxQueued)
-  if (opened instanceof Response) return opened
-  const s = opened
-  try {
-    if (pair && r.hibernate) {
-      const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
-      r.hibernate(p[1] as UpgradedSocket, s)
-      return new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
-    }
-    let socket: UpgradedSocket
-    let response: Response
-    if (r.upgrade) ({ socket, response } = r.upgrade(r.request, { maxMessageBytes: max }))
-    else {
-      const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
-      const server = p[1] as UpgradedSocket & { accept(): void }
-      server.accept()
-      socket = server
-      response = new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
-    }
+  if (!upgrade) return undefined
+  return (s) => {
+    const { socket, response } = upgrade(r.request, { maxMessageBytes: max })
     const close = (code: number, reason: string): void => socket.close(code, reason)
     socket.addEventListener('message', (e) => void receiveOr(close, s, e.data, max))
     socket.addEventListener('close', () => gone(r, s))
@@ -661,8 +662,22 @@ async function upgradeChannel(
         gone(r, s)
         socket.close()
       }
-    })
+    }, socket)
     return response
+  }
+}
+
+async function upgradeChannel(
+  r: ChannelRequest,
+  max: number,
+  maxQueued: number,
+): Promise<Response> {
+  const take = socketFor(r, max, maxQueued)
+  if (!take) return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
+  const s = await openFor(r, maxQueued)
+  if (s instanceof Response) return s
+  try {
+    return take(s)
   } catch {
     await s.hub.close(s)
     return problemResponse(400, 'WebSocket upgrade failed')
@@ -718,6 +733,10 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
   const s = opened
   const enc = new TextEncoder()
   let timer: ReturnType<typeof setInterval> | undefined
+  let drained: (() => void) | undefined
+  // On Workers, outside a Durable Object, each POST is a request of its own. The host may end it before the client has
+  // taken anything, so its messages don't wait for that.
+  const waits = r.hub !== undefined || !socketPair()
   const body = new ReadableStream<Uint8Array>(
     {
       start(controller) {
@@ -735,9 +754,18 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
             clearInterval(timer)
           }
         }
-        s.attach((text) => push(enc.encode(`data: ${text}\n\n`)))
+        const way: Way = {
+          get bufferedAmount() {
+            return maxQueued - (controller.desiredSize ?? maxQueued)
+          },
+          drained(fn) {
+            drained = fn
+          },
+        }
+        s.attach((text) => push(enc.encode(`data: ${text}\n\n`)), waits ? way : undefined)
         if (!s.closed) timer = setInterval(() => push(enc.encode(': ping\n\n')), heartbeat)
       },
+      pull: () => drained?.(),
       cancel() {
         clearInterval(timer)
         gone(r, s)

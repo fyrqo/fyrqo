@@ -5949,7 +5949,7 @@ Where `peer` connects to, and how.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `to` | `string` | The other connection's id (`connection.id` on its side). |
-| `initiator` | `boolean` | Either side may offer. When both do at once, the offer of this one counts. `true` on one side only. |
+| `initiator` | `boolean` | Either side may offer. When both do at once, the offer of this one counts. The other side also leaves it the first one, for a second. `true` on one side only. |
 | `rtc?` | `RTCConfiguration` |  |
 | `event?` | `string` | Event name used for signalling. Default `signal`. |
 | `signal?` | `AbortSignal` | Abort to detach signalling and close the peer, also when leaving a page or shutting down a host. |
@@ -8979,7 +8979,7 @@ function cloudflareAdapter(options?: CloudflareAdapterOptions): {
 | `config?` | `string` | The app's Wrangler config, relative to the root. Default: `wrangler.json`, `wrangler.jsonc` or `wrangler.toml`. |
 | `env?` | `string` | Wrangler environment (`env.<name>`) to build for. Default: `$CLOUDFLARE_ENV` (`fyrqo build --cf-env <name>`), else the top level. |
 | `runWorkerFirst?` | `boolean \| 'routes' \| string[]` | Workers: which requests run the Worker before static files are looked up. `false` (default): files first, as on every other Fyrqo host. `'routes'`: every route pattern (and channels), so a route always wins over a same-named file and hooks see every route request. `true`: all. A list: Cloudflare's own patterns. The app's `assets.run_worker_first` wins over this. |
-| `realtime?` | `'durable-object' \| 'isolate'` | Channels (`src/channels/*`) on Workers. `'durable-object'` (default): one Durable Object per room, `FyrqoChannels` on the `FYRQO_CHANNELS` binding, with WebSocket hibernation. `'isolate'`: in the isolate that took the request, as on Pages (rooms then span only that isolate). |
+| `realtime?` | `'durable-object' \| 'isolate'` | Channels (`src/channels/*`) on Workers. `'durable-object'` (default): one Durable Object per room, `FyrqoChannels` on the `FYRQO_CHANNELS` binding, with WebSocket hibernation. `'isolate'`: in the isolate that took the request, as on Pages (rooms then span only that isolate, and clients connect over SSE). |
 | `worker?` | `string` | The Worker's own module, relative to `srcDir`: queue, cron, email and tail handlers and Durable Object classes. Default `worker.ts`. Browser code can't import it. |
 | `maxGzip?` | `number` | Rust Workers: the gzip size in bytes over which the build warns. Default 3 MiB, the free plan's limit for a Worker; paid plans allow 10 MiB (`10 * 1024 * 1024`). |
 | `dev?` | `{ /** Keep local KV, D1, R2… data in `.wrangler/state` (shared with `wrangler dev`), or in this folder. `false`: in memory. Default `true`. */ persist?: boolean \| string; }` | `fyrqo dev`: local bindings through Wrangler's `getPlatformProxy()`. |

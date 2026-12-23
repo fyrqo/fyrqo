@@ -8,7 +8,7 @@ use futures_util::future::{FutureExt, Shared};
 use futures_util::task::AtomicWaker;
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, ready};
 
 /// The work on what waits. Everyone who waits for it does it, so it goes on when one of them is dropped.
 pub(super) type Work = Shared<BoxFuture<'static, ()>>;
@@ -74,10 +74,14 @@ impl Inbox {
         (waiting.work.get_or_insert_with(|| begin().shared()).clone(), new)
     }
 
-    /// The next message, for the work. `None`: that is over, and a message that comes now begins another.
-    pub fn next(&self) -> Option<(String, usize)> {
+    /// The next message, for the work, when there is `room` for its answer. `None`: that is over, and a message that
+    /// comes now begins another.
+    pub fn poll_next(&self, room: impl FnOnce() -> Poll<()>) -> Poll<Option<(String, usize)>> {
         let next = {
             let mut waiting = locked(&self.waiting);
+            if !waiting.texts.is_empty() {
+                ready!(room());
+            }
             let next = waiting.texts.pop_front();
             match &next {
                 Some((text, _)) => waiting.size -= cost(text),
@@ -86,7 +90,7 @@ impl Inbox {
             next
         };
         self.reader.wake();
-        next
+        Poll::Ready(next)
     }
 
     /// The work, and how many messages wait behind the one it is at.

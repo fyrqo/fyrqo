@@ -145,6 +145,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   WEBSOCKET_IDLE_TIMEOUT: fixed(
     'How long a connection is kept whose client is out of reach. One that is there answers a ping, whatever the app does.',
   ),
+  DENO_DRAIN_INTERVAL: fixed(
+    'Deno says how much waits for a client, and has no event for what the client has taken. Nothing is asked while no message waits for that.',
+  ),
   REALTIME_MESSAGE_COST: fixed(
     'About what a waiting message costs in memory, however short it is.',
   ),
@@ -256,6 +259,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   CHANNEL_TOKEN_HEADER: fixed(CHANNEL_PROTOCOL),
   REALTIME_HANDSHAKE_TIMEOUT: fixed(
     'Only when a client goes on with SSE. `transport` picks one transport, and then nothing is timed.',
+  ),
+  PEER_FIRST_OFFER: fixed(
+    'How long `peer()` with `initiator: false` waits for the first offer of the other side before it sends its own. With `initiator: true` it waits for nothing.',
   ),
   REALTIME_CLOSE_TIMEOUT: fixed(
     '`close()` returns at once. This only ends a connection whose other side takes nothing.',

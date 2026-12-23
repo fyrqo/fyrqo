@@ -17,7 +17,7 @@ import {
   roomObjectName,
 } from '../../src/realtime/cloudflare.ts'
 import { PING } from '../../src/realtime/protocol.ts'
-import type { ChannelModule, Conn } from '../../src/realtime/server.ts'
+import { type ChannelModule, type Conn, serveChannel } from '../../src/realtime/server.ts'
 
 /** The server end of a pair: what it sends, and an attachment like workerd's. */
 class FakeSocket {
@@ -366,6 +366,30 @@ test('a relay before first join leaves a usable room, including SSE cleanup', as
   await post('once')
   await world.settle()
   expect(next.frames().filter((f) => f.d === 'once')).toHaveLength(1)
+})
+
+test('without the object, a Worker refuses the WebSocket before `join` runs, and serves the client over SSE', async () => {
+  let joined = 0
+  const mod: ChannelModule = { join: () => void joined++ }
+  const url = new URL('https://app.test/_fyrqo/ch/isolate')
+  const visit = (headers: Record<string, string>) =>
+    serveChannel({
+      name: 'isolate',
+      mod,
+      request: new Request(url, { headers }),
+      url,
+      locals: {},
+      defaults,
+    })
+  const refused = await visit({ upgrade: 'websocket' })
+  expect([refused.status, joined]).toEqual([426, 0])
+  expect(await refused.json()).toMatchObject({
+    status: 426,
+    detail: expect.stringContaining('SSE'),
+  })
+  const stream = await visit({ accept: 'text/event-stream' })
+  expect([stream.status, joined]).toEqual([200, 1])
+  await stream.body?.cancel()
 })
 
 test('messages that wait for a handler have a limit: above it the socket is closed, and `leave` runs once', async () => {

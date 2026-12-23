@@ -136,7 +136,7 @@ In `fyrqo dev`, `src/worker.ts` runs in its own local Worker under `wrangler dev
 
 ## Channels on Durable Objects
 
-[Channels](/docs/realtime) run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding, the `FyrqoChannels` class and a `fyrqo-channels-v1` migration to the generated config. Sockets use the hibernation API, so a quiet room costs nothing, and `to(room)` and `broadcast` reach members in other isolates. The details, and what `presence` sees across objects, are on [Realtime](/docs/realtime). `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate that took the request instead.
+[Channels](/docs/realtime) run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding, the `FyrqoChannels` class and a `fyrqo-channels-v1` migration to the generated config. Sockets use the hibernation API, so a quiet room costs nothing, and `to(room)` and `broadcast` reach members in other isolates. The details, and what `presence` sees across objects, are on [Realtime](/docs/realtime). `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate that took the request instead, over SSE only.
 
 ## Storage and the response cache
 
@@ -325,12 +325,12 @@ A service whose own adapter picks an environment or a file (`cloudflareAdapter({
 | `config` | Your Wrangler config. Default: `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml` |
 | `env` | Wrangler environment. Default `$CLOUDFLARE_ENV` |
 | `runWorkerFirst` | `false` (default: files first), `'routes'` (every route, in every language, runs the Worker first, so hooks see it; files no route answers stay with Cloudflare), `true`, or Cloudflare patterns |
-| `realtime` | `'durable-object'` (default) or `'isolate'` |
+| `realtime` | `'durable-object'` (default) or `'isolate'` (channels over SSE only) |
 | `worker` | The Worker module (queues, crons, Durable Objects), relative to `srcDir`. Default `worker.ts` |
 | `maxGzip` | Rust Workers: the gzip size in bytes over which the build warns. Default 3 MiB, the free plan's limit; paid plans allow 10 MiB (`10 * 1024 * 1024`) |
 | `dev.persist` | Keep local data in `.wrangler/state` (default), in another folder, or `false` for memory only |
 
-**Pages.** `cloudflareAdapter({ target: 'pages' })` writes one folder with `_worker.js` (advanced mode), `_routes.json` (static files skip the worker) and the files, plus a `wrangler.json` with `pages_build_output_dir`: deploy with `wrangler pages deploy`. Pages runs only `fetch`, so it has no `src/worker.ts` and keeps channels in the isolate. An exclusion in `_routes.json` wins over the worker, so a folder of files is excluded as a whole (`/images/*`) only when no route can match a URL inside it, in any language; a folder shared with routes (`public/blog/cover.png` beside `/blog/[slug]`, or a nested `assetsPrefix` such as `/brand/assets/` beside `/brand/profile`) has its files listed one by one. Cloudflare allows 100 rules: a shared folder with more files than fit stays excluded as a whole, and the build prints a warning naming it.
+**Pages.** `cloudflareAdapter({ target: 'pages' })` writes one folder with `_worker.js` (advanced mode), `_routes.json` (static files skip the worker) and the files, plus a `wrangler.json` with `pages_build_output_dir`: deploy with `wrangler pages deploy`. Pages runs only `fetch`, so it has no `src/worker.ts` and keeps channels in the isolate, over SSE only. An exclusion in `_routes.json` wins over the worker, so a folder of files is excluded as a whole (`/images/*`) only when no route can match a URL inside it, in any language; a folder shared with routes (`public/blog/cover.png` beside `/blog/[slug]`, or a nested `assetsPrefix` such as `/brand/assets/` beside `/brand/profile`) has its files listed one by one. Cloudflare allows 100 rules: a shared folder with more files than fit stays excluded as a whole, and the build prints a warning naming it.
 
 ## Migrating from an older Fyrqo
 
@@ -339,5 +339,5 @@ Builds before this page wrote `dist/cloudflare/_worker.js` for a hand-written co
 1. Keep one `wrangler.jsonc` at the root with your bindings, and delete `main`, `assets.directory` and `pages_build_output_dir` from it: Fyrqo writes them. `fyrqo add cloudflare` lists the ones to remove.
 2. `bun add -d wrangler @cloudflare/workers-types`, run `fyrqo sync`, and replace casts such as `platform as { env: { DB: D1Database } }` with `ctx.platform.env.DB`.
 3. Deploy with `fyrqo build && wrangler deploy`, or keep `target: 'pages'` and `wrangler pages deploy`.
-4. Channels need nothing: rooms now span isolates. `realtime: 'isolate'` keeps the old behaviour.
+4. Channels need nothing: rooms now span isolates. `realtime: 'isolate'` keeps rooms in one isolate as before, over SSE only.
 5. Scripts that ran `wrangler pages dev dist/cloudflare --kv KV --d1 DB` run `wrangler dev` instead: the bindings come from your config.

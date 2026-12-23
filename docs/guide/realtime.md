@@ -72,10 +72,10 @@ Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `conne
 - **Room authorization** happens in the channel. `connect('chat', { room: 'lobby' })` sends a request for a room. Read `conn.url.searchParams.get('room')`, check it against the authenticated user’s allowed rooms and call `conn.join(room)`. A URL alone grants no membership. Only the connection’s own `conn:<id>` room is automatic. Check the destination of each send and history request as well.
 - **Transports:** WebSocket, falling back to SSE + POST through any proxy, each time it connects: also when a WebSocket has not opened after 5 seconds, unless the server has said that it offers no SSE. The client reconnects with backoff, sends heartbeats and times out RPCs. `realtime.transports`, `heartbeat`, `maxMessageBytes` and `maxQueuedBytes` are [options](/docs/config).
 - **Calls and retries:** a call or event made before the connection is open waits for it, through reconnections, and leaves once the server's `hello` has come (on any transport, IPC included, whatever order the link and the `hello` arrive in). A call that times out (`timeout`, 15 s by default) or meets `close()` before it left is never sent: retrying it cannot run it twice. A call that was sent and then timed out or lost its connection fails too, but the server may have run it: give a mutation an id of your own (`enqueue({ job, key: crypto.randomUUID() })`, kept across retries) and have the channel skip a key it has seen.
-- **Slow clients:** a connection with more than 1 MiB of frames waiting to be sent (`realtime.maxQueuedBytes`; a stalled tab, a bad network) is closed at the next one instead of growing the server's memory (a WebSocket with code 1013), and the server's log says so once. A single frame may be larger than that. The client reconnects and `join` runs again; events sent while it was away are not replayed, so send state that matters again on `join`.
-- **Fast clients:** a connection's messages are handled one at a time, in order. What waits for a handler has the same limit. Above it a WebSocket is closed with code 1008 and an SSE client's POST gets 429; the client reconnects in both cases. Raise the limit, or use calls and send the next one after the answer. The Rust server closes no connection for that: it reads the next message of a WebSocket or WebTransport stream when there is room again, so the client waits too.
+- **Slow clients:** a connection with more than 1 MiB of frames waiting to be sent (`realtime.maxQueuedBytes`; a stalled tab, a bad network) is closed at the next one instead of growing the server's memory (a WebSocket with code 1013), and the server's log says so once. A single frame may be larger than that. After such an end the client reconnects and `join` runs again; events sent while it was away are not replayed, so send state that matters again on `join`. A client's own calls never end its connection that way: while more than half of the limit waits for the client, its next message waits too. So a client can make many calls at once, however large the answers are (not on Workers with `realtime: 'isolate'`).
+- **Fast clients:** a connection's messages are handled one at a time, in order. What waits for its turn has the same limit. Above it a WebSocket is closed with code 1008 and an SSE client's POST gets 429; the client reconnects in both cases. Raise the limit, or use calls and send the next one after the answer. The Rust server closes no connection for that: it reads the next message of a WebSocket or WebTransport stream when there is room again, so the client waits too.
 - **Large messages:** a message over `realtime.maxMessageBytes` (64 KB) does not reach the channel, and `onError` hears of it with status 413. Node and the Rust server end the WebSocket then, before the message has come in whole (code 1009), and the client connects again. On the other hosts the connection stays open.
-- **Clients out of reach:** a phone that loses its network closes nothing. A silent client gets a ping, and about two minutes after its last sign its connection is closed: `leave` runs and `presence` forgets it. That holds for WebSockets on Bun, Deno, Node and the Rust server.
+- **Clients out of reach:** a phone that loses its network closes nothing. A silent client gets a ping, and about two minutes after its last sign its connection is closed: `leave` runs and `presence` forgets it. A client that still takes what waits for it is there, however slow its network is. That holds for WebSockets on Bun, Deno, Node and the Rust server.
 - **Servers out of reach:** the client notices them too, without an event from the browser. Over WebSocket it sends a ping every 25 seconds (its `heartbeat` option), and reconnects when no answer has come by the next one. A long message on a slow network looks the same, so each such connection is followed by one that waits twice as long, until a ping is answered in time again. Over SSE it reconnects when the server's own sign (`realtime.heartbeat`) has been missing twice.
 - **Other origins:** pages of the origins in `app.trustedOrigins` and `cors` may connect, over WebSocket and SSE, with the visitor's cookies. A channel's address answers these origins with the CORS headers they need, whatever `cors` says for its path. A cookie crosses sites only with `SameSite=None`.
 - **Security:** cross-site connections are refused (403), like cross-site forms. `conn.id` is not a secret, so you can show it to others (as `from` above): over SSE, the client's POSTs carry a separate token that only it received, in its `hello` frame, and the server takes frames only with that token, only for SSE sessions, and only when `sse` is among `realtime.transports`.
@@ -96,7 +96,7 @@ Rooms live in the server's memory, one hub per channel per instance. Several ins
 
 With `drivers.pubsub` in `src/hooks.ts` (the same broker as [`sync` stores](/docs/state-management#across-server-instances): your own Redis, Valkey or NATS client, or `memoryPubSub()` in tests), `to(room).emit` and `broadcast` on one instance reach the channel's connections on every other, once each: an instance ignores its own messages, since its connections already have the frame. `to('conn:<id>')` for a connection on another instance finds it there. `presence(room)` and `join` see the instance's own connections only. The messages, on the topic `fyrqo:ch:<channel>`, are the same bytes on the Rust runtime (`App::builder().pubsub(…)`), so TS and Rust instances can share a broker. On Cloudflare Workers, Durable Objects already reach every instance, so the broker isn't used for channels there.
 
-**On Cloudflare Workers** channels run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding and the `FyrqoChannels` class to the Worker. A connection lives in the object of the room it connected with (`connect(name, { room })`; without one, the channel's own object). There, rooms, presence and `to()` work as on any host, and idle sockets hibernate, so a quiet room costs nothing. Across objects, `to(room)` reaches the members that connected with that room, and `broadcast` reaches every room; `presence(room)` and `join(room)` see only the connection's own object. `ctx.locals` cross into the object as JSON, so keep them serializable. The Rust runtime does the same with its own `FyrqoChannels` class, compiled into the Worker. `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate instead (as on Pages; SSE only with the Rust runtime), and `fyrqo dev` runs them in-process.
+**On Cloudflare Workers** channels run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding and the `FyrqoChannels` class to the Worker. A connection lives in the object of the room it connected with (`connect(name, { room })`; without one, the channel's own object). There, rooms, presence and `to()` work as on any host, and idle sockets hibernate, so a quiet room costs nothing. Across objects, `to(room)` reaches the members that connected with that room, and `broadcast` reaches every room; `presence(room)` and `join(room)` see only the connection's own object. `ctx.locals` cross into the object as JSON, so keep them serializable. The Rust runtime does the same with its own `FyrqoChannels` class, compiled into the Worker. `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate instead, as on Pages. Clients connect over SSE there: a Worker cannot send one visitor's event to a WebSocket that another visitor's request opened, so it refuses WebSockets with 426, and the client goes on over SSE by itself. `fyrqo dev` runs channels in-process.
 
 ## Export channel contracts
 
@@ -151,6 +151,13 @@ are 64 KiB and 1 MiB. Configure both sides if changing those limits. A client ca
 the queue before sending fails with 413. A stream whose write queue is full takes no more:
 what it has still arrives and is answered, then it closes, and the rest leaves over the next
 connection.
+
+When its page goes away, the client ends the session, and `leave` runs at once. What the page
+sends in its own `pagehide` and `visibilitychange` functions goes out before that. Keep it small: a
+browser gives a page that closes little time. A page that comes back from the browser's cache (the
+Back button) connects again. A client that vanishes without a word, because its network is gone, is
+let go when the connection has been silent for the idle time of the host or of the browser,
+whichever is shorter. In Chrome that is 30 seconds.
 
 ```ts title="src/server/web-transport.ts"
 import { acceptWebTransport } from 'fyrqo/realtime'
@@ -243,6 +250,8 @@ Add data channels or media tracks as usual. Relay the `signal` event in your cha
 `examples/basic` does. Authorize both participants and set `from` to the sender's server-assigned
 `conn.id`. Either side can add a track or a channel at any time, also during the call. Give
 `initiator: true` to one of them: when both add something in the same moment, its offer goes first.
+The other side also leaves it the first offer of the call, and sends its own when none has come
+after a second.
 
 ```ts
 import { connect, peer } from 'fyrqo/realtime'
@@ -297,9 +306,10 @@ async fn receive(socket: UdpSocket, remote: SocketAddr, offer: serde_json::Value
 This receiver assumes a complete offer. For trickle ICE, drive `peer.next_event()` alongside the
 authenticated channel receiver in `tokio::select!`. Apply each `signal.data` with `peer.signal`
 and deliver any answer to that sender only. To initiate, call `peer.offer` with a closure that
-adds media or a channel, send the returned offer and apply the answer. Give the browser's
+adds media or a channel, send the returned offer and apply the answer. Then give the browser's
 `peer()` `initiator: false`: when both offer in the same moment, the Rust peer's offer goes first,
-`peer.signal` gives no answer to the other one, and the browser offers again.
+`peer.signal` gives no answer to the other one, and the browser offers again. For a Rust peer that
+only answers, give the browser `initiator: true`: it sends its offer at once.
 Use `peer.send_data` after `Event::ChannelOpen` and respect `false` for backpressure.
 `Event::MediaData` carries encoded frames. `peer.media` provides a writer for negotiated payloads.
 

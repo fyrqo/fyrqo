@@ -115,6 +115,8 @@ async fn pump(
             result
         }
         result = &mut writing => {
+            // The client takes nothing any more, so none of its messages waits for that.
+            stream.session.attach_fn(Box::new(drop));
             // A client that is gone: the reader hears that itself, after the messages that have arrived.
             if result.err().is_none_or(|error| error.kind() == ErrorKind::InvalidData) {
                 stop_reading.notify_one();
@@ -247,6 +249,46 @@ mod tests {
         frames?;
         assert_eq!(result.map_err(|error| error.kind()), if finish { Ok(()) } else { Err(ErrorKind::InvalidData) });
         Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_calls_of_a_client_that_is_gone_wait_for_nothing() {
+        use fyrqo::realtime::{Channel, WebTransport, handler_fn};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+        let (handled, count) = (Arc::new(AtomicUsize::new(0)), 40);
+        let calls = handled.clone();
+        let file = handler_fn(move |_, _| {
+            calls.fetch_add(1, SeqCst);
+            async { Ok(fyrqo::Value::str("x".repeat(2000))) }
+        });
+        let options = r#"{"realtime":{"maxQueuedBytes":10000,"transports":["webtransport"]}}"#;
+        let app = fyrqo::App::builder()
+            .options(fyrqo::AppOptions::from_json(options).unwrap())
+            .channel(Channel::new("chat").handler("file", file))
+            .build()
+            .unwrap();
+        let mut request = http::Request::get("https://site.test/_fyrqo/ch/chat").body(fyrqo::Body::Empty).unwrap();
+        request.extensions_mut().insert(WebTransport);
+        let mut response = app.fetch(request, Arc::new(fyrqo::TestPlatform::default())).await;
+        let (mut client, server) = tokio::io::duplex(8000);
+        let (rx, tx) = tokio::io::split(server);
+        let timeout = Duration::from_secs(3);
+        let asks = async {
+            client.write_u32(0).await.unwrap();
+            for id in 0..count {
+                write_frame(&mut client, &format!(r#"{{"t":"rpc","id":{id},"m":"file"}}"#), 1024).await.unwrap();
+            }
+            tokio::time::sleep(timeout).await;
+            let waited = handled.load(SeqCst);
+            drop(client);
+            (waited, tokio::time::Instant::now())
+        };
+        let (_, (waited, left)) = tokio::join!(serve(&mut response, rx, tx, timeout), asks);
+        assert!(waited < count / 2, "{waited} calls were handled while the client took nothing");
+        assert_eq!(handled.load(SeqCst), count);
+        assert!(left.elapsed() < timeout, "{:?}", left.elapsed());
     }
 
     #[tokio::test]

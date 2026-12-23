@@ -13,18 +13,20 @@ use crate::schema::{Issue, validate};
 use crate::{BoxFuture, MaybeSend, MaybeSync, Response, Result};
 use bytes::Bytes;
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use futures_util::future::{Either, pending, ready, select};
+use futures_util::future::{Either, pending, poll_fn, ready, select};
 use futures_util::{FutureExt, StreamExt};
 use inbox::{Inbox, Work};
+use outgoing::Outgoing;
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod check;
 mod inbox;
+mod outgoing;
 
 /// The frames that ask whether the other side is there, and answer it. The client sends just this text.
 pub const PING: &str = r#"{"t":"ping"}"#;
@@ -150,8 +152,8 @@ pub type FrameSink = Box<dyn Fn(String)>;
 enum Sink {
     /// Until the transport is there, and how many bytes that is.
     Buffer(Vec<String>, usize),
-    /// A queue, and for network clients the bytes waiting in it (bounded: [`Session::delivered`]).
-    Open(UnboundedSender<String>, Option<Arc<AtomicUsize>>),
+    /// A queue, and whether what waits in it is counted: for network clients (bounded: [`Session::delivered`]).
+    Open(UnboundedSender<String>, bool),
     Func(FrameSink),
     /// The client has left.
     Nobody,
@@ -188,6 +190,7 @@ pub struct Session {
     data: Mutex<Value>,
     rooms: Mutex<Vec<String>>,
     sink: Mutex<Sink>,
+    outgoing: Outgoing,
     /// How many bytes may wait for the client, and for the handlers (`realtime.maxQueuedBytes`).
     limit: usize,
     /// `JOINING`, `OPEN` or `CLOSED`.
@@ -425,22 +428,6 @@ fn http_parts(e: &crate::Error) -> Option<(u16, String)> {
     }
 }
 
-/// Takes `bytes` off a queue's count (never below zero).
-fn release(queued: &AtomicUsize, bytes: usize) {
-    let mut n = queued.load(Ordering::SeqCst);
-    while let Err(now) = queued.compare_exchange_weak(n, n.saturating_sub(bytes), Ordering::SeqCst, Ordering::SeqCst) {
-        n = now;
-    }
-}
-
-/// Puts a frame on its way to the client, with the bytes that wait there.
-fn queue(tx: &UnboundedSender<String>, waiting: Option<&AtomicUsize>, text: String) {
-    if let Some(bytes) = waiting {
-        bytes.fetch_add(text.len(), Ordering::SeqCst);
-    }
-    let _ = tx.unbounded_send(text);
-}
-
 fn boxed<'a, T>(work: impl Future<Output = T> + MaybeSend + 'a) -> BoxFuture<'a, T> {
     Box::pin(work)
 }
@@ -460,12 +447,12 @@ impl Session {
                 }
                 behind
             }
-            Sink::Open(tx, waiting) => {
-                let behind = waiting.as_ref().is_some_and(|bytes| bytes.load(Ordering::SeqCst) > self.limit);
+            Sink::Open(tx, counted) => {
+                let behind = self.outgoing.bytes() > self.limit;
                 if behind {
                     tx.close_channel();
                 } else {
-                    queue(tx, waiting.as_deref(), text);
+                    self.queue(tx, *counted, text);
                 }
                 behind
             }
@@ -509,24 +496,30 @@ impl Session {
         self.slow.load(Ordering::SeqCst)
     }
 
-    fn attach(&self, tx: UnboundedSender<String>, waiting: Option<Arc<AtomicUsize>>) {
+    /// Puts a frame on its way to the client.
+    fn queue(&self, tx: &UnboundedSender<String>, counted: bool, text: String) {
+        if counted {
+            self.outgoing.add(text.len());
+        }
+        let _ = tx.unbounded_send(text);
+    }
+
+    fn attach(&self, tx: UnboundedSender<String>, counted: bool) {
         let mut sink = locked(&self.sink);
         if let Sink::Buffer(frames, _) = &mut *sink {
             for text in frames.drain(..) {
-                queue(&tx, waiting.as_deref(), text);
+                self.queue(&tx, counted, text);
             }
         }
-        *sink = Sink::Open(tx, waiting);
+        *sink = Sink::Open(tx, counted);
     }
 
-    /// A frame of `bytes` left the queue for the network: room for more.
+    /// A frame of `bytes` left the queue for the network: room for more, and for the client's next message.
     pub fn delivered(&self, bytes: usize) {
-        if let Sink::Open(_, Some(waiting)) = &*locked(&self.sink) {
-            release(waiting, bytes);
-        }
+        self.outgoing.release(bytes);
     }
 
-    /// Sends frames to `f` from now on (the buffered ones first).
+    /// Sends frames to `f` from now on (the buffered ones first). What waits in a queue is let go.
     pub fn attach_fn(&self, f: FrameSink) {
         let mut sink = locked(&self.sink);
         if let Sink::Buffer(frames, _) = &mut *sink {
@@ -535,6 +528,8 @@ impl Session {
             }
         }
         *sink = Sink::Func(f);
+        drop(sink);
+        self.outgoing.end();
     }
 
     /// A session rebuilt from saved state (a Durable Object woken from hibernation): `join`
@@ -576,6 +571,7 @@ impl Session {
             data: Mutex::new(Value::Null),
             rooms: Mutex::new(Vec::new()),
             sink: Mutex::new(Sink::Buffer(Vec::new(), 0)),
+            outgoing: Outgoing::new(limit / 2),
             limit,
             state: AtomicU8::new(JOINING),
             slow: AtomicBool::new(false),
@@ -757,7 +753,8 @@ impl Session {
     }
 
     async fn handle_all(self: &Arc<Self>) {
-        while let Some((text, max)) = self.inbox.next() {
+        let next = || poll_fn(|cx| self.inbox.poll_next(|| self.outgoing.poll_room(cx)));
+        while let Some((text, max)) = next().await {
             self.handle(&text, max).await;
         }
     }
@@ -868,6 +865,7 @@ impl Session {
     /// and what waits behind it is let go.
     pub async fn left(self: &Arc<Self>) {
         *locked(&self.sink) = Sink::Nobody;
+        self.outgoing.end();
         self.finish().await;
         if self.detach() == OPEN {
             self.leave().await;
@@ -945,6 +943,7 @@ impl Session {
             return was;
         }
         self.inbox.clear();
+        self.outgoing.end();
         let hub = self.hub.clone();
         if let Ok(mut s) = hub.sessions.lock() {
             s.shift_remove(&self.id);
@@ -985,7 +984,7 @@ pub async fn connect(
     let s = open_in(channel, &channel.hub, locals, url, now_ms).await?;
     let (tx, rx) = unbounded();
     // In process: nothing slow in between, so no limit.
-    s.attach(tx, None);
+    s.attach(tx, false);
     Ok((s, rx))
 }
 
@@ -1241,7 +1240,7 @@ async fn answer(
             };
             let (tx, rx) = unbounded();
             // The host reports each frame it sends (`Session::delivered`).
-            s.attach(tx, Some(Arc::default()));
+            s.attach(tx, true);
             let mut r = http::Response::new(crate::Body::Empty);
             let cleanup = CloseOnDrop { session: s.clone(), platform: ctx.platform.clone() };
             let outgoing = Mutex::new(Some(rx));
@@ -1266,15 +1265,15 @@ async fn answer(
         Err(r) => return r,
     };
     let (tx, rx) = unbounded();
-    let queued = Arc::new(AtomicUsize::new(0));
-    s.attach(tx, Some(queued.clone()));
+    s.attach(tx, true);
     let platform = ctx.platform.clone();
+    let session = s.clone();
     let guard = CloseOnDrop { session: s, platform: platform.clone() };
     // Frames leave the queue as the body is read; when it ends (the session closed, or the client
     // fell too far behind), so does the response.
     let frames = rx
         .map(move |t| {
-            release(&queued, t.len());
+            session.delivered(t.len());
             Some(Ok::<Bytes, crate::body::BoxError>(Bytes::from(format!("data: {t}\n\n"))))
         })
         .chain(futures_util::stream::once(async { None }));

@@ -92,6 +92,9 @@ export const bunWebSocket = {
   message(ws: BunWs, message: string | Uint8Array) {
     shimOf(ws)?.message(typeof message === 'string' ? message : new TextDecoder().decode(message))
   },
+  drain(ws: BunWs) {
+    shimOf(ws)?.drain()
+  },
   close(ws: BunWs) {
     shimOf(ws)?.ended()
   },

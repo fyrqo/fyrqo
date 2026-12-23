@@ -175,7 +175,7 @@ mod tests {
     }
 
     /// A connection to the app's channel. `work` keeps the app busy for longer than a client may be silent, `hang` for
-    /// ever, `note` notes its data and `tell` sends three large frames.
+    /// ever, `note` notes its data, `file` answers with 400 letters and `tell` sends three large frames.
     async fn connection(log: &Log, max_queued: usize) -> Arc<WsSession> {
         let note = |word: &'static str| {
             let log = log.clone();
@@ -195,10 +195,15 @@ mod tests {
             }
             Ok(Value::Undefined)
         });
+        let file = handler_fn(|_, _| async {
+            tokio::task::yield_now().await;
+            Ok(Value::str("x".repeat(400)))
+        });
         let channel = Channel::new("test")
             .handler("work", work)
             .handler("hang", handler_fn(|_, _| std::future::pending()))
             .handler("tell", tell)
+            .handler("file", file)
             .handler("note", note(""))
             .handler("leave", note("left "));
         let options = format!(r#"{{"realtime":{{"maxQueuedBytes":{max_queued}}}}}"#);
@@ -341,6 +346,34 @@ mod tests {
         assert_eq!(heard, ["hello", "pong", "done"]);
         let all: Vec<_> = (0..100).map(|i| i.to_string()).chain(["left undefined".into()]).collect();
         assert_eq!(noted(&log), all);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_reads_slowly_gets_the_answers_to_all_calls_it_sent_at_once() {
+        const CALLS: usize = 60;
+        let log = Log::default();
+        let (server, mut client) = network(4096).await;
+        let open = connection(&log, 1000).await;
+        let asks = async {
+            for id in 0..CALLS {
+                client.send(Message::text(format!(r#"{{"t":"rpc","id":{id},"m":"file"}}"#))).await.unwrap();
+            }
+            let mut answered = 0;
+            while answered < CALLS {
+                sleep(Duration::from_millis(10)).await;
+                match client.next().await {
+                    Some(Ok(Message::Text(text))) if text.contains("hello") => {}
+                    Some(Ok(Message::Text(text))) => {
+                        assert!(text.starts_with(&format!(r#"{{"t":"rpc","id":{answered},"#)), "{text}");
+                        answered += 1;
+                    }
+                    end => panic!("{end:?} after {answered} answers"),
+                }
+            }
+            client.close(None).await.unwrap();
+        };
+        tokio::join!(pump(server, &open, IDLE), asks);
+        assert_eq!(noted(&log), ["left undefined"]);
     }
 
     #[tokio::test(start_paused = true)]

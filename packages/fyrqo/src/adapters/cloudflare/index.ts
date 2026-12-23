@@ -87,7 +87,8 @@ export interface CloudflareAdapterOptions {
   /**
    * Channels (`src/channels/*`) on Workers. `'durable-object'` (default): one Durable Object per
    * room, `FyrqoChannels` on the `FYRQO_CHANNELS` binding, with WebSocket hibernation. `'isolate'`:
-   * in the isolate that took the request, as on Pages (rooms then span only that isolate).
+   * in the isolate that took the request, as on Pages (rooms then span only that isolate, and
+   * clients connect over SSE).
    */
   realtime?: 'durable-object' | 'isolate'
   /**

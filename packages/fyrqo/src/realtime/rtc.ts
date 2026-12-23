@@ -5,13 +5,16 @@
  *   export function signal(conn, msg) { conn.to(`conn:${msg.to}`).emit('signal', { from: conn.id, data: msg.data }) }
  */
 
-import { REALTIME_MAX_QUEUED_BYTES } from '#config/defaults'
+import { PEER_FIRST_OFFER, REALTIME_MAX_QUEUED_BYTES } from '#config/defaults'
 
 /** Where `peer` connects to, and how. */
 export interface PeerOptions {
   /** The other connection's id (`connection.id` on its side). */
   to: string
-  /** Either side may offer. When both do at once, the offer of this one counts. `true` on one side only. */
+  /**
+   * Either side may offer. When both do at once, the offer of this one counts. The other side also leaves it the
+   * first one, for a second. `true` on one side only.
+   */
   initiator: boolean
   rtc?: RTCConfiguration
   /** Event name used for signalling. Default `signal`. */
@@ -73,10 +76,12 @@ export function peer(
   let ignored = false
   let queued = 0
   let work = Promise.resolve()
+  let first: ReturnType<typeof setTimeout> | undefined
   const early: { candidate: RTCIceCandidateInit; bytes: number }[] = []
   const stop = (): void => {
     if (stopped) return
     stopped = true
+    clearTimeout(first)
     options.signal?.removeEventListener('abort', stop)
     if (typeof unsubscribe === 'function') unsubscribe()
     early.length = 0
@@ -143,13 +148,18 @@ export function peer(
     // Preserve arrival order even when applying remote SDP takes longer than the next ICE message.
     work = work.then(() => handle(msg.data, bytes)).catch(failure)
   })
-  pc.onnegotiationneeded = () => {
+  const offer = (): void => {
     work = work
       .then(async () => {
         // In the middle of an exchange there is nothing to do: the engine asks again after it, if it still has to.
         if (active() && pc.signalingState === 'stable') await describe(await pc.createOffer())
       })
       .catch(failure)
+  }
+  pc.onnegotiationneeded = () => {
+    if (options.initiator || remote) return offer()
+    // Who calls goes first. A page of an earlier release takes its own offer back when two cross, as this side does.
+    first ??= setTimeout(() => remote || offer(), PEER_FIRST_OFFER)
   }
   if (options.signal?.aborted) stop()
   else options.signal?.addEventListener('abort', stop, { once: true })
