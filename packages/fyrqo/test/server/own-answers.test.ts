@@ -149,7 +149,7 @@ describe('an error of an API', () => {
     for (const path of ['/api/orders', '/api/nothing', '/nowhere'])
       expect((await ask(path)).headers.get('vary')).toBe('Accept')
     const alone = app([route('/api/orders', { endpoint: orders }), route('/', { page: view })], {
-      routes: { include: ['/api'] },
+      routes: { include: [{ path: '/api' }] },
     })
     for (const headers of [HTML, {}]) {
       const same = await alone('/api/orders', 'GET', headers)
