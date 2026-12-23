@@ -72,6 +72,27 @@ async fn a_file_is_compressed_once_however_its_url_is_written() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[tokio::test]
+async fn the_well_known_folder_is_not_hidden_and_a_dotfile_in_it_is() {
+    let dir = std::env::temp_dir().join(format!("fyrqo-assets-known-{}", std::process::id()));
+    for folder in [".well-known/.git", "docs/.well-known"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    let served = [".well-known/security.txt"];
+    let hidden = [".env", ".well-known/.env", ".well-known/.git/config", "docs/.well-known/security.txt"];
+    for file in served.iter().chain(&hidden) {
+        std::fs::write(dir.join(file), "x").unwrap();
+    }
+    let s = server(&serde_json::json!({ "static": { "dir": dir.to_string_lossy() } }));
+    for file in served {
+        assert_eq!(text(&s, &format!("/{file}")).await, (200, "x".into()), "{file}");
+    }
+    for file in hidden {
+        assert_eq!(text(&s, &format!("/{file}")).await.0, 404, "{file}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// What `target` answers: the status, and the body of a file.
 async fn text(s: &Server, target: &str) -> (u16, String) {
     let r = s.fetch(get(target), None).await;

@@ -23,6 +23,9 @@ test('static rules: files and folders, prerendered pages by URL, server-rendered
       'blog/post.html',
       'blog/cover.png',
       '_fyrqo/x.js',
+      '.well-known/security.txt',
+      '.git/config',
+      '.env',
     ]) {
       mkdirSync(join(dir, f, '..'), { recursive: true })
       writeFileSync(join(dir, f), '')
@@ -30,6 +33,7 @@ test('static rules: files and folders, prerendered pages by URL, server-rendered
     expect(staticPathRules(dir, 90, ['/', '/about', '/blog/post']).sort()).toEqual(
       [
         '/',
+        '/.well-known/*',
         '/_fyrqo/*',
         '/about',
         '/blog/cover.png',
@@ -40,7 +44,15 @@ test('static rules: files and folders, prerendered pages by URL, server-rendered
     )
     // Without prerendered pages, folders are whole rules (and html files are plain files).
     expect(staticPathRules(dir).sort()).toEqual(
-      ['/_fyrqo/*', '/about.html', '/blog/*', '/favicon.svg', '/images/*', '/index.html'].sort(),
+      [
+        '/.well-known/*',
+        '/_fyrqo/*',
+        '/about.html',
+        '/blog/*',
+        '/favicon.svg',
+        '/images/*',
+        '/index.html',
+      ].sort(),
     )
     expect(staticPathRules(dir, 2).length).toBe(2)
   } finally {

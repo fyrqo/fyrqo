@@ -94,7 +94,7 @@ export async function serveStatic(
   if (slash && 'redirect' in slash && pathname.endsWith('/')) return null
   const slashed = slash && 'path' in slash
   if (slashed) pathname = slash.path
-  if (!(options.dotfiles ?? STATIC_DOTFILES) && /\/\./.test(pathname)) return null
+  if (!(options.dotfiles ?? STATIC_DOTFILES) && hidden(pathname)) return null
   const index = options.index ?? INDEX_FILE
   const pretty = !extension(pathname) && (options.htmlExtension ?? STATIC_HTML_EXTENSION)
   const candidates =
@@ -155,6 +155,9 @@ export async function serveStatic(
   }
   return null
 }
+
+/** Whether a name on the way begins with a dot. `/.well-known/` is for what everybody may ask for (RFC 8615). */
+const hidden = (path: string): boolean => path.replace(/^\/\.well-known\//, '/').includes('/.')
 
 /** The route path of a prerendered page's file: `/about.html` → `/about`, `/blog/index.html` → `/blog`. */
 function pagePath(file: string, index: string | false): string {

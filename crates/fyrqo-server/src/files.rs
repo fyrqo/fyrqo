@@ -84,6 +84,11 @@ fn mtime(meta: &std::fs::Metadata) -> u64 {
     since.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
 }
 
+/// Whether a name on the way begins with a dot. `/.well-known/` is for what everybody may ask for (RFC 8615).
+fn hidden(path: &str) -> bool {
+    path.strip_prefix("/.well-known").filter(|rest| rest.starts_with('/')).unwrap_or(path).contains("/.")
+}
+
 /// The route path of a prerendered page's file: `/about.html` → `/about`, `/blog/index.html` → `/blog`.
 fn page_path(file: &str, index: Option<&str>) -> String {
     let path = match index {
@@ -152,7 +157,7 @@ pub(crate) async fn serve_file(
         _ => false,
     };
     let add_slash = matches!(slash, Some(fyrqo::paths::Slash::Redirect(_)));
-    if !options.dotfiles.unwrap_or(d::STATIC_DOTFILES) && pathname.contains("/.") {
+    if !options.dotfiles.unwrap_or(d::STATIC_DOTFILES) && hidden(&pathname) {
         return None;
     }
     let index = match &options.index {

@@ -145,7 +145,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.static.ranges` | `boolean` | `true` | Answer `Range` requests. |
 | `server.static.etag` | `boolean` | `false` | `true`: an `ETag` from the size and date of each file, with a 304 when the request has it. |
 | `server.static.lastModified` | `boolean` | `true` | `Last-Modified` on each file, with a 304 for `If-Modified-Since`. |
-| `server.static.dotfiles` | `boolean` | `false` | Serve dotfiles. |
+| `server.static.dotfiles` | `boolean` | `false` | Serve dotfiles. `/.well-known/` is served without it. |
 | `server.static.types` | `object of string` | — | Media types by extension. |
 | `server.compression` | `boolean \| object` | `false` | Compression of text responses: `true`, or settings, turn it on. Now the `compression()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `server.compression.enabled` | `boolean` | `true` | Compress (giving the settings turns it on). |
@@ -778,6 +778,7 @@ These can't be changed, and this is why.
 | `CACHE_READ_TIMEOUT` | `1000` | How many milliseconds a request waits for `app.cache.store`. Then the page is rendered. A store of your own can give up sooner. |
 | `CACHE_WRITE_TIMEOUT` | `10000` | How many milliseconds a write to `app.cache.store` may take before it counts as failed. No visitor waits for it. |
 | `CACHE_WRITE_INTERVAL` | `1000` | Workers KV takes one write per second to a key. The copies in every cache store get that pace, and the server answers from the newest one meanwhile. A session that KV refuses as too soon is written again after this many milliseconds. |
+| `CACHE_UNSHARED_TIME` | `5000` | After an answer that nobody may share, each visitor of that page gets a render of their own. After this many milliseconds, or after the first answer that could be shared, the server tries for a copy again. |
 | `KV_WRITE_TRIES` | `3` | How often a changed session, or the note of an `Idempotency-Key`, is written when Workers KV refuses it as too soon. Then the request fails. |
 | `SHARED_RUN_TIMEOUT` | `30000` | One request renders a page with `revalidate` for all who wait for it. After this many milliseconds, another one renders it anew. |
 | `SHARED_RUN_SILENCE` | `3000` | On a Rust Worker, one request does the work that several wait for (`init`, the render of a page with `revalidate`), and gives a sign of life every second. After this many milliseconds without one, another request begins the work anew. |

@@ -122,8 +122,9 @@ export function fileRules(
     const cost = new Map<string, number>()
     const walk = (folder: string, prefix: string, opened?: string): void => {
       for (const entry of readdirSync(folder, { withFileTypes: true })) {
-        if (entry.name.startsWith('_') || entry.name.startsWith('.')) continue
         const file = `${prefix}/${entry.name}`
+        // `/.well-known/` is for what everybody may ask for (RFC 8615).
+        if (/^[_.]/.test(entry.name) && file !== '/.well-known') continue
         const url = fileAddress(file)
         if (entry.isDirectory()) {
           if (`${url}/` === assetsPrefix) continue
