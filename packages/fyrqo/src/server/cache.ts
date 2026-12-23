@@ -98,11 +98,17 @@ export interface AppCache {
   /** What each of its keys starts with: the build the copies belong to. */
   prefix: string
   /** The renders on their way into the store, by cache key: an invalidation takes a render out. */
-  renders: Map<string, unknown>
+  renders: Map<string, { tags: readonly string[] }>
   /** The copies on their way into the store, by cache key: an invalidation drops their `entry`. */
   writes: Map<string, Writing>
   /** The tags of each cached key (`revalidate.tags`), this instance's. */
   tagged: Map<string, readonly string[]>
+  /**
+   * `revalidateTag(tag)` was called now: from here on this instance takes older copies with the tag for missing, also
+   * those `tagged` does not know (a store may hold more copies than that, or copies of other instances).
+   */
+  changed(tag: string): void
+  /** Until when no copy is tried for, by cache key: the last answer could not be shared. */
   uncacheable: Map<string, number>
   /** Copies the build rendered (`prerender` with `revalidate`), by path, until first used or invalidated. */
   seed: Map<string, CacheEntry>
@@ -194,16 +200,18 @@ export async function revalidatePath(path: string): Promise<void> {
 
 /**
  * Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so
- * the next request renders it fresh. A render of such a copy on its way when it is called is not cached. The tags
- * are this instance's: with a store shared between instances, call it where the copies were made. With `app.cdn`,
- * the host's CDN drops its copies of the tag too (a failed purge is logged, not thrown).
+ * the next request renders it fresh. A render of such a copy on its way when it is called is not cached. This
+ * instance serves no older copy from then on, however many its store holds. Other instances that share the store go
+ * on with the copies this one never saw. With `app.cdn`, the host's CDN drops its copies of the tag too (a failed
+ * purge is logged, not thrown).
  */
 export async function revalidateTag(tag: string): Promise<void> {
   const drop: [AppCache, string[]][] = []
   for (const app of apps) {
+    app.changed(tag)
+    for (const [key, { tags }] of [...app.renders]) if (tags.includes(tag)) app.renders.delete(key)
     const keys = [...app.tagged].filter(([, tags]) => tags.includes(tag)).map(([key]) => key)
     for (const key of keys) {
-      app.renders.delete(key)
       const copy = app.writes.get(key)
       if (copy) copy.entry = undefined
       app.uncacheable.delete(key)

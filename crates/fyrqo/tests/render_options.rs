@@ -145,6 +145,45 @@ fn revalidate_tag_drops_the_copies_of_the_routes_with_that_tag_and_no_others() {
     assert_eq!((pages.load(Ordering::SeqCst), answers.load(Ordering::SeqCst)), (2, 1));
 }
 
+/// A store that keeps every copy, however many.
+#[derive(Default)]
+struct Keeps(std::sync::Mutex<HashMap<String, CacheEntry>>);
+
+impl fyrqo::cache::CacheStore for Keeps {
+    fn get<'a>(&'a self, key: &'a str) -> fyrqo::BoxFuture<'a, Option<CacheEntry>> {
+        let found = self.0.lock().unwrap().get(key).cloned();
+        Box::pin(async move { found })
+    }
+    fn set<'a>(&'a self, key: &'a str, entry: CacheEntry) -> fyrqo::BoxFuture<'a, ()> {
+        self.0.lock().unwrap().insert(key.to_string(), entry);
+        Box::pin(async {})
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> fyrqo::BoxFuture<'a, ()> {
+        self.0.lock().unwrap().remove(key);
+        Box::pin(async {})
+    }
+}
+
+#[test]
+fn revalidate_tag_reaches_every_copy_of_a_store_that_holds_more_than_the_server_remembers() {
+    let tagged = |tag: &str| Revalidate { tags: vec![tag.to_string()], ..Revalidate::default() };
+    let (b, pages, _) = news(Some(tagged("news")), Some(tagged("feed")), None);
+    let bounded = fyrqo::AppOptions::from_json(r#"{ "cache": { "maxEntries": 5 } }"#).unwrap();
+    let app = b.options(bounded).cache(Arc::new(Keeps::default())).build().unwrap();
+    let states = || -> Vec<String> {
+        let ask = |n| send(&app, req("GET", &format!("/news?page={n}"), &[HTML])).1;
+        (0..12).map(|n| ask(n)["x-fyrqo-cache"].to_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(states(), ["MISS"; 12]);
+    send(&app, req("GET", "/api/news", &[]));
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    send(&app, req("POST", "/api/purge?tag=news", &[("content-type", "application/json")]));
+    assert_eq!(states(), ["MISS"; 12]);
+    assert_eq!(states(), ["HIT"; 12]);
+    let (_, h, _) = send(&app, req("GET", "/api/news", &[]));
+    assert_eq!((h["x-fyrqo-cache"].to_str().unwrap(), pages.load(Ordering::SeqCst)), ("HIT", 24));
+}
+
 /// A host that keeps time: the timers it is handed wait in a list for the test to fire.
 #[derive(Default)]
 struct KeepsTime {
@@ -191,7 +230,33 @@ fn timers_past_max_entries_are_cancelled_so_sleeping_refreshes_stay_bounded() {
 }
 
 #[test]
-fn every_refreshes_on_the_hosts_timer_requests_or_not() {
+fn every_refreshes_a_copy_nobody_asks_for_once_more_and_then_by_the_next_request() {
+    let every = Revalidate { every: Some(30.0), ..Revalidate::default() };
+    let (b, pages, _) = news(Some(every), None, None);
+    let app = b.build().unwrap();
+    let host = Arc::new(KeepsTime::default());
+    let ask = |n: u32| send_on(&app, req("GET", &format!("/news?from={n}"), &[HTML]), host.clone());
+    // How many timers wait, and how often the page was rendered, after the timers of now have run.
+    let tick = || {
+        let now = std::mem::take(&mut *host.timers.lock().unwrap());
+        now.into_iter().for_each(block_on);
+        (host.timers.lock().unwrap().len(), pages.load(Ordering::SeqCst))
+    };
+    for n in 0..20 {
+        ask(n);
+    }
+    assert_eq!(tick(), (20, 40));
+    // One of them is asked for again.
+    assert_eq!(ask(7).1["x-fyrqo-cache"], "HIT");
+    assert_eq!(tick(), (1, 41));
+    assert_eq!(tick(), (0, 41));
+    // Asked for once more, the timer runs again.
+    ask(7);
+    assert_eq!(host.timers.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn every_refreshes_a_copy_somebody_asked_for_on_the_hosts_timer() {
     let every = Revalidate { every: Some(30.0), ..Revalidate::default() };
     let (b, pages, _) = news(Some(every.clone()), None, None);
     let app = b.build().unwrap();

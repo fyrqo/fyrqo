@@ -1047,7 +1047,7 @@ impl AppBuilder {
                 renders: std::sync::atomic::AtomicU64::new(0),
                 writing: Default::default(),
                 failing: Default::default(),
-                index: Arc::new(Mutex::new(crate::cache::Indexes { seed: self.seed, ..Default::default() })),
+                index: Arc::new(Mutex::new(crate::cache::Indexes { seed: self.seed, max, ..Default::default() })),
                 timers: Mutex::new(IndexMap::new()),
                 max_entries: max,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
@@ -1675,6 +1675,8 @@ impl App {
             },
             Err(e) => inner.store_failed(e),
         };
+        // An answer with the session's cookie is this visitor's alone: no rule lets a cache keep it.
+        let mut personal = false;
         if let Ok(Some((cfg, state))) = session {
             // Before the session is written: `session` stores that changed save into it.
             stores.save_sessions();
@@ -1682,7 +1684,8 @@ impl App {
             match crate::session::save(&state, &cfg, store, now).await {
                 Ok(Some(line)) => {
                     if let Ok(v) = http::HeaderValue::from_str(&line) {
-                        set_header(answer.headers_mut(), "cache-control", "private, no-store");
+                        personal = true;
+                        crate::headers::kept_by_nobody(answer.headers_mut());
                         answer.headers_mut().append(header::SET_COOKIE, v);
                     }
                 }
@@ -1707,6 +1710,9 @@ impl App {
         let rules = ruled::route_header_rules(rules, own.as_deref());
         let paths = RequestPath { asked: &path, versioned: answered.and_then(|a| a.versioned.as_deref()) };
         crate::headers::apply_header_rules(response.headers_mut(), paths, &rules, &defaulted);
+        if personal {
+            crate::headers::kept_by_nobody(response.headers_mut());
+        }
         if inner.pages_ahead {
             crate::response::clear_pages_ahead(&method, &mut response);
         }

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { EndpointModule, PageModule, RouteDef } from '#router'
 import { cacheControlOf, derivedCacheControl, revalidateOf, revalidateRule } from '#router'
-import type { CacheEntry } from '../../src/server/cache.ts'
+import type { CacheEntry, CacheStore } from '../../src/server/cache.ts'
 import { createHandler, revalidatePath, revalidateTag } from '../../src/server/index.ts'
 import { SSRNode } from '../../src/server/runtime.ts'
 
@@ -123,8 +123,32 @@ test('revalidateTag drops the copies of the routes with that tag, and no others'
   expect(n).toEqual({ page: 2, api: 1 })
 })
 
-test('every: a host that keeps time refreshes the copy on its timer, requests or not', async () => {
-  const { handler, n } = app({ revalidate: { every: 0.03 } }, {})
+test('revalidateTag reaches every copy of a store that holds more of them than the server remembers', async () => {
+  const kept = new Map<string, CacheEntry>()
+  const store: CacheStore = {
+    get: (key) => kept.get(key),
+    set: (key, entry) => void kept.set(key, entry),
+    delete: (key) => void kept.delete(key),
+  }
+  const { handler, n } = app(
+    { revalidate: { tags: ['news'] } },
+    { revalidate: { tags: ['feed'] } },
+    { cache: { store, maxEntries: 5 } },
+  )
+  const pages = Array.from({ length: 12 }, (_, i) => `/news?page=${i}`)
+  for (const path of pages) await handler(html(path))
+  await handler(api('/api/news'))
+  await Bun.sleep(2)
+  await revalidateTag('news')
+  const again = async () => Promise.all(pages.map(async (path) => state(await handler(html(path)))))
+  expect(await again()).toEqual(pages.map(() => 'MISS'))
+  expect(await again()).toEqual(pages.map(() => 'HIT'))
+  expect(state(await handler(api('/api/news')))).toBe('HIT')
+  expect(n).toEqual({ page: 24, api: 1 })
+})
+
+/** A host that keeps time: the test runs its timers. */
+function keepsTime() {
   const timers: (() => void)[] = []
   const platform = {
     timer: (_ms: number, run: () => void) => {
@@ -132,6 +156,36 @@ test('every: a host that keeps time refreshes the copy on its timer, requests or
       return () => {}
     },
   }
+  return { timers, platform }
+}
+
+test('every: a copy nobody asks for is refreshed once more, and then again by the next request', async () => {
+  const { handler, n } = app({ revalidate: { every: 0.03 } }, {})
+  const { timers, platform } = keepsTime()
+  const tick = async () => {
+    for (const run of timers.splice(0)) run()
+    await Bun.sleep(5)
+  }
+  for (let i = 0; i < 20; i++) await handler(html(`/news?from=${i}`), platform)
+  expect([n.page, timers.length]).toEqual([20, 20])
+  await tick()
+  expect([n.page, timers.length]).toEqual([40, 20])
+  // One of them is asked for again.
+  expect(state(await handler(html('/news?from=7'), platform))).toBe('HIT')
+  await tick()
+  expect([n.page, timers.length]).toEqual([41, 1])
+  await tick()
+  expect([n.page, timers.length]).toEqual([41, 0])
+  await Bun.sleep(30)
+  // A visitor gets the old copy, and the timer runs again.
+  expect(state(await handler(html('/news?from=7'), platform))).toBe('STALE')
+  await Bun.sleep(5)
+  expect([n.page, timers.length]).toEqual([42, 1])
+})
+
+test('every: a host that keeps time refreshes a copy somebody asked for on its timer', async () => {
+  const { handler, n } = app({ revalidate: { every: 0.03 } }, {})
+  const { timers, platform } = keepsTime()
   expect(state(await handler(html('/news'), platform))).toBe('MISS')
   expect(timers.length).toBe(1)
   // The timer fires: a fresh copy renders with no request.

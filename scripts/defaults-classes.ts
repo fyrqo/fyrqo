@@ -280,6 +280,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   CACHE_WRITE_INTERVAL: fixed(
     'Workers KV takes one write per second to a key. The copies in every cache store get that pace, and the server answers from the newest one meanwhile. A session that KV refuses as too soon is written again after this many milliseconds.',
   ),
+  CACHE_UNSHARED_TIME: fixed(
+    'After an answer that nobody may share, each visitor of that page gets a render of their own. After this many milliseconds, or after the first answer that could be shared, the server tries for a copy again.',
+  ),
   KV_WRITE_TRIES: fixed(
     'How often a changed session, or the note of an `Idempotency-Key`, is written when Workers KV refuses it as too soon. Then the request fails.',
   ),

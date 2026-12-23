@@ -92,6 +92,16 @@ export function htmlResponse(html: string, status: number, headers: Headers): Re
 /** Headers the framework set as defaults on a response, which `headers` rules may replace. */
 export const defaulted = new WeakMap<Response, Set<string>>()
 
+/** In `defaulted`: an answer with the session's cookie. No rule lets a cache keep it. */
+const PERSONAL: Set<string> = new Set()
+
+/** Nobody but the visitor keeps the answer: a CDN would follow the fields of its own (RFC 9213) before `Cache-Control`. */
+function keptByNobody(headers: Headers): void {
+  headers.set('cache-control', 'private, no-store')
+  for (const name of [...headers.keys()])
+    if (name.endsWith('cdn-cache-control') || name === 'surrogate-control') headers.delete(name)
+}
+
 /** `to` in place of `from`: the headers that were defaults on `from` are on `to` too. */
 function sameDefaults(from: Response, to: Response): Response {
   const own = defaulted.get(from)
@@ -121,6 +131,7 @@ export function withHeaderRules(
   const own = defaulted.get(response)
   const apply = (headers: Headers): void => {
     applyHeaderRules(headers, versioned === undefined ? path : [path, versioned], rules, own)
+    if (own === PERSONAL) keptByNobody(headers)
     if (nonce) nonce.apply(headers, nonce.value)
   }
   try {
@@ -166,18 +177,14 @@ export function finish(
   return response
 }
 
-/** `response` with a `Set-Cookie` added (on a copy when its headers can't change: `Response.redirect`'s). */
+/** `response` with the session's `Set-Cookie`: for this visitor alone, whatever the app says of caches. */
 export function withCookie(response: Response, cookie: string): Response {
-  try {
-    response.headers.set('cache-control', 'private, no-store')
-    response.headers.append('set-cookie', cookie)
-    return response
-  } catch {
-    const copy = new Response(response.body, response)
-    copy.headers.set('cache-control', 'private, no-store')
-    copy.headers.append('set-cookie', cookie)
-    return copy
-  }
+  const out = editHeaders(response, (headers) => {
+    keptByNobody(headers)
+    headers.append('set-cookie', cookie)
+  })
+  defaulted.set(out, PERSONAL)
+  return out
 }
 
 export function plainError(status: number, message: string, headers = new Headers()): Response {

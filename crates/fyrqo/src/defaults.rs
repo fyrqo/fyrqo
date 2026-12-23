@@ -37,6 +37,7 @@ pub const CACHE_REVALIDATE: &str = "public, max-age=0, must-revalidate";
 pub const CACHE_STATE_HEADER: &str = "x-fyrqo-cache";
 pub const CACHE_STORE_DRIVER: &str = "memory";
 pub const CACHE_TTL_MAX: u64 = 2_592_000;
+pub const CACHE_UNSHARED_TIME: u64 = 5_000;
 pub const CACHE_WRITE_INTERVAL: u64 = 1_000;
 pub const CACHE_WRITE_TIMEOUT: u64 = 10_000;
 pub const CAPACITY_INTERVAL: u64 = 1_000;
