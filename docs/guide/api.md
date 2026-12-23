@@ -7604,7 +7604,7 @@ function revalidateRule(revalidate: Revalidate | undefined, defaultStale: number
 
 #### `routed`
 
-`ctx` as hooks get it: past routing, with `ctx.route.id`. Hooks never run for a request no route matched.
+`ctx` as hooks get it: past routing, with `ctx.route.id`.
 
 ```ts
 function routed(ctx: RequestContext): HookRequestContext
@@ -7686,7 +7686,7 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | `EndpointModule` |  |
 | `ErrorModule` |  |
 | `ErrorProps` | Props of a `+error` or `+404` page. |
-| `Fallback` | Error pages for URLs that match no route, chosen by URL prefix (deepest first). |
+| `Fallback` | A folder's error pages, its own or the nearest above it. |
 | `Guard` | `export const guard` in a page, layout or endpoint. |
 | `HeadData` |  |
 | `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together. |
@@ -8022,11 +8022,13 @@ Props of a `+error` or `+404` page.
 
 #### `Fallback`
 
-Error pages for URLs that match no route, chosen by URL prefix (deepest first).
+A folder's error pages, its own or the nearest above it: for the URLs in it that no route matches (deepest first).
 
 | Member | Type | What it is |
 | --- | --- | --- |
+| `id?` | `string` | Its path under `src/routes`, as a route's `id`; `/` for the root. Without it, the one its pattern says. |
 | `pattern` | `string` |  |
+| `layoutIds?` | `string[]` | The files of the layouts around its own error page, outermost first (`RouteDef.layoutIds`). |
 | `error?` | `Boundary` |  |
 | `notFound?` | `Boundary` |  |
 

@@ -11,6 +11,9 @@ const examples = join(import.meta.dir, '../examples')
 const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 
 function paths(example: string, route: string): string[] {
+  // The layouts there let in the team's members, and to the bills its owner.
+  if (route.startsWith('/errors/teams/[team]'))
+    return [`${route.replace('[team]', 'blue').replace('+404.tsx', 'missing')}?as=blue&role=owner`]
   if (route.endsWith('/+404.tsx')) return [route.replace('+404.tsx', 'missing')]
   if (example === 'i18n') return ['', '/es', '/ar', '/fr'].map((prefix) => prefix + route)
   if (route === '/blog/[slug]') return posts.map((post) => `/blog/${post.slug}`)
@@ -49,7 +52,9 @@ test('every example page meets the automated WCAG 2.2 A and AA checks', async ()
         const { handler }: { handler: (request: Request, platform: unknown) => Promise<Response> } =
           await import(serverEntry)
         const files = new Set(new Bun.Glob('**/*').scanSync({ cwd: clientDir }))
-        const platform = { env: { KV: { get: async () => null, put: async () => {} } } }
+        // What the Worker's `onStart` uses.
+        const kv = { get: async () => null, put: async () => {} }
+        const platform = { env: { GREETING: 'Hello', KV: kv } }
         const server = Bun.serve({
           port: 0,
           hostname: '127.0.0.1',

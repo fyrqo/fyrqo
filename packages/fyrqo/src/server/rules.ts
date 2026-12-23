@@ -17,9 +17,12 @@ import {
 import type * as Spec from '#spec'
 import { error } from './responses.ts'
 
-/** The rules of the requests an app answers. */
+/** What has rules of its own: a route, or a folder, whose layouts give a page in it theirs. */
+export type Ruled = Pick<RouteDef, 'id' | 'layouts' | 'ruleLayouts' | 'page' | 'endpoint'> & {
+  layoutIds?: readonly string[] | undefined
+}
 /** For `route`'s page (`'page'`) or one method of its endpoint, at `path`; `route` `null`: the path's alone. */
-export type RulesOf = (route: RouteDef | null, target: string, path: string) => ResolvedRules
+export type RulesOf = (route: Ruled | null, target: string, path: string) => ResolvedRules
 
 /**
  * What answers a request to `route`: its page (its `action` for a POST), or the method of its endpoint (`HEAD` is
@@ -46,8 +49,8 @@ export function rulesOf(options: {
   const base: ResolvedRules = options.cors
     ? { off: [], from: { cors: 'backend.cors' }, cors: options.cors }
     : NO_RULES
-  const merged = new WeakMap<RouteDef, Map<string, ResolvedRules>>()
-  const own = (route: RouteDef, target: string): ResolvedRules => {
+  const merged = new WeakMap<Ruled, Map<string, ResolvedRules>>()
+  const own = (route: Ruled, target: string): ResolvedRules => {
     let byTarget = merged.get(route)
     if (!byTarget) {
       byTarget = new Map()
@@ -113,11 +116,11 @@ export async function limitBody(request: Request, limit: number): Promise<Reques
 }
 
 /** `answer`, or `late()` when it takes more than `ms` (`timeout`); the work goes on, its answer unused. */
-export async function within(
-  answer: Promise<Response>,
+export async function within<T>(
+  answer: Promise<T>,
   ms: number,
-  late: () => Promise<Response>,
-): Promise<Response> {
+  late: () => T | Promise<T>,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const expired = new Promise<'late'>((resolve) => {
     timer = setTimeout(() => resolve('late'), ms)

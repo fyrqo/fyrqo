@@ -3,7 +3,7 @@
  * (every request), a layout (every route below it), a page or endpoint, or given to one method in `route()`.
  */
 
-import { unlessError } from './answers.ts'
+import { beforeAnswer, unlessError } from './answers.ts'
 import type { PluginValues } from './plugins.ts'
 import type {
   After,
@@ -52,16 +52,12 @@ export function sequence(...hooks: Before[]): (ctx: HookRequestContext) => Promi
   return async (ctx) => {
     const added: Partial<Locals> = {}
     for (const hook of hooks) {
-      const out = unlessError(await hook(ctx))
-      if (out instanceof Response) return out
-      if (hasLocals(out)) Object.assign(added, out.locals)
+      const answer = beforeAnswer(await hook(ctx), added)
+      if (answer) return answer
     }
     return { locals: added }
   }
 }
-
-const hasLocals = (v: unknown): v is { locals: Partial<Locals> } =>
-  typeof v === 'object' && v !== null && !(v instanceof Response) && 'locals' in v
 
 /**
  * A request's `locals`: empty (or `seed`) until its `before` hooks run, and typed as they leave it (`RouteLocals`:
@@ -84,7 +80,7 @@ export function withPluginValues(ctx: object): object {
 
 const hasRoute = (ctx: RequestContext): ctx is HookRequestContext => ctx.route.id !== null
 
-/** `ctx` as hooks get it: past routing, with `ctx.route.id`. Hooks never run for a request no route matched. */
+/** `ctx` as hooks get it: past routing, with `ctx.route.id`. */
 export function routed(ctx: RequestContext): HookRequestContext {
   if (hasRoute(ctx)) return ctx
   throw new TypeError('hooks run for a matched route: this context has no `route.id`')
@@ -99,9 +95,8 @@ export async function runBefore(
   ctx: HookRequestContext,
 ): Promise<Response | undefined> {
   for (const hook of hooks) {
-    const out = unlessError(await hook(ctx))
-    if (out instanceof Response) return out
-    if (hasLocals(out)) Object.assign(ctx.locals, out.locals)
+    const answer = beforeAnswer(await hook(ctx), ctx.locals)
+    if (answer) return answer
   }
   return undefined
 }

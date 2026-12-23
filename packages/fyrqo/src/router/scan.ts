@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type RouteLists, routeKept } from '#config/paths'
-import { isGroup, urlPattern } from './match.ts'
+import { byPrecedence, isGroup, urlPattern } from './match.ts'
 
 /** An error or not-found page file, with the layouts that wrap it. */
 export interface BoundaryFile {
@@ -28,10 +28,14 @@ export interface RouteFile {
   loading?: string
 }
 
-/** Boundaries for URLs that match no route, by the deepest folder they fall under. */
+/** A folder with the nearest boundaries at or above it: for the URLs in it that no route matches, and around its routes. */
 export interface FallbackFile {
-  /** URL pattern of the folder, e.g. `/blog` or `/docs/[lang]`. */
+  /** Its path under the routes folder, as a route's `id` (`(shop)/cart`); `/` for the root. */
+  id: string
+  /** Its URL pattern, e.g. `/blog` or `/docs/[lang]`. */
   pattern: string
+  /** The layouts around its nearest boundary, which a page in the boundary's folder has the rules of. */
+  layouts: string[]
   error?: BoundaryFile
   notFound?: BoundaryFile
 }
@@ -216,15 +220,24 @@ export async function scanRoutes(dir: string, options: ScanOptions = {}): Promis
       routes.push(withBoundaries(route, routeDir))
     }
   }
-  // Deepest URL first (groups don't count), so the most specific folder wins.
+  // Deepest URL first (groups don't count), then the one the router would try first: `admin` before `[org]`.
   const depth = (pattern: string): number => pattern.split('/').filter(Boolean).length
+  const nearestFirst = (a: { pattern: string }, b: { pattern: string }): number =>
+    depth(b.pattern) - depth(a.pattern) ||
+    byPrecedence(a.pattern, b.pattern) ||
+    a.pattern.localeCompare(b.pattern)
   const fallbacks = [...dirs]
-    .map((dir) => withBoundaries<FallbackFile>({ pattern: urlPattern(dir) }, dir))
+    .map((dir): FallbackFile => {
+      const both = withBoundaries<Pick<FallbackFile, 'error' | 'notFound'>>({}, dir)
+      const [error, missing] = [both.error?.layouts ?? [], both.notFound?.layouts ?? []]
+      const layouts = missing.length > error.length ? missing : error
+      return { id: dir || '/', pattern: urlPattern(dir), layouts, ...both }
+    })
     .filter((f) => f.error || f.notFound)
-    .sort((a, b) => depth(b.pattern) - depth(a.pattern) || a.pattern.localeCompare(b.pattern))
+    .sort(nearestFirst)
   const loadingFiles = [...loading]
     .map(([dir, file]) => ({ pattern: urlPattern(dir), file }))
-    .sort((a, b) => depth(b.pattern) - depth(a.pattern) || a.pattern.localeCompare(b.pattern))
+    .sort(nearestFirst)
   const kept = options.routes ? routes.filter((r) => routeKept(options.routes, r.pattern)) : routes
   checkPatterns(kept)
   // A route list with no HTML page answers every error as JSON. Never pull an excluded page's

@@ -1,0 +1,67 @@
+/**
+ * Addresses without a route. Only an error page answers there, and what its layouts ask is asked as for a page in its
+ * folder. So the rules such a page would have come first: its rate limits, each counted once, and `bodyLimit`. Its
+ * `timeout` is the time there is to ask. Past one of them, nothing more is asked of the request, and it gets the error
+ * page of a visitor nobody let in. The Rust runtime's is in `crates/fyrqo/src/app/access.rs`.
+ */
+import type { RequestContext } from '#router'
+import type { Access, Enter } from './access.ts'
+import type { App, HookContext } from './app-types.ts'
+import type { BuiltinCode } from './builtins.ts'
+import { fromThrown, type PageContext } from './pages.ts'
+import type { HttpError } from './responses.ts'
+import { applyLimits, limitsOf, unrouted } from './route-handler.ts'
+import { jsonInput, limitBody, type RulesOf } from './rules.ts'
+
+/**
+ * Whether plugins may refuse a request: they run for routes only, so one to another address was not let in. A Rust half
+ * may have hooks that the TypeScript half does not show, and the Rust runtime cannot tell either.
+ */
+const pluginsAsk = ({ plugins }: App): boolean =>
+  plugins?.plugins.some((p) => p.derive ?? p.before ?? p.rust) === true
+
+/** What the rules of a page say before anything is asked for it. */
+function rulesFirst(
+  app: App,
+  code: BuiltinCode,
+  rulesFor: RulesOf,
+  ctx: RequestContext,
+  headers: Headers,
+  path: string,
+): Enter {
+  const counted = new Set<string>()
+  return async (folder, at) => {
+    const own = rulesFor(folder, 'page', path)
+    const limits = limitsOf(app, code, own, path).filter(([name]) => !counted.has(name))
+    for (const [name] of limits) counted.add(name)
+    if (limits.length > 0 && (await applyLimits(code, limits, ctx, folder.id, headers)))
+      return false
+    if (own.bodyLimit !== undefined) {
+      const limited = await limitBody(ctx.request, own.bodyLimit)
+      if (limited instanceof Response) return false
+      ctx.request = limited
+    }
+    jsonInput(ctx.request)
+    at.request = ctx.request
+    return own.timeout === undefined ? {} : { timeout: own.timeout }
+  }
+}
+
+/** Answers a request to an address without a route: `e` says why there is none. */
+export function answerElsewhere(
+  pages: PageContext,
+  code: BuiltinCode,
+  rulesFor: RulesOf,
+): (e: HttpError, base: HookContext, headers: Headers, path: string) => Promise<Response> {
+  const { app } = pages
+  const letIn = !pluginsAsk(app)
+  return async (e, base, headers, path) => {
+    const ctx = unrouted(base)
+    const enter = rulesFirst(app, code, rulesFor, ctx, headers, path)
+    const access: Access = { guards: [], before: [], asked: 0, passed: 0, enter }
+    const answer = await fromThrown(pages, e, ctx, headers, null, letIn ? access : undefined)
+    // Its body may have been read, up to the limit: this is the request to read it from.
+    base.request = ctx.request
+    return answer
+  }
+}

@@ -70,8 +70,9 @@ wrote it, and one route can have several. `/admin/users` is also `/es/admin/user
 [version header](/docs/openapi#versions). A check of one spelling lets the others pass. A guard belongs to the route,
 so it holds for all of them.
 
-An error page in the same folder (`+error`, `+404`) is drawn inside this layout, also for a visitor the guard refused.
-So load private data in the pages, not in the layout's `loader`.
+The guard covers the error pages of this folder (`+error`, `+404`) too. A visitor it refuses never gets this layout,
+and its `loader` does not run for them. A 403 shows the
+[error page above the folder](/docs/error-handling#what-a-refused-visitor-sees).
 
 When other code needs to know the route, read `ctx.route.id` in a [`before` hook](#before-and-after-hooks). It is
 `'/admin/users'` whatever the address was. In `handle`, `localeRoute(ctx.url.href).id` from `fyrqo/i18n` gives the path
@@ -166,7 +167,8 @@ An `after` gets `{ ctx, response }`: change the response's headers, or return an
 Every hook, loader, action and endpoint has **`ctx.route.id`**: the id of the route the request matched, the one
 `href()` and `PageProps<'/x'>` take (`'/blog/[slug]'`, not the URL). Both runtimes set the same one. It is `null` only
 where no route matched (a 404 page, and its layouts' loaders), and on a channel connection it is the channel's path
-(`'/_fyrqo/ch/chat'`).
+(`'/_fyrqo/ch/chat'`). A guard or `before` hook that runs for an
+[error page](/docs/error-handling#what-a-refused-visitor-sees) gets the folder of that page (`'/blog'`).
 
 ### Typed `locals`
 

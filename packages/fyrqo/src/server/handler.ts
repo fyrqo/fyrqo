@@ -17,7 +17,6 @@ import {
   type Cookies,
   contextStores,
   createMatcher,
-  createPrefixMatcher,
   type HookRequestContext,
   hostPlatform,
   type Locale,
@@ -25,15 +24,16 @@ import {
   type RequestContext,
   requestLocals,
   runAfter,
-  runBefore,
   withPluginValues,
 } from '#router'
 import { unlessError } from '#router/answers'
 import { bindCodecs, bindErrors, bodies, buffered } from '#router/codecs'
+import { folderParams } from '#router/match'
 import { verifyHookLists } from '#router/rules'
 import type * as Spec from '#spec'
 import { installStoreSync } from '#store/sync'
-import { builtinCode, rateLimiter } from './app-options.ts'
+import { type Access, admitted, runHooks } from './access.ts'
+import { builtinCode } from './app-options.ts'
 import type { App, Handler, HookContext } from './app-types.ts'
 import { waitUntil } from './cache.ts'
 import { cdnCode, withCdnTags } from './cdn.ts'
@@ -42,6 +42,7 @@ import { type Operation, operationOf, unauthorized, versionPath } from './contra
 import { cookieNamed, createCookies } from './cookies.ts'
 import { corsCode } from './cors.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
+import { answerElsewhere } from './elsewhere.ts'
 import { etagCode } from './etag.ts'
 import type { I18nRuntime } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
@@ -79,6 +80,7 @@ import {
 } from './responses.ts'
 import { routeCache } from './route-cache.ts'
 import {
+  accessTo,
   applyLimits,
   channelResponse,
   checkedAnswer,
@@ -86,7 +88,7 @@ import {
   guard,
   hooksOf,
   layoutAfter,
-  layoutBefore,
+  limitsOf,
   reportChanges,
   routeInfo,
   routeOfRequest,
@@ -228,7 +230,8 @@ export function createAppHandler(app: App): Handler {
 
   const fallbacks = (app.fallbacks ?? []).map((f) => ({
     ...f,
-    test: createPrefixMatcher(f.pattern),
+    id: (f.id ?? f.pattern).replace(/^\/(?=.)/, ''),
+    params: folderParams(f.pattern),
   }))
   const resolvedPaths = new WeakMap<Request, string>()
   const pages = {
@@ -244,6 +247,7 @@ export function createAppHandler(app: App): Handler {
     prefs,
     fallbacks,
   }
+  const elsewhere = answerElsewhere(pages, code, rulesFor)
   const { cached, cachedRoute, cdnTag } = routeCache(
     pages,
     code,
@@ -448,27 +452,24 @@ export function createAppHandler(app: App): Handler {
       headers.set('cache-control', CACHE_BUILTIN)
       return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
     }
+    const routePath = loc?.path ?? url.pathname
     let found: ReturnType<typeof match>
     let byVersion = false
     try {
       // `api.version`: the endpoint of the version the request's header (or the default) names, when there is one.
       const picked = versionPick(request, url.pathname, base.platform)
       byVersion = picked !== null
-      found = picked ?? match(loc ? loc.path : url.pathname)
+      found = picked ?? match(routePath)
     } catch (e) {
       // `/blog/%E0`: a malformed escape in a param is the client's error (400), as in Rust.
       if (!(e instanceof URIError)) throw e
-      return fromThrown(pages, error(400, 'Malformed URL'), unrouted(base), headers, null)
+      return elsewhere(error(400, 'Malformed URL'), base, headers, routePath)
     }
     // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
     const unknownLocale =
       loc?.notFound && found?.route.pattern.split('/')[1] !== url.pathname.split('/')[1]
-    if (
-      !found ||
-      (!byVersion && (unknownLocale || !isServed(loc ? loc.path : url.pathname, base.platform)))
-    ) {
-      return fromThrown(pages, notFound(), unrouted(base), headers, null)
-    }
+    if (!found || (!byVersion && (unknownLocale || !isServed(routePath, base.platform))))
+      return elsewhere(notFound(), base, headers, routePath)
     // The request's context itself, not a copy: a spread would read every getter on it, and the request id is one
     // so that a request nobody logs or reports draws none.
     const ctx: HookRequestContext = withPluginValues(
@@ -483,12 +484,14 @@ export function createAppHandler(app: App): Handler {
     const record = observed(request)
     if (record) record.route = route.pattern
     let leafAfter: readonly After[] | undefined
+    // How far the request comes through the route's checks: an error page shows no more than they allow.
+    let access: Access | undefined
+    let came = (): Access | undefined => access
     const read = request.method === 'GET' || request.method === 'HEAD'
     const wantsPage =
       route.page !== undefined &&
       ((read && wantsHtml(request)) ||
         (request.method === 'POST' && !!route.page.action && !route.endpoint?.POST))
-    const routePath = loc?.path ?? url.pathname
     if (wantsPage && loc?.vary) localePages?.set(request, loc)
     // The route's rules (RFC 0019 §7): the config's path rules, its layouts', its own, its method's. An endpoint
     // picked by its version header has its version's route, so its rules.
@@ -523,7 +526,7 @@ export function createAppHandler(app: App): Handler {
           i18n?.o.pages &&
           (loc.path !== url.pathname || !i18n.o.routing.startsWith('prefix'))
         )
-          return answer(await fromThrown(pages, notFound(), unrouted(base), headers, null))
+          return answer(await elsewhere(notFound(), base, headers, routePath))
         if (wantsPage && loc?.redirect) {
           const to = new Response(null, {
             status: loc.status ?? 302,
@@ -540,11 +543,9 @@ export function createAppHandler(app: App): Handler {
         const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
         // Refusals skip guards and before hooks. The matched route's after hooks still see the answer.
         leafAfter = leaf?.after
-        const limiter = app.options?.rateLimit || own.rateLimit ? rateLimiter(code) : undefined
-        const limits = limiter?.matching(app.options?.rateLimit, routePath)
-        if (limits && own.rateLimit) limits.push([own.rateLimit.name, own.rateLimit.rule])
-        if (limiter && limits && limits.length > 0) {
-          const refused = await applyLimits(limiter, limits, ctx, route.id, headers)
+        const limits = limitsOf(app, code, own, routePath)
+        if (limits.length > 0) {
+          const refused = await applyLimits(code, limits, ctx, route.id, headers)
           if (refused) return answer(refused)
         }
         // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:
@@ -572,19 +573,14 @@ export function createAppHandler(app: App): Handler {
         const entering = app.plugins?.enter(ctx, own)
         const entered = entering && (await entering)
         if (entered) return answer(withHeaders(entered, headers))
-        const guarding = guard(route, ctx, leaf)
+        const asks = accessTo(app, route, leaf)
+        access = asks
+        const guarding = guard(route, ctx, asks)
         const guarded = guarding && (await guarding)
         if (guarded) return answer(withHeaders(guarded, headers))
-        const before = hooksOf(
-          app.hooks?.before,
-          route.ruleLayouts ?? route.layouts,
-          layoutBefore,
-          leaf?.before,
-        )
+        const { before } = asks
         const early =
-          before.length > 0
-            ? await timed(request, 'hooks', () => runBefore(before, ctx))
-            : undefined
+          before.length > 0 ? await timed(request, 'hooks', () => runHooks(asks, ctx)) : undefined
         if (early) return answer(withHeaders(early, headers))
         // Somebody may be refused here: what lets this request in is not asked by a cache in front of the app.
         const gated = guarding !== undefined || before.length > 0
@@ -613,17 +609,20 @@ export function createAppHandler(app: App): Handler {
           )
         return new Response('Method Not Allowed', { status: 405 })
       } catch (e) {
-        return fromThrown(pages, e, ctx, headers, route)
+        return fromThrown(pages, e, ctx, headers, route, access)
       }
     }
     // `timeout`: past it, the 504 error page; the route's work goes on, its answer unused. Either is the
-    // endpoint's answer: its operation's `Deprecation`, `Sunset` and `Vary` on the version header.
+    // endpoint's answer: its operation's `Deprecation`, `Sunset` and `Vary` on the version header. The time is up, so
+    // nothing more is asked for the error page: a request still at its checks was not let in.
     const response = endpointAnswer(
       own.timeout === undefined
         ? await routed()
-        : await within(routed(), own.timeout, () =>
-            fromThrown(pages, error(504, 'Gateway Timeout'), ctx, headers, route),
-          ),
+        : await within(routed(), own.timeout, () => {
+            const letIn = access && admitted(access) ? access : undefined
+            came = () => letIn
+            return fromThrown(pages, error(504, 'Gateway Timeout'), ctx, headers, route, letIn)
+          }),
       operation,
       apiOptions?.version?.header,
     )
@@ -638,11 +637,11 @@ export function createAppHandler(app: App): Handler {
       try {
         out = await timed(request, 'hooks', () => runAfter(after, ctx, response))
       } catch (e) {
-        out = await fromThrown(pages, e, ctx, headers, route)
+        out = await fromThrown(pages, e, ctx, headers, route, came())
       }
     // The plugins' `after` hooks (RFC 0031), outside the app's: those that entered, last first.
     return app.plugins
-      ? app.plugins.leave(ctx, out, (e) => fromThrown(pages, e, ctx, headers, route))
+      ? app.plugins.leave(ctx, out, (e) => fromThrown(pages, e, ctx, headers, route, came()))
       : out
   }
 

@@ -198,7 +198,13 @@ export const badStatus: RouteDocs = { status: 'sunset' }
 expectTypeOf<ErrorModule['default']>().toEqualTypeOf<(props: ErrorProps) => main.JSX.Element>()
 expectTypeOf<LoadingModule>().toEqualTypeOf<{ default: () => main.JSX.Element }>()
 expectTypeOf<Boundary>().toEqualTypeOf<{ page: ErrorModule; layouts: LayoutModule[] }>()
-expectTypeOf<Fallback>().toEqualTypeOf<{ pattern: string; error?: Boundary; notFound?: Boundary }>()
+expectTypeOf<Fallback>().toEqualTypeOf<{
+  id?: string
+  pattern: string
+  layoutIds?: string[]
+  error?: Boundary
+  notFound?: Boundary
+}>()
 // @ts-expect-error a page module renders something
 export const noDefault: PageModule = {}
 

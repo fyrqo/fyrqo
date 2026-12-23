@@ -8,6 +8,7 @@ import {
   createMatcher,
   createPrefixMatcher,
 } from '../../src/router/index.ts'
+import { folderParams } from '../../src/router/match.ts'
 import { importPath, scanRoutes } from '../../src/router/scan.ts'
 
 const def = (pattern: string): RouteDef => ({ id: pattern, pattern, layouts: [] })
@@ -174,6 +175,16 @@ describe('scanning', () => {
     expect(createPrefixMatcher('/blog/[slug]')('/blog/x/y')).toBe(true)
     expect(createPrefixMatcher('/blog')('/blogger')).toBe(false)
     expect(createPrefixMatcher('/')('/anything')).toBe(true)
+    expect(folderParams('/blog/[slug]').at('/blog/a%20b/y')).toEqual({ slug: 'a b' })
+    expect(folderParams('/[[lang]]/docs/[...path]').at('/docs')).toEqual({ path: '' })
+    expect(folderParams('/').at('/anything')).toEqual({})
+    // Not inside the folder, and a param that cannot be decoded.
+    expect(folderParams('/blog').at('/blogger')).toBeNull()
+    expect(folderParams('/blog/[slug]').at('/blog/%E0')).toBeNull()
+    // Those of a route in it.
+    const params = { team: 'a', user: 'b' }
+    expect(folderParams('/[team]').of(params)).toEqual({ team: 'a' })
+    expect(folderParams('/[[lang]]/[team]').of(params)).toEqual({ team: 'a' })
     // +loading: nearest one per page, plus the list for the client router.
     expect(slug?.loading).toEndWith('/blog/+loading.tsx')
     expect(byId['(marketing)/about']?.loading).toBeUndefined()

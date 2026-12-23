@@ -37,7 +37,7 @@ export default function ErrorPage({ status, message, stack, requestId }: ErrorPr
 | --- | --- |
 | `status` | HTTP status, e.g. `404`, `403`, `500` |
 | `message` | Safe to show. The text you passed to `error()`, or a generic message for crashes |
-| `params`, `url` | The request's params and URL |
+| `params`, `url` | The request's params and URL. At an address that does not exist, the params are those of the page's folder |
 | `stack` | Stack of an unexpected error. **Dev server only** |
 | `requestId` | The request's id (`ctx.requestId`): a visitor can quote it, and support finds the request in the logs |
 
@@ -109,11 +109,11 @@ export async function loader({ params }: RequestContext) {
 }
 ```
 
-For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls under: `/docs/missing/page` gets `src/routes/docs/+404.tsx` if there is one, with the docs layout around it. Without a `+404`, the nearest `+error` renders with status 404.
+For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls under: `/docs/missing/page` gets `src/routes/docs/+404.tsx` if there is one, with the docs layout around it. Without a `+404`, the nearest `+error` renders with status 404. If the folder is not for everybody, its guards and hooks [run first](#what-a-refused-visitor-sees).
 
 ## How a page is chosen
 
-1. The **nearest** `+error.tsx` (or `+404.tsx` for 404s) at or above the route's folder.
+1. The **nearest** `+error.tsx` (or `+404.tsx` for 404s) at or above the route's folder whose layouts [let the visitor in](#what-a-refused-visitor-sees).
 2. It renders inside the layouts **above and beside it**, so your header and navigation stay.
 3. If a layout itself fails, the error page renders on its own. If the error page fails too, a minimal HTML page is sent. You always get a response.
 
@@ -129,6 +129,26 @@ For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls unde
 Unexpected errors are logged on the server with the route id. Headers you set before the error (cookies, for example) are kept on the error response, and error pages are sent with `cache-control: no-store`.
 
 Requests that don't accept HTML (`fetch` calls, API clients) get JSON instead: `{ "status": 404, "message": "Not found" }`.
+
+### What a refused visitor sees
+
+A layout with a `loader`, a `guard` or `before` hooks may show what is not for everybody. It is drawn around an error page, and its `loader` runs, only for a request that it and the layouts around it let in. Layouts with none of the three are drawn for everybody.
+
+- **A guard or hook of a folder refuses,** with a 403 for example. The visitor gets the error page of a folder further out that lets them in, with the same status. A redirect is sent as it is.
+- **An error after that.** Who was let in gets the folder's own error page, inside all its layouts.
+- **An address that does not exist,** such as `/admin/nothing`. Who `admin` lets in gets the 404 page of `admin`. Everybody else gets the one above it, as at any address that does not exist. What a guard or hook answers, a redirect to `/login` for example, is not sent there. The headers and cookies it sets are.
+- **Refused before any folder is asked:** by `handle`, a [plugin](/docs/plugins) or a `before` hook in `src/hooks.ts`. No layout with a `loader`, a `guard` or hooks is drawn.
+- **No layout lets the visitor in.** Then the error page at the root renders on its own, without layouts.
+
+**Each folder is asked for itself.** Its guards and `before` hooks run as they would for a page in that folder, those of `src/hooks.ts` too: `ctx.route.id` is the folder (`'/admin'`), and `ctx.params` has its params. So a request can run a guard more than once, each time for another folder. A guard or hook that refused the page itself is not asked again. What the hooks of a folder put on `ctx.locals` is gone if that folder does not let the visitor in.
+
+**At an address that does not exist, the folder's [rules](/docs/routing#route-rules) come first,** as they do for a page: `rateLimit`, `bodyLimit` and `timeout`. So nobody can guess a password in a guard more often there than on a page. Past one of them no guard or hook runs. The answer stays a 404, without layouts that have a `loader`, a `guard` or hooks.
+
+An error page further out is drawn with the `params` of its own folder: at the root, the `loader`s of its layouts get none. Who was let in gets the nearest error page, with all the `params` of the page they asked for.
+
+Plugins run for routes only. So in an app that has plugins with a `derive`, a `before` or a Rust half, no layout with a `loader`, a `guard` or hooks is drawn at an address that does not exist. The [built-in plugins](/docs/plugins#built-in-plugins) have none of these.
+
+**Private data in a layout needs a `guard`,** in the same file or in a layout above it. The `guard` of a page does not protect what the layouts around it load: they are drawn around its error page. And a layout that loads its data in a component, not in a `loader`, is drawn for everybody until it has a `guard`.
 
 ## ErrorBoundary
 

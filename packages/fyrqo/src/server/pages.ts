@@ -2,19 +2,22 @@
 import { CACHE_PAGE, LANG, PRERENDER_HEADER, RENDER_TIMEOUT } from '#config/defaults'
 import { I18N_KEY, PREFS_KEY, STATE_KEY, URL_KEY } from '#config/keys'
 import { currentScope, isThenable, type JSX, Suspense } from '#core'
-import type {
-  Boundary,
-  createPrefixMatcher,
-  ErrorProps,
-  Fallback,
-  HeadData,
-  LayoutModule,
-  LoadingModule,
-  PageModule,
-  RequestContext,
-  RouteDef,
+import {
+  type Boundary,
+  type ErrorProps,
+  type Fallback,
+  type HeadData,
+  type HookRequestContext,
+  type LayoutModule,
+  type LoadingModule,
+  type PageModule,
+  type RequestContext,
+  type RouteDef,
+  routed,
 } from '#router'
 import { dataOf } from '#router/answers'
+import type { FolderParams } from '#router/match'
+import { type Access, admission, admitted } from './access.ts'
 import type { App, AppOptions } from './app-types.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
 import {
@@ -57,7 +60,7 @@ export interface PageContext {
   trusted: string[]
   i18n: { o: NonNullable<AppOptions['i18n']>; rt: I18nRuntime } | null
   prefs: AppOptions['preferences'] | null
-  fallbacks: (Fallback & { test: ReturnType<typeof createPrefixMatcher> })[]
+  fallbacks: (Fallback & { id: string; params: FolderParams })[]
 }
 
 function pageScope(
@@ -353,31 +356,95 @@ export async function renderPage(
   return response
 }
 
-/** The error page for a status: the route's nearest one, or the deepest folder's for unmatched URLs. */
-function boundaryFor(
-  pages: PageContext,
-  status: number,
-  route: RouteDef | null,
-  pathname: string,
-): Boundary | null {
-  const { app, fallbacks } = pages
-  const pick = (b: { error?: Boundary; notFound?: Boundary }): Boundary | undefined =>
-    status === 404 ? (b.notFound ?? b.error) : b.error
-  if (route) {
-    const b = pick(route)
-    if (b) return b
-  } else {
-    for (const f of fallbacks) {
-      if (!f.test(pathname)) continue
-      const b = pick(f)
-      if (b) return b
-    }
-  }
-  if (status === 404 && app.notFound) return { page: app.notFound as never, layouts: [] }
-  return null
+/** `ctx.route` for what is asked around an error page: the pattern of its folder. */
+function folderInfo(pattern: string): HookRequestContext['route']
+function folderInfo(pattern: string): { id: string } {
+  return { id: pattern }
 }
 
-/** Renders the nearest error page inside its layouts; falls back to no layouts, then to plain HTML. */
+type Folder = PageContext['fallbacks'][number]
+type Pick = (b: { error?: Boundary; notFound?: Boundary }) => Boundary | undefined
+
+/** `ctx` as a page in a folder gets it: with the folder's params, out of the route's or (`path`) of the address. */
+const inFolder = (f: Folder, ctx: RequestContext, path: string | null): HookRequestContext => ({
+  ...ctx,
+  params: (path === null ? f.params.of(ctx.params) : f.params.at(path)) ?? {},
+  route: folderInfo(f.pattern),
+})
+
+/** The folders a route is in, its own first. By their files: a group's URL is that of the folder around it. */
+function foldersOf(route: RouteDef, all: readonly Folder[]): Folder[] {
+  const path = `${route.id.replace(/^\//, '')}/`
+  return all
+    .filter((f) => f.id === '/' || path.startsWith(`${f.id}/`))
+    .sort((a, b) => b.id.length - a.id.length)
+}
+
+/**
+ * The error pages to draw for a request, nearest first and each once, with the folder it is in: the outermost that has
+ * it. `own`: the route's, which an app without folders has alone.
+ */
+function pagesOf(
+  own: Boundary | undefined,
+  folders: readonly Folder[],
+  pick: Pick,
+): { boundary: Boundary; home?: Folder }[] {
+  const found = new Map<Boundary['page'], { boundary: Boundary; home?: Folder }>()
+  if (own) found.set(own.page, { boundary: own })
+  for (const home of folders) {
+    const boundary = pick(home)
+    const known = boundary && found.get(boundary.page)?.home
+    if (boundary && (!known || home.id.length < known.id.length))
+      found.set(boundary.page, { boundary, home })
+  }
+  return [...found.values()]
+}
+
+/**
+ * The error page for a status, the layouts it is drawn in, and the context (`at`) these get. For a request that was
+ * let in, the route's nearest one. Else the nearest whose layouts would let it in to a page in that folder, with what
+ * such a page would get: one of the route's own folders, or at an address without a route of those it falls under.
+ */
+async function boundaryFor(
+  pages: PageContext,
+  status: number,
+  ctx: RequestContext,
+  route: RouteDef | null,
+  access: Access | undefined,
+): Promise<(Boundary & { at: RequestContext }) | null> {
+  const { app, fallbacks, report } = pages
+  const pick: Pick = (b) => (status === 404 ? (b.notFound ?? b.error) : b.error)
+  const mayShow = admission(app, access, ctx.route.id, (e) =>
+    report(e, ctx, 'error-page', status, 'a check around the error page failed'),
+  )
+  // A route without an error page has none around it either.
+  const own = route ? pick(route) : undefined
+  if (
+    route &&
+    own &&
+    access &&
+    admitted(access) &&
+    (await mayShow({ id: route.id, layouts: own.layouts }, routed(ctx)))
+  )
+    return { ...own, at: ctx }
+  const path = pages.resolvedPaths?.get(ctx.request) ?? ctx.url.pathname
+  const around = !route
+    ? fallbacks.filter((f) => f.params.at(path))
+    : own
+      ? foldersOf(route, fallbacks)
+      : []
+  for (const { boundary, home } of pagesOf(own, around, pick)) {
+    const folder = { id: home?.id ?? '', layouts: boundary.layouts, layoutIds: home?.layoutIds }
+    const at = home ? inFolder(home, ctx, route ? null : path) : routed(ctx)
+    if (await mayShow(folder, at)) return { ...boundary, at: { ...ctx, params: at.params } }
+  }
+  // None of them lets the request in: the page at the root, on its own.
+  const root = around.find((f) => f.id === '/')
+  const page = root ? pick(root)?.page : status === 404 ? app.notFound : undefined
+  return page ? { page: page as never, layouts: [], at: ctx } : null
+}
+
+/** Renders the error page inside its layouts; falls back to no layouts, then to plain HTML. */
 async function renderError(
   pages: PageContext,
   status: number,
@@ -385,21 +452,19 @@ async function renderError(
   ctx: RequestContext,
   headers: Headers,
   route: RouteDef | null,
+  access: Access | undefined,
   stack?: string,
 ): Promise<Response> {
   const { report } = pages
+  const boundary = await boundaryFor(pages, status, ctx, route, access)
+  // After the hooks around the page, which may set headers.
   headers.set('cache-control', 'no-store')
-  const boundary = boundaryFor(
-    pages,
-    status,
-    route,
-    pages.resolvedPaths?.get(ctx.request) ?? ctx.url.pathname,
-  )
   if (!boundary) return plainError(status, message, headers)
+  const { at } = boundary
   const props: ErrorProps = {
     status,
     message,
-    params: ctx.params,
+    params: route ? ctx.params : at.params,
     url: ctx.url,
     requestId: ctx.requestId,
   }
@@ -412,7 +477,7 @@ async function renderError(
         pages,
         boundary.page,
         layouts,
-        ctx,
+        at,
         headers,
         status,
         () => props,
@@ -427,13 +492,17 @@ async function renderError(
   return plainError(status, message, headers)
 }
 
-/** Turns anything thrown while handling a request into a response. */
+/**
+ * Turns anything thrown while handling a request into a response. `access`: how far the request came through its
+ * checks; `undefined` when it was refused before them.
+ */
 export async function fromThrown(
   pages: PageContext,
   thrown: unknown,
   ctx: RequestContext,
   headers: Headers,
   route: RouteDef | null,
+  access?: Access,
 ): Promise<Response> {
   const { dev, report, pagesServed } = pages
   if (thrown instanceof Response) return withHeaders(thrown, headers)
@@ -449,5 +518,5 @@ export async function fromThrown(
   if (!wantsHtml(ctx.request) || (!route?.page && !pagesServed(ctx.platform)))
     return withHeaders(json({ status, message }, { status }), headers)
   const stack = !known && dev && e instanceof Error ? e.stack : undefined
-  return renderError(pages, status, message, ctx, headers, route, stack)
+  return renderError(pages, status, message, ctx, headers, route, access, stack)
 }

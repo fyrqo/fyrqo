@@ -2,8 +2,8 @@
 //! limit and timeout, and what they put on the answer (the route's headers, CORS, the CDN's tags).
 
 use super::{Inner, Route, wants_page};
-use crate::spec::{HeaderRule, NamedRateLimit, RouteRules, RuleRevalidate, Toggle};
-use crate::{Ctx, Platform, Response, Result};
+use crate::spec::{HeaderRule, NamedRateLimit, RateLimitKey, RateLimitRule, RouteRules, RuleRevalidate, Toggle};
+use crate::{Ctx, Platform, Response, Result, Value};
 use http::{HeaderMap, HeaderValue, Method};
 use std::sync::Arc;
 
@@ -64,8 +64,42 @@ impl Inner {
 
     /// The rules at `path` for `route`'s page or `method` (none: the path's alone).
     pub(super) fn rules_at(&self, route: Option<&Route>, page: bool, method: &str, path: &str) -> RouteRules {
-        let own = route.and_then(|r| own_rules(r, page, method));
-        crate::rules::effective(&self.base_rules(), self.options.rules.as_deref().unwrap_or(&[]), path, own.as_ref())
+        self.rules_in(route.and_then(|r| own_rules(r, page, method)).as_ref(), path)
+    }
+
+    /// The rules at `path` of a route or a folder with these of its own.
+    pub(super) fn rules_in(&self, own: Option<&RouteRules>, path: &str) -> RouteRules {
+        crate::rules::effective(&self.base_rules(), self.options.rules.as_deref().unwrap_or(&[]), path, own)
+    }
+
+    /// The rate limits a request counts against: the app's for its path, then the one of its own rules.
+    pub(super) fn limits_of(&self, ctx: &Ctx, rules: &RouteRules) -> Vec<(String, RateLimitRule)> {
+        let mut limits = crate::builtins::matching_rules(self.options.rate_limit.as_ref(), ctx.route_path());
+        limits.extend(rules.rate_limit.iter().map(|r| (r.name.clone(), r.rule.clone())));
+        limits
+    }
+
+    /// Counts a request against these limits: the 429 of one past any of them, else their headers go on its answer.
+    pub(super) async fn rate_limited(
+        &self,
+        limits: &[(String, RateLimitRule)],
+        route: &str,
+        ctx: &Ctx,
+    ) -> Result<Option<Response>> {
+        let Some(kv) = ctx.kv.as_ref().filter(|_| !limits.is_empty()) else { return Ok(None) };
+        let who = |key: &RateLimitKey| match key {
+            RateLimitKey::Session => ctx.known_session_id().or_else(|| ctx.platform.client_address()),
+            _ => ctx.platform.client_address(),
+        };
+        let limited = crate::builtins::check(limits, kv.as_ref(), who, ctx.platform.now_ms()).await?;
+        if limited.retry_after.is_some() {
+            ctx.audit("rate.limited", Value::object([("route", Value::str(route))]));
+            return Ok(Some(crate::builtins::too_many_requests(&limited)));
+        }
+        if let Ok(mut h) = ctx.out_headers.lock() {
+            crate::builtins::append(&mut h, &limited);
+        }
+        Ok(None)
     }
 
     /// The rules of this routed request, kept on it (its copies share them) for its body and its answer.
@@ -124,7 +158,10 @@ impl Inner {
         let Some(ms) = rules.timeout else { return run.await };
         match super::race(run, ctx.platform.sleep(ms)).await {
             Some(answer) => answer,
-            None => Ok(self.from_thrown(crate::error(504, "Gateway Timeout"), ctx, Some(route)).await),
+            None => {
+                ctx.access.end();
+                Ok(self.from_thrown(crate::error(504, "Gateway Timeout"), ctx, Some(route)).await)
+            }
         }
     }
 }

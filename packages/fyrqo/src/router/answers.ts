@@ -26,6 +26,16 @@ export function unlessError(value: unknown): unknown {
   return value
 }
 
+/** What a `before` hook returned: the `Response` to answer with, or `undefined` to go on, its `{ locals }` added. */
+export function beforeAnswer(returned: unknown, locals: object): Response | undefined {
+  const out = unlessError(returned)
+  if (out instanceof Response) return out
+  if (hasLocals(out)) Object.assign(locals, out.locals)
+  return undefined
+}
+const hasLocals = (v: unknown): v is { locals: object } =>
+  typeof v === 'object' && v !== null && 'locals' in v
+
 /** Data the app returned (a loader's, an action's). An answer in its place is thrown. */
 export function dataOf<T>(value: T): Exclude<T, Response | HttpError>
 export function dataOf(value: unknown): unknown {

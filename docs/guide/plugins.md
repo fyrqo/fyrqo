@@ -65,7 +65,7 @@ tenant.derive → tenant.before → audit.derive → audit.before
 → audit.after → tenant.after
 ```
 
-Plugins wrap `src/hooks.ts`, the layouts, the routes and the methods. They run for routed requests, which includes their own routes. `handle` in `src/hooks.ts` runs before routing, so it is outside every plugin, and its `ctx` has no plugin values. Channel connections and the error page of a URL that no route matches run no plugin, so their `ctx` has no plugin values either.
+Plugins wrap `src/hooks.ts`, the layouts, the routes and the methods. They run for routed requests, which includes their own routes. `handle` in `src/hooks.ts` runs before routing, so it is outside every plugin, and its `ctx` has no plugin values. Channel connections and the error page of a URL that no route matches run no plugin, so their `ctx` has no plugin values either. If one of your plugins has a `derive`, a `before` or a Rust half, that page is drawn [without the layouts that load data](/docs/error-handling#what-a-refused-visitor-sees).
 
 ### What answers before the plugins
 

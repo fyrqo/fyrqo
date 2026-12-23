@@ -13,6 +13,10 @@ export const urlPattern = (dir: string): string =>
     .map(staticPath)
     .join('/')}`
 
+/** The names of a pattern's optional segments. */
+const optionalKeys = (pattern: string): Set<string> =>
+  new Set([...pattern.matchAll(/\[\[(\w+)\]\]/g)].map((m) => m[1] as string))
+
 interface Compiled {
   route: RouteDef
   regex: RegExp
@@ -72,9 +76,24 @@ function compare(a: number[], b: number[]): number {
   return b.length - a.length
 }
 
+/** Sorts two patterns as the router tries them: a static segment before a param, a param before a rest param. */
+export const byPrecedence = (a: string, b: string): number =>
+  compare(compilePattern(a).score, compilePattern(b).score)
+
 export interface Match {
   route: RouteDef
   params: Params
+}
+
+/** The decoded params of a match. */
+function paramsOf(c: Pick<Compiled, 'keys' | 'optional'>, m: RegExpExecArray): Params {
+  const params: Params = {}
+  c.keys.forEach((key, i) => {
+    const value = m[i + 1]
+    // A missing optional segment is left out; a missing rest param is ''.
+    if (value !== undefined || !c.optional.has(key)) params[key] = decodeURIComponent(value ?? '')
+  })
+  return params
 }
 
 /**
@@ -86,18 +105,13 @@ export function createMatcher(routes: readonly RouteDef[]): (pathname: string) =
     .map((route) => ({
       route,
       ...compilePattern(route.pattern),
-      optional: new Set([...route.pattern.matchAll(/\[\[(\w+)\]\]/g)].map((m) => m[1] as string)),
+      optional: optionalKeys(route.pattern),
     }))
     .sort((a, b) => compare(a.score, b.score))
-  const result = (c: Compiled, m: RegExpExecArray): Match => {
-    const params: Params = {}
-    c.keys.forEach((key, i) => {
-      const value = m[i + 1]
-      // A missing optional segment is left out; a missing rest param is ''.
-      if (value !== undefined || !c.optional.has(key)) params[key] = decodeURIComponent(value ?? '')
-    })
-    return { route: c.route, params }
-  }
+  const result = (c: Compiled, m: RegExpExecArray): Match => ({
+    route: c.route,
+    params: paramsOf(c, m),
+  })
   return (pathname) => {
     for (const [at, c] of compiled.entries()) {
       const m = c.regex.exec(pathname)
@@ -138,12 +152,42 @@ export function buildPath(pattern: string, params: Params): string {
   return path.slice(0, end) || '/'
 }
 
+/** The regex of what is inside a folder: a pattern's ends in an optional slash (`\/?$`), this at a segment boundary. */
+const insideFolder = (regex: RegExp): RegExp =>
+  new RegExp(regex.source.replace(/\\\/\?\$$/, '(?:/|$)'))
+
 /** Builds a test for "this pathname is inside the folder with this pattern". */
 export function createPrefixMatcher(pattern: string): (pathname: string) => boolean {
-  const { regex } = compilePattern(pattern)
-  // `regex` ends in an optional slash (`\/?$`): end at a segment boundary instead.
-  const prefix = new RegExp(regex.source.replace(/\\\/\?\$$/, '(?:/|$)'))
+  const prefix = insideFolder(compilePattern(pattern).regex)
   return (pathname) => prefix.test(pathname)
+}
+
+/** The params of the folder with a pattern. */
+export interface FolderParams {
+  /** At a pathname inside it. `null` for one that is not, or that has a malformed escape in one of them. */
+  at: (pathname: string) => Params | null
+  /** Out of those of a route in it. */
+  of: (params: Params) => Params
+}
+
+/** Reads the params of the folder with this pattern. */
+export function folderParams(pattern: string): FolderParams {
+  const { regex, keys } = compilePattern(pattern)
+  const prefix = insideFolder(regex)
+  const optional = optionalKeys(pattern)
+  return {
+    at: (pathname) => {
+      const m = prefix.exec(pathname)
+      if (!m) return null
+      try {
+        return paramsOf({ keys, optional }, m)
+      } catch {
+        return null
+      }
+    },
+    of: (params) =>
+      Object.fromEntries(Object.entries(params).filter(([key]) => keys.includes(key))),
+  }
 }
 
 /** The file a prerendered URL is written to: `/` → `index.html`, `/about` → `about.html`, `/feed.xml` → `feed.xml`. */
