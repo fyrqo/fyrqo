@@ -248,12 +248,11 @@ export class Computation<T> extends Owner implements Source {
     if (!run)
       for (const s of this.sources) {
         const at = s instanceof Computation ? (server ? own(s, this) : s).update() : s.at
-        // Or a computed among them wrote a signal that comes before it. (`seen` is negated here only: 0, before the
-        // first run, would become -0, which is no integer and slower.)
-        run = at > (server ? Math.abs(seen) : -seen) || !this.seen
+        // (`seen` is negated here only: 0, before the first run, would become -0, which is no integer and slower.)
+        run = at > (server ? Math.abs(seen) : -seen)
         if (run) break
       }
-    // One of them wrote a signal, and one that was asked before it may depend on that: once more.
+    // A computed among them wrote a signal, which may come before it here, or before one asked earlier: once more.
     if (!run && now !== clock) return this.update()
     this.seen = clock
     if (run) this.run()

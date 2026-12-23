@@ -301,8 +301,7 @@ export function compare(): void {
             const now = s.getAttribute(name)
             const next = node.getAttribute?.(name)
             // A space stands for a value that the browser sets.
-            if (next === ' ') points += now === null ? 0 : 1
-            else points += now === next ? 1 : now ? 0 : -1
+            points += now === next ? 1 : next === ' ' ? (now === null ? 0 : 1) : now ? 0 : -1
             // One that no template has is what a custom element gave itself.
             if (write && (!s.localName.includes('-') || all.join().includes(` ${name}`)))
               put(s, name, next)
@@ -315,11 +314,9 @@ export function compare(): void {
   fits = (t, el, html) => {
     for (const html of made) {
       const tags = `${html.match(/<\/?\w+/g)}`
-      if (!alike[html]) {
-        alike[tags] ??= []
-        alike[tags].push(html)
-        alike[html] = alike[tags]
-      }
+      if (alike[html]) continue
+      alike[html] = alike[tags] ??= []
+      alike[html].push(html)
     }
     made.length = 0
     all = alike[html] ?? []
@@ -608,14 +605,17 @@ export function select(el: Field, value: Value): void {
 export function html(el: Element, value: Value): void {
   bindValue(value, (v) => {
     v ??= ''
+    if (el.innerHTML === v) return
     if (left) {
-      // The server's HTML stays with what others made of it, if it has the same text, or no text and the same HTML. An
-      // element like it, which belongs to no page, tells: what is in an `svg` is not read as HTML.
+      // The server's HTML stays with what others made of it, if it has the same text. If it has no text, or a drawing,
+      // whose text is only a title: the same HTML, up to a second drawing. An element like it, which belongs to no page,
+      // tells: what is in an `svg` is not read as HTML.
       const own = parse('').content.ownerDocument.importNode(el)
       own.innerHTML = trustedHTML(String(v))
-      if ((el.textContent || el.innerHTML) === (own.textContent || own.innerHTML)) return
+      const shown = (e: Element) => e.outerHTML.split('<svg')[1] ?? (e.textContent || e.innerHTML)
+      if (shown(el) === shown(own)) return
     }
-    if (el.innerHTML !== v) Reflect.set(el, 'innerHTML', v)
+    Reflect.set(el, 'innerHTML', v)
   })
 }
 
@@ -637,8 +637,8 @@ export function style(el: HTMLElement | SVGElement, value: Value): void {
         const val = next[key]
         const property = cssProperty(key)
         const text = val == null || val === false ? '' : String(val)
-        const priority = /!important\s*$/i.test(text) ? 'important' : ''
-        const css = priority ? text.replace(/\s*!important\s*$/i, '') : text
+        const css = text.replace(/\s*!important\s*$/i, '')
+        const priority = css === text ? '' : 'important'
         if (
           el.style.getPropertyValue(property) !== css ||
           el.style.getPropertyPriority(property) !== priority
