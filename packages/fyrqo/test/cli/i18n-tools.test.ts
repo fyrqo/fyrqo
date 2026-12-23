@@ -131,6 +131,26 @@ test('the local editor checks the peer, origin, revision and translation structu
   expect(await (await get()).text()).toContain('edited')
 })
 
+test('a byte order mark at the start of a file is not a part of its text', async () => {
+  const mark = '\uFEFF'
+  const { root, i, config } = await app({
+    format: 'json',
+    content: [
+      { include: 'content/fr/*.md', fields: ['frontmatter.title', 'heading', 'paragraph'] },
+    ],
+  })
+  writeFileSync(join(root, 'content/fr/guide.md'), `${mark}---\ntitle: Deep page\n---\nA text`)
+  expect(extract(config, i).messages.map((m) => m.msgid)).toEqual(
+    expect.arrayContaining(['Deep page', 'A text']),
+  )
+  const path = catalogFile(i, 'fr')
+  const entry = { msgid: 'Save', msgstr: 'Enregistrer' }
+  writeFileSync(path, mark + JSON.stringify({ entries: [entry] }))
+  expect(readCatalog(i, 'fr').entries).toMatchObject([{ msgid: 'Save', msgstr: ['Enregistrer'] }])
+  writeFileSync(path, '<<<<<<< HEAD')
+  expect(() => readCatalog(i, 'fr')).toThrow(`${path}:1: Unresolved merge conflict`)
+})
+
 test('the pseudo locale is dev-only and explicit locale folders set the source language', async () => {
   const { i, config, messages } = await app({
     pseudo: 'fr',

@@ -1,5 +1,5 @@
 /** Explicit document and Custom Elements Manifest inputs. Neither is ever evaluated as application code. */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import {
@@ -13,6 +13,7 @@ import { escapeMessage } from '#config/text'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { child, children, isNode, type Node } from '../config-ast.ts'
 import { within } from '../services.ts'
+import { readText } from './catalog.ts'
 
 type Rule = ResolvedI18n['content'][number]
 type Field = ReturnType<NonNullable<Rule['extract']>>[number]
@@ -46,7 +47,7 @@ export function componentAttributes(root: string, manifests: string[]): Componen
   const out = new Map<string, Map<string, 'text' | 'link'>>()
   for (const path of manifests) {
     const file = existsSync(resolve(root, path)) ? resolve(root, path) : Bun.resolveSync(path, root)
-    const cem: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    const cem: unknown = JSON.parse(readText(file))
     if (!isRecord(cem) || !Array.isArray(cem.modules))
       throw new Error(`[fyrqo] ${path}: expected a Custom Elements Manifest with modules`)
     for (const module of records(cem.modules))
@@ -189,7 +190,7 @@ export function* contentMessages(
       )
         continue
       try {
-        const source = readFileSync(absolute, 'utf8')
+        const source = readText(absolute)
         const lang = folder ?? language(file)
         let seen = false
         for (const f of document(file, rule, source)) {

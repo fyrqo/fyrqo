@@ -285,6 +285,55 @@ describe('a message that a merge of two branches left twice', () => {
   })
 })
 
+describe('a JSON catalog', () => {
+  const read = (entry: object) =>
+    parseJsonCatalog(JSON.stringify({ entries: [entry] }), 'es.json').entries
+
+  test('takes a text for the translation of a message without plural forms', () => {
+    const file = { header: [], entries: read({ msgid: 'Help', msgstr: 'Ayuda' }) }
+    expect(mergeCatalog(file, [msg('Help', 'src/a.tsx:1')], 3).entries).toMatchObject([
+      { msgid: 'Help', msgstr: ['Ayuda'], references: ['src/a.tsx:1'] },
+    ])
+  })
+  test('keeps the fields of a tool and the order of all, and reads `null` as no field', () => {
+    const entry = { msgctxt: 'verb', id: 7, msgid: 'Save', msgstr: ['Guardar'], msgid_plural: null }
+    const lists = { references: [], notes: [], comments: [], flags: [] }
+    const { msgid_plural: _, ...kept } = { ...entry, ...lists }
+    expect(JSON.stringify(read(entry))).toBe(JSON.stringify([kept]))
+  })
+  test('is refused with its file and entry where a field is of another kind', () => {
+    const cases: [object, string][] = [
+      [{ msgstr: ['x'] }, 'es.json: Entry 1: `msgid` must be a text'],
+      [{ msgid: 'Help', msgstr: 7 }, 'es.json: "Help": `msgstr` must be a list of texts'],
+      [{ msgid: 'Help', msgstr: ['a', 1] }, 'es.json: "Help": `msgstr` must be a list of texts'],
+      [
+        { msgid: '# file', msgid_plural: '# files', msgstr: '# archivos' },
+        'es.json: "# file": `msgstr` must be a list of texts, one for each plural form',
+      ],
+      [{ msgid: 'Help', flags: 'ai' }, 'es.json: "Help": `flags` must be a list of texts'],
+      [{ msgid: 'Help', msgctxt: 1 }, 'es.json: "Help": `msgctxt` must be a text'],
+      [{ msgid: 'Help', obsolete: 'no' }, 'es.json: "Help": `obsolete` must be a boolean'],
+      [{ msgid: 'Help', previous: 'Aid' }, 'es.json: "Help": `previous` must be an object'],
+    ]
+    for (const [entry, message] of cases) expect(() => read(entry)).toThrow(message)
+    const twice = [{ msgid: 'Help' }, { msgid: 'Help' }]
+    for (const [data, message] of [
+      [[], 'es.json: Expected an object with'],
+      [{ entries: {} }, 'es.json: Expected an object with'],
+      [{ header: { Language: 1 } }, 'es.json: The header `Language` must be a text'],
+      [{ entries: twice }, 'es.json: "Help": Duplicate entry'],
+    ] as const)
+      expect(() => parseJsonCatalog(JSON.stringify(data), 'es.json')).toThrow(message)
+  })
+  test('is refused by line where a merge left its markers, else with the file', () => {
+    const conflict = '{\n  "entries": [\n<<<<<<< HEAD\n  ]\n=======\n'
+    expect(() => parseJsonCatalog(conflict, 'es.json')).toThrow(
+      'es.json:3: Unresolved merge conflict',
+    )
+    expect(() => parseJsonCatalog('{"entries": [}', 'es.json')).toThrow('es.json: ')
+  })
+})
+
 test('bounded fuzzy matching preserves exact distance decisions and always keeps exact translations', () => {
   const words = ['a', 'bc', 'axbc', 'abcde', 'kitten', 'sitting', 'x'.repeat(100)]
   for (const a of words)

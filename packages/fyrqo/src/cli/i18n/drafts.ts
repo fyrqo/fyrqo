@@ -5,17 +5,12 @@ import * as d from '#config/defaults-i18n'
 import { isRecord } from '#config/guards'
 import type { TranslationBatch, TranslationRequest, TranslationStore } from '#i18n'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
+import { catalogFile, catalogText, readText } from './catalog.ts'
 import { pathMatcher } from './content.ts'
-import {
-  type AppMessage,
-  brokenTranslation,
-  catalogFile,
-  extractProject,
-  syncCatalogs,
-} from './index.ts'
+import { type AppMessage, brokenTranslation, extractProject, syncCatalogs } from './index.ts'
 import { validSegment } from './paths.ts'
 import { pluralRule } from './plural.ts'
-import { entryKey, type PoEntry, type PoFile, writeJsonCatalog, writePo } from './po.ts'
+import { entryKey, type PoEntry, type PoFile } from './po.ts'
 import { flag } from './report.ts'
 import { Paused, pause, reserve } from './usage.ts'
 
@@ -283,7 +278,7 @@ async function imported(
 ): Promise<Record<string, unknown>> {
   const path = flag(args, '--file')
   if (path) {
-    const data: unknown = JSON.parse(readFileSync(resolve(config.root, path), 'utf8'))
+    const data: unknown = JSON.parse(readText(resolve(config.root, path)))
     if (isRecord(data) && data.locale === locale && isRecord(data.messages)) return data.messages
     throw new Error('Expected a matching locale and messages object')
   }
@@ -533,13 +528,12 @@ export async function drafts(
 
 /** Keep the last successful batch and never clobber a simultaneous translator edit. */
 export function checkpoint(i18n: ResolvedI18n, locale: string, file: PoFile, dry: boolean) {
-  const writeCatalog = () => (i18n.format === 'json' ? writeJsonCatalog(file) : writePo(file))
   const path = catalogFile(i18n, locale)
   const read = () => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
   let before = read()
   return () => {
     if (dry) return
-    const text = writeCatalog()
+    const text = catalogText(i18n, file)
     if (read() !== before)
       throw new Error('Catalog changed during translation. Rerun to resume with the edited file.')
     mkdirSync(dirname(path), { recursive: true })

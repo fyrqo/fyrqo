@@ -19,21 +19,12 @@ import { type ScanResult, scanRoutes } from '#router/scan'
 import type { I18nOptions } from '#spec'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { importClosure } from '../fresh.ts'
+import { catalogFile, catalogHeader, catalogText, readCatalog } from './catalog.ts'
 import { componentAttributes, contentMessages, pathMatcher, sourceLanguage } from './content.ts'
 import { localeInfo, scriptHints } from './locale-info.ts'
 import { addPathMessages } from './paths.ts'
 import { pluralRule } from './plural.ts'
-import {
-  entryKey,
-  mergeCatalog,
-  type PoEntry,
-  type PoFile,
-  parseJsonCatalog,
-  parsePo,
-  type SourceMessage,
-  writeJsonCatalog,
-  writePo,
-} from './po.ts'
+import { entryKey, mergeCatalog, type PoEntry, type PoFile, type SourceMessage } from './po.ts'
 
 export type Entry = string | string[]
 
@@ -285,35 +276,8 @@ export function extract(config: ResolvedConfig, i18n: ResolvedI18n, only?: Route
   return { messages, attributes, deferred, ids: new Map(messages.map((m, i) => [m.key, i])) }
 }
 
+export { catalogFile, readCatalog } from './catalog.ts'
 export { localeInfo, localeWarnings } from './locale-info.ts'
-
-/** The catalog file of a locale. */
-export const catalogFile = (i18n: ResolvedI18n, locale: string): string =>
-  join(i18n.dir, `${locale}.${i18n.format}`)
-
-/** Reads a locale's catalog (empty when there is none yet). */
-export function readCatalog(i18n: ResolvedI18n, locale: string): PoFile {
-  const file = catalogFile(i18n, locale)
-  if (!existsSync(file)) return { header: [], entries: [] }
-  const text = readFileSync(file, 'utf8')
-  return i18n.format === 'json' ? parseJsonCatalog(text) : parsePo(text, file)
-}
-
-/** The header of a locale's catalog. */
-export function catalogHeader(
-  locale: string,
-  old: [string, string][] = [],
-  pluralLocale = locale,
-): [string, string][] {
-  const rule = pluralRule(pluralLocale)
-  const fixed: [string, string][] = [
-    ['Content-Type', 'text/plain; charset=UTF-8'],
-    ['Language', locale],
-    ['Plural-Forms', `nplurals=${rule.categories.length}; plural=${rule.expr};`],
-  ]
-  const names = new Set(fixed.map(([k]) => k))
-  return [...fixed, ...old.filter(([k]) => !names.has(k))]
-}
 
 /** The locales whose catalogs hold `m`: every locale but the one it is written in. */
 /** Whether this locale ever publishes a page needing this translation. */
@@ -347,7 +311,7 @@ export function syncCatalogs(
       partial,
     )
     merged.header = catalogHeader(locale, old.header, i18n.metadata[locale]?.pluralLocale)
-    const text = i18n.format === 'json' ? writeJsonCatalog(merged) : writePo(merged)
+    const text = catalogText(i18n, merged)
     const known = new Set(old.entries.flatMap((e) => (e.obsolete ? [] : [entryKey(e)])))
     const changed =
       i18n.shared && !scope
