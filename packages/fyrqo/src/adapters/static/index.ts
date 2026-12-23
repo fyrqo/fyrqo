@@ -17,6 +17,7 @@ import type { RouteDef } from '#router'
 import { buildPath, fileFor, prerenderEntries } from '#router'
 import { buildRules, routeTargets } from '#router/rules'
 import type { RateLimitRule, RulesByPath } from '#spec'
+import { finishFiles, folderPages } from './folders.ts'
 import { writeLocaleWorker } from './locale-worker.ts'
 
 export interface StaticAdapterOptions {
@@ -275,6 +276,8 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       const root = i18n && prefixRoot(i18n, written)
       // Before writing anything: a file two inputs (or an input and `public/`) would both write.
       checkOutputFiles(root ? [...all, root] : all, out)
+      const folders = folderPages(all, ctx.trailingSlash)
+      checkOutputFiles(folders, out)
       sayUnnamed(all, ctx.log)
       for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
       const { report, excluded } = indexingReport(i18n, ctx.report, ctx.log)
@@ -301,17 +304,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
       writeHeaders(out, { ...ctx, headers })
       sayHeaderLimit(out, (m) => ctx.log(`static: ${m}`))
-      // Include copied public files, dotfiles, previews and host metadata. Count only the
-      // deployable directory and never read file contents or walk directory symlinks.
-      let count = 0
-      const glob = new Bun.Glob('**/*')
-      for (const _ of glob.scanSync({
-        cwd: out,
-        dot: true,
-        onlyFiles: true,
-        followSymlinks: false,
-      }))
-        count++
+      const count = finishFiles(out, folders)
       ctx.log(`static: ${count} deployable files in ${out}${ctx.rust ? ' (Rust)' : ''}`)
       const jobNames = Object.keys(await builtJobs(ctx.serverEntry))
       if (jobNames.length > 0)

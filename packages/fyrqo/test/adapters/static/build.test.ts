@@ -59,8 +59,15 @@ test('distinct routes build', async () => {
   mkdirSync(join(ctx.clientDir, '.well-known'))
   writeFileSync(join(ctx.clientDir, '.well-known', 'info.txt'), 'public')
   await staticAdapter().build({ ...ctx, log: (line) => log.push(line) })
-  expect(log.join('\n')).toContain('5 deployable files')
-  for (const f of ['index.html', 'about.html', '404.html', '_headers', '.well-known/info.txt'])
+  expect(log.join('\n')).toContain('6 deployable files')
+  for (const f of [
+    'index.html',
+    'about.html',
+    '404.html',
+    '_headers',
+    '.nojekyll',
+    '.well-known/info.txt',
+  ])
     expect(existsSync(join(ctx.outDir, 'static', f))).toBe(true)
 })
 
@@ -381,9 +388,71 @@ test('always requests canonical URLs for static pages, endpoints and the 404 pag
   ]`)
   await staticAdapter().build({ ...ctx, trailingSlash: 'always', log: () => {} })
   const read = (file: string) => readFileSync(join(ctx.outDir, 'static', file), 'utf8')
-  expect(read('about.html')).toBe('/about/')
+  expect(read('about/index.html')).toBe('/about/')
   expect(read('feed.xml')).toBe('/feed.xml')
   expect(read('404.html')).toBe('/__fyrqo_404__/')
+})
+
+describe("trailingSlash 'always': every page from a host that looks for a folder's index alone", () => {
+  /** S3's website hosting: the file with exactly this name, for a folder its index. */
+  const ask = (dir: string, address: string): string | undefined => {
+    const path = decodeURIComponent(new URL(address, 'http://localhost').pathname)
+    const file = join(dir, path.endsWith('/') ? join(path, 'index.html') : path)
+    return existsSync(file) ? readFileSync(file, 'utf8') : undefined
+  }
+  const routes = `[
+    { id: '/', pattern: '/', layouts: [], page: {} },
+    { id: '/about', pattern: '/about', layouts: [], page: {} },
+    { id: '/docs', pattern: '/docs', layouts: [], page: {} },
+    { id: '/docs/index', pattern: '/docs/index', layouts: [], page: {} },
+    { id: '/docs/caf%C3%A9', pattern: '/docs/caf%C3%A9', layouts: [], page: {} },
+  ]`
+  const paths = ['/', '/about/', '/docs/', '/docs/index/', '/docs/caf%C3%A9/']
+  const always = { trailingSlash: 'always' as const, log: () => {} }
+
+  test('in one language', async () => {
+    const ctx = app(routes)
+    await staticAdapter().build({ ...ctx, ...always })
+    const out = join(ctx.outDir, 'static')
+    expect(paths.map((path) => ask(out, path))).toEqual(paths)
+    expect(existsSync(join(out, 'about.html'))).toBe(false)
+  })
+
+  for (const routing of ['prefix-except-source', 'domain', 'none'])
+    test(`in two languages, with ${routing} routing`, async () => {
+      const ctx = app(routes)
+      const i18n = {
+        source: 'en',
+        locales: ['en', 'es'].map((code) => ({ code, name: code, dir: 'ltr' })),
+        routing,
+        domains: { 'acme.dev': 'en', 'acme.es': 'es' },
+        queryParam: 'lang',
+        detect: ['url', 'header'],
+        cookie: false,
+        catalogs: {},
+      }
+      writeFileSync(
+        ctx.serverEntry,
+        `${readFileSync(ctx.serverEntry, 'utf8')}\nexport const options = { i18n: ${JSON.stringify(i18n)} }\n`,
+      )
+      await staticAdapter().build({ ...ctx, ...always })
+      const out = join(ctx.outDir, 'static')
+      const folder = { domain: 'acme.es', none: '' }[routing] ?? 'es'
+      // Without an address of its own, a language has its files beside the page's: a script opens them by name.
+      const own = routing === 'none' ? ['/about.es.html', '/index.es.html'] : paths
+      expect(own.map((path) => ask(join(out, folder), path))).not.toContain(undefined)
+      const source = routing === 'domain' ? join(out, 'acme.dev') : out
+      expect(paths.map((path) => ask(source, path))).toEqual(paths)
+    })
+
+  test("a file of the app's own in that place stops the build", async () => {
+    const ctx = app(routes)
+    mkdirSync(join(ctx.clientDir, 'about'))
+    writeFileSync(join(ctx.clientDir, 'about', 'index.html'), 'mine')
+    await expect(staticAdapter().build({ ...ctx, ...always })).rejects.toThrow(
+      'about/index.html: public/about/index.html, /about',
+    )
+  })
 })
 
 test('optional Pages locale Worker serves only eligible, published document paths', async () => {

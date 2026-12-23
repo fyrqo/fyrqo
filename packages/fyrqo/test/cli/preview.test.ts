@@ -85,10 +85,12 @@ test('preview selects the custom static output, serves Brotli and rejects an unr
     writeFileSync(
       join(root, 'fyrqo.config.ts'),
       `import { staticAdapter } from ${JSON.stringify(source)}
-export default { adapter: staticAdapter({ dir: '${custom}' }) }`,
+export default { app: { trailingSlash: 'always' }, adapter: staticAdapter({ dir: '${custom}' }) }`,
     )
     for (const name of [custom, 'static', 'server'])
       mkdirSync(join(root, 'dist', name), { recursive: true })
+    mkdirSync(join(root, 'dist', custom, 'about'))
+    writeFileSync(join(root, 'dist', custom, 'about', 'index.html'), 'About')
     const style = '.custom{color:blue}'.repeat(500)
     writeFileSync(join(root, 'dist', custom, 'styles.css'), style)
     writeFileSync(join(root, 'dist/static/styles.css'), 'stale')
@@ -109,6 +111,10 @@ export default { adapter: staticAdapter({ dir: '${custom}' }) }`,
       })
       expect(response.headers.get('content-encoding')).toBe('br')
       expect(await response.text()).toBe(style)
+      // With `trailingSlash: 'always'` a page is the index of its folder.
+      expect(await (await fetch(new URL('about/', origin))).text()).toBe('About')
+      const bare = await fetch(new URL('about', origin), { redirect: 'manual' })
+      expect([bare.status, bare.headers.get('location')]).toEqual([308, '/about/'])
     } finally {
       clearTimeout(timer)
       proc.kill()

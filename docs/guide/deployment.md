@@ -23,7 +23,7 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 | Bun *(default)* | `fyrqo/adapters/bun` | `dist/index.js` | `NODE_ENV=production bun dist/index.js` |
 | Node | `fyrqo/adapters/node` | `dist/node/` | `node dist/node/index.js` |
 | Deno | `fyrqo/adapters/deno` | `dist/deno/` | `deno run -A --unstable-net dist/deno/server.js` |
-| Static | `fyrqo/adapters/static` | `dist/static/` | any static host, GitHub Pages, S3 |
+| Static | `fyrqo/adapters/static` | `dist/static/` | any static host. [S3 and GitHub Pages](#what-a-static-host-has-to-do) need a little more |
 | Cloudflare | `fyrqo/adapters/cloudflare` | `dist/cloudflare/` | `wrangler deploy` ([Cloudflare](/docs/cloudflare)) |
 | Vercel | `fyrqo/adapters/vercel` | `.vercel/output/` | `vercel deploy --prebuilt` |
 | Netlify | `fyrqo/adapters/netlify` | `.netlify/functions-internal/` | `netlify deploy` |
@@ -84,7 +84,7 @@ What a static host can't serve, the build lists at the end, with why: a dynamic 
 `prerender = { entries }`, an endpoint's `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`, and a page's `action`.
 They answer 404 there; a server adapter serves them.
 
-`/about` is written to `about.html`, which hosts serve at `/about`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
+`/about` is written to `about.html`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
 
 A file has the decoded name of its address, because a file server decodes an address before it looks for the file:
 `/%C3%BCber-uns` is `über-uns.html`, `/tags/a%20b` is `tags/a b.html`. A character that Windows or a host refuses in
@@ -102,6 +102,25 @@ compressed files by default and tries the next available port unless you pass `-
 The `_headers` file holds long-lived caching for the hashed build files, then the `security` and `headers` rules of
 your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
 them.
+
+### What a static host has to do
+
+A host needs three things for an export to work as the app does. Netlify and Cloudflare Pages have them all.
+
+| Host | Finds `/about` in `about.html` | Sends the headers in `_headers` | Sends `404.html` for a missing page |
+| --- | --- | --- | --- |
+| Netlify, Cloudflare Pages | yes | yes | yes |
+| GitHub Pages | yes | no | yes |
+| S3 website hosting | no | no | when you name it as the error document |
+
+- **S3** looks for a file with exactly the name in the address, or for a folder's `index.html`. Set
+  `app: { trailingSlash: 'always' }`: the page is then `about/index.html` at `/about/`, which every host finds. With
+  CloudFront in front, use the bucket's *website* address as the origin, since only that one looks into folders.
+- **Headers.** Without `_headers`, the rules of `security` and `headers` do nothing, and browsers ask for the build's files
+  again and again. Set both at the CDN in front of S3: a long `Cache-Control` for `/_fyrqo/*`, and your security headers.
+  GitHub Pages has no place for them.
+- **GitHub Pages** leaves out every folder that begins with `_`, unless there is a file `.nojekyll`. The build writes it.
+  The site's links start at `/`, so it needs a domain of its own, or a repository named `<you>.github.io`.
 
 ## Cloudflare
 
