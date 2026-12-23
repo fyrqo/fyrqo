@@ -35,11 +35,14 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
     "jsx": "preserve",
     "jsxImportSource": "fyrqo",
     "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
     "module": "preserve",
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "include": ["src", "fyrqo.config.ts", ".fyrqo/types"]
 }
 ```
 
@@ -81,7 +84,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
 | `app.navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
-| `app.navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. |
+| `app.navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. A posted form has none unless you set one. |
 | `app.navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
 | `app.deferMaxTasks` | `number` | `1024` | `ctx.defer` tasks running at once per instance. Past it a response waits for its own deferred work: back-pressure, nothing dropped. `0`: every response waits for its own. |
@@ -132,7 +135,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.queue` | `number` | `1024` | Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics. |
 | `server.reserveInterval` | `number` | `1000` | Milliseconds between two measurements of the CPU the server uses, for `reserve`: shorter follows a peak sooner, and measures more often. |
 | `server.retryAfter` | `number` | `1` | `Retry-After` seconds of the `503` a full `queue` answers. |
-| `server.restartDelay` | `number` | `1000` | Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process. |
+| `server.restartDelay` | `number` | `1000` | Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process. On both runtimes also the pause before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. |
 | `server.static` | `object` | — | Static files (the build's client folder). |
 | `server.static.immutablePrefix` | `string` | — | URL prefix of the files cached for good (`immutableCacheControl`). Default: `assetsPrefix`. |
 | `server.static.immutableCacheControl` | `string` | `"public, max-age=31536000, immutable"` | `cache-control` for hashed assets. |
@@ -153,12 +156,12 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.compression.brotliQuality.static` | `number` | `11` | Brotli quality for a hashed asset: compressed once, then kept. |
 | `server.compression.gzipLevel.dynamic` | `number` | `6` | Gzip level (1 to 9) for a response compressed as it is sent. |
 | `server.compression.gzipLevel.static` | `number` | `9` | Gzip level for a hashed asset: compressed once, then kept. |
-| `server.compression.cacheEntries` | `number` | `1000` | Hashed assets kept compressed in memory. |
+| `server.compression.cacheEntries` | `number` | `1000` | Compressed copies of files kept in memory (`0`: none). |
 | `server.limits` | `object` | — | Request limits. |
 | `server.limits.bodyBytes` | `number` | `10485760` | Largest request body (413 above). |
-| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers on the Node listener. Bun and Deno use their native listener policies. |
-| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request on the Node listener. Bun and Deno use their native listener policies. |
-| `server.limits.keepAliveTimeout` | `number` | `5` | Seconds an idle connection stays open. |
+| `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. On Bun `keepAliveTimeout` holds for them; Deno has limits of its own. |
+| `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Deno has limits of its own. |
+| `server.limits.keepAliveTimeout` | `number` | `5` | Seconds a connection stays open without a request. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own. |
 | `server.fetch` | `object` | — | `fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes. |
 | `server.fetch.timeoutMs` | `number` | `10000` | Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner. |
 | `server.fetch.responseBytes` | `number` | `5242880` | Bytes `text()` and `json()` read into memory, after decompression; past it they throw. |
@@ -190,6 +193,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.telemetry.interval` | `number` | `5000` | Milliseconds between sends. |
 | `server.telemetry.batch` | `number` | `512` | Spans per request to the collector. |
 | `server.telemetry.queue` | `number` | `2048` | Spans held while the collector is slow or away; past it the oldest go, counted as dropped. |
+| `server.telemetry.stopTimeout` | `number` | `2000` | Milliseconds a stop waits at most for the last send, after `onStop` and within `shutdown.timeout`. `0` sends nothing then. |
 | `server.telemetry.sample` | `number` | `1` | Share of new traces recorded, 0 to 1. A trace continued from `traceparent` keeps its caller's choice. |
 | `server.logs` | `boolean (or per stage) \| object` | `false` | Access logs. Off by default. Use `logs()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.logs.format` | `"json" \| "text"` | — | How a request is written: one JSON object per line (when not set), or plain text. |
@@ -336,7 +340,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `realtime` | `object` | — | Realtime channels (`src/channels/<name>.ts`), the same on both runtimes. |
 | `realtime.heartbeat` | `number` | `25000` | Milliseconds between SSE keep-alive comments. |
 | `realtime.maxMessageBytes` | `number` | `65536` | Largest accepted message, in bytes. |
-| `realtime.maxQueuedBytes` | `number` | `1048576` | Bytes of outgoing frames one connection may have waiting. A client further behind (a phone in a tunnel, a stalled tab) is disconnected and reconnects: it is not buffered without end. |
+| `realtime.maxQueuedBytes` | `number` | `1048576` | Bytes one connection may have waiting, each way: frames its client has not read (a phone in a tunnel, a stalled tab), and messages a TypeScript handler has not got to. Above it the connection is closed and the client reconnects: nothing is buffered without end. |
 | `realtime.transports` | `"websocket" \| "sse" \| "webtransport"[]` | `["websocket","sse"]` | Transports offered. WebTransport requires an explicit client and host stream. Automatic clients use WebSocket then SSE. |
 | `data` | `object` | — | `ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers or a native factory such as `driver: { rust: "my_store::driver" }`. Supply TypeScript counterparts in `drivers` in your hooks module. |
 | `data.kv` | `object` | — | Key-value store. Default: in memory. |
@@ -552,7 +556,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `navigation.prefetchMaxEntries` | `number` | `32` | Maximum pages to prefetch at once, including requests in flight. Zero disables prefetch. |
 | `navigation.prefetchMaxBytes` | `number` | `8000000` | Maximum retained HTML in bytes, two per character. Zero disables prefetch. |
 | `navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
-| `navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. |
+| `navigation.fetchTimeout` | `number` | `30000` | Milliseconds without response headers or an HTML chunk before a navigation times out. Zero disables this deadline. A posted form has none unless you set one. |
 | `navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `port` | `number` | `3977` | Dev server port; preview uses the next one. |
 | `portAttempts` | `number` | `20` | Ports dev/preview try when the port is taken. |
@@ -639,6 +643,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `CROSS_ORIGIN_RESOURCE_POLICY` | `"same-origin"` | `security.crossOriginResourcePolicy` (the value `true` stands for) |
 | `PERMISSIONS_POLICY` | `["camera=()","microphone=()","geolocation=()","payment=()…` | `security.permissionsPolicy` (the value `true` stands for) |
 | `CSP_DIRECTIVES` | `["default-src 'self'","script-src 'self'","style-src 'sel…` | `security.csp` (the policy `true` stands for) |
+| `COMPRESS_CACHE_ENTRY_BYTES` | `65536` | `server.compression.cacheEntries`: more copies may take more memory |
 | `IDEMPOTENCY_TTL` | `86400` | `export const idempotent = { ttl }` in the route |
 | `WEBHOOK_TOLERANCE` | `300` | `verifyWebhook(request, secret, { tolerance })` |
 | `WEBHOOK_REPLAY_MAX_ENTRIES` | `10000` | `verifyWebhook(request, secret, { store })`: a store of the app's own (`ctx.kv`) keeps as many as it holds |
@@ -694,11 +699,36 @@ These can't be changed, and this is why.
 | `MULTIPART_HEADERS` | `16384` | Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately. |
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
+| `LAMBDA_ANSWER_MARGIN` | `500` | The time an AWS Lambda function needs to send its answer before the platform stops it. The function's timeout is yours to set. |
+| `CLOUDFLARE_CONDITIONS` | `["workerd","worker"]` | Wrangler's own: packages name their entry for Workers with them. |
+| `VERCEL_EDGE_CONDITIONS` | `["edge-light","worker"]` | Packages name their entry for the Edge runtime with them. |
+| `VERCEL_EDGE_MODULES` | `["assert","async_hooks","buffer","events","util"]` | A fact of the runtime. |
+| `VERCEL_EDGE_BUNDLED` | `["constants","os","path","punycode","querystring","string…` | Which of its Node modules Bun has whole in JavaScript. |
+| `TAURI_ANDROID_BODY` | `"Android's WebView does not pass on the body of a request…` | What an app on Android says of a request whose body the system drops. |
 | `OTLP_SEND_TIMEOUT` | `10000` | Bound the lifetime of a telemetry export when the collector stops responding. |
+| `OTLP_RETRY_STATUSES` | `[408,429,502,503,504]` | The OTLP/HTTP specification lists them. |
+| `OTLP_RETRY_DELAY` | `1000` | The OTLP/HTTP specification asks for a growing pause after a failure. |
+| `OTLP_RETRY_MAX_DELAY` | `30000` | Bound that pause, so a collector that is back is found soon. |
+| `LOG_BUFFER_BYTES` | `16777216` | Bound the memory of log lines nobody reads. |
 | `ACCEPT_RETRY_MS` | `100` | Back off after a socket accept error to avoid a busy loop. |
+| `CONNECTION_RUNS` | `200` | A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind. |
+| `HTTP3_HEADER_BYTES` | `65536` | Bounds the memory of a request on the Rust server before the app sees it. Browsers and proxies keep headers far smaller. |
+| `HTTP3_HEADERS_AT_ONCE` | `8` | Bounds the memory of unfinished headers on the Rust server. A header block is there in a few packets, so a turn is short. |
+| `HTTP3_RECEIVE_BYTES` | `8388608` | Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads. |
+| `COMPRESS_COPY_BYTES` | `33554432` | Bounds the memory one file takes on the Rust server. A larger one is compressed for each visitor as it is sent. |
+| `COMPRESS_COPY_WAIT` | `1000` | How long a visitor waits on the Rust server for the best copy of a file, once after a start. Then the file comes at the dynamic quality. |
+| `COMPRESS_INLINE_BYTES` | `16384` | A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request. |
+| `LOADER_PROMISE_VALUES` | `1000` | Bounds what the search for promises adds to a page with large data: about 5 microseconds. `defer` needs no search. |
+| `INIT_RETRY_MAX` | `30000` | Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause. |
+| `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |
+| `SHUTDOWN_AGAIN` | `500` | Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it. |
 | `PORTABLE_STRING_LIMIT` | `16777216` | Bound memory for a single string expansion in portable code. |
 | `WEBSOCKET_FRAGMENTS` | `1024` | WebSocket message fragment safety limit |
+| `REALTIME_MESSAGE_COST` | `64` | About what a waiting message costs in memory, however short it is. |
+| `BODY_READ_PAUSE` | `1000` | Work after the answer may read on; a body nobody reads any more holds up the next request on the connection. |
+| `CLEAR_PAGES_AHEAD` | `"\"prefetchCache\", \"prerenderCache\""` | `Clear-Site-Data` of the answer to a `POST`, `PUT`, `PATCH` or `DELETE` in document mode |
 | `IDEMPOTENCY_PENDING_TTL` | `300` | maximum age in seconds of a pending idempotency marker |
+| `IDEMPOTENCY_RETRY_AFTER` | `1` | `Retry-After` in seconds while the first request with the key runs |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
@@ -715,6 +745,7 @@ These can't be changed, and this is why.
 | `ENV_TLS_CERT` | `"FYRQO_TLS_CERT"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_TLS_KEY` | `"FYRQO_TLS_KEY"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_WORK_DIR` | `"FYRQO_WORK_DIR"` | The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it. |
+| `ENV_RUST_FOUND` | `"FYRQO_RUST_FOUND"` | The variable Fyrqo's Rust macros read to compare what they stand on with what the build found. The CLI sets it for its own builds. |
 | `ENV_HOST` | `"HOST"` | The variable hosts set for the address to listen on. |
 | `JS_EXTENSIONS` | `[".js",".jsx",".mjs",".cjs"]` | Fyrqo compiles TypeScript only, so that every app is typed. |
 | `RUST_WORKER_CRATE` | `"0.9"` | The version of workers-rs the generated Worker code is written for. |
@@ -723,11 +754,14 @@ These can't be changed, and this is why.
 | `CLOUDFLARE_COMPATIBILITY_FLAGS` | `["nodejs_compat"]` | The output needs `nodejs_compat` (streaming islands). Your own flags are kept beside it. |
 | `CLOUDFLARE_NOT_FOUND_HANDLING` | `"none"` | A missing file must reach the Worker, which renders your `+404` page. |
 | `CLOUDFLARE_ROUTE_RULES_MAX` | `100` | Cloudflare's own limit on route rules. |
+| `CLOUDFLARE_ROUTE_RULE_LENGTH` | `100` | Cloudflare's own limit on the length of a route rule. |
+| `CLOUDFLARE_HEADER_RULES_MAX` | `100` | Cloudflare's own limit on the rules of `_headers`. |
 | `VERCEL_STATIC_HEADERS` | `["accept-ranges","access-control-allow-origin","age","cac…` | What Vercel's CDN sends with a static file on its own. The build stops when `headers` removes one of them from a static file, since a Vercel route cannot. |
 | `CLOUDFLARE_CHANNELS_CLASS` | `"FyrqoChannels"` | Renaming a Durable Object class needs a migration, so the name is stable. |
 | `CLOUDFLARE_CHANNELS_BINDING` | `"FYRQO_CHANNELS"` | The binding of the Durable Object class above. |
 | `CHANNEL_PREFIX` | `"/_fyrqo/ch/"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
 | `CHANNEL_TOKEN_HEADER` | `"x-fyrqo-channel-token"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
+| `REALTIME_CLOSE_TIMEOUT` | `5000` | `close()` returns at once. This only ends a connection whose other side takes nothing. |
 | `PUBSUB_STORE_TOPIC` | `"fyrqo:store:"` | What every instance of the app subscribes to, on either runtime, so they must agree. An app that shares its broker with others namespaces the topics in its `PubSub` adapter. |
 | `PUBSUB_CHANNEL_TOPIC` | `"fyrqo:ch:"` | What every instance of the app subscribes to, on either runtime, so they must agree. An app that shares its broker with others namespaces the topics in its `PubSub` adapter. |
 | `CHANNEL_LOCALS_HEADER` | `"x-fyrqo-channel-locals"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
@@ -739,19 +773,23 @@ These can't be changed, and this is why.
 | `SERVER_TIMING_PHASES` | `["hooks","guard","load","render","handler","total"]` | The names browsers and tools show for a request's phases; both runtimes write the same ones, in this order. |
 | `CACHE_READ_TIMEOUT` | `1000` | How many milliseconds a request waits for `app.cache.store`. Then the page is rendered. A store of your own can give up sooner. |
 | `CACHE_WRITE_TIMEOUT` | `10000` | How many milliseconds a write to `app.cache.store` may take before it counts as failed. No visitor waits for it. |
-| `CACHE_WRITE_INTERVAL` | `1000` | Workers KV takes one write per second to a key. Every store gets that pace, and the server answers from the newest copy meanwhile. |
+| `CACHE_WRITE_INTERVAL` | `1000` | Workers KV takes one write per second to a key. The copies in every cache store get that pace, and the server answers from the newest one meanwhile. A session that KV refuses as too soon is written again after this many milliseconds. |
+| `KV_WRITE_TRIES` | `3` | How often a changed session, or the note of an `Idempotency-Key`, is written when Workers KV refuses it as too soon. Then the request fails. |
+| `SHARED_RUN_TIMEOUT` | `30000` | One request renders a page with `revalidate` for all who wait for it. After this many milliseconds, another one renders it anew. |
 | `SHARED_RUN_SILENCE` | `3000` | On a Rust Worker, one request does the work that several wait for (`init`, the render of a page with `revalidate`), and gives a sign of life every second. After this many milliseconds without one, another request begins the work anew. |
-| `WRITE_TURN_TIMEOUT` | `5000` | On a Rust Worker, how many milliseconds a request may keep other writes of the same session or counter waiting. Then the next one goes on. |
+| `WRITE_TURN_TIMEOUT` | `5000` | How many milliseconds a request may keep other writes of the same session waiting. Then the next one goes on. |
 | `CACHE_TTL_MAX` | `2592000` | How many seconds a store that expires its entries keeps a copy that has no end, so the copies of old builds leave it. |
 | `CACHE_BUILTIN` | `"no-cache"` | The documents change with each build: browsers ask again every time, and get a 304 when unchanged. |
 | `DEV_BATCH_MS` | `8` | The dev watcher groups notifications for one save without delaying continuous edits indefinitely. |
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `EXPORT_WRAPPER_PREFIX` | `"__fyrqo_export_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
 | `SQLITE_KV_SWEEP_WRITES` | `64` | Amortize indexed cleanup of expired keys in both runtimes. |
-| `SQLITE_BUSY_TIMEOUT` | `5000` | The SQLite connection busy wait shared by both runtimes. |
+| `SQLITE_BUSY_TIMEOUT` | `5000` | How long a write to a SQLite file waits for another writer. |
+| `SQLITE_BUSY_PAUSE` | `25` | The longest pause between two tries while another process writes to a SQLite file. |
+| `DATA_FILES_TEMP_AGE` | `3600000` | From this age on, a temporary file of `ctx.files` was left by a crash and is removed. |
 | `SCHEMA_MAX_ISSUES` | `100` | Bounded error response on both runtimes. |
-| `SCHEMA_MAX_DEPTH` | `64` | Bounded validator recursion on both runtimes. |
-| `JOBS_CRON_CATCHUP` | `60` | Bounded host scheduler recovery interval. |
+| `SCHEMA_MAX_DEPTH` | `64` | How many lists and objects inside each other a check goes through, on both runtimes. |
+| `JOBS_CRON_CATCHUP` | `60` | How far back a call of the host's scheduler looks for a missed run, where all instances share the locks. |
 | `SCHEMA_FORMAT_EMAIL` | `"^[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_UUID` | `"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_URI` | `"^[a-zA-Z][a-zA-Z0-9+.-]*:[^\\t\\n\\v\\f\\r \\u00a0\\u168…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |

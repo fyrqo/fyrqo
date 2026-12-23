@@ -6,11 +6,11 @@
  * `kvCache` keeps the response cache in Workers KV.
  */
 
-import { DATA_FILES_DIR } from '#config/defaults'
 import type { DataOptions, DriverOptions } from '#spec'
+import { tooSoon } from './pace.ts'
 import { bind } from './sqlite.ts'
-import type { Database, FileStore, KvStore, RunResult, StoredFile } from './types.ts'
-import { encode, expired, expiresAt } from './values.ts'
+import type { Database, FileStore, KvStore, RunResult } from './types.ts'
+import { Expiring, encode, readers } from './values.ts'
 
 export {
   checksOnAccess,
@@ -23,17 +23,12 @@ export {
   deferredDb,
   deferredKv,
 } from './drivers.ts'
+export { fsFiles } from './fs-files.ts'
+export { paced, tooSoon } from './pace.ts'
 export { memoryPubSub, type PubSub } from './pubsub.ts'
 export { sqlite, sqliteKv } from './sqlite.ts'
 export type { Database, FileStore, KvStore, RunResult, SqlStatement, StoredFile } from './types.ts'
-
-/** `text()` and `json()` over a file's body stream. */
-function readers(body: ReadableStream<Uint8Array>): Pick<StoredFile, 'text' | 'json'> {
-  return {
-    text: () => new Response(body).text(),
-    json: <T>() => new Response(body).json() as Promise<T>,
-  }
-}
+export { Expiring } from './values.ts'
 
 export type { DataOptions, DriverOptions }
 
@@ -186,97 +181,6 @@ export function r2(bindings: Bindings, name?: string): FileStore {
   }
 }
 
-/** A key as a relative path: no `..`, no absolute paths, no backslashes or NUL. */
-function safeKey(key: string): string {
-  const parts = key.split('/')
-  if (
-    !key ||
-    key.startsWith('/') ||
-    /[\\\0]/.test(key) ||
-    parts.some((p) => p === '' || p === '.' || p === '..' || p === META)
-  )
-    throw new Error(`ctx.files: invalid key ${JSON.stringify(key)}`)
-  return key
-}
-
-/** Where the `fs` store keeps content types, beside the files. */
-const META = '.fyrqo-meta'
-
-interface Fs {
-  readFile(path: string): Promise<Uint8Array<ArrayBuffer>>
-  readFile(path: string, encoding: 'utf8'): Promise<string>
-  writeFile(path: string, data: Uint8Array | string): Promise<void>
-  rm(path: string, options: { force: boolean }): Promise<void>
-  mkdir(path: string, options: { recursive: boolean }): Promise<unknown>
-  stat(path: string): Promise<{ size: number; mtimeMs: number; isFile(): boolean }>
-  readdir(path: string, options: { recursive: true }): Promise<string[]>
-}
-
-/** Files in a folder (`.data/files`), for Bun, Node and Deno servers. */
-export function fsFiles(dir: string = DATA_FILES_DIR): FileStore {
-  let fs: Promise<Fs> | undefined
-  // Built at run time, like the SQLite modules: edge bundles never load it.
-  const load = (): Promise<Fs> => {
-    fs ??= import(['node', 'fs/promises'].join(':')) as Promise<Fs>
-    return fs
-  }
-  const root = dir.replace(/\/+$/, '')
-  const path = (key: string): string => `${root}/${safeKey(key)}`
-  const meta = (key: string): string => `${root}/${META}/${safeKey(key)}.json`
-  const parent = (p: string): string => p.slice(0, p.lastIndexOf('/'))
-  return {
-    async get(key) {
-      const f = await load()
-      const stat = await f.stat(path(key)).catch(() => null)
-      if (!stat?.isFile()) return null
-      const data = await f.readFile(path(key))
-      const type = await f
-        .readFile(meta(key), 'utf8')
-        .then((t) => (JSON.parse(t) as { type?: string }).type)
-        .catch(() => undefined)
-      const body = new Response(data).body as ReadableStream<Uint8Array>
-      return {
-        body,
-        ...readers(body),
-        size: stat.size,
-        etag: `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`,
-        ...(type ? { type } : {}),
-      }
-    },
-    async put(key, body, options) {
-      const f = await load()
-      const data =
-        typeof body === 'string'
-          ? body
-          : new Uint8Array(
-              body instanceof Uint8Array ? body : await new Response(body).arrayBuffer(),
-            )
-      await f.mkdir(parent(path(key)), { recursive: true })
-      await f.writeFile(path(key), data)
-      if (options?.type) {
-        await f.mkdir(parent(meta(key)), { recursive: true })
-        await f.writeFile(meta(key), JSON.stringify({ type: options.type }))
-      } else await f.rm(meta(key), { force: true })
-    },
-    async delete(key) {
-      const f = await load()
-      await f.rm(path(key), { force: true })
-      await f.rm(meta(key), { force: true })
-    },
-    async list(prefix = '') {
-      const f = await load()
-      const names = await f.readdir(root, { recursive: true }).catch(() => [] as string[])
-      const keys: string[] = []
-      for (const name of names) {
-        const key = name.split('\\').join('/')
-        if (key === META || key.startsWith(`${META}/`) || !key.startsWith(prefix)) continue
-        if ((await f.stat(`${root}/${key}`)).isFile()) keys.push(key)
-      }
-      return keys.sort()
-    },
-  }
-}
-
 /** A cached response, as the server stores it (opaque here). */
 export interface CachedPage {
   time: number
@@ -309,8 +213,8 @@ export function kvCache<T = CachedPage>(
       try {
         await kv().put(prefix + key, JSON.stringify(entry), kvTtl(options?.ttl))
       } catch (e) {
-        // KV takes one write per second to a key. Refused for that, another isolate has just stored its copy.
-        if (!/\b429\b/.test(String(e))) throw e
+        // Refused as too soon, another isolate has just stored its copy.
+        if (!tooSoon(e)) throw e
       }
     },
     async delete(key) {
@@ -331,44 +235,23 @@ export function kvCache<T = CachedPage>(
 
 /** KV in memory, per process. */
 export function memoryKv(): KvStore {
-  const map = new Map<string, { text: string; expires: number | null }>()
-  // Advance faster than insertions, including keys no client ever reads again. No global timer.
-  let sweep = map.entries()
-  function prune() {
-    for (let n = 0; n < 2; n++) {
-      const item = sweep.next()
-      if (item.done) {
-        sweep = map.entries()
-        continue
-      }
-      const [key, entry] = item.value
-      if (expired(entry.expires)) map.delete(key)
-    }
-  }
+  const kept = new Expiring<string>()
   return {
     async get(key) {
-      const e = map.get(key)
-      if (!e) return null
-      if (expired(e.expires)) {
-        map.delete(key)
-        return null
-      }
-      return JSON.parse(e.text)
+      const text = kept.get(key)
+      return text === undefined ? null : JSON.parse(text)
     },
     async set(key, value, options) {
-      prune()
-      map.set(key, { text: encode(value), expires: expiresAt(options?.ttl) })
+      kept.set(key, encode(value), options?.ttl)
     },
     async increment(key, { ttl }) {
-      prune()
-      const old = map.get(key)
-      const count = (old && !expired(old.expires) ? Number(old.text) : 0) + 1
+      const count = Number(kept.get(key) ?? 0) + 1
       if (!Number.isSafeInteger(count)) throw new TypeError('Expected an integer counter')
-      map.set(key, { text: String(count), expires: expiresAt(ttl) })
+      kept.set(key, String(count), ttl)
       return count
     },
     async delete(key) {
-      map.delete(key)
+      kept.delete(key)
     },
   }
 }

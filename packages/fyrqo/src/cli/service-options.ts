@@ -1,16 +1,25 @@
 import { isPlainObject, isRecord } from '#config/guards'
-import type { Plugin } from '#server'
+import { isBuiltinName, type Plugin } from '#server'
 import type { FyrqoConfig } from './config.ts'
 import type { ServiceConfig } from './service-types.ts'
 
-/** A plugin's original index in the project, start file or named list. */
+/** What a named app takes of one list of plugins: the project's, its start file's or its own. */
 export interface PluginSelection {
+  /** The places of those it takes, in the list. */
   indices: number[]
   total: number
+  /** One of those isn't built in: the server needs the list's code. */
+  custom: boolean
+  /** `inherit` leaves out the list as a whole, whatever it holds. */
+  off: boolean
 }
+
+/** Whether a named app has less than the list gives. */
+export const leavesOut = (s: PluginSelection): boolean => s.off || s.indices.length !== s.total
 
 /** Each layer owns its definitions. A replacement runs in its new layer, once. */
 export function selectPlugins(
+  inherits: boolean,
   root: readonly Plugin[] = [],
   file: readonly Plugin[] = [],
   named: readonly Plugin[] = [],
@@ -32,14 +41,16 @@ export function selectPlugins(
       throw new Error(`excludePlugins: "${name}" must name an inherited plugin`)
   }
   const plugins: Plugin[] = []
-  const selection = layers.map((list, i) => {
+  const selection = layers.map((list, i): PluginSelection => {
     const indices: number[] = []
+    let custom = false
     for (const [index, plugin] of list.entries()) {
       if (owner.get(plugin.name) !== i || removed.has(plugin.name)) continue
       indices.push(index)
       plugins.push(plugin)
+      custom ||= !isBuiltinName(plugin.name)
     }
-    return { indices, total: list.length }
+    return { indices, total: list.length, custom, off: i === 0 && !inherits }
   })
   return { plugins, selection }
 }

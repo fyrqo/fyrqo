@@ -44,6 +44,7 @@ the complete build.
 | Piece | Brotli | Ships on |
 | --- | --- | --- |
 | Island loader | {{size:loader}} | pages with islands (inlined) |
+| Island loader with the client router | {{size:loader-router}} | replaces the default loader in apps with `navigation: 'client'` |
 | Island loader with [lifecycle events](/docs/islands#observe-an-island-before-it-mounts) | {{size:loader-lifecycle}} | replaces the default loader when `app.islands.lifecycle` is enabled |
 | Runtime (signals + DOM) | {{size:runtime}} | the first island on a page |
 | A counter island | ≈0.2 KB | when it's needed |
@@ -66,6 +67,7 @@ The Fyrqo repository checks its own bundles on every pull request (`bun run size
 | --- | --- | --- |
 | Runtime | {{size:runtime}} | {{budget:runtime}} |
 | Island loader | {{size:loader}} | {{budget:loader}} |
+| Island loader with the client router | {{size:loader-router}} | {{budget:loader-router}} |
 | Island loader with lifecycle events | {{size:loader-lifecycle}} | {{budget:loader-lifecycle}} |
 | Store | {{size:store}} | {{budget:store}} |
 | Store, every export | {{size:store-full}} | {{budget:store-full}} |

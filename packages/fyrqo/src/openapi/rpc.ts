@@ -1,4 +1,5 @@
 import { BODY_LIMIT, RPC_MAX_VALUES } from '#config/defaults'
+import { dropPrefetched } from '#config/prefetched'
 import type { RequestContext } from '#router'
 import { dataOf } from '#router/answers'
 import { reportError } from '#router/codecs'
@@ -210,7 +211,9 @@ export function unaryRpc<I, O, const P extends string>(
         void response.body?.cancel().catch(() => {})
         throw new Error(`Connect request failed (HTTP ${response.status})`)
       }
-      return output.parse(decode(await read(response, maxBytes)))
+      const answer = output.parse(decode(await read(response, maxBytes)))
+      dropPrefetched()
+      return answer
     },
   }
 }

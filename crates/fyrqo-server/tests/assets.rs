@@ -46,3 +46,97 @@ async fn files_under_the_apps_prefix_are_cached_for_good_and_the_default_folder_
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn a_file_is_compressed_once_however_its_url_is_written() {
+    let dir = std::env::temp_dir().join(format!("fyrqo-assets-once-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("_fyrqo")).unwrap();
+    let script = "console.log(1)//".repeat(600);
+    std::fs::write(dir.join("_fyrqo/app-abc.js"), &script).unwrap();
+    let s = server(&serde_json::json!({
+        "static": { "dir": dir.to_string_lossy(), "dotfiles": true },
+        "compression": true,
+    }));
+    let mut copies = Vec::new();
+    let spellings = ["app-abc.js", "%61pp-abc.js", "a%70p-abc.js", "./app-abc.js", "././app-abc.js"];
+    for path in spellings.map(String::from).into_iter().chain((0..20).map(|n| format!("app-abc.js?{n}"))) {
+        let mut request = get(&format!("/_fyrqo/{path}"));
+        request.headers_mut().insert("accept-encoding", "gzip".parse().unwrap());
+        let r = s.fetch(request, None).await;
+        assert_eq!((r.status().as_u16(), r.headers()["content-encoding"].to_str().unwrap()), (200, "gzip"), "{path}");
+        let Body::Full(bytes) = r.into_body() else { panic!("{path}: a whole body") };
+        copies.push(bytes);
+    }
+    // Not only equal: the very same bytes in memory, which nobody compressed again.
+    assert!(copies.iter().all(|c| c.as_ptr() == copies[0].as_ptr()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// What `target` answers: the status, and the body of a file.
+async fn text(s: &Server, target: &str) -> (u16, String) {
+    let r = s.fetch(get(target), None).await;
+    let status = r.status().as_u16();
+    let body = r.into_body().bytes(None).await.unwrap();
+    (status, String::from_utf8_lossy(&body).into_owned())
+}
+
+/// The same cases as `packages/fyrqo/test/serve/static.test.ts`.
+#[tokio::test]
+async fn a_file_is_found_by_its_address_however_that_is_escaped() {
+    let dir = std::env::temp_dir().join(format!("fyrqo-names-{}", std::process::id()));
+    for file in [
+        "about.html",
+        "ar/حول.html",
+        "items/a b.html",
+        "items/a%3Ab.html",
+        "items/a%2Fb.html",
+        "items/a/b.html",
+        "items/a%3Ab.txt",
+        "items/list #1.html",
+        "résumé #1.pdf",
+    ] {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, file).unwrap();
+    }
+    let at = dir.to_string_lossy();
+    let s = server(&serde_json::json!({ "static": { "dir": at, "headers": [
+        { "path": "/ar/حول", "set": { "x-called": "1" } },
+        { "path": "/ar/%D8%AD%D9%88%D9%84", "set": { "x-address": "1" } },
+        { "path": "/items/a%3Ab", "set": { "x-address": "1" } },
+        { "path": "/items/list", "set": { "x-other": "1" } },
+    ] } }));
+    for (target, file) in [
+        ("/about", "about.html"),
+        ("/ar/%D8%AD%D9%88%D9%84", "ar/حول.html"),
+        ("/ar/%d8%ad%d9%88%d9%84", "ar/حول.html"),
+        ("/items/a%20b", "items/a b.html"),
+        ("/items/%61%20b.html", "items/a b.html"),
+        ("/items/a%3Ab", "items/a%3Ab.html"),
+        ("/items/a%3ab.txt", "items/a%3Ab.txt"),
+        ("/items/list%20%231", "items/list #1.html"),
+        ("/r%C3%A9sum%C3%A9%20%231.pdf", "résumé #1.pdf"),
+        // An escaped slash is part of a name first, then a folder.
+        ("/items/a%2Fb", "items/a%2Fb.html"),
+        ("/items/a/b", "items/a/b.html"),
+        ("/items%2Fa%20b", "items/a b.html"),
+    ] {
+        assert_eq!(text(&s, target).await, (200, file.to_string()), "{target}");
+    }
+    // A header rule names a file as it is called, or by its address.
+    for (target, names) in [
+        ("/ar/%d8%ad%d9%88%d9%84", vec!["x-address", "x-called"]),
+        ("/items/a%3Ab", vec!["x-address"]),
+        ("/about", vec![]),
+    ] {
+        let r = s.fetch(get(target), None).await;
+        let mut sent: Vec<&str> = r.headers().keys().map(|k| k.as_str()).filter(|k| k.starts_with("x-")).collect();
+        sent.sort_unstable();
+        assert_eq!(sent, names, "{target}");
+    }
+    let always = server(&serde_json::json!({ "static": { "dir": at, "trailingSlash": "always" } }));
+    assert_eq!(text(&always, "/ar/%D8%AD%D9%88%D9%84/").await.1, "ar/حول.html");
+    let moved = always.fetch(get("/items/a%3Ab?x=1"), None).await;
+    assert_eq!(moved.headers()["location"], "/items/a%3Ab/?x=1");
+    let _ = std::fs::remove_dir_all(dir);
+}

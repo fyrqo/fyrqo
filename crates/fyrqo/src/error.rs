@@ -71,9 +71,10 @@ pub fn not_found() -> Error {
     error(404, "Not found")
 }
 
-/// A redirect to return early. `status`: 301, 302, 303 (default for forms), 307 or 308.
+/// A redirect to return early. `status`: 301, 302, 303 (default for forms), 307 or 308. For an address with a line break
+/// it is the error that says so (500).
 pub fn redirect(location: &str, status: u16) -> Error {
-    Error::Response(crate::response::redirect(location, status))
+    crate::response::try_redirect(location, status).map_or_else(|e| e, Error::Response)
 }
 
 /// A plain error (500) with a message.

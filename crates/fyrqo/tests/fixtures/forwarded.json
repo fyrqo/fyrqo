@@ -1,0 +1,110 @@
+{
+  "$comment": "The client address, protocol and host behind trusted proxies (server.trustProxy, server.forwardedHeaders). Checked by packages/fyrqo/test/serve/server.test.ts and crates/fyrqo-server/tests/security.rs. Each request is http://internal/p from the socket 10.0.0.9. A header value holds one character per byte (Latin-1). `ip` null: no address, never the proxy's.",
+  "cases": [
+    { "name": "one proxy", "trust": 1, "headers": [["x-forwarded-for", "203.0.113.9"]], "ip": "203.0.113.9" },
+    {
+      "name": "what the visitor sent comes before the address the proxy wrote",
+      "trust": 1,
+      "headers": [["x-forwarded-for", "10.0.0.1, 203.0.113.9"]],
+      "ip": "203.0.113.9"
+    },
+    {
+      "name": "a byte outside ASCII from the visitor hides nothing",
+      "trust": 1,
+      "headers": [["x-forwarded-for", "\u00e9, 203.0.113.9"]],
+      "ip": "203.0.113.9"
+    },
+    {
+      "name": "UTF-8 bytes from the visitor on a line of their own",
+      "trust": 1,
+      "headers": [
+        ["x-forwarded-for", "\u00c3\u00a9"],
+        ["x-forwarded-for", "203.0.113.9"]
+      ],
+      "ip": "203.0.113.9"
+    },
+    {
+      "name": "a byte outside ASCII before the protocol and the host",
+      "trust": 1,
+      "headers": [
+        ["x-forwarded-for", "203.0.113.9"],
+        ["x-forwarded-proto", "\u00e9, https"],
+        ["x-forwarded-host", "\u00e9, shop.example"]
+      ],
+      "ip": "203.0.113.9",
+      "url": "https://shop.example/p"
+    },
+    { "name": "the proxy's element is a byte outside ASCII", "trust": 1, "headers": [["x-forwarded-for", "\u00e9"]], "ip": null },
+    { "name": "the proxy's element is a word", "trust": 1, "headers": [["x-forwarded-for", "203.0.113.9, unknown"]], "ip": null },
+    { "name": "the proxy's element is empty", "trust": 1, "headers": [["x-forwarded-for", "203.0.113.9, "]], "ip": null },
+    { "name": "an empty header", "trust": 1, "headers": [["x-forwarded-for", ""]], "ip": null },
+    { "name": "no header: the request did not pass the proxy", "trust": 1, "headers": [], "ip": "10.0.0.9" },
+    {
+      "name": "two proxies",
+      "trust": 2,
+      "headers": [["x-forwarded-for", "10.0.0.1, 203.0.113.9, 10.0.0.2"]],
+      "ip": "203.0.113.9"
+    },
+    {
+      "name": "two proxies, the inner one wrote nothing: the positions stay",
+      "trust": 2,
+      "headers": [["x-forwarded-for", "10.0.0.1, 203.0.113.9, "]],
+      "ip": "203.0.113.9"
+    },
+    {
+      "name": "two proxies, the outer one wrote no address",
+      "trust": 2,
+      "headers": [["x-forwarded-for", "10.0.0.1, unknown, 10.0.0.2"]],
+      "ip": null
+    },
+    { "name": "fewer elements than proxies: the first", "trust": 2, "headers": [["x-forwarded-for", "203.0.113.9"]], "ip": "203.0.113.9" },
+    { "name": "any proxy: the first element", "trust": true, "headers": [["x-forwarded-for", "203.0.113.9, 10.0.0.2"]], "ip": "203.0.113.9" },
+    { "name": "any proxy, the first element is no address", "trust": true, "headers": [["x-forwarded-for", "abc, 10.0.0.2"]], "ip": null },
+    { "name": "IPv4 with a port", "trust": 1, "headers": [["x-forwarded-for", "203.0.113.9:4711"]], "ip": "203.0.113.9" },
+    { "name": "IPv4 with leading zeros is none", "trust": 1, "headers": [["x-forwarded-for", "203.0.113.09"]], "ip": null },
+    { "name": "IPv4 out of range is none", "trust": 1, "headers": [["x-forwarded-for", "203.0.113.256"]], "ip": null },
+    { "name": "IPv6", "trust": 1, "headers": [["x-forwarded-for", "2001:db8::1"]], "ip": "2001:db8::1" },
+    { "name": "IPv6 in brackets", "trust": 1, "headers": [["x-forwarded-for", "[2001:db8::1]"]], "ip": "2001:db8::1" },
+    { "name": "IPv6 in brackets with a port", "trust": 1, "headers": [["x-forwarded-for", "[2001:db8::1]:4711"]], "ip": "2001:db8::1" },
+    { "name": "text after the brackets", "trust": 1, "headers": [["x-forwarded-for", "[2001:db8::1]x"]], "ip": null },
+    { "name": "an IPv4-mapped address stays as written", "trust": 1, "headers": [["x-forwarded-for", "::ffff:203.0.113.9"]], "ip": "::ffff:203.0.113.9" },
+    { "name": "a link-local address without its zone", "trust": 1, "headers": [["x-forwarded-for", "fe80::1%eth0"]], "ip": "fe80::1" },
+    { "name": "nine groups are no address", "trust": 1, "headers": [["x-forwarded-for", "1:2:3:4:5:6:7:8:9"]], "ip": null },
+    {
+      "name": "Forwarded: the proxy's element",
+      "family": "forwarded",
+      "trust": 1,
+      "headers": [["forwarded", "for=10.0.0.1;host=other.example, for=\"[2001:db8::1]:4711\";proto=HTTPS;host=\"shop.example\""]],
+      "ip": "2001:db8::1",
+      "url": "https://shop.example/p"
+    },
+    {
+      "name": "Forwarded: a byte outside ASCII from the visitor hides nothing",
+      "family": "forwarded",
+      "trust": 1,
+      "headers": [["forwarded", "for=\u00e9, for=203.0.113.9;proto=https"]],
+      "ip": "203.0.113.9",
+      "url": "https://internal/p"
+    },
+    { "name": "Forwarded: unknown", "family": "forwarded", "trust": 1, "headers": [["forwarded", "for=203.0.113.9, for=unknown"]], "ip": null },
+    { "name": "Forwarded: a hidden name", "family": "forwarded", "trust": 1, "headers": [["forwarded", "for=203.0.113.9, for=_hidden"]], "ip": null },
+    {
+      "name": "Forwarded: the proxy's element has no `for`",
+      "family": "forwarded",
+      "trust": 1,
+      "headers": [["forwarded", "for=203.0.113.9, proto=https"]],
+      "ip": null,
+      "url": "https://internal/p"
+    },
+    {
+      "name": "Forwarded: two proxies, the inner one without `for`: the positions stay",
+      "family": "forwarded",
+      "trust": 2,
+      "headers": [["forwarded", "for=10.0.0.1, for=203.0.113.9, proto=https"]],
+      "ip": "203.0.113.9"
+    },
+    { "name": "Forwarded: an empty header", "family": "forwarded", "trust": 1, "headers": [["forwarded", ""]], "ip": null },
+    { "name": "Forwarded: no header", "family": "forwarded", "trust": 1, "headers": [["x-forwarded-for", "203.0.113.9"]], "ip": "10.0.0.9" },
+    { "name": "no trusted proxy: the headers are ignored", "trust": false, "headers": [["x-forwarded-for", "203.0.113.9"], ["x-forwarded-host", "shop.example"]], "ip": "10.0.0.9" }
+  ]
+}

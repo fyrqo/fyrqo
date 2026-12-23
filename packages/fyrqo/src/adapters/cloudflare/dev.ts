@@ -8,7 +8,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { SRC_DIR, WORK_DIR, WORKER_ENTRY } from '#config/defaults'
 import { CLOUDFLARE_CONFIG_FILES } from '#config/defaults-hosts'
 import { installCommand, installDocs } from '#config/packages'
-import { findConfigFile, readAppConfig, rebasePaths } from './config.ts'
+import { workerName as deployedName, findConfigFile, readAppConfig, rebasePaths } from './config.ts'
 import {
   DEV_SCHEDULED_PATH,
   needsNode,
@@ -31,6 +31,8 @@ export interface DevPlatformContext {
   workDir?: string
   /** A folder of this dev session for generated files. Default `dev/cloudflare` in the work folder. */
   sessionDir?: string
+  /** With `services`: the one this dev server runs. */
+  service?: { name: string; ownAdapter: boolean }
   log: (message: string) => void
 }
 
@@ -74,7 +76,7 @@ export function devExecutionContext(): {
 
 let warned = false
 let warnedNode = false
-/** The platform Worker per app: a restart stops the old one first, as both take the same name. */
+/** The platform Worker per app or service: a restart stops the old one first, as both take the same name. */
 const running = new Map<string, PlatformWorker>()
 
 /** Starts local bindings for the app's Wrangler config (none without a config or wrangler). */
@@ -83,6 +85,8 @@ export async function startDevPlatform(
   options: {
     config?: string | undefined
     env?: string | undefined
+    /** The adapter's own options pick the config or the environment (see `workerName`). */
+    picked?: boolean
     /** The Worker's own module, relative to `srcDir` (the adapter's `worker` option). */
     worker?: string | undefined
     persist: boolean | string
@@ -101,6 +105,7 @@ export async function startDevPlatform(
   // Validates the file and the environment with Fyrqo's messages before Wrangler reads it.
   const app = readAppConfig(ctx.root, { config: options.config, env: options.env })
   if (!app) return none([file, workerFile])
+  const name = deployedName(ctx.root, app.config, ctx.service, options.picked)
   const wrangler = await loadWrangler(ctx.root)
   if (!wrangler) {
     if (!warned)
@@ -128,9 +133,10 @@ export async function startDevPlatform(
     ? scanWorker(readFileSync(workerFile, 'utf8'), workerName)
     : undefined
   let worker: PlatformWorker | undefined
-  const previous = running.get(ctx.root)
+  const key = JSON.stringify([ctx.root, ctx.service?.name])
+  const previous = running.get(key)
   if (previous) {
-    running.delete(ctx.root)
+    running.delete(key)
     await previous.stop()
   }
   if (exports && (exports.classes.length > 0 || exports.handlers.length > 0)) {
@@ -142,7 +148,7 @@ export async function startDevPlatform(
     } else if (cli) {
       worker = await startPlatformWorker({
         root: ctx.root,
-        app,
+        app: { ...app, config: { ...app.config, name } },
         userWorker: workerFile,
         exports,
         data: ctx.data,
@@ -153,7 +159,7 @@ export async function startDevPlatform(
         envFiles: devVarsFiles(configDir, app.env),
         log: ctx.log,
       })
-      running.set(ctx.root, worker)
+      running.set(key, worker)
     }
   }
 
@@ -215,8 +221,8 @@ export async function startDevPlatform(
     dispose: async () => {
       await exec.settle()
       await proxy.dispose()
-      if (worker && running.get(ctx.root) === worker) {
-        running.delete(ctx.root)
+      if (worker && running.get(key) === worker) {
+        running.delete(key)
         await worker.stop()
       }
     },

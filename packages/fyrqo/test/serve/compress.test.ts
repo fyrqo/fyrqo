@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { brotliDecompressSync, gunzipSync } from 'node:zlib'
+import {
+  brotliDecompressSync,
+  createBrotliDecompress,
+  createGunzip,
+  gunzipSync,
+  gzipSync,
+} from 'node:zlib'
+import { COMPRESS_CACHE_ENTRIES, COMPRESS_CACHE_ENTRY_BYTES } from '../../src/config/defaults.ts'
 import { compressor, negotiate, streamCompress } from '../../src/serve/compress.ts'
 
 const big = 'hello fyrqo '.repeat(200)
@@ -44,14 +51,14 @@ describe('compressor', () => {
     const protectedBody = res(big, 'text/plain', { 'cache-control': 'private, NO-TRANSFORM' })
     expect(await c.compress(req('gzip'), protectedBody)).toBe(protectedBody)
   })
-  test('zero cache entries retains no immutable assets', async () => {
-    const uncached = compressor({ cacheEntries: 0 })
+  test('zero cache entries retains no immutable assets, and spends no static quality on them', async () => {
+    const uncached = compressor({ cacheEntries: 0, gzipLevel: { dynamic: 1, static: 9 } })
     for (const body of [big, `${big}!`]) {
       const out = await uncached.compress(
         req('gzip', '/_fyrqo/asset.js'),
-        res(body, 'text/javascript', { etag: '"same"' }),
+        res(body, 'text/javascript', { etag: '"same"', 'content-length': String(body.length) }),
       )
-      expect(gunzipSync(new Uint8Array(await out.arrayBuffer())).toString()).toBe(body)
+      expect(Buffer.from(await out.arrayBuffer())).toEqual(gzipSync(body, { level: 1 }))
     }
   })
   test('brotli and gzip, decodable, with vary and a weakened ETag', async () => {
@@ -103,6 +110,32 @@ describe('compressor', () => {
     const one = await c.compress(req('br', '/_fyrqo/x.js'), asset(big))
     const two = await c.compress(req('br', '/_fyrqo/x.js'), asset('ignored because cached'))
     expect(new Uint8Array(await two.arrayBuffer())).toEqual(new Uint8Array(await one.arrayBuffer()))
+  })
+  test('one copy of a hashed file, however its URL is written and however many ask at once', async () => {
+    const shared = compressor()
+    const asset = (body: string): Response => res(body, 'text/javascript', { etag: '"v1"' })
+    const read = async (r: Response): Promise<string> =>
+      brotliDecompressSync(Buffer.from(await r.arrayBuffer())).toString()
+    const [first, second] = await Promise.all([
+      shared.compress(req('br', '/_fyrqo/x.js'), asset(big)),
+      shared.compress(req('br', '/_fyrqo/x.js'), asset(`${big}, compressed again`)),
+    ])
+    expect(await read(second)).toBe(await read(first))
+    for (const path of ['/_fyrqo/x.js?1', '/_fyrqo/x.js?2', '/_fyrqo/%78.js', '/%5Ffyrqo/x.js'])
+      expect(await read(await shared.compress(req('br', path), asset('not the copy')))).toBe(big)
+  })
+  test('copies stay within their memory: the oldest makes room', async () => {
+    // Level 0 stores the bytes as they are, so a copy is as large as its file.
+    const stored = compressor({ gzipLevel: { static: 0 } })
+    const text = 'x'.repeat((COMPRESS_CACHE_ENTRIES * COMPRESS_CACHE_ENTRY_BYTES * 2) / 5)
+    const ask = async (name: string, body: string): Promise<number> => {
+      const asset = res(body, 'text/javascript', { etag: '"v1"' })
+      const out = await stored.compress(req('gzip', `/_fyrqo/${name}.js`), asset)
+      return gunzipSync(Buffer.from(await out.arrayBuffer())).length
+    }
+    for (const name of ['a', 'b', 'c']) expect(await ask(name, text)).toBe(text.length)
+    expect(await ask('c', big)).toBe(text.length)
+    expect(await ask('a', big)).toBe(big.length)
   })
   test('the cache holds only shareable GET 200s, keyed by their ETag', async () => {
     const fresh = compressor()
@@ -180,7 +213,82 @@ describe('compressor', () => {
     await reader.cancel()
     expect(cancelled).toBe(true)
   })
+  for (const encoding of ['br', 'gzip'] as const) {
+    // A model's answer comes in pieces, and some of them carry no text: its thoughts, why it ended.
+    for (const pieces of [
+      ['', '', '', 'Hello', ' world'],
+      ['Hello', '', '', ' world'],
+      ['Hello', ' world', '', ''],
+      ['', ''],
+      [],
+    ])
+      test(`${encoding}: each piece of ${JSON.stringify(pieces)} arrives as it comes, and the stream ends`, async () => {
+        const source = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>()
+        const body = new ReadableStream<Uint8Array>({ start: (ctrl) => source.resolve(ctrl) })
+        const plain = encoding === 'br' ? createBrotliDecompress() : createGunzip()
+        let text = ''
+        plain.on('data', (d) => {
+          text += d
+        })
+        let ended = false
+        plain.on('end', () => {
+          ended = true
+        })
+        const all = (async () => {
+          for await (const chunk of streamCompress(body, encoding)) plain.write(chunk)
+          plain.end()
+        })()
+        const ctrl = await source.promise
+        let sent = ''
+        for (const piece of pieces) {
+          ctrl.enqueue(new TextEncoder().encode(piece))
+          sent += piece
+          await until(() => text === sent)
+          expect(text).toBe(sent)
+        }
+        ctrl.close()
+        await until(() => ended)
+        expect(ended).toBe(true)
+        await all
+      })
+    test(`${encoding}: a source that fails ends the answer with its error`, async () => {
+      let n = 0
+      const body = new ReadableStream<Uint8Array>({
+        pull(ctrl) {
+          if (n++ > 1) throw new Error('model gone')
+          ctrl.enqueue(new Uint8Array(n))
+        },
+      })
+      const reader = streamCompress(body, encoding).getReader()
+      await reader.read()
+      const rest = (async () => {
+        while (!(await reader.read()).done);
+      })()
+      await expect(rest).rejects.toThrow('model gone')
+    })
+    test(`${encoding}: a visitor who leaves ends a source that only gives empty pieces`, async () => {
+      const cancelled = Promise.withResolvers<unknown>()
+      const body = new ReadableStream<Uint8Array>({
+        async pull(ctrl) {
+          await Bun.sleep(1)
+          ctrl.enqueue(new Uint8Array(0))
+        },
+        cancel: (reason) => cancelled.resolve(reason),
+      })
+      const reader = streamCompress(body, encoding).getReader()
+      const waiting = reader.read()
+      await Bun.sleep(10)
+      await reader.cancel('gone')
+      expect(await cancelled.promise).toBe('gone')
+      expect((await waiting).done).toBe(true)
+    })
+  }
 })
+
+/** Waits until `ready`, one second at the most. */
+async function until(ready: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !ready(); i++) await Bun.sleep(5)
+}
 
 test('types can be a pattern string (as written into the build)', async () => {
   const c = compressor({ types: '^text/plain' })

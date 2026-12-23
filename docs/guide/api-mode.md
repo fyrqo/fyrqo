@@ -10,6 +10,7 @@ order: 5
 A Fyrqo server serves every route by default: pages, endpoints (`+server.ts`), or both at one URL. `backend.routes` chooses which of them a build serves, so one project can deploy its API on its own, its pages on their own, or both:
 
 ```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
 import { cors } from 'fyrqo/plugins'
 
 export default defineConfig({
@@ -26,6 +27,7 @@ export default defineConfig({
 - **A path is a base.** `/api` is `/api` and every route under it (`/api/users`, `/api/users/1`), by whole segments, so never `/apiary`. `*` is one segment (`/users/*/posts`), and inside a segment any run of characters (`/feeds/*.xml`). `{ path, exact: true }` is that path alone. Every option that takes paths (`headers`, `rateLimit`) reads them the same way, on both runtimes.
 - **`include` first, then `exclude`.** Use either or both; with neither, every route is served.
 - **A route left out is not built.** It isn't bundled or prerendered, and its URL answers 404 like any unknown URL. The build lists how many routes it left out, and warns about a pattern that matches no route (most likely a typo).
+- **Files in `public/` are served, too.** The lists are about routes. One case is left: an `.html` file, or one without an ending, whose address a dynamic page of the build has as well (`[...path]`). It counts as that page.
 - **No page served, JSON errors.** When the lists leave no page, every error is JSON, browsers included.
 
 ## Endpoint-only builds
@@ -71,11 +73,11 @@ error pages. If only endpoints remain, errors use JSON.
 At deploy time, `--include` and `--exclude` (or `FYRQO_ROUTES_INCLUDE` and `FYRQO_ROUTES_EXCLUDE`, comma-separated, a platform variable on Cloudflare) narrow what the build serves. They never widen it, since a route the build left out isn't in it:
 
 ```bash
-./dist/server/app --include /api                    # Rust
-FYRQO_ROUTES_INCLUDE=/api bun dist/index.js         # TS
+./dist/server/app --include /api                                       # Rust
+NODE_ENV=production FYRQO_ROUTES_INCLUDE=/api bun dist/index.js        # TS
 ```
 
-The static file server follows the lists too: a prerendered page they leave out is not served.
+The static file server follows the lists too: a prerendered page they leave out is not served, in any [language](/docs/i18n#rules-and-route-lists).
 
 CORS is off unless the [`cors()` plugin](/docs/plugins#built-in-plugins) is listed (`backend.cors` before). Origins listed there may also post forms (the cross-site form check allows them). For a typed client in the separate frontend, see [OpenAPI](/docs/openapi#typed-client).
 

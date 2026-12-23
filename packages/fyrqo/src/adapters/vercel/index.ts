@@ -1,6 +1,9 @@
 import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { type AdapterContext, bundle, headerRoutes, remotePattern } from '#adapters/utils'
+import { join, relative } from 'node:path'
+import { type AdapterContext, headerRoutes, remotePattern } from '#adapters/utils'
+import { bundleServer } from '#adapters/utils/bundle'
+import { appName, serviceName } from '#adapters/utils/names'
+import { hostRoot } from '#adapters/utils/paths'
 import { unremovable } from '#adapters/utils/rules'
 import { CHANNEL_PREFIX, JOBS_CRON_PATH } from '#config/defaults'
 import { VERCEL_STATIC_HEADERS } from '#config/defaults-hosts'
@@ -22,6 +25,15 @@ export default function (request, context) {
   return handler(request, ip ? Object.assign(Object.create(context ?? null), { clientAddress: ip }) : context)
 }
 `
+
+/** The path the CDN finds a page's file by: the decoded address, but for an escaped slash, which is no folder's. */
+function cdnPath(page: string): string {
+  try {
+    return decodeURIComponent(page.slice(1).replace(/%2f/gi, '%252F'))
+  } catch {
+    return page.slice(1)
+  }
+}
 
 /** The URLs the CDN serves from `dir`: every file by its path, a prerendered page by the page's (`/about`). */
 function staticUrls(dir: string, prerendered: readonly string[]): string[] {
@@ -69,12 +81,15 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
       // between a static file and the function found after the deploy.
       checkRemovals(ctx)
       const pages = checkPrerenders(ctx, options.isr)
-      const output = join(ctx.root, '.vercel', 'output')
-      rmSync(output, { recursive: true, force: true })
+      const base = hostRoot(ctx, 'VERCEL', '.vercel/output')
+      const output = join(base, '.vercel', 'output')
+      // Also the root's for a service: `vercel deploy --prebuilt` would send what an earlier build left there.
+      for (const dir of [ctx.root, base])
+        rmSync(join(dir, '.vercel', 'output'), { recursive: true, force: true })
       cpSync(ctx.clientDir, join(output, 'static'), { recursive: true })
       const fn = join(output, 'functions', 'render.func')
       mkdirSync(fn, { recursive: true })
-      await bundle(ctx, FUNCTION, fn, 'index.js', 'browser')
+      await bundleServer(ctx, FUNCTION, fn, 'index.js', 'vercel')
       writeFileSync(
         join(fn, '.vc-config.json'),
         JSON.stringify({
@@ -114,8 +129,8 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
               (ctx.prerendered ?? [])
                 .filter((p) => p !== '/')
                 .map((p) => [
-                  `${p.slice(1)}.html`,
-                  { path: p.slice(1), contentType: 'text/html; charset=utf-8' },
+                  fileFor(p),
+                  { path: cdnPath(p), contentType: 'text/html; charset=utf-8' },
                 ]),
             ),
             routes: [
@@ -145,7 +160,11 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
           2,
         ),
       )
-      ctx.log(`vercel: ${output}  (deploy: vercel deploy --prebuilt)`)
+      const where =
+        ctx.service && base !== ctx.root
+          ? ` --cwd ${relative(ctx.root, base)} --project ${serviceName(appName(ctx.root), ctx.service.name)}`
+          : ''
+      ctx.log(`vercel: ${output}  (deploy: vercel deploy --prebuilt${where})`)
     },
   }
 }

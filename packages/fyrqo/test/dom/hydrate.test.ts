@@ -1,98 +1,9 @@
-import './setup.ts'
-import { afterAll, describe, expect, test } from 'bun:test'
-import { rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { compile } from '#compiler'
-import { type RenderContext, renderToString, c as ssrCall } from '#server/runtime'
+import { describe, expect, test } from 'bun:test'
 import { hydrate, render } from '../../src/dom/index.ts'
+import { withoutComments } from '../core/markup.ts'
+import { click, identical, islands, nodes, removals } from './islands.ts'
 
-/*
- * Hydration against the real server output: each source is compiled for the server (ssr) and the
- * browser (dom), rendered to HTML inside its <fyrqo-island>, then hydrated.
- */
-
-let seq = 0
-const dir = join(import.meta.dir, '.compiled')
-afterAll(() => rmSync(dir, { recursive: true, force: true }))
-
-type Component = (props: Record<string, unknown>) => unknown
-
-async function load(source: string, mode: 'ssr' | 'dom'): Promise<Record<string, Component>> {
-  const { code } = compile(source, 'island.tsx', {
-    mode,
-    id: 'src/island.tsx',
-    domRuntime: '#dom',
-    ssrRuntime: '#server/runtime',
-  })
-  const file = join(dir, `h${seq++}-${mode}-${Bun.hash(code)}.ts`)
-  await Bun.write(file, code)
-  return import(file)
-}
-
-interface Island {
-  /** An element in the document holding the island's server HTML. */
-  el: HTMLElement
-  /** The browser module's island export. */
-  Comp: Component
-  data: string
-  html: string
-}
-
-/** Server-renders island `name` from `source` with `props`, and loads its browser module. */
-async function serve(
-  source: string,
-  name: string,
-  props: Record<string, unknown> = {},
-): Promise<Island> {
-  const server = await load(source, 'ssr')
-  const browser = await load(source, 'dom')
-  const ctx: RenderContext = { resolveIsland: () => '/island.js', islands: [], dev: false }
-  const html = renderToString(() => ssrCall(server[name] as Component, props), ctx)
-  const host = document.createElement('div')
-  host.innerHTML = html
-  const island = host.querySelector('fyrqo-island') as HTMLElement
-  expect(island).not.toBeNull()
-  // The island's server HTML in a plain element: the loader (loader.test.ts) must not take it.
-  const el = document.createElement('x-island')
-  el.innerHTML = island.innerHTML
-  document.body.append(el)
-  return {
-    el,
-    data: island.getAttribute('data-p') ?? '{}',
-    Comp: browser[`__fi_${name}`] as Component,
-    html: el.innerHTML,
-  }
-}
-
-/** Every node below `root`, in document order. */
-const nodes = (root: Node): Node[] => {
-  const out: Node[] = []
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL)
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n)
-  return out
-}
-
-/** Whether two lists hold the same nodes. Booleans, so a failure never diffs DOM objects. */
-const identical = (a: readonly Node[], b: readonly Node[]): boolean =>
-  a.length === b.length && a.every((n, i) => n === b[i])
-
-/** Names of the nodes removed while `fn` runs. */
-async function removals(root: Node, fn: () => void): Promise<string[]> {
-  const removed: Node[] = []
-  const observer = new MutationObserver((records) => {
-    for (const r of records) removed.push(...r.removedNodes)
-  })
-  observer.observe(root, { childList: true, subtree: true })
-  fn()
-  await Promise.resolve()
-  for (const r of observer.takeRecords()) removed.push(...r.removedNodes)
-  observer.disconnect()
-  return removed.map((n) => n.nodeName)
-}
-
-const click = (el: Element | null): void => {
-  el?.dispatchEvent(new Event('click', { bubbles: true }))
-}
+const { serve } = islands('hydrate')
 
 const COUNTER = `import { computed, signal } from 'fyrqo'
 export function Counter(props: { start: number }) {
@@ -343,7 +254,57 @@ export function Safe() {
     el.addEventListener('fyrqo:mismatch', () => reports++)
     hydrate(() => Comp({}), el)
     expect(reports).toBe(1)
-    expect(el.innerHTML).toBe('<div><p><i>x</i></p></div>')
+    expect(withoutComments(el.innerHTML)).toBe('<div><p><i>x</i></p></div>')
+  })
+
+  test('draws only the part that differs, and keeps the rest with what the visitor typed', async () => {
+    const source = `import { signal } from 'fyrqo'
+export function Sign(props) {
+  'use island'
+  const name = signal('')
+  return <form><input value={name.value} onInput={(e) => { name.value = e.currentTarget.value }} />{props.member ? <b>Welcome <i>back</i></b> : <p>Join us</p>}<output>{name.value}</output></form>
+}`
+    const { el, Comp } = await serve(source, 'Sign', { member: false })
+    const [form, input, output] = ['form', 'input', 'output'].map((tag) => el.querySelector(tag))
+    ;(input as HTMLInputElement).value = 'Ann'
+    let reports = 0
+    el.addEventListener('fyrqo:mismatch', () => reports++)
+    hydrate(() => Comp({ member: true }), el)
+    await new Promise((done) => setTimeout(done))
+    expect(reports).toBe(1)
+    expect(el.textContent).toBe('Welcome backAnn')
+    expect((input as HTMLInputElement).value).toBe('Ann')
+    expect(el.querySelector('form') === form).toBe(true)
+    expect(el.querySelector('input') === input).toBe(true)
+    expect(el.querySelector('output') === output).toBe(true)
+  })
+
+  test('draws an island whose code needs an element of its JSX at once', async () => {
+    const source = `import { signal } from 'fyrqo'
+export function Chart(props) {
+  'use island'
+  const n = signal(props.n)
+  const view = <p><b>{n.value}</b></p>
+  if (props.browser) view.querySelector('b').title = 'value'
+  return <div>{view}<button onClick={() => n.value++}>+</button></div>
+}`
+    const { el, Comp } = await serve(source, 'Chart', { n: 1 })
+    let reports = 0
+    el.addEventListener('fyrqo:mismatch', () => reports++)
+    hydrate(() => Comp({ n: 1, browser: true }), el)
+    expect(reports).toBe(1)
+    click(el.querySelector('button'))
+    expect(el.querySelector('b')?.outerHTML).toBe('<b title="value">2</b>')
+    expect(el.textContent).toBe('2+')
+  })
+
+  test('render takes the place of all that was in the container, a comment at its end too', async () => {
+    const { Comp } = await serve(COUNTER, 'Counter', { start: 3 })
+    const el = document.createElement('div')
+    el.innerHTML = '<p>Loading</p> text<!---->'
+    render(() => Comp({ start: 3 }), el)
+    expect(el.textContent).not.toContain('Loading')
+    expect(el.children).toHaveLength(1)
   })
 
   test('render still renders from scratch (client-only pages)', async () => {
@@ -355,7 +316,7 @@ export function Safe() {
   })
 })
 
-test('a static slot adopts its exact server nodes once and invalidates on navigation', async () => {
+test('a static slot adopts its exact server nodes once, and is no input of the island', async () => {
   const source = `'use island'
     export function Frame({children}) { return <section><i>before</i>{children}<i>after</i></section> }`
   let reads = 0
@@ -371,8 +332,9 @@ test('a static slot adopts its exact server nodes once and invalidates on naviga
   const dispose = hydrate(() => Comp(JSON.parse(data)), el)
   expect(el.textContent).toBe('beforeserver-only textafter')
   expect(identical(nodes(el), before)).toBe(true)
+  // With other children a navigation keeps the island: these have a tag of their own (morph-children.test.ts).
   const next = await serve(source, 'Frame', { children: 'changed' })
-  expect(data).not.toBe(next.data)
+  expect(next.data).toBe(data)
   dispose()
   el.remove()
   next.el.remove()
@@ -455,9 +417,14 @@ test('forms and raw text survive hydration, including edits before startup and o
   editing.value = 'typed'
   const before = nodes(el)
   const dispose = hydrate(() => Comp(props), el)
-  // Adjacent child strings can split a text node. Every original node must remain.
+  // Adjacent child strings can split a text node. Every original node must remain. Only the JSON is written again,
+  // since the server says `<` in other words there.
   const adopted = new Set(nodes(el))
-  expect(before.every((node) => adopted.has(node))).toBe(true)
+  const lost = before.filter((node) => !adopted.has(node))
+  expect(lost.map((node) => node.textContent)).toEqual(['{"name":"A & B \\u003c/script>"}'])
+  expect(JSON.parse(el.querySelector('script')?.textContent ?? '{}')).toEqual({
+    name: 'A & B </script>',
+  })
   expect(editing.value).toBe('typed')
   expect(el.querySelector('span')?.textContent).toBe('ac')
   expect(el.querySelector('span')?.style.getPropertyPriority('color')).toBe('important')

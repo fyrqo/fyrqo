@@ -3,7 +3,7 @@
  * places as before. Old keys keep working until 1.0 and warn once. With both, the plugin wins.
  * The server entry, host adapter and Rust build each include only the parts in use.
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertValid } from '#config'
 import {
@@ -337,22 +337,28 @@ export function noteReferencePages(
 /** Which built-ins the server needs the code of (and the Rust binary the feature of). */
 export type BuiltinUse = Partial<Record<BuiltinPluginName, boolean>>
 
-/** Whether any of the app's source files (`srcDir`) has `needle`: a route's rules may name a built-in's key. */
+/** The app's source files (in `srcDir`), each with its text. */
+export function* appSources(srcDir: string): Generator<[file: string, text: string]> {
+  if (!existsSync(srcDir)) return
+  for (const f of new Bun.Glob('**/*.{ts,tsx,js,jsx,mts,mjs}').scanSync({ cwd: srcDir })) {
+    const file = join(srcDir, f)
+    yield [file, readFileSync(file, 'utf8')]
+  }
+}
+
+/** Which `needles` the app's source files have: a route's rules may name a built-in's key. */
 function sourcesMention(srcDir: string, needles: readonly string[]): Set<string> {
   const found = new Set<string>()
-  let files: string[] = []
-  try {
-    files = [...new Bun.Glob('**/*.{ts,tsx,js,jsx,mts,mjs}').scanSync({ cwd: srcDir })]
-  } catch {
-    return found
-  }
-  for (const f of files) {
-    const text = readFileSync(join(srcDir, f), 'utf8')
+  for (const [, text] of appSources(srcDir)) {
     for (const n of needles) if (text.includes(n)) found.add(n)
     if (found.size === needles.length) break
   }
   return found
 }
+
+/** Whether a path rule of the config sets `key`. */
+export const ruled = (config: ResolvedConfig, key: string): boolean =>
+  Object.values(config.rules).some((r) => isRecord(r) && r[key] !== undefined && r[key] !== null)
 
 /**
  * The built-ins this app uses: listed or set by an old key (both are in the resolved config by now), or, for `cors`
@@ -362,8 +368,6 @@ function sourcesMention(srcDir: string, needles: readonly string[]): Set<string>
  */
 export function builtinUse(config: ResolvedConfig): BuiltinUse {
   const mentioned = sourcesMention(config.srcDir, ['cors', 'rateLimit', 'idempotent'])
-  const ruled = (key: string): boolean =>
-    Object.values(config.rules).some((r) => isRecord(r) && r[key] !== undefined && r[key] !== null)
   const compression = config.server.compression
   return {
     sessions: Boolean(config.app.session),
@@ -376,9 +380,11 @@ export function builtinUse(config: ResolvedConfig): BuiltinUse {
     telemetry: !!config.server.telemetry,
     logs: !!config.server.logs,
     requestId: !!config.server.requestId,
-    cors: Boolean(config.app.cors) || ruled('cors') || mentioned.has('cors'),
+    cors: Boolean(config.app.cors) || ruled(config, 'cors') || mentioned.has('cors'),
     rateLimit:
-      config.app.rateLimit !== undefined || ruled('rateLimit') || mentioned.has('rateLimit'),
+      config.app.rateLimit !== undefined ||
+      ruled(config, 'rateLimit') ||
+      mentioned.has('rateLimit'),
     cache: config.app.cdn !== undefined,
     compression: compression === true || (isRecord(compression) && compression.enabled !== false),
     etag: (config.app.etag ?? ETAG) === true,

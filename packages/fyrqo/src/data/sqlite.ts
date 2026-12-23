@@ -1,9 +1,16 @@
 /**
  * The SQLite drivers: `ctx.db` on SQLite, and `ctx.kv` in a SQLite table. `bun:sqlite` on Bun, `node:sqlite` on
- * Node (22.5+) and Deno (2.2+). One connection per store, opened on first use.
+ * Node (22.5+) and Deno (2.2+). One connection per store, opened on first use. Stores may share a file: reads pass a
+ * transaction that is open on another connection, and writes take turns (`turns.ts`).
  */
 
-import { SQLITE_BUSY_TIMEOUT, SQLITE_KV_SWEEP_WRITES, SQLITE_PATH } from '#config/defaults'
+import {
+  SQLITE_BUSY_PAUSE,
+  SQLITE_BUSY_TIMEOUT,
+  SQLITE_KV_SWEEP_WRITES,
+  SQLITE_PATH,
+} from '#config/defaults'
+import { enter, isBusy, leave, patiently, pause } from './turns.ts'
 import type { Database, KvStore, RunResult, SqlStatement } from './types.ts'
 import { encode, expired, expiresAt } from './values.ts'
 
@@ -14,6 +21,11 @@ interface Prepared {
 interface Connection {
   close(): void
   prepare(sql: string): Prepared
+}
+/** A connection and the file it is on, by its real path. A temporary database has none (`''`). */
+interface Opened {
+  c: Connection
+  file: string
 }
 
 /** Values as SQLite takes them: `undefined` is `NULL`, booleans are 0 and 1 (as on the Rust runtime). */
@@ -41,20 +53,6 @@ async function driver(path: string): Promise<Connection> {
   return new DatabaseSync(path)
 }
 
-async function connect(path: string): Promise<Connection> {
-  const c = await driver(path)
-  if (path && path !== SQLITE_PATH) {
-    try {
-      c.prepare(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT}`).all()
-      c.prepare('PRAGMA journal_mode = WAL').all()
-    } catch (error) {
-      c.close()
-      throw error
-    }
-  }
-  return c
-}
-
 /** Plain objects, column order kept (like the Rust driver). */
 const rows = <T>(c: Connection, sql: string, params: readonly unknown[]): T[] =>
   c
@@ -67,6 +65,15 @@ function exec(c: Connection, sql: string, params: readonly unknown[]): RunResult
   return { changes: Number(r.changes), lastInsertRowid: Number(r.lastInsertRowid) }
 }
 
+/** Undoes what is open. After some failures (a full disk) SQLite has done that itself: then nothing is left to undo. */
+function undo(c: Connection, ...statements: string[]): void {
+  try {
+    for (const sql of statements) c.prepare(sql).run()
+  } catch {
+    // The failure that led here says more.
+  }
+}
+
 /** Runs `body` inside a savepoint: kept when it returns, undone when it throws. Works in and out of a transaction. */
 function savepoint<T>(c: Connection, name: string, body: () => T): T {
   c.prepare(`SAVEPOINT ${name}`).run()
@@ -75,8 +82,7 @@ function savepoint<T>(c: Connection, name: string, body: () => T): T {
     c.prepare(`RELEASE ${name}`).run()
     return out
   } catch (e) {
-    c.prepare(`ROLLBACK TO ${name}`).run()
-    c.prepare(`RELEASE ${name}`).run()
+    undo(c, `ROLLBACK TO ${name}`, `RELEASE ${name}`)
     throw e
   }
 }
@@ -107,12 +113,112 @@ function transactionHandle(c: Connection, depth: number, live: () => boolean): D
         open().prepare(`RELEASE ${name}`).run()
         return out
       } catch (e) {
-        open().prepare(`ROLLBACK TO ${name}`).run()
-        open().prepare(`RELEASE ${name}`).run()
+        if (live()) undo(c, `ROLLBACK TO ${name}`, `RELEASE ${name}`)
         throw e
       } finally {
         ended = true
       }
+    },
+  }
+}
+
+/** How long a write waits for another writer, from `since` on: the milliseconds left. */
+const waitFrom = (since: number): number => since + SQLITE_BUSY_TIMEOUT - performance.now()
+
+/** WAL, so that reads and the one writer of a file don't wait for each other. The mode stays in the file. */
+async function connect(path: string): Promise<Opened> {
+  const c = await driver(path)
+  try {
+    const [main] = rows<{ file: string | null }>(c, 'PRAGMA database_list', [])
+    const file = main?.file ?? ''
+    const start = performance.now()
+    if (file)
+      await patiently(
+        () => waitFrom(start),
+        () => c.prepare('PRAGMA journal_mode = WAL').all(),
+      )
+    return { c, file }
+  } catch (error) {
+    c.close()
+    throw error
+  }
+}
+
+/** A store's connection, opened on first use, and how its statements and transactions take turns with other writers. */
+function connection(path: string) {
+  let conn: Promise<Opened> | undefined
+  const open = (): Promise<Opened> => {
+    conn ??= connect(path).catch((e: unknown) => {
+      conn = undefined
+      throw e
+    })
+    return conn
+  }
+  /** The statements and transactions of this store that wait or have the turn: a statement goes after them. */
+  let queued = 0
+  /** When a transaction of this store last ended. While one is open: never. */
+  let ended = 0
+  /**
+   * Runs `work` when it is its turn. This store's own transactions take the time they need. When others need too
+   * long, it runs without the turn: SQLite keeps writers apart itself, and its error says that the file is locked.
+   */
+  const inTurn = async <T>(
+    { c, file }: Opened,
+    as: 'short' | 'long',
+    work: (left: () => number) => Promise<T>,
+  ): Promise<T> => {
+    const asked = performance.now()
+    const left = (): number => Math.min(SQLITE_BUSY_TIMEOUT, waitFrom(Math.max(asked, ended)))
+    const what = file || c
+    queued++
+    const mine = await enter(what, as, left)
+    try {
+      // A transaction of this store that waited too long can be open without the turn: the connection is its own.
+      while (ended === Number.POSITIVE_INFINITY) await pause(SQLITE_BUSY_PAUSE)
+      return await work(left)
+    } finally {
+      queued--
+      if (mine) leave(what)
+    }
+  }
+  return {
+    /**
+     * Runs `f` at once. It waits for its turn when something of this store does or another writer has the file, so
+     * `f` must leave nothing behind when it fails. With `passes` it does not line up behind this store's own.
+     */
+    async statement<T>(f: (c: Connection) => T, passes = false): Promise<T> {
+      const o = await open()
+      if (passes || queued === 0)
+        try {
+          return f(o.c)
+        } catch (e) {
+          if (!isBusy(e)) throw e
+        }
+      return inTurn(o, 'short', (left) => patiently(left, () => f(o.c)))
+    },
+    async transaction<T>(fn: (tx: Database) => Promise<T>): Promise<T> {
+      const o = await open()
+      return inTurn(o, 'long', async (left) => {
+        await patiently(left, () => o.c.prepare('BEGIN IMMEDIATE').run())
+        ended = Number.POSITIVE_INFINITY
+        let live = true
+        try {
+          const out = await fn(transactionHandle(o.c, 1, () => live))
+          live = false
+          const done = performance.now()
+          await patiently(
+            () => waitFrom(done),
+            () => o.c.prepare('COMMIT').run(),
+          )
+          return out
+        } catch (e) {
+          undo(o.c, 'ROLLBACK')
+          throw e
+        } finally {
+          live = false
+          ended = performance.now()
+        }
+      })
     },
   }
 }
@@ -122,137 +228,95 @@ function transactionHandle(c: Connection, depth: number, live: () => boolean): D
  * connection: other statements on this database wait until it commits or rolls back, so none lands inside it.
  */
 export function sqlite(path = SQLITE_PATH): Database {
-  let conn: Promise<Connection> | undefined
-  const open = (): Promise<Connection> => {
-    conn ??= connect(path).catch((e: unknown) => {
-      conn = undefined
-      throw e
-    })
-    return conn
-  }
-  // The transaction holding the connection, if any, and the queue of the ones waiting for it.
-  let held = false
-  let tail: Promise<void> = Promise.resolve()
-  /** Runs `f` once no transaction holds the connection, in the same turn as the check. */
-  const free = async <T>(f: (c: Connection) => T): Promise<T> => {
-    const c = await open()
-    while (held) await tail
-    return f(c)
-  }
-  /** Waits for the transactions queued before, then holds the connection until the returned release. */
-  const acquire = async (): Promise<() => void> => {
-    const before = tail
-    let release = (): void => {}
-    tail = before.then(() => new Promise<void>((r) => (release = r)))
-    await before
-    held = true
-    return () => {
-      held = false
-      release()
-    }
-  }
+  const { statement, transaction } = connection(path)
   return {
     dialect: 'sqlite',
-    query: (sql, params = []) => free((c) => rows(c, sql, params)),
-    run: (sql, params = []) => free((c) => exec(c, sql, params)),
-    batch: (statements) => free((c) => batchOn(c, statements)),
-    async transaction<T>(fn: (tx: Database) => Promise<T>): Promise<T> {
-      const c = await open()
-      const release = await acquire()
-      let ended = false
-      try {
-        c.prepare('BEGIN IMMEDIATE').run()
-        try {
-          const out = await fn(transactionHandle(c, 1, () => !ended))
-          c.prepare('COMMIT').run()
-          return out
-        } catch (e) {
-          rollback(c)
-          throw e
-        }
-      } finally {
-        ended = true
-        release()
-      }
-    },
-  }
-}
-
-/** Undoes the open transaction; SQLite has already ended some failed ones itself. */
-function rollback(c: Connection): void {
-  try {
-    c.prepare('ROLLBACK').run()
-  } catch {
-    // No transaction left to undo.
+    query: (sql, params = []) => statement((c) => rows(c, sql, params)),
+    run: (sql, params = []) => statement((c) => exec(c, sql, params)),
+    batch: (statements) => statement((c) => batchOn(c, statements)),
+    transaction,
   }
 }
 
 /** KV in a SQLite table (`fyrqo_kv`), so values survive restarts. */
 export function sqliteKv(path = SQLITE_PATH): KvStore {
-  const db = sqlite(path)
+  const { statement } = connection(path)
   let ready: Promise<unknown> | undefined
+  // Needs no turn once the table is there.
   const init = (): Promise<unknown> => {
-    ready ??= db
-      .run(
+    ready ??= statement((c) => {
+      exec(
+        c,
         'CREATE TABLE IF NOT EXISTS fyrqo_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires REAL)',
+        [],
       )
-      .then(() =>
-        db.run(
-          'CREATE INDEX IF NOT EXISTS fyrqo_kv_expiry ON fyrqo_kv(expires) WHERE expires IS NOT NULL',
-        ),
+      exec(
+        c,
+        'CREATE INDEX IF NOT EXISTS fyrqo_kv_expiry ON fyrqo_kv(expires) WHERE expires IS NOT NULL',
+        [],
       )
-      .catch((e: unknown) => {
-        ready = undefined
-        throw e
-      })
+    }, true).catch((e: unknown) => {
+      ready = undefined
+      throw e
+    })
     return ready
   }
   let writes = 0
-  async function prepareWrite() {
+  /** Runs the write `f`; now and then it removes expired keys first, also ones that nobody reads again. */
+  const write = async <T>(f: (c: Connection) => T): Promise<T> => {
     await init()
-    if (++writes % SQLITE_KV_SWEEP_WRITES === 0)
-      await db.run(
-        'DELETE FROM fyrqo_kv WHERE rowid IN (SELECT rowid FROM fyrqo_kv WHERE expires <= ? ORDER BY expires LIMIT ?)',
-        [Date.now(), 2 * SQLITE_KV_SWEEP_WRITES],
-      )
+    const sweep = ++writes % SQLITE_KV_SWEEP_WRITES === 0
+    return statement((c) => {
+      if (sweep)
+        exec(
+          c,
+          'DELETE FROM fyrqo_kv WHERE rowid IN (SELECT rowid FROM fyrqo_kv WHERE expires <= ? ORDER BY expires LIMIT ?)',
+          [Date.now(), 2 * SQLITE_KV_SWEEP_WRITES],
+        )
+      return f(c)
+    })
   }
   return {
+    /** Only reads, so it never waits for a writer: an expired row stays until a write removes it. */
     async get(key) {
       await init()
-      const [row] = await db.query<{ value: string; expires: number | null }>(
-        'SELECT value, expires FROM fyrqo_kv WHERE key = ?',
-        [key],
+      const [row] = await statement(
+        (c) =>
+          rows<{ value: string; expires: number | null }>(
+            c,
+            'SELECT value, expires FROM fyrqo_kv WHERE key = ?',
+            [key],
+          ),
+        true,
       )
-      if (!row) return null
-      if (expired(row.expires)) {
-        // Only the row that was read: a refresh written since then keeps its new value.
-        await db.run('DELETE FROM fyrqo_kv WHERE key = ? AND expires = ?', [key, row.expires])
-        return null
-      }
-      return JSON.parse(row.value)
+      return row && !expired(row.expires) ? JSON.parse(row.value) : null
     },
     async increment(key, { ttl }) {
-      await prepareWrite()
-      const [r] = await db.query<{ value: string }>(
-        `INSERT INTO fyrqo_kv(key,value,expires) VALUES (?, '1', ?)
+      const [r] = await write((c) =>
+        rows<{ value: string }>(
+          c,
+          `INSERT INTO fyrqo_kv(key,value,expires) VALUES (?, '1', ?)
          ON CONFLICT(key) DO UPDATE SET value=CASE WHEN expires<=? THEN 1 ELSE CAST(value AS INTEGER)+1 END,
          expires=excluded.expires RETURNING value`,
-        [key, expiresAt(ttl), Date.now()],
+          [key, expiresAt(ttl), Date.now()],
+        ),
       )
       if (!r) throw new Error('Counter update returned no value')
       return Number(r.value)
     },
     async set(key, value, options) {
-      await prepareWrite()
-      await db.run('INSERT OR REPLACE INTO fyrqo_kv (key, value, expires) VALUES (?, ?, ?)', [
-        key,
-        encode(value),
-        expiresAt(options?.ttl),
-      ])
+      const text = encode(value)
+      await write((c) =>
+        exec(c, 'INSERT OR REPLACE INTO fyrqo_kv (key, value, expires) VALUES (?, ?, ?)', [
+          key,
+          text,
+          expiresAt(options?.ttl),
+        ]),
+      )
     },
     async delete(key) {
       await init()
-      await db.run('DELETE FROM fyrqo_kv WHERE key = ?', [key])
+      await statement((c) => exec(c, 'DELETE FROM fyrqo_kv WHERE key = ?', [key]))
     },
   }
 }

@@ -4,13 +4,13 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { join, relative } from 'node:path'
 import type { BuildMetafile } from 'bun'
 import * as d from '#config/all-defaults'
 import { realPath } from '#config/fs'
 import { mergedRouteTypes, type ScanResult, scanRoutes, serviceEndpoints } from '#router/scan'
 import { hooksModule, writeAppTypes, writeIfChanged } from './app-types.ts'
-import { importReaches } from './boundary.ts'
+import { importReaches, importsOf } from './boundary.ts'
 import { channelFiles } from './build.ts'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { type CrateInfo, findCrates } from './crates.ts'
@@ -232,14 +232,8 @@ export function isolationMessage(
   owners: readonly ServiceOwnership[],
 ): string | undefined {
   const self = nameOf(config)
-  const cwd = process.cwd()
-  const entryKey = Object.keys(metafile.inputs).find((k) => resolve(cwd, k) === entry)
-  const firsts = (entryKey ? (metafile.inputs[entryKey]?.imports ?? []) : [])
-    .filter((i) => !i.external)
-    .map((i) => resolve(cwd, i.path))
-  const reaches = importReaches(metafile, firsts, {
+  const reaches = importReaches(metafile, importsOf(metafile, entry), {
     root: config.root,
-    cwd,
     label: self,
     why: (file) => {
       const owner = ownerOf(owners, realPath(file))

@@ -6,13 +6,13 @@ import { cartStore } from './stores/cart.ts'
 export const drivers = { kvs: { scratch } } satisfies Drivers
 
 /**
- * Runs before every route, after its guards: `locals` it returns are the request's. The cart is the request's own
- * (`scope: 'request'`): its loader and its islands see the note.
+ * Runs first at every route: `locals` it returns are the request's, for its guards too (`routes/orgs/[orgId]` reads
+ * `member`). The cart is the request's own (`scope: 'request'`): its loader and its islands see the note.
  */
-async function tagApp(_ctx: RequestContext) {
+async function tagApp(ctx: RequestContext) {
   const cart = useStore(cartStore)
   cart.note.value = 'tagged by a hook'
-  return { locals: { app: 'rust-app' } }
+  return { locals: { app: 'rust-app', member: ctx.request.headers.get('x-member') } }
 }
 
 /** Runs on every response, pages and error pages included, after the route's and the layouts' own `after`. */

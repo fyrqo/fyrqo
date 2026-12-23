@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BuildConfig, BuildMetafile, BunPlugin } from 'bun'
 import type { DevTransforms } from '#compiler'
-import { builtInEnv, fyrqoPlugin } from '#compiler'
+import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin, RouteCuts } from '#compiler'
 import {
   API_SECURITY_CHECK,
   CACHE_IMMUTABLE,
@@ -19,6 +19,7 @@ import { mediaType } from '#config/http'
 import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
 import { describeLists, type RouteLists, unmatched } from '#config/paths'
+import { besideSource } from '#i18n/resolve'
 import {
   apiDts,
   contractMismatches,
@@ -28,7 +29,7 @@ import {
   undeclaredSchemes,
   useJsonSchemaConverter,
 } from '#openapi'
-import { patternsError } from '#openapi/portable'
+import { checkedByLibrary, portableError } from '#openapi/portable'
 import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
 import type { RouteDef } from '#router'
 import { buildRules, layoutSource, verifyHookLists } from '#router/rules'
@@ -51,12 +52,12 @@ import { syncClients } from './clients.ts'
 import { compressedSizes } from './compressed-size.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
 import {
-  ADDON_FILE,
   type CrateInfo,
   findCrates,
   type RustLoader,
   rustClientGuard,
   rustImportPlugin,
+  rustTarget,
   WASM_FILE,
   workerClientGuard,
 } from './crates.ts'
@@ -64,6 +65,7 @@ import { buildStyles, type Styles, type StylesInput } from './css-build.ts'
 import { cssOrder, cssSources, importGraph, planCss } from './css-split.ts'
 import { affectedPages, type DevModules } from './dev-modules.ts'
 import type { DevPackages } from './dev-packages.ts'
+import { browserElements } from './element-imports.ts'
 import { writeElementTypes } from './element-types.ts'
 import { elementEntries } from './elements.ts'
 import {
@@ -79,6 +81,7 @@ import {
 } from './env.ts'
 import { beforePaintScripts, type ReflectedStore, reflectModule } from './head-scripts.ts'
 import { resolveHeaderRules, ruleCacheRules } from './headers.ts'
+import { serverHost } from './host-modules.ts'
 import {
   appI18nOptions,
   compileCatalogs,
@@ -131,13 +134,18 @@ import {
   reportHooks,
 } from './reactive-modules.ts'
 import { areaSpecifier } from './resolve.ts'
+import { checkComponents } from './route-components.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
+import { ADDON_FILE } from './rust-addon.ts'
 import { rustApiFiles } from './rust-api.ts'
+import { loadServer } from './server-error.ts'
+import { bundleServerPackages, type ServerPackages } from './server-packages.ts'
 import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
 import { validatorCode } from './validator-code.ts'
 import { warnOnce } from './warn-once.ts'
-import { perProcessState, serverlessJobsNotes, serverlessNote } from './workers.ts'
+import { perProcessState, workersKvNote } from './worker-state.ts'
+import { serverlessJobsNotes, serverlessNote } from './workers.ts'
 
 /**
  * `rust:` imports in the TS server bundle: the dev addon, a release addon next to the
@@ -151,7 +159,8 @@ async function prepareRust(
 ): Promise<{ crates: CrateInfo[]; loader: RustLoader }> {
   if (!crates.some((c) => c.exports.length > 0))
     return { crates, loader: { kind: 'stub', reason: 'No #[fyrqo::export] functions found.' } }
-  writeRustTypes(config.workDir, crates)
+  // What any build has: the types are the same whatever this one is for.
+  writeRustTypes(config.workDir, findCrates(config.root, config.backend.crate))
   // loadApp runs the TS handler directly, even for a project deployed as a Rust binary.
   // It has no dev watcher to compile the bindings before the first request.
   if (options.inProcess) {
@@ -181,8 +190,9 @@ async function prepareRust(
           : { kind: 'addon' },
     }
   if (config.adapter?.serverTarget === 'browser') {
-    await buildWasm(config, crates, join(serverDir, WASM_FILE), (m) => console.log(`  ${m}`))
-    return { crates, loader: { kind: 'wasm', file: `./${WASM_FILE}` } }
+    const out = join(serverDir, WASM_FILE)
+    const glue = await buildWasm(config, crates, out, (m) => console.log(`  ${m}`))
+    return { crates, loader: { kind: 'wasm', file: `./${WASM_FILE}`, ...(glue ? { glue } : {}) } }
   }
   await buildAddon(config, crates, join(serverDir, ADDON_FILE), {
     release: config.rust.release,
@@ -289,6 +299,8 @@ export interface BuildResult {
   clientInputs: string[]
   /** Components that are islands only because of a hook they import. */
   hookIslands: HookUse[]
+  /** npm packages that are next to the server, because a bundle cannot hold them. */
+  packages?: ServerPackages
 }
 
 /** Stops a build that breaks the line between server and browser code, leaving no browser files behind. */
@@ -315,6 +327,20 @@ export function exportsSearch(file: string): boolean {
   return SEARCH_EXPORT.test(readFileSync(file, 'utf8'))
 }
 
+/** Names the modules of a generated entry as they are asked for, each with its line in `imports`. */
+function moduleNames(genDir: string, imports: string[]): (file: string) => string {
+  const names = new Map<string, string>()
+  return (file) => {
+    let n = names.get(file)
+    if (!n) {
+      n = `m${names.size}`
+      names.set(file, n)
+      imports.push(`import * as ${n} from ${JSON.stringify(importPath(genDir, file))}`)
+    }
+    return n
+  }
+}
+
 /** Writes the generated server entry that statically imports every route module. */
 async function writeServerEntry(
   config: ResolvedConfig,
@@ -330,17 +356,9 @@ async function writeServerEntry(
     routes: config.backend.routes,
   })
   reportLists(config.backend.routes, scan, config.service?.name)
+  checkComponents(scan, config.root, dev)
   const imports: string[] = []
-  const names = new Map<string, string>()
-  const name = (file: string): string => {
-    let n = names.get(file)
-    if (!n) {
-      n = `m${names.size}`
-      names.set(file, n)
-      imports.push(`import * as ${n} from ${JSON.stringify(importPath(genDir, file))}`)
-    }
-    return n
-  }
+  const name = moduleNames(genDir, imports)
   const boundary = (b: BoundaryFile): string =>
     `{ page: ${name(b.file)}, layouts: [${b.layouts.map(name).join(', ')}] }`
   const boundaries = (b: { error?: BoundaryFile; notFound?: BoundaryFile }, parts: string[]) => {
@@ -362,6 +380,10 @@ async function writeServerEntry(
     if (r.loading) parts.push(`loading: ${name(r.loading)}`)
     return `  { ${boundaries(r, parts).join(', ')} }`
   })
+  // Named here, not in the text below: a `+loading` that no page uses is imported for this list alone.
+  const loading = scan.loading.map(
+    (l) => `  { pattern: ${JSON.stringify(l.pattern)}, page: ${name(l.file)} }`,
+  )
   const fallbacks = scan.fallbacks.map((f) => {
     const parts = [`id: ${JSON.stringify(f.id)}`, `pattern: ${JSON.stringify(f.pattern)}`]
     const chain = f.layouts.map((l) => layoutSource(config.routesDir, l))
@@ -391,7 +413,7 @@ async function writeServerEntry(
   // Jobs: src/jobs/<name>.ts.
   const jobs = jobsEntry(jobFiles(config), (f) => importPath(genDir, f))
   imports.push(...jobs.imports)
-  const { plugins, lifecycle } = pluginImports(config, genDir, hooks, imports)
+  const { plugins, lifecycle } = pluginImports(config, genDir, hooks, imports, dev)
   // The built-in plugins' code (RFC 0031 §1): only the parts the app uses.
   const builtins = serverEntryBuiltins(config)
   imports.push(...builtins.imports)
@@ -416,7 +438,7 @@ export const serverHooks = ${hooks ? 'hooks' : 'undefined'}
 export const codecs = ${hooks ? 'hooks.codecs' : 'undefined'}
 ${builtins.compressor}
 export const loading = [
-${scan.loading.map((l) => `  { pattern: ${JSON.stringify(l.pattern)}, page: ${name(l.file)} }`).join(',\n')}
+${loading.join(',\n')}
 ]
 
 /** Renders every \`+loading\` page to HTML, for the client router. */
@@ -428,7 +450,7 @@ export function renderLoading() {
 }
 
 export function createApp(manifest, options, seed) {
-${plugins ? '  const host = pluginHost(plugins, routes)\n' : ''}  return createAppHandler({ routes${plugins ? ': [...routes, ...(host?.routes ?? [])]' : ''}, fallbacks, manifest, options, seed${config.rustDrivers ? (hooks ? ', hooks: {...hooks, drivers}' : ', hooks: {drivers}') : hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''}${checkResponse ? ', checkResponse' : ''}${i18n ? ', i18n' : ''}${jobs.arg}${plugins ? ', plugins: host' : ''}${lifecycle ? ', lifecycle: serverLifecycle' : ''}${builtins.arg} })
+${plugins ? `  const host = pluginHost(plugins, routes, ${JSON.stringify(config.plugins.map((p) => p.name))})\n` : ''}  return createAppHandler({ routes${plugins ? ': [...routes, ...(host?.routes ?? [])]' : ''}, fallbacks, manifest, options, seed${config.rustDrivers ? (hooks ? ', hooks: {...hooks, drivers}' : ', hooks: {drivers}') : hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''}${checkResponse ? ', checkResponse' : ''}${i18n ? ', i18n' : ''}${jobs.arg}${plugins ? ', plugins: host' : ''}${lifecycle ? ', lifecycle: serverLifecycle' : ''}${builtins.arg} })
 }
 `
   const file = join(genDir, 'server-entry.js')
@@ -447,17 +469,15 @@ function pluginImports(
   genDir: string,
   hooks: string | undefined,
   imports: string[],
+  dev: boolean,
 ): { plugins: string | undefined; lifecycle: boolean } {
-  const plugins =
-    config.plugins.length > 0
-      ? writePluginsModule(
-          config.root,
-          genDir,
-          config.service?.entry,
-          config.service?.name,
-          config.service?.pluginSelection,
-        )
-      : undefined
+  const plugins = writePluginsModule(config.root, genDir, {
+    entry: config.service?.entry,
+    service: config.service?.name,
+    selection: config.service?.pluginSelection,
+    custom: config.plugins.length > 0,
+    dev,
+  })
   if (config.plugins.length && !plugins) verifyServerPlugins(config.plugins, undefined)
   if (plugins)
     imports.push(
@@ -492,7 +512,7 @@ async function apiArtifacts(
 ): Promise<{ builtins: Builtin[]; validators?: string }> {
   const { api } = config
   const rust = config.backend.runtime === 'rust'
-  // A portable app's schemas must validate the same on the Rust runtime (`pattern` syntax).
+  // A portable app's schemas must validate the same on the Rust runtime: their rules and `pattern` syntax.
   const portable = rust || config.portable
   // `implement(contract, …)` in a route: its contract's method and path are checked against the route's.
   const contracts = routesUse(config.routesDir, 'implement(')
@@ -521,7 +541,7 @@ async function apiArtifacts(
   // Asked for a library schema's JSON Schema when the library has no Standard JSON Schema of its own (RFC 0021).
   useJsonSchemaConverter(api.toJsonSchema ?? undefined)
   const operations = operationSchemas(routes, api.validateResponses)
-  const validators = compile ? validatorCode(operations, 'js') : ''
+  const validators = compile ? validatorCode(operations, 'js', checkedByLibrary) : ''
   if (portable) {
     const gaps = schemaGaps(routes)
     if (gaps.length)
@@ -531,7 +551,7 @@ async function apiArtifacts(
     const contracts: Record<string, ContractSchemas> = {}
     for (const [name, mod] of Object.entries(channels ?? {}))
       if (mod.contract) contracts[name] = contractSchemas(mod.contract)
-    const problem = patternsError({
+    const problem = portableError({
       ...operations,
       ...Object.fromEntries(Object.entries(contracts).map(([n, c]) => [`channel ${n}`, c])),
     })
@@ -678,8 +698,11 @@ export async function build(
   writeEnvTypes(config.workDir, config.env)
   assertPublicEnv(config.env, buildEnv)
   const env = publicEnv(config.env, buildEnv)
-  const crates = findCrates(config.root, config.backend.crate)
+  const target = options.dev || options.inProcess ? 'host' : rustTarget(config)
+  const crates = findCrates(config.root, config.backend.crate, target)
   const endpoints = rustApiFiles(config, crates, (message) => warnOnce(config.root, message))
+  const kvNote = workersKvNote(config)
+  if (kvNote) warnOnce(config.root, kvNote)
   // Before bundling: a build that fails later still updates the route types.
   if (config.routes.types)
     await writeRouteTypes(config.workDir, config.routesDir, {
@@ -761,6 +784,7 @@ export async function build(
   const i18nDefine = {
     __FYRQO_I18N_PATHS__: String(!!pathTranslations),
     __FYRQO_I18N_PAGES__: String(!!i18n && Object.keys(i18n.pages).length > 0),
+    __FYRQO_I18N_ONE_ADDRESS__: String(!!i18n && besideSource(i18n)),
     ...(i18n
       ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized, pathTranslations)) }
       : {}),
@@ -793,14 +817,14 @@ export async function build(
     validators,
   } = await writeServerEntry(config, genDir, dev, endpoints)
   const rustLoader = await prepareRust(config, serverDir, options, crates)
+  const host = serverHost(config, dev || options.inProcess === true)
+  const browserOnly = browserElements(config.root)
   const serverConfig: BuildConfig = {
     entrypoints: [entry],
     outdir: serverDir,
     naming: 'app.js',
-    target:
-      options.inProcess && rustLoader.loader.kind === 'addon'
-        ? 'bun'
-        : (config.adapter?.serverTarget ?? 'node'),
+    target: options.inProcess && rustLoader.loader.kind === 'addon' ? 'bun' : host.target,
+    ...(host.conditions ? { conditions: host.conditions } : {}),
     // Dev: error stacks point at your source files. The server's maps are never served.
     sourcemap: dev ? 'inline' : config.sourcemap === false ? 'none' : 'linked',
     format: 'esm',
@@ -820,6 +844,7 @@ export async function build(
       fyrqoPlugin({
         ...(dev && options.transforms ? { transform: options.transforms.begin('ssr') } : {}),
         mode: 'ssr',
+        source: browserOnly.source,
         root: config.root,
         env,
         ...(i18nCompile ? { i18n: i18nCompile } : {}),
@@ -832,16 +857,23 @@ export async function build(
           if (!cssFiles.includes(file)) cssFiles.push(file)
         },
       }),
+      ...host.plugins,
     ],
     throw: false,
   }
-  const server =
+  const { server, packages } =
     dev && options.packages && serverConfig.target !== 'browser'
-      ? live && options.modules
-        ? await options.modules.bundle(serverConfig, routeScan, options.packages)
-        : await options.packages.bundle(serverConfig)
-      : await Bun.build(serverConfig)
+      ? {
+          server:
+            live && options.modules
+              ? await options.modules.bundle(serverConfig, routeScan, options.packages)
+              : await options.packages.bundle(serverConfig),
+          packages: undefined,
+        }
+      : await bundleServerPackages(serverConfig, config, { ...options, outDir })
   if (!server.success) fail('Server build', server.logs)
+  const misplaced = host.check(server.metafile, entry)
+  if (misplaced) refuse(clientDir, misplaced)
   // A service's runtime imports of another service's code (RFC 0031 §3): the app's `isolation` decides.
   if (config.service && config.service.isolation !== 'off' && server.metafile) {
     const message = isolationMessage(config, server.metafile, entry, await serviceOwners(config))
@@ -919,7 +951,8 @@ export async function build(
   } else if (islands.size > 0 || router) {
     /** Variables only the server has, read by modules of the browser build. */
     const serverEnv = new Map<string, string[]>()
-    const client = await Bun.build({
+    const cuts = new RouteCuts()
+    const browserConfig = (): BuildConfig => ({
       entrypoints: [...new Set(islands.values()), ...(router ? [router.entry] : [])],
       root: config.root,
       outdir: clientDir,
@@ -946,6 +979,7 @@ export async function build(
       },
       define: {
         ...builtInEnv(dev),
+        ...BROWSER_DEFINE,
         ...imageDefine,
         ...i18nDefine,
         // The router's code for pages with their own stylesheets ships only when they have them.
@@ -968,6 +1002,7 @@ export async function build(
           env,
           reactive,
           onServerEnv: (file, reads) => serverEnv.set(file, reads),
+          cuts,
           ...(i18nCompile
             ? {
                 i18n: i18nCompile,
@@ -979,6 +1014,11 @@ export async function build(
       ],
       throw: false,
     })
+    let client = await Bun.build(browserConfig())
+    while (cuts.late()) {
+      for (const output of client.outputs) rmSync(output.path, { force: true })
+      client = await Bun.build(browserConfig())
+    }
     if (!client.success) fail('Client build', client.logs)
     read(client.metafile, clientInputs)
     if (!client.metafile)
@@ -1052,21 +1092,25 @@ export async function build(
 
   // 3. Island loader, inlined into pages that use islands.
   const loader = islands.size
-    ? (live && options.previous?.styles.manifest.loader) || (await islandLoader(config))
+    ? (live && options.previous?.styles.manifest.loader) ||
+      (await islandLoader(config, router !== undefined))
     : ''
+
+  browserOnly.check(clientInputs)
 
   // 3b. Before-paint scripts: the stores' `persist.reflect`, then `app.beforePaint`. Browser code too, so the
   // secret scan below reads them.
   // Each dev generation already has a unique path. Discovery and serving must evaluate it once.
   const entryModule =
     join(serverDir, 'app.js') + (dev && options.outDir ? '' : `?build=${performance.now()}`)
-  const { preferences, reflected } = await declarations(server.outputs, entryModule)
+  const load = <T>(run: () => Promise<T>): Promise<T> => loadServer(run, serverConfig, config.root)
+  const { preferences, reflected } = await load(() => declarations(server.outputs, entryModule))
   const built: {
     serverPlugins?: unknown
     serverHooks?: object
     routes: RouteDef[]
     channels?: Record<string, object>
-  } = await import(entryModule)
+  } = await load(() => import(entryModule))
   if (config.plugins.length) verifyServerPlugins(config.plugins, built.serverPlugins)
   verifyHookLists(built.routes, built.serverHooks, built.channels)
   const reflection = reflectModule(reflected)
@@ -1075,7 +1119,7 @@ export async function build(
     ...(reflection ? { generated: [{ name: 'persist.reflect', source: reflection }] } : {}),
     root: config.root,
     dir: join(config.workDir, 'cache', 'before-paint'),
-    define: builtInEnv(dev),
+    define: { ...builtInEnv(dev), ...BROWSER_DEFINE },
     plugins: [frameworkResolver(config.root), fyrqoPlugin({ mode: 'dom', root: config.root, env })],
   })
   for (const { where, code } of painted) browserFiles.push({ file: where, text: code })
@@ -1216,7 +1260,12 @@ export async function build(
   if (security.sri && fileHashes) Object.assign(manifest, fileHashes)
   // 6. OpenAPI document, API reference page, validation schemas for the Rust runtime; the jobs' options for it.
   const api = await apiArtifacts(config, serverDir, outDir, entryModule, validators)
-  if (!dev) await writeJobsManifest(serverDir, join(serverDir, 'app.js'))
+  if (!dev)
+    await writeJobsManifest(
+      serverDir,
+      join(serverDir, 'app.js'),
+      config.portable || config.backend.runtime === 'rust',
+    )
   // 7. App icons and PWA files; their tags join `head`, which both runtimes render.
   let generated = ''
   let manifestIcons: ManifestIcon[] = []
@@ -1248,7 +1297,7 @@ export async function build(
             i18n,
             catalogs,
             headIds(extraction.messages),
-            i18n.routing === 'query' || i18n.routing === 'none'
+            besideSource(i18n)
               ? staticLocaleScript(i18n, config.preferences.guardTimeout)
               : undefined,
             unlocalized,
@@ -1403,6 +1452,7 @@ export async function build(
     inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
     clientInputs: [...clientInputs].filter((f) => !f.startsWith(genDir)).sort(),
     hookIslands,
+    ...(packages ? { packages } : {}),
   }
 }
 
@@ -1420,7 +1470,6 @@ function writeHost(
   // What a TypeScript server with several workers would split (RFC 0026): said when it starts, not refused.
   const perProcess = perProcessState(
     config,
-    (needle) => routesUse(config.routesDir, needle),
     channelFiles(config.channelsDir).length,
     jobFiles(config).length,
   )

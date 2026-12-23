@@ -18,8 +18,8 @@ export type StoreMember =
   | { kind: 'computed' | 'getter'; fn: string }
   /** A synchronous action: a function over the slots, which it may write. */
   | { kind: 'action'; fn: string; params: number }
-  /** A plain value of the setup: a function of nothing. */
-  | { kind: 'const'; fn: string }
+  /** A plain value of the setup, made with the instance: its slot. */
+  | { kind: 'const'; slot: number }
 
 /** What a use site knows of a store definition. */
 export interface StoreShape {
@@ -34,6 +34,7 @@ export interface StoreShape {
 /** What this module needs of the emitter. */
 export interface StoreEmitter {
   readonly fn: FnState
+  calls: boolean
   expr(node: Node, scope: Scope): string
   fail(node: Node, message: string): never
 }
@@ -91,6 +92,7 @@ function reactive(em: StoreEmitter, node: Node, scope: Scope): string | undefine
   const local = bound(e, scope)
   if (local?.kind === 'storeLocal') {
     const code = read(local.member, '__s')
+    em.calls ||= local.member.kind === 'computed'
     return code ?? em.fail(e, '`.value` reads a signal or a computed of the store.')
   }
   // Where it is used: `cart.items` of `cart.items.value`.
@@ -121,7 +123,7 @@ export function storeMember(em: StoreEmitter, e: Node, scope: Scope): string | u
   if (prop === '$id') return `fyrqo::Value::str(${b.rust}.id())`
   const m = memberOf(em, b, e.property)
   if (m.kind === 'getter') return `${b.rust}.read(|__s| ${m.fn}(__s))?`
-  if (m.kind === 'const') return `${m.fn}()?`
+  if (m.kind === 'const') return `${b.rust}.get(${m.slot})`
   if (m.kind === 'action') return em.fail(e, `\`${prop}\` is an action: call it. ${PORTABLE}`)
   return em.fail(
     e,
@@ -163,6 +165,7 @@ export function storeCall(em: StoreEmitter, e: Node, scope: Scope): string | und
       return em.fail(callee, `\`${callee.name}\` is not a function of the store. ${PORTABLE}`)
     if (em.fn.store !== 'write')
       em.fail(e, 'A computed or a getter only reads: an action is called from an action.')
+    em.calls = true
     return `${action(m, '__s', args(em, e, scope, Number.POSITIVE_INFINITY))}?`
   }
   if (callee.type !== 'MemberExpression') return undefined
@@ -233,7 +236,8 @@ export function storeAssign(em: StoreEmitter, e: Node, scope: Scope): string | u
   const update = e.type === 'UpdateExpression'
   const where = target(em, update ? e.argument : e.left, scope)
   if (!where) return undefined
-  const op = update ? (e.operator === '++' ? 'add' : 'sub') : OPS[e.operator as string]
+  // `++` counts, also on text: `'5'` becomes 6, where `+= 1` makes it `'51'`.
+  const op = update ? (e.operator === '++' ? 'increment' : 'sub') : OPS[e.operator as string]
   if (!update && e.operator !== '=' && !op)
     em.fail(e, `\`${e.operator}\` is not portable on a store's signal.`)
   const value = update ? 'fyrqo::Value::Number(1.0)' : em.expr(e.right, scope)
@@ -289,7 +293,7 @@ export function storeUse(
 
 /** A store's plain value named inside its own functions (`max`), or undefined. */
 export const storeConst = (b: Binding): string | undefined =>
-  b.kind === 'storeLocal' && b.member.kind === 'const' ? `${b.member.fn}()?` : undefined
+  b.kind === 'storeLocal' && b.member.kind === 'const' ? `__s.get(${b.member.slot})` : undefined
 
 /** Why a store, a store definition or a store's own name can't be used as a plain value. */
 export function storeValueError(b: Binding, name: string): string | undefined {

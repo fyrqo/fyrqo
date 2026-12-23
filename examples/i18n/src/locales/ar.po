@@ -28,7 +28,7 @@ msgstr[3] "# نقرات"
 msgstr[4] "# نقرة"
 msgstr[5] "# نقرة"
 
-#: src/components/LanguagePicker.tsx:8
+#: src/components/LanguagePicker.tsx:10
 msgid "Language"
 msgstr "اللغة"
 

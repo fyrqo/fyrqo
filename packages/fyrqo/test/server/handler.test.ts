@@ -355,6 +355,36 @@ describe('handler', () => {
     expect(slash.headers.get('location')).toBe('/blog/x?a=1')
   })
 
+  test('an endpoint answers the methods it has handlers for, whatever else its module exports', async () => {
+    const endpoint = {
+      GET: () => json('ok'),
+      guard: () => true,
+      priceFor: () => json({ cost: 1 }),
+    }
+    const handle = createHandler({
+      manifest,
+      routes: [{ id: 'api', pattern: '/api', layouts: [], endpoint }],
+    })
+    const ask = (method: string) => {
+      const request = new Request('http://localhost/api', { method })
+      // Bun 1.4 makes a `GET` of a method it does not know.
+      Object.defineProperty(request, 'method', { value: method })
+      return handle(request)
+    }
+    expect([(await ask('GET')).status, (await ask('HEAD')).status]).toEqual([200, 200])
+    for (const method of ['POST', 'guard', 'priceFor']) {
+      const r = await ask(method)
+      expect([method, r.status, r.headers.get('allow')]).toEqual([method, 405, 'GET'])
+    }
+  })
+
+  test('redirect() escapes what is outside ASCII, and leaves an escaped address alone', () => {
+    const to = (location: string) => redirect(location).headers.get('location')
+    expect(to('/日本?q=café&r=%2F#😀')).toBe('/%E6%97%A5%E6%9C%AC?q=caf%C3%A9&r=%2F#%F0%9F%98%80')
+    expect(to('https://example.com/a?b=c d')).toBe('https://example.com/a?b=c d')
+    expect(() => redirect('/a\nb')).toThrow(TypeError)
+  })
+
   test('the trailing-slash redirect is a path on this site, never protocol-relative', async () => {
     const handle = createHandler({ routes: [], manifest })
     for (const [path, to] of [

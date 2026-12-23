@@ -108,6 +108,25 @@ describe('route-scoped stores', () => {
     expect(() => inDev(() => runInScope(scope, () => useStore(def)))).toThrow('on /blog')
   })
 
+  test('also for an `app` store, which a page off its routes does not make', () => {
+    let made = 0
+    const setup = () => ({ step: signal(++made) })
+    const def = defineStore(uid('app-checkout'), setup, {
+      scope: 'app',
+      handoff: false,
+      routes: ['/checkout/*'],
+    })
+    const on = (path: string) => {
+      const url = new URL(path, 'https://example.com')
+      const scope = { data: new Map<unknown, unknown>([[URL_KEY, url]]) }
+      return inDev(() => runInScope(scope, () => useStore(def)))
+    }
+    expect(() => on('/blog')).toThrow('on /blog')
+    expect(made).toBe(0)
+    expect(on('/checkout/pay').step.value).toBe(1)
+    useStore(def).$dispose()
+  })
+
   test('leaving its routes ends the instance and clears its saved copy; coming back starts clean', async () => {
     const storage = memoryStorage()
     const def = defineStore(uid('wizard'), () => ({ step: signal(1) }), {

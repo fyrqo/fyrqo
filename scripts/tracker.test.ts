@@ -24,13 +24,28 @@ test('a done feature names its commit and date; a todo one names neither', () =>
   }
 })
 
+/** Each numbered RFC with the first word of its status. */
+const statuses = readdirSync(dir)
+  .filter((f) => /^\d{4}-/.test(f))
+  .map((file) => ({
+    file,
+    rfc: file.slice(0, 4),
+    status: /^- Status: (\w+)/m.exec(readFileSync(join(dir, file), 'utf8'))?.[1],
+  }))
+
 test('every RFC numbered 0009 or later that is accepted or a draft has features in the tracker', () => {
   const tracked = new Set(features.map((f) => f.rfc))
-  for (const file of readdirSync(dir).filter((f) => /^\d{4}-/.test(f))) {
-    const n = file.slice(0, 4)
-    if (Number(n) < 9 || n === '0010' || n === '0011' || n === '0012' || n === '0013') continue
-    const status = readFileSync(join(dir, file), 'utf8').match(/^- Status: (\w+)/m)?.[1]
-    if (status === 'accepted' || status === 'draft') expect(tracked.has(n), file).toBe(true)
+  for (const { file, rfc, status } of statuses) {
+    if (Number(rfc) < 9 || ['0010', '0011', '0012', '0013'].includes(rfc)) continue
+    if (status === 'accepted' || status === 'draft') expect(tracked.has(rfc), file).toBe(true)
+  }
+})
+
+test('an RFC says that it is implemented when all of its features are built, and not before', () => {
+  for (const { file, rfc, status } of statuses) {
+    const own = features.filter((f) => f.rfc === rfc)
+    if (own.length)
+      expect(status === 'implemented', file).toBe(own.every((f) => f.status === 'done'))
   }
 })
 

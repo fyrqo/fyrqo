@@ -14,6 +14,11 @@ export interface HeaderRule {
   remove?: string[]
 }
 
+/** A rule for a host that serves the files itself: `exact` names one address, without the paths under it. */
+export interface FileRule extends HeaderRule {
+  exact?: boolean
+}
+
 /** `headers` in fyrqo.config.ts: by path, header values; `null` removes a header. */
 export type HeadersConfig = Record<string, Record<string, string | null>>
 
@@ -68,8 +73,11 @@ export interface SecurityConfig {
 
 export { pathMatches } from './paths.ts'
 
-/** True if a rule applies to `path`: its path is a base covering `path` (see `./paths.ts`). */
-const ruleMatches = (rule: HeaderRule, path: string): boolean => pathMatches(rule.path, path)
+/** True if a rule applies to `path`, or to one of several names: its path is a base covering it. */
+const ruleMatches = (rule: FileRule, path: string | readonly string[]): boolean =>
+  typeof path === 'string'
+    ? pathMatches(rule.path, path, rule.exact)
+    : path.some((name) => pathMatches(rule.path, name, rule.exact))
 
 /**
  * Which path-specific rules (not `/*`) setting or removing a document policy (`Content-Security-Policy`,
@@ -82,7 +90,7 @@ export function policyKey(rules: readonly HeaderRule[], path: string): string {
     .flatMap((r, i) =>
       r.path !== '/*' &&
       r.path !== '/' &&
-      ruleMatches(r, path) &&
+      pathMatches(r.path, path) &&
       [...Object.keys(r.set ?? {}), ...(r.remove ?? [])].some(policy)
         ? [i]
         : [],
@@ -91,12 +99,13 @@ export function policyKey(rules: readonly HeaderRule[], path: string): string {
 }
 
 /**
- * What the rules that match `path` say about each header, by its name in lower case: the value of the last rule
- * that sets it, or `null` when the last rule to name it removes it.
+ * What the rules that match `path` say about each header, by its name in lower case: the value of the last rule that
+ * sets it, or `null` when the last rule to name it removes it. `path` can be several: of a request and of the version
+ * that answers it, or the names a file goes by.
  */
 export function resolveHeaders(
-  rules: readonly HeaderRule[],
-  path: string,
+  rules: readonly FileRule[],
+  path: string | readonly string[],
 ): Map<string, string | null> {
   const out = new Map<string, string | null>()
   for (const rule of rules) {
@@ -108,19 +117,33 @@ export function resolveHeaders(
 }
 
 /**
- * Applies the rules that match `path` to `headers`, in order; a later rule wins for a header. A header is set when the
- * response lacks it or when the framework set it as a default (`defaults`); headers the app set itself are kept.
- * Removing always applies.
+ * Applies the rules that match `path` (see `resolveHeaders`) to `headers`, in order; a later rule wins for a header. A
+ * header is set when the response lacks it or when the framework set it as a default (`defaults`); headers the app set
+ * itself are kept. Removing always applies.
  */
 export function applyHeaderRules(
   headers: Headers,
-  path: string,
+  path: string | readonly string[],
   rules: readonly HeaderRule[],
   defaults?: ReadonlySet<string>,
 ): void {
   for (const [name, value] of resolveHeaders(rules, path)) {
     if (value === null) headers.delete(name)
     else if (!headers.has(name) || defaults?.has(name)) headers.set(name, value)
+  }
+}
+
+/**
+ * The value of a header as an answer has it: without the spaces and line ends around it. `undefined` when no answer can
+ * hold the header: its name is not one word, or its value has a line break or a character past U+00FF in it.
+ */
+export function headerValue(name: string, value: string): string | undefined {
+  try {
+    const sent = new Headers([[name, value]]).get(name) ?? ''
+    // `Headers` takes the other control characters. Servers refuse to send them.
+    return /[^\t -~\u0080-\u00ff]/.test(sent) ? undefined : sent
+  } catch {
+    return undefined
   }
 }
 

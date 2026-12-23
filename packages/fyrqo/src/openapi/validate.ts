@@ -20,7 +20,7 @@ import {
 } from '#config/defaults'
 
 import { isRecord, record } from '#config/guards'
-import { checkRules, referenced } from './fields.ts'
+import { checkRules, referenced, schemaRules } from './rules.ts'
 import { checkFile } from './upload.ts'
 
 export interface Issue {
@@ -80,11 +80,11 @@ const matches = (want: string, v: unknown): boolean => {
 
 const show = (v: unknown): string => JSON.stringify(v)
 
-const types = (s: Schema): string[] | undefined =>
+export const types = (s: Schema): string[] | undefined =>
   typeof s.type === 'string' ? [s.type] : Array.isArray(s.type) ? (s.type as string[]) : undefined
 
 /** Strings from a URL (path params, query, forms) become numbers or booleans where the schema wants them. */
-function coerce(t: string[] | undefined, v: unknown): unknown {
+export function coerce(t: string[] | undefined, v: unknown): unknown {
   if (typeof v !== 'string') return v
   if (!t || t.includes('string')) return v
   if ((t.includes('number') || t.includes('integer')) && NUMERIC.test(v)) return Number(v)
@@ -113,7 +113,61 @@ function same(a: unknown, b: unknown, depth = 0): boolean {
   )
 }
 
-function scalarRules(s: Schema, v: unknown, path: string, issues: Issue[]): void {
+/** Where issues go: the list of the answer, or a probe. The check stops once it is full. */
+interface Issues {
+  readonly length: number
+  push(issue: Issue): unknown
+}
+
+/** A branch of a union, or `not`: its first issue settles it, so one fills it. */
+class Probe implements Issues {
+  length = SCHEMA_MAX_ISSUES - 1
+  issue: Issue | undefined
+  value: unknown
+  push(issue: Issue): void {
+    this.issue ??= issue
+    this.length++
+  }
+  /** The value goes on deeper than a check looks, so whether it fits is not known. */
+  get deep(): boolean {
+    return this.issue?.message === TOO_DEEP
+  }
+}
+
+const full = (issues: Issues): boolean => issues.length >= SCHEMA_MAX_ISSUES
+
+/** What a `$ref`'s target made of one list or object. The facts about one value are linked. */
+interface Fact {
+  target: unknown
+  value: unknown
+  /** Why the value does not fit. Only a probe can use it again: a list wants every issue. */
+  issue: Issue | undefined
+  /** Whether `value` says something else than the input: a default filled in, a text converted. */
+  changed: boolean
+  next: Fact | undefined
+}
+
+type Known = Map<unknown, Fact | undefined>
+
+/** One call of `validate`. */
+interface Run {
+  root: Schema
+  strings: boolean
+  /** Whether defaults are filled in. */
+  fill: boolean
+  /** How many values were changed so far. */
+  changes: number
+  /**
+   * What is known about the lists and objects met. Only through a `$ref` can branches lead to the same value with
+   * the same schema again, and each level of a recursive schema would double the work.
+   */
+  known: Known | undefined
+}
+
+/** Too many lists and objects inside each other to look further, so nothing is known about the value. */
+const TOO_DEEP = 'Schema depth exceeded'
+
+function scalarRules(s: Schema, v: unknown, path: string, issues: Issues): void {
   if (typeof v === 'string') {
     const len = s.minLength === undefined && s.maxLength === undefined ? 0 : [...v].length
     if (typeof s.minLength === 'number' && len < s.minLength)
@@ -140,18 +194,18 @@ function scalarRules(s: Schema, v: unknown, path: string, issues: Issue[]): void
   }
 }
 
+/** Checks one value. `depth` counts the lists and objects around it: a `$ref` or a branch looks at the same value. */
 function check(
   raw: unknown,
   input: unknown,
   path: string,
-  issues: Issue[],
-  strings: boolean,
-  root: Schema,
-  depth = 0,
+  issues: Issues,
+  run: Run,
+  depth: number,
 ): unknown {
-  if (issues.length >= SCHEMA_MAX_ISSUES || raw === true) return input
+  if (full(issues) || raw === true) return input
   if (depth > SCHEMA_MAX_DEPTH) {
-    issues.push({ path, message: 'Schema depth exceeded' })
+    issues.push({ path, message: TOO_DEEP })
     return input
   }
   const s = record(raw)
@@ -159,44 +213,32 @@ function check(
     issues.push({ path, message: 'Value not allowed' })
     return input
   }
-  const child = (sub: unknown, value: unknown, at: string, list = issues) =>
-    check(sub, value, at, list, strings, root, depth + 1)
   const t = types(s)
   const file = record(s['x-fyrqo-file'])
   if (file) return checkFile(file, input, path, issues, t?.includes('null') === true)
-  let v = strings ? coerce(t, input) : input
-  if (typeof s.$ref === 'string') v = child(referenced(root, s.$ref), v, path)
-  if (Array.isArray(s.allOf)) for (const branch of s.allOf) v = child(branch, v, path)
-  for (const key of ['anyOf', 'oneOf']) {
+  let v = run.strings ? coerce(t, input) : input
+  if (v !== input) run.changes++
+  if (typeof s.$ref === 'string')
+    v = refer(referenced(run.root, s.$ref), v, path, issues, run, depth)
+  if (Array.isArray(s.allOf))
+    for (const branch of s.allOf) v = check(branch, v, path, issues, run, depth)
+  if (full(issues)) return v
+  for (const key of ['anyOf', 'oneOf'] as const) {
     const branches = s[key]
     if (!Array.isArray(branches)) continue
-    let found = 0
-    let selected: unknown
-    for (const branch of branches) {
-      const sub: Issue[] = []
-      const result = child(branch, v, path, sub)
-      if (!sub.length) {
-        selected = result
-        if (++found > 1 || key === 'anyOf') break
-      }
-    }
-    if (found !== 1) {
-      issues.push({
-        path,
-        message:
-          key === 'anyOf'
-            ? 'Does not match any allowed schema'
-            : 'Expected exactly one matching schema',
-      })
+    const chosen = choose(key, branches, v, path, run, depth)
+    if (typeof chosen === 'string') {
+      issues.push({ path, message: chosen })
       return v
     }
-    v = selected
+    v = chosen.value
   }
   if (Object.hasOwn(s, 'not')) {
-    const sub: Issue[] = []
-    child(s.not, v, path, sub)
-    if (!sub.length) {
-      issues.push({ path, message: 'Value not allowed' })
+    const { changes } = run
+    const tried = probe(s.not, v, path, run, depth)
+    run.changes = changes
+    if (!tried.issue || tried.deep) {
+      issues.push({ path, message: tried.deep ? TOO_DEEP : 'Value not allowed' })
       return v
     }
   }
@@ -220,24 +262,114 @@ function check(
       issues.push({ path, message: `At most ${plural(s.maxItems, 'item')}` })
       return v
     }
-    if (s.items !== undefined) {
+    // A library's tuple: `items` is about those after its first ones.
+    if (s.items !== undefined && !s.prefixItems) {
       const out: unknown[] = []
-      for (let i = 0; i < v.length && issues.length < SCHEMA_MAX_ISSUES; i++)
-        out.push(child(s.items, v[i], `${path}/${i}`))
+      for (let i = 0; i < v.length && !full(issues); i++)
+        out.push(check(s.items, v[i], `${path}/${i}`, issues, run, depth + 1))
       return out
     }
   }
   if (isRecord(v) && (s.properties || s.required || s.additionalProperties !== undefined))
-    return object(s, v, path, issues, child)
+    return object(s, v, path, issues, run, depth + 1)
   return v
 }
 
+/** Tries a schema on a value, up to the first issue. */
+function probe(schema: unknown, v: unknown, path: string, run: Run, depth: number): Probe {
+  const found = new Probe()
+  found.value = check(schema, v, path, found, run, depth)
+  return found
+}
+
+/** The first branch of `anyOf` that fits, or the only one of `oneOf`; else what is wrong. */
+function choose(
+  key: 'anyOf' | 'oneOf',
+  branches: unknown[],
+  v: unknown,
+  path: string,
+  run: Run,
+  depth: number,
+): Probe | string {
+  const wrong =
+    key === 'anyOf' ? 'Does not match any allowed schema' : 'Expected exactly one matching schema'
+  const { changes } = run
+  let found: Probe | undefined
+  let changed = changes
+  let deep = false
+  for (const branch of branches) {
+    // What a branch changed counts only when it is the one.
+    run.changes = changes
+    const tried = probe(branch, v, path, run, depth)
+    if (tried.issue) {
+      deep ||= tried.deep
+      continue
+    }
+    if (key === 'anyOf') return tried
+    if (found) return wrong
+    found = tried
+    changed = run.changes
+  }
+  run.changes = changed
+  return deep ? TOO_DEEP : (found ?? wrong)
+}
+
+/** Whether a list or object holds another one. */
+const nests = (v: object): boolean =>
+  (Array.isArray(v) ? v : Object.values(v)).some((x) => typeof x === 'object' && x !== null)
+
+/**
+ * Checks a value by the target of a `$ref`. A list or object with others inside is checked by each target once.
+ * To check a flat one again costs no more than to remember it.
+ */
+function refer(
+  target: unknown,
+  v: unknown,
+  path: string,
+  issues: Issues,
+  run: Run,
+  depth: number,
+): unknown {
+  const { known, changes } = run
+  if (!known || typeof v !== 'object' || v === null || !nests(v))
+    return check(target, v, path, issues, run, depth)
+  const probing = issues instanceof Probe
+  for (let fact = known.get(v); fact; fact = fact.next) {
+    if (fact.target !== target || (fact.issue && !probing)) continue
+    if (fact.issue) issues.push(fact.issue)
+    if (fact.changed) run.changes++
+    return fact.value
+  }
+  const before = issues.length
+  const value = check(target, v, path, issues, run, depth)
+  const issue = probing ? issues.issue : undefined
+  if (!probing && issues.length > before) return value
+  const changed = run.changes > changes
+  learn(known, v, { target, value, issue, changed, next: undefined })
+  // The result fits as well. One that says the same shares all that is known about the value.
+  if (issue || value === v) return value
+  if (changed) learn(known, value, { target, value, issue, changed: false, next: undefined })
+  else known.set(value, known.get(v))
+  return value
+}
+
+/** Adds a fact to those of a value. */
+function learn(known: Known, v: unknown, fact: Fact): void {
+  const first = known.get(v)
+  if (first) {
+    fact.next = first.next
+    first.next = fact
+  } else known.set(v, fact)
+}
+
+/** Checks an object. `depth` is that of its values. */
 function object(
   s: Schema,
   obj: Schema,
   path: string,
-  issues: Issue[],
-  child: (sub: unknown, x: unknown, at: string) => unknown,
+  issues: Issues,
+  run: Run,
+  depth: number,
 ): unknown {
   const props = record(s.properties) ?? {}
   const required = new Set(
@@ -245,29 +377,32 @@ function object(
   )
   const out: Schema = {}
   for (const [k, p] of Object.entries(props)) {
-    if (issues.length >= SCHEMA_MAX_ISSUES) break
+    if (full(issues)) break
     const at = `${path}/${k}`
     if (!Object.hasOwn(obj, k) || obj[k] === undefined) {
       const schema = record(p)
-      if (schema && 'default' in schema) put(out, k, structuredClone(schema.default))
-      else if (required.has(k)) issues.push({ path: at, message: 'Required' })
+      if (schema && 'default' in schema) {
+        if (!run.fill) continue
+        put(out, k, structuredClone(schema.default))
+        run.changes++
+      } else if (required.has(k)) issues.push({ path: at, message: 'Required' })
       continue
     }
-    put(out, k, child(p, obj[k], at))
+    put(out, k, check(p, obj[k], at, issues, run, depth))
   }
   for (const k of required) {
-    if (issues.length >= SCHEMA_MAX_ISSUES) break
+    if (full(issues)) break
     if (!Object.hasOwn(props, k) && !Object.hasOwn(obj, k))
       issues.push({ path: `${path}/${k}`, message: 'Required' })
   }
   for (const k of Object.keys(obj)) {
-    if (issues.length >= SCHEMA_MAX_ISSUES) break
+    if (full(issues)) break
     const x = obj[k]
     if (Object.hasOwn(props, k) || x === undefined) continue
     if (s.additionalProperties === false)
       issues.push({ path: `${path}/${k}`, message: 'Unknown property' })
     else if (s.additionalProperties && typeof s.additionalProperties === 'object')
-      put(out, k, child(s.additionalProperties, x, `${path}/${k}`))
+      put(out, k, check(s.additionalProperties, x, `${path}/${k}`, issues, run, depth))
     else put(out, k, x)
   }
   return out
@@ -281,10 +416,11 @@ function put(out: Record<string, unknown>, key: string, value: unknown): void {
   Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true })
 }
 
-type Compiled = (value: unknown, path: string, issues: Issue[], strings: boolean) => unknown
+type Compiled = (value: unknown, path: string, issues: Issues, strings: boolean) => unknown
 const helpers = {
   same,
   limit: SCHEMA_MAX_ISSUES,
+  probe: () => new Probe(),
   checkFile,
   coerce,
   matches,
@@ -309,17 +445,44 @@ export function bindValidators(
   }
 }
 
+const memory = (remember: boolean): Known | undefined => (remember ? new Map() : undefined)
+
 /**
  * Validates `value`; returns it with defaults filled in, plus any issues.
  * `strings: true` coerces URL strings ("2", "true") to the types the schema asks for.
  */
 export function validate(schema: Schema, value: unknown, path = '', strings = false): Result {
-  checkRules(schema)
+  const { remember } = checkRules(schema)
   const issues: Issue[] = []
   const run = lookup?.(schema, helpers)
+  const known = memory(remember)
   const out = run
     ? run(value, path, issues, strings)
-    : check(schema, value, path, issues, strings, schema)
+    : check(
+        schema,
+        value,
+        path,
+        issues,
+        { root: schema, strings, fill: true, changes: 0, known },
+        0,
+      )
   if (issues.length > SCHEMA_MAX_ISSUES) issues.length = SCHEMA_MAX_ISSUES
   return { value: out, issues }
+}
+
+/**
+ * Reads text by a schema of `root` that belongs to a library. Its rules only help to tell what the text means: those
+ * Fyrqo does not know are skipped, and defaults are the library's to fill in.
+ */
+export function scan(root: Schema, schema: unknown, value: unknown, path: string): Result {
+  const known = memory(schemaRules(root).remember)
+  const issues: Issue[] = []
+  const run = { root, strings: true, fill: false, changes: 0, known }
+  try {
+    return { value: check(schema, value, path, issues, run, 0), issues }
+  } catch (e) {
+    // A pattern may be written for other flags than `u`.
+    if (!(e instanceof SyntaxError)) throw e
+    return { value, issues: [{ path, message: e.message }] }
+  }
 }

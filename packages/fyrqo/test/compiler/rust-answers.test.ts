@@ -177,7 +177,7 @@ const arrow = () => error(403)
 const maybe = (ctx) => (ctx.locals.user ? undefined : redirect('/login'))
 export const before = [block, arrow, maybe]`)
   expect(body(before, 'f_block')).toContain(
-    'return Ok(fyrqo::app::Before::Answer(fyrqo::response::redirect(',
+    'return Ok(fyrqo::app::Before::Answer(fyrqo::response::try_redirect(',
   )
   expect(body(before, 'f_arrow')).toContain(`return Err(${DENIED});`)
   expect(body(before, 'f_maybe')).toContain('Ok(fyrqo::app::Before::Next(if ')
@@ -189,7 +189,7 @@ export const after = [seal, away]`)
   expect(body(after, 'f_seal')).toMatch(
     /let __v = if .*; fyrqo::answers::decision\(__v\)\.await\?; Ok\(response\)/,
   )
-  expect(body(after, 'f_away')).toContain('Ok(fyrqo::response::redirect(')
+  expect(body(after, 'f_away')).toContain('Ok(fyrqo::response::try_redirect(')
 })
 
 test('an endpoint returns `error()` and `notFound()`, on their own or as one side of a choice', () => {
@@ -203,6 +203,23 @@ export const PUT = (ctx) => (ctx.locals.user ? json({ ok: true }) : notFound('No
   expect(() =>
     endpoint("export function GET() { const r = redirect('/login'); return r }"),
   ).toThrow('Throw an answer a variable holds')
+})
+
+test('an argument that may be left out has its default when it is `undefined` as the code runs', () => {
+  const of = (answer: string): string =>
+    body(endpoint(`export function GET({ locals }) { ${answer} }`), 'f_GET')
+  expect(of('return error(403, locals.why)')).toMatch(/js::text_or\(&[^;]*"why"\)[^;]*, "Error"\)/)
+  expect(of('throw notFound(locals.why)')).toMatch(/text_or\(&[^;]*, "Not found"\)/)
+  expect(of('throw new Error(locals.why)')).toMatch(
+    /fyrqo::other\(fyrqo::js::text_or\(&[^;]*, ""\)/,
+  )
+  for (const way of ['return', 'throw'])
+    expect(of(`${way} redirect('/new', locals.moved ? 308 : undefined)`)).toMatch(
+      /redirect\(&[^;]*js::status_or\(&[^;]*, fyrqo::defaults::REDIRECT_STATUS as u16\)/,
+    )
+  // Nothing to ask where the text is there.
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the source of an app
+  expect(of('throw new Error(`No ${locals.why}`)')).not.toContain('text_or')
 })
 
 test('with codecs, an endpoint that returns data answers with an answer in its place', () => {

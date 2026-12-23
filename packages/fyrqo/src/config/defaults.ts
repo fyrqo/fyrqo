@@ -101,8 +101,18 @@ export const MULTIPART_HEADERS = 16 * 1024
 export const HEADERS_TIMEOUT = 30_000
 /** Milliseconds a client may take to send the whole request. */
 export const REQUEST_TIMEOUT = 60_000
+/** Rust: requests that may change something, run at once for one connection. As many as HTTP/2 has open. */
+export const CONNECTION_RUNS = 200
+/** Rust, HTTP/3: bytes of a request's headers, decoded. More is a 431. HTTP/2 takes 16 KB there. */
+export const HTTP3_HEADER_BYTES = 65_536
+/** Rust, HTTP/3: header blocks the server reads at once from one connection. The others wait, in `HEADERS_TIMEOUT`. */
+export const HTTP3_HEADERS_AT_ONCE = 8
+/** Rust, HTTP/3: bytes one connection may send, over all its requests, before the server has read them. */
+export const HTTP3_RECEIVE_BYTES = 8 * 1024 * 1024
 /** Seconds an idle keep-alive connection stays open. */
 export const KEEP_ALIVE_TIMEOUT = 5
+/** Milliseconds between two reads of a request's body once it is answered; after more, the rest is dropped (Node). */
+export const BODY_READ_PAUSE = 1000
 /** Family the reverse proxy supplies when trust is enabled. */
 export const FORWARDED_HEADERS = 'x-forwarded'
 /** Upper bound on fragmentation independent of the message byte count. */
@@ -119,8 +129,15 @@ export const ENV_WORKERS = 'FYRQO_WORKERS'
 export const CAPACITY_INTERVAL = 1000
 /** `server.retryAfter`: `Retry-After` seconds of the 503 a full queue answers. */
 export const CAPACITY_RETRY_AFTER = 1
-/** `server.restartDelay`: milliseconds before a TypeScript worker process that died is started again. */
+/**
+ * `server.restartDelay`: milliseconds before a TypeScript worker process that died is started again, and before an
+ * `init` that failed is tried again the first time.
+ */
 export const WORKER_RESTART_DELAY = 1000
+/** The longest pause between two tries of an `init` that keeps failing: each pause is twice the one before. */
+export const INIT_RETRY_MAX = 30_000
+/** `Retry-After` seconds of the 503 a server answers while `init` or `onStart` has not worked. */
+export const START_RETRY_AFTER = 5
 // Outbound HTTP: `fetch` in server code (RFC 0025, `server.fetch`)
 /** Milliseconds a whole exchange may take (redirects and reading the body included), unless its `signal` ends it sooner. */
 export const FETCH_TIMEOUT = 10_000
@@ -153,6 +170,11 @@ export const TLS_CLIENT_CERT = 'require' as const
 /** `server.tls.altSvcMaxAge`: how long `Alt-Svc` tells browsers HTTP/3 stays available, in seconds. */
 export const ALT_SVC_MAX_AGE = 86_400
 export const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const
+/**
+ * Milliseconds after a Ctrl+C from which the next one ends the server at once. Sooner, it is the same key press: a
+ * process gets it from the terminal and from the command that started it.
+ */
+export const SHUTDOWN_AGAIN = 500
 /** Health check path, when `health` is enabled. */
 export const HEALTH_PATH = '/_fyrqo/health'
 /** Readiness check path, when `health` is enabled: 503 until the app's `init` hook has finished. */
@@ -179,6 +201,14 @@ export const OTLP_ENDPOINT = 'http://localhost:4318'
 export const OTLP_INTERVAL = 5_000
 /** Maximum time in milliseconds a collector may hold an export request open. */
 export const OTLP_SEND_TIMEOUT = 10_000
+/** `server.telemetry.stopTimeout`: milliseconds a stop waits at most for the last send, after `onStop`. */
+export const OTLP_STOP_TIMEOUT = 2_000
+/** The answers after which OTLP/HTTP sends the same data again; any other error loses it. */
+export const OTLP_RETRY_STATUSES = [408, 429, 502, 503, 504]
+/** After a failed send without `Retry-After`: the first pause's ceiling (ms), doubled for each failure in a row. */
+export const OTLP_RETRY_DELAY = 1_000
+/** The highest ceiling (ms). */
+export const OTLP_RETRY_MAX_DELAY = 30_000
 /** Delay before retrying a failed socket accept, in milliseconds. */
 export const ACCEPT_RETRY_MS = 100
 /** Maximum expanded size of a portable string operation (UTF-16 units for padding, bytes for repetition). */
@@ -197,6 +227,8 @@ export const OTEL_SERVICE_NAME_ENV = 'OTEL_SERVICE_NAME'
 export const OTEL_HEADERS_ENV = 'OTEL_EXPORTER_OTLP_HEADERS'
 /** Request id header, when `requestId` is enabled. */
 export const REQUEST_ID_HEADER = 'x-request-id'
+/** Bytes of log lines Node holds for a reader of its output that is slow; past this, lines are lost (and counted). */
+export const LOG_BUFFER_BYTES = 16 * 1024 * 1024
 /** Query parameters whose values access logs never write (any case); `logs.redact` adds to them. */
 export const LOG_REDACT = [
   'token',
@@ -226,8 +258,16 @@ export const BROTLI_QUALITY_STATIC = 11
 /** Gzip level for dynamic responses / for hashed assets. */
 export const GZIP_LEVEL = 6
 export const GZIP_LEVEL_STATIC = 9
-/** Hashed assets kept compressed in memory. */
+/** Compressed files kept in memory (the Rust server keeps as many pages, apart from them). */
 export const COMPRESS_CACHE_ENTRIES = 1000
+/** Their memory in all: this many bytes for each of `COMPRESS_CACHE_ENTRIES`, or of `cacheEntries` when it is more. */
+export const COMPRESS_CACHE_ENTRY_BYTES = 65_536
+/** Rust: a file over this many bytes is compressed as it is sent, and no copy of it is kept. */
+export const COMPRESS_COPY_BYTES = 32 * 1024 * 1024
+/** Rust: milliseconds a request waits for a file's first copy. After them it gets the file at the dynamic quality. */
+export const COMPRESS_COPY_WAIT = 1000
+/** Rust: a page or answer over this many bytes is compressed off the threads that serve requests, as files are. */
+export const COMPRESS_INLINE_BYTES = 16_384
 /** Media types worth compressing. */
 export const COMPRESSIBLE =
   '^(text/|application/(javascript|json|xml|rss\\+xml|atom\\+xml|manifest\\+json|problem\\+json|ld\\+json|wasm)|image/svg\\+xml)'
@@ -292,6 +332,8 @@ export const STATIC_DOTFILES = false
 // Documents
 export const LANG = 'en'
 export const SPECULATION_EAGERNESS = 'moderate' as const
+/** `Clear-Site-Data` of the answer to a change: the pages the browser made ahead go, and nothing else. */
+export const CLEAR_PAGES_AHEAD = '"prefetchCache", "prerenderCache"'
 export const VIEW_TRANSITIONS = true
 /** `content` of the `<meta name="viewport">` of every page (`app.viewport`; `false` leaves the tag out). */
 export const VIEWPORT = 'width=device-width, initial-scale=1'
@@ -310,6 +352,8 @@ export const TRAILING_SLASH = 'never' as const
 // Rendering
 /** Milliseconds a page may wait for its data before 504 / keeping a streamed fallback. */
 export const RENDER_TIMEOUT = 10_000
+/** How many values of a loader's data are searched for promises that it returned without `defer`, outer ones first. */
+export const LOADER_PROMISE_VALUES = 1000
 /** `session.cookie`: the session cookie's name (`__Host-`: Secure, Path=/, no Domain; dropped in `fyrqo dev`). */
 export const SESSION_COOKIE = '__Host-fyrqo-session'
 /** `session.maxAge`: seconds a session lasts from when it starts (absolute timeout). */
@@ -342,6 +386,8 @@ export const CDN_NETLIFY_SITE_ENV = 'NETLIFY_SITE_ID'
 export const IDEMPOTENCY_TTL = 86_400
 /** Bound an interrupted write's pending marker independently of completed response retention. */
 export const IDEMPOTENCY_PENDING_TTL = 300
+/** Seconds (`Retry-After`) after which to repeat a request whose `Idempotency-Key` is in use by one that still runs. */
+export const IDEMPOTENCY_RETRY_AFTER = 1
 /** Seconds a `webhook-timestamp` may be from now, either way (`verifyWebhook(…, { tolerance })`): Standard Webhooks' 5 min. */
 export const WEBHOOK_TOLERANCE = 300
 /**
@@ -378,11 +424,15 @@ export const CACHE_MAX_HOSTS = 256
 export const CACHE_READ_TIMEOUT = 1000
 /** Milliseconds the cache's store gets to take a copy, behind the answer. */
 export const CACHE_WRITE_TIMEOUT = 10_000
-/** Milliseconds between two writes of one copy by an instance: Workers KV takes one write per second to a key. */
+/** Milliseconds between two writes of one key: Workers KV takes one write per second to a key. */
 export const CACHE_WRITE_INTERVAL = 1000
+/** Times a session or the note of an `Idempotency-Key` is written before Workers KV's refusal counts as a failure. */
+export const KV_WRITE_TRIES = 3
+/** Milliseconds a request waits at most for a page that another one renders for both; past it, it renders the page. */
+export const SHARED_RUN_TIMEOUT = 30_000
 /** Milliseconds without a sign of life after which others begin anew what a Rust Worker's request did for them too. */
 export const SHARED_RUN_SILENCE = 3000
-/** Milliseconds a Rust Worker's request keeps the other writes of a session or a counter waiting at most. */
+/** Milliseconds a request keeps the other writes of the same session waiting at most. */
 export const WRITE_TURN_TIMEOUT = 5000
 /** Most seconds a copy stays in a store that expires, so those of earlier builds leave it: 30 days. */
 export const CACHE_TTL_MAX = 2_592_000
@@ -473,6 +523,8 @@ export const STORE_HISTORY_GROUP_MS = 300
 // Data (`ctx.kv`, `ctx.db`, `ctx.files`)
 /** The `fs` file store's folder, relative to the project root. */
 export const DATA_FILES_DIR = '.data/files'
+/** The age (ms) from which a temporary file in that folder is a crash's leftover, not a write that still runs. */
+export const DATA_FILES_TEMP_AGE = 3_600_000
 
 // Languages: TypeScript and Rust only
 /** The app's tsconfig, relative to the project root. */
@@ -544,11 +596,13 @@ export const SCHEMA_PATTERN_CACHE = 256
 /** Bound request validation work and diagnostic responses in both runtimes. */
 export const SCHEMA_MAX_ISSUES = 100
 export const SCHEMA_MAX_DEPTH = 64
-/** File SQLite connections wait this many milliseconds for a competing writer. */
+/** How long (ms) a write to a SQLite file waits for another writer, in this process or another one. */
 export const SQLITE_BUSY_TIMEOUT = 5000
+/** The longest pause (ms) between two tries while another process writes to a SQLite file. */
+export const SQLITE_BUSY_PAUSE = 25
 /** Write interval for bounded expiry collection in SQLite KV. */
 export const SQLITE_KV_SWEEP_WRITES = 64
-/** Minutes of recent scheduled work a late host invocation can recover. */
+/** How far back (minutes) a call of the host's scheduler looks for a missed run, where all instances share the locks. */
 export const JOBS_CRON_CATCHUP = 60
 
 // Realtime channels (`src/channels/<name>.ts`, served at `/_fyrqo/ch/<name>`)
@@ -557,8 +611,15 @@ export const CHANNEL_PREFIX = '/_fyrqo/ch/'
 export const REALTIME_HEARTBEAT = 25_000
 /** Largest accepted channel message, in bytes. */
 export const REALTIME_MAX_MESSAGE_BYTES = 65_536
-/** Bytes of outgoing frames one realtime connection may have waiting: a client further behind is disconnected (it reconnects). */
+/**
+ * Bytes one realtime connection may have waiting, each way: frames its client has not read, and messages a handler has
+ * not got to. Above it the connection is closed (the client reconnects).
+ */
 export const REALTIME_MAX_QUEUED_BYTES = 1_048_576
+/** Milliseconds the end of a channel connection waits for the other side to take the next of the last messages. */
+export const REALTIME_CLOSE_TIMEOUT = 5_000
+/** What a received message takes of `realtime.maxQueuedBytes` besides its text, while it waits for its handler. */
+export const REALTIME_MESSAGE_COST = 64
 export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
 /**
  * The header an SSE client's POSTs carry its session's token in (from its `hello` frame): only the

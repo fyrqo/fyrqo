@@ -5,6 +5,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { appName, serviceName } from '#adapters/utils/names'
 import { CHANNEL_PREFIX } from '#config/defaults'
 import {
   CLOUDFLARE_ASSETS_BINDING,
@@ -15,9 +16,10 @@ import {
   CLOUDFLARE_CONFIG_FILES,
   CLOUDFLARE_HTML_HANDLING,
   CLOUDFLARE_NOT_FOUND_HANDLING,
+  CLOUDFLARE_ROUTE_RULE_LENGTH,
   CLOUDFLARE_ROUTE_RULES_MAX,
 } from '#config/defaults-hosts'
-import { isRecord } from '#config/guards'
+import { isRecord, records } from '#config/guards'
 import type { TrailingSlash } from '#config/paths'
 
 /** A Wrangler config as plain data (`wrangler.json`, `.jsonc` or `.toml`). */
@@ -382,25 +384,37 @@ export function readAppConfig(
   return { file, raw, config, env: options.env, notes }
 }
 
-/** A Worker name from the app's package name or folder (lowercase letters, digits and dashes). */
-export function workerName(root: string): string {
-  let name = basename(root)
-  try {
-    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name?: unknown }
-    if (typeof pkg.name === 'string' && pkg.name) name = pkg.name.replace(/^@[^/]+\//, '')
-  } catch {
-    // No package.json: the folder name.
-  }
-  return trimDashes(name.toLowerCase().replace(/[^a-z0-9-]+/g, '-')).slice(0, 63) || 'fyrqo-app'
+/** The service of `services` an adapter works for, and whether the adapter is its own or the project's. */
+export interface OfService {
+  name: string
+  ownAdapter: boolean
 }
 
-/** `s` without its leading and trailing dashes. A loop: `/-+$/` rescans a run of dashes from each one (quadratic). */
-function trimDashes(s: string): string {
-  let start = 0
-  let end = s.length
-  while (start < end && s[start] === '-') start++
-  while (end > start && s[end - 1] === '-') end--
-  return s.slice(start, end)
+/**
+ * What Cloudflare knows the app by: the `name` in its Wrangler config, else its package's. A service's name comes after
+ * it (`shop-web`), so that no service replaces another. One whose own adapter picks a config or an environment
+ * (`picked`) is called as that says.
+ */
+export function workerName(
+  root: string,
+  config: WranglerConfig = {},
+  service?: OfService,
+  picked = false,
+): string {
+  const own = typeof config.name === 'string' ? config.name : undefined
+  const app = own ?? appName(root)
+  if (!service || (own && picked && service.ownAdapter)) return app
+  return serviceName(app, service.name)
+}
+
+/** What only one Worker can have, as a message names it: the routes and domains of its config, the queues it consumes. */
+export function exclusive(config: WranglerConfig): string[] {
+  const routes = [config.route, ...(Array.isArray(config.routes) ? config.routes : [])]
+  const queues = isRecord(config.queues) ? config.queues : {}
+  return [
+    ...routes.map((r) => ['the route', isRecord(r) ? r.pattern : r]),
+    ...records(queues.consumers).map((c) => ['the queue', c.queue]),
+  ].flatMap(([what, name]) => (typeof name === 'string' ? [`${what} ${name}`] : []))
 }
 
 /** `.wrangler/deploy/config.json`: points Wrangler (run next to the app's config) at the generated one. */
@@ -409,11 +423,28 @@ export function deployRedirect(configDir: string, generated: string): string {
   return `${JSON.stringify({ configPath: relative(from, generated) }, null, 2)}\n`
 }
 
+/** Whether the folder of a service's config is its own: a plain `wrangler deploy` there can only mean this service. */
+export const ownsFolder = (root: string, app: AppConfig, service?: OfService): boolean =>
+  service?.ownAdapter === true &&
+  dirname(app.file) !== root &&
+  CLOUDFLARE_CONFIG_FILES.includes(basename(app.file))
+
 /** Directory the redirect file goes in: next to the app's config, else the project root. */
 export const redirectDir = (root: string, app: AppConfig | undefined): string =>
   app ? dirname(app.file) : root
 
-/** Route patterns as `run_worker_first` globs: `/blog/[slug]` → `/blog/*`, `/[...rest]` → `/*` and `/`. */
+/** Whether a rule that ends in `*` takes every address of another one. */
+export const covers = (rule: string, other: string): boolean =>
+  rule.endsWith('*') && other.startsWith(rule.slice(0, -1))
+
+/** Rules as Cloudflare takes them: a long one is cut to its length with a `*`, and one another rule covers goes. */
+export function validRules(rules: readonly string[]): string[] {
+  const max = CLOUDFLARE_ROUTE_RULE_LENGTH
+  const fit = [...new Set(rules.map((r) => (r.length > max ? `${r.slice(0, max - 1)}*` : r)))]
+  return fit.filter((rule) => !fit.some((other) => other !== rule && covers(other, rule)))
+}
+
+/** Route patterns as `run_worker_first` globs: `/blog/[slug]` → `/blog/*`, `/docs/[...rest]` → `/docs/*` and `/docs`. */
 export function workerFirstPatterns(patterns: readonly string[], channels: boolean): string[] {
   const out = new Set<string>()
   for (const pattern of patterns) {
@@ -429,5 +460,5 @@ export function workerFirstPatterns(patterns: readonly string[], channels: boole
     if (/^\[(\[|\.\.\.)/.test(segments[i] ?? '')) out.add(base || '/')
   }
   if (channels) out.add(`${CHANNEL_PREFIX}*`)
-  return [...out]
+  return validRules([...out])
 }

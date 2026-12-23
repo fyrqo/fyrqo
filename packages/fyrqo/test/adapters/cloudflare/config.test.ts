@@ -6,6 +6,7 @@ import { CLOUDFLARE_COMPATIBILITY_DATE, CLOUDFLARE_ROUTE_RULES_MAX } from '#conf
 import {
   addChannelsObject,
   deployRedirect,
+  exclusive,
   findConfigFile,
   flattenEnv,
   mergeWranglerConfig,
@@ -270,6 +271,39 @@ describe('reading the app config', () => {
     expect(workerName(root)).toBe(`a${'-'.repeat(62)}`)
     expect(performance.now() - start).toBeLessThan(250)
   })
+
+  test("workerName of a service: after the app's name, or as the config its own adapter picks says", () => {
+    writeFileSync(join(root, 'package.json'), '{ "name": "shop" }')
+    const web = { name: 'web', ownAdapter: false }
+    const own = { name: 'web', ownAdapter: true }
+    expect(workerName(root, {}, web)).toBe('shop-web')
+    expect(workerName(root, { name: 'site' })).toBe('site')
+    expect(workerName(root, { name: 'site' }, web)).toBe('site-web')
+    // The project's adapter with `env` or `config` serves every service: its name is not one service's.
+    expect(workerName(root, { name: 'site' }, web, true)).toBe('site-web')
+    expect(workerName(root, { name: 'site' }, own)).toBe('site-web')
+    expect(workerName(root, { name: 'site' }, own, true)).toBe('site')
+    expect(workerName(root, {}, own, true)).toBe('shop-web')
+  })
+})
+
+test('exclusive: the routes, however they are written, and the queues a Worker consumes', () => {
+  expect(exclusive({ queues: { producers: [{ binding: 'Q', queue: 'q' }] } })).toEqual([])
+  expect(
+    exclusive({
+      route: 'a.example/*',
+      routes: ['b.example/*', { pattern: 'c.example', custom_domain: true }, { zone_id: 'z' }, 1],
+      queues: { consumers: [{ queue: 'mail' }] },
+    }),
+  ).toEqual([
+    'the route a.example/*',
+    'the route b.example/*',
+    'the route c.example',
+    'the queue mail',
+  ])
+  expect(exclusive({ route: { pattern: 'd.example/*', zone_name: 'd.example' } })).toEqual([
+    'the route d.example/*',
+  ])
 })
 
 test('rebasePaths: paths Wrangler reads on deploy still point at the same files', () => {
@@ -299,11 +333,14 @@ test('the deploy redirect points from .wrangler/deploy to the generated file', (
 test("runWorkerFirst: 'routes' turns route patterns into Worker-first globs", () => {
   expect(
     workerFirstPatterns(
-      ['/', '/about', '/blog/[slug]', '/docs/[...rest]', '/[[lang]]/shop', '/api/users/[id]'],
+      ['/', '/about', '/blog/[slug]', '/docs/[...rest]', '/api/users/[id]', '/api/users/me'],
       true,
     ),
-  ).toEqual(['/', '/about', '/blog/*', '/docs/*', '/docs', '/*', '/api/users/*', '/_fyrqo/ch/*'])
+  ).toEqual(['/', '/about', '/blog/*', '/docs/*', '/docs', '/api/users/*', '/_fyrqo/ch/*'])
   expect(workerFirstPatterns(['/'], false)).toEqual(['/'])
+  // Cloudflare refuses a rule another one covers, and one over 100 characters.
+  expect(workerFirstPatterns(['/', '/[[lang]]/shop', '/blog/[slug]'], true)).toEqual(['/*'])
+  expect(workerFirstPatterns([`/${'a'.repeat(120)}`], false)).toEqual([`/${'a'.repeat(98)}*`])
 })
 
 test('addChannelsObject: keeps an app that binds it itself, refuses a clash', () => {

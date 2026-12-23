@@ -69,11 +69,12 @@ describe('idempotency keys', () => {
     expect((await pay({ fail: true }, '"k2"')).status).toBe(503)
     expect((await pay({ fail: true }, '"k2"')).status).toBe(503)
     expect(runs).toBe(4)
-    // While the first still runs: 409.
+    // While the first still runs: 409, and when to come again.
     slow = true
     const pending = pay({ amount: 1 }, '"k3"')
     await Bun.sleep(5)
-    expect((await pay({ amount: 1 }, '"k3"')).status).toBe(409)
+    const early = await pay({ amount: 1 }, '"k3"')
+    expect([early.status, early.headers.get('retry-after')]).toEqual([409, '1'])
     release()
     expect((await pending).status).toBe(201)
   })
@@ -131,6 +132,79 @@ test('the same key cannot replay for another query, host, credential or represen
   }))
     expect((await send({ [name]: value })).status).toBe(422)
   expect(await (await send({ 'x-request-id': 'another-attempt' })).text()).toBe('receipt')
+})
+
+test('a form with files that is sent again is the same request, whatever its boundary', async () => {
+  const kv = memoryKv()
+  let runs = 0
+  const handle = createHandler({
+    hooks: { drivers: { kv } },
+    manifest: { islands: {}, loader: '' },
+    routes: [
+      {
+        id: '/save',
+        pattern: '/save',
+        layouts: [],
+        endpoint: {
+          idempotent: {},
+          POST: async (ctx) => {
+            const file = (await ctx.request.formData()).get('file')
+            return new Response(`${++runs}: ${file instanceof File ? file.size : file}`)
+          },
+        },
+      },
+    ],
+  })
+  const part = (name: string, content: string) =>
+    `Content-Disposition: form-data; name="${name}"\r\n\r\n${content}\r\n`
+  const file = (content: string) =>
+    `Content-Disposition: form-data; name="file"; filename="a.bin"\r\nContent-Type: image/png\r\n\r\n${content}\r\n`
+  const send = async (
+    key: string,
+    parts: string[],
+    boundary: string,
+    type = `boundary=${boundary}`,
+  ) => {
+    const res = await handle(
+      new Request('https://a.test/save', {
+        method: 'POST',
+        headers: { 'idempotency-key': key, 'content-type': `multipart/form-data; ${type}` },
+        body: `--${boundary}\r\n${parts.join(`--${boundary}\r\n`)}--${boundary}--\r\n`,
+      }),
+    )
+    return [res.status, await res.text()]
+  }
+  const order = [part('item', 'lamp'), file('\0PNG\n\r\n--\r\n')]
+  expect(await send('k', order, '----WebKitFormBoundaryAAAA')).toEqual([200, '1: 11'])
+  // (Browsers make boundaries of different lengths.)
+  expect(await send('k', order, '----geckoformboundary7')).toEqual([200, '1: 11'])
+  // The Rust runtime hashes this same request.
+  expect((await kv.get<{ f: string }>('fyrqo:idem:/save::k'))?.f).toBe(
+    'cae1e665b61a6a1eca919c90522338c543fe1e1481055df39d2f393a74fdc42e',
+  )
+  // Another file, a part more, and a file with a line that only looks like the end of a part.
+  for (const other of [
+    [part('item', 'lamp'), file('\0PNG')],
+    [...order, part('note', '')],
+    [`${part('item', 'lamp')}--\r\n${file('\0PNG\n\r\n--\r\n')}`],
+  ])
+    expect((await send('k', other, '----WebKitFormBoundaryBBBB'))[0]).toBe(422)
+  expect((await send('k', order, 'x', 'charset=utf-8; boundary="x"'))[0]).toBe(422)
+  expect(runs).toBe(1)
+  // What `fetch` makes of the same form each time.
+  const form = new FormData()
+  form.set('file', new File(['abc'], 'a.txt', { type: 'text/plain' }))
+  const types = new Set<string | null>()
+  for (let i = 0; i < 2; i++) {
+    const request = new Request('https://a.test/save', {
+      method: 'POST',
+      headers: { 'idempotency-key': 'form' },
+      body: form,
+    })
+    types.add(request.headers.get('content-type'))
+    expect(await (await handle(request)).text()).toBe('2: 3')
+  }
+  expect(types.size).toBe(2)
 })
 
 test('simultaneous requests share one claim across a slow driver and a 205 has no replay body', async () => {

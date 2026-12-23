@@ -9,9 +9,14 @@
 // On wasm32 (single-threaded) the shared types hold non-Send JS values.
 #![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
 
+// First: its `println!` and `eprintln!` are the ones every module below uses.
+#[macro_use]
+pub mod log;
+
 pub mod answers;
 pub mod api_rules;
 pub mod app;
+mod background;
 pub mod body;
 pub mod bridge;
 pub mod builtins;
@@ -59,11 +64,14 @@ pub mod schema;
 pub mod serial;
 pub mod session;
 pub mod spec;
+pub mod stack;
 pub mod store;
 pub mod timing;
 pub mod trace;
 pub mod types;
 pub mod url;
+#[doc(hidden)]
+pub mod wasm_call;
 pub mod webhooks;
 
 pub use app::{App, AppBuilder, Boundary, EndpointModule, Fallback, LayoutModule, Next, PageModule, Route};

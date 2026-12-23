@@ -2,10 +2,11 @@ import {
   type HeaderRule,
   hashesStyles,
   headerRules,
+  headerValue,
   scriptHash,
   securityRule,
 } from '#config/headers'
-import { cacheControlOf, type Rules } from '#router'
+import { type BuiltinRules, cacheControlOf } from '#router'
 import {
   type AppOptions,
   type ClientManifest,
@@ -20,7 +21,7 @@ import type { ResolvedConfig } from './config.ts'
  */
 export async function resolveHeaderRules(
   config: Pick<ResolvedConfig, 'security' | 'headers' | 'stage' | 'adapter'> & {
-    rules?: Record<string, Rules>
+    rules?: Record<string, BuiltinRules>
   },
   manifest: ClientManifest,
   options: AppOptions,
@@ -33,11 +34,25 @@ export async function resolveHeaderRules(
     ? await Promise.all(inlineStyleBodies(manifest, options, streaming).map(scriptHash))
     : []
   const own = headerRules(config.headers)
-  return [
+  const rules = [
     securityRule(config.security, stage, hashes, styles),
     ...own,
     ...ruleHeaderRules(config.rules, own),
   ]
+  return rules.map((rule) => ({ ...rule, set: sentHeaders(rule) }))
+}
+
+/** What a rule sets, as answers have it. Stops at a header that none can have: every request of its path would fail. */
+function sentHeaders({ path, set }: Required<HeaderRule>): Record<string, string> {
+  const entries = Object.entries(set).map(([name, value]) => {
+    const sent = headerValue(name, value)
+    if (sent === undefined)
+      throw new Error(
+        `[fyrqo] fyrqo.config.ts: the header ${JSON.stringify(name)} for ${path} cannot be sent. Its name has no spaces, and its value is one line of Latin-1 text. It is ${JSON.stringify(value)}`,
+      )
+    return [name, sent]
+  })
+  return Object.fromEntries(entries)
 }
 
 /**
@@ -45,7 +60,7 @@ export async function resolveHeaderRules(
  * `headers: null` removes, on its paths, every header the rules before it set.
  */
 export function ruleHeaderRules(
-  rules: Record<string, Rules> | undefined,
+  rules: Record<string, BuiltinRules> | undefined,
   before: readonly HeaderRule[],
 ): Required<HeaderRule>[] {
   const names = new Set(before.flatMap((r) => Object.keys(r.set ?? {})))
@@ -70,7 +85,7 @@ export function ruleHeaderRules(
  * themselves: these are for the files.
  */
 export function ruleCacheRules(
-  rules: Record<string, Rules> | undefined,
+  rules: Record<string, BuiltinRules> | undefined,
   immutable: { prefix: string; cacheControl: string },
 ): Required<HeaderRule>[] {
   const out: Required<HeaderRule>[] = Object.entries(rules ?? {}).flatMap(([path, r]) => {

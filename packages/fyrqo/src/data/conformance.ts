@@ -290,7 +290,10 @@ const bytesOf = async (body: ReadableStream<Uint8Array>): Promise<number[]> => [
   ...new Uint8Array(await new Response(body).arrayBuffer()),
 ]
 
-/** The checks a `FileStore` passes: bodies of every kind, size, type, etag, `text()`, `json()`, delete and list. */
+/**
+ * The checks a `FileStore` passes: bodies of every kind, size, type, etag, `text()`, `json()`, delete, list, and whole
+ * files while others write them.
+ */
 export function fileStoreConformance(make: Make<FileStore>): ConformanceCheck[] {
   const on = (
     name: string,
@@ -310,8 +313,9 @@ export function fileStoreConformance(make: Make<FileStore>): ConformanceCheck[] 
   })
   return [
     on('a missing file is null', async (files, key) => {
-      await files.put(key('dir/file'), 'x')
-      for (const k of ['none.txt', 'dir', 'dir/file/below', 'n'.repeat(300)])
+      // A part of a stored key is a key like any other, with nothing there. So is a name no file can have.
+      await files.put(key('dir/a.txt'), 'a')
+      for (const k of ['none.txt', 'dir', 'dir/a.txt/b', 'n'.repeat(300)])
         same(`get of a key never put (${k})`, await files.get(key(k)), null)
     }),
     on('a string body, its size, type and text', async (files, key) => {
@@ -370,6 +374,27 @@ export function fileStoreConformance(make: Make<FileStore>): ConformanceCheck[] 
         key('c'),
       ])
       same('list(a prefix with no keys)', await files.list(key('z')), [])
+    }),
+    on('a file is whole while others write it', async (files, key) => {
+      const k = key('shared.txt')
+      // Each body has a letter, a length and a type of its own.
+      const bodies = Array.from({ length: 20 }, (_, i) =>
+        String.fromCharCode(97 + i).repeat(100_000 - 1_000 * i),
+      )
+      const read = async (what: string) => {
+        const f = (await files.get(k)) ?? fail(what, 'null')
+        const text = await f.text()
+        if (!bodies.includes(text)) fail(what, `not one of the bodies: ${text.length} bytes`)
+        return { type: f.type, letter: text[0] }
+      }
+      const writers = bodies.map(async (body) => {
+        await files.put(k, body, { type: `text/x-${body[0]}` })
+        await read('a read while others write')
+      })
+      // All to their end: a write that is still on its way would bring the key back after the clean-up.
+      for (const w of await Promise.allSettled(writers)) if (w.status === 'rejected') throw w.reason
+      const { type, letter } = await read('the file after all writes')
+      same('its type', type, `text/x-${letter}`)
     }),
   ]
 }

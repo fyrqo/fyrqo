@@ -81,6 +81,7 @@ defineStore('drawer', setup, { scope: 'browser' })            // none: the serve
 - **`handoff`** says what goes to the browser, for any scope: `true`, `false`, or a list of fields, so server-only fields (a token, an internal id) never reach the HTML. An `app` store is shared by every user, so it sends nothing unless `handoff` lists fields; development warns when a page uses one without it.
 - **A `session` store** is kept in the session under `fyrqo:<id>`, wherever the [session store](/docs/sessions) keeps its data (with the default cookie store, it counts toward the cookie's size). An action that changes it and redirects has saved it. When the session ends or expires it starts from the defaults again. Changes made while a page streams after its first bytes aren't saved: make them in a loader or an action. Without `session` in the config it lives for the request, and development says so.
 - **An `app` store with `persist`** is saved on the server to the `storage` driver you give it (`persist: { storage: myDriver }`, any [`StorageDriver`](/docs/persistence#custom-drivers)); without one it lives in memory and a restart starts it from `setup`. It is one copy per process or isolate: on Workers, each isolate has its own, and three servers have three copies.
+- **An `app` store belongs to no request,** also when a page is the first to use it. Its computeds, effects and subscribers go on for every request after that. Its `setup` and its effects have no visitor: `useStore` of a `request` or `session` store gives a fresh instance there. A computed may read one, and then has a value for each request.
 - **Concurrent requests:** a signal write is synchronous, so one update can't interleave with another. For an `await` between reading and writing, `$queue(async () => …)` runs such steps on one instance one at a time, in order; a step that throws rejects its own promise and the next still runs.
 - **`routes`** is checked on the server too, against the request's path.
 
@@ -102,8 +103,10 @@ import { createClient } from 'redis'
 import type { Drivers, PubSub } from 'fyrqo/server'
 
 function redisPubSub(url: string): PubSub {
-  const pub = createClient({ url })
-  const sub = pub.duplicate()
+  // Without an `error` listener, a lost connection ends the server. With one, the client connects again by itself.
+  const onError = (e: unknown) => console.error('[redis]', e)
+  const pub = createClient({ url }).on('error', onError)
+  const sub = pub.duplicate().on('error', onError) // a duplicate starts without listeners
   const ready = Promise.all([pub.connect(), sub.connect()])
   return {
     async publish(topic, message) {
@@ -179,14 +182,14 @@ The server's values, a saved copy and other tabs' changes are [reconciled](/docs
 | `$patch(data)` | Set several signals in one batch |
 | `$reset(fields?)` | Back to the values `setup` created (all fields, or these) |
 | `$revert(fields?)` | Back to the baseline (all fields, or these) |
-| `$commit()` | The current state becomes the baseline |
+| `$commit(saved?)` | The current state becomes the baseline, or the state that was saved |
 | `$dirty` | Signal: anything differs from the baseline, compared all the way down |
 | `$isDirty(field)`, `$changes()` | One field; or what differs, by path: `{ 'address.city': { from, to } }` |
 | `$subscribe(fn, { fields? })` | Calls `fn(state, changes)` after each change, outside components; returns the unsubscribe |
 | `$undo()`, `$redo()`, `$canUndo`, `$canRedo`, `$batch(fn)` | With [`history()`](#undo-and-redo-history) |
 | `$dispose()` | Ends this instance (see [instances](#an-instance-per-key)) |
 | `$queue(step)` | Runs async steps on this instance one at a time (see [scopes](#scopes-on-the-server)) |
-| `$ready` | Promise that resolves once persisted data is loaded |
+| `$ready` | Promise that resolves once persisted data is loaded, and an async `schema` has checked it |
 | `$hydrated` | Signal: `true` once persisted data has been applied |
 
 ```ts
@@ -205,52 +208,80 @@ const settings = useStore(settingsStore)
 settings.$dirty.value            // false: as loaded
 settings.email.value = 'new@example.com'
 settings.$changes()              // { email: { from: 'old@example.com', to: 'new@example.com' } }
-await api.save(settings.$snapshot())
-settings.$commit()               // saved: this is the baseline now
 ```
 
-Equal data never counts as a change: an object replaced by an equal copy, or reconciled data from the server, leaves `$dirty` false. A `$commit()` made while the saved copy is still being read keeps its baseline; the copy only sets the baseline when nothing was committed first.
+**Saving.** Keep what you send and give it to `$commit()` when the server has said yes. What the visitor types while the request runs then stays unsaved: `$dirty` is true, and the guard below still asks. When the request fails, commit nothing.
+
+```ts
+async function save(): Promise<void> {
+  const sent = settings.$snapshot()
+  const { ok } = await fetch('/api/settings', { method: 'PUT', body: JSON.stringify(sent) })
+  if (!ok) throw new Error('Not saved')
+  settings.$commit(sent)         // saved: this is the baseline now
+}
+```
+
+`$commit()` without an argument takes the state of that moment. Give it some of the fields and only their baseline moves.
+
+Equal data never counts as a change: an object replaced by an equal copy, or reconciled data from the server, leaves `$dirty` false. A saved copy that arrives later sets the baseline of the fields it brings. What was changed before it arrived stays a change, and a `$commit()` made before keeps its baseline.
 
 **Asking before leaving.** With `guard: 'dirty'`, a store that has unsaved changes asks before the page is left: a client navigation (refused, it is cancelled) and a reload or a closed tab (the browser's own question). `guard: { message }` words the question a client navigation asks; a function is read each time, for a translated message.
 
 ```ts
-export const settingsStore = defineStore('settings', setup, { guard: { message: () => t('unsaved') } })
+export const settingsStore = defineStore('settings', setup, {
+  guard: { message: 'Leave without saving your settings?' },
+})
 ```
 
 **Checking what arrives.** `schema` takes any [Standard Schema](https://standardschema.dev) (`s.object(…)`, Zod, Valibot, ArkType…) and checks data that comes from outside: the server's snapshot, the saved copy and other tabs' changes. What it rejects is dropped and the store keeps what it has (development shows why in the console); what it accepts is what it parsed to. A part (a copy saved with `pick`, another tab's change) is checked as part of the whole store.
+
+Write the schema for what the store may hold at any moment, a half-filled form included. With a rule of the finished form in it (`s.string().email()`), one unfinished field makes it reject the whole saved draft, and what other tabs change. Check such rules when the form is sent.
+
+A schema may answer with a promise. `$ready` then waits for it, a field changed in the meantime keeps its change, and nothing is saved before the saved copy is checked. On the server, wait for `$ready` before you read or change a `session` store that has one.
 
 **Watching from outside components.** `$subscribe((state, changes) => …, { fields })` is for analytics, logging and code that isn't reactive. `select(store, (s) => s.items.value.length)` is a computed that updates only when its result changes (pass `{ equals }` to compare otherwise).
 
 ## Undo and redo: `history()`
 
 ```ts
-import { defineStore, history } from 'fyrqo/store'
+import { signal } from 'fyrqo'
+import { defineStore, history, useStore } from 'fyrqo/store'
 
-export const editor = defineStore('editor', setup, { history: history({ limit: 50, groupMs: 300 }) })
+export const editor = defineStore(
+  'editor',
+  () => ({ title: signal(''), tags: signal<string[]>([]) }),
+  { history: history({ limit: 50, groupMs: 300 }) },
+)
 
+const doc = useStore(editor)
 doc.$undo()
 doc.$redo()
 doc.$canUndo.value
 doc.$batch(() => { doc.title.value = 'New'; doc.tags.value = [] })   // one step
 ```
 
-Changes less than `groupMs` apart are one step, as typing a word is; `$batch(fn)` makes one step of anything. `fields` limits which fields are undone, and `limit` how many steps are kept (the oldest goes first). `$reset()` and `$revert()` are steps of their own, `$commit()` keeps the history, and a `reactive` field is undone whole. History lives in memory only. It's a function, not an option object, so a page whose stores have no history doesn't load it.
+Changes less than `groupMs` apart are one step, as typing a word is; `$batch(fn)` makes one step of anything. `fields` limits which fields are undone, and `limit` how many steps are kept (the oldest goes first). `$reset()` and `$revert()` are steps of their own, `$commit()` keeps the history, and a `reactive` field is undone whole, with its rows the same objects as before. A step goes back over the fields it changed and no others. What arrives from the saved copy, the server or another tab is no step. History lives in memory only. It's a function, not an option object, so a page whose stores have no history doesn't load it.
 
 ## Who can change a store
 
 The store's own code decides: what `setup` returns is its API. Return fields read-only and the functions allowed to change them, and set `writable: false` so `$patch`, `$reset` and `$revert` leave its type:
 
 ```ts
-import { defineStore, readonly, upsert } from 'fyrqo/store'
+import { signal } from 'fyrqo'
+import { defineStore, readonly, upsert, useStore } from 'fyrqo/store'
 
-export const cartStore = defineStore('cart', () => {
-  const items = signal<Item[]>([])
-  return { items: readonly(items), add: (item: Item) => upsert(items, item, { key: 'id' }) }
+export const tagStore = defineStore('tags', () => {
+  const tags = signal([{ id: 'new', label: 'New' }])
+  const add = (tag: { id: string; label: string }) => upsert(tags, tag, { key: 'id' })
+  return { tags: readonly(tags), add }
 }, { writable: false })
 
-cart.add(item)         // allowed
-cart.items.value = []  // type error: read-only
-cart.$patch({})        // type error: writable: false
+const store = useStore(tagStore)
+store.add({ id: 'sale', label: 'Sale' })
+// @ts-expect-error: `tags` is read-only
+store.tags.value = []
+// @ts-expect-error: `writable: false` takes `$patch` away
+store.$patch({})
 ```
 
 `readonly(signal)` is the same signal typed `ReadonlySignal`; it costs nothing at run time. Saving, other tabs and the server's data still apply to a read-only store.

@@ -12,8 +12,8 @@ import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realti
 import {
   type After,
   type Before,
+  type EndpointHandler,
   type EndpointModule,
-  type Guard,
   type HookRequestContext,
   type LayoutModule,
   type RequestContext,
@@ -22,10 +22,9 @@ import {
   runBefore,
   withPluginValues,
 } from '#router'
-import { isAnswer, unlessError } from '#router/answers'
+import { unlessError } from '#router/answers'
 import { answerFor, bodies, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
-import type { Access } from './access.ts'
 import { rateLimiter } from './app-options.ts'
 import type { App, HookContext } from './app-types.ts'
 import type { BuiltinCode } from './builtins.ts'
@@ -35,19 +34,19 @@ import { timed } from './observe.ts'
 import { fromThrown, type PageContext } from './pages.ts'
 import { platformEnv } from './platform.ts'
 import { clientAddress, crossSite, sessionId } from './request-context.ts'
-import { HttpError, withHeaders } from './responses.ts'
+import { withHeaders } from './responses.ts'
 import type { securityCode } from './security.ts'
 
 const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
 
 /** The context of a request no route matched (an error page for it): no params, `ctx.route.id` is `null`. */
-const NO_ROUTE: RouteInfo = Object.freeze({ id: null })
+export const NO_ROUTE: RouteInfo = Object.freeze({ id: null })
 export const unrouted = (base: HookContext): RequestContext =>
   withPluginValues({ ...base, params: {}, search: {}, route: NO_ROUTE })
 
 /** `ctx.route` of a channel connection: the channel's path. */
 const channelInfos = new Map<string, HookRequestContext['route']>()
-function channelInfo(name: string): HookRequestContext['route'] {
+export function channelInfo(name: string): HookRequestContext['route'] {
   let info = channelInfos.get(name)
   if (!info) {
     info = Object.freeze({ id: `${CHANNEL_PREFIX}${name}` })
@@ -81,7 +80,7 @@ export function reportChanges(
   const target: ReportTarget = {
     options,
     hook: app.hooks?.securityReport,
-    keep: (work) => waitUntil(platform, work),
+    platform,
   }
   const route = routeOfRequest.get(request) ?? ANY_ROUTE
   check(target, route, new URL(request.url).pathname, html, response.headers)
@@ -91,10 +90,16 @@ type Limits = readonly [string, Spec.RateLimitRule][]
 const NO_LIMITS: Limits = []
 
 /** The limits a request counts against: the app's for its path, then the one of its own rules. */
-export function limitsOf(app: App, code: BuiltinCode, own: Spec.RouteRules, path: string): Limits {
+export function limitsOf(
+  app: App,
+  code: BuiltinCode,
+  own: Spec.RouteRules,
+  path: string,
+  versioned?: string,
+): Limits {
   const paths = app.options?.rateLimit
   if (!paths && !own.rateLimit) return NO_LIMITS
-  const limits = rateLimiter(code).matching(paths, path)
+  const limits = rateLimiter(code).matching(paths, path, versioned)
   if (own.rateLimit) limits.push([own.rateLimit.name, own.rateLimit.rule])
   return limits
 }
@@ -166,61 +171,6 @@ export function hooksOf<T>(
   return out ?? NO_HOOKS
 }
 
-/** What a route asks of a request, its layouts' first: the guards, then the `before` hooks. */
-export function accessTo(
-  app: App,
-  route: RouteDef,
-  leaf: { guard?: Guard; before?: readonly Before[] } | undefined,
-): Access {
-  const layouts = route.ruleLayouts ?? route.layouts
-  const guards: Guard[] = []
-  for (const l of layouts) if (l.guard) guards.push(l.guard)
-  if (leaf?.guard) guards.push(leaf.guard)
-  const before = hooksOf(app.hooks?.before, layouts, layoutBefore, leaf?.before)
-  return { guards, before, asked: 0, passed: 0 }
-}
-
-/** Runs the route's guards; `undefined` (not a promise) when it has none, the common case. */
-export function guard(
-  route: RouteDef,
-  ctx: RequestContext,
-  access: Access,
-): Promise<Response | undefined> | undefined {
-  return access.guards.length > 0
-    ? timed(ctx.request, 'guard', () => runGuards(route, ctx, access))
-    : undefined
-}
-
-/**
- * The route's guards, outermost layout first, then the page's or endpoint's own: the first that refuses answers.
- * `false` is a 403. An answer counts the same returned or thrown: an error renders the error page.
- */
-async function runGuards(
-  route: RouteDef,
-  ctx: RequestContext,
-  access: Access,
-): Promise<Response | undefined> {
-  for (const g of access.guards) {
-    access.asked++
-    let refusal: Response | HttpError | undefined
-    try {
-      const result = unlessError(await g(ctx))
-      if (result === false) refusal = new HttpError(403, 'Forbidden')
-      else if (result instanceof Response) refusal = result
-    } catch (e) {
-      if (!isAnswer(e)) throw e
-      refusal = e
-    }
-    if (refusal) {
-      ctx.audit('guard.denied', { route: route.id, status: refusal.status })
-      if (refusal instanceof Response) return refusal
-      throw refusal
-    }
-    access.passed++
-  }
-  return undefined
-}
-
 /**
  * An endpoint's answer, with the `cache` of its rules when neither the handler nor a hook gave a `Cache-Control`.
  * `set`: the headers they set through `ctx`, which the caller puts on the answer.
@@ -231,7 +181,15 @@ async function answerEndpoint(
   set: Headers,
   cache: string | undefined,
 ): Promise<Response> {
-  const response = await callEndpoint(mod, ctx)
+  const asked = ctx.request.method === 'HEAD' ? 'GET' : ctx.request.method
+  // A host may pass any name on as the method, and the module exports more than its handlers.
+  const method = ENDPOINT_METHODS.find((m) => m === asked)
+  const fn = method && mod[method]
+  if (!fn) {
+    const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
+    return new Response('Method Not Allowed', { status: 405, headers: { allow } })
+  }
+  const response = await callEndpoint(fn, ctx)
   if (cache === undefined || response.headers.has('cache-control') || set.has('cache-control'))
     return response
   try {
@@ -261,13 +219,7 @@ export async function checkedAnswer(
     : response
 }
 
-async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
-  const method = ctx.request.method as (typeof ENDPOINT_METHODS)[number] | 'HEAD'
-  const fn = method === 'HEAD' ? mod.GET : mod[method]
-  if (!fn) {
-    const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
-    return new Response('Method Not Allowed', { status: 405, headers: { allow } })
-  }
+async function callEndpoint(fn: EndpointHandler, ctx: RequestContext): Promise<Response> {
   const out = unlessError(await timed(ctx.request, 'handler', async () => fn(ctx)))
   // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
   const codecs = out instanceof Response ? undefined : codecsOf(ctx)
@@ -324,6 +276,7 @@ export async function channelResponse(
     url,
     locals: ctx.locals,
     platform: ctx.platform,
+    waitUntil: (task) => waitUntil(ctx.platform, task),
     upgrade,
     pubsub,
     ...(app.options?.realtime ? { options: app.options.realtime } : {}),

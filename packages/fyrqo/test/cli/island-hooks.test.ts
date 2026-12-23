@@ -9,6 +9,7 @@ import { loadConfig } from '../../src/cli/config.ts'
 import { devApp } from '../../src/cli/dev.ts'
 import { appModules, reportHooks } from '../../src/cli/reactive-modules.ts'
 import { checkPortable, writeRustCrate } from '../../src/cli/rust.ts'
+import { withoutComments } from '../core/markup.ts'
 import { buildApp, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -108,12 +109,11 @@ async function buildWith(root: string): Promise<{ result: BuildResult; warned: s
   return { result, warned }
 }
 
-/** Without the comments that mark an island's dynamic text. */
-const plain = (html: string): string => html.replaceAll(/<!--[[\]]-->/g, '')
-
 async function render(serverEntry: string, path = '/'): Promise<string> {
   const app: { handler: (request: Request) => Promise<Response> } = await import(serverEntry)
-  return plain(await (await app.handler(new Request(`https://example.org${path}`))).text())
+  return withoutComments(
+    await (await app.handler(new Request(`https://example.org${path}`))).text(),
+  )
 }
 
 const manifestOf = (root: string): ClientManifest =>
@@ -182,20 +182,27 @@ export default () => <main>${names.map((n) => `<${n} />`).join('')}</main>`,
     })
   })
 
-  test('is named in the log of fyrqo build', async () => {
+  test('is named once in the log of fyrqo build', async () => {
     const root = create({
       ...STORE,
-      'src/routes/+page.tsx':
-        "import { Card } from '../components/Card.tsx'\nexport default () => <Card />",
+      // It stays outside of the server, which is bundled a second time without it.
+      'node_modules/reader/package.json': '{"name":"reader","version":"1.0.0","main":"index.js"}',
+      'node_modules/reader/index.js': "exports.at = require('node:path').join(__dirname, 'a.txt')",
+      'node_modules/reader/a.txt': 'a',
+      'src/routes/+page.tsx': `import { at } from 'reader'
+import { Card } from '../components/Card.tsx'
+export const loader = () => ({ at })
+export default () => <Card />`,
       'src/components/Card.tsx': badge('Card', "{ useItems } from '../lib/state.ts'", 'useItems'),
     })
     const log = spyOn(console, 'log').mockImplementation(() => {})
     try {
       await buildCommand(await loadConfig(root, 'production'), { sbom: false, version: '1.0.0' })
       const lines = log.mock.calls.map(([line]) => String(line).trim())
-      expect(lines).toContain(
+      expect(lines.join('\n')).toContain('packages copied next to the server')
+      expect(lines.filter((line) => line.startsWith('island by hook'))).toEqual([
         'island by hook: src/components/Card.tsx · Card calls useItems(): its props are in the HTML',
-      )
+      ])
     } finally {
       log.mockRestore()
     }
@@ -413,7 +420,7 @@ export default () => <main><Button /><Size /><Second /><Label /></main>`,
     const request = new Request(`http://localhost${path}`, { headers: { accept } })
     const response = await app.fetch(request, { upgrade: () => false, timeout: () => {} })
     expect(response?.status).toBe(200)
-    return plain((await response?.text()) ?? '')
+    return withoutComments((await response?.text()) ?? '')
   }
   const edit = (body: string) =>
     new Promise<string>((resolve, reject) => {

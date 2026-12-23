@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
@@ -10,6 +10,15 @@ import type { LogEntry, Platform, ServeOptions } from '../../src/serve/types.ts'
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-server-'))
 writeFileSync(join(dir, 'robots.txt'), 'User-agent: *')
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+interface ForwardedCase {
+  name: string
+  trust: boolean | number
+  family?: 'x-forwarded' | 'forwarded'
+  headers: [string, string][]
+  ip: string | null
+  url?: string
+}
 
 const echo = async (request: Request, p: Platform): Promise<Response> =>
   Response.json({
@@ -80,6 +89,26 @@ describe('server pipeline', () => {
     ).json()
     expect(evil.url).toBe('http://internal/p')
   })
+  // `crates/fyrqo-server/tests/security.rs` runs the same cases against the Rust server.
+  const { cases }: { cases: ForwardedCase[] } = JSON.parse(
+    readFileSync(
+      join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures/forwarded.json'),
+      'utf8',
+    ),
+  )
+  for (const c of cases)
+    test(`forwarded headers: ${c.name}`, async () => {
+      const server = createServer(echo, {
+        trustProxy: c.trust,
+        ...(c.family === undefined ? {} : { forwardedHeaders: c.family }),
+      })
+      const res = await server.fetch(
+        new Request('http://internal/p', { headers: new Headers(c.headers) }),
+        { remoteAddress: '10.0.0.9' },
+      )
+      const { url, ip = null } = await res.json()
+      expect({ url, ip }).toEqual({ url: c.url ?? 'http://internal/p', ip: c.ip })
+    })
   test('request ids: generated, or reused from a trusted proxy if well-formed; custom header', async () => {
     const s = createServer(echo, { requestId: true })
     const res = await s.fetch(new Request('http://x/'))
@@ -211,23 +240,12 @@ describe('server pipeline', () => {
     expect(r.headers.get('content-type')).toContain('text/javascript')
     expect(gunzipSync(Buffer.from(await r.arrayBuffer())).toString()).toBe(asset)
   })
-  test('logs: off by default; json, text or a custom writer', async () => {
+  test('logs: off by default; a custom writer gets each entry', async () => {
     const entries: LogEntry[] = []
     const s = createServer(echo, { logs: { write: (e) => entries.push(e) }, requestId: true })
     await s.fetch(new Request('http://x/a?b=1'), { remoteAddress: '1.1.1.1' })
     expect(entries[0]).toMatchObject({ method: 'GET', path: '/a?b=1', status: 200, ip: '1.1.1.1' })
     expect(entries[0]?.id).toMatch(/^[0-9a-f-]{36}$/)
-    const lines: string[] = []
-    const log = console.log
-    console.log = (m: string) => lines.push(m)
-    try {
-      await createServer(echo, { logs: true }).fetch(new Request('http://x/j'))
-      await createServer(echo, { logs: { format: 'text' } }).fetch(new Request('http://x/t'))
-    } finally {
-      console.log = log
-    }
-    expect(JSON.parse(lines[0] as string).path).toBe('/j')
-    expect(lines[1]).toMatch(/^GET \/t 200 [\d.]+ms$/)
   })
   test('logs: secrets in the query are redacted, any case, plus logs.redact; times are ISO', async () => {
     const entries: LogEntry[] = []

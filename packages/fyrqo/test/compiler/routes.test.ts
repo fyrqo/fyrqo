@@ -1,6 +1,7 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { BunPlugin } from 'bun'
 import { compile, fyrqoPlugin, routeFileId } from '../../src/compiler/index.ts'
 
 const ssr = (src: string, file = 'x.tsx') => compile(src, file, { mode: 'ssr', id: file })
@@ -130,15 +131,17 @@ describe('route id check in the plugin', () => {
     writeFileSync(path, text)
     return path
   }
-  const build = (entry: string, checkIds: 'error' | 'warn' | false) =>
+  const plugin = (checkIds: 'error' | 'warn' | false) =>
+    fyrqoPlugin({ mode: 'ssr', root: dir, routes: { dir: join(dir, 'routes'), checkIds } })
+  const bundle = (entry: string, own: BunPlugin) =>
     Bun.build({
       entrypoints: [entry],
       external: ['@fyrqo/server/runtime', 'fyrqo'],
       throw: false,
-      plugins: [
-        fyrqoPlugin({ mode: 'ssr', root: dir, routes: { dir: join(dir, 'routes'), checkIds } }),
-      ],
+      plugins: [own],
     })
+  const build = (entry: string, checkIds: 'error' | 'warn' | false) =>
+    bundle(entry, plugin(checkIds))
 
   test("fails the build with 'error', not with false; checks +server.ts too", async () => {
     const page = write(
@@ -156,5 +159,26 @@ describe('route id check in the plugin', () => {
       `import type { RequestContext } from 'fyrqo'\nexport const GET = (c: RequestContext<'/apx'>) => new Response(c.url.href)\n`,
     )
     expect((await build(server, 'error')).success).toBe(false)
+  })
+
+  test("warns once in a build with 'warn', also when it bundles the server twice", async () => {
+    const page = `import type { PageProps } from 'fyrqo'
+export default (p: PageProps<'/x'>) => <p>{p.url.href}</p>
+`
+    const server = `import type { RequestContext } from 'fyrqo'
+export const GET = (c: RequestContext<'/y'>) => new Response(c.url.href)
+`
+    const files = [write('warn/+page.tsx', page), write('warn/+server.ts', server)]
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const own = plugin('warn')
+      for (const file of [...files, ...files]) expect((await bundle(file, own)).success).toBe(true)
+      expect(warn.mock.calls.map(([text]) => String(text).split('\n')[1])).toEqual([
+        expect.stringContaining('+page.tsx:2:'),
+        expect.stringContaining('+server.ts:2:'),
+      ])
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

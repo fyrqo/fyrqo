@@ -1,15 +1,21 @@
 //! `onStart` and `onStop` on the Rust server (RFC 0031 §5), with `server.listen` and the admin port (§4): the same
 //! order as `packages/fyrqo/test/serve/hosts.test.ts` on Bun and Node. `onStart` runs once every listener is open,
 //! readiness says `starting` meanwhile, and a request that comes then waits for it; a failed start closes the
-//! listeners; `onStop` runs at the stop.
+//! listeners; `onStop` runs at the stop. Also what becomes of a request whose visitor leaves.
 
 use bytes::Bytes;
+use futures_util::FutureExt;
+use fyrqo::app::{EndpointModule, error_fn, handler_fn};
+use fyrqo::schema::Operation;
 use fyrqo::{BoxFuture, Platform, Request, Response};
-use fyrqo_server::{Fetch, ServeOptions};
+use fyrqo_server::{Fetch, FetchFn, Running, ServeOptions};
 use http_body_util::{BodyExt, Empty};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
@@ -122,11 +128,56 @@ async fn a_failed_on_start_closes_the_listeners_and_stops_the_start() {
 }
 
 #[tokio::test]
-async fn a_disconnected_mutation_finishes_and_the_retry_gets_its_result() {
-    use fyrqo::app::{EndpointModule, handler_fn};
+async fn an_init_that_fails_is_tried_again_until_it_works() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let runs = Arc::new(AtomicUsize::new(0));
+    let counted = runs.clone();
+    let app = fyrqo::App::builder()
+        .init(Arc::new(move |_| {
+            let run = counted.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                match run {
+                    0 => Err(fyrqo::Error::Other("no database".into())),
+                    1 => panic!("no database, and a native hook that panics"),
+                    _ => Ok(fyrqo::Value::Undefined),
+                }
+            })
+        }))
+        .build()
+        .unwrap();
+    let json = serde_json::json!({
+        "listen": ["127.0.0.1:0"],
+        "health": true,
+        "restartDelay": 300,
+        "shutdown": { "signals": false },
+    });
+    let options = ServeOptions::from_json(&json.to_string()).unwrap();
+    let running = fyrqo_server::serve(Arc::new(app), options, Vec::new()).await.unwrap();
+    let port = running.addr.port();
+    let ready = async |status: u16, body: &str| {
+        let wanted = Some((status, format!(r#"{{"status":"{body}"}}"#)));
+        for _ in 0..400 {
+            if get(port, "/_fyrqo/ready").await == wanted {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("readiness never said {body}");
+    };
+    ready(503, "failed").await;
+    // Between the tries a request waits for nothing, and starts nothing.
+    let unavailable = r#"{"status":503,"message":"Service Unavailable"}"#.to_string();
+    assert_eq!(get(port, "/").await, Some((503, unavailable)));
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    ready(200, "ready").await;
+    assert_eq!(runs.load(Ordering::SeqCst), 3);
+    assert_eq!(get(port, "/").await.map(|r| r.0), Some(404));
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_disconnected_mutation_finishes_and_the_retry_gets_its_result() {
     let calls = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(tokio::sync::Notify::new());
     let started = Arc::new(tokio::sync::Notify::new());
@@ -152,8 +203,7 @@ async fn a_disconnected_mutation_finishes_and_the_retry_gets_its_result() {
         r#"{"shutdown":{"signals":false},"limits":{"keepAliveTimeout":1,"headersTimeout":15000}}"#,
     )
     .unwrap();
-    let args = ["--port", "0", "--host", "127.0.0.1"].map(String::from).to_vec();
-    let server = fyrqo_server::serve(Arc::new(app), opts, args).await.unwrap();
+    let server = fyrqo_server::serve(Arc::new(app), opts, local()).await.unwrap();
     let request = b"POST /save HTTP/1.1\r\nHost: localhost\r\nIdempotency-Key: save-1\r\nContent-Length: 0\r\n\r\n";
     let wait = Duration::from_secs(5);
     let mut socket = tokio::net::TcpStream::connect(server.addr).await.unwrap();
@@ -179,5 +229,240 @@ async fn a_disconnected_mutation_finishes_and_the_retry_gets_its_result() {
         .unwrap();
     assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("saved"), "{reply}");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    server.stop().await;
+}
+
+/// Waits for `so`, on a busy machine too.
+async fn until(so: impl Fn() -> bool) {
+    let waiting = async {
+        while !so() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), waiting).await.expect("it never came to that");
+}
+
+/// An app that writes twice with 300 ms between, as an order does around a payment. It counts both writes, and the
+/// visitors who had gone in between.
+#[derive(Default)]
+struct Orders {
+    first: AtomicUsize,
+    second: AtomicUsize,
+    gone: AtomicUsize,
+}
+
+impl Orders {
+    fn app(self: &Arc<Self>) -> Arc<dyn Fetch> {
+        let orders = self.clone();
+        Arc::new(FetchFn(move |_: Request, platform: Arc<dyn Platform>| {
+            let orders = orders.clone();
+            async move {
+                orders.first.fetch_add(1, Ordering::SeqCst);
+                let gone = platform.gone();
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                orders.gone.fetch_add(usize::from(gone.now_or_never().is_some()), Ordering::SeqCst);
+                orders.second.fetch_add(1, Ordering::SeqCst);
+                fyrqo::text("ordered", 200)
+            }
+        }))
+    }
+    async fn serve(self: &Arc<Self>) -> Running {
+        // The time to receive a request is shorter than the app needs to answer it. Tests set the queue's limit.
+        let options =
+            r#"{ "shutdown": { "signals": false }, "limits": { "requestTimeout": 100 }, "reserveInterval": 60000 }"#;
+        fyrqo_server::serve(self.app(), ServeOptions::from_json(options).unwrap(), local()).await.unwrap()
+    }
+    fn seen(&self) -> [usize; 3] {
+        [&self.first, &self.second, &self.gone].map(|n| n.load(Ordering::SeqCst))
+    }
+    /// Drops `request` between its two writes, as a server does when the visitor leaves.
+    async fn left<T>(&self, request: impl Future<Output = T>) {
+        let before = self.seen()[0];
+        tokio::select! {
+            _ = request => panic!("answered before its visitor left"),
+            () = until(|| self.seen()[0] > before) => {}
+        }
+    }
+}
+
+fn local() -> Vec<String> {
+    ["--port", "0", "--host", "127.0.0.1"].map(String::from).to_vec()
+}
+
+fn order(server: &Running) -> http::Request<Empty<Bytes>> {
+    http::Request::post(format!("http://{}/order", server.addr)).body(Empty::new()).unwrap()
+}
+
+type Http2 = hyper::client::conn::http2::SendRequest<Empty<Bytes>>;
+
+/// An HTTP/2 connection to the server, and the task that drives it.
+async fn http2(server: &Running) -> (Http2, tokio::task::JoinHandle<()>) {
+    let io = TokioIo::new(tokio::net::TcpStream::connect(server.addr).await.unwrap());
+    let (send, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io).await.unwrap();
+    (send, tokio::spawn(async move { conn.await.unwrap_or_default() }))
+}
+
+#[tokio::test]
+async fn a_request_that_may_change_something_runs_to_its_end_without_its_visitor() {
+    let orders = Arc::new(Orders::default());
+    let server = orders.serve().await;
+
+    // HTTP/1.1: the tab closes, and its connection.
+    let mut socket = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+    socket.write_all(b"POST /order HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+    until(|| orders.seen() == [1, 0, 0]).await;
+    drop(socket);
+    until(|| orders.seen() == [1, 1, 1]).await;
+
+    // HTTP/2: a second click ends the first request's stream, and the connection stays.
+    let (mut send, _driver) = http2(&server).await;
+    orders.left(send.send_request(order(&server))).await;
+    let second = send.send_request(order(&server)).await.unwrap();
+    assert_eq!((second.status().as_u16(), orders.seen()), (200, [3, 3, 2]));
+
+    // HTTP/2: the connection closes. A stop waits for the request as for any other.
+    let (mut send, driver) = http2(&server).await;
+    orders.left(send.send_request(order(&server))).await;
+    driver.abort();
+    let _ = driver.await;
+    server.stop().await;
+    assert_eq!(orders.seen(), [4, 4, 3]);
+
+    // In a tower stack (axum), whose server drops the service's future.
+    let mut service = fyrqo_server::FetchService::new(orders.app());
+    let request = http::Request::post("/order").body(Empty::<Bytes>::new()).unwrap();
+    orders.left(tower_service::Service::call(&mut service, request)).await;
+    until(|| orders.seen() == [5, 5, 4]).await;
+}
+
+/// Until the app runs it, a request has changed nothing: a visitor who gives up takes it out of the queue.
+#[tokio::test]
+async fn a_request_whose_visitor_leaves_the_queue_does_not_run() {
+    let orders = Arc::new(Orders::default());
+    let server = orders.serve().await;
+    let capacity = server.server.capacity().expect("on by default");
+    capacity.set_limit(1);
+    let (mut send, _driver) = http2(&server).await;
+    let first = tokio::spawn(send.send_request(order(&server)));
+    until(|| orders.seen() == [1, 0, 0]).await;
+    tokio::select! {
+        _ = send.send_request(order(&server)) => panic!("answered before its visitor left"),
+        () = until(|| capacity.waiting() == 1) => {}
+    }
+    assert_eq!(first.await.unwrap().unwrap().status(), 200);
+    until(|| server.server.inflight() == 0).await;
+    assert_eq!(orders.seen(), [1, 1, 0]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_time_to_receive_a_request_does_not_cut_its_handler() {
+    let orders = Arc::new(Orders::default());
+    let server = orders.serve().await;
+    let (mut send, _driver) = http2(&server).await;
+    let mut request = order(&server);
+    request.headers_mut().insert("idempotency-key", "order-1".parse().unwrap());
+    let answer = send.send_request(request).await.unwrap();
+    assert_eq!((answer.status().as_u16(), orders.seen()), (200, [1, 1, 0]));
+    server.stop().await;
+}
+
+/// Part of a body is not "no body": a handler that can do without one does not run on it. Neither is it an error of
+/// the app's.
+#[tokio::test]
+async fn a_request_whose_body_does_not_arrive_does_not_run_without_it() {
+    let (runs, reads) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (ran, read) = (runs.clone(), reads.clone());
+    let mut typed = EndpointModule::default();
+    typed.handlers.insert(
+        "POST".into(),
+        handler_fn(move |_| {
+            ran.fetch_add(1, Ordering::SeqCst);
+            async { Ok(fyrqo::text("saved", 200)) }
+        }),
+    );
+    let mut plain = EndpointModule::default();
+    plain.handlers.insert(
+        "POST".into(),
+        handler_fn(move |ctx| {
+            read.fetch_add(1, Ordering::SeqCst);
+            async move { Ok(fyrqo::text(ctx.text().await?, 200)) }
+        }),
+    );
+    let optional =
+        Operation { body: Some(serde_json::json!({ "type": "object" })), body_optional: true, ..Operation::default() };
+    let [typed, plain] = [("/typed", typed), ("/plain", plain)].map(|(path, endpoint)| {
+        let mut route = fyrqo::Route::new(path);
+        route.endpoint = Some(endpoint);
+        route
+    });
+    let reported: Seen = Arc::default();
+    let reports = reported.clone();
+    let app = fyrqo::App::builder()
+        .route(typed)
+        .route(plain)
+        .operations(HashMap::from([("POST /typed".to_string(), optional)]))
+        .on_error(error_fn(move |event: fyrqo::Value| {
+            reports.lock().unwrap().push(event.get("error").get("message").to_js_string());
+            async { Ok(fyrqo::Value::Undefined) }
+        }))
+        .build()
+        .unwrap();
+    let options = r#"{ "shutdown": { "signals": false }, "limits": { "requestTimeout": 200 } }"#;
+    let options = ServeOptions::from_json(options).unwrap();
+    let server = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    let part = async |path: &str| {
+        let head = format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n");
+        let mut socket = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+        socket.write_all(format!("{head}Content-Length: 100\r\n\r\n{{").as_bytes()).await.unwrap();
+        socket
+    };
+    // The visitor leaves while sending it.
+    for path in ["/typed", "/plain"] {
+        let socket = part(path).await;
+        until(|| server.server.inflight() == 1).await;
+        drop(socket);
+        until(|| server.server.inflight() == 0).await;
+    }
+    // Or is too slow.
+    for path in ["/typed", "/plain"] {
+        let mut answer = vec![0; 32];
+        part(path).await.read_exact(&mut answer).await.unwrap();
+        assert!(answer.starts_with(b"HTTP/1.1 408 "), "{path}: {}", String::from_utf8_lossy(&answer));
+    }
+    assert_eq!([&runs, &reads].map(|n| n.load(Ordering::SeqCst)), [0, 2]);
+    assert_eq!(*reported.lock().unwrap(), Vec::<String>::new());
+    server.stop().await;
+}
+
+/// Streams that open and close again leave their requests running: no more of them than a connection may have open.
+#[tokio::test]
+async fn closing_streams_starts_no_more_requests_than_a_connection_may_run() {
+    let most = usize::try_from(fyrqo::defaults::CONNECTION_RUNS).unwrap();
+    let (started, open) = (Arc::new(AtomicUsize::new(0)), Arc::new(tokio::sync::Semaphore::new(0)));
+    let (count, gate) = (started.clone(), open.clone());
+    let app = FetchFn(move |_: Request, _: Arc<dyn Platform>| {
+        count.fetch_add(1, Ordering::SeqCst);
+        let gate = gate.clone();
+        async move {
+            let _ = gate.acquire().await;
+            fyrqo::text("done", 200)
+        }
+    });
+    let options = ServeOptions::from_json(r#"{ "shutdown": { "signals": false } }"#).unwrap();
+    let server = fyrqo_server::serve(Arc::new(app), options, local()).await.unwrap();
+    let (mut send, _driver) = http2(&server).await;
+    for n in 1..=most {
+        tokio::select! {
+            _ = send.send_request(order(&server)) => panic!("request {n} was answered"),
+            () = until(|| started.load(Ordering::SeqCst) == n) => {}
+        }
+    }
+    let next = tokio::spawn(send.send_request(order(&server)));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(started.load(Ordering::SeqCst), most);
+    open.add_permits(1);
+    let answer = tokio::time::timeout(Duration::from_secs(5), next).await.expect("a place was free again");
+    assert_eq!(answer.unwrap().unwrap().status(), 200);
     server.stop().await;
 }

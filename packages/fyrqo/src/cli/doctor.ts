@@ -7,6 +7,7 @@ import { arch, platform, release } from 'node:os'
 import { join, relative } from 'node:path'
 import { resolveSecurity } from '#config/headers'
 import { describeLists } from '#config/paths'
+import { sharedInConfig } from './addresses.ts'
 import { oldKeyFix } from './builtins.ts'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { findCrates } from './crates.ts'
@@ -19,8 +20,8 @@ export interface Finding {
   fix: string
 }
 
-/** The lowest Bun the package runs on (`engines.bun`). */
-const MIN_BUN = [1, 4, 0]
+/** The lowest Bun the package runs on (`engines.bun`), which CI runs the tests on, too. */
+const MIN_BUN = [1, 4, 5]
 
 const json = (file: string): unknown => {
   try {
@@ -44,6 +45,16 @@ const older = (version: string, min: number[]): boolean => {
   }
   return false
 }
+
+/** What a project is told that runs on an older Bun than Fyrqo needs. */
+export const oldBun = (version: string): Finding | undefined =>
+  older(version, MIN_BUN)
+    ? {
+        level: 'error',
+        message: `Bun ${version} is older than Fyrqo needs (${MIN_BUN.join('.')})`,
+        fix: 'bun upgrade',
+      }
+    : undefined
 
 /** `major.minor` of a version: what has to match between the package and the crate. */
 const line = (version: string): string => version.split('.').slice(0, 2).join('.')
@@ -77,6 +88,10 @@ function enabledFeatures(config: ResolvedConfig) {
   ].filter(Boolean)
 }
 
+/** The adapter the app is built with: the config's, else the one of its runtime. */
+const adapterName = ({ adapter, backend }: ResolvedConfig): string =>
+  adapter?.name ?? (backend.runtime === 'rust' ? 'fyrqo/adapters/rust' : 'fyrqo/adapters/bun')
+
 /** Only dependency coordinates and output paths are safe to include in a bug report. */
 function inventory(config: ResolvedConfig) {
   const { root } = config
@@ -88,21 +103,22 @@ function inventory(config: ResolvedConfig) {
   return {
     name: config.service?.name,
     runtime: config.backend.runtime,
-    adapter:
-      config.adapter?.name ??
-      (config.backend.runtime === 'rust' ? 'fyrqo/adapters/rust' : 'fyrqo/adapters/bun'),
+    adapter: adapterName(config),
     output: relative(root, config.outDir),
     features: enabledFeatures(config),
     crates,
   }
 }
 
-async function targets(config: ResolvedConfig) {
-  const result = []
+/** The config of each service, or the app's own without any. */
+async function appConfigs(config: ResolvedConfig): Promise<ResolvedConfig[]> {
+  const result: ResolvedConfig[] = []
   for (const name of Object.keys(config.services))
-    result.push(inventory(await loadConfig(config.root, 'dev', {}, name)))
-  return result.length ? result : [inventory(config)]
+    result.push(await loadConfig(config.root, 'dev', {}, name))
+  return result.length ? result : [config]
 }
+
+const targets = async (config: ResolvedConfig) => (await appConfigs(config)).map(inventory)
 
 export async function projectInfo(root: string, version: string) {
   return {
@@ -115,9 +131,11 @@ export async function projectInfo(root: string, version: string) {
   }
 }
 
-async function checkCrates(config: ResolvedConfig, version: string, out: Finding[]) {
+async function checkServices(config: ResolvedConfig, version: string, out: Finding[]) {
   try {
-    for (const target of await targets(config)) {
+    const apps = await appConfigs(config)
+    for (const shared of sharedInConfig(config, apps)) out.push({ level: 'warning', ...shared })
+    for (const target of apps.map(inventory)) {
       for (const crate of target.crates) {
         if (crate.version && line(crate.version) !== line(version))
           out.push({
@@ -147,12 +165,8 @@ export async function doctor(
   const pkg = json(join(root, 'package.json'))
   const deps = { ...record(pkg, 'dependencies'), ...record(pkg, 'devDependencies') }
 
-  if (runtime.bun && older(runtime.bun, MIN_BUN))
-    out.push({
-      level: 'error',
-      message: `Bun ${runtime.bun} is older than Fyrqo needs (${MIN_BUN.join('.')})`,
-      fix: 'bun upgrade',
-    })
+  const oldRuntime = runtime.bun && oldBun(runtime.bun)
+  if (oldRuntime) out.push(oldRuntime)
   const old = Object.keys(deps).filter((name) => name.startsWith('@fyrqo/'))
   if (old.length > 0)
     out.push({
@@ -197,7 +211,7 @@ export async function doctor(
       fix: oldKeyFix(use),
     })
 
-  await checkCrates(config, version, out)
+  await checkServices(config, version, out)
   if (
     Object.keys(config.services).length &&
     !existsSync(join(config.workDir, 'types', 'services.d.ts'))
@@ -285,7 +299,7 @@ export async function info(root: string, version: string): Promise<string[]> {
     const features = enabledFeatures(config)
     const crates = findCrates(root, config.backend.crate)
     lines.push(
-      `adapter      ${config.adapter?.name ?? 'none'}`,
+      `adapter      ${adapterName(config)}`,
       `backend      ${config.backend.runtime}${config.backend.routes ? ` (routes: ${describeLists(config.backend.routes)})` : ''}${crates.length ? `, ${crates.length} crate${crates.length === 1 ? '' : 's'}` : ''}`,
       `features     ${features.join(', ') || 'none'}`,
     )

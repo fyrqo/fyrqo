@@ -4,6 +4,7 @@ use fyrqo::platform::inherit;
 use fyrqo::{BoxFuture, Platform};
 use std::collections::HashMap;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 /// The platform `fyrqo-server` gives apps: process env plus `env` bindings, tokio tasks.
@@ -19,6 +20,8 @@ pub struct ServerPlatform {
     pub observe: fyrqo::timing::Observe,
     /// A mutual-TLS connection's verified client certificate (`ctx.tls.peer`).
     pub peer: Option<Arc<fyrqo::spec::TlsPeer>>,
+    /// Cancelled when the visitor of a request that goes on without them has left (`ctx.request.signal`).
+    pub gone: Option<CancellationToken>,
     /// The process's HTTP client, behind `fetch` in compiled TS (RFC 0025): one for every request.
     pub outbound: Arc<crate::outbound::Client>,
 }
@@ -38,6 +41,7 @@ impl ServerPlatform {
             trace_id: None,
             observe: fyrqo::timing::Observe::default(),
             peer: None,
+            gone: None,
             outbound,
         }
     }
@@ -73,6 +77,12 @@ impl Platform for ServerPlatform {
             task.await;
         });
         Some(Box::new(move || handle.abort()))
+    }
+    fn gone(&self) -> BoxFuture<'static, ()> {
+        match &self.gone {
+            Some(gone) => Box::pin(gone.clone().cancelled_owned()),
+            None => Box::pin(futures_util::future::pending()),
+        }
     }
     fn client_address(&self) -> Option<String> {
         self.client.clone()

@@ -105,8 +105,9 @@ impl Metrics {
         }
     }
 
-    /// The Prometheus text exposition (version 0.0.4), with `inflight` requests being answered now.
-    pub fn text(&self, inflight: usize) -> String {
+    /// The Prometheus text exposition (version 0.0.4), with `inflight` requests being answered now. `spans_dropped` is
+    /// for a server with telemetry.
+    pub fn text(&self, inflight: usize, spans_dropped: Option<u64>) -> String {
         let s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = String::from(
             "# HELP fyrqo_requests_total Requests answered, by method, route and status.\n# TYPE fyrqo_requests_total counter\n",
@@ -132,6 +133,12 @@ impl Metrics {
         out.push_str("# HELP fyrqo_isr_total Pages with `revalidate` answered, by cache state.\n# TYPE fyrqo_isr_total counter\n");
         for (i, state) in ISR_STATES.iter().enumerate() {
             out.push_str(&format!("fyrqo_isr_total{{state=\"{state}\"}} {}\n", s.isr[i]));
+        }
+        out.push_str("# HELP fyrqo_log_lines_lost_total Log lines the process could not write.\n# TYPE fyrqo_log_lines_lost_total counter\n");
+        out.push_str(&format!("fyrqo_log_lines_lost_total {}\n", fyrqo::log::lost()));
+        if let Some(n) = spans_dropped {
+            out.push_str("# HELP fyrqo_telemetry_spans_dropped_total Spans that never reached the collector.\n# TYPE fyrqo_telemetry_spans_dropped_total counter\n");
+            out.push_str(&format!("fyrqo_telemetry_spans_dropped_total {n}\n"));
         }
         out
     }

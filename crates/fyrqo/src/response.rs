@@ -1,7 +1,7 @@
 //! Response helpers: `json()`, `html()`, `text()`, `redirect()`.
 
-use crate::{Body, Response};
-use http::{HeaderValue, StatusCode, header};
+use crate::{Body, Error, Response, Result};
+use http::{HeaderName, HeaderValue, StatusCode, header};
 
 /// Marks a response whose whole body the handler holds, so it can tag it with an ETag.
 #[derive(Clone, Copy, Debug)]
@@ -17,11 +17,15 @@ fn build(status: u16, content_type: &str, body: String) -> Response {
     r
 }
 
-/// Statuses whose response has no body (101, 204, 205, 304): hosts like Workers refuse one with a body.
+/// Statuses whose response has no body (101, 204, 205, 304).
 #[doc(hidden)]
 pub fn null_body_status(status: StatusCode) -> bool {
     matches!(status.as_u16(), 101 | 204 | 205 | 304)
 }
+
+const JSON: &str = "application/json; charset=utf-8";
+/// The type `new Response('text')` has.
+pub(crate) const TEXT: &str = "text/plain;charset=UTF-8";
 
 /// A JSON response (`application/json; charset=utf-8`), serialized like `JSON.stringify`.
 pub fn json<T: serde::Serialize + ?Sized>(data: &T) -> Response {
@@ -29,7 +33,17 @@ pub fn json<T: serde::Serialize + ?Sized>(data: &T) -> Response {
 }
 
 pub fn json_status<T: serde::Serialize + ?Sized>(data: &T, status: u16) -> Response {
-    build(status, "application/json; charset=utf-8", crate::js::stringify(data))
+    build(status, JSON, crate::js::stringify(data))
+}
+
+/// `json(data)` in compiled code. `text`: what `JSON.stringify(data)` gives, which is nothing for `undefined`.
+pub(crate) fn json_text(text: Option<String>) -> Response {
+    if let Some(text) = text {
+        return build(200, JSON, text);
+    }
+    let mut none = empty(200);
+    none.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(JSON));
+    none
 }
 
 /// An HTML response.
@@ -41,6 +55,7 @@ pub fn html(body: impl Into<String>, status: u16) -> Response {
 pub fn text(body: impl Into<String>, status: u16) -> Response {
     let mut r = http::Response::new(Body::from(body.into()));
     *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(TEXT));
     r
 }
 
@@ -61,20 +76,40 @@ pub fn empty(status: u16) -> Response {
     r
 }
 
-/// Fetch response headers are byte strings. URI headers encode non-ASCII bytes separately.
-pub(crate) fn header_value(name: &str, value: &str) -> Option<HeaderValue> {
-    if name.eq_ignore_ascii_case("location") && !value.is_ascii() {
-        use std::fmt::Write;
-        let mut escaped = String::with_capacity(value.len());
-        for b in value.bytes() {
-            if b.is_ascii() {
-                escaped.push(char::from(b));
-            } else {
-                write!(&mut escaped, "%{b:02X}").ok()?;
-            }
+/// `headers.set(name, value)`, checked as Fetch checks it. The spaces and line ends around the value go. An address
+/// (`Location`) has its characters outside ASCII escaped, as every URL has.
+///
+/// # Errors
+/// A `TypeError` for a name or a value that no header can have.
+pub(crate) fn header(name: &str, value: &str) -> Result<(HeaderName, HeaderValue)> {
+    let refused = |message: String| Error::Thrown { name: "TypeError", message, cause: None };
+    let key = HeaderName::try_from(name).map_err(|_| refused(format!("{name:?} is not a valid header name")))?;
+    let trimmed = value.trim_matches([' ', '\t', '\n', '\r']);
+    let value = if key == header::LOCATION { header_value(&escaped(trimmed)) } else { header_value(trimmed) };
+    let value = value.ok_or_else(|| {
+        let held = |c: &char| matches!(c, '\t' | ' '..='~' | '\u{80}'..='\u{ff}');
+        let other = trimmed.chars().find(|c| !held(c)).unwrap_or_default();
+        refused(format!("The value of the header {key} has a character that no header can hold: {other:?}"))
+    })?;
+    Ok((key, value))
+}
+
+/// An address with its characters outside ASCII escaped.
+fn escaped(address: &str) -> String {
+    use std::fmt::Write;
+    address.bytes().fold(String::with_capacity(address.len()), |mut out, b| {
+        if b.is_ascii() {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
         }
-        return HeaderValue::from_str(&escaped).ok();
-    }
+        out
+    })
+}
+
+/// Text as a header holds it: each character is a byte (Fetch's isomorphic encode), as [`latin1`] reads it. `None` with
+/// a character that no header can hold.
+pub(crate) fn header_value(value: &str) -> Option<HeaderValue> {
     if value.is_ascii() {
         return HeaderValue::from_str(value).ok();
     }
@@ -82,17 +117,33 @@ pub(crate) fn header_value(name: &str, value: &str) -> Option<HeaderValue> {
     HeaderValue::from_bytes(&bytes).ok()
 }
 
-/// A redirect response.
+/// Bytes as a JavaScript ByteString holds them, each a character (Fetch's isomorphic decode). [`header_value`] gives a
+/// header's bytes back.
+pub(crate) fn latin1(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+
+/// A redirect response. An address with a line break is a 500 and a line in the log; [`try_redirect`] gives the error.
 pub fn redirect(location: &str, status: u16) -> Response {
+    try_redirect(location, status).unwrap_or_else(|e| {
+        eprintln!("[fyrqo] redirect: {e}");
+        text("Something went wrong", 500)
+    })
+}
+
+/// A redirect response, as `redirect(location, status)` in TypeScript makes it.
+///
+/// # Errors
+/// A `TypeError` for an address that no header can hold: one with a line break.
+pub fn try_redirect(location: &str, status: u16) -> Result<Response> {
     let mut r = empty(status);
-    if let Some(v) = header_value("location", location) {
-        r.headers_mut().insert(header::LOCATION, v);
-    }
-    r
+    let (name, value) = header("location", location)?;
+    r.headers_mut().insert(name, value);
+    Ok(r)
 }
 
 /// An opaque-cursor page. Only the query changes. A client may treat the cursor as untrusted data.
-pub fn paginate(ctx: &crate::Ctx, options: &crate::Value) -> crate::Result<Response> {
+pub fn paginate(ctx: &crate::Ctx, options: &crate::Value) -> Result<Response> {
     use crate::{Value, url};
     let cursor = options.get("cursor");
     let items = options.get("items");
@@ -101,7 +152,7 @@ pub fn paginate(ctx: &crate::Ctx, options: &crate::Value) -> crate::Result<Respo
         || limit.fract() != 0.
         || !(1.0..=9_007_199_254_740_991.0).contains(&limit)
     {
-        return Err(crate::Error::Other("Provide a positive page limit and at most that many items".into()));
+        return Err(Error::Other("Provide a positive page limit and at most that many items".into()));
     }
     let mut response = json(&Value::object([("items", items), ("next", cursor.clone())]));
     response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -118,9 +169,9 @@ pub fn paginate(ctx: &crate::Ctx, options: &crate::Value) -> crate::Result<Respo
 }
 
 /// A JSON event stream over a portable iterable. Each event is encoded only when the host polls its body.
-pub fn stream(events: &crate::Value) -> crate::Result<Response> {
+pub fn stream(events: &crate::Value) -> Result<Response> {
     let crate::Value::Array(values) = crate::js::iterable(events)? else {
-        return Err(crate::Error::Other("Expected events".into()));
+        return Err(Error::Other("Expected events".into()));
     };
     let stream = futures_util::stream::iter((0..values.len()).map(move |i| {
         values[i]
@@ -132,6 +183,21 @@ pub fn stream(events: &crate::Value) -> crate::Result<Response> {
     response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream; charset=utf-8"));
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-transform"));
     Ok(response)
+}
+
+/// Whether a request with this method may change something (all but the safe ones, RFC 9110 §9.2.1).
+pub(crate) fn changes(method: &http::Method) -> bool {
+    use http::Method;
+    matches!(*method, Method::POST | Method::PUT | Method::PATCH | Method::DELETE)
+}
+
+/// The answer to a change lets go of the pages the browser made ahead: they show what was there before it. An app's
+/// own `Clear-Site-Data` stays.
+pub(crate) fn clear_pages_ahead(method: &http::Method, response: &mut Response) {
+    if changes(method) && response.status().as_u16() < 400 {
+        let value = HeaderValue::from_static(crate::defaults::CLEAR_PAGES_AHEAD);
+        response.headers_mut().append("clear-site-data", value);
+    }
 }
 
 pub(crate) fn navigation_redirect(

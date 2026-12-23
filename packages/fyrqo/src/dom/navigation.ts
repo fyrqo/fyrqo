@@ -7,7 +7,11 @@
  *     still makes the back button close overlays.
  */
 import { NAVIGATION_KEY } from '#config/keys'
+import { dropPrefetched } from '#config/prefetched'
 import { getOwner, onCleanup, type ReadonlySignal, Signal } from '#core'
+import { leave } from './leave.ts'
+
+export { dropPrefetched }
 
 export type NavigationState = 'idle' | 'loading' | 'submitting'
 
@@ -44,6 +48,8 @@ interface Shared {
   held: (() => void)[]
   /** Set by the client router when it is running. */
   go?: (href: string, options: NavigateOptions & { type: Navigation['type'] }) => Promise<void>
+  /** Set by it as well: lets go of the pages it fetched ahead. */
+  drop?: () => void
 }
 
 const KEY = NAVIGATION_KEY
@@ -116,7 +122,10 @@ export function navigate(href: string, options: NavigateOptions = {}): Promise<v
 }
 
 /** Reloads the current page's data and HTML, keeping scroll and island state. */
-export function refresh(): Promise<void> {
+export async function refresh(): Promise<void> {
+  // (`location.reload()` alone would send a form again when the page is the answer to one.)
+  if (!shared.go) return leave(location.href)
+  dropPrefetched()
   return navigate(location.href, { replace: true, keepScroll: true })
 }
 

@@ -21,9 +21,9 @@ const app = createHandler({
   manifest: { islands: {}, loader: '' },
 })
 const server = createServer(async (req, res) => {
-  const request = toRequest(req, res)
-  assert(request)
-  const answer = await app(request)
+  const made = toRequest(req, res)
+  assert(made)
+  const answer = await app(made.request)
   await writeResponse(answer, res, false)
 })
 server.listen(0, '127.0.0.1')

@@ -6,7 +6,7 @@
 import { JOBS_KEY_PREFIX, JOBS_LOCK_TTL, JOBS_MAX_FAILED } from '#config/defaults'
 import type { KvStore } from '#data'
 import type { JobRecord } from '#spec'
-import { type JobQueue, scopedKey } from './queue.ts'
+import { isShared, type JobQueue, markLocal, scopedKey } from './queue.ts'
 import type { JobsRuntime } from './runtime.ts'
 
 /** A Queues producer binding (`env.FYRQO_JOBS_QUEUE`). */
@@ -92,7 +92,7 @@ export function cloudflareQueue(options: {
   const unkey = async (job: JobRecord): Promise<void> => {
     if (job.key !== undefined) await kv.delete(JOBS_KEY_PREFIX + scopedKey(job.name, job.key))
   }
-  return {
+  const queue: CloudflareQueue = {
     settle(id, message, job) {
       inFlight.set(id, { message, job })
     },
@@ -162,6 +162,8 @@ export function cloudflareQueue(options: {
     },
     lock: (key, now, until) => store.lock(key, now, until),
   }
+  if (!isShared(store)) markLocal(queue)
+  return queue
 }
 
 /**

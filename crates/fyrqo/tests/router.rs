@@ -57,7 +57,11 @@ fn builds_paths_prefixes_and_files_like_the_ts_router() {
         assert_eq!(m.test(case["path"].as_str().unwrap()), case["inside"].as_bool().unwrap(), "{case}");
     }
     for case in f["files"].as_array().unwrap() {
-        assert_eq!(file_for(case["path"].as_str().unwrap(), true), case["file"].as_str().unwrap());
+        let path = case["path"].as_str().unwrap();
+        assert_eq!(file_for(path, true), case["page"].as_str().unwrap());
+        let file = file_for(path, false);
+        assert_eq!(file, case["file"].as_str().unwrap());
+        assert_eq!(fyrqo::paths::built_address(&format!("/{file}")), case["address"].as_str().unwrap());
     }
     assert!(build_path("/blog/[slug]", &Params::new()).is_err());
 }

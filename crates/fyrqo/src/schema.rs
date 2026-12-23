@@ -5,6 +5,7 @@
 #[doc(hidden)]
 pub mod compiled;
 mod fields;
+mod issues;
 mod uploads;
 mod validation;
 use crate::js::{Object, Value};
@@ -21,8 +22,12 @@ pub struct Issue {
     pub message: String,
 }
 
+fn full(issues: &[Issue]) -> bool {
+    u64::try_from(issues.len()).is_ok_and(|n| n >= crate::defaults::SCHEMA_MAX_ISSUES)
+}
+
 fn issue(issues: &mut Vec<Issue>, path: &str, message: impl Into<String>) {
-    if compiled::full(issues) {
+    if full(issues) {
         return;
     }
     issues.push(Issue { path: path.to_string(), message: message.into() });
@@ -142,20 +147,10 @@ fn coerce(s: &Json, v: &Value) -> Value {
 /// Validates `value`; returns it with defaults filled in, plus any issues. `strings` coerces
 /// URL strings to the types the schema asks for (path params, query, forms).
 pub fn validate(schema: &Json, value: &Value, path: &str, strings: bool) -> (Value, Vec<Issue>) {
-    let mut issues = Vec::new();
-    let out = validation::check(schema, schema, value, path, &mut issues, strings, 0);
-    (out, issues)
+    validation::check(schema, value, path, strings)
 }
 
 pub use crate::spec::Operation;
-
-fn is_array_prop(p: &Json) -> bool {
-    match p.get("type") {
-        Some(Json::String(t)) => t == "array",
-        Some(Json::Array(a)) => a.iter().any(|t| t == "array"),
-        _ => false,
-    }
-}
 
 pub fn parse_search(op: &Operation, ctx: &crate::Ctx, strict: bool) -> std::result::Result<Value, Vec<Issue>> {
     search_with(op, ctx, strict, None)
@@ -226,10 +221,16 @@ pub async fn read_form_input(
     read_input_coded(op, ctx, None, &Program::default()).await
 }
 
-/// The 413 of a body read past the route's `bodyLimit` (`ctx.bytes()` stops there), as the answer: a body without a
-/// `Content-Length` is only measured as it is read, here. Any other failure to read is no body, as before.
-fn over_limit(e: &crate::Error) -> Option<crate::Response> {
-    matches!(e, crate::Error::Http { status: 413, .. }).then(crate::response::payload_too_large)
+/// The answer to a request whose body could not be read to its end. The handler does not run: part of a body is not
+/// "no body". The 413 is that of a body without a `Content-Length`, which is only measured as it is read, here.
+fn unread(e: &crate::Error) -> crate::Response {
+    match e {
+        crate::Error::Http { status: 413, .. } => crate::response::payload_too_large(),
+        crate::Error::Http { status, message } => crate::response::text(message.as_str(), *status),
+        // The visitor left while sending it: nobody reads this.
+        crate::Error::Thrown { name: "AbortError", .. } => crate::response::empty(499),
+        _ => crate::response::text("Bad Request", 400),
+    }
 }
 
 /// The body by the app's codecs: `Ok(None)` for the built-in types (or no codecs), else its value or why it could
@@ -247,10 +248,7 @@ async fn coded_body(
     let bytes = if ours {
         match ctx.bytes().await {
             Ok(b) => b,
-            Err(e) => match over_limit(&e) {
-                Some(r) => return Err(r),
-                None => bytes::Bytes::new(),
-            },
+            Err(e) => return Err(unread(&e)),
         }
     } else {
         bytes::Bytes::new()
@@ -336,7 +334,7 @@ async fn built_in_body(
                 Ok((value, true, None))
             }
             Err(crate::Error::Http { status: 400, message }) => Ok((Value::Undefined, true, Some(message))),
-            Err(e) => over_limit(&e).map_or(Ok((Value::Undefined, true, None)), Err),
+            Err(e) => Err(unread(&e)),
         };
     }
     Ok(match ctx.text().await {
@@ -345,7 +343,7 @@ async fn built_in_body(
             Ok(j) => (Value::from(j), false, None),
             Err(_) => (Value::Undefined, false, Some("Invalid JSON".to_string())),
         },
-        Err(e) => return over_limit(&e).map_or(Ok((Value::Undefined, false, None)), Err),
+        Err(e) => return Err(unread(&e)),
     })
 }
 

@@ -1,0 +1,15 @@
+{
+  "$comment": "How long a Retry-After header (RFC 9110 §10.2.3) asks to wait, in milliseconds from `now` (2026-12-15T10:00:00Z); null when there is none or it is malformed. Checked by packages/fyrqo/test/config/http.test.ts and crates/fyrqo/src/http_rules.rs, so both runtimes wait alike.",
+  "now": 1797328800000,
+  "cases": [
+    { "value": "120", "ms": 120000 },
+    { "value": " 0 ", "ms": 0 },
+    { "value": "Tue, 15 Dec 2026 10:00:30 GMT", "ms": 30000 },
+    { "value": "Tue, 15 Dec 2026 09:00:00 GMT", "ms": 0 },
+    { "value": null, "ms": null },
+    { "value": "", "ms": null },
+    { "value": "soon", "ms": null },
+    { "value": "-5", "ms": null },
+    { "value": "1.5", "ms": null }
+  ]
+}

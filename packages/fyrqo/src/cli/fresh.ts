@@ -8,6 +8,10 @@ export function freshModule(file: string) {
   return `${file}?fyrqo=${++generation}`
 }
 
+/** Whether the import `path`, found at `file`, is the app's code. Another package of the workspace is not. */
+export const isOwnImport = (path: string, file: string, root: string): boolean =>
+  /^[.#]/.test(path) || isAbsolute(path) || !relative(root, file).startsWith('..')
+
 /** Local static imports for dev config watching and island catalog selection, without evaluating a module. */
 export function importClosure(entry: string, root: string, workspace = false): string[] {
   const seen = new Set<string>()
@@ -28,15 +32,7 @@ export function importClosure(entry: string, root: string, workspace = false): s
       // Package imports and tsconfig paths can lead to app code too.
       try {
         const dep = Bun.resolveSync(i.path, dirname(file))
-        if (
-          workspace &&
-          !i.path.startsWith('.') &&
-          !isAbsolute(i.path) &&
-          !i.path.startsWith('#') &&
-          relative(root, dep).startsWith('..')
-        )
-          continue
-        visit(dep)
+        if (!workspace || isOwnImport(i.path, dep, root)) visit(dep)
       } catch {
         // unresolvable: the bundler reports it
       }

@@ -80,10 +80,21 @@ pub fn worker_threads(options: &ServeOptions, args: &Args) -> usize {
     }
 }
 
+/// The stack of a thread that runs an app's code: functions that call themselves go about as deep as in JavaScript.
+/// The system gives a thread the memory it really uses.
+const STACK_BYTES: usize = 8 * 1024 * 1024;
+
+/// The threads an app runs on.
+pub fn threads() -> tokio::runtime::Builder {
+    let mut threads = tokio::runtime::Builder::new_multi_thread();
+    threads.enable_all().thread_stack_size(STACK_BYTES);
+    threads
+}
+
 /// The tokio runtime a server runs on: `workers` worker threads. Flag errors are reported by `serve`.
 pub fn runtime(options: &ServeOptions, argv: &[String]) -> std::io::Result<tokio::runtime::Runtime> {
     let args = parse_args(argv.to_vec()).unwrap_or_default();
-    tokio::runtime::Builder::new_multi_thread().worker_threads(worker_threads(options, &args)).enable_all().build()
+    threads().worker_threads(worker_threads(options, &args)).build()
 }
 
 /// What admits requests: the limit on those running, the ones running, and the ones waiting.

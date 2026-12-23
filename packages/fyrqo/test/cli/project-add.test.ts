@@ -1,6 +1,7 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { existsSync, linkSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { securityRule } from '#config/headers'
 import { loadConfig } from '../../src/cli/config.ts'
 import { ConfigEdit } from '../../src/cli/config-edit.ts'
 import { doctor, projectInfo } from '../../src/cli/doctor.ts'
@@ -8,6 +9,7 @@ import { projectCommand } from '../../src/cli/project.ts'
 import { addProject } from '../../src/cli/project-add.ts'
 import { writePlan } from '../../src/cli/project-files.ts'
 import { starterParts } from '../../src/cli/starter.ts'
+import { allowedPolicies } from '../../src/cli/trusted-types.ts'
 import { projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -58,6 +60,33 @@ export default configure({
   expect(loaded.app.session).toBeTruthy()
 })
 
+test('`add pwa` sets the icon of the starter too, also in an app that has `pwa` already', async () => {
+  const pkg = '{"name":"shop","private":true}'
+  const icon = {
+    'package.json': pkg,
+    'public/favicon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+  }
+  for (const config of ['export default {}', 'export default {pwa: {}}']) {
+    const { root, read, add } = app(config, icon)
+    await add('pwa')
+    const loaded = await loadConfig(root)
+    expect(loaded.pwa).toBeDefined()
+    expect(loaded.icon?.src).toBe(join(root, 'public/favicon.svg'))
+    expect(JSON.parse(read('package.json')).devDependencies).toHaveProperty(['@resvg/resvg-wasm'])
+    const text = read()
+    await add('pwa')
+    expect(read()).toBe(text)
+  }
+  // No such file, or an icon of the app's own: nothing to add but `pwa`.
+  const plain = app('export default {}', { 'package.json': pkg })
+  await plain.add('pwa')
+  expect(plain.read()).toBe('export default {pwa: {}}')
+  expect(plain.read('package.json')).toBe(pkg)
+  const own = app("export default { icon: 'logo.png' }", icon)
+  await own.add('pwa')
+  expect(own.read()).toBe("export default { pwa: {}, icon: 'logo.png' }")
+})
+
 test('follow the authored folders through the first and subsequent service additions', async () => {
   const initial = `export default {srcDir:'app',routesDir:'pages',hooksFile:'middleware',channelsDir:'live',jobs:{dir:'queue'},create:{apiDir:'v2',schema:'zod',types:'contracts',contractsDir:'shared'}}`
   const { root, read, add } = app(initial)
@@ -105,6 +134,97 @@ test('adding a design system keeps a generated theme in a custom routes director
   expect(read('app/app.css')).toBe(css)
   expect(read('app/pages/+layout.tsx')).toBe(layout)
   expect(read('package.json')).toContain('@prismora/elements')
+})
+
+test('`add prismora` allows the policies its elements make, wherever a list names the allowed ones', async () => {
+  const secure = "import { securityHeaders as secure } from 'fyrqo/plugins'\n"
+  const named = ['fyrqo', 'lit-html', 'prismora']
+  const cases: [config: string, allowed: string[] | undefined][] = [
+    [`${secure}export default { plugins: [secure({ preset: 'strict' })] }`, named],
+    [`${secure}export default { plugins: [secure({ preset: 'strict', csp: true })] }`, named],
+    [
+      `${secure}export default { plugins: [secure({ csp: { 'img-src': ["'self'"] }, preset: 'strict' })] }`,
+      named,
+    ],
+    [
+      `${secure}export default {\n  plugins: [\n    secure({\n      preset: 'strict',\n      csp: { 'trusted-types': ['fyrqo', 'mine', 'lit-html'] },\n    }),\n  ],\n}\n`,
+      ['fyrqo', 'mine', 'lit-html', 'prismora'],
+    ],
+    // The strict preset is not what matters: a list is.
+    [
+      `${secure}export default { plugins: [secure({ csp: { 'trusted-types': ['fyrqo'] } })] }`,
+      named,
+    ],
+    ["export default { security: { preset: 'strict' } }", named],
+    // No list, or one that allows every name: nothing to add.
+    ['export default {}', undefined],
+    [`${secure}export default { plugins: [secure({ preset: 'strict', csp: false })] }`, undefined],
+    [
+      `${secure}export default { plugins: [secure({ preset: 'strict', csp: { 'trusted-types': ['*'] } })] }`,
+      undefined,
+    ],
+    [`${secure}export default { plugins: [secure({ csp: true, sri: true })] }`, undefined],
+  ]
+  for (const [config, allowed] of cases) {
+    const { root, read, add } = app(config)
+    await add('prismora', '--dry-run')
+    expect(read()).toBe(config)
+    await add('prismora')
+    const text = read()
+    if (!allowed) expect(text).toBe(config)
+    const { security } = await loadConfig(root)
+    expect({
+      config,
+      allowed: allowedPolicies([securityRule(security, 'production', [])]),
+    }).toEqual({ config, allowed })
+    await add('prismora')
+    expect(read()).toBe(text)
+  }
+})
+
+test('a service gets the policies where its headers are written: in its own file, or for the project', async () => {
+  const secure = "import { securityHeaders } from 'fyrqo/plugins'\n"
+  const strict = "plugins: [securityHeaders({ preset: 'strict' })]"
+  const entry = 'services/web/server.ts'
+  const services = `services: { web: { entry: '${entry}' } }`
+  const cases: [config: string, start: string | undefined, edited: string][] = [
+    [`${secure}export default { ${strict}, ${services} }`, 'defineService({})', 'fyrqo.config.ts'],
+    [`export default { ${services} }`, `defineService({ ${strict} })`, entry],
+    [`${secure}export default { ${strict}, services: { web: {} } }`, undefined, 'fyrqo.config.ts'],
+    [`${secure}export default { services: { web: { ${strict} } } }`, undefined, 'fyrqo.config.ts'],
+  ]
+  for (const [config, start, edited] of cases) {
+    const source = `import { defineService } from 'fyrqo/server'\n${secure}export default ${start}\n`
+    const { root, read, add } = app(config, start ? { [entry]: source } : {})
+    await add('prismora', '--service', 'web')
+    expect(read(edited)).toContain("csp: { 'trusted-types': ['fyrqo', 'lit-html', 'prismora'] }")
+    if (edited !== 'fyrqo.config.ts') expect(read()).toBe(config)
+    else if (start) expect(read(entry)).toBe(source)
+    const { security } = await loadConfig(root, 'production', {}, 'web')
+    expect(allowedPolicies([securityRule(security, 'production', [])])).toContain('prismora')
+  }
+})
+
+test('a policy that cannot be edited stays as it is, and the line to add is printed', async () => {
+  const secure = "import { securityHeaders } from 'fyrqo/plugins'\n"
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    for (const config of [
+      `${secure}const options = { preset: 'strict' }\nexport default { plugins: [securityHeaders({ ...options })] }`,
+      `${secure}export default { plugins: [securityHeaders({ preset: 'strict', csp: { production: true } })] }`,
+      `${secure}const names = ['fyrqo']\nexport default { plugins: [securityHeaders({ csp: { 'trusted-types': names } })] }`,
+    ]) {
+      warn.mockClear()
+      const { read, add } = app(config)
+      await add('prismora')
+      expect(read()).toBe(config)
+      expect(read('package.json')).toContain('@prismora/elements')
+      const lines = warn.mock.calls.map(([line]) => String(line))
+      expect(lines.filter((line) => line.includes("'lit-html', 'prismora'"))).toHaveLength(1)
+    }
+  } finally {
+    warn.mockRestore()
+  }
 })
 
 test('switching an unmodified starter to a generated theme keeps token rules without a second palette', async () => {

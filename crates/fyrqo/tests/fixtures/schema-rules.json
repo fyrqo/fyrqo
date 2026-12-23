@@ -1,0 +1,215 @@
+{
+  "$comment": "What neither runtime checks in a JSON Schema. `unsupported`: rules that are refused by name, never read over. `idle`: such rules with a value that takes nothing away. `endless`: schemas that come back to themselves for the same value. Shared by the TS (packages/fyrqo/test/openapi/rules.test.ts) and Rust (crates/fyrqo/tests/schemas.rs) runtimes.",
+  "unsupported": [
+    [
+      "prefixItems",
+      [
+        {
+          "type": "string"
+        }
+      ]
+    ],
+    [
+      "additionalItems",
+      false
+    ],
+    [
+      "patternProperties",
+      {
+        "^x-": {
+          "type": "string"
+        }
+      }
+    ],
+    [
+      "propertyNames",
+      {
+        "pattern": "^a"
+      }
+    ],
+    [
+      "multipleOf",
+      5
+    ],
+    [
+      "uniqueItems",
+      true
+    ],
+    [
+      "contains",
+      {
+        "const": 1
+      }
+    ],
+    [
+      "minContains",
+      2
+    ],
+    [
+      "maxContains",
+      2
+    ],
+    [
+      "minProperties",
+      1
+    ],
+    [
+      "maxProperties",
+      1
+    ],
+    [
+      "dependentRequired",
+      {
+        "a": [
+          "b"
+        ]
+      }
+    ],
+    [
+      "dependentSchemas",
+      {
+        "a": {
+          "required": [
+            "b"
+          ]
+        }
+      }
+    ],
+    [
+      "dependencies",
+      {
+        "a": [
+          "b"
+        ]
+      }
+    ],
+    [
+      "if",
+      {
+        "type": "string"
+      }
+    ],
+    [
+      "then",
+      {
+        "minLength": 1
+      }
+    ],
+    [
+      "else",
+      {
+        "minimum": 1
+      }
+    ],
+    [
+      "unevaluatedProperties",
+      false
+    ],
+    [
+      "unevaluatedItems",
+      false
+    ],
+    [
+      "$dynamicRef",
+      "#node"
+    ],
+    [
+      "$recursiveRef",
+      "#"
+    ]
+  ],
+  "idle": [
+    [
+      "uniqueItems",
+      false
+    ],
+    [
+      "minProperties",
+      0
+    ],
+    [
+      "propertyNames",
+      true
+    ],
+    [
+      "propertyNames",
+      {}
+    ],
+    [
+      "propertyNames",
+      {
+        "type": "string"
+      }
+    ],
+    [
+      "unevaluatedProperties",
+      true
+    ],
+    [
+      "unevaluatedProperties",
+      {}
+    ],
+    [
+      "unevaluatedItems",
+      true
+    ]
+  ],
+  "endless": [
+    {
+      "$ref": "#"
+    },
+    {
+      "anyOf": [
+        {
+          "$ref": "#"
+        },
+        {
+          "$ref": "#"
+        },
+        {
+          "$ref": "#"
+        }
+      ]
+    },
+    {
+      "$ref": "#/$defs/A",
+      "$defs": {
+        "A": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/B"
+            },
+            {
+              "$ref": "#/$defs/B"
+            }
+          ]
+        },
+        "B": {
+          "$ref": "#/$defs/A"
+        }
+      }
+    },
+    {
+      "not": {
+        "$ref": "#"
+      }
+    },
+    {
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/B"
+        }
+      },
+      "anyOf": [
+        {
+          "$ref": "#/$defs/B"
+        }
+      ],
+      "$defs": {
+        "B": {
+          "$ref": "#"
+        }
+      }
+    }
+  ]
+}

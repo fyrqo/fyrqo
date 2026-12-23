@@ -4,15 +4,18 @@
 #![forbid(unsafe_code)]
 
 use crate::answers::{data_of, decision, unless_error};
+use crate::cache::locked;
 use crate::js::{Object, Value};
+use crate::platform::Life;
 use crate::schema::{Issue, validate};
 use crate::{BoxFuture, MaybeSend, MaybeSync, Response, Result};
 use bytes::Bytes;
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +29,15 @@ where
     Fut: Future<Output = Result<Value>> + MaybeSend + 'static,
 {
     Arc::new(move |c, v| Box::pin(f(c, v)))
+}
+
+/// Runs a handler. One that panics, while it makes its future or while the future runs, fails like one that throws
+/// on the TypeScript runtime: the connection and its host serve other messages and visitors.
+async fn call(handler: &ChannelHandler, conn: Conn, data: Value) -> Result<Value> {
+    AssertUnwindSafe(async { handler(conn, data).await })
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|_| Err(crate::Error::Other("the handler panicked".into())))
 }
 
 pub use crate::spec::{ContractSchemas, RealtimeOptions, Transport};
@@ -138,6 +150,8 @@ pub struct Session {
     sink: Mutex<Sink>,
     closed: AtomicBool,
     order: futures_util::lock::Mutex<()>,
+    /// The frame that came last, where frames can't wait for `order`.
+    last: Mutex<Option<Life>>,
     /// SSE sessions: the secret their POSTs must carry, sent only to this client in `hello`.
     token: Option<String>,
     /// The platform of the request that opened it, for its handlers. `None` when opened outside a request (a host's own
@@ -483,6 +497,7 @@ impl Session {
             sink: Mutex::new(Sink::Buffer { frames: Vec::new(), left: Some(limit) }),
             closed: AtomicBool::new(false),
             order: futures_util::lock::Mutex::new(()),
+            last: Mutex::default(),
             token,
             platform: crate::platform::running(),
         })
@@ -491,7 +506,7 @@ impl Session {
     /// Runs one of the channel's handlers. A frame may come with another request (a POST) or from the host's own task:
     /// the handler sees the platform of the connection all the same.
     async fn run(self: &Arc<Self>, handler: &ChannelHandler, data: Value) -> Result<Value> {
-        self.on_platform(async { handler(Conn(self.clone()), data).await }).await
+        self.on_platform(call(handler, Conn(self.clone()), data)).await
     }
     /// `work` on the platform of the request that opened this connection.
     async fn on_platform<T>(&self, work: impl Future<Output = T>) -> T {
@@ -535,9 +550,36 @@ impl Session {
         self.send(Value::object(fields).to_json().unwrap_or_default());
     }
 
+    /// The platform of a frame that comes in a request of its own, whose I/O no other frame can wait for. The frames of
+    /// a Durable Object all come on the platform the session was opened on, or restored by the object itself.
+    fn alone(&self) -> Option<Arc<dyn crate::Platform>> {
+        let platform = crate::platform::current().filter(|p| p.io_per_request())?;
+        let opened = self.platform.as_ref()?;
+        (!std::ptr::addr_eq(Arc::as_ptr(opened), Arc::as_ptr(&platform))).then_some(platform)
+    }
+
     /// Handles one client frame (in order with the session's other frames).
     pub async fn receive(self: &Arc<Self>, text: &str, max: usize) {
-        let _turn = self.order.lock().await;
+        let Some(platform) = self.alone() else {
+            let _turn = self.order.lock().await;
+            return self.handle(text, max).await;
+        };
+        // Each looks whether the one before it is done, or its request was ended.
+        let mine = Life::new(Some(&*platform));
+        let before = locked(&self.last).replace(mine.clone());
+        let mut work = std::pin::pin!(async {
+            if let Some(before) = before {
+                before.over(&*platform).await;
+            }
+            self.handle(text, max).await;
+        });
+        if mine.keep(Some(platform.clone()), work.as_mut()).await.is_none() {
+            // It was silent for so long that the next one went ahead. It still counts.
+            work.await;
+        }
+    }
+
+    async fn handle(self: &Arc<Self>, text: &str, max: usize) {
         if self.closed.load(Ordering::SeqCst) {
             return;
         }
@@ -747,7 +789,8 @@ pub async fn open_with(
     }
     s.send(Value::object(hello).to_json().unwrap_or_default());
     if let Some(join) = channel.handlers.get("join").cloned()
-        && let Err(e) = s.on_platform(async { decision(join(Conn(s.clone()), Value::Undefined).await?).await }).await
+        && let Err(e) =
+            s.on_platform(async { decision(call(&join, Conn(s.clone()), Value::Undefined).await?).await }).await
     {
         s.end(false).await;
         if let crate::Error::Response(r) = e {

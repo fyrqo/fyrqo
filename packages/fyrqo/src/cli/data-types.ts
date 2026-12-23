@@ -52,7 +52,7 @@ export function splitTop(s: string): string[] {
 }
 
 /** `#[...]` attributes at the start of `s`, and the rest. */
-function leadingAttrs(s: string): { attrs: string; rest: string } {
+export function leadingAttrs(s: string): { attrs: string; rest: string } {
   let i = 0
   let attrs = ''
   for (;;) {
@@ -66,7 +66,7 @@ function leadingAttrs(s: string): { attrs: string; rest: string } {
 }
 
 /** The index of the bracket closing the one at `open`. */
-function matching(s: string, open: number): number {
+export function matching(s: string, open: number): number {
   let depth = 0
   let str = false
   for (let i = open; i < s.length; i++) {
@@ -321,14 +321,16 @@ function enumTs(body: string, attrs: Serde, refs: Set<string>): string {
 const ATTRS =
   /((?:#\[(?:[^[\]"]|"(?:[^"\\]|\\[\s\S])*"|\[(?:[^[\]"]|"(?:[^"\\]|\\[\s\S])*")*\])*\]\s*)*)$/
 
+/** The attributes right before the item at `index`. */
+export const attributesBefore = (code: string, index: number): string =>
+  ATTRS.exec(code.slice(Math.max(0, index - 4000), index))?.[1] ?? ''
+
 /** Every non-generic `#[derive(..., Data)]` item in one (comment-free) source file. */
 export function scanDataTypes(code: string): DataType[] {
   const out: DataType[] = []
   const item = /(?:pub(?:\s*\([^)]*\))?\s+)?(struct|enum)\s+([A-Za-z_]\w*)\s*(<)?/g
   for (let m = item.exec(code); m; m = item.exec(code)) {
-    // The attributes right before the item.
-    const before = code.slice(Math.max(0, m.index - 4000), m.index)
-    const attrs = ATTRS.exec(before)?.[1] ?? ''
+    const attrs = attributesBefore(code, m.index)
     const derive = [...attrs.matchAll(/#\[\s*derive\s*\(([^)]*)\)/g)].map((d) => d[1]).join(',')
     if (!/(?:^|[\s,:])Data\s*(?:,|$)/.test(derive) || m[3]) continue
     const s = serde(attrs)

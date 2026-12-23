@@ -5,6 +5,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { builtJobs, jobsManifest } from '#jobs'
+import { portableError } from '#openapi/portable'
 import type { JobsManifest } from '#spec'
 import type { ResolvedConfig } from './config.ts'
 import { moduleFiles } from './modules.ts'
@@ -32,14 +33,21 @@ export function jobsEntry(
   }
 }
 
-/** Writes `server/jobs.json` (the Rust runtime reads it) when the app has jobs; returns the manifest. */
+/**
+ * Writes `server/jobs.json` (the Rust runtime reads it) when the app has jobs; returns the manifest. `portable`: the
+ * payloads' schemas must be ones the Rust runtime can check.
+ */
 export async function writeJobsManifest(
   serverDir: string,
   serverEntry: string,
+  portable: boolean,
 ): Promise<JobsManifest | undefined> {
   const jobs = await builtJobs(serverEntry)
   if (Object.keys(jobs).length === 0) return undefined
   const manifest = jobsManifest(jobs, Date.now(), (m) => console.warn(`  ${m}`))
+  const payloads = Object.entries(manifest.jobs ?? {}).map(([name, spec]) => [`job ${name}`, spec])
+  const problem = portable && portableError(Object.fromEntries(payloads))
+  if (problem) throw new Error(problem)
   writeFileSync(join(serverDir, 'jobs.json'), JSON.stringify(manifest))
   return manifest
 }

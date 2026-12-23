@@ -1,7 +1,7 @@
 /**
  * What the request handler enforces of an endpoint's contract (RFC 0019): its `security` (a 401 with
- * `WWW-Authenticate` when the credential is missing), its `Deprecation` and `Sunset` headers, and the endpoint a
- * version header picks. The rules are `#config/api`'s, which the Rust runtime mirrors.
+ * `WWW-Authenticate` when the credential is missing), and its `Deprecation` and `Sunset` headers. The rules are
+ * `#config/api`'s, which the Rust runtime mirrors.
  */
 import {
   type LifecycleHeaders,
@@ -9,8 +9,6 @@ import {
   MISSING_CREDENTIAL,
   MISSING_CREDENTIAL_TYPE,
   missingCredential,
-  type VersionRule,
-  versionedPath,
 } from '#config/api'
 import { API_SECURITY_CHECK } from '#config/defaults'
 import { isRecord } from '#config/guards'
@@ -100,12 +98,4 @@ export function lifecycleOf(op: Operation | undefined): [string, string][] {
   if (op?.headers.deprecation) out.push(['deprecation', op.headers.deprecation])
   if (op?.headers.sunset) out.push(['sunset', op.headers.sunset])
   return out
-}
-
-/**
- * The path `api.version` routes a request to (`/users` with `Api-Version: 2` → `/v2/users`), from its header or the
- * default; `undefined` without a rule or a version.
- */
-export function versionPath(rule: VersionRule | undefined, request: Request, pathname: string) {
-  return rule && versionedPath(rule, pathname, request.headers.get(rule.header))
 }

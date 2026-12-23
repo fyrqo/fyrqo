@@ -28,8 +28,8 @@ import {
 } from '#config/defaults-media'
 import { realPath, within } from '#config/fs'
 import { missingPackages } from '#config/packages'
+import { fileAddress, fileFor } from '#config/paths'
 import { escapeHtml } from '#config/text'
-import { fileFor } from '#router'
 import { loadResvg, renderPng } from './icons.ts'
 import { type Probe, probe } from './images/probe.ts'
 import { requirePackages, resolveFrom } from './packages.ts'
@@ -240,7 +240,7 @@ export function splitTitle(title: string, name?: string): { title: string; site:
 export function imageFile(path: string, dir: string = OG_DIR): string {
   const clean = path.replace(/^\/+|\/+$/g, '')
   const folder = dir.replace(/^\/+|\/+$/g, '')
-  return `${folder ? `${folder}/` : ''}${clean || 'index'}.png`
+  return `${folder ? `${folder}/` : ''}${fileFor(`/${clean || 'index'}.png`, false)}`
 }
 
 /** Font size of the built-in card's title: large for a short title, smaller as it grows, never past three lines. */
@@ -507,7 +507,8 @@ export async function generatePreviews(opts: PreviewOptions): Promise<number> {
         ? URL.parse(head.canonical)?.origin
         : undefined
     const file = imageFile(path, o.dir)
-    let image = origin ? new URL(`/${file}`, origin).href : `/${file}`
+    const address = fileAddress(`/${file}`)
+    let image = origin ? new URL(address, origin).href : address
     let info: Probe | undefined
     if (!draw) {
       // Existing social images win. Also check distinct secondary and Twitter files.

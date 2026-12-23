@@ -1,9 +1,12 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, jest, test } from 'bun:test'
+import { REALTIME_CLOSE_TIMEOUT } from '#config/defaults'
+import { s } from '#openapi'
 import { createHandler } from '#server'
 import {
   acceptWebTransport,
   type ChannelModule,
   type Conn,
+  channel,
   connect,
   type RealtimeOptions,
   resetChannels,
@@ -178,4 +181,227 @@ test('the same frame at every truncation point and coalesced frames in one chunk
   }
   await push([...one, ...frame])
   expect(count).toBe(2)
+})
+
+test('a client that sends no more still gets its answers, then the stream ends and leave runs', async () => {
+  const calls = Array.from({ length: 10 }, (_, i) => ({ t: 'rpc', id: i + 1, m: 'echo', d: i }))
+  /** The host's side of a stream whose client has sent all calls. `log`: what the client gets, and the end. */
+  const last = async (write: () => Promise<void>) => {
+    const log: string[] = []
+    const app = handler({
+      echo(conn: Conn, data: unknown) {
+        // The channel goes on sending while the last answers are on their way.
+        setTimeout(() => conn.emit('news', data), 3)
+        return data
+      },
+      leave: () => void log.push('left'),
+    })
+    const stream = {
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(4))
+          for (const call of calls) {
+            const text = new TextEncoder().encode(JSON.stringify(call))
+            controller.enqueue(Uint8Array.of(0, 0, 0, text.length, ...text))
+          }
+          controller.close()
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        async write(bytes) {
+          await write()
+          log.push(new TextDecoder().decode(bytes.subarray(4)))
+        },
+        close: () => void log.push('closed'),
+        abort: () => void log.push('aborted'),
+      }),
+    }
+    expect((await acceptWebTransport(app, new Request(url), stream)).status).toBe(204)
+    return log
+  }
+  const [hello, ...rest] = await last(() => Bun.sleep(1))
+  expect(hello).toStartWith('{"t":"hello"')
+  expect(rest).toEqual([
+    ...calls.map(({ id, d }) => JSON.stringify({ t: 'rpc', id, d })),
+    'closed',
+    'left',
+  ])
+
+  jest.useFakeTimers()
+  try {
+    // One that takes nothing keeps its session for the deadline only.
+    const stuck = last(() => new Promise(() => {}))
+    for (let i = 0; i < 200; i++) await Promise.resolve()
+    jest.advanceTimersByTime(REALTIME_CLOSE_TIMEOUT)
+    expect(await stuck).toEqual(['left'])
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+const notes = channel({
+  client: { say: s.string() },
+  server: {},
+  rpc: { slow: { input: s.string(), output: s.string() } },
+})
+
+/**
+ * A channel that takes a moment for each message, behind sessions like a browser's. `log`: what the channel
+ * heard, and what the client did to its sessions, in order.
+ */
+function noted() {
+  const log: string[] = []
+  const app = handler({
+    contract: notes,
+    join() {
+      log.push('joined')
+    },
+    async say(_conn: Conn, text: string) {
+      await Bun.sleep(1)
+      log.push(text)
+    },
+    async slow(_conn: Conn, text: string) {
+      await Bun.sleep(1)
+      log.push(text)
+      return `${text}!`
+    },
+    leave() {
+      log.push('left')
+    },
+  })
+  const create = (path: string) => {
+    const { client, server } = pair()
+    const served = acceptWebTransport(app, new Request(path), server)
+    const { readable, writable } = client
+    const writer = writable.getWriter()
+    return {
+      ready: Promise.resolve(),
+      // The host closes the session once the stream has ended.
+      closed: served,
+      createBidirectionalStream: async () => ({
+        readable,
+        writable: new WritableStream<Uint8Array>({
+          write: (bytes) => writer.write(bytes),
+          close: () => writer.close(),
+          async abort() {
+            log.push('aborted')
+            await writer.abort()
+          },
+        }),
+      }),
+      close() {
+        log.push('closed')
+      },
+    }
+  }
+  return { log, create }
+}
+
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 400 && !done(); i++) await Bun.sleep(5)
+}
+
+test('what was sent just before close() arrives, and only then the session ends', async () => {
+  const { log, create } = noted()
+  const c = connect<typeof notes>('chat', { transport: webTransport({ create }), baseUrl })
+  await until(() => c.state === 'open')
+  c.emit('say', 'one')
+  c.emit('say', 'two')
+  const call = c.call('slow', 'three').catch((e: unknown) => e)
+  c.close()
+  // The caller waits for nothing: the rest happens behind it.
+  expect(c.state).toBe('closed')
+  expect(await call).toMatchObject({ problem: { status: 503 } })
+  c.emit('say', 'late')
+  await until(() => log.length === 6)
+  expect(log.slice(0, 4)).toEqual(['joined', 'one', 'two', 'three'])
+  expect(log.slice(4).sort()).toEqual(['closed', 'left'])
+})
+
+test('a server that takes no more of the last messages is left at the deadline, with nothing aborted', async () => {
+  jest.useFakeTimers()
+  try {
+    const log: string[] = []
+    let hello = (): void => {}
+    let take = (): void => {}
+    const create = () => ({
+      ready: Promise.resolve(),
+      closed: new Promise<void>(() => {}),
+      createBidirectionalStream: async () => ({
+        readable: new ReadableStream<Uint8Array>({
+          start(controller) {
+            const text = new TextEncoder().encode('{"t":"hello","id":"a"}')
+            hello = () => controller.enqueue(Uint8Array.of(0, 0, 0, text.length, ...text))
+          },
+          cancel: () => void log.push('cancelled'),
+        }),
+        writable: new WritableStream<Uint8Array>({
+          // The four bytes that open the stream are taken, and the next ones when the test says so.
+          write: (bytes) =>
+            bytes.length === 4
+              ? undefined
+              : new Promise((resolve) => {
+                  take = resolve
+                }),
+          abort: () => void log.push('aborted'),
+        }),
+      }),
+      close: () => void log.push('closed'),
+    })
+    const settled = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+    }
+    const c = connect<typeof notes>('chat', { transport: webTransport({ create }), baseUrl })
+    await settled()
+    hello()
+    await settled()
+    expect(c.state).toBe('open')
+    c.emit('say', 'one')
+    c.emit('say', 'two')
+    await settled()
+    c.close()
+    jest.advanceTimersByTime(REALTIME_CLOSE_TIMEOUT - 1)
+    // It is slow, and still there: the time starts again.
+    take()
+    await settled()
+    jest.advanceTimersByTime(REALTIME_CLOSE_TIMEOUT - 1)
+    expect(log).toEqual([])
+    jest.advanceTimersByTime(1)
+    expect(log).toEqual(['closed'])
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('a burst over the queue limit arrives whole and in order, the rest over the next connection', async () => {
+  const { log, create } = noted()
+  const problems: unknown[] = []
+  const c = connect<typeof notes>('chat', {
+    transport: webTransport({ create, maxQueuedBytes: 400 }),
+    baseUrl,
+    reconnect: { min: 1 },
+  })
+  c.onError((problem) => problems.push(problem))
+  await until(() => c.state === 'open')
+  const texts = Array.from({ length: 12 }, (_, i) => `message ${i}`)
+  const answer = c.call('slow', 'first')
+  for (const text of texts) c.emit('say', text)
+  // The server took it before the stream ended, so its answer comes as well.
+  expect(await answer).toBe('first!')
+  await until(() => log.includes('message 11'))
+  c.close()
+  await until(() => log.length === texts.length + 7)
+  const said = log.filter((line) => line.startsWith('message'))
+  expect(said).toEqual(texts)
+  // Two sessions, each ended once and by the client, and nothing was aborted.
+  expect(log.filter((line) => !line.startsWith('message')).sort()).toEqual([
+    'closed',
+    'closed',
+    'first',
+    'joined',
+    'joined',
+    'left',
+    'left',
+  ])
+  expect(problems).toEqual([])
 })

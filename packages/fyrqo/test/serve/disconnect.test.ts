@@ -78,7 +78,12 @@ beforeAll(() => {
     },
   })
 })
-afterAll(() => upstream.stop(true))
+/** The app replaces it, in this process too. */
+const consoleError = console.error
+afterAll(() => {
+  console.error = consoleError
+  return upstream.stop(true)
+})
 
 /** The app's module text, the same in this process and in a spawned Node: one endpoint calling the upstream. */
 const appSource = (src: string, up: string) => `

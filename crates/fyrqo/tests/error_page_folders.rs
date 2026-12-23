@@ -331,10 +331,14 @@ impl KvStore for Down {
 }
 
 #[test]
-fn a_limit_that_cannot_be_counted_closes_the_folders() {
+fn a_limit_whose_store_is_down_is_counted_by_the_server_and_closes_the_folders_past_it() {
     let calls = Calls::default();
     let app = site(&kept(LIMITED), &[], &calls, |b| b.kv(Arc::new(Down)));
-    assert_eq!((ask(&app, "/admin/a", &RIGHT).shown.as_str(), take(&calls)), ("+404 404", vec![]));
+    for path in ["/admin/a", "/admin/b"] {
+        assert_eq!(ask(&app, path, &RIGHT).shown, "root > admin > admin/+404 404");
+    }
+    take(&calls);
+    assert_eq!((ask(&app, "/admin/c", &RIGHT).shown.as_str(), take(&calls)), ("+404 404", vec![]));
 }
 
 #[test]
@@ -367,7 +371,8 @@ fn the_hooks_are_asked_once_also_when_an_after_hook_fails() {
         .on_error(error_fn(|_| async { Ok(Value::Undefined) }))
     });
     assert_eq!(ask(&app, "/admin/users", &[]).shown, "root > +error 500");
-    assert_eq!(take(&calls), ["admin guard", "app before", "root loader", "root loader"]);
+    // Once on the way to the page, and once for the root, whose layout is around both error pages.
+    assert_eq!(take(&calls), ["app before", "admin guard", "app before", "root loader", "root loader"]);
 }
 
 /// A page its locale does not have is the 404 of an address without a route. The `after` hooks of its route find the

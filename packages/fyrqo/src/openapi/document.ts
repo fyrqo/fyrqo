@@ -200,7 +200,7 @@ function parametersOf(
   search: JsonSchema | undefined,
 ): Record<string, unknown>[] {
   const parameters: Record<string, unknown>[] = []
-  const paramProps = fields(spec.params ? of(spec.params) : undefined, false, document).props
+  const paramProps = fields(spec.params ? of(spec.params) : undefined, document).props
   for (const name of pathParams(pattern))
     parameters.push({
       name,
@@ -211,7 +211,7 @@ function parametersOf(
   const seen = new Set<string>()
   for (const q of [spec.query ? of(spec.query) : undefined, search]) {
     if (!q) continue
-    const { props, required } = fields(q, false, document)
+    const { props, required } = fields(q, document)
     for (const [name, schema] of props) {
       if (seen.has(name)) continue
       seen.add(name)

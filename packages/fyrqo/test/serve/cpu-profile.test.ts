@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { PROFILE_CPU_MAX_SECONDS, PROFILE_CPU_SECONDS } from '../../src/config/defaults.ts'
 import { inspectorProfiler } from '../../src/serve/hosts/inspector.ts'
-import { type CpuProfiler, cpuSeconds } from '../../src/serve/profile.ts'
-import { createServer, type ServerInternals } from '../../src/serve/server.ts'
+import { type CpuProfiler, cpuSeconds, profileResponse } from '../../src/serve/profile.ts'
+import { createServer, profileOf, type ServerInternals } from '../../src/serve/server.ts'
 
 const app = async (): Promise<Response> => new Response('x')
 const env = { FYRQO_PROFILE_TOKEN: 's3cret' }
@@ -188,12 +188,8 @@ describe('cpu profiles', () => {
 
   test('one at a time: a second profile while one runs is 409', async () => {
     const f = fake()
-    const lifted: string[] = []
     const s = createServer(app, { profile: true, env }, { host: 'node', profiler: f.profiler })
-    const auth = { authorization: 'Bearer s3cret' }
-    const first = s.fetch(new Request('http://x/_fyrqo/profile?cpu=0.2', { headers: auth }), {
-      untimed: () => lifted.push('first'),
-    })
+    const first = get(s, '/_fyrqo/profile?cpu=0.2', 's3cret')
     // Let the first one start sampling.
     await new Promise((r) => setTimeout(r, 20))
     const second = await get(s, '/_fyrqo/profile?cpu=1', 's3cret')
@@ -203,10 +199,18 @@ describe('cpu profiles', () => {
     ])
     expect((await first).status).toBe(200)
     expect([f.started, f.stopped]).toEqual([1, 1])
-    // The host's idle timeout was lifted for the profile.
-    expect(lifted).toEqual(['first'])
     // Once it ended, the next one runs.
     expect((await get(s, '/_fyrqo/profile?cpu=0.01', 's3cret')).status).toBe(200)
+  })
+
+  test('the dev server lifts its idle timeout for a profile', async () => {
+    const lifted: string[] = []
+    const url = new URL('http://x/_fyrqo/profile?cpu=0.01')
+    const profile = profileOf(true, 'dev', undefined)
+    if (!profile) throw new Error('profiles are on')
+    const host = { runtime: 'bun', cpu: fake().profiler, untimed: () => void lifted.push('once') }
+    expect((await profileResponse(new Request(url), url, profile, host)).status).toBe(200)
+    expect(lifted).toEqual(['once'])
   })
 
   test('a client that goes away ends the profile early', async () => {

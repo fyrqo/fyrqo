@@ -1,4 +1,5 @@
 import { parseSync } from 'oxc-parser'
+import { isPerStage } from '#config'
 import {
   child,
   children,
@@ -9,6 +10,7 @@ import {
   topLevel,
   unwrap,
 } from './config-ast.ts'
+import { policyNames } from './trusted-types.ts'
 
 const keyOf = (p: Node) => nameOf(p.key) ?? child(p, 'key')?.value
 
@@ -24,10 +26,18 @@ function property(object: Node, key: string) {
   return field ? unwrap(child(field, 'value')) : undefined
 }
 
+/** Whether `item` calls `local`: `name(…)` or `ns.name(…)`. */
+function calls(item: Node, local: string): boolean {
+  const callee = child(item, 'callee')
+  return callee?.type === 'MemberExpression' && !callee.computed
+    ? `${nameOf(callee.object)}.${nameOf(callee.property)}` === local
+    : nameOf(callee) === local
+}
+
 function inspect(text: string) {
   const { program, errors } = parseSync('config.ts', text)
   const statements = isNode(program) ? children(program, 'body') : []
-  const object = configObject(statements, true)
+  const object = configObject(statements)
   if (errors.length || !object)
     throw new Error('Use a default export with a literal config object to edit it automatically')
   return { object, statements }
@@ -54,7 +64,7 @@ export class ConfigEdit {
     const lineEnd = this.text.includes('\r\n') ? '\r\n' : '\n'
     this.text = this.text.slice(0, at) + value.replaceAll('\n', lineEnd) + this.text.slice(at)
     inspect(this.text)
-    this.changes.push(value.trim())
+    this.changes.push(value.replace(/^,/, '').trim())
   }
 
   private prepend(node: Node, entry: string) {
@@ -127,6 +137,12 @@ export class ConfigEdit {
     else this.prepend(object, entry)
   }
 
+  private replace(node: Node, value: string, change: string) {
+    this.text = this.text.slice(0, node.start) + value + this.text.slice(node.end)
+    inspect(this.text)
+    this.changes.push(change)
+  }
+
   /** Only the selected generator preference may change. Preserve all sibling config. */
   choose(name: string, value: string) {
     const create = property(this.object(), 'create')
@@ -134,13 +150,72 @@ export class ConfigEdit {
     if (!existing) return this.add(name, JSON.stringify(value), 'create')
     if (existing.type !== 'Literal') throw new Error(`Set create.${name} explicitly`)
     if (existing.value === value) return
-    this.text =
-      this.text.slice(0, existing.start) + JSON.stringify(value) + this.text.slice(existing.end)
-    inspect(this.text)
-    this.changes.push(`create.${name} = ${JSON.stringify(value)}`)
+    this.replace(existing, JSON.stringify(value), `create.${name} = ${JSON.stringify(value)}`)
+  }
+
+  /**
+   * Puts `names` on the `trusted-types` list of the app's `securityHeaders`. Where there is no list yet it becomes
+   * `all`. False when this file does not write them as literals, or per stage: then the author does it.
+   */
+  allowPolicies(names: readonly string[], all: readonly string[]): boolean {
+    const before = this.text
+    try {
+      const own = this.securityOptions(this.object())
+      // A service without headers of its own has those of the project.
+      const options = own ?? this.securityOptions(inspect(this.text).object)
+      return options?.type === 'ObjectExpression' && this.listPolicies(options, names, all)
+    } catch {
+      this.text = before
+      return false
+    }
+  }
+
+  private securityOptions(object: Node): Node | undefined {
+    const local = this.imported('securityHeaders', 'fyrqo/plugins')
+    const plugins = property(object, 'plugins')
+    const call =
+      local && plugins && children(plugins, 'elements').find((item) => calls(item, local))
+    return call ? unwrap(children(call, 'arguments')[0]) : property(object, 'security')
+  }
+
+  private listPolicies(options: Node, names: readonly string[], all: readonly string[]): boolean {
+    const entry = `'trusted-types': [${policyNames(all)}]`
+    const csp = property(options, 'csp')
+    if (!csp) this.append(options, children(options, 'properties'), `csp: { ${entry} }`)
+    else if (csp.type === 'Literal') this.replace(csp, `{ ${entry} }`, `csp: { ${entry} }`)
+    else {
+      const list = property(csp, 'trusted-types')
+      const keys = children(csp, 'properties')
+      if (isPerStage(Object.fromEntries(keys.map((p) => [String(keyOf(p)), true])))) return false
+      if (!list) this.append(csp, keys, entry)
+      else if (list.type !== 'ArrayExpression') return false
+      else this.append(list, children(list, 'elements'), policyNames(names))
+    }
+    return true
+  }
+
+  /** What an import that is there calls `name`: its alias, or `ns.name`. */
+  private imported(name: string, source: string): string | undefined {
+    for (const stmt of inspect(this.text).statements) {
+      if (
+        stmt.type !== 'ImportDeclaration' ||
+        stmt.importKind === 'type' ||
+        child(stmt, 'source')?.value !== source
+      )
+        continue
+      for (const s of children(stmt, 'specifiers')) {
+        const local = nameOf(s.local)
+        if (s.type === 'ImportNamespaceSpecifier' && local) return `${local}.${name}`
+        if (s.type === 'ImportSpecifier' && s.importKind !== 'type' && nameOf(s.imported) === name)
+          return local
+      }
+    }
+    return undefined
   }
 
   use(name: string, source: string) {
+    const there = this.imported(name, source)
+    if (there) return there
     const { statements } = inspect(this.text)
     const top = topLevel(statements)
     const aliases = new Set(
@@ -161,15 +236,7 @@ export class ConfigEdit {
         child(stmt, 'source')?.value !== source
       )
         continue
-      const namespace = children(stmt, 'specifiers').find(
-        (s) => s.type === 'ImportNamespaceSpecifier',
-      )
-      const binding = namespace && nameOf(namespace.local)
-      if (binding) return `${binding}.${name}`
-      const named = children(stmt, 'specifiers').filter((s) => s.type === 'ImportSpecifier')
-      const existing = named.find((s) => s.importKind !== 'type' && nameOf(s.imported) === name)
-      if (existing && nameOf(existing.local)) return nameOf(existing.local) ?? local
-      const first = named[0]
+      const first = children(stmt, 'specifiers').find((s) => s.type === 'ImportSpecifier')
       if (first) {
         this.insert(first.start, entry + ', ')
         return local
@@ -186,15 +253,7 @@ export class ConfigEdit {
     if (!node) return this.add('plugins', `[${local}()]`)
     if (node.type !== 'ArrayExpression') throw new Error('Set plugins to an array literal first')
     const items = children(node, 'elements')
-    if (
-      items.some((item) => {
-        const callee = child(item, 'callee')
-        if (callee?.type === 'MemberExpression' && !callee.computed)
-          return `${nameOf(callee.object)}.${nameOf(callee.property)}` === local
-        return nameOf(callee) === local
-      })
-    )
-      return
+    if (items.some((item) => calls(item, local))) return
     if (items.some((item) => item.type === 'SpreadElement'))
       throw new Error('Cannot edit a plugin list with a spread')
     this.append(node, items, `${local}()`)

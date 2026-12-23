@@ -66,8 +66,8 @@ test('a store module becomes a definition, its first values and functions over i
     'pub static ST_cartStore: fyrqo::store::Def = fyrqo::store::Def { id: "cart", scope: fyrqo::store::Scope::Request, handoff: fyrqo::store::Handoff::All, fields: &[("items", 0usize), ("note", 1usize)], setup: super::m_src_stores_cart::st_cartStore__setup, sync: false, version: 1_f64 };',
   )
   expect(code).toContain('pub fn st_cartStore__setup() -> fyrqo::Result<fyrqo::store::Slots>')
-  expect(code).toContain('Ok(fyrqo::store::Slots::new(vec![__slot0, __slot1]))')
-  // The computed reads, the action writes, the getter reads; the plain value is a function of nothing.
+  expect(code).toContain('Ok(fyrqo::store::Slots::new(vec![__slot0, __slot1, __slot2]))')
+  // The computed reads, the action writes, the getter reads; the plain value has a slot, which is no field.
   expect(code).toContain(
     'pub fn st_cartStore__l_count(__s: &fyrqo::store::Slots) -> fyrqo::Result<fyrqo::Value>',
   )
@@ -77,7 +77,7 @@ test('a store module becomes a definition, its first values and functions over i
   expect(code).toContain('super::m_src_stores_cart::st_cartStore__l_count(__s)?')
   expect(code).toContain('__s.set(0, __n);')
   expect(code).toContain('pub fn st_cartStore__g_empty(__s: &fyrqo::store::Slots)')
-  expect(code).toContain('pub fn st_cartStore__l_max() -> fyrqo::Result<fyrqo::Value>')
+  expect(code).toContain('&__s.get(2)')
   // `defineStore` itself is not run.
   expect(code).not.toContain('k_cartStore')
 })
@@ -96,7 +96,7 @@ export default function P() { return <Badge /> }`)
   expect(code).toContain('v_cart.read(|__s| super::m_src_stores_cart::st_cartStore__l_count(__s))?')
   expect(code).toContain('v_cart.get(0)')
   expect(code).toContain('v_cart.read(|__s| super::m_src_stores_cart::st_cartStore__g_empty(__s))?')
-  expect(code).toContain('super::m_src_stores_cart::st_cartStore__l_max()?')
+  expect(code).toContain('v_cart.get(2)')
   expect(code).toContain('fyrqo::Value::str(v_cart.id())')
   // The event handler is the browser's.
   expect(code).not.toContain('st_cartStore__l_clear')

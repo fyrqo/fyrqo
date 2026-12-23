@@ -3,6 +3,7 @@ import {
   type ActionData,
   type HookLocals,
   type EndpointId,
+  type Guard,
   href,
   type LayoutProps,
   type LoaderData,
@@ -21,8 +22,10 @@ import {
 } from 'fyrqo/client'
 import { connect } from 'fyrqo/realtime'
 import { type HookRequestContext, sequence } from 'fyrqo/server'
-import type { User } from './hooks.ts'
-import type { Post } from './routes/blog/[slug]/+page.tsx'
+// Not `fyrqo/test`: its plugin check has a route of its own, which no app's types know.
+import { createContext } from '../../../../../src/cli/testing/context.ts'
+import { before, type User } from './hooks.ts'
+import { loader, type Post } from './routes/blog/[slug]/+page.tsx'
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
 type Expect<T extends true> = T
@@ -93,6 +96,14 @@ export function locals(blog: RequestContext<'/blog/[slug]'>, about: RequestConte
   blog.locals.owner.toUpperCase()
 }
 
+/** A guard has what the hooks of src/hooks.ts add, and nothing of those that run after it. */
+export const memberOnly: Guard = (ctx) => {
+  const name: string = ctx.locals.user.name
+  // @ts-expect-error: the (marketing) layout's hook runs after its guard
+  ctx.locals.campaign.toUpperCase()
+  return name !== ''
+}
+
 /** `sequence()` keeps what its hooks add. */
 export async function sequenced(ctx: HookRequestContext): Promise<void> {
   const both = sequence(
@@ -103,6 +114,34 @@ export async function sequenced(ctx: HookRequestContext): Promise<void> {
   if (out instanceof Response) return
   const sum: [number, string] = [out.locals.a, out.locals.b]
   void sum
+}
+
+/** `createContext({ route })` of a test: what it gives fits the code that names the same route, and a hook. */
+export async function tested(): Promise<void> {
+  const ctx = createContext({
+    route: '/blog/[slug]',
+    params: { slug: 'x' },
+    search: { page: 2 },
+    locals: { user: { id: 'u1', name: 'Ann' }, more: 1 },
+  })
+  const types: [
+    Expect<Equal<typeof ctx.params, { slug: string }>>,
+    Expect<Equal<typeof ctx.search, { page: number; q?: string | undefined }>>,
+    Expect<Equal<typeof ctx.locals.user, User>>,
+    Expect<Equal<typeof ctx.route.id, '/blog/[slug]'>>,
+  ] = [true, true, true, true]
+  void types
+  await loader(ctx)
+  for (const hook of before) await hook(ctx)
+  // A route without params needs none.
+  const about: RequestContext<'/about'> = createContext({ route: '/about' })
+  void about
+  // @ts-expect-error: the route has a param
+  await loader(createContext({ route: '/blog/[slug]' }))
+  // @ts-expect-error: the context of another route
+  await loader(createContext({ route: '/docs/[...path]', params: { path: 'x' } }))
+  // @ts-expect-error: a context that names no route
+  await loader(createContext({ params: { slug: 'x' } }))
 }
 
 export const links: string[] = [
@@ -132,11 +171,14 @@ export async function client(): Promise<void> {
   const user = await api.get('/api/users/[id]', { params: { id: '1' } })
   const item = await api.post('/api/items', { body: { name: 'x' } })
   const list = await api.get('/api/items', { query: { limit: 5 } })
+  // Its `route()` has no `params` schema.
+  const renamed = await api.patch('/api/users/[id]', { params: { id: '1' }, body: { name: 'x' } })
   const types: [
     Expect<Equal<typeof user, { id: string; name: string }>>,
     Expect<Equal<typeof item, { id: number; name: string }>>,
     Expect<Equal<typeof list, { limit: number }>>,
-  ] = [true, true, true]
+    Expect<Equal<typeof renamed, { renamed: string }>>,
+  ] = [true, true, true, true]
   void types
   // @ts-expect-error: not an endpoint
   await api.get('/api/nope')
@@ -144,6 +186,8 @@ export async function client(): Promise<void> {
   await api.put('/api/users/[id]', { params: { id: '1' } })
   // @ts-expect-error: params are required
   await api.get('/api/users/[id]')
+  // @ts-expect-error: there too
+  await api.patch('/api/users/[id]', { body: { name: 'x' } })
 }
 
 export function realtime(): void {

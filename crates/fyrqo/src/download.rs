@@ -164,13 +164,20 @@ pub fn http_date(secs: u64) -> String {
     format!("{weekday}, {d:02} {month} {y} {:02}:{:02}:{:02} GMT", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+use crate::defaults::CONTENT_TYPE_OPTIONS;
 use crate::{Body, Ctx, Response, Value};
 use bytes::Bytes;
 use http::{HeaderValue, Method, StatusCode, header};
 
 /// The portable endpoint helper. Compiled responses carry bytes, and byte ranges are slices of those bytes.
 pub fn file(ctx: &Ctx, mut response: Response, options: &Value) -> Response {
-    if !response.status().eq(&StatusCode::OK) || response.headers().contains_key(header::CONTENT_ENCODING) {
+    if response.status() != StatusCode::OK {
+        return response;
+    }
+    // A file can hold anything: the browser keeps to the type it is sent with. The app's own value stays.
+    let headers = response.headers_mut();
+    headers.entry(header::X_CONTENT_TYPE_OPTIONS).or_insert(HeaderValue::from_static(CONTENT_TYPE_OPTIONS));
+    if headers.contains_key(header::CONTENT_ENCODING) {
         return response;
     }
     let data = match response.body() {
@@ -199,7 +206,7 @@ pub fn file(ctx: &Ctx, mut response: Response, options: &Value) -> Response {
         .map(str::to_owned)
         .or_else(|| headers.get(header::ETAG).and_then(|v| v.to_str().ok()).map(str::to_owned))
         .unwrap_or_else(|| modified.map_or_else(|| etag_bytes(&data), |ms| file_etag(size, ms)));
-    if let Ok(v) = HeaderValue::from_str(&tag) {
+    if let Some(v) = crate::response::header_value(&tag) {
         headers.insert(header::ETAG, v);
     }
     headers.remove(header::CONTENT_LENGTH);

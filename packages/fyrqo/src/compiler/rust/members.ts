@@ -19,6 +19,10 @@ export interface Shape {
   readonly members: Members
   /** Why another member can't be read. Without a reason it is read as it is: the app's own, or a plugin's. */
   readonly refuse?: (member: string, ctx: EmitContext) => string | undefined
+  /** The value is always there, where a value of another shape may be missing (`ctx.tls`, an R2 object). */
+  readonly there?: true
+  /** What each of its plain members always is. */
+  readonly holds?: 'text'
 }
 
 /** What of `ctx` is no data: used on `ctx` itself, never destructured or passed on. */
@@ -55,14 +59,20 @@ function closed(what: string, members: Members, ...also: string[]): Shape {
 }
 
 /** A URL: `ctx.url`, `conn.url`, and the `url` of pages, layouts, error pages and `head`. */
-const ADDRESS = closed(
-  'a URL',
-  plain('href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search'),
-  'searchParams.get(name)',
-)
+const ADDRESS: Shape = {
+  ...closed(
+    'a URL',
+    plain('href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search'),
+    'searchParams.get(name)',
+  ),
+  there: true,
+  holds: 'text',
+}
 /** An error: what the Rust runtime knows of it. */
-const thrown = (what: string, ...also: string[]): Shape =>
-  closed(what, { ...plain('name', 'message', ...also), stack: false, cause: false })
+const thrown = (what: string, ...also: string[]): Shape => ({
+  ...closed(what, { ...plain('name', 'message', ...also), stack: false, cause: false }),
+  there: true,
+})
 /** What `catch` gets, and an `<ErrorBoundary>`: `status` is that of `error(404)`. */
 export const CAUGHT = thrown('a caught error', 'status')
 /** What `handleError` gets, and an `<Await>`. */
@@ -102,6 +112,7 @@ const head = (data: Member): Shape => ({
 /** The host's environment as the hooks get it: vars and secrets, no binding of a Worker. */
 const ENV: Shape = {
   members: {},
+  there: true,
   refuse: (name, ctx) => {
     const kind = ctx.bindings?.[name]
     return !kind || kind === 'var' || kind === 'secret'
@@ -193,6 +204,13 @@ export const BINDING_RESULTS: Readonly<Record<string, Shape>> = {
   put: R2,
 }
 
+/** Optional chains and parentheses, unwrapped. */
+export function unwrapChain(node: Node): Node {
+  let e = unwrapTs(node)
+  while (e.type === 'ChainExpression') e = unwrapTs(e.expression)
+  return e
+}
+
 const memberOf = (shape: Shape | undefined, name: string): Member | undefined =>
   shape && Object.hasOwn(shape.members, name) ? shape.members[name] : undefined
 
@@ -227,6 +245,30 @@ export function shapeOfName(name: string, scope: Scope): Shape | undefined {
   if (b?.kind === 'ctx') return CONTEXT
   if (b?.kind === 'conn') return CONNECTION
   return b?.kind === 'value' ? b.shape : undefined
+}
+
+/**
+ * The shape of what `node` gives, when Fyrqo gives it: a name, or a member of one. `other` answers for the rest
+ * (an awaited call).
+ */
+export function shapeAt(
+  node: Node,
+  scope: Scope,
+  other?: (e: Node) => Shape | undefined,
+): Shape | undefined {
+  const e = unwrapChain(node)
+  if (e.type === 'Identifier') return shapeOfName(e.name, scope)
+  if (e.type !== 'MemberExpression') return other?.(e)
+  const name = memberName(e)
+  return name === undefined ? undefined : shapeIn(shapeAt(e.object, scope, other), name)
+}
+
+/** What the member `e` is known to be, when Fyrqo gives the value it is read from. */
+export function knownMember(e: Node, scope: Scope): 'text' | 'some' | undefined {
+  const [shape, name] = [shapeAt(e.object, scope), memberName(e)]
+  if (!shape || name === undefined) return undefined
+  if (shapeIn(shape, name)?.there) return 'some'
+  return memberOf(shape, name) === true ? shape.holds : undefined
 }
 
 /** The name in `x.name` and `x['name']`. */

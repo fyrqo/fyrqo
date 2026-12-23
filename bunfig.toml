@@ -1,4 +1,5 @@
 [test]
+preload = ["./scripts/stay-local.ts"]
 coverageSkipTestFiles = true
 # The bar is for the shipped packages; repo tooling (scripts/) has tests but no coverage bar.
 coveragePathIgnorePatterns = ["**/test/**", "scripts/**"]

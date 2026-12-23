@@ -1,9 +1,12 @@
 /**
- * The `pattern` syntax both validators compile with the same meaning: JavaScript's (`u` flag) in
- * the TS runtime, Rust's `regex-lite` in the native one. The build checks every schema's patterns
- * against it, so a schema that only one runtime can compile fails the build instead of every
- * request on the other.
+ * What a schema may hold to mean the same on both runtimes. The rules: those Fyrqo's validator checks. The `pattern`
+ * syntax: what JavaScript (`u` flag) and Rust's `regex-lite` compile with the same meaning. A portable build checks
+ * every schema, so one that only one runtime can check fails the build instead of every request on the other.
  */
+import { record } from '#config/guards'
+import { schemaRules } from './rules.ts'
+
+export { checkedByLibrary } from './source.ts'
 
 /** Why `pattern` is outside the portable subset, or `undefined` when both runtimes compile it. */
 export function patternIssue(pattern: string): string | undefined {
@@ -79,16 +82,54 @@ export function nonPortablePatterns(schemas: Record<string, unknown>): PatternPr
   return out
 }
 
+/** The schemas of an operation, a channel or a job, by where they are in it. */
+function schemasIn(entry: unknown): [at: string, schema: Record<string, unknown>][] {
+  const found: [string, unknown][] = []
+  const all = record(entry) ?? {}
+  for (const key of ['params', 'query', 'body', 'payload']) found.push([`/${key}`, all[key]])
+  for (const key of ['responses', 'client', 'rpc'])
+    for (const [name, schema] of Object.entries(record(all[key]) ?? {}))
+      found.push([`/${key}/${pointer(name)}`, schema])
+  return found.flatMap(([at, schema]) => {
+    const s = record(schema)
+    return s ? [[at, s]] : []
+  })
+}
+
+/** The rules the Rust runtime can't check, in schemas keyed by operation: `POST /api/orders /body/…/multipleOf`. */
+function nonPortableRules(schemas: Record<string, unknown>): string[] {
+  return Object.entries(schemas).flatMap(([op, entry]) =>
+    schemasIn(entry).flatMap(([part, schema]) =>
+      schemaRules(schema)
+        .problems.filter((p) => !p.unknown)
+        .map((p) => `${op} ${part}${p.at}: ${p.message}`),
+    ),
+  )
+}
+
 /**
- * The build error for schemas with patterns outside the portable subset, or `undefined`. A TS-only
- * app (`portable: false`) keeps them: its validator is JavaScript's.
+ * The build error for schemas the Rust runtime can't check, keyed by operation, channel or job; `undefined` without
+ * one. A TS-only app keeps them: a library checks its own schemas there, and the validator is JavaScript's.
  */
-export function patternsError(schemas: Record<string, unknown>): string | undefined {
-  const found = nonPortablePatterns(schemas)
-  if (found.length === 0) return undefined
-  return `Schema patterns the Rust runtime can't compile (set \`portable: false\` for a TS-only app):\n${found
-    .map((f) => `  ${f.at}: ${JSON.stringify(f.pattern)} ${f.issue}`)
-    .join(
-      '\n',
-    )}\nSee the portable pattern syntax: https://www.fyrqo.com/docs/openapi#portable-patterns`
+export function portableError(schemas: Record<string, unknown>): string | undefined {
+  const rules = nonPortableRules(schemas)
+  const texts: string[] = []
+  if (rules.length)
+    texts.push(
+      `Schema rules the Rust runtime can't check (set \`portable: false\` for a TS-only app):\n${rules
+        .map((r) => `  ${r}`)
+        .join(
+          '\n',
+        )}\nSee the rules both runtimes check: https://www.fyrqo.com/docs/openapi#portable-validation`,
+    )
+  const patterns = nonPortablePatterns(schemas)
+  if (patterns.length)
+    texts.push(
+      `Schema patterns the Rust runtime can't compile (set \`portable: false\` for a TS-only app):\n${patterns
+        .map((f) => `  ${f.at}: ${JSON.stringify(f.pattern)} ${f.issue}`)
+        .join(
+          '\n',
+        )}\nSee the portable pattern syntax: https://www.fyrqo.com/docs/openapi#portable-patterns`,
+    )
+  return texts.length ? texts.join('\n') : undefined
 }

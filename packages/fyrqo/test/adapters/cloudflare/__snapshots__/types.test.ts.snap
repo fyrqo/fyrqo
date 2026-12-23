@@ -53,6 +53,12 @@ declare global {
   }
 }
 
+declare module '@cloudflare/workers-types/index.ts' {
+  namespace Cloudflare {
+    interface Env extends CloudflareEnv {}
+  }
+}
+
 declare module 'fyrqo/router' {
   interface Platform {
     /** Bindings from wrangler.jsonc. */

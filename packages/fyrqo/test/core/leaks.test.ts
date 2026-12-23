@@ -3,7 +3,14 @@
  * disposed many times against a signal that lives on, leave the heap where it was.
  */
 import { describe, expect, test } from 'bun:test'
-import { computed, createRoot, effect, onCleanup, signal } from '../../src/core/index.ts'
+import {
+  computed,
+  createRoot,
+  effect,
+  onCleanup,
+  runInScope,
+  signal,
+} from '../../src/core/index.ts'
 import { growth, MAX_GROWTH, released } from './leak.ts'
 
 describe('leaks (RFC 0017)', () => {
@@ -35,6 +42,20 @@ describe('leaks (RFC 0017)', () => {
     const before = runs
     source.value = 1
     expect(runs).toBe(before)
+  })
+
+  test('pages leave nothing on a signal and a computed that live on, each with computeds of its own', async () => {
+    const source = signal(0)
+    const shared = computed(() => source.value * 2)
+    const objects = await growth(() =>
+      runInScope({ data: new Map() }, () => {
+        const own = computed(() => shared.value + source.value)
+        const before = own.value
+        source.value++
+        return own.value - before
+      }),
+    )
+    expect(objects).toBeLessThan(MAX_GROWTH)
   })
 
   test('a disposed scope and what it made are collected while the signal they read lives on', async () => {

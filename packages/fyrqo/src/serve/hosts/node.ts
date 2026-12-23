@@ -1,8 +1,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import { type IncomingHttpHeaders, type OutgoingHttpHeaders, STATUS_CODES } from 'node:http'
-import type { Server as NetServer } from 'node:net'
-import type { Duplex, Writable } from 'node:stream'
-import { Readable } from 'node:stream'
+import type { Server as NetServer, Socket } from 'node:net'
+import type { Duplex, Readable, Writable } from 'node:stream'
 import { getHeapSnapshot } from 'node:v8'
 import {
   HEADERS_TIMEOUT,
@@ -11,9 +10,10 @@ import {
   REQUEST_TIMEOUT,
 } from '#config/defaults'
 import { type Deployed, withDeployArgs } from '../args.ts'
-import { webStream } from '../files.ts'
+import { endSocket } from '../end-socket.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, certificateNames } from '../listen.ts'
+import { keepLogging } from '../log.ts'
 import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
 import { type Connection, type FyrqoServer, serverWith } from '../server.ts'
@@ -40,11 +40,13 @@ import {
   connectionOf,
   destroyFront,
   type Front,
+  limitSession,
   listenOn,
   makeFront,
   netFront,
 } from './listeners.ts'
 import { processReading } from './memory.ts'
+import { type RequestBody, requestBody } from './request-body.ts'
 
 /** A request from `node:http`, or from `node:http2` (HTTP/2, or HTTP/1.1 on a TLS server that offers both). */
 export type NodeRequest = Readable & {
@@ -52,15 +54,27 @@ export type NodeRequest = Readable & {
   rawHeaders: string[]
   url?: string | undefined
   method?: string | undefined
-  socket: { remoteAddress?: string | undefined }
+  /** The whole request has arrived. */
+  complete: boolean
+  /** The client broke the request off. */
+  aborted?: boolean
+  socket: Socket
   /** HTTP/2: the stream, and the session it belongs to (one per connection). */
-  stream?: { session?: object | undefined } | undefined
+  stream?:
+    | {
+        session?: object | undefined
+        /** `localClose`: 1 once the whole answer has gone out. */
+        state: { localClose?: number | undefined }
+        close(code?: number): void
+      }
+    | undefined
 }
 
 /** Its response: the methods both `node:http` and `node:http2` have. */
 export type NodeResponse = Writable & {
   readonly headersSent: boolean
   addTrailers?(headers: OutgoingHttpHeaders): void
+  setHeader(name: string, value: string): unknown
   writeHead(status: number, message: string | undefined, headers: OutgoingHttpHeaders): unknown
 }
 
@@ -98,7 +112,10 @@ export function requestUrl(req: NodeRequest): URL | null {
 const pathOf = (u: URL): string => u.pathname + u.search
 
 /** A Node request → WinterTC `Request`, aborted when the client goes away. `null`: a bad `Host`. */
-export function toRequest(req: NodeRequest, res: NodeResponse): Request | null {
+export function toRequest(
+  req: NodeRequest,
+  res: NodeResponse,
+): { request: Request; body: RequestBody | undefined } | null {
   const url = requestUrl(req)
   if (!url) return null
   const headers = headersOf(req)
@@ -106,13 +123,15 @@ export function toRequest(req: NodeRequest, res: NodeResponse): Request | null {
   res.once('close', () => {
     if (!res.writableFinished) controller.abort()
   })
-  const hasBody = req.method !== 'GET' && req.method !== 'HEAD'
-  return new Request(url, {
+  const body =
+    req.method !== 'GET' && req.method !== 'HEAD' ? requestBody(req, controller) : undefined
+  const request = new Request(url, {
     method: req.method ?? 'GET',
     headers,
     signal: controller.signal,
-    ...(hasBody ? { body: webStream(Readable.toWeb(req)), duplex: 'half' } : {}),
+    ...(body ? { body: body.stream, duplex: 'half' } : {}),
   } as RequestInit)
+  return { request, body }
 }
 
 /** The request's headers; HTTP/2's pseudo-headers (`:path`, `:authority`…) are in the URL already. */
@@ -204,21 +223,32 @@ export function nodeListener(
   connection: ConnectionOf = plainConnection,
 ): (req: NodeRequest, res: NodeResponse) => void {
   return (req, res) => {
+    // The connection has ended with an earlier answer. On HTTP/2 this would be the stream, which Node itself ends for a
+    // `HEAD`.
+    if (!req.stream && req.socket.writable === false) return
     void (async () => {
+      let body: RequestBody | undefined
+      let status = 500
       try {
         if (req.method === 'TRACE' || req.method === 'TRACK' || req.method === 'CONNECT') {
           res.writeHead(405, undefined, { 'content-length': '0' })
           res.end()
           return
         }
-        const request = toRequest(req, res)
-        if (!request) {
+        const made = toRequest(req, res)
+        if (!made) {
           res.writeHead(400, undefined, { 'content-type': 'text/plain; charset=utf-8' })
           res.end('Bad Request: invalid Host header')
           return
         }
+        body = made.body
         const facts = connection(req)
-        const response = await server.fetch(request, facts instanceof Promise ? await facts : facts)
+        const response = await server.fetch(
+          made.request,
+          facts instanceof Promise ? await facts : facts,
+        )
+        status = response.status
+        if (body?.tooLong()) res.setHeader('connection', 'close')
         await writeResponse(response, res, req.method === 'HEAD')
       } catch (e) {
         console.error('[fyrqo]', e)
@@ -226,6 +256,7 @@ export function nodeListener(
           res.writeHead(500, undefined, { 'content-type': 'text/plain; charset=utf-8' })
         res.end('Internal Server Error')
       }
+      body?.answered(status)
     })()
   }
 }
@@ -236,8 +267,14 @@ export function nodeUpgradeListener(
   maxBytes: number,
   connection: ConnectionOf = plainConnection,
 ): (req: NodeRequest, socket: Duplex, head: Buffer) => void {
-  return (req, socket, head) => {
+  return (req, _, head) => {
+    const { socket } = req
     socket.on('error', () => socket.destroy())
+    /** Answers over the raw socket, and closes it. */
+    const refuse = (answer: string | Buffer): void => {
+      socket.write(answer)
+      endSocket(socket)
+    }
     void (async () => {
       const url = requestUrl(req)
       const headers = headersOf(req)
@@ -249,11 +286,11 @@ export function nodeUpgradeListener(
         !key ||
         !/^[A-Za-z0-9+/]{21}[AQgw]==$/.test(key)
       ) {
-        socket.end('HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n')
+        refuse('HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n')
         return
       }
       if (headers.get('sec-websocket-version') !== '13') {
-        socket.end(
+        refuse(
           'HTTP/1.1 426 Upgrade Required\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\ncontent-length: 0\r\nconnection: close\r\n\r\n',
         )
         return
@@ -274,7 +311,6 @@ export function nodeUpgradeListener(
         },
       })
       if (upgraded) return
-      // Not upgraded: answer over the raw socket and close it.
       const body = Buffer.from(await response.arrayBuffer())
       let out = `HTTP/1.1 ${response.status} ${response.statusText || STATUS_CODES[response.status] || 'Error'}\r\n`
       response.headers.forEach((v, k) => {
@@ -282,7 +318,7 @@ export function nodeUpgradeListener(
         out += `${k}: ${v}\r\n`
       })
       out += `content-length: ${body.length}\r\nconnection: close\r\n\r\n`
-      socket.end(Buffer.concat([Buffer.from(out), body]))
+      refuse(Buffer.concat([Buffer.from(out), body]))
     })().catch(() => socket.destroy())
   }
 }
@@ -311,10 +347,17 @@ const adminListener = (server: FyrqoServer): ((req: NodeRequest, res: NodeRespon
 
 /** The limits `node:http` applies, set on each HTTP server (the TLS one's HTTP/1.1 side reads the same fields). */
 function applyLimits(front: Front, opts: Deployed): void {
+  const headersTimeout = opts.limits?.headersTimeout ?? HEADERS_TIMEOUT
+  const requestTimeout = opts.limits?.requestTimeout ?? REQUEST_TIMEOUT
+  const keepAliveTimeout = (opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT) * 1000
+  const set = [headersTimeout, requestTimeout, HEADERS_TIMEOUT].filter((ms) => ms > 0)
+  front.secure?.on('session', (s) => limitSession(s, keepAliveTimeout, requestTimeout))
   Object.assign(front.http, {
-    headersTimeout: opts.limits?.headersTimeout ?? HEADERS_TIMEOUT,
-    requestTimeout: opts.limits?.requestTimeout ?? REQUEST_TIMEOUT,
-    keepAliveTimeout: (opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT) * 1000,
+    headersTimeout,
+    requestTimeout,
+    // Node looks for late requests every 30 seconds, which is too seldom for a shorter limit.
+    connectionsCheckingInterval: Math.min(...set),
+    keepAliveTimeout,
   })
 }
 
@@ -379,6 +422,7 @@ export async function serveNode(
   options: ServeOptions = {},
   argv: readonly string[] = [],
 ): Promise<Running> {
+  keepLogging()
   const opts = withDeployArgs(options, argv)
   if (opts.jobs === 'only') return serveJobsOnly(app, opts, { host: 'node' })
   // Bun's `node:http` shares a port the way `Bun.serve` does: spread over processes on Linux only.

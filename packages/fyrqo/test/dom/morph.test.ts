@@ -1,6 +1,6 @@
 import './setup.ts'
 import { describe, expect, spyOn, test } from 'bun:test'
-import { mergeHead, morph, remember } from '../../src/dom/morph.ts'
+import { mergeHead, morph, ready, remember } from '../../src/dom/morph.ts'
 
 const parse = (html: string): HTMLElement => {
   const doc = new DOMParser().parseFromString(`<!doctype html><body>${html}</body>`, 'text/html')
@@ -496,9 +496,9 @@ test('mergeHead puts kept and new tags in the next page order, reusing kept node
 
 describe('inline module scripts (RFC 0017)', () => {
   test('one this document ran is not run again when navigation brings it back', () => {
-    // happy-dom runs no module script: what runs is what the morph makes anew (an imported copy does not run).
-    const made = spyOn(document, 'createElement')
-    const fresh = (): number => made.mock.calls.filter(([tag]) => tag === 'script').length
+    // happy-dom runs no module script: what runs is what the morph has the parser make (an imported copy does not run).
+    const made = spyOn(Range.prototype, 'createContextualFragment')
+    const fresh = (): number => made.mock.calls.length
     const body = document.createElement('div')
     document.body.append(body)
     const script = '<script type="module">globalThis.__modules++</script>'
@@ -521,6 +521,56 @@ describe('inline module scripts (RFC 0017)', () => {
       made.mockRestore()
       body.remove()
     }
+  })
+})
+
+describe('a fetched page before it is put in', () => {
+  const page = (html: string): Document => parse(html).ownerDocument
+  const policy = new Headers({
+    'content-security-policy': "default-src 'self'; script-src 'self' 'nonce-new' 'sha256-abc'",
+  })
+  const nonces = (doc: Document): (string | null)[] =>
+    [...doc.querySelectorAll('script')].map((s) => s.getAttribute('nonce'))
+  /** A script of the open page, with its nonce. */
+  const withNonce = (run: () => void): void => {
+    const script = document.createElement('script')
+    script.nonce = 'open'
+    script.setAttribute('nonce', 'open')
+    document.head.append(script)
+    try {
+      run()
+    } finally {
+      script.remove()
+    }
+  }
+
+  test('a script in a part that was streamed gets the nonce as well, and the part is in its place', () => {
+    withNonce(() => {
+      const next = page(
+        '<fyrqo-outlet><fyrqo-suspense id="fq1"><p>wait</p></fyrqo-suspense></fyrqo-outlet>' +
+          '<template data-fq="1"><p>late</p><script nonce="new">1</script><script nonce="old">2</script></template><fyrqo-swap></fyrqo-swap>',
+      )
+      expect(ready(next, policy)).toBe(true)
+      expect(nonces(next)).toEqual(['open', 'old'])
+      expect(next.body.innerHTML).toStartWith('<fyrqo-outlet><p>late</p><script')
+      expect(next.querySelector('template, fyrqo-suspense, fyrqo-swap')).toBeNull()
+    })
+  })
+
+  test("a page with a nonce of its own for a script is the browser's when the open page has none", () => {
+    const script = '<script nonce="new">1</script>'
+    expect(ready(page(`<fyrqo-outlet>${script}</fyrqo-outlet>`), policy)).toBe(false)
+    // Fyrqo's own stand outside of the page: the policy names their hashes too.
+    expect(ready(page(`<fyrqo-outlet><p>one</p></fyrqo-outlet>${script}`), policy)).toBe(true)
+    const data = script.replace('<script', '<script type="application/ld+json"')
+    expect(ready(page(`<fyrqo-outlet>${data}</fyrqo-outlet>`), policy)).toBe(true)
+    // One that its own policy refuses runs nowhere.
+    expect(ready(page('<fyrqo-outlet><script nonce="x">1</script></fyrqo-outlet>'), policy)).toBe(
+      true,
+    )
+    withNonce(() =>
+      expect(ready(page(`<fyrqo-outlet>${script}</fyrqo-outlet>`), policy)).toBe(true),
+    )
   })
 })
 

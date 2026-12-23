@@ -207,13 +207,13 @@ async fn f_post(ctx: Arc<Ctx>) -> fyrqo::Result<fyrqo::Response> {
         &fyrqo::Value::from(ctx.env("SECRET")),
         &fyrqo::Value::object(vec![("id".to_string(), v_event.clone().get("id"))]),
     )?;
-    Ok(fyrqo::bridge::json_response(
+    fyrqo::bridge::json_response(
         &fyrqo::Value::object(vec![
             ("id".to_string(), v_event.clone().get("id")),
             ("h".to_string(), v_headers.clone()),
         ]),
         &fyrqo::Value::Undefined,
-    ))
+    )
 }
 
 #[test]

@@ -113,7 +113,7 @@ function run(cmd: string[], cwd = root, quiet = false): { code: number; out: str
     stdout: quiet ? 'pipe' : 'inherit',
     stderr: quiet ? 'pipe' : 'inherit',
   })
-  return { code: r.exitCode, out: quiet ? `${r.stdout}${r.stderr}` : '' }
+  return { code: r.exitCode ?? 1, out: quiet ? `${r.stdout}${r.stderr}` : '' }
 }
 
 function npm(): string[] {

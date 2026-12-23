@@ -4,6 +4,9 @@ import { compressor, serve } from '../../packages/fyrqo/src/serve/index.ts'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/** What `/order` has written: twice for each order, with time in between. */
+const orders = { first: 0, second: 0 }
+
 const app = async (
   request: Request,
   platform: {
@@ -43,6 +46,13 @@ const app = async (
     case '/slow':
       await sleep(400)
       return new Response('done')
+    case '/order':
+      orders.first++
+      await sleep(300)
+      orders.second++
+      return new Response('ordered')
+    case '/orders':
+      return Response.json(orders)
     case '/cookies': {
       const h = new Headers()
       h.append('set-cookie', 'a=1')
@@ -90,6 +100,9 @@ const running = await serve(
     limits: { bodyBytes: 1000 },
     shutdown: { timeout: 3000 },
     metrics: true,
+    logs: true,
+    // The collector is the suite's (`OTEL_EXPORTER_OTLP_ENDPOINT`), and it is busy.
+    telemetry: { batch: 10 },
     profile: true,
     env: { FYRQO_PROFILE_TOKEN: 'conformance-profile' },
     workers: 1,

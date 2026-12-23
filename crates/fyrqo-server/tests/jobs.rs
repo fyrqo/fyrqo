@@ -1,0 +1,260 @@
+//! The runner of a server: a running job is driven on while the runner looks for the next ones and while it stops. And
+//! the schedules of several instances on one database.
+
+use fyrqo::jobs::{self, JobQueue, Jobs, MemoryQueue, Runner};
+use fyrqo::platform::{Platform, TestPlatform};
+use fyrqo::spec::{JobRecord, JobsManifest};
+use fyrqo::{BoxFuture, Result, Value};
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{Mutex, Notify};
+
+/// The system clock and tokio's timers.
+struct Timers;
+
+impl Platform for Timers {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: BoxFuture<'static, ()>) {
+        tokio::spawn(task);
+    }
+    fn now_ms(&self) -> f64 {
+        TestPlatform::default().now_ms()
+    }
+    fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
+        Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
+    }
+}
+
+async fn soon<T>(what: &str, f: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(3), f).await.unwrap_or_else(|_| panic!("{what}: still waiting"))
+}
+
+/// The job `work`, two at a time, with this `run`.
+fn work(run: jobs::JobFn, options: serde_json::Value, stores: jobs::Stores, queue: Option<Arc<dyn JobQueue>>) -> Jobs {
+    let manifest: JobsManifest = serde_json::from_value(serde_json::json!({
+        "jobs": { "work": {
+            "attempts": 1, "backoff": "fixed", "minDelay": 0, "maxDelay": 0, "timeout": 60_000, "concurrency": 2
+        } }
+    }))
+    .unwrap();
+    let options = serde_json::from_value(options).unwrap();
+    Jobs::new(manifest, HashMap::from([("work".to_string(), run)]), Some(&options), stores, queue)
+}
+
+/// Starts the runner, sends the job once, and gives back what stops it.
+async fn start(jobs: Jobs) -> (Runner, tokio::task::JoinHandle<()>, Arc<Jobs>) {
+    let (jobs, platform): (_, Arc<dyn Platform>) = (Arc::new(jobs), Arc::new(Timers));
+    let (runner, run) = jobs::runner(jobs.clone(), platform.clone(), 20);
+    let task = tokio::spawn(run);
+    jobs.send(&platform, None, "work", &Value::Undefined, &Value::Undefined).await.unwrap();
+    (runner, task, jobs)
+}
+
+/// A queue in memory whose other half is a job: once one runs, `claim` answers only when that job has gone on, and
+/// `release` only when nobody holds `lock`.
+struct Entangled {
+    queue: MemoryQueue,
+    claiming: Notify,
+    went_on: Notify,
+    done: Notify,
+    lock: Mutex<()>,
+}
+
+impl Entangled {
+    fn new() -> Arc<Entangled> {
+        Arc::new(Entangled {
+            queue: MemoryQueue::new(10, 10),
+            claiming: Notify::new(),
+            went_on: Notify::new(),
+            done: Notify::new(),
+            lock: Mutex::new(()),
+        })
+    }
+}
+
+impl JobQueue for Entangled {
+    fn push(&self, job: JobRecord) -> BoxFuture<'_, Result<String>> {
+        self.queue.push(job)
+    }
+    fn claim<'a>(&'a self, name: &'a str, limit: usize, now: f64, until: f64) -> BoxFuture<'a, Result<Vec<JobRecord>>> {
+        Box::pin(async move {
+            // Less room than the job's two: one runs now.
+            if limit == 1 {
+                self.claiming.notify_one();
+                self.went_on.notified().await;
+            }
+            self.queue.claim(name, limit, now, until).await
+        })
+    }
+    fn complete<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>> {
+        self.done.notify_one();
+        self.queue.complete(id)
+    }
+    fn fail<'a>(
+        &'a self,
+        job: &'a JobRecord,
+        error: &'a str,
+        run_at: Option<f64>,
+        now: f64,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.queue.fail(job, error, run_at, now)
+    }
+    fn release<'a>(&'a self, jobs: &'a [JobRecord]) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let _free = self.lock.lock().await;
+            self.queue.release(jobs).await
+        })
+    }
+    fn failed(&self, limit: usize) -> BoxFuture<'_, Result<Vec<JobRecord>>> {
+        self.queue.failed(limit)
+    }
+    fn retry<'a>(&'a self, id: &'a str, now: f64) -> BoxFuture<'a, Result<bool>> {
+        self.queue.retry(id, now)
+    }
+    fn lock<'a>(&'a self, key: &'a str, now: f64, until: f64) -> BoxFuture<'a, Result<bool>> {
+        self.queue.lock(key, now, until)
+    }
+}
+
+#[tokio::test]
+async fn a_job_sent_before_the_runners_first_look_is_the_runners_too() {
+    let running = Arc::new(Notify::new());
+    let told = running.clone();
+    let run = jobs::job_fn(move |_, _| {
+        let told = told.clone();
+        async move {
+            told.notify_one();
+            std::future::pending().await
+        }
+    });
+    let queue = Arc::new(MemoryQueue::new(10, 10));
+    let jobs = Arc::new(work(run, serde_json::json!({}), jobs::Stores::default(), Some(queue.clone())));
+    let platform: Arc<dyn Platform> = Arc::new(Timers);
+    let (runner, look) = jobs::runner(jobs.clone(), platform.clone(), 20);
+    jobs.send(&platform, None, "work", &Value::Undefined, &Value::Undefined).await.unwrap();
+    // What runs in the background has its turn, and only then the runner.
+    tokio::task::yield_now().await;
+    let task = tokio::spawn(look);
+    soon("the job's start", running.notified()).await;
+    runner.stop(0);
+    soon("the runner's end", task).await.unwrap();
+    let back = queue.claim("work", 1, f64::MAX, f64::MAX).await.unwrap();
+    assert_eq!(back[0].attempts, 1, "the runner gave it back, and the run that was cut off is not counted");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_job_goes_on_while_the_runner_claims() {
+    let queue = Entangled::new();
+    let q = queue.clone();
+    let run = jobs::job_fn(move |_, _| {
+        let q = q.clone();
+        async move {
+            q.claiming.notified().await;
+            q.went_on.notify_one();
+            Ok(Value::Undefined)
+        }
+    });
+    let jobs = work(run, serde_json::json!({}), jobs::Stores::default(), Some(queue.clone()));
+    let (runner, task, _) = start(jobs).await;
+    soon("the job", queue.done.notified()).await;
+    runner.stop(0);
+    soon("the runner's end", task).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_cut_off_at_the_stop_lets_go_of_what_it_holds_before_it_goes_back() {
+    let queue = Entangled::new();
+    let running = Arc::new(Notify::new());
+    let (q, told) = (queue.clone(), running.clone());
+    let run = jobs::job_fn(move |_, _| {
+        let (q, told) = (q.clone(), told.clone());
+        async move {
+            // As a job that has a transaction open.
+            let _held = q.lock.lock().await;
+            q.went_on.notify_one();
+            told.notify_one();
+            std::future::pending().await
+        }
+    });
+    let jobs = work(run, serde_json::json!({}), jobs::Stores::default(), Some(queue.clone()));
+    let (runner, task, _) = start(jobs).await;
+    soon("the job's start", running.notified()).await;
+    runner.stop(20);
+    queue.went_on.notify_one();
+    soon("the runner's end", task).await.unwrap();
+    let back = queue.queue.claim("work", 1, f64::MAX, f64::MAX).await.unwrap();
+    assert_eq!(back.len(), 1, "back in the queue");
+    assert_eq!(back[0].attempts, 1, "the run that was cut off is not counted");
+}
+
+/// The jobs in `ctx.db` itself: a request holds the database, the job waits for it, and the runner looks for more.
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn jobs_and_requests_share_one_database() {
+    use fyrqo::data::{Database, TxBody};
+    let db: Arc<dyn Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
+    db.run("CREATE TABLE seen (n INTEGER)", &[]).await.unwrap();
+    let (running, go) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (told, wait) = (running.clone(), go.clone());
+    let run = jobs::job_fn(move |ctx, _| {
+        let (told, wait) = (told.clone(), wait.clone());
+        async move {
+            told.notify_one();
+            wait.notified().await;
+            ctx.db.as_ref().unwrap().run("INSERT INTO seen VALUES (1)", &[]).await
+        }
+    });
+    let stores = jobs::Stores { db: Some(db.clone()), ..jobs::Stores::default() };
+    let (runner, task, jobs) = start(work(run, serde_json::json!({ "driver": "database" }), stores, None)).await;
+    soon("the job's start", running.notified()).await;
+    let (opened, end) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (d, told, wait) = (db.clone(), opened.clone(), end.clone());
+    let request = tokio::spawn(async move {
+        let body: TxBody<'_> = Box::new(move |_| {
+            Box::pin(async move {
+                told.notify_one();
+                wait.notified().await;
+                Ok(Value::Undefined)
+            })
+        });
+        d.transaction(body).unwrap().await
+    });
+    soon("the request's transaction", opened.notified()).await;
+    go.notify_one();
+    // Long enough for the runner to look for jobs several times, behind the job's statement.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    end.notify_one();
+    soon("the request", request).await.unwrap().unwrap();
+    let rows = soon("another request", db.query("SELECT n FROM seen", &[])).await.unwrap();
+    assert_eq!(rows.len(), 1, "the job was first in line");
+    runner.stop(1000);
+    soon("the runner's end", task).await.unwrap();
+    assert!(jobs.queue().claim("work", 1, f64::MAX, f64::MAX).await.unwrap().is_empty(), "the job is done");
+}
+
+/// Each call of a host reaches a new instance, and none came in the minute of the run.
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missed_run_is_made_up_once_where_all_instances_share_the_locks() {
+    let db: Arc<dyn fyrqo::data::Database> = Arc::new(fyrqo_server::sqlite::Sqlite::open(":memory:").unwrap());
+    let instance = || {
+        let manifest: JobsManifest = serde_json::from_value(serde_json::json!({
+            "jobs": { "nightly": {
+                "attempts": 1, "backoff": "fixed", "minDelay": 0, "maxDelay": 0, "timeout": 60_000, "concurrency": 1,
+                "schedule": "0 2 * * *"
+            } }
+        }))
+        .unwrap();
+        let options = serde_json::from_value(serde_json::json!({ "driver": "database" })).unwrap();
+        let stores = jobs::Stores { db: Some(db.clone()), ..jobs::Stores::default() };
+        Jobs::new(manifest, HashMap::new(), Some(&options), stores, None)
+    };
+    // 02:00 on 1 March 2026.
+    let at = |minute: u32| 1_772_330_400_000.0 + f64::from(minute) * 60_000.0;
+    assert_eq!(instance().tick(at(7)).await.unwrap(), 1);
+    assert_eq!(instance().tick(at(8)).await.unwrap(), 0);
+}

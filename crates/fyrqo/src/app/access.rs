@@ -3,24 +3,49 @@
 //! (`handle`, the plugins, the app's `before` hooks), and by the checks of that layout and those around it. A route
 //! asks before it renders. An error page asks what a page in its folder would be asked, unless the request was.
 
-use super::Inner;
-use crate::Ctx;
+use super::{BeforeFn, Inner, LayoutModule, LoadFn};
 use crate::router::Params;
-use std::sync::Arc;
+use crate::{Ctx, Error, Response};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 #[cfg(feature = "renderer")]
 use {
-    super::{BeforeFn, Boundary, Fallback, LayoutModule, Leaf, LoadFn, Route, before_result, race, wants_page},
+    super::{AnsweredBy, Boundary, Fallback, Leaf, Route, before_result, race, wants_page},
     crate::answers::decision,
     crate::js::Value,
     crate::router::PrefixMatcher,
     crate::spec::{RouteRuleSet, RouteRules},
     std::future::Future,
-    std::sync::Mutex,
 };
 
-/// How far a request came through what its route asks, in order: the guards, then the `before` hooks. An error page
-/// shows no more than that allows.
+/// One thing a request is asked: a guard, or a `before` hook, which may also add to `ctx.locals`.
+pub(super) enum Check {
+    Guard(LoadFn),
+    Before(BeforeFn),
+}
+
+/// What is asked on the way through these layouts to a page or endpoint, whose `guard` and `before` come last. From the
+/// outside in: the app's `before` hooks, then each layout's guard and its hooks. So each finds on `ctx.locals` what the
+/// hooks around it put there, and nothing of a folder runs before the guard of that folder.
+pub(super) fn checks_of(
+    app: &[BeforeFn],
+    layouts: &[Arc<LayoutModule>],
+    guard: Option<&LoadFn>,
+    before: &[BeforeFn],
+) -> Vec<Check> {
+    let mut checks: Vec<Check> = app.iter().cloned().map(Check::Before).collect();
+    let mut add = |guard: Option<&LoadFn>, before: &[BeforeFn]| {
+        checks.extend(guard.cloned().map(Check::Guard));
+        checks.extend(before.iter().cloned().map(Check::Before));
+    };
+    for l in layouts {
+        add(l.guard.as_ref(), &l.before);
+    }
+    add(guard, before);
+    checks
+}
+
+/// How far a request came through what its route asks. An error page shows no more than that allows.
 #[derive(Default)]
 pub(crate) struct Access {
     /// What comes before the checks (the plugins) let it in.
@@ -66,14 +91,16 @@ impl Access {
 }
 
 impl Inner {
-    /// `base` at an address without a route, where nothing was asked yet. With plugins it was not let in either: they
-    /// run for routes only, and any of them may refuse a request.
-    pub(super) fn elsewhere(&self, base: &Arc<Ctx>) -> Arc<Ctx> {
+    /// The answer at an address without a route, where nothing was asked yet: `e` says why there is none. With plugins
+    /// the request was not let in either: they run for routes only, and any of them may refuse a request.
+    pub(super) async fn answer_elsewhere(self: &Arc<Self>, e: Error, base: &Arc<Ctx>) -> Response {
         let ctx = base.routed(Params::new(), None);
         if self.plugins.is_empty() {
             ctx.access.enter();
         }
-        ctx
+        let answer = self.from_thrown(e, &ctx, None).await;
+        hand_back(&ctx, base);
+        answer
     }
 }
 
@@ -83,10 +110,15 @@ fn keeps(l: &LayoutModule) -> bool {
     l.load.is_some() || l.guard.is_some() || !l.before.is_empty()
 }
 
-/// A check by its address: the layouts of a route and those of the error pages around it are the same `Arc`s.
 #[cfg(feature = "renderer")]
-fn key<T: ?Sized>(check: &Arc<T>) -> usize {
-    Arc::as_ptr(check).cast::<()>().addr()
+impl Check {
+    /// Its address: the layouts of a route and those of the error pages around it are the same `Arc`s.
+    fn key(&self) -> usize {
+        match self {
+            Check::Guard(f) => Arc::as_ptr(f).cast::<()>().addr(),
+            Check::Before(f) => Arc::as_ptr(f).cast::<()>().addr(),
+        }
+    }
 }
 
 /// A folder of `src/routes` with the error pages it has: its own, or the nearest above it.
@@ -164,7 +196,6 @@ pub(super) fn at_home(before: &Arc<Ctx>, ctx: &Ctx, folder: Option<&Folder>) -> 
     before.routed(params, Some(Arc::from(f.pages.pattern.as_str())))
 }
 
-#[cfg(feature = "renderer")]
 fn copy<T: Clone>(from: &Mutex<T>, to: &Mutex<T>) {
     if !std::ptr::eq(from, to)
         && let (Ok(from), Ok(mut to)) = (from.lock(), to.lock())
@@ -173,11 +204,11 @@ fn copy<T: Clone>(from: &Mutex<T>, to: &Mutex<T>) {
     }
 }
 
-/// Gives the request what the hooks left on a copy of it, and its body back when no hook read it: its `after` hooks
-/// are still to come.
-#[cfg(feature = "renderer")]
+/// Gives the request what the hooks left on a copy of it, and its body back when no hook read it: its `after` hooks,
+/// or the rest of `handle`, are still to come.
 pub(super) fn hand_back(from: &Ctx, ctx: &Ctx) {
     copy(&from.locals, &ctx.locals);
+    copy(&from.derived, &ctx.derived);
     copy(&from.extensions, &ctx.extensions);
     if let (Ok(mut from), Ok(mut to)) = (from.body.lock(), ctx.body.lock()) {
         *to = from.take();
@@ -188,7 +219,6 @@ pub(super) fn hand_back(from: &Ctx, ctx: &Ctx) {
 #[cfg(feature = "renderer")]
 pub(super) fn drawn_with(ctx: &Ctx, at: &Arc<Ctx>, params: Params) -> Arc<Ctx> {
     let page = at.routed(params, ctx.route_id.clone());
-    copy(&page.out_headers, &ctx.out_headers);
     hand_back(&page, ctx);
     page
 }
@@ -210,9 +240,7 @@ impl<'a> Admission<'a> {
     pub(super) fn of(app: &'a Inner, status: u16, ctx: &'a Ctx, route: Option<&Route>) -> Self {
         let checks: Vec<usize> = route.map_or_else(Vec::new, |r| {
             let Leaf { guard, before, .. } = Leaf::of(r, wants_page(r, ctx));
-            let guards = r.layouts.iter().filter_map(|l| l.guard.as_ref()).chain(guard).map(key);
-            let hooks = app.before.iter().chain(r.layouts.iter().flat_map(|l| l.before.iter())).chain(before);
-            guards.chain(hooks.map(key)).collect()
+            checks_of(&app.before, &r.layouts, guard, before).iter().map(Check::key).collect()
         });
         let access = &ctx.access;
         let (asked, passed) = (access.asked.load(Relaxed), access.passed.load(Relaxed));
@@ -250,11 +278,8 @@ impl<'a> Admission<'a> {
         if !access.entered.load(Relaxed) || (!self.admitted && access.over.load(Relaxed)) {
             return false;
         }
-        let guards: Vec<&LoadFn> = layouts.iter().filter_map(|l| l.guard.as_ref()).collect();
-        let hooks: Vec<&BeforeFn> =
-            self.app.before.iter().chain(layouts.iter().flat_map(|l| l.before.iter())).collect();
-        let checks = guards.iter().map(|g| key(g)).chain(hooks.iter().map(|h| key(h)));
-        let said: Vec<Option<bool>> = checks.map(|check| self.said(check, at)).collect();
+        let checks = checks_of(&self.app.before, layouts, None, &[]);
+        let said: Vec<Option<bool>> = checks.iter().map(|check| self.said(check.key(), at)).collect();
         // Nothing more is asked for layouts that are closed.
         if said.contains(&Some(false)) {
             return false;
@@ -267,7 +292,7 @@ impl<'a> Admission<'a> {
             let Some(rules) = self.rules_first(folder, at).await else { return false };
             timeout = rules.timeout;
         }
-        let asking = self.ask_all(&guards, &hooks, at);
+        let asking = self.ask_all(&checks, at);
         let let_in = match timeout {
             None => asking.await,
             Some(ms) => race(asking, at.platform.sleep(ms)).await.unwrap_or_else(|| {
@@ -285,7 +310,7 @@ impl<'a> Admission<'a> {
     /// At an address without a route, the rules a page in `folder` would have. They come before what is asked for it:
     /// the rate limits, each counted once, and `bodyLimit`. `None` for a request past one of them.
     async fn rules_first(&self, folder: &Folder, at: &mut Arc<Ctx>) -> Option<Arc<RouteRules>> {
-        let rules = Arc::new(self.app.rules_in(folder.rules.page.as_ref(), self.ctx.route_path()));
+        let rules = Arc::new(self.app.rules_in(folder.rules.page.as_ref(), self.ctx.route_path().into()));
         let mut limits = self.app.limits_of(self.ctx, &rules);
         if let Ok(mut counted) = self.ctx.access.counted.lock() {
             limits.retain(|(name, _)| !counted.contains(name));
@@ -301,21 +326,20 @@ impl<'a> Admission<'a> {
         }
         // A body without `Content-Length` is cut at the limit when a check reads it.
         if let Some(at) = Arc::get_mut(at) {
-            at.rules = Arc::new(rules.clone().into());
+            at.answered_by = Arc::new(AnsweredBy { rules: rules.clone(), versioned: None }.into());
         }
         Some(rules)
     }
 
-    async fn ask_all(&self, guards: &[&LoadFn], hooks: &[&BeforeFn], at: &Arc<Ctx>) -> bool {
-        for guard in guards {
-            let ask = async { Ok(!matches!(decision(guard(at.clone()).await?).await?, Value::Bool(false))) };
-            if !self.passes(key(guard), ask, at).await {
-                return false;
-            }
-        }
-        for hook in hooks {
-            let ask = async { Ok(before_result(hook(at.clone()).await?, at).await?.is_none()) };
-            if !self.passes(key(hook), ask, at).await {
+    async fn ask_all(&self, checks: &[Check], at: &Arc<Ctx>) -> bool {
+        for check in checks {
+            let ask = async {
+                Ok(match check {
+                    Check::Guard(guard) => !matches!(decision(guard(at.clone()).await?).await?, Value::Bool(false)),
+                    Check::Before(hook) => before_result(hook(at.clone()).await?, at).await?.is_none(),
+                })
+            };
+            if !self.passes(check.key(), ask, at).await {
                 return false;
             }
         }

@@ -14,6 +14,15 @@
 //! # Ok(()) }
 //! ```
 
+// Every line this crate prints goes through `fyrqo::log`: one that can't be written is lost and counted, where the
+// standard macros of these names panic.
+macro_rules! println {
+    ($($line:tt)*) => { fyrqo::log::out(format_args!($($line)*)) };
+}
+macro_rules! eprintln {
+    ($($line:tt)*) => { fyrqo::log::err(format_args!($($line)*)) };
+}
+
 pub mod args;
 pub mod capacity;
 #[cfg(feature = "compression")]
@@ -48,6 +57,7 @@ pub mod start;
 pub mod test_hooks;
 #[cfg(feature = "tls")]
 pub mod tls;
+mod visitor;
 pub mod x509;
 
 /// With `memory-profile` (`server.profile: { heap: true }`), every allocation goes through dhat, which counts it by
@@ -56,6 +66,7 @@ pub mod x509;
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
 pub mod trace;
+mod turns;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
 pub mod webtransport;

@@ -5,7 +5,7 @@ export const NAV_VIEW_TRANSITION = true
 export const NAV_SHOW_AFTER = 120
 /** Milliseconds a prefetched page stays fresh. */
 export const NAV_PREFETCH_TTL = 30_000
-/** Milliseconds without headers or another page chunk before navigation falls back. */
+/** Milliseconds without headers or another page chunk before navigation falls back. A posted form has no such limit. */
 export const NAV_FETCH_TIMEOUT = 30_000
 /** Prefetched pages the client router holds at once: past it, the oldest go first. */
 export const NAV_PREFETCH_MAX_ENTRIES = 32

@@ -4,13 +4,15 @@
 
 #[cfg(feature = "compression")]
 use crate::compress::Compressor;
-use crate::files::serve_static;
+use crate::files::serve_file;
 use crate::options::{ServeOptions, feature};
 pub use crate::platform::ServerPlatform;
 use crate::proxy::{Trust, client_address, trusted_forwarded, valid_host};
+use crate::visitor::{Gone, while_here};
 use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
 use fyrqo::defaults as d;
+use fyrqo::paths::PageFile;
 use fyrqo::{Body, BoxFuture, Platform, Request, Response};
 use http::{HeaderValue, header};
 use std::collections::HashMap;
@@ -19,6 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio_util::task::TaskTracker;
 
+mod init;
 mod internal;
 
 /// What the listener knows of a request's connection.
@@ -32,6 +35,9 @@ pub struct Conn {
     pub admin: bool,
 }
 
+/// Reads a variable of the server's `env`, or else of the process.
+type ReadEnv<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
+
 /// Anything that answers requests: a [`fyrqo::App`], or a plain async function.
 pub trait Fetch: Send + Sync + 'static {
     fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response>;
@@ -44,8 +50,12 @@ pub trait Fetch: Send + Sync + 'static {
         Box::pin(async { Ok(()) })
     }
     /// Whether this deployment serves the page at `path` (its route lists): a prerendered page it doesn't is no file.
-    fn served(&self, _path: &str, _env: &(dyn Fn(&str) -> Option<String> + Sync)) -> bool {
+    fn served(&self, _path: &str, _env: ReadEnv<'_>) -> bool {
         true
+    }
+    /// What the app knows of the prerendered page at `address`, before its file is sent: `None`, and the app answers.
+    fn page(&self, _request: &http::request::Parts, address: &str, env: ReadEnv<'_>) -> Option<PageFile> {
+        self.served(address, env).then(|| PageFile { path: address.to_string(), ..PageFile::default() })
     }
     /// `onStart` of the app's plugins and hooks (RFC 0031 §5): run before the server accepts connections.
     fn on_start(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
@@ -78,8 +88,11 @@ impl Fetch for fyrqo::App {
     fn init(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
         Box::pin(fyrqo::App::init(self, env_value(env)))
     }
-    fn served(&self, path: &str, env: &(dyn Fn(&str) -> Option<String> + Sync)) -> bool {
+    fn served(&self, path: &str, env: ReadEnv<'_>) -> bool {
         self.served_with(path, env)
+    }
+    fn page(&self, request: &http::request::Parts, address: &str, env: ReadEnv<'_>) -> Option<PageFile> {
+        self.page_file(request, address, env)
     }
     fn on_start(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
         Box::pin(fyrqo::App::start(self, env_value(env)))
@@ -93,11 +106,6 @@ impl Fetch for fyrqo::App {
         fyrqo::App::jobs(self).cloned()
     }
 }
-
-/// Where `init` stands: readiness answers 503 until it is `READY`.
-const STARTING: u8 = 0;
-const READY: u8 = 1;
-const FAILED: u8 = 2;
 
 /// Wraps an async function as a [`Fetch`] app.
 pub struct FetchFn<F>(pub F);
@@ -153,9 +161,6 @@ pub struct Server {
     trust: Trust,
     #[cfg(feature = "compression")]
     compressor: Option<Compressor>,
-    /// Where hashed assets are: compressed once, then kept.
-    #[cfg(feature = "compression")]
-    immutable_prefix: String,
     id_header: Option<String>,
     health_path: Option<String>,
     /// `health.readyPath`: 503 until `init` has run, and while draining.
@@ -172,7 +177,8 @@ pub struct Server {
     capacity: Option<Arc<crate::capacity::Capacity>>,
     /// `telemetry`: the exporter, the share of new traces recorded, the send interval, and when counting began.
     pub(crate) telemetry: Option<Arc<Telemetry>>,
-    state: std::sync::atomic::AtomicU8,
+    /// Where the app's `init` stands.
+    init: init::Init,
     /// `onStart` (RFC 0031 §5) is running: readiness says `starting`, and requests wait for `life_done`.
     life_starting: AtomicBool,
     life_done: tokio::sync::Notify,
@@ -205,9 +211,10 @@ impl Drop for Inflight<'_> {
 
 /// `telemetry` as the server runs it.
 pub struct Telemetry {
-    pub exporter: crate::otlp::Exporter,
+    pub exporter: Arc<crate::otlp::Exporter>,
     pub sample: f64,
     pub interval: std::time::Duration,
+    pub stop_timeout: std::time::Duration,
     pub since: u128,
 }
 
@@ -237,15 +244,16 @@ pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String>
     headers.extend(crate::otlp::otel_headers(setting(options, d::OTEL_HEADERS_ENV).as_deref()));
     let count = |k: &str, default: u64| o.get(k).and_then(serde_json::Value::as_u64).unwrap_or(default);
     Ok(Some(Telemetry {
-        exporter: crate::otlp::Exporter::new(
+        exporter: Arc::new(crate::otlp::Exporter::new(
             &endpoint,
             service,
             headers,
             count("batch", d::OTLP_BATCH),
             count("queue", d::OTLP_QUEUE),
-        )?,
+        )?),
         sample: o.get("sample").and_then(serde_json::Value::as_f64).unwrap_or(d::TELEMETRY_SAMPLE as f64),
         interval: std::time::Duration::from_millis(count("interval", d::OTLP_INTERVAL)),
+        stop_timeout: std::time::Duration::from_millis(count("stopTimeout", d::OTLP_STOP_TIMEOUT)),
         since: crate::otlp::now_nanos(),
     }))
 }
@@ -311,7 +319,7 @@ impl Server {
                 token,
             }
         });
-        let state = if app.has_init() { STARTING } else { READY };
+        let init = init::Init::new(app.has_init());
         let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
         if let Some(extra) = feature(options.logs.as_ref().filter(|_| cfg!(feature = "logs")))
             .and_then(|o| o.get("redact").and_then(|v| v.as_array()).cloned())
@@ -350,12 +358,6 @@ impl Server {
             trust: Trust::from_option(options.trust_proxy.as_ref()),
             #[cfg(feature = "compression")]
             compressor: options.compression().map(|c| Compressor::new(&c)),
-            #[cfg(feature = "compression")]
-            immutable_prefix: options
-                .r#static
-                .as_ref()
-                .and_then(|s| s.immutable_prefix.clone())
-                .unwrap_or_else(|| d::ASSETS_PREFIX.to_string()),
             id_header,
             health_path,
             ready_path,
@@ -365,7 +367,7 @@ impl Server {
             admin: options.admin.is_some(),
             capacity: crate::capacity::Capacity::from_options(&options).map(Arc::new),
             telemetry: telemetry.map(Arc::new),
-            state: std::sync::atomic::AtomicU8::new(state),
+            init,
             life_starting: AtomicBool::new(false),
             life_done: tokio::sync::Notify::new(),
             outbound: Arc::new(crate::outbound::Client::new(options.fetch.as_ref())),
@@ -390,29 +392,6 @@ impl Server {
     pub fn with_slow_log(mut self, write: impl Fn(&crate::observe::SlowEntry) + Send + Sync + 'static) -> Server {
         self.slow_log = Arc::new(write);
         self
-    }
-
-    /// Runs the app's `init` (once; later calls await the same run) and records how it went.
-    pub async fn start(&self) -> bool {
-        if self.state.load(Ordering::SeqCst) == READY {
-            return true;
-        }
-        // What `init`, and code the app starts outside a request, call `fetch` through.
-        fyrqo::platform::set_current(Arc::new(self.background()));
-        let ok = match self.app.init(&self.env).await {
-            Ok(()) => true,
-            Err(e) => {
-                // Logged once: later callers find FAILED and don't run it again.
-                if self.state.swap(FAILED, Ordering::SeqCst) != FAILED {
-                    eprintln!("[fyrqo] init failed: {e}");
-                }
-                false
-            }
-        };
-        if ok {
-            self.state.store(READY, Ordering::SeqCst);
-        }
-        ok
     }
 
     /// Runs the app's `onStart` (RFC 0031 §5): servers await it once every listener is open, and readiness says
@@ -477,16 +456,24 @@ impl Server {
         }
         self.tasks.close();
         self.tasks.wait().await;
-        // What is left goes to the collector before the process ends.
-        self.flush_telemetry().await;
     }
 
     /// Sends the queued spans and the metrics to the collector (`telemetry`); nothing without it.
     pub async fn flush_telemetry(&self) {
         if let Some(t) = &self.telemetry {
-            let metrics = self.metrics.as_ref().map(|m| (m.snapshot(), self.inflight(), t.since));
-            t.exporter.flush(metrics).await;
+            t.exporter.flush(self.counts(t)).await;
         }
+    }
+
+    /// The last send, once `onStop` has run: at most `telemetry.stopTimeout`, and no more than is `left` for the stop.
+    pub async fn stop_telemetry(&self, left: std::time::Duration) {
+        if let Some(t) = &self.telemetry {
+            t.exporter.stop(left.min(t.stop_timeout), self.counts(t)).await;
+        }
+    }
+
+    fn counts(&self, t: &Telemetry) -> Option<crate::otlp::Counts> {
+        self.metrics.as_ref().map(|m| (m.snapshot(), self.inflight(), t.since))
     }
 
     /// How often `flush_telemetry` runs, when `telemetry` is on.
@@ -549,7 +536,7 @@ impl Server {
             if let Some(a) = agent {
                 attributes.push(("user_agent.original", serde_json::json!(a)));
             }
-            let full = t.exporter.record(crate::otlp::ServerSpan {
+            t.exporter.record(crate::otlp::ServerSpan {
                 trace: tr.clone(),
                 // OpenTelemetry's HTTP conventions: `{method} {route}` when a route matched.
                 name: if route.is_empty() { method.to_string() } else { format!("{method} {route}") },
@@ -558,17 +545,10 @@ impl Server {
                 attributes,
                 error: status >= 500,
             });
-            if full && let Some(permit) = t.exporter.try_send() {
-                let exporter = t.clone();
-                self.tasks.spawn(async move {
-                    let _permit = permit;
-                    exporter.exporter.send_queued().await;
-                });
-            }
         }
         #[cfg(feature = "compression")]
         if let Some(c) = &self.compressor {
-            response = c.compress(&method, &path, &req_headers, response, &self.immutable_prefix).await;
+            response = c.compress(&method, &req_headers, response).await;
         }
         if let (Some(id), Some(h)) = (&id, &self.id_header)
             && let (Ok(k), Ok(v)) = (http::HeaderName::try_from(h.as_str()), HeaderValue::from_str(id))
@@ -698,15 +678,17 @@ impl Server {
         if conn.admin {
             return (fyrqo::text("Not Found", 404), id, ip, log_path);
         }
+        let gone = parts.extensions.remove::<Gone>().map(|visitor| visitor.0);
         // Past the internal endpoints, which answer at once: the reserve (RFC 0026). The permit is held until the
         // response is ready.
         let _permit = match &self.capacity {
-            Some(c) => match c.admit().await {
-                Some(p) => Some(p),
-                None => {
+            Some(c) => match while_here(gone.as_ref(), c.admit()).await {
+                Some(Some(p)) => Some(p),
+                Some(None) => {
                     let retry_after = self.options.retry_after.unwrap_or(d::CAPACITY_RETRY_AFTER);
                     return (crate::capacity::busy(retry_after), id, ip, log_path);
                 }
+                None => return (fyrqo::response::empty(499), id, ip, log_path),
             },
             None => None,
         };
@@ -736,21 +718,30 @@ impl Server {
         };
         if let Some(s) = &self.options.r#static
             && s.dir.as_deref().is_some_and(|d| !d.is_empty())
-            && let Some(file) = serve_static(&parts.method, &path, &search_of(&parts.uri), &parts.headers, s, &|page| {
-                self.app.served(page, &|name| self.env.get(name).cloned().or_else(|| std::env::var(name).ok()))
-            })
-            .await
+            && let Some(file) =
+                serve_file(&parts.method, &path, &search_of(&parts.uri), &parts.headers, s, &|address| {
+                    let env = |name: &str| self.env.get(name).cloned().or_else(|| std::env::var(name).ok());
+                    self.app.page(&parts, address, &env)
+                })
+                .await
         {
             return (file, id, ip, log_path);
         }
-        // `onStart` (RFC 0031 §5): a request the listeners took while it runs waits for it.
-        self.started().await;
-        // `init`: a request that comes in while it runs waits; one that failed keeps the instance out of rotation.
-        if self.state.load(Ordering::SeqCst) != READY && !self.start().await {
-            let mut r =
-                fyrqo::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
-            r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
-            return (r, id, ip, log_path);
+        // `onStart` (RFC 0031 §5) and `init`: a request that comes in while they run waits. An `init` that failed keeps
+        // the instance out of rotation until a later try works.
+        let ready = async {
+            self.started().await;
+            self.ready().await
+        };
+        match while_here(gone.as_ref(), ready).await {
+            Some(true) => {}
+            Some(false) => {
+                let mut r =
+                    fyrqo::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
+                r.headers_mut().insert(header::RETRY_AFTER, d::START_RETRY_AFTER.into());
+                return (r, id, ip, log_path);
+            }
+            None => return (fyrqo::response::empty(499), id, ip, log_path),
         }
         let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
             client: ip.clone(),
@@ -758,6 +749,7 @@ impl Server {
             trace_id,
             observe,
             peer: conn.peer,
+            gone,
             ..self.background()
         });
         let request = http::Request::from_parts(parts, body);

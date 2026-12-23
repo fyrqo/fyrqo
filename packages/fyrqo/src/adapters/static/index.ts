@@ -8,9 +8,10 @@ import {
 } from '#adapters/utils'
 import { renderPath, STATIC_OUTPUT, staticFolder } from '#adapters/utils/paths'
 import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
+import { sayHeaderLimit } from '#adapters/utils/rules'
 import { PRERENDER_HEADER } from '#config/defaults'
 import type { TrailingSlash } from '#config/paths'
-import { prefixRoot, sitemap, staticPages } from '#i18n/static'
+import { localizedRules, prefixRoot, sitemap, staticPages } from '#i18n/static'
 import { builtJobs } from '#jobs'
 import type { RouteDef } from '#router'
 import { buildPath, fileFor, prerenderEntries } from '#router'
@@ -140,6 +141,15 @@ export function notWritten(routes: readonly RouteDef[]): { route: string; why: s
   return out
 }
 
+/** Says which addresses a static host won't find: a file name can't hold a character of theirs (`/a%3Ab`, `a:b`). */
+function sayUnnamed(jobs: readonly Job[], log: (message: string) => void): void {
+  const paths = jobs.filter((j) => /%[\dA-F]{2}/.test(j.file)).map((j) => j.path)
+  if (paths.length > 0)
+    log(
+      `static: a file name can't hold a character of these addresses, so a static host answers 404 for them (choose other params, or use a server adapter):\n  ${paths.join(', ')}`,
+    )
+}
+
 async function renderFiles(
   ctx: ContextLike,
   out: string,
@@ -265,10 +275,12 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       const root = i18n && prefixRoot(i18n, written)
       // Before writing anything: a file two inputs (or an input and `public/`) would both write.
       checkOutputFiles(root ? [...all, root] : all, out)
+      sayUnnamed(all, ctx.log)
       for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
       const { report, excluded } = indexingReport(i18n, ctx.report, ctx.log)
       await renderFiles(report ? { ...ctx, report } : ctx, out, all, handler, origin)
       if (ctx.previews) await ctx.previews(out, written)
+      let headers = ctx.headers ?? []
       if (i18n) {
         if (root) {
           writeFileSync(join(out, root.file), root.html)
@@ -279,6 +291,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         }
         // Route paths, not files: domain pages have absolute URLs and host folders.
         const paths = jobs.filter((j) => j.isPage).map((j) => j.path)
+        headers = localizedRules(headers, i18n, paths)
         if (options.localeWorker) await writeLocaleWorker(out, i18n, paths, ctx.trailingSlash)
         const map = existsSync(join(out, 'sitemap.xml'))
           ? undefined
@@ -286,7 +299,8 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         if (map) writeFileSync(join(out, 'sitemap.xml'), map)
       }
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
-      writeHeaders(out, ctx)
+      writeHeaders(out, { ...ctx, headers })
+      sayHeaderLimit(out, (m) => ctx.log(`static: ${m}`))
       // Include copied public files, dotfiles, previews and host metadata. Count only the
       // deployable directory and never read file contents or walk directory symlinks.
       let count = 0

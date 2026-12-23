@@ -5,6 +5,7 @@
  */
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { builtAddress } from '../packages/fyrqo/src/config/paths.ts'
 import { href, searchString } from '../packages/fyrqo/src/router/href.ts'
 import {
   buildPath,
@@ -108,7 +109,28 @@ export function cases() {
     path,
     inside: createPrefixMatcher(pattern as string)(path as string),
   }))
-  const files = ['/', '/about', '/blog/a'].map((path) => ({ path, file: fileFor(path) }))
+  const files = [
+    '/',
+    '/about',
+    '/blog/a',
+    '/ar/%D8%AD%D9%88%D9%84',
+    '/%c3%bcber-uns/%F0%9F%98%80',
+    '/a%20b/c%2B%2B%20%26%2050%25',
+    '/a%2Fb%5Cc%3ad%2Ae%3Ff%22g%3Ch%3Ei%7Cj%23k',
+    '/a%00b%1Fc%7Fd%C2%80e',
+    '/a%2E/b%20/%2E%2E/c%2e.',
+    '/a%3Ab/a%253Ab/a%25%33%41b/a%253%41b/100%25',
+    '/a:b/c*d/v1./~me/100%/[a]',
+    '/caf%E9/%C3%A9',
+    '/%ED%A0%80/%C0%AF',
+    '/feed.xml',
+    '/r%C3%A9sum%C3%A9.txt',
+    '/feed%20',
+    '/x%5Ey%60%7Bz%7D%7C/a+b;c=d,@e$f&g!(h)',
+  ].map((path) => {
+    const file = fileFor(path, false)
+    return { path, page: fileFor(path), file, address: builtAddress(`/${file}`) }
+  })
   // `href`: buildPath plus the query string (URLSearchParams encoding) and the fragment.
   const searches: Record<string, unknown>[] = [
     {},

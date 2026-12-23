@@ -1,0 +1,81 @@
+/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+@layer properties;
+@layer theme, base, components, utilities;
+@layer theme {
+  :root, :host {
+    --spacing: 0.25rem;
+  }
+}
+@layer utilities {
+  .flex {
+    display: flex;
+  }
+  .w-\[calc\(100\%-1rem\)\] {
+    width: calc(100% - 1rem);
+  }
+  .grid-cols-\[1fr\,2fr\] {
+    grid-template-columns: 1fr,2fr;
+  }
+  .bg-\[url\(\'\.\/photo\.png\'\)\] {
+    background-image: url('./photo.png');
+  }
+  .bg-\[url\(\.\/plain\.png\)\] {
+    background-image: url(./plain.png);
+  }
+  .marker\:content-\[\'\)\'\] ::marker {
+    --tw-content: ')';
+    content: var(--tw-content);
+  }
+  .marker\:content-\[\'\)\'\]::marker {
+    --tw-content: ')';
+    content: var(--tw-content);
+  }
+  .marker\:content-\[\'\)\'\] ::-webkit-details-marker {
+    --tw-content: ')';
+    content: var(--tw-content);
+  }
+  .marker\:content-\[\'\)\'\]::-webkit-details-marker {
+    --tw-content: ')';
+    content: var(--tw-content);
+  }
+  .before\:content-\[\'\'\]::before {
+    --tw-content: '';
+    content: var(--tw-content);
+  }
+  .after\:content-\[\"It\\\'s_\(new\)\"\]::after {
+    --tw-content: "It\'s (new)";
+    content: var(--tw-content);
+  }
+  @media (width >= 48rem) {
+    .md\:bg-\[image-set\(\'\.\/photo\.png\'_1x\,\'\.\/photo2x\.png\'_2x\)\] {
+      background-image: image-set('./photo.png' 1x,'./photo2x.png' 2x);
+    }
+  }
+  @media (width >= 96rem) {
+    .\32 xl\:w-1\/2 {
+      width: calc(1 / 2 * 100%);
+    }
+  }
+  .\[\&\>\*\:not\(\[data-x\=\'\,\'\]\)\]\:p-4 > :not([data-x=',']) {
+    padding: calc(var(--spacing) * 4);
+  }
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./fonts/Inter.woff2') format('woff2');
+}
+.hero {
+  background-image: url('./hero.png');
+}
+@property --tw-content {
+  syntax: "*";
+  inherits: false;
+  initial-value: "";
+}
+@layer properties {
+  @supports ((-webkit-hyphens: none) and (not (margin-trim: block))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b)))) {
+    *, ::before, ::after, ::backdrop {
+      --tw-content: "";
+    }
+  }
+}

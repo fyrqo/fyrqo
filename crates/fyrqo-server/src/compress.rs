@@ -1,15 +1,19 @@
 //! Brotli / gzip for text responses, like `@fyrqo/serve`: streamed pages compressed chunk by
-//! chunk (flushed), hashed assets compressed once at max quality and cached.
+//! chunk (flushed), files compressed once and kept, hashed ones at max quality.
 
+use crate::files::WholeFile;
 use crate::options::CompressionOptions;
 use bytes::Bytes;
-use futures_util::StreamExt;
+use futures_util::future::{BoxFuture, Shared};
+use futures_util::{FutureExt, StreamExt};
 use fyrqo::defaults as d;
 use fyrqo::{Body, Response};
 use http::{HeaderMap, HeaderValue, Method, header};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use tokio::sync::Semaphore;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
@@ -36,7 +40,7 @@ fn quality(value: &str) -> f64 {
 
 /// RFC 9110 §12.5.3: highest client weight, breaking ties in server preference order.
 pub fn negotiate(accept: &str, offered: &[Encoding]) -> Option<Encoding> {
-    let mut q = std::collections::HashMap::new();
+    let mut q = HashMap::new();
     for part in accept.split(',') {
         let mut it = part.trim().split(';');
         let name = it.next().unwrap_or("").trim().to_ascii_lowercase();
@@ -65,14 +69,77 @@ fn no_transform(headers: &HeaderMap) -> bool {
         .any(|d| d.trim().eq_ignore_ascii_case("no-transform"))
 }
 
+/// Compressed copies in memory: at most `max`, and `max_bytes` together. The oldest makes room for a new one.
+struct Copies {
+    max: usize,
+    max_bytes: usize,
+    bytes: usize,
+    order: VecDeque<String>,
+    kept: HashMap<String, Bytes>,
+    /// The copies on their way: whoever asks for one meanwhile waits for it.
+    making: HashMap<String, Making>,
+}
+
+type Store = Arc<Mutex<Copies>>;
+type Making = Shared<BoxFuture<'static, Option<Bytes>>>;
+
+fn store(max: usize) -> Store {
+    // More copies may take more memory, fewer never less than the default ones: a few large files still fit.
+    let number = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+    let max_bytes = max.max(number(d::COMPRESS_CACHE_ENTRIES)).saturating_mul(number(d::COMPRESS_CACHE_ENTRY_BYTES));
+    let (order, kept, making) = (VecDeque::new(), HashMap::new(), HashMap::new());
+    Arc::new(Mutex::new(Copies { max, max_bytes, bytes: 0, order, kept, making }))
+}
+
+fn open(store: &Mutex<Copies>) -> MutexGuard<'_, Copies> {
+    store.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Copies {
+    fn keep(&mut self, key: String, copy: &Bytes) {
+        if self.max == 0 || copy.len() > self.max_bytes || self.kept.contains_key(&key) {
+            return;
+        }
+        while self.kept.len() >= self.max || self.bytes + copy.len() > self.max_bytes {
+            let Some(old) = self.order.pop_front().and_then(|k| self.kept.remove(&k)) else { break };
+            self.bytes -= old.len();
+        }
+        self.bytes += copy.len();
+        self.order.push_back(key.clone());
+        self.kept.insert(key, copy.clone());
+    }
+}
+
+/// Runs `work` on the blocking pool, so the async workers go on with other requests, as many at once as `permits`
+/// says. `None` when it did not finish (it panicked, or the runtime stops).
+async fn off_workers<T: Send + 'static>(
+    permits: &Arc<Semaphore>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    // The permit goes with the work: a visitor who leaves does not make room for one more run.
+    let permit = permits.clone().acquire_owned().await.ok()?;
+    let run = move || {
+        let _permit = permit;
+        work()
+    };
+    tokio::task::spawn_blocking(run).await.ok()
+}
+
 pub struct Compressor {
     offered: Vec<Encoding>,
     types: regex_lite::Regex,
     min_bytes: u64,
     br: (u32, u32),
     gz: (u32, u32),
-    max: usize,
-    cache: Mutex<(VecDeque<String>, std::collections::HashMap<String, Bytes>)>,
+    /// Copies of files, by their version on the disk.
+    files: Store,
+    /// Copies of pages and other answers many visitors get the same bytes of, by digest. Apart from the files:
+    /// however many different pages are asked for, a file's copy stays.
+    answers: Store,
+    file_runs: Arc<Semaphore>,
+    answer_runs: Arc<Semaphore>,
+    /// How long a request waits for a file's copy.
+    wait: Duration,
 }
 
 impl Compressor {
@@ -95,6 +162,8 @@ impl Compressor {
                 l.as_ref().and_then(|l| l.r#static).unwrap_or(u32::try_from(st).unwrap_or(11)),
             )
         };
+        let max = usize::try_from(o.cache_entries.unwrap_or(d::COMPRESS_CACHE_ENTRIES)).unwrap_or(usize::MAX);
+        let cores = crate::capacity::cores();
         Compressor {
             offered,
             types: regex_lite::Regex::new(o.types.as_deref().unwrap_or(d::COMPRESSIBLE))
@@ -102,19 +171,23 @@ impl Compressor {
             min_bytes: o.min_bytes.unwrap_or(d::COMPRESS_MIN_BYTES),
             br: level(&o.brotli_quality, d::BROTLI_QUALITY, d::BROTLI_QUALITY_STATIC),
             gz: level(&o.gzip_level, d::GZIP_LEVEL, d::GZIP_LEVEL_STATIC),
-            max: usize::try_from(o.cache_entries.unwrap_or(d::COMPRESS_CACHE_ENTRIES)).unwrap_or(usize::MAX),
-            cache: Mutex::new((VecDeque::new(), std::collections::HashMap::new())),
+            files: store(max),
+            answers: store(max),
+            // The best quality takes long: half of the cores stay with the requests.
+            file_runs: Arc::new(Semaphore::new((cores / 2).max(1))),
+            answer_runs: Arc::new(Semaphore::new(cores)),
+            wait: Duration::from_millis(d::COMPRESS_COPY_WAIT),
         }
     }
 
-    pub async fn compress(
-        &self,
-        method: &Method,
-        path: &str,
-        req: &HeaderMap,
-        mut r: Response,
-        immutable_prefix: &str,
-    ) -> Response {
+    /// The level for this encoding: the best one for a hashed file, whose copy is kept, or the quick one.
+    fn level(&self, enc: Encoding, hashed: bool) -> u32 {
+        let (dynamic, best) = if enc == Encoding::Br { self.br } else { self.gz };
+        if hashed { best } else { dynamic }
+    }
+
+    pub async fn compress(&self, method: &Method, req: &HeaderMap, mut r: Response) -> Response {
+        let file = r.extensions_mut().remove::<WholeFile>();
         let h = r.headers();
         let status = r.status().as_u16();
         let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok());
@@ -138,77 +211,93 @@ impl Compressor {
         if r.body().is_empty() {
             return r;
         }
-        let streaming = matches!(r.body(), Body::Stream(_)) && get("content-length").is_none();
-        if streaming {
-            let body = std::mem::take(r.body_mut());
-            let Body::Stream(s) = body else { return r };
-            *r.body_mut() =
-                Body::stream(stream_compress(s, enc, if enc == Encoding::Br { self.br.0 } else { self.gz.0 }));
+        if let Some(file) = &file
+            && let Some(copy) = self.copy_of(file, enc).await
+        {
+            *r.body_mut() = Body::Full(copy);
             return encoded(r, enc);
         }
-        // A shareable copy of a file (the static server's: a GET, 200, with an ETag naming its bytes) is cached
-        // under that ETag; any other shareable answer under a digest of its bytes, below.
-        let file = path.starts_with(immutable_prefix);
-        let key = if file { cache_key(method, &r, enc, path) } else { None };
-        if let Some(key) = &key
-            && let Some(b) = self.cache.lock().ok().and_then(|c| c.1.get(key).cloned())
-        {
-            *r.body_mut() = Body::Full(b);
-            return encoded(r, enc);
-        }
-        let body = std::mem::take(r.body_mut());
-        let Ok(raw) = body.bytes(None).await else { return r };
-        if (raw.len() as u64) < self.min_bytes {
-            *r.body_mut() = Body::Full(raw);
-            return with_vary(r);
-        }
-        let level = match (enc, key.is_some()) {
-            (Encoding::Br, true) => self.br.1,
-            (Encoding::Br, false) => self.br.0,
-            (Encoding::Gzip, true) => self.gz.1,
-            (Encoding::Gzip, false) => self.gz.0,
-        };
-        // A page many visitors get the same bytes of is compressed once, not on every request: each brotli run
-        // allocates about 1 MB of tables (measured with the `memory-profile` build, RFC 0017). The key is a
-        // SHA-256 of the bytes, so a hit can only stand for the very same body; private answers are never kept.
-        let key = match key {
-            Some(k) => Some(k),
-            None if self.max > 0 && !file && shareable(method, &r) => Some(content_key(enc, level, &raw)),
-            None => None,
-        };
-        if !file
-            && let Some(k) = &key
-            && let Some(b) = self.cache.lock().ok().and_then(|c| c.1.get(k).cloned())
-        {
-            *r.body_mut() = Body::Full(b);
-            return encoded(r, enc);
-        }
-        let out = Bytes::from(compress_all(&raw, enc, level));
-        if self.max > 0
-            && let Some(key) = key
-            && let Ok(mut c) = self.cache.lock()
-        {
-            if c.0.len() >= self.max
-                && let Some(old) = c.0.pop_front()
-            {
-                c.1.remove(&old);
+        let level = self.level(enc, false);
+        let raw = match std::mem::take(r.body_mut()) {
+            // A stream is never collected first, however long it says it is.
+            Body::Stream(s) => {
+                *r.body_mut() = Body::stream(stream_compress(s, enc, level));
+                return encoded(r, enc);
             }
-            c.0.push_back(key.clone());
-            c.1.insert(key, out.clone());
+            body => body.bytes(None).await.unwrap_or_default(),
+        };
+        if (raw.len() as u64) >= self.min_bytes
+            && let Some(out) = self.answer(&raw, enc, level, file.is_none() && shareable(method, &r)).await
+        {
+            *r.body_mut() = Body::Full(out);
+            return encoded(r, enc);
         }
-        *r.body_mut() = Body::Full(out);
-        encoded(r, enc)
+        *r.body_mut() = Body::Full(raw);
+        with_vary(r)
     }
-}
 
-/// The cache key of a response that may be shared, or `None`: a GET answered 200 with an ETag, and
-/// nothing private to one client (no `Set-Cookie`, no `no-store` or `private`).
-fn cache_key(method: &Method, r: &Response, enc: Encoding, path: &str) -> Option<String> {
-    let tag = r.headers().get(header::ETAG).and_then(|v| v.to_str().ok()).or_else(|| {
-        let policy = r.headers().get(header::CACHE_CONTROL)?.to_str().ok()?;
-        policy.split(',').any(|part| part.trim().eq_ignore_ascii_case("immutable")).then_some("")
-    })?;
-    shareable(method, r).then(|| format!("{}:{path}:{tag}", enc.name()))
+    /// The compressed copy of a file, made once for each version of it. `None` when none is kept or it is not there
+    /// in time: the file is then compressed for this visitor alone, as any answer.
+    async fn copy_of(&self, file: &WholeFile, enc: Encoding) -> Option<Bytes> {
+        if file.size > d::COMPRESS_COPY_BYTES {
+            return None;
+        }
+        let making = {
+            let mut files = open(&self.files);
+            if files.max == 0 {
+                return None;
+            }
+            // The file, not the URL: a query or another spelling of the path is the same file.
+            let key = format!("{}:{}-{}:{}", enc.name(), file.size, file.mtime, file.path.display());
+            if let Some(copy) = files.kept.get(&key) {
+                return Some(copy.clone());
+            }
+            files.making.entry(key.clone()).or_insert_with(|| self.make(key, file.clone(), enc)).clone()
+        };
+        tokio::time::timeout(self.wait, making).await.ok().flatten()
+    }
+
+    /// Makes a file's copy in its own task: it is for the next visitors too, whether or not this one stays.
+    fn make(&self, key: String, file: WholeFile, enc: Encoding) -> Making {
+        let (files, runs, level) = (Arc::downgrade(&self.files), self.file_runs.clone(), self.level(enc, file.hashed));
+        let made = tokio::spawn(async move {
+            // Once the server is gone, nobody asks for the copy: the run ends, and does not hold the process.
+            let server = files.clone();
+            let run = move || compress_while(&file.read()?, enc, level, || server.strong_count() > 0).map(Bytes::from);
+            let copy = off_workers(&runs, run).await.flatten();
+            let files = files.upgrade()?;
+            let mut files = open(&files);
+            files.making.remove(&key);
+            if let Some(copy) = &copy {
+                files.keep(key, copy);
+            }
+            copy
+        });
+        async { made.await.ok().flatten() }.boxed().shared()
+    }
+
+    /// An answer's compressed bytes. What many visitors get (`keep`) is compressed once, not on every request: each
+    /// brotli run allocates about 1 MB of tables (measured with the `memory-profile` build, RFC 0017). The key is a
+    /// SHA-256 of the bytes, so a hit can only stand for the very same body; private answers are never kept.
+    async fn answer(&self, raw: &Bytes, enc: Encoding, level: u32, keep: bool) -> Option<Bytes> {
+        let (answers, body) = (self.answers.clone(), raw.clone());
+        let work = move || {
+            let key = (keep && open(&answers).max > 0).then(|| content_key(enc, level, &body));
+            if let Some(copy) = key.as_ref().and_then(|k| open(&answers).kept.get(k).cloned()) {
+                return copy;
+            }
+            let out = Bytes::from(compress_all(&body, enc, level));
+            if let Some(key) = key {
+                open(&answers).keep(key, &out);
+            }
+            out
+        };
+        // A small one is done in a fraction of a millisecond.
+        if raw.len() as u64 <= d::COMPRESS_INLINE_BYTES {
+            return Some(work());
+        }
+        off_workers(&self.answer_runs, work).await
+    }
 }
 
 /// A GET answered 200 with nothing private to one client: no `Set-Cookie`, no `no-store` or `private`. An answer from
@@ -261,22 +350,29 @@ fn encoded(mut r: Response, enc: Encoding) -> Response {
     r
 }
 
+/// Brotli's window for `len` bytes: at the best quality its tables are as large as the window, so a small body does
+/// not get the largest. Under 17 the encoder takes other, larger tables.
+fn window(len: usize) -> u32 {
+    (len.max(1).ilog2() + 1).clamp(17, 22)
+}
+
+/// The window of a stream, whose length is not known: 3 MB for each one that is open, not the 9 MB of the largest.
+const STREAM_WINDOW: u32 = 20;
+
 pub fn compress_all(raw: &[u8], enc: Encoding, level: u32) -> Vec<u8> {
-    match enc {
-        Encoding::Br => {
-            let mut out = Vec::new();
-            {
-                let mut w = brotli::CompressorWriter::new(&mut out, 4096, level, 22);
-                let _ = w.write_all(raw);
-            }
-            out
+    compress_while(raw, enc, level, || true).unwrap_or_default()
+}
+
+/// Compresses `raw` as long as `wanted` says so: at the best quality a large file takes many seconds.
+fn compress_while(raw: &[u8], enc: Encoding, level: u32, wanted: impl Fn() -> bool) -> Option<Vec<u8>> {
+    let mut encoder = Encoder::new(enc, level, window(raw.len()));
+    for part in raw.chunks(256 * 1024) {
+        if !wanted() {
+            return None;
         }
-        Encoding::Gzip => {
-            let mut w = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(level));
-            let _ = w.write_all(raw);
-            w.finish().unwrap_or_default()
-        }
+        encoder.write(part);
     }
+    Some(encoder.finish())
 }
 
 enum Encoder {
@@ -286,24 +382,37 @@ enum Encoder {
 }
 
 impl Encoder {
+    fn new(enc: Encoding, level: u32, window: u32) -> Encoder {
+        match enc {
+            Encoding::Br => Encoder::Br(Box::new(brotli::CompressorWriter::new(Vec::new(), 4096, level, window))),
+            Encoding::Gzip => {
+                Encoder::Gz(Box::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(level))))
+            }
+        }
+    }
+    fn write(&mut self, data: &[u8]) {
+        let _ = match self {
+            Encoder::Br(w) => w.write_all(data),
+            Encoder::Gz(w) => w.write_all(data),
+        };
+    }
     fn write_flush(&mut self, data: &[u8]) -> Bytes {
+        self.write(data);
         match self {
             Encoder::Br(w) => {
-                let _ = w.write_all(data);
                 let _ = w.flush();
                 Bytes::from(std::mem::take(w.get_mut()))
             }
             Encoder::Gz(w) => {
-                let _ = w.write_all(data);
                 let _ = w.flush();
                 Bytes::from(std::mem::take(w.get_mut()))
             }
         }
     }
-    fn finish(self) -> Bytes {
+    fn finish(self) -> Vec<u8> {
         match self {
-            Encoder::Br(w) => Bytes::from(w.into_inner()),
-            Encoder::Gz(w) => Bytes::from(w.finish().unwrap_or_default()),
+            Encoder::Br(w) => w.into_inner(),
+            Encoder::Gz(w) => w.finish().unwrap_or_default(),
         }
     }
 }
@@ -316,12 +425,7 @@ pub fn stream_compress(
     enc: Encoding,
     level: u32,
 ) -> impl futures_util::Stream<Item = Result<Bytes, fyrqo::body::BoxError>> + Send {
-    let encoder = match enc {
-        Encoding::Br => Encoder::Br(Box::new(brotli::CompressorWriter::new(Vec::new(), 4096, level, 22))),
-        Encoding::Gzip => {
-            Encoder::Gz(Box::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(level))))
-        }
-    };
+    let encoder = Encoder::new(enc, level, STREAM_WINDOW);
     futures_util::stream::unfold((source, Some(encoder)), |(mut source, encoder)| async move {
         let mut encoder = encoder?;
         match source.next().await {
@@ -330,7 +434,7 @@ pub fn stream_compress(
                 Some((Ok(out), (source, Some(encoder))))
             }
             Some(Err(e)) => Some((Err(e), (source, None))),
-            None => Some((Ok(encoder.finish()), (source, None))),
+            None => Some((Ok(Bytes::from(encoder.finish())), (source, None))),
         }
     })
 }
@@ -354,95 +458,192 @@ mod tests {
         assert_eq!(negotiate("identity", &both), None);
         assert_eq!(negotiate("br, gzip", &[Encoding::Gzip]), Some(Encoding::Gzip));
     }
-    fn gunzip(r: Response) -> String {
-        let Body::Full(b) = r.into_body() else { panic!("a full body") };
+    fn text_of(encoded: &[u8]) -> String {
         let mut s = String::new();
-        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&b[..]), &mut s).unwrap();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(encoded), &mut s).unwrap();
         s
+    }
+    fn full(r: Response) -> Bytes {
+        assert_eq!(r.headers()[header::CONTENT_ENCODING], "gzip");
+        let Body::Full(b) = r.into_body() else { panic!("a full body") };
+        b
+    }
+    fn gunzip(r: Response) -> String {
+        text_of(&full(r))
+    }
+    fn asks(encoding: &'static str) -> HeaderMap {
+        HeaderMap::from_iter([(header::ACCEPT_ENCODING, HeaderValue::from_static(encoding))])
+    }
+    fn page(body: &str, headers: &[(&'static str, &str)]) -> Response {
+        let mut r = fyrqo::text(body.to_string(), 200);
+        r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
+        for (k, v) in headers {
+            r.headers_mut().append(*k, HeaderValue::from_str(v).unwrap());
+        }
+        r
     }
 
     #[tokio::test]
     async fn a_page_is_compressed_once_per_body_and_a_private_one_never_kept() {
         let c = Compressor::new(&CompressionOptions::default());
-        let mut req = HeaderMap::new();
-        req.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
-        let page = |body: &str, headers: &[(&str, &str)]| {
-            let mut r = fyrqo::text(body.to_string(), 200);
-            r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
-            for (k, v) in headers {
-                r.headers_mut()
-                    .append(http::HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
-            }
-            r
-        };
-        let size = |c: &Compressor| c.cache.lock().unwrap().1.len();
+        let req = asks("gzip");
+        let size = |c: &Compressor| open(&c.answers).kept.len();
         let a = format!("<p>a</p>{}", "x".repeat(2000));
         let disabled = Compressor::new(&CompressionOptions { cache_entries: Some(0), ..Default::default() });
-        let _ = disabled.compress(&Method::GET, "/page", &req, page(&a, &[]), "/_fyrqo/").await;
+        let _ = disabled.compress(&Method::GET, &req, page(&a, &[])).await;
         assert_eq!(size(&disabled), 0);
         let original = page(&a, &[("cache-control", "private, No-Transform")]);
-        let plain = c.compress(&Method::GET, "/page", &req, original, "/_fyrqo/").await;
+        let plain = c.compress(&Method::GET, &req, original).await;
         assert!(!plain.headers().contains_key(header::CONTENT_ENCODING));
         let b = format!("<p>b</p>{}", "x".repeat(2000));
         for _ in 0..3 {
-            assert_eq!(gunzip(c.compress(&Method::GET, "/", &req, page(&a, &[]), "/_fyrqo/").await), a);
+            assert_eq!(gunzip(c.compress(&Method::GET, &req, page(&a, &[])).await), a);
         }
         assert_eq!(size(&c), 1);
-        // Other bytes on the same path are their own entry, never the first page's.
-        assert_eq!(gunzip(c.compress(&Method::GET, "/", &req, page(&b, &[]), "/_fyrqo/").await), b);
+        // Other bytes are their own entry, never the first page's.
+        assert_eq!(gunzip(c.compress(&Method::GET, &req, page(&b, &[])).await), b);
         assert_eq!(size(&c), 2);
-        for private in [&[("set-cookie", "s=1")][..], &[("cache-control", "private")]] {
-            let secret = format!("<p>alice</p>{}", "x".repeat(2000));
-            assert_eq!(gunzip(c.compress(&Method::GET, "/me", &req, page(&secret, private), "/_fyrqo/").await), secret);
+        let secret = format!("<p>alice</p>{}", "x".repeat(2000));
+        for private in [("set-cookie", "s=1"), ("cache-control", "private"), ("cache-control", "no-store")] {
+            assert_eq!(gunzip(c.compress(&Method::GET, &req, page(&secret, &[private])).await), secret);
         }
+        let _ = c.compress(&Method::POST, &req, page(&secret, &[])).await;
         assert_eq!(size(&c), 2);
         // Behind a guard the page cache says `private` to other caches: the page is the same for all it lets in.
         let guarded = &[("cache-control", "private, no-cache"), ("x-fyrqo-cache", "HIT")];
         let members = format!("<p>members</p>{}", "x".repeat(2000));
-        assert_eq!(gunzip(c.compress(&Method::GET, "/club", &req, page(&members, guarded), "/_fyrqo/").await), members);
+        assert_eq!(gunzip(c.compress(&Method::GET, &req, page(&members, guarded)).await), members);
         assert_eq!(size(&c), 3);
     }
 
     #[tokio::test]
-    async fn the_cache_holds_only_shareable_get_200s_keyed_by_etag() {
+    async fn a_large_body_is_compressed_beside_the_requests_and_a_stream_is_never_collected() {
         let c = Compressor::new(&CompressionOptions::default());
-        let mut req = HeaderMap::new();
-        req.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
-        let resp = |body: String, status: u16, headers: &[(&str, &str)]| {
-            let mut r = fyrqo::text(body, status);
-            r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript"));
-            for (k, v) in headers {
-                r.headers_mut()
-                    .append(http::HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
-            }
-            r
-        };
-        let path = "/_fyrqo/app.js";
-        let not_found = format!("<h1>Not found</h1>{}", "x".repeat(2000));
-        let asset = format!("console.log(1){}", "/*pad*/".repeat(200));
-        // Neither a POST's 404, nor a GET's, nor a private or cookie-setting 200 is kept for the path.
-        c.compress(&Method::POST, path, &req, resp(not_found.clone(), 404, &[]), "/_fyrqo/").await;
-        c.compress(&Method::GET, path, &req, resp(not_found.clone(), 404, &[]), "/_fyrqo/").await;
-        for extra in [
-            &[("etag", "\"a\""), ("set-cookie", "session=alice")][..],
-            &[("etag", "\"a\""), ("cache-control", "private, max-age=60")],
-            &[("etag", "\"a\""), ("cache-control", "no-store")],
-            &[],
-        ] {
-            c.compress(&Method::GET, path, &req, resp(format!("alice {not_found}"), 200, extra), "/_fyrqo/").await;
+        let req = asks("gzip");
+        let (small, large) = ("x".repeat(2000), "x".repeat(40_000));
+        assert!(c.compress(&Method::GET, &req, page(&small, &[])).now_or_never().is_some());
+        // Not done on this thread: the future waits for another one.
+        let mut asked = Box::pin(c.compress(&Method::GET, &req, page(&large, &[])));
+        assert!((&mut asked).now_or_never().is_none());
+        assert_eq!(gunzip(asked.await), large);
+        // The answer starts before the source has given anything, also when it says how long it is.
+        let mut r = page("", &[("content-length", "40000")]);
+        let (send, chunks) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
+        *r.body_mut() = Body::stream(futures_util::stream::unfold(chunks, |mut chunks| async move {
+            chunks.recv().await.map(|c| (Ok(c), chunks))
+        }));
+        let r = c.compress(&Method::GET, &req, r).now_or_never().expect("an answer at once");
+        for part in large.as_bytes().chunks(7000) {
+            send.send(Bytes::copy_from_slice(part)).unwrap();
         }
-        let real =
-            c.compress(&Method::GET, path, &req, resp(asset.clone(), 200, &[("etag", "\"a\"")]), "/_fyrqo/").await;
-        assert_eq!(gunzip(real), asset);
-        // Cached now; a new build of the file (another ETag) is never answered with the old bytes.
-        let again = c
-            .compress(&Method::GET, path, &req, resp("ignored".repeat(300), 200, &[("etag", "\"a\"")]), "/_fyrqo/")
-            .await;
-        assert_eq!(gunzip(again), asset);
-        let next = c
-            .compress(&Method::GET, path, &req, resp(format!("{asset}2"), 200, &[("etag", "\"b\"")]), "/_fyrqo/")
-            .await;
-        assert_eq!(gunzip(next), format!("{asset}2"));
+        drop(send);
+        assert!(!r.headers().contains_key(header::CONTENT_LENGTH));
+        assert_eq!(text_of(&r.into_body().bytes(None).await.unwrap()), large);
+    }
+
+    /// A folder with one hashed script in it, and how the static server answers for it.
+    struct Site(std::path::PathBuf);
+    impl Site {
+        fn new(name: &str, script: &str) -> Site {
+            let dir = std::env::temp_dir().join(format!("fyrqo-compress-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(dir.join("_fyrqo")).unwrap();
+            let site = Site(dir);
+            site.write(script);
+            site
+        }
+        fn write(&self, script: &str) {
+            std::fs::write(self.0.join("_fyrqo/app-1.js"), script).unwrap();
+        }
+        async fn script(&self) -> Response {
+            let options =
+                serde_json::from_value(serde_json::json!({ "dir": self.0.to_string_lossy(), "types": {} })).unwrap();
+            let none = HeaderMap::new();
+            crate::files::serve_static(&Method::GET, "/_fyrqo/app-1.js", "", &none, &options, &|_| true).await.unwrap()
+        }
+    }
+    impl Drop for Site {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    async fn until(what: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if what() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("not in time");
+    }
+
+    #[tokio::test]
+    async fn requests_for_a_file_share_one_run_and_one_copy_for_each_version() {
+        let first = "console.log(1)//".repeat(600);
+        let site = Site::new("once", &first);
+        let c = Compressor::new(&CompressionOptions::default());
+        let req = asks("gzip");
+        let ask = || async { full(c.compress(&Method::GET, &req, site.script().await).await) };
+        let answers = futures_util::future::join_all((0..8).map(|_| ask())).await;
+        assert_eq!(text_of(&answers[0]), first);
+        // The very same bytes in memory, so nobody compressed them again.
+        assert!(answers.iter().all(|a| a.as_ptr() == answers[0].as_ptr()));
+        assert_eq!(ask().await.as_ptr(), answers[0].as_ptr());
+        // A new build of the file is never answered with the old copy.
+        let second = format!("{first}2");
+        site.write(&second);
+        assert_eq!(text_of(&ask().await), second);
+        assert_eq!(open(&c.files).kept.len(), 2);
+        assert_eq!(open(&c.files).making.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_copy_is_made_for_a_visitor_who_left_and_not_waited_for_too_long() {
+        let script = "console.log(1)//".repeat(600);
+        let site = Site::new("wait", &script);
+        let mut c = Compressor::new(&CompressionOptions::default());
+        c.gz = (1, 9);
+        c.wait = Duration::from_millis(20);
+        let busy = c.file_runs.clone().acquire_many_owned(u32::try_from(c.file_runs.available_permits()).unwrap());
+        let busy = busy.await.unwrap();
+        let req = asks("gzip");
+        // No run is free: this visitor gets the file at the dynamic level, and it is not kept as an answer either.
+        let own = full(c.compress(&Method::GET, &req, site.script().await).await);
+        assert_eq!(own, compress_all(script.as_bytes(), Encoding::Gzip, 1));
+        assert_eq!(open(&c.answers).kept.len(), 0);
+        // This one leaves at once. Both asked for the same copy.
+        drop(c.compress(&Method::GET, &req, site.script().await).now_or_never());
+        assert_eq!(open(&c.files).making.len(), 1);
+        drop(busy);
+        until(|| open(&c.files).kept.len() == 1).await;
+        c.wait = Duration::ZERO;
+        let copy = full(c.compress(&Method::GET, &req, site.script().await).await);
+        assert_eq!(copy, compress_all(script.as_bytes(), Encoding::Gzip, 9));
+        assert!(compress_while(script.as_bytes(), Encoding::Gzip, 9, || false).is_none());
+    }
+
+    #[test]
+    fn copies_stay_within_their_number_and_their_memory() {
+        let files = store(3);
+        let mut c = open(&files);
+        assert_eq!(c.max_bytes as u64, d::COMPRESS_CACHE_ENTRIES * d::COMPRESS_CACHE_ENTRY_BYTES);
+        c.max_bytes = 10;
+        let names = |c: &Copies| c.order.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
+        for (name, size) in [("a", 2), ("b", 2), ("c", 2)] {
+            c.keep(name.into(), &Bytes::from(vec![0; size]));
+        }
+        assert_eq!((names(&c).as_str(), c.bytes), ("a b c", 6));
+        c.keep("c".into(), &Bytes::from(vec![0; 2]));
+        assert_eq!((names(&c).as_str(), c.bytes), ("a b c", 6));
+        // One more than three: the oldest goes.
+        c.keep("d".into(), &Bytes::from(vec![0; 2]));
+        assert_eq!((names(&c).as_str(), c.bytes), ("b c d", 6));
+        // Too much memory together: as many as it takes.
+        c.keep("e".into(), &Bytes::from(vec![0; 7]));
+        assert_eq!((names(&c).as_str(), c.bytes), ("d e", 9));
+        // Larger than all of it: not kept, and nothing goes for it.
+        c.keep("f".into(), &Bytes::from(vec![0; 11]));
+        assert_eq!((names(&c).as_str(), c.bytes, c.kept.len()), ("d e", 9, 2));
+        assert_eq!(open(&store(5000)).max_bytes as u64, 5000 * d::COMPRESS_CACHE_ENTRY_BYTES);
     }
 
     #[test]
@@ -453,9 +654,13 @@ mod tests {
         let mut s = String::new();
         std::io::Read::read_to_string(&mut d, &mut s).unwrap();
         assert_eq!(s, text);
-        let br = compress_all(text.as_bytes(), Encoding::Br, 5);
-        let mut out = Vec::new();
-        brotli::BrotliDecompress(&mut &br[..], &mut out).unwrap();
-        assert_eq!(out, text.as_bytes());
+        // Around the sizes where the window grows.
+        for size in [1, 2400, 65_535, 65_536, 131_072] {
+            let text = text.repeat(size / text.len() + 1);
+            let br = compress_all(&text.as_bytes()[..size], Encoding::Br, 5);
+            let mut out = Vec::new();
+            brotli::BrotliDecompress(&mut &br[..], &mut out).unwrap();
+            assert_eq!(out, &text.as_bytes()[..size]);
+        }
     }
 }

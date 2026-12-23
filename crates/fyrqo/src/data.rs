@@ -6,9 +6,12 @@
 //! named store with `.named_db("analytics", …)`. [`conformance`] checks it behaves as the built-in ones do.
 
 pub mod conformance;
+mod pace;
+pub(crate) use pace::{paced, too_soon};
 
 use crate::js::Value;
 use crate::{BoxFuture, MaybeSend, MaybeSync, Result};
+use futures_util::future::{Either, select};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -21,24 +24,37 @@ pub trait KvStore: MaybeSend + MaybeSync {
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn increment<'a>(&'a self, key: &'a str, ttl: u64) -> BoxFuture<'a, Result<u64>> {
         Box::pin(async move {
-            let _guard = write_lock(key).await;
-            let n = self.get(key).await?.to_number();
-            let count = if n.is_finite() && n > 0.0 { (n as u64).saturating_add(1) } else { 1 };
+            let _turn = write_lock(key).await;
+            let count = counted(&self.get(key).await?).saturating_add(1);
             self.set(key, &Value::Number(count as f64), Some(ttl as f64)).await?;
             Ok(count)
         })
     }
+    /// Whether `increment` can count each request of a rate limit. Without it (Workers KV), the server goes by what it
+    /// counted itself, and the store brings what the others counted.
+    #[doc(hidden)]
+    fn counts(&self) -> bool {
+        true
+    }
 }
 
-/// A turn to write: the next one's when it drops.
+/// The count a store holds: 0 for anything else.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn counted(value: &Value) -> u64 {
+    let n = value.to_number();
+    if n.is_finite() && n > 0.0 { n as u64 } else { 0 }
+}
+
+/// A turn to write: the next one's when it drops, or once it has taken too long.
 #[allow(dead_code)] // Held, never read.
-pub(crate) enum WriteTurn {
-    Lock(futures_util::lock::MutexGuard<'static, ()>),
-    Lease(Lease),
+pub(crate) struct WriteTurn {
+    lease: Option<Lease>,
+    /// Wakes the next one, where requests can wait for each other.
+    lock: Option<futures_util::lock::MutexGuard<'static, ()>>,
 }
 
-/// The turn where a request can end without a word: whoever comes next goes on after `until` (ms).
-pub(crate) struct Lease {
+/// What a turn is held by: whoever comes next goes on after `until` (ms), also when nobody ends it.
+struct Lease {
     slot: usize,
     until: f64,
 }
@@ -46,17 +62,28 @@ pub(crate) struct Lease {
 /// Until when each lease is held; 0 when it is free.
 static LEASES: std::sync::Mutex<[f64; 256]> = std::sync::Mutex::new([0.0; 256]);
 
+#[allow(clippy::cast_precision_loss)]
+const TURN: f64 = crate::defaults::WRITE_TURN_TIMEOUT as f64;
+
+/// How long a lease until `until` still counts (ms): never more than its time, also when the clock was set back.
+fn rest(until: f64, now: f64) -> f64 {
+    if until > now + TURN { 0.0 } else { (until - now).max(0.0) }
+}
+
 impl Lease {
-    #[allow(clippy::cast_precision_loss)]
+    /// The lease, or how long it is held yet (ms).
+    fn ask(platform: &dyn crate::Platform, slot: usize) -> std::result::Result<Lease, f64> {
+        let (now, mut held) = (platform.now_ms(), LEASES.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        let rest = rest(held[slot], now);
+        if rest > 0.0 {
+            return Err(rest);
+        }
+        held[slot] = now + TURN;
+        Ok(Lease { slot, until: held[slot] })
+    }
+
     async fn take(platform: &dyn crate::Platform, slot: usize) -> Lease {
-        crate::platform::look_for(platform, crate::platform::TURN_PAUSE, || {
-            let (now, mut held) = (platform.now_ms(), LEASES.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-            (held[slot] <= now).then(|| {
-                held[slot] = now + crate::defaults::WRITE_TURN_TIMEOUT as f64;
-                Lease { slot, until: held[slot] }
-            })
-        })
-        .await
+        crate::platform::look_for(platform, crate::platform::TURN_PAUSE, || Lease::ask(platform, slot).ok()).await
     }
 }
 
@@ -70,18 +97,35 @@ impl Drop for Lease {
     }
 }
 
-/// Bound lock memory independently of the number of visitors. No lock on ordinary KV reads.
+/// Bound lock memory independently of the number of visitors. No lock on ordinary KV reads. Nobody waits longer than
+/// `WRITE_TURN_TIMEOUT` for one who has the turn.
 pub(crate) async fn write_lock(key: &str) -> WriteTurn {
+    use futures_util::lock::Mutex;
     use std::hash::{BuildHasher, RandomState};
     use std::sync::OnceLock;
     static KEYS: OnceLock<RandomState> = OnceLock::new();
-    static LOCKS: OnceLock<[futures_util::lock::Mutex<()>; 256]> = OnceLock::new();
+    static LOCKS: OnceLock<[Mutex<()>; 256]> = OnceLock::new();
     let slot = usize::from(KEYS.get_or_init(RandomState::new).hash_one(key).to_le_bytes()[0]);
-    if let Some(platform) = crate::platform::current().filter(|p| p.io_per_request()) {
-        return WriteTurn::Lease(Lease::take(&*platform, slot).await);
+    let lock = || &LOCKS.get_or_init(|| std::array::from_fn(|_| Mutex::new(())))[slot];
+    let Some(platform) = crate::platform::current() else {
+        return WriteTurn { lease: None, lock: Some(lock().lock().await) };
+    };
+    if platform.io_per_request() {
+        return WriteTurn { lease: Some(Lease::take(&*platform, slot).await), lock: None };
     }
-    let locks = LOCKS.get_or_init(|| std::array::from_fn(|_| futures_util::lock::Mutex::new(())));
-    WriteTurn::Lock(locks[slot].lock().await)
+    let lock = match Lease::ask(&*platform, slot) {
+        Ok(lease) => return WriteTurn { lease: Some(lease), lock: lock().try_lock() },
+        Err(rest) => {
+            // Who has the turn wakes the next one. When it takes too long, those who wait go on one after another.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let late = platform.sleep(rest.ceil() as u64);
+            match select(lock().lock(), late).await {
+                Either::Left((lock, _)) => Some(lock),
+                Either::Right(_) => None,
+            }
+        }
+    };
+    WriteTurn { lease: Some(Lease::take(&*platform, slot).await), lock }
 }
 
 /// One statement of a [`Database::batch`]: SQL with `?` placeholders, and its values.
@@ -195,6 +239,27 @@ impl MemoryKv {
     pub fn new() -> MemoryKv {
         MemoryKv::default()
     }
+
+    /// Counts one more under `key` in one step: after `found` when others counted further.
+    #[allow(clippy::cast_precision_loss)]
+    pub(crate) fn count(&self, key: &str, found: u64, ttl: u64) -> u64 {
+        let mut map = self.map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let own = map.get(key).filter(|(_, expiry)| !expired(*expiry)).and_then(|(text, _)| decode(text).ok());
+        let count = own.map_or(0, |own| counted(&own)).max(found).saturating_add(1);
+        self.keep(&mut map, key, count.to_string(), Some(ttl as f64));
+        count
+    }
+
+    fn keep(&self, map: &mut HashMap<String, (String, Option<f64>)>, key: &str, text: String, ttl: Option<f64>) {
+        // Amortize the sweep across insertions without a timer or an unbounded expiry queue.
+        use std::sync::atomic::Ordering;
+        if map.len() >= self.sweep_at.load(Ordering::Relaxed) {
+            let now = now_ms();
+            map.retain(|_, (_, expiry)| expiry.is_none_or(|t| t > now));
+            self.sweep_at.store(map.len().saturating_mul(2).max(1), Ordering::Relaxed);
+        }
+        map.insert(key.to_string(), (text, expires_at(ttl)));
+    }
 }
 
 impl KvStore for MemoryKv {
@@ -212,17 +277,14 @@ impl KvStore for MemoryKv {
     fn set<'a>(&'a self, key: &'a str, value: &'a Value, ttl: Option<f64>) -> BoxFuture<'a, Result<()>> {
         let r = encode(value).map(|text| {
             if let Ok(mut m) = self.map.lock() {
-                // Amortize the sweep across insertions without a timer or an unbounded expiry queue.
-                use std::sync::atomic::Ordering;
-                if m.len() >= self.sweep_at.load(Ordering::Relaxed) {
-                    let now = now_ms();
-                    m.retain(|_, (_, expiry)| expiry.is_none_or(|t| t > now));
-                    self.sweep_at.store(m.len().saturating_mul(2).max(1), Ordering::Relaxed);
-                }
-                m.insert(key.to_string(), (text, expires_at(ttl)));
+                self.keep(&mut m, key, text, ttl);
             }
         });
         Box::pin(async move { r })
+    }
+    fn increment<'a>(&'a self, key: &'a str, ttl: u64) -> BoxFuture<'a, Result<u64>> {
+        let count = self.count(key, 0, ttl);
+        Box::pin(async move { Ok(count) })
     }
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>> {
         if let Ok(mut m) = self.map.lock() {

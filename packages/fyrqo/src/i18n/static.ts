@@ -3,15 +3,20 @@
  * `prefix` root page and `sitemap.xml` with every locale's alternates.
  */
 
+import { builtAddress, fileFor, pathMatches } from '#config/paths'
 import { escapeHtml } from '#config/text'
 import type { I18nOptions } from '#spec'
 import {
+  besideSource,
   type LocaleManifest,
   linkOptions,
   localePage,
+  pageAt,
   publishedLocales,
+  type ResolveOptions,
   routeSpelling,
   splitPrefix,
+  staticPages,
 } from './resolve.ts'
 
 export { type StaticPage, staticPages } from './resolve.ts'
@@ -110,6 +115,82 @@ export function sitemap(
     for (const l of visible) out += `<url><loc>${xml(l.href)}</loc>${links}</url>\n`
   }
   return any ? `${out}</urlset>\n` : undefined
+}
+
+/**
+ * The addresses a host serves the files of the page at `path` at, in every language. A file beside the source's
+ * (`about.es.html`) has two: some hosts take the `.html` off.
+ */
+export function pageAddresses(o: ResolveOptions, path: string): string[] {
+  return staticPages(o, path).flatMap(({ url, file }) => {
+    if (!besideSource(o)) return new URL(url, 'http://localhost').pathname
+    const address = builtAddress(`/${file}`)
+    return file === fileFor(path) ? path : [address, address.replace(/\.html$/, '')]
+  })
+}
+
+const segments = (path: string): string[] => path.split('/').filter(Boolean)
+
+/** `rule`, which names the page at `path`, as it names the page's `address`: `/docs/*` → `/es/documentacion/*`. */
+function ruleAt(rule: string, path: string, address: string): string {
+  const from = segments(path)
+  const to = segments(address)
+  const ahead = to.length - from.length
+  const named = segments(rule).map((s, i) =>
+    s.includes('*') || from[i] === to[i + ahead] ? s : (to[i + ahead] ?? s),
+  )
+  const pattern = `/${[...to.slice(0, ahead), ...named].join('/')}`
+  return pathMatches(pattern, address) ? pattern : address
+}
+
+/**
+ * The rules (of headers, of caching) for a host that serves the files itself. A rule names a page by its route path,
+ * so it is followed by the same rule for the page's addresses in the other languages (`/docs` → `/es/documentacion`),
+ * and never for the address of a page it does not name. `pages`: the prerendered pages, by route path or address.
+ */
+export function localizedRules<T extends { path: string }>(
+  rules: readonly T[],
+  o: ResolveOptions | undefined,
+  pages: readonly string[],
+): (T & { exact?: boolean })[] {
+  if (!o) return [...rules]
+  const files = [...new Set(pages.map((page) => pageAt(o, page).path))].flatMap((path) =>
+    pageAddresses(o, path).map((address) => ({ path, address })),
+  )
+  return rules.flatMap((rule) => {
+    const others = files.filter((f) => !pathMatches(rule.path, f.path)).map((f) => f.address)
+    const all: (T & { exact?: boolean })[] = [rule]
+    // Patterns that would take another page with them: tried once.
+    const tooWide = new Set<string>()
+    for (const { path, address } of files) {
+      if (!pathMatches(rule.path, path)) continue
+      if (all.some((r) => pathMatches(r.path, address, r.exact))) continue
+      const pattern = ruleAt(rule.path, path, address)
+      if (!tooWide.has(pattern) && others.some((other) => pathMatches(pattern, other)))
+        tooWide.add(pattern)
+      if (!tooWide.has(pattern)) all.push({ ...rule, path: pattern })
+      else if (!others.includes(address)) all.push({ ...rule, path: address, exact: true })
+    }
+    return all
+  })
+}
+
+/**
+ * Route patterns with those of the other languages, as the server answers them: each locale's prefix, with and without
+ * its translated segments.
+ */
+export function localizedPatterns(
+  o: I18nOptions | undefined,
+  patterns: readonly string[],
+): string[] {
+  if (!o || besideSource(o)) return [...patterns]
+  const local = o.locales.flatMap(({ code }) => {
+    const prefix = o.routing === 'domain' ? '' : `/${code}`
+    return patterns
+      .flatMap((pattern) => [pattern, o.pathTranslations?.[code]?.[pattern] ?? pattern])
+      .map((path) => (prefix && path === '/' ? prefix : prefix + path))
+  })
+  return [...new Set([...patterns, ...local])]
 }
 
 /** Match the same file before and after the adapter normalizes the trailing slash. */

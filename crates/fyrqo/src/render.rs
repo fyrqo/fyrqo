@@ -1,8 +1,8 @@
 //! Server rendering: what compiled TSX calls. Mirrors `@fyrqo/server/runtime` — escaping,
 //! islands, `<Suspense>` streaming — so the HTML is identical to the TypeScript runtime's.
 
-use crate::html::{esc, esc_into, escape};
-use crate::js::Value;
+use crate::html::{esc, esc_into, escape, text_into};
+use crate::js::{Children, Value};
 use crate::options::ClientManifest;
 use crate::{BoxFuture, Error, Result};
 use futures_util::task::noop_waker;
@@ -244,26 +244,23 @@ impl Render {
             body
         } else if has("innerHTML") {
             crate::html::raw(&attrs.get("innerHTML"))
-        } else if has("textContent") {
-            esc(&attrs.get("textContent"))
-        } else if has("innerText") {
-            esc(&attrs.get("innerText"))
-        } else if has("children") {
-            let child = attrs.get("children");
-            if matches!(name, "textarea" | "title") {
-                esc(&child)
+        } else if let Some(key) = ["textContent", "innerText", "children"].into_iter().find(|key| has(key)) {
+            let child = attrs.get(key);
+            let mut s = String::new();
+            if key != "children" || matches!(name, "textarea" | "title") {
+                text_into(&mut s, &child);
             } else {
-                let mut s = String::new();
                 self.hole(&mut s, &child);
-                s
             }
+            s
         } else {
             String::new()
         };
         if name == "option"
             && self.selection.as_ref().is_some_and(|selection| {
                 let key = if value.is_nullish() {
-                    text.replace("<!--[-->", "").replace("<!--]-->", "").trim().to_string()
+                    let marks = ["<!--[-->", "<!--]-->", "<!--{-->", "<!--}-->"];
+                    marks.iter().fold(text.clone(), |label, mark| label.replace(mark, "")).trim().to_string()
                 } else {
                     value.to_js_string()
                 };
@@ -295,6 +292,25 @@ impl Render {
             Value::Promise(p) => p.0.await.map_err(Error::Other),
             v => Ok(v),
         }
+    }
+
+    /// The props that the code of island `id` gets: its children know their place, so that they render between marks
+    /// (`readChildren` in the TS runtime). Children that show nothing stay as they are, so the island can ask whether
+    /// it has any.
+    pub fn island_props(&self, id: &str, props: &Value) -> Value {
+        let children = props.get("children");
+        if self.island_depth > 0 || !self.manifest.islands.contains_key(id) || shows_nothing(&children) {
+            return props.clone();
+        }
+        let mark = |value, first, last| Value::Children(Arc::new(Children { value, first, last }));
+        let marked = match &children {
+            Value::Array(items) => {
+                let end = items.len() - 1;
+                Value::array(items.iter().enumerate().map(|(i, v)| mark(v.clone(), i == 0, i == end)).collect())
+            }
+            _ => mark(children, true, true),
+        };
+        crate::js::merge(vec![props.clone(), Value::object([("children", marked)])])
     }
 
     /// Renders a component the compiler marked as an island: its HTML inside `<fyrqo-island>`
@@ -349,13 +365,22 @@ impl Render {
                 catalog: catalog.clone(),
             });
         }
+        // The browser finds the children by their marks. A list: do not expect any.
+        let shown = !only && !shows_nothing(&props.get("children"));
+        let tag = if shown { children_tag(&html) } else { None };
+        let children = match (&tag, shown) {
+            (Some(_), _) => Value::str("{}"),
+            (None, true) => Value::array(vec![Value::from(crate::download::etag(&html))]),
+            (None, false) => Value::Undefined,
+        };
         let data =
-            escape(&serialize_props(&props, &html, only, name, self.dev.then_some(self.props_warn))?).into_owned();
+            escape(&serialize_props(&props, children, only, name, self.dev.then_some(self.props_warn))?).into_owned();
         let l = catalog.map(|c| format!(" data-l=\"{}\"", escape(&c))).unwrap_or_default();
         let s = format!(
-            "{l}{}{}",
+            "{l}{}{}{}",
             if strategy == "visible" { String::new() } else { format!(" data-s=\"{strategy}\"") },
-            if only { " data-u" } else { "" }
+            if only { " data-u" } else { "" },
+            tag.map(|k| format!(" data-k=\"{k}\"")).unwrap_or_default()
         );
         Ok(Value::html(format!(
             "<fyrqo-island data-c=\"{}\" data-e=\"{}\" data-p=\"{data}\"{s}>{html}</fyrqo-island>",
@@ -365,8 +390,32 @@ impl Render {
     }
 }
 
-/// `warn`: in dev, the size of props that gets a warning.
-fn serialize_props(props: &Value, html: &str, only: bool, name: &str, warn: Option<usize>) -> Result<String> {
+/// Whether the children of an island show nothing (`nothing` in the TS runtime).
+fn shows_nothing(v: &Value) -> bool {
+    !v.truthy() || matches!(v, Value::Bool(_)) || matches!(v, Value::Array(items) if items.is_empty())
+}
+
+/// A tag of the children in the HTML of an island (`data-k`): a navigation keeps the island and puts in only what is new
+/// among them. Empty while some of the HTML is still to come: then they are compared each time. `None` if the HTML has
+/// no marks of them, or their text elsewhere too, in a label for example: the browser cannot write that, so the island
+/// starts again when they change. As `childrenTag` in the TS runtime.
+fn children_tag(html: &str) -> Option<String> {
+    let mark = "<!--{-->";
+    let start = html.find(mark)?;
+    let end = html.rfind("<!--}-->")?;
+    let children = html.get(start + mark.len()..end)?;
+    // (Around them only: a long text takes a while to find in itself.)
+    if !children.is_empty() && (html[..start].contains(children) || html[end..].contains(children)) {
+        return None;
+    }
+    if html.contains("<fyrqo-suspense ") {
+        return Some(String::new());
+    }
+    Some(crate::download::etag(children).trim_start_matches("W/\"").trim_end_matches('"').to_string())
+}
+
+/// `children`: what the browser gets in place of HTML. `warn`: in dev, the size of props that gets a warning.
+fn serialize_props(props: &Value, children: Value, only: bool, name: &str, warn: Option<usize>) -> Result<String> {
     let dev = warn.is_some();
     let mut out = Vec::new();
     for (key, v) in props.entries() {
@@ -375,7 +424,7 @@ fn serialize_props(props: &Value, html: &str, only: bool, name: &str, warn: Opti
         }
         if key == "children" {
             if !only {
-                out.push((key, Value::from(crate::download::etag(html))));
+                out.push((key, if shows_nothing(&v) { v } else { children.clone() }));
             }
             continue;
         }
@@ -439,6 +488,98 @@ mod tests {
             r.element("script", &text, Some(r#"{"name":"A & B </script>"}"#.to_string()), false),
             r#"<script type="application/ld+json">{"name":"A & B \u003c/script>"}</script>"#
         );
+    }
+
+    /// What the browser finds the children of an island by, as in `packages/fyrqo/test/dom/hydrate-slots.test.ts`.
+    #[test]
+    fn the_children_of_an_island_are_marked_where_the_island_renders_them() {
+        let manifest = serde_json::json!({ "islands": { "/box.tsx": "/_fyrqo/box.js" }, "loader": "" });
+        let r = Render::new(std::sync::Arc::new(serde_json::from_value(manifest).unwrap()), false, false);
+        let show = |children: Value| {
+            let props = Value::object([("children", children)]);
+            let own = r.island_props("/box.tsx", &props);
+            let html = futures_executor::block_on(r.island(
+                "/box.tsx",
+                "Box",
+                props,
+                move |r| async move {
+                    let kids = own.get("children");
+                    let mut out = String::from("<b>");
+                    r.hole(&mut out, &kids);
+                    out.push_str(&crate::html::attr("title", &kids));
+                    crate::html::text_into(&mut out, &kids);
+                    Ok(Value::html(out))
+                },
+                None,
+            ))
+            .unwrap()
+            .to_js_string();
+            let data = html.split("data-p=\"").nth(1).unwrap().split("\">").next().unwrap().to_string();
+            (data, html.split_once("<b>").unwrap().1.replace("</fyrqo-island>", ""))
+        };
+        let p = || Value::html("<p>x</p>");
+        assert_eq!(show(p()).1, "<!--[--><!--{--><p>x</p><!--}--><!--]--><p>x</p>");
+        assert_eq!(
+            show(Value::array(vec![p(), Value::str("a > b"), Value::from(2)])).1,
+            "<!--[--><!--{--><p>x</p>a &gt; b2<!--}--><!--]--><p>x</p>a &gt; b2"
+        );
+        // Their text is in the HTML a second time: a tag of all of it, in a list.
+        assert!(show(p()).0.starts_with("{&quot;children&quot;:[&quot;W/"), "{}", show(p()).0);
+        let html = futures_executor::block_on(r.island(
+            "/box.tsx",
+            "Box",
+            Value::object([("children", p())]),
+            |_| async { Ok(Value::html("<b>closed</b>")) },
+            None,
+        ));
+        assert_eq!(
+            html.unwrap().to_js_string(),
+            "<fyrqo-island data-c=\"/_fyrqo/box.js\" data-e=\"Box\" data-p=\"{&quot;children&quot;:[&quot;W/\\&quot;d-113g45i\\&quot;&quot;]}\"><b>closed</b></fyrqo-island>"
+        );
+        // Shown once, between the marks: these have a tag of their own.
+        let once = |children: Value| {
+            let props = Value::object([("children", children)]);
+            let own = r.island_props("/box.tsx", &props);
+            let slot = move |r: Render| async move {
+                let mut out = String::from("<b>");
+                r.hole(&mut out, &own.get("children"));
+                Ok(Value::html(out + "</b>"))
+            };
+            let html = futures_executor::block_on(r.island("/box.tsx", "Box", props, slot, None));
+            html.unwrap().to_js_string()
+        };
+        let box_of = |tag: &str, children: &str| {
+            format!(
+                "<fyrqo-island data-c=\"/_fyrqo/box.js\" data-e=\"Box\" data-p=\"{{&quot;children&quot;:&quot;{{}}&quot;}}\" data-k=\"{tag}\"><b><!--[--><!--{{-->{children}<!--}}--><!--]--></b></fyrqo-island>"
+            )
+        };
+        assert_eq!(once(p()), box_of("8-keeiu0", "<p>x</p>"));
+        // A component among them that shows nothing here, and something on the next page.
+        assert_eq!(once(Value::html("")), box_of("0-ztntfp", ""));
+        // Some of it is still to come: no tag tells whether they are the same.
+        let late = "<fyrqo-suspense id=\"fq1\">…</fyrqo-suspense>";
+        assert_eq!(once(Value::html(late)), box_of("", late));
+        // A text is an attribute too, as it was.
+        assert_eq!(show(Value::str("a > b")).1, "<!--[--><!--{-->a &gt; b<!--}--><!--]--> title=\"a &gt; b\"a &gt; b");
+        // Nothing to show: no marks, and the island gets the value itself.
+        for (children, data) in [
+            (Value::Bool(false), "{&quot;children&quot;:false}"),
+            (Value::Null, "{&quot;children&quot;:null}"),
+            (Value::array(vec![]), "{&quot;children&quot;:[]}"),
+        ] {
+            let (props, html) = show(children);
+            assert_eq!(props, data);
+            assert!(html.starts_with("<!--[--><!--]-->"), "{html}");
+        }
+        // An island without browser code is a plain component.
+        assert_eq!(
+            r.island_props("/other.tsx", &Value::object([("children", p())])).get("children").to_js_string(),
+            "<p>x</p>"
+        );
+        assert!(matches!(
+            r.island_props("/other.tsx", &Value::object([("children", p())])).get("children"),
+            Value::Html(_)
+        ));
     }
 
     // The same cases and words as `packages/fyrqo/test/server/island-props.test.ts`.

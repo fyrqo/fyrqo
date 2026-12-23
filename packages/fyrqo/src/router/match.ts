@@ -1,5 +1,7 @@
 import type { Params, RouteDef } from './types.ts'
 
+export { fileFor } from '#config/paths'
+
 // Static folder names are URL path components. Keep existing URL escapes and path punctuation.
 const staticPath = (s: string): string => s.replace(/[^!-~]|[?#]/gu, encodeURIComponent)
 
@@ -188,11 +190,4 @@ export function folderParams(pattern: string): FolderParams {
     of: (params) =>
       Object.fromEntries(Object.entries(params).filter(([key]) => keys.includes(key))),
   }
-}
-
-/** The file a prerendered URL is written to: `/` → `index.html`, `/about` → `about.html`, `/feed.xml` → `feed.xml`. */
-export function fileFor(path: string, isPage = true): string {
-  if (path === '/') return 'index.html'
-  const clean = path.replace(/^\//, '')
-  return isPage ? `${clean}.html` : clean
 }

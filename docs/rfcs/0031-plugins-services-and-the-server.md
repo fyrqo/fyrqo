@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-15
 - Author(s): axxra
-- Status: accepted
+- Status: implemented (2026-12-18)
 - Tracking issue:
 
 ## Implementation scope
@@ -116,7 +116,7 @@ export const tenant = definePlugin({
   resolved with the built-in keys (`RouteRules.plugins`, with its source in `from`), so neither works precedence out
   on its own, and `fyrqo routes` shows it. A key in the config's path rules must name a listed plugin; a plugin may
   not take a built-in key's name. The page `action` level applies to the built-in keys too.
-- **Where plugins enter:** just before the guards. What refuses a request on its URL and headers alone answers first:
+- **Where plugins enter:** just before the app's hooks and the guards. What refuses a request on its URL and headers alone answers first:
   the trailing-slash 308, `handle`, the search 400, the locale redirect, the rate limit's 429, the missing
   credential's 401 (`api.securityCheck`), the cross-site form's 403 and the body limit's 413. A refused request runs
   no plugin code; the app's `after` hooks still see it. The plugins' `after` runs outermost on any answer of a request
@@ -126,7 +126,9 @@ export const tenant = definePlugin({
   plugin's `derive` result and `Rules` with its rule keys. A plugin that isn't installed adds nothing to the types.
 - **Both runtimes:** each built-in plugin has a Rust half in the `fyrqo` crate behind a Cargo feature, enabled only
   when the plugin is listed. A published plugin can ship a crate (`#[fyrqo::plugin]`). One without a crate runs on
-  the TypeScript runtime only, and a Rust build warns, naming it. Parity tests cover every built-in.
+  the TypeScript runtime only, and a Rust build warns, naming it. A Rust build compares the hooks of the two halves: it
+  stops when only the TypeScript half can refuse a request, and warns about any other hook the Rust half does not have.
+  Parity tests cover every built-in.
 - **Built-ins (`fyrqo/plugins`):**
   - `cors`, `rateLimit`, `cache` (the server response cache and CDN purge), `compression`, `etag`;
   - `securityHeaders` (everything `security` holds today, including `preset: 'strict'`);

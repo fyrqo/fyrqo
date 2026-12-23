@@ -138,11 +138,11 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     const [message, stack] = describe((e as CustomEvent).detail)
     show(`Island <${island.e}> failed to load`, message, `${island.c ?? ''}\n\n${stack}`)
   })
-  // An island whose server HTML did not match was rendered from scratch: worth knowing, not an error.
+  // What did not match in the server HTML of an island was drawn again: worth knowing, not an error.
   addEventListener('fyrqo:mismatch', (e) => {
     const island = (e.target as HTMLElement).dataset
     console.warn(
-      `[fyrqo] island <${island.e}> did not match its server HTML, so it was rendered again (its entrance animations replay, focus and scroll inside reset). Make the server and browser render the same structure.`,
+      `[fyrqo] island <${island.e}> did not match its server HTML, so what differs was drawn again (there entrance animations replay, and focus and typed text are lost). Make the server and browser render the same structure.`,
       (e as CustomEvent).detail,
     )
   })

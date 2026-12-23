@@ -3,7 +3,11 @@
 use fyrqo::{Body, Platform, Request, Response};
 use fyrqo_server::{FetchFn, ServeOptions};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+
+/// What `/order` has written: twice for each order, with time in between.
+static ORDERS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 
 /// A Fyrqo app with one channel, `echo`, for the WebSocket check.
 fn channels() -> &'static fyrqo::App {
@@ -44,6 +48,16 @@ async fn app(request: Request, platform: Arc<dyn Platform>) -> Response {
         "/slow" => {
             tokio::time::sleep(Duration::from_millis(400)).await;
             fyrqo::text("done", 200)
+        }
+        "/order" => {
+            ORDERS[0].fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            ORDERS[1].fetch_add(1, Ordering::SeqCst);
+            fyrqo::text("ordered", 200)
+        }
+        "/orders" => {
+            let [first, second] = [0, 1].map(|n| ORDERS[n].load(Ordering::SeqCst));
+            fyrqo::json(&serde_json::json!({ "first": first, "second": second }))
         }
         "/cookies" => {
             let mut r = fyrqo::text("c", 200);
@@ -87,6 +101,9 @@ fn main() -> std::io::Result<()> {
             "limits": { "bodyBytes": 1000 },
             "shutdown": { "timeout": 3000 },
             "metrics": true,
+            "logs": true,
+            // The collector is the suite's (`OTEL_EXPORTER_OTLP_ENDPOINT`), and it is busy.
+            "telemetry": { "batch": 10 },
             "profile": true,
             "env": { "FYRQO_PROFILE_TOKEN": "conformance-profile" }
         })

@@ -11,7 +11,7 @@ Fyrqo has two navigation modes. Pick one per app in `fyrqo.config.ts`.
 
 | What changes | `document` (default) | `client` |
 | --- | --- | --- |
-| JavaScript | 0 KB | about 7 KB, loaded once |
+| JavaScript | 0 KB | about 8 KB, loaded once |
 | A link click | Loads the next document (prerendered on hover) | Fetches the next page and updates only what changed |
 | Islands and global stores | Start fresh on each page (stores reload from storage) | **Stay live** across pages |
 | Loading state you can style | No | `navigation.state`, `data-nav`, `+loading` pages |
@@ -35,6 +35,10 @@ export default defineConfig({
 
 Skip prerendering for a link (a logout link, say) with `data-no-prerender`.
 
+**After a change nothing older is shown.** When a `POST`, `PUT`, `PATCH` or `DELETE` worked (a status below 400), your server's answer has the header `Clear-Site-Data: "prefetchCache", "prerenderCache"`. The browser lets go of the pages it made ahead, and the next click loads the page as it is now. Cookies, storage and the HTTP cache stay, and a `Clear-Site-Data` of your own is kept. An app without Speculation Rules (`prerender: false`, or no pages) does not send it.
+
+The browser hears of a change only from such an answer. For one it cannot see (an API on another domain, a cookie that a script writes), put `data-no-prerender` on the links to the pages that show it.
+
 ## Client mode
 
 ```ts
@@ -49,14 +53,14 @@ export default defineConfig({
 })
 ```
 
-`navigation: 'client'` is the short form. A small router (about 7 KB, compressed) then handles same-origin links and forms:
+`navigation: 'client'` is the short form. A small router (about 8 KB, compressed) then handles same-origin links and forms:
 
 1. **Prefetch** the page on hover, focus or touch, or when links scroll into view.
 2. **Fetch** it, with `x-fyrqo-nav: 1` so your server can tell.
-3. **Morph** it into the current page. Only nodes that differ are touched, so the header, sidebars and their scroll positions, open `<details>`, and **live islands with unchanged props** all stay exactly as they are. Global stores keep their state.
+3. **Morph** it into the current page. Only nodes that differ are touched, so the header, sidebars and their scroll positions, open `<details>`, and **live islands with unchanged props** all stay exactly as they are. What the server rendered [inside such an island](/docs/islands#static-children) becomes that of the new page. Global stores keep their state.
 4. Update `<head>` (title, meta, styles), push a **real history entry**, restore or reset scroll, move focus to the new `<h1>`, and announce the page title to screen readers.
 
-If anything unexpected happens (a non-HTML response, a network failure, a new deploy with different client code), the router falls back to a normal page load. It never leaves the user stuck.
+If anything unexpected happens (a non-HTML response, a network failure, a new deploy with different client code, a page that cannot be put in whole), the router falls back to a normal page load, once. After a form that is the page the form led to, so nothing is sent twice. It never leaves the user stuck. That holds for Back to a place in a page (`/docs#install`) too.
 
 **Security policies stay the browser's.** A page's `Content-Security-Policy`, `Permissions-Policy` and other document policies apply when a document loads, not when the router morphs one in. So a page that a path rule in `headers` gives its own policies (say `/admin/*` with a stricter CSP) is always reached by a normal page load, in both directions; pages under the same rules navigate in place.
 
@@ -70,13 +74,20 @@ The router knows the rules in `headers` and `security`, because the build reads 
 <nav data-reload>…</nav>
 ```
 
+**Scripts obey the policy of the page they come with.** Under [the strict preset](/docs/security#the-strict-preset) every kind of page opens in place: with islands, with streamed content, with JSON-LD, with a script of your own. A script runs only when that page's policy allows it. A policy with `'strict-dynamic'` lets every script run that another script puts in, so a page under one opens in place when all of its scripts have the page's nonce, and by a normal page load otherwise. A page with a script of your own that has a nonce opens by a normal page load, too, when the page on screen has no nonce to give it, as a prerendered page has none.
+
 Links in open shadow roots also use client navigation. Set `data-reload` on a host to opt out. A link with `data-reload` is not prefetched either. Leaving such a page needs the same mark on its links back, or the stricter policy stays in force for pages morphed in after it.
 
 **Fields keep what was typed while the server sends the same form.** The morph keeps an `<input>`, `<textarea>` or `<select>` it finds again, and with it what the visitor typed or chose, for as long as the server sends the same thing for it: the same default (the `value`, `checked` or `selected` attribute, a textarea's text), name and type, in a form that goes to the same address with the same hidden fields. So [`refresh()`](#guards-and-hooks) and a form posted back to its own page keep a draft, and a search box in the header keeps its text from page to page. When any of it differs, the field shows what the server sent. A form without an `action` goes to the page it is on, so the form on `/records/2` never holds what was typed on `/records/1`, and a file chosen there is dropped. A `<select>` whose list of options changed shows the server's choice. A checkbox or radio shows the `checked` the server sent and keeps the `value` it sent, none included: one without a `value` still sends `on`.
 
 A field's record is its form's, wherever the field is: one outside the form, tied to it with `form="order"` (before it or after it in the page), follows the form, and so does a hidden field tied that way, which counts as one of the form's own. A form-associated custom element (a component library's field, which keeps its value in the element and sends it through `ElementInternals`) is replaced by a fresh one when its form holds another record, so it starts from the default the server sent for that record, changed or not; on the same record it is left alone, with what was typed into it.
 
-**Custom elements run their own DOM.** Once its definition has run, a custom element (a component library's `<pm-tabs>`) sets roles, states, slots and tab stops on itself and on what is inside it, which the server never sent. While the server sends the same markup for it as before, the router leaves it as it is, with all of that and the visitor's choices in it, as it leaves an island with the same inputs. Once the server sends other markup for it, the element is replaced by a new one made from that markup, which starts again. A custom element that is not defined yet is still only the server's markup, and is morphed like any element.
+**Custom elements run their own DOM.** Once its definition has run, a custom element (a component library's `<pm-tabs>`) sets roles, states, slots and tab stops on itself and on what is inside it, which the server never sent. While the server sends the same markup for it as before, the router leaves it as it is, with all of that and the visitor's choices in it, as it leaves an island with the same inputs. Once the server sends other markup for it, its place decides:
+
+- **In a layout** (an app shell, a side bar, a header) it stays, with its listeners and all that was typed or opened in it. The router writes into it only what the server changed since the page before: a text, the `aria-current` of a link, an attribute the element observes (`observedAttributes`), what is new or gone, and the page in it. What the element or a script of yours changed there stays. A modal dialog or a popover that it shows over the page from its shadow root closes when another page opens, [as every overlay does](#mobile-and-the-back-button). An overlay that is neither, such as a drawer of its own, is the element's to close: listen to `fyrqo:navigate-end`. The element hears of a change as it does when any script makes it, by `attributeChangedCallback`, `slotchange` or a `MutationObserver`. One that looks at its children only when it is connected, to give each a role for example, misses new ones: give it an `id` that changes with them, and it starts again.
+- **In the page** it is replaced by a new one made from that markup, which starts again.
+
+One in a layout starts again, too, when it cannot take the change: when the server changed an attribute of its own that it does not observe (often `class`), or changed something at a place where the element or a script added, moved or removed nodes, and when it is a field that has another name or value now. To start one again on purpose, give it an `id` that changes. Two layouts with the same element at the same place, say an app shell around the shop and one around the admin pages, share it: give each its own `id` if the state of one has no place in the other. To keep one whatever the server sends, put `data-persist` on it. A custom element that is not defined yet is still only the server's markup, and is morphed like any element.
 
 A form that sends different records to one address, with nothing in its markup to tell them apart, needs an `id` that names the record (`<form id={`note-${note.id}`}>`): elements with different ids are never taken for each other. To keep a field whatever the server sends, put `data-persist` on it.
 
@@ -84,7 +95,9 @@ A form that sends different records to one address, with nothing in its markup t
 
 A successful empty response (204) leaves the current page visible and resets the progress state. Attachment responses use the existing response body. After a POST, a cross-origin redirect is handed to the browser as a document navigation, preserving a single submission.
 
-A navigation waits up to 30 seconds for headers or the next HTML chunk, including when it takes over a pending prefetch. Set `app.navigation.fetchTimeout` in milliseconds to change this deadline or use `0` to disable it. On a stalled GET the browser takes over. A failed POST stays on the current page and reports `fyrqo:navigate-error`, so the router never retries a mutation or fetches its action as a GET.
+A navigation waits up to 30 seconds for headers or the next HTML chunk, including when it takes over a pending prefetch. Then the browser loads the page itself. Set `app.navigation.fetchTimeout` in milliseconds to change this deadline or use `0` to disable it.
+
+A posted form has no deadline, as in a browser without the router: an upload and an action take the time they take. A `fetchTimeout` that you set counts for forms too, from when the form is sent. For a form with files (`multipart/form-data`) it starts with the answer, because a browser does not tell a page when it has sent them. A form that gets no answer [stays on the page](#a-form-without-an-answer). The router never sends it again by itself, and never asks for its address with a `GET` instead.
 
 With split CSS, speculation fetches only the page HTML. Hovering or focusing a link does
 not preload its stylesheets. Once a visitor navigates, the router reuses the prefetched
@@ -92,7 +105,16 @@ response, stages the missing stylesheets with their integrity and media attribut
 keeps the current styles applied until the swap. Moving to a different page cancels the
 staged links. The `cssTimeout` bound also applies when traversing browser history.
 
-**Prefetched pages are short-lived and few.** A prefetched page is reused for `prefetchTtl` (30 s by default) and let go the moment that has passed, whether or not anything else is prefetched. Use `navigation.prefetchMaxEntries` (default 32) and `navigation.prefetchMaxBytes` (default 8,000,000) to bound pages in flight and retained HTML. Each UTF-16 code unit counts as two bytes. The oldest entries go first, including requests still in flight. Set either limit to zero to disable prefetch requests. A page sent with `Cache-Control: no-store` is never kept for later, and every prefetched page is dropped when a form is posted, since signing in or out changes what pages show.
+**Prefetched pages are short-lived and few.** A prefetched page is reused for `prefetchTtl` (30 s by default) and let go the moment that has passed, whether or not anything else is prefetched. Use `navigation.prefetchMaxEntries` (default 32) and `navigation.prefetchMaxBytes` (default 8,000,000) to bound pages in flight and retained HTML. Each UTF-16 code unit counts as two bytes. The oldest entries go first, including requests still in flight. Set either limit to zero to disable prefetch requests. A page sent with `Cache-Control: no-store` is never kept for later.
+
+**After a change nothing older is shown.** Every prefetched page is dropped when a form is posted, and again when its answer is there, since signing in or saving something changes what pages show. The same goes for a call of the [typed client](/docs/openapi#typed-client) other than `GET` that worked, a [`mutation()`](/docs/persistence#writes-mutation) that worked, `refresh()` and a switch of language. After a request of your own that changes something, call `dropPrefetched()`:
+
+```ts
+import { dropPrefetched } from 'fyrqo/navigation'
+
+await fetch('/api/votes', { method: 'POST' })
+dropPrefetched()
+```
 
 ### Opting out
 
@@ -106,7 +128,7 @@ staged links. The `cssTimeout` bound also applies when traversing browser histor
 
 ## Navigation state
 
-Every client navigation goes through `idle → loading → idle`, or `submitting` for form posts. Use it three ways.
+Every client navigation goes through `idle → loading → idle`, or `submitting` for form posts. When the router leaves a page to the browser (its request failed or stalled, or a new version of the app is out), the navigation stays `loading` until the browser has the page. Use it three ways.
 
 **1. CSS only.** The router sets `<html data-nav="loading">` once a navigation takes longer than `showAfter`, and from then on the `--fyrqo-nav-progress` variable (0 to 1):
 
@@ -159,13 +181,14 @@ A page's scripts run when navigation brings them in, as they would on a document
 ## Guards and hooks
 
 ```tsx
-import { beforeNavigate, afterNavigate } from 'fyrqo/navigation'
+import { signal } from 'fyrqo'
+import { afterNavigate, beforeNavigate } from 'fyrqo/navigation'
 
 export function Editor() {
   const dirty = signal(false)
   // Return false to stay. Guards may be async: the navigation waits in `loading` state.
   beforeNavigate(() => !dirty.value || confirm('Discard your changes?'))
-  afterNavigate((nav) => analytics.page(nav.to.pathname))
+  afterNavigate((nav) => navigator.sendBeacon('/api/views', nav.to.pathname))
   // …
 }
 ```
@@ -182,7 +205,8 @@ A guard can refuse Back and Forward as well. The browser has moved to the other 
 | --- | --- |
 | `navigate(href, { replace?, keepScroll? })` | Navigate from code. In document mode it's a normal page load |
 | `href(route, params?, { search?, hash? })` | A link to a route id, checked by TypeScript: `navigate(href('/blog/[slug]', { slug }))`. See [Links with href()](/docs/routing#links-with-href) |
-| `refresh()` | Re-fetch the current page and morph it in, keeping scroll and island state |
+| `refresh()` | Re-fetch the current page and morph it in, keeping scroll and island state. In document mode it loads the page again |
+| `dropPrefetched()` | Let go of the pages fetched ahead, after a request of your own that changed something. In document mode [your server's answer](#document-mode) does that |
 | `beforeNavigate(guard)` | Runs before each navigation; return `false` to cancel |
 | `afterNavigate(fn)` | Runs after the new page has rendered |
 | `historyLayer(onBack)` | Give an overlay its own history entry, so back closes it |
@@ -202,7 +226,7 @@ drawer.onclose = release // closed another way: drop the history entry
 
 When the browser plays its own back-swipe animation (iOS Safari), the router skips its view transition so the page doesn't animate twice. Pages restored from the back/forward cache reset the navigation state.
 
-In a Tauri app on Android, the hardware back button will map onto the same history, so overlays close first and the app never exits by surprise. This ships with the Tauri target.
+In a Tauri app on Android, the hardware back button uses the same history once the app calls [`installTauri()`](/docs/apps#in-the-browser): overlays close first, and the app never exits by surprise.
 
 ## Forms
 
@@ -218,3 +242,31 @@ In client mode, forms are submitted in the background:
 - Where a form goes and how is read from its attributes, as the browser reads them: the clicked button's `formaction`, `formmethod`, `formenctype` and `formtarget` first, then the form's own. A field named `action`, `method`, `target`, `enctype` or `id` is just a field. A relative `action` is resolved against the page's `<base href>`, an empty or missing one is the page itself, and a `method` other than `post` or `dialog` is `GET`.
 
 Without JavaScript, the same forms post normally. See [Loaders, actions & endpoints](/docs/data-loading).
+
+### A form without an answer
+
+The connection is gone, a `fetchTimeout` you set has passed, or a proxy answers for your server (`502`, `503`, `504`). The form then stays on the page with everything that was typed, and has the attribute `data-nav-error` until it is sent again. Say so next to the button:
+
+```tsx
+export default function Checkout() {
+  return (
+    <form method="post">
+      <input name="address" aria-label="Address" />
+      <button type="submit">Place order</button>
+      <p class="not-sent" role="alert">No answer yet. Please try again in a moment.</p>
+    </form>
+  )
+}
+```
+
+```css
+form:not([data-nav-error]) .not-sent {
+  display: none;
+}
+```
+
+Scripts find the reason in `navigation.error` and in the event `fyrqo:navigate-error`. For an answer it is an error with the status, such as `HTTP 502`.
+
+A form that is sent again unchanged is the same request, with the same `Idempotency-Key`. So a page that exports [`idempotent`](/docs/sessions#idempotency-keys) places one order, however often the visitor presses the button, and shows them the answer to the first request. A form in which something changed is a new request, and so is one that was answered. Of a file, the name, the size and the time of its last change count. A `formdata` listener that adds another value each time, such as the time, makes each press a new request.
+
+An answer that is no page and says when to come again (`Retry-After`, for example with a `429`) is treated the same way: the form stays.

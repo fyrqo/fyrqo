@@ -11,11 +11,12 @@ test("the jobs' crons join the app's own, and the jobs queue gets a producer and
       consumers: [{ queue: 'emails' }],
     },
   }
-  const { config, added, notes } = addJobs(app, {
-    crons: ['0 3 * * *', '15 * * * *'],
+  const { config, added, others, notes } = addJobs(app, {
+    crons: ['15 * * * *'],
     queue: { name: 'shop-jobs', binding: 'FYRQO_JOBS_QUEUE', retries: 5 },
   })
   expect(added).toEqual(['15 * * * *'])
+  expect(others).toEqual(['0 3 * * *'])
   expect(config.triggers).toEqual({ crons: ['0 3 * * *', '15 * * * *'] })
   expect(config.queues).toEqual({
     producers: [
@@ -31,19 +32,21 @@ test("the jobs' crons join the app's own, and the jobs queue gets a producer and
     crons: ['15 * * * *'],
     queue: { name: 'shop-jobs', binding: 'FYRQO_JOBS_QUEUE', retries: 5 },
   })
+  // The app has the jobs' cron itself: its own handler gets it too.
   expect(again.added).toEqual([])
+  expect(again.others).toEqual(['0 3 * * *'])
   expect(again.config.queues).toEqual(config.queues)
 })
 
-test("the Worker ticks the jobs on their crons, hands the app's own crons and queues to src/worker.ts", () => {
+test("the Worker ticks the jobs on their cron, hands the app's own crons and queues to src/worker.ts", () => {
   const entry = workerEntry(
     '/app/src/worker.ts',
     { classes: [], handlers: ['queue', 'scheduled'] },
     '',
-    { crons: ['15 * * * *'], queue: 'shop-jobs' },
+    { crons: ['15 * * * *'], others: ['0 3 * * *'], queue: 'shop-jobs' },
   )
   expect(entry).toContain(
-    'ctx.waitUntil(handler.jobs.scheduled(controller.scheduledTime, platform))',
+    'ctx.waitUntil(handler.jobs.scheduled(controller.scheduledTime, platform, !["0 3 * * *"].includes(controller.cron)))',
   )
   expect(entry).toContain(
     'if (!["15 * * * *"].includes(controller.cron)) return user.scheduled(controller, env, ctx)',
@@ -54,6 +57,7 @@ test("the Worker ticks the jobs on their crons, hands the app's own crons and qu
   expect(entry).toContain('return user.queue(batch, env, ctx)')
   const alone = workerEntry(undefined, { classes: [], handlers: [] }, '', { crons: ['0 2 * * *'] })
   expect(alone).toContain('scheduled(controller, env, ctx)')
+  expect(alone).toContain('handler.jobs.scheduled(controller.scheduledTime, platform))')
   expect(alone).not.toContain('queue(batch')
   expect(alone).not.toContain('user.')
 })

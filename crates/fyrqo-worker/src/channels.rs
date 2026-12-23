@@ -4,7 +4,7 @@
 //! reaches that room's object; `broadcast` goes through the channel's own object (room `""`),
 //! which keeps the list of room objects in storage.
 
-use crate::{Build, Waiter, WorkerPlatform, app_for};
+use crate::{Build, Waiter, WorkerPlatform, app_for, wire};
 use fyrqo::platform::scope;
 use fyrqo::realtime::{self, Channel, Hub, Relay, Session};
 use fyrqo::{App, AppBuilder, Platform, Value};
@@ -165,7 +165,7 @@ pub struct ChannelsObject {
 }
 
 fn to_worker(r: fyrqo::Response) -> worker::Result<worker::Response> {
-    worker::Response::try_from(r)
+    worker::Response::try_from(wire::outgoing(r))
 }
 
 impl ChannelsObject {
@@ -218,21 +218,24 @@ impl ChannelsObject {
     /// Keeps the session's state on its socket, for after hibernation.
     fn save(&self, s: &Session, ws: &worker::WebSocket) {
         let Some(place) = self.place.borrow().clone() else { return };
+        // Kept in memory until the object hibernates; past that, the last state that fit.
+        let too_large = || {
+            let detail = format!("Connection state over {ATTACHMENT_MAX_BYTES} bytes (rooms and data)");
+            s.fail(realtime::problem(413, &detail), None);
+        };
+        let (Ok(data), Ok(locals)) = (s.data().json_tree(), s.locals().json_tree()) else { return too_large() };
         let a = Attachment {
             id: s.id().to_string(),
             channel: place.name,
             room: place.room,
             rooms: s.rooms(),
-            data: s.data().to_json_value(),
-            locals: s.locals().to_json_value(),
+            data,
+            locals,
             url: s.url().href(),
         };
         let size = serde_json::to_string(&a).map_or(usize::MAX, |j| j.len());
         if size > ATTACHMENT_MAX_BYTES {
-            // Kept in memory until the object hibernates; past that, the last state that fit.
-            let detail = format!("Connection state over {ATTACHMENT_MAX_BYTES} bytes (rooms and data)");
-            s.fail(realtime::problem(413, &detail), None);
-            return;
+            return too_large();
         }
         if let Err(e) = ws.serialize_attachment(&a) {
             worker::console_error!("[fyrqo] channel attachment: {e}");
@@ -319,8 +322,7 @@ impl ChannelsObject {
             return response;
         }
         // SSE + POST: served here too; an open stream keeps the object awake.
-        let http: worker::HttpRequest = req.try_into()?;
-        let (parts, body) = http.into_parts();
+        let (parts, body) = wire::request(req.inner())?.into_parts();
         use futures_util::StreamExt;
         let body = fyrqo::Body::stream(body.map(|r| r.map_err(|e| -> fyrqo::body::BoxError { e.to_string().into() })));
         let ctx = fyrqo::Ctx::new(parts, fyrqo_url, body, self.platform.clone());
@@ -449,8 +451,7 @@ async fn forward_inner(platform: &WorkerPlatform, name: &str, ctx: &fyrqo::Ctx) 
         .map_err(|e| e.to_string())?;
     let request = worker::Request::try_from(request).map_err(|e| e.to_string())?;
     let response = stub.fetch_with_request(request).await.map_err(|e| e.to_string())?;
-    let response: worker::HttpResponse = response.try_into().map_err(|e: worker::Error| e.to_string())?;
-    let (parts, body) = response.into_parts();
+    let (parts, body) = wire::response(response).map_err(|e| e.to_string())?.into_parts();
     // A 101 carries the client WebSocket in its extensions and must stay bodiless: Workers refuse
     // a 101 (or 204, 205, 304) with any body, even an empty stream.
     let body = if fyrqo::response::null_body_status(parts.status) {

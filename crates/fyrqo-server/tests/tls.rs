@@ -72,10 +72,8 @@ async fn over_tls(port: u16, trusted: &CertificateDer<'static>, alpn: &[u8]) -> 
     (status, alt, body, chosen)
 }
 
-async fn http3_client(
-    port: u16,
-    der: &CertificateDer<'static>,
-) -> (quinn::Endpoint, h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>) {
+/// A QUIC connection to the server, for HTTP/3.
+async fn quic(port: u16, der: &CertificateDer<'static>) -> (quinn::Endpoint, quinn::Connection) {
     let mut quic = client_config(der, b"h3");
     quic.enable_early_data = false;
     let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
@@ -83,9 +81,31 @@ async fn http3_client(
         quinn::crypto::rustls::QuicClientConfig::try_from(quic).unwrap(),
     )));
     let conn = endpoint.connect(format!("127.0.0.1:{port}").parse().unwrap(), "localhost").unwrap().await.unwrap();
+    (endpoint, conn)
+}
+
+async fn http3_client(
+    port: u16,
+    der: &CertificateDer<'static>,
+) -> (quinn::Endpoint, h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>) {
+    let (endpoint, conn) = quic(port, der).await;
     let (mut driver, send) = h3::client::new(h3_quinn::Connection::new(conn)).await.unwrap();
     tokio::spawn(async move { driver.wait_idle().await });
     (endpoint, send)
+}
+
+/// A server of `app` with HTTP/3 and these `limits`, and its certificate.
+async fn http3_server(
+    name: &str,
+    app: Arc<dyn fyrqo_server::Fetch>,
+    limits: &str,
+) -> (fyrqo_server::Running, CertificateDer<'static>) {
+    let (cert, key, der) = certificate(&tempdir(name), "a");
+    let options = ServeOptions::from_json(&format!(
+        r#"{{ "tls": {{ "cert": {cert:?}, "key": {key:?}, "http3": true }}, "limits": {limits}, "shutdown": {{ "signals": false }} }}"#,
+    ))
+    .unwrap();
+    (fyrqo_server::serve(app, options, local()).await.unwrap(), der)
 }
 
 #[tokio::test]
@@ -177,6 +197,97 @@ async fn stopping_drains_an_accepted_http3_response() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn http3_headers_that_never_end_are_given_up_after_the_headers_timeout() {
+    let (running, der) = http3_server("h3-slow", echo(), r#"{ "headersTimeout": 400 }"#).await;
+    let (_endpoint, conn) = quic(running.addr.port(), &der).await;
+    let started = std::time::Instant::now();
+    let mut unfinished = Vec::new();
+    for _ in 0..20 {
+        let (mut send, recv) = conn.open_bi().await.unwrap();
+        // A HEADERS frame of 1,000 bytes, and the first two of them.
+        send.write_all(&[0x01, 0x43, 0xe8, 0, 0]).await.unwrap();
+        unfinished.push((send, recv));
+    }
+    for (send, mut recv) in unfinished {
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), recv.read_to_end(1024)).await;
+        assert_eq!(ended.expect("the server still waits for these headers").unwrap(), b"");
+        // It reads no more of them either.
+        assert!(send.stopped().await.unwrap().is_some());
+    }
+    assert!(started.elapsed() >= std::time::Duration::from_millis(400));
+    // The connection goes on with its other requests.
+    let (mut driver, mut http) = h3::client::new(h3_quinn::Connection::new(conn)).await.unwrap();
+    tokio::spawn(async move { driver.wait_idle().await });
+    let mut stream = http.send_request(http::Request::get("https://localhost/after").body(()).unwrap()).await.unwrap();
+    stream.finish().await.unwrap();
+    assert_eq!(stream.recv_response().await.unwrap().status(), 200);
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn http3_headers_have_a_size_limit() {
+    let (running, der) = http3_server("h3-large", echo(), "{}").await;
+    let (_endpoint, conn) = quic(running.addr.port(), &der).await;
+    // Nobody reads the server's settings on this side yet: the client does not know the limit and sends them.
+    let (_driver, mut http) = h3::client::new(h3_quinn::Connection::new(conn)).await.unwrap();
+    for (bytes, status) in [(40 * 1024, 200), (64 * 1024, 431)] {
+        let request = http::Request::get("https://localhost/").header("x-large", "x".repeat(bytes)).body(()).unwrap();
+        let mut stream = http.send_request(request).await.unwrap();
+        let _ = stream.finish().await;
+        assert_eq!(stream.recv_response().await.unwrap().status(), status, "{bytes} bytes");
+    }
+    running.stop().await;
+}
+
+/// Over HTTP/3 as over TCP: the connection closes between the two writes of an order, both are made, and the retry
+/// gets the answer.
+#[tokio::test]
+async fn a_lost_http3_connection_does_not_stop_a_write() {
+    use fyrqo::app::{EndpointModule, handler_fn};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    let writes: Arc<[AtomicUsize; 2]> = Arc::default();
+    let made = writes.clone();
+    let mut module = EndpointModule { idempotent: Some(60), ..Default::default() };
+    module.handlers.insert(
+        "POST".into(),
+        handler_fn(move |_| {
+            let made = made.clone();
+            async move {
+                made[0].fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                made[1].fetch_add(1, Ordering::SeqCst);
+                Ok(fyrqo::text("ordered", 200))
+            }
+        }),
+    );
+    let mut route = fyrqo::Route::new("/order");
+    route.endpoint = Some(module);
+    let app = fyrqo::App::builder().route(route).build().unwrap();
+    let (running, der) = http3_server("h3-lost", Arc::new(app), "{}").await;
+    let port = running.addr.port();
+    let order = || {
+        let request =
+            http::Request::post(format!("https://localhost:{port}/order")).header("idempotency-key", "order-1");
+        request.header("origin", format!("https://localhost:{port}")).body(()).unwrap()
+    };
+    let (peer, mut send) = http3_client(port, &der).await;
+    let mut stream = send.send_request(order()).await.unwrap();
+    stream.finish().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    peer.close(0u32.into(), b"gone");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!([&writes[0], &writes[1]].map(|n| n.load(Ordering::SeqCst)), [1, 1]);
+    let (_peer, mut send) = http3_client(port, &der).await;
+    let mut stream = send.send_request(order()).await.unwrap();
+    stream.finish().await.unwrap();
+    let answer = stream.recv_response().await.unwrap();
+    assert_eq!((answer.status().as_u16(), &answer.headers()["idempotency-replayed"]), (200, &"true".parse().unwrap()));
+    assert_eq!([&writes[0], &writes[1]].map(|n| n.load(Ordering::SeqCst)), [1, 1]);
+    running.stop().await;
 }
 
 #[tokio::test]

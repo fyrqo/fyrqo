@@ -150,6 +150,152 @@ describe('any schema in route()', () => {
   })
 })
 
+describe("a library's JSON Schema says what its values are, the library checks them", () => {
+  /** What the library is given for `query`, by its JSON Schema. */
+  const given = async (query: string, schema: Record<string, unknown>): Promise<unknown> => {
+    const seen: unknown[] = []
+    const all = library((value) => {
+      seen.push(value)
+      return { value }
+    }, schema)
+    const answer = await route({ query: all }, () => new Response())(ctx(`http://x/?${query}`))
+    expect(answer.status).toBe(200)
+    return seen.at(-1)
+  }
+  const number = { type: 'number' }
+
+  test('rules Fyrqo does not check stop neither the start nor a request', async () => {
+    const body = library<{ n: number }>(
+      (v) =>
+        (v as { n: number }).n % 5 === 0
+          ? { value: v as { n: number } }
+          : { issues: [{ message: 'Steps of five', path: ['n'] }] },
+      {
+        type: 'object',
+        properties: {
+          n: { type: 'number', multipleOf: 5, placeholder: 'five' },
+          prices: { type: 'object', propertyNames: { minLength: 1 }, additionalProperties: number },
+          pair: { type: 'array', prefixItems: [number, number], items: false },
+        },
+      },
+    )
+    const post = route({ body }, (_, i) => Response.json(i.body))
+    expect(await (await post(ctx('http://x/', json({ n: 10, pair: [1, 2] })))).json()).toEqual({
+      n: 10,
+      pair: [1, 2],
+    })
+    const bad = await post(ctx('http://x/', json({ n: 7 })))
+    expect((await bad.json()).errors).toEqual([{ path: '/body/n', message: 'Steps of five' }])
+  })
+
+  test('text becomes the type asked for, also in tuples, unions and by the pattern of a name', async () => {
+    const field = async (query: string, v: Record<string, unknown>) =>
+      Reflect.get(Object(await given(query, { type: 'object', properties: { v } })), 'v')
+    expect(await field('v=10', { type: 'number', multipleOf: 5 })).toBe(10)
+    const pair = { type: 'array', prefixItems: [{ type: 'string' }, number] }
+    expect(await field('v=1&v=2', pair)).toEqual(['1', 2])
+    expect(await field('v=1&v=2&v=3', { ...pair, items: { type: 'integer' } })).toEqual(['1', 2, 3])
+    // The same in older drafts.
+    const older = { type: 'array', items: [{ type: 'string' }, number], additionalItems: number }
+    expect(await field('v=1&v=2&v=3', older)).toEqual(['1', 2, 3])
+    const orNull = { anyOf: [{ type: 'array', items: number }, { type: 'null' }] }
+    expect(await field('v=1', orNull)).toEqual([1])
+    // The branch that takes the texts is the one, also when the rules of another are not known.
+    const closed = { ...pair, items: false }
+    expect(await field('v=1&v=2', { anyOf: [closed, { type: 'null' }] })).toEqual(['1', 2])
+    const lists = { anyOf: [closed, { type: 'array', items: { type: 'string' } }] }
+    expect(await field('v=1&v=2', lists)).toEqual(['1', 2])
+    expect(await field('v=a&v=b', lists)).toEqual(['a', 'b'])
+    // Two kinds of text, beside a rule Fyrqo does not check.
+    const texts = {
+      type: 'array',
+      uniqueItems: true,
+      items: { oneOf: [{ const: 'a' }, { minLength: 2 }] },
+    }
+    expect(await field('v=a&v=bc', texts)).toEqual(['a', 'bc'])
+    // Written for another flag than `u`.
+    expect(await field('v=a-b', { type: 'string', pattern: '^[\\w-.]+$' })).toBe('a-b')
+
+    const names = { type: 'object', patternProperties: { '^n-': number } }
+    expect(await given('n-a=1&b=2', names)).toEqual({ 'n-a': 1, b: '2' })
+    const record = { type: 'object', propertyNames: { enum: ['a'] }, additionalProperties: number }
+    expect(await given('a=1', record)).toEqual({ a: 1 })
+    const kind = (name: string, n: unknown) => ({ properties: { kind: { const: name }, n } })
+    const kinds = { oneOf: [kind('a', number), kind('b', { type: 'string', multipleOf: 1 })] }
+    expect(await given('kind=a&n=1', kinds)).toEqual({ kind: 'a', n: 1 })
+    expect(await given('kind=b&n=1', kinds)).toEqual({ kind: 'b', n: '1' })
+    // Defaults are the library's, and a schema that only names itself says nothing about the text.
+    expect(await given('', { properties: { n: { type: 'number', default: 1 } } })).toEqual({})
+    const itself = { properties: { n: number }, anyOf: [{ $ref: '#' }] }
+    expect(await given('n=1', itself)).toEqual({ n: '1' })
+  })
+
+  test('its own messages arrive, for every field at once and for the branch that was meant', async () => {
+    const user = library<{ email: string; n: number }>(
+      (v) => {
+        const { email, n } = v as Record<string, unknown>
+        const issues = [
+          ...(email === 'a@b.co' ? [] : [{ message: 'Not an address', path: ['email'] }]),
+          ...(typeof n === 'number' && n > 4 ? [] : [{ message: `Five, not ${n}`, path: ['n'] }]),
+        ]
+        return issues.length ? { issues } : { value: { email: 'a@b.co', n: Number(n) } }
+      },
+      {
+        type: 'object',
+        properties: {
+          email: { type: 'string', pattern: '@.+\\.' },
+          n: { oneOf: [{ type: 'integer', minimum: 5 }, { type: 'boolean' }] },
+        },
+        required: ['email', 'n'],
+      },
+    )
+    const get = route({ query: user }, (_, { query }) => Response.json(query))
+    const errors = async (query: string) =>
+      (await (await get(ctx(`http://x/?${query}`))).json()).errors
+    expect(await errors('email=a@b.co&n=5')).toBeUndefined()
+    expect(await errors('email=ann&n=3')).toEqual([
+      { path: '/query/email', message: 'Not an address' },
+      { path: '/query/n', message: 'Five, not 3' },
+    ])
+    expect(await errors('n=x')).toEqual([
+      { path: '/query/email', message: 'Not an address' },
+      { path: '/query/n', message: 'Five, not x' },
+    ])
+  })
+
+  test('text of no type asked for is refused, also when the library would guess', async () => {
+    const guess = library<{ on: boolean }>(
+      (v) => ({ value: { on: Boolean((v as { on?: unknown }).on) } }),
+      { type: 'object', properties: { on: { type: 'boolean' } } },
+    )
+    const get = route({ query: guess }, (_, { query }) => Response.json(query))
+    expect(await (await get(ctx('http://x/?on=false'))).json()).toEqual({ on: false })
+    const bad = await get(ctx('http://x/?on=0'))
+    expect([bad.status, (await bad.json()).errors]).toEqual([
+      400,
+      [{ path: '/query/on', message: 'Expected boolean' }],
+    ])
+  })
+
+  test('a library is not asked about a query with a hundred wrong values', async () => {
+    let asked = 0
+    // Also with a rule Fyrqo does not check.
+    for (const rule of [{}, { uniqueItems: true }]) {
+      const many = library(
+        (value) => {
+          asked++
+          return { value }
+        },
+        { type: 'object', properties: { n: { type: 'array', items: number, ...rule } } },
+      )
+      const get = route({ query: many }, () => new Response())
+      const bad = await get(ctx(`http://x/?${'n=x&'.repeat(500)}`))
+      expect((await bad.json()).errors).toHaveLength(100)
+    }
+    expect(asked).toBe(0)
+  })
+})
+
 describe('the document and the Rust runtime', () => {
   const routes = (endpoint: Record<string, unknown>): RouteDef[] =>
     [{ pattern: '/x', endpoint }] as unknown as RouteDef[]

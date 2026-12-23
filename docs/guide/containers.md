@@ -7,9 +7,10 @@ order: 8
 
 # Containers & Kubernetes
 
-A built Fyrqo server is one process with no dependencies to install. It serves pages, endpoints, static files,
-probes and metrics on one port, or the probes and metrics on [a port of their own](#the-admin-port). Each image
-below:
+A built Fyrqo server is one program: a single process on the Rust runtime, and [one per core](#resources) on the
+TypeScript runtime unless you set the number. It serves pages, endpoints, static files, probes and metrics on one port, or
+the probes and metrics on [a port of their own](#the-admin-port). The build output holds the npm packages it uses, so
+an image installs nothing, with [two exceptions](#what-the-build-cannot-copy). Each image below:
 
 - runs as a non-root user (65532, distroless's `nonroot`);
 - writes nothing to its own filesystem, so the root filesystem can be read-only;
@@ -18,7 +19,10 @@ below:
 Turn the probes on first. They are off by default:
 
 ```ts title="fyrqo.config.ts"
-export default defineConfig({ server: { health: true } })
+import { defineConfig } from 'fyrqo/config'
+import { health } from 'fyrqo/plugins'
+
+export default defineConfig({ plugins: [health()] })
 ```
 
 ## Dockerfiles
@@ -34,8 +38,9 @@ dist
 
 ### Bun
 
-The Bun adapter (the default) writes `dist/index.js`, `dist/client/` and `dist/server/`. The bundle includes every
-npm package it uses, so the image needs no `node_modules`:
+The Bun adapter (the default) writes `dist/index.js`, `dist/client/` and `dist/server/`. The npm packages are part
+of `index.js`. The few that don't work there are in `dist/node_modules/`
+([which ones](#packages-with-files-of-their-own)), so the image needs only `dist`:
 
 ```dockerfile title="Dockerfile"
 FROM oven/bun:1 AS build
@@ -79,6 +84,48 @@ CMD ["index.js"]
 ```
 
 Node 22 is the version the adapter tests run on (see [Support policy](/docs/support#runtimes)).
+
+### Packages with files of their own
+
+Most npm packages become part of the server's one file. Two kinds can't: packages with a native part, such as
+`sharp` or `better-sqlite3`, and packages that read files next to their code, such as fonts, a word list or a
+`.wasm` file. The build copies them, with everything they need, to `node_modules` next to the server, and names them
+at the end:
+
+```text
+packages copied next to the server, because a bundle cannot hold them: sharp (37.3 MB with what they need)
+native parts among them are for linux x64: build on the kind of machine the server runs on
+```
+
+The Dockerfiles above need no change. When you use such a package:
+
+- **Build on the kind of machine that runs the server.** A native part is made for one system, one processor and one C
+  library. A package installed on macOS doesn't load in a Linux container, and one installed on Alpine (musl)
+  doesn't load on Debian.
+- **Copy the whole output**, `node_modules` included. If you build outside the container, a `.dockerignore` with
+  `**/node_modules` leaves it out.
+- **On Deno**, add `--allow-ffi` for a native part.
+
+### What the build cannot copy
+
+**A package that is only named in a string.** The build follows imports. It can't see a name that is put together or
+looked up at run time, such as the target of a `pino` transport or a plugin named in a settings file. Install it in
+the image: copy `node_modules` to the folder above the server's, where Bun and Node also look:
+
+```dockerfile title="Dockerfile"
+COPY --from=build /src/dist/ /app/
+COPY --from=build /src/node_modules/ /node_modules/
+```
+
+**The files of a package that is compiled with your app**, because it is linked from another folder (a workspace) or
+has JSX or CSS. Its code is in the bundle, the files it reads are not. The build lists it, with "must be installed
+where the server runs". Copy the files to where the code looks for them: with `import.meta.url` that is the folder of
+`index.js`, with `__dirname` it is still the package's folder in the build stage.
+
+```dockerfile title="Dockerfile"
+# packages/db reads new URL('./migrations', import.meta.url)
+COPY --from=build /src/packages/db/migrations/ /app/migrations/
+```
 
 ### Rust
 
@@ -140,6 +187,7 @@ Nothing, unless the app asks for it. These options write files, so they need a w
 | `data.files: { driver: 'fs' }` | `data.files.path` (`.data/files`), from the working directory |
 | `data.kv` or `data.db` with `driver: 'sqlite'` and a `path` | that file (the default, `:memory:`, writes nothing) |
 | `server.profile: { heap: true }` (Rust) | `server/memory-profile.json` when the server stops |
+| `server.tls` without a certificate of yours | `.fyrqo/tls/`, the [self-signed one](/docs/deployment#a-self-signed-certificate) |
 
 On a read-only root filesystem, mount a volume at that path.
 
@@ -151,12 +199,13 @@ On a read-only root filesystem, mount a volume at that path.
 | Probe | Path | 200 | 503 |
 | --- | --- | --- | --- |
 | liveness | `/_fyrqo/health` | the process serves | shutdown has begun |
-| readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, when `init` threw, and during shutdown |
+| readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, after `init` threw until a later try works, and during shutdown |
 
 - **Probes don't wait in the queue.** At the CPU limit (`server.reserve`), requests wait in a queue, but probes,
   metrics and profiles answer at once. A busy pod is not restarted for being busy.
-- **A failed `init` doesn't restart the pod.** The pod stays alive and never becomes ready. A rollout then stops at
-  that pod. The server's log says why `init` failed.
+- **A failed `init` doesn't restart the pod.** The pod stays alive, is not ready, and tries `init` again: after
+  1 second, 2, 4 and so on, up to 30. It becomes ready when, say, the database is back. A rollout waits at that pod
+  meanwhile. The server's log says why `init` failed, once for each try.
 
 ### The admin port
 
@@ -164,7 +213,10 @@ On a read-only root filesystem, mount a volume at that path.
 never route to them, so they need no token and no ingress rule to stay private.
 
 ```ts title="fyrqo.config.ts"
-export default defineConfig({ server: { health: true, metrics: true, admin: { port: 9000 } } })
+import { defineConfig } from 'fyrqo/config'
+import { health, metrics } from 'fyrqo/plugins'
+
+export default defineConfig({ plugins: [health(), metrics()], server: { admin: { port: 9000 } } })
 ```
 
 ```yaml
@@ -188,10 +240,15 @@ On `SIGTERM` (or `SIGINT`), both runtimes:
 
 1. stop accepting connections;
 2. answer 503 on both probes;
-3. give in-flight requests, `ctx.defer` work and running jobs `server.shutdown.timeout` ms (10000) to finish;
-4. close what is left, and exit.
+3. wait for in-flight requests, `ctx.defer` work, `audit` and `handleError` hooks, and running jobs;
+4. run `onStop`, then send the spans that still wait for the collector (at most `server.telemetry.stopTimeout` ms, 2000);
+5. close what is left, and exit.
 
-Jobs that didn't finish go back to the queue. Spans waiting for the collector are sent.
+All of it takes at most `server.shutdown.timeout` ms (10000). Jobs that didn't finish go back to the queue.
+
+A signal that comes again changes nothing: what is in flight still finishes. So it doesn't matter whether your service
+manager signals one process or all of them (systemd does by default), or signals twice. Only at a terminal does a
+second Ctrl+C end the server at once, with exit code 130.
 
 Kubernetes sends `SIGTERM` while the pod's endpoints are still being removed from Services. For a few seconds,
 new connections can still arrive, and the server has already stopped accepting them. A `preStop` sleep keeps the
@@ -313,6 +370,7 @@ work on any replica, as long as every replica has the same `SESSION_SECRET`. The
 | rate limits | each replica counts on its own, so a client gets up to `limit` requests on each replica | through `ctx.kv`, as above |
 | idempotency keys | a retry that lands on another replica runs again | through `ctx.kv`, as above |
 | sessions with `store: 'kv'` | a session exists on one replica only | use the default cookie sessions, or share `ctx.kv` |
+| webhook deliveries seen by `verifyWebhook()` | a copy that lands on another replica passes | `store: ctx.kv`, shared as above |
 | realtime channels | a message reaches the clients of its own replica only | `drivers.pubsub`, a broker every replica shares ([across instances](/docs/realtime#across-instances)) |
 | `app` stores | each replica has its own copy | `sync: true` and `drivers.pubsub` ([across server instances](/docs/state-management#across-server-instances)) |
 | jobs (`memory` driver) | each replica runs its own queue and its own schedules, so a schedule runs once per replica | `jobs.driver: 'database'` on a database every replica shares |

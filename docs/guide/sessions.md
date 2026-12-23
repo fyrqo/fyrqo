@@ -50,22 +50,41 @@ SESSION_SECRET="$(openssl rand -base64 48)"
 
 Then `ctx.session` is there everywhere `ctx` is:
 
-```ts
-// src/routes/login/+page.tsx
+```tsx title="src/routes/login/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { type RequestContext, redirect } from 'fyrqo/server'
+import { signIn } from '../../lib/auth.ts' // your check of the name and the password
+
 export async function action(ctx: RequestContext) {
   const user = await signIn(await ctx.request.formData())
+  if (!user) return { error: 'Wrong name or password' }
   await ctx.session.regenerate() // a new session id after sign-in: no session fixation
   ctx.session.set('userId', user.id)
   ctx.session.set('role', user.role)
   return redirect('/account')
 }
 
-// src/routes/account/+page.tsx
+export default ({ form }: PageProps<'/login'>) => (
+  <form method="post">
+    <label>Name <input name="user" autocomplete="username" required /></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+    <button>Sign in</button>
+    {form?.error && <p role="alert">{form.error}</p>}
+  </form>
+)
+```
+
+```tsx title="src/routes/account/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { type RequestContext, redirect } from 'fyrqo/server'
+
 export function loader(ctx: RequestContext) {
   const userId = ctx.session.get('userId')
   if (!userId) throw redirect('/login')
   return { userId }
 }
+
+export default ({ data }: PageProps<'/account'>) => <h1>Account of {data.userId}</h1>
 ```
 
 | Method | What it does |
@@ -104,8 +123,9 @@ no `Domain`, so a subdomain can't set or read it. `fyrqo dev` drops the prefix. 
 
 **Type the values** through declaration merging:
 
-```ts
-// src/session.d.ts
+```ts title="src/session.d.ts"
+export {} // makes the file a module, so this adds to Fyrqo's types and does not replace them
+
 declare module 'fyrqo/router' {
   interface SessionData {
     userId: string
@@ -119,7 +139,8 @@ declare module 'fyrqo/router' {
 
 By default the data is in the cookie: nothing to set up, but a cookie holds about 4 KB, and a session lives until it
 times out. With cookie storage, changing an ID or clearing the browser cookie cannot
-revoke a copy held elsewhere. Choose server storage for immediate revocation.
+revoke a copy held elsewhere. A request that is still running when the visitor signs out can bring the session back, if
+it changes or prolongs it and its answer comes last. Choose server storage for immediate revocation.
 `store: 'kv'` keeps the data in [`ctx.kv`](/docs/storage) instead, under `fyrqo:session:<id>`, and the
 cookie carries only the encrypted id:
 
@@ -135,12 +156,23 @@ export default defineConfig({
 - `regenerate()` and `destroy()` delete the old key themselves.
 - The key lives as long as the session can: it is written again with the cookie, at most the idle timeout ahead.
 
-Use a shared driver (`sqlite` with a shared file path on one server, `cloudflare-kv` on Workers) when more than one process serves the app.
+Use a shared driver (`sqlite` with a shared file path on one server, `cloudflare-kv` on Workers) when more than one process serves the app, as a built TypeScript server does [on every core](/docs/deployment#capacity).
 Both runtimes read and write the same keys.
 
-For server-stored sessions, a write rechecks the original record before committing. If another
-request changed or removed it, the delayed request discards its update. Concurrent processes need
-a store with conditional writes or transaction isolation for a cross-worker guarantee.
+**Requests that change one stored session at the same time** (two tabs, a page and its islands) are all kept: each
+applies its own changes, the keys it set or deleted, to the newest stored data. For one key, the later request wins.
+
+- `regenerate()` and `destroy()` happen whatever another request has written meanwhile.
+- A change that comes after another request ended the session (a sign-out, or a `regenerate()` that gave it a new id)
+  is not kept, so a session that ended does not come back. The log says so.
+- Of two sign-ins at the same moment (a double click), each gets a session: a request that calls `regenerate()` and sets
+  values has one of its own, with these values.
+- When the visitor was signed in before (the session had a `regenerate()`), only the first of two such requests gives a
+  new session. The other one's answer has no cookie, because the session it came with may have ended by a sign-out.
+- Requests wait for each other within one server, five seconds at most. Servers that share a store do not: of two
+  changes within the same few milliseconds, the last one wins, also over a sign-out.
+- Workers KV takes one write per second to a key, so there the second change is written a second later. When KV
+  refuses to prolong a session that nobody changed, the request goes on and a later one prolongs it.
 
 ### Your own session store
 
@@ -189,10 +221,15 @@ import { manifest, options } from './dist/server/entry.js'
 import { seed } from './dist/server/seed.js'
 import { redisSessions } from './src/lib/sessions.ts'
 
-const redis = await createClient({ url: process.env.REDIS_URL }).connect()
+// Without an `error` listener, a lost connection ends the server. With one, the client connects again by itself.
+const redis = await createClient({ url: String(process.env.REDIS_URL) })
+  .on('error', (e) => console.error('[redis]', e))
+  .connect()
 const session = { ...options.session, store: redisSessions(redis) }
 export const handler = createApp(manifest, { ...options, session }, seed)
 ```
+
+Serve this `handler` as [your own host](/docs/deployment#your-own-host) does.
 
 **What Fyrqo guarantees around a store.**
 - **The id** is 128 random bits Fyrqo draws. It travels in the encrypted cookie, so a client can't pick one (no
@@ -212,12 +249,17 @@ store over `ctx.kv`.
 
 A route protects itself with `guard`, next to its loader or handlers:
 
-```ts
-// src/routes/admin/+layout.tsx: covers every page and endpoint under /admin
+```ts title="src/routes/admin/+layout.tsx"
+import type { LayoutProps } from 'fyrqo'
+import { type RequestContext, redirect } from 'fyrqo/server'
+
+/** Covers every page and endpoint under /admin. */
 export function guard(ctx: RequestContext) {
   if (!ctx.session.has('userId')) throw redirect('/login', 303)
   return ctx.session.get('role') === 'admin'
 }
+
+export default ({ children }: LayoutProps<'/admin'>) => children
 ```
 
 `role` is what the [sign-in](#sessions) stored. An open session keeps it, even after you change the user's role. To take
@@ -227,6 +269,8 @@ a role away at once, read the user from your data on each request, as in [Middle
 - After routing and before any loader, action or endpoint handler.
 - Layout guards run first, outermost first, then the page's or endpoint's own.
 - The first guard that refuses answers the request.
+- The `before` hooks of `src/hooks.ts` and of the layouts outside it have run. Their `locals` are there, such as the
+  signed-in `user`. The hooks of its own file run after it ([the whole order](/docs/middleware#before-and-after-hooks)).
 
 **What a guard returns.**
 - `false`: a 403, rendered by the nearest `+error` page whose layouts [let the visitor in](/docs/error-handling#what-a-refused-visitor-sees).
@@ -249,11 +293,13 @@ export const guard = (ctx: RequestContext) => {
 }
 ```
 
-**Typed `ctx.locals`.** A guard or `handle` can put the signed-in user on `ctx.locals`. Declare it once and every
-loader sees the type:
+**Typed `ctx.locals`.** What a `before` hook returns [is typed](/docs/middleware#typed-locals). Write a layout's guard as
+a `Guard` (`import type { Guard } from 'fyrqo'`): its `ctx.locals` has the fields of `src/hooks.ts`, and not those
+of hooks that run later. What a guard or `handle` puts there by hand needs a declaration, once for every loader:
 
-```ts
-// src/app.d.ts
+```ts title="src/app.d.ts"
+export {} // as above
+
 declare module 'fyrqo/router' {
   interface Locals {
     user?: { id: string; name: string; role: 'admin' | 'member' }
@@ -337,21 +383,25 @@ the one opaque account ID for the authenticated method. Reject conflicting heade
 
 The built-in memory and SQLite drivers increment counters atomically. A custom `KvStore` can
 implement `increment(key, { ttl })`, returning the new count and setting the expiry in seconds
-when creating a counter. With only `get` and `set`, updates serialize within one worker. Use
-an atomic shared driver to enforce a common limit across workers.
+when creating a counter. With only `get` and `set`, and when the store fails, each server goes by what it
+counted itself and by what the store shows of the others: a request is never refused because a count could not
+be stored, and the log says so once. Use an atomic shared driver to enforce a common limit across workers
+([on Cloudflare](/docs/cloudflare#exact-counts)).
 
 Limit requests by path with the [`rateLimit()` plugin](/docs/plugins#built-in-plugins) (`app.rateLimit` before), or
 in the route itself:
 
-```ts
-// fyrqo.config.ts
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
 import { rateLimit } from 'fyrqo/plugins'
 
 export default defineConfig({
   plugins: [rateLimit({ '/api/*': { limit: 100, window: 60 } })],
 })
+```
 
-// src/routes/login/+page.tsx: 5 sign-in attempts a minute per address
+```ts
+// src/routes/login/+page.tsx: 5 requests a minute per address (opening the page is one)
 export const rateLimit = { limit: 5, window: 60 }
 ```
 
@@ -364,8 +414,8 @@ export const rateLimit = { limit: 5, window: 60 }
 - Every matching rule counts: the config's, those of the layouts and the route's.
 - Addresses that do not exist count too, once a guard or hook of [their folder](/docs/error-handling#what-a-refused-visitor-sees)
   would be asked. Past the limit it is not, and the answer is the 404 page anybody gets there, not a `429`.
-- Counts live in `ctx.kv`. In memory (the default), that's per instance. Point `data.kv` at a shared store to count
-  across instances.
+- Counts live in `ctx.kv`. In memory (the default), that's per process, and a built TypeScript server runs one process
+  per core. Point `data.kv` at a shared store to count [across workers](/docs/deployment#capacity) and instances.
 
 **What it answers.**
 - Past the limit: a `429`, before any guard, loader or handler runs, with `Retry-After`.
@@ -391,14 +441,27 @@ A client sends an `Idempotency-Key` header (a fresh random value per operation).
 - **A repeat** with the same key and the same request gets the first answer again, without running the handler.
   Replayed responses carry `Idempotency-Replayed: true` and omit `Set-Cookie`.
   A thrown 4xx is raised again through error handling. A returned redirect keeps its status and location.
-- **While the first still runs,** a repeat gets a `409`.
+- **While the first still runs,** a repeat gets a `409` with `Retry-After: 1`. The first runs to its end when its visitor has left, so a
+  repeat after that gets its answer. If the server or the host ends the first on its way, nobody knows how much it
+  did: repeats get the `409` for five minutes, and then the next one runs.
+- **The answer reaches the client** also when `ctx.kv` fails to store it (the log says so). A key that cannot be
+  noted before the handler runs is a `500`, and the handler has not run.
 - **The same key with a changed fingerprint** gets a `422`. The fingerprint covers the visitor scope, method,
   host, path, query, body bytes, `Content-Type`, `Accept`, `Authorization`, configured version and API key
-  headers or cookies, and the verified client certificate fingerprint. Keep the request identical on a retry.
+  headers or cookies, and the verified client certificate fingerprint. Keep the request identical on a retry. The
+  boundary of a `multipart/form-data` body does not count: a client makes a new one each time it sends the same form.
 - **An event stream** is delivered immediately. A repeat gets a `409` until the key expires.
 - **A malformed key** gets a `400`.
 - **A first answer that is a server error (5xx)** isn't kept, so the client can retry with the same key.
 - **Without the header,** or for `GET` and `HEAD`, the request runs as usual.
+
+**With several processes, share `ctx.kv`.** The keys are kept there, in memory by default. A built TypeScript server
+runs [one process per core](/docs/deployment#capacity), and a retry can reach another one, which runs the handler
+again. On one machine a file is enough:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({ data: { kv: { driver: 'sqlite', path: 'state.db' } } })
+```
 
 Keys are kept in `ctx.kv` per route and session, falling back to the visitor's address. The fingerprint is a
 digest. Credentials are never added to the storage key. Use a fresh unpredictable key per operation and
@@ -412,8 +475,9 @@ writes use a transaction with a unique operation key at the database, including 
 Persist the key and the operation together. A key saved before the fingerprint change can give `422` until it
 expires. Check the operation's status before issuing another key. A `205` replay has [no content](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.6).
 
-Forms enhanced by client navigation send a fresh key with each submission. They also ignore a second click while
-the first submission is on its way.
+With client navigation, each posted form has a key of its own. One that got no answer is sent again
+[with the same key](/docs/navigation#a-form-without-an-answer), and a second click while the first is on its way sends
+nothing.
 
 **In tests,** `createContext({ session: { userId: 'u1' } })` from [`fyrqo/test`](/docs/testing) gives a session in
 memory.
@@ -423,12 +487,13 @@ memory.
 `ctx.audit(event, details)` writes a record of something that matters later, apart from the normal logs: who did
 it, what, when, from where, in which request.
 
-```ts
-// src/routes/api/orders/[id]/refund/+server.ts
+```ts title="src/routes/api/orders/[id]/refund/+server.ts"
+import { json, type RequestContext } from 'fyrqo/server'
+
 export const guard = (ctx: RequestContext) => ctx.session.get('role') === 'admin'
 
 export async function POST(ctx: RequestContext<'/api/orders/[id]/refund'>) {
-  await refund(ctx.params.id)
+  await ctx.db.run('UPDATE orders SET refunded = 1 WHERE id = ?', [ctx.params.id])
   ctx.audit('order.refunded', { order: ctx.params.id })
   return json({ ok: true })
 }
@@ -436,8 +501,8 @@ export async function POST(ctx: RequestContext<'/api/orders/[id]/refund'>) {
 
 Each event is `{ event, at, requestId, ip, user, details }`:
 
-- `user` is `ctx.locals.user`'s `id`, or `ctx.locals.user` itself when it is a string or a number. Otherwise it is
-  `null`.
+- `user` is `ctx.locals.user`'s `id`, or `ctx.locals.user` itself when that is a string, a number or a BigInt (written
+  as its digits). Otherwise it is `null`.
 - `ip` is the client's address when the host knows it.
 - `traceId` is added when [`server.telemetry`](/docs/deployment#tracing-opentelemetry) is on: the request's trace.
 
@@ -448,12 +513,18 @@ Events go to `audit` in `src/hooks.ts`. It runs in the background and can't chan
 import type { AuditSink } from 'fyrqo/server'
 
 export const audit: AuditSink = async (event) => {
-  await fetch('https://audit.example.com/events', { method: 'POST', body: JSON.stringify(event) })
+  const body = JSON.stringify(event)
+  const answer = await fetch('https://audit.example.com/events', { method: 'POST', body })
+  if (!answer.ok) throw new Error(`the audit log answered ${answer.status}`)
 }
 ```
 
+The host keeps the hook's work alive after the answer (`waitUntil` on a serverless platform), and a graceful stop waits
+for it. When the hook throws or rejects, the error goes to standard error, and after it the event itself, as the JSON
+line below.
+
 Without an `audit` hook, each event is one JSON line on standard output (`{"audit":{…}}`), for the host's log
-collector.
+collector. A BigInt in `details` is written as its digits, in quotes.
 
 Fyrqo writes its own events too:
 

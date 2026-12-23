@@ -1,0 +1,170 @@
+/**
+ * Compares what portable TypeScript gives in JavaScript and compiled to Rust: every method the Rust build knows, on
+ * every kind of value, and random programs (`parity-programs.ts`). Both sides run the same source, which also writes
+ * down its own answers, so nothing here knows how a value looks on either side.
+ *
+ * Run: bun scripts/rust-parity-values.ts [--seed 1] [--programs 200] [--values 40]
+ */
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { emitModule, scanModule } from '../packages/fyrqo/src/compiler/rust/index.ts'
+import { methodCalls, Programs } from './parity-programs.ts'
+
+const ROOT = resolve(import.meta.dir, '..')
+/** The programs of one run end within this time, on each side. */
+const TIME_LIMIT = 30_000
+const SHOWN = 10
+
+const { values: flags } = parseArgs({
+  options: {
+    seed: { type: 'string', default: '1' },
+    programs: { type: 'string', default: '200' },
+    values: { type: 'string', default: '40' },
+  },
+})
+
+/** Portable code around the programs: values JSON has no words for, and an answer as text. */
+const AROUND = `
+async function later(value) { return value }
+function revive(v) {
+  if (v === '$undefined') return undefined
+  if (v === '$NaN') return NaN
+  if (v === '$Infinity') return Infinity
+  if (v === '$-0') return -0
+  if (Array.isArray(v)) return v.map((x) => revive(x))
+  if (v === null || typeof v !== 'object') return v
+  return Object.entries(v).reduce((o, [k, x]) => ({ ...o, [k]: revive(x) }), {})
+}
+function show(v) {
+  if (v === undefined || v === null || typeof v === 'boolean') return String(v)
+  if (typeof v === 'number') return v === 0 && 1 / v < 0 ? '-0' : String(v)
+  if (typeof v === 'string') return JSON.stringify(v)
+  if (Array.isArray(v)) return '[' + v.map((x) => show(x)).join(', ') + ']'
+  return '{' + Object.entries(v).map(([k, x]) => JSON.stringify(k) + ': ' + show(x)).join(', ') + '}'
+}
+export async function answer(at, given) {
+  try {
+    return show(await run(at, revive(given)))
+  } catch (e) {
+    return 'throws a ' + e.name
+  }
+}
+`
+
+const programs = new Programs(Number(flags.seed))
+const bodies = methodCalls()
+for (let i = 0; i < Number(flags.programs); i++) bodies.push(programs.program())
+const given = Array.from({ length: Number(flags.values) }, () => programs.value())
+/** Only a program that awaits is `async`: a function that may wait for a thousand others takes rustc gigabytes. */
+const waits = (body: string): boolean => /\bawait\b/.test(body)
+const source = [
+  AROUND,
+  ...bodies.map((body, i) => `${waits(body) ? 'async ' : ''}function p${i}(d) {\n${body}\n}`),
+  `async function run(at, d) {\nswitch (at) {\n${bodies.map((body, i) => `case ${i}: return ${waits(body) ? 'await ' : ''}p${i}(d)`).join('\n')}\n}\n}`,
+].join('\n')
+
+/** What answer number `n` is the answer of: the program and the value it got. */
+const asked = (n: number): string =>
+  `${bodies[Math.floor(n / given.length)]}\n  with d = ${JSON.stringify(given[n % given.length])}`
+
+/** The program that answers for the Rust side: what `answer` gives, a line of JSON each, written as soon as it is known. */
+const main = (code: string): string => `#![allow(warnings)]
+${code}
+use fyrqo::Value;
+use std::future::Future;
+use std::task::{Context, Poll, Waker};
+fn main() {
+    let text = std::io::read_to_string(std::io::stdin()).unwrap();
+    let given = fyrqo::js::parse(&text).unwrap();
+    for at in 0..${bodies.length} {
+        for d in given.items() {
+            let mut answer = std::pin::pin!(m_values::f_answer(Value::from(at), d.clone()));
+            let Poll::Ready(answer) = answer.as_mut().poll(&mut Context::from_waker(Waker::noop())) else { panic!() };
+            println!("{}", answer.unwrap_or_else(|e| Value::str(format!("{e:?}"))).to_json().unwrap());
+        }
+    }
+}
+`
+
+function rust(dir: string): string[] {
+  const code = emitModule(scanModule(join(dir, 'values.ts'), 'values.ts', source), {
+    resolve: () => undefined,
+  })
+  mkdirSync(join(dir, 'src'))
+  writeFileSync(join(dir, 'src/main.rs'), main(code))
+  writeFileSync(
+    join(dir, 'Cargo.toml'),
+    `[package]
+name = "fyrqo-parity-values"
+version = "0.0.0"
+edition = "2024"
+[workspace]
+[dependencies]
+fyrqo = { path = ${JSON.stringify(join(ROOT, 'crates/fyrqo'))}, default-features = false, features = ["renderer"] }
+[profile.dev]
+debug = false
+`,
+  )
+  // The versions the workspace tests with.
+  copyFileSync(join(ROOT, 'Cargo.lock'), join(dir, 'Cargo.lock'))
+  const target = process.env.CARGO_TARGET_DIR ?? join(ROOT, 'target')
+  const build = Bun.spawnSync(['cargo', 'build', '--quiet'], {
+    cwd: dir,
+    env: { ...process.env, CARGO_TARGET_DIR: target },
+    stdout: 'inherit',
+    stderr: 'inherit',
+  })
+  if (build.exitCode !== 0) throw new Error('cargo build failed')
+  const run = Bun.spawnSync([join(target, 'debug/fyrqo-parity-values')], {
+    stdin: Buffer.from(JSON.stringify(given)),
+    stderr: 'inherit',
+    timeout: TIME_LIMIT,
+  })
+  const lines = run.stdout.toString().split('\n').slice(0, -1)
+  if (run.exitCode !== 0)
+    throw new Error(
+      `the Rust side ended with ${run.signalCode ?? run.exitCode} in\n${asked(lines.length)}`,
+    )
+  return lines.map((line) => String(JSON.parse(line)))
+}
+
+async function typescript(dir: string): Promise<string[]> {
+  const file = join(dir, 'values.ts')
+  writeFileSync(file, source)
+  const { answer }: { answer: (at: number, given: unknown) => Promise<string> } = await import(file)
+  const until = Date.now() + TIME_LIMIT
+  const answers: string[] = []
+  for (const at of bodies.keys())
+    for (const d of given) {
+      if (Date.now() > until)
+        throw new Error(`the TypeScript side ran out of time in\n${asked(answers.length)}`)
+      answers.push(await answer(at, d))
+    }
+  return answers
+}
+
+const dir = mkdtempSync(join(tmpdir(), 'fyrqo-parity-values-'))
+let differ = 0
+try {
+  const want = await typescript(dir)
+  const got = rust(dir)
+  for (const at of bodies.keys()) {
+    const wrong = given.findIndex((_, i) => {
+      const n = at * given.length + i
+      return want[n] !== got[n]
+    })
+    if (wrong < 0) continue
+    differ++
+    const n = at * given.length + wrong
+    if (differ <= SHOWN)
+      console.log(`\n${asked(n)}\n  TypeScript: ${want[n]}\n  Rust:       ${got[n]}`)
+  }
+  console.log(
+    `${want.length} answers of ${bodies.length} programs compared (seed ${flags.seed}), ${differ || 'no'} program${differ === 1 ? '' : 's'} differ${differ === 1 ? 's' : ''}`,
+  )
+} finally {
+  rmSync(dir, { recursive: true, force: true })
+}
+process.exit(differ ? 1 : 0)

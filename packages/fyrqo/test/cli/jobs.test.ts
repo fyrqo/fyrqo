@@ -69,6 +69,7 @@ test('serverless builds say what their host does with jobs', () => {
   const vercel = serverlessJobsNotes({ adapter: adapter('vercel'), app: app() }, 2)
   expect(vercel).toHaveLength(2)
   expect(vercel[0]).toContain('memory driver on vercel')
+  expect(vercel[0]).toContain('a scheduled run whose call comes late is left out')
   expect(vercel[1]).toContain('/_fyrqo/jobs/cron')
   expect(vercel[1]).toContain('CRON_SECRET')
   const cf = serverlessJobsNotes({ adapter: adapter('cloudflare'), app: app('database') }, 1)
@@ -87,6 +88,7 @@ test('fyrqo jobs lists the jobs, their options and next runs', () => {
     bindings: () => undefined,
     bind: () => {},
     waitUntil: () => {},
+    unvisited: (platform) => platform,
     hasDb: false,
     log: () => {},
   })

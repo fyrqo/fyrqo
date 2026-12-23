@@ -1,8 +1,10 @@
 //! Response headers from the config (`headers` and `security`), applied as `@fyrqo/config/headers` applies them in
 //! the TS runtime: the same path matching, the same order, the same precedence.
 
+use crate::paths::RequestPath;
+use crate::response::{header_value, latin1};
 use crate::spec::HeaderRule;
-use http::{HeaderMap, HeaderName, HeaderValue};
+use http::{HeaderMap, HeaderName};
 
 /// Headers the framework set as defaults on a response (a response extension): rules may replace them.
 #[derive(Clone, Debug, Default)]
@@ -43,12 +45,12 @@ pub fn wants_nonce(rules: &[HeaderRule]) -> bool {
 /// The policy headers with `nonce` in place of `security.cspNonce`'s source.
 pub fn apply_nonce(headers: &mut HeaderMap, nonce: &str) {
     for name in ["content-security-policy", "content-security-policy-report-only"] {
-        let Some(v) = headers.get(name).and_then(|v| v.to_str().ok()) else { continue };
+        let Some(v) = headers.get(name).map(|v| latin1(v.as_bytes())) else { continue };
         if !v.contains(crate::defaults::CSP_NONCE_SOURCE) {
             continue;
         }
         let value = v.replace(crate::defaults::CSP_NONCE_SOURCE, &format!("'nonce-{nonce}'"));
-        if let Ok(v) = http::HeaderValue::from_str(&value) {
+        if let Some(v) = header_value(&value) {
             headers.insert(name, v);
         }
     }
@@ -56,13 +58,19 @@ pub fn apply_nonce(headers: &mut HeaderMap, nonce: &str) {
 
 /// What the rules that match `path` say about each header, by its name in lower case: the value of the last rule that
 /// sets it, or `None` when the last rule to name it removes it (`resolveHeaders` in TS).
-pub fn resolve_headers(rules: &[HeaderRule], path: &str) -> Vec<(String, Option<String>)> {
+pub fn resolve_headers<'a>(rules: &[HeaderRule], path: impl Into<RequestPath<'a>>) -> Vec<(String, Option<String>)> {
+    let path = path.into();
+    resolve_where(rules, |rule| path.under(rule))
+}
+
+/// `resolve_headers` with the rules whose path `counts`.
+fn resolve_where(rules: &[HeaderRule], counts: impl Fn(&str) -> bool) -> Vec<(String, Option<String>)> {
     let mut out: Vec<(String, Option<String>)> = Vec::new();
     let mut put = |name: String, value: Option<String>| match out.iter_mut().find(|(n, _)| *n == name) {
         Some(entry) => entry.1 = value,
         None => out.push((name, value)),
     };
-    for rule in rules.iter().filter(|r| path_matches(&r.path, path)) {
+    for rule in rules.iter().filter(|r| counts(&r.path)) {
         for (name, value) in &rule.set {
             put(name.to_ascii_lowercase(), Some(value.clone()));
         }
@@ -75,8 +83,24 @@ pub fn resolve_headers(rules: &[HeaderRule], path: &str) -> Vec<(String, Option<
 
 /// Applies the rules that match `path`, in order; a later rule wins for a header. A header is set when the response
 /// lacks it or when it is one of the framework's `defaults`; headers the app set itself are kept. Removing always applies.
-pub fn apply_header_rules(headers: &mut HeaderMap, path: &str, rules: &[HeaderRule], defaults: &[&str]) {
-    for (name, value) in resolve_headers(rules, path) {
+pub fn apply_header_rules<'a>(
+    headers: &mut HeaderMap,
+    path: impl Into<RequestPath<'a>>,
+    rules: &[HeaderRule],
+    defaults: &[&str],
+) {
+    apply(headers, resolve_headers(rules, path), defaults);
+}
+
+/// `apply_header_rules` for a file that goes by several names (as it is called, its address, its route's path).
+#[doc(hidden)]
+pub fn apply_file_rules(headers: &mut HeaderMap, names: &[&str], rules: &[HeaderRule], defaults: &[&str]) {
+    let resolved = resolve_where(rules, |rule| names.iter().any(|name| RequestPath::from(*name).under(rule)));
+    apply(headers, resolved, defaults);
+}
+
+fn apply(headers: &mut HeaderMap, resolved: Vec<(String, Option<String>)>, defaults: &[&str]) {
+    for (name, value) in resolved {
         let Ok(key) = HeaderName::from_bytes(name.as_bytes()) else { continue };
         match value {
             None => {
@@ -84,7 +108,7 @@ pub fn apply_header_rules(headers: &mut HeaderMap, path: &str, rules: &[HeaderRu
             }
             Some(v) => {
                 if (!headers.contains_key(&key) || defaults.contains(&name.as_str()))
-                    && let Ok(v) = HeaderValue::from_str(&v)
+                    && let Some(v) = header_value(&v)
                 {
                     headers.insert(key, v);
                 }
@@ -96,6 +120,7 @@ pub fn apply_header_rules(headers: &mut HeaderMap, path: &str, rules: &[HeaderRu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http::HeaderValue;
 
     fn rule(path: &str, set: &[(&str, &str)], remove: &[&str]) -> HeaderRule {
         HeaderRule {
@@ -133,5 +158,23 @@ mod tests {
         own.insert("cache-control", HeaderValue::from_static("private"));
         apply_header_rules(&mut own, "/", &rules, &[]);
         assert_eq!(own.get("cache-control").unwrap(), "private");
+    }
+
+    #[test]
+    fn a_policy_with_letters_outside_ascii_gets_its_nonce() {
+        let mut h = HeaderMap::new();
+        let nonce = crate::app::uuid();
+        let policy = format!("script-src {}; img-src https://bücher.example", crate::defaults::CSP_NONCE_SOURCE);
+        apply_header_rules(&mut h, "/", &[rule("/*", &[("Content-Security-Policy", &policy)], &[])], &[]);
+        apply_nonce(&mut h, &nonce);
+        let sent = h.get("content-security-policy").map(|v| latin1(v.as_bytes()));
+        assert_eq!(sent, Some(format!("script-src 'nonce-{nonce}'; img-src https://bücher.example")));
+    }
+
+    #[test]
+    fn a_letter_outside_ascii_is_a_byte_as_on_the_ts_runtime() {
+        let mut h = HeaderMap::new();
+        apply_header_rules(&mut h, "/", &[rule("/*", &[("X-Town", "Zürich")], &[])], &[]);
+        assert_eq!(h.get("x-town").map(HeaderValue::as_bytes), Some(&b"Z\xfcrich"[..]));
     }
 }

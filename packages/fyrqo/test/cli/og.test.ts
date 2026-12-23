@@ -62,6 +62,9 @@ describe('og', () => {
     expect(imageFile('/docs/routing/')).toBe('og/docs/routing.png')
     // `og.dir` names the folder.
     expect(imageFile('/docs/routing', '/social/cards/')).toBe('social/cards/docs/routing.png')
+    // Named by the decoded address, as the page's own file is.
+    expect(imageFile('/ar/%D8%AD%D9%88%D9%84')).toBe('og/ar/حول.png')
+    expect(imageFile('/items/a%3Ab')).toBe('og/items/a%3Ab.png')
   })
 
   test('a page keeps the tags it already has', () => {

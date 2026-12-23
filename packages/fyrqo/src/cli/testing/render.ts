@@ -170,16 +170,22 @@ export async function hydrate(
   name: string,
   props: Record<string, unknown> = {},
 ): Promise<Rendered> {
+  const page = document.createElement('div')
+  page.innerHTML = await serverHtml(file, name, props)
+  const island = page.querySelector<HTMLElement>('fyrqo-island')
   const container = document.createElement('div')
-  container.innerHTML = await html(file, name, props)
+  container.innerHTML = (island ?? page).innerHTML
   document.body.append(container)
+  // The children of an island are in its HTML. Its code gets only what the server says about them.
+  const { children }: { children?: unknown } = JSON.parse(island?.dataset.p ?? '{}')
+  const own = children ? { ...props, children } : props
   const browser: unknown = await import(file)
   const component: unknown =
     browser && typeof browser === 'object'
       ? (Reflect.get(browser, `__fi_${name}`) ?? Reflect.get(browser, name))
       : undefined
   if (typeof component !== 'function') throw new Error(`[fyrqo/test] ${file} has no export ${name}`)
-  const dispose = hydrateDom(() => component(props), container)
+  const dispose = hydrateDom(() => component(own), container)
   const unmount = (): void => {
     dispose()
     container.remove()

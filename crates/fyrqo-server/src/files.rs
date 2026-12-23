@@ -5,6 +5,7 @@ use crate::options::StaticOptions;
 use bytes::Bytes;
 use futures_util::StreamExt;
 use fyrqo::defaults as d;
+use fyrqo::paths::PageFile;
 use fyrqo::{Body, Response};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use std::path::{Component, Path, PathBuf};
@@ -53,6 +54,36 @@ fn extension(path: &str) -> String {
 use fyrqo::download::parse_http_date;
 pub use fyrqo::download::{file_etag, http_date, if_range_holds, parse_range};
 
+/// A whole file of the `static` folder, on its answer: what the compressor keeps one copy of (`compress.rs`).
+#[derive(Clone, Debug)]
+#[cfg_attr(not(feature = "compression"), allow(dead_code))]
+pub(crate) struct WholeFile {
+    pub path: PathBuf,
+    pub size: u64,
+    /// When it last changed, in milliseconds: with the size, its version.
+    pub mtime: u64,
+    /// Under `immutablePrefix`: its name changes with its content.
+    pub hashed: bool,
+}
+
+#[cfg(feature = "compression")]
+impl WholeFile {
+    /// Its bytes, or `None` when the disk has another version by now.
+    pub fn read(&self) -> Option<Vec<u8>> {
+        let mut file = std::fs::File::open(&self.path).ok()?;
+        let meta = file.metadata().ok()?;
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut raw).ok()?;
+        (meta.len() == self.size && mtime(&meta) == self.mtime && raw.len() as u64 == self.size).then_some(raw)
+    }
+}
+
+/// When a file last changed, in milliseconds since the epoch.
+fn mtime(meta: &std::fs::Metadata) -> u64 {
+    let since = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    since.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+}
+
 /// The route path of a prerendered page's file: `/about.html` → `/about`, `/blog/index.html` → `/blog`.
 fn page_path(file: &str, index: Option<&str>) -> String {
     let path = match index {
@@ -62,6 +93,20 @@ fn page_path(file: &str, index: Option<&str>) -> String {
     let path = path.strip_suffix(".html").unwrap_or(path);
     let path = if path.len() > 1 { path.strip_suffix('/').unwrap_or(path) } else { path };
     if path.is_empty() { "/".to_string() } else { path.to_string() }
+}
+
+/// A file on disk.
+struct Found {
+    path: PathBuf,
+    size: u64,
+    /// When it was written, in milliseconds.
+    mtime: u64,
+}
+
+/// The file at `path`, if there is one.
+async fn find(path: PathBuf) -> Option<Found> {
+    let meta = tokio::fs::metadata(&path).await.ok().filter(std::fs::Metadata::is_file)?;
+    Some(Found { path, size: meta.len(), mtime: mtime(&meta) })
 }
 
 /// Serves a file for this request, or `None` for the app to handle. `path` is the request's, still encoded; `search`
@@ -74,6 +119,19 @@ pub async fn serve_static(
     options: &StaticOptions,
     served: &(dyn Fn(&str) -> bool + Sync),
 ) -> Option<Response> {
+    let page = |address: &str| served(address).then(|| PageFile { path: address.to_string(), ..PageFile::default() });
+    serve_file(method, path, search, headers, options, &page).await
+}
+
+/// [`serve_static`], where `page` is what the app knows of the prerendered page at an address (`Fetch::page`).
+pub(crate) async fn serve_file(
+    method: &Method,
+    path: &str,
+    search: &str,
+    headers: &HeaderMap,
+    options: &StaticOptions,
+    page: &(dyn Fn(&str) -> Option<PageFile> + Sync),
+) -> Option<Response> {
     if method != Method::GET && method != Method::HEAD {
         return None;
     }
@@ -85,7 +143,7 @@ pub async fn serve_static(
     // `/about`, and `always` sends a page asked for without its slash to the URL with it.
     let mode = fyrqo::paths::slash_mode(options.trailing_slash);
     let slash = fyrqo::paths::trailing_slash(&pathname, mode);
-    let page = match &slash {
+    let slashed = match &slash {
         Some(fyrqo::paths::Slash::Redirect(_)) if pathname.ends_with('/') => return None,
         Some(fyrqo::paths::Slash::Path(p)) => {
             pathname = p.clone();
@@ -102,35 +160,51 @@ pub async fn serve_static(
         Some(fyrqo::spec::Toggle::On(s)) => Some(s.clone()),
         None => Some(d::INDEX_FILE.to_string()),
     };
-    let candidates: Vec<String> = if pathname == "/" {
-        index.as_ref().map(|i| vec![format!("/{i}")]).unwrap_or_default()
-    } else if !extension(&pathname).is_empty() || !options.html_extension.unwrap_or(d::STATIC_HTML_EXTENSION) {
-        if page { Vec::new() } else { vec![pathname.clone()] }
-    } else if page {
-        vec![format!("{pathname}.html")]
-    } else {
-        vec![format!("{pathname}.html"), pathname.clone()]
+    let pretty = extension(&pathname).is_empty() && options.html_extension.unwrap_or(d::STATIC_HTML_EXTENSION);
+    let mut candidates: Vec<String> = match (pathname.as_str(), pretty, slashed) {
+        ("/", ..) => index.iter().map(|i| format!("/{i}")).collect(),
+        (_, false, true) => Vec::new(),
+        (_, false, false) => vec![pathname.clone()],
+        (_, true, true) => vec![format!("{pathname}.html")],
+        (_, true, false) => vec![format!("{pathname}.html"), pathname.clone()],
     };
+    // The address as the app reads it. The build keeps some characters escaped in a file name (`/a%3Ab` →
+    // `a%3Ab.html`): that file comes before one with the character itself.
+    let address = path.contains('%').then(|| fyrqo::paths::canonical_path(path, mode));
+    if let Some(address) = &address {
+        for ending in [(!slashed).then_some(false), pretty.then_some(true)].into_iter().flatten() {
+            let built = format!("/{}", fyrqo::router::file_for(address, ending));
+            if !candidates.contains(&built) {
+                candidates.insert(0, built);
+            }
+        }
+    }
+    let asked = address.as_deref().map(|address| page_path(address, index.as_deref()));
     let root = PathBuf::from(options.dir.as_deref().filter(|d| !d.is_empty())?);
     for candidate in candidates {
         let rel = Path::new(candidate.trim_start_matches('/'));
         if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
             return None;
         }
-        // A prerendered page is a route: one the deployment's lists leave out is not served (the app answers 404).
-        let policy_path =
-            if candidate.ends_with(".html") { Some(page_path(&candidate, index.as_deref())) } else { None };
-        if policy_path.as_deref().is_some_and(|path| !served(path)) {
-            return None;
-        }
-        let full = root.join(rel);
-        let Ok(meta) = tokio::fs::metadata(&full).await else { continue };
-        if !meta.is_file() {
-            continue;
-        }
+        // Its parts, not its text: `a/./b` is `a/b`.
+        let Some(mut file) = find(root.join(rel.components().collect::<PathBuf>())).await else { continue };
+        let is_page = candidate.ends_with(".html");
+        let name = if is_page { page_path(&candidate, index.as_deref()) } else { candidate };
+        let own = address.as_ref().map(|_| fyrqo::paths::built_address(&name));
+        // A prerendered page is a route: one the deployment's lists leave out is not served (the app answers 404),
+        // however its address is spelled.
+        let known = if is_page || pretty {
+            let own = own.as_deref().unwrap_or(&name);
+            if asked.as_deref().is_some_and(|asked| asked != own && page(asked).is_none()) {
+                return None;
+            }
+            Some(page(own)?)
+        } else {
+            None
+        };
         // `always`: a page asked for without its slash goes to the URL with it (files stay where they are), the path
         // as the request wrote it (still encoded).
-        if add_slash && candidate != pathname {
+        if add_slash && is_page {
             let mut r = http::Response::new(Body::Empty);
             *r.status_mut() = StatusCode::PERMANENT_REDIRECT;
             let to = format!("{}/{search}", fyrqo::url::local_path(path));
@@ -139,33 +213,47 @@ pub async fn serve_static(
             }
             return Some(r);
         }
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
-        return Some(
-            respond(method, &full, meta.len(), mtime, policy_path.as_deref().unwrap_or(&pathname), headers, options)
-                .await,
-        );
+        // A page's file in the reader's language, beside its own (`about.es.html`). One the build did not write is the
+        // app's to render.
+        let (locale, vary) = match &known {
+            Some(page) if is_page => (page.locale.as_deref(), page.vary.as_slice()),
+            _ => (None, &[][..]),
+        };
+        if let Some(locale) = locale {
+            file = find(file.path.with_extension(format!("{locale}.html"))).await?;
+        }
+        // A header rule names a file as it is called, by its address, or by its page's path.
+        let mut names = vec![name.as_str()];
+        names.extend(own.as_deref().filter(|own| *own != name));
+        names.extend(known.as_ref().map(|page| page.path.as_str()).filter(|path| *path != name));
+        let mut response = respond(method, &file, locale, &names, headers, options).await;
+        for field in vary {
+            response.headers_mut().append(http::header::VARY, HeaderValue::from_static(field));
+        }
+        return Some(response);
     }
     None
 }
 
 async fn respond(
     method: &Method,
-    path: &Path,
-    size: u64,
-    mtime: u64,
-    pathname: &str,
+    file: &Found,
+    locale: Option<&str>,
+    names: &[&str],
     req: &HeaderMap,
     o: &StaticOptions,
 ) -> Response {
+    let &Found { ref path, size, mtime } = file;
     let ext = extension(&path.to_string_lossy());
     let prefix = o.immutable_prefix.as_deref().unwrap_or(d::ASSETS_PREFIX);
     // Each validator can be turned off (`server.static.etag`, `lastModified`): then its header is not sent and its
     // request header is not answered.
     let tag = o.etag.unwrap_or(d::STATIC_ETAG).then(|| file_etag(size, mtime));
+    // One address, a file per language: two of them can have the same size and date.
+    let tag = tag.map(|tag| match locale {
+        Some(locale) => format!("{}-{locale}\"", tag.trim_end_matches('"')),
+        None => tag,
+    });
     let dated = o.last_modified.unwrap_or(d::STATIC_LAST_MODIFIED);
     let mut h = HeaderMap::new();
     let set = |h: &mut HeaderMap, k: &'static str, v: &str| {
@@ -174,7 +262,8 @@ async fn respond(
         }
     };
     set(&mut h, "content-type", o.types.get(&ext).map_or(media_type(&ext), String::as_str));
-    let cc = if pathname.starts_with(prefix) {
+    let hashed = names.first().is_some_and(|name| name.starts_with(prefix));
+    let cc = if hashed {
         o.immutable_cache_control.as_deref().unwrap_or(d::CACHE_IMMUTABLE)
     } else {
         o.cache_control.as_deref().unwrap_or(d::CACHE_REVALIDATE)
@@ -188,7 +277,7 @@ async fn respond(
     }
     // `security` and `headers` from the config; the cache-control above is a default they may replace.
     if let Some(rules) = &o.headers {
-        fyrqo::headers::apply_header_rules(&mut h, pathname, rules, &["cache-control"]);
+        fyrqo::headers::apply_file_rules(&mut h, names, rules, &["cache-control"]);
     }
     let get = |k: &str| req.get(k).and_then(|v| v.to_str().ok());
     let inm = tag.as_deref().and_then(|t| get("if-none-match").map(|inm| (inm, t)));
@@ -241,13 +330,17 @@ async fn respond(
     if method == Method::HEAD || len == 0 {
         return build(status, Body::Empty, h);
     }
-    build(status, file_body(path.to_path_buf(), start, len).await, h)
+    let mut r = build(status, file_body(path, start, len).await, h);
+    if range.is_none() {
+        r.extensions_mut().insert(WholeFile { path: path.to_path_buf(), size, mtime, hashed });
+    }
+    r
 }
 
 /// Small files are read at once; larger ones stream.
-async fn file_body(path: PathBuf, start: u64, len: u64) -> Body {
+async fn file_body(path: &Path, start: u64, len: u64) -> Body {
     const SMALL: u64 = 64 * 1024;
-    let Ok(mut file) = tokio::fs::File::open(&path).await else { return Body::Empty };
+    let Ok(mut file) = tokio::fs::File::open(path).await else { return Body::Empty };
     if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
         return Body::Empty;
     }

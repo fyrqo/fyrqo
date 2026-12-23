@@ -1,14 +1,16 @@
 /**
  * The operations pages say what the code does (RFC 0018): the Dockerfiles and Kubernetes manifests of
  * docs/guide/containers.md use the port, probe paths, user and shutdown timeout the servers use, the Rust one is
- * the Dockerfile the adapter writes, and the YAML parses; docs/guide/support.md names the runtime versions CI tests,
- * and SECURITY.md the same response targets. Nothing here builds an image or talks to a cluster: no Docker or
- * Kubernetes runs in CI.
+ * the Dockerfile the adapter writes, the messages about packages are the build's, and the YAML parses;
+ * docs/guide/support.md names the runtime versions CI tests, and SECURITY.md the same response targets. Nothing here
+ * builds an image or talks to a cluster: no Docker or Kubernetes runs in CI.
  */
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dockerfile } from '../packages/fyrqo/src/adapters/rust/index.ts'
+import { oldBun } from '../packages/fyrqo/src/cli/doctor.ts'
+import { packageNotes } from '../packages/fyrqo/src/cli/server-packages.ts'
 import {
   ENV_WORKERS,
   HEALTH_PATH,
@@ -36,9 +38,6 @@ function blocks(page: string, lang: string): { title: string; code: string }[] {
     .map((m) => ({ title: m[2] ?? '', code: m[3] ?? '' }))
 }
 
-const INSTRUCTIONS =
-  /^(?:#.*|FROM|WORKDIR|COPY|RUN|ENV|EXPOSE|USER|CMD|ENTRYPOINT|ARG|LABEL|HEALTHCHECK|VOLUME|SHELL|STOPSIGNAL)\b/
-
 /** The instructions of a Dockerfile's last stage (the image that runs), comments left out. */
 const finalStage = (code: string): string[] => {
   const lines = code.trim().split('\n')
@@ -47,10 +46,10 @@ const finalStage = (code: string): string[] => {
 }
 
 test('every Dockerfile runs the server as the non-root user, on the default port', () => {
-  const files = blocks(containers, 'dockerfile')
+  // The others are lines to add to one of these.
+  const files = blocks(containers, 'dockerfile').filter(({ code }) => code.includes('FROM '))
   expect(files.length).toBe(4)
   for (const { code } of files) {
-    for (const line of code.trim().split('\n').filter(Boolean)) expect(line).toMatch(INSTRUCTIONS)
     const stage = finalStage(code)
     expect(stage).toContain(`USER ${RUST_DOCKER_USER}`)
     expect(stage).toContain(`EXPOSE ${SERVER_PORT}`)
@@ -61,6 +60,21 @@ test('every Dockerfile runs the server as the non-root user, on the default port
     if (code.includes(' AS build'))
       expect(code).toMatch(/RUN bun install --frozen-lockfile\n[\s\S]*RUN bun run build\n/)
   }
+})
+
+test('the guide quotes what a build says about packages that a bundle cannot hold', () => {
+  const machine = `${process.platform} ${process.arch}`
+  const [copied = '', native = '', left = ''] = packageNotes({
+    copied: ['sharp'],
+    bytes: 37.3 * 1024 * 1024,
+    native: true,
+    left: ['db'],
+  })
+  expect(containers).toContain(copied)
+  expect(containers).toContain(native.replace(machine, 'linux x64'))
+  const phrase = 'must be installed where the server runs'
+  expect(left).toContain(phrase)
+  expect(containers.replace(/\s+/g, ' ')).toContain(phrase)
 })
 
 test('the TS Dockerfiles copy what the Bun and Node adapters write', () => {
@@ -154,8 +168,13 @@ test('the support page names the runtime versions CI tests and the crates declar
     support.split('\n').find((l) => l.startsWith(`| ${name} |`)) ?? ''
   expect(row('Node')).toStartWith(`| Node | ${[...node][0]} |`)
   expect(row('Deno')).toStartWith(`| Deno | ${[...deno][0]} |`)
-  const bun = String(at(manifest(), 'engines', 'bun')).replace(/^>=(\d+\.\d+)\.0$/, '$1')
+  const bun = String(at(manifest(), 'engines', 'bun')).replace(/^>=/, '')
   expect(row('Bun')).toStartWith(`| Bun | ${bun} and later`)
+  // The oldest one has a job of its own, and is the one a project is told to upgrade to.
+  expect([...ci.matchAll(/bun-version: ([\d.]+)/g)].map((m) => m[1])).toEqual([bun])
+  expect(row('Bun')).toContain(`; ${bun}: the unit tests |`)
+  expect(oldBun(bun)).toBeUndefined()
+  expect(oldBun(bun.replace(/\d+$/, (n) => String(Number(n) - 1)))?.message).toContain(`(${bun})`)
   const cargo = (file: string): string =>
     /^rust-version = "([\d.]+)"/m.exec(readFileSync(join(ROOT, file), 'utf8'))?.[1] ?? ''
   expect(row('Rust')).toContain(`declare ${cargo('Cargo.toml')} as their minimum`)

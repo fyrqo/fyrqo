@@ -182,16 +182,21 @@ function lexicalNames(body: AnyNode[], out: string[]): void {
   }
 }
 
-const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
+export const FUNCTIONS: ReadonlySet<string> = new Set([
+  'FunctionDeclaration',
+  'FunctionExpression',
+  'ArrowFunctionExpression',
+])
 
 /** `var` declarations anywhere in a function body, outside nested functions (they hoist). */
-function varNames(node: AnyNode, out: string[]): void {
+export function varNames(node: AnyNode, out: string[]): string[] {
   visit(node, (child) => {
     if (FUNCTIONS.has(child.type)) return false
     if (child.type === 'VariableDeclaration' && child.kind === 'var')
       for (const d of asNodes(child.declarations)) patternNames(d.id, out)
     return undefined
   })
+  return out
 }
 
 /** The names a node binds for its own subtree: a function's, block's, loop's or catch's scope. */
@@ -201,12 +206,12 @@ export function scopeNames(node: AnyNode): string[] {
     // A function expression's own name is visible inside it only.
     const own = node.type === 'FunctionExpression' ? nameOf(node.id) : undefined
     if (own) out.push(own)
+    // Not the `var`s of its body: a default value (`(max = LIMIT) => { var LIMIT }`) means the name outside.
     for (const p of asNodes(node.params)) patternNames(p, out)
-    const body = asNode(node.body)
-    if (body?.type === 'BlockStatement') varNames(body, out)
-  } else if (node.type === 'BlockStatement' || node.type === 'StaticBlock')
+  } else if (node.type === 'BlockStatement' || node.type === 'StaticBlock') {
     lexicalNames(asNodes(node.body), out)
-  else if (node.type === 'SwitchStatement')
+    varNames(node, out)
+  } else if (node.type === 'SwitchStatement')
     for (const c of asNodes(node.cases)) lexicalNames(asNodes(c.consequent), out)
   else if (node.type === 'CatchClause') patternNames(node.param, out)
   else if (node.type === 'ForStatement') lexicalNames(asNodes([node.init]), out)

@@ -53,7 +53,10 @@ export interface ServiceConfig
   entry?: string
   /** Override inherited localization settings or disable localization for this target. */
   i18n?: Partial<I18nConfig> | false
-  /** The production server's port. `--port` and `PORT` win at deploy time. */
+  /**
+   * The production server's port. Started alone, `--port` and `PORT` win. Without it: `server.port`, or 3000, and for
+   * apps started together the next free one from there.
+   */
   port?: number
   /** The production server's interface. `--host` and `HOST` win at deploy time. */
   host?: string

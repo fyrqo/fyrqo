@@ -9,7 +9,7 @@ order: 4
 
 ## For
 
-`For` renders a list. Rows are keyed by item identity: when the list changes, existing rows are moved rather than re-created, and removed rows are disposed.
+`For` renders a list. Rows are keyed by item identity: when the list changes, existing rows are moved rather than re-created, and removed rows are disposed. The list can be a new array each time, or a [`reactive`](/docs/signals#reactive-write-it-as-plain-javascript) one that you change in place (`push`, `splice`, `sort`, `list[0] = item`).
 
 ```tsx
 import { For } from 'fyrqo'
@@ -32,8 +32,8 @@ With `key`, rows are matched by what identifies an item, not by object identity.
   {(todo, index) => (
     <li>
       {index() + 1}. {todo().title}
-      <button onClick={() => remove(todo().id)}>Delete</button>
-      <button onClick={() => move(index(), index() - 1)}>Up</button>
+      <button onClick={() => remove(todos, todo().id)}>Delete</button>
+      <button onClick={() => move(todos, index(), index() - 1)}>Up</button>
     </li>
   )}
 </For>

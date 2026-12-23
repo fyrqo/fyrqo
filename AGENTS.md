@@ -5,7 +5,7 @@ Guidance for AI coding assistants working on the Fyrqo framework itself. Humans:
 app *with* Fyrqo instead? See [docs/guide](docs/guide) or https://www.fyrqo.com/llms.txt.
 
 Fyrqo is a TypeScript web framework: server-rendered HTML, compiled signals, lazy islands, and an
-optional Rust runtime that serves the same HTML byte for byte. Tooling runs on Bun ≥ 1.4 (CI: the version
+optional Rust runtime that serves the same HTML byte for byte. Tooling runs on Bun ≥ 1.4.5 (CI: the version
 `packageManager` in `package.json` names).
 
 ## Layout
@@ -66,6 +66,8 @@ run them one at a time.
   area (`compiler`, `dom`, `cli`, `adapters`…). The pre-commit hook runs Biome on staged files and the typecheck.
 - **Changesets**: `bun run changeset` for any user-facing change (skip for docs, tests, internal
   refactors). Two packages: `fyrqo` and `create-fyrqo`, each with its own version; the crates follow `fyrqo`'s.
+  What an app notices after an update gets a `Changes (<area>):` paragraph there (CONTRIBUTING.md, "Changes an app notices");
+  `bun scripts/compare-release.ts` finds what differs from the last release and fails when no changeset tells it.
 - **Defaults live only in `packages/fyrqo/src/config/defaults.ts`** and its area files (`config/defaults/*.ts`,
   imported directly: a re-export from `defaults.ts` grows client bundles). Never hardcode a default elsewhere;
   `crates/fyrqo/src/defaults.rs` is generated from them (`bun run gen`; `config/all-defaults.ts` lists every file).
@@ -76,7 +78,8 @@ run them one at a time.
   `packages/fyrqo/README.md` (the npm page; from the root `README.md`), and `scripts/registry.json` (the test
   registry the preflight hashes units by; from every file and `scripts/registry.config.ts`).
 - **Docs**: `docs/guide/*.md` is the docs SSOT. Frontmatter (`title`, `description`, `section`,
-  `order`) places a page in the site's nav and in llms.txt. A feature and its docs change together.
+  `order`) places a page in the site's nav and in llms.txt. A feature and its docs change together. Every sample is
+  checked: `bun scripts/guide-samples.ts <page>` (rules in CONTRIBUTING.md).
 - **Both runtimes**: a behaviour change lands in TS, Rust, docs and parity tests in one PR.
 - **Code**: strict TS (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), no `any`
   (use `unknown` and narrow), no new casts or non-null assertions (`scripts/types.test.ts` counts them from the

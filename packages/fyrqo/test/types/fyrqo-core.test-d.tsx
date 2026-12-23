@@ -215,6 +215,7 @@ expectTypeOf(isThenable).guards.toEqualTypeOf<PromiseLike<unknown>>()
 // SSR_HOOKS: optional hooks the server renderer installs.
 expectTypeOf(SSR_HOOKS).toHaveProperty('image').toEqualTypeOf<{ auto: boolean } | undefined>()
 expectTypeOf(SSR_HOOKS.suspend).toEqualTypeOf<(<T>(value: T) => T) | undefined>()
+expectTypeOf(SSR_HOOKS.rendering).toEqualTypeOf<(() => boolean) | undefined>()
 
 // Component and ParentProps: a function of props to an element; ParentProps adds optional children.
 expectTypeOf<Component<{ name: string }>>().toEqualTypeOf<

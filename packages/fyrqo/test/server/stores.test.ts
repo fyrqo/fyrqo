@@ -4,7 +4,7 @@ import { signal } from '#core'
 import type { PageModule, RouteDef } from '#router'
 import { createHandler, type HookContext } from '../../src/server/handler.ts'
 import { island, SSRNode } from '../../src/server/runtime.ts'
-import { defineStore, memoryStorage, useStore } from '../../src/store/index.ts'
+import { defineStore, memoryStorage, reactive, useStore } from '../../src/store/index.ts'
 
 const KEY = 'k'.repeat(32)
 let n = 0
@@ -100,6 +100,39 @@ describe('request scope', () => {
     expect(handed(html)[def.id]).toEqual({ n: 10, secret: '' })
     expect(html).toContain('<script type="module" src="/router.js"></script>')
     expect(html).toContain('</script><script type="module" async>L</script></body>')
+  })
+
+  test('each request starts its `reactive` state from the constant it is made with', async () => {
+    const CART = { rows: [{ name: 'pen', tags: ['new'] }], owner: { name: '' } }
+    const def = defineStore(uid('constant'), () => ({ cart: reactive(CART) }))
+    const change = (cart: typeof CART): void => {
+      cart.rows.push({ name: `row ${cart.rows.length}`, tags: [] })
+      cart.rows[0]?.tags.push('seen')
+      cart.owner.name += 'Ada'
+    }
+    const route: RouteDef = {
+      id: '/cart',
+      pattern: '/cart',
+      layouts: [],
+      page: {
+        loader: () => change(useStore(def).cart),
+        default: view(() => {
+          // A component's own state, made from the same constant.
+          const mine = reactive(CART)
+          change(mine)
+          return JSON.stringify([useStore(def).cart, mine])
+        }),
+      },
+    }
+    const handler = app([route])
+    const cart = structuredClone(CART)
+    change(cart)
+    for (let request = 0; request < 2; request++) {
+      const html = await (await get(handler, '/cart')).text()
+      expect(html).toContain(JSON.stringify([cart, cart]))
+      expect(handed(html)[def.id]).toEqual({ cart })
+    }
+    expect(CART).toEqual({ rows: [{ name: 'pen', tags: ['new'] }], owner: { name: '' } })
   })
 
   test('concurrent requests never see each other’s instance', async () => {
@@ -322,6 +355,58 @@ describe('session scope', () => {
     try {
       const res = await get(app(routes, undefined, true), '/show')
       expect(res.headers.get('set-cookie')).toBeNull()
+    } finally {
+      delete process.env.FYRQO_TEST_STORE_SESSION
+    }
+  })
+
+  test('an async schema: `$ready` waits for the session copy, and only a change is saved', async () => {
+    process.env.FYRQO_TEST_STORE_SESSION = KEY
+    try {
+      const form = defineStore(uid('form'), () => ({ name: signal(''), city: signal('') }), {
+        scope: 'session',
+        schema: {
+          '~standard': {
+            version: 1,
+            vendor: 'test',
+            validate: async (value) => {
+              await wait(5)
+              return { value: Object(value) }
+            },
+          },
+        },
+      })
+      const answer = async (change: { name?: string; city?: string }) => {
+        const store = useStore(form)
+        await store.$ready
+        store.$patch(change)
+        return Response.json(store.$snapshot())
+      }
+      const handler = app(
+        [
+          {
+            id: '/form',
+            pattern: '/form',
+            layouts: [],
+            endpoint: {
+              GET: () => answer({}),
+              PUT: () => answer({ name: 'Ada' }),
+              PATCH: () => answer({ city: 'Paris' }),
+            },
+          },
+        ],
+        undefined,
+        true,
+      )
+      const ask = (method: string, cookie = '') =>
+        get(handler, '/form', { method, headers: { origin: 'http://localhost', cookie } })
+      const first = await ask('PUT')
+      const second = await ask('PATCH', cookieOf(first))
+      expect(await second.json()).toEqual({ name: 'Ada', city: 'Paris' })
+      const third = await ask('GET', cookieOf(second))
+      expect(await third.json()).toEqual({ name: 'Ada', city: 'Paris' })
+      // Only read: nothing to save, so no cookie.
+      expect(third.headers.get('set-cookie')).toBeNull()
     } finally {
       delete process.env.FYRQO_TEST_STORE_SESSION
     }

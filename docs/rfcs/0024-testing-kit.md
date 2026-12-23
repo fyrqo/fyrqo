@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-11
 - Author(s): axxra
-- Status: accepted (the maintainer approved the plan that includes it)
+- Status: implemented (2026-12-15; accepted when the maintainer approved the plan that includes it)
 - Tracking issue:
 
 ## Summary

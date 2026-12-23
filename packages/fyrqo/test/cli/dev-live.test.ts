@@ -183,6 +183,48 @@ test('dev reloads nested config imports once and ordinary page edits keep the lo
   }
 }, 20000)
 
+test('a mistake in a Rust crate is shown on the page, and the server goes on', async () => {
+  const { create, remove } = projects()
+  const manifest = '[package]\nname = "server"\n'
+  const root = create({
+    'fyrqo.config.ts': 'export default {}',
+    'src/routes/+page.tsx': 'export default function Page(){return <p>page</p>}',
+    'server/Cargo.toml': manifest,
+    'server/src/lib.rs': '#[fyrqo::export]\npub struct Half',
+  })
+  const app = await devApp({ root, overrides: {} })
+  const edit = (file: string, source: string) =>
+    new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`No update for ${file}`)), 5000)
+      app.publish = (event) => {
+        clearTimeout(timer)
+        resolve(event)
+      }
+      writeFileSync(join(root, file), source)
+    })
+  const html = async () =>
+    (
+      await app.fetch(new Request('http://localhost/', { headers: { accept: 'text/html' } }), {
+        upgrade: () => false,
+        timeout: () => {},
+      })
+    )?.text()
+  try {
+    // At the start, then after a save, in the source and in the manifest.
+    expect(await html()).toContain('lib.rs:1')
+    expect(await edit('server/src/lib.rs', '// nothing yet')).toContain('"update"')
+    expect(await html()).toContain('<p>page</p>')
+    expect(await edit('server/src/lib.rs', '#[fyrqo::before]\npub fn a() {}')).toContain('lib.rs:1')
+    expect(await edit('server/src/lib.rs', '// nothing')).toContain('"update"')
+    expect(await edit('server/Cargo.toml', '[package')).toContain('Cargo.toml')
+    expect(await edit('server/Cargo.toml', manifest)).toContain('"update"')
+    expect(await html()).toContain('<p>page</p>')
+  } finally {
+    await app.stop()
+    remove()
+  }
+}, 30000)
+
 test('service start files follow local JSON settings and release removed imports', async () => {
   const { create, remove } = projects()
   const root = create({

@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use fyrqo::schema::{Operation, check_response, is_json_type};
-use fyrqo::{App, Method, TestPlatform, http, json};
+use fyrqo::{App, Body, Ctx, Error, Method, Response, TestPlatform, Value, bridge, http, json, response};
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -103,4 +103,138 @@ fn the_app_checks_endpoint_answers_when_operations_json_has_response_schemas() {
     assert_eq!(get(&a, "HEAD", "/api/n/two").0, 200);
     // A production build writes no response schemas: answers go out unchecked.
     assert_eq!(get(&app(false), "GET", "/api/n/two"), (200, r#"{"n":"two"}"#.to_string()));
+}
+
+#[test]
+fn a_file_is_sent_with_nosniff_unless_the_app_set_the_header() {
+    // The same answers as `file()` in `packages/fyrqo/test/openapi/data-client.test.ts`.
+    let sent = |status: u16, own: &'static [(&'static str, &'static str)], method: &str, ask: (&str, &str)| {
+        let a = App::builder()
+            .api(Method::GET, "/file", move |ctx| async move {
+                let mut r = http::Response::new(fyrqo::Body::from("<b>file"));
+                *r.status_mut() = http::StatusCode::from_u16(status).unwrap();
+                for (name, value) in own {
+                    r.headers_mut().insert(*name, value.parse().unwrap());
+                }
+                let options = fyrqo::Value::object([("range", fyrqo::Value::Bool(true)), ("etag", "\"v1\"".into())]);
+                Ok(fyrqo::download::file(&ctx, r, &options))
+            })
+            .build()
+            .unwrap();
+        let r = http::Request::builder().method(method).uri("http://site.test/file").header(ask.0, ask.1);
+        let res = block_on(a.fetch(r.body(fyrqo::Body::Empty).unwrap(), Arc::new(TestPlatform::default())));
+        let sniff = res.headers().get("x-content-type-options").map(|v| v.to_str().unwrap().to_string());
+        (res.status().as_u16(), sniff)
+    };
+    let nosniff = || Some("nosniff".to_string());
+    let any = ("accept", "*/*");
+    assert_eq!(sent(200, &[], "GET", any), (200, nosniff()));
+    assert_eq!(sent(200, &[], "HEAD", any), (200, nosniff()));
+    assert_eq!(sent(200, &[], "GET", ("range", "bytes=1-2")), (206, nosniff()));
+    assert_eq!(sent(200, &[], "GET", ("range", "bytes=99-")), (416, nosniff()));
+    assert_eq!(sent(200, &[], "GET", ("if-none-match", "\"v1\"")), (304, nosniff()));
+    // Encoded by the app: its body goes as it is, the header with it.
+    assert_eq!(sent(200, &[("content-encoding", "identity")], "GET", any), (200, nosniff()));
+    assert_eq!(sent(200, &[("x-content-type-options", "off")], "GET", any), (200, Some("off".to_string())));
+    // Anything but a file's own answer passes through.
+    assert_eq!(sent(404, &[], "GET", any), (404, None));
+}
+
+/// The ways compiled code sets a header: `ctx.setHeader()`, `response.headers.set()`, and the `headers` of `json()` and
+/// `new Response()`, as an object and as pairs.
+const WAYS: [&str; 5] = ["ctx", "set", "json", "response", "pairs"];
+
+fn answer(ctx: &Ctx, way: &str, name: &str, value: &str) -> fyrqo::Result<Response> {
+    let headers = match way {
+        "pairs" => Value::array(vec![Value::array(vec![name.into(), value.into()])]),
+        _ => Value::object([(name, Value::from(value))]),
+    };
+    let init = Value::object([("headers", headers)]);
+    let mut r = fyrqo::text("ok", 200);
+    match way {
+        "ctx" => ctx.try_set_header(name, value)?,
+        "set" => bridge::set_header(&mut r, name, value)?,
+        "json" => return bridge::json_response(&"ok".into(), &init),
+        _ => return bridge::response(&"ok".into(), &init),
+    }
+    Ok(r)
+}
+
+#[test]
+fn a_header_is_sent_as_on_the_ts_runtime_however_it_is_set() {
+    let values = [("Café", &b"Caf\xe9"[..]), (" padded \r\n", b"padded"), ("a\tb", b"a\tb"), ("", b"")];
+    for (way, (value, bytes)) in WAYS.into_iter().flat_map(|way| values.map(|v| (way, v))) {
+        let handler = move |ctx: Arc<Ctx>| async move { answer(&ctx, way, "X-Title", value) };
+        let app = App::builder().api(Method::GET, "/", handler).build().unwrap();
+        let request = http::Request::get("http://site.test/").body(Body::Empty).unwrap();
+        let sent = block_on(app.fetch(request, Arc::new(TestPlatform::default())));
+        assert_eq!(sent.headers().get("x-title").map(|v| v.as_bytes()), Some(bytes), "{way}: {value:?}");
+    }
+    // What the response had by itself gives way, and a name may come again.
+    let pairs = [("content-type", "text/csv"), ("x-a", "1"), ("x-a", "2")];
+    let pairs = pairs.map(|(k, v)| Value::array(vec![k.into(), v.into()]));
+    let init = Value::object([("headers", Value::array(pairs.to_vec()))]);
+    let sent = bridge::json_response(&"ok".into(), &init).unwrap();
+    let all = |name: &str| sent.headers().get_all(name).iter().map(|v| v.to_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!((all("content-type"), all("x-a")), (vec!["text/csv"], vec!["1", "2"]));
+}
+
+#[test]
+fn a_header_or_a_status_that_cannot_be_sent_is_an_error() {
+    let file = ("content-disposition", "attachment; filename=\"日本.html\"");
+    let why = "TypeError: The value of the header content-disposition has a character that no header can hold: '日'";
+    let ctx = Ctx::detached();
+    for way in WAYS {
+        assert_eq!(answer(&ctx, way, file.0, file.1).unwrap_err().to_string(), why, "{way}");
+        for (name, value) in [("x-a", "😀"), ("x-a", "a\nb"), ("x-a", "a\0b"), ("x y", "a"), ("é", "a"), ("", "a")] {
+            let refused = answer(&ctx, way, name, value);
+            assert!(matches!(refused, Err(Error::Thrown { name: "TypeError", .. })), "{way}: {name:?}: {value:?}");
+        }
+    }
+    let sent = |status: Value| {
+        let sent = bridge::response(&"ok".into(), &Value::object([("status", status)]));
+        sent.map(|r| r.status().as_u16()).map_err(|e| e.to_string())
+    };
+    for (status, code) in [(Value::Undefined, 200), (201.into(), 201), (599.5.into(), 599), ("404".into(), 404)] {
+        assert_eq!(sent(status), Ok(code));
+    }
+    for status in [-1.0, 0.0, 99.0, 199.0, 600.0, 1000.0, 65_736.0, f64::NAN] {
+        assert!(sent(status.into()).is_err_and(|e| e.starts_with("RangeError: ")), "{status}");
+    }
+}
+
+#[test]
+fn a_status_without_a_body_is_sent_without_one() {
+    let sent = |way: &'static str, status: u16| {
+        let handler = move |_| async move {
+            let init = Value::object([("status", f64::from(status).into())]);
+            match way {
+                "json" => bridge::json_response(&"ok".into(), &init),
+                "text" => bridge::response(&"ok".into(), &init),
+                _ => Ok(fyrqo::text("ok", status)), // a crate's own
+            }
+        };
+        let app = App::builder().api(Method::GET, "/", handler).build().unwrap();
+        let request = http::Request::get("http://site.test/").body(Body::Empty).unwrap();
+        let sent = block_on(app.fetch(request, Arc::new(TestPlatform::default())));
+        let typed = sent.headers().contains_key("content-type");
+        (sent.status().as_u16(), typed, body(sent))
+    };
+    for status in [204, 205, 304] {
+        assert_eq!(sent("json", status), (status, true, String::new()));
+        assert_eq!(sent("text", status), (status, false, String::new()));
+        assert_eq!(sent("crate", status).2, "", "{status}");
+    }
+    assert_eq!(sent("json", 201), (201, true, "\"ok\"".to_string()));
+    assert_eq!(sent("text", 404), (404, true, "ok".to_string()));
+}
+
+#[test]
+fn a_redirect_escapes_its_address_and_refuses_a_line_break() {
+    let escaped = "/%E6%97%A5%E6%9C%AC?q=caf%C3%A9&r=%2F";
+    for (to, sent) in [("/a", "/a"), (" /a\n", "/a"), ("/日本?q=café&r=%2F", escaped)] {
+        assert_eq!(response::try_redirect(to, 303).unwrap().headers()["location"], sent);
+    }
+    assert!(matches!(fyrqo::redirect("/a\nb", 303), Error::Thrown { name: "TypeError", .. }));
+    assert_eq!(response::redirect("/a\nb", 303).status(), 500);
 }

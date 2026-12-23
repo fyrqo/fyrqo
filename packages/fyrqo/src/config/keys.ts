@@ -9,6 +9,8 @@ export const STORES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.store
 export const STATE_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.state')
 /** The request's URL, in its scope (route-scoped stores check it). */
 export const URL_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.url')
+/** What a page's loaders hand out as promises, in the request's scope. */
+export const PROMISES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.promises')
 /** The locale, catalog and link options of a render, in its scope. */
 export const I18N_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.i18n')
 /** The reader's preference values for a render, in its scope. */
@@ -19,8 +21,10 @@ export const PREFERENCES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.
 export const SWAP_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.swap')
 /** The client router's navigation state (on `globalThis`). */
 export const NAVIGATION_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.navigation')
-/** The Trusted Types policy Fyrqo's DOM runtime creates once (on `globalThis`). */
+/** The page's Trusted Types policy (on `globalThis`): made by the service worker's registration, or else on first use. */
 export const TRUSTED_TYPES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.trustedTypes')
+/** In development, the listener all copies of the DOM runtime use for delegated events (on `document`). */
+export const DISPATCH_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.dispatch')
 /** The Cloudflare adapter's options (on `globalThis`), so a module bundled twice sees the same. */
 export const CLOUDFLARE_OPTIONS_KEY: unique symbol = /* @__PURE__ */ Symbol.for(
   'fyrqo.cloudflare.options',
@@ -32,6 +36,8 @@ export const CLOUDFLARE_OPTIONS_KEY: unique symbol = /* @__PURE__ */ Symbol.for(
 export const SESSION_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.session')
 /** What runs when the request's response is ready, before its session is written (a `Set` of functions). */
 export const END_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.end')
+/** Hands the host work of the request to finish after its answer (a function), in the request's scope. */
+export const WAIT_UNTIL_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.waitUntil')
 /** The persisted stores that reflect fields onto `<html>` (on `globalThis`), which the build reads. */
 export const REFLECT_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.reflect')
 /** What before-paint scripts hand to the page's runtime (`set` in `fyrqo/before-paint`, `bootValue`), on `globalThis`. */

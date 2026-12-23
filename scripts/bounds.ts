@@ -27,6 +27,12 @@ export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/schema.rs:PATTERNS': limit('SCHEMA_PATTERN_CACHE'),
   'crates/fyrqo/src/webhooks.rs:SEEN': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
   'crates/fyrqo/src/inventory.rs:REPORTED': limit('SECURITY_REPORT_MAX_ENTRIES'),
+  'crates/fyrqo-server/src/turns.rs:TURNS': emptied(
+    'The files of `ctx.kv`, `ctx.db` and `ctx.files` that are open or written now; the next new one drops the others.',
+  ),
+  'crates/fyrqo-macros/src/found.rs:LEFT': emptied(
+    'In the compiler, for one crate: what the build found in it, and each attribute takes its line away.',
+  ),
   'crates/fyrqo/src/store.rs:ONCE': keys(
     'The `sync` stores warned about once (no pub/sub adapter, or not an `app` store), by id and message (as `store/sync.ts:warned`).',
   ),
@@ -54,7 +60,17 @@ export const BOUNDS: Record<string, Bound> = {
     "The next page's new stylesheets (`css.split`), added before its swap and dropped at the swap.",
   ),
   'dom/router.ts:prefetched': limit('NAV_PREFETCH_MAX_ENTRIES', 'NAV_PREFETCH_MAX_BYTES'),
+  'dom/runtime.ts:made': keys(
+    'The HTML of each template in the modules a page has loaded, taken over by `alike` when an island compares them.',
+  ),
+  'dom/runtime.ts:alike': keys('The templates in the modules a page has loaded, by their tags.'),
+  'dom/runtime.ts:known': emptied(
+    'The form fields of the islands that started while the page was loading, dropped once it has loaded.',
+  ),
   'openapi/validate.ts:patterns': limit('SCHEMA_PATTERN_CACHE'),
+  'data/turns.ts:lines': emptied(
+    'The files somebody writes to now, and who waits for each; one leaves with its last writer.',
+  ),
   'jobs/zone.ts:formats': keys(
     'One date formatter per time zone the schedules of `src/jobs` name.',
   ),

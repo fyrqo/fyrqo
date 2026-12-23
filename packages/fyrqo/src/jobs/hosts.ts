@@ -45,25 +45,35 @@ const field = (allowed: boolean[]): string => {
   return on.length === allowed.length ? '*' : on.join(',')
 }
 
+/** Turns on in `all` what is on in `more`. */
+const include = (all: boolean[], more: readonly boolean[]): void =>
+  more.forEach((on, i) => {
+    if (on) all[i] = true
+  })
+
 /**
- * The crons a host with its own scheduler runs (Cloudflare's triggers, Vercel's crons), which call Fyrqo's tick: the
- * schedule's minutes and hours in numbers, the days left to the tick, which keeps the whole schedule. A zoned one runs
- * every hour, at its minutes in UTC under each of the zone's offsets (India's is half an hour). Plain numbers read the
- * same on every host (Cloudflare numbers the days of the week from 1).
+ * The cron a host with its own scheduler runs (Cloudflare's triggers, Vercel's crons), which calls Fyrqo's tick; none
+ * without schedules. It is one for all of them: two crons in one minute are two calls, which can reach two instances,
+ * and each would queue what is due. It has the schedules' minutes and hours in numbers, and leaves the rest to the
+ * tick, which keeps the whole schedule. A zoned one runs every hour, at its minutes in UTC under each of the zone's
+ * offsets (India's is half an hour). Plain numbers read the same on every host (Cloudflare numbers the days of the week
+ * from 1).
  */
 export function hostCrons(manifest: JobsManifest, pollQueue = false): string[] {
   if (pollQueue && Object.keys(manifest.jobs ?? {}).length) return ['* * * * *']
-  const out = new Set<string>()
+  const minutes: boolean[] = new Array(60).fill(false)
+  const hours: boolean[] = new Array(24).fill(false)
   for (const spec of Object.values(manifest.jobs ?? {})) {
     if (spec.schedule === undefined) continue
     const cron = parseCron(spec.schedule)
     const table = spec.timezone === undefined ? undefined : manifest.zones?.[spec.timezone]
     if (!table) {
-      out.add(`${field(cron.minute)} ${field(cron.hour)} * * *`)
+      include(minutes, cron.minute)
+      include(hours, cron.hour)
       continue
     }
+    hours.fill(true)
     const offsets = new Set(table.map(([, offset = 0]) => offset))
-    const minutes: boolean[] = new Array(60).fill(false)
     cron.minute.forEach((on, m) => {
       if (on) for (const off of offsets) minutes[(((m - off) % 60) + 60) % 60] = true
     })
@@ -72,7 +82,6 @@ export function hostCrons(manifest: JobsManifest, pollQueue = false): string[] {
       const previous = table[i - 1]?.[1]
       if (previous !== undefined && offset > previous) minutes[new Date(at).getUTCMinutes()] = true
     }
-    out.add(`${field(minutes)} * * * *`)
   }
-  return [...out].sort()
+  return hours.includes(true) ? [`${field(minutes)} ${field(hours)} * * *`] : []
 }

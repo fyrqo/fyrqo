@@ -1,7 +1,7 @@
 # RFC 0032: Island loading events
 
 - Start date: 2026-12-19
-- Status: accepted by the maintainer for the next release
+- Status: implemented (2026-12-19; accepted by the maintainer)
 - Tracking: `island-lifecycle` in [the feature tracker](tracker.json)
 
 ## Summary

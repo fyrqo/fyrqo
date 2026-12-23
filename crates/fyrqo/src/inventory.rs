@@ -7,7 +7,7 @@ use crate::body::{Body, BoxError};
 use crate::defaults as d;
 use crate::js::Value;
 use crate::spec::{ReportedHeader, ReportedScript, ScriptInventory, SecurityReport, SecurityReportOptions};
-use crate::{Platform, Response};
+use crate::{Platform, Response, Result};
 use bytes::Bytes;
 use futures_util::Stream;
 use http::HeaderMap;
@@ -271,35 +271,39 @@ pub fn unreported(
     (scripts, headers)
 }
 
-/// Sends a report to the hook and the URL, or else to the console.
+/// Sends a report to the hook and the URL, or else to the log, where one that either did not take goes too.
 fn deliver(monitor: &Monitor, report: &SecurityReport, platform: &Arc<dyn Platform>) {
+    let line: Arc<str> = serde_json::json!({ "securityReport": report }).to_string().into();
+    let lost = || {
+        let line = line.clone();
+        move || eprintln!("{line}")
+    };
     if let Some(hook) = &monitor.hook {
-        let task = hook(Value::from_serde(report));
-        let task = Box::pin(async move {
-            if let Err(e) = task.await {
-                eprintln!("[fyrqo] security.report failed: {e}");
-            }
-        });
-        crate::platform::background(platform, task);
+        crate::background::run(platform, "security.report", || hook(Value::from_serde(report)), lost());
     }
     if let Some(url) = &monitor.options.url {
-        let init = Value::object([
-            ("method", Value::str("POST")),
-            ("headers", Value::object([("content-type", Value::str("application/json"))])),
-            ("body", Value::str(serde_json::to_string(report).unwrap_or_default())),
-        ]);
-        let (url, p) = (Value::str(url.as_str()), platform.clone());
-        platform.wait_until(Box::pin(async move {
-            let limits = crate::fetch::limits();
-            if let Err(e) = crate::fetch::fetch_on(p, &limits, &url, &init, &Value::Undefined).await {
-                eprintln!("[fyrqo] security.report failed: {e}");
-            }
-        }));
+        let sent = post(platform.clone(), url.clone(), serde_json::to_string(report).unwrap_or_default());
+        crate::background::run(platform, "security.report", || Box::pin(sent), lost());
     }
     if monitor.hook.is_none() && monitor.options.url.is_none() {
-        let line = serde_json::json!({ "securityReport": report });
         eprintln!("{line}");
     }
+}
+
+/// Posts a report. An answer that is no success is a failure: the report did not arrive.
+async fn post(platform: Arc<dyn Platform>, url: String, report: String) -> Result<Value> {
+    let init = Value::object([
+        ("method", Value::str("POST")),
+        ("headers", Value::object([("content-type", Value::str("application/json"))])),
+        ("body", Value::str(report)),
+    ]);
+    let limits = crate::fetch::limits();
+    let answer = crate::fetch::fetch_on(platform, &limits, &Value::str(url), &init, &Value::Undefined).await?;
+    let status = answer.get("status").to_number();
+    if (200.0..300.0).contains(&status) {
+        return Ok(Value::Undefined);
+    }
+    Err(crate::other(format!("the URL answered {status}")))
 }
 
 /// Compares a page's text with the inventory and reports what is new.

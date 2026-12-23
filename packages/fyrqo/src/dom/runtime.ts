@@ -1,4 +1,5 @@
-import { booleanText, cssProperty } from '#config/text'
+import { DISPATCH_KEY } from '#config/keys'
+import { booleanText, cssProperty, delegated } from '#config/text'
 import {
   createRoot,
   effect,
@@ -22,42 +23,129 @@ function read(value: Value): Value {
   return value
 }
 
+/** Whether a value holds nodes: the children of an island (`staticSlot`). Only the server knows their text. */
+const served = (v: Value): boolean => v instanceof Node || (Array.isArray(v) && v.some(served))
+
 /** Raw text elements cannot contain hydration markers. Read the entire child list as a single binding. */
-export function text(value: Value): string {
+export function text(value: Value): Value {
   const v = read(value)
-  return Array.isArray(v)
-    ? v.map(text).join('')
-    : v == null || typeof v === 'boolean'
-      ? ''
-      : String(v)
+  if (Array.isArray(v)) {
+    const all = v.map(text)
+    return served(all) ? all : all.join('')
+  }
+  return served(v) ? v : v == null || typeof v === 'boolean' ? '' : String(v)
 }
 
 function bindValue(value: Value, set: (next: Value) => void): void {
-  if (reactive(value)) effect(() => set(read(value)))
-  else set(value)
+  const run = (): void => {
+    const v = read(value)
+    // What the server wrote with the children of an island stays.
+    if (!served(v)) set(v)
+  }
+  if (reactive(value)) effect(run)
+  else run()
 }
 
 /*
- * Hydration. Inside an island the server wraps every dynamic child in `<!--[-->…<!--]-->`. While
- * an island hydrates, `cursor` is set: templates then adopt the server's nodes instead of cloning,
- * and each `insert` claims the nodes of its region in order (like Solid's and Svelte's claiming).
- * A template's nodes are claimed when they are inserted, not when the JSX runs, because JSX is a
- * value that may be created before (or without) its place: until then it is a function that
- * claims them, run in the owner the JSX was created in.
+ * Hydration. Inside an island the server wraps every dynamic child in `<!--[-->…<!--]-->`. While an island hydrates,
+ * `left` is set: templates then take the server's nodes instead of making new ones, and each `insert` hands out the
+ * nodes of its region in order (like Solid's and Svelte's claiming). A template takes its nodes when it is inserted,
+ * not when the JSX runs, because JSX is a value that may be created before (or without) its place: until then it is a
+ * function, run in the owner the JSX was created in. A part that does not fit is drawn, as after a change of its state,
+ * and takes the place of the server's.
  */
 
-/** The region being claimed: the next server node and the node the region ends before. */
-let cursor: { next: Node | null; stop: Node | null } | null = null
-/** Set when the server HTML did not match, even if an error boundary caught the error. */
-let failed = false
+/** The server nodes that are left for the region being filled, the last one first. */
+let left: Node[] | null = null
+/** The container being mounted. */
+let root: Element | null = null
+/** Why the server HTML could not be used as it is. */
+let failed: unknown
 
-function mismatch(): never {
-  failed = true
-  throw new Error('hydration mismatch')
+const mismatch = (): unknown => (failed = new Error('hydration mismatch'))
+
+/** An element that may hold what a visitor puts in. */
+interface Field extends Element {
+  type?: string
+  value?: string
+  defaultValue?: string
+  checked?: boolean
+  defaultChecked?: boolean
+  selected?: boolean
+  defaultSelected?: boolean
+  options?: ArrayLike<Field>
 }
 
-const isMark = (n: Node | null, data: string): boolean =>
-  n?.nodeType === 8 && (n as Comment).data === data
+/**
+ * What the state takes each field of the started islands to hold. `undefined`: nobody has looked yet. `null`: the
+ * visitor was faster than the island, so the field knows better.
+ */
+const known = new Map<Field, unknown>()
+let watch: ((island: Element) => void) | undefined
+
+/** What a field holds: the options that are chosen (if it has any yet), whether it is checked, or its text. */
+const held = (el: Field): unknown =>
+  el.options
+    ? el.options[0] && String(Array.from(el.options).flatMap((o) => (o.selected ? o.value : [])))
+    : el.checked || el.value
+
+/** The state has written a field, so it knows what is in there. */
+function note(el: Field): void {
+  if (known.get(el) !== undefined) known.set(el, held(el))
+}
+
+/**
+ * Tells the state what its fields hold by now: the visitor was faster than the island, or the browser put a text back
+ * without an event (Chrome after Back, once the page is parsed). Runs before a click or submit that could use it.
+ */
+function check(e?: Event): void {
+  const from = e?.target as Field
+  // An event on a field speaks for that field alone: the others may have waiting events of their own.
+  if (known.has(from)) {
+    if (e?.type !== 'click') known.set(from, held(from))
+    return
+  }
+  const loaded = document.readyState === 'complete'
+  for (const [el, was] of known)
+    if (was === undefined) loaded || known.set(el, held(el))
+    else if (held(el) !== was && (el.type !== 'radio' || el.checked))
+      for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true }))
+  // From now on only a visitor changes a field.
+  if (loaded) known.clear()
+}
+
+/**
+ * Keeps what was put into the fields of an island before it started. Called by every module with a form field or a
+ * handler of its events, so that other islands load nothing of it.
+ */
+export function fields(): void {
+  watch = (island) => {
+    const host = island.closest('fyrqo-island')
+    const inner = island.querySelector('fyrqo-island')
+    for (const el of island.querySelectorAll<Field>('input:not([type=button]),textarea,select')) {
+      // Those of an island among the children are not this island's.
+      if (inner && el.closest('fyrqo-island') !== host) continue
+      const changed = el.options
+        ? Array.from(el.options).some((o) => o.selected !== o.defaultSelected)
+        : el.checked !== el.defaultChecked ||
+          (el.type !== 'checkbox' && el.value !== el.defaultValue)
+      known.set(
+        el,
+        // What a control makes of its attributes only the browser knows: the first option, the middle of a range.
+        changed && held(el) !== held(parse(el.outerHTML).content.firstElementChild ?? el)
+          ? null
+          : undefined,
+      )
+    }
+    for (const type of ['input', 'change', 'click', 'submit', 'pageshow'])
+      addEventListener(type, check, true)
+    // After the island's `onMount` and all events that waited for it: those tell what changed while its code loaded.
+    setTimeout(check)
+  }
+}
+
+const isMark = (n: Node | null | undefined, data: string): boolean =>
+  n?.nodeType === 8 && n.nodeValue === data
 
 /** Steps from a region's `<!--[-->` to its `<!--]-->`; other nodes are returned as they are. */
 function skip(n: Node | null): Node | null {
@@ -65,20 +153,41 @@ function skip(n: Node | null): Node | null {
   return n
 }
 
-/** Whether server node `s` has the static structure of template node `t` (regions skipped). */
-function same(t: Node, s: Node | null): boolean {
-  if (s?.nodeType !== t.nodeType || (t as Element).localName !== (s as Element).localName)
-    return false
-  let tc = t.firstChild
-  // No children in the template: a sole dynamic child, or `innerHTML`.
-  if (!tc) return true
-  let sc: Node | null = s.firstChild
-  for (; tc; tc = tc.nextSibling, sc = (sc as Node).nextSibling) {
-    sc = skip(sc)
-    if (!same(tc, sc)) return false
+/**
+ * A template's node: its name, its text, the shapes in it, and itself. Read once, since each row is compared with it.
+ * For `compare`: how many texts and attributes the whole template has, and the names of those of the node.
+ */
+type Shape = [
+  name: string,
+  text: string | null,
+  kids: Shape[],
+  node: Part,
+  most?: number,
+  attributes?: string[],
+]
+type Part = Node & Partial<Pick<Element, 'getAttribute' | 'getAttributeNames' | 'replaceWith'>>
+const shape = (node: Node): Shape => [
+  node.nodeName,
+  node.nodeValue,
+  Array.from(node.childNodes, shape),
+  node,
+]
+
+/** Whether server node `s` has the static structure of a template (regions skipped). `each` gets every pair. */
+function same(t: Shape, s?: Node | null, each?: (t: Shape, s: Part) => void): boolean {
+  const [name, text, kids] = t
+  // Chrome's page translation puts a `<font>` in the place of each text.
+  if (!s || (name !== s.nodeName && !(text && s.nodeName === 'FONT'))) return false
+  each?.(t, s)
+  let next = s.firstChild
+  for (const kid of kids) {
+    // Only a `<!>`, which has no text, stands for a region.
+    const at = kid[1] === '' ? skip(next) : next
+    next = at?.nextSibling ?? null
+    if (!same(kid, at, each)) return false
   }
-  // A dynamic last child has no `<!>` in the template: only its region may follow.
-  return !sc || (isMark(sc, '[') && !skip(sc)?.nextSibling)
+  // Without children in the template there is one region, or what `innerHTML` or a script put there.
+  return !next || (!kids[0] && (!isMark(s.lastChild, ']') || skip(next) === s.lastChild))
 }
 
 /**
@@ -89,45 +198,57 @@ export function n(node: Node, ...path: number[]): Node {
   for (let i of path) {
     let c = skip(node.firstChild)
     while (c && i--) c = skip(c.nextSibling)
-    node = c ?? mismatch()
+    node = c ?? node
   }
   return node
 }
 
+/** HTML in an element that belongs to no page. */
+function parse(html: string): HTMLTemplateElement {
+  const t = document.createElement('template')
+  t.innerHTML = trustedHTML(html)
+  return t
+}
+
+/** The templates by their HTML, parsed on first use. A part of an `svg` comes with that around it, after a space. */
+const shapes: Record<string, Shape> = {}
+const parsed = (html: string): Shape =>
+  (shapes[html] ??= shape(
+    (html[0] === ' ' ? parse(html).content.lastChild : parse(html).content)?.firstChild as Node,
+  ))
+
+/** The HTML of the templates that `compare` has not seen. */
+const made: string[] = []
+/** Whether the server node `el` is one of the template `html`, read as `t`. `compare` looks at more than its tags. */
+let fits: (t: Shape, el: Node, html: string) => boolean = (t, el) => same(t, el)
+
+type Template = (bind?: (el: Node) => void) => Node | (() => Node)
+
 /**
- * Creates a template from static HTML, parsed once on first use. Calling it returns a copy, after
- * running `bind` on it; while an island hydrates, a function that claims the matching server nodes
- * where the value is inserted.
+ * Creates a template from static HTML. Calling it returns a copy, after running `bind` on it; while an island
+ * hydrates, a function that takes the server's node where the value is inserted, if that is one of the template.
  */
-export function template(
-  html: string,
-  svg = false,
-): (bind?: (el: Node) => void) => Node | (() => Node) {
-  let node: Node | null = null
+export function template(html: string): Template {
+  made.push(html)
+  let copied: Node | undefined
   return (bind) => {
-    if (!node) {
-      const t = document.createElement('template')
-      t.innerHTML = trustedHTML(svg ? `<svg>${html}</svg>` : html)
-      const first = t.content.firstChild as Node
-      node = svg ? (first.firstChild as Node) : first
-    }
-    const source = node
     const make = (): Node => {
-      const c = cursor
-      let el: Node
-      if (c) {
-        // The stop is a `<!--]-->` (or the end), which `same` never matches.
-        if (!same(source, c.next)) mismatch()
-        el = c.next as Node
-        c.next = el.nextSibling
-      } else {
+      const own = left
+      const t = parsed(html)
+      let el = own?.pop()
+      if (!el || !fits(t, el, html)) {
+        if (own) mismatch()
+        left = null
+        // Only hydration needs the `<!>` of a last child.
+        copied ??= parsed(html.replace(/<!><\//g, '</'))[3]
         // Import into the active document so defined custom elements upgrade before property bindings run.
-        el = document.importNode(source, true)
+        el = document.importNode(copied, true)
       }
       bind?.(el)
+      left = own
       return el
     }
-    if (!cursor) return make()
+    if (!left) return make()
     const owner = getOwner()
     let el: Node | undefined
     return () => {
@@ -137,14 +258,138 @@ export function template(
   }
 }
 
+/** The templates of the page with the same tags, by those tags and by the HTML of each. */
+const alike: Record<string, string[]> = {}
+
+/**
+ * Compares the texts and attributes of server nodes with those of the templates, too. Called by every module with
+ * parts that can stand where another one with the same tags does, such as the branches of a condition. If the nodes
+ * have more of the other one, they get those of the template that takes them. What a script, an extension or the
+ * visitor changed on them stays otherwise.
+ */
+export function compare(): void {
+  /** The templates with the tags of the one in question. */
+  let all: string[]
+  /** Whether to read attributes, and whether Chrome's page translation put a `<font>` in the place of a text. */
+  let attributes: boolean
+  let translated: boolean
+  /**
+   * How many of the texts and attributes of a template are on `el`, less those that are not there. Below any number if
+   * the tags are others. `write`: puts them there. If it is false, only a text that was translated.
+   */
+  const count = (t: Shape, el?: Node | null, write?: boolean): number => {
+    let points = 0
+    const fit = same(t, el, (part, s) => {
+      const [, text, kids, node] = part
+      if (text) {
+        const now = s.nodeValue
+        // A translated text does not tell whose it is.
+        if (!now) translated = true
+        points += now === text ? 1 : now ? -1 : 0
+        if (write || (write === false && !now)) s.replaceWith?.(node.cloneNode())
+      } else {
+        // A space after the template says that its elements without children show nothing.
+        if (!kids[0] && s.firstChild && t[3].nextSibling) {
+          points--
+          if (write) s.textContent = ''
+        }
+        if (attributes && s instanceof Element) {
+          part[5] ??= node.getAttributeNames?.() ?? []
+          for (const name of write ? [...s.getAttributeNames(), ...part[5]] : part[5]) {
+            const now = s.getAttribute(name)
+            const next = node.getAttribute?.(name)
+            // A space stands for a value that the browser sets.
+            if (next === ' ') points += now === null ? 0 : 1
+            else points += now === next ? 1 : now ? 0 : -1
+            // One that no template has is what a custom element gave itself.
+            if (write && (!s.localName.includes('-') || all.join().includes(` ${name}`)))
+              put(s, name, next)
+          }
+        }
+      }
+    })
+    return fit ? points : -Infinity
+  }
+  fits = (t, el, html) => {
+    for (const html of made) {
+      const tags = `${html.match(/<\/?\w+/g)}`
+      if (!alike[html]) {
+        alike[tags] ??= []
+        alike[tags].push(html)
+        alike[html] = alike[tags]
+      }
+    }
+    made.length = 0
+    all = alike[html] ?? []
+    translated = false
+    // Mostly no other one has these tags. Then the texts are enough, unless something speaks against it.
+    attributes = all.length > 1
+    let own = count(t, el)
+    if (own < 0) {
+      attributes = true
+      own = count(t, el)
+    }
+    const other =
+      own < 0 ||
+      (attributes &&
+        all.some((html) => {
+          const t = parsed(html)
+          t[4] ??= count(t, t[3])
+          // Mostly it has not enough texts and attributes to win.
+          return t[4] > own && count(t, el) > own
+        }))
+    return (!other && !translated) || count(t, el, other) > -Infinity
+  }
+}
+
 /** Calls a component without tracking, so its setup runs once. */
 export function c<P>(component: (props: P) => Value, props: P): Value {
   return untrack(() => component(props))
 }
 
-/** A static slot already owns its complete region. Claim it without visiting or retaining its nodes. */
-export function staticSlot(): void {
-  if (cursor) cursor.next = cursor.stop
+/** The nodes from the mark `n` before the children of an island through the one after them. */
+const marked = (n: Node | null | undefined, all: Node[] = []): Node[] | undefined => {
+  for (; n; n = n.nextSibling) {
+    all.push(n)
+    if (isMark(n, '}')) return all
+  }
+}
+
+/**
+ * The children of the island being mounted, which the server rendered between `<!--{-->` and `<!--}-->`. Its code
+ * never draws them: they are a function that gives those nodes, taken where they stand and read again each time,
+ * since a stream and a navigation can change them. `tag`: a list if the server's HTML has no such marks.
+ */
+export function staticSlot(tag: string | string[]): () => Node[] {
+  const own = root as Element & ParentNode
+  // Without marks they are not shown, or are the text of an attribute or a `<textarea>`: that stays.
+  let nodes: Node[] = [document.createDocumentFragment()]
+  const marks = document.createTreeWalker(own, 128)
+  let start: Node | null | undefined = marks.nextNode()
+  while (start && !isMark(start, '{')) start = marks.nextNode()
+  // Firefox's page translation took the marks away. Without them the children would be lost: the HTML stays.
+  if (!start && tag[1]) throw mismatch()
+  const before = start?.previousSibling
+  const take = (): Node[] => {
+    const at = left?.at(-1)
+    // An island can show them more than once: each place has its own.
+    if (isMark(at, '{')) start = at
+    nodes = marked(start) ?? nodes
+    for (const n of nodes) if (left?.at(-1) === n) left.pop()
+    return nodes
+  }
+  // Now too: an island that starts without them takes them off the page, and can show them later. A navigation asks
+  // for them when it finds none there.
+  take()
+  Reflect.set(own, '$$kids', take)
+  onCleanup(() => {
+    // Back to where the server had them, should the island not be drawn after all: behind the mark of their region,
+    // or first in the container. If it has ended, that keeps them: put back into the page, it starts again.
+    if (before) before.after(...take())
+    else own.prepend(...take())
+    queueMicrotask(() => own.firstChild || own.append(...nodes))
+  })
+  return take
 }
 
 function toNodes(value: Value, out: Node[], prev: Node[]): void {
@@ -160,72 +405,99 @@ function toNodes(value: Value, out: Node[], prev: Node[]): void {
     return
   }
   const text = String(value)
-  const c = cursor
-  // Claiming: the server's text node, split where it merged adjacent texts, patched if it differs.
-  let t = (c ? text && c.next !== c.stop && c.next : prev[out.length]) as Text | null
-  if (t?.nodeType === 3 && !out.includes(t)) {
-    if (c) {
-      if (t.data !== text && t.data.startsWith(text)) t.splitText(text.length)
-      c.next = t.nextSibling
-    }
-    if (t.data !== text) t.data = text
-  } else t = document.createTextNode(text)
+  // The text here before: the server's, or that of the last run.
+  let t = (left ? text && left.at(-1) : prev.at(~out.length)) as Text | undefined
+  // Chrome's page translation puts a `<font>` in the place of each text: a new one goes there.
+  if (t?.nodeType === 3 || t?.nodeName === 'FONT') left?.pop()
+  // The parser made one text of adjacent ones: the first takes it.
+  if (t?.nodeType !== 3 || out.includes(t)) t = document.createTextNode(text)
+  else if (t.data !== text) t.data = text
   out.push(t)
 }
 
-function reconcile(parent: Node, value: Value, current: Node[], marker: Node | null): Node[] {
-  const next: Node[] = []
-  toNodes(value, next, current)
-  const keep = new Set(next)
-  for (const n of current) if (!keep.has(n) && n.parentNode === parent) parent.removeChild(n)
-  let ref = marker
-  for (let i = next.length - 1; i >= 0; i--) {
-    const n = next[i] as Node
-    if (n.parentNode !== parent || n.nextSibling !== ref) parent.insertBefore(n, ref)
-    ref = n
-  }
-  return next
-}
-
-/** Inserts `value` into `parent` before `marker`, updating it when its signals change. */
-export function insert(parent: Node, value: Value, marker: Node | null = null): void {
+/**
+ * Inserts `value` into `parent` before `marker`, updating it when its signals change. Without a marker it comes last.
+ * `all`: in the place of what is there.
+ */
+export function insert(
+  parent: Node,
+  value: Value,
+  marker?: Node | null,
+  all: unknown = left,
+): void {
+  // A last child has no marker, but a region in the server HTML.
+  const end = marker ?? (left && isMark(parent.lastChild, ']') ? parent.lastChild : null)
+  /** The nodes in this place, the last one first. */
   let current: Node[] = []
-  // Hydrating: claim the server nodes of this child's region on the first run. The region ends
-  // at `marker` (or a trailing `<!--]-->`, which then stays the marker) and starts after its
-  // `<!--[-->`; without either, it is all of `parent` (an island's root).
-  let claim: { next: Node | null; stop: Node | null } | null = null
-  if (cursor) {
-    const last = parent.lastChild
-    marker ??= isMark(last, ']') ? last : null
-    claim = { next: parent.firstChild, stop: marker }
-    if (marker) {
-      let open = marker.previousSibling
-      while (open && !isMark(open, '[')) open = open.previousSibling
-      claim.next = (open ?? mismatch()).nextSibling
-    }
-  }
+  if (all)
+    for (
+      let n = end ? end.previousSibling : parent.lastChild;
+      n && !(end && isMark(n, '['));
+      n = n.previousSibling
+    )
+      current.push(n)
+  let own = left && [...current]
+  /** What follows an empty place. */
+  let after: Node | null = null
+  const here = (n?: Node | null): n is Node => n?.parentNode === parent
   const run = (): void => {
-    const outer = cursor
-    cursor = claim
+    const outer = left
+    left = own
     try {
-      current = reconcile(parent, value, current, marker)
-      if (claim && claim.next !== marker) mismatch()
+      const next: Node[] = []
+      toNodes(value, next, current)
+      next.reverse()
+      // Firefox takes every comment out when it translates a page.
+      if (end && !here(end))
+        parent.insertBefore(end, current.find(here)?.nextSibling ?? (here(after) ? after : null))
+      // Mostly the server's nodes are the wanted ones, and stay.
+      if (own?.length !== 0 || next.some((n, i) => n !== current[i])) {
+        const keep = new Set(next)
+        const old: Node[] = []
+        let ref: Node | null = end
+        for (const n of current) {
+          const at = here(n) ? n : ref ? ref.previousSibling : parent.lastChild
+          if (at === n || at?.nodeName === 'FONT') {
+            old.push(at)
+            ref = at
+          }
+        }
+        // The first one first: browsers take much longer from the end. One that leaves may take another along.
+        for (const n of old.reverse()) {
+          if (keep.has(n)) continue
+          // The children of the island stay together, also those that came between their marks since.
+          if (isMark(n, '{')) document.createDocumentFragment().append(...(marked(n) ?? []))
+          else if (here(n)) parent.removeChild(n)
+        }
+        ref = end
+        for (const n of next) {
+          if (!here(n) || n.nextSibling !== ref) parent.insertBefore(n, ref)
+          ref = n
+        }
+        current = next
+      }
+      if (!next[0]) for (after = end; after?.nodeType === 8; ) after = after.nextSibling
+      if (own?.length) mismatch()
     } finally {
-      cursor = outer
-      claim = null
+      left = outer
+      own = null
     }
   }
   if (reactive(value) || Array.isArray(value)) effect(run)
   else run()
 }
 
-function classValue(v: Value): string | null | undefined {
-  if (Array.isArray(v)) return v.filter(Boolean).join(' ')
-  if (v && typeof v === 'object')
-    return Object.keys(v)
-      .filter((k) => Reflect.get(v, k))
-      .join(' ')
-  return v as string | null | undefined
+const classValue = (v: Value): Value =>
+  v && typeof v === 'object'
+    ? (Array.isArray(v) ? v.filter(Boolean) : Object.keys(v).filter((k) => Reflect.get(v, k))).join(
+        ' ',
+      )
+    : v
+
+/** Writes an attribute if it differs. `null`: removes it. */
+function put(el: Element, name: string, v: string | null | undefined): void {
+  if (v == null) el.removeAttribute(name)
+  else if (el.getAttribute(name) !== v) el.setAttribute(name, v)
 }
 
 function setAttr(el: Element, name: string, v: Value): void {
@@ -238,12 +510,8 @@ function setAttr(el: Element, name: string, v: Value): void {
   }
   // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.
   if (typeof v === 'boolean' && booleanText(name)) v = String(v)
-  if (v == null || v === false) el.removeAttribute(name)
-  else {
-    // Unchanged values are not written again (hydration sets every binding once).
-    const s = v === true ? '' : String(v)
-    if (el.getAttribute(name) !== s) el.setAttribute(name, s)
-  }
+  // Unchanged values are not written again (hydration sets every binding once).
+  put(el, name, v == null || v === false ? null : v === true ? '' : String(v))
 }
 
 /** Binds an attribute. Functions and signals update it reactively. */
@@ -251,39 +519,57 @@ export function attr(el: Element, name: string, value: Value): void {
   bindValue(value, (v) => setAttr(el, name, v))
 }
 
-/** Binds a DOM property such as `value` or `checked`. */
-export function prop(el: Element, name: string, value: Value): void {
-  if (name === 'value' && el.localName === 'select' && 'options' in el) {
-    let values: Set<string>
-    const apply = () => {
-      for (const option of el.querySelectorAll('option')) {
-        const selected = values.has(option.value)
-        if (option.selected !== selected) option.selected = selected
-        if (selected && !el.hasAttribute('multiple')) break
-      }
-    }
-    bindValue(value, (v) => {
-      values = new Set((Array.isArray(v) ? v : [v ?? '']).map(String))
-      apply()
-    })
-    // Choices can arrive later than the binding, for example in a list filled by a resource.
-    if (getOwner() && typeof MutationObserver !== 'undefined') {
-      const observer = new MutationObserver(apply)
-      observer.observe(el, { childList: true, subtree: true, attributeFilter: ['value'] })
-      onCleanup(() => observer.disconnect())
-    }
-    return
-  }
-  // Preserve edits made before the island hydrated.
-  let keep =
-    !!cursor &&
-    (name === 'innerHTML' ||
-      (name === 'value' && el.localName === 'textarea') ||
-      (name === 'textContent' && (el.localName === 'script' || el.localName === 'style')))
+/** Binds a DOM property such as `value` or `checked`. `field`: the one it belongs to, for an `<option>`. */
+export function prop(el: Element, name: string, value: Value, field: Field = el): void {
+  // What was put into a field before the island started stays: `check` tells the state.
+  let keep = known.get(field) === null
   bindValue(value, (v) => {
-    if (name === 'value' && v == null) v = ''
-    if (!keep && Reflect.get(el, name) !== v) Reflect.set(el, name, v)
+    v ??= ''
+    if (!keep && Reflect.get(el, name) !== v) {
+      Reflect.set(el, name, v)
+      note(field)
+    }
     keep = false
+  })
+}
+
+/** Binds the value of a `<select>`: which of its options are chosen. */
+export function select(el: Element, value: Value): void {
+  let values: Set<string>
+  let keep = known.get(el) === null
+  const apply = () => {
+    for (const option of el.querySelectorAll('option')) {
+      const selected = values.has(option.value)
+      if (option.selected !== selected) option.selected = selected
+      if (selected && !el.hasAttribute('multiple')) break
+    }
+    note(el)
+  }
+  bindValue(value, (v) => {
+    values = new Set([v ?? ''].flat().map(String))
+    if (!keep) apply()
+    keep = false
+  })
+  // Choices can arrive later than the binding, for example in a list filled by a resource.
+  if (getOwner()) {
+    const observer = new MutationObserver(apply)
+    observer.observe(el, { childList: true, subtree: true, attributeFilter: ['value'] })
+    onCleanup(() => observer.disconnect())
+  }
+}
+
+/** Binds `innerHTML`. */
+export function html(el: Element, value: Value): void {
+  bindValue(value, (v) => {
+    v ??= ''
+    if (left) {
+      // The server's HTML stays with what others made of it, if it has the same text, or no text and the same HTML. An
+      // element like it, which belongs to no page, tells: what is in an `svg` is not read as HTML.
+      const own = parse('').content.ownerDocument.importNode(el)
+      own.innerHTML = trustedHTML(String(v))
+      if ((el.textContent || el.innerHTML) === (own.textContent || own.innerHTML)) return
+    }
+    if (el.innerHTML !== v) Reflect.set(el, 'innerHTML', v)
   })
 }
 
@@ -323,7 +609,7 @@ export function on(el: Element, event: string, handler: EventListener): void {
   el.addEventListener(event, handler)
 }
 
-const PROPS = /^(?:value|checked|selected|muted|indeterminate|innerHTML|textContent|innerText)$/
+const PROPS = /^(?:value|checked|selected|muted|indeterminate|textContent|innerText)$/
 
 /** Applies a props object to an element: events, refs, styles, properties and attributes. */
 export function spread(
@@ -339,17 +625,20 @@ export function spread(
     } else if (key === 'ref') {
       if (typeof props.ref === 'function') props.ref(el)
     } else if (/^on[A-Z:]/.test(key)) {
-      on(
-        el,
-        key[2] === ':' ? key.slice(3) : key.slice(2).toLowerCase(),
-        props[key] as EventListener,
-      )
+      const event = key[2] === ':' ? key.slice(3) : key.slice(2).toLowerCase()
+      // As the compiler writes a handler that stands alone: one order, one `stopPropagation()` for all of them.
+      if (delegated(event)) {
+        Reflect.set(el, `$$${event}`, props[key])
+        delegate([event])
+      } else on(el, event, props[key] as EventListener)
     } else if (!key.startsWith('client:') && !/^on.|[\s"'<>/=\p{Cc}]|^$/iu.test(key)) {
       // Not `onclick: "…"` (script from data) nor a name no attribute has, as on the server (ssrSpread).
       const name = key === 'className' ? 'class' : key === 'htmlFor' ? 'for' : key
       const value = () => props[key]
       if (name === 'style') style(el, value)
-      else if (PROPS.test(name)) prop(el, name, value)
+      else if (name === 'innerHTML') html(el, value)
+      else if (name === 'value' && el.localName === 'select') select(el, value)
+      else if (PROPS.test(name)) prop(el, name, value, el.closest<Field>('select') ?? el)
       else attr(el, name, value)
     }
   }
@@ -358,7 +647,8 @@ export function spread(
 function dispatch(e: Event): void {
   // biome-ignore lint/style/useTemplate: the runtime compresses 3 B smaller with it (the size budget).
   const key = '$$' + e.type
-  let node: unknown = e.target
+  // Not `e.target`: for an event from inside an open shadow root that is the host, here on the document.
+  let node: unknown = e.composedPath()[0]
   Object.defineProperty(e, 'currentTarget', { configurable: true, get: () => node })
   while (node instanceof Node) {
     const handler: unknown = Reflect.get(node, key)
@@ -370,11 +660,25 @@ function dispatch(e: Event): void {
   }
 }
 
-/** Installs one document-level listener per event type for compiled `$$event` handlers. */
+const isListener = (value: unknown): value is EventListener => typeof value === 'function'
+
+/**
+ * Development only: a live update loads this module again. All copies use the first one's dispatcher, or a handler
+ * would run once for each of them.
+ */
+function shared(): EventListener {
+  const first: unknown = Reflect.get(document, DISPATCH_KEY)
+  if (isListener(first)) return first
+  Reflect.set(document, DISPATCH_KEY, dispatch)
+  return dispatch
+}
+
+/** Installs one document-level listener per event type for `$$event` handlers. */
 export function delegate(events: string[]): void {
   if (typeof document === 'undefined') return
   // EventTarget already deduplicates the same listener and capture flag on this document.
-  for (const name of events) document.addEventListener(name, dispatch)
+  for (const name of events)
+    document.addEventListener(name, import.meta.env.DEV ? shared() : dispatch)
 }
 
 /** Renders `fn()` into `container`, replacing its content. Returns a disposer. */
@@ -383,38 +687,41 @@ export function render(fn: () => Value, container: Element): () => void {
 }
 
 /**
- * Hydrates `container`: adopts the server-rendered DOM inside it as the output of `fn()`, binding
- * events and effects to the existing nodes. If the DOM does not match, dispatches `fyrqo:mismatch`
- * on `container` and renders `fn()` from scratch instead. Returns a disposer.
+ * Hydrates `container`: adopts the server-rendered DOM inside it as the output of `fn()`, binding events and effects to
+ * the existing nodes. Draws what does not match, and dispatches `fyrqo:mismatch` on `container` then. Returns a
+ * disposer.
  */
 export function hydrate(fn: () => Value, container: Element): () => void {
+  let end: (() => void) | undefined
+  watch?.(container)
   try {
-    return mount(fn, container, true)
+    end = mount(fn, container, true)
   } catch (error) {
-    container.dispatchEvent(new CustomEvent('fyrqo:mismatch', { bubbles: true, detail: error }))
-    return render(fn, container)
+    // Code can need an element of its JSX at once, which only a drawn island has.
+    failed = error
   }
+  if (failed)
+    container.dispatchEvent(new CustomEvent('fyrqo:mismatch', { bubbles: true, detail: failed }))
+  return end ?? render(fn, container)
 }
 
 function mount(fn: () => Value, container: Element, claim: boolean): () => void {
   return createRoot((dispose) => {
-    // Keep the server HTML if rendering fails, so the page stays usable.
-    const before = [...container.childNodes]
-    const outer = cursor
-    // Any cursor makes JSX wait to be claimed; the root `insert` claims the whole container.
-    cursor = claim ? { next: null, stop: null } : null
-    failed = false
+    const outer = left
+    const host = root
+    root = container
+    // Any list makes JSX wait for its place.
+    left = claim ? [] : null
+    failed = null
     try {
-      const view = untrack(fn)
-      if (!claim) container.textContent = ''
-      insert(container, view)
-      if (failed) mismatch()
+      // The server HTML stays until the view is there, so the page stays usable if that fails.
+      insert(container, fn(), null, true)
     } catch (e) {
       dispose()
-      container.replaceChildren(...before)
       throw e
     } finally {
-      cursor = outer
+      left = outer
+      root = host
     }
     return () => {
       dispose()

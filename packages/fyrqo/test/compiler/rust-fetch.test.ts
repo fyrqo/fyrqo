@@ -42,13 +42,25 @@ return { rates: await res.json(), type: res.headers.get('content-type') }`)
   expect(code).toContain('fyrqo::fetch::header(&')
 })
 
-test('a bare fetch passes no options, and the request signal nothing', () => {
+test('a bare fetch passes no options, and the request signal goes with its request', () => {
+  const target = '&fyrqo::Value::str("https://a.test"), &fyrqo::Value::Undefined'
   const code = loader(
     "const res = await fetch('https://a.test', { signal: ctx.request.signal })\nreturn { t: await res.text() }",
   )
-  expect(code).toContain(
-    'fyrqo::fetch::fetch(&fyrqo::Value::str("https://a.test"), &fyrqo::Value::Undefined, &fyrqo::Value::Undefined).await?',
+  expect(code).toContain(`fyrqo::fetch::fetch_for(&ctx, ${target}).await?`)
+  expect(code).toContain('fyrqo::fetch::text(&')
+  expect(loader("await fetch('https://a.test')\nreturn {}")).toContain(
+    `fyrqo::fetch::fetch(${target}, &fyrqo::Value::Undefined).await?`,
   )
+})
+
+test('a response in a `let` is read as a value that may be missing by now', () => {
+  const code = loader(`let res = await fetch('https://a.test')
+if (!res.ok) res = await fetch('https://b.test')
+if (ctx.url.searchParams.get('drop')) res = null
+return { status: res.status, body: await res.text() }`)
+  expect(code).toContain('.read("ok")?')
+  expect(code).toContain('.read("status")?')
   expect(code).toContain('fyrqo::fetch::text(&')
 })
 
@@ -118,6 +130,28 @@ test('what portable fetch does not do stops the build with what to write', () =>
     /`res.headers.has\(\)` is not portable/,
   )
   fails('const xs = []\nawait Promise.all(xs)\nreturn {}', /array literal/)
+})
+
+test("every option that only a platform's own fetch has stops the build", () => {
+  const options = {
+    redirect: "'error'",
+    cache: "'reload'",
+    credentials: "'omit'",
+    integrity: "'sha256-x'",
+    keepalive: 'true',
+    mode: "'cors'",
+    referrer: "''",
+    proxy: "'http://proxy.test'",
+    tls: '{}',
+    unix: "'/run/api.sock'",
+    dispatcher: '{}',
+    cf: '{ cacheTtl: 5 }',
+  }
+  for (const [name, value] of Object.entries(options))
+    fails(
+      `await fetch('https://a.test', { ${name}: ${value} })\nreturn {}`,
+      name === 'redirect' ? /is not portable/ : `\`${name}\` is not a portable fetch option`,
+    )
 })
 
 test('the error points at the call', () => {

@@ -1,4 +1,5 @@
 //! Typed multipart form fields use the same checks on arrival and in the generated validator.
+use super::issues::{Issues, Path};
 use super::{Issue, Json, Value};
 use crate::multipart::{Part, Scan};
 use std::collections::HashSet;
@@ -28,8 +29,8 @@ fn violation(max: Option<u64>, types: &[&str], length: usize, media: &str) -> Op
 
 pub fn file(
     value: &Value,
-    path: &str,
-    issues: &mut Vec<Issue>,
+    path: &Path,
+    issues: &mut Issues,
     max: Option<u64>,
     types: &[&str],
     nullable: bool,
@@ -40,12 +41,12 @@ pub fn file(
         _ => Some("Expected file".to_owned()),
     };
     if let Some(message) = error {
-        super::issue(issues, path, message)
+        issues.add(path, || message)
     }
     value.clone()
 }
 
-pub(super) fn check(schema: &Json, value: &Value, path: &str, issues: &mut Vec<Issue>) -> Option<Value> {
+pub(super) fn check(schema: &Json, value: &Value, path: &Path, issues: &mut Issues) -> Option<Value> {
     let r = rules(schema)?;
     let nullable = super::types(schema).is_some_and(|types| types.iter().any(|t| t == "null"));
     Some(file(value, path, issues, r.get("maxBytes").and_then(Json::as_u64), &allowed(r), nullable))
@@ -105,13 +106,7 @@ pub(super) async fn read(
         .await;
     let body = match bytes {
         Ok(bytes) => bytes,
-        Err(e) => {
-            if let Some(response) = super::over_limit(&e) {
-                return Err(response);
-            }
-            issues.push(invalid());
-            return Ok(None);
-        }
+        Err(e) => return Err(super::unread(&e)),
     };
     if let Some(e) = failure {
         issues.push(e);

@@ -57,6 +57,7 @@ describe('the route on metrics, spans and logs (RFC 0029)', () => {
     expect(logs[1] && 'route' in logs[1]).toBe(false)
     s.drain()
     await s.idle()
+    await s.stop(1000)
     const all = JSON.stringify(sent)
     expect(all).toContain('"name":"GET /blog/[slug]"')
     expect(all).toContain('{"key":"http.route","value":{"stringValue":"/blog/[slug]"}}')

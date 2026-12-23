@@ -20,6 +20,8 @@ const ALLOWED: Record<string, string> = {
   // Servers: they accept connections, and import the Node modules to do so.
   'packages/fyrqo/src/serve/hosts/node.ts':
     'the Node request and upgrade bridge imports node:http status codes for the listening server',
+  'packages/fyrqo/src/serve/hosts/request-body.ts':
+    "the request bodies of the Node server import node:http2's codes, to end a stream that sends for nothing",
   'packages/fyrqo/src/serve/hosts/listeners.ts':
     'the Node server (`node:http`, `node:http2`, `node:net`; Bun too for client certificates and PROXY headers)',
   // Run time, opt-in
@@ -38,6 +40,8 @@ const ALLOWED: Record<string, string> = {
     'the development error overlay maps same-origin asset positions through the local dev server',
   'packages/fyrqo/src/dom/router.ts': 'client navigation and prefetching',
   'packages/fyrqo/src/i18n/swap.ts': 'the same page in another locale',
+  'packages/fyrqo/src/i18n/files.ts':
+    "the prerendered file of the same page in the reader's language, on the page's own origin",
   'packages/fyrqo/src/realtime/webtransport.ts':
     'explicit WebTransport sessions to the configured channel origin',
   'packages/fyrqo/src/realtime/client.ts': 'realtime channels (WebSocket, then SSE)',
@@ -63,8 +67,6 @@ const ALLOWED: Record<string, string> = {
     "`fyrqo/test`'s `loadApp`: requests to the app under test",
   'packages/fyrqo/src/cli/testing/fetch.ts': "`fyrqo/test`'s fetch mock, which wraps the real one",
   // Rust
-  'crates/fyrqo-server/src/webtransport/native.rs':
-    'the test peer connects to its own loopback socket. The listener accepts only on a supplied UDP socket',
   'crates/fyrqo-server/src/otlp.rs': 'the OTLP exporter (off unless `server.telemetry` is set)',
   'crates/fyrqo-server/src/outbound.rs':
     "the app's own `fetch`, compiled to Rust: the HTTP client, built only when the app calls `fetch`",

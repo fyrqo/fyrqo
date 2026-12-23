@@ -3,6 +3,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from '#compiler'
+import { DISPATCH_KEY } from '#config/keys'
 import { currentScope, For, onMount, runInScope, Show, signal } from '#core'
 import {
   attr,
@@ -65,14 +66,85 @@ describe('scope and onMount', () => {
 })
 
 describe('runtime primitives', () => {
+  test('a drawn copy has no mark of a last child, and a fixed attribute its text', async () => {
+    const m = await load(
+      `export const A = (p) => <p title="<b><!></b>">Hi {p.a}, <b>all {p.b}</b> and {p.c}</p>`,
+    )
+    const el = document.createElement('div')
+    const A = m.A as (p: Record<string, unknown>) => Node
+    render(() => A({ a: 1, b: 2, c: 3 }), el)
+    expect(el.firstElementChild?.getAttribute('title')).toBe('<b><!></b>')
+    expect(el.textContent).toBe('Hi 1, all 2 and 3')
+    // The one that is left stands before a text, where its value goes.
+    expect(el.innerHTML.split('<!--')).toHaveLength(2)
+  })
+
+  test('a new text is written once, and rows go in the order of the page', async () => {
+    const m = await load(
+      `import { For, signal } from 'fyrqo'
+       export const rows = signal(['a', 'b', 'c'])
+       export const A = () => <ul><For each={rows.value}>{(r) => <li>{r}</li>}</For></ul>`,
+    )
+    const el = document.createElement('div')
+    document.body.append(el)
+    const read: string[] = []
+    const data = Object.getOwnPropertyDescriptor(CharacterData.prototype, 'data')
+    if (!data) throw new Error('no data')
+    Object.defineProperty(CharacterData.prototype, 'data', {
+      ...data,
+      get(this: CharacterData) {
+        const text: string = data.get?.call(this)
+        read.push(text)
+        return text
+      },
+    })
+    const dispose = render(m.A as () => unknown, el)
+    Object.defineProperty(CharacterData.prototype, 'data', data)
+    expect([el.textContent, read]).toEqual(['abc', []])
+    const gone: string[] = []
+    const ul = el.firstElementChild
+    if (!ul) throw new Error('no list')
+    ul.removeChild = (node) => {
+      gone.push(node.textContent ?? '')
+      return Element.prototype.removeChild.call<Element, [typeof node], typeof node>(ul, node)
+    }
+    ;(m.rows as { value: string[] }).value = ['b']
+    expect([el.textContent, gone]).toEqual(['b', ['a', 'c']])
+    dispose()
+    el.remove()
+  })
+
+  test('a row that takes another along when it leaves', () => {
+    class Pair extends HTMLElement {
+      other?: Element
+      disconnectedCallback() {
+        this.other?.remove()
+      }
+    }
+    customElements.define('x-pair', Pair)
+    const [first, second, third] = [new Pair(), new Pair(), new Pair()]
+    first.other = second
+    const rows = signal([first, second, third])
+    const dispose = render(() => () => rows.value, document.body)
+    expect([...document.body.childNodes]).toEqual([first, second, third])
+    rows.value = [third]
+    expect([...document.body.childNodes]).toEqual([third])
+    dispose()
+    document.body.replaceChildren()
+  })
+
   test('template clones parsed html', () => {
     const t = template('<p class="a">hi</p>')
     const a = t() as HTMLElement
     const b = t() as HTMLElement
     expect(a.outerHTML).toBe('<p class="a">hi</p>')
     expect(a).not.toBe(b)
-    const svg = template('<circle r="2"></circle>', true)() as Element
+    const svg = template(' <svg><circle r="2"></circle></svg>')() as Element
+    expect(svg.outerHTML).toBe('<circle r="2"></circle>')
     expect(svg.namespaceURI).toBe('http://www.w3.org/2000/svg')
+    // An `svg` of its own with the same content is another template.
+    const whole = template('<svg><circle r="2"></circle></svg>')() as Element
+    expect(whole.outerHTML).toBe('<svg><circle r="2"></circle></svg>')
   })
 
   test('insert renders and updates values', () => {
@@ -159,7 +231,9 @@ describe('runtime primitives', () => {
       children: 'go',
       'client:load': true,
     })
+    document.body.append(el)
     el.click()
+    el.remove()
     expect(el.outerHTML).toBe('<button class="x">go</button>')
     expect(clicked).toBe(1)
     expect(ref as Element | null).toBe(el)
@@ -172,6 +246,16 @@ describe('runtime primitives', () => {
     el.dispatchEvent(new CustomEvent('item-select'))
     el.dispatchEvent(new CustomEvent('item-Select'))
     expect(calls).toBe(1)
+  })
+
+  test('spread attaches touchstart and touchmove to the element, where they can hold back scrolling', () => {
+    const el = document.createElement('div')
+    const log: string[] = []
+    const handler = (e: Event) => log.push(e.type)
+    spread(el, { onTouchStart: handler, onTouchMove: handler })
+    el.dispatchEvent(new Event('touchstart'))
+    el.dispatchEvent(new Event('touchmove'))
+    expect(log).toEqual(['touchstart', 'touchmove'])
   })
 
   test('spread sets no handler from a string and skips names no attribute has', () => {
@@ -252,5 +336,69 @@ describe('compiled components', () => {
     outer.click()
     expect(log).toEqual(['inner', 'outer'])
     outer.remove()
+  })
+
+  test('copies of the runtime that live updates load run a handler once', async () => {
+    const dev = process.env.DEV
+    process.env.DEV = 'true'
+    const button = document.createElement('button')
+    document.body.append(button)
+    let calls = 0
+    try {
+      for (const copy of ['1', '2']) {
+        const runtime: { spread: typeof spread } = await import(
+          `../../src/dom/runtime.ts?copy=${copy}`
+        )
+        expect(runtime.spread).not.toBe(spread)
+        runtime.spread(button, { onDblClick: () => calls++ })
+      }
+    } finally {
+      if (dev === undefined) delete process.env.DEV
+      else process.env.DEV = dev
+    }
+    button.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    expect(calls).toBe(1)
+    button.remove()
+    // The other files share this document with their own copy of the runtime.
+    document.removeEventListener('dblclick', Reflect.get(document, DISPATCH_KEY))
+    Reflect.deleteProperty(document, DISPATCH_KEY)
+  })
+
+  test('a handler behaves the same alone, next to a spread and inside one', async () => {
+    const mod = await load(`
+      const Alone = (p) => <div onClick={p.onClick} onKeyDown={p.onKeyDown}>{p.children}</div>
+      const Next = ({ onClick, onKeyDown, ...rest }) =>
+        <div {...rest} onClick={onClick} onKeyDown={onKeyDown} />
+      const Inside = (p) => <div {...p} />
+      export const ways = { Alone, Next, Inside }`)
+    const ways = mod.ways as Record<string, (p: Record<string, unknown>) => Node>
+    const root = document.createElement('main')
+    document.body.append(root)
+    const run = (outer: string, inner: string, stop: boolean): string[] => {
+      const log: string[] = []
+      const props = (name: string, children: unknown) => {
+        const handler = (e: Event) => {
+          log.push(`${name} ${e.type}`)
+          if (stop) e.stopPropagation()
+        }
+        return { onClick: handler, onKeyDown: handler, children }
+      }
+      const view = () => ways[inner]?.(props('inner', 'x'))
+      const dispose = render(() => ways[outer]?.(props('outer', view)), root)
+      const target = root.firstElementChild?.firstElementChild
+      target?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      target?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
+      dispose()
+      return log
+    }
+    for (const outer of Object.keys(ways))
+      for (const inner of Object.keys(ways)) {
+        const way = `outer ${outer}, inner ${inner}: `
+        expect(way + run(outer, inner, false)).toBe(
+          `${way}inner click,outer click,inner keydown,outer keydown`,
+        )
+        expect(way + run(outer, inner, true)).toBe(`${way}inner click,inner keydown`)
+      }
+    root.remove()
   })
 })

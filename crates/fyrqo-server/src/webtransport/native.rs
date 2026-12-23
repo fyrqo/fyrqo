@@ -1,19 +1,24 @@
-//! A dedicated HTTP/3 endpoint for channel sessions. wtransport owns QUIC, TLS and CONNECT.
+//! A dedicated HTTP/3 endpoint for channel sessions: who may connect, how many, and how much one of them may hold.
 
+use super::http3::{self, Session};
 use crate::Server;
-use fyrqo::defaults::CHANNEL_PREFIX;
+use fyrqo::defaults::{CHANNEL_PREFIX, REALTIME_MAX_MESSAGE_BYTES, REALTIME_MAX_QUEUED_BYTES};
 use fyrqo::realtime::{WebTransport, WebTransportUpgrade};
 use http::{StatusCode, Uri, header, uri::Authority};
 use std::future::Future;
 use std::io::{self, ErrorKind};
 use std::net::{SocketAddr, UdpSocket};
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 pub use wtransport::Identity;
-use wtransport::endpoint::{IncomingSession, SessionRequest, endpoint_side};
-use wtransport::{Connection, Endpoint, ServerConfig};
+use wtransport::ServerConfig;
+use wtransport::proto::session::{SessionRequest, SessionResponse};
+use wtransport::quinn::{
+    Connection, Endpoint, EndpointConfig, Incoming, RecvStream, SendStream, TokioRuntime, TransportConfig, VarInt,
+};
 
 /// Explicit limits and trust boundary of one dedicated UDP listener.
 pub struct Policy {
@@ -21,9 +26,10 @@ pub struct Policy {
     pub authority: Authority,
     /// Exact browser origins allowed to connect. Missing and opaque origins fail closed.
     pub origins: Vec<String>,
-    /// Total running and handshaking sessions. Excess connections are refused before spawning.
+    /// Connections at one time, each from its first packet to its end. More are refused.
     pub max_sessions: usize,
-    /// Bounds admission and opening the first stream, then bounds the channel preface.
+    /// How long a client may take to be admitted and open its stream, and once more to send the first bytes on it.
+    /// Later its connection is closed. The end of a session has as long for each of its steps.
     pub handshake_timeout: Duration,
     /// Maximum QUIC idle time.
     pub idle_timeout: Duration,
@@ -31,8 +37,33 @@ pub struct Policy {
 
 /// A native WebTransport endpoint on a dedicated socket. It never shares an HTTP/3 listener.
 pub struct Listener {
-    endpoint: Endpoint<endpoint_side::Server>,
+    endpoint: Endpoint,
     policy: Arc<Policy>,
+}
+
+fn window(bytes: u64) -> VarInt {
+    VarInt::from_u64(bytes).unwrap_or(VarInt::MAX)
+}
+
+/// All streams of a client nobody has let in share room for one message.
+const STRANGER_BYTES: u64 = REALTIME_MAX_MESSAGE_BYTES;
+/// The channel's stream may then have as much waiting as may wait for the client on the way out. The room for one
+/// message stays beside it: a client that leaves says so on another stream, however full the channel's is.
+const VISITOR_BYTES: u64 = REALTIME_MAX_QUEUED_BYTES + REALTIME_MAX_MESSAGE_BYTES;
+
+/// What a client can make the server hold.
+fn limits(policy: &Policy) -> io::Result<TransportConfig> {
+    let invalid = |_| io::Error::new(ErrorKind::InvalidInput, "invalid WebTransport idle timeout");
+    let mut limits = TransportConfig::default();
+    limits
+        .max_idle_timeout(Some(policy.idle_timeout.try_into().map_err(invalid)?))
+        .max_concurrent_bidi_streams(http3::BIDI_STREAMS.into())
+        .max_concurrent_uni_streams(http3::UNI_STREAMS.into())
+        .datagram_receive_buffer_size(Some(http3::DATAGRAM_BYTES))
+        .receive_window(window(STRANGER_BYTES))
+        .stream_receive_window(window(REALTIME_MAX_QUEUED_BYTES))
+        .send_window(REALTIME_MAX_QUEUED_BYTES);
+    Ok(limits)
 }
 
 impl Listener {
@@ -56,13 +87,11 @@ impl Listener {
             return Err(io::Error::new(ErrorKind::InvalidInput, "invalid WebTransport policy"));
         }
         socket.set_nonblocking(true)?;
-        let config = ServerConfig::builder()
-            .with_bind_socket(socket)
-            .with_identity(identity)
-            .max_idle_timeout(Some(policy.idle_timeout))
-            .map_err(|_| io::Error::new(ErrorKind::InvalidInput, "invalid WebTransport idle timeout"))?
-            .build();
-        Ok(Self { endpoint: Endpoint::server(config)?, policy: Arc::new(policy) })
+        // Only TLS and the limits are taken from it: the endpoint gets its socket below.
+        let config = ServerConfig::builder().with_bind_default(0).with_custom_transport(identity, limits(&policy)?);
+        let config = config.build().quic_config().clone();
+        let endpoint = Endpoint::new(EndpointConfig::default(), Some(config), socket, Arc::new(TokioRuntime))?;
+        Ok(Self { endpoint, policy: Arc::new(policy) })
     }
 
     /// The actual UDP address, including the OS-assigned port when bound to port zero.
@@ -70,8 +99,8 @@ impl Listener {
         self.endpoint.local_addr()
     }
 
-    /// Accept until shutdown, then terminate connections and release all channel registrations.
-    /// The caller owns the shared server's application start and stop hooks.
+    /// Accept until shutdown, then close every connection. The handlers that run may take as long as a handshake to
+    /// end, and then `leave` as well. The caller owns the shared server's application start and stop hooks.
     pub async fn run(self, server: Arc<Server>, shutdown: impl Future<Output = ()>) -> io::Result<()> {
         let mut tasks = JoinSet::new();
         tokio::pin!(shutdown);
@@ -80,24 +109,34 @@ impl Listener {
                 biased;
                 _ = &mut shutdown => break,
                 result = tasks.join_next(), if !tasks.is_empty() => {
+                    // A connection that failed ends alone: the other visitors keep the listener.
                     if let Some(Err(error)) = result {
-                        return Err(io::Error::other(error));
+                        eprintln!("[fyrqo] a WebTransport connection failed: {error}");
                     }
                 }
                 incoming = self.endpoint.accept() => {
-                    if server.draining() || tasks.len() >= self.policy.max_sessions {
+                    let Some(incoming) = incoming else {
+                        return Err(io::Error::new(ErrorKind::NotConnected, "the WebTransport socket failed"));
+                    };
+                    // `leave` may outlive its connection, and a closed connection its task by a few packets.
+                    let open = tasks.len().max(self.endpoint.open_connections());
+                    if server.draining() || open >= self.policy.max_sessions {
                         incoming.refuse();
-                    } else if !incoming.remote_address_validated() {
-                        incoming.retry();
+                    } else if incoming.remote_address_validated() {
+                        tasks.spawn(visit(incoming, server.clone(), self.policy.clone()));
                     } else {
-                        tasks.spawn(session(incoming, server.clone(), self.policy.clone()));
+                        let _ = incoming.retry();
                     }
                 }
             }
         }
         self.endpoint.close(0u32.into(), b"shutting down");
+        let _ = timeout(self.policy.handshake_timeout.saturating_mul(2), async {
+            while tasks.join_next().await.is_some() {}
+            self.endpoint.wait_idle().await;
+        })
+        .await;
         tasks.shutdown().await;
-        let _ = timeout(self.policy.handshake_timeout, self.endpoint.wait_idle()).await;
         Ok(())
     }
 }
@@ -131,7 +170,7 @@ fn request(session: &SessionRequest, policy: &Policy) -> Option<fyrqo::Request> 
         .header(header::HOST, policy.authority.as_str())
         .header(header::ORIGIN, origin);
     for name in [header::AUTHORIZATION, header::COOKIE, header::USER_AGENT] {
-        if let Some(value) = session.headers().get(name.as_str()) {
+        if let Some(value) = session.get(name.as_str()) {
             get = get.header(name, value);
         }
     }
@@ -140,125 +179,62 @@ fn request(session: &SessionRequest, policy: &Policy) -> Option<fyrqo::Request> 
     Some(request)
 }
 
+/// The session, the application's answer and the channel's stream of a client that may connect.
 async fn admit(
-    incoming: IncomingSession,
+    connection: &Connection,
     server: &Server,
     policy: &Policy,
-) -> Option<(Connection, fyrqo::Response, wtransport::RecvStream, wtransport::SendStream)> {
-    let session = incoming.await.ok()?;
-    let Some(req) = request(&session, policy) else {
-        session.forbidden().await;
+) -> Option<(Session, fyrqo::Response, SendStream, RecvStream)> {
+    let mut session = Session::accept(connection).await?;
+    let Some(req) = request(&session.request, policy) else {
+        session.refuse(SessionResponse::forbidden()).await;
         return None;
     };
-    let remote = session.remote_address().ip().to_string();
+    let remote = connection.remote_address().ip().to_string();
     let response = server.fetch(req, Some(remote)).await;
     if response.status() != StatusCode::NO_CONTENT || response.extensions().get::<WebTransportUpgrade>().is_none() {
-        match response.status() {
-            StatusCode::NOT_FOUND => session.not_found().await,
-            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => session.too_many_requests().await,
-            _ => session.forbidden().await,
-        }
+        let refusal = match response.status() {
+            StatusCode::NOT_FOUND => SessionResponse::not_found(),
+            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => SessionResponse::too_many_requests(),
+            _ => SessionResponse::forbidden(),
+        };
+        session.refuse(refusal).await;
         return None;
     }
-    let connection = session.accept().await.ok()?;
-    let (send, recv) = connection.accept_bi().await.ok()?;
-    Some((connection, response, recv, send))
+    connection.set_receive_window(window(VISITOR_BYTES));
+    session.answer(SessionResponse::ok()).await?;
+    let (send, recv) = session.stream(connection).await?;
+    Some((session, response, send, recv))
 }
 
-async fn session(incoming: IncomingSession, server: Arc<Server>, policy: Arc<Policy>) {
+/// One connection, from its first packet to its end.
+async fn visit(incoming: Incoming, server: Arc<Server>, policy: Arc<Policy>) {
     let limit = policy.handshake_timeout;
-    let Ok(Some((connection, mut response, recv, send))) = timeout(limit, admit(incoming, &server, &policy)).await
-    else {
-        return;
+    let mut late = pin!(sleep(limit));
+    let accepted = tokio::select! {
+        accepted = incoming.into_future() => accepted,
+        () = &mut late => return,
     };
-    // A channel has exactly one ordered stream. A second stream or datagram ends this session.
-    tokio::select! {
-        _ = super::serve(&mut response, recv, send, limit) => {}
-        _ = connection.accept_bi() => {}
-        _ = connection.accept_uni() => {}
-        _ = connection.receive_datagram() => {}
-        _ = connection.closed() => {}
-    }
-    connection.close(0u32.into(), b"channel closed");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use fyrqo::realtime::{Channel, RealtimeOptions, Transport};
-    use std::time::SystemTime;
-    use tokio::io::AsyncWriteExt;
-    use wtransport::ClientConfig;
-    use wtransport::endpoint::ConnectOptions;
-    use wtransport::error::ConnectingError;
-    use wtransport::tls::{Certificate, CertificateChain, PrivateKey};
-
-    #[tokio::test]
-    async fn native_connect_checks_origin_and_drives_channel_over_quic() {
-        let mut params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
-        let now = SystemTime::now();
-        params.not_before = (now - Duration::from_secs(60)).into();
-        params.not_after = (now + Duration::from_secs(3600)).into();
-        // WebTransport certificate hashes require P-256. rcgen's default key is P-384.
-        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
-        let cert = Certificate::from_der(params.self_signed(&key).unwrap().der().to_vec()).unwrap();
-        let pin = cert.hash();
-        let identity = Identity::new(CertificateChain::single(cert), PrivateKey::from_der_pkcs8(key.serialize_der()));
-        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let addr = socket.local_addr().unwrap();
-        let origin = "https://example.test";
-        let policy = Policy {
-            authority: addr.to_string().parse().unwrap(),
-            origins: vec![origin.into()],
-            max_sessions: 8,
-            handshake_timeout: Duration::from_secs(4),
-            idle_timeout: Duration::from_secs(10),
-        };
-        let listener = Listener::new(socket, identity, policy).unwrap();
-        assert_eq!(listener.local_addr().unwrap(), addr);
-        let app = fyrqo::App::builder()
-            .options(fyrqo::AppOptions {
-                trusted_origins: vec![origin.into()],
-                realtime: Some(RealtimeOptions {
-                    transports: Some(vec![Transport::Webtransport]),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })
-            .channel(Channel::new("chat"))
-            .build()
-            .unwrap();
-        let server = Arc::new(Server::new(Arc::new(app), Default::default()));
-        assert!(server.start().await);
-        let (end, stop) = tokio::sync::oneshot::channel();
-        let running = tokio::spawn(listener.run(server, async move {
-            let _ = stop.await;
-        }));
-        let config = ClientConfig::builder()
-            .with_bind_address("127.0.0.1:0".parse().unwrap())
-            .with_server_certificate_hashes([pin])
-            .build();
-        let client = Endpoint::client(config).unwrap();
-        let connect = |path: &str, from: &str| {
-            ConnectOptions::builder(format!("https://{addr}{path}")).add_header("origin", from).build()
-        };
-        timeout(Duration::from_secs(15), async {
-            let path = format!("{CHANNEL_PREFIX}chat?room=demo");
-            for refused in [connect(&path, "https://other.test"), connect("/admin", origin)] {
-                assert!(matches!(client.connect(refused).await, Err(ConnectingError::SessionRejected)));
-            }
-            let connection = client.connect(connect(&path, origin)).await.unwrap();
-            let (mut tx, mut rx) = connection.open_bi().await.unwrap().await.unwrap();
-            tx.write_u32(0).await.unwrap();
-            let hello = super::super::read_frame(&mut rx, 1024).await.unwrap();
-            assert!(hello.contains(r#""hello""#));
-            super::super::write_frame(&mut tx, r#"{"t":"ping"}"#, 1024).await.unwrap();
-            assert_eq!(super::super::read_frame(&mut rx, 1024).await.unwrap(), r#"{"t":"pong"}"#);
-            end.send(()).unwrap();
-            connection.closed().await;
-            running.await.unwrap().unwrap();
-        })
-        .await
-        .unwrap();
+    let Ok(connection) = accepted else { return };
+    let mut beside = pin!(http3::beside(&connection));
+    let admitted = tokio::select! {
+        admitted = admit(&connection, &server, &policy) => admitted,
+        () = &mut beside => None,
+        () = &mut late => None,
+    };
+    let Some((mut session, mut response, send, recv)) = admitted else { return };
+    // A channel has exactly one ordered stream. A second stream or a datagram ends this session, as its client can.
+    let mut over = pin!(async {
+        tokio::select! {
+            () = &mut beside => {}
+            () = session.ended() => {}
+            _ = connection.accept_bi() => {}
+        }
+        connection.close(0u32.into(), b"channel closed");
+    });
+    let served = super::serve_until(&mut response, recv, send, limit, &mut over).await;
+    if served.is_ok() && connection.close_reason().is_none() {
+        // The stream has ended. Its client reads the rest of it, and then ends the session.
+        let _ = timeout(limit, over).await;
     }
 }

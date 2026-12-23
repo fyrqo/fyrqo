@@ -30,6 +30,15 @@ export const RAW_TEXT_ELEMENTS: ReadonlySet<string> = new Set([
   'xmp',
 ])
 
+/**
+ * Whether an element without children in the source can have content on the page: a text it reads as it is, or what
+ * comes from its properties (`...`: a spread), from a script that gets it by `ref`, or from a custom element itself.
+ */
+export const canBeFilled = (tag: string, props: string[]): boolean =>
+  RAW_TEXT_ELEMENTS.has(tag) ||
+  tag.includes('-') ||
+  props.some((p) => /^(?:\.{3}|ref|innerHTML|innerText|textContent)$/.test(p))
+
 /** SVG child tags. A template whose root is one of these must be parsed inside `<svg>`. */
 export const SVG_ELEMENTS: ReadonlySet<string> = new Set([
   'animate',
@@ -65,32 +74,6 @@ export const SVG_ELEMENTS: ReadonlySet<string> = new Set([
   'tspan',
   'use',
   'view',
-])
-
-/** Bubbling events handled by one listener on `document` instead of one per element. */
-export const DELEGATED_EVENTS: ReadonlySet<string> = new Set([
-  'beforeinput',
-  'click',
-  'contextmenu',
-  'dblclick',
-  'focusin',
-  'focusout',
-  'input',
-  'keydown',
-  'keyup',
-  'mousedown',
-  'mousemove',
-  'mouseout',
-  'mouseover',
-  'mouseup',
-  'pointerdown',
-  'pointermove',
-  'pointerout',
-  'pointerover',
-  'pointerup',
-  'touchend',
-  'touchmove',
-  'touchstart',
 ])
 
 /** Attributes set as DOM properties rather than attributes. */

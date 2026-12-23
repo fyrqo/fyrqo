@@ -69,6 +69,32 @@ test('implicit string download headers survive ranges and empty responses', asyn
   }
 })
 
+test('a file keeps to its own type: nosniff on every answer of it, unless the app set the header', async () => {
+  const own = (headers: HeadersInit) => new Response('<b>file', { headers })
+  for (const source of [
+    () => new Blob(['<b>file'], { type: 'image/png' }),
+    () => own({ 'content-type': 'image/png' }),
+    // Encoded by the app: its body goes as it is, the header with it.
+    () => own({ 'content-type': 'image/png', 'content-encoding': 'identity' }),
+  ])
+    for (const [headers, method] of [
+      [{}, 'GET'],
+      [{}, 'HEAD'],
+      [{ range: 'bytes=1-2' }, 'GET'],
+      [{ range: 'bytes=99-' }, 'GET'],
+      [{ 'if-none-match': '"v1"' }, 'GET'],
+    ] as const) {
+      const answer = await downloads(source)(headers, method)
+      expect(answer.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(answer.headers.get('content-type')).toBe('image/png')
+    }
+  const chosen = await downloads(() => own({ 'x-content-type-options': 'off' }))({})
+  expect(chosen.headers.get('x-content-type-options')).toBe('off')
+  // Anything but a file's own answer passes through.
+  const missing = await downloads(() => new Response('none', { status: 404 }))({})
+  expect([missing.status, missing.headers.has('x-content-type-options')]).toEqual([404, false])
+})
+
 type Data = {
   '/files': { post: { body: { file: File; n: number }; response: { text: string; n: number } } }
   '/items': {

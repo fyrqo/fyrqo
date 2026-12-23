@@ -1,4 +1,6 @@
 import type { Env, TraceContext } from '#config'
+import type { WriteLine } from '#config/log'
+import type { PageFile } from '#config/paths'
 import type { Observe } from '#config/timing'
 import type * as Spec from '#spec'
 
@@ -11,7 +13,10 @@ export interface FetchApp {
   ): Response | Promise<Response>
 }
 
-/** What an app may run once before it answers requests: `init` in `src/hooks.ts`. Readiness waits for it. */
+/**
+ * What an app may run before it answers requests: `init` in `src/hooks.ts`. Readiness waits for it, and the server calls
+ * it again after a failure.
+ */
 export interface Starts {
   init?(env: Record<string, unknown>): unknown
   /**
@@ -26,6 +31,8 @@ export interface Starts {
   stop?(): Promise<void>
   /** Whether this deployment serves the page at `path` (its route lists): a prerendered page it doesn't is no file. */
   served?(path: string, platform: unknown): boolean
+  /** What the app knows of the prerendered page at `address`, in place of `served`; `null`: the app answers. */
+  page?(request: Request, address: string, platform: unknown): PageFile | null
   /** Background jobs (`src/jobs`): the server starts their runner once `init` has run, and stops it on shutdown. */
   jobs?: {
     readonly driver: string
@@ -75,6 +82,11 @@ export interface Platform {
    * Fyrqo app answers in headers the server removes. Set when the metrics, telemetry, logs or `profile` need it.
    */
   observe?: Observe | undefined
+  /**
+   * Between Fyrqo's own parts: writes a line of the app's log (an audit event, a job's run) to a standard stream. One
+   * that can't be written is lost and counted (`fyrqo_log_lines_lost_total`), and the server goes on.
+   */
+  writeLine?: WriteLine | undefined
 }
 
 // The JSON shapes (`serve.json`, read by fyrqo-server too) come from `@fyrqo/spec`. Only what

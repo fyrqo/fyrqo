@@ -272,7 +272,8 @@ A writable reactive value.
 
 ```ts
 class Signal<T> implements Source {
-    observers: Set<Computation<unknown>>;
+    observers: Set<Observer>;
+    at: number;
     private _value;
     private readonly eq;
     constructor(value: T, equals?: Equals<T>);
@@ -299,7 +300,7 @@ function signal<T>(value: T, options?: SignalOptions<T>): Signal<T>
 
 Hooks the server renderer installs while it renders (unset in the browser). `suspend` makes
 the current region wait for a promise; `boundary` renders a Suspense region; `image` is the
-state of the automatic image priority.
+state of the automatic image priority; `rendering` is there on every server.
 
 ```ts
 const SSR_HOOKS: {
@@ -310,6 +311,8 @@ const SSR_HOOKS: {
     image?: {
         auto: boolean;
     } | undefined;
+    /** Whether the code that asks belongs to a page's render, also after an `await`. */
+    rendering?: () => boolean;
 }
 ```
 
@@ -382,7 +385,7 @@ function useContext<T>(ctx: Context<T>): T
 | `Scope` | A render scope. |
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
-| `Session` | `ctx.session` (`app.session` in the config). |
+| `Session` | `ctx.session` (the `sessions()` plugin). |
 | `SessionData` | What sessions hold, by key. |
 | `Settled` | A promise's outcome, once known. |
 | `ShowProps` |  |
@@ -523,7 +526,9 @@ Props of a `+error` or `+404` page.
 
 `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
 covers every route below it, outermost first). `false` answers 403; a `redirect()`, an `error()` or any other
-`Response`, thrown or returned, answers with that; anything else lets the request through.
+`Response`, thrown or returned, answers with that; anything else lets the request through. The `before` hooks of
+`src/hooks.ts` and of the layouts outside it have run, so `ctx.locals` has what they returned; those of its own file
+run after it.
 
 ```ts
 type Guard = (ctx: RequestContext) => unknown
@@ -613,7 +618,7 @@ type LoaderData<Mod> = Mod extends `/${string}` ? ModuleLoaderData<PageOf<Mod>> 
 
 #### `Locals`
 
-`ctx.locals`. Add what the app keeps there through declaration merging:
+`ctx.locals`. Add what the app keeps there through declaration merging, in a file with an `import` or `export {}`:
 `declare module 'fyrqo/router' { interface Locals { user?: User } }`.
 
 ```ts
@@ -748,7 +753,7 @@ type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined] ? Re
 
 #### `Session`
 
-`ctx.session` (`app.session` in the config): data kept for a visitor in an encrypted, signed cookie.
+`ctx.session` (the `sessions()` plugin): data kept for a visitor in an encrypted, signed cookie.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -764,8 +769,8 @@ type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined] ? Re
 
 #### `SessionData`
 
-What sessions hold, by key: extend it to type `ctx.session`
-(`declare module 'fyrqo/router' { interface SessionData { userId: string } }`). Other keys read as `unknown`.
+What sessions hold, by key: extend it to type `ctx.session`, in a file with an `import` or `export {}`:
+`declare module 'fyrqo/router' { interface SessionData { userId: string } }`. Other keys read as `unknown`.
 
 ```ts
 interface SessionData {
@@ -825,7 +830,7 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 | --- | --- |
 | `bootValue` | What a before-paint script handed over with `set(name, value)` (`fyrqo/before-paint`), or `undefined`. |
 | `declaredPreferences` | The preferences declared so far, in declaration order. |
-| `deep` | Plain objects, arrays, dates, maps and sets compared all the way down. |
+| `deep` | Plain objects, arrays, dates, maps and sets compared all the way down (a set of objects in its order). |
 | `defineStore` | Defines a global store. |
 | `draft` | Turns a function that changes a draft into one that gives the next value. |
 | `history` | Undo and redo for the store it is given to. |
@@ -873,7 +878,7 @@ function declaredPreferences(): PreferenceDeclaration[]
 
 #### `deep`
 
-Plain objects, arrays, dates, maps and sets compared all the way down.
+Plain objects, arrays, dates, maps and sets compared all the way down (a set of objects in its order).
 
 ```ts
 function deep<T>(a: T, b: T): boolean
@@ -979,7 +984,8 @@ function move<U>(target: Writable<U[]>, from: number, to: number): void
 #### `mutation`
 
 A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own
-change, even with others on the page), and the resources it makes stale.
+change, even with others on the page), and the resources it makes stale. One that worked also lets go of the pages
+that client navigation fetched ahead of it.
 
 ```ts
 const save = mutation((todo: Todo) => api.save(todo), {
@@ -1035,7 +1041,8 @@ function provideStore<T extends object, R>(def: StoreDefinition<T, boolean>, fn:
 #### `reactive`
 
 Nested state that reads and writes as plain JavaScript; each property is its own signal, so only what read a
-changed property updates. A store field can be one (it is saved and restored whole).
+changed property updates. The state is a copy: `value` itself never changes. A store field can be one (it is saved
+and restored whole).
 
 ```ts
 const user = reactive({ name: 'Ada', address: { city: 'London' } })
@@ -1107,12 +1114,12 @@ function select<T extends object, R>(store: Store<T>, fn: (store: Store<T>) => R
 
 #### `set`
 
-Writes `value` into a reactive object property by property: what is equal stays, so with `reconcile` only what
-changed updates. Array items with the same `id` (or at the same place, without ids) are written into; others are
-replaced.
+Writes `value` into a reactive object property by property: what is equal stays, so only what changed updates.
+Array items with the same `id` (or at the same place, without ids) are written into, so they stay the same objects;
+others are replaced. `value` itself never changes.
 
 ```ts
-set(user, reconcile(toRaw(user), next))
+set(user, await load())
 ```
 
 ```ts
@@ -1275,6 +1282,7 @@ What a store gives the `history()` it is created with.
 | --- | --- | --- |
 | `fields` | `Fields` |  |
 | `patch` | `(data: Data): void` | Writes these fields, as one batch. |
+| `known` | `Data` | For the history's own notes of what each field holds. What arrives from outside (the saved copy, another tab) is put in here as it is written, so it is no step to undo. |
 
 #### `HistoryOptions`
 
@@ -1448,7 +1456,7 @@ Options of `resource`.
 | --- | --- | --- |
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
 | `key?` | `ResourceKey \| ((source: S) => ResourceKey)` | Resources with one key share one entry: its data, its state and the request in flight. With a source, a function of the source's value. Results under one key must be of one type. |
-| `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry. |
+| `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry, one for each value of the source. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the `cacheKey` copy is kept. Default `'session'`. |
 | `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing. `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. |
 | `staleTime?` | `number` | How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. |
@@ -1508,13 +1516,13 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `$id` | `string` | The store's id, and `:<key>` for a keyed instance. |
-| `$ready` | `Promise<void>` | Resolves once persisted data has been loaded, or its read failed (immediately when not persisted). |
+| `$ready` | `Promise<void>` | Resolves once the store holds what it starts with: persisted data has been loaded (or its read failed), and an async `schema` has checked what arrived. At once without either. |
 | `$hydrated` | `ReadonlySignal<boolean>` | True after persisted data has been applied. |
 | `$snapshot` | `(): Data` | Plain values of every writable signal field. |
 | `$patch` | `(data: Data): void` | Sets several fields at once (one batch). |
 | `$reset` | `(fields?: K[]): void` | Back to the values the store was created with (`setup`'s): all fields, or these. |
 | `$revert` | `(fields?: K[]): void` | Back to the baseline (the data the store started from, or the last `$commit`): all fields, or these. |
-| `$commit` | `(): void` | The current state becomes the baseline: nothing is dirty. |
+| `$commit` | `(saved?: object): void` | The current state becomes the baseline: nothing is dirty. With what was saved (a `$snapshot()` taken before the request), that is the baseline, and what changed while the request ran stays dirty. |
 | `$dirty` | `ReadonlySignal<boolean>` | Whether anything differs from the baseline, compared all the way down. |
 | `$isDirty` | `(field: K): boolean` |  |
 | `$changes` | `(): Changes` | What differs from the baseline, by path. |
@@ -1919,6 +1927,7 @@ function bestFit(header: string, codes: readonly string[], policy?: MatchOptions
 
 Returns a loader value that streams: the page is sent without waiting for it, and
 `<Await value={data.x}>` inside a `<Suspense>` (or with a fallback) renders it when it arrives.
+It may fail at any time: the page shows the error, or `handleError` hears it when the page does not.
 
 ```ts
 function defer<T>(promise: PromiseLike<T>): Promise<T>
@@ -2092,7 +2101,8 @@ function notFound(message?: string): HttpError
 
 #### `redirect`
 
-Creates a redirect `Response` to throw or return: from a loader, action, guard, hook or endpoint.
+Creates a redirect `Response` to throw or return: from a loader, action, guard, hook or endpoint. Characters outside
+ASCII in `location` are escaped, as in every URL.
 
 ```ts
 function redirect(location: string, status?: 301 | 302 | 303 | 307 | 308): Response
@@ -2142,8 +2152,8 @@ function runtime<F extends (...args: never[]) => unknown>(impls: {
 
 #### `sequence`
 
-Combines `before` hooks into one, run in order; the first that answers ends it. The `locals` they return are
-typed on the result as they are on each.
+Combines `before` hooks into one, run in order; the first that answers ends it. Each sees on `ctx.locals` what those
+before it returned, as in a list. The `locals` they return are typed on the result as they are on each.
 
 ```ts
 function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) => Promise<Response | {
@@ -2280,15 +2290,19 @@ type ApiStatus = (typeof API_STATUSES)[number]
 
 #### `AppDatabase`
 
-`ctx.db`: the `Database` of `data.db`, or the type of `drivers.db` (its own methods included).
+`ctx.db`: the `Database` of `data.db` (`batch` and `transaction` are there when its driver has them), or the type of
+`drivers.db` (its own methods included).
 
 ```ts
-type AppDatabase = Slot<'db', Database>
+type AppDatabase = [keyof OwnDrivers & 'db'] extends [never] ? DataRegistry extends {
+    db: infer Driver;
+} ? DatabaseOf<Driver> : Database : Slot<'db', Database>
 ```
 
 #### `AuditSink`
 
-`audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs).
+`audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). The host
+waits for what it promises; an event it fails on is one JSON line on standard error.
 
 ```ts
 type AuditSink = (event: AuditEvent) => unknown
@@ -2297,7 +2311,7 @@ type AuditSink = (event: AuditEvent) => unknown
 #### `Before`
 
 A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
-runs after routing and the guards, before the handler. It goes on (returns nothing), answers (a `Response`,
+runs after routing and the guards up to its own file's, before the handler. It goes on (returns nothing), answers (a `Response`,
 `redirect(…)` or `error(…)`, thrown or returned) or adds to `ctx.locals` (returns `{ locals: { user } }`).
 
 ```ts
@@ -2554,10 +2568,16 @@ type HandleError = (input: {
 
 #### `HookContext`
 
-What `handle` in `src/hooks.ts` receives: the request, before routing.
+What `handle` in `src/hooks.ts` receives: the request before its route runs, so without `params` and `search`.
 
 ```ts
-type HookContext = Omit<PluginContext, 'params' | 'search' | 'route'>
+type HookContext = Omit<PluginContext, 'params' | 'search' | 'route'> & {
+    /**
+     * The route that will answer, as the hooks after `handle` see it: `ctx.route.id` is `'/v2/users'` also for `/users`
+     * with a version header, and `'/blog/[slug]'` also behind a locale prefix. `null` where no route answers (a 404).
+     */
+    route: RouteInfo;
+}
 ```
 
 #### `HookLocals`
@@ -2582,8 +2602,9 @@ type HookRequestContext = RequestContext & {
 
 #### `Init`
 
-`init` in `src/hooks.ts`: runs once before the first request is answered (connections, caches, checks). The
-server's readiness check is 503 until it has finished; one that throws keeps the instance out of rotation.
+`init` in `src/hooks.ts`: runs before the first request is answered (connections, caches, checks). The server's
+readiness check is 503 until it has finished. One that throws keeps the instance out of rotation and runs again after
+a pause, until it works.
 
 ```ts
 type Init = (input: {
@@ -2720,7 +2741,8 @@ type PluginRules<P = Installed> = [P] extends [never] ? Record<never, never> : {
 #### `PluginRust`
 
 A plugin's Rust half, for the Rust runtime: a `#[fyrqo::plugin]` function by path (`'my_crate::tenant'`) in a crate
-the build links, and the options it is made with (JSON).
+the build links, and the options it is made with (JSON). A Rust build stops when only the TypeScript half has a
+`before`.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -2743,7 +2765,7 @@ What `definePlugin()` takes.
 | `onStop?` | `(app: RunningApp) => unknown` | Runs after the server stops accepting, in reverse order, within `server.shutdown.timeout`. |
 | `build?` | `PluginBuild` | Build steps: files to emit. |
 | `validate?` | `(config: Readonly<Record<string, unknown>>) => Findings` | Checks the config as written (`fyrqo.config.ts`) when it is read: returned messages are warnings; a throw stops the build or the dev server with its message. |
-| `rust?` | `PluginRust` | Its Rust half. Without one, a Rust build warns and runs without the plugin. |
+| `rust?` | `PluginRust` | Its Rust half, with the same hooks. Without one, a Rust build warns and the server runs without the plugin. |
 
 #### `PluginValues`
 
@@ -2971,7 +2993,7 @@ Where sessions' data lives when it is not in the cookie: `app.session.store` tak
 
 The id is 128 random bits Fyrqo draws, never one a client chose: the cookie that carries it is encrypted with the
 app's keys. A store that throws fails the request (a 500), so a session is never trusted, or reported ended, when
-the store could not say.
+the store could not say. Only a session that nobody changed goes on without its longer life.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -3275,6 +3297,7 @@ What `cache()` takes: `app.cache` (the response cache of routes with `revalidate
 
 Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process: the TypeScript server with
 its `serveOptions`, or its Rust binary. Its port, host and TLS are the config's; `argv` and `PORT` / `HOST` win.
+A second service needs an address of its own: `argv: ['--port', '4000']`, or a `port` in the config.
 
 ```ts
 function start(name: string, options?: StartOptions): Promise<Running>
@@ -3342,12 +3365,14 @@ function checkAdapter(adapter: Adapter | undefined, runtime: Runtime): void
 
 #### `defineConfig`
 
-Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`.
+Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`. `rules` takes the
+built-in keys and those of the plugins listed here.
 
 ```ts
-function defineConfig<const P extends readonly Plugin[] = readonly [], const S extends Record<string, ServiceConfig> = Record<string, ServiceConfig>>(config: FyrqoConfig & {
+function defineConfig<const P extends readonly Plugin[] = readonly [], const S extends Record<string, ServiceConfig> = Record<string, ServiceConfig>>(config: Omit<FyrqoConfig, 'rules'> & {
     plugins?: P;
     services?: S;
+    rules?: Record<string, BuiltinRules & PluginRules<P[number]>>;
 }): FyrqoConfig & {
     plugins?: P;
     services?: S;
@@ -3485,9 +3510,11 @@ What a deployment adapter receives after `fyrqo build`.
 | `assetsPrefix?` | `string` | URL prefix of the files the build wrote (`assetsPrefix`, `/_fyrqo/` by default): their folder in `clientDir`. |
 | `icons?` | `{ tauri: (tauriDir: string) => Promise<string[]>; }` | With `icon` in the config: writes Tauri's icons into a Tauri project; returns the files. |
 | `images?` | `AdapterImages` | `images`: the runtime loader and what it may ask for (Vercel and Netlify configure their image CDN). |
+| `service?` | `{ name: string; dir: string; ownAdapter: boolean; }` | With `services`: the one this build is for (its name and its start file's folder), and whether the adapter is its own or the project's. What an adapter calls the app on the host carries the name. |
+| `claim?` | `(what: string, hint: string) => void` | With `services`: takes a name or a folder of the host; stops the build when another service of the run has it. |
 | `previews?` | `(dir: string, paths: string[]) => Promise<void>` | With `og` in the config: draws the link preview images of these prerendered pages (URL paths) in `dir` and adds their tags. An adapter that prerenders pages itself calls it on its output. |
 | `backend?` | `{ runtime: Runtime; }` | The resolved backend: which runtime this build targets. |
-| `rust?` | `{ binary: string; /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */ appRs?: string; /** * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts` * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports. */ worker?: (out: string, options?: { user?: { file: string; module: string; classes: string[]; handlers: string[]; }; channels?: boolean; /** The jobs' crons Fyrqo added, and the jobs queue the Worker consumes (`src/jobs`). */ jobs?: { crons: string[]; queue?: string; }; /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */ maxGzip?: number; }) => Promise<{ worker: string; wasm: string; bytes: number; /** Durable Object classes the Worker exports. */ classes: string[]; /** `scheduled` / `queue`, when the Rust crate defines them. */ handlers: string[]; }>; }` | `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`). |
+| `rust?` | `{ binary: string; /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */ appRs?: string; /** * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts` * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports. */ worker?: (out: string, options?: { user?: { file: string; module: string; classes: string[]; handlers: string[]; }; channels?: boolean; /** The jobs' crons Fyrqo added, the app's other ones, and the jobs queue the Worker consumes (`src/jobs`). */ jobs?: { crons: string[]; others?: string[]; queue?: string; }; /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */ maxGzip?: number; }) => Promise<{ worker: string; wasm: string; bytes: number; /** Durable Object classes the Worker exports. */ classes: string[]; /** `scheduled` / `queue`, when the Rust crate defines them. */ handlers: string[]; }>; }` | `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`). |
 | `log` | `(message: string) => void` |  |
 
 #### `AdapterImages`
@@ -3512,6 +3539,7 @@ What `types` and `devPlatform` receive.
 | `data?` | `DataOptions` | The app's `data` options (`ctx.kv`, `ctx.db`). |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir`, `.fyrqo` by default), absolute: generated files and caches go here. |
 | `sessionDir?` | `string` | A folder of this dev session for generated files (dev only). |
+| `service?` | `{ name: string; ownAdapter: boolean; }` | With `services`: the one this is for, and whether the adapter is its own or the project's. |
 | `log` | `(message: string) => void` |  |
 
 #### `ApiConfig`
@@ -3610,10 +3638,10 @@ A running dev platform (see `Adapter.devPlatform`).
 | `rust?` | `RustOptions` | Building the Rust runtime (`--runtime rust`). |
 | `data?` | `DataConfig` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
 | `jobs?` | `JobsOptions & { dir?: string; }` | Background jobs and schedules (`src/jobs/<name>.ts`, RFC 0023): their folder (`dir`, in `srcDir`), the queue driver (`memory`, `database` on `ctx.db`, `cloudflare-queues`) and its bounds. |
-| `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse' \| 'webtransport')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
+| `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes one connection may have waiting, each way, before it is closed. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse' \| 'webtransport')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
 | `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers' \| 'jobs' \| 'api' \| 'rules' \| 'cdn'> & { /** * Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too, with * the credentials from the environment variables `env` names. For another CDN, export `cdn` from src/hooks.ts. */ cdn?: CdnOptions; /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
 | `headers?` | `HeadersConfig` | Response headers by path, on every host and both runtimes: `{ '/*': { 'X-Robots-Tag': 'noindex' } }`. An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`. |
-| `rules?` | `Record<string, Rules>` | Route rules by path (RFC 0019 §7): `{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`. Applied in order; a layout's, a route's and a method's own `rules` go over them, and `null` turns a key off. |
+| `rules?` | `Record<string, ConfigRules>` | Route rules by path (RFC 0019 §7): `{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`. Applied in order; a layout's, a route's and a method's own `rules` go over them, and `null` turns a key off. A plugin's own key works here too. |
 | `icon?` | `string \| IconConfig` | The app icon, from one SVG (best) or a PNG of at least 512×512: the build makes the favicon, the Apple touch icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page. |
 | `og?` | `boolean \| OgOptions` | Link preview images for every prerendered page, and their `og:` / `twitter:` tags. `true` for the built-in card. |
 | `pwa?` | `boolean \| PwaConfig` | Installable and offline: a web app manifest and a service worker. `true` for the defaults. |
@@ -3641,7 +3669,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `budgets?` | `Budgets` | Size budgets enforced by `fyrqo build`. |
 | `sourcemap?` | `boolean \| 'hidden'` | Source maps of a production build. `'hidden'`: written to `dist/sourcemaps/`, never served or linked, for an error reporter to read stacks with; `true`: next to the files, linked, so anyone can read the source. The dev server always has them. |
 | `sbom?` | `boolean` | Write the app's SBOM (CycloneDX JSON) to `dist/sbom.cdx.json` on every production build: its npm packages, those bundled into the browser build, and the crates of the Rust server binary. `fyrqo build --sbom` turns it on for one build. |
-| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 6 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
+| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 8 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
 | `port?` | `number` | Dev server port; preview uses the next one. Taken ports fall through to the next free one. |
 | `portAttempts?` | `number` | How many ports dev/preview try when the port is taken. |
 | `services?` | `Record<string, ServiceConfig>` | Named applications. Each inherits the root config and can set routes, CORS, plugins, localization, adapter and other app options inline or in an optional `defineService()` file. `fyrqo build` writes `dist/<name>/` for each, `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service). |
@@ -3884,7 +3912,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 | `excludePlugins?` | `readonly string[]` | Omit inherited plugins by name, before writing generated types and bundles. |
 | `entry?` | `string` | Optional start file, from the root. Its folder becomes the source directory. |
 | `i18n?` | `Partial<I18nConfig> \| false` | Override inherited localization settings or disable localization for this target. |
-| `port?` | `number` | The production server's port. `--port` and `PORT` win at deploy time. |
+| `port?` | `number` | The production server's port. Started alone, `--port` and `PORT` win. Without it: `server.port`, or 3000, and for apps started together the next free one from there. |
 | `host?` | `string` | The production server's interface. `--host` and `HOST` win at deploy time. |
 | `tls?` | `ServerOptions['tls']` | HTTPS, as `server.tls` takes it. |
 | `runtime?` | `Runtime` | `ts` or `rust`. `--runtime` and `FYRQO_RUNTIME` win. |
@@ -3944,6 +3972,13 @@ function fyrqo(options?: FyrqoViteOptions): {
         ssr: {
             noExternal: string[];
         };
+        environments: {
+            client: {
+                define: {
+                    readonly __FYRQO_BROWSER__: 'true';
+                };
+            };
+        };
     };
     configResolved(resolved: ViteConfig): void;
     resolveId(source: string, _importer?: string, context?: TransformContext): string | null;
@@ -3990,17 +4025,15 @@ Mount or hydrate a component in a Vite browser entry.
 
 | Export | What it does |
 | --- | --- |
-| `hydrate` | Hydrates `container`. |
+| `hydrate` | Bind a component to existing server HTML. |
 | `render` | Renders `fn()` into `container`, replacing its content. |
 
 #### `hydrate`
 
-Hydrates `container`: adopts the server-rendered DOM inside it as the output of `fn()`, binding
-events and effects to the existing nodes. If the DOM does not match, dispatches `fyrqo:mismatch`
-on `container` and renders `fn()` from scratch instead. Returns a disposer.
+Bind a component to existing server HTML. In development the console names an element that does not match.
 
 ```ts
-function hydrate(fn: () => Value, container: Element): () => void
+function hydrate(fn: () => unknown, container: Element): () => void
 ```
 
 #### `render`
@@ -4027,7 +4060,8 @@ Render a component in a Vite SSR entry.
 
 #### `renderToString`
 
-Render one Vite root in its own request scope. The browser hydrates that root as a whole.
+Render one Vite root in its own request scope. The browser hydrates that root as a whole: comments in the HTML tell
+it where the text of a value starts and ends.
 
 ```ts
 function renderToString(component: () => unknown, options?: {
@@ -4563,7 +4597,7 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `contractMismatches` | Endpoints whose `implement(contract, …)` names another method or path than their route's (`"GET /api/users/[id]. |
 | `createClient` | Creates the typed client. |
 | `EnumSchema` | A selection of literal strings or numbers, created by `s.enum(values)`. |
-| `file` | Return a download from an endpoint. |
+| `file` | Return a download from an endpoint, with `X-Content-Type-Options. |
 | `implement` | The server side of a contract. |
 | `invalid` | The 400 every validated route can answer with (same bytes on the Rust runtime). |
 | `LiteralSchema` | A single allowed primitive value, created by `s.literal(value)`. |
@@ -4715,7 +4749,7 @@ class EnumSchema<T extends string | number> extends Schema<T> {
 
 #### `file`
 
-Return a download from an endpoint. Blob slices and streams with known length and validators support ranges without buffering the whole response.
+Return a download from an endpoint, with `X-Content-Type-Options: nosniff`. Blob slices and streams with known length and validators support ranges without buffering the whole response.
 
 ```ts
 function file(source: Response | Blob, options?: Download): Response
@@ -5780,8 +5814,8 @@ function webTransport(options?: Options): {
     maxQueuedBytes: number;
     size: (text: string) => number;
     open(_name: string, url: string, onFrame: (text: string) => void, onClose: () => void, signal?: AbortSignal): Promise<{
-        send: (text: string) => void;
-        close: () => void;
+        send(text: string): boolean;
+        close(): void;
     }>;
 }
 ```
@@ -5870,13 +5904,13 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `emit` | `<K extends keyof ClientEvents<T> & string>(event: K, data: ClientEvents<T>[K]): void` |  |
 | `rpc` | `RpcCalls<T>` |  |
 | `call` | `(method: string, input?: unknown): Promise<unknown>` |  |
-| `close` | `(): void` |  |
+| `close` | `(): void` | Ends the connection. What was sent still arrives; calls without an answer fail. |
 
 #### `ConnectOptions`
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `baseUrl?` | `string` | Origin of the server. Default: the page's origin. |
+| `baseUrl?` | `string` | Origin of the server. Default: the page's origin. Outside a browser nothing connects without it. |
 | `transport?` | `Exclude<Transport, 'webtransport'> \| 'auto' \| StreamTransport` | `auto` (default): the IPC transport when one is set, else WebSocket, then SSE. |
 | `ipc?` | `IpcTransport` | An in-process transport for this connection (default: the one `setIpcTransport` set). |
 | `reconnect?` | `{ min?: number; max?: number; } \| false` | Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. |
@@ -6473,7 +6507,7 @@ What the build defines in server and client bundles: the `i18n` options the runt
 | `routing` | `I18nRouting` |  |
 | `domains` | `Record<string, string>` |  |
 | `queryParam` | `string` |  |
-| `detect` | `('url' \| 'cookie' \| 'header' \| 'country')[]` |  |
+| `detect?` | `('url' \| 'cookie' \| 'header' \| 'country')[]` | Only where a page has one address for all its languages. |
 | `cookie` | `I18nCookie \| false` |  |
 | `switch` | `'swap' \| 'reload'` |  |
 | `unlocalized` | `string[]` | Path prefixes links never localize (the app's API folders). |
@@ -6517,7 +6551,7 @@ What the client router (or the swap) calls around a page swap: catalogs first, t
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `prepare` | `(next: Document) => Promise<unknown> \| undefined` |  |
+| `prepare` | `(next: Document, url: URL) => Promise<unknown> \| undefined` |  |
 | `apply` | `(next: Document) => void` |  |
 
 #### `Tag`
@@ -6641,10 +6675,12 @@ const clock: {
 #### `createContext`
 
 A request context to call a `loader`, `action`, endpoint or hook directly:
-`await loader(createContext({ params: { slug: 'hello' } }))`. Storage is in memory unless given.
+`await loader(createContext({ route: '/blog/[slug]', params: { slug: 'hello' } }))`. The route's name gives the
+context the route's types; without it, code that takes any route's context accepts it. Storage is in memory unless
+given.
 
 ```ts
-function createContext(options?: ContextOptions<Record<string, never>>): TestContext<Record<string, never>>
+function createContext<R extends RouteId>(options: RouteContextOptions<R>): TestContext<R>
 ```
 
 #### `duration`
@@ -6805,6 +6841,7 @@ function within(root: Element): Queries
 | `PluginConformanceOptions` | What the checks run the plugin with. |
 | `Queries` |  |
 | `Rendered` | A rendered component, with queries over what it rendered. |
+| `RouteContextOptions` | The options of a context for the route they name. |
 | `SentJob` | A job the code under test sent. |
 | `SentJobs` | What a test reads of the jobs sent. |
 | `TestClient` | The in-process client, plus the raw `fetch`, the cookie jar and `as()`. |
@@ -6957,6 +6994,24 @@ A rendered component, with queries over what it rendered.
 | `container` | `HTMLElement` | The element the component was rendered into (attached to `document.body`). |
 | `unmount` | `(): void` | Removes it and disposes its effects. |
 
+#### `RouteContextOptions`
+
+The options of a context for the route they name: `params`, `search` and `locals` are the route's. `params` is
+required when the route has any.
+
+```ts
+type RouteContextOptions<R extends RouteId> = Omit<ContextOptions, 'route' | 'params' | 'search' | 'locals'> & {
+    /** `ctx.route.id`, the route's id (`'/blog/[slug]'`): the context fits a loader written for it. */
+    route: R;
+    search?: Partial<SearchParams<R>>;
+    locals?: Partial<RouteLocals<R>> & Record<string, unknown>;
+} & (Record<never, never> extends RouteParams<R> ? {
+    params?: RouteParams<R>;
+} : {
+    params: RouteParams<R>;
+})
+```
+
 #### `SentJob`
 
 A job the code under test sent.
@@ -7007,14 +7062,15 @@ type TestClient<P> = Client<P> & {
 
 #### `TestContext`
 
-A request context for a test, with what the code under test set on the response.
+A request context for a test, with what the code under test set on the response. `TestContext<'/blog/[slug]'>` is
+a route's, `TestContext<{ slug: string }>` has these params.
 
 ```ts
-type TestContext<P extends Params = Params> = Omit<RequestContext<P>, 'jobs'> & {
+type TestContext<R = Params> = Omit<RequestContext<R>, 'jobs'> & {
     /** Set, as past routing: a test context can be given to a hook. */
     route: RouteInfo<NonNullable<RouteInfo['id']>>;
     /** `ctx.jobs`, plus `sent()`: what the code under test sent, in order. */
-    jobs: RequestContext<P>['jobs'] & SentJobs;
+    jobs: RequestContext<R>['jobs'] & SentJobs;
     /** The headers `setHeader` added. */
     responseHeaders: Headers;
     /** What `ctx.audit` wrote, in order. */
@@ -7084,7 +7140,8 @@ function databaseConformance(make: Make<Database>): ConformanceCheck[]
 
 #### `fileStoreConformance`
 
-The checks a `FileStore` passes: bodies of every kind, size, type, etag, `text()`, `json()`, delete and list.
+The checks a `FileStore` passes: bodies of every kind, size, type, etag, `text()`, `json()`, delete, list, and whole
+files while others write them.
 
 ```ts
 function fileStoreConformance(make: Make<FileStore>): ConformanceCheck[]
@@ -7426,10 +7483,10 @@ What `platformContext` returns: the stores loaders get, and the platform they ca
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `kv` | `KvStore` |  |
-| `db` | `Database` |  |
-| `kvs` | `Readonly<Record<string, KvStore>>` |  |
-| `dbs` | `Readonly<Record<string, Database>>` |  |
+| `kv` | `AppKv` |  |
+| `db` | `AppDatabase` |  |
+| `kvs` | `AppKvs` |  |
+| `dbs` | `AppDbs` |  |
 | `platform` | `{ env: E; ctx: C; }` |  |
 
 <!-- api:end -->
@@ -7550,6 +7607,8 @@ function derivedCacheControl(rule: RevalidateRule): string
 #### `fileFor`
 
 The file a prerendered URL is written to: `/` → `index.html`, `/about` → `about.html`, `/feed.xml` → `feed.xml`.
+A file server decodes the address before it looks for the file, so the name is the decoded one (`/%C3%BCber` →
+`über.html`); only a character that can't be in a file name everywhere keeps its escape (`/a%3Ab` → `a%3Ab.html`).
 
 ```ts
 function fileFor(path: string, isPage?: boolean): string
@@ -7640,8 +7699,8 @@ function searchString(search?: Record<string, unknown>): string
 
 #### `sequence`
 
-Combines `before` hooks into one, run in order; the first that answers ends it. The `locals` they return are
-typed on the result as they are on each.
+Combines `before` hooks into one, run in order; the first that answers ends it. Each sees on `ctx.locals` what those
+before it returned, as in a list. The `locals` they return are typed on the result as they are on each.
 
 ```ts
 function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) => Promise<Response | {
@@ -7678,6 +7737,7 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | `BuiltinRules` | The built-in rule keys. |
 | `CacheDirectives` | `export const cache` as an object. |
 | `CacheHeader` | `export const cache`. |
+| `ConfigRules` | The rules of a path in the config. |
 | `ContextStores` | What a request's or a job's context holds of the app's stores. |
 | `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
 | `Cookies` | `ctx.cookies`. |
@@ -7735,7 +7795,7 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
 | `SearchValue` | A value `href` can put in a query string. |
-| `Session` | `ctx.session` (`app.session` in the config). |
+| `Session` | `ctx.session` (the `sessions()` plugin). |
 | `SessionData` | What sessions hold, by key. |
 | `SessionValues` | A session's values. |
 | `TlsInfo` | `ctx.tls`. |
@@ -7771,10 +7831,13 @@ type ApiStatus = (typeof API_STATUSES)[number]
 
 #### `AppDatabase`
 
-`ctx.db`: the `Database` of `data.db`, or the type of `drivers.db` (its own methods included).
+`ctx.db`: the `Database` of `data.db` (`batch` and `transaction` are there when its driver has them), or the type of
+`drivers.db` (its own methods included).
 
 ```ts
-type AppDatabase = Slot<'db', Database>
+type AppDatabase = [keyof OwnDrivers & 'db'] extends [never] ? DataRegistry extends {
+    db: infer Driver;
+} ? DatabaseOf<Driver> : Database : Slot<'db', Database>
 ```
 
 #### `AppDbs`
@@ -7826,7 +7889,7 @@ What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
 #### `Before`
 
 A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
-runs after routing and the guards, before the handler. It goes on (returns nothing), answers (a `Response`,
+runs after routing and the guards up to its own file's, before the handler. It goes on (returns nothing), answers (a `Response`,
 `redirect(…)` or `error(…)`, thrown or returned) or adds to `ctx.locals` (returns `{ locals: { user } }`).
 
 ```ts
@@ -7889,6 +7952,17 @@ The built-in rule keys.
 
 ```ts
 type CacheHeader = string | false | CacheDirectives
+```
+
+#### `ConfigRules`
+
+The rules of a path in the config. The app's plugins are read from the config itself, so its own type can't name
+them: `defineConfig` knows the keys of the plugins it lists, and the build refuses a key no plugin has.
+
+```ts
+type ConfigRules = BuiltinRules & {
+    [plugin: string]: unknown;
+}
 ```
 
 #### `ContextStores`
@@ -7992,7 +8066,7 @@ type EndpointId = {
 | `DELETE?` | `EndpointHandler` |  |
 | `OPTIONS?` | `EndpointHandler` |  |
 | `guard?` | `Guard` | Runs before every method's handler: `false` answers 403, a `redirect()` or `error()` answers with it. |
-| `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
+| `before?` | `readonly Before[]` | Run in order after the endpoint's `guard`, before its handlers (RFC 0019 §6). |
 | `after?` | `readonly After[]` | Run on the response, last first. |
 | `rules?` | `Rules` | Route rules for every method (RFC 0019 §7), and the plugins' keys (RFC 0031); one method's own go in its `route({ rules })`. |
 | `rateLimit?` | `RateLimit` | Limits requests to this endpoint; past the limit, a 429 before anything runs. The same as `rules.rateLimit`. |
@@ -8039,7 +8113,9 @@ A folder's error pages, its own or the nearest above it: for the URLs in it that
 
 `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
 covers every route below it, outermost first). `false` answers 403; a `redirect()`, an `error()` or any other
-`Response`, thrown or returned, answers with that; anything else lets the request through.
+`Response`, thrown or returned, answers with that; anything else lets the request through. The `before` hooks of
+`src/hooks.ts` and of the layouts outside it have run, so `ctx.locals` has what they returned; those of its own file
+run after it.
 
 ```ts
 type Guard = (ctx: RequestContext) => unknown
@@ -8119,7 +8195,7 @@ type LayoutId = keyof Layouts & string
 | `docs?` | `RouteDocs` | The API reference page's group for every endpoint below this layout (RFC 0031 §7). |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `head?` | `PageModule['head']` |  |
-| `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
+| `before?` | `readonly Before[]` | Run in order after the layout's `guard`, before what is below it (RFC 0019 §6). |
 | `after?` | `readonly After[]` | Run on the response, last first. |
 
 #### `LayoutProps`
@@ -8178,7 +8254,7 @@ interface Locales {
 
 #### `Locals`
 
-`ctx.locals`. Add what the app keeps there through declaration merging:
+`ctx.locals`. Add what the app keeps there through declaration merging, in a file with an `import` or `export {}`:
 `declare module 'fyrqo/router' { interface Locals { user?: User } }`.
 
 ```ts
@@ -8217,7 +8293,7 @@ type PageId = {
 | `guard?` | `Guard` | Runs before the loaders and the action: `false` answers 403, a `redirect()` or `error()` answers with it. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `action?` | `((ctx: RequestContext) => unknown) & { /** An action made with `implement()` or `route()`: validates the post, invalid input being the form's state. */ '~submit'?: (ctx: RequestContext) => Promise<FormState>; }` |  |
-| `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
+| `before?` | `readonly Before[]` | Run in order after the page's `guard`, before its loaders and action (RFC 0019 §6). |
 | `after?` | `readonly After[]` | Run on the response, last first. |
 | `head?` | `HeadData \| ((ctx: RequestContext & { data: unknown; }) => HeadData)` |  |
 | `prerender?` | `Prerender` | Render this page once, at build time, and serve the file (adapter-static prerenders every page): `true`, or `{ entries }` with a dynamic route's params. With `revalidate`, the built copy is then refreshed on its schedule. |
@@ -8488,7 +8564,7 @@ type SearchValue = string | number | boolean
 
 #### `Session`
 
-`ctx.session` (`app.session` in the config): data kept for a visitor in an encrypted, signed cookie.
+`ctx.session` (the `sessions()` plugin): data kept for a visitor in an encrypted, signed cookie.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -8504,8 +8580,8 @@ type SearchValue = string | number | boolean
 
 #### `SessionData`
 
-What sessions hold, by key: extend it to type `ctx.session`
-(`declare module 'fyrqo/router' { interface SessionData { userId: string } }`). Other keys read as `unknown`.
+What sessions hold, by key: extend it to type `ctx.session`, in a file with an `import` or `export {}`:
+`declare module 'fyrqo/router' { interface SessionData { userId: string } }`. Other keys read as `unknown`.
 
 ```ts
 interface SessionData {
@@ -8668,7 +8744,8 @@ See [Deployment](/docs/deployment).
 
 #### `bunAdapter`
 
-Builds `dist/index.js`, a self-contained Bun server. Run it with `bun dist/index.js`.
+Builds `dist/index.js`, a self-contained Bun server. Run it with `NODE_ENV=production bun dist/index.js`: Bun picks
+the `.env` files by `NODE_ENV`.
 
 ```ts
 function bunAdapter(options?: BunAdapterOptions): {
@@ -8756,7 +8833,8 @@ See [Deployment](/docs/deployment).
 
 #### `denoAdapter`
 
-Builds `dist/deno/server.js`. Run with `deno run --allow-net --allow-read --allow-env --allow-sys dist/deno/server.js`.
+Builds `dist/deno/server.js`. Run with `deno run --allow-net --allow-read --allow-env --allow-sys --unstable-net
+dist/deno/server.js`. Without `--unstable-net`, one thread serves.
 
 ```ts
 function denoAdapter(options?: DenoAdapterOptions): {
@@ -8902,6 +8980,7 @@ What the dev server hands the adapter.
 | `data?` | `unknown` | The app's `data` options, for `platformContext` in `src/worker.ts`. |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir` in the config), absolute. Default `<root>/.fyrqo`. |
 | `sessionDir?` | `string` | A folder of this dev session for generated files. Default `dev/cloudflare` in the work folder. |
+| `service?` | `{ name: string; ownAdapter: boolean; }` | With `services`: the one this dev server runs. |
 | `log` | `(message: string) => void` |  |
 
 #### `DevPlatformHandle`
@@ -8982,7 +9061,8 @@ See [Deployment](/docs/deployment).
 #### `netlifyAdapter`
 
 Netlify Functions v2 (web-standard Request/Response). Publishes `dist/client` and writes the
-function to `.netlify/functions-internal`, where Netlify picks up framework functions.
+function to `.netlify/functions-internal`, where Netlify picks up framework functions; a service's
+to its own `dist/<name>/netlify/functions`.
 
 ```ts
 function netlifyAdapter(): {
@@ -9008,7 +9088,8 @@ See [Deployment](/docs/deployment).
 
 #### `awsLambdaAdapter`
 
-Builds `dist/lambda/index.mjs` (handler: `index.handler`) and `dist/lambda/client` for S3/CloudFront.
+Builds `dist/lambda/index.mjs` (handler: `index.handler`, or `index.stream` for a function URL that streams its
+answers) and `dist/lambda/client` for S3/CloudFront.
 Route the build's files (`/_fyrqo/*`, or your `assetsPrefix`) and public files to S3, everything else to the
 function URL.
 
@@ -9105,7 +9186,8 @@ Building blocks for an adapter of your own. See [Deployment](/docs/deployment).
 
 #### `bundle`
 
-Bundles an adapter's entry (`code`, where `__SERVER_ENTRY__` is the server bundle) into `outdir` for a platform.
+Bundles an adapter's entry (`code`, where `__SERVER_ENTRY__` is the server bundle) into `outdir` for a platform. The
+packages the build copied next to the server, because a bundle cannot hold them, are put into `outdir` as well.
 
 ```ts
 function bundle(ctx: AdapterContext, code: string, outdir: string, naming: string, target: 'node' | 'browser' | 'bun', 
@@ -9219,6 +9301,8 @@ function writeHeaders(out: string, ctx?: HeadersContext): void
 | `assetsPrefix?` | `string` | URL prefix of the files the build wrote (`assetsPrefix` in the config). Default `/_fyrqo/`. |
 | `trailingSlash?` | `TrailingSlash` | `app.trailingSlash`, for hosts that serve the static files themselves. Default `never`. |
 | `images?` | `{ loader: string; widths: number[]; quality: number; remote: string[]; }` | `images`: the runtime loader and what it may ask for. |
+| `service?` | `{ name: string; ownAdapter: boolean; }` | With `services`: the one this build is for, and whether the adapter is its own or the project's. |
+| `claim?` | `(what: string, hint: string) => void` | With `services`: takes a name or folder of the host; stops the build when another service of the run has it. |
 | `log` | `(message: string) => void` |  |
 
 #### `HeadersContext`
@@ -9227,7 +9311,7 @@ What the `_headers` file is made of.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `headers?` | `readonly HeaderRule[]` | The build's rules: `security` (with the CSP hashes) and `headers` from the config. Default: the default security headers. |
+| `headers?` | `readonly FileRule[]` | The build's rules: `security` (with the CSP hashes) and `headers` from the config, also at the addresses of the other languages. With `exact`, a rule names its path alone. Default: the default security headers. |
 | `immutable?` | `{ prefix: string; cacheControl: string; }` | Files cached for good: their URL prefix (`assetsPrefix`, unless `server.static` names another) and `Cache-Control`. |
 
 #### `NativeRenderJob`

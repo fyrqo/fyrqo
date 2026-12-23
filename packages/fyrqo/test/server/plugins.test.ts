@@ -3,6 +3,7 @@ import { route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
 import type { LayoutModule, RouteDef } from '../../src/router/index.ts'
 import { parseRules, pathRules } from '../../src/router/rules.ts'
+import { cors } from '../../src/server/builtin-plugins.ts'
 import { type AppOptions, createHandler, type Hooks } from '../../src/server/handler.ts'
 import {
   definePlugin,
@@ -150,6 +151,27 @@ describe('plugins (RFC 0031 §1)', () => {
       },
     })
     expect((await get(app({ plugins: [boom] }))).status).toBe(500)
+  })
+
+  test('a list that is another one than the build had stops the start and names what differs', () => {
+    const list = (...names: string[]) => names.map((name) => definePlugin({ name }))
+    const start = (listed: string[], built: string[]) => () =>
+      pluginHost(list(...listed), [], built)
+    expect(start(['login', 'audit'], ['login', 'audit'])).not.toThrow()
+    expect(start([], [])()).toBeUndefined()
+    expect(start(['audit'], ['login', 'audit'])).toThrow(
+      '[fyrqo] `plugins` in fyrqo.config.ts gives another list here than in the build: without login. The list runs again when the server starts. Set the environment variables it reads as they were for the build, or build again with these.',
+    )
+    expect(start([], ['login'])).toThrow('without login')
+    expect(start(['login'], [])).toThrow('with login, which the build did not have')
+    expect(start(['admin'], ['login'])).toThrow(
+      'without login and with admin, which the build did not have',
+    )
+    expect(start(['audit', 'login'], ['login', 'audit'])).toThrow('in the order audit, login')
+    // A built-in plugin is part of the build: the list on the server doesn't decide about it.
+    expect(() =>
+      pluginHost([cors({ origins: ['https://a.example'] }), ...list('login')], [], ['login']),
+    ).not.toThrow()
   })
 
   test('plugin routes are served, and a URL an app route has is refused', async () => {

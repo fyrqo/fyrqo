@@ -45,6 +45,7 @@ const ENV = {
   chrome: 'Chrome 1',
   fonts: 'fonts-1',
   wrangler: 'wrangler 4',
+  release: 'release-1',
   base: 'base-1',
   codeql: 'codeql-1',
 }
@@ -66,7 +67,7 @@ const reaching = (file: string): Set<string> => {
   const direct = units.filter((u) => h.closure(u).files.has(file))
   return new Set(direct)
 }
-const E2E = units.filter((u) => u.startsWith('e2e:'))
+const E2E = units.filter((u) => reg.units[u]?.job === 'e2e')
 
 describe('hashes', () => {
   for (const file of [
@@ -161,13 +162,15 @@ describe('hashes', () => {
     expect(lock.has('test:core')).toBe(false)
   })
 
-  test('Chrome and the fonts are in the e2e hashes only; CodeQL and the base commit in their own', () => {
+  test('Chrome and the fonts are in the e2e hashes only; CodeQL, the base commit and the last release in their own', () => {
     const chrome = hashes(blobs, { ...ENV, chrome: 'Chrome 2' })
     expect(units.filter((u) => chrome.get(u) !== base.get(u)).sort()).toEqual(E2E.sort())
     const codeql = hashes(blobs, { ...ENV, codeql: 'codeql-2' })
     expect(units.filter((u) => codeql.get(u) !== base.get(u))).toEqual(['codeql'])
     const from = hashes(blobs, { ...ENV, base: 'base-2' })
     expect(units.filter((u) => from.get(u) !== base.get(u))).toEqual(['feature-docs'])
+    const release = hashes(blobs, { ...ENV, release: 'release-2' })
+    expect(units.filter((u) => release.get(u) !== base.get(u))).toEqual(['last-release'])
   })
 })
 
@@ -361,6 +364,7 @@ describe("one CI job's units (--no-main, --only, --except)", () => {
     expect(crates).toContain('wasm32')
     expect(crates.some((id) => id.startsWith('parity:'))).toBe(false)
     expect(parity).toEqual([
+      'parity:values',
       'parity:basic',
       'parity:rust-app',
       'parity:i18n',
@@ -392,7 +396,7 @@ describe('how a CI run can end', () => {
     expect(unknownFlags(['--allow-incomplete', '--no-mian'])).toEqual(['--no-mian'])
     const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')
     const lines = [...ci.matchAll(/run: "?bun run preflight([^"\n]*)/g)].map((m) => m[1] ?? '')
-    expect(lines.length).toBe(4)
+    expect(lines.length).toBe(6)
     for (const line of lines)
       expect(unknownFlags(line.trim().split(/\s+/).filter(Boolean)), line).toEqual([])
   })

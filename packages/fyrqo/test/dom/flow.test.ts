@@ -192,6 +192,75 @@ export function Rows() {
   })
 })
 
+describe('For over a `reactive` list', () => {
+  const TODOS = `import { For } from 'fyrqo'
+import { reactive } from 'fyrqo/store'
+export const state = reactive({ items: [{ id: 1, text: 'one' }, { id: 2, text: 'two' }, { id: 3, text: 'three' }] })
+export const ByItem = () => (
+  <ul>
+    <For each={state.items}>
+      {(item) => (
+        <li>
+          <button onClick={() => state.items.splice(state.items.indexOf(item), 1)}>{item.text}</button>
+          <input />
+        </li>
+      )}
+    </For>
+  </ul>
+)
+export const ByKey = () => (
+  <ul>
+    <For each={state.items} key={(item) => item.id}>
+      {(item) => (
+        <li>
+          <button onClick={() => state.items.splice(state.items.indexOf(item()), 1)}>{item().text}</button>
+          <input />
+        </li>
+      )}
+    </For>
+  </ul>
+)`
+  interface Item {
+    id: number
+    text: string
+  }
+
+  for (const name of ['ByItem', 'ByKey'])
+    test(`${name}: a filter keeps the other rows and what was typed in them`, async () => {
+      const { el, m } = await mount(TODOS, name)
+      const state = m.state as { items: Item[] }
+      const rows = (): HTMLLIElement[] => [...el.querySelectorAll('li')]
+      const [, two, three] = rows()
+      const note = two?.querySelector('input') as HTMLInputElement
+      note.value = 'typed'
+      state.items = state.items.filter((item) => item.id !== 1)
+      expect(el.textContent).toBe('twothree')
+      expect(rows()[0] === two && rows()[1] === three).toBe(true)
+      state.items = [{ id: 4, text: 'four' }, ...state.items]
+      expect(el.textContent).toBe('fourtwothree')
+      expect(rows()[1] === two && note.isConnected && note.value === 'typed').toBe(true)
+    })
+
+  for (const name of ['ByItem', 'ByKey'])
+    test(`${name}: a change in place is drawn, and a row finds and removes itself`, async () => {
+      const { el, m } = await mount(TODOS, name)
+      const state = m.state as { items: Item[] }
+      const two = el.querySelectorAll('li')[1]
+      state.items.push({ id: 4, text: 'four' })
+      expect(el.textContent).toBe('onetwothreefour')
+      click(el.querySelector('button'))
+      expect(el.textContent).toBe('twothreefour')
+      state.items.reverse()
+      expect(el.textContent).toBe('fourthreetwo')
+      expect(el.querySelectorAll('li')[2] === two).toBe(true)
+      const [first] = state.items
+      if (first) first.text = '4'
+      expect(el.textContent).toBe('4threetwo')
+      state.items.length = 0
+      expect(el.textContent).toBe('')
+    })
+})
+
 describe('ErrorBoundary retry (finding 75)', () => {
   const RETRY = `import { ErrorBoundary, signal } from 'fyrqo'
 export const counts = { attempts: 0, clicks: 0 }

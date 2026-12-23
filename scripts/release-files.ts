@@ -4,7 +4,7 @@
  *   bun scripts/release-files.ts <dir> '["fyrqo@0.23.0"]'
  *
  *   <dir>/<name@version>/     the files of that GitHub release: the archive and its SBOM, `fyrqo`'s with the crates
- *   <dir>/<name@version>.md   its text: the version's section of the changelog
+ *   <dir>/<name@version>.md   its text: the version's section of the changelog, as much of it as GitHub takes
  *   <dir>/SHA256SUMS          the checksum of each of them, for `sha256sum --check`
  *
  * What npm and crates.io already have of these versions (a release that stopped half way) has to be the same files.
@@ -22,7 +22,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { packages, tarballName } from './publish.ts'
+import { type Pkg, packages, tarballName } from './publish.ts'
 import { crateChecksum, npmIntegrity } from './registries.ts'
 import { crates, id, releaseFiles } from './release-plan.ts'
 import { packCrates } from './reproducible.ts'
@@ -33,6 +33,30 @@ const ROOT = join(import.meta.dir, '..')
 
 const digest = (algorithm: 'sha256' | 'sha512', file: string, encoding: 'hex' | 'base64'): string =>
   new Bun.CryptoHasher(algorithm).update(readFileSync(file)).digest(encoding)
+
+/** The longest text GitHub takes for a release. */
+export const MAX_TEXT = 125_000
+
+/** What the changelog says about a version. When that is too long, the entries that fit, and where the others are. */
+export function releaseText(p: Pkg, root = ROOT): string {
+  const changelog = readFileSync(join(root, p.dir, 'CHANGELOG.md'), 'utf8')
+  const text = changelogSection(changelog, p.version)
+  // In bytes, which are never fewer than the characters that count.
+  if (Buffer.byteLength(text) <= MAX_TEXT) return text
+  // Each piece is an entry, or the heading above some.
+  const pieces = text.split(/^(?=- |### )/m)
+  const fit: string[] = []
+  let room = MAX_TEXT - 500
+  for (const piece of pieces) {
+    room -= Buffer.byteLength(piece)
+    if (room < 0) break
+    fit.push(piece)
+  }
+  if (fit.at(-1)?.startsWith('### ')) fit.pop()
+  const more = pieces.slice(fit.length).filter((piece) => piece.startsWith('- ')).length
+  const whole = `https://github.com/fyrqo/fyrqo/blob/${id(p)}/${p.dir}/CHANGELOG.md`
+  return `This release has more changes than fit here: the last ${more} are only in the [changelog](${whole}).\n\n${fit.join('')}`
+}
 
 /** Copies the files of the releases `ids` from the folders `from` into `to`, with their texts and checksums. */
 export function collect(to: string, ids: string[], from: string[], root = ROOT): void {
@@ -45,8 +69,7 @@ export function collect(to: string, ids: string[], from: string[], root = ROOT):
       cpSync(file, join(to, id(p), name))
       written.push(`${id(p)}/${name}`)
     }
-    const changelog = readFileSync(join(root, p.dir, 'CHANGELOG.md'), 'utf8')
-    writeFileSync(join(to, `${id(p)}.md`), `${changelogSection(changelog, p.version)}\n`)
+    writeFileSync(join(to, `${id(p)}.md`), `${releaseText(p, root).trimEnd()}\n`)
     written.push(`${id(p)}.md`)
   }
   const sums = written.map((file) => `${digest('sha256', join(to, file), 'hex')}  ${file}\n`)

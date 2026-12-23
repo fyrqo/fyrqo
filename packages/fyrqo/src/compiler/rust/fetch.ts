@@ -55,15 +55,22 @@ export function isResponse(node: Node, scope: Scope): boolean {
   return e.type === 'AwaitExpression' && isFetchCall(e.argument, scope)
 }
 
-/** `signal`: the request's or the job's own (the call ends when it does), or `AbortSignal.timeout(ms)`. */
-function signal(em: FetchEmitter, node: Node, scope: Scope): string {
+/** What ends a call early: the request's own signal (`ctx`), or the `ms` of an `AbortSignal.timeout(ms)`. */
+type Signal = { ctx: string } | { ms: string }
+
+/**
+ * `signal`: the request's own (the call ends when the visitor leaves), the job's own (`ctx.signal`), or
+ * `AbortSignal.timeout(ms)`.
+ */
+function signal(em: FetchEmitter, node: Node, scope: Scope): Signal {
   const e = unwrapTs(node)
   if (e.type === 'MemberExpression' && !e.computed && e.property.name === 'signal') {
     const of = unwrapTs(e.object)
     const request = of.type === 'MemberExpression' && !of.computed && of.property.name === 'request'
     const root = request ? unwrapTs(of.object) : of
-    // The Rust host drops the call when the request goes away or the job's time is up: nothing to pass.
-    if (root.type === 'Identifier' && scope.get(root.name)?.kind === 'ctx') return U
+    const ctx = root.type === 'Identifier' ? scope.get(root.name) : undefined
+    // The Rust host drops a job, and its calls with it, when its time is up: nothing to pass.
+    if (ctx?.kind === 'ctx') return request ? { ctx: ctx.rust } : { ms: U }
   }
   if (e.type === 'CallExpression') {
     const callee = unwrapTs(e.callee)
@@ -74,7 +81,7 @@ function signal(em: FetchEmitter, node: Node, scope: Scope): string {
       unwrapTs(callee.object).name === 'AbortSignal' &&
       !scope.get('AbortSignal')
     if (named && callee.property.name === 'timeout' && e.arguments.length === 1)
-      return em.expr(e.arguments[0], scope)
+      return { ms: em.expr(e.arguments[0], scope) }
   }
   return em.fail(
     e,
@@ -82,21 +89,21 @@ function signal(em: FetchEmitter, node: Node, scope: Scope): string {
   )
 }
 
-/** The options object: `{ method, headers, body }` as a value, and the signal's timeout. */
-function options(em: FetchEmitter, node: Node | undefined, scope: Scope): [string, string] {
-  if (!node) return [U, U]
+/** The options object: `{ method, headers, body }` as a value, and the signal. */
+function options(em: FetchEmitter, node: Node | undefined, scope: Scope): [string, Signal] {
+  let until: Signal = { ms: U }
+  if (!node) return [U, until]
   const o = unwrapTs(node)
   if (o.type !== 'ObjectExpression')
     em.fail(o, `${SUBSET} Write the options in the call, not in a variable.`)
   const fields: string[] = []
-  let timeout = U
   const properties: Node[] = o.properties
   for (const p of properties) {
     if (p.type === 'SpreadElement' || p.computed || p.kind !== 'init' || p.method)
       em.fail(p, `${SUBSET} Spread and computed keys are not.`)
     const key: string = p.key.type === 'Identifier' ? p.key.name : String(p.key.value)
     const value = unwrapTs(p.value)
-    if (key === 'signal') timeout = signal(em, value, scope)
+    if (key === 'signal') until = signal(em, value, scope)
     else if (key === 'redirect') {
       if (value.type !== 'Literal' || value.value !== 'follow')
         em.fail(
@@ -120,7 +127,7 @@ function options(em: FetchEmitter, node: Node | undefined, scope: Scope): [strin
     } else if (key === 'method') fields.push(`("method", ${em.expr(value, scope)})`)
     else em.fail(p, `\`${key}\` is not a portable fetch option. ${SUBSET}`)
   }
-  return [fields.length ? `fyrqo::Value::object(vec![${fields.join(', ')}])` : U, timeout]
+  return [fields.length ? `fyrqo::Value::object(vec![${fields.join(', ')}])` : U, until]
 }
 
 /** `await fetch(url, options)`. */
@@ -141,8 +148,11 @@ export function fetchCall(em: FetchEmitter, call: Node, scope: Scope): string {
     if (name === 'URL')
       em.fail(url, 'Pass the URL as text, a template literal for one: `new URL()` is not portable.')
   }
-  const [value, timeout] = options(em, init, scope)
-  return `fyrqo::fetch::fetch(&${em.expr(url, scope)}, &${value}, &${timeout}).await?`
+  const [value, until] = options(em, init, scope)
+  const target = `&${em.expr(url, scope)}, &${value}`
+  return 'ctx' in until
+    ? `fyrqo::fetch::fetch_for(&${until.ctx}, ${target}).await?`
+    : `fyrqo::fetch::fetch(${target}, &${until.ms}).await?`
 }
 
 /** Stops the build on a member of a response outside the subset; the portable ones go on as plain reads. */

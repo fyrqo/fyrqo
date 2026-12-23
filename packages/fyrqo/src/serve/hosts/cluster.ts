@@ -1,11 +1,11 @@
-import cluster from 'node:cluster'
+import cluster, { type Worker } from 'node:cluster'
 import { availableParallelism } from 'node:os'
 import { cpuUsage } from 'node:process'
 import { ENV_WORKERS, SERVER_RESERVE } from '#config/defaults'
 import type { CpuClock } from '../capacity.ts'
 import { assertEnv } from '../env.ts'
 import type { Address } from '../listen.ts'
-import { onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
+import { onSignals, type Running, STOP_WORKER, shutdownTimeout } from '../shutdown.ts'
 import type { ServeOptions } from '../types.ts'
 import { perProcessWarning, restartDelay, type Workers, workerCount } from '../workers.ts'
 import { availableCpu } from './allowance.ts'
@@ -90,28 +90,34 @@ export function supervise(
   count: number,
   opts: ServeOptions & { port: number; host: string },
 ): { running: Running; ready: Promise<void> } {
-  let stopping = false
+  /** The one stop, once it has begun. */
+  let stopped: Promise<void> | undefined
   let served = false
-  let up = 0
+  /** The workers that listen. */
+  const up = new Set<Worker>()
   let ready = (): void => {}
   let failed = (_: Error): void => {}
   const started = new Promise<void>((resolve, reject) => {
     ready = resolve
     failed = reject
   })
-  const alive = (): number => Object.keys(cluster.workers ?? {}).length
-  let stopped = (): void => {}
+  const alive = (): Worker[] => Object.values(cluster.workers ?? {}).filter((w) => w !== undefined)
+  const end = (): void => {
+    for (const w of alive()) w.process.kill('SIGKILL')
+  }
+  let allGone = (): void => {}
   const fork = (): void => {
     const worker = cluster.fork({ [ENV_WORKERS]: String(count) })
     worker.on('message', (m: unknown) => {
       if (m !== LISTENING) return
       served = true
-      if (++up === count) ready()
+      if (up.add(worker).size === count) ready()
     })
   }
   cluster.on('exit', (worker, code, signal) => {
-    if (stopping) {
-      if (alive() === 0) stopped()
+    up.delete(worker)
+    if (stopped) {
+      if (alive().length === 0) allGone()
       return
     }
     if (!served) {
@@ -128,22 +134,27 @@ export function supervise(
     console.error(
       `[fyrqo] worker ${worker.process.pid} stopped (${signal ?? code}): starting another`,
     )
-    setTimeout(fork, restartDelay(opts))
+    setTimeout(() => {
+      if (!stopped) fork()
+    }, restartDelay(opts))
   })
   const stop = (): Promise<void> => {
-    stopping = true
-    if (alive() === 0) return Promise.resolve()
-    return new Promise<void>((resolve) => {
+    stopped ??= new Promise<void>((resolve) => {
+      if (alive().length === 0) return resolve()
       // Each worker drains as one server does; past its timeout, and a second, what is left is ended.
-      const late = setTimeout(() => {
-        for (const w of Object.values(cluster.workers ?? {})) w?.process.kill('SIGKILL')
-      }, shutdownTimeout(opts) + 1000)
-      stopped = () => {
+      const late = setTimeout(end, shutdownTimeout(opts) + 1000)
+      allGone = () => {
         clearTimeout(late)
         resolve()
       }
-      for (const w of Object.values(cluster.workers ?? {})) w?.process.kill('SIGTERM')
+      // By message: a signal may be one the workers don't handle (`server.shutdown.signals`), and on Windows it ends
+      // them at once. A worker that doesn't listen yet has nothing in flight, and no ear for the message.
+      for (const w of alive()) {
+        if (up.has(w)) w.send(STOP_WORKER, () => {})
+        else w.process.kill('SIGTERM')
+      }
     })
+    return stopped
   }
   for (let i = 0; i < count; i++) fork()
   const shown = opts.host === '0.0.0.0' || opts.host === '::' ? 'localhost' : opts.host
@@ -152,6 +163,6 @@ export function supervise(
     port: opts.port,
     stop,
   }
-  onSignals(opts, stop)
+  onSignals(opts, stop, end)
   return { running, ready: started }
 }

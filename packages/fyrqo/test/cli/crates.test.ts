@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { frameworkResolver } from '../../src/cli/build.ts'
 import {
   dispatchRs,
   findCrates,
@@ -108,10 +109,46 @@ test('#[fyrqo::plugin] functions: the makers the generated app calls (RFC 0031)'
   try {
     const c = scanCrate(root)
     expect(c?.plugins).toEqual([
-      'my_plugins::__fyrqo_export_tenant',
-      'my_plugins::__fyrqo_export_audit',
+      { maker: 'my_plugins::__fyrqo_export_tenant' },
+      { maker: 'my_plugins::__fyrqo_export_audit' },
     ])
     expect(c?.exports).toEqual([])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a Rust function may have a name that JavaScript keeps for itself', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-words-'))
+  mkdirSync(join(root, 'server', 'src'), { recursive: true })
+  writeFileSync(join(root, 'server', 'Cargo.toml'), '[package]\nname = "words"\n')
+  const lib =
+    '#[fyrqo::export]\npub fn delete(new: u32) -> u32 { new }\n#[fyrqo::export]\npub fn call() {}\n'
+  writeFileSync(join(root, 'server', 'src', 'lib.rs'), lib)
+  const addon = join(root, 'addon.cjs')
+  writeFileSync(addon, 'exports.call = async (name, args) => JSON.stringify([name, args])\n')
+  const entry = join(root, 'entry.ts')
+  writeFileSync(
+    entry,
+    `import { call, delete as remove } from 'rust:words'\nexport const all = async () => [await remove(7), await call()]\n`,
+  )
+  try {
+    const crates = findCrates(root, 'server')
+    const dts = rustDts(crates)
+    expect(new Bun.Transpiler({ loader: 'ts' }).transformSync(dts)).toBe('')
+    expect(dts).toContain('export { delete_ as delete }')
+    expect(dts).toContain('  function delete_(new_: number): Promise<number>')
+    const plugins = [
+      frameworkResolver(root),
+      rustImportPlugin(crates, { kind: 'addon', file: addon }),
+    ]
+    const outdir = join(root, 'out')
+    const built = await Bun.build({ entrypoints: [entry], target: 'bun', outdir, plugins })
+    const { all } = await import(built.outputs[0]?.path ?? '')
+    expect(await all()).toEqual([
+      ['words.delete', '[7]'],
+      ['words.call', '[]'],
+    ])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -182,7 +219,9 @@ test('local fyrqo crates are patched in for the app crates that ask crates.io', 
   const toml = cargoToml('app', '/c', [
     { package: 'my-server', dir: '/a/server', exports: [] } as never,
   ])
-  expect(toml).toContain('[patch.crates-io]\nfyrqo = { path = "/c/fyrqo" }')
+  expect(toml).toContain(
+    '[patch.crates-io]\nfyrqo = { path = "/c/fyrqo" }\nfyrqo-worker = { path = "/c/fyrqo-worker" }\n',
+  )
 })
 
 test('the heap and CPU profilers, TLS and the HTTP client are in the Rust binary only when the app asks for them', async () => {
@@ -214,6 +253,7 @@ test('the heap and CPU profilers, TLS and the HTTP client are in the Rust binary
   ])
   // The HTTP client only in a binary whose compiled code calls `fetch`.
   expect(serverFeatures({}, 'let x = fyrqo::fetch::fetch(&u, &i, &s).await?;')).toEqual(['fetch'])
+  expect(serverFeatures({}, 'fyrqo::fetch::fetch_for(&ctx, &u, &i).await?')).toEqual(['fetch'])
   expect(serverFeatures({}, 'fyrqo::fetch::text(&r)')).toEqual([])
   const server = (toml: string) => toml.split('\n').find((l) => l.startsWith('fyrqo-server ='))
   expect(server(cargoToml('app', '/c'))).toBe('fyrqo-server = { path = "/c/fyrqo-server" }')
@@ -525,7 +565,10 @@ async function bridged(
   Reflect.set(globalThis, '__answer', answer)
   const out = await Bun.build({
     entrypoints: [join(dir, 'entry.ts')],
-    plugins: [rustImportPlugin(crates, { kind: 'addon', file: join(dir, 'addon.cjs') })],
+    plugins: [
+      frameworkResolver(dir),
+      rustImportPlugin(crates, { kind: 'addon', file: join(dir, 'addon.cjs') }),
+    ],
     target: 'bun',
   })
   const file = join(dir, 'out.mjs')

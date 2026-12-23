@@ -4,8 +4,9 @@
 
 use crate::app::Before;
 use crate::js::Value;
+use crate::response::{header_value, latin1};
 use crate::{Body, Ctx, Response, Url};
-use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use http::{HeaderMap, HeaderName, Method, StatusCode};
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
@@ -14,23 +15,24 @@ fn text<'a>(v: &'a Json, key: &str) -> &'a str {
     v.get(key).and_then(Json::as_str).unwrap_or_default()
 }
 
-/// `[[name, value], …]` as headers; a pair that is no valid header is left out.
+/// `[[name, value], …]` as headers, whose values have a character for each byte; a pair that is no valid header is left
+/// out.
 fn headers_of(v: Option<&Json>) -> HeaderMap {
     let mut out = HeaderMap::new();
     for pair in v.and_then(Json::as_array).into_iter().flatten() {
         let (Some(k), Some(v)) = (pair.get(0).and_then(Json::as_str), pair.get(1).and_then(Json::as_str)) else {
             continue;
         };
-        if let (Ok(k), Ok(v)) = (HeaderName::try_from(k), HeaderValue::from_str(v)) {
+        if let (Ok(k), Some(v)) = (HeaderName::try_from(k), header_value(v)) {
             out.append(k, v);
         }
     }
     out
 }
 
-/// Headers as `[[name, value], …]`.
+/// Headers as `[[name, value], …]`, the same way.
 fn header_pairs(h: &HeaderMap) -> Json {
-    Json::Array(h.iter().filter_map(|(k, v)| Some(json!([k.as_str(), v.to_str().ok()?]))).collect())
+    Json::Array(h.iter().map(|(k, v)| json!([k.as_str(), latin1(v.as_bytes())])).collect())
 }
 
 /// The context a crate's hook gets from the TS runtime: `{ method, url, headers, params, locals, route, locale,
@@ -81,7 +83,10 @@ pub async fn before_json(out: Before, ctx: &Ctx) -> Result<Json, String> {
     let headers = header_pairs(&ctx.out_headers.lock().map(|h| h.clone()).unwrap_or_default());
     match out {
         Before::Answer(r) => Ok(json!({ "response": response_json(r).await?, "headers": headers })),
-        Before::Next(v) => Ok(json!({ "locals": v.get("locals").to_json_value(), "headers": headers })),
+        Before::Next(v) => {
+            let locals = v.get("locals").json_tree().map_err(|e| e.to_string())?;
+            Ok(json!({ "locals": locals, "headers": headers }))
+        }
     }
 }
 

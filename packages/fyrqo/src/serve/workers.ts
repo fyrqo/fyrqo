@@ -20,6 +20,8 @@ export interface Machine {
   cores: number
   /** `null`: they can. A reason when they can't (said when a count above 1 is asked for). */
   noSharedPort: string | null
+  /** What the person who starts the server can do about it: then it is said for `'auto'` too. */
+  fix?: string
 }
 
 /**
@@ -47,34 +49,42 @@ export function workerCount(
           note: `[fyrqo] workers: ${wanted} needs a fixed port (port 0 picks a different free port in each process): running 1.`,
         }
   if (machine.noSharedPort !== null)
-    return workers === 'auto'
+    return workers === 'auto' && !machine.fix
       ? { count: 1 }
       : {
           count: 1,
-          note: `[fyrqo] workers: ${wanted} needs processes that share a port, and ${machine.noSharedPort}: running 1. Run more instances behind a proxy, or use the Rust runtime, to use more cores.`,
+          note: `[fyrqo] workers: ${wanted} needs processes that share a port, and ${machine.noSharedPort}: running 1. ${machine.fix ?? 'Run more instances behind a proxy, or use the Rust runtime, to use more cores.'}`,
         }
   return { count: wanted }
 }
 
-/** What each `perProcess` entry is, and how to share it. */
-const STATE: Record<string, { what: string; share?: string }> = {
-  cache: { what: 'the response cache (`revalidate`)', share: 'a shared `app.cache.store`' },
-  kv: {
-    what: "`ctx.kv`'s memory store",
-    share: "`data.kv: { driver: 'sqlite', path: 'state.db' }`",
+const SHARED_KV = "`data.kv: { driver: 'sqlite', path: 'state.db' }`"
+const PUBSUB = '`drivers.pubsub` in src/hooks.ts'
+
+/** What each `perProcess` entry is, and what shares it. */
+const STATE: Record<string, { what: string; share?: string[] }> = {
+  cache: { what: 'the response cache (`revalidate`)', share: ['a shared `app.cache.store`'] },
+  kv: { what: "`ctx.kv`'s memory store", share: [SHARED_KV] },
+  db: { what: "`ctx.db`'s SQLite database in memory", share: ['a file as `path` in `data.db`'] },
+  rateLimit: { what: 'rate limit counts (each worker counts its own)', share: [SHARED_KV] },
+  idempotency: {
+    what: 'idempotency keys (a retry that reaches another worker runs again)',
+    share: [SHARED_KV],
   },
-  rateLimit: {
-    what: 'rate limit counts (each worker counts its own)',
-    share: "`data.kv: { driver: 'sqlite', path: 'state.db' }`",
+  sessions: { what: 'sessions (another worker does not know the visitor)', share: [SHARED_KV] },
+  webhooks: {
+    what: 'webhook deliveries it has seen (a copy passes at another worker)',
+    share: ['`store: ctx.kv` in `verifyWebhook()`', SHARED_KV],
   },
-  jobs: {
-    what: 'the memory job queue (each runs its own jobs, and its own schedules: they run once per worker)',
-    share: "`jobs: { driver: 'database' }`",
-  },
-  sse: { what: 'SSE session tokens (POSTs must reach the worker that opened the stream)' },
+  stores: { what: "stores with `scope: 'app'`", share: ['`sync: true` on those stores', PUBSUB] },
   channels: {
     what: 'realtime channels (a message reaches the clients of its own worker only)',
-    share: '`drivers.pubsub` in src/hooks.ts',
+    share: [PUBSUB],
+  },
+  sse: { what: 'SSE session tokens (POSTs must reach the worker that opened the stream)' },
+  jobs: {
+    what: 'the memory job queue (each runs its own jobs, and its own schedules: they run once per worker)',
+    share: ["`jobs: { driver: 'database' }`"],
   },
 }
 

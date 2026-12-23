@@ -250,21 +250,28 @@ test('static negotiation keeps script, detector order, route policy, query and f
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.context().addCookies([{ url: origin, name: 'fyrqo-locale', value: 'zh-CN' }])
-  await page.route(origin + '/**', (route) =>
-    route.fulfill({
+  // Each page and its files in the other languages: `/guide`, `/guide.fil.html`.
+  await page.route(origin + '/**', (route) => {
+    const { pathname } = new URL(route.request().url())
+    const [, path = '', lang = 'en'] = /^(\/\w+)(?:\.([\w-]+)\.html)?$/.exec(pathname) ?? []
+    return route.fulfill({
       contentType: 'text/html',
-      body: route.request().url().includes('.html')
-        ? '<p>Published</p>'
-        : `<html lang="en"><head><script>${script}</script></head><body>Source</body></html>`,
-    }),
-  )
+      body: `<html lang="${lang}" data-fyrqo-page="${path}"><head><script>${script}</script></head><body>${lang}</body></html>`,
+    })
+  })
   try {
-    await page.goto(origin + '/private')
-    expect(await page.textContent('body')).toBe('Source')
-    await page.goto(origin + '/guide?x=1#part')
-    await page.waitForURL(origin + '/guide.fil.html?x=1#part', { timeout: 3000 })
-    await page.goto(origin + '/guide?lang=zh-CN')
-    await page.waitForURL(origin + '/guide.zh-CN.html?lang=zh-CN', { timeout: 3000 })
+    for (const [address, lang] of [
+      ['/private', 'en'],
+      ['/guide?x=1#part', 'fil'],
+      ['/guide?lang=zh-CN', 'zh-CN'],
+    ] as const) {
+      await page.goto(origin + address)
+      await page.waitForFunction(
+        ([href, text]) => location.href === href && document.body.textContent === text,
+        [origin + address, lang],
+        { timeout: 3000 },
+      )
+    }
     expect(errors).toEqual([])
   } finally {
     await page.close()

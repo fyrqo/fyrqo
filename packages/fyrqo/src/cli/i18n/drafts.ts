@@ -98,6 +98,7 @@ async function send(
     if (!provider.command[0]) throw new Error('empty command')
     const child = Bun.spawn([...provider.command], {
       cwd: root,
+      env: process.env,
       stdin: new Blob([body]),
       stdout: 'pipe',
       stderr: 'ignore',

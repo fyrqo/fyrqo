@@ -11,7 +11,7 @@ import { cloudflareQueue, consume, type QueueBatch } from './cloudflare.ts'
 import { nextRun } from './cron.ts'
 import { databaseQueue } from './database.ts'
 import type { Jobs } from './job.ts'
-import { memoryQueue } from './queue.ts'
+import { isShared, memoryQueue } from './queue.ts'
 import { drain, type Runner, schedules, startRunner, tick } from './runner.ts'
 import { createJobs, type JobsRuntime, type JobsRuntimeOptions } from './runtime.ts'
 
@@ -22,6 +22,8 @@ export interface JobsHostOptions extends Omit<JobsRuntimeOptions, 'queue'> {
   bind(platform: unknown): void
   /** Keeps a task alive past the response (`waitUntil`), where the host has it. */
   waitUntil(platform: unknown, task: Promise<unknown>): void
+  /** The host's own part of a request's platform, without what is its visitor's. */
+  unvisited(platform: unknown): unknown
   /** `data.db` is set: the `cloudflare-queues` driver keeps its dead letters there. */
   hasDb: boolean
 }
@@ -43,8 +45,12 @@ export interface JobsHost {
   start(platform: unknown): Runner
   /** A server that runs no jobs (`--jobs off`): what it sends waits in the queue for another process. */
   queueOnly(): void
-  /** A host's cron fired at `time`: queues what is due, and runs it where no runner or consumer does. */
-  scheduled(time: number, platform: unknown): Promise<void>
+  /**
+   * A host's cron fired at `time`: queues what is due, and runs it where no runner or consumer does. `jobsCron` is
+   * `false` for a cron of the app's own beside the jobs' one: it leaves the schedules to that one, unless all instances
+   * share the queue's locks.
+   */
+  scheduled(time: number, platform: unknown, jobsCron?: boolean): Promise<void>
   /** A batch of the jobs queue (`cloudflare-queues`). */
   consume(batch: QueueBatch, platform: unknown): Promise<void>
   /**
@@ -76,12 +82,13 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
   // Where no runner lives (serverless hosts), a send runs what is due in the background of its request; a server's
   // runner takes this over when it starts. Cloudflare's consumer runs the queue's jobs itself.
   const background = (platform: unknown): void => {
-    if (!cf) o.waitUntil(platform, drain(runtime, platform))
+    // Whoever sent them: they are no jobs of this visitor's.
+    if (!cf) o.waitUntil(platform, drain(runtime, o.unvisited(platform)))
   }
   runtime.onSend(background)
-  const scheduled = async (time: number, platform: unknown): Promise<void> => {
+  const scheduled = async (time: number, platform: unknown, jobsCron = true): Promise<void> => {
     o.bind(platform)
-    await tick(runtime, time)
+    if (jobsCron || isShared(runtime.queue)) await tick(runtime, time)
     if (!cf) await drain(runtime, platform)
   }
   return {
@@ -109,7 +116,7 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
       const given = request.headers.get('authorization') ?? ''
       if (!sameSecret(given, `Bearer ${secret}`))
         return Promise.resolve(new Response('Unauthorized', { status: 401 }))
-      return scheduled(Date.now(), platform).then(
+      return scheduled(Date.now(), o.unvisited(platform)).then(
         () => new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } }),
       )
     },

@@ -1,5 +1,9 @@
 import { expect, spyOn, test } from 'bun:test'
+import { jobsHost } from '#jobs'
+import { job } from '../../src/jobs/job.ts'
 import { parseArgs, withDeployArgs } from '../../src/serve/args.ts'
+import { createServer } from '../../src/serve/server.ts'
+import { createHandler } from '../../src/server/handler.ts'
 
 test('--jobs, then FYRQO_JOBS, then server.jobs, then on', () => {
   expect(parseArgs(['--jobs', 'only'])).toEqual({ jobs: 'only' })
@@ -21,5 +25,64 @@ test('--jobs, then FYRQO_JOBS, then server.jobs, then on', () => {
     warn.mockRestore()
     if (saved === undefined) delete process.env.FYRQO_JOBS
     else process.env.FYRQO_JOBS = saved
+  }
+})
+
+test('a stop waits for what the audit and handleError hooks still do, those of a job too', async () => {
+  const told: string[] = []
+  const later = async (what: string): Promise<void> => {
+    await Bun.sleep(50)
+    told.push(what)
+  }
+  let failing = (): void => {}
+  const running = new Promise<void>((resolve) => {
+    failing = resolve
+  })
+  const server = createServer(
+    createHandler({
+      manifest: { islands: {}, loader: '' },
+      routes: [
+        {
+          id: '/refund',
+          pattern: '/refund',
+          layouts: [],
+          endpoint: {
+            GET: async (ctx) => {
+              ctx.audit('order.refunded', { order: 7 })
+              await ctx.jobs.send('mail', {})
+              return new Response('refunded')
+            },
+          },
+        },
+      ],
+      hooks: {
+        audit: (e) => later(e.event),
+        handleError: ({ where }) => later(where),
+      },
+      jobs: {
+        modules: {
+          mail: job({
+            retry: { attempts: 1 },
+            run: async () => {
+              failing()
+              // Fails while the server is already stopping.
+              await Bun.sleep(20)
+              throw new Error('down')
+            },
+          }),
+        },
+        host: jobsHost,
+      },
+    }),
+  )
+  const error = spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    expect((await server.fetch(new Request('http://x/refund'))).status).toBe(200)
+    await running
+    server.drain()
+    await server.idle()
+    expect(told).toEqual(['order.refunded', 'job'])
+  } finally {
+    error.mockRestore()
   }
 })

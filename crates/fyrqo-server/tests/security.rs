@@ -3,8 +3,8 @@
 //! client's channel session through its public id.
 
 use futures_util::StreamExt;
-use fyrqo::{App, AppOptions, Body, PageModule, Request, Response, Route, Value};
-use fyrqo_server::{ServeOptions, Server};
+use fyrqo::{App, AppOptions, Body, PageModule, Platform, Request, Response, Route, Value};
+use fyrqo_server::{Fetch, FetchFn, ServeOptions, Server};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -53,6 +53,35 @@ async fn host_and_forwarded_host_never_change_the_path() {
     assert!(text(r).await.contains("PUBLIC-PAGE"));
     let r = s.fetch(request("GET", "/public", &[("host", "ok.test:8080"), html]), None).await;
     assert!(text(r).await.contains("PUBLIC-PAGE"));
+}
+
+/// `packages/fyrqo/test/serve/server.test.ts` runs the same cases against the TypeScript server.
+#[tokio::test]
+async fn forwarded_headers_read_as_the_shared_fixture_says() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../fyrqo/tests/fixtures/forwarded.json");
+    let fixture: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let echo: Arc<dyn Fetch> = Arc::new(FetchFn(|r: Request, p: Arc<dyn Platform>| {
+        let seen = serde_json::json!({ "url": r.uri().to_string(), "ip": p.client_address() });
+        std::future::ready(fyrqo::json(&seen))
+    }));
+    for case in fixture["cases"].as_array().unwrap() {
+        let mut options = serde_json::json!({ "trustProxy": case["trust"] });
+        if let Some(family) = case.get("family") {
+            options["forwardedHeaders"] = family.clone();
+        }
+        let s = Server::new(echo.clone(), ServeOptions::from_json(&options.to_string()).unwrap());
+        let mut asked = request("GET", "http://internal/p", &[]);
+        for header in case["headers"].as_array().unwrap() {
+            // A character of the fixture is one byte.
+            let bytes: Vec<u8> = header[1].as_str().unwrap().chars().map(|c| u8::try_from(c).unwrap()).collect();
+            let name = http::HeaderName::try_from(header[0].as_str().unwrap()).unwrap();
+            asked.headers_mut().append(name, http::HeaderValue::from_bytes(&bytes).unwrap());
+        }
+        let r = s.fetch(asked, Some("10.0.0.9".into())).await;
+        let seen: serde_json::Value = serde_json::from_str(&text(r).await).unwrap();
+        let url = case.get("url").cloned().unwrap_or_else(|| "http://internal/p".into());
+        assert_eq!(seen, serde_json::json!({ "url": url, "ip": case["ip"] }), "{}", case["name"]);
+    }
 }
 
 #[tokio::test]

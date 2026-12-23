@@ -1,10 +1,18 @@
-import { expect, test } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { isRecord } from '#config/guards'
+import { TRUSTED_TYPES_KEY } from '#config/keys'
+import { trustedHTML } from '#dom/trusted'
+import type { ManifestIcon } from '../../src/cli/icons.ts'
 import {
   type PwaConfig,
   registerScript,
   resolvePwa,
   serviceWorker,
   swLoads,
+  writePwa,
 } from '../../src/cli/pwa.ts'
 import { scriptJson } from '../../src/config/text.ts'
 
@@ -48,6 +56,11 @@ test('then what those import statically, never every lazy chunk a script names',
       '/_fyrqo/',
     ),
   ).toEqual(['/_fyrqo/c-m.js'])
+})
+
+test('a page may show an address that is none: it stops neither the list nor the install', () => {
+  const html = '<p>Match (//[a-z]+) or (//:80).</p><img src="/logo.png">'
+  expect(swLoads(html, 'html', '/', '/_fyrqo/')).toEqual(['/logo.png'])
 })
 
 test('and the fonts and images a stylesheet uses', () => {
@@ -161,6 +174,105 @@ test('a registration that fails (the page left before it settled) is not an unca
   process.off('unhandledRejection', track)
   expect(onLoad).toBeDefined()
   expect(unhandled).toEqual([])
+})
+
+describe('under Trusted Types', () => {
+  /** A browser that enforces them: it makes the policies of `allowed` once each, and registers a trusted URL only. */
+  function browser(allowed: string[]) {
+    class TrustedScriptURL {
+      constructor(readonly url: string) {}
+    }
+    const made: string[] = []
+    const registered: string[] = []
+    let onLoad = () => {}
+    const page = {
+      trustedTypes: {
+        createPolicy(
+          name: string,
+          rules: { createHTML(s: string): string; createScriptURL(s: string): string },
+        ) {
+          if (!allowed.includes(name) || made.includes(name)) throw new TypeError(name)
+          made.push(name)
+          return {
+            createHTML: (s: string) => rules.createHTML(s),
+            createScriptURL: (s: string) => new TrustedScriptURL(rules.createScriptURL(s)),
+          }
+        },
+      },
+      navigator: {
+        serviceWorker: {
+          async register(url: unknown, o: { scope: string }) {
+            if (!(url instanceof TrustedScriptURL)) throw new TypeError('needs a TrustedScriptURL')
+            registered.push(`${url.url} ${o.scope}`)
+          },
+        },
+      },
+      addEventListener: (_: string, f: () => void) => {
+        onLoad = f
+      },
+    }
+    const code = registerScript('/shop/sw.js', '/shop/').slice(
+      '<script>'.length,
+      -'</script>'.length,
+    )
+    new Function('self', ...Object.keys(page), code)(globalThis, ...Object.values(page))
+    return { made, registered, load: () => onLoad() }
+  }
+  const KEY = TRUSTED_TYPES_KEY
+  const before: unknown = Reflect.get(globalThis, KEY)
+  beforeEach(() => void Reflect.deleteProperty(globalThis, KEY))
+  afterAll(() => void Reflect.set(globalThis, KEY, before))
+
+  test('the worker registers through the fyrqo policy, which the page goes on to use', () => {
+    const page = browser(['fyrqo'])
+    page.load()
+    expect(page.registered).toEqual(['/shop/sw.js /shop/'])
+    // The runtime takes the policy that is there. A second one of the name would be refused.
+    expect(trustedHTML('<p>a</p>')).toBe('<p>a</p>')
+    expect(page.made).toEqual(['fyrqo'])
+  })
+
+  test('the policy trusts the address of the worker and no other', () => {
+    browser(['fyrqo'])
+    const policy: unknown = Reflect.get(globalThis, KEY)
+    const trust = (url: string): unknown =>
+      isRecord(policy) && typeof policy.createScriptURL === 'function'
+        ? policy.createScriptURL(url)
+        : 'no policy'
+    expect(trust('/shop/sw.js')).toMatchObject({ url: '/shop/sw.js' })
+    for (const url of ['/shop/sw.js?x', '/sw.js', 'https://cdn.test/shop/sw.js', ''])
+      expect(() => trust(url)).toThrow(TypeError)
+  })
+
+  test('a list without the name breaks no page: the browser reports it, nothing registers', () => {
+    const page = browser(['mine'])
+    expect(() => page.load()).not.toThrow()
+    expect(page.made).toEqual([])
+    expect(page.registered).toEqual([])
+  })
+})
+
+test('a build says when browsers will not offer to install the app: it has no icon', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-pwa-'))
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  const icon: ManifestIcon = { src: '/i.png', sizes: '192x192', type: 'image/png', purpose: 'any' }
+  const warned = (pwa: PwaConfig, icons: ManifestIcon[] = [], dev = false): boolean => {
+    warn.mockClear()
+    const resolved = resolvePwa(pwa, { name: 'Shop' })
+    if (resolved) writePwa(resolved, icons, dir, dev)
+    return warn.mock.calls.some(([line]) => /`pwa` has no icon.*Set `icon`/.test(String(line)))
+  }
+  try {
+    expect(warned({})).toBe(true)
+    expect(warned({}, [icon])).toBe(false)
+    expect(warned({ manifest: { icons: [icon] } })).toBe(false)
+    // An app that only opens offline needs none, and dev says nothing on every change.
+    expect(warned({ display: 'browser' })).toBe(false)
+    expect(warned({}, [], true)).toBe(false)
+  } finally {
+    warn.mockRestore()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('a path in the registration script cannot end the script tag', () => {

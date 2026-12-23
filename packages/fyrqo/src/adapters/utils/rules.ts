@@ -1,12 +1,14 @@
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CACHE_IMMUTABLE } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
-import { type HeaderRule, pathMatches, resolveHeaders } from '#config/headers'
+import { CLOUDFLARE_HEADER_RULES_MAX } from '#config/defaults-hosts'
+import { type FileRule, pathMatches, resolveHeaders } from '#config/headers'
+import { fileAddress, fileFor } from '#config/paths'
 import type { HeadersContext } from './index.ts'
 
 /** The rules for files a host serves itself: long-lived caching for hashed build files, then the build's. */
-export function staticRules(ctx: HeadersContext): HeaderRule[] {
+export function staticRules(ctx: HeadersContext): FileRule[] {
   return [
     {
       path: `${ctx.immutable?.prefix ?? ASSETS_PREFIX}*`,
@@ -14,6 +16,17 @@ export function staticRules(ctx: HeadersContext): HeaderRule[] {
     },
     ...(ctx.headers ?? []),
   ]
+}
+
+/** Says so when `_headers` in `out` has more rules than Cloudflare reads: the last ones win, and those it skips. */
+export function sayHeaderLimit(out: string, log: (message: string) => void): void {
+  const lines = readFileSync(join(out, '_headers'), 'utf8').split('\n')
+  const rules = lines.filter((line) => /^(?:\/|\w+:\/\/)/.test(line))
+  const max = CLOUDFLARE_HEADER_RULES_MAX
+  if (rules.length > max)
+    log(
+      `warning: _headers has ${rules.length} rules and Cloudflare reads the first ${max} of a file. It skips the rest, from ${rules[max]} on: name fewer paths in \`headers\` and \`rules\`, such as a folder of pages in place of each page.`,
+    )
 }
 
 /** A removal a host cannot follow: the rule, the header as the rule names it, and the static URLs it is for. */
@@ -39,9 +52,9 @@ export function unremovable(
     for (const [name, value] of resolveHeaders(rules, url)) {
       if (value !== null || !hostAdds.includes(name)) continue
       // The rule that has the last word: the last one that matches and names the header.
-      const names = (r: HeaderRule): string | undefined =>
+      const names = (r: FileRule): string | undefined =>
         r.remove?.find((n) => n.toLowerCase() === name)
-      const rule = rules.filter((r) => pathMatches(r.path, url) && names(r)).at(-1)
+      const rule = rules.filter((r) => pathMatches(r.path, url, r.exact) && names(r)).at(-1)
       const header = rule && names(rule)
       if (!rule || !header) continue
       const key = `${rule.path}\n${name}`
@@ -54,14 +67,10 @@ export function unremovable(
 
 /**
  * A test for "a route can match a URL inside this folder" (`/brand`, for the route `/brand/profile` or
- * `/[team]/settings`). `patterns` are the app's route patterns; with `locales` in the URL (`/es/brand/profile`)
- * a folder under a locale's code is tried without it too. The folder's own URL with a slash (`/brand/`) doesn't
- * count: the server only redirects it to `/brand`.
+ * `/[team]/settings`). `patterns` are the app's route patterns, in every language. The folder's own URL with a slash
+ * (`/brand/`) doesn't count: the server only redirects it to `/brand`.
  */
-export function routesReach(
-  patterns: readonly string[],
-  locales: readonly string[] = [],
-): (folder: string) => boolean {
+export function routesReach(patterns: readonly string[]): (folder: string) => boolean {
   const routes = patterns.map((pattern) => pattern.split('/').filter(Boolean))
   const reaches = (route: readonly string[], folder: readonly string[], r = 0, f = 0): boolean => {
     const segment = route[r]
@@ -76,12 +85,11 @@ export function routesReach(
   }
   return (url) => {
     const folder = url.split('/').filter(Boolean)
-    const paths = locales.includes(folder[0] ?? '') ? [folder, folder.slice(1)] : [folder]
-    return paths.some((path) => routes.some((route) => reaches(route, path)))
+    return routes.some((route) => reaches(route, folder))
   }
 }
 
-/** The static files of a build as path rules. */
+/** The static files of a build as path rules, by the address a browser asks for them. */
 export interface FileRules {
   /** One rule per file (`/favicon.svg`), and per folder that is static as a whole (`/images/*`). */
   files: string[]
@@ -105,7 +113,8 @@ export function fileRules(
   served: (folder: string) => boolean = () => false,
   max = Number.POSITIVE_INFINITY,
 ): FileRules {
-  const pages = new Set(prerendered)
+  const written = prerendered.map((page) => `/${fileFor(page)}`)
+  const pages = new Set(written)
   const closed: string[] = []
   for (;;) {
     const files: string[] = []
@@ -114,19 +123,16 @@ export function fileRules(
     const walk = (folder: string, prefix: string, opened?: string): void => {
       for (const entry of readdirSync(folder, { withFileTypes: true })) {
         if (entry.name.startsWith('_') || entry.name.startsWith('.')) continue
-        const url = `${prefix}/${entry.name}`
+        const file = `${prefix}/${entry.name}`
+        const url = fileAddress(file)
         if (entry.isDirectory()) {
           if (`${url}/` === assetsPrefix) continue
           const reached = !closed.includes(url) && served(url)
-          if (reached || prerendered.some((p) => p.startsWith(`${url}/`))) {
-            walk(join(folder, entry.name), url, reached ? url : opened)
+          if (reached || written.some((page) => page.startsWith(`${file}/`))) {
+            walk(join(folder, entry.name), file, reached ? url : opened)
             continue
           }
-        } else if (
-          entry.name.endsWith('.html') &&
-          pages.has(url === '/index.html' ? '/' : url.slice(0, -5))
-        )
-          continue
+        } else if (pages.has(file)) continue
         files.push(entry.isDirectory() ? `${url}/*` : url)
         if (opened !== undefined) cost.set(opened, (cost.get(opened) ?? 0) + 1)
       }

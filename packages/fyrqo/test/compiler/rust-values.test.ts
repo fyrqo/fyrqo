@@ -2,7 +2,7 @@
  * The values Fyrqo hands to an app's code, on the Rust runtime: each member of their public types reads as on the
  * TypeScript runtime or stops the build. None is `undefined` because the Rust runtime lacks it.
  */
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { emitModule, PortableError, scanModule } from '../../src/compiler/rust/index.ts'
 import type { JobContext, JobInfo } from '../../src/jobs/index.ts'
 import type { Conn } from '../../src/realtime/server.ts'
@@ -272,7 +272,7 @@ test('a URL is a value: assigned, destructured and passed on', () => {
     function all(u) { return u.searchParams }
     function part({ searchParams }) { return searchParams }
     ${loader('return [query(ctx.url), all(ctx.url), part(ctx.url)]')}`)
-  expect(helper).toContain('fyrqo::url::search_param_of(&v_u.clone(), &fyrqo::Value::str("q"))?')
+  expect(helper).toContain('fyrqo::url::search_param_of(&v_u, &fyrqo::Value::str("q"))?')
   expect(helper.match(/fyrqo::url::search_params_of\(&/g)).toHaveLength(2)
 })
 
@@ -348,7 +348,7 @@ test('the hooks run in Rust with what they are given, taken or not', () => {
     }`,
     HOOKS,
   )
-  expect(code).toContain('ctx.kv_set(&fyrqo::Value::str("a"), &v_env.clone().get("A")')
+  expect(code).toContain('ctx.kv_set(&fyrqo::Value::str("a"), &v_env.get("A")')
   expect(code).toContain('ctx.kv_get(&fyrqo::Value::str("b")).await?')
   expect(code).toContain('ctx.db_run(&fyrqo::Value::str("DELETE FROM b")')
   // Only a request has a cache to renew.
@@ -360,7 +360,7 @@ test('the hooks run in Rust with what they are given, taken or not', () => {
 })
 
 test('the argument of a hook is not passed on without the context it goes with', () => {
-  const helper = 'async function warm(x) { return await x.kv.get("a") }\n'
+  const helper = 'async function warm(x) { return x.kv }\n'
   const passedOn = (name: string): RegExp => new RegExp(`\`${name}\` can't be passed on: use it`)
   for (const use of ['await warm(app)', 'return { ...app }', 'const a = app', 'return [app]'])
     expect(refused(helper + started(use), HOOKS)).toMatch(passedOn('app'))
@@ -461,4 +461,44 @@ test('put() of R2 gives what it stored, and takes the options the Rust Worker pa
   expect(later("KV.put('a', 'b', options)")).toMatch(
     /js::passed_on\(&v_options\.clone\(\), "expirationTtl"\)\?/,
   )
+})
+
+describe('console', () => {
+  const log = (args: string): string => `
+let made = 0
+const count = (x) => { made = made + 1; return x }
+export const loader = ({ url }) => { console.log(${args}); return url.pathname }
+export default function Page(props) { return <p>{props.data}</p> }`
+  const plain = emit(log("'seen'"))
+
+  test('writes nothing in Rust, and what its arguments run does run there', () => {
+    expect(plain).not.toContain('seen')
+    expect(emit(log('count(url.pathname)'))).toMatch(/let _ = [\w:]*f_count\(/)
+  })
+
+  test('an argument that only reads may be one that Rust can not run', () => {
+    for (const args of [
+      'new Date()',
+      'new Date().toLocaleTimeString()',
+      'JSON.stringify(url.pathname, null, 2)',
+      'url.pathname.localeCompare("/a")',
+      'process.memoryUsage().heapUsed',
+      "new Intl.NumberFormat('en').format(made)",
+      "'© ' + new Date().getFullYear()",
+      '[new Map([[1, 2]]).size, url.pathname.normalize()]',
+    ])
+      expect(emit(log(args))).toBe(plain)
+  })
+
+  test('any other one stops the build', () => {
+    for (const args of [
+      'new Date(count(1))',
+      'JSON.stringify(count(1), null, 2)',
+      'Object.keys({ a: 1 }).map(count).toSorted()',
+      'new Intl.NumberFormat(count(1))',
+      'structuredClone((made = 2))',
+      'globalThis.start()',
+    ])
+      expect(refused(log(args))).toStartWith(`/app/${PAGE}:4:`)
+  })
 })

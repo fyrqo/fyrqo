@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { NAVIGATION_KEY } from '#config/keys'
 import { MISSING_CREDENTIAL_TYPE } from '../../src/config/api.ts'
 import { type AuthScheme, challenges, credentials } from '../../src/openapi/auth.ts'
 import {
@@ -11,7 +12,7 @@ import {
 import { contract } from '../../src/openapi/contract.ts'
 import type { ProblemBody } from '../../src/openapi/errors.ts'
 import type { ApiErrorOf, ApiResult } from '../../src/openapi/helpers.ts'
-import { backoff, retryAfter } from '../../src/openapi/retry.ts'
+import { backoff } from '../../src/openapi/retry.ts'
 import { Problem } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
 
@@ -126,6 +127,42 @@ describe('typed errors', () => {
     const api = createClient<any>({ baseUrl: 'http://x', fetch })
     expect(await api.delete('/a')).toBeUndefined()
     expect(await api.get('/b')).toBe('hi')
+  })
+})
+
+describe('pages fetched ahead of a change', () => {
+  test('are let go of when a request that changes something has worked', async () => {
+    const before = Reflect.get(globalThis, NAVIGATION_KEY)
+    let dropped = 0
+    Reflect.set(globalThis, NAVIGATION_KEY, { drop: () => dropped++ })
+    const { fetch } = scripted([
+      Response.json({}),
+      problemJson(422, { type: 'about:blank', title: 'No', status: 422 }),
+      Response.json({}),
+      new Response(null, { status: 204 }),
+      problemJson(409, { type: 'about:blank', title: 'No', status: 409 }),
+      Response.json({}),
+    ])
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({ baseUrl: 'http://x', fetch })
+    const counts: number[] = []
+    const change = { throw: false }
+    try {
+      for (const call of [
+        () => api.get('/votes'),
+        () => api.post('/votes', change),
+        () => api.post('/votes', change),
+        () => api.put('/votes'),
+        () => api.patch('/votes', change),
+        () => api.delete('/votes'),
+      ]) {
+        await call()
+        counts.push(dropped)
+      }
+    } finally {
+      Reflect.set(globalThis, NAVIGATION_KEY, before)
+    }
+    expect(counts).toEqual([0, 0, 1, 2, 2, 3])
   })
 })
 
@@ -276,17 +313,6 @@ describe('retry', () => {
     expect(policy(failure(11, busy()))).toBeUndefined()
     expect(policy(failure(1, new Response('', { status: 400 })))).toBeUndefined()
     expect(policy({ ...failure(1), method: 'PATCH' })).toBeUndefined()
-  })
-
-  test('Retry-After: delay-seconds or an HTTP-date (RFC 9110 §10.2.3)', () => {
-    const now = Date.parse('2026-12-15T10:00:00Z')
-    expect(retryAfter('120', now)).toBe(120_000)
-    expect(retryAfter(' 0 ', now)).toBe(0)
-    expect(retryAfter('Tue, 15 Dec 2026 10:00:30 GMT', now)).toBe(30_000)
-    expect(retryAfter('Tue, 15 Dec 2026 09:00:00 GMT', now)).toBe(0)
-    expect(retryAfter('soon', now)).toBeUndefined()
-    expect(retryAfter('-5', now)).toBeUndefined()
-    expect(retryAfter(null, now)).toBeUndefined()
   })
 
   test('a wait is cut short when the caller aborts', async () => {

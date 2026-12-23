@@ -308,6 +308,7 @@ describe('a visitor who is refused', () => {
     expect(shown(refused)).toBe('root > root-error 403')
     // A guard answered for the org: nothing that runs for the page at the root goes by it.
     expect(seen).toEqual([
+      ['before', '/orgs/[org]/users', { org: 'acme' }],
       ['before', '/', {}],
       ['loader', '/orgs/[org]/users', {}],
     ])
@@ -408,20 +409,15 @@ describe('an address without a route', () => {
     }
     const admin = await ask(parts, '/admin/team/xyz', ADMIN)
     expect(shown(admin)).toBe('root > admin > admin-notFound 404')
-    // The team's page first (its guards, outermost first), then the admins' own.
-    const hooks = ['app before', 'root before', 'admin before']
-    const asked = ['admin guard', 'team guard', 'admin guard', ...hooks]
-    expect(calls).toEqual([...asked, 'root loader', 'admin loader'])
+    // The team's page first, then the admins' own.
+    const outer = ['app before', 'root before']
+    const way = [...outer, 'admin guard', 'admin before']
+    expect(calls).toEqual([...way, 'team guard', ...way, 'root loader', 'admin loader'])
     calls = []
     const visitor = await ask(parts, '/admin/team/xyz')
     expect(shown(visitor)).toBe('root > root-notFound 404')
-    expect(calls).toEqual([
-      'admin guard',
-      'admin guard',
-      'app before',
-      'root before',
-      'root loader',
-    ])
+    const refused = [...outer, 'admin guard']
+    expect(calls).toEqual([...refused, ...refused, ...outer, 'root loader'])
   })
 
   test('a check that goes by the folder lets a visitor in to that folder alone', async () => {
@@ -529,7 +525,7 @@ describe('a request that was let in', () => {
     }
     const missing = await ask({ ...parts, page }, '/admin/users', ADMIN)
     expect(shown(missing)).toBe('root > admin > admin-notFound 404')
-    expect(calls.filter((c) => !c.endsWith('loader'))).toEqual(['guard', 'app before', 'before'])
+    expect(calls.filter((c) => !c.endsWith('loader'))).toEqual(['app before', 'guard', 'before'])
     const action = () => {
       throw error(409, 'Taken')
     }
@@ -547,7 +543,7 @@ describe('a request that was let in', () => {
   test('and refused by the page itself: its folder is asked before the error page', async () => {
     const seen = await ask({ admin: open, page: { guard: () => false } }, '/admin/users', ADMIN)
     expect(shown(seen)).toBe('root > admin > admin-error 403')
-    expect(calls).toEqual(['guard', 'guard', 'before', 'root loader', 'admin loader'])
+    expect(calls).toEqual(['guard', 'before', 'guard', 'before', 'root loader', 'admin loader'])
   })
 
   test('a check that fails lets nobody in', async () => {
@@ -630,7 +626,7 @@ describe('what comes before the layouts', () => {
     const hooks: Hooks = { before: [noted('app before', () => undefined)] }
     const checking = await ask({ hooks, admin: { guard: never }, page }, '/admin/users')
     expect(shown(checking)).toBe('root-error 504')
-    expect(calls).toEqual([])
+    expect(calls).toEqual(['app before'])
     const loading = await ask({ hooks, page: { ...page, loader: never } }, '/admin/users')
     expect(shown(loading)).toBe('root > admin > admin-error 504')
   })

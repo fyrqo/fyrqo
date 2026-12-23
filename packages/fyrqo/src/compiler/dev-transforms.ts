@@ -14,12 +14,13 @@ export class DevTransforms {
     const previous = this.graphs[mode]
     const current: Graph = new Map()
     this.graphs[mode] = current
-    return (source, path, options) => {
+    return (source, path, { files, ...options }) => {
       const asked: Asked[] = []
       const { reactive } = options
       const live = {
         ...options,
         live: true,
+        ...(files ? { files } : {}),
         // An edit of the hook's module changes the answer, and with it this module.
         ...(reactive
           ? {
@@ -38,11 +39,13 @@ export class DevTransforms {
         .update(JSON.stringify(options))
         .digest('hex')
       const prior = current.get(path) ?? previous.get(path)
+      if (files) files.asked = false
       const same =
         prior?.fingerprint === fingerprint &&
         prior.asked.every(([question, answer]) => reactive?.(...question) === answer)
       const entry = same ? prior : { fingerprint, asked, result: compile(source, path, live) }
-      current.set(path, entry)
+      // What a page's statements change may be written in another file: then an edit there counts too.
+      if (!files?.asked) current.set(path, entry)
       return entry.result
     }
   }

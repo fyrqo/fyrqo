@@ -12,6 +12,7 @@ import {
   JOBS_MAX_QUEUED,
 } from '#config/defaults'
 import { duration } from '#config/duration'
+import { logLine } from '#config/log'
 import { type Data, type Database, deferredDb } from '#data'
 import { resolveSchema } from '#openapi'
 import { contextStores, hostPlatform } from '#router'
@@ -73,7 +74,7 @@ export interface JobsRuntimeOptions {
   /** Told of a job that became a dead letter (`handleError`). */
   report?: (error: unknown, ctx: JobContext) => void
   /** Where events go. Default: a line per event in dev, one JSON line per finished run otherwise. */
-  log?: (event: JobEvent) => void
+  log?: (event: JobEvent, platform: unknown) => void
   dev?: boolean
   /** Said once when options make no sense (and the default is used). */
   warn?: (message: string) => void
@@ -112,7 +113,7 @@ export interface JobsRuntime {
    * `fyrqo/test` records what was sent.
    */
   onSend(wake: ((platform: unknown, job?: JobRecord) => void) | undefined): void
-  log(event: JobEvent): void
+  log(event: JobEvent, platform?: unknown): void
 }
 
 /** The error's text, for logs and the dead letter. */
@@ -131,10 +132,10 @@ function queueOf(config: JobsConfig | undefined, db: Database, queue?: JobQueue)
 }
 
 /** The default log: readable lines in dev; one JSON line per finished run elsewhere (queued is quiet). */
-function defaultLog(dev: boolean): (e: JobEvent) => void {
+function defaultLog(dev: boolean): (e: JobEvent, platform: unknown) => void {
   if (!dev)
-    return (e) => {
-      if (e.event !== 'queued') console.log(JSON.stringify({ job: e }))
+    return (e, platform) => {
+      if (e.event !== 'queued') logLine(platform, JSON.stringify({ job: e }), 'log')
     }
   return (e) => {
     const id = `${e.name}#${e.id.slice(0, 8)}`
@@ -196,14 +197,17 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     const job = newRecord(name, value, options, requestId)
     const id = await queue.push(job)
     if (id === job.id) {
-      log({
-        event: 'queued',
-        name,
-        id,
-        attempt: 0,
-        runAt: job.runAt,
-        ...(requestId ? { requestId } : {}),
-      })
+      log(
+        {
+          event: 'queued',
+          name,
+          id,
+          attempt: 0,
+          runAt: job.runAt,
+          ...(requestId ? { requestId } : {}),
+        },
+        platform,
+      )
       wake?.(platform, job)
     }
     return id
@@ -251,18 +255,18 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     const result = { id: job.id, name: job.name, attempt: job.attempts }
     if (failure === undefined) {
       await queue.complete(job.id)
-      log({ event: 'done', ...base })
+      log({ event: 'done', ...base }, platform)
       return { ...result, outcome: 'done' }
     }
     const error = text(failure.error)
     if (spec && job.attempts < spec.attempts) {
       const runAt = now + backoffDelay(spec, job.attempts)
       await queue.fail(job, error, runAt, now)
-      log({ event: 'retry', ...base, runAt, error })
+      log({ event: 'retry', ...base, runAt, error }, platform)
       return { ...result, outcome: 'retry', error }
     }
     await queue.fail(job, error, null, now)
-    log({ event: 'failed', ...base, error })
+    log({ event: 'failed', ...base, error }, platform)
     const ctx = contexts.get(job)
     if (ctx && o.report) o.report(failure.error, ctx)
     return { ...result, outcome: 'failed', error }

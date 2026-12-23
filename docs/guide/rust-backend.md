@@ -27,6 +27,27 @@ or `counts = { ...counts, total: counts.total + 1 }` update one value atomically
 process. Read other inputs before the assignment. The compiler keeps callbacks and awaits out
 of these updates. Use transactional storage for multi-step updates across requests or replicas.
 
+At the top level of a module, imports, exports, types and declarations are portable. A statement there stops the build:
+`PLANS.push(free)`, `setup()`, an assignment, a loop, `if (!KEY) throw …`. So does the import of a package that names
+nothing (`import 'dotenv/config'`). JavaScript runs them when it loads the module, where the Rust build only makes the
+constants. Give a constant its whole value where it is declared (`const PLANS = ALL.filter(…).map(…)` or
+`const PLANS = makePlans()`). Put work to do once into `onStart` of `src/hooks.ts`, and code for the browser into
+`onMount`. These may stay, as they are nothing a server has to do:
+
+- a style sheet (`import './page.css'`), and a module of yours that is there for its constants (`import './setup'`): the
+  same rules apply to its own top level
+- a branch only browsers take (`if (typeof window !== 'undefined') { … }`, `typeof window !== 'undefined' && setup()`),
+  or only `fyrqo dev` (`if (import.meta.env.DEV) …`, `if (process.env.NODE_ENV !== 'production') …`,
+  `if (import.meta.hot) …`)
+- a line for the log that calls no function of yours (`console.log('loaded', PLANS.length)`)
+- in a file with an island, and in a file that only such files import, what concerns packages alone
+  (`import 'chart.js/auto'`, `Chart.register(BarController)`)
+
+The constants and `let`s of a module are made once, in order, when a request first uses the module, after those of the
+modules it imports. They stay from then on, as in JavaScript: `const STARTED = Date.now()` is one time, and an object in a
+constant is the same object wherever it is read (`PLANS.indexOf(PLANS.find(…))` finds it). When one can't be made,
+everyone who uses the module gets its error.
+
 For portable JSON input use finite numbers, well-formed Unicode strings and fewer than 128 levels of nesting. A malformed JSON body should carry the JSON content type so either server can return a 400 on decoding. For binary SQLite results use a stable projection such as `hex(column)`. The Rust WebSocket host enforces its message cap before allocating the full payload and closes oversized frames with code 1009. A frame accepted by the transport can still receive a 413 error from the channel.
 
 The compiler translates the TypeScript you'd write in loaders, endpoints and components anyway:
@@ -34,10 +55,14 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - `const`/`let`, `if`, `for…of`, `switch` (with fall-through and `break`), `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`
 - `error()`, `notFound()` and `redirect()`: thrown, returned (also as one side of `a ? b : c`), or in a variable that the function returns or throws. One written anywhere else (a constant of the module, a field, an argument, what a store's action returns) stops the build, because it would answer nothing. When a function of yours returns one, the function that called it ends with that answer too, whether it looks at the result or not, and no `catch` on the way gets it. On the TypeScript runtime the caller has to return or throw it. `throw error(403)` works the same on both, from any depth
 - objects, arrays, destructuring, spread, template literals, `??`, and optional chaining: a `?.` that finds `null` or `undefined` ends the whole chain with `undefined`, so in `city?.trim().toLowerCase() ?? 'all'` nothing after it runs, its arguments included. `?.()` stops the build: every function portable code can call exists
-- iteration over arrays and strings: `for…of`, `[...value]` and `const [a, b] = value` read an array by item and a string by code point, as in JavaScript, and `xs.keys()`, `xs.values()` and `xs.entries()` work on arrays. Nothing else is iterable in compiled code: an object literal, `new Map()`, `new Set()`, `Array.from()`, `ctx.url.searchParams` or a `FormData` in one of those places stops the build, and a value that turns out not to be an array or a string when the code runs throws, as it does in JavaScript
+- a value that is not there: a member of `null` or `undefined` (`user.name`, `user.tags.map(…)`, `const { name } = user`) throws a `TypeError`, and so does a method the value does not have. The request ends with a 500, or your `catch` gets the error. Write `user?.name` where `user` may be missing
+- iteration over arrays and strings: `for…of`, `[...value]` and `const [a, b] = value` read an array by item and a string by code point, as in JavaScript, and `xs.keys()`, `xs.values()` and `xs.entries()` work on arrays. These three give iterators, so they are portable in those places only: `[...xs.keys()]` makes an array of one. Nothing else is iterable in compiled code: an object literal, `new Map()`, `new Set()`, `Array.from()`, `ctx.url.searchParams` or a `FormData` in one of those places stops the build, and a value that turns out not to be an array or a string when the code runs throws, as it does in JavaScript
 - array callbacks: `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `flatMap`
-- strings: `slice`, `includes`, `indexOf`, `split`, `trim`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`
-- `split('')` stops the build: it gives the UTF-16 units of the text, and an emoji (any character outside the Basic Multilingual Plane) is two of them, halves a Rust string can't hold. Split into characters with `[...text]`. A separator only known when the code runs that turns out empty throws where JavaScript would give such a half
+- arrays: `slice`, `concat`, `includes`, `indexOf`, `join`, and `reverse` on an array made in place (`[...xs].reverse()`). A method that changes the array itself stops the build (`push`, `pop`, `shift`, `unshift`, `splice`, `fill`, `sort`, and `reverse` on an array that has a name): everybody who holds the array would see the change. Make a new one: `xs = [...xs, item]`, `xs.slice(1)`
+- strings: `slice`, `concat`, `includes`, `indexOf`, `split`, `trim`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`; `toString` on all of them. A power (`a ** b`, `Math.pow`) has the digits Node gives; on Bun the last one can be another
+- functions that call themselves, directly or through others, `async` functions and components too. One that goes too deep is a `RangeError`: the request ends with a 500, or your `catch` gets the error, and the server goes on. How deep that is differs between the engines too: the Rust server has room for more than ten thousand calls of a small function, a Rust Worker for more than a thousand. Data can be nested as deep as you build it, but `JSON.parse` reads only what the stack has room for, and a value in the session, the payload of a job or an argument of a `rust:` function may be nested 100 levels deep
+- the fields an object has of its own. JavaScript gives every value some members more, such as `toString`, `constructor` and `hasOwnProperty`. Reading one of them without calling it stops the build, and with a key only known when the code runs (`o[key]`) it is `undefined`. An object that has a field called `toString` or `valueOf` is `[object Object]` as text all the same, where JavaScript throws
+- `split('')` stops the build: it gives the UTF-16 units of the text, and an emoji (any character outside the Basic Multilingual Plane) is two of them, halves a Rust string can't hold. Split into characters with `[...text]`. A separator only known when the code runs that turns out empty throws where JavaScript would give such a half. `text[0]`, `text.slice(0, 1)` and `{ ...text }` count in those units too: a half of an emoji is `�` there
 - `new Date(value).toISOString()` and `new Date().toISOString()`. A number is milliseconds since the epoch. A string is read in the [ECMAScript date-time format](https://tc39.es/ecma262/#sec-date-time-string-format): `2026-12-12`, `2026-12`, `2026-12-12T09:45:30.000Z`, `2026-12-12T15:15:30+05:30`, years as `±YYYYYY` too. A date alone is UTC. A date-time without an offset (`2026-12-12T10:00`) is local time in JavaScript, and the Rust runtime does not know the server's time zone, so it throws there, as it does for text outside the format, which each JavaScript engine reads its own way; written as a literal, either one stops the build. An Invalid Date throws a RangeError on both runtimes. `new Date(year, month, …)` (local time again) stops the build
 - with their optional arguments: `parseInt(s, radix)`, `split(sep, limit)`, `includes`/`indexOf`/`startsWith` from a position, `endsWith` up to one, `concat(a, b, …)`. An argument the Rust build can't pass on (`JSON.stringify(v, null, 2)`, `n.toString(16)`, a callback's `thisArg`) is a compile error, never ignored
 - JSX, components, `For`, `Show`, `Suspense`, `Await`, `ErrorBoundary`, `defer`
@@ -46,15 +71,16 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - the hooks of `src/hooks.ts`, with what they get on the TypeScript runtime: `init({ env })`, `onStart` and `onStop` (`{ env, kv, db, files, kvs, dbs }`), `handleError({ error, ctx, status, where, job })`. `env` holds the environment variables, and on Workers the vars and secrets, not the bindings. Use a store where you need it (`await kv.set(…)`). A store can't be passed on, nor can `ctx` or the whole argument of `onStart`, `onStop` and `handleError`: pass on what you read from them
 - a caught error, in `catch (e)` and in an `<ErrorBoundary>`: `e.name`, `e.message`, the `e.status` of an `error(404)`, and `String(e)`. `e.stack` and `e.cause` are `undefined`. Any other member stops the build, `e.code` too: the Rust runtime doesn't have the fields a package adds to its errors
 - `head({ data, params, search, url, route, locals, locale })`. What depends on a cookie, the session or a header comes from the loader, through `data`
-- a posted form: `form.get(name)` is the first value of that name, a string, or a file for a file field of a `multipart/form-data` form. A file has `name`, `type`, `size` and `lastModified`, and its contents are read as text with `await file.text()`. Its bytes stay in the request body, which [`server.limits.bodyBytes`](/docs/config) bounds; `arrayBuffer()`, `bytes()`, `stream()` and `instanceof File` stop the build
+- a posted form, in a variable or as an argument of your function, whose type has to say so: `(form: FormData)`, `({ form }: { form: FormData })`. `form.get(name)` is the first value of that name, a string, or a file for a file field of a `multipart/form-data` form. Fields are read by name only: `form.email`, `{ ...form }`, `form.entries()` and `form.getAll(name)` stop the build. Name them in an answer too, `json({ email: form.get('email') })`: the JSON of a whole form is `{}` on Node and has the fields on Bun. A file has `name`, `type`, `size` and `lastModified`, and its contents are read as text with `await file.text()`. Its bytes stay in the request body, which [`server.limits.bodyBytes`](/docs/config) bounds; `arrayBuffer()`, `bytes()`, `stream()` and `instanceof File` stop the build
 - stores (`defineStore`, `useStore`) with their signals, computeds, getters and synchronous actions, in every scope: see [stores on the Rust runtime](/docs/state-management#stores-on-the-rust-runtime)
+- `console.log(…)` and the like, which print nothing on the Rust server. What their arguments call runs all the same. An argument that calls no function of yours may use what portable code lacks, such as `new Date()`
 - `fyrqo/fmt` (`date`, `number`, `plural`, `bytes`) and `route()` from `fyrqo/openapi`. `date` and `toTime` read a number, or text (trimmed) in one grammar on both runtimes: `YYYY-MM-DD`, optionally `T` or a space and `HH:mm`, `:ss` and a fraction, optionally `Z`, `±HH:mm` or `±HHmm`, in UTC unless an offset is given. Anything else is `Invalid Date`
 
 Anything else is a compile error with a code frame and a way out. That includes a member that only the TypeScript runtime has, on a value Fyrqo gives you (`ctx`, `conn`, a URL, a hook's argument, an error, a D1 result): the build stops, so your code never reads `undefined` there. A function of your own that takes a URL can use the same members. The compiler can't check them there, and `searchParams` without `.get(name)` throws when it runs.
 
 ```text
-src/routes/+page.tsx:4:10: Date arithmetic is not portable: use `fyrqo/fmt` helpers, or compute it in a `rust:` function.
->    4 |   return Date.now() - created
+src/routes/+page.tsx:4:10: `Object.assign()` is not portable: write `{ ...a, ...b }`.
+>    4 |   return Object.assign({}, DEFAULTS, saved)
        |          ^
 ```
 
@@ -64,7 +90,10 @@ Islands (browser code) are never restricted.
 
 `fetch` in a loader, an action, an endpoint or a hook works on both runtimes, as the [Fetch standard](https://fetch.spec.whatwg.org/) describes it for servers (WinterTC's server profile, which Bun, Node, Deno and Workers follow): redirects are followed, there is no cookie jar and no CORS, a body is read once, and the call ends with its `signal`. A call is sent once: nothing retries it, on either runtime. A visitor who goes away aborts `ctx.request.signal` (on Bun, Node and the Rust server), and with it each call made with that signal.
 
-```ts title="src/routes/blog/[slug]/+page.tsx"
+```tsx title="src/routes/blog/[slug]/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { error, type RequestContext } from 'fyrqo/server'
+
 export async function loader(ctx: RequestContext<'/blog/[slug]'>) {
   const slug = encodeURIComponent(ctx.params.slug)
   const res = await fetch(`${ctx.platform.env.CMS_URL}/posts/${slug}`, {
@@ -74,9 +103,14 @@ export async function loader(ctx: RequestContext<'/blog/[slug]'>) {
   if (!res.ok) throw error(res.status === 404 ? 404 : 502)
   return { post: await res.json() }
 }
+
+export default ({ data }: PageProps<'/blog/[slug]'>) => <h1>{data.post.title}</h1>
 ```
 
 A route parameter is decoded, so it can hold `/`, `..` or `?`. `encodeURIComponent` keeps it one part of the address.
+
+`ctx.platform.env` holds the server's environment on both runtimes.
+[Name the variables you read](/docs/server-and-browser-code#environment-variables) once, so that they are typed.
 
 What compiles to Rust:
 
@@ -84,7 +118,7 @@ What compiles to Rust:
 - **the response:** `ok`, `status`, `statusText`, `headers.get(name)` (every value of the name, joined with `, `), `await res.text()` and `await res.json()`.
 - **several at once:** `const [a, b] = await Promise.all([fetch(x), fetch(y)])` sends them together. `Promise.all` takes any awaited calls written in the array (`ctx.kv.get(k)`, an async function of yours).
 
-Anything else stops the build and says what to write instead: a `Request` or `URL` object, `FormData` and binary bodies, a `Headers` object, `res.body`, `arrayBuffer()`, `blob()`, `clone()`, `redirect: 'manual'`, `.then()` on the call. Binary bodies and the other cases go through a [`rust:` function](#calling-rust-from-ts). An island's `fetch` runs in the browser and is not affected.
+Anything else stops the build and says what to write instead: a `Request` or `URL` object, `FormData` and binary bodies, a `Headers` object, any other option (`redirect: 'manual'`, `cache`, `integrity`, `proxy`), `res.body`, `arrayBuffer()`, `blob()`, `clone()`, `.then()` on the call. Binary bodies and the other cases go through a [`rust:` function](#calling-rust-from-ts). An island's `fetch` runs in the browser and is not affected.
 
 **Limits.** Every call has the limits of [`server.fetch`](/docs/config), on both runtimes, with the same errors:
 
@@ -101,7 +135,17 @@ A refused connection or a TLS failure is `TypeError: fetch failed`, its reason i
 
 **Throughput.** The Rust server has one client per process, shared by every request: connections are kept per origin and reused, so a call to an API the app called a moment ago skips the TCP and TLS handshakes, and HTTP/2 is used where the other side offers it (ALPN), so calls to one origin share a connection. Certificates are checked against Mozilla's root store, bundled, so a binary in a scratch container works the same. On Cloudflare the Worker sends through `worker::Fetch`, Cloudflare's own client (`connectionsPerHost` and the pool settings don't apply there). `fyrqo build` puts the client in the binary only when the app calls `fetch`.
 
-In the TS runtime the call is the platform's `fetch` with these limits added: the build points the free `fetch` of your server modules at it. Tests that replace the global (`mockFetch` from `fyrqo/testing`) still answer.
+In the TS runtime the call is the platform's `fetch` with these limits added: the build points the free `fetch` of your server modules at it. Tests that replace the global (`mockFetch` from `fyrqo/test`) still answer.
+
+**Options.** On the TS runtime each option does what it does with the platform's own `fetch`: the standard ones, and those a host adds (`proxy`, `tls` and `unix` on Bun, `dispatcher` on Node, `cf` on Cloudflare). They go to every request of the call, the redirects too.
+
+- `redirect: 'manual'` sends one request and gives you its answer: a redirect with its `Location` and `Set-Cookie`. `redirect: 'error'` makes a redirect fail the call.
+- `integrity` reads the whole body first, within `responseBytes`, and fails the call when the hash does not match. This works on Bun too, whose own `fetch` ignores the option.
+- An option that a host's `fetch` ignores does nothing here either: Bun has no HTTP cache, so `cache` changes nothing there. One that it refuses throws: Cloudflare refuses `integrity`, and `redirect: 'error'` without the `fetch_redirect_error` compatibility flag.
+- A 307 or 308 sends the body again. That works for a body you pass as a value (text, a form, bytes). It fails the call for a stream and for the body of a `Request`, which can be read once.
+- Give `dispatcher` to `fetch` itself, not to a `Request`. Node lets nobody read it back from a `Request`, so after a redirect the next request goes without it.
+
+An app that loads any address a visitor types (a link preview) can't list its hosts in `allow`. A check of the address alone is not enough: a public name can point to a private address, and so can a redirect. Send these calls through a proxy that refuses private addresses (`proxy` on Bun, `dispatcher` on Node).
 
 ## Rust-first endpoints
 
@@ -139,14 +183,15 @@ or boolean returns 400 before the function runs. Run `fyrqo build --runtime rust
 | Parameter matching `[name]` | Required path value. Use `String`, `&str`, `bool`, `f32`, `f64`, or a signed or unsigned 8, 16, 32 or 64-bit integer. Use strings for IDs beyond JavaScript's safe integer range. `usize` and `isize` inputs use portable 32-bit bounds. |
 | `body` on POST, PUT or PATCH | JSON payload. Supports the scalar types above, `Vec<T>`, `Option<T>` and public named structs in the same crate. Use public fields or derive `fyrqo::Data`. Simple serde `rename`, `rename_all`, `default` and `skip` are supported. |
 | Other parameters | Scalar query values. `Option<T>` makes one optional. A leading `&fyrqo::Ctx` has the same detached platform context as a Rust export. |
-| Return type | JSON with status 200, using the body types above. A unit result maps to `null`. `Result<T, E>` forwards errors to the server's error handling. |
+| Return type | JSON with status 200, using the body types above. A unit result maps to `null`. An `Err` is a 500, and its text is [for the log](#errors-of-a-rust-function). |
 
-Use the fully qualified attribute on a public, non-generic function in `backend.crate` or a
-workspace member under it. Function names must be unique per crate. Each named app selects
-its own crate. `api.base`, `backend.routes`, [layouts](#the-layouts-of-an-endpoint), hooks, plugins and
+Use the attribute on a public, non-generic function in `backend.crate` or a
+workspace member under it. One in any other crate is not served, and the build says so.
+Function names must be unique per crate. Each named app selects its own crate. `api.base`, `backend.routes`, [layouts](#the-layouts-of-an-endpoint), hooks, plugins and
 [OpenAPI validation](/docs/openapi) work as for `+server.ts`. Apply authentication there.
 Write a `+server.ts` calling a Rust export for request headers, custom statuses, recursive
-types, flattened structs or custom serialization. A route can have several Rust methods
+types, flattened structs or custom serialization, and for [an answer of your own](#errors-of-a-rust-function)
+when something is wrong. A route can have several Rust methods
 or one `+server.ts` module. Mixing the two at one URL is a build error.
 
 ### The layouts of an endpoint
@@ -166,7 +211,9 @@ export const guard = (ctx: RequestContext<{ orgId: string }>) =>
 ```rust title="server/src/lib.rs"
 // Under that guard. The URL is /orgs/acme/members.
 #[fyrqo::api(GET, "/orgs/[org_id]/members")]
-pub fn members(org_id: String) -> Vec<String> { /* … */ }
+pub fn members(org_id: String) -> Vec<String> {
+    vec![format!("ann@{org_id}.example")]
+}
 ```
 
 | Path | In `src/routes` | Covered by |
@@ -209,7 +256,9 @@ export {}
 ```rust title="server/src/lib.rs"
 // The URL is /api/items.
 #[fyrqo::api(GET, "/(api)/api/items")]
-pub fn items() -> Vec<String> { /* … */ }
+pub fn items() -> Vec<String> {
+    vec!["pen".into(), "ink".into()]
+}
 ```
 
 What should cover all of them, such as a guard, goes into that `+layout.ts`.
@@ -223,15 +272,27 @@ Put Rust in a crate under `server/` (`backend.crate`) and mark functions with `#
 
 ```rust title="server/src/lib.rs"
 #[fyrqo::export]
-pub fn slugify(title: &str) -> String { /* any crate you like */ }
+pub fn slugify(title: &str) -> String {
+    title.to_lowercase().split_whitespace().collect::<Vec<_>>().join("-") // or any crate you like
+}
+
+#[derive(serde::Serialize, fyrqo::Data)]
+pub struct Stats { pub words: u32 }
 
 #[fyrqo::export]
-pub async fn stats(text: String) -> Result<Stats, String> { /* Err becomes a thrown error */ }
+pub async fn stats(text: String) -> Result<Stats, String> {
+    let words = text.split_whitespace().count();
+    let words = u32::try_from(words).map_err(|e| e.to_string())?; // Err becomes a thrown error
+    Ok(Stats { words })
+}
 ```
 
 ```ts title="src/routes/api/slug/+server.ts"
-import { slugify } from 'rust:basic_server'
-export const GET = async (ctx) => json({ slug: await slugify(ctx.url.searchParams.get('t') ?? '') })
+import { json, type RequestContext } from 'fyrqo/server'
+import { slugify } from 'rust:server' // the crate's name
+
+export const GET = async (ctx: RequestContext) =>
+  json({ slug: await slugify(ctx.url.searchParams.get('t') ?? '') })
 ```
 
 Types for `rust:` imports are generated (`fyrqo sync` writes `.fyrqo/types/rust.d.ts`). The same call runs as:
@@ -239,8 +300,14 @@ Types for `rust:` imports are generated (`fyrqo sync` writes `.fyrqo/types/rust.
 | Where | How |
 | --- | --- |
 | `fyrqo dev`, TS runtime on Bun/Node/Deno | a Node-API addon, rebuilt when `.rs` files change |
-| TS runtime on Cloudflare/Vercel Edge | a Wasm build of the crate |
+| TS runtime on Cloudflare/Vercel Edge | a [Wasm build](#as-webassembly) of the crate |
 | Rust runtime | a direct function call |
+
+**What the build finds.** Fyrqo reads the source of `backend.crate`, of its workspace members and of every crate these use by `path`: `lib.rs` and every `.rs` file beside and below it. It finds an attribute by its path (`#[fyrqo::export]`), by a name you import (`use fyrqo::api;`) and in a `#[cfg_attr(…)]`, whatever other attributes, comments and texts are around it. What cargo leaves out of a build is left out here too: what is only for tests, for another system (`#[cfg(not(target_arch = "wasm32"))]`) or for a feature that is off. A feature is on when it is one of the crate's `default` features, or when another crate of the app asks for it. When the build cannot use what an attribute stands on, such as an endpoint that is not `pub` or a function in the body of a `macro_rules!` macro, it stops with the file and the line.
+
+While cargo compiles the crate, each attribute checks that the build found its function. One in an `include!` file, or under another name for the `fyrqo` crate, stops the build at its line, so no endpoint, hook or export is missing without a word.
+
+A crate from crates.io or Git is not read: write a function in your own crate that calls it. The endpoints of a crate outside `backend.crate` [are not served](#rust-first-endpoints), and the build names them.
 
 **Platform access.** An export may take `ctx: &fyrqo::Ctx` first; it is not an argument from TS. It carries the platform of the current request (not the request itself: pass what you need as arguments), so on the Rust runtime on Cloudflare a function reaches the Worker's bindings:
 
@@ -255,7 +322,8 @@ pub async fn visits(ctx: &fyrqo::Ctx, page: String) -> Result<u32, String> {
         use fyrqo_worker::CloudflarePlatform;
         if let Some(env) = ctx.platform.cloudflare() {
             let kv = Bindings(env).kv().map_err(|e| e.to_string())?;
-            // …
+            let count = kv.get(&page).text().await.map_err(|e| e.to_string())?;
+            return Ok(count.and_then(|n| n.parse().ok()).unwrap_or(0));
         }
     }
     Ok(0)
@@ -264,9 +332,49 @@ pub async fn visits(ctx: &fyrqo::Ctx, page: String) -> Result<u32, String> {
 
 `fyrqo_worker::bindings!()` includes `.fyrqo/rust/bindings.rs` (one method per binding, typed by kind; your crate is never edited), and needs `fyrqo-worker` as a `wasm32` dependency of the crate. `ctx.platform.cloudflare()` is `None` everywhere else, including the TS runtime's addon and Wasm builds, where `ctx` has no host bindings.
 
+Wherever a function runs, `ctx.platform` has `env(name)` for the environment, `now_ms()` for the time, `sleep(ms).await`, and `wait_until(work)` for work that goes on after the answer. A server that is told to stop finishes that work first. Two things differ where the TypeScript runtime calls the crate [as WebAssembly](#as-webassembly): there is no environment, and nothing to wait for.
+
 On the Rust runtime `ctx.platform` also tells what the host knows of the visitor: `client_address()`, `country()`, `tls_peer()`, `request_id()` and `trace_id()`. They are those of the request the function was called for (in a channel's handlers, the one that opened the connection), also after an `.await` and in work you hand to `ctx.platform.wait_until`. All five are `None` where there is no visitor: in a job, in `init` and `onStart`, in your own cron and queue handlers on Cloudflare, in a copy cached for everyone (`revalidate`), in the Durable Object of a channel on Cloudflare, and in a task or thread you start yourself (`tokio::spawn`). The host's environment and bindings are there all the same. On Cloudflare, `init`, `onStart` and these handlers can also leave work to `ctx.platform.wait_until`: it finishes after they return. Read what your own task needs of the visitor before you start it.
 
 `fyrqo add crate:argon2` adds a crate (creating `server/` if needed). For an npm package on the server of a portable app, `fyrqo add` suggests a Rust equivalent, and `runtime({ ts, rust })` pairs the two per function.
+
+### Errors of a Rust function
+
+An `Err` is a thrown `Error` with that text, on both runtimes. A `catch` in TypeScript sees it in `e.message`. When nothing catches it, the visitor gets a 500 that says "Something went wrong", and the text goes to the log and to [`handleError`](/docs/error-handling#reporting-errors): it may name a host, a query or a file. `fyrqo dev` shows it on the page. So `.map_err(|e| e.to_string())?` is safe for everything that should not happen.
+
+What the visitor should hear is not an `Err`. Return it as a value, and answer with `error()`:
+
+```rust title="server/src/lib.rs"
+#[fyrqo::export]
+pub fn price(list: &str, name: &str) -> Result<Option<f64>, String> {
+    let found = list.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix('='));
+    found.map(|price| price.parse().map_err(|e| format!("{name}={price}: {e}"))).transpose() // an `Err` for the log
+}
+```
+
+```ts title="src/routes/api/prices/[name]/+server.ts"
+import { error, json, type RequestContext } from 'fyrqo/server'
+import { price } from 'rust:server'
+
+const PRICES = 'tea=4.5\ncup=12'
+
+export const GET = async (ctx: RequestContext<'/api/prices/[name]'>) => {
+  const found = await price(PRICES, ctx.params.name)
+  if (found === null) throw error(404, 'No such price') // `None` in Rust
+  return json({ price: found })
+}
+```
+
+### As WebAssembly
+
+On Cloudflare and Vercel's Edge runtime the TypeScript server calls your crate as a WebAssembly module. A function runs there from start to end, with no operating system under it:
+
+- **The time** is `ctx.platform.now_ms()` or `chrono::Utc::now()`. The standard library's `SystemTime::now()` and `Instant::now()` panic.
+- **Crates that use JavaScript** get it: `chrono` for its clock, `getrandom` and `uuid` for random bytes with their JavaScript feature, your own code with `js-sys`. The build connects them with `wasm-bindgen`. When it is missing, the build says which version of `wasm-bindgen-cli` to install. A fresh checkout, as in CI, takes the newest one. To stay at a version, name it in your crate: `wasm-bindgen = "=0.2.130"` under `[target.'cfg(target_arch = "wasm32")'.dependencies]`.
+- **Nothing to wait for:** an `.await` of a timer, a request or a store is an error. Do that in TypeScript, and pass the function what it needs. Work you hand to `ctx.platform.wait_until` is done before the call ends, by the same rule.
+- **No threads, files, sockets or C code.** A crate that asks its host for anything but JavaScript stops the build, which names it.
+
+A panic ends its own call. The error says which function it was, where and why, and the visitor gets a 500. The next call has a new module, whose `static` values start again.
 
 ## Exact types with `#[derive(fyrqo::Data)]`
 
@@ -282,7 +390,10 @@ pub struct Post { pub slug: String, pub published_at: Option<String>, pub blocks
 pub enum Block { Text { body: String }, Image { src: String } }
 
 #[fyrqo::export]
-pub async fn get_post(slug: String) -> Result<Post, String> { /* … */ }
+pub async fn get_post(slug: String) -> Result<Post, String> {
+    let blocks = vec![Block::Text { body: "Hello".into() }];
+    Ok(Post { slug, published_at: None, blocks })
+}
 ```
 
 ```ts title=".fyrqo/types/rust.d.ts (generated)"
@@ -299,15 +410,18 @@ A TS loader that returns `await get_post(slug)` then types `PageProps<'/blog/[sl
 ```rust title="server/src/lib.rs"
 fyrqo::routes!(); // mod routes { pub struct BlogSlug; pub struct BlogSlugParams { pub slug: String } … }
 
-let link = routes::BlogSlug::href("hello-world"); // "/blog/hello-world"
+pub fn first_post() -> String {
+    routes::BlogSlug::href("hello-world") // "/blog/hello-world"
+}
 ```
 
 An app built from Rust alone (`App::builder()`) registers handlers by route type, so a misspelled route is a compile error and params arrive as a struct:
 
 ```rust
-App::builder()
+let app = App::builder()
     .page_loader::<routes::BlogSlug, _, _, _>(|ctx, params| async move { load_post(&params.slug).await })
     .endpoint::<routes::ApiUsersId, _, _>(Method::GET, |ctx, params| async move { Ok(json(&find(&params.id))) })
+    .build()?;
 ```
 
 `page_loader` returns a `fyrqo::Data` type; `page_action` is the same for form posts.
@@ -321,4 +435,4 @@ FYRQO_WORK_DIR = { value = "node_modules/.fyrqo", relative = true }
 
 ## Build options
 
-`rust.jobs` (default: half the CPU cores) keeps memory low; `rust.targetDir` shares compiled crates between projects. See [Configuration](/docs/config).
+`rust.jobs` (default: half the CPU cores) keeps memory low; `rust.targetDir` shares compiled crates between projects. Projects and services can build at the same time: each writes and takes files of its own there. See [Configuration](/docs/config).

@@ -60,13 +60,35 @@ enum Seen {
     String(Arc<str>),
 }
 
+/// Where a walk is, for the error it may end with.
+enum Path<'a> {
+    Root,
+    Item(&'a Path<'a>, usize),
+    Field(&'a Path<'a>, &'a str),
+}
+
+impl std::fmt::Display for Path<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Path::Root => Ok(()),
+            Path::Item(of, i) => write!(f, "{of}[{i}]"),
+            Path::Field(of, key) => write!(f, "{of}.{key}"),
+        }
+    }
+}
+
+/// Fails before a value nested too deep uses up the stack. Where it is says little then.
+fn check_depth() -> Result<(), SerialError> {
+    crate::stack::check().map_err(|_| error("Maximum call stack size exceeded", &Path::Root))
+}
+
 struct Writer {
     nodes: Vec<String>,
     seen: HashMap<Seen, usize>,
 }
 
 impl Writer {
-    fn index(&mut self, v: &Value, path: &str) -> Result<i64, SerialError> {
+    fn index(&mut self, v: &Value, path: &Path<'_>) -> Result<i64, SerialError> {
         if let Some(s) = special_of(v) {
             return Ok(s);
         }
@@ -78,7 +100,9 @@ impl Writer {
             Value::String(s) => Seen::String(s.clone()),
             Value::Array(a) => Seen::Shared(Arc::as_ptr(a) as *const () as usize),
             Value::Object(o) => Seen::Shared(Arc::as_ptr(o) as *const () as usize),
-            Value::Html(_) => return Err(error("a rendered element can't be serialized", path)),
+            Value::Html(_) | Value::Children(_) => {
+                return Err(error("a rendered element can't be serialized", path));
+            }
             Value::Promise(_) => return Err(error("a pending value can't be serialized", path)),
             Value::File(_) => return Err(error("a File can't be serialized", path)),
             Value::Response(_) => return Err(error("a fetch response can't be serialized: read it first", path)),
@@ -92,12 +116,13 @@ impl Writer {
         let i = self.nodes.len();
         self.seen.insert(key, i);
         self.nodes.push(String::new());
+        check_depth()?;
         let node = self.node(v, path)?;
         self.nodes[i] = node;
         Ok(i as i64)
     }
 
-    fn node(&mut self, v: &Value, path: &str) -> Result<String, SerialError> {
+    fn node(&mut self, v: &Value, path: &Path<'_>) -> Result<String, SerialError> {
         let mut out = String::new();
         match v {
             Value::Null => out.push_str("null"),
@@ -110,7 +135,7 @@ impl Writer {
                     if i > 0 {
                         out.push(',');
                     }
-                    let at = self.index(item, &format!("{path}[{i}]"))?;
+                    let at = self.index(item, &Path::Item(path, i))?;
                     let _ = write!(out, "{at}");
                 }
                 out.push(']');
@@ -126,14 +151,14 @@ impl Writer {
         Ok(out)
     }
 
-    fn object(&mut self, out: &mut String, o: &Object, path: &str) -> Result<(), SerialError> {
+    fn object(&mut self, out: &mut String, o: &Object, path: &Path<'_>) -> Result<(), SerialError> {
         out.push('{');
         for (n, (key, item)) in own_properties(o).enumerate() {
             if n > 0 {
                 out.push(',');
             }
             write_json_string(out, key);
-            let at = self.index(item, &format!("{path}.{key}"))?;
+            let at = self.index(item, &Path::Field(path, key))?;
             let _ = write!(out, ":{at}");
         }
         out.push('}');
@@ -141,8 +166,8 @@ impl Writer {
     }
 }
 
-fn error(message: &str, path: &str) -> SerialError {
-    SerialError { message: message.into(), path: path.into() }
+fn error(message: &str, path: &Path<'_>) -> SerialError {
+    SerialError { message: message.into(), path: path.to_string() }
 }
 
 /// `value` in the serialized form, as JSON text: what `JSON.stringify(serialize(value))` gives in the TS runtime.
@@ -151,7 +176,7 @@ pub fn stringify(value: &Value) -> Result<String, SerialError> {
         return Ok(s.to_string());
     }
     let mut w = Writer { nodes: Vec::new(), seen: HashMap::new() };
-    w.index(value, "")?;
+    w.index(value, &Path::Root)?;
     Ok(format!("[{}]", w.nodes.join(",")))
 }
 
@@ -160,9 +185,9 @@ pub fn parse(form: &serde_json::Value) -> Result<Value, SerialError> {
     if let Some(n) = form.as_i64() {
         return from_special(n);
     }
-    let nodes = form.as_array().filter(|n| !n.is_empty()).ok_or_else(|| error("not serialized data", ""))?;
+    let nodes = form.as_array().filter(|n| !n.is_empty()).ok_or_else(|| error("not serialized data", &Path::Root))?;
     let mut reader = Reader { nodes, made: vec![None; nodes.len()], open: vec![false; nodes.len()] };
-    reader.at(&serde_json::Value::from(0), "")
+    reader.at(&serde_json::Value::from(0), &Path::Root)
 }
 
 fn from_special(n: i64) -> Result<Value, SerialError> {
@@ -172,7 +197,7 @@ fn from_special(n: i64) -> Result<Value, SerialError> {
         special::INFINITY => Ok(Value::Number(f64::INFINITY)),
         special::NEGATIVE_INFINITY => Ok(Value::Number(f64::NEG_INFINITY)),
         special::NEGATIVE_ZERO => Ok(Value::Number(-0.0)),
-        _ => Err(error("not serialized data", "")),
+        _ => Err(error("not serialized data", &Path::Root)),
     }
 }
 
@@ -193,10 +218,10 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn at(&mut self, index: &serde_json::Value, path: &str) -> Result<Value, SerialError> {
+    fn at(&mut self, index: &serde_json::Value, path: &Path<'_>) -> Result<Value, SerialError> {
         let i = index.as_i64().ok_or_else(|| error("not serialized data", path))?;
         if i < 0 {
-            return from_special(i).map_err(|e| SerialError { path: path.into(), ..e });
+            return from_special(i).map_err(|e| SerialError { path: path.to_string(), ..e });
         }
         let at = usize::try_from(i)
             .ok()
@@ -209,6 +234,7 @@ impl Reader<'_> {
             return Err(error("a value inside itself can't be read here", path));
         }
         self.open[at] = true;
+        check_depth()?;
         let nodes = self.nodes;
         let v = match &nodes[at] {
             serde_json::Value::Array(items) if items.first().is_some_and(serde_json::Value::is_string) => {
@@ -218,14 +244,14 @@ impl Reader<'_> {
             serde_json::Value::Array(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for (k, j) in items.iter().enumerate() {
-                    out.push(self.at(j, &format!("{path}[{k}]"))?);
+                    out.push(self.at(j, &Path::Item(path, k))?);
                 }
                 Value::array(out)
             }
             serde_json::Value::Object(o) => {
                 let mut out = Vec::with_capacity(o.len());
                 for (k, j) in o {
-                    out.push((k.clone(), self.at(j, &format!("{path}.{k}"))?));
+                    out.push((k.clone(), self.at(j, &Path::Field(path, k))?));
                 }
                 Value::object(out)
             }

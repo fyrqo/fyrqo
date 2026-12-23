@@ -1,7 +1,9 @@
 //! `#[fyrqo::export]` wrappers: JSON in, JSON out, for sync, async and fallible functions.
 
 use futures_executor::block_on;
+use fyrqo::{App, AppOptions, Body, Method, TestPlatform, Value};
 use serde_json::json;
+use std::sync::{Arc, Mutex};
 
 #[fyrqo::export]
 pub fn slugify(title: &str) -> String {
@@ -52,6 +54,42 @@ fn wrappers_take_and_return_json() {
     assert!(bad.starts_with("add: argument 1:"), "{bad}");
     // The original functions stay callable from Rust.
     assert_eq!(slugify("A B"), "a-b");
+}
+
+/// `Err` is what a thrown `Error` is on the TypeScript runtime: a 500 that keeps its text for the log.
+#[test]
+fn the_text_of_an_err_is_for_the_error_hook_and_a_catch_not_for_the_visitor() {
+    let call = || async {
+        let price = Value::object([("net", Value::from(1)), ("rate", Value::from(-1))]);
+        fyrqo::bridge::call_export(__fyrqo_export_gross, &[price]).await
+    };
+    for (dev, shown) in [(false, "Something went wrong"), (true, "negative rate")] {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let hears = heard.clone();
+        let app = App::builder()
+            .api(Method::GET, "/price", move |_| async move { Ok(fyrqo::json(&call().await?)) })
+            .api(Method::GET, "/caught", move |_| async move {
+                let e = fyrqo::answers::caught(call().await.unwrap_err());
+                Ok(fyrqo::json(&[e.get("name"), e.get("message"), e.get("status")]))
+            })
+            .on_error(fyrqo::app::error_fn(move |v| {
+                hears.lock().unwrap().push(v.get("error").get("message").to_js_string());
+                async { Ok(Value::Undefined) }
+            }))
+            .options(AppOptions { dev, ..AppOptions::default() })
+            .build()
+            .unwrap();
+        let ask = |path: &str| {
+            let request = fyrqo::http::Request::get(format!("http://site.test{path}")).body(Body::Empty).unwrap();
+            let response = block_on(app.fetch(request, Arc::new(TestPlatform::default())));
+            let status = response.status().as_u16();
+            let body = block_on(response.into_body().bytes(None)).unwrap();
+            (status, serde_json::from_slice::<serde_json::Value>(&body).unwrap())
+        };
+        assert_eq!(ask("/price"), (500, json!({ "status": 500, "message": shown })));
+        assert_eq!(ask("/caught"), (200, json!(["Error", "negative rate", null])));
+        assert_eq!(*heard.lock().unwrap(), ["negative rate"], "dev: {dev}");
+    }
 }
 
 /// A leading `ctx: &Ctx` is not an argument: it gets the platform (no request).

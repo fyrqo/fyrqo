@@ -18,9 +18,12 @@ import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 
 const root = join(import.meta.dir, '..', 'examples', 'basic')
 const temp = mkdtempSync(join(tmpdir(), 'fyrqo-leaks-e2e-'))
-/** Navigations before the first measurement: the history fills, code compiles, caches settle. */
-const WARM_UP = 60
-const RUNS = 200
+/**
+ * Navigations before the first measurement: the history fills, code compiles, caches settle. V8 still compiles code of
+ * the router up to about the hundredth.
+ */
+const WARM_UP = 120
+const RUNS = 140
 /**
  * The most the collected heap may grow per navigation, in bytes. A page's DOM and its island are kilobytes; a
  * navigation that kept either goes well over this, while V8's own caches settle under it.

@@ -23,48 +23,53 @@ export function history<K extends string = string>(options: HistoryOptions<K> = 
   return { attach: (host) => attach(host, options) }
 }
 
-function attach({ fields, patch }: HistoryHost, options: HistoryOptions): HistoryControls {
+function attach({ fields, patch, known }: HistoryHost, options: HistoryOptions): HistoryControls {
   const limit = options.limit ?? STORE_HISTORY_LIMIT
   const groupMs = options.groupMs ?? STORE_HISTORY_GROUP_MS
   const only = options.fields
   const tracked = only ? fields.filter(([k]) => only.includes(k)) : fields
-  const read = (): Data => Object.fromEntries(tracked.map(([k, f]) => [k, f.peek()]))
+  // A step holds the fields it changed, each as it was on the other side of the step. The others are not touched: they
+  // may have changed since, on another tab too.
   const past: Data[] = []
   const future: Data[] = []
   // Bumped whenever either list changes, for `canUndo` and `canRedo`.
   const version = signal(0)
-  let current = read()
+  // What each field held when the effect last looked.
+  for (const [k, f] of tracked) known[k] = f.peek()
   // When the open step last changed: a change less than `groupMs` after it joins it (`groupMs: 0` never groups).
   // 0: the next change starts a step.
   let lastAt = 0
   let forced = false
 
   effect(() => {
-    for (const [, f] of tracked) f.value
-    const next = read()
-    // Equal to what is known: an undo or redo writing it, or a write that changed nothing.
-    if (tracked.every(([k]) => deep(next[k], current[k]))) return
-    const now = Date.now()
-    if (forced || now - lastAt >= groupMs) {
-      past.push(current)
-      if (past.length > limit) past.shift()
+    const before: Data = {}
+    for (const [k, f] of tracked) {
+      const now = f.value
+      // Equal to what is known: an undo or redo writing it, or a write that changed nothing.
+      if (!deep(now, known[k])) before[k] = known[k]
+      known[k] = now
     }
+    if (Object.keys(before).length === 0) return
+    const now = Date.now()
+    // A change that joins the open step leaves what the step already holds.
+    const open = forced || now - lastAt >= groupMs ? undefined : past.pop()
+    past.push({ ...before, ...open })
+    if (past.length > limit) past.shift()
     future.length = 0
     forced = false
     lastAt = now
-    current = next
-    version.value++
+    version.update((n) => n + 1)
   })
 
   // Moves one step from one list to the other, writing the state it arrives at.
   const step = (from: Data[], to: Data[]): void => {
     const target = from.pop()
     if (!target) return
-    to.push(current)
-    current = target
+    to.push(Object.fromEntries(Object.keys(target).map((k) => [k, known[k]])))
+    Object.assign(known, target)
     lastAt = 0
     patch(target)
-    version.value++
+    version.update((n) => n + 1)
   }
 
   return {

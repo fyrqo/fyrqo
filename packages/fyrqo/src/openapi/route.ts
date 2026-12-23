@@ -20,11 +20,12 @@ import {
 } from '#router'
 import { type HttpError, unlessError } from '#router/answers'
 import { answerFor, codecsOf } from '#router/codecs'
-import { fields, formField, queryValues } from './fields.ts'
+import { checkQuery, fields, formField, queryValues } from './fields.ts'
 import { type FormInvalid, type FormOutcome, formState } from './form.ts'
 import { multipart } from './multipart.ts'
 import { s } from './schema.ts'
 import {
+  checkedByLibrary,
   type InferInput,
   type InferSource,
   type Resolved,
@@ -518,7 +519,8 @@ export function validated<
   spec: RouteSpec<P, Q, B, Responses>,
   handler: (ctx: HookRequestContext, input: RouteInput<P, Q, B>) => unknown,
 ): RouteHandler {
-  if (spec.query) fields(resolveSchema(spec.query).json, true)
+  const query = spec.query && resolveSchema(spec.query).json
+  if (query && !checkedByLibrary(query)) checkQuery(query)
   if (spec.body) resolveSchema(spec.body)
   if (spec.params) resolveSchema(spec.params)
   // Resolved on the first request, then kept: no schema is rebuilt per request (RFC 0021).

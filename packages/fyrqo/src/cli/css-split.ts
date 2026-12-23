@@ -5,6 +5,7 @@
 import { dirname, resolve } from 'node:path'
 import type { BuildMetafile } from 'bun'
 import type { BoundaryFile, ScanResult } from '#router/scan'
+import { CSS_COMMENT, CSS_ESCAPE, CSS_STRING, withoutComments } from './css-tokens.ts'
 
 /** A page route and the files it is made of: its layouts from the root down, then its page. */
 export interface RouteSources {
@@ -217,6 +218,12 @@ function layoutCuts(
 const OPAQUE =
   /^@(?:-\w+-)?(?:keyframes|font-face|page|property|counter-style|font-feature-values)\b/i
 
+/** The marks that structure a sheet, and the text between them that may hold the same characters. */
+const marks = (characters: string): RegExp =>
+  new RegExp(`${CSS_COMMENT}|${CSS_STRING}|${CSS_ESCAPE}|[${characters}]`, 'g')
+const BLOCKS = marks('{};')
+const LIST = marks(String.raw`()[\],`)
+
 /** The selectors of a sheet's style rules (nested ones aside), each as written, minified. */
 export function selectors(css: string): Set<string> {
   const out = new Set<string>()
@@ -224,17 +231,9 @@ export function selectors(css: string): Set<string> {
   // context. Inside style rules and opaque blocks (such as @keyframes), skip it.
   const open: (string | null)[] = []
   let start = 0
-  for (let i = 0; i < css.length; i++) {
-    const c = css.charAt(i)
-    if (c === '"' || c === "'") {
-      for (i++; i < css.length && css.charAt(i) !== c; i++) if (css.charAt(i) === '\\') i++
-    } else if (c === '/' && css.charAt(i + 1) === '*') {
-      i = css.indexOf('*/', i + 2)
-      if (i < 0) break
-      i++
-      start = i + 1
-    } else if (c === '{') {
-      const prelude = css.slice(start, i).trim()
+  for (const { 0: mark, index } of css.matchAll(BLOCKS)) {
+    if (mark === '{') {
+      const prelude = withoutComments(css.slice(start, index)).trim()
       const scope = open.at(-1)
       const prefix = scope ?? ''
       if (scope === null || OPAQUE.test(prelude)) open.push(null)
@@ -245,11 +244,9 @@ export function selectors(css: string): Set<string> {
         for (const s of topLevel(prelude)) out.add(prefix + s.replace(/\s+/g, ' ').trim())
         open.push(null)
       }
-      start = i + 1
-    } else if (c === '}') {
-      open.pop()
-      start = i + 1
-    } else if (c === ';') start = i + 1
+    } else if (mark === '}') open.pop()
+    else if (mark !== ';') continue
+    start = index + 1
   }
   return out
 }
@@ -259,13 +256,12 @@ function topLevel(list: string): string[] {
   const parts: string[] = []
   let depth = 0
   let from = 0
-  for (let i = 0; i < list.length; i++) {
-    const c = list.charAt(i)
-    if (c === '(' || c === '[') depth++
-    else if (c === ')' || c === ']') depth--
-    else if (c === ',' && depth === 0) {
-      parts.push(list.slice(from, i))
-      from = i + 1
+  for (const { 0: mark, index } of list.matchAll(LIST)) {
+    if (mark === '(' || mark === '[') depth++
+    else if (mark === ')' || mark === ']') depth--
+    else if (mark === ',' && depth === 0) {
+      parts.push(list.slice(from, index))
+      from = index + 1
     }
   }
   parts.push(list.slice(from))

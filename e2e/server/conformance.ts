@@ -7,6 +7,7 @@
  *   bun e2e/server/conformance.ts rust bun       # some
  */
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
@@ -49,14 +50,40 @@ const servers: Record<string, () => Promise<string[]>> = {
       },
     )
     if (r.exitCode !== 0) throw new Error('cargo build failed')
-    return [join(root, 'target', 'debug', 'examples', 'conformance')]
+    const target = process.env.CARGO_TARGET_DIR ?? join(root, 'target')
+    return [join(target, 'debug', 'examples', 'conformance')]
   },
 }
+
+/** A collector that is always busy, and how often it was asked. */
+let asked = 0
+const collector = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  async fetch(request) {
+    await request.arrayBuffer()
+    asked++
+    return new Response('', { status: 503, headers: { 'retry-after': '600' } })
+  },
+})
 
 type Check = [string, (base: string) => Promise<true | string>]
 const ok = (cond: boolean, why: unknown): true | string => (cond ? true : String(why))
 /** `FYRQO_PROFILE_TOKEN` in both apps' `env`: `Server-Timing` goes to requests that carry it. */
 const PROFILE_TOKEN = 'conformance-profile'
+/** One GET whose header lines go out byte for byte, one character each: `fetch` would encode or refuse some. */
+const rawGet = (base: string, path: string, ...lines: string[]) =>
+  new Promise<string>((resolve, reject) => {
+    const head = [`GET ${path} HTTP/1.1`, 'Host: internal', 'Connection: close', ...lines]
+    let answer = ''
+    const socket = connect(Number(new URL(base).port), '127.0.0.1')
+    socket.write(Buffer.from(`${head.join('\r\n')}\r\n\r\n`, 'latin1'))
+    socket.on('data', (d) => {
+      answer += d.toString()
+    })
+    socket.on('close', () => resolve(answer))
+    socket.on('error', reject)
+  })
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 const checks: Check[] = [
@@ -363,6 +390,17 @@ const checks: Check[] = [
     },
   ],
   [
+    "the proxy's element of X-Forwarded-For: its address past any byte, or none",
+    async (b) => {
+      const named = await rawGet(b, '/whoami', 'X-Forwarded-For: caf\xe9, 203.0.113.7')
+      const unknown = await rawGet(b, '/whoami', 'X-Forwarded-For: 203.0.113.7, unknown')
+      return ok(named.includes('"ip":"203.0.113.7"') && unknown.includes('"ip":null'), [
+        named,
+        unknown,
+      ])
+    },
+  ],
+  [
     '--include reaches the app as an env binding',
     async (b) => {
       const j = await (await fetch(`${b}/env`)).json()
@@ -380,6 +418,19 @@ const checks: Check[] = [
           text.includes('fyrqo_requests_total{method="GET",route="/items/[id]",status="200"}'),
         [...r.headers, text.split('\n').filter((l) => l.startsWith('fyrqo_requests_total'))],
       )
+    },
+  ],
+  [
+    'log lines nobody reads are lost and counted',
+    async (b) => {
+      const lost = async (): Promise<number> => {
+        const text = await (await fetch(`${b}/_fyrqo/metrics`)).text()
+        return Number(/^fyrqo_log_lines_lost_total (\d+)$/m.exec(text)?.[1])
+      }
+      const before = await lost()
+      for (let i = 0; i < 5; i++) await (await fetch(`${b}/routed`)).text()
+      const after = await lost()
+      return ok(before > 0 && after >= before + 5, `${before} lost, then ${after}`)
     },
   ],
   [
@@ -408,6 +459,22 @@ const checks: Check[] = [
     },
   ],
   [
+    'a visitor who leaves does not stop a write half-way',
+    async (b) => {
+      const socket = connect(Number(new URL(b).port), '127.0.0.1')
+      socket.on('error', () => {})
+      socket.write('POST /order HTTP/1.1\r\nHost: internal\r\nContent-Length: 0\r\n\r\n')
+      await Bun.sleep(100)
+      socket.destroy()
+      let seen = ''
+      for (let i = 0; i < 40 && !seen.includes('"second":1'); i++) {
+        await Bun.sleep(50)
+        seen = await (await fetch(`${b}/orders`)).text()
+      }
+      return ok(Bun.deepEquals(JSON.parse(seen), { first: 1, second: 1 }), seen)
+    },
+  ],
+  [
     'concurrent requests',
     async (b) => {
       const all = await Promise.all(
@@ -421,29 +488,93 @@ const checks: Check[] = [
   ],
 ]
 
+/** Starts a server and waits for its `ready <port>`. `terminal`: at a terminal of its own, which Ctrl+C is typed at. */
+async function launch(name: string, cmd: string[], terminal = false) {
+  const args = [...cmd, '--port', '0', '--include', '/']
+  const env = {
+    ...process.env,
+    CONFORMANCE_STATIC: site,
+    OTEL_EXPORTER_OTLP_ENDPOINT: collector.url.href,
+  }
+  const text = new TextDecoder()
+  const ready = Promise.withResolvers<number>()
+  let out = ''
+  const read = (chunk: Uint8Array): boolean => {
+    out += text.decode(chunk)
+    const port = /ready (\d+)\s/.exec(out)?.[1]
+    if (port) ready.resolve(Number(port))
+    return port !== undefined
+  }
+  const proc = terminal
+    ? Bun.spawn(args, { env, terminal: { data: (_, chunk) => read(chunk) } })
+    : Bun.spawn(args, { env, stdout: 'pipe', stderr: 'ignore' })
+  if (proc.stdout instanceof ReadableStream)
+    void (async (stdout) => {
+      // Nobody reads the server's log once it is ready: that changes no answer.
+      for await (const chunk of stdout) if (read(chunk)) break
+    })(proc.stdout)
+  void proc.exited.then((code) => ready.reject(new Error(`${name} exited with ${code}: ${out}`)))
+  const late = setTimeout(() => ready.reject(new Error(`${name} did not start: ${out}`)), 120_000)
+  const port = await ready.promise.finally(() => clearTimeout(late))
+  return { proc, port, base: `http://127.0.0.1:${port}` }
+}
+
+/** Signals come again and again (a service manager, then a supervisor) while a request is in flight. */
+async function drains(proc: Bun.Subprocess, base: string): Promise<true | string> {
+  const pending = fetch(`${base}/slow`).then((r) => r.text(), String)
+  await Bun.sleep(100)
+  for (const signal of ['SIGTERM', 'SIGTERM', 'SIGINT', 'SIGINT'] as const) {
+    proc.kill(signal)
+    await Bun.sleep(50)
+  }
+  const [text, code] = await Promise.all([pending, proc.exited])
+  return ok(text === 'done' && code === 0, `${text} exit ${code}`)
+}
+
+/** At a terminal the first Ctrl+C lets what is in flight finish, the second ends the server at once. */
+async function interrupted(name: string, cmd: string[]): Promise<true | string> {
+  const { proc, port, base } = await launch(name, cmd, true)
+  try {
+    // A request that waits for the rest of its body.
+    const open = await Bun.connect({ hostname: '127.0.0.1', port, socket: { data() {} } })
+    open.write('POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 9\r\n\r\nabc')
+    const pending = fetch(`${base}/slow`).then((r) => r.text(), String)
+    await Bun.sleep(100)
+    proc.terminal?.write('\x03')
+    const text = await pending
+    await Bun.sleep(600)
+    if (proc.exitCode !== null) return 'the first Ctrl+C ended it'
+    const pressed = performance.now()
+    proc.terminal?.write('\x03')
+    const code = await proc.exited
+    const took = Math.round(performance.now() - pressed)
+    return ok(
+      text === 'done' && code === 130 && took < 1000,
+      `${text} exit ${code} after ${took} ms`,
+    )
+  } finally {
+    proc.kill('SIGKILL')
+  }
+}
+
 async function run(name: string): Promise<boolean> {
   console.log(`\n== ${name}`)
   const cmd = await servers[name]?.()
   if (!cmd) throw new Error(`unknown server ${name}`)
-  const proc = Bun.spawn([...cmd, '--port', '0', '--include', '/'], {
-    env: { ...process.env, CONFORMANCE_STATIC: site },
-    stdout: 'pipe',
-    stderr: 'ignore',
-  })
-  const reader = proc.stdout.getReader()
-  let out = ''
-  const deadline = Date.now() + 120_000
-  while (!/ready (\d+)/.test(out)) {
-    if (Date.now() > deadline) throw new Error(`${name} did not start: ${out}`)
-    const { done, value } = await reader.read()
-    if (done) throw new Error(`${name} exited: ${out}`)
-    out += new TextDecoder().decode(value)
-  }
-  const port = /ready (\d+)/.exec(out)?.[1]
-  const base = `http://127.0.0.1:${port}`
+  asked = 0
+  const { proc, base } = await launch(name, cmd)
+  const all: Check[] = [
+    ...checks,
+    ['signals, again and again, drain in-flight requests', () => drains(proc, base)],
+    [
+      'a busy collector is asked once, and once more at the stop',
+      async () => ok(asked === 2, `${asked} times`),
+    ],
+    ['a second Ctrl+C at a terminal ends it at once', () => interrupted(name, cmd)],
+  ]
   let failed = 0
   try {
-    for (const [label, check] of checks) {
+    for (const [label, check] of all) {
       let result: true | string
       try {
         result = await check(base)
@@ -456,19 +587,6 @@ async function run(name: string): Promise<boolean> {
         console.log(`✗ ${label}  — ${result}`)
       }
     }
-    // Graceful shutdown: SIGTERM while a request is in flight; it must still complete.
-    const pending = fetch(`${base}/slow`).then(
-      (r) => r.text(),
-      (e) => String(e),
-    )
-    await Bun.sleep(100)
-    proc.kill('SIGTERM')
-    const [text, code] = await Promise.all([pending, proc.exited])
-    if (text === 'done' && code === 0) console.log('✓ SIGTERM drains in-flight requests')
-    else {
-      failed++
-      console.log(`✗ SIGTERM drains in-flight requests  — ${text} exit ${code}`)
-    }
   } finally {
     proc.kill('SIGKILL')
   }
@@ -480,6 +598,7 @@ const wanted = process.argv.slice(2)
 const names = wanted.length ? wanted : Object.keys(servers)
 const failed: string[] = []
 for (const n of names) if (!(await run(n))) failed.push(n)
+await collector.stop(true)
 if (failed.length) {
   console.log(`\nFAILED: ${failed.join(', ')}`)
   process.exit(1)

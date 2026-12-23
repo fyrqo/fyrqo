@@ -244,14 +244,20 @@ async fn ipv4_and_ipv6_wildcards_on_one_port() {
         eprintln!("skipped: no IPv6 loopback here");
         return;
     }
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let running = fyrqo_server::serve(
-        whoami(),
-        options(serde_json::json!({ "listen": [format!("0.0.0.0:{port}"), format!("[::]:{port}")] })),
-        Vec::new(),
-    )
-    .await
-    .unwrap();
+    // Another program can take the port between the look and the start: then the next one.
+    let mut started = None;
+    for _ in 0..20 {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let listen = options(serde_json::json!({ "listen": [format!("0.0.0.0:{port}"), format!("[::]:{port}")] }));
+        match fyrqo_server::serve(whoami(), listen, Vec::new()).await {
+            Ok(running) => {
+                started = Some((running, port));
+                break;
+            }
+            Err(e) => assert!(e.to_string().contains("in use"), "{e}"),
+        }
+    }
+    let (running, port) = started.expect("a port that both families have free");
     assert_eq!(tcp_get(&format!("127.0.0.1:{port}"), "/").await, Some((200, "127.0.0.1".into())));
     assert_eq!(tcp_get(&format!("[::1]:{port}"), "/").await, Some((200, "::1".into())));
     running.stop().await;

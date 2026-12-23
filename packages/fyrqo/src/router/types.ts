@@ -45,21 +45,51 @@ type OwnDrivers = DataRegistry extends { hooks: { drivers: infer D } } ? D : unk
 type Slot<K extends string, Fallback> = OwnDrivers extends { [P in K]?: infer S }
   ? Made<Exclude<S, undefined>, Fallback>
   : Fallback
-/** The names of the `data` options' `kvs` or `dbs`. */
-type OptionNames<K extends string> = DataRegistry extends { [P in K]: infer N } ? N & string : never
+/** `d1` has batches. */
+type D1Driver = Database & Required<Pick<Database, 'dialect' | 'batch'>>
+/** `sqlite` has transactions too. A function that takes `ctx.db` takes their `tx` as well. */
+interface SqliteDriver extends D1Driver {
+  transaction<T>(fn: (tx: SqliteDriver) => Promise<T>): Promise<T>
+}
+/** The built-in databases by the `driver` of their `data` option. */
+interface BuiltInDatabases {
+  sqlite: SqliteDriver
+  d1: D1Driver
+}
+type DatabaseOf<Driver> = Driver extends keyof BuiltInDatabases
+  ? BuiltInDatabases[Driver]
+  : Database
+/** The stores of the `data` options' `kvs` or `dbs`, by name. */
+type OptionStores<K extends string> = DataRegistry extends { [P in K]: infer N }
+  ? N
+  : Record<never, never>
 type OwnNamed<K extends string> = OwnDrivers extends { [P in K]?: infer R }
   ? Exclude<R, undefined>
   : Record<never, never>
-type Named<K extends 'kvs' | 'dbs', Fallback> = [OptionNames<K> | keyof OwnNamed<K>] extends [never]
+type Named<K extends 'kvs' | 'dbs', Fallback> = [
+  keyof OptionStores<K> | keyof OwnNamed<K>,
+] extends [never]
   ? Readonly<Record<string, Fallback>>
-  : { readonly [N in OptionNames<K>]: Fallback } & {
-      readonly [N in keyof OwnNamed<K>]: Made<OwnNamed<K>[N], Fallback>
-    }
+  : {
+      // A driver of the app's own takes the place of the option's. `drivers: Drivers` does not say which it has.
+      readonly [N in keyof OptionStores<K>]: N extends keyof OwnNamed<K>
+        ? Made<OwnNamed<K>[N], Fallback>
+        : K extends 'dbs'
+          ? DatabaseOf<OptionStores<K>[N]>
+          : Fallback
+    } & { readonly [N in keyof OwnNamed<K>]: Made<OwnNamed<K>[N], Fallback> }
 
 /** `ctx.kv`: the `KvStore` of `data.kv`, or the type of `drivers.kv`. */
 export type AppKv = Slot<'kv', KvStore>
-/** `ctx.db`: the `Database` of `data.db`, or the type of `drivers.db` (its own methods included). */
-export type AppDatabase = Slot<'db', Database>
+/**
+ * `ctx.db`: the `Database` of `data.db` (`batch` and `transaction` are there when its driver has them), or the type of
+ * `drivers.db` (its own methods included).
+ */
+export type AppDatabase = [keyof OwnDrivers & 'db'] extends [never]
+  ? DataRegistry extends { db: infer Driver }
+    ? DatabaseOf<Driver>
+    : Database
+  : Slot<'db', Database>
 /** `ctx.files`: the `FileStore` of `data.files`, or the type of `drivers.files`. */
 export type AppFiles = Slot<'files', FileStore>
 /** `ctx.kvs`: the named KV stores (`data.kvs`, `drivers.kvs`). */
@@ -300,8 +330,8 @@ export interface Cookies {
 }
 
 /**
- * What sessions hold, by key: extend it to type `ctx.session`
- * (`declare module 'fyrqo/router' { interface SessionData { userId: string } }`). Other keys read as `unknown`.
+ * What sessions hold, by key: extend it to type `ctx.session`, in a file with an `import` or `export {}`:
+ * `declare module 'fyrqo/router' { interface SessionData { userId: string } }`. Other keys read as `unknown`.
  */
 // biome-ignore lint/suspicious/noEmptyInterface: extended by apps through declaration merging
 export interface SessionData {}
@@ -309,7 +339,7 @@ export interface SessionData {}
 /** A session's values: the typed keys of `SessionData`, and any other key as `unknown`. */
 export type SessionValues = SessionData & Record<string, unknown>
 
-/** `ctx.session` (`app.session` in the config): data kept for a visitor in an encrypted, signed cookie. */
+/** `ctx.session` (the `sessions()` plugin): data kept for a visitor in an encrypted, signed cookie. */
 export interface Session {
   /** A random id for this session, new after `regenerate()`. For logs and audit, never as a secret. */
   readonly id: string
@@ -346,8 +376,8 @@ interface ContextBase<P, S, R = unknown> {
   requestId: string
   /**
    * Writes an audit event: who (`ctx.locals.user`), what, when, the request id and the address, plus `details`. It
-   * goes to `audit` in `src/hooks.ts`, else one JSON line on the console. Fyrqo writes its own: `session.regenerated`,
-   * `session.destroyed`, `guard.denied`, `csrf.refused`, `rate.limited`.
+   * goes to `audit` in `src/hooks.ts`, else it is one JSON line on standard output. Fyrqo writes its own:
+   * `session.regenerated`, `session.destroyed`, `guard.denied`, `csrf.refused`, `rate.limited`.
    */
   audit: (event: string, details?: Record<string, unknown>) => void
   /** This request's CSP nonce (`security.cspNonce`): for the app's own scripts, `<script nonce={ctx.nonce}>`. */
@@ -369,7 +399,7 @@ interface ContextBase<P, S, R = unknown> {
    * keeps the work alive (`waitUntil`); servers finish it before a graceful stop; a failure goes to `handleError`.
    */
   defer: (task: PromiseLike<unknown> | (() => unknown)) => void
-  /** Adds a header to the response. */
+  /** Sets a header of the response. `set-cookie` is added to the cookies set before it. */
   setHeader: (name: string, value: string) => void
   /** Key-value storage (`data.kv`, or `drivers.kv` in `src/hooks.ts`; in memory by default). The same on the Rust runtime. */
   kv: AppKv
@@ -390,7 +420,7 @@ interface ContextBase<P, S, R = unknown> {
   locale: Locale
   /** The request's cookies, and the ones the response sets. */
   cookies: Cookies
-  /** The visitor's session (`app.session`). Without it configured, using it throws. */
+  /** The visitor's session, with the `sessions()` plugin. Without the plugin, using it throws. */
   session: Session
 }
 
@@ -486,7 +516,7 @@ export type LayoutProps<R = unknown, P extends Params = Params> =
     : DataLayoutProps<R, P>
 
 /**
- * `ctx.locals`. Add what the app keeps there through declaration merging:
+ * `ctx.locals`. Add what the app keeps there through declaration merging, in a file with an `import` or `export {}`:
  * `declare module 'fyrqo/router' { interface Locals { user?: User } }`.
  */
 export interface Locals {
@@ -517,7 +547,9 @@ export interface AuditEvent {
 /**
  * `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
  * covers every route below it, outermost first). `false` answers 403; a `redirect()`, an `error()` or any other
- * `Response`, thrown or returned, answers with that; anything else lets the request through.
+ * `Response`, thrown or returned, answers with that; anything else lets the request through. The `before` hooks of
+ * `src/hooks.ts` and of the layouts outside it have run, so `ctx.locals` has what they returned; those of its own file
+ * run after it.
  */
 export type Guard = (ctx: RequestContext) => unknown
 
@@ -538,7 +570,7 @@ export type PluginContext = OwnContext<Params> & { route: RouteInfo<AnyRouteId |
 
 /**
  * A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
- * runs after routing and the guards, before the handler. It goes on (returns nothing), answers (a `Response`,
+ * runs after routing and the guards up to its own file's, before the handler. It goes on (returns nothing), answers (a `Response`,
  * `redirect(…)` or `error(…)`, thrown or returned) or adds to `ctx.locals` (returns `{ locals: { user } }`).
  */
 export type Before = (
@@ -588,7 +620,7 @@ export interface PageModule {
     /** An action made with `implement()` or `route()`: validates the post, invalid input being the form's state. */
     '~submit'?: (ctx: RequestContext) => Promise<FormState>
   }
-  /** Run in order after the guards, before the handler (RFC 0019 §6). */
+  /** Run in order after the page's `guard`, before its loaders and action (RFC 0019 §6). */
   before?: readonly Before[]
   /** Run on the response, last first. */
   after?: readonly After[]
@@ -665,7 +697,7 @@ export interface LayoutModule {
   docs?: RouteDocs
   loader?: (ctx: RequestContext) => unknown
   head?: PageModule['head']
-  /** Run in order after the guards, before the handler (RFC 0019 §6). */
+  /** Run in order after the layout's `guard`, before what is below it (RFC 0019 §6). */
   before?: readonly Before[]
   /** Run on the response, last first. */
   after?: readonly After[]
@@ -683,7 +715,7 @@ export interface EndpointModule {
   OPTIONS?: EndpointHandler
   /** Runs before every method's handler: `false` answers 403, a `redirect()` or `error()` answers with it. */
   guard?: Guard
-  /** Run in order after the guards, before the handler (RFC 0019 §6). */
+  /** Run in order after the endpoint's `guard`, before its handlers (RFC 0019 §6). */
   before?: readonly Before[]
   /** Run on the response, last first. */
   after?: readonly After[]

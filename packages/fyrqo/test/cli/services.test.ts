@@ -7,7 +7,8 @@ import { appArguments, positionals, run } from '../../src/cli/cli.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import type { DevApp } from '../../src/cli/dev.ts'
 import { pickService } from '../../src/cli/dev-services.ts'
-import { pluginsModule, pluginTypes, writePluginsModule } from '../../src/cli/plugins.ts'
+import { readPlugins } from '../../src/cli/plugin-source.ts'
+import { pluginTypes, writePluginsModule } from '../../src/cli/plugins.ts'
 import { start } from '../../src/cli/serve.ts'
 import {
   loadServices,
@@ -94,7 +95,7 @@ describe('without `services`, nothing changes', () => {
     const gen = join(root, '.fyrqo', 'generated')
     expect(writePluginsModule(root, gen)).toBe('./plugins.ts')
     expect(readFileSync(join(gen, 'plugins.ts'), 'utf8')).toBe(
-      pluginsModule(join(root, 'fyrqo.config.ts'), gen) ?? '',
+      readPlugins(join(root, 'fyrqo.config.ts'), gen)?.code ?? '',
     )
     expect(existsSync(join(gen, 'plugins-0.ts'))).toBe(false)
     expect(pluginTypes('/x/.fyrqo/types', '/x/fyrqo.config.ts', true)).toContain(
@@ -206,13 +207,15 @@ describe("a service's plugins module", () => {
         "import { a } from './a.ts'\nexport default { plugins: [a, { name: 'b' }] }\n",
     })
     const gen = join(root, 'gen')
-    expect(writePluginsModule(root, gen, join(root, 'svc', 'server.ts'))).toBe('./plugins.ts')
+    expect(writePluginsModule(root, gen, { entry: join(root, 'svc', 'server.ts') })).toBe(
+      './plugins.ts',
+    )
     expect(readFileSync(join(gen, 'plugins-0.ts'), 'utf8')).toContain('import { a } from "../a.ts"')
     expect(readFileSync(join(gen, 'plugins-1.ts'), 'utf8')).toContain(
       'import { a } from "../svc/a.ts"',
     )
     expect(readFileSync(join(gen, 'plugins.ts'), 'utf8')).toContain(
-      'export const plugins = [...p0, ...p1]',
+      'export const plugins = [...plugins0, ...plugins1]',
     )
   })
 
@@ -222,7 +225,7 @@ describe("a service's plugins module", () => {
       'svc/server.ts': "export default { plugins: [{ name: 'b' }] }\n",
     })
     const gen = join(root, 'gen')
-    writePluginsModule(root, gen, join(root, 'svc', 'server.ts'))
+    writePluginsModule(root, gen, { entry: join(root, 'svc', 'server.ts') })
     expect(readFileSync(join(gen, 'plugins.ts'), 'utf8')).toContain(
       "export const plugins = [{ name: 'b' }]",
     )
@@ -649,8 +652,8 @@ describe('inline named apps', () => {
       expect(types).toContain(`["${name}"]['plugins']`)
       expect(types).not.toContain(`["${sibling}"]`)
       const gen = join(target.workDir, 'gen')
-      writePluginsModule(root, gen, undefined, name)
-      const module = readFileSync(join(gen, 'plugins-1.ts'), 'utf8')
+      writePluginsModule(root, gen, { service: name })
+      const module = readFileSync(join(gen, 'plugins-0.ts'), 'utf8')
       expect(module).toContain(name + '-only')
       expect(module).not.toContain(sibling + '-only')
     }

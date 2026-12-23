@@ -9,7 +9,8 @@
  * - A unit's hash is over every file it reaches in the registry (`scripts/registry.ts`: what it imports, reads and
  *   builds, and what generated files are made from), and over what outside the repository can change its result
  *   (`EXTERNAL` in `scripts/registry.config.ts`: the lockfiles, Bun, Node, the Rust toolchain and its targets,
- *   the OS, Chrome and the fonts, CodeQL and main's alerts, the base commit, the preflight's own scripts).
+ *   the OS, Chrome and the fonts, the last release on npm, CodeQL and main's alerts, the base commit, the
+ *   preflight's own scripts).
  * - Each unit keeps its last `KEEP` passing hashes, so a revert, or a switch back to another branch, finds its
  *   pass again.
  * - Only a pass is ever reused. A failure, a unit that could not run, a run that skipped a test or a test file
@@ -106,6 +107,7 @@ export function environment(
       .join(', ')
     const tools = join(ROOT, '.fyrqo', 'cloudflare-e2e')
     env.wrangler = `${installed(tools, 'wrangler')}, ${installed(tools, '@cloudflare/workers-types')}`
+    env.release = run(['bun', 'scripts/compare-release.ts', '--last']).out || 'not asked (offline)'
   }
   if (options.base) env.base = options.base
   if (options.codeql) {

@@ -307,6 +307,35 @@ fn on_start_in_order_then_hooks_on_stop_in_reverse_once_and_a_failed_start_stops
 }
 
 #[test]
+fn a_failed_on_start_or_init_runs_again_with_the_next_request() {
+    // Fails the first time by an error, the second by a panic, as a native hook can.
+    let flaky = |runs: Arc<Mutex<u32>>| {
+        error_fn(move |_v: Value| {
+            let run = {
+                let mut n = runs.lock().unwrap();
+                *n += 1;
+                *n
+            };
+            async move {
+                match run {
+                    1 => Err(fyrqo::Error::Other("no database".into())),
+                    2 => panic!("no database, and a native hook that panics"),
+                    _ => Ok(Value::Undefined),
+                }
+            }
+        })
+    };
+    for name in ["onStart", "init"] {
+        let runs: Arc<Mutex<u32>> = Arc::default();
+        let b = App::builder().route(route(&Seen::default(), None));
+        let b = if name == "init" { b.init(flaky(runs.clone())) } else { b.on_start(flaky(runs.clone())) };
+        let app = b.build().unwrap();
+        let answers: Vec<(u16, u32)> = (0..4).map(|_| (send(&app, "GET", "/x").0, *runs.lock().unwrap())).collect();
+        assert_eq!(answers, [(503, 1), (503, 2), (200, 3), (200, 3)], "{name}");
+    }
+}
+
+#[test]
 fn the_configs_path_rules_are_the_outermost_level() {
     let seen: Seen = Arc::default();
     let options: fyrqo::AppOptions = serde_json::from_value(serde_json::json!({ "rules": [

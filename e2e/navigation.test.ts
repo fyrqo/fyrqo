@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Browser, Page } from 'playwright-core'
+import type { Browser, Page, Route } from 'playwright-core'
 import { chromium } from 'playwright-core'
 import { build } from '../packages/fyrqo/src/cli/build.ts'
 import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
@@ -199,6 +199,50 @@ test('leaving a page with islands for one without and coming back starts the loa
   expect(await loaders()).toBe(1)
   expect(errors).toEqual([])
   await page.close()
+})
+
+test('Back to a place in a page is one load of that page after a deploy and while the server fails', async () => {
+  const answers: [name: string, answer: (route: Route) => Promise<void>, shown: string][] = [
+    [
+      'a newer build',
+      async (route) => {
+        const response = await route.fetch()
+        const body = (await response.text()).replaceAll(
+          '&quot;build&quot;:&quot;',
+          '&quot;build&quot;:&quot;next-',
+        )
+        await route.fulfill({ response, body })
+      },
+      'Counter',
+    ],
+    [
+      'a proxy whose server is starting',
+      (route) => route.fulfill({ status: 502, contentType: 'text/plain', body: 'Bad gateway' }),
+      'Bad gateway',
+    ],
+    ['no connection', (route) => route.abort('connectionrefused'), 'ERR_CONNECTION_REFUSED'],
+  ]
+  for (const [name, answer, shown] of answers) {
+    const page = await browser.newPage()
+    await page.goto(`${origin}/counter#place`)
+    await page.waitForLoadState('networkidle')
+    await follow(page, '/')
+    await mark(page)
+    const asked: string[] = []
+    await page.route('**/counter', (route) => {
+      asked.push(route.request().resourceType())
+      return answer(route)
+    })
+    // The address is already the one of the page to load: with its fragment it would only be scrolled to.
+    await page.evaluate(() => history.back())
+    await page.waitForFunction((text) => document.body?.textContent?.includes(text), shown)
+    await page.waitForTimeout(500)
+    // Chrome's own page about a lost connection asks again now and then.
+    expect([name, ...new Set(asked)]).toEqual([name, 'fetch', 'document'])
+    expect(asked.filter((type) => type === 'fetch')).toHaveLength(1)
+    if (name !== 'no connection') expect(page.url()).toBe(`${origin}/counter#place`)
+    await page.close()
+  }
 })
 
 test('a page with client navigation goes into the back/forward cache and comes back from it', async () => {

@@ -55,7 +55,7 @@ test('with codecs: data returned is written by Accept; the TS codecs are left ou
   expect(app.code).toContain('fyrqo::codec::returned(')
   // A response is answered as it is.
   expect(app.code).toContain('fyrqo::bridge::json_response(')
-  expect(app.code).toContain('fyrqo::response::redirect(')
+  expect(app.code).toContain('fyrqo::response::try_redirect(')
   // The crates' codecs, each checked against its declared type.
   expect(app.code).toContain(
     'b = b.codecs(vec![fyrqo::codec::declared("application/x-ndjson", std::sync::Arc::new(app_server::codecs::Ndjson::default()))]);',

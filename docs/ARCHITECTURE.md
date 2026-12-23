@@ -88,15 +88,16 @@ Push-pull with three node states (`CLEAN`, `CHECK`, `DIRTY`):
 
 Parses with oxc (a native Rust parser), rewrites only JSX ranges in place (`compiler/edits.ts`), and leaves TypeScript for Bun to strip.
 
-**dom mode.** Each host-element tree becomes one hoisted `template("<div>…<!>…</div>")`. A use is `tmpl((el) => { …bindings })`: the template copies itself (or, while hydrating, claims the server's nodes) and runs the bindings on the result. Nodes inside are found with `n(el, 1, 0)` (child indexes, which in server HTML step over dynamic regions). Dynamic parts compile to:
+**dom mode.** Each host-element tree becomes one hoisted `template("<div>…<!>…</div>")`. A module where the server can have rendered another one in its place calls `compare()` once: one with two templates of the same tag, one that uses components of other files, and one without an island, whose parts are for others. A use is `tmpl((el) => { …bindings })`: the template copies itself (or, while hydrating, takes the server's nodes) and runs the bindings on the result. Nodes inside are found with `n(el, 1, 0)` (child indexes, which in server HTML step over dynamic regions). Dynamic parts compile to:
 
-- `insert(parent, value, marker)` for children (the `<!>` comment is the insertion anchor; a trailing or sole child needs no marker)
+- `insert(parent, value, marker)` for children: the `<!>` comment is the insertion anchor. The last child needs no marker. Its `<!>`, there if it has siblings, tells hydration that the server's HTML has a value in that place, and goes when the template is drawn
+- `html` and `select` for the `innerHTML` of an element and the value of a `<select>`, so that only modules with one load their code
 - `attr` / `prop` / `style` / `spread` for attributes
 - `el.$$click = handler` plus a single document-level delegated listener per event type
 
 An expression is *dynamic* if it contains a call, member access or JSX outside a nested function, and dynamic expressions are wrapped in `() =>` so the runtime can track them. Components compile to `c(Comp, props)`, with getters for dynamic props, which keeps props reactive without re-calling the component.
 
-**ssr mode.** The same tree compiles to `ssr(["<div", ">…"], ssrAttr(...), hole(...))`: string concatenation with escaping. Event handlers and refs are removed. `hole` renders a dynamic child; inside an island it wraps it in `<!--[-->…<!--]-->` (not in raw text elements such as `<textarea>`), so the browser can hydrate it. The Rust renderer writes the same markers (`Render::hole`).
+**ssr mode.** The same tree compiles to `ssr(["<div", ">…"], ssrAttr(...), hole(...))`: string concatenation with escaping. Event handlers and refs are removed. `hole` renders a dynamic child; inside an island it wraps it in `<!--[-->…<!--]-->` (not in raw text elements such as `<textarea>`), so the browser can hydrate it. The children of an island stand in `<!--{-->…<!--}-->`: the browser has no code for them and finds them by these marks. The Rust renderer writes the same markers (`Render::hole`).
 
 **Island detection.** A top-level component is an island if its body binds an event (`on*`) or `ref`, calls a reactive function imported from `fyrqo` (`signal`, `effect`, `useStore`…), or contains `'use island'` (per function, or at the top of the file). Outside route files, an imported `use…` function that reaches one of those counts too: `compiler/reactive-imports.ts` follows the import. The compiler opens no file. Each host passes it a lookup (`cli/reactive-modules.ts`), so the browser build, both server builds, `fyrqo/vite`, `fyrqo check` and `fyrqo/test` find the same islands. In dev a cached module is compiled again when an answer it was compiled with changed. A route file whose default export is such an island of another file gets a build warning, because all its loader data is in the HTML.
 
@@ -105,11 +106,11 @@ An expression is *dynamic* if it contains a call, member access or JSX outside a
 
 ## Islands at runtime
 
-The server wraps island output in `<fyrqo-island data-c=chunk data-e=export data-p=props data-s=strategy>` and records it. The document then gets:
+The server wraps island output in `<fyrqo-island data-c=chunk data-e=export data-p=props data-s=strategy>` and records it (`data-k` is a tag of its children, for client navigation). The document then gets:
 
 - `fyrqo-island{display:contents}`
 - a `modulepreload` for `client:load` islands
-- the inlined loader, about 0.7 KB
+- the inlined loader, under 1.46 KB
 
 Pages without islands get none of these.
 
@@ -122,11 +123,13 @@ The loader defines the `fyrqo-island` custom element. On connect it schedules hy
 | `load` | immediately |
 | `interaction` | on first interaction |
 
-Pointer-over, focus or touch start loading early. Click, input, change, submit or keydown events that arrive before the island is live are captured, and replayed after rendering on the element at the same child-index path.
+Pointer-over, focus or touch start loading early. Click, input, change, submit or keydown events that arrive before the island is live are captured. The loader remembers what was pressed (its tag, `id`, `name`, label and the text of its row), and after rendering repeats the event on that element, or on none when it is gone or two could be meant. Typing stays in its field. For an event from an open shadow root it does the same inside the custom element.
 
 Every wait is bounded: idle callbacks also get a timer (`ISLAND_IDLE_TIMEOUT`), and a `visible` island whose content has no box (`display: none`) hydrates when idle, since it can never intersect.
 
-Hydration adopts the server markup inside the island ([RFC 0006](rfcs/0006-island-hydration.md)). While it runs, a template call returns a function that claims its nodes when they are inserted, in the owner the JSX was created in: JSX is a value that may be created before its place (a variable, an eager component argument), so claiming at creation would take nodes out of order. Each `insert` claims its region (between `<!--[-->` and `<!--]-->`, or the whole island at the root) in order: template roots whose structure matches, text nodes (split where the server merged adjacent texts, patched where text differs). A region left with extra or missing nodes, or a template that doesn't match, is a mismatch, even when an error boundary catches it: the island is disposed, `fyrqo:mismatch` is dispatched on it (`fyrqo dev` logs it) and it is rendered from scratch. Client-only pages (`data-u`) always render.
+Hydration adopts the server markup inside the island ([RFC 0006](rfcs/0006-island-hydration.md)). While it runs, a template call returns a function that takes its nodes when they are inserted, in the owner the JSX was created in: JSX is a value that may be created before its place (a variable, an eager component argument), so taking them at creation would mix up their order. Each `insert` hands out the nodes of its region (between `<!--[-->` and `<!--]-->`, or the whole island at the root) in order: a template takes the next one if its structure matches, a value the next text, which it corrects if it differs. Of adjacent texts, one node in the HTML, the first takes the node. After a `compare()` a template also compares static texts and attributes with those of the templates that have the same tags, and writes its own where the server rendered another one (loaded only by modules that call it). Form fields that a visitor changed or a browser filled in again keep their value and tell the state (`fields()`, loaded only by modules with a field).
+
+A template that doesn't match is drawn and takes the place of that node, and nodes that nothing took are removed. The rest of the island stays as it is. Either is a mismatch, also inside an error boundary: `fyrqo:mismatch` is dispatched on the island (`fyrqo dev` logs it). Only an island whose code throws while it hydrates is rendered from scratch. Client-only pages (`data-u`) always render.
 
 ## Server (`#server`)
 

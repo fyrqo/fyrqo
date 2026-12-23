@@ -102,6 +102,15 @@ function resolve(file: string, from: string): string | undefined {
   return [`${base}.d.ts`, join(base, 'index.d.ts')].find(existsSync)
 }
 
+/** Builds the declarations of this checkout's sources: nothing read from them describes an older build then. */
+export function buildDeclarations(): void {
+  const built = Bun.spawnSync(['bun', join(import.meta.dir, 'build-types.ts')], {
+    cwd: join(import.meta.dir, '..'),
+    stdio: ['ignore', 'ignore', 'inherit'],
+  })
+  if (built.exitCode !== 0) throw new Error('scripts/build-types.ts failed')
+}
+
 interface Parsed {
   text: string
   body: Node[]

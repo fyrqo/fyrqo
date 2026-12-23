@@ -137,7 +137,7 @@ export const serverSpec: Spec = {
       0,
     ),
     restartDelay: whole(
-      'Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process.',
+      'Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process. On both runtimes also the pause before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds.',
       d.WORKER_RESTART_DELAY,
       0,
     ),
@@ -218,7 +218,10 @@ export const serverSpec: Spec = {
                 ),
               },
             },
-            cacheEntries: num('Hashed assets kept compressed in memory.', d.COMPRESS_CACHE_ENTRIES),
+            cacheEntries: num(
+              'Compressed copies of files kept in memory (`0`: none).',
+              d.COMPRESS_CACHE_ENTRIES,
+            ),
           },
         },
       ],
@@ -229,14 +232,17 @@ export const serverSpec: Spec = {
       keys: {
         bodyBytes: num('Largest request body (413 above).', d.BODY_LIMIT),
         headersTimeout: num(
-          'Milliseconds to receive the headers on the Node listener. Bun and Deno use their native listener policies.',
+          'Milliseconds to receive the headers. On Bun `keepAliveTimeout` holds for them; Deno has limits of its own.',
           d.HEADERS_TIMEOUT,
         ),
         requestTimeout: num(
-          'Milliseconds to receive the whole request on the Node listener. Bun and Deno use their native listener policies.',
+          'Milliseconds to receive the whole request. On Bun, and over HTTP/2 on Node, the longest pause in its body: Bun takes seconds up to 255, and less than 16 KB a second is a pause to it. Deno has limits of its own.',
           d.REQUEST_TIMEOUT,
         ),
-        keepAliveTimeout: num('Seconds an idle connection stays open.', d.KEEP_ALIVE_TIMEOUT),
+        keepAliveTimeout: num(
+          'Seconds a connection stays open without a request. Bun takes 5 to 255 and looks every 4 seconds; Deno has limits of its own.',
+          d.KEEP_ALIVE_TIMEOUT,
+        ),
       },
     },
     fetch: {
@@ -389,6 +395,11 @@ export const serverSpec: Spec = {
               'Spans held while the collector is slow or away; past it the oldest go, counted as dropped.',
               d.OTLP_QUEUE,
               1,
+            ),
+            stopTimeout: whole(
+              'Milliseconds a stop waits at most for the last send, after `onStop` and within `shutdown.timeout`. `0` sends nothing then.',
+              d.OTLP_STOP_TIMEOUT,
+              0,
             ),
             sample: num(
               "Share of new traces recorded, 0 to 1. A trace continued from `traceparent` keeps its caller's choice.",

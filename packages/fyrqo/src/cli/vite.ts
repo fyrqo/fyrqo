@@ -1,7 +1,7 @@
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSync } from 'oxc-parser'
-import { compile, envReads, type ModuleFiles, mayReadEnv } from '#compiler'
+import { BROWSER_DEFINE, compile, envReads, type ModuleFiles, mayReadEnv } from '#compiler'
 import { SERVER_ONLY_DIR, SRC_DIR } from '#config/defaults'
 import { within } from '#config/fs'
 import type { ResolverOptions } from './module-resolver.ts'
@@ -79,6 +79,7 @@ export function fyrqo(options: FyrqoViteOptions = {}) {
             : { rolldownOptions: { transform: { jsx: { importSource: 'fyrqo' } } } }),
         },
         ssr: { noExternal: ['fyrqo'] },
+        environments: { client: { define: BROWSER_DEFINE } },
       }
     },
     configResolved(resolved: ViteConfig) {

@@ -45,7 +45,7 @@ test('raw text elements hold no hydration markers', () => {
   const code = emit(
     'export default function T(props: { v: string }) { return <div><textarea>{props.v}</textarea></div> }',
   )
-  expect(code).toContain('fyrqo::html::esc_into(&mut __h, &v_props')
+  expect(code).toContain('fyrqo::html::text_into(&mut __h, &v_props')
   expect(code).not.toContain('r.hole(')
 })
 
@@ -115,6 +115,8 @@ test('islands render their initial state; handlers are dropped', () => {
     "import { signal } from 'fyrqo'\nexport function C(props: { start?: number }) { const n = signal(props.start ?? 0); return <button onClick={() => n.value++}>{n.value}</button> }\nexport default function P() { return <C start={2} /> }",
   )
   expect(code).toContain('r.island("src/routes/+page.tsx", "C"')
+  // Its own code gets the props with the children marked for the browser.
+  expect(code).toContain('let p = r.island_props("src/routes/+page.tsx", &props)')
   expect(code).not.toContain('onClick')
 })
 
@@ -456,7 +458,7 @@ test('platform.env bindings map to the Rust bindings (RFC 0003 §7)', () => {
   expect(code).toContain('ctx.platform.env_var("API_URL")')
   expect(code).toContain('ctx.platform.env_var("TOKEN")')
   expect(code).toContain('ctx.binding_kv("KV")?.get(&')
-  expect(code).toContain('Some(t) => fyrqo::js::parse(&t)?')
+  expect(code).toContain('Some(t) => fyrqo::js::json_parse(&t)?')
   expect(code).toMatch(/binding_kv\("KV"\)\?\.put\(.*"expirationTtl"/)
   expect(code).toContain('ctx.binding_kv("KV")?.delete(&')
   expect(code).toMatch(
@@ -573,7 +575,7 @@ export default function P(props) { return <p>{props.data.n}</p> }`)
     'fyrqo::js::is_array(&',
     'fyrqo::js::object_entries(&',
     '.to_json()',
-    'fyrqo::js::parse(&',
+    'fyrqo::js::json_parse(&',
     'encode_uri_component(',
     'break',
   ])
@@ -629,7 +631,7 @@ export default function P() { return <main><Image src={hero} alt="Hero" sizes="5
   })
   expect(seen).toEqual(['./hero.jpg'])
   expect(code).toContain(
-    `pub fn img_hero() -> fyrqo::Result<fyrqo::Value> { Ok(fyrqo::image::source(${JSON.stringify(JSON.stringify(image))})) }`,
+    `pub fn img_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(IMG_hero.data(|| fyrqo::image::source(${JSON.stringify(JSON.stringify(image))}))) }`,
   )
   expect(code).toContain(
     'fyrqo::image::render(&r, &fyrqo::Value::object(vec![("src".to_string(), super::m_',
@@ -638,7 +640,7 @@ export default function P() { return <main><Image src={hero} alt="Hero" sizes="5
   expect(code).toContain('("sizes".to_string(), fyrqo::Value::str("50vw"))')
   // Without the build (portability checks), an image import is `undefined`.
   expect(emit(source)).toContain(
-    'pub fn img_hero() -> fyrqo::Result<fyrqo::Value> { Ok(fyrqo::Value::Undefined) }',
+    "pub fn img_hero() -> fyrqo::Result<&'static fyrqo::Value> { Ok(IMG_hero.data(|| fyrqo::Value::Undefined)) }",
   )
 })
 
@@ -671,6 +673,15 @@ export default function P(props: { todos: { id: string }[] }) {
   return <ul><For each={props.todos} key={(t) => t.id}>{({ id }) => <li>{id}</li>}</For></ul>
 }`,
     /passes accessors: name them/,
+  )
+})
+
+test('a `message()` that nothing extracted stops the build, with the way to extract it', () => {
+  const source = `import { message } from 'fyrqo/i18n'
+export const title = () => message('About us')
+export default function P() { return <h1>{title().key}</h1> }`
+  expect(() => emit(source)).toThrow(
+    '`message()` is found in .tsx files and in those `i18n.scripts` names. Add this file there.',
   )
 })
 
@@ -819,7 +830,7 @@ export default function P() { return <p /> }`)
   expect(code).toMatch(/parse_int_radix\(&fyrqo::Value::str\("101"\), &fyrqo::Value::Number\(2/)
   expect(code).toMatch(/parse_int_radix\(&fyrqo::Value::str\("ff"\), &fyrqo::Value::Number\(16/)
   expect(code).toMatch(
-    /fyrqo::js::split\(&v_s\.clone\(\), &fyrqo::Value::str\(","\), &fyrqo::Value::Number\(2/,
+    /fyrqo::js::split\(&v_s, &fyrqo::Value::str\(","\), &fyrqo::Value::Number\(2/,
   )
   for (const m of ['includes_from(', 'starts_with_at(', 'ends_with_at(']) expect(code).toContain(m)
   expect(code).toContain('index_of_from(')
@@ -878,9 +889,9 @@ test('what the Rust build cannot iterate stops the build', () => {
   fails(loader('return [...null]'), /`null` is not iterable/)
   fails(loader('for (const x of new Set([1])) console.log(x)'), /`new Set\(\)` is not portable/)
   fails(loader('for (const x of new Map()) console.log(x)'), /`new Map\(\)` is not portable/)
-  fails(loader('return Array.from("ab")'), /`Array` is not defined in portable code/)
+  fails(loader('return Array.from("ab")'), /`Array\.from\(\)` is not portable/)
   fails(loader('for await (const x of [1]) console.log(x)'), /`for await` is not portable/)
-  fails(loader('for (const k in { a: 1 }) console.log(k)'), /`ForInStatement` is not portable/)
+  fails(loader('for (const k in { a: 1 }) console.log(k)'), /`for … in` is not portable/)
   // URLSearchParams and FormData are iterable in JavaScript; here only `get(name)` reads them.
   const only = /`searchParams` of a URL is not portable: .* and `searchParams\.get\(name\)`/
   fails(loader('for (const [k, v] of ctx.url.searchParams) console.log(k, v)'), only)
@@ -891,6 +902,31 @@ test('what the Rust build cannot iterate stops the build', () => {
   fails(loader(`${form} for (const [k, v] of form) console.log(k, v)`), fields)
   fails(loader(`${form} return [...form]`), fields)
   fails(loader(`${form} const [first] = form; return first`), fields)
+  fails(loader(`${form} return [...form.entries()]`), fields)
+})
+
+test('a posted form has no fields as an object, so reading one that way stops the build', () => {
+  const loader = (body: string): string =>
+    `export async function loader(ctx) { ${body} }\nexport default function P() { return <p /> }`
+  const fields = /A form's fields are read by name in portable code: `form\.get\(name\)`/
+  for (const read of [
+    'form.email',
+    'form[ctx.params.name]',
+    '{ ...form }',
+    'Object.keys(form)',
+    'Object.entries(form)',
+    '(await ctx.request.formData()).email',
+  ])
+    fails(loader(`const form = await ctx.request.formData(); return ${read}`), fields)
+  fails(loader('const { email } = await ctx.request.formData(); return email'), fields)
+  fails(
+    `function email(form: FormData) { return form.email }\nexport default function P() { return <p /> }`,
+    fields,
+  )
+  // Its JSON has them where a FormData has a `toJSON`, as in Bun.
+  expect(
+    emit(loader(`const form = await ctx.request.formData(); return JSON.stringify(form)`)),
+  ).toContain('.to_json()')
 })
 
 test('a posted form keeps its files, and a file is read as text', () => {
@@ -906,7 +942,7 @@ export async function POST(ctx) {
   expect(code).not.toContain('form_value(')
   expect(code).toContain('fyrqo::js::file_text(&v_file.clone())?')
   expect(code).toMatch(/fyrqo::js::file_text\(&[^;]*"logo"[^;]*\)\?/)
-  expect(code).toMatch(/v_file\.clone\(\)\.get\("size"\)/)
+  expect(code).toMatch(/v_file\.read\("size"\)\?/)
   // The body and a stored file keep their own readers.
   const others = emitEndpoint(`import { json } from 'fyrqo/server'
 export async function POST(ctx) {
@@ -993,10 +1029,10 @@ test('an optional chain short-circuits as a whole, arguments included (audit 65)
   )
   // Each `?.` leaves the whole chain with `undefined`: `trim()` and `toLowerCase()` never see a null.
   const chain =
-    /'(__chain\d+): \{ \(\{ let (__oc\d+) = v_city\.clone\(\); if \2\.is_nullish\(\) \{ break '\1 fyrqo::Value::Undefined; \} \2 \}\)\.trim\(\)\.to_lower_case\(\) \}/
+    /'(__chain\d+): \{ \(\{ let (__oc\d+) = &v_city; if \2\.is_nullish\(\) \{ break '\1 fyrqo::Value::Undefined; \} \2 \}\)\.on\(fyrqo::js::kind::TEXT, "city\?\.trim"\)\?\.trim\(\)\.to_lower_case\(\) \}/
   expect(code).toMatch(chain)
   expect(code).toMatch(
-    /fyrqo::js::split\(&\(\{ let (__oc\d+) = v_city\.clone\(\); if \1\.is_nullish\(\) \{ break '__chain\d+ fyrqo::Value::Undefined; \} \1 \}\), &fyrqo::Value::str\(","\)/,
+    /fyrqo::js::split\(\(\{ let (__oc\d+) = &v_city; if \1\.is_nullish\(\) \{ break '__chain\d+ fyrqo::Value::Undefined; \} \1 \}\)\.on\(fyrqo::js::kind::TEXT, "city\?\.split"\)\?, &fyrqo::Value::str\(","\)/,
   )
   expect(code).toMatch(
     /is_nullish\(\) \{ break '__chain\d+ fyrqo::Value::Undefined; \} __oc\d+ \}\)\.length\(\)/,
@@ -1006,7 +1042,7 @@ test('an optional chain short-circuits as a whole, arguments included (audit 65)
     "const a = ctx.url.searchParams.get('a'); return json({ x: a?.padStart(a.length + 2, '*').toUpperCase() })",
   )
   expect(args).toMatch(
-    /break '__chain\d+ fyrqo::Value::Undefined; \} __oc\d+ \}\)\.try_pad_start\(&fyrqo::js::add\(/,
+    /break '__chain\d+ fyrqo::Value::Undefined; \} __oc\d+ \}\);\s+let (__a\d+) = fyrqo::js::add\(.*\.try_pad_start\(&\1, /,
   )
   // Nested chains: each has its own label; a member, a computed member, and a method on a property.
   const nested = endpoint(
@@ -1028,9 +1064,9 @@ test('a ctx field is read before its own properties, not in their place', () => 
   const code = endpoint(
     'return json({ name: ctx.locals.user.name, n: ctx.params.id.length, m: ctx.request.method.length })',
   )
-  expect(code).toContain('ctx.local("user").get("name")')
-  expect(code).toContain('fyrqo::Value::from(ctx.param("id").map(str::to_string)).length()')
-  expect(code).toContain('fyrqo::Value::str(ctx.method.as_str()).length()')
+  expect(code).toContain('ctx.local("user").read("name")?')
+  expect(code).toContain('fyrqo::Value::from(ctx.param("id").map(str::to_string)).read("length")?')
+  expect(code).toContain('fyrqo::Value::str(ctx.method.as_str()).read("length")?')
 })
 
 test("split('') stops the build, and a separator the build can't see is checked when it runs (audit 66)", () => {
@@ -1043,11 +1079,9 @@ test("split('') stops the build, and a separator the build can't see is checked 
   const code = endpoint(
     "const sep = ctx.url.searchParams.get('sep'); const s = 'a📦,b'; return json({ a: s.split(sep), b: s.split(',', 1), c: s.split('📦') })",
   )
+  expect(code).toContain('fyrqo::js::split(&v_s, &v_sep.clone(), &fyrqo::Value::Undefined)?')
   expect(code).toContain(
-    'fyrqo::js::split(&v_s.clone(), &v_sep.clone(), &fyrqo::Value::Undefined)?',
-  )
-  expect(code).toContain(
-    'fyrqo::js::split(&v_s.clone(), &fyrqo::Value::str(","), &fyrqo::Value::Number(1.0))?',
+    'fyrqo::js::split(&v_s, &fyrqo::Value::str(","), &fyrqo::Value::Number(1.0))?',
   )
 })
 

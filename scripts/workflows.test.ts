@@ -171,7 +171,10 @@ describe('the scripts of the steps', () => {
     expect(where(bun).length).toBeGreaterThan(15)
     const other = (step: Step): boolean =>
       step.with['bun-version-file'] !== 'package.json' || 'bun-version' in step.with
-    expect(where((step) => bun(step) && other(step))).toEqual([])
+    // And one job with the oldest supported version (scripts/ops-docs.test.ts says which).
+    expect(where((step) => bun(step) && other(step))).toEqual([
+      'ci.yml oldest-bun: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6',
+    ])
   })
 })
 

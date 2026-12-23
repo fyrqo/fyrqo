@@ -36,7 +36,7 @@ export {
   revalidateOf,
   revalidateRule,
 } from './render-options.ts'
-export type { BuiltinRules, Rules } from './rules.ts'
+export type { BuiltinRules, ConfigRules, Rules } from './rules.ts'
 export { type ContextStores, contextStores } from './stores.ts'
 export type {
   ActionData,

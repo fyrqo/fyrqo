@@ -17,16 +17,22 @@ Everything on the server takes a `RequestContext`. Give it the route id, `Reques
 | `search` | The query string parsed with the route's `search` schema (`{}` without one). See [Search params](/docs/routing#search-params) |
 | `platform` | Host bindings from the adapter (Cloudflare `env`, Vercel context, …). Typed by `fyrqo sync` on Cloudflare: `platform.env.DB` |
 | `locals` | Per-request storage shared by loaders, actions and endpoints |
-| `setHeader(name, value)` | Adds a response header |
+| `setHeader(name, value)` | Sets a response header. `set-cookie` is added to the cookies set before it |
+
+A header holds Latin-1 text (`é`, not `日`) without a line break. For any other value `setHeader()` throws a `TypeError`, and so do `json()` and `new Response()` with it in `headers`. Without a `catch` the request ends with a 500, on both runtimes, and never with an answer that lacks the header. Escape text that a visitor chose: `encodeURIComponent(title)`.
 
 ## Loaders
 
 ```tsx title="src/routes/products/[id]/+page.tsx"
 import type { PageProps, RequestContext } from 'fyrqo'
+import { notFound } from 'fyrqo/server'
 
-export const loader = async ({ params, setHeader }: RequestContext<'/products/[id]'>) => {
-  setHeader('cache-control', 'public, max-age=60')
-  return db.product(params.id)
+export async function loader(ctx: RequestContext<'/products/[id]'>) {
+  const sql = 'SELECT name FROM products WHERE id = ?'
+  const [product] = await ctx.db.query<{ name: string }>(sql, [ctx.params.id])
+  if (!product) throw notFound()
+  ctx.setHeader('cache-control', 'public, max-age=60')
+  return product
 }
 
 export default function Product({ data }: PageProps<'/products/[id]'>) {
@@ -44,17 +50,18 @@ Such an answer counts the same when a loader or an action **returns** it: the vi
 
 ### Server code stays on the server
 
-Loaders, actions, `head` and the other page options run only on the server. When a page file also defines an [island](/docs/islands), the client build removes those exports **and everything only they use**: helper functions, and imports such as your database client or API keys. They never reach the browser.
+Loaders, actions, `head` and the other options of a page or a layout run only on the server. When the file also defines an [island](/docs/islands), the browser gets the island and what it needs. The options stay out, **with everything only they use**: helper functions, and imports such as your database client or API keys. So do the page's markup and its other exports ([the exact rules](/docs/server-and-browser-code#a-page-or-layout-file-with-an-island)).
 
 The build enforces the rest of the line: a module named `*.server.ts`, in `src/server/` or marked with `import 'fyrqo/server-only'` fails the build if an island reaches it, and so does browser code that reads a server environment variable. [Server and browser code](/docs/server-and-browser-code) lists exactly what the browser receives.
 
 Loader data itself stays on the server too, except what you render or pass to an island as props. A page or layout that is an island itself gets all of it as props, so all of it is in the HTML. Its own source makes it one: an event, a `ref`, a call such as `signal()`, `'use island'` or `ssr = false`. A function it imports does not. A route file can also export a component of another file as its page or layout: if that component is an island, for whatever reason, it gets all loader data too ([Imported hooks](/docs/islands#imported-hooks)). To fetch it from the browser as JSON, add an endpoint next to the page and choose exactly what it returns:
 
 ```ts title="src/routes/products/[id]/+server.ts"
-import { json } from 'fyrqo/server'
+import { json, type RequestContext } from 'fyrqo/server'
 import { publicProduct } from '../../../lib/products.ts'
 
-export const GET = async ({ params }) => json(await publicProduct(params.id))
+export const GET = async ({ params }: RequestContext<'/products/[id]'>) =>
+  json(await publicProduct(params.id))
 ```
 
 Browsers asking for HTML get the page; `fetch('/products/42')` gets the JSON. Both answers carry `Vary: Accept`, so a CDN or browser cache keeps them apart.
@@ -63,14 +70,15 @@ Browsers asking for HTML get the page; `fetch('/products/42')` gets the JSON. Bo
 
 Forms work without JavaScript. A `POST` to a page runs its `action`, then renders the page with the result as `form`:
 
-```tsx
+```tsx title="src/routes/subscribe/+page.tsx"
+import type { PageProps, RequestContext } from 'fyrqo'
 import { redirect } from 'fyrqo/server'
 
-export const action = async ({ request }: RequestContext<'/subscribe'>) => {
-  const data = await request.formData()
+export async function action(ctx: RequestContext<'/subscribe'>) {
+  const data = await ctx.request.formData()
   const email = String(data.get('email') ?? '')
   if (!email.includes('@')) return { error: 'Enter a valid email', email }
-  await subscribe(email)
+  await ctx.db.run('INSERT INTO subscribers (email) VALUES (?)', [email])
   return redirect('/thanks') // 303
 }
 
@@ -107,8 +115,9 @@ const signup = contract({
 
 export const action = implement(signup, async (ctx, { body }) => {
   // body: { email: string; age: number }, already valid. `age` arrived as text and is a number here.
-  if (await taken(body.email)) return { taken: true }
-  await createAccount(body)
+  const sql = 'INSERT INTO accounts (email, age) VALUES (?, ?) ON CONFLICT (email) DO NOTHING'
+  const { changes } = await ctx.db.run(sql, [body.email, body.age])
+  if (changes === 0) return { taken: true }
   throw redirect('/welcome')
 })
 
@@ -127,7 +136,7 @@ export default function Signup({ form }: PageProps<'/signup'>) {
 ```
 
 The post is read and checked before the action runs, with the same rules and messages on the [TS and Rust runtimes](/docs/runtimes):
-- **Form fields are text.** Each one is converted to the type the schema asks for (`"36"` to `36` for an integer), then validated.
+- **Form fields are text.** Each one is converted to the type the schema asks for (`"36"` to `36` for an integer), then validated. An empty field becomes `null` where the schema allows it: see [Empty fields](/docs/openapi#empty-fields).
 - **Valid input** runs the action with typed `params`, `query` and `body`. What it returns becomes `form`, as for any action, and a thrown or returned `Response` (a redirect) is sent as is.
 - **Invalid input** doesn't run the action. The page renders again with a `400`, and `form` holds:
 
@@ -141,7 +150,7 @@ The post is read and checked before the action runs, with the same rules and mes
 
 It works without JavaScript: the browser posts the form and gets the page back with the errors. With [client navigation](/docs/navigation#forms), the same answer is swapped in place.
 
-**Any schema source.** The body can be `s.*`, a JSON Schema object (TypeBox, a generated file), or any [Standard Schema](https://standardschema.dev) library, such as Zod or Valibot. A library's JSON Schema (from Standard JSON Schema, or the `api.toJsonSchema` converter) converts the fields before the library validates them. A library rule with no JSON Schema form still works on the TS runtime, which gets the fields as text. The Rust runtime can't run it, so a build for it fails and names the action (`ACTION /signup body`), as it does for an [endpoint](/docs/openapi#schemas-from-any-library). A TS-only app sets `portable: false`.
+**Any schema source.** The body can be `s.*`, a JSON Schema object (TypeBox, a generated file), or any [Standard Schema](https://standardschema.dev) library, such as Zod or Valibot. A library's JSON Schema (from Standard JSON Schema, or the `api.toJsonSchema` converter) converts the fields before the library validates them, so the field errors are the library's own messages. On the Rust runtime that JSON Schema is the validator, with Fyrqo's messages. A library rule with no JSON Schema form still works on the TS runtime, which gets the fields as text. The Rust runtime can't run it, so a build for it fails and names the action (`ACTION /signup body`), as it does for an [endpoint](/docs/openapi#schemas-from-any-library) and for a [rule it does not check](/docs/openapi#portable-validation). A TS-only app sets `portable: false`.
 
 The contract's path is the page's route, and its method is `POST`: the build fails on any other. A contract holds only schemas, so a page can share it with the island or test that posts the same form. Without a contract, `export const action = route({ body }, handler)` validates the same way. Its handler returns a `Response`, usually a redirect.
 
@@ -165,7 +174,8 @@ The typed API client reads these handlers' `json()` types by route id: `createCl
 
 ## Helpers
 
-`redirect()` accepts external destinations. For a return URL from a form or query string,
+`redirect()` escapes what is outside ASCII in the address, so `redirect('/café')` works. It
+accepts external destinations. For a return URL from a form or query string,
 select a known local path from an allowlist. Passing an unchecked `next` value can send the
 visitor to another origin, including when the value starts with `//`.
 

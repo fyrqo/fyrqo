@@ -149,6 +149,8 @@ const rustAppCases: Case[] = [
 const basicCases: Case[] = [
   { path: '/', headers: html },
   { path: '/counter', headers: html },
+  // The children of an island between their marks: one, several, text, an island, nothing, and where only text can be.
+  { path: '/panels', headers: html },
   { path: '/news', headers: html },
   { path: '/stream?slow=40', headers: html },
   { path: '/stream/async', headers: html },

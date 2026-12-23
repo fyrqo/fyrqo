@@ -4,7 +4,7 @@ use crate::js::{Object, Value};
 use crate::router::Params;
 use crate::{Body, Error, Platform, Result, Url};
 use bytes::Bytes;
-use http::{HeaderMap, HeaderName, Method};
+use http::{HeaderMap, Method};
 use std::sync::{Arc, Mutex};
 
 /// One request. Shared (`Arc<Ctx>`) between the layout loaders and the page loader, which run
@@ -14,14 +14,15 @@ pub struct Ctx {
     pub url: Url,
     pub headers: HeaderMap,
     pub params: Params,
-    /// `ctx.route.id`: the matched route's id (`/blog/[slug]`), a channel connection's path, `None` before routing
-    /// and where no route matched.
+    /// `ctx.route.id`: the matched route's id (`/blog/[slug]`), a channel connection's path, `None` where no route
+    /// matched.
     pub(crate) route_id: Option<Arc<str>>,
     pub platform: Arc<dyn Platform>,
     pub(crate) body: Mutex<Option<Body>>,
-    /// The route rules of this request (RFC 0019 §7), once routed: its body limit, and what `App::fetch` puts on the
-    /// answer (headers, CORS, the CDN's tags). Shared by the copies made past routing.
-    pub(crate) rules: Arc<std::sync::OnceLock<Arc<crate::spec::RouteRules>>>,
+    /// The route found ahead for `handle` (its `ctx.route.id`), until routing takes it.
+    pub(crate) ahead: Mutex<Option<crate::app::Found>>,
+    /// What answers this request, once routed: its rules (RFC 0019 §7). Shared by the copies made past routing.
+    pub(crate) answered_by: Arc<std::sync::OnceLock<crate::app::AnsweredBy>>,
     /// `app.cdn`: where `revalidate_tag` purges the CDN's copies too.
     pub(crate) cdn: Option<Arc<crate::spec::CdnOptions>>,
     /// Values hooks put here for loaders (`ctx.locals.user`).
@@ -33,7 +34,9 @@ pub struct Ctx {
     pub(crate) access: crate::app::Access,
     /// Typed values for Rust code (`ctx.extensions.lock().insert(user)`).
     pub extensions: Mutex<http::Extensions>,
-    pub(crate) out_headers: Mutex<HeaderMap>,
+    /// What the app sets for the answer, whatever that will be (`ctx.setHeader`, `ctx.cookies`). Shared by the copies
+    /// made past routing: when `handle` fails after `resolve`, its error page has what the route set too.
+    pub(crate) out_headers: Arc<Mutex<HeaderMap>>,
     /// The page cache, for `revalidatePath()` in endpoints and actions.
     pub store: Option<Arc<dyn crate::cache::CacheStore>>,
     /// The app's renders on their way into `store`: `revalidate_path` takes the page's out.
@@ -100,14 +103,15 @@ impl Ctx {
             route_id: None,
             platform,
             body: Mutex::new(Some(body)),
-            rules: Arc::default(),
+            ahead: Mutex::default(),
+            answered_by: Arc::default(),
             cdn: None,
             locals: Mutex::new(Object::new()),
             derived: Mutex::new(Object::new()),
             plugins_entered: Mutex::new(Vec::new()),
             access: crate::app::Access::default(),
             extensions: Mutex::new(parts.extensions),
-            out_headers: Mutex::new(HeaderMap::new()),
+            out_headers: Arc::default(),
             store: None,
             regenerating: None,
             cache_index: None,
@@ -141,50 +145,6 @@ impl Ctx {
         let out = f.await;
         timing.add(phase, self.platform.now_ms() - since);
         out
-    }
-
-    /// The same request past routing: the route's params and `ctx.route.id`.
-    pub(crate) fn routed(&self, params: Params, route_id: Option<Arc<str>>) -> Arc<Ctx> {
-        Arc::new(Ctx {
-            method: self.method.clone(),
-            url: self.url.clone(),
-            headers: self.headers.clone(),
-            params,
-            route_id,
-            platform: self.platform.clone(),
-            body: Mutex::new(self.body.lock().ok().and_then(|mut b| b.take())),
-            rules: self.rules.clone(),
-            cdn: self.cdn.clone(),
-            locals: Mutex::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()),
-            derived: Mutex::new(self.derived.lock().map(|l| l.clone()).unwrap_or_default()),
-            plugins_entered: Mutex::new(Vec::new()),
-            access: crate::app::Access::default(),
-            extensions: Mutex::new(self.extensions.lock().map(|e| e.clone()).unwrap_or_default()),
-            out_headers: Mutex::new(self.out_headers.lock().map(|h| h.clone()).unwrap_or_default()),
-            store: self.store.clone(),
-            regenerating: self.regenerating.clone(),
-            cache_index: self.cache_index.clone(),
-            kv: self.kv.clone(),
-            db: self.db.clone(),
-            files: self.files.clone(),
-            named: self.named.clone(),
-            jobs: self.jobs.clone(),
-            job: self.job.clone(),
-            input: self.input.clone(),
-            search: self.search.clone(),
-            locale: self.locale.clone(),
-            resolution: self.resolution.clone(),
-            session: self.session.clone(),
-            stores: self.stores.clone(),
-            session_error: self.session_error.clone(),
-            nonce: self.nonce.clone(),
-            request_id: self.request_id.clone(),
-            audit_sink: self.audit_sink.clone(),
-            on_error: self.on_error.clone(),
-            defer_max: self.defer_max,
-            observed: self.observed.clone(),
-            codecs: self.codecs.clone(),
-        })
     }
 
     /// The validated input of a `route()` endpoint (`{ params, query, body }`).
@@ -241,7 +201,7 @@ impl Ctx {
         let bytes = self.headers.get(name)?.as_bytes();
         Some(match std::str::from_utf8(bytes) {
             Ok(text) => Value::str(text),
-            Err(_) => Value::str(bytes.iter().copied().map(char::from).collect::<String>()),
+            Err(_) => Value::str(crate::response::latin1(bytes)),
         })
     }
     /// A query string value.
@@ -270,9 +230,19 @@ impl Ctx {
             .iter()
             .find_map(|v| crate::http_rules::read_cookie(Some(&String::from_utf8_lossy(v.as_bytes())), name))
     }
-    /// Sets a response header (cookies are appended).
+    /// Sets a response header (cookies are appended). One that cannot be sent is left out, and the log says why:
+    /// [`Ctx::try_set_header`] gives the error.
     pub fn set_header(&self, name: &str, value: &str) {
-        let (Ok(k), Some(v)) = (HeaderName::try_from(name), crate::response::header_value(name, value)) else { return };
+        if let Err(e) = self.try_set_header(name, value) {
+            eprintln!("[fyrqo] ctx.set_header: {e}");
+        }
+    }
+    /// `ctx.setHeader(name, value)`.
+    ///
+    /// # Errors
+    /// A `TypeError` for a name or a value that no header can have: a line break, or a character past U+00FF.
+    pub fn try_set_header(&self, name: &str, value: &str) -> Result<()> {
+        let (k, v) = crate::response::header(name, value)?;
         if let Ok(mut h) = self.out_headers.lock() {
             if k == http::header::SET_COOKIE {
                 h.append(k, v);
@@ -280,6 +250,7 @@ impl Ctx {
                 h.insert(k, v);
             }
         }
+        Ok(())
     }
     /// `ctx.cookies.set(name, value, options)`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless `options`
     /// (`maxAge`, `expires` as ms, `path`, `domain`, `secure`, `httpOnly`, `sameSite`, `partitioned`, `priority`) says otherwise.
@@ -313,7 +284,9 @@ impl Ctx {
             return Err(Error::Other(
                 self.session_error
                     .as_deref()
-                    .unwrap_or("[fyrqo] ctx.session needs `app.session` in fyrqo.config.ts")
+                    .unwrap_or(
+                        "[fyrqo] ctx.session needs the sessions plugin in fyrqo.config.ts: `plugins: [sessions()]`",
+                    )
                     .to_string(),
             ));
         };
@@ -333,7 +306,7 @@ impl Ctx {
     }
     /// `ctx.session.set(key, value)`.
     pub fn session_set(&self, key: &str, value: &Value) -> Result<Value> {
-        let json = value.to_json_value();
+        let json = value.json_tree()?;
         self.with_session(|s| s.set(key, json)).map(|()| Value::Undefined)
     }
     /// `ctx.session.delete(key)`.
@@ -376,7 +349,7 @@ impl Ctx {
     }
 
     /// `ctx.audit(event, details)`: who (`ctx.locals.user`'s `id`, or the value itself), what, when, the request
-    /// id and the address, to `audit` in hooks, else one JSON line on stdout.
+    /// id and the address, to `audit` in hooks, else one JSON line on stdout. One the hook fails on is a line on stderr.
     pub fn audit(&self, event: &str, details: Value) {
         let user = match self.local("user") {
             Value::Object(o) => o.get("id").cloned().unwrap_or(Value::Null),
@@ -396,17 +369,15 @@ impl Ctx {
             fields.push(("traceId", Value::str(t)));
         }
         let entry = Value::object(fields);
+        let line = |entry: Value| Value::object([("audit", entry)]).to_json().unwrap_or_default();
         match &self.audit_sink {
             Some(sink) => {
-                let task = sink(entry);
-                let task = Box::pin(async move {
-                    if let Err(e) = task.await {
-                        eprintln!("[fyrqo] audit failed: {e}");
-                    }
-                });
-                crate::platform::background(&self.platform, task);
+                let kept = entry.clone();
+                // The hook lost it: the log still has the event.
+                let lost = move || eprintln!("{}", line(kept));
+                crate::background::run(&self.platform, "audit", || sink(entry), lost);
             }
-            None => println!("{}", Value::object([("audit", entry)]).to_json().unwrap_or_default()),
+            None => println!("{}", line(entry)),
         }
     }
 
@@ -609,11 +580,9 @@ impl Ctx {
     }
     pub(crate) async fn bytes_while(&self, inspect: impl FnMut(&[u8]) -> bool) -> Result<Bytes> {
         let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();
-        let limit = self.rules.get().and_then(|r| r.body_limit).and_then(|n| usize::try_from(n).ok());
-        body.bytes_while(limit, inspect).await.map_err(|e| match limit {
-            Some(_) if e.to_string() == crate::body::TOO_LARGE => crate::error(413, "Payload Too Large"),
-            _ => Error::Other(e.to_string()),
-        })
+        let limit = self.body_limit();
+        let read = body.bytes_while(limit, inspect).await;
+        read.map_err(|e| crate::body::unread(&e, limit.is_some(), &*self.platform))
     }
     /// The body as text, decoded as `request.text()` decodes it (a leading byte-order mark is dropped).
     pub async fn text(&self) -> Result<String> {

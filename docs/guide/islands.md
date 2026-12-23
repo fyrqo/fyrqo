@@ -16,6 +16,8 @@ An island is a component that needs JavaScript in the browser. Fyrqo finds them 
 
 Use a top-level function or arrow for each interactive component. TypeScript `as` and `satisfies` wrappers are supported. The compiler gives anonymous JSX defaults a stable name. A client-only route with `ssr = false` still requires a named default function. For a helper that hides its state or handlers from static analysis, add `'use island'` to the component that calls it.
 
+The server renders an island as well, for its first HTML. What belongs to the browser only, such as a timer or a [`connect()`](/docs/realtime), goes in `onMount`, which returns its clean-up.
+
 Purely static components render to HTML on the server and ship no component JavaScript.
 
 ```tsx
@@ -23,9 +25,9 @@ export function Price(props: { amount: number }) {
   return <span>{props.amount} €</span> // static: 0 bytes
 }
 
-export function AddToCart(props: { id: string }) {
+export function AddToCart(props: { id: string; name: string; price: number }) {
   const cart = useStore(cartStore)
-  return <button onClick={() => cart.add(props.id)}>Add</button> // island
+  return <button onClick={() => cart.add(props)}>Add</button> // island
 }
 ```
 
@@ -57,7 +59,12 @@ If the state must follow the reader's actions, move that part into a component o
 A route file can also export a component of another file as its page or layout:
 
 ```tsx title="src/routes/account/+page.tsx"
-export const loader = async ({ locals }) => ({ name: locals.user.name })
+import { type RequestContext, redirect } from 'fyrqo/server'
+
+export function loader({ locals }: RequestContext) {
+  if (!locals.user) throw redirect('/login')
+  return { name: locals.user.name }
+}
 export { AccountPage as default } from '../../features/account.tsx'
 ```
 
@@ -109,6 +116,14 @@ focus traversal and links keep their native behavior. The loader queues key pres
 button clicks and form submissions for the mounted handlers. A replayed key cannot cancel an earlier
 browser action. Use `client:load` for shortcuts that must intercept the first key immediately.
 
+**An early click goes only to what was pressed.** Mounting can change an island: a saved cart or a newer
+list puts other texts into its buttons, or other buttons in their place. The click is repeated on the
+element with the same `id`, `name` and label, in the same row of a list. When that element is gone, or
+when two could be meant, nothing is pressed. A number in a label may change, as in `Cart (2)`.
+
+**Custom elements** with fields of their own, such as those of a design system, show at once what is
+typed in them. A press inside one waits for the island, like a press on the island's own buttons.
+
 ### Tune loading for a whole application
 
 Keep immediately required state in a small `client:load` component near the shared layout. A
@@ -158,7 +173,7 @@ with a hero image. Compare the request chain, LCP and first interaction on the r
 
 Share one instance of this model across the launchers in an island. The current request owns the right to show the dialog. Cancelling invalidates it without interrupting the browser's module fetch.
 
-```tsx
+```tsx title="src/components/Tools.tsx"
 import { onCleanup, signal } from 'fyrqo'
 
 export function Tools() {
@@ -241,11 +256,36 @@ Reconnecting starts at `waiting`.
 
 An island **hydrates**: its code adopts the HTML the server sent instead of rendering it again. Event handlers, effects and refs attach to the nodes already on the page, so nothing is removed or rebuilt. CSS entrance animations and `@starting-style` transitions play once, images and custom elements inside stay as they are, and focus, scroll position and text selection survive.
 
-To make that possible, the server wraps each dynamic child inside an island in a pair of comments, `<!--[-->…<!--]-->`. Static pages and the static parts of a page carry none.
+To make that possible, the server wraps each dynamic child inside an island in a pair of comments, `<!--[-->…<!--]-->`, and the [children](#static-children) of the island in `<!--{-->…<!--}-->`. Static pages and the static parts of a page carry none.
 
-When the HTML in the browser doesn't match what the island renders (something edited it before the island loaded, or the server and browser computed different structure), that island alone is rendered from scratch, as if it had no server HTML, and `fyrqo dev` logs a warning naming it. Text that differs (a clock, a random id) is simply updated in place. A [client-only page](/docs/rendering) (`export const ssr = false`) is always rendered in the browser: its server HTML is only the loading state.
+The page can differ from what the island renders. Then this happens:
 
-JSX inside an island is placed when it is inserted. While an island hydrates, a JSX value is not a DOM node yet: don't call DOM methods on it directly (`(<div />).append(…)`); use a `ref` instead.
+| What differs when the island starts | What you see |
+| --- | --- |
+| A value or a branch of a condition: a clock, a saved setting | The island's own. If the other branch has the same tags, the elements stay and get its texts and attributes |
+| Something a script, an extension or the visitor changed in the fixed parts: a class, an attribute, `<details open>`, text in a `contenteditable` element | It stays, if the server sent the branch that the island wants |
+| A form field: the visitor changed it, or the browser filled it in again | It stays, and [the island is told](#form-fields) |
+| The elements: one is missing, one was added, or the tag is another | The island draws that part again. The rest stays, with its focus and what was typed. `fyrqo dev` logs a warning naming the island |
+
+A [client-only page](/docs/rendering) (`export const ssr = false`) is always rendered in the browser: its server HTML is only the loading state.
+
+When a visitor lets the browser translate the page, islands go on working: each value shows once, and the browser translates new values too.
+
+JSX inside an island is placed when it is inserted. While an island hydrates, a JSX value is not a DOM node yet: don't call DOM methods on it directly (`(<div />).append(…)`); use a `ref` instead. If the code of an island throws because of that, the island is rendered from scratch, as if it had no server HTML.
+
+### Form fields
+
+A visitor can type before the code of the island has arrived. And a browser fills in a form again after Back or a reload. A field that no longer has the value the server sent keeps what is in it. Once the island is live, that field sends one `input` and one `change` event, as if the visitor changed it at that moment, so your handlers put the text into the state. A field that nobody changed shows the state, for example a saved draft.
+
+If a change does more than set state, such as a `<select>` that opens another page, tell the browser not to fill it in. Otherwise Back opens that page again:
+
+```tsx
+<form autocomplete="off">
+  <select onChange={(e) => location.assign(e.currentTarget.value)}>…</select>
+</form>
+```
+
+All browsers read `autocomplete="off"` on the form. On the `<select>` itself Safari ignores it.
 
 ## Props
 
@@ -254,8 +294,8 @@ Island props are serialized to JSON in the HTML, so they must be JSON values, an
 ## Static children
 
 Place server-rendered content in an island with `{props.children}`. The server writes it once.
-Hydration keeps the existing nodes, including form values and focus. Only a short revision of
-the rendered HTML travels with the other props so navigation can detect changed content.
+Hydration keeps the existing nodes, including form values and focus. Only a short tag of the
+children travels with the island, so client navigation can tell whether they changed.
 
 ```tsx
 'use island'
@@ -266,9 +306,40 @@ export function Disclosure(props: ParentProps<{ label: string }>) {
 }
 ```
 
-Render the slot once and unconditionally in its own JSX expression. Use `hidden` or a native
-control to reveal it. This is static markup. A render callback, a nested interactive island or
-a client-only page needs its own data and browser component instead.
+Render the slot once, in its own JSX expression, anywhere in the island: alone, in a fragment
+or between other elements. A `<Show>` can take it away and bring it back. The server has to
+render it though: a panel that is closed in the server HTML has no children to show later. Use
+`hidden` or a native control there.
+
+`props.children ? … : …` tells whether there are children: `{show && <p />}` counts as none while
+`show` is false.
+
+For the island this is static markup. A component among the children that needs the browser
+becomes an island of its own. A render callback or a client-only page needs its own data and
+browser component instead.
+
+**From page to page.** [Client navigation](/docs/navigation#client-mode) keeps an island whose props
+are the same, with its state, and puts the children of the new page in it. They change as the rest
+of the page does: what was typed in a field among them, the focus and the scroll positions stay
+where the server sends the same. So an app shell can be an island that a layout renders around
+the page, `<Shell client:load>{props.children}</Shell>`: its menu stays open from page to page. A
+panel that the visitor closed stays closed, and opens with the children of the page that is open.
+Children that the server sends as before are not touched. What to know:
+
+- **An island with the same props stays the same island on the page of another record.** A count,
+  the chosen tab or the selected rows of the record before are still there. Pass the record as a
+  prop to start it again for each one, such as `<Gallery product={product.id}>`.
+- The island is not told. Code that looked for elements among its children when it started has to
+  look again when it needs them.
+- A `+layout.tsx` that is an island itself starts again on every page, since the address is one of
+  its props. Move its state into a component around the page, like `<Shell>`.
+- An island that shows its children twice, or a text among them in an attribute too, such as
+  `title={props.children}`, starts again when they change.
+
+An island that draws the part around its children again takes their nodes along. If it
+can't find them, the server HTML stays as it is, and the island reports
+[`fyrqo:island-error`](/docs/error-handling). This happens when something removed the comments
+around them before the island started. Firefox does so when it translates a page.
 
 ## Behaviour islands
 

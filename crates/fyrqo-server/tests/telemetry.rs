@@ -3,15 +3,25 @@
 
 use fyrqo::{App, Body, PageModule, Request, Route, Value};
 use fyrqo_server::{ServeOptions, Server};
+use http_body_util::BodyExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const PARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
 
 type Sent = Arc<Mutex<Vec<(String, String)>>>;
 
+const TAKEN: &str = "200 OK\r\n";
+
 /// A collector that keeps the request line, headers and body of what it was sent.
 async fn collector() -> (String, Sent) {
+    collector_that(|_| Some(TAKEN)).await
+}
+
+/// A collector that answers its nth request (from 1) with this status line and headers; with `None` it never answers.
+async fn collector_that(answer: fn(usize) -> Option<&'static str>) -> (String, Sent) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let sent: Sent = Arc::default();
@@ -39,8 +49,14 @@ async fn collector() -> (String, Sent) {
                             .and_then(|v| v.parse::<usize>().ok())
                             .unwrap_or(0);
                         if body.len() >= len {
-                            keep.lock().unwrap().push((head.to_string(), body.to_string()));
-                            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}").await;
+                            let nth = {
+                                let mut kept = keep.lock().unwrap();
+                                kept.push((head.to_string(), body.to_string()));
+                                kept.len()
+                            };
+                            let Some(status) = answer(nth) else { return std::future::pending().await };
+                            let answer = format!("HTTP/1.1 {status}content-length: 2\r\n\r\n{{}}");
+                            let _ = stream.write_all(answer.as_bytes()).await;
                             return;
                         }
                     }
@@ -235,4 +251,135 @@ async fn a_stalled_collector_never_holds_the_request() {
         .await
         .expect("next request waited for collector");
     assert_eq!(s.inflight(), 0);
+}
+
+/// A server that sends to `endpoint` with these `telemetry` settings, and counts what it drops at `/_fyrqo/metrics`.
+fn sending_to(endpoint: &str, mut telemetry: serde_json::Value) -> Server {
+    telemetry["endpoint"] = endpoint.into();
+    let options = serde_json::json!({ "telemetry": telemetry, "metrics": true });
+    Server::new(Arc::new(app()), ServeOptions::from_json(&options.to_string()).unwrap())
+}
+
+async fn pages(s: &Server, n: usize) {
+    for _ in 0..n {
+        s.fetch(get("/cart", &[("traceparent", PARENT)]), None).await;
+    }
+}
+
+/// Waits for the collector's `n`th request: it is sent in the background.
+async fn asked(sent: &Sent, n: usize) {
+    let since = Instant::now();
+    while sent.lock().unwrap().len() < n {
+        assert!(since.elapsed() < Duration::from_secs(10), "asked {} times, not {n}", sent.lock().unwrap().len());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+async fn dropped(s: &Server) -> u64 {
+    let answer = s.fetch(get("/_fyrqo/metrics", &[]), None).await;
+    let text = String::from_utf8(answer.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    let line = text.lines().find_map(|l| l.strip_prefix("fyrqo_telemetry_spans_dropped_total "));
+    line.unwrap_or_else(|| panic!("not counted in {text}")).parse().unwrap()
+}
+
+#[tokio::test]
+async fn a_collector_that_is_away_is_asked_once_whatever_the_traffic() {
+    let (endpoint, sent) = collector_that(|_| Some("503 Service Unavailable\r\nretry-after: 60\r\n")).await;
+    let s = sending_to(&endpoint, serde_json::json!({ "batch": 10, "queue": 50 }));
+    pages(&s, 10).await;
+    asked(&sent, 1).await;
+    // The batch is back in the queue, and the pause has begun, once the answer is read.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    pages(&s, 1000).await;
+    s.flush_telemetry().await;
+    assert_eq!(sent.lock().unwrap().len(), 1);
+    assert_eq!(dropped(&s).await, 960);
+}
+
+#[tokio::test]
+async fn retry_after_is_respected_and_then_the_spans_arrive() {
+    let (endpoint, sent) =
+        collector_that(|nth| Some(if nth == 1 { "429 Too Many Requests\r\nretry-after: 1\r\n" } else { TAKEN })).await;
+    let s = sending_to(&endpoint, serde_json::json!({ "batch": 10 }));
+    pages(&s, 10).await;
+    asked(&sent, 1).await;
+    let since = Instant::now();
+    while sent.lock().unwrap().len() == 1 {
+        pages(&s, 1).await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        assert!(since.elapsed() < Duration::from_secs(10), "never asked again");
+    }
+    assert!(since.elapsed() >= Duration::from_millis(900), "asked again after {:?}", since.elapsed());
+    s.flush_telemetry().await;
+    let first = spans_per_send(&sent)[0];
+    assert_eq!(first, 10);
+    assert_eq!(dropped(&s).await, 0);
+}
+
+#[tokio::test]
+async fn a_batch_refused_for_good_is_dropped_and_the_next_ones_are_sent() {
+    let (endpoint, sent) = collector_that(|nth| Some(if nth == 1 { "400 Bad Request\r\n" } else { TAKEN })).await;
+    let s = sending_to(&endpoint, serde_json::json!({ "batch": 10 }));
+    pages(&s, 9).await;
+    s.flush_telemetry().await;
+    pages(&s, 5).await;
+    s.flush_telemetry().await;
+    assert_eq!(spans_per_send(&sent), [9, 5]);
+    assert_eq!(sent.lock().unwrap().iter().filter(|(head, _)| head.starts_with("POST /v1/metrics ")).count(), 2);
+    assert_eq!(dropped(&s).await, 9);
+}
+
+#[tokio::test]
+async fn a_silent_collector_has_one_request_at_a_time_and_the_stop_waits_its_time_only() {
+    let (endpoint, sent) = collector_that(|_| None).await;
+    let s = sending_to(&endpoint, serde_json::json!({ "batch": 10, "queue": 50, "stopTimeout": 100 }));
+    pages(&s, 1000).await;
+    asked(&sent, 1).await;
+    // Background work is what `idle` waits for, not telemetry.
+    tokio::time::timeout(Duration::from_secs(5), s.idle()).await.expect("idle waited for the collector");
+    let since = Instant::now();
+    s.stop_telemetry(Duration::from_secs(60)).await;
+    assert!(since.elapsed() < Duration::from_secs(5), "{:?}", since.elapsed());
+    assert_eq!(sent.lock().unwrap().len(), 1);
+    assert_eq!(dropped(&s).await, 1000);
+}
+
+#[tokio::test]
+async fn a_stop_without_time_for_the_collector_sends_nothing() {
+    let (endpoint, sent) = collector().await;
+    let s = sending_to(&endpoint, serde_json::json!({ "batch": 10, "stopTimeout": 0 }));
+    pages(&s, 5).await;
+    s.stop_telemetry(Duration::from_secs(60)).await;
+    assert_eq!(sent.lock().unwrap().len(), 0);
+    assert_eq!(dropped(&s).await, 5);
+}
+
+#[tokio::test]
+async fn a_silent_collector_leaves_on_stop_its_time() {
+    let (endpoint, sent) = collector_that(|_| None).await;
+    let stopped = Arc::new(AtomicBool::new(false));
+    let done = stopped.clone();
+    let app = App::builder()
+        .on_stop(Arc::new(move |_env| {
+            let done = done.clone();
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                done.store(true, Ordering::SeqCst);
+                Ok(Value::Undefined)
+            })
+        }))
+        .build()
+        .unwrap();
+    let options = serde_json::json!({
+        "port": 0, "host": "127.0.0.1", "shutdown": { "timeout": 2000 },
+        "telemetry": { "endpoint": endpoint, "batch": 1 }
+    });
+    let options = ServeOptions::from_json(&options.to_string()).unwrap();
+    let running = fyrqo_server::serve(Arc::new(app), options, Vec::new()).await.unwrap();
+    running.server.fetch(get("/", &[("traceparent", PARENT)]), None).await;
+    asked(&sent, 1).await;
+    let since = Instant::now();
+    running.stop().await;
+    assert!(stopped.load(Ordering::SeqCst), "onStop had no time");
+    assert!(since.elapsed() < Duration::from_secs(5), "{:?}", since.elapsed());
 }

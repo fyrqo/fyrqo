@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { PageModule } from '#router'
+import type { AppOptions } from '../../src/server/app-types.ts'
 import { createHandler } from '../../src/server/index.ts'
 
 const page: PageModule = { default: () => 'hello' as never }
@@ -74,6 +75,59 @@ describe('navigation modes in the document', () => {
     expect(await (await short(get('/'))).text()).toContain(
       'content="{&quot;build&quot;:&quot;b42&quot;',
     )
+  })
+})
+
+describe('the answer to a change lets go of the pages the browser made ahead', () => {
+  const AHEAD = '"prefetchCache", "prerenderCache"'
+  const routes = [
+    { id: '/', pattern: '/', page, layouts: [] },
+    {
+      id: '/api/votes',
+      pattern: '/api/votes',
+      layouts: [],
+      endpoint: {
+        idempotent: {},
+        GET: () => new Response('1'),
+        POST: () => new Response('2'),
+        PUT: () => new Response(null, { status: 303, headers: { location: '/' } }),
+        PATCH: () => new Response('no', { status: 422 }),
+        DELETE: () => new Response(null, { headers: { 'clear-site-data': '"cookies"' } }),
+      },
+    },
+  ]
+  const answers = async (options: AppOptions, own = routes): Promise<(string | null)[]> => {
+    const handler = createHandler({ routes: own, manifest, options })
+    const cleared: (string | null)[] = []
+    for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+      const request = new Request('http://localhost/api/votes', { method })
+      cleared.push((await handler(request)).headers.get('clear-site-data'))
+    }
+    return cleared
+  }
+
+  test('when it worked, and beside what the app clears itself', async () => {
+    expect(await answers({})).toEqual([null, AHEAD, AHEAD, null, `"cookies", ${AHEAD}`])
+  })
+
+  test('also when a repeated request gets the first answer again', async () => {
+    const handler = createHandler({ routes, manifest })
+    const headers = { 'idempotency-key': 'k1' }
+    for (const replayed of [null, 'true']) {
+      const again = await handler(
+        new Request('http://localhost/api/votes', { method: 'POST', headers }),
+      )
+      expect(again.headers.get('idempotency-replayed')).toBe(replayed)
+      expect(again.headers.get('clear-site-data')).toBe(AHEAD)
+    }
+  })
+
+  test('only where the browser makes pages ahead', async () => {
+    const nothing = [null, null, null, null, '"cookies"']
+    expect(await answers({ prerender: false })).toEqual(nothing)
+    expect(await answers({ navigation: 'client' })).toEqual(nothing)
+    expect(await answers({ dev: true })).toEqual(nothing)
+    expect(await answers({}, routes.slice(1))).toEqual(nothing)
   })
 })
 

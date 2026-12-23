@@ -4,7 +4,7 @@
  */
 import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
-import { createRoot, signal } from '#core'
+import { computed, createRoot, type ReadonlySignal, runInScope, signal } from '#core'
 import { defineStore, resource, type StorageDriver, useStore } from '../../src/store/index.ts'
 import { growth, MAX_GROWTH, released } from '../core/leak.ts'
 
@@ -41,6 +41,31 @@ describe('leaks (RFC 0017)', () => {
         return store
       }),
     ).toBe(true)
+  })
+
+  test('an `app` store keeps nothing of the request that used it first and left something in it', async () => {
+    const def = defineStore(
+      'leak-app',
+      () => ({ count: signal(0), notes: signal<ReadonlySignal<string>[]>([]) }),
+      { scope: 'app', handoff: false },
+    )
+    expect(
+      await released(() => {
+        const scope = { data: new Map() }
+        runInScope(scope, () =>
+          createRoot(() => {
+            const { count, notes } = useStore(def)
+            notes.value = [computed(() => `${count.value} notes`)]
+            return notes.value[0]?.value
+          }),
+        )
+        return scope
+      }),
+    ).toBe(true)
+    const store = useStore(def)
+    store.count.value = 1
+    expect(store.notes.value[0]?.value).toBe('1 notes')
+    store.$dispose()
   })
 
   test('resources with a request in flight, disposed with their scope, abort it and leave nothing', async () => {

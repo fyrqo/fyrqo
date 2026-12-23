@@ -1702,7 +1702,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "description": "Bytes of outgoing frames one connection may have waiting: a client further behind is disconnected (it reconnects)."
+          "description": "Bytes one connection may have waiting, each way: frames its client has not read, and messages a TypeScript handler has not got to. Above it the connection is closed (the client reconnects)."
         },
         "transports": {
           "type": "array",
@@ -2184,14 +2184,14 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "description": "Milliseconds before a TypeScript worker process (or Deno thread) that died is started again. Default 1000."
+          "description": "Milliseconds before a TypeScript worker process (or Deno thread) that died is started again, and before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. Default 1000."
         },
         "perProcess": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Written by the build: what the app keeps in one process's memory (`cache`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker."
+          "description": "Written by the build: what the app keeps in one process's memory, such as `cache`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker."
         },
         "static": {
           "$ref": "#/$defs/StaticOptions",
@@ -2428,6 +2428,12 @@
                   "minimum": 1,
                   "maximum": 9007199254740991,
                   "description": "Spans held while the collector is slow or away; past it the oldest go. Default 2048."
+                },
+                "stopTimeout": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Milliseconds a stop waits at most for the last send. Default 2000."
                 },
                 "sample": {
                   "type": "number",

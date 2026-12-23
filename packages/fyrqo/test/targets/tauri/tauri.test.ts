@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { TAURI_ANDROID_BODY } from '#config/defaults-hosts'
 import { tauri } from '../../../src/targets/tauri/index.ts'
 import { tauriFiles } from '../../../src/targets/tauri/init.ts'
 
@@ -88,6 +89,44 @@ test('the adapter bundles the embedded app: client files, server JSON, app.rs', 
   expect(readFileSync(join(out, 'app.rs'), 'utf8')).toBe('// routes')
   expect(existsSync(join(out, 'frontend', 'index.html'))).toBe(true)
   expect(logs.join('\n')).toContain('fyrqo tauri init')
+})
+
+test('a build for Android says what its WebView can not do, and no other build does', async () => {
+  const before = process.env.TAURI_ENV_PLATFORM
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-tauri-android-'))
+  const outDir = join(root, 'dist')
+  mkdirSync(join(outDir, 'client'), { recursive: true })
+  mkdirSync(join(outDir, 'server'), { recursive: true })
+  writeFileSync(join(root, 'app.rs'), '// routes')
+  const build = async (platform: string | undefined) => {
+    if (platform === undefined) delete process.env.TAURI_ENV_PLATFORM
+    else process.env.TAURI_ENV_PLATFORM = platform
+    const logs: string[] = []
+    await tauri().build({
+      root,
+      outDir,
+      clientDir: join(outDir, 'client'),
+      serverEntry: '',
+      backend: { runtime: 'rust' },
+      rust: { binary: join(outDir, 'server', 'app'), appRs: join(root, 'app.rs') },
+      log: (m) => logs.push(m),
+    })
+    return logs.includes(`tauri: ${TAURI_ANDROID_BODY}`)
+  }
+  try {
+    // Tauri's name for the platform is the last part of the target (`armv7-linux-androideabi`).
+    expect(await build('android')).toBe(true)
+    expect(await build('androideabi')).toBe(true)
+    expect(await build('linux')).toBe(false)
+    // Without Tauri: the Android project tells.
+    expect(await build(undefined)).toBe(false)
+    mkdirSync(join(root, 'src-tauri', 'gen', 'android'), { recursive: true })
+    expect(await build(undefined)).toBe(true)
+    expect(await build('darwin')).toBe(false)
+  } finally {
+    if (before === undefined) delete process.env.TAURI_ENV_PLATFORM
+    else process.env.TAURI_ENV_PLATFORM = before
+  }
 })
 
 test('the embedded app is only written to a folder of its own inside outDir', async () => {

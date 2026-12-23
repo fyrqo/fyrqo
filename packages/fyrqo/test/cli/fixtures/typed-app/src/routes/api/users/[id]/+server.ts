@@ -1,3 +1,4 @@
+import { route, s } from 'fyrqo/openapi'
 import { json, type RequestContext } from 'fyrqo/server'
 
 /** A route's hook typed with the route's own context: it reads params, so typing it needs no locals. */
@@ -13,6 +14,11 @@ export function GET(ctx: RequestContext<'/api/users/[id]'>) {
   const owner: string = ctx.locals.owner
   return json({ id: owner, name: ctx.locals.user.name })
 }
+
+/** A `route()` that describes its body only: the params are those of the path. */
+export const PATCH = route({ body: s.object({ name: s.string() }) }, async (_ctx, { body }) =>
+  json({ renamed: body.name }),
+)
 
 export function DELETE() {
   return new Response(null, { status: 204 })

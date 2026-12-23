@@ -10,7 +10,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { assertValid, type Spec } from '#config'
 import * as d from '#config/all-defaults'
 import { isRecord } from '#config/guards'
-import type { FyrqoConfig } from './config.ts'
+import type { AdapterContext, FyrqoConfig } from './config.ts'
 import { freshModule } from './fresh.ts'
 import { configSpec } from './schema.ts'
 import {
@@ -77,11 +77,34 @@ export interface ResolvedService {
   entry?: string
   /** The start file's folder (absolute): the service's `srcDir`. */
   dir: string
+  /** What it takes of the project's plugins, its start file's and its own. */
   pluginSelection?: PluginSelection[]
   hosts: string[]
   isolation: Isolation
   /** `port` of its entry, when set. */
   port?: number
+  /** Whether its adapter is its own (the start file's or the entry's), not the project's. */
+  ownAdapter: boolean
+}
+
+/**
+ * What an adapter is told of the service it builds for. `claim` takes a name or folder of the host for it. When another
+ * service of the run (`taken`) has it, the build stops: the second deployment would replace the first.
+ */
+export function serviceContext(
+  service: ResolvedService | undefined,
+  taken: Map<string, string>,
+): Pick<AdapterContext, 'service' | 'claim'> {
+  if (!service) return {}
+  const claim = (what: string, hint: string): void => {
+    const first = taken.get(what) ?? service.name
+    if (first !== service.name)
+      throw new Error(
+        `[fyrqo] services.${first} and services.${service.name} both take ${what}: the second would replace the first. ${hint}`,
+      )
+    taken.set(what, service.name)
+  }
+  return { service, claim }
 }
 
 /** A service name is a folder and a URL segment: letters, digits, `-` and `_`. */
@@ -131,6 +154,7 @@ export function resolveService(root: string, config: FyrqoConfig, name: string):
     hosts: [...(entry.hosts ?? [])],
     isolation: entry.isolation ?? config.isolation ?? d.SERVICE_ISOLATION,
     ...(entry.port === undefined ? {} : { port: entry.port }),
+    ownAdapter: false,
   }
 }
 
@@ -233,20 +257,21 @@ export function serviceConfig(
     ...(i18n !== undefined ? { i18n } : {}),
     plugins: named.plugins,
   })
-  const config = overlay(first, local)
   const { plugins, selection } = selectPlugins(
+    entry.inherit !== false && entry.inherit?.plugins !== false,
     base.plugins,
     file.plugins,
     named.plugins,
     excludePlugins,
   )
+  // A plugin it leaves out takes its key in the inherited rules along.
+  const taken = new Set(plugins.map((p) => p.name))
+  for (const { name } of [...(app.plugins ?? []), ...(file.plugins ?? [])])
+    if (!taken.has(name)) for (const rules of Object.values(first.rules ?? {})) delete rules[name]
+  const config = overlay(first, local)
+  service.ownAdapter = config.adapter !== undefined && config.adapter !== app.adapter
   config.plugins = plugins
-  if (
-    entry.inherit === false ||
-    entry.inherit?.plugins === false ||
-    selection.some((s) => s.total !== s.indices.length)
-  )
-    service.pluginSelection = selection
+  service.pluginSelection = selection
   applyLocale(config, service, i18n)
   const crate = start.backend?.crate
   const shared = service.dir === resolve(root, base.srcDir ?? d.SRC_DIR)

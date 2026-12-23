@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { staticAdapter } from '../../../src/adapters/static/index.ts'
@@ -7,8 +15,11 @@ import { staticAdapter } from '../../../src/adapters/static/index.ts'
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-static-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
-/** A built app: a client dir and a server entry with these routes. */
-function app(routes: string): { outDir: string; clientDir: string; serverEntry: string } {
+/** A built app: a client dir and a server entry with these routes. `body`: what its handler answers `req` with. */
+function app(
+  routes: string,
+  body = 'new URL(req.url).pathname',
+): { outDir: string; clientDir: string; serverEntry: string } {
   const outDir = mkdtempSync(join(root, 'app-'))
   const clientDir = join(outDir, 'client')
   mkdirSync(clientDir)
@@ -17,7 +28,7 @@ function app(routes: string): { outDir: string; clientDir: string; serverEntry: 
     serverEntry,
     `export const routes = ${routes}
 export async function handler(req) {
-  return new Response(new URL(req.url).pathname, { headers: { 'content-type': 'text/html' } })
+  return new Response(${body}, { headers: { 'content-type': 'text/html' } })
 }
 `,
   )
@@ -101,6 +112,123 @@ test('domain-based locales: every host’s pages, and a sitemap of them', async 
   const map = await Bun.file(join(out, 'sitemap.xml')).text()
   expect(map).toContain('<loc>https://acme.dev/pricing</loc>')
   expect(map).toContain('<loc>https://acme.es/pricing</loc>')
+})
+
+describe('every address of a translated export, asked from a plain file server', () => {
+  /** A file server as any host runs one: the address decoded, then `.html`, then the folder's index. */
+  const ask = (dir: string, address: string): string | undefined => {
+    const path = decodeURIComponent(new URL(address, 'http://localhost').pathname)
+    const file = [path, `${path}.html`, join(path, 'index.html')]
+      .map((name) => join(dir, name))
+      .find((at) => statSync(at, { throwIfNoEntry: false })?.isFile())
+    return file && readFileSync(file, 'utf8')
+  }
+  const i18n = {
+    source: 'en',
+    locales: [
+      { code: 'en', name: 'English', dir: 'ltr' },
+      { code: 'ar', name: 'العربية', dir: 'rtl' },
+    ],
+    queryParam: 'lang',
+    detect: ['url'],
+    cookie: false,
+    catalogs: {},
+    site: 'https://acme.dev',
+    pathTranslations: {
+      ar: {
+        '/about': '/%D8%AD%D9%88%D9%84',
+        '/items/[name]': '/%D8%B9%D9%86%D8%A7%D8%B5%D8%B1/[name]',
+      },
+    },
+  }
+  const routes = `[
+    { id: '/', pattern: '/', layouts: [], page: {} },
+    { id: '/about', pattern: '/about', layouts: [], page: {} },
+    { id: '/über-uns', pattern: '/%C3%BCber-uns', layouts: [], page: {} },
+    { id: '/items/[name]', pattern: '/items/[name]', layouts: [], page: {
+      prerender: { entries: () => ['a b', 'café', 'c++ & 50%', '\u{1f600}'].map((name) => ({ name })) },
+    } },
+    { id: '/files/[name]', pattern: '/files/[name]', layouts: [], endpoint: {
+      GET() {}, prerender: { entries: () => [{ name: 'résumé 1.txt' }] },
+    } },
+  ]`
+
+  for (const routing of ['prefix-except-source', 'prefix', 'domain'])
+    test(routing, async () => {
+      const ctx = app(routes)
+      const domains = { 'acme.dev': 'en', 'acme.example': 'ar' }
+      writeFileSync(
+        ctx.serverEntry,
+        `${readFileSync(ctx.serverEntry, 'utf8')}
+export const options = { i18n: ${JSON.stringify({ ...i18n, routing, ...(routing === 'domain' ? { domains } : {}) })} }
+`,
+      )
+      await staticAdapter().build({ ...ctx, log: () => {} })
+      const out = join(ctx.outDir, 'static')
+      const map = readFileSync(join(out, 'sitemap.xml'), 'utf8')
+      const urls = [...map.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => new URL(m[1] ?? ''))
+      expect(urls).toHaveLength(14)
+      expect(urls.some((url) => /%D8%B9.*caf%C3%A9$/.test(url.href))).toBe(true)
+      for (const url of urls) {
+        const host = routing === 'domain' ? join(out, url.host) : out
+        expect([url.href, ask(host, url.href)]).toEqual([url.href, url.pathname])
+      }
+      expect(ask(out, '/files/r%C3%A9sum%C3%A9%201.txt')).toBe('/files/r%C3%A9sum%C3%A9%201.txt')
+    })
+
+  for (const routing of ['query', 'none'])
+    test(`${routing}: a file per language beside the page's own`, async () => {
+      // The page's address and the language it was asked in.
+      const ctx = app(
+        routes,
+        `new URL(req.url).pathname + ' ' + (/ar$/.exec(req.url) ?? /ar$/.exec(req.headers.get('cookie')) ?? 'en')`,
+      )
+      const { pathTranslations: _, ...shared } = i18n
+      const options = { ...shared, routing, detect: ['url', 'cookie'], cookie: { name: 'locale' } }
+      writeFileSync(
+        ctx.serverEntry,
+        `${readFileSync(ctx.serverEntry, 'utf8')}
+export const options = { i18n: ${JSON.stringify(options)} }
+`,
+      )
+      await staticAdapter().build({ ...ctx, log: () => {} })
+      const out = join(ctx.outDir, 'static')
+      const pages = ['a%20b', 'caf%C3%A9', 'c%2B%2B%20%26%2050%25', '%F0%9F%98%80']
+        .map((name) => `/items/${name}`)
+        .concat('/', '/about', '/%C3%BCber-uns')
+      for (const page of pages) {
+        expect([page, ask(out, page)]).toEqual([page, `${page} en`])
+        // The names the script in the head opens, with and without the ending.
+        const beside = `${page === '/' ? '/index' : page}.ar`
+        for (const address of [beside, `${beside}.html`])
+          expect([address, ask(out, address)]).toEqual([address, `${page} ar`])
+      }
+      // With `none` no address says a language, so there is no sitemap.
+      const map = join(out, 'sitemap.xml')
+      expect(existsSync(map)).toBe(routing === 'query')
+      if (routing === 'none') return
+      const urls = [...readFileSync(map, 'utf8').matchAll(/<loc>(.*?)<\/loc>/g)].map(
+        (m) => new URL(m[1] ?? ''),
+      )
+      expect(urls).toHaveLength(pages.length * 2)
+      for (const url of urls)
+        expect([url.href, ask(out, url.href)]).toEqual([url.href, `${url.pathname} en`])
+    })
+
+  test('an address no file can be named after is said, and named the same everywhere', async () => {
+    const ctx = app(`[{ id: '/items/[name]', pattern: '/items/[name]', layouts: [], page: {
+      prerender: { entries: () => ['a:b', 'a/b', 'plain'].map((name) => ({ name })) },
+    } }]`)
+    const log: string[] = []
+    await staticAdapter().build({ ...ctx, log: (line) => log.push(line) })
+    const out = join(ctx.outDir, 'static')
+    expect(existsSync(join(out, 'items/a%3Ab.html'))).toBe(true)
+    expect(existsSync(join(out, 'items/a%2Fb.html'))).toBe(true)
+    const said = log.filter((line) => line.includes('/items/'))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain('/items/a%3Ab, /items/a%2Fb')
+    expect(said[0]).not.toContain('plain')
+  })
 })
 
 describe('prefix locales: the page at / that opens the source locale', () => {

@@ -43,15 +43,20 @@ export interface RouteTypeSources {
   hooksFile?: string
 }
 
-const names = (stores: Record<string, unknown> | undefined): string => {
-  const list = Object.keys(stores ?? {}).sort()
-  return list.length ? list.map((n) => JSON.stringify(n)).join(' | ') : 'never'
-}
+/** The driver of a store as a type: a built-in one by its name, another one (made in Rust) is any. */
+const driverType = (o: { driver?: unknown } | undefined): string =>
+  typeof o?.driver === 'string' ? JSON.stringify(o.driver) : 'unknown'
+
+const storeTypes = (stores: Record<string, { driver?: unknown }> | undefined): string =>
+  `{${Object.entries(stores ?? {})
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([name, o]) => ` ${JSON.stringify(name)}: ${driverType(o)};`)
+    .join('')} }`
 
 /**
- * The text of `types/data.d.ts`: `drivers` of the hooks module and the names of the `data` options' stores, so
- * `ctx.db` has the type of the app's driver and `ctx.kvs.cache` is known. Module contents are reached through
- * `typeof import()`: editing a driver never rewrites the file.
+ * The text of `types/data.d.ts`: `drivers` of the hooks module, and the `data` options' databases and named stores with
+ * their drivers, so `ctx.db` has the methods of the app's driver and `ctx.kvs.cache` is known. Module contents are
+ * reached through `typeof import()`: editing a driver never rewrites the file.
  */
 export function dataTypes(outDir: string, input: DataTypesInput): string {
   const hooks = input.hooksFile
@@ -62,8 +67,9 @@ export {}
 
 declare module 'fyrqo/router' {
   interface DataRegistry {
-${hooks}    kvs: ${names(input.data?.kvs)}
-    dbs: ${names(input.data?.dbs)}
+${hooks}    db: ${driverType(input.data?.db)}
+    kvs: ${storeTypes(input.data?.kvs)}
+    dbs: ${storeTypes(input.data?.dbs)}
   }
 }
 `

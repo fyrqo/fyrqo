@@ -185,6 +185,11 @@ describe('workers', () => {
     const refused = workerCount(4, 3000, mac)
     expect(refused.count).toBe(1)
     expect(refused.note).toContain('Bun on darwin')
+    // What a flag of the start command changes is said for `auto` too, but not where one core is all there is.
+    const flag = { cores: 8, noSharedPort: 'it takes a flag', fix: 'Start it with the flag.' }
+    expect(workerCount('auto', 3000, flag)).toMatchObject({ count: 1 })
+    expect(workerCount('auto', 3000, flag).note).toEndWith('running 1. Start it with the flag.')
+    expect(workerCount('auto', 3000, { ...flag, cores: 1 })).toEqual({ count: 1 })
     expect(workerCount('auto', 0, linux)).toEqual({ count: 1 })
     expect(workerCount(2, 0, linux).note).toContain('fixed port')
   })

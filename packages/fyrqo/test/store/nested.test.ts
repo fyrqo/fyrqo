@@ -389,6 +389,18 @@ describe('linked', () => {
     const view = computed(() => selected.value.toUpperCase())
     expect(view.value).toBe('X!')
   })
+
+  test('the previous value is the last one written, also when nothing read it since', () => {
+    const items = signal(['a', 'b'])
+    const selected = linked<string[], string>(
+      () => items.value,
+      (list, prev) => (prev && list.includes(prev.value) ? prev.value : (list[0] ?? '')),
+    )
+    expect(selected.value).toBe('a')
+    selected.value = 'b'
+    items.value = ['c', 'b']
+    expect(selected.value).toBe('b')
+  })
 })
 
 test('data fields with prototype names are own properties, never inherited write targets', () => {

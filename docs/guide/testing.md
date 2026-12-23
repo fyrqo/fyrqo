@@ -20,8 +20,7 @@ way the browser build does, so signals are live in tests:
 bun add -d @happy-dom/global-registrator
 ```
 
-```toml
-# bunfig.toml
+```toml title="bunfig.toml"
 [test]
 preload = ["fyrqo/test/dom"]
 ```
@@ -30,7 +29,7 @@ Tests that don't render (loaders, endpoints, the in-process app) need neither.
 
 ## Components and islands
 
-```tsx
+```tsx title="test/counter.test.tsx"
 import { afterEach, expect, test } from 'bun:test'
 import { cleanup, render, user } from 'fyrqo/test'
 import { Counter } from '../src/components/Counter.tsx'
@@ -38,9 +37,9 @@ import { Counter } from '../src/components/Counter.tsx'
 afterEach(cleanup)
 
 test('counts', async () => {
-  const view = render(<Counter start={2} />)
-  await user.click(view.getByRole('button', { name: 'Add one' }))
-  expect(view.getByText('Count: 3')).toBeTruthy()
+  const view = render(<Counter />)
+  await user.click(view.getByRole('button', { name: 'Clicked 0 times' }))
+  expect(view.getByText('Clicked 1 times')).toBeTruthy()
 })
 ```
 
@@ -52,12 +51,17 @@ test('counts', async () => {
 
 ## Server HTML and hydration
 
-```tsx
+```tsx title="test/counter-html.test.tsx"
+import { expect, test } from 'bun:test'
 import { html, hydrate } from 'fyrqo/test'
 
 const file = new URL('../src/components/Counter.tsx', import.meta.url).pathname
-expect(await html(file, 'Counter', { start: 5 })).toContain('5')
-const view = await hydrate(file, 'Counter', { start: 5 }) // server HTML, adopted by the browser build
+
+test('the browser adopts the HTML of the server', async () => {
+  expect(await html(file, 'Counter')).toContain('Clicked')
+  const view = await hydrate(file, 'Counter') // its props come third: { start: 5 }
+  expect(view.getByRole('button', { name: 'Clicked 0 times' })).toBeTruthy()
+})
 ```
 
 `html()` compiles the module as the server build does. `hydrate()` puts that HTML in the page and hydrates it
@@ -65,17 +69,22 @@ with the browser build, so a mismatch between the two shows in the test, as it w
 
 ## Loaders, actions and endpoints
 
-```ts
+```ts title="test/post.test.ts"
+import { expect, test } from 'bun:test'
 import { createContext } from 'fyrqo/test'
 import { loader } from '../src/routes/blog/[slug]/+page.tsx'
 
-const ctx = createContext({ params: { slug: 'hello' }, cookies: { theme: 'dark' } })
-expect(await loader(ctx)).toEqual({ title: 'Hello' })
-expect(ctx.responseHeaders.get('cache-control')).toBe('max-age=60')
+test('a post is read and may be cached', async () => {
+  const ctx = createContext({ route: '/blog/[slug]', params: { slug: 'hello' } })
+  expect(await loader(ctx)).toMatchObject({ title: 'Hello' })
+  expect(ctx.responseHeaders.get('cache-control')).toBe('max-age=60')
+})
 ```
 
 - `createContext()` builds a typed request context: `url`, `method`, `headers`, `body` (a plain object is sent
   as JSON), `cookies`, `params`, `route` (`ctx.route.id`, the URL's path by default), `search`, `locals` and `platform`.
+- Name the `route` for code that names it too (`RequestContext<'/blog/[slug]'>`): `params`, `search` and `locals` then
+  have the types of that route.
 - `ctx.kv`, `ctx.db` (SQLite) and `ctx.files` are fresh and in memory unless you pass your own (`db: myDriver`), and `kvs` / `dbs` give the named stores. A driver of your own proves itself with [`fyrqo/test/drivers`](/docs/storage#testing-a-driver).
 - What the code sets with `setHeader` is in `ctx.responseHeaders`.
 - With the DOM preload, route modules (`+page.tsx`, `+layout.tsx`) are compiled for the server, so their
@@ -83,11 +92,17 @@ expect(ctx.responseHeaders.get('cache-control')).toBe('max-age=60')
 
 ## Stores
 
-```ts
+```ts title="test/cart.test.ts"
+import { expect, test } from 'bun:test'
 import { testStore } from 'fyrqo/test'
 import { cartStore } from '../src/stores/cart.ts'
 
-const cart = testStore(cartStore, { initial: { items: ['tee'] } })
+test('the cart adds up', () => {
+  const tee = { id: 'tee', name: 'Tee', price: 29 }
+  const cart = testStore(cartStore, { initial: { items: [{ ...tee, qty: 1 }] } })
+  cart.add(tee)
+  expect(cart.total.value).toBe(58)
+})
 ```
 
 - Each call gives a fresh instance. Nothing is shared with other tests, and `useStore(cartStore)` in the code
@@ -102,14 +117,17 @@ binary. When the app exports Rust functions, it builds their Node-API addon with
 mode and loads it from the temporary test build. Allow time for the first compilation in the
 test timeout. Use `loadApp(root, { runtime: 'rust' })` to test the compiled server.
 
-```ts
+```ts title="test/sign-in.test.ts"
+import { expect, test } from 'bun:test'
 import { loadApp, testClient } from 'fyrqo/test'
 
-await using built = await loadApp() // closed at the end of the scope
-const app = testClient(built, { followRedirects: true })
-const res = await app.fetch('/login', { method: 'POST', body: new URLSearchParams({ user: 'ann' }) })
-expect(app.cookies.get('session')).toBeDefined()
-const me = await app.get('/api/me') // typed like createClient
+test('a visitor signs in', async () => {
+  await using built = await loadApp() // closed at the end of the scope
+  const app = testClient(built, { followRedirects: true })
+  const body = new URLSearchParams({ user: 'ada', password: 'correct horse' })
+  expect((await app.fetch('/login', { method: 'POST', body })).ok).toBe(true)
+  expect(await app.get('/api/me')).toEqual({ id: 'ada', name: 'Ada' }) // typed like createClient
+})
 ```
 
 - `loadApp(root)` builds the app (a development build in a temporary folder) and returns its handler. Public
@@ -127,10 +145,17 @@ const me = await app.get('/api/me') // typed like createClient
 
 ### Signed-in visitors
 
-```ts
-const admin = app.as({ user: 'ann', role: 'admin' })
-expect(await admin.get('/api/admin/stats')).toEqual({ users: 1 })
-expect((await app.fetch('/api/admin/stats')).status).toBe(403) // `app` is still signed out
+```ts title="test/admin.test.ts"
+import { expect, test } from 'bun:test'
+import { loadApp, testClient } from 'fyrqo/test'
+
+test('only an admin reads the statistics', async () => {
+  await using built = await loadApp()
+  const app = testClient(built)
+  const admin = app.as({ userId: 'ada', role: 'admin' })
+  expect(await admin.get('/api/admin/stats')).toEqual({ users: 2 })
+  expect((await app.fetch('/api/admin/stats')).status).toBe(403) // `app` is still signed out
+})
 ```
 
 `as(values)` gives another client, with a cookie jar of its own that holds a session: the app reads `values`
@@ -145,7 +170,7 @@ with the app's key, in the format both runtimes open, so guards and rules see a 
 
 ### Both runtimes
 
-```ts
+```ts title="test/both-runtimes.test.ts"
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { type LoadedApp, loadApp, testClient } from 'fyrqo/test'
 
@@ -175,16 +200,22 @@ each.
 
 ## Time and the network
 
-```ts
+```ts title="test/time-and-network.test.ts"
+import { afterEach, expect, test } from 'bun:test'
 import { clock, mockFetch } from 'fyrqo/test'
 
-clock.advance('2h') // Date.now() and new Date() move; timers don't
-clock.restore()
+afterEach(clock.restore)
 
-const api = mockFetch({ 'GET /api/user': { name: 'Ann' }, 'https://api.example.com/*': () => new Response('ok') })
-// …
-expect(api.calls).toHaveLength(1)
-api.restore()
+test('two hours later the other service is asked again', async () => {
+  const start = Date.now()
+  clock.advance('2h') // Date.now() and new Date() move; timers don't
+  expect(Date.now() - start).toBeGreaterThanOrEqual(7_200_000)
+
+  const api = mockFetch({ 'GET /api/user': { name: 'Ada' }, 'https://api.example.com/*': () => new Response('ok') })
+  expect(await (await fetch('https://api.example.com/status')).text()).toBe('ok')
+  expect(api.calls).toHaveLength(1)
+  api.restore()
+})
 ```
 
 - `clock` moves the time of the app under test: in this process, and on the Rust server `loadApp` started.
@@ -202,10 +233,14 @@ api.restore()
 Nothing runs a [job](/docs/jobs) by itself in a test. What the app sends waits until the test runs it with
 `runJobs`, at the time `clock` says:
 
-```ts
+```ts title="test/welcome.test.ts"
+import { afterEach, expect, test } from 'bun:test'
 import { clock, loadApp, runJobs, testClient } from 'fyrqo/test'
 
+afterEach(clock.restore)
+
 test('a sign-up sends the welcome mail ten minutes later', async () => {
+  clock.set('2030-01-01T12:00:00Z') // a set time, so that no schedule is due by chance
   await using built = await loadApp()
   const app = testClient(built)
   await app.fetch('/api/signup', { method: 'POST', body: JSON.stringify({ email: 'ann@example.com' }) })
@@ -213,14 +248,10 @@ test('a sign-up sends the welcome mail ten minutes later', async () => {
     { name: 'welcome', payload: { email: 'ann@example.com' } },
   ])
   expect(await runJobs(built)).toEqual([]) // sent with a delay of ten minutes
-  try {
-    clock.advance('10m')
-    expect(await runJobs(built)).toMatchObject([{ name: 'welcome', outcome: 'done' }])
-    clock.set('2030-01-01T02:00:30Z') // past the nightly schedule's tick
-    expect(await runJobs(built)).toMatchObject([{ name: 'nightly', outcome: 'done' }])
-  } finally {
-    clock.restore()
-  }
+  clock.advance('10m')
+  expect(await runJobs(built)).toMatchObject([{ name: 'welcome', outcome: 'done' }])
+  clock.set('2030-01-02T02:00:30Z') // past the nightly schedule's tick
+  expect(await runJobs(built)).toMatchObject([{ name: 'nightly', outcome: 'done' }])
 })
 ```
 
@@ -241,18 +272,22 @@ test('a sign-up sends the welcome mail ten minutes later', async () => {
 
 ### In a context
 
-```ts
+```ts title="test/signup.test.ts"
+import { afterEach, expect, test } from 'bun:test'
 import { clock, createContext, runJobs } from 'fyrqo/test'
 import welcome from '../src/jobs/welcome.ts'
 import { POST } from '../src/routes/api/signup/+server.ts'
 
-const ctx = createContext({ body: { email: 'bob@example.com' }, jobs: { welcome } })
-await POST(ctx)
-expect(await ctx.jobs.sent()).toMatchObject([{ name: 'welcome', payload: { email: 'bob@example.com' } }])
-clock.advance('10m')
-await runJobs(ctx) // with ctx.kv, ctx.db and ctx.files
-clock.restore()
-expect(await ctx.kv.get('welcomed:bob@example.com')).toBe(true)
+afterEach(clock.restore)
+
+test('a sign-up sends the welcome mail', async () => {
+  const ctx = createContext({ method: 'POST', body: { email: 'bob@example.com' }, jobs: { welcome } })
+  await POST(ctx)
+  expect(await ctx.jobs.sent()).toMatchObject([{ name: 'welcome', payload: { email: 'bob@example.com' } }])
+  clock.advance('10m')
+  await runJobs(ctx) // with ctx.kv, ctx.db and ctx.files
+  expect(await ctx.kv.get('welcomed:bob@example.com')).toBe(true)
+})
 ```
 
 - `jobs` takes the app's jobs by name, each module's default export. Sends are checked by their schemas, as the app

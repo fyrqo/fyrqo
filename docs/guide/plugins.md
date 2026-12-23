@@ -52,7 +52,42 @@ export default defineConfig({
 This tenant is what the client says it is: anybody can send the header. That is right when a proxy in front of the app
 sets it on every request. Otherwise take the tenant from `ctx.session` or from the host name.
 
-The config itself reaches the built server as JSON, and functions don't survive JSON. So the build does not serialize `plugins`. It reads the `plugins: [...]` expression of `fyrqo.config.ts`, with the imports and top-level declarations it uses, and bundles that code into the server, the way `src/hooks.ts` is bundled. The server runs the same plugin values the config made. The rest of the config (the adapter, build options) is not bundled. `fyrqo dev` and `fyrqo preview` run the same bundle.
+The config itself reaches the built server as JSON, and functions don't survive JSON. So the build does not serialize `plugins`. It takes the list out of `fyrqo.config.ts` as code and bundles it into the server, the way `src/hooks.ts` is bundled. The rest of the config (the adapter, build options) is not bundled. `fyrqo dev` and `fyrqo preview` run the same bundle.
+
+## The list on the server
+
+The server makes the list again each time it starts. It runs this part of `fyrqo.config.ts`:
+
+- the list, wherever you wrote it: in the config, in a constant, or in an object you spread into the config;
+- the imports, constants and functions that the list uses;
+- whatever may change these: `options.strict = true`, `rules.deny('/admin').deny('/internal')`, a variable that a plugin reads, an import whose file sets something up;
+- the checks of these, such as `if (!secret) throw new Error('Set SECRET')`.
+
+**It reads the server's environment.** A variable that the list uses has the value it has where the server starts, so set it there too. Only `process.env.NODE_ENV` keeps the value it had in the build. A [Rust server](#rust) keeps the list and the options of the build.
+
+**It must be the same list.** The server compares the names of your plugins with those of the build. If one is missing, new or in another place, the server does not start:
+
+```
+[fyrqo] `plugins` in fyrqo.config.ts gives another list here than in the build: without login. The list runs again when the server starts. Set the environment variables it reads as they were for the build, or build again with these.
+```
+
+The options are not compared, because they can differ between servers on purpose. To turn a plugin on and off without a new build, always list it, give it an option, and read that option in its hooks.
+
+The [built-in plugins](#built-in-plugins) are fixed by the build. The server does not compare them.
+
+**The build must be able to follow it.** When the source does not show which list counts, the build stops with the line, the reason and what to write:
+
+| The build stops at | Write |
+| --- | --- |
+| `export default withLogin(defineConfig({ … }))` | `export default defineConfig({ …, plugins: [login()] })` |
+| `{ plugins: [login()], ...shared }`, with `shared` from another file | `{ ...shared, plugins: [login()] }` |
+| `{ ...(ready && { plugins: [login()] }) }` | `{ plugins: ready ? [login()] : [] }` |
+| `config.plugins.push(login())` | The change on a constant that holds the list, above the config: `plugins.push(login())` |
+| `login({ file: import.meta.dir + '/users.json' })` | A path from an environment variable, or from the folder the server starts in |
+
+A whole list may come from another file: `import { plugins } from './plugins.ts'`.
+
+The build follows the functions of your app to see what they change, in other files too. It does not read packages: a call that gives a package's function something the list uses runs on the server as well, and so does a package that the config imports only for what it does, `import 'reflect-metadata'`. The rest of the config runs in the build only.
 
 ## Order
 
@@ -69,12 +104,12 @@ Plugins wrap `src/hooks.ts`, the layouts, the routes and the methods. They run f
 
 ### What answers before the plugins
 
-The plugins enter just before the guards. What refuses a request on its URL and headers alone answers first, so a refused request runs no plugin code (no `derive`, `before` or `after`):
+The plugins enter just before the app's hooks and the guards. What refuses a request on its URL and headers alone answers first, so a refused request runs no plugin code (no `derive`, `before` or `after`):
 
 ```
 trailing slash 308 → handle → routing → search 400 → locale redirect
   → rate limit 429 → missing credential 401 → cross-site form 403 → body limit 413
-  → plugins → guards → hooks → handler
+  → plugins → hooks and guards, from the outside in → handler
 ```
 
 - **Guards see the plugins' values.** A guard can read `ctx.tenant`.
@@ -106,7 +141,7 @@ export default defineConfig({
 })
 ```
 
-- **`cors(options)`**: cross-origin access for browsers on other origins. Preflights get a `204`, or a `403` for an origin not listed. A route's `rules.cors` still goes over it. Options and behaviour: [API mode](/docs/api-mode).
+- **`cors(options)`**: cross-origin access for browsers on other origins. Preflights get a `204`, or a `403` for an origin not listed. A route's `rules.cors` still goes over it. Its options are those of `backend.cors` in the [configuration](/docs/config#all-options).
 - **`rateLimit(paths)`**: limits by path, counted in `ctx.kv`, with a `429` and the IETF `RateLimit` fields. A route's `rules.rateLimit` (or `export const rateLimit`) adds its own. [Rate limits](/docs/sessions#rate-limits).
 - **`cache(options)`**: the response cache's `store`, `maxEntries` and `maxHosts`, and `cdn`, which purges a CDN by tag and adds its tag header. Routes with `revalidate` are cached in memory without it. [Caching](/docs/caching#purging-the-cdn-by-tag).
 - **`compression(options)`**: brotli and gzip for text answers from Fyrqo's own servers. `compression()` uses the defaults; settings are `server.compression`'s. [Compression](/docs/caching#compression).
@@ -149,7 +184,7 @@ A third-party plugin cannot take one of these places, because they hold only Fyr
 
 - **Only options.** A built-in is just its name and options (JSON). The build reads them, and both runtimes run Fyrqo's own code for them.
 - **The names are taken.** `definePlugin()` reserves all these names. A value in `plugins` with one of them and anything besides `options` (a hook) is a config error.
-- **Their place is fixed.** The plugins of the list still enter after the `413`, before the guards, whatever their place in the list. So no plugin can run before the rate limit or the credential check.
+- **Their place is fixed.** The plugins of the list still enter after the `413`, before the app's hooks and the guards, whatever their place in the list. So no plugin can run before the rate limit or the credential check.
 
 ### From the old keys
 
@@ -198,23 +233,26 @@ export default defineConfig({
 })
 ```
 
-```ts title="src/routes/(admin)/+layout.tsx"
+```ts
+// src/routes/(admin)/+layout.tsx: everything below it
 export const rules = { tenant: { required: true } }
 ```
 
 ```ts title="src/routes/api/status/+server.ts"
 import { route } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
 
 export const rules = { tenant: null } // off here
 
-export const POST = route({ rules: { tenant: { required: true } } }, handler) // this method only
+// This method only.
+export const POST = route({ rules: { tenant: { required: true } } }, () => json({ ok: true }))
 ```
 
 - **Levels.** From outer to inner: the config's `rules` by path, layouts (outermost first), then the page or endpoint (`export const rules`), then the method (`route({ rules })`; for a page's `POST`, its `action`'s). These are the route rules' own levels.
 - **Precedence.** The most specific level that sets a key wins, as for every key. `fyrqo routes` shows a plugin's rule and the level it came from with the built-in ones.
 - **Config values.** A path rule in the config is JSON, and its key must name a listed plugin; an unknown key is an error that lists the keys there are.
 - **Names.** A plugin can't be named after a built-in key (`cache`, `cors`, …): `definePlugin` refuses it.
-- **API versions.** An endpoint picked by its `Api-Version` header gets the rules of the version's route, the plugins' keys included.
+- **API versions.** An endpoint picked by its `Api-Version` header gets the rules of the version's route, the plugins' keys included, over the config's for the path requested (`/users`) and for its own (`/v2/users`).
 - **`undefined`.** No level sets the key: `before` and `after` get `undefined`.
 - **`null`.** Turns the plugin's `before` and `after` off for that request. Its `derive` still runs.
 - **Checking.** The value is checked against the plugin's schema, once per route and method. The hooks get the parsed value, with defaults applied. A value the schema refuses answers with the error page, naming the plugin and the route.
@@ -242,12 +280,12 @@ Inside its own hooks, a plugin's `ctx` has its own `derive`, not the other plugi
 definePlugin({
   name: 'statusPage',
   routes: {
-    '/_health': (ctx) => Response.json({ ok: true }), // GET (and HEAD)
-    '/_health/flush': { POST: flush }, // by method
+    '/_status': () => Response.json({ ok: true }), // GET (and HEAD)
+    '/_status/echo': { POST: async (ctx) => new Response(await ctx.request.text()) }, // by method
   },
   onStart: async ({ env, kv, db }) => { /* open connections, warm caches */ },
   onStop: async ({ env }) => { /* close them */ },
-  build: { files: ({ runtime, dev }) => ({ '.well-known/health.json': '{"v":1}' }) },
+  build: { files: ({ runtime, dev }) => ({ '.well-known/status.json': '{"v":1}' }) },
   validate: (config) => (config.port === 80 ? 'port 80 needs privileges' : undefined),
 })
 ```
@@ -332,13 +370,16 @@ Write each hook of the TS half in the Rust half too. One that is missing does no
 The TS half names it, with the options it is made with (JSON):
 
 ```ts
-definePlugin({ name: 'tenant', /* … */ rust: { plugin: 'my_crate::tenant', options } })
+export const tenant = (options: { header: string }) =>
+  definePlugin({ name: 'tenant', /* … */ rust: { plugin: 'my_crate::tenant', options } })
 ```
 
 - **Same contract.** The Rust side keeps the same order, the same rules (the four levels, `null`, what answers before the plugins) and the same lifecycle. Compiled routes read `ctx.tenant` as they read any `ctx` key, and a Rust hook reads it with `ctx.derived("tenant")`.
 - **Literal rules.** On a Rust build, `rules` must be written as literals.
 - **Rule values.** The Rust half gets each rule as written. Defaults a TS schema would add are not applied there, so write a rule's values out when both runtimes read it.
-- **No Rust half.** A plugin without one gets a warning on a Rust build, naming it, and the Rust server runs without it. It is never an error.
+- **Options.** The build writes `options` into the binary. Read what differs between servers, and every secret, from `app.env` in `on_start`.
+- **Missing hooks.** A Rust build reads your crate's source and compares the two halves. It stops when only the TS half has a `before`, because the Rust server would let through what that one refuses. It also stops when nothing in the Rust half reads the plugin's rule. Any other hook that only the TS half has is a warning. `fyrqo dev` stops for the same reasons in an app with the Rust runtime. When the source doesn't show the hooks, because the type comes from another crate or a macro writes the `impl`, the build can't compare them. It warns and lists the hooks to check.
+- **No Rust half.** A plugin without one gets a warning on a Rust build, naming it, and the Rust server runs without it: its `before` refuses nobody there. It is never an error.
 - **Unknown path.** A `rust.plugin` path that no linked crate has is an error.
 
 `examples/rust-app` has the `tenant` plugin in both languages, with parity cases comparing the two servers.
@@ -354,7 +395,7 @@ definePlugin({ name: 'tenant', /* … */ rust: { plugin: 'my_crate::tenant', opt
 - that a refused rule answers with the error page;
 - that `onStart` and `onStop` run once each.
 
-```ts
+```ts title="test/tenant.test.ts"
 import { test } from 'bun:test'
 import { pluginConformance } from 'fyrqo/test'
 import { tenant } from '../src/plugins/tenant.ts'
@@ -414,7 +455,7 @@ What `definePlugin()` takes.
 | `onStop?` | `(app: RunningApp) => unknown` | Runs after the server stops accepting, in reverse order, within `server.shutdown.timeout`. |
 | `build?` | `PluginBuild` | Build steps: files to emit. |
 | `validate?` | `(config: Readonly<Record<string, unknown>>) => Findings` | Checks the config as written (`fyrqo.config.ts`) when it is read: returned messages are warnings; a throw stops the build or the dev server with its message. |
-| `rust?` | `PluginRust` | Its Rust half. Without one, a Rust build warns and runs without the plugin. |
+| `rust?` | `PluginRust` | Its Rust half, with the same hooks. Without one, a Rust build warns and the server runs without the plugin. |
 
 ### `PluginRoute`
 
@@ -445,7 +486,8 @@ What a plugin's build step is told.
 ### `PluginRust`
 
 A plugin's Rust half, for the Rust runtime: a `#[fyrqo::plugin]` function by path (`'my_crate::tenant'`) in a crate
-the build links, and the options it is made with (JSON).
+the build links, and the options it is made with (JSON). A Rust build stops when only the TypeScript half has a
+`before`.
 
 | Member | Type | What it is |
 | --- | --- | --- |

@@ -33,4 +33,23 @@ if (!GlobalRegistrator.isRegistered) {
     }
   }
   Object.assign(globalThis, native, { FormData })
+  /**
+   * The nodes leave their old place before the new one is looked up, as the standard says. happy-dom changes the order
+   * of nodes that are in the right place already.
+   */
+  const together = (nodes: (Node | string)[]): DocumentFragment => {
+    const all = document.createDocumentFragment()
+    all.append(...nodes)
+    return all
+  }
+  for (const { prototype } of [Element, CharacterData]) {
+    const { after } = prototype
+    prototype.after = function (...nodes) {
+      after.call(this, together(nodes))
+    }
+  }
+  const { prepend } = Element.prototype
+  Element.prototype.prepend = function (...nodes) {
+    prepend.call(this, together(nodes))
+  }
 }

@@ -150,6 +150,68 @@ describe('two instances sharing a broker', () => {
     expect([bx.on.value, by.on.value]).toEqual([true, false])
   })
 
+  test('with an async schema a change that arrived is not sent back, and a later one stays', async () => {
+    const { broker, sent } = counting()
+    const checked = defineStore('checked', () => ({ on: signal(false), label: signal('a') }), {
+      scope: 'app',
+      sync: true,
+      schema: {
+        '~standard': {
+          version: 1,
+          vendor: 'test',
+          validate: (value) => Bun.sleep(5).then(() => ({ value: Object(value) })),
+        },
+      },
+    })
+    const a = server('a', broker)(checked)
+    const b = server('b', broker)(checked)
+    a.$patch({ on: true, label: 'from a' })
+    await delivered()
+    // While `b` checks what arrived, a request there changes one of the fields.
+    b.label.value = 'from b'
+    await Bun.sleep(30)
+    expect(sent.map((m) => decodeSync(m)?.i)).toEqual(['a', 'b'])
+    expect(b.$snapshot()).toEqual({ on: true, label: 'from b' })
+    expect(a.$snapshot()).toEqual({ on: true, label: 'from b' })
+  })
+
+  test('the saved copy a new instance reads is not sent to the others as its change', async () => {
+    const { broker, sent } = counting()
+    let copy: unknown
+    const saved = defineStore('saved', () => ({ n: signal(0), label: signal('') }), {
+      scope: 'app',
+      sync: true,
+      persist: {
+        debounce: 20,
+        storage: {
+          get: () => Bun.sleep(5).then(() => copy),
+          set: async (_key, value) => {
+            await Bun.sleep(5)
+            copy = value
+          },
+          remove: () => {},
+        },
+      },
+    })
+    const a = server('a', broker)(saved)
+    await a.$ready
+    a.$patch({ n: 1, label: 'first' })
+    await Bun.sleep(60)
+    // A newer change, not saved yet, and then another instance starts from the copy.
+    a.n.value = 2
+    await delivered()
+    const b = server('b', broker)(saved)
+    await b.$ready
+    expect(b.$snapshot()).toEqual({ n: 1, label: 'first' })
+    await Bun.sleep(60)
+    expect(a.$snapshot()).toEqual({ n: 2, label: 'first' })
+    expect(sent.map((m) => decodeSync(m)?.i)).toEqual(['a', 'a'])
+    // What is changed there is its own.
+    b.n.value = 3
+    await delivered()
+    expect([a.n.value, sent.length]).toEqual([3, 3])
+  })
+
   test('messages of another version, another format or its own instance are ignored', async () => {
     const { broker } = counting()
     const b = server('b', broker)(flags)

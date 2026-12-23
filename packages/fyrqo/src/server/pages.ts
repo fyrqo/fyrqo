@@ -1,6 +1,7 @@
 /** Run page actions and layout loaders, render the document and recover through the nearest boundary. */
 import { CACHE_PAGE, LANG, PRERENDER_HEADER, RENDER_TIMEOUT } from '#config/defaults'
-import { I18N_KEY, PREFS_KEY, STATE_KEY, URL_KEY } from '#config/keys'
+import { I18N_KEY, PREFS_KEY, PROMISES_KEY, STATE_KEY, URL_KEY } from '#config/keys'
+import type { TrailingSlash } from '#config/paths'
 import { currentScope, isThenable, type JSX, Suspense } from '#core'
 import {
   type Boundary,
@@ -30,12 +31,14 @@ import {
 import {
   htmlLang,
   type I18nRuntime,
+  pageMark,
   preferenceAttrs,
   readPreferences,
   seoTags,
   translateHead,
 } from './i18n.ts'
 import { timed } from './observe.ts'
+import { PagePromises } from './promises.ts'
 import { crossSite, type requestObservers, wantsHtml } from './request-context.ts'
 import { defaulted, HttpError, htmlResponse, json, plainError, withHeaders } from './responses.ts'
 import {
@@ -55,7 +58,7 @@ export interface PageContext {
   dev: boolean
   report: ReturnType<typeof requestObservers>['report']
   pagesServed: (platform: unknown) => boolean
-  slashes: AppOptions['trailingSlash']
+  slashes: TrailingSlash
   csrf: boolean
   trusted: string[]
   i18n: { o: NonNullable<AppOptions['i18n']>; rt: I18nRuntime } | null
@@ -113,7 +116,10 @@ function pageScope(
           },
           (head.links ?? []).some((l) => l.rel === 'canonical'),
         )
-      if (prerender && status === 200 && o.script) extras.scripts += `<script>${o.script}</script>`
+      if (prerender && status === 200 && o.script) {
+        extras.scripts += `<script>${o.script}</script>`
+        extras.html += pageMark(ctx.url.pathname, pages.slashes)
+      }
     } else extras.html = ` lang="${escapeHtml(app.options?.lang ?? LANG)}"`
     if (prefs) {
       const values = readPreferences(prefs, ctx.request.headers.get('cookie'))
@@ -130,12 +136,16 @@ function pageScope(
  * Runs the loaders at once and waits for their data. The first that fails or answers, thrown or returned, ends the
  * wait. A loader that returns a plain value adds no promise.
  */
-async function loadAll(loaders: readonly (() => unknown)[]): Promise<unknown[]> {
+async function loadAll(
+  loaders: readonly (() => unknown)[],
+  promises: PagePromises,
+): Promise<unknown[]> {
   const running: unknown[] = []
+  const data = (out: unknown): unknown => promises.hear(dataOf(out))
   try {
     for (const load of loaders) {
       const out = load()
-      running.push(isThenable(out) ? out.then(dataOf) : dataOf(out))
+      running.push(isThenable(out) ? out.then(data) : data(out))
     }
   } catch (e) {
     // Answered at once: nobody waits for the loaders already running, so a failure of theirs has no other handler.
@@ -159,13 +169,30 @@ async function renderTree(
   loadLeaf: () => unknown,
   leafLoads: boolean,
   view: (data: unknown) => unknown,
+  promises: PagePromises,
 ): Promise<Response> {
-  const loading = () => loadAll([...layouts.map((l) => () => l.loader?.(ctx)), loadLeaf])
+  const loading = () => loadAll([...layouts.map((l) => () => l.loader?.(ctx)), loadLeaf], promises)
   const loads = leafLoads || layouts.some((l) => l.loader !== undefined)
   const results = await (loads ? timed(ctx.request, 'load', loading) : loading())
   return timed(ctx.request, 'render', () =>
-    renderDocument(pages, leaf, layouts, ctx, headers, status, view, results),
+    renderDocument(pages, leaf, layouts, ctx, headers, status, view, results, promises),
   )
+}
+
+/** Listens to the promises that the loaders of `page` hand out: a failure it does not show goes to `handleError`. */
+function withPromises(
+  pages: PageContext,
+  ctx: RequestContext,
+  status: number,
+  page: (promises: PagePromises) => Promise<Response>,
+): Promise<Response> {
+  const promises = new PagePromises((e) => {
+    // `error(404)` or a redirect is an answer, not a failure, and nobody is left to give it to.
+    if (e instanceof HttpError || e instanceof Response) return
+    pages.report(e, ctx, 'stream', status, 'a promise failed that the page did not show')
+  })
+  currentScope()?.data.set(PROMISES_KEY, promises)
+  return promises.during(page(promises))
 }
 
 /** The document of a page whose loaders have run (`results`: the layouts' data, then the leaf's). */
@@ -178,6 +205,7 @@ async function renderDocument(
   status: number,
   view: (data: unknown) => unknown,
   results: unknown[],
+  promises: PagePromises,
 ): Promise<Response> {
   const { app, dev, slashes, report, i18n } = pages
   const head: HeadData = {}
@@ -209,6 +237,7 @@ async function renderDocument(
       },
     ]
   const extras = pageScope(pages, ctx, renderCtx, head, status, prerender)
+  renderCtx.scope?.data.set(PROMISES_KEY, promises)
   const base = { params: ctx.params, url: ctx.url }
   const outlet = clientNavigation(app.options ?? {}) !== null
   const render = (): unknown => {
@@ -265,7 +294,7 @@ async function renderDocument(
   return streamResponse(
     app,
     head,
-    stream,
+    { ...stream, chunks: promises.streaming(stream.chunks) },
     renderCtx,
     status,
     headers,
@@ -277,7 +306,7 @@ async function renderDocument(
   )
 }
 
-export async function renderPage(
+export function renderPage(
   pages: PageContext,
   page: PageModule,
   layouts: LayoutModule[],
@@ -286,6 +315,22 @@ export async function renderPage(
   loading: LoadingModule | undefined,
   /** `Cache-Control` from the route's rules, else the framework's default for pages. */
   cache: string | undefined,
+): Promise<Response> {
+  return withPromises(pages, ctx, 200, (promises) =>
+    answerPage(pages, page, layouts, ctx, headers, loading, cache, promises),
+  )
+}
+
+/** Runs the page's action for a post, then renders it. */
+async function answerPage(
+  pages: PageContext,
+  page: PageModule,
+  layouts: LayoutModule[],
+  ctx: RequestContext,
+  headers: Headers,
+  loading: LoadingModule | undefined,
+  cache: string | undefined,
+  promises: PagePromises,
 ): Promise<Response> {
   const { csrf, trusted } = pages
   let form: unknown
@@ -305,7 +350,7 @@ export async function renderPage(
     if ('invalid' in outcome) {
       form = outcome.invalid
       status = 400
-    } else form = dataOf(outcome.value)
+    } else form = promises.hear(dataOf(outcome.value))
   }
   const response = await renderTree(
     pages,
@@ -347,6 +392,7 @@ export async function renderPage(
           })
         : view()
     },
+    promises,
   )
   if (!response.headers.has('cache-control')) {
     response.headers.set('cache-control', cache ?? CACHE_PAGE)
@@ -457,8 +503,6 @@ async function renderError(
 ): Promise<Response> {
   const { report } = pages
   const boundary = await boundaryFor(pages, status, ctx, route, access)
-  // After the hooks around the page, which may set headers.
-  headers.set('cache-control', 'no-store')
   if (!boundary) return plainError(status, message, headers)
   const { at } = boundary
   const props: ErrorProps = {
@@ -473,16 +517,19 @@ async function renderError(
     dataOf(boundary.page.default({ ...props, 'client:load': true } as never))
   for (const layouts of [boundary.layouts, []]) {
     try {
-      return await renderTree(
-        pages,
-        boundary.page,
-        layouts,
-        at,
-        headers,
-        status,
-        () => props,
-        false,
-        view,
+      return await withPromises(pages, at, status, (promises) =>
+        renderTree(
+          pages,
+          boundary.page,
+          layouts,
+          at,
+          headers,
+          status,
+          () => props,
+          false,
+          view,
+          promises,
+        ),
       )
     } catch (e) {
       report(e, ctx, 'error-page', status, 'error page failed to render')
@@ -518,5 +565,8 @@ export async function fromThrown(
   if (!wantsHtml(ctx.request) || (!route?.page && !pagesServed(ctx.platform)))
     return withHeaders(json({ status, message }, { status }), headers)
   const stack = !known && dev && e instanceof Error ? e.stack : undefined
-  return renderError(pages, status, message, ctx, headers, route, access, stack)
+  const page = await renderError(pages, status, message, ctx, headers, route, access, stack)
+  // Whatever the hooks and the loaders around the page set: nobody keeps an error page.
+  page.headers.set('cache-control', 'no-store')
+  return page
 }

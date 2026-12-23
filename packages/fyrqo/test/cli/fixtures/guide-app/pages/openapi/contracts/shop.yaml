@@ -1,0 +1,10 @@
+openapi: 3.1.0
+info: { title: Shop, version: 1.0.0 }
+paths:
+  /tees:
+    get:
+      operationId: listTees
+      responses:
+        '200':
+          description: Every tee
+          content: { application/json: { schema: { type: array, items: { type: string } } } }

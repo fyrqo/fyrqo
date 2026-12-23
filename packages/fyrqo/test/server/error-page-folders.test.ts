@@ -296,15 +296,24 @@ describe('at an address without a route, the rules of a page in the folder come 
     expect(calls).toEqual(['root guard', 'hangs'])
   })
 
-  test('a limit that cannot be counted closes the folders', async () => {
+  test('a limit whose store is down is counted by the server, and closes the folders past it', async () => {
     const kv = {
       get: () => Promise.reject(new Error('the store is down')),
       set: () => Promise.reject(new Error('the store is down')),
       delete: () => Promise.resolve(),
     }
     const ask = await app(files({ rateLimit: LIMIT }), { hooks: { drivers: { kv } } })
-    expect((await ask('/admin/a', RIGHT)).shown).toBe('+404 404')
-    expect(calls).toEqual([])
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      for (const path of ['/admin/a', '/admin/b'])
+        expect((await ask(path, RIGHT)).shown).toBe('root > admin > admin/+404 404')
+      calls.length = 0
+      expect((await ask('/admin/c', RIGHT)).shown).toBe('+404 404')
+      expect(calls).toEqual([])
+      expect(log.mock.calls).toHaveLength(1)
+    } finally {
+      log.mockRestore()
+    }
   })
 })
 
@@ -336,7 +345,8 @@ describe('what the hooks of a folder leave', () => {
       hooks: { before: [note('app before')], after: [after] },
     })
     expect((await ask('/admin/users')).shown).toBe('root > +error 500')
-    expect(calls).toEqual(['app before', 'root loader', 'root loader'])
+    // Once on the way to the page, and once for the root, whose layout is around both error pages.
+    expect(calls).toEqual(['app before', 'app before', 'root loader', 'root loader'])
   })
 })
 

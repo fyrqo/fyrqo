@@ -64,6 +64,16 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_COMPATIBILITY_DATE: option(
     '`compatibility_date` in your Wrangler config (a newer date is kept)',
   ),
+  LAMBDA_ANSWER_MARGIN: fixed(
+    "The time an AWS Lambda function needs to send its answer before the platform stops it. The function's timeout is yours to set.",
+  ),
+  CLOUDFLARE_CONDITIONS: fixed("Wrangler's own: packages name their entry for Workers with them."),
+  VERCEL_EDGE_CONDITIONS: fixed('Packages name their entry for the Edge runtime with them.'),
+  VERCEL_EDGE_MODULES: fixed('A fact of the runtime.'),
+  VERCEL_EDGE_BUNDLED: fixed('Which of its Node modules Bun has whole in JavaScript.'),
+  TAURI_ANDROID_BODY: fixed(
+    'What an app on Android says of a request whose body the system drops.',
+  ),
   CLOUDFLARE_ASSETS_BINDING: option('`assets.binding` in your Wrangler config'),
   CLOUDFLARE_HTML_HANDLING: option('`assets.html_handling` in your Wrangler config'),
   CACHE_PAGE: option('`export const cache` in a page, or `headers` in the config'),
@@ -83,10 +93,62 @@ export const CLASSES: Record<string, DefaultClass> = {
   OTLP_SEND_TIMEOUT: fixed(
     'Bound the lifetime of a telemetry export when the collector stops responding.',
   ),
+  OTLP_RETRY_STATUSES: fixed('The OTLP/HTTP specification lists them.'),
+  OTLP_RETRY_DELAY: fixed('The OTLP/HTTP specification asks for a growing pause after a failure.'),
+  OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
+  LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),
   ACCEPT_RETRY_MS: fixed('Back off after a socket accept error to avoid a busy loop.'),
+  CONNECTION_RUNS: fixed(
+    'A form or a write runs to its end on the Rust server when its visitor leaves. This bounds how many one connection leaves behind.',
+  ),
+  HTTP3_HEADER_BYTES: fixed(
+    'Bounds the memory of a request on the Rust server before the app sees it. Browsers and proxies keep headers far smaller.',
+  ),
+  HTTP3_HEADERS_AT_ONCE: fixed(
+    'Bounds the memory of unfinished headers on the Rust server. A header block is there in a few packets, so a turn is short.',
+  ),
+  HTTP3_RECEIVE_BYTES: fixed(
+    'Bounds what one connection holds in memory on the Rust server. It limits no upload that the app reads.',
+  ),
+  COMPRESS_CACHE_ENTRY_BYTES: option(
+    '`server.compression.cacheEntries`: more copies may take more memory',
+  ),
+  COMPRESS_COPY_BYTES: fixed(
+    'Bounds the memory one file takes on the Rust server. A larger one is compressed for each visitor as it is sent.',
+  ),
+  COMPRESS_COPY_WAIT: fixed(
+    'How long a visitor waits on the Rust server for the best copy of a file, once after a start. Then the file comes at the dynamic quality.',
+  ),
+  COMPRESS_INLINE_BYTES: fixed(
+    'A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request.',
+  ),
+  LOADER_PROMISE_VALUES: fixed(
+    'Bounds what the search for promises adds to a page with large data: about 5 microseconds. `defer` needs no search.',
+  ),
+  INIT_RETRY_MAX: fixed(
+    'Bounds how long an instance stays out of service after what its `init` needs is back. `server.restartDelay` sets the first pause.',
+  ),
+  START_RETRY_AFTER: fixed(
+    'Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it.',
+  ),
+  SHUTDOWN_AGAIN: fixed(
+    'Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it.',
+  ),
   PORTABLE_STRING_LIMIT: fixed('Bound memory for a single string expansion in portable code.'),
   WEBSOCKET_FRAGMENTS: fixed('WebSocket message fragment safety limit'),
+  REALTIME_MESSAGE_COST: fixed(
+    'About what a waiting message costs in memory, however short it is.',
+  ),
+  BODY_READ_PAUSE: fixed(
+    'Work after the answer may read on; a body nobody reads any more holds up the next request on the connection.',
+  ),
+  CLEAR_PAGES_AHEAD: fixed(
+    '`Clear-Site-Data` of the answer to a `POST`, `PUT`, `PATCH` or `DELETE` in document mode',
+  ),
   IDEMPOTENCY_PENDING_TTL: fixed('maximum age in seconds of a pending idempotency marker'),
+  IDEMPOTENCY_RETRY_AFTER: fixed(
+    '`Retry-After` in seconds while the first request with the key runs',
+  ),
   IDEMPOTENCY_TTL: option('`export const idempotent = { ttl }` in the route'),
   WEBHOOK_TOLERANCE: option('`verifyWebhook(request, secret, { tolerance })`'),
   WEBHOOK_REPLAY_MAX_ENTRIES: option(
@@ -152,6 +214,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   ENV_WORK_DIR: fixed(
     "The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it.",
   ),
+  ENV_RUST_FOUND: fixed(
+    "The variable Fyrqo's Rust macros read to compare what they stand on with what the build found. The CLI sets it for its own builds.",
+  ),
   ENV_HOST: fixed('The variable hosts set for the address to listen on.'),
   JS_EXTENSIONS: fixed('Fyrqo compiles TypeScript only, so that every app is typed.'),
   RUST_WORKER_CRATE: fixed('The version of workers-rs the generated Worker code is written for.'),
@@ -166,6 +231,8 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A missing file must reach the Worker, which renders your `+404` page.',
   ),
   CLOUDFLARE_ROUTE_RULES_MAX: fixed("Cloudflare's own limit on route rules."),
+  CLOUDFLARE_ROUTE_RULE_LENGTH: fixed("Cloudflare's own limit on the length of a route rule."),
+  CLOUDFLARE_HEADER_RULES_MAX: fixed("Cloudflare's own limit on the rules of `_headers`."),
   VERCEL_ISR_RUNTIME: option(
     '`vercelAdapter({ isr: { runtime } })` chooses the Node runtime of public prerender functions.',
   ),
@@ -178,6 +245,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_CHANNELS_BINDING: fixed('The binding of the Durable Object class above.'),
   CHANNEL_PREFIX: fixed(CHANNEL_PROTOCOL),
   CHANNEL_TOKEN_HEADER: fixed(CHANNEL_PROTOCOL),
+  REALTIME_CLOSE_TIMEOUT: fixed(
+    '`close()` returns at once. This only ends a connection whose other side takes nothing.',
+  ),
   PUBSUB_STORE_TOPIC: fixed(PUBSUB_TOPICS),
   PUBSUB_CHANNEL_TOPIC: fixed(PUBSUB_TOPICS),
   CHANNEL_LOCALS_HEADER: fixed(CHANNEL_PROTOCOL),
@@ -196,13 +266,19 @@ export const CLASSES: Record<string, DefaultClass> = {
     'How many milliseconds a write to `app.cache.store` may take before it counts as failed. No visitor waits for it.',
   ),
   CACHE_WRITE_INTERVAL: fixed(
-    'Workers KV takes one write per second to a key. Every store gets that pace, and the server answers from the newest copy meanwhile.',
+    'Workers KV takes one write per second to a key. The copies in every cache store get that pace, and the server answers from the newest one meanwhile. A session that KV refuses as too soon is written again after this many milliseconds.',
+  ),
+  KV_WRITE_TRIES: fixed(
+    'How often a changed session, or the note of an `Idempotency-Key`, is written when Workers KV refuses it as too soon. Then the request fails.',
+  ),
+  SHARED_RUN_TIMEOUT: fixed(
+    'One request renders a page with `revalidate` for all who wait for it. After this many milliseconds, another one renders it anew.',
   ),
   SHARED_RUN_SILENCE: fixed(
     'On a Rust Worker, one request does the work that several wait for (`init`, the render of a page with `revalidate`), and gives a sign of life every second. After this many milliseconds without one, another request begins the work anew.',
   ),
   WRITE_TURN_TIMEOUT: fixed(
-    'On a Rust Worker, how many milliseconds a request may keep other writes of the same session or counter waiting. Then the next one goes on.',
+    'How many milliseconds a request may keep other writes of the same session waiting. Then the next one goes on.',
   ),
   CACHE_TTL_MAX: fixed(
     'How many seconds a store that expires its entries keeps a copy that has no end, so the copies of old builds leave it.',
@@ -218,10 +294,20 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A name between the `fyrqo-macros` crate and the build, which ship together.',
   ),
   SQLITE_KV_SWEEP_WRITES: fixed('Amortize indexed cleanup of expired keys in both runtimes.'),
-  SQLITE_BUSY_TIMEOUT: fixed('The SQLite connection busy wait shared by both runtimes.'),
+  SQLITE_BUSY_TIMEOUT: fixed('How long a write to a SQLite file waits for another writer.'),
+  SQLITE_BUSY_PAUSE: fixed(
+    'The longest pause between two tries while another process writes to a SQLite file.',
+  ),
+  DATA_FILES_TEMP_AGE: fixed(
+    'From this age on, a temporary file of `ctx.files` was left by a crash and is removed.',
+  ),
   SCHEMA_MAX_ISSUES: fixed('Bounded error response on both runtimes.'),
-  SCHEMA_MAX_DEPTH: fixed('Bounded validator recursion on both runtimes.'),
-  JOBS_CRON_CATCHUP: fixed('Bounded host scheduler recovery interval.'),
+  SCHEMA_MAX_DEPTH: fixed(
+    'How many lists and objects inside each other a check goes through, on both runtimes.',
+  ),
+  JOBS_CRON_CATCHUP: fixed(
+    "How far back a call of the host's scheduler looks for a missed run, where all instances share the locks.",
+  ),
   SCHEMA_FORMAT_EMAIL: fixed(SCHEMA_RULE),
   SCHEMA_FORMAT_UUID: fixed(SCHEMA_RULE),
   SCHEMA_FORMAT_URI: fixed(SCHEMA_RULE),

@@ -230,7 +230,7 @@ fn a_schedule_ticks_once_across_instances() {
             Jobs::new(manifest(&[("daily", s.clone())]), handlers, None, jobs::Stores::default(), Some(queue.clone()))
         };
         let (a, b) = (make(), make());
-        let at = ms("2026-03-01T02:05:20Z") as f64;
+        let at = ms("2026-03-01T02:00:20Z") as f64;
         assert_eq!(a.tick(at).await.unwrap(), 1);
         assert_eq!(b.tick(at).await.unwrap(), 0);
         assert_eq!(a.tick(ms("2026-03-01T02:01:00Z") as f64).await.unwrap(), 0);
@@ -239,6 +239,22 @@ fn a_schedule_ticks_once_across_instances() {
         let jobs = Arc::new(a);
         let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
         assert_eq!(jobs.run(due[0].clone(), &platform).await.outcome, Outcome::Done);
+    });
+}
+
+/// A host calls once a minute, and each call reaches a new instance: nobody can tell a missed run from one made there.
+#[test]
+fn in_memory_only_the_minute_of_the_call_counts() {
+    block_on(async {
+        let mut s = spec(Backoff::Exponential, 10, 100);
+        s.schedule = Some("0 2 * * *".into());
+        let mut runs = 0;
+        for minute in -2..65 {
+            let stores = jobs::Stores::default();
+            let jobs = Jobs::new(manifest(&[("daily", s.clone())]), HashMap::new(), None, stores, None);
+            runs += jobs.tick((ms("2026-03-01T02:00:03Z") + minute * 60_000) as f64).await.unwrap();
+        }
+        assert_eq!(runs, 1);
     });
 }
 

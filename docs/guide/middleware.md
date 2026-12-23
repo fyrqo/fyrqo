@@ -33,11 +33,16 @@ that `id` is a `string` here.
 
 Loaders read the user back from `locals`:
 
-```ts title="src/routes/account/+page.tsx"
+```tsx title="src/routes/account/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { type RequestContext, redirect } from 'fyrqo/server'
+
 export function loader({ locals }: RequestContext) {
   if (!locals.user) throw redirect('/login')
   return { name: locals.user.name }
 }
+
+export default ({ data }: PageProps<'/account'>) => <h1>Hello {data.name}</h1>
 ```
 
 `handle` sets `locals` by hand, so they are typed only by [`Locals`](/docs/sessions#guards). A `before` hook that
@@ -74,10 +79,8 @@ The guard covers the error pages of this folder (`+error`, `+404`) too. A visito
 and its `loader` does not run for them. A 403 shows the
 [error page above the folder](/docs/error-handling#what-a-refused-visitor-sees).
 
-When other code needs to know the route, read `ctx.route.id` in a [`before` hook](#before-and-after-hooks). It is
-`'/admin/users'` whatever the address was. In `handle`, `localeRoute(ctx.url.href).id` from `fyrqo/i18n` gives the path
-without its locale and translation. That works on the TypeScript runtime (the Rust build takes `localeRoute` in
-components only), and it does not know a version picked by a header.
+When other code needs to know the route, read `ctx.route.id`, in `handle` and in every other hook. It is
+`'/admin/users'` whatever the address was.
 
 The OpenAPI document and the [API reference page](/docs/openapi#the-reference-page) are the exception: they are not
 routes, so no `guard` and no `before` hook runs for them. Each has one address. There, comparing `ctx.url.pathname` in
@@ -97,35 +100,42 @@ warning.
 | Show an error page | `throw error(503, 'Back in an hour')`: renders the nearest `+error` page |
 | Change the response | `const res = await resolve(ctx)`, then `res.headers.set(…)` |
 
-`ctx` has `request`, `url`, `locals`, `platform` (Cloudflare bindings and the like, typed by `fyrqo sync`) and `setHeader`. Route `params` don't exist yet: routing happens inside `resolve`.
+`ctx` has `request`, `url`, `route`, `locals`, `platform` (Cloudflare bindings and the like, typed by `fyrqo sync`) and `setHeader`. Route `params` don't exist yet: `resolve` reads them.
+
+After `resolve`, `ctx.locals` has what the route's hooks added. An error or a redirect that `handle` throws then goes out
+with the headers and cookies the route set through `ctx`.
 
 ## Before and after hooks
 
-`handle` runs before routing, for everything. A hook runs after routing, so it knows the route: export `before` and
-`after` lists from `src/hooks.ts` (every route), a `+layout` (every route below it), a `+page` or `+server` (that
+`handle` runs for every request, also where no route answers. A hook runs for a route, and has its `params`: export
+`before` and `after` lists from `src/hooks.ts` (every route), a `+layout` (every route below it), a `+page` or `+server` (that
 route), or a method's `route()` (that method):
 
 ```ts title="src/hooks.ts"
-import { background, type RequestContext } from 'fyrqo/server'
+import { type After, background, type RequestContext } from 'fyrqo/server'
+import { findUser } from './lib/users.ts'
 
 async function session(ctx: RequestContext) {
   const id = ctx.session.get('userId')
   return { locals: { user: id ? await findUser(id) : undefined } }
 }
 
-async function securityHeaders({ response }: { ctx: RequestContext; response: Response }) {
+const securityHeaders: After = ({ response }) => {
   response.headers.set('x-frame-options', 'DENY')
 }
 
-async function audit({ ctx, response }: { ctx: RequestContext; response: Response }) {
-  await sendToAuditLog(ctx.requestId, response.status)
+const countVisit: After = async ({ ctx }) => {
+  await ctx.db.run('INSERT INTO visits (route) VALUES (?)', [ctx.route.id])
 }
 
 export const before = [session]
-export const after = [securityHeaders, background(audit)]
+export const after = [securityHeaders, background(countVisit)]
 ```
 
 ```ts title="src/routes/orders/+server.ts"
+import { route, s } from 'fyrqo/openapi'
+import { error, json, type RequestContext } from 'fyrqo/server'
+
 async function signedIn(ctx: RequestContext) {
   const { user } = ctx.locals // from `session` above
   if (!user) throw error(401, 'Sign in to order')
@@ -133,25 +143,33 @@ async function signedIn(ctx: RequestContext) {
 }
 
 export const POST = route(
-  { body: Order, before: [signedIn, checkStock], after: [background(sendConfirmation)] },
-  async (ctx, { body }) => json(await createOrder(ctx.locals.user, body), { status: 201 }),
+  { body: s.object({ sku: s.string() }), before: [signedIn] },
+  async (ctx, { body }) => {
+    await ctx.db.run('INSERT INTO orders (user, sku) VALUES (?, ?)', [ctx.locals.user.id, body.sku])
+    return json({ ok: true }, { status: 201 })
+  },
 )
 ```
 
 Take the user from `ctx.session`, which only the server can write. A plain cookie such as `ctx.cookies.get('user')`
 holds whatever the visitor put in it, so it is never an identity.
 
-They run in this order:
+They run from the outside in:
 
-1. the guards (`guard` in layouts and the route), and rate limits;
-2. the global `before`, then the layouts' from the outermost in, then the route's;
-3. for a `route()` method: validation, then the method's `before` (it gets the validated input too);
-4. the handler;
-5. the `after` hooks in the opposite order: the method's, the route's, the layouts' from the innermost out, the
+1. rate limits;
+2. the global `before` (`src/hooks.ts`);
+3. each layout from the outermost in: its [`guard`](/docs/sessions#guards), then its `before`;
+4. the page or endpoint: its `guard`, then its `before`;
+5. for a `route()` method: validation, then the method's `before` (it gets the validated input too);
+6. the handler;
+7. the `after` hooks in the opposite order: the method's, the route's, the layouts' from the innermost out, the
    global ones. They run on every answer, error pages included.
 
-A guard runs before every `before` hook, so it does not see the `locals` they return. In a guard, read `ctx.session` or
-what `handle` put on `ctx.locals`, or write the check as a `before` hook.
+So a guard sees the `locals` that the hooks outside its folder return, such as the `user` of `session` above. A hook in
+the same file runs after the guard, only for those it lets in. Where a guard refuses, the hooks outside it have run.
+
+`fyrqo dev` warns when a guard or hook reads a field of `ctx.locals` that a later hook adds. The field was not there
+yet, so a check like `if (ctx.locals.user?.banned)` would let everybody in.
 
 | A `before` can | Do this |
 | --- | --- |
@@ -175,6 +193,9 @@ where no route matched (a 404 page, and its layouts' loaders), and on a channel 
 What a `before` returns in `{ locals }` is typed for what runs after it, with no cast and no declaration:
 
 ```ts title="src/hooks.ts"
+import type { RequestContext } from 'fyrqo/server'
+import { findUser } from './lib/users.ts'
+
 async function session(ctx: RequestContext) {
   const id = ctx.session.get('userId')
   const user = id ? await findUser(id) : undefined // User | undefined
@@ -183,8 +204,13 @@ async function session(ctx: RequestContext) {
 export const before = [session]
 ```
 
-```ts title="src/routes/account/+page.tsx"
+```tsx title="src/routes/account/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import type { RequestContext } from 'fyrqo/server'
+
 export const loader = (ctx: RequestContext<'/account'>) => ({ name: ctx.locals.user?.name }) // typed
+
+export default ({ data }: PageProps<'/account'>) => <h1>Hello {data.name}</h1>
 ```
 
 `fyrqo sync` (and `dev` and `build`) writes it down in `.fyrqo/types/routes.d.ts`, from the return types of the hooks:
@@ -196,7 +222,7 @@ export const loader = (ctx: RequestContext<'/account'>) => ({ name: ctx.locals.u
 - **A method's** (`route({ before })`) are typed on its handler's `ctx`.
 
 A local no hook adds is `unknown` (`ctx.locals.usr.name` fails to type-check). `Locals` still types what `handle` or
-your own code sets (`declare module 'fyrqo/router' { interface Locals { … } }`), and `HookLocals<typeof hook>` names
+your own code sets ([an example](/docs/sessions#guards)), and `HookLocals<typeof hook>` names
 what a hook adds. `sequence(a, b)` keeps what `a` and `b` add.
 
 - A plain array has one element type, and a sync hook that returns nothing absorbs the others' in it (TypeScript
@@ -212,9 +238,11 @@ what a hook adds. `sequence(a, b)` keeps what `a` and `b` add.
 - **`background(hook)`** in a list runs that hook after the response has been sent, never delaying it. A `before` in
   the background can't add `locals` or answer; an `after` in the background sees the status and headers.
 - **`ctx.defer(task)`** does the same from a handler or hook: `ctx.defer(() => sendEmail(user))`.
+- Read the request's body before you answer. The host drops what is left of it with the response.
 
 The host keeps such work alive (`waitUntil` on Workers, Vercel and Netlify; Fyrqo's server finishes it before a
-graceful stop). A failure goes to `handleError` with `where: 'background'`. At most `app.deferMaxTasks` (1024) run at
+graceful stop). AWS Lambda has no time after the answer: there the function ends when the work is done, and the visitor waits
+for it unless the function streams ([AWS Lambda](/docs/deployment#aws-lambda)). A failure goes to `handleError` with `where: 'background'`. At most `app.deferMaxTasks` (1024) run at
 once per process: past that, a response waits for its own deferred work, so nothing is dropped and memory stays bounded.
 
 ### Channel connections
@@ -226,6 +254,9 @@ connection, and an SSE connection's messages (its POSTs) run no hooks: they belo
 through.
 
 ```ts title="src/channels/chat.ts"
+import { error, type RequestContext } from 'fyrqo/server'
+import { mayJoin } from '../lib/rooms.ts' // your check
+
 async function member(ctx: RequestContext) {
   const { user } = ctx.locals
   const room = ctx.url.searchParams.get('room') ?? 'lobby' // the visitor's choice, so check it
@@ -278,31 +309,34 @@ typed on the TS side.
 
 ## Before the first request: `init`
 
-`init` in the same file runs **once**, before the first request is answered: open a connection, warm a cache, check
-that a service answers. Both runtimes run it.
+`init` in the same file runs before the first request is answered: open a connection, warm a cache, check that a
+service answers. It runs once in each process: the TypeScript server starts one per core
+([`server.workers`](/docs/deployment#capacity)). Both runtimes run it.
 
 ```ts title="src/hooks.ts"
 import type { Init } from 'fyrqo/server'
 
 export const init: Init = async ({ env }) => {
-  await fetch(`${env.SEARCH_URL}/health`).then((r) => {
-    if (!r.ok) throw new Error('search is down')
-  })
+  const answer = await fetch(`${env.SEARCH_URL}/health`)
+  if (!answer.ok) throw new Error('search is down')
 }
 ```
 
 - `env` holds the variables of the server's process, and on Cloudflare the Worker's `env`: its vars, secrets and bindings.
 - A request that arrives while `init` runs waits for it. On hosts that start per request (Workers, functions),
-  the first request runs it.
+  the first request runs it, to its end when that visitor leaves. If the host ends that request on the way, one of
+  those that wait runs `init` again.
 - With `server.health` on, the readiness check (`/_fyrqo/ready`) answers 503 until `init` has finished, so an
   orchestrator sends no traffic before then. See [Health, readiness and metrics](/docs/deployment#health-readiness-and-metrics).
 - When `init` throws, the error is logged, readiness stays 503 and requests get a 503: an instance that could not
-  start never serves half started.
+  start never serves half started. It then runs again after 1 second (`server.restartDelay`), 2, 4 and so on, up to 30,
+  until it works. Write it so that it can run twice: close what you opened before you throw. On hosts that start per
+  request, the next request runs it again.
 
 ## Notes
 
 - **Prerendered pages and static files skip `handle`**: hosts serve them as files. `handle` runs once for each prerendered page at build time (with no cookies), never per visitor. Protect pages with a login by keeping them server-rendered.
 - **Cached routes.** A route with `revalidate` tells CDNs to keep its answer, unless a `guard` or a `before` hook comes before it ([Behind a guard or a hook](/docs/rendering#behind-a-guard-or-a-hook)). `handle` runs for every request, so it doesn't count. A method's own `before` runs only when the copy is rendered. So refuse the visitors of a cached route in a `guard`.
 - Keep it fast: it runs before every response. Load data in loaders, which run in parallel.
-- There's one `hooks.ts` per app. To compose several steps, list them in `before` and `after`, or combine them with `sequence(a, b)`.
+- There's one `hooks.ts` per app. To compose several steps, list them in `before` and `after`, or combine them with `sequence(a, b)`. In both, a hook sees the `locals` of those before it.
 - Hooks get `ctx` as `HookRequestContext` (`fyrqo/server`): a `RequestContext` whose `route.id` is always set.

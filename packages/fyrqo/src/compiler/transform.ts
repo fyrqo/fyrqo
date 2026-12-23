@@ -3,19 +3,19 @@ import type {
   JSXAttributeItem,
   JSXChild,
   JSXElement,
-  JSXElementName,
   JSXFragment,
   Program,
 } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
-import { booleanText } from '#config/text'
+import { booleanText, delegated } from '#config/text'
 import { type AnyNode, isNode, jsxAttrName, jsxName, type Spanned, unwrapTs } from './ast.ts'
-import { DEV_SIGNALS, devSignals } from './dev-signals.ts'
+import { type ChildPart, isComponentName, meaningfulChildren } from './children.ts'
+import type { CodeFiles } from './code-files.ts'
+import { devSignals } from './dev-signals.ts'
 import { SourceEdits } from './edits.ts'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import {
-  cleanJsxText,
-  DELEGATED_EVENTS,
+  canBeFilled,
   DOM_PROPERTIES,
   decodeEntities,
   escapeAttr,
@@ -34,7 +34,8 @@ import {
   type RouteIdIssue,
   routeIdIssues,
 } from './routes.ts'
-import { stripServerExports } from './server-exports.ts'
+import { browserPart } from './server-exports.ts'
+import { ALONE, boundAttr, meetsOthers, templateAttr, templateTexts } from './templates.ts'
 
 export type CompileMode = 'dom' | 'ssr'
 
@@ -57,6 +58,10 @@ export interface CompileOptions {
   env?: EnvOptions
   /** Says whether an imported hook uses reactive state. Both modes need the same one. */
   reactive?: ReactiveLookup
+  /** A route file in `dom` mode that no other browser module imports: its islands and what they need, nothing else. */
+  islandsOnly?: boolean
+  /** The app's modules of this build, for `islandsOnly`. */
+  files?: CodeFiles
 }
 
 export interface CompileResult extends Omit<Islands, 'sites'> {
@@ -141,13 +146,6 @@ function literalValue(expr: AnyNode): { value: string | number | boolean | null 
   return undefined
 }
 
-function isComponentName(name: JSXElementName): boolean {
-  if (name.type === 'JSXMemberExpression') return true
-  if (name.type !== 'JSXIdentifier') return false
-  const first = name.name[0] ?? ''
-  return first !== first.toLowerCase() || name.name.includes('.')
-}
-
 /** Only generated literals pass through here. Keep the HTML script parser out of data and
  * preserve line separators as characters in the value, never new lines in the emitted source. */
 function jsLiteral(value: string | readonly string[]): string {
@@ -158,35 +156,6 @@ function jsLiteral(value: string | readonly string[]): string {
 
 const propKey = (name: string): string => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : jsLiteral(name))
 
-interface ChildPart {
-  kind: 'text' | 'element' | 'expr' | 'component'
-  node: JSXChild
-  text?: string
-}
-
-/** Removes comments and empty whitespace children, decoding the remaining text. */
-function meaningfulChildren(children: JSXChild[]): ChildPart[] {
-  const out: ChildPart[] = []
-  for (const child of children) {
-    if (child.type === 'JSXText') {
-      const text = cleanJsxText(child.raw ?? child.value)
-      if (text) out.push({ kind: 'text', node: child, text })
-    } else if (child.type === 'JSXExpressionContainer') {
-      if (child.expression.type !== 'JSXEmptyExpression') out.push({ kind: 'expr', node: child })
-    } else if (child.type === 'JSXElement') {
-      out.push({
-        kind: isComponentName(child.openingElement.name) ? 'component' : 'element',
-        node: child,
-      })
-    } else if (child.type === 'JSXFragment') {
-      out.push({ kind: 'expr', node: child })
-    } else {
-      out.push({ kind: 'expr', node: child })
-    }
-  }
-  return out
-}
-
 /** Wraps an expression in an arrow function; object literals need parentheses (`() => ({ a: 1 })`). */
 function thunk(code: string): string {
   return /^\s*\{/.test(code) ? `() => (${code})` : `() => ${code}`
@@ -196,7 +165,9 @@ class Transformer {
   readonly src: string
   readonly mode: CompileMode
   readonly helpers = new Set<string>()
-  readonly hoisted: string[] = []
+  /** The templates of the module and the tag of each, and the components it uses. */
+  readonly hoisted = new Map<string, string>()
+  readonly components = new Set<string>()
   readonly delegated = new Set<string>()
   private uid = 0
 
@@ -262,6 +233,7 @@ class Transformer {
   component(node: JSXElement): string {
     const name = jsxName(node.openingElement.name)
     const props = this.componentProps(node.openingElement.attributes, node.children)
+    this.components.add(name)
     return `${this.helper('c')}(${name}, ${props})`
   }
 
@@ -320,6 +292,9 @@ class Transformer {
     const refs: { path: number[]; name: string }[] = []
     const ops: string[] = []
     let refCount = 0
+    /** Whether an element shows nothing, and whether one can have content that is not in the template. */
+    let empty = false
+    let filled = false
     const ref = (path: number[]): string => {
       if (path.length === 0) return root
       const key = path.join('.')
@@ -332,6 +307,7 @@ class Transformer {
 
     const build = (el: JSXElement, path: number[], inSvg: boolean): string => {
       const tag = jsxName(el.openingElement.name)
+      if (/^(?:input|textarea|select)$/.test(tag)) this.helper('fields')
       const svg = inSvg || tag === 'svg'
       let html = `<${tag}`
       // A <select>'s value picks one of its options: it is set once they are in (a dynamic list of them included).
@@ -349,7 +325,11 @@ class Transformer {
       const selfClosing = el.openingElement.selfClosing || el.children.length === 0
       if (VOID_ELEMENTS.has(tag)) return `${html}>`
       html += '>'
-      if (!selfClosing) {
+      const names = attrs.map((a) => (a.type === 'JSXSpreadAttribute' ? '...' : jsxAttrName(a)))
+      if (canBeFilled(tag, kids.length ? [] : names)) filled = true
+      else if (!kids.length && !svg) empty = true
+      // `noscript` is for browsers that never run this.
+      if (!selfClosing && tag !== 'noscript') {
         if (RAW_TEXT_ELEMENTS.has(tag) && kids.some((k) => k.kind !== 'text')) {
           const prop = tag === 'textarea' ? 'value' : 'textContent'
           const parts = kids.map((k) => this.childValue(k)).join(', ')
@@ -362,7 +342,11 @@ class Transformer {
         const last = kids.length - 1
         for (const [k, kid] of kids.entries()) {
           if (kid.kind === 'text') {
-            html += escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&')
+            // The HTML parser reads these as they are, without entities.
+            html +=
+              tag === 'style' || tag === 'script'
+                ? decodeEntities(kid.text ?? '')
+                : escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&')
             if (!lastText) index++
             lastText = true
             continue
@@ -378,10 +362,10 @@ class Transformer {
             continue
           }
           const value = this.childValue(kid)
+          html += k === last && !index ? ALONE : '<!>'
           if (k === last) {
             ops.push(`${this.helper('insert')}(${ref(path)}, ${value})`)
           } else {
-            html += '<!>'
             const marker = [...path, index]
             ops.push(`${this.helper('insert')}(${ref(path)}, ${value}, ${ref(marker)})`)
             index++
@@ -393,12 +377,13 @@ class Transformer {
     }
 
     const tag = jsxName(node.openingElement.name)
-    const html = build(node, [], false)
-    const tmpl = `_tmpl$${this.hoisted.length}`
-    const svgRoot = SVG_ELEMENTS.has(tag)
-    this.hoisted.push(
-      `const ${tmpl} = ${this.helper('template')}(${jsLiteral(html)}${svgRoot ? ', true' : ''})`,
-    )
+    const svg = SVG_ELEMENTS.has(tag)
+    let html = build(node, [], svg)
+    // A space at the end says that what has no place for a value in this template shows nothing.
+    html = empty && !filled ? `${html.replaceAll(ALONE, '<!>')} ` : html.replaceAll(ALONE, '')
+    if (svg) html = ` <svg>${html}</svg>`
+    this.hoisted.set(html, tag)
+    const tmpl = `_tmpl$${[...this.hoisted.keys()].indexOf(html)}`
     // `n` walks the template's child indexes; in server HTML it steps over dynamic regions.
     const decls = refs.map(
       (r) => `const ${r.name} = ${this.helper('n')}(${root}, ${r.path.join(', ')})`,
@@ -406,6 +391,14 @@ class Transformer {
     if (decls.length === 0 && ops.length === 0) return `${tmpl}()`
     // The template runs the bindings on its copy, or on the server's nodes while hydrating.
     return `${tmpl}((${root}) => { ${[...decls, ...ops].join('; ')} })`
+  }
+
+  /** Binds a DOM property. The two with rules of their own have a helper that other modules do not load. */
+  property(el: string, tag: string, name: string, value: string): string {
+    if (name === 'innerHTML') return `${this.helper('html')}(${el}, ${value})`
+    if (name === 'value' && tag === 'select') return `${this.helper('select')}(${el}, ${value})`
+    const field = name === 'selected' ? `, ${el}.closest("select") ?? ${el}` : ''
+    return `${this.helper('prop')}(${el}, ${jsLiteral(name)}, ${value}${field})`
   }
 
   domAttr(attr: JSXAttributeItem, el: () => string, ops: string[], tag: string): string {
@@ -417,13 +410,10 @@ class Transformer {
     const value = attr.value as AnyNode | null
     if (value === null) return booleanText(name) ? ` ${name}="true"` : ` ${name}`
     if (value.type === 'Literal' && name === 'value' && (tag === 'select' || tag === 'textarea')) {
-      ops.push(
-        `${this.helper('prop')}(${el()}, "value", ${jsLiteral(decodeEntities(String(value.value)))})`,
-      )
+      ops.push(this.property(el(), tag, name, jsLiteral(decodeEntities(String(value.value)))))
       return ''
     }
-    if (value.type === 'Literal')
-      return ` ${name}="${escapeAttr(decodeEntities(String(value.value)))}"`
+    if (value.type === 'Literal') return templateAttr(name, decodeEntities(String(value.value)))
     const expr = value.type === 'JSXExpressionContainer' ? (value.expression as AnyNode) : value
     if (expr.type === 'JSXEmptyExpression') return ''
     const code = this.code(expr)
@@ -434,7 +424,8 @@ class Transformer {
     }
     if (/^on[A-Z:]/.test(name)) {
       const event = name.startsWith('on:') ? name.slice(3) : name.slice(2).toLowerCase()
-      if (DELEGATED_EVENTS.has(event)) {
+      if (event === 'input' || event === 'change') this.helper('fields')
+      if (delegated(event)) {
         this.delegated.add(event)
         ops.push(`${el()}.$$${event} = ${code}`)
       } else {
@@ -447,14 +438,16 @@ class Transformer {
       if (typeof lit.value === 'boolean' && booleanText(name)) return ` ${name}="${lit.value}"`
       if (lit.value === false || lit.value === null) return ''
       if (lit.value === true) return ` ${name}`
-      return ` ${name}="${escapeAttr(String(lit.value))}"`
+      return templateAttr(name, String(lit.value))
     }
     const arg = isDynamic(expr) ? thunk(code) : code
+    if (DOM_PROPERTIES.has(name)) {
+      ops.push(this.property(el(), tag, name, arg))
+      return ''
+    }
     if (name === 'style') ops.push(`${this.helper('style')}(${el()}, ${arg})`)
-    else if (DOM_PROPERTIES.has(name))
-      ops.push(`${this.helper('prop')}(${el()}, ${jsLiteral(name)}, ${arg})`)
     else ops.push(`${this.helper('attr')}(${el()}, ${jsLiteral(name)}, ${arg})`)
-    return ''
+    return boundAttr(name, tag)
   }
 
   // ---------------------------------------------------------------- ssr mode
@@ -476,12 +469,10 @@ class Transformer {
               ? decodeEntities(k.text ?? '')
               : escapeText(k.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'),
           )
-        const helper = literal
-          ? 'raw'
-          : k.kind === 'element' || RAW_TEXT_ELEMENTS.has(tag)
-            ? 'esc'
-            : 'hole'
-        return `${this.helper(helper)}(${this.childValue(k)})`
+        const code = this.childValue(k)
+        if (literal) return `${this.helper('raw')}(${code})`
+        if (RAW_TEXT_ELEMENTS.has(tag)) return `${this.helper('esc')}(${code}, false)`
+        return `${this.helper(k.kind === 'element' ? 'esc' : 'hole')}(${code})`
       })
       args.push(thunk(parts.join(' + ')))
     }
@@ -537,7 +528,7 @@ class Transformer {
           raw =
             name === 'innerHTML'
               ? `${this.helper('raw')}(${this.code(expr)})`
-              : `${this.helper('esc')}(${this.code(expr)})`
+              : `${this.helper('esc')}(${this.code(expr)}, false)`
           continue
         }
         const lit = name === 'style' ? undefined : literalValue(expr)
@@ -557,12 +548,13 @@ class Transformer {
       } else {
         // Dynamic children are marked inside islands (`hole`), where the browser adopts them;
         // raw text elements can't hold the markers.
-        const hole = RAW_TEXT_ELEMENTS.has(tag) ? 'esc' : 'hole'
+        const plain = RAW_TEXT_ELEMENTS.has(tag)
         for (const kid of meaningfulChildren(el.children)) {
           if (kid.kind === 'text')
             push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
           else if (kid.kind === 'element') build(kid.node as JSXElement)
-          else value(`${this.helper(hole)}(${this.childValue(kid)})`)
+          else if (plain) value(`${this.helper('esc')}(${this.childValue(kid)}, false)`)
+          else value(`${this.helper('hole')}(${this.childValue(kid)})`)
         }
       }
       push(`</${tag}>`)
@@ -665,8 +657,7 @@ export function compile(input: string, filename: string, options: CompileOptions
     }
   }
   if (route && options.mode === 'dom') {
-    // Loaders, actions and whatever only they import never reach the browser.
-    const stripped = stripServerExports(source, program, undefined, options.live)
+    const stripped = browserPart(source, program, filename, { ...options, page })
     if (stripped !== source) {
       source = stripped
       program = parse(filename, source)
@@ -749,7 +740,7 @@ export function compile(input: string, filename: string, options: CompileOptions
       ? islands
           .map(
             ({ name }) =>
-              `export const __fi_${name}=p=>${name}(p.children?{...p,children:${t.helper('staticSlot')}}:p)`,
+              `export const __fi_${name}=p=>${name}(p.children?.[0]?{...p,children:${t.helper('staticSlot')}(p.children)}:p)`,
           )
           .join('\n')
       : `export { ${islands.map((i) => `${i.name} as __fi_${i.name}`).join(', ')} }`
@@ -758,11 +749,22 @@ export function compile(input: string, filename: string, options: CompileOptions
     s.append(`\n${entries}\n${mount}\n`)
   }
 
+  if (t.hoisted.size > 0) templateHelpers(t, program, islands.length > 0)
   const prelude = importsFor(t, options)
   if (prelude) s.prepend(prelude)
   return { code: s.toString(), islands: islands.map((i) => i.name), ...extra }
 }
 
+/** What the templates of a module need. `compare`: the browser can want another part than the server rendered. */
+function templateHelpers(t: Transformer, program: Program, hasIsland: boolean): void {
+  t.helper('template')
+  const tags = [...t.hoisted.values()]
+  // The templates of a module without an island are for others.
+  if (!hasIsland || new Set(tags).size < tags.length || meetsOthers(program, t.components))
+    t.helper('compare')
+}
+
+/** What goes before the module: its imports and its templates. */
 function importsFor(t: Transformer, options: CompileOptions): string {
   let prelude = ''
   if (t.helpers.size > 0) {
@@ -774,15 +776,10 @@ function importsFor(t: Transformer, options: CompileOptions): string {
     if (t.delegated.size > 0) names.push('delegate as _$delegate')
     prelude += `import { ${names.join(', ')} } from ${jsLiteral(runtime)};\n`
   }
-  if (t.hoisted.length > 0) prelude += `${t.hoisted.join(';\n')};\n`
-  if (t.delegated.size > 0) {
-    // One document listener across hot copies of the runtime. The dispatcher reads the
-    // current handler from the event target and never closes over a component.
-    const delegate = options.live
-      ? `((globalThis[Symbol.for(${jsLiteral(DEV_SIGNALS)})] ?? {}).delegate ??= _$delegate)`
-      : '_$delegate'
-    prelude += `${delegate}(${jsLiteral([...t.delegated].sort())});\n`
-  }
+  for (const [i, html] of templateTexts(t.hoisted.keys()).entries())
+    prelude += `const _tmpl$${i} = _$template(${jsLiteral(html)});\n`
+  for (const name of ['compare', 'fields']) if (t.helpers.has(name)) prelude += `_$${name}();\n`
+  if (t.delegated.size > 0) prelude += `_$delegate(${jsLiteral([...t.delegated].sort())});\n`
   return options.live ? prelude.replaceAll('\n', ' ') : prelude
 }
 

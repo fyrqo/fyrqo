@@ -1,0 +1,1 @@
+{ "name": "redis", "private": true, "type": "module", "types": "index.d.ts", "exports": { "types": "./index.d.ts", "default": "./index.js" } }

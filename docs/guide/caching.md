@@ -11,7 +11,7 @@ order: 3
 
 Everything under `/_fyrqo/` (island chunks, CSS, fonts, images referenced from CSS, and the images [`<Image>`](/docs/images) encodes under `/_fyrqo/img/`) has a content hash in its name and is served with:
 
-```bash
+```http
 Cache-Control: public, max-age=31536000, immutable
 ```
 
@@ -38,6 +38,7 @@ or per request from a loader with `setHeader('cache-control', …)`, which wins.
 `ETag`s are off unless the config asks: a CDN in front often makes its own, and hashing every body costs CPU.
 
 ```ts
+import { defineConfig } from 'fyrqo/config'
 import { etag } from 'fyrqo/plugins'
 
 export default defineConfig({
@@ -57,6 +58,7 @@ Fyrqo's own servers (`fyrqo/serve` and the Rust server) compress only when the c
 CDN in front usually does it already:
 
 ```ts
+import { defineConfig } from 'fyrqo/config'
 import { compression } from 'fyrqo/plugins'
 
 export default defineConfig({
@@ -76,9 +78,19 @@ has the compression code.
 The highest accepted client quality wins. Server order breaks ties, with Brotli first by default.
 A higher explicit `identity` preference keeps the body uncompressed. The server skips already encoded
 responses, byte ranges, and requests or responses with `Cache-Control: no-transform`. Buffered responses
-under 512 bytes are skipped by default. Set `cacheEntries: 0` to disable the compression cache.
+under 512 bytes are skipped by default.
 Static preview enables compression unless explicitly disabled. A deployed CDN or gateway controls its
 own settings, so check the final URL as well as the origin.
+
+**Copies in memory.** A hashed file (`/_fyrqo/…`) is compressed once, at the `static` quality, and the copy is kept.
+The query is not part of a file's name: `app.js?v=1` and `app.js?v=2` are one copy. `cacheEntries` sets how many copies
+are kept (1,000). Together they take about 64 MB at most, or 64 KB for each entry when you allow more than 1,000. A new copy
+takes the place of the oldest ones. With `cacheEntries: 0` no copy is kept, and every answer has the `dynamic` quality.
+
+The Rust server also keeps a copy of each other file. Apart from the files it keeps copies of pages that are the same
+for many visitors, with limits of the same size: by default both together take about 128 MB at most.
+It compresses files beside the requests: whoever asks for a file first waits one second at most for its copy, and then
+gets the file at the `dynamic` quality. It compresses a file over 32 MB as it is sent.
 
 For a text endpoint larger than the threshold, request both encodings and compare the decoded bodies.
 Look for `Content-Encoding: br` and then `Content-Encoding: gzip`, with `Vary: Accept-Encoding`.
@@ -114,9 +126,14 @@ CDN knows what to drop.
 
 ```ts
 // fyrqo.config.ts
+import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'
+import { defineConfig } from 'fyrqo/config'
 import { cache } from 'fyrqo/plugins'
 
-export default defineConfig({ adapter: cloudflare(), plugins: [cache({ cdn: { host: 'cloudflare' } })] })
+export default defineConfig({
+  adapter: cloudflareAdapter(),
+  plugins: [cache({ cdn: { host: 'cloudflare' } })],
+})
 ```
 
 | Host | Credentials (environment variables) |
@@ -140,7 +157,12 @@ import type { CdnPurge } from 'fyrqo/server'
 export const cdn = {
   tagHeader: 'Surrogate-Key',
   purge: async (tags) => {
-    await fetch('https://cdn.example/purge', { method: 'POST', body: JSON.stringify({ tags }) })
+    const answer = await fetch('https://cdn.example/purge', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${process.env.CDN_TOKEN}` },
+      body: JSON.stringify({ tags }),
+    })
+    if (!answer.ok) throw new Error(`the CDN answered ${answer.status}`) // so that the log says it
   },
 } satisfies CdnPurge
 ```

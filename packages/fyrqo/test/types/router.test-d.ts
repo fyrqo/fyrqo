@@ -14,6 +14,7 @@ import {
   buildPath,
   type CacheDirectives,
   type CacheHeader,
+  type ConfigRules,
   type CookieOptions,
   type Cookies,
   cacheControlOf,
@@ -90,6 +91,7 @@ import {
   type UnknownRoute,
 } from 'fyrqo/router'
 import { error, type HttpError, redirect } from 'fyrqo/server'
+import type { ROUTE_EXPORTS } from '../../src/compiler/server-exports.ts'
 
 // The types `fyrqo` re-exports are these.
 expectTypeOf<ActionData<{ action: () => 1 }>>().toEqualTypeOf<
@@ -179,6 +181,8 @@ expectTypeOf<PageModule['before']>().toEqualTypeOf<readonly Before[] | undefined
 expectTypeOf<EndpointModule['GET']>().toEqualTypeOf<EndpointHandler | undefined>()
 expectTypeOf<EndpointModule['after']>().toEqualTypeOf<readonly After[] | undefined>()
 expectTypeOf<LayoutModule['guard']>().toEqualTypeOf<Guard | undefined>()
+// The browser build sorts every option of a page and of a layout into server or browser code: a new one is an error here.
+expectTypeOf<keyof typeof ROUTE_EXPORTS>().toEqualTypeOf<keyof PageModule | keyof LayoutModule>()
 // `docs`: what the API reference page says of a route file's operations, or of everything below a layout.
 expectTypeOf<LayoutModule['docs']>().toEqualTypeOf<RouteDocs | undefined>()
 expectTypeOf<EndpointModule['docs']>().toEqualTypeOf<RouteDocs | undefined>()
@@ -335,3 +339,7 @@ export const setPeer = (ctx: RequestContext): void => {
   // @ts-expect-error read-only: the connection's, not the handler's
   ctx.tls.peer = undefined
 }
+
+// The config's rules: the built-in keys as everywhere, and those of plugins, which the config's own type can't name.
+expectTypeOf<ConfigRules['cache']>().toEqualTypeOf<Rules['cache']>()
+expectTypeOf<ConfigRules['tenant']>().toBeUnknown()

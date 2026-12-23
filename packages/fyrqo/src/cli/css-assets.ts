@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { CSS_ASSET_INLINE_LIMIT, FONT_PRELOADS } from '#config/defaults'
 
 import type { CssOptions } from './config.ts'
+import { CSS_URL, cssText } from './css-tokens.ts'
 
 /** Local fallback faces are shared by every route, and never require a network request. */
 export function fontFallbacks(faces: CssOptions['fontFallbacks']): string {
@@ -64,8 +65,8 @@ export function extractDataUrls(
   emitted?: Set<string>,
 ): string {
   return css.replace(
-    /url\(\s*(["']?)data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)(#[^'")\s]*)?\1\s*\)/g,
-    (match, _q, mime: string, b64: string, fragment = '') => {
+    /url\(\s*(["']?)data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)(#[^'")\s]*)?(\1\s*\))?/g,
+    (match, quote: string, mime: string, b64: string, fragment = '', end = '') => {
       const ext = DATA_URL_EXT[mime]
       if (!ext || (b64.length * 3) / 4 < minBytes) return match
       const bytes = Buffer.from(b64, 'base64')
@@ -73,10 +74,14 @@ export function extractDataUrls(
       const file = join(assetDir, name)
       if (!emitted?.has(file)) writeFileSync(file, bytes)
       emitted?.add(file)
-      return `url(${publicPrefix}${name}${fragment})`
+      const url = `${publicPrefix}${name}${fragment}`
+      // Quotes stay where more follows: request modifiers, or a fragment with parentheses.
+      return end ? `url(${url})` : `url(${quote}${url}`
     },
   )
 }
+
+const URLS = new RegExp(CSS_URL, 'g')
 
 /**
  * The fonts worth preloading: upright, basic-Latin (`U+0000-00FF`) woff2 subsets declared in the CSS.
@@ -94,7 +99,8 @@ export function latinFonts(css: string, max: number = FONT_PRELOADS): string[] {
       !/unicode-range:[^;}]*U\+(0000-00FF|\?\?)(?![\w?])/i.test(face)
     )
       continue
-    const url = /url\(\s*["']?([^"')]+\.woff2)["']?\s*\)/.exec(face)?.[1]
+    const urls = Array.from(face.matchAll(URLS), ([, quoted, bare]) => cssText(quoted, bare))
+    const url = urls.find((ref) => ref?.endsWith('.woff2'))
     if (url && !out.includes(url)) out.push(url)
   }
   return out

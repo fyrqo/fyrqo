@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { ApiDocsOptions } from '#api-docs'
@@ -12,7 +12,7 @@ import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
 import type { DataOptions } from '#data'
 import type { TranslationProvider, TranslationStore } from '#i18n'
 import type { JsonSchemaConverter, OpenApiOptions, SecurityScheme, WebhookSpec } from '#openapi'
-import type { Rules } from '#router'
+import type { BuiltinRules, ConfigRules, PluginRules, Rules } from '#router'
 import { pathRules } from '#router/rules'
 import { basePrefix } from '#router/scan'
 import type { ServeOptions } from '#serve/types'
@@ -94,6 +94,13 @@ export interface AdapterContext {
   /** `images`: the runtime loader and what it may ask for (Vercel and Netlify configure their image CDN). */
   images?: AdapterImages
   /**
+   * With `services`: the one this build is for (its name and its start file's folder), and whether the adapter is its
+   * own or the project's. What an adapter calls the app on the host carries the name.
+   */
+  service?: { name: string; dir: string; ownAdapter: boolean }
+  /** With `services`: takes a name or a folder of the host; stops the build when another service of the run has it. */
+  claim?: (what: string, hint: string) => void
+  /**
    * With `og` in the config: draws the link preview images of these prerendered pages (URL paths) in `dir` and adds
    * their tags. An adapter that prerenders pages itself calls it on its output.
    */
@@ -117,8 +124,8 @@ export interface AdapterContext {
       options?: {
         user?: { file: string; module: string; classes: string[]; handlers: string[] }
         channels?: boolean
-        /** The jobs' crons Fyrqo added, and the jobs queue the Worker consumes (`src/jobs`). */
-        jobs?: { crons: string[]; queue?: string }
+        /** The jobs' crons Fyrqo added, the app's other ones, and the jobs queue the Worker consumes (`src/jobs`). */
+        jobs?: { crons: string[]; others?: string[]; queue?: string }
         /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */
         maxGzip?: number
       },
@@ -174,6 +181,8 @@ export interface AdapterToolContext {
   workDir?: string
   /** A folder of this dev session for generated files (dev only). */
   sessionDir?: string
+  /** With `services`: the one this is for, and whether the adapter is its own or the project's. */
+  service?: { name: string; ownAdapter: boolean }
   log: (message: string) => void
 }
 
@@ -343,7 +352,7 @@ export interface FyrqoConfig {
   realtime?: {
     heartbeat?: number
     maxMessageBytes?: number
-    /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */
+    /** Bytes one connection may have waiting, each way, before it is closed. Default 1 MiB. */
     maxQueuedBytes?: number
     transports?: ('websocket' | 'sse' | 'webtransport')[]
   }
@@ -372,9 +381,10 @@ export interface FyrqoConfig {
   headers?: HeadersConfig
   /**
    * Route rules by path (RFC 0019 §7): `{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`.
-   * Applied in order; a layout's, a route's and a method's own `rules` go over them, and `null` turns a key off.
+   * Applied in order; a layout's, a route's and a method's own `rules` go over them, and `null` turns a key off. A
+   * plugin's own key works here too.
    */
-  rules?: Record<string, Rules>
+  rules?: Record<string, ConfigRules>
   /**
    * The app icon, from one SVG (best) or a PNG of at least 512×512: the build makes the favicon, the Apple touch
    * icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page.
@@ -459,7 +469,7 @@ export interface FyrqoConfig {
   sbom?: boolean
   /**
    * `document` (default): normal page loads, made instant by prerendering, 0 KB of JS.
-   * `client`: links and forms update the page in place (about 6 KB), with navigation state,
+   * `client`: links and forms update the page in place (about 8 KB), with navigation state,
    * loading UI, prefetching and enhanced forms. Same as `app.navigation`.
    */
   navigation?: AppOptions['navigation']
@@ -947,12 +957,19 @@ export interface ConfigOverrides {
   runtime?: string | undefined
 }
 
-/** Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`. */
+/**
+ * Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`. `rules` takes the
+ * built-in keys and those of the plugins listed here.
+ */
 export function defineConfig<
   const P extends readonly Plugin[] = readonly [],
   const S extends Record<string, ServiceConfig> = Record<string, ServiceConfig>,
 >(
-  config: FyrqoConfig & { plugins?: P; services?: S },
+  config: Omit<FyrqoConfig, 'rules'> & {
+    plugins?: P
+    services?: S
+    rules?: Record<string, BuiltinRules & PluginRules<P[number]>>
+  },
 ): FyrqoConfig & { plugins?: P; services?: S } {
   return config
 }
@@ -1420,6 +1437,12 @@ async function readConfigFile(root: string, prepare: typeof freshModule): Promis
   const file = join(root, CONFIG_FILE)
   if (!existsSync(file)) return {}
   const mod = (await import(prepare(file))) as { default?: FyrqoConfig }
+  // An empty file, or one of comments, is a config without options. Anything else would be left out unsaid.
+  const comments = /\/\*[\s\S]*?\*\/|\/\/.*/g
+  if (mod.default === undefined && readFileSync(file, 'utf8').replace(comments, '').trim())
+    throw new Error(
+      `[fyrqo] ${CONFIG_FILE} has no default export, so none of its options count: write \`export default defineConfig({ … })\`.`,
+    )
   const config = mod.default ?? {}
   if (config.backend && 'mode' in config.backend)
     throw new Error(

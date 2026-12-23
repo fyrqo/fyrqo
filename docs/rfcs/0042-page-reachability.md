@@ -1,7 +1,7 @@
 # RFC 0042: Route-scoped dictionaries and registration costs
 
 - Start date: 2026-12-22
-- Status: accepted by the maintainer on 2026-12-22
+- Status: implemented (2026-12-22; accepted by the maintainer on 2026-12-22)
 
 ## Decision
 

@@ -160,7 +160,7 @@ export function readManifest(dir: string, root = false): Manifest | undefined {
 }
 
 /** Where `name` resolves from `dir` as Node looks it up (`node_modules` here, then in each parent), real path. */
-function resolvePackage(name: string, from: string): string | undefined {
+export function resolvePackage(name: string, from: string): string | undefined {
   for (let dir = from; ; dir = dirname(dir)) {
     const candidate = join(dir, 'node_modules', name)
     if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate)

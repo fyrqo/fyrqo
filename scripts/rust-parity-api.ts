@@ -1,7 +1,8 @@
 /**
  * The cases of `scripts/rust-parity.ts` for examples/basic's returned answers, error pages and API contract (RFC 0019):
- * security, versions and deprecation, route rules, and where they meet; and examples/rust-app's built-in plugins
- * (RFC 0031 §1). Both runtimes must answer each the same.
+ * security, versions and deprecation, route rules, and where they meet; for what compiled code does with values that
+ * are not there, with constants and with deep calls; and for examples/rust-app's built-in plugins (RFC 0031 §1). Both
+ * runtimes must answer each the same.
  */
 
 import { CACHE_STATE_HEADER } from '../packages/fyrqo/src/config/defaults.ts'
@@ -18,6 +19,38 @@ export interface Case {
 
 /** A JSON body's content type. */
 export const json = { 'content-type': 'application/json' }
+
+/** examples/basic: what portable code must do as JavaScript does. More of it is in `/api/semantics` itself. */
+const semanticsCases: Case[] = [
+  { path: '/api/semantics/missing' },
+  { path: '/api/semantics/missing?name=x' },
+  ...['error', 'none', 'redirect', 'caught'].flatMap((as) => [
+    { path: `/api/semantics/missing?as=${as}` },
+    { path: `/api/semantics/missing?as=${as}&name=x` },
+  ]),
+  // A body that is what its type says, and three that are not.
+  ...[
+    '{"name":"Ada","tags":["ab","c"],"team":{"name":"blue"}}',
+    '{"name":"Bo","tags":[],"team":null}',
+    '{"name":5,"tags":["ab"]}',
+    'null',
+  ].flatMap((body) =>
+    ['', '?caught'].map((query) => ({
+      path: `/api/semantics/missing${query}`,
+      method: 'POST',
+      headers: json,
+      body,
+    })),
+  ),
+  // Twice: what a module makes when it is loaded is the same on the next request.
+  { path: '/api/semantics/constants' },
+  { path: '/api/semantics/constants' },
+  // A function that never ends is one request's error: the server goes on.
+  { path: '/api/semantics/deep?throw' },
+  { path: '/api/semantics/deep?later' },
+  { path: '/api/semantics/deep?drop' },
+  { path: '/api/semantics/deep' },
+]
 
 /**
  * examples/basic: an answer (`error()`, `notFound()`, `redirect()`) a guard, a loader, an action, a hook or an
@@ -70,6 +103,7 @@ const errorPageCases: Case[] = [
 
 /** Those, then `/api/v1/greeting`, `/api/v2/greeting`, `/api/rules` and `/api/v1/drafts`, in order. */
 export const apiCases: Case[] = [
+  ...semanticsCases,
   ...answerCases,
   ...errorPageCases,
   { path: '/api/transfer?q=a+b' },
@@ -103,6 +137,7 @@ export const apiCases: Case[] = [
   { path: '/api/greeting', headers: { 'api-version': '1' } },
   { path: '/api/greeting', headers: { 'api-version': '1', authorization: 'Bearer t' } },
   { path: '/api/greeting?name=Ada', headers: { 'api-version': '2' } },
+  { path: '/api/v2/greeting' },
   { path: '/api/v2/greeting', headers: { 'api-version': '1' } },
   { path: '/api/greeting', headers: { 'api-version': '3' } },
   { path: '/api/greeting', headers: { 'api-version': '../x' } },
@@ -149,7 +184,15 @@ export const builtinCases: Case[] = [
     (path) => ({ path, method: 'POST', headers: json, body: '"  one two"' }),
   ),
   { path: '/api/stats/2', method: 'POST', headers: json, body: 'false' },
-  // The layouts of the folder a Rust endpoint is in by its URL: a guard that reads `ctx.params.orgId`, a `before` hook,
+  // The function's `Err`: its text is for the log.
+  {
+    path: '/api/stats/20000',
+    method: 'POST',
+    headers: json,
+    body: `"${'x'.repeat(10_001)}"`,
+    status: 500,
+  },
+  // The layouts of the folder a Rust endpoint is in by its URL: a guard that reads `ctx.params.orgId` and what the app's hook left on `ctx.locals`, a `before` hook,
   // a body limit and a header. Then a route group's, by the folder in it and by its name in the path, with a rate limit.
   { path: '/orgs/acme/members/7', status: 403 },
   { path: '/orgs/acme/members/7', headers: { 'x-member': 'other' }, status: 403 },
@@ -217,12 +260,13 @@ export function headersToCompare(c: Case, compareVary: boolean): string[] {
     CACHE_STATE_HEADER,
     'etag',
     ...(c.path.startsWith('/api/transfer')
-      ? ['content-range', 'accept-ranges', 'last-modified', 'link']
+      ? ['content-range', 'accept-ranges', 'last-modified', 'link', 'x-content-type-options']
       : []),
     'allow',
-    // Set by the `after` hooks of examples/basic (RFC 0019 §6).
+    // Set by the `after` hooks of examples/basic (RFC 0019 §6), and by its `handle` (`ctx.route.id`).
     'x-hooks',
     'x-hooks-route',
+    'x-route',
     // RFC 0019: the 401's challenges, an operation's lifecycle, and the version header's Vary.
     'www-authenticate',
     'deprecation',

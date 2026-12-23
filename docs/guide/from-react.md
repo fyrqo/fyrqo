@@ -28,7 +28,7 @@ Fyrqo uses TSX and function components, so most of it looks familiar. Three thin
 | `htmlFor` | `for` (`htmlFor` also works) |
 | `dangerouslySetInnerHTML={{ __html: s }}` | `innerHTML={s}` (not sanitized: only trusted HTML) |
 | `style={{ marginTop: 8 }}` | `style={{ marginTop: '8px' }}` (numbers get no `px`), or a string |
-| `items.map((i) => <li key={i.id}>…</li>)` | `<For each={items.value}>{(i) => <li>…</li>}</For>`: keyed by identity, no `key` |
+| `items.map((i) => <li key={i.id}>…</li>)` | `<For each={items.value}>{(i) => <li>…</li>}</For>`: a row follows its object. For data that is fetched again, the list takes a [`key`](/docs/control-flow#keyed-rows), not the row |
 | `{ok ? <A /> : <B />}` | Works and stays reactive; `<Show when={…} fallback={…}>` for large subtrees |
 | `onChange` on a text input (every keystroke) | `onInput`. `onChange` is the DOM `change` event: it fires on commit |
 | `onDoubleClick` | `onDblClick` |
@@ -38,7 +38,7 @@ Fyrqo uses TSX and function components, so most of it looks familiar. Three thin
 
 ## Events
 
-The event name is everything after `on`, lowercased: `onClick` → `click`, `onKeyDown` → `keydown`, `onPointerDown` → `pointerdown`. There are no synthetic events: handlers receive the DOM event. `currentTarget` is typed as `HTMLElement`, so cast it for element-specific fields:
+The event name is everything after `on`, lowercased: `onClick` → `click`, `onKeyDown` → `keydown`, `onPointerDown` → `pointerdown`. There are no synthetic events: handlers receive the DOM event, and its `currentTarget` has the element's own type:
 
 ```tsx
 import { signal } from 'fyrqo'
@@ -48,10 +48,7 @@ export function NameField() {
   return (
     <label>
       Name
-      <input
-        value={name.value}
-        onInput={(e) => (name.value = (e.currentTarget as HTMLInputElement).value)}
-      />
+      <input value={name.value} onInput={(e) => (name.value = e.currentTarget.value)} />
       <span>Hello, {name.value || 'stranger'}</span>
     </label>
   )

@@ -3,6 +3,7 @@
 //! host; Workers decode compressed bodies themselves. Cloudflare caps a Worker's open connections itself, so
 //! `server.fetch.connectionsPerHost` and the pool settings don't apply here.
 
+use crate::wire::latin1;
 use bytes::Bytes;
 use futures_util::StreamExt;
 use fyrqo::BoxFuture;
@@ -22,11 +23,6 @@ impl Drop for Abort {
 
 fn js(e: worker::wasm_bindgen::JsValue) -> String {
     format!("{e:?}")
-}
-
-/// Bytes as a JavaScript ByteString holds them: each byte a character.
-fn latin1(bytes: &[u8]) -> String {
-    bytes.iter().map(|&b| char::from(b)).collect()
 }
 
 /// Sends one request with `redirect: 'manual'`, any method as written.

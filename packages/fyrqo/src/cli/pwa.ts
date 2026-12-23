@@ -15,6 +15,7 @@ import {
   SERVICE_WORKER_CACHE,
   SERVICE_WORKER_PATH,
 } from '#config/defaults-media'
+import { TRUSTED_TYPES_KEY } from '#config/keys'
 import { scriptJson } from '#config/text'
 import type { ManifestIcon } from './icons.ts'
 
@@ -160,7 +161,8 @@ export function swLoads(
   const out: string[] = []
   for (const m of text.matchAll(SW_LOADS[kind])) {
     const ref = m[1]
-    if (!ref) continue
+    // A page's text may show what only looks like an address (`//[a-z]`).
+    if (!ref || !URL.canParse(ref, new URL(from, 'http://x'))) continue
     const url = new URL(ref, new URL(from, 'http://x'))
     if (url.origin !== 'http://x') continue
     if (
@@ -204,6 +206,8 @@ const STATIC_FILE = ${SW_STATIC_FILE}
 const loads = (text, kind, from) => {
   const out = []
   for (const m of text.matchAll(LOADS[kind])) {
+    // A page's text may show what only looks like an address.
+    if (!URL.canParse(m[1], new URL(from, self.location.origin))) continue
     const url = new URL(m[1], new URL(from, self.location.origin))
     if (url.origin !== self.location.origin) continue
     if (url.pathname.startsWith(ASSETS) || (kind === 'html' && STATIC_FILE.test(url.pathname))) out.push(url.pathname)
@@ -321,9 +325,20 @@ self.addEventListener('fetch', (event) => {
 /**
  * The one inline script: registers the service worker once the page has loaded. A failed registration is caught: it
  * only means no offline copy yet, and leaving the page before it settles rejects it (Firefox: InvalidStateError).
+ *
+ * Under Trusted Types the browser takes a worker's address from a policy only. A page has one `fyrqo` policy
+ * (`dom/trusted.ts`), and this script runs before the runtime: it makes that policy, with a rule that passes the
+ * address of this worker and no other. Where the policy is refused or unknown, the address goes as it is.
  */
 export function registerScript(path: string, scope: string): string {
-  return `<script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register(${scriptJson(path)},{scope:${scriptJson(scope)}}).catch(()=>{}))</script>`
+  const key = scriptJson(Symbol.keyFor(TRUSTED_TYPES_KEY))
+  return (
+    `<script>if("serviceWorker"in navigator){const u=${scriptJson(path)};let p;` +
+    `try{p=self[Symbol.for(${key})]=trustedTypes.createPolicy("fyrqo",{createHTML:h=>h,` +
+    'createScriptURL(s){if(s===u)return s;throw TypeError(s)}})}catch{}' +
+    'addEventListener("load",()=>navigator.serviceWorker' +
+    `.register(p?p.createScriptURL(u):u,{scope:${scriptJson(scope)}}).catch(()=>{}))}</script>`
+  )
 }
 
 /**
@@ -341,6 +356,10 @@ export function writePwa(
     ...pwa.manifest,
     ...(icons.length > 0 && !pwa.manifest.icons ? { icons } : {}),
   }
+  if (!dev && !manifest.icons && pwa.manifest.display !== 'browser')
+    console.warn(
+      "[fyrqo] `pwa` has no icon, so browsers do not offer to install the app. Set `icon` in fyrqo.config.ts, or `pwa: { display: 'browser' }` if the app only has to open offline.",
+    )
   writeFileSync(
     join(clientDir, pwa.manifestPath.replace(/^\//, '')),
     `${JSON.stringify(manifest, null, 2)}\n`,

@@ -40,9 +40,12 @@ export default defineConfig({
 - A rule fills in a header the response does not have, and replaces Fyrqo's defaults (the `Cache-Control` of a page,
   of a file). It does not replace a header your code set (`setHeader` in a loader, a `+server.ts` response, hooks):
   the code is the more specific of the two. `null` removes the header in every case.
+- A value is one line of Latin-1 text (`é`, not `日`). The build stops at a header that cannot be sent.
 - On static hosts, `_headers` gets the same rules. Cloudflare and Netlify join the values of a header that two rules
   set, so Fyrqo writes `! Name` first where an earlier rule could have set the header: the last rule wins there too.
-- A `_headers` file of your own in `public/` is still kept, after the generated rules.
+- A `_headers` file of your own in `public/` is still kept, after the generated rules. Cloudflare reads the first 100
+  rules of the file (`/docs` and `/docs/*` are two). The build warns when there are more.
+- With [`i18n`](/docs/i18n#rules-and-route-lists), a rule covers the page in every language.
 
 ## `security`
 
@@ -122,16 +125,16 @@ On an endpoint the check comes right after a missing credential's 401 (`api.secu
 limit, the guards and the hooks: a post without the credential acts as no one, and one with it (a cookie scheme sends
 it from any site) is refused before its body is read or any code of yours runs. On a page, it comes before the action.
 
-This is on by default, as in SvelteKit and Next.js. Two options change it:
+This is on by default, as in SvelteKit and Next.js. When another site may post forms here, name it:
 
 ```ts
 export default defineConfig({
-  app: {
-    trustedOrigins: ['https://checkout.example.com'], // these sites may post forms here
-    csrf: false, // or: no check at all (an API behind its own tokens, a check of your own in src/hooks.ts)
-  },
+  app: { trustedOrigins: ['https://checkout.example.com'] },
 })
 ```
+
+`app.csrf: false` turns the check off, for an API behind its own tokens or an app with a check of its own in
+`src/hooks.ts`.
 
 The origins of [`cors`](/docs/api-mode) may post too. Realtime channels refuse cross-site connections whatever `csrf`
 says because a WebSocket carries the visitor's cookies. Treat the room query parameter as untrusted input.
@@ -204,8 +207,9 @@ export default defineConfig({
   A browser refuses a file whose bytes differ from its hash. The import map is an inline script: its hash is added
   to the policy with the others. Both runtimes do the same.
 - **Trusted Types** make the browser refuse a string written into an HTML sink (`innerHTML`, `DOMParser`…), the way
-  most DOM XSS happens. Fyrqo's own sinks (compiled templates, pages the client router fetched) go through a policy
-  named `fyrqo`, so turning them on is two directives:
+  most DOM XSS happens. Fyrqo's own sinks (compiled templates, pages the client router fetched with their scripts,
+  the address of the [`pwa`](/docs/pwa#offline) service worker) go through a policy named `fyrqo`, so turning them on
+  is two directives:
 
   ```ts
   securityHeaders({
@@ -217,7 +221,9 @@ export default defineConfig({
   ```
 
   An `innerHTML` prop of your own then needs a `TrustedHTML` from a policy you name in `trusted-types`, for example
-  one that runs a sanitizer. That is the point: raw HTML is a decision made in one place.
+  one that runs a sanitizer. That is the point: raw HTML is a decision made in one place. A library can make a policy
+  too, as [elements built with Lit](/docs/elements#trusted-types-policies-of-a-library) do: `fyrqo build` warns about
+  one that your list does not allow.
 - **Try a policy first** with `cspReportOnly: true`: browsers report what it would block
   (`Content-Security-Policy-Report-Only`) without blocking it.
 - **In dev** the policy is not sent, since the dev server adds scripts of its own. Ask for it there with
@@ -261,12 +267,18 @@ there, with the security headers each path gets.
 - **The state handoff** (`<script type="application/json" id="fyrqo-state">`) is not listed, and `unlisted` says
   why: it is data the browser never runs, and its text changes with each page's data.
 - **Scripts of your own**, a payment provider's for example, go in `security.scripts`, with why the page needs
-  them. A key is a URL, or an inline script's `sha256-…`:
+  them. A key is a URL, or an inline script's `sha256-…`. The list is for the inventory. What the browser may load is
+  the policy's part, so allow the provider there too: its script, its frames and the addresses it calls:
 
   ```ts
   securityHeaders({
     preset: 'strict',
     scripts: { 'https://js.pay.example/v3': 'The card fields of the checkout page.' },
+    csp: {
+      'script-src': ["'self'", 'https://js.pay.example'],
+      'frame-src': ['https://js.pay.example'],
+      'connect-src': ["'self'", 'https://api.pay.example'],
+    },
   })
   ```
 
@@ -289,12 +301,15 @@ and a policy's nonce reads as `'nonce-{fyrqo}'`. A route the inventory lists but
 import type { SecurityReporter } from 'fyrqo/server'
 
 export const securityReport: SecurityReporter = async (report) => {
-  await fetch('https://monitoring.example/alerts', { method: 'POST', body: JSON.stringify(report) })
+  const body = JSON.stringify(report)
+  const answer = await fetch('https://monitoring.example/alerts', { method: 'POST', body })
+  if (!answer.ok) throw new Error(`the alerts were answered ${answer.status}`) // so that the log gets the report
 }
 ```
 
 `report: 'https://…'` posts each report there as JSON instead (both, if you set both). With neither, it is one JSON
-line on the console. A report is the same on both runtimes:
+line on standard error. So is a report that the hook failed on or the URL did not take (no answer, or an error status),
+because a difference is reported only once. A report is the same on both runtimes:
 
 ```json
 {

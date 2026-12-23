@@ -121,6 +121,25 @@ fn static_pages() {
 }
 
 #[test]
+fn the_page_a_file_is_by_its_address() {
+    for c in vectors()["pages"].as_array().unwrap() {
+        let (path, locale) = i18n::page_at(&options(&c["options"]), str_of(c, "address").unwrap());
+        let e = &c["expect"];
+        let expect = (str_of(e, "path").unwrap(), str_of(e, "locale"));
+        assert_eq!((path.as_str(), locale.as_deref()), expect, "{}", str_of(c, "name").unwrap());
+    }
+    // Every file of `static` is the page it was written for.
+    for c in vectors()["static"].as_array().unwrap() {
+        for e in c["expect"].as_array().unwrap() {
+            let file = str_of(e, "file").unwrap();
+            let address = fyrqo::paths::built_address(&format!("/{}", file.trim_end_matches(".html")));
+            let address = if address == "/index" { "/" } else { &address };
+            assert_eq!(i18n::page_at(&options(&c["options"]), address).0, str_of(c, "path").unwrap(), "{file}");
+        }
+    }
+}
+
+#[test]
 fn messages() {
     for c in vectors()["messages"].as_array().unwrap() {
         let name = str_of(c, "name").unwrap();

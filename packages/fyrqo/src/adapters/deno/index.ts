@@ -1,4 +1,4 @@
-import { cpSync } from 'node:fs'
+import { cpSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type AdapterContext, bundle } from '#adapters/utils'
 
@@ -16,7 +16,13 @@ const server = await serveDeno(handler, { ...serveOptions, static: { ...serveOpt
 console.log(server.port ? 'fyrqo listening on ' + server.url : 'fyrqo: running jobs, no HTTP (--jobs only)')
 `
 
-/** Builds `dist/deno/server.js`. Run with `deno run --allow-net --allow-read --allow-env --allow-sys dist/deno/server.js`. */
+/** What Deno needs to serve on every core: without it a port can't be shared, and one thread serves. */
+const CORES = '--unstable-net'
+
+/**
+ * Builds `dist/deno/server.js`. Run with `deno run --allow-net --allow-read --allow-env --allow-sys --unstable-net
+ * dist/deno/server.js`. Without `--unstable-net`, one thread serves.
+ */
 export function denoAdapter(options: DenoAdapterOptions = {}): {
   name: string
   serverTarget: 'node'
@@ -38,9 +44,12 @@ export function denoAdapter(options: DenoAdapterOptions = {}): {
         'server.js',
         'node',
       )
+      // Deno takes packages from `node_modules` only next to a package.json. It stays empty: Deno also asks it for the
+      // kind of files in there that have none of their own.
+      if (existsSync(join(out, 'node_modules'))) writeFileSync(join(out, 'package.json'), '{}\n')
       cpSync(ctx.clientDir, join(out, 'client'), { recursive: true })
       ctx.log(
-        `deno server: ${join(out, 'server.js')}  (run: deno run -A ${join(out, 'server.js')})`,
+        `deno server: ${join(out, 'server.js')}  (run: deno run -A ${CORES} ${join(out, 'server.js')})`,
       )
     },
   }

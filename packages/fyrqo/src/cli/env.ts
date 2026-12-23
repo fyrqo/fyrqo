@@ -165,11 +165,11 @@ export function writeEnvTypes(workDir: string, config: ResolvedEnv): boolean {
   return false
 }
 
-/** The variable names the app's `.env` files (`.env`, `.env.local`, `.env.production`…) define. */
-export function dotenvNames(root: string): string[] {
+/** The variable names the app's `.env` files (`.env`, `.env.local`, `.env.production`…) define: all, or `only` these. */
+export function dotenvNames(root: string, only?: readonly string[]): string[] {
   if (!existsSync(root)) return []
   const names = new Set<string>()
-  for (const file of readdirSync(root)) {
+  for (const file of only ?? readdirSync(root)) {
     if (file !== '.env' && !file.startsWith('.env.')) continue
     const path = join(root, file)
     if (!statSync(path).isFile()) continue
@@ -181,54 +181,147 @@ export function dotenvNames(root: string): string[] {
   return [...names]
 }
 
+/** The mode whose `.env` files Bun reads: `BUN_ENV` or `NODE_ENV`, where anything but these two is `development`. */
+const fileMode = (mode: string | undefined): string =>
+  mode === 'production' || mode === 'test' ? mode : 'development'
+
+/** The `.env` files Bun reads in `dir` in a mode, from the first to the one that wins. */
+export function dotenvFiles(dir: string, mode: string | undefined): string[] {
+  const m = fileMode(mode)
+  return ['.env', `.env.${m}`, ...(m === 'test' ? [] : ['.env.local']), `.env.${m}.local`].filter(
+    (file) => statSync(join(dir, file), { throwIfNoEntry: false })?.isFile(),
+  )
+}
+
 /** What a Bun process started in `dir` with `env` has as its environment: `env`, and what `dir`'s `.env` files add. */
-function envIn(dir: string, env: BuildEnv): Record<string, string> | undefined {
+function envIn(dir: string, env: BuildEnv, flags: readonly string[] = []): Record<string, string> {
   // Bun reads the files itself, so their names, order, quoting and `$VAR` expansion are its own.
   const child = Bun.spawnSync(
-    [process.execPath, '-e', 'process.stdout.write("\\n"+JSON.stringify(process.env))'],
-    { cwd: dir, env, stdout: 'pipe', stderr: 'ignore' },
+    [process.execPath, ...flags, '-e', 'process.stdout.write("\\n"+JSON.stringify(process.env))'],
+    { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' },
   )
-  if (child.exitCode !== 0) return undefined
   // The last line: a preload script of the folder may print before it.
   const line = child.stdout.toString().split('\n').pop() ?? ''
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(line)
-  } catch {
-    return undefined
-  }
-  if (typeof parsed !== 'object' || parsed === null) return undefined
+  if (child.exitCode !== 0 || !line.startsWith('{'))
+    throw new Error(
+      `[fyrqo] Bun could not start in ${dir} to read its .env files:\n${child.stderr.toString().trim()}`,
+    )
+  const parsed: Record<string, unknown> = JSON.parse(line)
   const out: Record<string, string> = {}
   for (const [name, value] of Object.entries(parsed))
     if (typeof value === 'string') out[name] = value
   return out
 }
 
-/** What `--root` changes in the environment: the variables to take out, and those to set. */
+/**
+ * The environment this process was started with, before Bun added what `.env` files say. Only Linux tells;
+ * `undefined` elsewhere.
+ */
+export function startEnv(): Record<string, string> | undefined {
+  let text = ''
+  try {
+    text = readFileSync('/proc/self/environ', 'utf8')
+  } catch {
+    // Not Linux, or /proc is not there.
+  }
+  const entries = text.split('\0').flatMap((line) => {
+    const at = line.indexOf('=')
+    return at > 0 ? [[line.slice(0, at), line.slice(at + 1)] as const] : []
+  })
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined
+}
+
+/** A command: the app it is for, where and with which environment it was started, and how it runs the app. */
+export interface CommandEnv {
+  root: string
+  cwd: string
+  /** As Bun left it: with what the `.env` files of `cwd` add. */
+  env: BuildEnv
+  /** As the process was started (`startEnv`), when that is known. */
+  started?: BuildEnv | undefined
+  /** The flags Bun itself was started with (`process.execArgv`). */
+  flags?: readonly string[]
+  /** `NODE_ENV` when the environment has none. */
+  mode: 'development' | 'production'
+}
+
+/** The environment of a command: what to take out of the process's and what to set, and where the values come from. */
 export interface AppEnv {
   remove: string[]
   set: Record<string, string>
+  mode: string
+  /** The app's `.env` files that count, from the first to the one that wins. */
+  files: string[]
+  /** The variables of these files that the environment itself sets: its value is the one used. */
+  outside: string[]
 }
 
+/** `env` without `names`. */
+const without = (env: BuildEnv, names: readonly string[]): BuildEnv =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(name)))
+
 /**
- * The environment of an app that is not in the current folder (`--root`). Bun has filled `env` from the `.env`
- * files of `cwd`, the folder the command was started in; the app's are in `root`. The variables `cwd`'s files
- * gave are taken out and `root`'s files are read, as if the command had been started there: a variable the
- * environment itself sets stays, and wins over a file. `undefined` when `root` is `cwd`, or can't be read.
+ * Whether Bun was told which files to read: `bun --env-file=.env.staging …`, or none (`--no-env-file`). It read no
+ * others then, and what those say counts as set by the environment itself.
  */
-export function appEnv(root: string, cwd: string, env: BuildEnv): AppEnv | undefined {
-  if (resolve(root) === resolve(cwd) || !existsSync(root)) return undefined
-  // A variable `cwd`'s files define came from them when it holds the value they give it without it set.
-  const names = dotenvNames(cwd).filter((name) => env[name] !== undefined)
-  const without = Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(name)))
-  const fromFiles = names.length > 0 ? envIn(cwd, without) : {}
-  if (!fromFiles) return undefined
-  const remove = names.filter((name) => env[name] === fromFiles[name])
-  const base = Object.fromEntries(Object.entries(env).filter(([name]) => !remove.includes(name)))
-  const inRoot = envIn(root, base)
-  if (!inRoot) return undefined
-  const set = Object.fromEntries(Object.entries(inRoot).filter(([name]) => !(name in base)))
-  return { remove, set }
+const named = ({ flags = [] }: CommandEnv): boolean =>
+  flags.some((flag) => /^--(no-)?env-file(=|$)/.test(flag))
+
+/** The variables that the `.env` files of `cwd` gave this process. `names`: those they define. */
+function fromFiles(command: CommandEnv, names = dotenvNames(command.cwd)): string[] {
+  const { cwd, env, started } = command
+  if (named(command)) return []
+  const set = names.filter((name) => env[name] !== undefined)
+  if (started) return set.filter((name) => started[name] === undefined)
+  // Where the start is not known: those that hold the value the files give them.
+  const given = set.length > 0 ? envIn(cwd, without(env, set)) : {}
+  return set.filter((name) => given[name] === env[name])
+}
+
+/** The environment itself, without what any `.env` file gave: for a command on another folder than this one's. */
+export const ownEnv = (command: CommandEnv): BuildEnv => without(command.env, fromFiles(command))
+
+/**
+ * The environment a command works with: what the environment itself sets, then the `.env` files of the app, in the
+ * command's mode. Bun has read files before the command could say which: those of `cwd`, the folder it was started in
+ * (the app's are in `root`), and `.env.development` when `NODE_ENV` is not set. What they gave is taken out, and the
+ * right ones are read. A `NODE_ENV` in a file decides nothing: Bun has chosen the files by then.
+ */
+export function appEnv(command: CommandEnv): AppEnv {
+  const { root, cwd, env, started, flags = [], mode } = command
+  const wanted = (e: BuildEnv): string => e.BUN_ENV ?? (e.NODE_ENV || mode)
+  const names = dotenvNames(cwd)
+  // Bun read the right ones: the app's folder, the command's mode, and that mode not out of a file.
+  const asRead =
+    !named(command) &&
+    resolve(root) === resolve(cwd) &&
+    !names.some((name) => name === 'NODE_ENV' || name === 'BUN_ENV') &&
+    fileMode(env.BUN_ENV ?? env.NODE_ENV) === fileMode(wanted(env))
+  const remove = asRead ? [] : fromFiles(command, names)
+  const base = without(env, remove)
+  const set: Record<string, string> = base.NODE_ENV ? {} : { NODE_ENV: mode }
+  const files = existsSync(root) ? dotenvFiles(root, wanted(base)) : []
+  const none = flags.filter((flag) => flag === '--no-env-file')
+  if (!asRead && files.length > 0)
+    for (const [name, value] of Object.entries(envIn(root, { ...base, ...set }, none)))
+      if (base[name] === undefined) set[name] ??= value
+  const defined = dotenvNames(root, files)
+  // `env = false` in bunfig.toml: Bun reads none of them.
+  const read = !defined.length || defined.some((name) => (set[name] ?? base[name]) !== undefined)
+  const own = named(command) ? base : (started ?? (asRead ? {} : base))
+  return {
+    remove,
+    set,
+    mode: base.NODE_ENV || mode,
+    files: read ? files : [],
+    outside: read ? defined.filter((name) => own[name] !== undefined) : [],
+  }
+}
+
+/** The line `fyrqo build` prints: the mode, the files that were read, and what the environment sets over them. */
+export function envNote({ mode, files, outside }: AppEnv): string {
+  const over = outside.length > 0 ? `; set by the environment itself: ${outside.join(', ')}` : ''
+  return `environment: ${mode} (${files.join(', ') || 'no .env files'}${over})`
 }
 
 /** A server variable and its value at build time. */

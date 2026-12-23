@@ -5,6 +5,7 @@
  *
  *   runtime:     everything #core + #dom export (re-exported, so nothing is shaken)
  *   loader:      the island loader inlined into pages that have islands
+ *   loader-router: the same in an app with the client router
  *   store:       defineStore/useStore with persistence + sync, on top of the runtime (core excluded)
  *   store-full:  every #store export (drivers, persisted, searchParam, resource)
  *   router:      the opt-in client router (navigation: 'client'); core excluded
@@ -23,7 +24,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
-import { builtInEnv, fyrqoPlugin } from '#compiler'
+import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin } from '#compiler'
 
 /** Brotli bytes each bundle may weigh. */
 export const BUDGETS = {
@@ -44,11 +45,24 @@ export const BUDGETS = {
   // 3.93 KB until stores on the server (RFC 0016): `currentScope` finds a request's scope after an `await`
   // (`setScopeLookup`, set by the server runtime): +35 B, 4,022 → 4,057 B.
   // Recover failed computations, bound reactive cycles and preserve pre-hydration input and selection.
-  runtime: 4.6 * 1024,
+  // 4.6 KB until a handler in a spread waited at the document like one that stands alone, which takes the compiler's
+  // rule for those events into the browser: +96 B, 4,707 → 4,803 B. And until an island that starts kept what the
+  // server and the visitor put there (RFC 0006 as amended): its children by marks of their own, the texts and
+  // attributes of the branch it wants, one value in a translated page, and typed or restored fields with the state
+  // told. Most of it loads only where it is needed, as named exports of their own: comparing branches (about 440 B),
+  // fields (320 B), children (210 B). Every island has about 100 B more.
+  // 5.8 KB until an island took all of its children away with it, also those that came after it started, and handed
+  // them to a page change: +50 B, 5,938 → 5,988 B, of which about 30 load only with an island that has children.
+  runtime: 5.85 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
-  loader: 1.03 * 1024,
+  // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
+  // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.
+  // 1.47 KB until it kept what it knows of an island on the element, not in a map: -10 B, 1,505 → 1,495 B.
+  loader: 1.46 * 1024,
+  // It notes the markup of the custom elements before an island defines them, for the router: +33 B.
+  'loader-router': 1.5 * 1024,
   // RFC 0032. Only sites that opt in ship state reporting.
-  'loader-lifecycle': 1.15 * 1024,
+  'loader-lifecycle': 1.53 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).
@@ -81,7 +95,9 @@ export const BUDGETS = {
   // 5.31 KB until listening and TLS (RFC 0031): the same code, but the minifier names two helpers the other way round
   // (`I`/`C`), and brotli finds 40 B less to share: 5.28 KB on main, 5.32 KB here, byte for byte the same length.
   // Order writes and recover interrupted storage without crossing request boundaries.
-  store: 5.57 * 1024,
+  // 5.57 KB until what arrives from outside was told apart from an edit, a page kept for Back read its copy again, a
+  // slow storage got the newest state only, and `$commit` took what was saved: +152 B, 5,683 → 5,835 B.
+  store: 5.7 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -116,7 +132,12 @@ export const BUDGETS = {
   // 11.21 KB until route rules' `**` (any number of segments) in path patterns (RFC 0019 §7): `pathMatches`, which
   // a store's `routes` option bundles, matches it: +40 B, 11.18 → 11.22 KB over main's code.
   // Validate hydrated values, isolate request state and track changes to collections.
-  'store-full': 11.49 * 1024,
+  // 11.49 KB until `reactive` state had objects of its own: what is put in is copied, a row that is put back stays the
+  // same row, a refused optimistic update takes back what it wrote, and a `Map` or `Set` tells all its readers. Only
+  // apps that import `reactive` load it: +2,115 B, 11,758 → 13,873 B.
+  // 13.55 KB until saved state survived Back, other tabs and slow storage (see `store`), an undo step held only the
+  // fields it changed, and a `cacheKey` had an entry for each value of the source: +313 B, 13,837 → 14,150 B.
+  'store-full': 13.82 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
@@ -168,12 +189,36 @@ export const BUDGETS = {
   // Bound pending fetches, release stale replies and retain focus, nonces and nested scroll positions.
   // 7.04 KB until a page change stopped waiting for a frame that does not come, and wrote to `<html>` only what
   // changes: a click then styles the page being left once, not up to four times (+40 B).
-  router: 7.08 * 1024,
+  // 7.08 KB until a page the router leaves to the browser was loaded again when its address is the open one, with
+  // another fragment or the same (it was only scrolled to, and asked for again without end): +40 B, 7,212 → 7,252 B.
+  // 7.09 KB until the scripts of a fetched page obeyed its own policy under `'strict-dynamic'`, and a page that could
+  // not be put in whole was loaded by its final address, also after a form: +29 B, 7,252 → 7,281 B.
+  // 7.12 KB until a form without an answer stayed on the page, marked, to be sent again as the same request (an upload
+  // included), and had no time limit of its own: +158 B, 7,281 → 7,439 B.
+  // 7.27 KB until a change let go of the pages fetched before it, whoever makes it: +16 B, 7,436 → 7,452 B.
+  // 7.28 KB until an island with the same inputs stayed while its children changed: the marks around them are found in
+  // the fetched page, and what is between them is morphed by itself: +133 B, 7,452 → 7,585 B.
+  // 7.41 KB until a custom element in a layout took what the server changed, where it started again with all that is in
+  // it: what was sent for it, what is sent now and what is on screen are compared: +317 B, 7,585 → 7,902 B.
+  // 7.72 KB until the progress showed on while the browser loads a page that the router leaves to it, and a form that was
+  // answered was not marked as one that was not sent: +30 B, 7,903 → 7,933 B.
+  // 7.75 KB until Chrome's developer tools showed the fields of a posted form: +11 B, 7,933 → 7,944 B.
+  // 7.76 KB until what is open over the page in a shadow root closed with it (about 95 B), and what stays was right in
+  // more cases: children that an element sorted, a choice among other options, a field with another name, a text in a
+  // slot, an island that waits in another language, nothing moved for what goes: +239 B, 7,944 → 8,183 B.
+  router: 8 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
   // Load missing route sheets only on navigation, respecting integrity and media.
-  // 7.27 KB until the same change.
-  'router-split': 7.32 * 1024,
+  // 7.27 KB until the same change. 7.32 KB until the three after it: +230 B, 7,443 → 7,673 B. 7.5 KB until a link that
+  // is clicked at once was asked for once (the router without split CSS is 3 B smaller with it): +17 B, 7,690 B.
+  // 7.52 KB until the children of an island changed by themselves (see `router`): +145 B, 7,692 → 7,837 B.
+  // 7.66 KB until a custom element in a layout stayed (see `router`): +288 B, 7,837 → 8,125 B.
+  // 7.94 KB until scroll positions were read before the next page's sheets are in: +11 B, 8,125 → 8,136 B.
+  // 7.95 KB until the progress showed on (see `router`): +41 B, 8,136 → 8,177 B.
+  // 7.99 KB until Chrome's developer tools showed a form's fields (see `router`): +8 B, 8,177 → 8,185 B.
+  // 8 KB until more stayed right over a page change (see `router`): +243 B, 8,185 → 8,428 B.
+  'router-split': 8.24 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,
@@ -187,21 +232,24 @@ export const BUDGETS = {
   // 1.3 KB until operations that declare `security` (RFC 0019 step 9): the `auth` hook's two calls and the one
   // try again after a 401 are in `createClient` (+77 B, 1,386 B); `credentials()` is its own module.
   // Validate path segments, handle non-JSON bodies and release stream deadlines after headers.
-  client: 1.63 * 1024,
+  // 1.63 KB until a call that changed something let go of the pages client navigation fetched ahead: +46 B,
+  // 1,662 → 1,708 B.
+  client: 1.67 * 1024,
   // Opt-in file uploads, cursor pagination and incremental JSON events (RFC 0019).
   // The same response and cancellation rules apply to data methods.
-  'client-data': 2.31 * 1024,
+  // 2.31 KB until a call that changed something let go of the pages fetched ahead (see `client`): +47 B, 2,412 B.
+  'client-data': 2.36 * 1024,
   // `backoff()`: exponential backoff with full jitter, idempotent methods, `Retry-After` (+387 B, 1,704 B). 1.67 KB
   // until the `auth` hook (+77 B, 1,768 B). 1.73 KB until the rebase onto stores across instances (#160): the same
   // code compresses 5 B worse with main's changes around it (1,773 B). 1.74 KB until the API reference page (RFC
   // 0031): the same code, byte for byte the same length, but the minifier names three helpers the other way round
   // and brotli finds 20 B less to share (1,793 B).
-  // Includes the base client and its response handling.
-  'client-retry': 2.0 * 1024,
+  // Includes the base client and its response handling. 2 KB until the change of `client`: +48 B, 2,093 B.
+  'client-retry': 2.05 * 1024,
   // `credentials()`: the `WWW-Authenticate` challenges, and the credential where each scheme says (+482 B, 1,868 B).
   // Then only Fyrqo's own missing-credential 401 is sent again, read from the problem's `type` (+38 B, 1,906 B).
-  // Includes the base client and its response handling.
-  'client-auth': 2.14 * 1024,
+  // Includes the base client and its response handling. 2.14 KB until the change of `client`: +48 B, 2,230 B.
+  'client-auth': 2.18 * 1024,
 }
 
 export interface Size {
@@ -218,6 +266,7 @@ const at = (specifier: string): string => Bun.resolveSync(specifier, import.meta
 const I18N_DEFINE = {
   __FYRQO_I18N_PATHS__: 'false',
   __FYRQO_I18N_PAGES__: 'false',
+  __FYRQO_I18N_ONE_ADDRESS__: 'false',
   __FYRQO_I18N__: JSON.stringify({
     source: 'en',
     locales: [
@@ -263,8 +312,9 @@ export async function measureSizes(): Promise<Size[]> {
       minify: true,
       format: 'esm',
       external,
-      // What a production build defines in every module, so development-only code is measured as shipped: dropped.
-      define: { ...builtInEnv(false), ...define },
+      // What a production build defines in every browser module, so code for development or a server is measured as
+      // shipped: dropped.
+      define: { ...builtInEnv(false), ...BROWSER_DEFINE, ...define },
       // `<Image>` is TSX: compiled as the build compiles islands.
       plugins: [
         fyrqoPlugin({ mode: 'dom', root: tmp }),
@@ -286,6 +336,9 @@ export async function measureSizes(): Promise<Size[]> {
     return [
       await measure('runtime', `export * from ${q('#core')}\nexport * from ${q('#dom')}`),
       await measure('loader', '', [], at('#dom/loader'), { __FYRQO_ISLAND_LIFECYCLE__: 'false' }),
+      await measure('loader-router', '', [], at('#dom/loader-router'), {
+        __FYRQO_ISLAND_LIFECYCLE__: 'false',
+      }),
       await measure('loader-lifecycle', '', [], at('#dom/loader'), {
         __FYRQO_ISLAND_LIFECYCLE__: 'true',
       }),

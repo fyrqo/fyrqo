@@ -1,154 +1,31 @@
 /**
- * `plugins` of `fyrqo.config.ts` (RFC 0031 §1) in the build. The config reaches the built server as JSON, so the
- * plugins (functions) can't travel in it: the build reads the `plugins: [...]` expression of the config file and
- * writes it, with the imports and top-level declarations it uses, into a module of its own that the server bundle
- * imports (`plugins.ts` of the generated folder). The server gets the same plugin values the config made, and
- * nothing else of the config (the adapter, build-time options) is bundled.
+ * `plugins` of `fyrqo.config.ts` (RFC 0031 §1) in the build: the module the server bundle imports them from
+ * (`plugins.ts` of the generated folder), with the code `./plugin-source.ts` takes out of the config. Nothing else
+ * of the config (the adapter, build-time options) is bundled.
  *
  * Also here: the config check each plugin may do (`validate`), its build steps (`build.files`), the types `fyrqo
  * sync` writes (`.fyrqo/types/plugins.d.ts`), and the Rust halves a Rust build links.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, normalize, relative } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import { writeIfChanged } from '#config/fs'
 import { isRecord } from '#config/guards'
 import { importPath } from '#router/scan'
 import { isBuiltinName, type Plugin, type PluginBuildInfo } from '#server'
-import {
-  child,
-  children,
-  configObject,
-  isNode,
-  type Node,
-  nameOf,
-  topLevel,
-  unwrap,
-} from './config-ast.ts'
 import type { CrateInfo } from './crates.ts'
 import { mayExport } from './module-exports.ts'
 import { CONFIG_FILE } from './out-dir.ts'
-import type { PluginSelection } from './service-options.ts'
-
-/** Keys of a node that are types or names of properties, not references to bindings. */
-const TYPE_KEYS = new Set(['typeAnnotation', 'typeParameters', 'typeArguments', 'returnType'])
-
-/** The names a subtree refers to (not property keys or types). */
-function references(value: unknown, out = new Set<string>()): Set<string> {
-  if (Array.isArray(value)) {
-    for (const v of value) references(v, out)
-    return out
-  }
-  if (!isNode(value)) return out
-  const name = nameOf(value)
-  if (name) out.add(name)
-  for (const [key, v] of Object.entries(value)) {
-    if (TYPE_KEYS.has(key)) continue
-    if (value.computed !== true && key === 'key' && value.type === 'Property') {
-      // `{ a }` refers to `a`.
-      if (value.shorthand === true) references(v, out)
-      continue
-    }
-    if (value.computed !== true && key === 'property' && value.type === 'MemberExpression') continue
-    references(v, out)
-  }
-  return out
-}
-
-/** The import line of one specifier, its source rewritten for a module in `toDir`. */
-function importLine(spec: Node, parent: Node, from: string, toDir: string): string {
-  const source = child(parent, 'source')
-  const raw = typeof source?.value === 'string' ? source.value : ''
-  const path = raw.startsWith('.') ? importPath(toDir, resolve(dirname(from), raw)) : raw
-  const local = nameOf(spec.local) ?? ''
-  const at = JSON.stringify(path)
-  if (spec.type === 'ImportDefaultSpecifier') return `import ${local} from ${at}`
-  if (spec.type === 'ImportNamespaceSpecifier') return `import * as ${local} from ${at}`
-  const imported = isNode(spec.imported)
-    ? (nameOf(spec.imported) ?? JSON.stringify(spec.imported.value))
-    : local
-  return `import { ${imported === local ? local : `${imported} as ${local}`} } from ${at}`
-}
-
-/**
- * The module that makes the config's plugins on the server: the `plugins` expression of `fyrqo.config.ts`, with the
- * imports and top-level declarations it uses. `undefined` when the config lists none.
- */
-export function pluginsModule(
-  configFile: string,
-  toDir: string,
-  service?: string,
-  selection?: PluginSelection,
-): string | undefined {
-  if (selection?.indices.length === 0) return undefined
-  if (!existsSync(configFile)) return undefined
-  const source = readFileSync(configFile, 'utf8')
-  const { program } = parseSync(configFile, source)
-  const body = isNode(program) ? children(program, 'body') : []
-  const top = topLevel(body)
-  function get(object: Node | undefined, key: string): Node | undefined {
-    const prop =
-      object &&
-      children(object, 'properties').find(
-        (p) =>
-          p.type === 'Property' &&
-          p.computed !== true &&
-          (nameOf(p.key) ?? child(p, 'key')?.value) === key,
-      )
-    if (!prop) return undefined
-    const expr = unwrap(child(prop, 'value'))
-    const name = nameOf(expr)
-    if (key === 'plugins' || !name) return expr
-    const decl = top.get(name)?.stmt
-    const binding = decl && children(decl, 'declarations').find((d) => nameOf(d.id) === name)
-    return binding && unwrap(child(binding, 'init'))
-  }
-  const config = configObject(body)
-  const value = get(service ? get(get(config, 'services'), service) : config, 'plugins')
-  if (!value) return undefined
-  let expression = source.slice(value.start, value.end)
-  let used: Node[] = [value]
-  if (selection && selection.indices.length !== selection.total) {
-    const items = children(value, 'elements')
-    if (
-      value.type !== 'ArrayExpression' ||
-      items.length !== selection.total ||
-      items.some((item) => item.type === 'SpreadElement')
-    )
-      throw new Error(
-        `[fyrqo] ${configFile}: use a literal plugins array to replace or exclude individual inherited plugins`,
-      )
-    used = items.filter((_, i) => selection.indices.includes(i))
-    expression = `[${used.map((item) => source.slice(item.start, item.end)).join(', ')}]`
-  }
-  // Parents of import specifiers, to write their sources.
-  const parents = new Map<Node, Node>()
-  for (const stmt of body)
-    if (stmt.type === 'ImportDeclaration')
-      for (const s of children(stmt, 'specifiers')) parents.set(s, stmt)
-  const needed = new Set<Node>()
-  const pending = [...references(used)]
-  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
-    const found = top.get(name)
-    if (!found || needed.has(found.stmt)) continue
-    needed.add(found.stmt)
-    if (found.kind === 'decl') pending.push(...references(found.stmt))
-  }
-  const lines = ['// Generated by fyrqo from the `plugins` of fyrqo.config.ts. Do not edit.']
-  for (const [, { stmt, kind }] of top)
-    if (kind === 'import' && needed.has(stmt)) {
-      const parent = parents.get(stmt)
-      if (parent) lines.push(importLine(stmt, parent, configFile, toDir))
-    }
-  // Declarations once each, in the file's order.
-  const decls = body
-    .map((s) => (s.type === 'ExportNamedDeclaration' ? child(s, 'declaration') : s))
-    .filter((d): d is Node => d !== undefined && needed.has(d))
-  for (const d of decls) lines.push(source.slice(d.start, d.end))
-  lines.push(`export const plugins = ${expression}`)
-  return `${lines.join('\n')}\n`
-}
+import {
+  listsPlugins,
+  type PluginList,
+  type PluginModule,
+  readPlugins,
+  UnreadablePlugins,
+} from './plugin-source.ts'
+import { checkRustHalf, RustHalfError } from './rust-plugins.ts'
+import { leavesOut, type PluginSelection } from './service-options.ts'
 
 /**
  * Whether `src/hooks.ts` exports `onStart` or `onStop`, read from its source: the server entry then carries the
@@ -157,38 +34,89 @@ export function pluginsModule(
 export const hasLifecycle = (hooksFile: string): boolean =>
   mayExport(hooksFile, ['onStart', 'onStop']).length > 0
 
+/** The lists an app's plugins come from, and what the evaluated config says about them. */
+export interface PluginLists {
+  /** A named app's start file, and its name in `services`. */
+  entry?: string | undefined
+  service?: string | undefined
+  /** What a named app takes of the project's list, its start file's and its own. */
+  selection?: readonly PluginSelection[] | undefined
+  /** Whether the config gives plugins that aren't built in. Default true. */
+  custom?: boolean
+  /** `fyrqo dev`: the server starts in the environment the config was read in. */
+  dev?: boolean
+}
+
+/**
+ * Reads the lists of one file. A list that gives no plugin now may give one where the server starts
+ * (`ready ? [guard()] : []`), so a build takes it along: the server then finds that it isn't the list it was built with.
+ */
+function readLists(
+  file: string,
+  genDir: string,
+  root: string,
+  lists: readonly PluginList[],
+): PluginModule | undefined {
+  if (lists.length === 0) return undefined
+  try {
+    return readPlugins(file, genDir, { root, lists })
+  } catch (e) {
+    const needed = lists.filter((l) => l.custom)
+    if (needed.length === lists.length || !(e instanceof UnreadablePlugins)) throw e
+    const read = readLists(file, genDir, root, needed)
+    // With other variables the list may have some. `NODE_ENV` is not one: it stays as it is in the build.
+    const text = readFileSync(file, 'utf8')
+    if (/\bplugins\b/.test(text) && /\benv\b(?!\.NODE_ENV)/.test(text))
+      console.warn(`${e.message} This build found no plugin of your own, so the server has none.`)
+    return read
+  }
+}
+
 /**
  * Writes the plugins' module into the generated folder; the import path the server entry uses, or none. A service's
- * (RFC 0031 §3) are the config's plugins, then its start file's: each file's expression in a module of its own (their
- * imports may share names), joined in that order.
+ * (RFC 0031 §3) are the config's plugins, then its start file's, then its own in the config: each file's expressions
+ * in a module of their own (their imports may share names), joined in that order.
  */
 export function writePluginsModule(
   root: string,
   genDir: string,
-  serviceEntry?: string,
-  service?: string,
-  selection?: readonly PluginSelection[],
+  { entry, service, selection, custom = true, dev = false }: PluginLists = {},
 ): string | undefined {
-  const file = join(root, CONFIG_FILE)
-  const modules = [file, serviceEntry].flatMap((f, i) =>
-    f ? (pluginsModule(f, genDir, undefined, selection?.[i]) ?? []) : [],
+  /** The list at `place` of `selection`, unless the app takes nothing of it. */
+  const listAt = (place: number, name?: string): PluginList[] => {
+    const taken = selection?.[place]
+    const needed = taken ? taken.custom : custom
+    const none = taken && (taken.off || (taken.total > 0 && taken.indices.length === 0))
+    return none || (dev && !needed) ? [] : [{ service: name, selection: taken, custom: needed }]
+  }
+  const config = join(root, CONFIG_FILE)
+  const [project, start, own] = [listAt(0), listAt(1), service ? listAt(2, service) : []]
+  const files = [
+    { file: config, lists: [...project, ...own] },
+    { file: entry, lists: start },
+  ]
+  const modules = files.flatMap(({ file, lists }) =>
+    file && existsSync(file) ? (readLists(file, genDir, root, lists) ?? []) : [],
   )
-  const inline = service && pluginsModule(file, genDir, service, selection?.[2])
-  if (inline) modules.push(inline)
   if (modules.length === 0) return undefined
   mkdirSync(genDir, { recursive: true })
-  if (modules.length === 1) {
-    writeFileSync(join(genDir, 'plugins.ts'), modules[0] ?? '')
+  if (modules.length === 1 && modules[0]?.lists.length === 1) {
+    writeFileSync(join(genDir, 'plugins.ts'), modules[0].code)
     return './plugins.ts'
   }
   const lines = [
     "// Generated by fyrqo: the plugins of fyrqo.config.ts, then the service's. Do not edit.",
   ]
-  modules.forEach((code, i) => {
+  const joined = modules.flatMap(({ code, lists }, i) => {
     writeFileSync(join(genDir, `plugins-${i}.ts`), code)
-    lines.push(`import { plugins as p${i} } from './plugins-${i}.ts'`)
+    const names = lists.map(({ name }) => `${name} as ${name}${i}`)
+    lines.push(`import { ${names.join(', ')} } from './plugins-${i}.ts'`)
+    return lists.map(({ list, name }) => ({ list, name: `${name}${i}` }))
   })
-  lines.push(`export const plugins = [${modules.map((_, i) => `...p${i}`).join(', ')}]`)
+  const spread = [...project, ...start, ...own].flatMap((asked) =>
+    joined.filter(({ list }) => list === asked).map(({ name }) => `...${name}`),
+  )
+  lines.push(`export const plugins = [${spread.join(', ')}]`)
   writeFileSync(join(genDir, 'plugins.ts'), `${lines.join('\n')}\n`)
   return './plugins.ts'
 }
@@ -308,10 +236,9 @@ export function writePluginTypes(
 ): void {
   const outDir = join(workDir, 'types')
   const configFile = join(root, CONFIG_FILE)
-  const lists = (f: string): boolean => pluginsModule(f, outDir) !== undefined
-  const more = serviceEntries.filter(lists)
+  const more = serviceEntries.filter((f) => listsPlugins(f))
   const targets = `NonNullable<(typeof import(${JSON.stringify(importPath(outDir, configFile))}))['default']['services']>`
-  if (selection) {
+  if (selection?.some(leavesOut)) {
     const source = (file: string) =>
       `NonNullable<(typeof import(${JSON.stringify(importPath(outDir, file))}))['default']['plugins']>`
     const types = [
@@ -329,13 +256,13 @@ export function writePluginTypes(
     return
   }
   const named = names
-    .filter((name) => pluginsModule(configFile, outDir, name))
+    .filter((name) => listsPlugins(configFile, name))
     .map((name) => `NonNullable<${targets}[${JSON.stringify(name)}]['plugins']>`)
   writeIfChanged(
     join(outDir, 'plugins.d.ts'),
     !named.length && more.length === 0
       ? pluginTypes(outDir, configFile, plugins.length > 0)
-      : pluginTypes(outDir, lists(configFile) ? configFile : '', true, more, named),
+      : pluginTypes(outDir, listsPlugins(configFile) ? configFile : '', true, more, named),
   )
 }
 
@@ -349,7 +276,7 @@ export interface RustPlugin {
 
 /**
  * The Rust halves of the plugins, for a Rust build. A plugin without one runs on the TypeScript runtime only: a
- * warning names it, and the Rust server runs without it.
+ * warning names it, and the Rust server runs without it. A half has the hooks of its TypeScript half (`checkRustHalf`).
  */
 export function rustPlugins(
   plugins: readonly Plugin[],
@@ -359,8 +286,9 @@ export function rustPlugins(
   const out: RustPlugin[] = []
   for (const p of plugins) {
     if (!p.rust) {
+      const lets = p.before ? ', and lets through what its `before` refuses' : ''
       warn(
-        `plugin ${p.name} has no Rust half (\`rust\` in definePlugin): the Rust server runs without it`,
+        `plugin ${p.name} has no Rust half (\`rust\` in definePlugin): the Rust server runs without it${lets}`,
       )
       continue
     }
@@ -368,11 +296,12 @@ export function rustPlugins(
     const path = p.rust.plugin.slice(0, at)
     const fn = p.rust.plugin.slice(at + 2)
     const maker = `${path}::${EXPORT_WRAPPER_PREFIX}${fn}`
-    const known = crates.some((c) => c.plugins?.includes(maker))
-    if (!known)
-      throw new Error(
+    const half = crates.flatMap((c) => c.plugins ?? []).find((h) => h.maker === maker)
+    if (!half)
+      throw new RustHalfError(
         `[fyrqo] plugin ${p.name}: \`rust.plugin\` is ${p.rust.plugin}, and no linked crate has a #[fyrqo::plugin] fn by that path`,
       )
+    checkRustHalf(p, p.rust.plugin, half, warn)
     const options = JSON.stringify(p.rust.options ?? null)
     if (options === undefined)
       throw new Error(`[fyrqo] plugin ${p.name}: \`rust.options\` must be JSON`)

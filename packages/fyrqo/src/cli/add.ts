@@ -177,7 +177,7 @@ async function addFeature(feature: Feature, root: string): Promise<void> {
 }
 
 async function run(cmd: string[], cwd: string): Promise<void> {
-  const proc = Bun.spawn(cmd, { cwd, stdout: 'inherit', stderr: 'inherit' })
+  const proc = Bun.spawn(cmd, { cwd, env: process.env, stdout: 'inherit', stderr: 'inherit' })
   const code = await proc.exited
   if (code !== 0) throw new Error(`${cmd.join(' ')} failed (exit ${code})`)
 }

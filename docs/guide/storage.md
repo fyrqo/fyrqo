@@ -10,6 +10,8 @@ order: 12
 Every loader, action, endpoint, hook and [job](/docs/jobs) gets `ctx.kv` and `ctx.db`. The code is the same on the TS and Rust runtimes; the driver is an [option](/docs/config).
 
 ```ts title="src/routes/api/notes/+server.ts"
+import { json, type RequestContext } from 'fyrqo/server'
+
 export async function GET(ctx: RequestContext) {
   const notes = await ctx.db.query('SELECT id, text FROM notes ORDER BY id')
   const views = ((await ctx.kv.get<number>('notes:views')) ?? 0) + 1
@@ -43,9 +45,14 @@ export default defineConfig({
 
 ## Transactions and batches
 
-`batch` runs statements in order, all of them or none. It is portable (both runtimes, SQLite and D1):
+`batch` runs statements in order, all of them or none. It is portable (both runtimes, SQLite and D1). `ctx.db` has the
+type of your driver, so TypeScript knows whether it has `batch` and `transaction` (the table below). A plain `Database`
+may lack both: ask first, with `if (db.batch)`. The driver is the one in the config that `fyrqo sync` last read. If yours
+names another one in production, write the functions that run on both for a `Database`.
 
 ```ts title="src/routes/api/orders/+server.ts"
+import type { RequestContext } from 'fyrqo/server'
+
 export async function POST(ctx: RequestContext) {
   const { id, items } = await ctx.request.json()
   await ctx.db.batch([
@@ -62,14 +69,21 @@ transaction, so a statement on `ctx.db` waits until it ends, and one made inside
 `transaction` inside one is a savepoint, undone alone.
 
 ```ts
-const balance = await ctx.db.transaction(async (tx) => {
-  const [row] = await tx.query<{ n: number }>('SELECT n FROM accounts WHERE id = ?', [from])
-  if (!row || row.n < amount) throw error(409, 'Not enough')
-  await tx.run('UPDATE accounts SET n = n - ? WHERE id = ?', [amount, from])
-  await tx.run('UPDATE accounts SET n = n + ? WHERE id = ?', [amount, to])
-  return row.n - amount
-})
+export async function move(db: AppDatabase, from: string, to: string, amount: number) {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.query<{ n: number }>('SELECT n FROM accounts WHERE id = ?', [from])
+    if (!row || row.n < amount) throw error(409, 'Not enough')
+    await tx.run('UPDATE accounts SET n = n - ? WHERE id = ?', [amount, from])
+    await tx.run('UPDATE accounts SET n = n + ? WHERE id = ?', [amount, to])
+    return row.n - amount
+  })
+}
 ```
+
+Stores may share a SQLite file (`ctx.kv` and `ctx.db` in `data/app.db`), and the file has one writer at a time. While a
+`ctx.db` transaction is open, `ctx.kv` still reads, and its writes wait for the end, at most five seconds. So keep slow
+calls, to other services too, out of a transaction. A `ctx.kv` write made inside one would wait for itself: after the
+five seconds it fails (`database is locked`). Write it afterwards, or give `ctx.kv` a file of its own.
 
 | Driver | `batch` | `transaction` | `dialect` |
 | --- | --- | --- | --- |
@@ -108,8 +122,10 @@ await ctx.kvs.cache.set(`page:${slug}`, html, { ttl: 300 })
 
 `KvStore`, `Database` and `FileStore` (from `fyrqo/server`) are the interfaces every store implements, built-in or
 not. A driver of your own (a package's, or your code over any client) is exported as `drivers` from
-`src/hooks.ts`; each one takes the place of the `data` option of the same name, and `kvs` and `dbs` add named ones:
+`src/hooks.ts`; each one takes the place of the `data` option of the same name, and `kvs` and `dbs` add named ones.
+It runs on the TypeScript runtime. [The Rust one](#on-the-rust-runtime) takes a driver written in Rust:
 
+<!-- TypeScript runtime only: a driver of the Rust server is written in Rust -->
 ```ts title="src/hooks.ts"
 import type { Drivers } from 'fyrqo/server'
 import { postgres } from '@acme/fyrqo-postgres' // any package, or your own file
@@ -136,8 +152,14 @@ export const drivers = {
   environment. Named driver functions run when the request or job first reads that particular store.
   Listing names with `Object.keys(ctx.dbs)` leaves connections unopened. An object is used as it is: open its
   connection lazily, since the module is also loaded by the build.
-- A driver that isn't a store (a `Database` without `run`…) fails on first use, naming what it lacks; a `data`
-  option and a driver of the same name is a warning, and the driver wins.
+- **Listen to your client's errors.** Most clients of a server (Redis, Postgres) report a lost connection as an `error`
+  event. Without a listener (`client.on('error', …)`, on each client) that event ends the server process.
+- A driver that isn't a store (a `Database` without `run`…) fails on first use, naming what it lacks.
+- **The driver wins** over a `data` option of the same name, with a warning until you remove the option:
+
+  ```text
+  [fyrqo] `data.db` in fyrqo.config.ts is replaced by `drivers.db` in src/hooks.ts
+  ```
 
 `ctx.db` stays a thin SQL interface: `?` placeholders, rows as objects. A driver for another database translates the
 placeholders (Postgres' `$1`) and says its `dialect`; an ORM or query builder gets its own connection, or wraps
@@ -166,7 +188,7 @@ import { defineConfig } from 'fyrqo/config'
 
 export default defineConfig({
   data: {
-    kvs: { scratch: { driver: { rust: 'local_store::scratch' } } },
+    kvs: { scratch: { driver: { rust: 'server::scratch' } } }, // the crate `server`
     db: { driver: 'sqlite', path: 'data/app.db' },
   },
 })
@@ -205,13 +227,16 @@ A missing Rust counterpart fails the portability check. Use `portable: false` fo
 
 `fyrqo/test/drivers` has the checks the built-in drivers pass, for any test runner. Run them on yours:
 
-```ts title="test/postgres.test.ts"
+```ts title="test/drivers.test.ts"
 import { test } from 'bun:test'
 import { databaseConformance, kvConformance } from 'fyrqo/test/drivers'
-import { postgres } from '../src/index.ts'
+import { postgres } from '../src/lib/postgres.ts'
+import { redisKv } from '../src/lib/redis-kv.ts'
 
-for (const c of databaseConformance(() => postgres({ url: process.env.TEST_DATABASE_URL }))) test(c.name, c.run)
-for (const c of kvConformance(() => redisKv(process.env.TEST_REDIS_URL), { ttl: 1 })) test(c.name, c.run)
+const db = () => postgres({ url: String(process.env.TEST_DATABASE_URL) })
+const kv = () => redisKv(String(process.env.TEST_REDIS_URL))
+for (const c of databaseConformance(db)) test(c.name, c.run)
+for (const c of kvConformance(kv, { ttl: 1 })) test(c.name, c.run)
 ```
 
 - `kvConformance(make, { ttl })`: JSON values round-trip, reads are copies, `set` replaces, keys are exact, `delete`
@@ -221,7 +246,8 @@ for (const c of kvConformance(() => redisKv(process.env.TEST_REDIS_URL), { ttl: 
   bad SQL rejects, and, when the driver has them, a transaction commits, rolls back, and keeps other statements
   out, a batch reports each statement and changes nothing when one fails, and `dialect` is a name.
 - `fileStoreConformance(make)`: string, byte, buffer and stream bodies, size, type, etag, `text()`, `json()`, a `put`
-  that replaces, `delete`, and `list` by prefix, sorted.
+  that replaces, `null` for a file that isn't there, `delete`, `list` by prefix, sorted, and files that are whole
+  while others write them.
 
 Each check uses keys and tables of its own and removes what it wrote. On the Rust side,
 `fyrqo::data::conformance::{kv_store, database, file_store}` run the checks of the same names on a trait object
@@ -231,25 +257,35 @@ and return the ones that failed.
 
 `ctx.files` stores files by key: R2 on Cloudflare Workers, a folder on servers.
 
+<!-- TypeScript runtime only: a file's body is text on the Rust one -->
 ```ts title="src/routes/api/avatar/[user]/+server.ts"
+import type { RequestContext } from 'fyrqo/server'
+
+// The types this endpoint takes and sends. SVG is not one of them: opened on its own, it can run scripts.
+const PICTURES = ['image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/webp']
+
 export async function PUT(ctx: RequestContext) {
-  await ctx.files.put(`avatars/${ctx.params.user}`, ctx.request.body ?? '', {
-    type: ctx.request.headers.get('content-type') ?? 'application/octet-stream',
-  })
+  // `locals.user` comes from your sign-in hook. People change their own picture only.
+  if (ctx.locals.user?.id !== ctx.params.user) return new Response('Forbidden', { status: 403 })
+  const type = ctx.request.headers.get('content-type') ?? ''
+  if (!PICTURES.includes(type)) return new Response('Not a picture', { status: 415 })
+  await ctx.files.put(`avatars/${ctx.params.user}`, ctx.request.body ?? '', { type })
   return new Response(null, { status: 204 })
 }
 
 export async function GET(ctx: RequestContext) {
   const file = await ctx.files.get(`avatars/${ctx.params.user}`)
-  if (!file) return new Response('Not found', { status: 404 })
+  if (!file?.type || !PICTURES.includes(file.type)) return new Response('Not found', { status: 404 })
   return new Response(file.body, {
-    headers: { 'content-type': file.type ?? 'application/octet-stream', etag: file.etag },
+    headers: { 'content-type': file.type, 'x-content-type-options': 'nosniff', etag: file.etag },
   })
 }
 ```
 
+- `ctx.locals.user` is what your sign-in puts there. [Declare its type](/docs/sessions#guards) once in the app.
 - `get(key)` returns `{ body, size, type?, etag, text(), json() }` or `null`; `put(key, body, { type })` takes a string, bytes or a stream; `delete(key)`; `list(prefix)` returns the keys, sorted.
 - Keys are paths like `avatars/ann.png`; `..` and absolute paths are refused.
+- A file is replaced as a whole: a reader gets the old one or the new one, and a `put` that fails (the body breaks off, the disk is full) changes nothing. Of several `put`s at once, one stays, with its type.
 
 | Driver | Where |
 | --- | --- |
@@ -263,6 +299,20 @@ export default defineConfig({
 ```
 
 `ctx.files` is off unless configured. On the Rust runtime bodies are text: `put(key, string, { type })`, `(await ctx.files.get(key))?.text()` or `.json()`, `delete` and `list` compile; reading `body` as a stream doesn't.
+
+### Files from visitors
+
+A browser runs a page it gets from your address as part of your site, with the reader's session, whoever uploaded it.
+So check who writes, take only types from a list, and send a file with that type and
+`X-Content-Type-Options: nosniff`, as the endpoint above does. With `nosniff` the browser keeps to the type you send
+and does not guess another one from the bytes. [`file()`](/docs/openapi#download-ranges) sends it for you. To serve
+any other type of file, pick one of these:
+
+- **A download:** `Content-Disposition: attachment`. The browser saves the file and does not open it. To give it the
+  name that the visitor chose, in any script: `` `attachment; filename*=UTF-8''${encodeURIComponent(name)}` ``.
+- **A page without rights:** `Content-Security-Policy: sandbox`. The browser shows the file, runs no script in it and
+  keeps it apart from your site.
+- **Another origin:** a domain of its own for files, where your app sets no cookies.
 
 ## Bindings on Cloudflare
 

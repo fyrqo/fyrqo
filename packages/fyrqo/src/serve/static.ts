@@ -17,7 +17,7 @@ export { fileEtag, ifRangeHolds, parseRange }
 
 import { applyHeaderRules } from '#config/headers'
 import { noneMatch } from '#config/http'
-import { trailingSlash } from '#config/paths'
+import { builtAddress, canonicalPath, fileFor, type PageFile, trailingSlash } from '#config/paths'
 import type { Files } from './files.ts'
 import type { StaticOptions } from './types.ts'
 
@@ -73,12 +73,13 @@ export async function serveStatic(
   request: Request,
   options: StaticOptions,
   files: Files,
-  served: (path: string) => boolean = () => true,
+  page: (address: string) => PageFile | null = (path) => ({ path }),
 ): Promise<Response | null> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return null
+  const url = new URL(request.url)
   let pathname: string
   try {
-    pathname = decodeURIComponent(new URL(request.url).pathname)
+    pathname = decodeURIComponent(url.pathname)
   } catch {
     return null
   }
@@ -88,10 +89,11 @@ export async function serveStatic(
   if (pathname.includes('\0') || pathname.includes('\\')) return null
   // `app.trailingSlash`: a slash the app redirects goes to it; `always` and `ignore` find `/about/`'s page by
   // `/about`, and `always` sends a page asked for without its slash to the URL with it.
-  const slash = trailingSlash(pathname, options.trailingSlash ?? TRAILING_SLASH)
+  const mode = options.trailingSlash ?? TRAILING_SLASH
+  const slash = trailingSlash(pathname, mode)
   if (slash && 'redirect' in slash && pathname.endsWith('/')) return null
-  const page = slash && 'path' in slash
-  if (page) pathname = slash.path
+  const slashed = slash && 'path' in slash
+  if (slashed) pathname = slash.path
   if (!(options.dotfiles ?? STATIC_DOTFILES) && /\/\./.test(pathname)) return null
   const index = options.index ?? INDEX_FILE
   const pretty = !extension(pathname) && (options.htmlExtension ?? STATIC_HTML_EXTENSION)
@@ -101,33 +103,55 @@ export async function serveStatic(
         ? [`/${index}`]
         : []
       : !pretty
-        ? page
+        ? slashed
           ? []
           : [pathname]
-        : page
+        : slashed
           ? [`${pathname}.html`]
           : [`${pathname}.html`, pathname]
+  // The address as the app reads it. The build keeps some characters escaped in a file name (`/a%3Ab` →
+  // `a%3Ab.html`): that file comes before one with the character itself.
+  const address = url.pathname.includes('%') ? canonicalPath(url.pathname, mode) : undefined
+  if (address !== undefined)
+    for (const ending of [...(slashed ? [] : [false]), ...(pretty ? [true] : [])]) {
+      const built = `/${fileFor(address, ending)}`
+      if (!candidates.includes(built)) candidates.unshift(built)
+    }
+  const asked = address && pagePath(address, index)
   // No folder (a partial `serve.json` the host did not complete): no files to serve.
   if (!options.dir) return null
   const root = normalize(options.dir)
   for (const candidate of candidates) {
     const path = normalize(join(root, candidate))
     if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return null
-    // A prerendered page is a route: one the deployment's lists leave out is not served (the app answers 404).
-    const pageUrl = candidate.endsWith('.html') ? pagePath(candidate, index) : undefined
-    if (pageUrl !== undefined && !served(pageUrl)) return null
     const info = await files.stat(path)
     if (!info) continue
+    const isPage = candidate.endsWith('.html')
+    const name = isPage ? pagePath(candidate, index) : candidate
+    const own = address === undefined ? name : builtAddress(name)
+    // A prerendered page is a route: one the deployment's lists leave out is not served (the app answers 404),
+    // however its address is spelled.
+    const known = isPage || pretty ? page(own) : undefined
+    if (known === null || (known && asked && asked !== own && !page(asked))) return null
     // `always`: a page asked for without its slash goes to the URL with it (the files themselves stay where they are),
     // the path as the request wrote it (still encoded).
-    if (slash && 'redirect' in slash && candidate !== pathname) {
-      const url = new URL(request.url)
+    if (isPage && slash && 'redirect' in slash)
       return new Response(null, {
         status: 308,
         headers: { location: `/${url.pathname.replace(/^[/\\]+/, '')}/${url.search}` },
       })
-    }
-    return respond(request, path, info, pageUrl ?? pathname, options, files)
+    // A page's file in the reader's language, beside its own (`about.es.html`). One the build did not write is the
+    // app's to render.
+    const { locale, vary = [] }: Partial<PageFile> = (isPage && known) || {}
+    const file = locale ? path.replace(/html$/, `${locale}.html`) : path
+    const found = locale ? await files.stat(file) : info
+    if (!found) return null
+    // A header rule names a file as it is called, by its address, or by its page's path.
+    const route = known?.path ?? name
+    const names = own === name && route === name ? name : [name, own, route]
+    const response = respond(request, file, found, names, options, files, locale)
+    for (const field of vary) response.headers.append('vary', field)
+    return response
   }
   return null
 }
@@ -144,26 +168,29 @@ function respond(
   request: Request,
   path: string,
   info: { size: number; mtimeMs: number },
-  pathname: string,
+  names: string | readonly string[],
   options: StaticOptions,
   files: Files,
+  locale?: string,
 ): Response {
   const ext = extension(path)
   const prefix = options.immutablePrefix ?? ASSETS_PREFIX
   // Each validator can be turned off (`server.static.etag`, `lastModified`): then its header is not sent and its
   // request header is not answered.
-  const tag = (options.etag ?? STATIC_ETAG) ? fileEtag(info.size, info.mtimeMs) : undefined
+  let tag = (options.etag ?? STATIC_ETAG) ? fileEtag(info.size, info.mtimeMs) : undefined
+  // One address, a file per language: two of them can have the same size and date.
+  if (tag && locale) tag = tag.replace(/"$/, `-${locale}"`)
   const dated = options.lastModified ?? STATIC_LAST_MODIFIED
   const headers = new Headers({
     'content-type': options.types?.[ext] ?? TYPES[ext] ?? 'application/octet-stream',
-    'cache-control': pathname.startsWith(prefix)
+    'cache-control': (typeof names === 'string' ? names : names[0])?.startsWith(prefix)
       ? (options.immutableCacheControl ?? CACHE_IMMUTABLE)
       : (options.cacheControl ?? CACHE_REVALIDATE),
   })
   if (tag) headers.set('etag', tag)
   if (dated) headers.set('last-modified', new Date(info.mtimeMs).toUTCString())
   // `security` and `headers` from the config; the cache-control above is a default they may replace.
-  applyHeaderRules(headers, pathname, options.headers ?? [], CACHE_DEFAULT)
+  applyHeaderRules(headers, names, options.headers ?? [], CACHE_DEFAULT)
   const inm = tag ? request.headers.get('if-none-match') : null
   const ims = dated ? request.headers.get('if-modified-since') : null
   const unchanged =

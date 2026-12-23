@@ -15,6 +15,7 @@ types and document. `#[fyrqo::api]` derives their schemas from the function sign
 ```ts title="src/routes/api/users/[id]/+server.ts"
 import { Problem, problem, route, s } from 'fyrqo/openapi'
 import { json } from 'fyrqo/server'
+import { findUser } from '../../../../lib/users.ts'
 
 const User = s.object({ id: s.string().uuid(), name: s.string() }).named('User')
 
@@ -77,6 +78,7 @@ export const getUser = contract({
 import { implement, problem } from 'fyrqo/openapi'
 import { json } from 'fyrqo/server'
 import { getUser } from '../../../../contracts/users.ts'
+import { findUser } from '../../../../lib/users.ts'
 
 export const GET = implement(getUser, async (ctx, { params, query }) => {
   const user = await findUser(params.id)
@@ -101,42 +103,80 @@ A schema can come from what the app already uses, in `params`, `query`, `body`, 
 | A type only | `type<User>()` | nothing: trusted input | `{}` | no |
 
 ```ts
+import { route } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
 import { z } from 'zod'
-import { route, type } from 'fyrqo/openapi'
 
-export const POST = route({ body: z.object({ title: z.string().min(1) }) }, async (ctx, { body }) => {
-  body.title // string
-  return json(await save(body))
+const Note = z.object({ title: z.string().min(1) })
+
+export const POST = route({ body: Note }, async (ctx, { body }) => {
+  await ctx.db.run('INSERT INTO notes (title) VALUES (?)', [body.title]) // body.title: string
+  return json(body, { status: 201 })
 })
 ```
 
 - **Types:** the handler's input is typed from each: a Standard Schema's output type, a JSON Schema's own type
   when it is written `as const` (or TypeBox's), and `T` for `type<T>()`.
-- **Query and form values** are strings. A library schema with JSON Schema output gets them coerced by it first
-  (`?page=2` arrives as `2`), then validates them itself.
+- **Query and form values** are strings. A library schema with JSON Schema output gets them converted by it
+  first (`?page=2` arrives as `2`), then validates them itself, with its own messages and defaults. A text
+  that is none of the types asked for is refused in any case: `?active=0` is no boolean, also when the library
+  would take it for one.
 - **Fyrqo never depends on a schema library.** For one without Standard JSON Schema, give its converter:
   `api: { toJsonSchema: convert }`. [Narrow by vendor](https://github.com/fyrqo/fyrqo/blob/main/recipes/src/drizzle.ts) and return `undefined` for other libraries. The config and server bundle can load distinct copies of a schema.
-- **The Rust runtime** validates with JSON Schema. A build for it (or any `portable` build) fails on an input
-  whose schema has none, and names it (`POST /api/items body`): give a converter, or set `portable: false` for a
-  TS-only app.
+- **The Rust runtime** validates with the JSON Schema and Fyrqo's messages. A build for it (or any `portable`
+  build) fails on an input whose schema has none, and names it (`POST /api/items body`): give a converter, or
+  set `portable: false` for a TS-only app. It also fails on a [rule it does not check](#portable-validation).
 - **Production builds** compile the selected service's operation schemas into server functions for JavaScript
   or Rust. Identical rules share code. This also works with private API docs. A rule links only to its exact
   schema. Development, dynamic schemas and unmatched operations use the same rules through the interpreter.
   Library validators keep their own transforms on TypeScript. No code is evaluated from a request.
   Schema conversions for `parse()` and channels are cached on first use.
 
-**Portable validation.** Object queries support records, strict properties and union branches.
-Arrays read repeated fields. Repeating a scalar form control returns a 400. Optional empty
-controls and empty file pickers are omitted, except when a string schema plainly accepts an
-empty string. An HTML checkbox’s `on` becomes `true`. Use strings for identifiers outside the
-safe integer range. `.nullable()` preserves optional and defaulted fields in either order.
+### Portable validation
+
+Object queries support records, strict properties and union branches.
+Arrays read repeated fields. Repeating a scalar form control returns a 400. An HTML checkbox’s
+`on` becomes `true`. Use strings for identifiers outside the safe integer range. `.nullable()`
+preserves optional and defaulted fields in either order. See [Empty fields](#empty-fields) for
+form controls without a value.
 
 The portable interpreter accepts local JSON Pointer references, boolean subschemas,
 `anyOf`, `oneOf`, `allOf`, `not` and constraints alongside them. Recursive references must
-descend into an object or array. Unimplemented keywords such as `multipleOf`, `uniqueItems`,
-`prefixItems` and `patternProperties` fail schema resolution. Use a library-only validator
-for other rules on a TypeScript-only deployment. Fyrqo stops after 100 diagnostics per
-validation, bounds nesting to 64 steps and skips item checks when `maxItems` fails.
+descend into an object or array. Fyrqo stops after 100 diagnostics per validation and skips item
+checks when `maxItems` fails.
+
+Some rules are not implemented, such as `multipleOf`, `uniqueItems`, `prefixItems`,
+`patternProperties` and a `propertyNames` that limits the names. None is skipped silently:
+
+- **A JSON Schema of your own** is checked by Fyrqo. `route()` refuses it, with the rule and its
+  place in the schema.
+- **A library's schema** is checked by the library on the TypeScript runtime, so any rule may be in
+  its JSON Schema. A Zod record, tuple or `.multipleOf()` works there as Zod defines it.
+- **A build for the Rust runtime**, or with `portable: true`, refuses both. It lists every place, as
+  in `POST /api/orders /body/properties/n/multipleOf`. This covers routes, page actions, `search`,
+  channels and the payloads of jobs.
+
+The time of a check follows the size of the value, also with a recursive schema: a branch of a
+union stops at its first issue, and each definition looks at a value once. A value is checked
+through 64 lists and objects inside each other. One that goes on deeper is refused with
+`Schema depth exceeded`.
+
+### Empty fields
+
+A browser sends every text, number and date control of a form, also an empty one. What an empty
+control becomes depends on the schema of its field:
+
+| Field | Example | An empty control gives |
+| --- | --- | --- |
+| Optional text without rules | `s.string().optional()` | `''` |
+| Optional, and it may be `null` | `s.integer().nullable().optional()` | `null`: the visitor cleared it |
+| Any other optional field | `s.integer().optional()` | nothing, as if it was not sent, so a default applies |
+| Required | `s.string().min(1)` | `''`, which the schema then checks |
+
+So add `.nullable()` to an optional field that a visitor may clear, and treat a missing field as
+"leave it as it is". An array counts as empty when all its controls are. An empty file picker
+always means that no file was chosen, also when the field may be `null`. An unticked checkbox
+sends nothing at all.
 
 ### Databases and schemas from another team
 
@@ -161,12 +201,13 @@ under server control.
   [generate.ts](https://github.com/fyrqo/fyrqo/blob/main/recipes/generate.ts). Use the export directly
   as `body` for both inference and request validation. A plain JSON import widens the keyword types.
 
-```ts
-// fyrqo.config.ts, inside defineConfig
-types: {
-  inputs: ['schema.prisma', 'note.schema.json', 'generate.ts'],
-  generate: [['bun', 'run', 'models'], ['bun', 'generate.ts']],
-}
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  types: {
+    inputs: ['schema.prisma', 'note.schema.json', 'generate.ts'],
+    generate: [['bun', 'run', 'models'], ['bun', 'generate.ts']],
+  },
+})
 ```
 
 Here `models` runs `prisma generate --schema schema.prisma`. `fyrqo sync` runs the commands in order.
@@ -245,18 +286,30 @@ unsatisfiable one `416`. A HEAD request describes the entire file. A matching co
 `304`. The body stays empty and the server uses the original byte length to match the GET's compression
 and ETag. `If-Range` needs the current strong tag or the exact modification date. The helper preserves existing
 validators and derives a weak ETag when needed. Provide `lastModified` in Unix milliseconds when the time
-is known. A `File` supplies its own. Responses already encoded or outside `200` pass through.
+is known. A response already encoded is sent whole, and one outside `200` passes through.
+
+`file` sends `X-Content-Type-Options: nosniff`, so the browser keeps to the `Content-Type` you give and does
+not guess one from the bytes. A value your response sets stays. For files that visitors uploaded, read
+[Files from visitors](/docs/storage#files-from-visitors).
 
 A TypeScript endpoint can also pass a `Blob` or `File` directly. For large response streams supply
 `Content-Length` and an ETag or modification time to avoid buffering. A byte window on a stream skips the
-prefix and cancels after the requested end. A blob slices directly. A numeric `lastModified` on a file-like
-blob supplies its timestamp. An undated blob without an explicit ETag skips hashing and sends
-no validator. Use a bounded `new Response(...)` for
+prefix and cancels after the requested end. A blob slices directly. Use a bounded `new Response(...)` for
 portable code.
+
+What a visitor's browser is told about a blob depends on its date:
+
+- A `File` with a date, a `Bun.file` and a file-like blob with a numeric `lastModified` get `Last-Modified`
+  and an ETag from size and date.
+- A generated blob (`new Blob([csv])`), an upload and a date in the future have no known date. The blob is not
+  hashed and sends no validator, so every visit gets the current content. Give an `etag` or `lastModified` to
+  allow a `304`.
+- Call `Bun.file(path)` in the handler. An object kept between requests remembers the size and date it first
+  read. Once the file has changed, it is sent whole and without validators. A missing file is an error (`500`).
 
 ### Cursor pages
 
-```ts
+```ts title="src/routes/api/items/+server.ts"
 import { paginate, route, s } from 'fyrqo/openapi'
 
 export const GET = route({
@@ -283,7 +336,7 @@ malformed pages and repeated cursors. A `break` prevents the next request.
 
 ### Server-sent events
 
-```ts
+```ts title="src/routes/api/events/+server.ts"
 import { route, s, stream } from 'fyrqo/openapi'
 
 export const GET = route({
@@ -317,7 +370,7 @@ JSON, form data, `text/*` and raw bytes are read and written out of the box. For
 import type { Codec } from 'fyrqo/server'
 
 /** One JSON value per line. */
-const ndjson = {
+export const ndjson = {
   type: 'application/x-ndjson',
   decode(body: Uint8Array) {
     const lines = new TextDecoder().decode(body).split('\n').filter((l) => l.trim() !== '')
@@ -336,9 +389,11 @@ export const codecs = [ndjson]
 ```
 
 ```ts title="src/routes/api/lines/+server.ts"
-export const POST = route({ body: s.array(s.object({ n: s.integer() })) }, async (_ctx, { body }) =>
-  body.map((line) => ({ n: line.n * 2 })),
-)
+import { route, s } from 'fyrqo/openapi'
+
+export const POST = route({ body: s.array(s.object({ n: s.integer() })) }, async (_ctx, { body }) => {
+  return body.map((line) => ({ n: line.n * 2 }))
+})
 ```
 
 - **Requests:** a body whose `Content-Type` is a codec's type is decoded by it, then validated like a JSON body. A `decode` that throws answers `400`, with `Invalid application/x-ndjson: line 2 is not JSON` at `/body`.
@@ -351,7 +406,7 @@ export const POST = route({ body: s.array(s.object({ n: s.integer() })) }, async
 ```ts title="test/ndjson.test.ts"
 import { test } from 'bun:test'
 import { codecConformance } from 'fyrqo/test/drivers'
-import { ndjson } from '../src/codecs.ts'
+import { ndjson } from '../src/hooks.ts'
 
 const checks = codecConformance(() => ndjson, { samples: [[{ n: 1 }, 'two', null]], invalid: '{"n":1}\nnope\n' })
 for (const c of checks) test(c.name, c.run)
@@ -474,11 +529,14 @@ export const docs: RouteDocs = {
 
 ```ts title="src/routes/api/billing/invoices/+server.ts"
 import { route } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
 
 export const docs = { group: 'Billing/Invoices', order: 2 }
 
-export const GET = route({ summary: 'List invoices' }, async () => Response.json([]))
-export const POST = route({ summary: 'Create an invoice', group: 'Billing/Drafts' }, create)
+export const GET = route({ summary: 'List invoices' }, () => json([]))
+export const POST = route({ summary: 'Create an invoice', group: 'Billing/Drafts' }, () =>
+  json({ id: 1 }, { status: 201 }),
+)
 ```
 
 | Field | In | What it does |
@@ -494,10 +552,10 @@ In the document these are `x-fyrqo-group`, `x-fyrqo-order`, `x-fyrqo-hidden` on 
 ### Lifecycle
 
 ```ts
-export const GET = route({ status: 'beta' }, list)
+export const GET = route({ status: 'beta' }, () => json([]))
 export const DELETE = route(
   { deprecated: '2026-12-01', sunset: '2027-06-30', successor: 'archiveNote' },
-  remove,
+  () => json({ ok: true }),
 )
 ```
 
@@ -523,10 +581,10 @@ Every operation has a request builder: a field per parameter, the body as fields
 
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'
-
 import { apiDocs } from 'fyrqo/plugins'
 
 export default defineConfig({
+  clients: { billing: { openapi: './contracts/billing.json' } },
   plugins: [
     apiDocs({
       title: 'Notes API',
@@ -552,7 +610,7 @@ export default defineConfig({
 ```ts
 import { createClient } from 'fyrqo/client'
 const api = createClient({ baseUrl: 'https://api.example.com' })
-const user = await api.get('/api/users/{id}', { params: { id }, query: { limit: 5 } })
+const user = await api.get('/api/users/{id}', { params: { id: 'ada' }, query: { limit: 5 } })
 // typed from the route's schemas; a problem response throws ApiError
 ```
 
@@ -568,15 +626,18 @@ A `route()` handler is typed from its schemas; a plain `GET = () => json(data)` 
 with a checked method and path to keep the schema library out of the island:
 
 ```ts
+import { createClient } from 'fyrqo/client'
 import type { getUser } from '../contracts/users.ts'
+
 const operation: typeof getUser = { method: 'GET', path: '/api/users/[id]' }
-const user = await api.call(operation, { params: { id } })
+const user = await createClient().call(operation, { params: { id: 'ada' } })
 ```
 
 **Types for every part of a call**, from `fyrqo/client`. Each takes a route id, an OpenAPI path, a contract (`typeof getUser`) or a `route()` handler (`typeof GET`):
 
 ```ts
 import type { Body, ErrorOf, Params, Query, RequestOf, ResponseOf } from 'fyrqo/client'
+import type { getUser } from '../contracts/users.ts'
 
 type P = Params<'/api/users/[id]'>              // { id: string }
 type Q = Query<'/api/users/[id]', 'GET'>        // the validated query: { limit: number }
@@ -593,6 +654,9 @@ The client preserves a caller’s `Accept` header. It decodes `application/json`
 `+json` media as JSON, text and NDJSON as strings, and binary media as `Blob`.
 Missing required path parameters and dot segments fail before fetching. A malformed
 JSON error body still produces an `ApiError` with the HTTP status.
+
+A call that may change something (any method but `GET`) and worked also lets go of the pages that
+[client navigation](/docs/navigation#client-mode) fetched ahead, so the next click shows the change.
 
 ### Typed errors
 
@@ -613,9 +677,9 @@ try {
 
 ```ts
 const r = await api.get('/api/users/[id]', { params: { id }, throw: false })
-if (r.ok) show(r.data)                        // the 2xx body
-else if (r.status === 404) notFound(r.problem) // the 404 body the route declares
-else report(r.problem)                        // any other status: a plain problem, or null
+if (r.ok) console.log(r.data.name)                 // the 2xx body
+else if (r.status === 404) console.log(r.problem)  // the 404 body the route declares
+else console.error(r.status, r.problem)            // any other status: a plain problem, or null
 ```
 
 - **Undeclared statuses** (a `502` from a proxy, a `429` from a rate limit) get `ProblemBody | null`, the RFC 9457 fields any server may send. Statuses are a finite union (`ErrorStatus`, 300 to 599), so a check for a declared one narrows to its type alone.
@@ -630,12 +694,13 @@ import { backoff, createClient } from 'fyrqo/client'
 const api = createClient({
   timeout: 5_000,                   // each try: AbortSignal.timeout semantics
   retry: backoff(),                 // idempotent methods, exponential backoff with jitter
-  onRequest: (req) => req.init.headers.set('authorization', `Bearer ${token()}`),
+  onRequest: (req) => req.init.headers.set('x-app', 'web 1.4'),
   onResponse: (res, req) => {},     // return a Response to replace the answer
-  onError: (error, req) => log(error),
+  onError: (error, req) => console.error(req.url, error),
 })
-await api.get('/api/feed', { timeout: 1_000, signal })
-await api.post('/api/orders', { body, retry: false })
+const stop = new AbortController()
+await api.get('/api/feed', { timeout: 1_000, signal: stop.signal })
+await api.post('/api/orders', { body: { sku: 'tee' }, retry: false })
 ```
 
 - **`timeout`** (ms) bounds each try: it fails with a `TimeoutError` `DOMException`, as `AbortSignal.timeout()` does. It is combined with the call's own `signal` (`AbortSignal.any`), so either one stops the try. Bound a whole call, retries included, with `signal: AbortSignal.timeout(ms)`.
@@ -676,8 +741,8 @@ export default defineConfig({
 ```ts
 import { createClient, type Clients, type ClientSchemas } from 'fyrqo/client'
 
-const billing = createClient<Clients['billing']>({ baseUrl: env.BILLING_URL })
-const invoice = await billing.get('/invoices/{id}', { params: { id } })
+const billing = createClient<Clients['billing']>({ baseUrl: 'https://billing.internal' })
+const invoice = await billing.get('/invoices/{id}', { params: { id: '1042' } })
 type Invoice = ClientSchemas['billing']['Invoice'] // a named schema of its document
 ```
 
@@ -695,7 +760,7 @@ Run the document build before packing it and compare it to the last release with
 
 ```ts title="scripts/document.ts"
 import { openapiDocument } from 'fyrqo/openapi'
-import { listItems, createItem } from '../src/items'
+import { createItem, listItems } from '../src/items.ts'
 
 const doc = openapiDocument([listItems, createItem], {
   info: { title: 'Items', version: '1.0.0' },
@@ -737,11 +802,34 @@ What a client sends may grow and what it receives may shrink, never the other wa
 | Change | In a request (sent) | In a response (received) |
 | --- | --- | --- |
 | A field removed | not breaking (the server ignores it), unless the object now takes no other fields | breaking |
-| A field added | breaking when required | not breaking |
+| A field added | breaking when required | not breaking, unless the object allowed no other fields |
 | A field made required | breaking | not breaking |
 | A field made optional | not breaking | breaking |
-| A type narrowed (`string \| null` → `string`), an enum value removed, a stricter `maxLength`, `minimum`, `pattern` or `format` | breaking | not breaking |
-| A type widened, an enum value added, a looser bound, a `oneOf`/`anyOf` branch added | not breaking | breaking |
+| A type narrowed (`string \| null` → `string`), an enum value or a `oneOf`/`anyOf` branch removed, a stricter limit (`maxLength`, `minimum`), a rule added (`pattern`, `format`, `not`), an object closed for other fields | breaking | not breaking |
+| A type widened, an enum value or a `oneOf`/`anyOf` branch added, a looser limit, a rule removed, an object opened for other fields | not breaking | breaking |
+| A rule changed (another `pattern`, `multipleOf` or `if`) | breaking | breaking |
+
+A union (`oneOf`, `anyOf`) is compared as a set of alternatives, and a schema without a union is a set of one. In a
+request, each old alternative must fit a new one. In a response, each new alternative must fit an old one. An object
+that becomes a union breaks the old clients when every branch asks for a new field:
+
+```
+breaking      POST /pay request body (application/json) (oneOf 1).kind: added, required
+```
+
+The order of the branches does not matter. `nullable: true`, `type: ['string', 'null']` and a union with `null` say the
+same, and so do an `enum` and a union of `const`s. A `discriminator` counts too: a new name for a branch is a value
+removed and a value added.
+
+**What can't be shown to fit is reported as breaking.** Check such a line by hand. Examples are another `pattern`, an
+object with `kind: 'card' | 'bank'` that becomes a union of one object for each kind, and a new branch of `oneOf` that
+takes values of the old branches as well, because `oneOf` refuses a value that fits two.
+
+- A schema with a name (`$ref`) is reported once for each body, at the nearest place.
+- A body lists up to 100 breaking changes and 100 others, then how many more there are.
+- The work has a limit, far above what an API with thousands of schemas takes. A schema past it is reported as
+  `too large to compare`, which counts as breaking.
+- A `$ref` to another file is compared by its name. Bundle the documents to compare what it holds.
 
 Changes to required credential schemes, locations or scopes are treated as breaking.
 An operation, a status (`200` → `201` is a status removed), a response body, a response header or a media type taken away is breaking; one added is not. A path whose parameters were only renamed (`{id}` → `{invoiceId}`) is the same operation.
@@ -786,6 +874,9 @@ export default defineConfig({
 ```
 
 ```ts title="src/routes/api/me/+server.ts"
+import { route } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+
 export const GET = route({ security: ['bearer', 'apiKey'] }, async (ctx) => json(ctx.locals.user))
 export const OPTIONS = route({ security: [] }, async () => new Response(null, { status: 204 })) // public
 ```
@@ -804,7 +895,8 @@ export const OPTIONS = route({ security: [] }, async () => new Response(null, { 
   ```ts title="src/routes/api/+layout.ts"
   import { problem } from 'fyrqo/openapi'
   import type { HookRequestContext } from 'fyrqo/server'
-  import { type User, userOfKey, userOfToken } from '../../lib/auth.ts' // your code
+  import { userOfKey, userOfToken } from '../../lib/auth.ts' // your code
+  import type { User } from '../../lib/users.ts'
 
   /** What a route accepts, as its `security` says. A route that is not listed needs a token. */
   const accepts: Record<string, string[]> = {
@@ -838,7 +930,7 @@ export const OPTIONS = route({ security: [] }, async () => new Response(null, { 
   export const before = [signedIn]
   ```
 
-  `userOfToken` and `userOfKey` give the user, or `undefined`. [API keys and bearer tokens](/docs/sessions#api-keys-and-bearer-tokens) has an example of each: the token's signature is verified, and the key is looked up by its SHA-256 digest. Check what the user may do in the handler or in a `before` hook that runs after this one. A `guard` runs earlier and does not see this `user`.
+  `userOfToken` and `userOfKey` give the user, or `undefined`. [API keys and bearer tokens](/docs/sessions#api-keys-and-bearer-tokens) has an example of each: the token's signature is verified, and the key is looked up by its SHA-256 digest. Check what the user may do in the handler, in a `before` hook that runs after this one, or in the `guard` of a folder or endpoint further in. All of them see this `user`. A `guard` in the same `+layout` runs earlier and does not.
 - **Types:** `fyrqo sync` writes `.fyrqo/types/security.d.ts`, so `security` takes only the names `api.security` declares. A name it doesn't declare also stops the build, since no request could pass it.
 
 ### Credentials in the typed client
@@ -849,7 +941,7 @@ export const OPTIONS = route({ security: [] }, async () => new Response(null, { 
 import { createClient, credentials } from 'fyrqo/client'
 
 const api = createClient({
-  auth: credentials((scheme) => (scheme.type === 'http' ? session.token : undefined)),
+  auth: credentials((scheme) => (scheme.type === 'http' ? process.env.API_TOKEN : undefined)),
 })
 ```
 
@@ -874,15 +966,16 @@ To send a token with every call instead, `onRequest` sets it (see [hooks](#timeo
   - `path` (default `'/v{version}'`) says where the versions are, below `api.base`: `'/api/v{version}'` for `src/routes/api/v2/…`, `'/{version}'` for date folders such as `src/routes/2026-12-01/…`. A version is letters, digits, `_`, `.` and `-`, a letter or digit first.
   - Every endpoint answer gets `Vary: Api-Version`, so caches keep the versions apart, and an endpoint picked by the header is never served from the [response cache](/docs/caching), which keys on the URL.
   - A browser on another origin sends the header after a CORS preflight: when `cors()`'s `headers` lists the allowed headers, add it there. The preflight itself has no version header, so it gets the CORS of the version a request without one would get (`default`).
-  - The endpoint picked by the header has its own [route rules](/docs/routing#route-rules) (its layouts', its own, its method's), over the config's `rules` for the URL requested.
+  - The endpoint picked has its own [route rules](/docs/routing#route-rules) (its layouts', its own, its method's), over the config's rules by path (`rules`, `rateLimit`, `headers`). Those for the path asked for (`/users`) and those for the endpoint's own path (`/v2/users`) both hold. So write a rule for the versioned path: it holds however a request names its version, and a rate limit counts all of those requests together. A rule for `/users` alone does not hold for a request to `/v2/users`.
+  - `ctx.route.id` is the endpoint's own path (`/v2/users`) in every hook, `handle` included; `ctx.url.pathname` is the path asked for (`/users`).
   - Such an endpoint answers at two addresses, `/v2/users` and `/users`. Protect it with a [guard in its folder](/docs/middleware#protect-a-section), which holds for both.
 
 ## Deprecation and sunset
 
 ```ts
 export const GET = route(
-  { deprecated: '2026-12-01', sunset: '2027-06-30', responses: { 200: User } },
-  handler,
+  { deprecated: '2026-12-01', sunset: '2027-06-30', responses: { 200: s.array(s.string()) } },
+  () => json(['tee']),
 )
 ```
 
@@ -898,13 +991,24 @@ Fyrqo signs and verifies webhooks as the [Standard Webhooks](https://www.standar
 ### Sending
 
 ```ts title="src/jobs/notify.ts"
+import { job, s } from 'fyrqo/jobs'
 import { sign } from 'fyrqo/server'
 
-const body = JSON.stringify({ type: 'order.paid', timestamp: new Date().toISOString(), data: order })
-await fetch(endpoint.url, {
-  method: 'POST',
-  body,
-  headers: { 'content-type': 'application/json', ...(await sign(body, endpoint.secret)) },
+export default job({
+  payload: s.object({ receiver: s.integer(), order: s.string() }),
+  async run(ctx, { receiver, order }) {
+    const sql = 'SELECT url, secret FROM receivers WHERE id = ?'
+    const [to] = await ctx.db.query<{ url: string; secret: string }>(sql, [receiver])
+    if (!to) return // it wants no more events
+    const body = JSON.stringify({ type: 'order.paid', timestamp: new Date().toISOString(), data: { order } })
+    const signed = await sign(body, to.secret, { id: ctx.job.id }) // a retry keeps its id
+    const answer = await fetch(to.url, {
+      method: 'POST',
+      body,
+      headers: { 'content-type': 'application/json', ...signed },
+    })
+    if (!answer.ok) throw new Error(`receiver ${receiver} answered ${answer.status}`) // so the job runs again
+  },
 })
 ```
 
@@ -913,6 +1017,7 @@ await fetch(endpoint.url, {
 List the events you send in `api.webhooks`, and the OpenAPI document gets a `webhooks` section with each payload's schema and the three headers:
 
 ```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
 import { s } from 'fyrqo/openapi'
 import { openapi } from 'fyrqo/plugins'
 
@@ -936,20 +1041,23 @@ Each event is a `post` with a JSON body. A payload can be `s.*`, JSON Schema, or
 ### Receiving
 
 ```ts title="src/routes/api/hooks/+server.ts"
-import { json, verifyWebhook } from 'fyrqo/server'
-import type { RequestContext } from 'fyrqo/server'
+import { json, type RequestContext, verifyWebhook } from 'fyrqo/server'
 
 export async function POST(ctx: RequestContext) {
-  const event = await verifyWebhook<{ type: string; data: unknown }>(
+  const event = await verifyWebhook<{ type: string; data: { order: string } }>(
     ctx.request,
     ctx.platform.env.WEBHOOK_SECRET,
     { store: ctx.kv },
   )
-  if (await alreadyProcessed(event.id)) return json({ ok: true })
-  await handle(event.payload)
+  // The sender may send an event again: the second time, this changes nothing.
+  if (event.payload.type === 'order.paid')
+    await ctx.db.run('UPDATE orders SET paid = 1 WHERE id = ?', [event.payload.data.order])
   return json({ ok: true })
 }
 ```
+
+`WEBHOOK_SECRET` is a variable of the server: [name it once](/docs/server-and-browser-code#environment-variables), so
+that it is typed.
 
 `verifyWebhook(request, secret, options)` returns `{ id, timestamp, body, payload }`, where `payload` is the body parsed as JSON. It reads a copy of the request, so the handler can still read the body. A delivery that fails a check throws an `HttpError`, as `error()` does, so the sender gets the status without any code of yours. The checks run in this order:
 
@@ -965,8 +1073,8 @@ export async function POST(ctx: RequestContext) {
 - **Rotating a secret:** pass a list, `verifyWebhook(request, [newSecret, oldSecret])`, while senders switch over. A delivery signed with any of them passes.
 - **Replays:** a delivery is its id and timestamp. Both are signed, so a copied request can't change either, and a copy that arrives while its timestamp is still within the window gets a `409`. A sender's retry of the same message is signed again with a new timestamp, so it passes. Deduplicate by `event.id` in your own data, inside the transaction that handles the event, if you must process a message only once.
 - **Where deliveries are remembered:**
-  - by default, in the process's memory, at most 10,000 at a time (the oldest are dropped first);
-  - `store: ctx.kv`, or any `KvStore`, when several instances serve the endpoint, each delivery kept only until its timestamp leaves the window;
+  - by default, in the process's memory, at most 10,000 at a time (the oldest are dropped first). A built TypeScript server runs [one process per core](/docs/deployment#capacity), and each knows only its own;
+  - `store: ctx.kv`, or any `KvStore`, when several processes or instances serve the endpoint, each delivery kept only until its timestamp leaves the window. They must share it: set `data.kv` to more than the default memory;
   - `store: false` turns the replay check off.
 
   A store has no atomic insert-if-absent, so two copies that arrive at the same instant may both pass. A secret that isn't `whsec_` and base64, or an empty list, is a mistake in the app and fails the request with a `500`.

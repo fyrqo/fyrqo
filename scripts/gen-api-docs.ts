@@ -10,7 +10,7 @@
  */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type ApiExport, type ApiMember, exportsOf } from './api-docs.ts'
+import { type ApiExport, type ApiMember, buildDeclarations, exportsOf } from './api-docs.ts'
 
 const root = join(import.meta.dir, '..')
 const GUIDE = join(root, 'docs', 'guide')
@@ -155,11 +155,7 @@ export function referenced(): { page: string; entry: string; names: string[] }[]
 
 if (import.meta.main) {
   // The declarations are the source: built here, so the reference never describes an older build.
-  const built = Bun.spawnSync(['bun', join(root, 'scripts', 'build-types.ts')], {
-    cwd: root,
-    stdio: ['ignore', 'ignore', 'inherit'],
-  })
-  if (built.exitCode !== 0) throw new Error('gen-api-docs: building the declarations failed')
+  buildDeclarations()
   const check = process.argv.includes('--check')
   const stale: string[] = []
   for (const page of readdirSync(GUIDE).filter((f) => f.endsWith('.md'))) {

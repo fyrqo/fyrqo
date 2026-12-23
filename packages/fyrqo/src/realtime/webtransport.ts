@@ -1,4 +1,5 @@
 import {
+  REALTIME_CLOSE_TIMEOUT,
   REALTIME_MAX_MESSAGE_BYTES,
   REALTIME_MAX_QUEUED_BYTES,
   REQUEST_TIMEOUT,
@@ -84,37 +85,65 @@ function channelStream(
   let queued = 0
   let waiting: Uint8Array[] | undefined = session ? [] : undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
-  const close = (): void => {
-    if (closed) return
+  /** The stream is over. */
+  const stop = (): void => {
     closed = true
     waiting = undefined
     clearTimeout(deadline)
-    void reader.cancel().catch(() => {})
-    void writer.abort().catch(() => {})
+    deadline = undefined
+    // Only a host cuts its stream. A client ends its whole session, and Chrome's tab crashes when a write is
+    // aborted in the same step.
+    if (session) {
+      void reader.cancel().catch(() => {})
+      void writer.abort().catch(() => {})
+    }
     end()
   }
-  const write = (bytes: Uint8Array): void => {
-    void writer.write(bytes).then(() => {
-      queued -= bytes.length - 4
-    }, close)
+  /** Gives up on a peer that takes nothing from here on. */
+  const wait = (): void => {
+    clearTimeout(deadline)
+    deadline = setTimeout(stop, REALTIME_CLOSE_TIMEOUT)
   }
-  const send = (text: string): void => {
+  /**
+   * Takes no more frames. Those it has still arrive: a client's stream is over when the server has read the last
+   * and ends it, and a server's when the last is written.
+   */
+  const finish = (): void => {
     if (closed) return
-    if (text.length > limits.maxMessageBytes) {
+    closed = true
+    wait()
+    void writer.close().then(session && stop, () => {})
+  }
+  const close = session ? stop : finish
+  const write = (bytes: Uint8Array): void => {
+    void writer.write(bytes).then(
+      () => {
+        queued -= bytes.length - 4
+        if (closed && deadline) wait()
+      },
+      () => {},
+    )
+  }
+  /** `false`: the frame was not taken, and the stream ends. */
+  const send = (text: string): boolean => {
+    if (closed) return false
+    // Text is never shorter in UTF-8: a frame over the limit need not be encoded to know.
+    const body = text.length > limits.maxMessageBytes ? undefined : encoder.encode(text)
+    if (
+      !body ||
+      body.length > limits.maxMessageBytes ||
+      queued + body.length > limits.maxQueuedBytes
+    ) {
       close()
-      return
+      return false
     }
-    const body = encoder.encode(text)
     queued += body.length
-    if (body.length > limits.maxMessageBytes || queued > limits.maxQueuedBytes) {
-      close()
-      return
-    }
     const bytes = new Uint8Array(4 + body.length)
     new DataView(bytes.buffer).setUint32(0, body.length)
     bytes.set(body, 4)
     if (waiting) waiting.push(bytes)
     else write(bytes)
+    return true
   }
   const ready = (): void => {
     clearTimeout(deadline)
@@ -122,15 +151,17 @@ function channelStream(
     waiting = undefined
   }
   if (session) {
-    deadline = setTimeout(close, REQUEST_TIMEOUT)
+    deadline = setTimeout(stop, REQUEST_TIMEOUT)
     session.attach(send)
-  } else void writer.write(new Uint8Array(4)).catch(close)
-  void writer.closed.then(close, close)
+  } else void writer.write(new Uint8Array(4)).catch(() => {})
+  // A stream that breaks fails its writes too.
+  void writer.closed.catch(stop)
+  // A client that sends no more still gets the answers to its last calls.
   void readFrames(reader, limits.maxMessageBytes, onFrame, session ? ready : undefined).then(
-    close,
-    close,
+    session ? finish : stop,
+    stop,
   )
-  return { send, close }
+  return { send, close, stop }
 }
 
 /** Opt in to one reliable, ordered WebTransport stream per channel via connect(name, { transport: webTransport() }). */
@@ -153,25 +184,27 @@ export function webTransport(options: Options = {}) {
       onFrame: (text: string) => void,
       onClose: () => void,
       signal?: AbortSignal,
-    ) {
+    ): Promise<{ send(text: string): boolean; close(): void }> {
       if (new URL(url).protocol !== 'https:') throw new Error('WebTransport requires HTTPS')
       const transport: NativeTransport = options.create
         ? options.create(url)
         : new WebTransport(url)
       let link: ReturnType<typeof channelStream> | undefined
       let closed = false
+      /** The session is over, or never began. */
       const close = (): void => {
         if (closed) return
         closed = true
         clearTimeout(timer)
-        signal?.removeEventListener('abort', close)
-        link?.close()
+        signal?.removeEventListener('abort', cancel)
+        link?.stop()
         transport.close()
         onClose()
       }
+      const cancel = (): void => (link ? link.close() : close())
       const timer = setTimeout(close, timeout)
       void transport.closed.then(close, close)
-      signal?.addEventListener('abort', close, { once: true })
+      signal?.addEventListener('abort', cancel, { once: true })
       try {
         await transport.ready
         if (closed) throw new Error('WebTransport closed')

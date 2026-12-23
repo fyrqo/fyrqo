@@ -4,6 +4,7 @@
  * flat whatever the traffic. `fyrqo-server` writes the same text.
  */
 import { ISR_STATES, METRICS_BUCKETS } from '#config/defaults'
+import { linesLost } from './log.ts'
 
 const STATES: ReadonlySet<string> = new Set(ISR_STATES)
 const isrState = (s: string): s is (typeof ISR_STATES)[number] => STATES.has(s)
@@ -69,8 +70,8 @@ export class Metrics {
     }
   }
 
-  /** The Prometheus text exposition (version 0.0.4). */
-  text(inflight: number): string {
+  /** The Prometheus text exposition (version 0.0.4). `spansDropped` is for a server with telemetry. */
+  text(inflight: number, spansDropped?: number): string {
     const lines = [
       '# HELP fyrqo_requests_total Requests answered, by method, route and status.',
       '# TYPE fyrqo_requests_total counter',
@@ -99,6 +100,17 @@ export class Metrics {
     )
     for (const state of ISR_STATES)
       lines.push(`fyrqo_isr_total{state="${state}"} ${this.isr.get(state) ?? 0}`)
+    lines.push(
+      '# HELP fyrqo_log_lines_lost_total Log lines the process could not write.',
+      '# TYPE fyrqo_log_lines_lost_total counter',
+      `fyrqo_log_lines_lost_total ${linesLost()}`,
+    )
+    if (spansDropped !== undefined)
+      lines.push(
+        '# HELP fyrqo_telemetry_spans_dropped_total Spans that never reached the collector.',
+        '# TYPE fyrqo_telemetry_spans_dropped_total counter',
+        `fyrqo_telemetry_spans_dropped_total ${spansDropped}`,
+      )
     return `${lines.join('\n')}\n`
   }
 }

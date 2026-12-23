@@ -11,13 +11,17 @@ import type {
   Params,
   Platform,
   RequestContext,
+  RouteId,
   RouteInfo,
+  RouteLocals,
+  RouteParams,
+  SearchParams,
   Session,
   SessionValues,
 } from '#router'
 import { requestLocals } from '#router'
 import { platformTls } from '#server'
-import { createCookies } from '#server/cookies'
+import { createCookies, headerSetter } from '#server/cookies'
 import { type ContextJobs, contextJobs, registerJobs, type SentJobs } from './jobs.ts'
 
 /** Files kept in memory, for tests (`ctx.files`). */
@@ -95,6 +99,22 @@ export interface ContextOptions<P extends Params = Params> {
   session?: Partial<SessionValues>
 }
 
+/**
+ * The options of a context for the route they name: `params`, `search` and `locals` are the route's. `params` is
+ * required when the route has any.
+ */
+export type RouteContextOptions<R extends RouteId> = Omit<
+  ContextOptions,
+  'route' | 'params' | 'search' | 'locals'
+> & {
+  /** `ctx.route.id`, the route's id (`'/blog/[slug]'`): the context fits a loader written for it. */
+  route: R
+  search?: Partial<SearchParams<R>>
+  locals?: Partial<RouteLocals<R>> & Record<string, unknown>
+} & (Record<never, never> extends RouteParams<R>
+    ? { params?: RouteParams<R> }
+    : { params: RouteParams<R> })
+
 /** A session in memory, for tests: what it holds is `values`, and `regenerate` and `destroy` act on it. */
 export function memorySession(values: Partial<SessionValues> = {}): Session {
   const data: Record<string, unknown> = { ...values }
@@ -127,12 +147,15 @@ export function memorySession(values: Partial<SessionValues> = {}): Session {
   }
 }
 
-/** A request context for a test, with what the code under test set on the response. */
-export type TestContext<P extends Params = Params> = Omit<RequestContext<P>, 'jobs'> & {
+/**
+ * A request context for a test, with what the code under test set on the response. `TestContext<'/blog/[slug]'>` is
+ * a route's, `TestContext<{ slug: string }>` has these params.
+ */
+export type TestContext<R = Params> = Omit<RequestContext<R>, 'jobs'> & {
   /** Set, as past routing: a test context can be given to a hook. */
   route: RouteInfo<NonNullable<RouteInfo['id']>>
   /** `ctx.jobs`, plus `sent()`: what the code under test sent, in order. */
-  jobs: RequestContext<P>['jobs'] & SentJobs
+  jobs: RequestContext<R>['jobs'] & SentJobs
   /** The headers `setHeader` added. */
   responseHeaders: Headers
   /** What `ctx.audit` wrote, in order. */
@@ -140,6 +163,9 @@ export type TestContext<P extends Params = Params> = Omit<RequestContext<P>, 'jo
   /** What the code under test handed to `ctx.defer`: `await Promise.all(ctx.deferred)` to let it finish. */
   deferred: Promise<unknown>[]
 }
+
+/** What is made: the URL's path stands for the route when a test names none. */
+type AnyContext = Omit<TestContext, 'route'> & { route: RouteInfo<string> }
 
 const isBody = (b: unknown): b is BodyInit =>
   typeof b === 'string' ||
@@ -152,15 +178,18 @@ const isBody = (b: unknown): b is BodyInit =>
 
 /**
  * A request context to call a `loader`, `action`, endpoint or hook directly:
- * `await loader(createContext({ params: { slug: 'hello' } }))`. Storage is in memory unless given.
+ * `await loader(createContext({ route: '/blog/[slug]', params: { slug: 'hello' } }))`. The route's name gives the
+ * context the route's types; without it, code that takes any route's context accepts it. Storage is in memory unless
+ * given.
  */
+export function createContext<R extends RouteId>(options: RouteContextOptions<R>): TestContext<R>
 export function createContext(
   options?: ContextOptions<Record<string, never>>,
 ): TestContext<Record<string, never>>
 export function createContext<P extends Params>(
   options: ContextOptions<P> & { params: P },
 ): TestContext<P>
-export function createContext(options: ContextOptions = {}): TestContext {
+export function createContext(options: ContextOptions = {}): AnyContext {
   const url = new URL(options.url ?? '/', 'http://localhost/')
   const headers = new Headers(options.headers)
   let body: BodyInit | undefined
@@ -196,7 +225,7 @@ export function createContext(options: ContextOptions = {}): TestContext {
   }
   const requestId = crypto.randomUUID()
   const jobs = contextJobs({ jobs: options.jobs, data, platform, requestId })
-  const ctx: TestContext = {
+  const ctx: AnyContext = {
     request,
     url,
     params: options.params ?? {},
@@ -206,7 +235,7 @@ export function createContext(options: ContextOptions = {}): TestContext {
     // `platform: { tls: { peer } }` gives a test the client certificate a mutual-TLS connection would.
     tls: platformTls(platform),
     locals: requestLocals(options.locals),
-    setHeader: (name: string, value: string) => responseHeaders.set(name, value),
+    setHeader: headerSetter(responseHeaders),
     defer: (task) => {
       deferred.push(Promise.resolve().then(typeof task === 'function' ? task : () => task))
     },

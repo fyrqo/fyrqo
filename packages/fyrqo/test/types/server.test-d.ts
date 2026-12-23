@@ -130,8 +130,11 @@ expectTypeOf(runtime({ ts: (s: string) => s.length, rust: 'server::len' })).toEq
 runtime({ ts: () => 1 })
 
 // Hooks of src/hooks.ts.
-// handle runs before routing: no params, search or route yet.
-expectTypeOf<HookContext>().toEqualTypeOf<Omit<RequestContext, 'params' | 'search' | 'route'>>()
+// handle runs before the route: no params or search yet; `route` is the one that will answer, if any.
+expectTypeOf<HookContext>().toEqualTypeOf<
+  Omit<RequestContext, 'params' | 'search' | 'route'> & { route: RouteInfo }
+>()
+expectTypeOf<HookContext['route']['id']>().toEqualTypeOf<RouteInfo['id']>()
 expectTypeOf<Handle>().parameter(0).toEqualTypeOf<{
   ctx: HookContext
   resolve: (ctx: HookContext) => Promise<Response>

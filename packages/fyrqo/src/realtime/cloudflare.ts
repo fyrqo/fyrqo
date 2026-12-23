@@ -17,6 +17,7 @@ import {
   Hub,
   problemResponse,
   type Relay,
+  receiveOr,
   type Session,
   serveChannel,
   type UpgradedSocket,
@@ -268,7 +269,16 @@ export function channelsObject(
       const hub = this.hubFor(a.channel, a.room)
       const existing = hub.sessions.get(a.id)
       if (existing) return existing
-      const s = hub.restore(a.id, mod, a.locals, new URL(a.url), this.platform(), a.data, a.rooms)
+      const s = hub.restore(
+        a.id,
+        mod,
+        a.locals,
+        new URL(a.url),
+        this.platform(),
+        a.data,
+        a.rooms,
+        options.realtime?.maxQueuedBytes,
+      )
       s.attach((text) => ws.send(text))
       s.afterFrame = () => this.save(s, ws)
       return s
@@ -297,6 +307,7 @@ export function channelsObject(
         url,
         locals,
         platform: this.platform((request as { cf?: unknown }).cf),
+        waitUntil: (task) => this.state.waitUntil(task),
         hub,
         hibernate: (socket, s) => {
           const ws = socket as HibernatingSocket
@@ -340,7 +351,14 @@ export function channelsObject(
     }
 
     async webSocketMessage(ws: HibernatingSocket, message: string | ArrayBuffer): Promise<void> {
-      await this.session(ws)?.receive(typeof message === 'string' ? message : '', max)
+      const s = this.session(ws)
+      if (!s) return
+      const close = (code: number, reason: string): void => {
+        // The connection is over: the socket's last events don't bring it back.
+        ws.serializeAttachment(null)
+        ws.close(code, reason)
+      }
+      await receiveOr(close, s, message, max)
     }
 
     async webSocketClose(ws: HibernatingSocket, code: number, reason: string): Promise<void> {

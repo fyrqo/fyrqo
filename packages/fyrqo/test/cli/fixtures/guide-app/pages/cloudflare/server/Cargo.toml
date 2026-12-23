@@ -1,0 +1,16 @@
+[package]
+name = "server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fyrqo = { version = "*", default-features = false }
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+fyrqo-worker = "*"
+wasm-bindgen = "0.2"
+worker = { version = "0.9", features = ["queue"] }
+
+[workspace]

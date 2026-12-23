@@ -33,6 +33,13 @@ export function startUpstream(): { url: string; stop: () => void } {
             call: req.headers.get('x-call'),
             body: await req.text(),
           })
+        case '/utf-8': {
+          // The address as its UTF-8 bytes, not percent-encoded.
+          const location = Buffer.from('/ü').toString('latin1')
+          return new Response(null, { status: 302, headers: { location } })
+        }
+        case '/%C3%BC':
+          return new Response('found')
         case '/slow':
           await Bun.sleep(1000)
           return new Response('late')
@@ -55,6 +62,7 @@ const CASES = [
   '/api/upstream?path=/big',
   '/api/upstream?path=/hop/2',
   '/api/upstream?path=/hop/6',
+  '/api/upstream?path=/utf-8',
   '/api/upstream?path=/both',
   '/api/upstream?refused=1',
 ]

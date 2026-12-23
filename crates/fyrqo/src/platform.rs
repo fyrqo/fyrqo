@@ -9,7 +9,7 @@ mod shared;
 pub use current::forget_running;
 pub use current::{Scoped, current, inherit, scope, set_current};
 pub(crate) use current::{SharedRun, adopt, background, outside, running, unvisited};
-pub(crate) use shared::{Joint, TURN_PAUSE, look_for};
+pub(crate) use shared::{Joint, Life, TURN_PAUSE, look_for};
 
 /// Cancels a timer `Platform::timer` armed.
 pub type Cancel = Box<dyn FnOnce() + Send>;
@@ -69,6 +69,11 @@ pub trait Platform: MaybeSend + MaybeSync {
     ) -> BoxFuture<'static, std::result::Result<crate::fetch::Exchange, String>> {
         let _ = request;
         Box::pin(async { Err(crate::fetch::NO_CLIENT.to_string()) })
+    }
+    /// Resolves when the visitor of this request has left and the request goes on without them: what
+    /// `ctx.request.signal` says. Never (the default) on hosts that drop the request with its visitor.
+    fn gone(&self) -> BoxFuture<'static, ()> {
+        Box::pin(futures_util::future::pending())
     }
     /// The client's address, when the host knows it.
     fn client_address(&self) -> Option<String> {

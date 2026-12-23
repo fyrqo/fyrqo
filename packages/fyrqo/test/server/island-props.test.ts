@@ -2,7 +2,15 @@ import { expect, test } from 'bun:test'
 import type { PageModule } from '#router'
 import { ISLAND_PROPS_WARN_BYTES } from '../../src/config/defaults.ts'
 import { createHandler } from '../../src/server/index.ts'
-import { island, largeProps, renderToString, SSRNode } from '../../src/server/runtime.ts'
+import {
+  esc,
+  hole,
+  island,
+  largeProps,
+  renderToString,
+  SSRNode,
+  ssrAttr,
+} from '../../src/server/runtime.ts'
 
 // The same cases and words as the Rust runtime's test in `crates/fyrqo/src/render.rs`.
 test('large island props get a warning: they are in the HTML of every page that renders the island', () => {
@@ -83,4 +91,39 @@ test('the handler passes `app.islands.propsWarn` to the render', async () => {
     expect.stringContaining('its props are 3 KB of JSON'),
   ])
   expect(await warnings({ propsWarn: 0 })).toEqual([])
+})
+
+// As in the Rust runtime's test of the children's marks, with the same tag.
+test('the children have marks and a tag of their own; without marks, or as a text too, one of all the HTML', () => {
+  const render = (
+    view: (props: { children: unknown }) => string,
+    children: unknown = new SSRNode('<p>x</p>'),
+  ): string => {
+    const Box = island(
+      '/box.tsx',
+      'Box',
+      (props: { children: unknown }) => new SSRNode(view(props)),
+    )
+    const ctx = { resolveIsland: () => '/_fyrqo/box.js', islands: [], dev: false }
+    return renderToString(() => Box({ children }), ctx)
+  }
+  expect(render(() => '<b>closed</b>')).toBe(
+    '<fyrqo-island data-c="/_fyrqo/box.js" data-e="Box" data-p="{&quot;children&quot;:[&quot;W/\\&quot;d-113g45i\\&quot;&quot;]}"><b>closed</b></fyrqo-island>',
+  )
+  const box = (tag: string, children: string): string =>
+    `<fyrqo-island data-c="/_fyrqo/box.js" data-e="Box" data-p="{&quot;children&quot;:&quot;{}&quot;}" data-k="${tag}"><b><!--[--><!--{-->${children}<!--}--><!--]--></b></fyrqo-island>`
+  const open = (props: { children: unknown }) => `<b>${hole(props.children)}</b>`
+  expect(render(open)).toBe(box('8-keeiu0', '<p>x</p>'))
+  // A component among them that shows nothing here, and something on the next page.
+  expect(render(open, new SSRNode(''))).toBe(box('0-ztntfp', ''))
+  // Some of it is still to come: no tag tells whether they are the same.
+  const late = '<fyrqo-suspense id="fq1">…</fyrqo-suspense>'
+  expect(render(open, new SSRNode(late))).toBe(box('', late))
+  // A label with their text: the browser cannot write that, so the island starts again when it changes.
+  const labelled = render(
+    (props) => `<b${ssrAttr('title', props.children)}>${esc(props.children)}</b>`,
+    'Save',
+  )
+  expect(labelled).toContain('data-p="{&quot;children&quot;:[&quot;W/')
+  expect(labelled).toContain('"><b title="Save"><!--{-->Save<!--}--></b></fyrqo-island>')
 })

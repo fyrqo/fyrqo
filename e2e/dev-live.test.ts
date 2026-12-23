@@ -41,11 +41,28 @@ const css = join(app, 'src', 'app.css')
 writeFileSync(css, `@import "../../linked/theme.css";\n${await Bun.file(css).text()}`)
 const pageFile = join(app, 'src', 'routes', '+page.tsx')
 const counterFile = join(app, 'src', 'components', 'Counter.tsx')
+const noteFile = join(app, 'src', 'components', 'Note.tsx')
+writeFileSync(
+  noteFile,
+  `import { signal } from 'fyrqo'
+
+export function Note() {
+  const note = signal('')
+  return (
+    <p id="note">
+      Note <textarea value={note.value} onInput={(e) => (note.value = e.currentTarget.value)} />
+      <output>{note.value.length}</output>
+    </p>
+  )
+}
+`,
+)
 writeFileSync(
   pageFile,
   `import { message } from '../../../linked/message.ts'
 import { name } from '../generated.ts'
 import { Counter } from '../components/Counter.tsx'
+import { Note } from '../components/Note.tsx'
 
 export default function Home() {
   return (
@@ -55,6 +72,7 @@ export default function Home() {
       <p id="message">{message}</p>
       <input id="typed" />
       <Counter />
+      <Note />
     </>
   )
 }
@@ -208,6 +226,24 @@ test('a changed island keeps the local signal but binds the new event handler', 
   expect(await text('button')).toContain('Pressed 13 times')
 })
 
+test('a changed island keeps the text of its textarea, on screen and in its signal', async () => {
+  const note = page.locator('#note textarea')
+  await note.fill('my long note')
+  expect(await text('#note output')).toBe('12')
+  await change(
+    noteFile,
+    (t) => t.replace('Note <textarea', 'Memo <textarea'),
+    async () => (await text('#note')).includes('Memo'),
+  )
+  await until(async () => (await text('#note output')) === '12')
+  expect(await note.inputValue()).toBe('my long note')
+  await note.press('End')
+  await note.pressSequentially('!')
+  expect(await note.inputValue()).toBe('my long note!')
+  expect(await text('#note output')).toBe('13')
+  expect(await notReloaded()).toBe(true)
+})
+
 test('replacement state survives a hydration retry and belongs to the working instance', async () => {
   const original = await Bun.file(counterFile).text()
   await change(
@@ -225,6 +261,27 @@ test('replacement state survives a hydration retry and belongs to the working in
     counterFile,
     () => original,
     async () => (await text('button')).includes('Pressed 14 times'),
+  )
+})
+
+test('a handler passed with a spread runs once after live updates', async () => {
+  const original = await Bun.file(counterFile).text()
+  const count = async () => Number.parseInt((await text('button')).replace(/\D+/, ''), 10)
+  for (const word of ['Spread', 'Again']) {
+    await change(
+      counterFile,
+      () =>
+        original.replace(/onClick=\{(.+?)\}\s*>/, '{...{ onClick: $1 }}>').replace('Pressed', word),
+      async () => (await text('button')).startsWith(word),
+    )
+    const before = await count()
+    await page.locator('button').click()
+    expect(await count()).toBe(before + 2)
+  }
+  await change(
+    counterFile,
+    () => original,
+    async () => (await text('button')).startsWith('Pressed'),
   )
 })
 

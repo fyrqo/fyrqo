@@ -74,13 +74,24 @@ export function moduleKind(
   )[m[2] as 'page']
 }
 
-export const rustModName = (id: string): string =>
-  `m_${id
-    .replace(/\.[jt]sx?$/, '')
-    .replace(/\+/g, '_')
-    .replace(/[^A-Za-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .toLowerCase()}`
+/**
+ * The Rust module of a source file, named by its path. A Rust name has letters, digits and `_` only, so two paths may
+ * give the same one (`日本/+page` and `+page`, `[id]` and `id`, `a-b` and `a/b`): `shared` adds a mark made from the
+ * path itself.
+ */
+export const rustModName = (id: string, shared = false): string => {
+  const words = id.replace(/\.[jt]sx?$/, '').replace(/[^A-Za-z0-9]+/g, '_')
+  const name = `m_${words.replace(/^_|_$/g, '').toLowerCase()}`
+  // No name above has two `_` in a row.
+  return shared ? `${name}__${Bun.hash(id).toString(36)}` : name
+}
+
+/** Gives each module of an app a name of its own. It depends on the app's files, not on the order they are read in. */
+export function nameModules(modules: readonly { readonly id: string; rust: string }[]): void {
+  const named = new Map<string, number>()
+  for (const { rust } of modules) named.set(rust, (named.get(rust) ?? 0) + 1)
+  for (const m of modules) if (named.get(m.rust) !== 1) m.rust = rustModName(m.id, true)
+}
 
 /** The `run` of `job({ … })`: a method or a function-valued property. */
 export function jobRun(d: Node, file: string, source: string): Node | undefined {

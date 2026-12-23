@@ -26,7 +26,7 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo resources [name]` | Inspect enclosing CPU, memory and filesystem capacity, requested limits and utilization targets |
 | `fyrqo deploy proxy <name>` | Serve the [built-in TCP proxy](/docs/blue-green#built-in-tcp-proxy) independently of the two application slots |
 | `fyrqo deploy plan [name]` | Resolve [deployment plans](/docs/blue-green). Use `fyrqo deploy apply name --release <revision>` with a prepared target |
-| `fyrqo start` | Runs the build as production does: the TS server, or the Rust binary it was built for. `fyrqo start billing` runs that [service](/docs/services#fyrqo-build-and-fyrqo-start); without a name, every service, a process each |
+| `fyrqo start` | Runs the build as production does: the TS server, or the Rust binary it was built for. `fyrqo start billing` runs that [service](/docs/services#fyrqo-build-and-fyrqo-start); without a name, every service, each with a process and [a port of its own](/docs/services#fyrqo-build-and-fyrqo-start) |
 | `fyrqo routes [service]` | Lists every route (page, endpoint or both), whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, the layouts that cover each endpoint, and its effective [route rules](/docs/routing#route-rules) for its page and each method, with where each value came from. It says why [only the server caches](/docs/rendering#behind-a-guard-or-a-hook) a route with `revalidate`, and warns about a path that matches no route |
 | `fyrqo jobs [list] [--service name]` | Lists the [jobs](/docs/jobs) of the last build: their options, schedule and next run |
 | `fyrqo jobs failed` | The dead letters (`--limit <n>`, default 100), with the `database` driver: what every instance shares |
@@ -34,8 +34,8 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo jobs send <name> [json]` | Queues a run of a job, with a JSON payload, for a server's runner to pick up |
 | `fyrqo check` | Check project setup, routes and island modules without bundling. Use `fyrqo check --json` for diagnostics and the island list. Errors exit 1 |
 | `fyrqo mcp` | Run the [local assistant tools](/docs/ai) over stdio |
-| `fyrqo doctor` | Checks the project and says how to fix what it finds: a Bun too old, old `@fyrqo/*` packages, a different installed `fyrqo`, config options that don't exist, a Rust crate on another release of the `fyrqo` crate, generated types missing or older than the routes, `tsconfig.json` without them, `.env` files git would commit. Exits with 1 when something must be fixed |
-| `fyrqo info` | Prints the versions (Fyrqo, Bun, Node), the OS, the adapter, the backend and the features in use, to paste into a bug report. No secrets and no environment values |
+| `fyrqo doctor` | Checks the project and says how to fix what it finds: a Bun too old, old `@fyrqo/*` packages, a different installed `fyrqo`, config options that don't exist, a Rust crate on another release of the `fyrqo` crate, two services with the same address, generated types missing or older than the routes, `tsconfig.json` without them, `.env` files git would commit. Exits with 1 when something must be fixed |
+| `fyrqo info` | Prints the versions (Fyrqo, Bun, and the Node version Bun stands for), the OS, the adapter, the backend and the features in use, to paste into a bug report. No secrets and no environment values |
 | `fyrqo sync --workspace` | [Generate declarations for the workspace](#workspace-types), contracts first. |
 | `fyrqo sync` | Writes generated types (`.fyrqo/types`: route ids and channels (`routes.d.ts`), CSS imports, `rust:` imports, the public environment variables the config declares (`env.d.ts`), the API client, each of `clients` from its OpenAPI document (`clients/<name>.d.ts`; it fetches a URL's and keeps a copy in `clients/<name>.json`, which builds read: see [Other services' APIs](/docs/openapi#other-services-apis)), and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`; with a crate, `.fyrqo/rust/routes.rs`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
 | `fyrqo api verify <url> --contracts <package-or-file>` | Check a deployed API against [local OpenAPI contracts](/docs/openapi#contracts-across-repositories) |
@@ -53,7 +53,7 @@ loading project configuration. Arguments after `--` do not request help.
 | `fyrqo i18n review --locale <code>`, `fyrqo i18n approve --locale <code> --key <id>` | Inspect proposals or clear review flags on a reviewed key |
 | `fyrqo i18n prune` | Drops obsolete messages |
 | `fyrqo add <feature>` | [Add a feature](#add-a-project-feature) in the current app or a named service. Preview with `--dry-run`. |
-| `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add <feature>` installs what a feature needs (see [below](#feature-packages)); `fyrqo add cloudflare` also sets the app up for [Cloudflare](/docs/cloudflare) |
+| `fyrqo add <names>` | Adds npm packages (`-d` or `--dev`: as dev dependencies), or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add <feature>` installs what a feature needs (see [below](#feature-packages)); `fyrqo add cloudflare` also sets the app up for [Cloudflare](/docs/cloudflare) |
 | `fyrqo tauri init [--service name]` | Scaffolds `src-tauri` ([Apps](/docs/apps)); `--identifier com.example.app` |
 
 | Option | What it does |
@@ -68,7 +68,7 @@ loading project configuration. Arguments after `--` do not request help.
 | `--workers <auto\|n>` | The built server (`bun dist/index.js`, `node dist/node/index.js`, `dist/server/app`): how many run requests in parallel (env `FYRQO_WORKERS`; default `server.workers`). See [Capacity](/docs/deployment#capacity) |
 | `--jobs <on\|off\|only>` | The built server: run the [jobs](/docs/jobs#where-jobs-run) next to HTTP (`on`), not at all (`off`, HTTP only), or alone with no HTTP (`only`) (env `FYRQO_JOBS`; default `server.jobs`) |
 | `--strict-port` | Fail if the port is taken, instead of moving to the next free one |
-| `--root <dir>` | Project root (default: current directory). Its [`.env` files](/docs/server-and-browser-code#env-files) are the ones read, not those of the folder the command is run from |
+| `--root <dir>` | Project root (default: current directory). Its [`.env` files](/docs/server-and-browser-code#env-files) are the ones read, not those of the folder the command is run from. The command decides whether they are those of `production` or `development` |
 | `--cf-env <name>` | Cloudflare: the Wrangler environment to build, sync or dev for (env `CLOUDFLARE_ENV`) |
 | `--sbom` | `build`: also write the app's SBOM, CycloneDX JSON, to `dist/sbom.cdx.json` (config `sbom`). See [Supply chain](/docs/security#supply-chain) |
 | `-v`, `--version` | Prints the version |
@@ -226,11 +226,11 @@ at the project root.
 | `contracts` | Enable shared contract generation, with a status contract, handler and test. Existing endpoints stay unchanged |
 | `service <name>` | A new entry and status endpoint under `services/<name>`. On first use, keep the current app as the first service, normally `main` |
 | `i18n` | English source messages and a Spanish example catalog |
-| `pwa` | Enable the PWA build |
+| `pwa` | Enable the PWA build, with `public/favicon.svg` as its icon when the app has that file and no `icon` yet |
 | `api-docs` | Enable the OpenAPI document and API reference. Check who should have access before deployment |
 | `sessions` | Sessions and a guarded endpoint at `/private`. Follow the [session guide](/docs/sessions) to provide the secret |
 | `store <name>`, `channel <name>` | Generate a named store or realtime channel |
-| `prismora` | Add `@prismora/elements` and use the [existing theme or default tokens](/docs/styling#using-a-design-system-prismora). Register only the controls your feature uses |
+| `prismora` | Add `@prismora/elements`, use the [existing theme or default tokens](/docs/styling#using-a-design-system-prismora) and allow the Trusted Types policies of its elements where `securityHeaders` lists the allowed ones. Register only the controls your feature uses |
 | `adapter <name>` | Set a deployment adapter. The Cloudflare adapter also checks Wrangler files and adds the development packages |
 
 Use `--no-install` to edit dependencies without installing them. The CLI otherwise runs `bun install`
@@ -354,7 +354,7 @@ that must redo something by hand. If an update can't be applied, the page reload
 
 Fyrqo's dev server defaults to **3977** ("FYRQ" on a phone keypad), so it doesn't collide with the many tools that use 3000, 5173 or 8080. If the port is taken, Fyrqo uses the next free one and prints:
 
-```bash
+```text
 port 3977 is in use, using 3978
 ```
 
@@ -364,7 +364,7 @@ Use `--port 0` to let the OS assign a port, or `--port 4100 --strict-port` to re
 Local preview binds `127.0.0.1`. Use the URL printed after binding. A deployment's `PORT` or `HOST` does not override the local preview.
 Rebuild older Rust binaries to get preview retries. [Named services](/docs/services) can each have a port.
 
-Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000.
+Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
 
 ## create-fyrqo
 

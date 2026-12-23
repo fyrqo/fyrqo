@@ -105,7 +105,8 @@ export function handler(
           ctx.source,
           pat.start,
         )
-      binds = em.bindPattern(pat, 'ctx.to_value()', inner, false, shapeOfName('\0ctx', inner))
+      const shape = shapeOfName('\0ctx', inner)
+      binds = em.bindPattern(pat, 'ctx.to_value()', inner, { shape, known: 'object' })
     }
   }
   // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` and a page

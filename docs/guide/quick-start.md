@@ -99,4 +99,4 @@ export function Counter() {
 }
 ```
 
-Use it from any page. Because it uses a signal and a click handler, the compiler turns it into an island. The page stays HTML, and about 2 KB of JavaScript (compressed) loads when the button scrolls into view.
+Use it from any page. Because it uses a signal and a click handler, the compiler turns it into an island. The page stays HTML, and about 2.5 KB of JavaScript (compressed) loads when the button scrolls into view.

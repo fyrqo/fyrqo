@@ -1,13 +1,15 @@
 import './setup.ts'
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { createRoot } from '#core'
 import {
   afterNavigate,
   beforeNavigate,
   closeLayers,
+  dropPrefetched,
   historyLayer,
   navigate,
   navigation,
+  refresh,
   shared,
   useNavigation,
 } from '../../src/dom/navigation.ts'
@@ -75,6 +77,38 @@ describe('navigation (document mode)', () => {
     // A real back press closes it.
     expect(closeLayers(null)).toBe(true)
     expect(dialogClosed).toBe(1)
+  })
+
+  test('refresh() without the router loads the page again, also at a place in it, and sends no form again', async () => {
+    const steps: unknown[] = []
+    const reload = spyOn(location, 'reload').mockImplementation(() => void steps.push('reload'))
+    const { pathname, search } = location
+    history.replaceState({ own: 1 }, '', '#place')
+    const { replaceState } = history
+    // An entry that a posted form made is one to ask for again once it is written anew.
+    history.replaceState = (state, title, url) => {
+      steps.push([state, String(url)])
+      replaceState.call(history, state, title, url)
+    }
+    try {
+      await refresh()
+      expect(steps).toEqual([[{ own: 1 }, location.href], 'reload'])
+      expect(location.hash).toBe('#place')
+    } finally {
+      reload.mockRestore()
+      history.replaceState = replaceState
+      history.replaceState(null, '', pathname + search)
+    }
+  })
+
+  test('dropPrefetched() without the router: the browser holds the pages, nothing to do here', () => {
+    const { drop } = shared
+    delete shared.drop
+    try {
+      expect(dropPrefetched).not.toThrow()
+    } finally {
+      if (drop) shared.drop = drop
+    }
   })
 
   test('navigate() uses the router when present, else a normal page load', async () => {

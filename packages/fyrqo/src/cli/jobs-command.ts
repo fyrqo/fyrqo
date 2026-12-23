@@ -8,6 +8,7 @@ import { JOBS_DRIVER, JOBS_FAILED_LIST } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { JobsHost } from '#jobs'
 import { loadConfig, type ResolvedConfig } from './config.ts'
+import { runCloudflareModules } from './host-modules.ts'
 
 /** The usage line of each subcommand, for `fyrqo jobs help` and errors. */
 const USAGE = `Usage: fyrqo jobs [--service name] [list | failed [--limit n] | retry <id> | send <name> [payload-json]]`
@@ -77,6 +78,7 @@ export async function jobsCommand(config: ResolvedConfig, args: string[]): Promi
   }
   const entry = join(config.outDir, 'server', 'entry.js')
   if (!existsSync(entry)) throw new Error('No build found. Run `fyrqo build` first.')
+  runCloudflareModules(config)
   const mod: { handler?: { jobs?: JobsHost }; options?: { jobs?: unknown } } = await import(entry)
   const host = mod.handler?.jobs
   const {

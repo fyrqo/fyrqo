@@ -1,20 +1,20 @@
 //! The generated app links validators once, by the exact schema. A separately supplied
 //! operations file can never select an incompatible validator.
-pub use super::{Issue, uploads::file};
-use super::{Json, Operation, format_re, issue, matches, matches_pattern, numeric, validate};
+use super::{Issue, Json, Operation, format_re, matches, matches_pattern, numeric, validate};
+pub use super::{
+    issues::{Issues, Path},
+    uploads::file,
+};
 use crate::js::{Object, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub type Check = fn(&Value, &str, &mut Vec<Issue>, bool) -> Value;
+pub type Check = fn(&Value, &Path, &mut Issues, bool) -> Value;
 pub type Rules = &'static [(&'static str, Check)];
 type Field = (&'static str, bool, Option<&'static str>, Check);
 
-pub fn full(issues: &[Issue]) -> bool {
-    u64::try_from(issues.len()).is_ok_and(|n| n >= crate::defaults::SCHEMA_MAX_ISSUES)
-}
-pub fn error(issues: &mut Vec<Issue>, path: &str, message: &str) {
-    issue(issues, path, message)
+pub fn error(issues: &mut Issues, path: &Path, message: &str) {
+    issues.add(path, || message.to_owned())
 }
 pub fn accepts(types: &[&str], v: &Value) -> bool {
     types.iter().any(|ty| matches(ty, v))
@@ -51,8 +51,8 @@ pub fn coerce(types: &[&str], v: &Value) -> Value {
 
 pub fn object(
     obj: &Object,
-    path: &str,
-    issues: &mut Vec<Issue>,
+    path: &Path,
+    issues: &mut Issues,
     strings: bool,
     fields: &[Field],
     strict: bool,
@@ -60,30 +60,30 @@ pub fn object(
 ) -> Value {
     let mut out = Object::new();
     for &(key, required, default, check) in fields {
-        if full(issues) {
+        if issues.full() {
             break;
         }
         if let Some(value) = obj.get(key).filter(|v| !matches!(v, Value::Undefined)) {
-            out.insert(key.to_owned(), check(value, &format!("{path}/{key}"), issues, strings));
+            out.insert(key.to_owned(), check(value, &Path::Key(path, key), issues, strings));
         } else if let Some(json) = default {
             if let Ok(v) = serde_json::from_str::<Json>(json) {
                 out.insert(key.to_owned(), Value::from(v));
             }
         } else if required {
-            issue(issues, &format!("{path}/{key}"), "Required");
+            error(issues, &Path::Key(path, key), "Required");
         }
     }
     for (key, value) in crate::js::own_properties(obj) {
-        if full(issues) {
+        if issues.full() {
             break;
         }
         if out.contains_key(key) || matches!(value, Value::Undefined) {
             continue;
         }
         if strict {
-            issue(issues, &format!("{path}/{key}"), "Unknown property");
+            error(issues, &Path::Key(path, key), "Unknown property");
         } else if let Some(check) = extra {
-            out.insert(key.clone(), check(value, &format!("{path}/{key}"), issues, strings));
+            out.insert(key.clone(), check(value, &Path::Key(path, key), issues, strings));
         } else {
             out.insert(key.clone(), value.clone());
         }
@@ -139,14 +139,14 @@ pub(super) fn run(
     strings: bool,
 ) -> (Value, Vec<Issue>) {
     let Some(check) = check else { return validate(schema, value, path, strings) };
-    let mut issues = Vec::new();
-    let v = check(value, path, &mut issues, strings);
-    (v, issues)
+    let mut issues = Issues::List(Vec::new());
+    let v = check(value, &Path::Root(path), &mut issues, strings);
+    (v, issues.into_list())
 }
 
 #[test]
 fn only_exact_schemas_link() {
-    fn marker(_: &Value, _: &str, _: &mut Vec<Issue>, _: bool) -> Value {
+    fn marker(_: &Value, _: &Path, _: &mut Issues, _: bool) -> Value {
         Value::Bool(true)
     }
     let ops = serde_json::from_str(

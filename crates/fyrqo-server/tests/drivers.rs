@@ -3,7 +3,7 @@
 #![cfg(feature = "sqlite")]
 
 use fyrqo::data::conformance::{self, KvOptions};
-use fyrqo::data::{Database, TxBody};
+use fyrqo::data::{Database, SqlStatement, TxBody};
 use fyrqo::platform::{Platform, TestPlatform};
 use fyrqo::{BoxFuture, Value};
 use fyrqo_server::file_store::FsFiles;
@@ -85,4 +85,29 @@ async fn a_nested_transaction_is_a_savepoint_and_a_handle_after_its_end_fails() 
     let tx = leaked.lock().unwrap().take().unwrap();
     let late = tx.run("INSERT INTO t VALUES (?)", &[Value::from("late")]).await.unwrap_err();
     assert!(late.to_string().contains("this transaction has ended"), "{late}");
+}
+
+/// As on a full disk: SQLite rolls back itself, and there is nothing left to undo.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_after_which_sqlite_has_rolled_back_itself_keeps_its_message() {
+    const BIG: &str = "INSERT INTO t VALUES (zeroblob(100000))";
+    fn insert<'a>() -> TxBody<'a> {
+        Box::new(|tx: Arc<dyn Database>| Box::pin(async move { tx.run(BIG, &[]).await }))
+    }
+    let db = Sqlite::open(":memory:").unwrap();
+    db.run("CREATE TABLE t (name TEXT)", &[]).await.unwrap();
+    db.query("PRAGMA max_page_count = 5", &[]).await.unwrap();
+    let nested: TxBody<'_> =
+        Box::new(|tx: Arc<dyn Database>| Box::pin(async move { tx.transaction(insert()).unwrap().await }));
+    let batch = [SqlStatement { sql: BIG.into(), params: vec![] }];
+    for refused in [
+        db.run(BIG, &[]).await.unwrap_err(),
+        db.batch(&batch).unwrap().await.unwrap_err(),
+        db.transaction(insert()).unwrap().await.unwrap_err(),
+        db.transaction(nested).unwrap().await.unwrap_err(),
+    ] {
+        assert!(refused.to_string().contains("disk is full"), "{refused}");
+    }
+    db.run("INSERT INTO t VALUES ('fits')", &[]).await.unwrap();
+    assert_eq!(db.query("SELECT name FROM t", &[]).await.unwrap().len(), 1);
 }

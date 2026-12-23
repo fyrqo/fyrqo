@@ -1,10 +1,12 @@
 //! Rate limits (RFC 0018): fixed windows counted in `ctx.kv`, answered with the IETF `RateLimit` header fields. The
 //! same counts, keys and headers as the TypeScript runtime (`packages/fyrqo/src/server/rate-limit.ts`).
 
-use crate::data::KvStore;
+use crate::data::{KvStore, MemoryKv, counted, too_soon};
 use crate::spec::{RateLimitKey, RateLimitRule};
-use crate::{Response, Result};
+use crate::{Response, Result, Value};
 use http::{HeaderValue, header};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the limits say about a request: headers for its answer, and whether it is refused.
 #[derive(Debug, Default, PartialEq)]
@@ -30,8 +32,60 @@ fn sf_string(s: &str) -> String {
 /// The config rules whose path matches `path`, named by their path.
 pub use crate::builtins::matching_rules;
 
+/// What this server counted itself, for an app whose store has no counter of its own, or fails.
+#[derive(Default)]
+pub(crate) struct Counts {
+    own: MemoryKv,
+    /// The store's failure is told.
+    told: AtomicBool,
+}
+
+impl Counts {
+    /// What the store gave, or `None` when it failed, logged once.
+    fn tried<T>(&self, answer: Result<T>) -> Option<T> {
+        answer
+            .inspect_err(|e| {
+                // Workers KV refuses the quick ones as a matter of course.
+                if !too_soon(e) && !self.told.swap(true, Ordering::Relaxed) {
+                    eprintln!("[fyrqo] rate limits: ctx.kv failed to count, so this server goes by its own: {e}");
+                }
+            })
+            .ok()
+    }
+
+    /// Counts one more under `id`. Between the `get` and the `set` of a store without a counter others count too, and
+    /// Workers KV takes one write per second to a key. So this server goes by what it counted itself, and such a store
+    /// only brings what others counted. A store that fails does not fail the request: this server's own count decides.
+    #[allow(clippy::cast_precision_loss)]
+    async fn add(&self, kv: &dyn KvStore, id: &str, ttl: u64) -> u64 {
+        if kv.counts() {
+            return match self.tried(kv.increment(id, ttl).await) {
+                Some(count) => count,
+                None => self.own.count(id, 0, ttl),
+            };
+        }
+        let found = self.tried(kv.get(id).await).map_or(0, |found| counted(&found));
+        // Nothing waits in this step, so each of the requests that come at once gets a count of its own.
+        let count = self.own.count(id, found, ttl);
+        self.tried(kv.set(id, &Value::Number(count as f64), Some(ttl as f64)).await);
+        count
+    }
+}
+
 /// Counts this request against each rule. `who(key)` names the client for a key; `None` shares one count.
 pub async fn check(
+    rules: &[(String, RateLimitRule)],
+    kv: &dyn KvStore,
+    who: impl Fn(&RateLimitKey) -> Option<String>,
+    now_ms: f64,
+) -> Result<Limited> {
+    static DIRECT: OnceLock<Counts> = OnceLock::new();
+    check_in(DIRECT.get_or_init(Counts::default), rules, kv, who, now_ms).await
+}
+
+/// [`check`], with what this server counted itself.
+pub(crate) async fn check_in(
+    counts: &Counts,
     rules: &[(String, RateLimitRule)],
     kv: &dyn KvStore,
     who: impl Fn(&RateLimitKey) -> Option<String>,
@@ -56,7 +110,7 @@ pub async fn check(
         }
         let slot = now / window;
         let id = format!("fyrqo:rate:{name}:{client}:{slot}");
-        let count = kv.increment(&id, window).await?;
+        let count = counts.add(kv, &id, window).await;
         let reset = (slot + 1) * window - now;
         let remaining = rule.limit.saturating_sub(count);
         let n = sf_string(name);

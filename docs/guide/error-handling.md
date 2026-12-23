@@ -43,17 +43,17 @@ export default function ErrorPage({ status, message, stack, requestId }: ErrorPr
 
 ## Reporting errors
 
-`handleError` in `src/hooks.ts` hears of every unexpected error on the server: loaders, actions, endpoints,
-rendering, streamed regions, background regeneration, error pages that fail themselves, and [jobs](/docs/jobs#retries-and-dead-letters)
-that fail their last attempt (`where: 'job'`). Send them to Sentry or
-your own system:
+`handleError` in `src/hooks.ts` hears of every unexpected error on the server: loaders, actions, endpoints, an `Err`
+of a [Rust function](/docs/rust-backend#errors-of-a-rust-function), rendering, streamed regions, [deferred data](/docs/streaming#errors) that no page showed, background regeneration, error
+pages that fail themselves, and [jobs](/docs/jobs#retries-and-dead-letters) that fail their last attempt
+(`where: 'job'`). Send them to Sentry or your own system:
 
 ```ts
 // src/hooks.ts
 import type { HandleError } from 'fyrqo/server'
 
 export const handleError: HandleError = async ({ error, ctx, status, where }) => {
-  await fetch('https://errors.example.com/report', {
+  const answer = await fetch('https://errors.example.com/report', {
     method: 'POST',
     body: JSON.stringify({
       requestId: ctx.requestId,
@@ -64,14 +64,18 @@ export const handleError: HandleError = async ({ error, ctx, status, where }) =>
       message: String(error),
     }),
   })
+  if (!answer.ok) throw new Error(`the report was answered ${answer.status}`) // so that the log says it
 }
 ```
 
 **What it hears.**
 - Not expected errors: an `error(404)` or a `redirect()` is an answer, not a failure.
-- Not a client that went away. When a visitor disconnects mid-request, `ctx.request.signal` aborts, and the abort, or the `AbortError` of work made with that signal (an outbound `fetch`), is neither reported nor logged as an error, as Node's `http`, Fastify and Hono treat it. The answer, which nobody reads, is a 499. `fyrqo dev` prints one line: `[fyrqo] GET /path: the client disconnected`. Any other error the handler throws, even after its client left, is reported as usual. The same holds when the client leaves while a route's `timeout` races the handler (a 499, not the 504), and when it leaves while the first request waits for `onStart` on a host that starts on first request: the app then runs nothing for it. On the Rust server a disconnected request normally stops with its connection. A mutation carrying `Idempotency-Key` continues under the request deadline so the server can finish and record the result for a retry. A disconnect still releases the in-flight request count when that work ends.
+- Not a client that went away. When a visitor disconnects mid-request, `ctx.request.signal` aborts, and the abort, or the `AbortError` of work made with that signal (an outbound `fetch`), is neither reported nor logged as an error, as Node's `http`, Fastify and Hono treat it. The answer, which nobody reads, is a 499. `fyrqo dev` prints one line: `[fyrqo] GET /path: the client disconnected`. Any other error the handler throws, even after its client left, is reported as usual. The same holds when the client leaves while a route's `timeout` races the handler (a 499, not the 504), and when it leaves while the first request waits for `onStart` on a host that starts on first request: the app then runs nothing for it.
+- Not a request whose body never arrives whole, on the Rust server. When its visitor leaves while sending it, reading the body fails with an `AbortError`, a 499. When it takes longer than `server.limits.requestTimeout`, the answer is a `408`. A handler with a typed body does not run in either case.
 - It can't change the answer. What it returns is ignored, and an error it throws is logged.
 - It runs in the background (`waitUntil`), so a slow reporter doesn't slow the page.
+
+**When a visitor leaves.** On Bun, Node, Deno and the Rust server, a request that may change something runs to its end: a closed tab or a second click never stops it between two writes, and a retry with the same [`Idempotency-Key`](/docs/sessions#idempotency-keys) gets its answer. Pass `ctx.request.signal` to a `fetch` that should end when the visitor leaves. On the Rust server a request that only reads (`GET`, `HEAD` or `OPTIONS`, without an `Idempotency-Key`) stops with its connection, and so does one that still waits in [`server.queue`](/docs/config). To limit how long a handler runs, give its route a [`timeout`](/docs/routing#route-rules).
 
 **`ctx.requestId`** names each request, everywhere `ctx` is. It's taken from the host when the server makes ids (`serve`'s
 `requestId`), else a valid `X-Request-Id`, else the trace id of a W3C `traceparent`, else a new one. Log lines and
@@ -99,14 +103,18 @@ is no `stack`.
 
 `+404.tsx` works the same way, at any level. It's used for URLs that match no route, and for `notFound()` thrown from a loader:
 
-```ts
-import { notFound } from 'fyrqo/server'
+```tsx title="src/routes/blog/[slug]/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { notFound, type RequestContext } from 'fyrqo/server'
+import { getPost } from '../../../lib/posts.ts'
 
-export async function loader({ params }: RequestContext) {
-  const post = await db.post(params.slug)
+export async function loader({ params }: RequestContext<'/blog/[slug]'>) {
+  const post = await getPost(params.slug)
   if (!post) throw notFound('No post with that name.')
   return post
 }
+
+export default ({ data }: PageProps<'/blog/[slug]'>) => <h1>{data.title}</h1>
 ```
 
 For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls under: `/docs/missing/page` gets `src/routes/docs/+404.tsx` if there is one, with the docs layout around it. Without a `+404`, the nearest `+error` renders with status 404. If the folder is not for everybody, its guards and hooks [run first](#what-a-refused-visitor-sees).
@@ -180,7 +188,9 @@ loading and show a recovery message. The optional `error` state precedes the err
 If an island's code fails to download or throws while mounting, its server-rendered HTML **stays on the page**, links and forms inside it keep working natively, and a `fyrqo:island-error` event bubbles from the island:
 
 ```ts
-addEventListener('fyrqo:island-error', (e) => report((e as CustomEvent).detail))
+addEventListener('fyrqo:island-error', (event) => {
+  if (event instanceof CustomEvent) navigator.sendBeacon('/api/errors', String(event.detail))
+})
 ```
 
 ## The dev overlay

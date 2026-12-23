@@ -1,7 +1,6 @@
 import {
   BACKGROUND_MAX_TASKS,
   CACHE_BUILTIN,
-  CHANNEL_PREFIX,
   CSRF,
   ETAG,
   INVALID_SEARCH,
@@ -9,42 +8,41 @@ import {
   TRAILING_SLASH,
 } from '#config/defaults'
 import { wantsNonce } from '#config/headers'
-import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY } from '#config/keys'
+import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, deferredKv } from '#data'
 import {
   type After,
   type Cookies,
   contextStores,
-  createMatcher,
   type HookRequestContext,
   hostPlatform,
   type Locale,
-  type Params,
   type RequestContext,
   requestLocals,
   runAfter,
   withPluginValues,
 } from '#router'
 import { unlessError } from '#router/answers'
-import { bindCodecs, bindErrors, bodies, buffered } from '#router/codecs'
+import { bindCodecs, bindErrors, buffered } from '#router/codecs'
 import { folderParams } from '#router/match'
 import { verifyHookLists } from '#router/rules'
 import type * as Spec from '#spec'
 import { installStoreSync } from '#store/sync'
-import { type Access, admitted, runHooks } from './access.ts'
+import { type Access, admitted, ask, checksOf } from './access.ts'
 import { builtinCode } from './app-options.ts'
 import type { App, Handler, HookContext } from './app-types.ts'
 import { waitUntil } from './cache.ts'
 import { cdnCode, withCdnTags } from './cdn.ts'
 import { checkCodecs, requestCodecs } from './codecs.ts'
-import { type Operation, operationOf, unauthorized, versionPath } from './contract.ts'
-import { cookieNamed, createCookies } from './cookies.ts'
+import { type Operation, operationOf, unauthorized } from './contract.ts'
+import { cookieNamed, createCookies, headerSetter } from './cookies.ts'
 import { corsCode } from './cors.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
+import { pagesAhead } from './document.ts'
 import { answerElsewhere } from './elsewhere.ts'
 import { etagCode } from './etag.ts'
-import type { I18nRuntime } from './i18n.ts'
+import { type I18nRuntime, pageFile, requestLocale } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
 import { appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
@@ -61,13 +59,14 @@ import {
   requestObservers,
   routeAvailability,
   runOnce,
-  traceIdOf,
   wantsHtml,
 } from './request-context.ts'
 import {
+  clearPagesAhead,
   endpointAnswer,
   error,
   finish,
+  inPlaceOf,
   json,
   navigationRedirect,
   notFound,
@@ -80,24 +79,24 @@ import {
 } from './responses.ts'
 import { routeCache } from './route-cache.ts'
 import {
-  accessTo,
   applyLimits,
   channelResponse,
   checkedAnswer,
-  decodedOr,
-  guard,
   hooksOf,
   layoutAfter,
   limitsOf,
+  NO_ROUTE,
   reportChanges,
   routeInfo,
   routeOfRequest,
   unrouted,
 } from './route-handler.ts'
+import { type Found, routeFinder } from './routing.ts'
 import { jsonInput, limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
 import { runInRequest } from './runtime.ts'
 import { securityCode } from './security.ts'
 import { type LoadedSession, noSession, sessionsCode } from './session.ts'
+import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
@@ -134,13 +133,14 @@ export function createHandler(app: App): Handler {
  */
 export function createAppHandler(app: App): Handler {
   verifyHookLists(app.routes, app.hooks, app.channels)
-  const match = createMatcher(app.routes)
   // `server.fetch`: the limits of the app's own `fetch` calls (`./outbound.ts`).
   configureFetch(app.options?.fetch)
   const dev = app.options?.dev ?? false
   const cors = app.options?.cors || null
   // Without rules from the build (an app made by hand), no headers: security headers are sent only when asked for.
   const headerRules = app.options?.headers ?? []
+  /** Whether browsers make pages of this app ahead: the answer to a change lets those go. */
+  const ahead = pagesAhead(app.options ?? {}) && app.routes.some((r) => r.page)
   const code = builtinCode(app)
   if (cors) code.cors?.check(cors)
   /** Route rules (RFC 0019 §7): `backend.cors`, the config's path rules, then each route's own. */
@@ -206,7 +206,6 @@ export function createAppHandler(app: App): Handler {
         deferredKv(() => data.kv),
       )
     : undefined
-  const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
   const retry = code.idempotency?.(apiOptions, code.idempotencyTtl)
@@ -227,6 +226,7 @@ export function createAppHandler(app: App): Handler {
       : undefined
   const prefs = app.options?.preferences?.declared?.length ? app.options.preferences : null
   const { isServed, pagesServed } = routeAvailability(app)
+  const routes = routeFinder(app, isServed)
 
   const fallbacks = (app.fallbacks ?? []).map((f) => ({
     ...f,
@@ -234,6 +234,8 @@ export function createAppHandler(app: App): Handler {
     params: folderParams(f.pattern),
   }))
   const resolvedPaths = new WeakMap<Request, string>()
+  /** The path of the version that answers a request, when `api.version` picked it: header rules match it too. */
+  const versionedPaths = apiOptions?.version ? new WeakMap<Request, string>() : undefined
   const pages = {
     resolvedPaths,
     app,
@@ -255,6 +257,7 @@ export function createAppHandler(app: App): Handler {
     withCodecs,
     () => bindings,
   )
+  const hook = app.hooks?.handle
   async function handle(
     request: Request,
     platform: unknown,
@@ -272,18 +275,7 @@ export function createAppHandler(app: App): Handler {
     if (slash) url.pathname = slash.path
     const headers = new Headers()
     // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
-    const country = i18n?.o.countries
-      ? (field(platform, 'country') ?? field(field(platform, 'cf'), 'country'))
-      : null
-    const loc = i18n
-      ? i18n.rt.resolveLocale(i18n.o, {
-          url: url.href,
-          cookie: request.headers.get('cookie'),
-          acceptLanguage: request.headers.get('accept-language'),
-          userAgent: request.headers.get('user-agent'),
-          country: typeof country === 'string' ? country : null,
-        })
-      : undefined
+    const loc = i18n ? requestLocale(i18n, request, url, platform) : undefined
     if (loc || slash || headerRules.length) resolvedPaths.set(request, loc?.path ?? url.pathname)
     // The jar is made when `ctx.cookies` is read; the session needs only its own cookie, found without it.
     let jar: Cookies | undefined
@@ -296,14 +288,7 @@ export function createAppHandler(app: App): Handler {
     }
     const locals = requestLocals()
     const audit = (event: string, details: Record<string, unknown> = {}): void =>
-      writeAudit(
-        event,
-        details,
-        idOf(),
-        clientAddress(request, platform) ?? null,
-        locals,
-        traceIdOf(platform),
-      )
+      writeAudit(event, details, idOf(), clientAddress(request, platform) ?? null, locals, platform)
     // Read before hooks, so they and every loader see it; written to the response once it is ready.
     const waitFor: Promise<unknown>[] = []
     const defer = (task: PromiseLike<unknown> | (() => unknown)): void => {
@@ -334,9 +319,10 @@ export function createAppHandler(app: App): Handler {
       platform: hostPlatform(platform),
       tls: platformTls(platform),
       locals,
+      route: NO_ROUTE,
       audit,
       defer,
-      setHeader: (name, value) => headers.set(name, value),
+      setHeader: headerSetter(headers),
       ...contextStores(data),
       // A configured locale (resolution only returns those), or the app's `lang`.
       locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
@@ -357,9 +343,8 @@ export function createAppHandler(app: App): Handler {
     }
     // Set, not spread in: no object made per request for a CSP that is off.
     if (nonce) base.nonce = nonce
-    const hook = app.hooks?.handle
-    // Plain functions, not async ones, where they only hand a promise on: each async layer is a frame and more
-    // microtask turns on every request.
+    if (hook) routes.ahead(base, loc)
+    // Not async where they only hand a promise on: each async layer costs every request more microtasks.
     const run = loc
       ? async (ctx: HookContext): Promise<Response> =>
           localized(await dispatch(ctx, headers, loc), ctx, loc)
@@ -373,7 +358,7 @@ export function createAppHandler(app: App): Handler {
           }
         }
       : (): Promise<Response> => run(base)
-    return inRequest(url, loaded, waitFor, answer)
+    return inRequest(url, platform, loaded, waitFor, answer)
   }
 
   /**
@@ -383,6 +368,7 @@ export function createAppHandler(app: App): Handler {
    */
   async function inRequest(
     url: URL,
+    platform: unknown,
     loaded: LoadedSession | undefined,
     waitFor: readonly Promise<unknown>[],
     answer: () => Promise<Response>,
@@ -390,6 +376,7 @@ export function createAppHandler(app: App): Handler {
     const data = new Map<unknown, unknown>()
     data.set(URL_KEY, url)
     data.set(STORES_KEY, new Map())
+    data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(platform, task))
     const ends = loaded ? new Set<() => void>() : undefined
     if (loaded) {
       // The loaded session, not the session: a `session` store reads it, so that a request without one makes none.
@@ -413,7 +400,9 @@ export function createAppHandler(app: App): Handler {
     const vary = loc.vary && (response.headers.get('content-type') ?? '').startsWith('text/html')
     if (!(location?.startsWith('/') && response.status >= 300 && response.status < 400) && !vary)
       return response
-    const out = isUpgrade(response) ? response : new Response(response.body, response)
+    const out = isUpgrade(response)
+      ? response
+      : inPlaceOf(response, new Response(response.body, response))
     if (location?.startsWith('/') && response.status >= 300 && response.status < 400)
       out.headers.set(
         'location',
@@ -427,8 +416,6 @@ export function createAppHandler(app: App): Handler {
       )
     if (vary) for (const v of loc.vary ?? []) out.headers.append('vary', v)
     if (vary && localePages?.has(ctx.request)) out.headers.set('cache-control', 'private, no-store')
-    const body = bodies.get(response)
-    if (body !== undefined) bodies.set(out, body)
     return out
   }
 
@@ -439,47 +426,36 @@ export function createAppHandler(app: App): Handler {
   ): Promise<Response> {
     const { request, url } = base
     // Realtime channels: after hooks (auth, `ctx.locals`), before routes.
-    if (app.channels && url.pathname.startsWith(CHANNEL_PREFIX)) {
-      const raw = url.pathname.slice(CHANNEL_PREFIX.length)
-      // A malformed escape names no channel (as in Rust); the route match below answers 400.
-      const name = decodedOr(raw)
-      const mod = Object.hasOwn(app.channels, name) ? app.channels[name] : undefined
-      if (mod) return channelResponse(pages, base, headers, pubsub, name, mod)
-    }
-    const builtin = builtins.get(url.pathname)
-    if (builtin && (request.method === 'GET' || request.method === 'HEAD')) {
-      headers.set('content-type', builtin.type)
-      headers.set('cache-control', CACHE_BUILTIN)
-      return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
+    const channel = routes.channel(url.pathname)
+    if (channel) return channelResponse(pages, base, headers, pubsub, channel.name, channel.mod)
+    const builtin = routes.builtin(request, url.pathname)
+    if (builtin) {
+      const response = new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
+      response.headers.set('content-type', builtin.type)
+      response.headers.set('cache-control', CACHE_BUILTIN)
+      return response
     }
     const routePath = loc?.path ?? url.pathname
-    let found: ReturnType<typeof match>
-    let byVersion = false
+    let found: Found | null
     try {
-      // `api.version`: the endpoint of the version the request's header (or the default) names, when there is one.
-      const picked = versionPick(request, url.pathname, base.platform)
-      byVersion = picked !== null
-      found = picked ?? match(routePath)
+      found = routes.find(base, loc)
     } catch (e) {
       // `/blog/%E0`: a malformed escape in a param is the client's error (400), as in Rust.
       if (!(e instanceof URIError)) throw e
       return elsewhere(error(400, 'Malformed URL'), base, headers, routePath)
     }
-    // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
-    const unknownLocale =
-      loc?.notFound && found?.route.pattern.split('/')[1] !== url.pathname.split('/')[1]
-    if (!found || (!byVersion && (unknownLocale || !isServed(routePath, base.platform))))
-      return elsewhere(notFound(), base, headers, routePath)
+    if (!found) return elsewhere(notFound(), base, headers, routePath)
     // The request's context itself, not a copy: a spread would read every getter on it, and the request id is one
     // so that a request nobody logs or reports draws none.
     const ctx: HookRequestContext = withPluginValues(
       Object.assign(base, {
-        params: found.params as Params,
+        params: found.params,
         search: {},
         route: routeInfo(found.route),
       }),
     )
-    const { route } = found
+    const { route, versioned } = found
+    if (versioned !== undefined) versionedPaths?.set(request, versioned)
     if (reports) routeOfRequest.set(request, route.pattern)
     const record = observed(request)
     if (record) record.route = route.pattern
@@ -494,8 +470,8 @@ export function createAppHandler(app: App): Handler {
         (request.method === 'POST' && !!route.page.action && !route.endpoint?.POST))
     if (wantsPage && loc?.vary) localePages?.set(request, loc)
     // The route's rules (RFC 0019 §7): the config's path rules, its layouts', its own, its method's. An endpoint
-    // picked by its version header has its version's route, so its rules.
-    const own = rulesFor(route, targetOf(route, request.method, wantsPage), routePath)
+    // `api.version` picked has its version's route, so its rules, and the config's for either path.
+    const own = rulesFor(route, targetOf(route, request.method, wantsPage), routePath, versioned)
     answeredBy.set(request, own)
     /**
      * The endpoint's operation for this method; `null` for a page. Known before anything answers: the search's
@@ -543,7 +519,7 @@ export function createAppHandler(app: App): Handler {
         const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
         // Refusals skip guards and before hooks. The matched route's after hooks still see the answer.
         leafAfter = leaf?.after
-        const limits = limitsOf(app, code, own, routePath)
+        const limits = limitsOf(app, code, own, routePath, versioned)
         if (limits.length > 0) {
           const refused = await applyLimits(code, limits, ctx, route.id, headers)
           if (refused) return answer(refused)
@@ -573,27 +549,24 @@ export function createAppHandler(app: App): Handler {
         const entering = app.plugins?.enter(ctx, own)
         const entered = entering && (await entering)
         if (entered) return answer(withHeaders(entered, headers))
-        const asks = accessTo(app, route, leaf)
-        access = asks
-        const guarding = guard(route, ctx, asks)
-        const guarded = guarding && (await guarding)
-        if (guarded) return answer(withHeaders(guarded, headers))
-        const { before } = asks
-        const early =
-          before.length > 0 ? await timed(request, 'hooks', () => runHooks(asks, ctx)) : undefined
+        const checks = checksOf(app, route.ruleLayouts ?? route.layouts, leaf)
+        access = { checks, asked: 0, passed: 0 }
+        const asking = ask(route, ctx, access, dev)
+        const early = asking && (await asking)
         if (early) return answer(withHeaders(early, headers))
         // Somebody may be refused here: what lets this request in is not asked by a cache in front of the app.
-        const gated = guarding !== undefined || before.length > 0
+        const gated = asking !== undefined
         const once = (run: () => Promise<Response>) =>
           runOnce(retry, ctx, route.id, leaf?.idempotent, run)
         if (route.endpoint && !wantsPage) {
           // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
           const endpoint = route.endpoint
           withCodecs(ctx)
-          // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
-          const fromCache = byVersion
-            ? undefined
-            : cachedRoute(route, ctx, headers, endpoint, own, gated)
+          // An endpoint `api.version` picked is answered for this request alone: the cache keys on the URL.
+          const fromCache =
+            versioned === undefined
+              ? cachedRoute(route, ctx, headers, endpoint, own, gated)
+              : undefined
           if (fromCache) return answer(await cached.serve(fromCache, ctx, headers))
           const res = await once(() => checkedAnswer(app, route, endpoint, ctx, headers, own.cache))
           return answer(withHeaders(res, headers))
@@ -645,50 +618,39 @@ export function createAppHandler(app: App): Handler {
       : out
   }
 
-  let initialized: Promise<void> | undefined
-  const init = (env?: Record<string, unknown>): Promise<void> => {
-    const hook = app.hooks?.init
-    initialized ??= hook
-      ? Promise.resolve().then(async () => void unlessError(await hook({ env: env ?? {} })))
-      : Promise.resolve()
-    return initialized
-  }
-  /**
-   * `api.version`: the served endpoint of the version the request's header (or the default) names at `path`;
-   * `null` when there is none, and the path is routed as it is.
-   */
-  const versionPick = (
-    request: Request,
-    path: string,
-    platform: unknown,
-  ): ReturnType<typeof match> => {
-    const versioned = versionPath(apiOptions?.version, request, path)
-    const picked = versioned === undefined ? null : match(versioned)
-    return versioned !== undefined && picked?.route.endpoint && isServed(versioned, platform)
-      ? picked
-      : null
-  }
+  const onInit = app.hooks?.init
+  const init =
+    onInit &&
+    new Starting(
+      async (from) => void unlessError(await onInit(from)),
+      (e, first) => {
+        // In development it goes on to the dev server, whose page shows it.
+        if (dev) throw e
+        if (first) console.error('[fyrqo] init failed:', e)
+      },
+    )
   /** The CORS of a preflight: its path's, and the route's for the method it asks about. */
   const preflightCors = (request: Request, platform: unknown): Spec.CorsOptions | undefined => {
     const url = new URL(request.url)
     url.pathname = canonicalPath(url.pathname, slashes)
     const path = i18n?.rt.resolveLocale(i18n.o, { url: url.href }).path ?? url.pathname
-    let found: ReturnType<typeof match> | undefined
+    let found: Found | null
     try {
       // Under `api.version`, the route a request with these headers gets: a browser's preflight has no version
       // header, so the default version's.
-      found = versionPick(request, path, platform) ?? match(path)
+      found = routes.at(request, path, platform)
     } catch {
-      found = undefined
+      found = null
     }
     const asked = (request.headers.get('access-control-request-method') ?? '').toUpperCase()
     const route = found?.route ?? null
     const target = route?.endpoint && Reflect.get(route.endpoint, asked) ? asked : 'page'
-    return rulesFor(route, target, path).cors || undefined
+    return rulesFor(route, target, path, found?.versioned).cors || undefined
   }
   const respond: Handler = async (request, platform) => {
     // On hosts that never call `init` first (Workers, functions), the first request runs it.
-    if (app.hooks?.init) await init(envOf(platform))
+    const refused = init && !init.done && (await init.refusal(envOf(platform), platform))
+    if (refused) return refused
     // A preflight is not a request of the app's: nothing to time or route, as on the Rust runtime.
     const corsAsked = code.cors?.isPreflight(request) ? preflightCors(request, platform) : undefined
     if (corsAsked && code.cors) return code.cors.preflight(request, corsAsked)
@@ -720,7 +682,9 @@ export function createAppHandler(app: App): Handler {
           rules,
           nonce && nonces ? { value: nonce, apply: nonces.applyNonce } : undefined,
           resolvedPaths.get(request),
+          versionedPaths?.get(request),
         )
+      if (ahead) response = clearPagesAhead(request, response)
       const page = localePages?.get(request)
       if (i18n && page) {
         localePages?.delete(request)
@@ -749,13 +713,27 @@ export function createAppHandler(app: App): Handler {
       // Still with the security headers: an error page is a page.
       const failed = plainError(500, dev && e instanceof Error ? e.message : 'Something went wrong')
       return headerRules.length > 0
-        ? withHeaderRules(request, failed, headerRules, undefined, resolvedPaths.get(request))
+        ? withHeaderRules(
+            request,
+            failed,
+            headerRules,
+            undefined,
+            resolvedPaths.get(request),
+            versionedPaths?.get(request),
+          )
         : failed
     }
   }
   respond.served = isServed
+  respond.page = (request, address, platform) => {
+    const path = i18n ? i18n.rt.pageAt(i18n.o, address).path : address
+    // No route has it: a file of the app's own (`public/`). The route lists and the languages are about pages.
+    if (!routes.has(path)) return { path: address }
+    if (!isServed(path, platform)) return null
+    return i18n ? pageFile(i18n, request, address, platform) : { path }
+  }
   if (jobs) respond.jobs = jobs
-  if (app.hooks?.init) respond.init = init
+  if (init) respond.init = (env) => init.run(env)
   // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
   const life = app.lifecycle?.(respond, app, (env) => {
     // The app starts before the first request is handled: its stores may be bindings of this `env`.

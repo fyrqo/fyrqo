@@ -8,7 +8,7 @@ import { isRecord, records } from '#config/guards'
 import { builtJobs, hostCrons, jobsManifest } from '#jobs'
 import type { WranglerConfig } from './config.ts'
 
-/** What the Worker does for the jobs: the crons that tick them, and the queue it consumes. */
+/** What the Worker does for the jobs: the cron that ticks them, and the queue it consumes. */
 export interface WorkerJobs {
   crons: string[]
   queue?: { name: string; binding: string; retries: number }
@@ -51,13 +51,14 @@ export async function workerJobs(
 }
 
 /**
- * The config with what the jobs need: their crons next to the app's own, the queue's producer and consumer unless
- * the app's config has them. The crons Fyrqo added are returned: the app's `scheduled` handler doesn't get them.
+ * The config with what the jobs need: their cron next to the app's own, the queue's producer and consumer unless
+ * the app's config has them. Returned too: the crons Fyrqo added, which the app's `scheduled` handler doesn't get, and
+ * the app's own (`others`), which leave the schedules to the jobs' one.
  */
 export function addJobs(
   config: WranglerConfig,
   jobs: WorkerJobs,
-): { config: WranglerConfig; added: string[]; notes: string[] } {
+): { config: WranglerConfig; added: string[]; others: string[]; notes: string[] } {
   const out: WranglerConfig = { ...config }
   const notes: string[] = []
   const triggers = isRecord(config.triggers) ? config.triggers : {}
@@ -67,7 +68,7 @@ export function addJobs(
   const added = jobs.crons.filter((c) => !own.includes(c))
   if (added.length > 0) {
     out.triggers = { ...triggers, crons: [...own, ...added] }
-    notes.push(`cron triggers for the jobs' schedules: ${added.join(', ')}`)
+    notes.push(`cron trigger for the jobs' schedules: ${added.join(', ')}`)
   }
   if (jobs.queue) {
     const { name, binding, retries } = jobs.queue
@@ -82,5 +83,5 @@ export function addJobs(
     out.queues = next
     notes.push(`jobs queue "${name}" (create it once: wrangler queues create ${name})`)
   }
-  return { config: out, added, notes }
+  return { config: out, added, others: own.filter((c) => !jobs.crons.includes(c)), notes }
 }

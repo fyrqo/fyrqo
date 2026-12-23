@@ -6,7 +6,10 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { BUILD_REPORT, CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
 import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
+import { localizedRules } from '#i18n/static'
 import type { RouteDef } from '#router'
+import type { I18nOptions } from '#spec'
+import { sharedInConfig } from './addresses.ts'
 import { build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
@@ -19,8 +22,10 @@ import { hookNote } from './reactive-modules.ts'
 import { buildNotes, checkRenderOptions, storeObjectNote } from './render-options.ts'
 import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
 import { readCargo, writeAppSbom } from './sbom.ts'
+import { packageNotes } from './server-packages.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
-import { runApps } from './services.ts'
+import { runApps, serviceContext } from './services.ts'
+import { refusedPolicies } from './trusted-types.ts'
 import { serverlessHost } from './workers.ts'
 
 /** What a build is asked for besides the config. */
@@ -69,16 +74,26 @@ async function compile(
   return { result, loading }
 }
 
+/** The routes and options of the server entry just built, however often this process builds it. */
+const builtApp = (
+  file: string,
+): Promise<{ routes: RouteDef[]; options?: { i18n?: I18nOptions } }> =>
+  import(`${file}?check=${Date.now()}`)
+
 function publicPages(routes: RouteDef[]): string[] {
   return routes
     .filter((r) => r.page && !r.page.action && !r.endpoint && !r.pattern.includes('['))
     .map((r) => r.pattern)
 }
 
-/** Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. */
+/**
+ * Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. `taken`: what the
+ * services of this run have on their hosts.
+ */
 export async function buildApp(
   config: ResolvedConfig,
   options: BuildCommandOptions,
+  taken = new Map<string, string>(),
 ): Promise<void> {
   const started = performance.now()
   const { root } = config
@@ -102,16 +117,14 @@ export async function buildApp(
       ? (await import('#adapters/rust')).rustAdapter()
       : (await import('#adapters/bun')).bunAdapter())
   const isStatic = adapter.name === 'fyrqo/adapters/static'
-  const { routes } = (await import(`${result.serverEntry}?check=${Date.now()}`)) as {
-    routes: RouteDef[]
-  }
+  const { routes, options: app } = await builtApp(result.serverEntry)
   const serverless = serverlessHost(config)
   const host = { ...(serverless ? { serverless } : {}), static: isStatic }
   checkRenderOptions(routes, host, warn, config.app.rules)
   if (!isStatic) for (const m of await buildNotes(config, routes, result.serverEntry)) log(m)
   report.routes(routes, config.app.rules, isStatic)
-  const storeNote = storeObjectNote(config.app.cache)
-  if (storeNote) warn(storeNote)
+  for (const note of [storeObjectNote(config.app.cache), refusedPolicies(root, result)])
+    if (note) warn(note)
   // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
   const native = rust ? await buildRust(config, log, [], report) : undefined
   const prerendered = native
@@ -138,7 +151,7 @@ export async function buildApp(
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
     ...(isStatic ? { report } : {}),
-    ...(config.service ? { serviceDir: config.service.dir } : {}),
+    ...serviceContext(config.service, taken),
     ...(native
       ? {
           rust: {
@@ -159,7 +172,7 @@ export async function buildApp(
     serverEntry: result.serverEntry,
     pagePaths: publicPages(routes),
     prerendered,
-    headers: result.fileHeaders,
+    headers: localizedRules(result.fileHeaders, app?.i18n, prerendered),
     immutable: {
       prefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
       cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
@@ -192,6 +205,7 @@ export async function buildApp(
     log(`sbom → ${relative(root, file)} (browser build: ${client.join(', ') || 'no packages'})`)
   }
   writeService(config)
+  packageNotes(result.packages).forEach(log)
   console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
 }
 
@@ -217,19 +231,22 @@ export async function buildServices(
   options: BuildCommandOptions,
 ): Promise<void> {
   const { app, services } = await loadServices(root, 'production', overrides, names)
+  for (const { message, fix } of sharedInConfig(app, services))
+    console.warn(`  [fyrqo] ${message}, so ${fix}`)
   // Each build writes local types. A partial build must never replace a complete client registry.
   if (!names.length) await writeServicesTypes(app, services)
   const read = new Map<string, string>()
+  const taken = new Map<string, string>()
   await runApps(services, options.parallel ?? 1, async (config) => {
     if (config.api.docs) read.set(config.service?.name ?? '', documentsOf(config))
-    await buildApp(config, options)
+    await buildApp(config, options, taken)
   })
   for (const config of services)
     if (config.api.docs && read.get(config.service?.name ?? '') !== documentsOf(config)) {
       console.log(
         `  ${config.service?.name}: another service's document changed; its reference page is built again`,
       )
-      await buildApp(config, options)
+      await buildApp(config, options, taken)
     }
 }
 

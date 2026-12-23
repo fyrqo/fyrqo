@@ -6,6 +6,7 @@
 import { JOBS_CRON_CATCHUP, JOBS_LOCK_TTL, JOBS_POLL } from '#config/defaults'
 import type { JobRecord } from '#spec'
 import { type Cron, nextRun, type OffsetAt, parseCron, utc } from './cron.ts'
+import { isShared } from './queue.ts'
 import type { JobsRuntime, RunResult } from './runtime.ts'
 import { zoneOffset } from './zone.ts'
 
@@ -56,12 +57,17 @@ export async function enqueueTick(
 
 const MINUTE = 60_000
 
-/** A host's cron fired at `time`: recovers the latest due tick within the bounded lookback. Returns how many. */
+/**
+ * A host's cron fired at `time`: queues the schedules that are due. Returns how many. Where all instances share the
+ * queue's locks, this makes up the latest run missed in the last hour. Otherwise only the minute of the call counts:
+ * nothing here can tell a missed run from one that another instance made.
+ */
 export async function tick(rt: JobsRuntime, time: number): Promise<number> {
   const minute = Math.floor(time / MINUTE) * MINUTE
+  const lookback = isShared(rt.queue) ? JOBS_CRON_CATCHUP : 1
   let queued = 0
   for (const s of schedules(rt)) {
-    const due = nextRun(s.cron, minute - JOBS_CRON_CATCHUP * MINUTE, s.offsetAt)
+    const due = nextRun(s.cron, minute - lookback * MINUTE, s.offsetAt)
     if (
       due !== undefined &&
       due <= minute &&

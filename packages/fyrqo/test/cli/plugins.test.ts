@@ -2,10 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { loadConfig } from '../../src/cli/config.ts'
+import { readPlugins } from '../../src/cli/plugin-source.ts'
 import {
   checkPlugins,
   hasLifecycle,
-  pluginsModule,
   pluginTypes,
   rustPlugins,
   verifyServerPlugins,
@@ -40,7 +41,7 @@ export default defineConfig({
 })
 `,
     )
-    const out = pluginsModule(config, join(root, '.fyrqo', 'gen')) ?? ''
+    const out = readPlugins(config, join(root, '.fyrqo', 'gen'))?.code
     expect(out).toContain('import { tenant as makeTenant } from "../../src/tenant.ts"')
     expect(out).toContain('import * as ns from "@acme/plugins"')
     expect(out).toContain("const header = 'x-tenant'")
@@ -57,9 +58,9 @@ export default defineConfig({
     const root = tmp()
     const config = join(root, 'fyrqo.config.ts')
     writeFileSync(config, `const config = { plugins: [] }\nexport default config\n`)
-    expect(pluginsModule(config, root)).toContain('export const plugins = []')
+    expect(readPlugins(config, root)?.code).toContain('export const plugins = []')
     writeFileSync(config, `export default { port: 3000 }\n`)
-    expect(pluginsModule(config, root)).toBeUndefined()
+    expect(readPlugins(config, root)).toBeUndefined()
     rmSync(root, { recursive: true, force: true })
   })
 })
@@ -139,8 +140,29 @@ describe('plugins.d.ts', () => {
   }, 120_000)
 })
 
+test("a plugin's own key in the config's rules; one no listed plugin has is refused with the keys there are", async () => {
+  const root = tmp()
+  const config = (rules: string) =>
+    writeFileSync(
+      join(root, 'fyrqo.config.ts'),
+      `export default { plugins: [{ name: 'tenant' }], rules: { '/api/*': ${rules} } }`,
+    )
+  config('{ tenant: { required: true }, bodyLimit: 10 }')
+  expect((await loadConfig(root)).app.rules).toEqual([
+    {
+      path: '/api/*',
+      rules: expect.objectContaining({ bodyLimit: 10, plugins: { tenant: { required: true } } }),
+    },
+  ])
+  config('{ tenat: { required: true } }')
+  await expect(loadConfig(root, 'production')).rejects.toThrow(
+    /`rules\.tenat` is not a rule \(cache, .*, tenant\)/,
+  )
+  rmSync(root, { recursive: true, force: true })
+})
+
 describe('Rust halves', () => {
-  const crates = [{ plugins: ['my_crate::__fyrqo_export_tenant'] }]
+  const crates = [{ plugins: [{ maker: 'my_crate::__fyrqo_export_tenant', methods: ['name'] }] }]
   test('the maker and options of each; a plugin without one is a warning naming it', () => {
     const warned: string[] = []
     const withRust = definePlugin({
@@ -148,11 +170,13 @@ describe('Rust halves', () => {
       rust: { plugin: 'my_crate::tenant', options: { header: 'x' } },
     })
     const tsOnly = definePlugin({ name: 'ts_only' })
-    expect(rustPlugins([withRust, tsOnly], crates, (m) => warned.push(m))).toEqual([
+    const gate = definePlugin({ name: 'gate', before: () => new Response('', { status: 403 }) })
+    expect(rustPlugins([withRust, tsOnly, gate], crates, (m) => warned.push(m))).toEqual([
       { name: 'tenant', maker: 'my_crate::__fyrqo_export_tenant', options: '{"header":"x"}' },
     ])
     expect(warned).toEqual([
       'plugin ts_only has no Rust half (`rust` in definePlugin): the Rust server runs without it',
+      'plugin gate has no Rust half (`rust` in definePlugin): the Rust server runs without it, and lets through what its `before` refuses',
     ])
   })
 

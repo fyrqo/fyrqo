@@ -12,10 +12,12 @@ An app is one service by default. Use `services` to define several named apps. E
 ## Named apps in one config
 
 Set common options once. Select routes and override the options that differ inside each app.
-This example shares `src/routes` and builds three independent deployments.
+This example shares `src/routes` and builds three independent deployments. Started together, they listen
+on ports 3000, 3001 and 3002: see [the start](#fyrqo-build-and-fyrqo-start).
 
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'
+import { cors } from 'fyrqo/plugins'
 
 export default defineConfig({
   defaultService: 'web',
@@ -28,7 +30,7 @@ export default defineConfig({
     },
     api: {
       routes: { include: ['/api'] },
-      backend: { cors: { origins: ['https://app.example.com'] } },
+      plugins: [cors({ origins: ['https://app.example.com'] })],
       i18n: false,
     },
   },
@@ -114,14 +116,13 @@ export default defineConfig({
 ```
 
 ```ts title="services/billing/server.ts"
+import { apiDocs, logs, openapi } from 'fyrqo/plugins'
 import { defineService } from 'fyrqo/server'
-import { audit } from '../../src/lib/audit.ts'
 
 export default defineService({
   routes: './routes', // the default
   hooks: './hooks.ts', // the default
-  plugins: [audit()],
-  api: { openapi: { enabled: true }, docs: { enabled: true } },
+  plugins: [logs(), openapi(), apiDocs()],
 })
 ```
 
@@ -177,9 +178,12 @@ to discard the whole root server group before applying local values.
 
 Plugins normally run in project, start-file and named order. A later plugin with the same name
 replaces the earlier instance and runs in the later layer. Duplicates within a layer fail.
-Use `excludePlugins` to remove individual inherited plugins. Write a literal array for partial
-replacement so the compiler can omit unused imports. Use `inherit: { plugins: false }` to skip
-the entire project list. A local empty plugin list adds nothing.
+Use `excludePlugins` to remove individual inherited plugins. The `rules` the app inherits go without the
+keys of plugins it leaves out. When an app replaces or excludes some
+plugins of a list, write each plugin of that list as an element of its own, in the config or in a
+constant. The build leaves the others out of the app's server, and stops at a list it can't split
+(see [The list on the server](/docs/plugins#the-list-on-the-server)). Use `inherit: { plugins: false }`
+to skip the entire project list. A local empty plugin list adds nothing.
 `inherit: false` keeps workspace paths, registry, source isolation and selection. It removes all
 inherited application settings, including application security plugins. Review the result before deploying.
 
@@ -209,7 +213,7 @@ a route. The service's route lists still decide whether the build serves it.
 
 By default they share the dev port, one prefix each:
 
-```bash
+```text
   fyrqo dev: 3 services
 
     web at http://localhost:3977/web (and /)
@@ -227,7 +231,26 @@ By default they share the dev port, one prefix each:
 
 `fyrqo build --all` writes each service into `dist/<name>/`, a build of its own: its server, client files, its adapter's output and a `service.json` naming its runtime. `fyrqo build billing search` builds those. A build is the one-app build: budgets, checks, the Rust compile with `runtime: 'rust'`, the adapter.
 
-`fyrqo start billing` runs a built service, on the TypeScript server or its Rust binary, with the port, host and TLS of its config entry. `fyrqo start` runs every built service, a process each, so one that stops leaves the others running (`--port` is left out there: each keeps its own). `fyrqo routes billing` lists one service's routes.
+`fyrqo start billing` runs a built service, on the TypeScript server or its Rust binary, with the port, host and TLS of its config entry. `fyrqo start` runs every built service, a process each, so one that stops leaves the others running. `fyrqo routes billing` lists one service's routes.
+
+Services started together never share an address:
+
+- A service with a `port` (or `server.listen`) keeps it, also when `PORT` is set.
+- The others get ports in a row, in the order of `services`: 3000, 3001, 3002 and so on. `--port`, `PORT` or
+  `server.port` at the top of the config sets the first one. A port that another service has is left out.
+- Two services with the same address stop the start, with both names. `fyrqo build` and `fyrqo doctor` warn about
+  them before. A `server.admin` at the top of the config is the same address for all of them: give each service its
+  own `server.admin.port`.
+
+The start prints where each one listens:
+
+```text
+fyrqo start web at http://localhost:3000/
+fyrqo start admin at http://localhost:3001/
+```
+
+Alone, a service without a `port` listens on `PORT`, or 3000. So services that each have a container or a machine
+of their own need no ports in the config.
 
 `fyrqo preview --all` serves all builds locally, including static ones. `fyrqo preview billing` runs just that service.
 A service starts at its configured port, or at the preview port plus its position in the list.
@@ -244,7 +267,28 @@ console.log(billing.url)
 await billing.stop()
 ```
 
-A deployment takes `dist/billing/` alone: `bun dist/billing/index.js`, `dist/billing/server/app` for Rust (with `FYRQO_DIST` set to the folder), or the platform's output its adapter wrote. Two services behind one address are routed by your load balancer, by host or path.
+A second service in the same process needs an address of its own too: `start()` refuses one that is in use.
+
+## Deploying
+
+A deployment takes `dist/billing/` alone: `NODE_ENV=production bun dist/billing/index.js`, `dist/billing/server/app` for Rust (with `FYRQO_DIST` set to the folder), or the platform's output its adapter wrote. Two services behind one address are routed by your load balancer, by host or path.
+
+On a hosting platform every service is a deployment of its own, with its own output folder and a name that starts with the app's: `<app>-<service>`. The build prints the command for each one. For the service `web` of an app named `shop`, from the project's root:
+
+| Host | It is | Output in `dist/web/` | Command |
+| --- | --- | --- | --- |
+| Cloudflare | the Worker `shop-web` | `cloudflare/` | `wrangler deploy -c dist/web/cloudflare/wrangler.json` |
+| Vercel | the project `shop-web` | `.vercel/output/` | `vercel deploy --prebuilt --cwd dist/web --project shop-web` |
+| Netlify | the site `shop-web` | `client/`, `netlify/functions/` | `netlify deploy --no-build --dir dist/web/client --functions dist/web/netlify/functions --site shop-web` |
+| AWS Lambda | a function you name | `lambda/` | zip the folder |
+
+Vercel and Netlify want the project or site to exist: create it once. If yours has another name, put that name in the command. More on Workers, and how a service gets its own name and domain there, is on [Cloudflare](/docs/cloudflare#several-services).
+
+When two services would still take the same name, domain, queue or folder of a host, the build stops and names both.
+
+**Builds on the host's machines** (a Git repository connected to Vercel, Netlify or Cloudflare): one project there is for one service. Set its build command to `fyrqo build web`. The output then goes where the host looks for it, so its own deploy step needs no options.
+
+Services that share a source folder share its `src/jobs` too, and each deployment runs the schedules in it. To run them once, move the jobs to the folder of one service, or point the others at a folder of their own with [`jobs.dir`](#a-services-options).
 
 ## Calls between services
 
@@ -268,9 +312,12 @@ A full `fyrqo sync`, `fyrqo dev` or `fyrqo build` writes `.fyrqo/types/services.
 
 ```ts title="src/routes/api/invoice/[id]/+server.ts"
 import { createClient, type Services } from 'fyrqo/client'
+import { json, type RequestContext } from 'fyrqo/server'
 import type { Invoice } from '../../../../../services/billing/invoice.ts'
 
-const billing = createClient<Services['billing']>({ baseUrl: process.env.BILLING_URL })
+const billing = createClient<Services['billing']>({
+  baseUrl: process.env.BILLING_URL ?? 'http://localhost:3101',
+})
 
 export async function GET(ctx: RequestContext<'/api/invoice/[id]'>) {
   const invoice: Invoice = await billing.get('/invoices/[id]', { params: { id: ctx.params.id } })
@@ -346,7 +393,7 @@ A named app. Inherits the root options and can run directly from the shared sour
 | `excludePlugins?` | `readonly string[]` | Omit inherited plugins by name, before writing generated types and bundles. |
 | `entry?` | `string` | Optional start file, from the root. Its folder becomes the source directory. |
 | `i18n?` | `Partial<I18nConfig> \| false` | Override inherited localization settings or disable localization for this target. |
-| `port?` | `number` | The production server's port. `--port` and `PORT` win at deploy time. |
+| `port?` | `number` | The production server's port. Started alone, `--port` and `PORT` win. Without it: `server.port`, or 3000, and for apps started together the next free one from there. |
 | `host?` | `string` | The production server's interface. `--host` and `HOST` win at deploy time. |
 | `tls?` | `ServerOptions['tls']` | HTTPS, as `server.tls` takes it. |
 | `runtime?` | `Runtime` | `ts` or `rust`. `--runtime` and `FYRQO_RUNTIME` win. |
@@ -402,6 +449,7 @@ type ServiceApi<T> = {
 
 Launches the built service `name` (`dist/<name>/`, from `fyrqo build`) in this process: the TypeScript server with
 its `serveOptions`, or its Rust binary. Its port, host and TLS are the config's; `argv` and `PORT` / `HOST` win.
+A second service needs an address of its own: `argv: ['--port', '4000']`, or a `port` in the config.
 
 ```ts
 function start(name: string, options?: StartOptions): Promise<Running>

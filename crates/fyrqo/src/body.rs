@@ -2,7 +2,7 @@
 
 use crate::MaybeSend;
 use bytes::Bytes;
-use futures_util::{Stream, StreamExt};
+use futures_util::{FutureExt, Stream, StreamExt};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -37,6 +37,22 @@ impl std::fmt::Debug for Body {
 
 /// What [`Body::bytes`] fails with past its limit.
 pub const TOO_LARGE: &str = "body too large";
+/// What a host's body fails with when it has not arrived within `server.limits.requestTimeout`.
+pub const TOO_SLOW: &str = "request timeout";
+
+/// Why the body of a request could not be read, as the error of that request: a 413 past its limit, a 408 when it was
+/// too slow, and the `AbortError` of a visitor who left while sending it.
+pub(crate) fn unread(error: &BoxError, limited: bool, platform: &dyn crate::Platform) -> crate::Error {
+    let reason = error.to_string();
+    match reason.as_str() {
+        TOO_LARGE if limited => crate::error(413, "Payload Too Large"),
+        TOO_SLOW => crate::error(408, "Request Timeout"),
+        _ if platform.gone().now_or_never().is_some() => {
+            crate::Error::Thrown { name: "AbortError", message: "The connection was closed.".into(), cause: None }
+        }
+        _ => crate::Error::Other(reason),
+    }
+}
 
 impl Body {
     pub fn stream<S>(s: S) -> Body

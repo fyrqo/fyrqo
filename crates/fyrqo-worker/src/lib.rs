@@ -13,7 +13,7 @@
 //! };
 //!
 //! #[worker::event(fetch)]
-//! async fn fetch(req: worker::HttpRequest, env: worker::Env, ctx: worker::Context) -> worker::Result<fyrqo::Response> {
+//! async fn fetch(req: fyrqo_worker::Incoming, env: worker::Env, ctx: worker::Context) -> worker::Result<fyrqo::Response> {
 //!     Ok(fyrqo_worker::fetch(app::app, &BUILD, req, env, ctx).await)
 //! }
 //! ```
@@ -45,11 +45,13 @@ mod channels;
 mod events;
 mod outbound;
 pub use channels::{ChannelsObject, room_object_name};
-pub use events::own_handler;
+pub use events::{begin, own_handler};
 mod jobs;
+mod wire;
 /// Includes `.fyrqo/rust/bindings.rs`, the typed bindings `fyrqo sync` writes from `wrangler.jsonc`.
 pub use fyrqo::__bindings as bindings;
 pub use jobs::{CloudflareQueue, queue as jobs_queue, scheduled};
+pub use wire::Incoming;
 
 /// The build's JSON files, embedded with `include_str!` (Workers have no file system).
 pub struct Build {
@@ -229,9 +231,15 @@ fn web_crypto_fill(buf: &mut [u8]) -> bool {
     true
 }
 
+/// A line of Fyrqo's own in the Workers log.
+fn write_line(line: &str, error: bool) {
+    if error { worker::console_error!("{line}") } else { worker::console_log!("{line}") }
+}
+
 /// Builds the app from the generated routes and the embedded build data.
 pub fn build(builder: AppBuilder, build: &Build, env: &worker::Env) -> Result<App, String> {
     fyrqo::random::set_source(web_crypto_fill);
+    fyrqo::log::wasm::set_writer(write_line);
     let manifest = fyrqo::ClientManifest::from_json(build.manifest).map_err(|e| format!("manifest.json: {e}"))?;
     let options = fyrqo::AppOptions::from_json(build.options).map_err(|e| format!("options.json: {e}"))?;
     let mut builder = with_data(builder, options.data.clone().unwrap_or_default(), env)?;
@@ -347,10 +355,11 @@ pub(crate) fn app_for(app: fn() -> AppBuilder, build_data: &Build, env: &worker:
 pub async fn fetch(
     app: fn() -> AppBuilder,
     build_data: &Build,
-    request: worker::HttpRequest,
+    request: impl Into<Incoming>,
     env: worker::Env,
     ctx: worker::Context,
 ) -> fyrqo::Response {
+    let Incoming(request) = request.into();
     let app = match app_for(app, build_data, &env) {
         Ok(a) => a,
         Err(e) => {
@@ -363,12 +372,7 @@ pub async fn fetch(
     let (parts, body) = request.into_parts();
     let body = fyrqo::Body::stream(body.map(|r| r.map_err(|e| -> fyrqo::body::BoxError { e.to_string().into() })));
     let platform = Arc::new(WorkerPlatform { env, waiter: Waiter::Request(Rc::new(ctx)), cf, client });
-    let mut response = app.fetch(http::Request::from_parts(parts, body), platform).await;
-    // Workers throw converting a 101, 204, 205 or 304 with a body (a stream counts, even empty).
-    if fyrqo::response::null_body_status(response.status()) {
-        *response.body_mut() = fyrqo::Body::Empty;
-    }
-    response
+    wire::outgoing(app.fetch(http::Request::from_parts(parts, body), platform).await)
 }
 
 /// Workers KV for `ctx.kv`: JSON values; `ttl` in seconds (KV's minimum is 60).
@@ -385,6 +389,10 @@ fn kv_ttl(seconds: f64) -> u64 {
 }
 
 impl KvStore for WorkersKv {
+    /// One write per second to a key, and no count.
+    fn counts(&self) -> bool {
+        false
+    }
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Value>> {
         Box::pin(async move {
             match self.0.get(key).text().await.map_err(other)? {
@@ -599,11 +607,11 @@ pub struct Queue(pub worker::Queue);
 
 impl RawQueue for Queue {
     fn send<'a>(&'a self, body: &'a Value) -> BoxFuture<'a, fyrqo::Result<()>> {
-        Box::pin(async move { self.0.send(body.to_json_value()).await.map_err(other) })
+        Box::pin(async move { self.0.send(body.json_tree()?).await.map_err(other) })
     }
     fn send_batch<'a>(&'a self, bodies: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<()>> {
         Box::pin(async move {
-            let messages: Vec<serde_json::Value> = bodies.iter().map(Value::to_json_value).collect();
+            let messages = bodies.iter().map(Value::json_tree).collect::<fyrqo::Result<Vec<_>>>()?;
             self.0.send_batch(messages).await.map(|_| ()).map_err(other)
         })
     }

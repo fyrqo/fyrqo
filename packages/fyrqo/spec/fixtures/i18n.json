@@ -3524,6 +3524,64 @@
   ],
   "static": [
     {
+      "name": "File names are the decoded address, but for what a file name cannot hold",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "ar" }],
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "domains": {},
+        "routing": "prefix-except-source",
+        "pathTranslations": {
+          "ar": { "/items/[name]": "/%D8%B9%D9%86%D8%A7%D8%B5%D8%B1/[name]" }
+        }
+      },
+      "path": "/items/a%20b%3Ac",
+      "expect": [
+        { "url": "/items/a%20b%3Ac", "file": "items/a b%3Ac.html" },
+        {
+          "url": "/ar/%D8%B9%D9%86%D8%A7%D8%B5%D8%B1/a%20b%3Ac",
+          "file": "ar/عناصر/a b%3Ac.html"
+        }
+      ]
+    },
+    {
+      "name": "File names beside the source are decoded too",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "domains": {},
+        "routing": "query"
+      },
+      "path": "/%C3%BCber-uns",
+      "expect": [
+        { "url": "/%C3%BCber-uns", "file": "über-uns.html" },
+        { "url": "/%C3%BCber-uns?lang=es", "file": "über-uns.es.html" }
+      ]
+    },
+    {
+      "name": "File names under a domain are decoded too",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }],
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "domains": { "acme.dev": "en", "acme.es": "es" },
+        "routing": "domain",
+        "pathTranslations": { "es": { "/years": "/a%C3%B1os" } }
+      },
+      "path": "/years",
+      "expect": [
+        { "url": "http://acme.dev/years", "file": "acme.dev/years.html" },
+        { "url": "http://acme.es/a%C3%B1os", "file": "acme.es/años.html" }
+      ]
+    },
+    {
       "name": "Static filenames use the public slug",
       "options": {
         "source": "en",
@@ -3826,6 +3884,181 @@
           "file": "fil/limited.html"
         }
       ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "the source's page",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "pathTranslations": { "es": { "/pricing/[id]": "/precios/[id]", "/years": "/a%C3%B1os" } }
+      },
+      "address": "/pricing/41",
+      "expect": { "path": "/pricing/41" }
+    },
+    {
+      "name": "the locale and the translated segments come off",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source",
+        "pathTranslations": { "es": { "/pricing/[id]": "/precios/[id]", "/years": "/a%C3%B1os" } }
+      },
+      "address": "/es/precios/41",
+      "expect": { "path": "/pricing/41", "locale": "es" }
+    },
+    {
+      "name": "escaped segments are compared as they are written",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix",
+        "pathTranslations": { "es": { "/pricing/[id]": "/precios/[id]", "/years": "/a%C3%B1os" } }
+      },
+      "address": "/es/a%C3%B1os",
+      "expect": { "path": "/years", "locale": "es" }
+    },
+    {
+      "name": "the locale alone is the home page",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix"
+      },
+      "address": "/pt-BR",
+      "expect": { "path": "/", "locale": "pt-BR" }
+    },
+    {
+      "name": "a first segment that is no locale is a path",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "prefix-except-source"
+      },
+      "address": "/fr/pricing",
+      "expect": { "path": "/fr/pricing" }
+    },
+    {
+      "name": "the folder of a host",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": { "acme.dev": "en", "acme.es": "es" },
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "domain",
+        "pathTranslations": { "es": { "/pricing/[id]": "/precios/[id]", "/years": "/a%C3%B1os" } }
+      },
+      "address": "/acme.es/precios/41",
+      "expect": { "path": "/pricing/41", "locale": "es" }
+    },
+    {
+      "name": "the folder of a host, its home page",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": { "acme.dev": "en", "acme.es": "es" },
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "domain"
+      },
+      "address": "/acme.dev",
+      "expect": { "path": "/", "locale": "en" }
+    },
+    {
+      "name": "no host's folder",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": { "acme.dev": "en", "acme.es": "es" },
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "domain",
+        "pathTranslations": { "es": { "/pricing/[id]": "/precios/[id]", "/years": "/a%C3%B1os" } }
+      },
+      "address": "/es/precios/41",
+      "expect": { "path": "/es/precios/41" }
+    },
+    {
+      "name": "a file beside the source",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "query"
+      },
+      "address": "/docs/intro.pt-BR",
+      "expect": { "path": "/docs/intro", "locale": "pt-BR" }
+    },
+    {
+      "name": "a file beside the home page",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "none"
+      },
+      "address": "/index.es",
+      "expect": { "path": "/", "locale": "es" }
+    },
+    {
+      "name": "the source has no file beside its own",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "none"
+      },
+      "address": "/pricing.en",
+      "expect": { "path": "/pricing.en" }
+    },
+    {
+      "name": "another ending is part of the path",
+      "options": {
+        "source": "en",
+        "locales": [{ "code": "en" }, { "code": "es" }, { "code": "pt-BR" }],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": { "name": "fyrqo-locale", "maxAge": 31536000 },
+        "routing": "query"
+      },
+      "address": "/tips/node.js",
+      "expect": { "path": "/tips/node.js" }
     }
   ],
   "plural": [

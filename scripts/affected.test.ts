@@ -7,6 +7,7 @@ import { affected } from './affected.ts'
 test('each change runs the checks for what it touches', () => {
   expect(affected(['recipes/bun.lock'])).toEqual({ ts: true, rust: false, docs: false })
   expect(affected(['docs/guide/routing.md'])).toEqual({ ts: false, rust: false, docs: true })
+  expect(affected(['docs/guide/deployment.md'])).toEqual({ ts: true, rust: false, docs: true })
   expect(affected(['README.md', 'docs/rfcs/0013-dependencies.md'])).toEqual({
     ts: false,
     rust: false,

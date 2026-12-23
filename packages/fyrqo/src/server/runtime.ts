@@ -16,8 +16,11 @@ import {
   settled,
   untrack,
 } from '#core'
+import { setScopeCarrier } from '#core/reactive'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
+import { childrenTag } from './children-tag.ts'
+import { promisesOf } from './promises.ts'
 
 export { mergeProps } from '#core'
 
@@ -48,21 +51,34 @@ export function ssr(strings: readonly string[], ...values: string[]): SSRNode {
   return new SSRNode(out)
 }
 
-/** Renders any child value to escaped HTML. */
-export function esc(value: unknown): string {
+/**
+ * The children of an island, as its code gets them, each with what goes around it: `<!--{-->` before the first and
+ * `<!--}-->` after the last. The browser has no copy of them and finds them by these marks.
+ */
+const around = new WeakMap<object, readonly [string, string]>()
+
+/**
+ * Renders any child value to escaped HTML. Without `marks` in an element that holds only text (`textarea`, `title`),
+ * where the marks around an island's children would show.
+ */
+export function esc(value: unknown, marks = true): string {
   const v = read(value)
   if (v == null || typeof v === 'boolean') return ''
+  if (marks && islandDepth > 0 && typeof v === 'object') {
+    const mark = around.get(v)
+    if (mark) return mark[0] + esc(v, false) + mark[1]
+  }
   if (isThenable(v)) {
     // An async component's result, or a promise placed in JSX: like <Await> without a fallback.
     const s = settled(suspend(v))
-    if (s.status === 'fulfilled') return esc(s.value)
+    if (s.status === 'fulfilled') return esc(s.value, marks)
     if (s.status === 'rejected') throw s.error
     return ''
   }
   if (v instanceof SSRNode) return v.t
   if (Array.isArray(v)) {
     let out = ''
-    for (const item of v) out += esc(item)
+    for (const item of v) out += esc(item, marks)
     return out
   }
   return escapeHtml(String(v))
@@ -86,6 +102,7 @@ export function raw(value: unknown): string {
 /** Renders one attribute, including its leading space, or nothing. */
 export function ssrAttr(name: string, value: unknown): string {
   let v = read(value)
+  if (v && typeof v === 'object' && around.has(v)) v = v.valueOf()
   if (name === 'className') name = 'class'
   if (name === 'class' && v && typeof v === 'object') {
     v = Array.isArray(v)
@@ -156,10 +173,11 @@ export function ssrTag(
     if (tag === 'textarea' && value != null) text = escapeHtml(String(value))
     else if (children) text = children()
     else if (Object.hasOwn(attrs, 'innerHTML')) text = raw(attrs.innerHTML)
-    else if (Object.hasOwn(attrs, 'textContent')) text = esc(attrs.textContent)
-    else if (Object.hasOwn(attrs, 'innerText')) text = esc(Reflect.get(attrs, 'innerText'))
+    else if (Object.hasOwn(attrs, 'textContent')) text = esc(attrs.textContent, false)
+    else if (Object.hasOwn(attrs, 'innerText')) text = esc(Reflect.get(attrs, 'innerText'), false)
     else if (Object.hasOwn(attrs, 'children'))
-      text = tag === 'textarea' || tag === 'title' ? esc(attrs.children) : hole(attrs.children)
+      text =
+        tag === 'textarea' || tag === 'title' ? esc(attrs.children, false) : hole(attrs.children)
     // Compare option labels without hydration markers. Preserve the original HTML for rendering.
     if (
       tag === 'option' &&
@@ -167,7 +185,7 @@ export function ssrTag(
         String(
           read(attrs.value) ??
             text
-              .split(/<!--[[\]]-->/)
+              .split(/<!--[[\]{}]-->/)
               .join('')
               .trim(),
         ),
@@ -198,7 +216,11 @@ export function c<P>(component: (props: P) => unknown, props: P): unknown {
     const cached = r.calls.get(key)
     if (cached) return cached
     const result = dataOf(untrack(() => component(props)))
-    if (isThenable(result)) r.calls.set(key, result)
+    if (isThenable(result)) {
+      r.calls.set(key, result)
+      // Listened to at once: a component beside it may throw before this one's place in the page is reached.
+      settled(result)
+    }
     return result
   } finally {
     ;[path, counter] = saved
@@ -220,6 +242,8 @@ export interface RenderContext {
   resolveIsland: (id: string) => string | undefined
   /** Islands rendered so far, in order. */
   islands: IslandUse[]
+  /** The browser hydrates all of it as one, as if it were the inside of an island (`fyrqo/vite`). */
+  root?: boolean
   dev: boolean
   /** Bytes of an island's props past which `dev` warns (`app.islands.propsWarn`). `0`: never. Default 16 384. */
   propsWarn?: number
@@ -243,15 +267,41 @@ export function collectState(scope: Scope): Record<string, unknown> | null {
 let context: RenderContext | null = null
 let islandDepth = 0
 
+/** Runs `fn` as if at island depth `depth`, where `image` hands out the automatic image priority. */
+function within<T>(depth: number, image: typeof SSR_HOOKS.image, fn: () => T): T {
+  const saved = [islandDepth, SSR_HOOKS.image] as const
+  islandDepth = depth
+  SSR_HOOKS.image = image
+  try {
+    return fn()
+  } finally {
+    ;[islandDepth, SSR_HOOKS.image] = saved
+  }
+}
+
 /**
  * Carries the render context across `await` inside async components, so islands they render
  * still become interactive. Without AsyncLocalStorage, islands after an `await` stay static HTML.
  */
-const storage = asyncContext<RenderContext>()
+const storage = asyncContext<RenderContext | undefined>()
 /** The request a call belongs to, across its `await`s: hooks, loaders, actions and endpoints share its stores. */
-const requests = asyncContext<Scope>()
-// After an `await`, a render's own scope first, then its request's.
-if (requests) setScopeLookup(() => storage?.getStore()?.scope ?? requests.getStore())
+const requests = asyncContext<Scope | undefined>()
+if (storage && requests) {
+  // After an `await`, a render's own scope first, then its request's.
+  setScopeLookup(() => storage.getStore()?.scope ?? requests.getStore())
+  setScopeCarrier((scope, fn) => {
+    // What runs for another request, or for none (an `app` store), is no part of the render that caused it.
+    const render = context
+    context = null
+    try {
+      return storage.run(undefined, () => requests.run(scope ?? undefined, fn))
+    } finally {
+      context = render
+    }
+  })
+}
+// Its request's hooks and loaders run outside the render, before and after it.
+SSR_HOOKS.rendering = () => context !== null || storage?.getStore() !== undefined
 
 /**
  * Runs a request's `fn` with `scope` as its scope, through every `await` where the runtime has AsyncLocalStorage;
@@ -308,8 +358,11 @@ function suspend<T>(value: T): T {
   if (state) {
     counter++
     const first = state.calls.get(key) as PromiseLike<unknown> | undefined
-    if (first) p = first
-    else state.calls.set(key, p)
+    if (first) {
+      // Made again by this pass and used by nobody: its failure is the first one's, and must not end the process.
+      if (first !== p && value instanceof Promise) settled(value)
+      p = first
+    } else state.calls.set(key, p)
   }
   let outcome = settled(p)
   // An answer in place of the value (`return error(404)`) fails it, as a thrown one does: from the next pass on.
@@ -319,6 +372,7 @@ function suspend<T>(value: T): T {
     outcome = settled(p)
   }
   if (outcome.status === 'pending') region?.pending.add(p)
+  else if (outcome.status === 'rejected') promisesOf(context?.scope)?.told(outcome.error)
   return p as T
 }
 
@@ -366,14 +420,14 @@ function pass(
   fn: () => unknown,
   at?: Position,
 ): { html: string; pending: Set<PromiseLike<unknown>> } {
-  const saved = { context, state, region, path, counter, hooks: { ...SSR_HOOKS } }
+  const saved = { context, state, region, path, counter, islandDepth, hooks: { ...SSR_HOOKS } }
   const own: Region = { pending: new Set() }
   context = ctx
   state = r
   region = own
   path = at?.path ?? ''
   counter = at?.counter ?? 0
-  islandDepth = at?.depth ?? 0
+  islandDepth = at?.depth ?? (ctx.root ? 1 : 0)
   SSR_HOOKS.suspend = suspend
   SSR_HOOKS.boundary = r ? boundary : undefined
   // Each pass of the document starts the automatic image priority afresh.
@@ -386,7 +440,7 @@ function pass(
     const html = storage ? storage.run(ctx, run) : run()
     return { html, pending: own.pending }
   } finally {
-    ;({ context, state, region, path, counter } = saved)
+    ;({ context, state, region, path, counter, islandDepth } = saved)
     SSR_HOOKS.suspend = saved.hooks.suspend
     SSR_HOOKS.boundary = saved.hooks.boundary
     SSR_HOOKS.image = saved.hooks.image
@@ -555,9 +609,46 @@ export function largeProps(
   return `[fyrqo] island <${name}>: its props are ${Math.round(bytes / 1024)} KB of JSON in the HTML of every page that renders it (the warning starts at ${Math.round(limit / 1024)} KB, \`app.islands.propsWarn\`). Pass the island only what it shows, or let it fetch the rest from an endpoint.`
 }
 
+/** Children that show nothing: an island gets them as they are, so it can ask whether it has any. */
+const nothing = (v: unknown): boolean =>
+  (!v && typeof v !== 'bigint') || v === true || (Array.isArray(v) && !v.length)
+
+/** A child of an island, rendered. A string or a number becomes an object that acts like it. */
+function mark(child: unknown, first = true, last = true): object {
+  const node: object = /^(?:string|number|bigint)$/.test(typeof child)
+    ? Object(child)
+    : new SSRNode(esc(child))
+  around.set(node, [first ? '<!--{-->' : '', last ? '<!--}-->' : ''])
+  return node
+}
+
+/** The children of an island for its code: several stay a list. */
+function markAll(v: unknown): unknown {
+  if (nothing(v)) return v
+  return Array.isArray(v) ? v.map((x, i) => mark(x, i === 0, i === v.length - 1)) : mark(v)
+}
+
+/**
+ * Reads the children of an island for its code. They render as outside of the island: one among them starts by itself.
+ * A function stays one that marks what each call returns.
+ */
+function readChildren(children: () => unknown, image: typeof SSR_HOOKS.image): unknown {
+  return within(0, image, () => {
+    const v = children()
+    if (typeof v !== 'function') return markAll(isSignal(v) ? v.value : v)
+    // `{expr}` compiles to a function without parameters: its value now answers whether there are children.
+    const known = v.length ? [] : [read(v)]
+    if (known.length && nothing(known[0])) return known[0]
+    return new Proxy(v, {
+      apply: (fn, self, args) =>
+        within(0, image, () => markAll(known.length ? known.pop() : Reflect.apply(fn, self, args))),
+    })
+  })
+}
+
 function serializeProps(
   props: Record<string, unknown>,
-  html: string,
+  children: unknown,
   dev: boolean,
   name: string,
   propsWarn?: number,
@@ -566,8 +657,7 @@ function serializeProps(
   for (const key of Object.keys(props)) {
     if (key.startsWith('client:') || (key === 'url' && props['client:only'])) continue
     if (key === 'children') {
-      // The slot is already HTML. A navigation can compare it without serializing or evaluating it twice.
-      if (!props['client:only']) out.children = etag(html)
+      if (!props['client:only']) out.children = children
       continue
     }
     let v = props[key]
@@ -635,25 +725,36 @@ export function island<P extends object>(
     const only = record['client:only']
     if (only) strategy = 'load'
     let html: string
+    let children: unknown
+    let tag: string | undefined
     // A client-only page's fallback is replaced, not hydrated: it renders as outside the island.
     if (only) html = typeof only === 'function' ? esc(only()) : ''
     else {
+      const { image } = SSR_HOOKS
+      let kids: unknown = 'not read'
+      const own = Object.hasOwn(props, 'children')
+        ? new Proxy(props, {
+            get(given, key) {
+              if (key !== 'children') return Reflect.get(given, key)
+              kids = readChildren(() => record.children, image)
+              return kids
+            },
+          })
+        : props
       // The browser renders the island again without the document's state: no automatic priority.
-      const image = SSR_HOOKS.image
-      SSR_HOOKS.image = undefined
-      islandDepth++
-      try {
-        html = esc(component(props))
-      } finally {
-        islandDepth--
-        SSR_HOOKS.image = image
+      html = within(1, undefined, () => esc(component(own)))
+      // The children are HTML already: the browser finds them by their marks (`staticSlot`). A list: do not expect any.
+      if (nothing(kids)) children = kids
+      else {
+        tag = childrenTag(html)
+        children = tag === undefined ? [etag(html)] : '{}'
       }
     }
     const catalog = ctx.resolveCatalog?.(id)
     ctx.islands.push(catalog ? { id, url, strategy, catalog } : { id, url, strategy })
-    const data = escapeHtml(serializeProps(record, html, ctx.dev, name, ctx.propsWarn))
+    const data = escapeHtml(serializeProps(record, children, ctx.dev, name, ctx.propsWarn))
     const l = catalog ? ` data-l="${escapeHtml(catalog)}"` : ''
-    const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${only ? ' data-u' : ''}`
+    const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${only ? ' data-u' : ''}${tag === undefined ? '' : ` data-k="${tag}"`}`
     return new SSRNode(
       `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="${data}"${l}${s}>${html}</fyrqo-island>`,
     )

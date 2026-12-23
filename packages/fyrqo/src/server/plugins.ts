@@ -28,6 +28,7 @@ import { BUILTIN_PLUGINS, isBuiltinName } from './builtins.ts'
 import { goneResponse } from './disconnect.ts'
 import type { App, Handler } from './handler.ts'
 import { envOf } from './request-context.ts'
+import { Starting } from './starting.ts'
 
 /** A Standard Schema (`s.object(…)`, Zod, Valibot…): the shape of a plugin's key in `rules`. */
 export type RuleSchema = StandardSchemaV1
@@ -83,7 +84,8 @@ export interface PluginBuild {
 
 /**
  * A plugin's Rust half, for the Rust runtime: a `#[fyrqo::plugin]` function by path (`'my_crate::tenant'`) in a crate
- * the build links, and the options it is made with (JSON).
+ * the build links, and the options it is made with (JSON). A Rust build stops when only the TypeScript half has a
+ * `before`.
  */
 export interface PluginRust {
   plugin: string
@@ -135,7 +137,7 @@ export interface PluginSpec<N extends string, D extends object, S> {
    * the build or the dev server with its message.
    */
   validate?: (config: Readonly<Record<string, unknown>>) => Findings
-  /** Its Rust half. Without one, a Rust build warns and runs without the plugin. */
+  /** Its Rust half, with the same hooks. Without one, a Rust build warns and the server runs without the plugin. */
   rust?: PluginRust
 }
 
@@ -253,9 +255,9 @@ export interface PluginHost {
   /** The plugins' routes, as routes of the app. */
   routes: RouteDef[]
   /**
-   * Runs each plugin's `derive` and `before` for a routed request, in order, just before its guards. `rules`: the
-   * request's route rules (the config's path rules, the layouts, the route, the method), whose plugin keys are the
-   * plugins' rules. The answer of a `before` that answered, else `undefined`.
+   * Runs each plugin's `derive` and `before` for a routed request, in order, just before the app's hooks and the
+   * guards. `rules`: the request's route rules (the config's path rules, the layouts, the route, the method), whose
+   * plugin keys are the plugins' rules. The answer of a `before` that answered, else `undefined`.
    */
   enter(ctx: HookRequestContext, rules: RouteRules): Promise<Response | undefined>
   /** Adds each plugin's `derive` values to a context its hooks don't run for: the render `revalidate` shares. */
@@ -273,15 +275,38 @@ export interface PluginHost {
   ): Promise<Response>
 }
 
-/** Runs the plugins of an app; `undefined` for none, so an app without plugins runs nothing of them. */
+/**
+ * The list is code, and the server runs it in its own environment (RFC 0031 §1): `built` are the plugins it gave in the
+ * build. With others the server would let through what the build's refuse, so it doesn't start.
+ */
+function assertBuilt(plugins: readonly Plugin[], built: readonly string[]): void {
+  const names = plugins.map((p) => p.name)
+  if (names.length === built.length && names.every((name, i) => name === built[i])) return
+  const missing = built.filter((name) => !names.includes(name))
+  const added = names.filter((name) => !built.includes(name))
+  const what = [
+    ...(missing.length > 0 ? [`without ${missing.join(', ')}`] : []),
+    ...(added.length > 0 ? [`with ${added.join(', ')}, which the build did not have`] : []),
+  ]
+  throw new Error(
+    `[fyrqo] \`plugins\` in fyrqo.config.ts gives another list here than in the build: ${what.join(' and ') || `in the order ${names.join(', ')}`}. The list runs again when the server starts. Set the environment variables it reads as they were for the build, or build again with these.`,
+  )
+}
+
+/**
+ * Runs the plugins of an app; `undefined` for none, so an app without plugins runs nothing of them. `built`: the names
+ * the build found in the list.
+ */
 export function pluginHost(
   listed: readonly Plugin[] | undefined,
   appRoutes: readonly RouteDef[],
+  built?: readonly string[],
 ): PluginHost | undefined {
   // The built-in plugins (`fyrqo/plugins`) run at their own places in the request, as the handler's code: a value
   // with a built-in's name never runs hooks here.
-  const plugins = listed?.filter((p) => !isBuiltinName(p.name))
-  if (!plugins?.length) return undefined
+  const plugins = listed?.filter((p) => !isBuiltinName(p.name)) ?? []
+  if (built) assertBuilt(plugins, built)
+  if (!plugins.length) return undefined
   const seen = new Set<string>()
   for (const p of plugins) {
     if (seen.has(p.name)) throw new Error(`plugin ${p.name} is listed twice in \`plugins\``)
@@ -423,8 +448,8 @@ export function lifecycle(
 
 /**
  * The app's `onStart` and `onStop` (RFC 0031 §5) around its handler: `start` and `stop` for the servers, and on hosts
- * that never call `start` (Workers, functions) the first request starts it. A start that failed keeps the instance
- * out of rotation (503), as on the Rust runtime.
+ * that never call `start` (Workers, functions) the first request starts it. A start that failed is a 503, as on the
+ * Rust runtime, and the next request tries again.
  */
 export function serverLifecycle(
   respond: Handler,
@@ -436,27 +461,18 @@ export function serverLifecycle(
   if (!life) return respond
   let env: Record<string, unknown> = {}
   const running = (): RunningApp => ({ env, ...stores(env) })
-  let started: Promise<void> | undefined
-  const start = (from?: Record<string, unknown>): Promise<void> => {
-    if (!started) {
-      env = from ?? {}
-      started = life.start(running())
-    }
-    return started
-  }
-  let told = false
-  /** A start that failed, said once. */
-  const failed = (e: unknown): false => {
-    if (!told) console.error(e instanceof Error ? e.message : e)
-    told = true
-    return false
-  }
+  const starting = new Starting(
+    (from) => {
+      env = from.env
+      return life.start(running())
+    },
+    (e, first) => {
+      if (first) console.error(e instanceof Error ? e.message : e)
+    },
+  )
   const wrapped: Handler = async (request, platform) => {
-    if (!(await start(envOf(platform)).then(() => true, failed)))
-      return Response.json(
-        { status: 503, message: 'Service Unavailable' },
-        { status: 503, headers: { 'retry-after': '5' } },
-      )
+    const refused = starting.done ? undefined : await starting.refusal(envOf(platform), platform)
+    if (refused) return refused
     // A client that left while the first request waited for `onStart`: nobody reads an answer, so the app runs
     // nothing for it (a 499, as for a disconnect mid-request, and not an error of the app's).
     if (request.signal.aborted) return goneResponse(request, app.options?.dev ?? false)
@@ -464,9 +480,10 @@ export function serverLifecycle(
   }
   // What the handler carries stays on it.
   wrapped.served = respond.served
+  wrapped.page = respond.page
   if (respond.init) wrapped.init = respond.init
   if (respond.jobs) wrapped.jobs = respond.jobs
-  wrapped.start = start
+  wrapped.start = (from) => starting.run(from)
   wrapped.stop = () => life.stop(running())
   return wrapped
 }

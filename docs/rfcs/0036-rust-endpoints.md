@@ -1,7 +1,7 @@
 # RFC 0036: Rust-first HTTP endpoints
 
 - Start date: 2026-12-22
-- Status: accepted by the maintainer on 2026-12-22
+- Status: implemented (2026-12-22; accepted by the maintainer on 2026-12-22)
 
 ## Summary
 

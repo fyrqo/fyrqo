@@ -17,5 +17,9 @@ export default defineConfig({
   // navigation ran an inline module once per text (RFC 0017, a leak of about 1 KB per navigation in Chromium): +56 B.
   // 8.6 KB until a custom element the router starts again keeps the boxes it sits in scrolled: +97 B, 8.63 KB.
   // Bounded client navigation and locale-aware loading placeholders, 9.16 KB with Brotli.
-  budgets: { clientJs: 9.2 },
+  // 9.2 KB until an island that starts kept what the server and the visitor put there: +0.38 KB, 9.54 KB.
+  // 9.6 KB until a page change kept what is the visitor's (an island whose children change, a custom element of a layout,
+  // a form that got no answer) and showed no page from before a change: +0.81 KB, 10.35 KB.
+  // 10.5 KB until that was right in more cases (what is open over the page, children in another order): 10.52 KB.
+  budgets: { clientJs: 10.6 },
 })

@@ -1,7 +1,11 @@
 /**
- * Defaults for static hosting, Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003) and Vercel. Imported directly
- * (`#config/defaults-<area>`), not re-exported.
+ * Defaults for the build of an app's crates, static hosting, Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003), AWS
+ * Lambda, Vercel and Tauri.
+ * Imported directly (`#config/defaults-<area>`), not re-exported.
  */
+
+/** The variable that tells Fyrqo's Rust macros where the build lists what it found in the app's crates. */
+export const ENV_RUST_FOUND = 'FYRQO_RUST_FOUND'
 
 /** Static adapter's publish folder under `outDir`, shared with local preview. */
 export const STATIC_DIR = 'static'
@@ -27,6 +31,10 @@ export const CLOUDFLARE_HTML_HANDLING = 'drop-trailing-slash'
 export const CLOUDFLARE_NOT_FOUND_HANDLING = 'none'
 /** Cloudflare's limit on `run_worker_first` patterns and `_routes.json` rules. */
 export const CLOUDFLARE_ROUTE_RULES_MAX = 100
+/** Cloudflare's limit on the characters of one such rule. */
+export const CLOUDFLARE_ROUTE_RULE_LENGTH = 100
+/** Cloudflare's limit on the rules of a `_headers` file: it skips the rest without a word. */
+export const CLOUDFLARE_HEADER_RULES_MAX = 100
 /**
  * Headers Vercel's CDN adds to a static file itself (not to a function's response). Its routes can set a header
  * and cannot take one away, so the `headers` config cannot remove these from static files.
@@ -50,5 +58,34 @@ export const CLOUDFLARE_DEV_PERSIST = true
 /** Cloudflare's Worker size limit on the free plan (gzip); the Rust Worker build warns past it. */
 export const CLOUDFLARE_WORKER_MAX_GZIP = 3 * 1024 * 1024
 
+/**
+ * AWS Lambda: ms before the function's timeout at which it stops waiting for the work after the answer (`ctx.defer`,
+ * jobs) and answers, so slow work never costs a visitor the answer.
+ */
+export const LAMBDA_ANSWER_MARGIN = 500
+
+/** Tauri on Android with the Rust runtime: the 501 of a request that sends data, and what a build for Android prints. */
+export const TAURI_ANDROID_BODY =
+  "Android's WebView does not pass on the body of a request, so forms, actions and API calls that send data do not work in the Android app."
+
 /** Vercel's Node launcher for opt-in prerender functions. */
 export const VERCEL_ISR_RUNTIME = 'nodejs22.x'
+
+/** Package `exports` conditions of Workers. `browser` and `default` come after them, as in Wrangler. */
+export const CLOUDFLARE_CONDITIONS = ['workerd', 'worker']
+/** The same for Vercel's Edge runtime. */
+export const VERCEL_EDGE_CONDITIONS = ['edge-light', 'worker']
+/** The Node modules Vercel's Edge runtime has. */
+export const VERCEL_EDGE_MODULES = ['assert', 'async_hooks', 'buffer', 'events', 'util']
+/** Node modules it does not have that Bun has as plain JavaScript: they are bundled into the function. */
+export const VERCEL_EDGE_BUNDLED = [
+  'constants',
+  'os',
+  'path',
+  'punycode',
+  'querystring',
+  'string_decoder',
+  'timers',
+  'tty',
+  'url',
+]

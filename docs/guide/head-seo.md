@@ -88,7 +88,7 @@ With the renderer installed, configure the card.
 ```ts
 // fyrqo.config.ts
 export default defineConfig({
-  og: { site: 'https://acme.dev', name: 'Acme', accent: '#ff7a1a', logo: 'static/logo.svg' },
+  og: { site: 'https://acme.dev', name: 'Acme', accent: '#ff7a1a', logo: 'public/favicon.svg' },
 })
 ```
 

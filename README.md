@@ -24,7 +24,7 @@
   <a href="https://www.fyrqo.com/llms.txt">llms.txt</a>
 </p>
 
-> **Status: beta.** Everything below is implemented and tested in real browsers. APIs may still change in minor versions before 1.0, always with a changeset and migration notes. See the [roadmap](https://www.fyrqo.com/docs/roadmap).
+> **Status: beta.** Everything below is implemented and tested in real browsers. APIs may still change in minor versions before 1.0, always with a changeset and migration notes. The Rust runtime and the Cloudflare, Vercel, Netlify and AWS Lambda adapters are [experimental](https://www.fyrqo.com/docs/support#hosts). See the [roadmap](https://www.fyrqo.com/docs/roadmap).
 
 ## Why Fyrqo
 
@@ -32,11 +32,11 @@
 | --- | --- |
 | **0 KB JS by default** | Pages render to HTML on the server. A page with no interactive components ships no JavaScript. |
 | **Islands, inferred** | Components that use `signal()` or event handlers are detected by the compiler and become islands automatically. No directives are needed. |
-| **Tiny when you do need JS** | The budget for the full signals and DOM runtime is **4.6 KB brotli**. The default island loader is under **1.03 KB** and is inlined only on pages that use it. |
-| **Global state, persisted** | `defineStore()` gives every island the same store: one instance per page in the browser and one per request on the server. Persistence is opt-in: choose the storage (local, session, IndexedDB, memory or your own), which fields, versioned migrations, cross-tab sync, and wait for cookie consent if you need to. About 5.6 KB. |
+| **Tiny when you do need JS** | The budget for the full signals and DOM runtime is **5.85 KB brotli**. The default island loader is under **1.46 KB** and is inlined only on pages that use it. |
+| **Global state, persisted** | `defineStore()` gives every island the same store: one instance per page in the browser and one per request on the server. Persistence is opt-in: choose the storage (local, session, IndexedDB, memory or your own), which fields, versioned migrations, cross-tab sync, and wait for cookie consent if you need to. About 5.7 KB. |
 | **No hydration tax** | Islands load when visible, when idle or on first interaction. Clicks made before an island is live are captured and replayed. |
 | **Compiled, fine-grained** | TSX compiles to template cloning plus direct signal→DOM bindings. There is no virtual DOM and no re-rendering of components. |
-| **Instant navigation, zero JS** | Speculation Rules prerender the next page on hover, and cross-document View Transitions animate it. Or opt into client navigation (7 KB): no reloads, `+loading` states, a navigation state for your own animations, enhanced forms and a native back button. |
+| **Instant navigation, zero JS** | Speculation Rules prerender the next page on hover, and cross-document View Transitions animate it. Or opt into client navigation (8 KB): no reloads, `+loading` states, a navigation state for your own animations, enhanced forms and a native back button. |
 | **Every rendering mode** | SSR, streaming (`<Suspense>`, `defer`, async components), prerender at build, ISR with `revalidatePath`, client-only pages and static sites, chosen per page. |
 | **Errors, contained** | Nested `+error` / `+404` pages render inside your layouts with the right status; `ErrorBoundary` for parts of a page; a dev error overlay. |
 | **Safe and correct HTTP** | Server code never reaches client bundles. Middleware in `src/hooks.ts`, ETag / 304, correct `HEAD`, security headers, same-origin form actions. |
@@ -141,7 +141,6 @@ export default defineConfig({
 | `fyrqo/adapters/netlify` | Functions v2 | Node 22, called as Netlify calls it |
 | `fyrqo/adapters/deno` | `Deno.serve` entry | Deno 2 |
 | `fyrqo/adapters/aws-lambda` | Function URL / HTTP API v2 handler | Node 22, with Lambda v2 events |
-
 | `fyrqo/adapters/rust` | one native binary + Dockerfile (Rust runtime) | the binary, natively |
 | `fyrqo/tauri` | desktop and mobile apps (Tauri 2) | unit tests; see below |
 
@@ -169,7 +168,7 @@ Also built in, on both runtimes: **OpenAPI 3.2** with request validation and RFC
 
 ## How it compares
 
-These are design differences, not benchmark claims. Reproducible benchmarks will live in [`benchmarks/`](benchmarks).
+These are design differences, not benchmark claims. Benchmarks you can run are in [`benchmarks/`](benchmarks).
 
 | | Fyrqo | Typical SPA meta-framework | Islands frameworks | Resumable frameworks |
 | --- | --- | --- | --- | --- |
@@ -177,7 +176,7 @@ These are design differences, not benchmark claims. Reproducible benchmarks will
 | Choosing what's interactive | inferred by the compiler | everything | manual directives | inferred |
 | Hydration | lazy, per island, replays early events | whole page | per island | none (resumes) |
 | Reactivity | compiled fine-grained signals | varies (often VDOM) | depends on UI lib | signals |
-| Navigation | MPA + Speculation Rules, or an opt-in 7 KB client router | client router | MPA | MPA/SPA |
+| Navigation | MPA + Speculation Rules, or an opt-in 8 KB client router | client router | MPA | MPA/SPA |
 | Server contract | Web `Request`/`Response` | varies | varies | varies |
 
 ## Repository

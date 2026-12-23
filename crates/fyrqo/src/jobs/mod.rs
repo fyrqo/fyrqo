@@ -335,7 +335,7 @@ impl Jobs {
             }
             None => payload.clone(),
         };
-        let json = if matches!(value, Value::Undefined) { None } else { Some(value.to_json_value()) };
+        let json = if matches!(value, Value::Undefined) { None } else { Some(value.json_tree()?) };
         let bytes = json.as_ref().map_or(0, |j| j.to_string().len());
         if bytes > self.max_payload {
             return Err(crate::other(format!(
@@ -535,18 +535,7 @@ impl Jobs {
             ("where", Value::str("job")),
             ("job", job),
         ]);
-        let Ok(task) = std::panic::catch_unwind(AssertUnwindSafe(|| hook(ctx.clone(), input))) else {
-            eprintln!("[fyrqo] handleError panicked");
-            return;
-        };
-        let task = Box::pin(async move {
-            match AssertUnwindSafe(task).catch_unwind().await {
-                Ok(Ok(_)) => {}
-                Ok(Err(e)) => eprintln!("[fyrqo] handleError failed: {e}"),
-                Err(_) => eprintln!("[fyrqo] handleError panicked"),
-            }
-        });
-        crate::platform::background(&ctx.platform, task);
+        crate::background::run(&ctx.platform, "handleError", || hook(ctx.clone(), input), || {});
     }
 
     /// One event of a job: a readable line in dev; one JSON line per finished run otherwise (queued is quiet).
@@ -610,14 +599,16 @@ impl Jobs {
         Ok(true)
     }
 
-    /// A host's cron fired at `time` (ms): recovers the latest due run within the bounded lookback. Returns how many it queued.
+    /// A host's cron fired at `time` (ms): queues the schedules that are due. Returns how many. Where all instances
+    /// share the queue's locks, this makes up the latest run missed in the last hour. Otherwise only the minute of the
+    /// call counts: nothing here can tell a missed run from one that another instance made.
     #[allow(clippy::cast_possible_truncation)]
     pub async fn tick(&self, time: f64) -> Result<usize> {
         let minute = (time as i64).div_euclid(60_000) * 60_000;
+        let lookback = if self.queue.is_shared() { i64::try_from(d::JOBS_CRON_CATCHUP).unwrap_or(1) } else { 1 };
         let mut queued = 0;
         for s in &self.schedules {
-            let lookback = i64::try_from(d::JOBS_CRON_CATCHUP).unwrap_or(1) * 60_000;
-            if let Some(due) = s.next(minute - lookback)
+            if let Some(due) = s.next(minute - lookback * 60_000)
                 && due <= minute
                 && self.enqueue_tick(&s.name, s.latest(due, minute), time).await?
             {

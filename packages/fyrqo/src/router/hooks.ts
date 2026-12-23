@@ -41,8 +41,8 @@ export function background<A extends unknown[]>(
 }
 
 /**
- * Combines `before` hooks into one, run in order; the first that answers ends it. The `locals` they return are
- * typed on the result as they are on each.
+ * Combines `before` hooks into one, run in order; the first that answers ends it. Each sees on `ctx.locals` what those
+ * before it returned, as in a list. The `locals` they return are typed on the result as they are on each.
  */
 export function sequence<H extends Before[]>(
   ...hooks: H
@@ -52,10 +52,15 @@ export function sequence(...hooks: Before[]): (ctx: HookRequestContext) => Promi
   return async (ctx) => {
     const added: Partial<Locals> = {}
     for (const hook of hooks) {
-      const answer = beforeAnswer(await hook(ctx), added)
+      const returned = await hook(ctx)
+      const answer = beforeAnswer(returned, ctx.locals)
       if (answer) return answer
+      beforeAnswer(returned, added)
     }
-    return { locals: added }
+    // Who runs this one adds them again, as the `locals` of one hook: as they are now, since a later hook may have
+    // changed one of them, or taken it away.
+    const now = Object.entries(ctx.locals).filter(([field]) => Object.hasOwn(added, field))
+    return { locals: Object.fromEntries(now) }
   }
 }
 

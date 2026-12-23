@@ -51,7 +51,7 @@ impl Message {
         if !issues.is_empty() {
             return Err(Invalid);
         }
-        Ok(value.to_json_value())
+        value.json_tree().map_err(|_| Invalid)
     }
     pub(super) fn decode(&self, bytes: &[u8], mut budget: usize) -> Result<Json, Fault> {
         decode(&self.fields, bytes, &mut budget, Map::new())

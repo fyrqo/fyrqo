@@ -1,5 +1,5 @@
 /** HTTP responses and header handling shared by endpoints, pages and error boundaries. */
-import { LANG, REDIRECT_STATUS, VIEWPORT } from '#config/defaults'
+import { CLEAR_PAGES_AHEAD, LANG, REDIRECT_STATUS, VIEWPORT } from '#config/defaults'
 import { NAV_HEADER } from '#config/defaults-navigation'
 import { applyHeaderRules } from '#config/headers'
 import { noneMatch, varyWith } from '#config/http'
@@ -7,6 +7,7 @@ import { HttpError } from '#router/answers'
 import { bodies, buffered } from '#router/codecs'
 import type * as Spec from '#spec'
 import { lifecycleOf, type Operation } from './contract.ts'
+import { listen } from './promises.ts'
 import { escapeHtml } from './runtime.ts'
 import { isUpgrade } from './upgrade.ts'
 
@@ -25,9 +26,12 @@ export function notFound(message = 'Not found'): HttpError {
 /**
  * Returns a loader value that streams: the page is sent without waiting for it, and
  * `<Await value={data.x}>` inside a `<Suspense>` (or with a fallback) renders it when it arrives.
+ * It may fail at any time: the page shows the error, or `handleError` hears it when the page does not.
  */
 export function defer<T>(promise: PromiseLike<T>): Promise<T> {
-  return Promise.resolve(promise)
+  const value = Promise.resolve(promise)
+  listen(value)
+  return value
 }
 
 /**
@@ -50,12 +54,16 @@ export function runtime<F extends (...args: never[]) => unknown>(impls: {
   return impls.ts
 }
 
-/** Creates a redirect `Response` to throw or return: from a loader, action, guard, hook or endpoint. */
+/**
+ * Creates a redirect `Response` to throw or return: from a loader, action, guard, hook or endpoint. Characters outside
+ * ASCII in `location` are escaped, as in every URL.
+ */
 export function redirect(
   location: string,
   status: 301 | 302 | 303 | 307 | 308 = REDIRECT_STATUS,
 ): Response {
-  return new Response(null, { status, headers: { location } })
+  const escaped = location.replace(/[\u0080-\u{10ffff}]/gu, encodeURIComponent)
+  return new Response(null, { status, headers: { location: escaped } })
 }
 
 /**
@@ -74,25 +82,45 @@ export function json<T>(data: T, init: ResponseInit = {}): TypedResponse<T> {
   return buffered(JSON.stringify(data), { ...init, headers })
 }
 
+/** `headers`: what the app set for this request. They stay as they are: another answer may take this one's place. */
 export function htmlResponse(html: string, status: number, headers: Headers): Response {
-  headers.set('content-type', 'text/html; charset=utf-8')
-  return buffered(html, { status, headers })
+  const response = buffered(html, { status, headers })
+  response.headers.set('content-type', 'text/html; charset=utf-8')
+  return response
 }
 
 /** Headers the framework set as defaults on a response, which `headers` rules may replace. */
 export const defaulted = new WeakMap<Response, Set<string>>()
 
-/** The config's `headers` and `security` rules (see @fyrqo/config/headers), on a response. */
+/** `to` in place of `from`: the headers that were defaults on `from` are on `to` too. */
+function sameDefaults(from: Response, to: Response): Response {
+  const own = defaulted.get(from)
+  if (own) defaulted.set(to, own)
+  return to
+}
+
+/** `to` in place of `from`, with the same body: its ETag and the header rules find what they would on `from`. */
+export function inPlaceOf(from: Response, to: Response): Response {
+  const body = bodies.get(from)
+  if (body !== undefined) bodies.set(to, body)
+  return sameDefaults(from, to)
+}
+
+/**
+ * The config's `headers` and `security` rules (see @fyrqo/config/headers), on a response: those for the request's path,
+ * and for the path of the version that answered it (`versioned`).
+ */
 export function withHeaderRules(
   request: Request,
   response: Response,
   rules: readonly Spec.HeaderRule[],
   nonce?: { value: string; apply: (headers: Headers, nonce: string) => void },
   path = new URL(request.url).pathname,
+  versioned?: string,
 ): Response {
   const own = defaulted.get(response)
   const apply = (headers: Headers): void => {
-    applyHeaderRules(headers, path, rules, own)
+    applyHeaderRules(headers, versioned === undefined ? path : [path, versioned], rules, own)
     if (nonce) nonce.apply(headers, nonce.value)
   }
   try {
@@ -128,16 +156,12 @@ export function finish(
     if (noneMatch(request.headers.get('if-none-match'), value)) {
       const headers = new Headers(response.headers)
       headers.delete('content-length')
-      return new Response(null, { status: 304, headers })
+      return sameDefaults(response, new Response(null, { status: 304, headers }))
     }
   }
   if (method === 'HEAD' && response.body) {
     void response.body.cancel().catch(() => {})
-    return new Response(null, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-    })
+    return sameDefaults(response, new Response(null, response))
   }
   return response
 }
@@ -178,10 +202,8 @@ function editHeaders(response: Response, edit: (headers: Headers) => void): Resp
     return response
   } catch {
     if (isUpgrade(response)) return response
-    const out = new Response(response.body, response)
+    const out = inPlaceOf(response, new Response(response.body, response))
     edit(out.headers)
-    const body = bodies.get(response)
-    if (body !== undefined) bodies.set(out, body)
     return out
   }
 }
@@ -220,11 +242,20 @@ export function withHeaders(response: Response, headers: Headers): Response {
   }
   const merged = new Headers(response.headers)
   for (const [k, v] of headers) if (!merged.has(k) || k === 'set-cookie') merged.append(k, v)
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: merged,
-  })
+  const { status, statusText } = response
+  return inPlaceOf(response, new Response(response.body, { status, statusText, headers: merged }))
+}
+
+/** The methods that may change something (all but the safe ones, RFC 9110 §9.2.1). */
+export const UNSAFE: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+/**
+ * The answer to a change lets go of the pages the browser made ahead: they show what was there before it. An app's own
+ * `Clear-Site-Data` stays.
+ */
+export function clearPagesAhead(request: Request, response: Response): Response {
+  if (!UNSAFE.has(request.method) || response.status >= 400) return response
+  return editHeaders(response, (h) => h.append('clear-site-data', CLEAR_PAGES_AHEAD))
 }
 
 /** A browser fetch cannot follow a cross-origin POST redirect without CORS. Let the document navigate instead. */

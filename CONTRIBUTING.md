@@ -6,7 +6,7 @@ Thanks for helping. Fyrqo's promise is **small, fast, correct**, and every chang
 
 ```sh
 git clone https://github.com/fyrqo/fyrqo && cd fyrqo
-bun install          # Bun ≥ 1.4
+bun install          # Bun ≥ 1.4.5
 bunx lefthook install
 bun run test         # unit tests
 bun run e2e          # browser + adapter tests (Chrome; set CHROME_PATH if needed)
@@ -46,24 +46,78 @@ Never edit these by hand; change the source and run `bun run gen` (CI runs `bun 
 - [ ] New behaviour has tests. Bug fixes include a test that failed before the fix
 - [ ] Public API changes have an accepted [RFC](docs/rfcs/README.md)
 - [ ] A changeset: `bun run changeset` (skip for docs, tests or internal refactors)
+- [ ] What people notice in their app when they update has a `Changes (<area>):` paragraph in its changeset (see below)
 - [ ] A feature (a minor or major changeset) changes `docs/guide` in the same PR. CI checks it (`scripts/feature-docs.ts`); when no docs change is needed, the changeset says why: `<!-- docs: none, <reason> -->`
 - [ ] No new runtime dependency in `core`, `dom` or `server`. Any dependency elsewhere is justified in the PR
+
+### Changes an app notices
+
+Whoever updates Fyrqo should find out what their app does differently afterwards. So a changeset tells each such change
+in a paragraph that starts with `Changes`, for the people whose apps change:
+
+```md
+Changes (Requests): a page with `revalidate` behind a guard is cached by your server alone. Its answers say
+`Cache-Control: private, no-cache`. Before, they let CDNs keep a copy too.
+
+**What to do:** purge the CDN in front of your app once, when you deploy this version.
+```
+
+The word in brackets is the part of an app it belongs to: `Pages`, `State`, `Requests`, `API`, `Data`, `Languages`,
+`Build`, `Servers`, `Hosts`, `Apps` or `Rust` (`AREAS` in `scripts/release-changes.ts`). At the release these paragraphs
+become the page [Upgrading](docs/guide/upgrading.md), by area, so each has to make sense without the rest of its changeset.
+
+`What to do` is for what an app has to do: in the same paragraph or in one of the next, with the list below it. Leave
+it out when there is nothing to do. A changeset can have several of these paragraphs.
+
+CI looks for changes that nobody told. `bun scripts/compare-release.ts` takes the examples and the starters of the
+last release and builds each of them twice, with `fyrqo` from npm and with your tree. It compares what `fyrqo sync`,
+`tsc`, the app's tests and `fyrqo build` say. Then it sends both servers the same requests, and compares the status,
+the headers and the HTML of every answer, and the files for browsers. A difference is no mistake by itself, but one
+that no changeset tells fails the check, which prints both sides:
+
+```
+✗ cache-control: examples/rust-app /api/lines (GET, GET with no Accept, GET of JSON and 9 more)
+  0.22.0     public, max-age=0, s-maxage=60, stale-while-revalidate=31536000
+  this tree  private, no-cache
+```
+
+The pieces of `code` in a paragraph say which differences it tells. Each of them has to be in the difference, as whole
+words: in the app, the address, the request or one of the two sides. `…` in one stands for anything on that line. And
+the paragraph calls what differs by its name:
+
+| What differs | The paragraph has |
+| --- | --- |
+| a header | its name, `Cache-Control: private…` |
+| a page or another answer | a text of either side. A single word such as `null` is in many answers, so it needs the address beside it. So does a whole page |
+| a script in a page | `<script…>` |
+| what browsers load | `client code`. `at most 0.2 KB more` tells of less, too |
+| a command that fails now | the command and a piece of its message: `fyrqo build` stops with `Expected a host` |
+| a server that does not start any more | the same, of `fyrqo preview` |
+
+The comparison sees only what the examples and the starters use, so write the paragraph for everything else too.
+
+| Command | Does |
+| --- | --- |
+| `bun scripts/compare-release.ts [app…]` | compares every app, or those you name (`examples/basic`), on Bun. `bun run preflight --e2e` runs it too |
+| `… --host rust` | the same on another host: `node`, `deno`, `rust` or `cloudflare`. CI does this before a release |
+| `… --upgrading` | prints what the page "Upgrading" will say of the next release |
 
 ## What the preflight runs again
 
 `bun run preflight` runs CI's checks as units: the unit tests one area of `fyrqo` (or one script's test) at a time and
 then the coverage check over all of their reports, fmt, clippy and the tests one crate at a time (`--rust`), the parity
-run one example at a time, the e2e tests one file at a time (`--e2e`). Each unit is hashed by the files it reaches in
-[scripts/registry.json](scripts/registry.json) (what it imports, the files and apps it reads and builds, what generated
-files are made from, the crates and what they depend on) and by what outside the repository can change its result
-(`bun.lock`, `Cargo.lock`, Bun, Node, the Rust toolchain and its targets, the OS, Chrome and the fonts for e2e, CodeQL
-and main's alerts, the base commit for the feature-docs check, the preflight's own scripts). A unit whose hash is that
-of a recorded pass prints `cached <unit> (passed <date>)`, and the last line counts both: `PREFLIGHT OK (3 run, 80
-cached)`. Each unit keeps its last eight passes, so reverting a change or going back to another branch is cached too.
-Only a whole pass is kept: a failure, a skipped test or a test file with `.only` runs again next time. A unit test's
-coverage report is kept with its pass and holds only while every file it covers is unchanged, so the coverage check
-never counts stale numbers; it runs over the merged reports, and the whole `bun run test:coverage` decides when they
-are within half a point of the bar. `e2e/package.test.ts` is never cached: it installs from npm without a lockfile.
+run one example at a time, the e2e tests one file at a time and the comparison with the last release (`--e2e`). Each
+unit is hashed by the files it reaches in [scripts/registry.json](scripts/registry.json) (what it imports, the files and
+apps it reads and builds, what generated files are made from, the crates and what they depend on) and by what outside
+the repository can change its result (`bun.lock`, `Cargo.lock`, Bun, Node, the Rust toolchain and its targets, the OS,
+Chrome and the fonts for e2e, the last release on npm for the comparison with it, CodeQL and main's alerts, the base
+commit for the feature-docs check, the preflight's own scripts). A unit whose hash is that of a recorded pass prints
+`cached <unit> (passed <date>)`, and the last line counts both: `PREFLIGHT OK (3 run, 80 cached)`. Each unit keeps its
+last eight passes, so reverting a change or going back to another branch is cached too. Only a whole pass is kept: a
+failure, a skipped test or a test file with `.only` runs again next time. A unit test's coverage report is kept with its
+pass and holds only while every file it covers is unchanged, so the coverage check never counts stale numbers; it runs
+over the merged reports, and the whole `bun run test:coverage` decides when they are within half a point of the bar.
+`e2e/package.test.ts` is never cached: it installs from npm without a lockfile.
 
 | Flag | Does |
 | --- | --- |
@@ -95,7 +149,8 @@ the exports none uses, and the Prismora elements and stylesheets they use.
 
 - **TypeScript strict**, plus `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. No `any`; use `unknown` and narrow.
 - **Named exports only** (except route modules and config files, where defaults are the convention).
-- **ESM only**, `"sideEffects": false`. Modules must be tree-shakeable.
+- **ESM only**, tree-shakeable. A module that does something when it is imported is in the list of `sideEffects` in
+  `packages/fyrqo/package.json`.
 - **Package boundaries** are documented in [ARCHITECTURE.md](docs/ARCHITECTURE.md). Server code must stay web-standard (no Node or Bun APIs).
 - **Size is a feature.** Client code changes must show `bun run size` before/after in the PR description.
 - **Speed and memory are too** ([RFC 0017](docs/rfcs/0017-performance-contract.md)). `bun run bench:compare` runs the reactivity benchmark (`benchmarks/reactivity.ts`) against `main`'s runtime and yours in turn, and fails a case more than 15% slower; `--suite server` does the same for examples/basic's TS and Rust servers (10% on throughput and peak memory). CI runs both on every PR against its base and puts the tables in the job summaries. A growing module-level collection needs an entry in `scripts/bounds.ts`, and a feature that makes and disposes things gets a leak test (`packages/fyrqo/test/*/leaks.test.ts`, at most 16 bytes kept per run).
@@ -118,6 +173,20 @@ Scopes are the areas of `packages/fyrqo/src` (`compiler`, `dom`, `cli`, `adapter
 | Request handling, SSR | `packages/fyrqo/test/server` |
 | Public types | `packages/fyrqo/test/types` (type-checked, never run) |
 | Real browser, adapters | `e2e/` |
+| What a sample of the guide decides | `packages/fyrqo/test/cli/guide-*.test.ts`, `e2e/guide-hosts.test.ts` (they read it from the page) |
+
+A test stays on this machine: `scripts/stay-local.ts` is loaded before every test (`bunfig.toml`) and fails one that
+connects to another host. Replace `fetch`, or start a server on `127.0.0.1`.
+
+### Samples of the guide
+
+Every sample of `docs/guide` is checked. `bun scripts/guide-samples.ts jobs` builds and type-checks those of one page in
+the app of its reader (`packages/fyrqo/test/cli/fixtures/guide-app`), and looks up the commands and flags it names. When
+the page promises both runtimes, its code also goes through the compiler to Rust, and `bun scripts/guide-rust.ts`
+(`--rust` in the preflight) compiles all of that with one `cargo check`. A sample with a path in its title is that file,
+whole. Another one is an excerpt: its names come from the page, from `fyrqo` or from that app. A sample that cannot hold
+yet says why in the line above it, `<!-- not checked: reason -->` or `<!-- TypeScript runtime only: reason -->`, and the
+number of those may only go down.
 
 ### Type tests
 
@@ -155,8 +224,9 @@ Two npm packages are published, `fyrqo` and `create-fyrqo`, each versioned on it
 
 ### A release
 
-1. The [Release workflow](.github/workflows/release.yml) keeps the pull request `chore: version packages` up to date while changesets wait on `main`. Its text says what each new version brings, and its CI starts by itself. The branch is made anew from `main` each time, so other changes belong in `main`, not on it.
-2. Merge it. There is no other step: once CI has passed on that commit, the workflow publishes the two packages to npm and the crates to crates.io, and makes the GitHub releases.
+1. The [Release workflow](.github/workflows/release.yml) keeps the pull request `chore: version packages` up to date while changesets wait on `main`. Its text says what each new version brings. The branch is made anew from `main` each time, so other changes belong in `main`, not on it.
+2. Press "Approve workflows to run" on it. GitHub holds back the checks of a pull request that a workflow has opened, and `main` takes it only with them. The Release workflow has started CI on the branch meanwhile, and the approved checks take over what it passed, so they need a few minutes. Look at that first run too: it alone compares the apps of the last release on Node, Deno, the Rust runtime and Cloudflare.
+3. Merge it. There is no other step: once CI has passed on that commit, the workflow publishes the two packages to npm and the crates to crates.io, and makes the GitHub releases.
 
 | Job | Does |
 | --- | --- |

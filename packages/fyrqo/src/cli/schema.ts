@@ -322,7 +322,7 @@ export const configSpec: Spec = {
         heartbeat: num('Milliseconds between SSE keep-alive comments.', d.REALTIME_HEARTBEAT),
         maxMessageBytes: num('Largest accepted message, in bytes.', d.REALTIME_MAX_MESSAGE_BYTES),
         maxQueuedBytes: num(
-          'Bytes of outgoing frames one connection may have waiting. A client further behind (a phone in a tunnel, a stalled tab) is disconnected and reconnects: it is not buffered without end.',
+          'Bytes one connection may have waiting, each way: frames its client has not read (a phone in a tunnel, a stalled tab), and messages a TypeScript handler has not got to. Above it the connection is closed and the client reconnects: nothing is buffered without end.',
           d.REALTIME_MAX_QUEUED_BYTES,
         ),
         transports: {
@@ -685,7 +685,9 @@ export const configSpec: Spec = {
           entry: str(
             "The start file, from the root (`services/billing/server.ts`). Its folder is the service's `srcDir`: its `routes`, `hooks.ts`, `channels` and `jobs` are found there.",
           ),
-          port: num("The production server's port. `--port` and `PORT` win at deploy time."),
+          port: num(
+            "The production server's port. Started alone, `--port` and `PORT` win. Without it: `server.port`, or 3000, and for apps started together the next free one from there.",
+          ),
           host: str("The production server's interface. `--host` and `HOST` win at deploy time."),
           tls: { ...tlsSpec, doc: 'HTTPS for this service, as `server.tls` takes it.' },
           runtime: {

@@ -22,7 +22,8 @@ import {
   NAV_STEP_TIMEOUT,
 } from '#config/defaults-navigation'
 import { STORES_KEY, SWAP_KEY } from '#config/keys'
-import { attr, mergeHead, morph, remember, served } from './morph.ts'
+import { leave } from './leave.ts'
+import { attr, mergeHead, morph, type Noted, ready, remember, scrolls, served } from './morph.ts'
 import {
   closeLayers,
   historyLayer,
@@ -30,7 +31,7 @@ import {
   type Navigation,
   shared,
 } from './navigation.ts'
-import { trustedHTML } from './trusted.ts'
+import { parsePage, trustedHTML } from './trusted.ts'
 
 interface Config {
   /** `hover` (default), `viewport` or `none`. */
@@ -64,11 +65,22 @@ interface Loaded {
 /** Set by `fyrqo/i18n`: the next page's catalogs load before the swap, the locale changes with it. */
 interface SwapHooks {
   path?: (pathname: string) => string
-  prepare: (next: Document) => Promise<unknown> | undefined
+  prepare: (next: Document, url: URL) => Promise<unknown> | undefined
   apply: (next: Document) => void
 }
 const swapHooks = (): SwapHooks | undefined =>
   (globalThis as Record<symbol, SwapHooks | undefined>)[SWAP_KEY]
+
+/** What a form sends. Sent again unchanged without an answer, it is the same request, with the same key. */
+interface Sent {
+  request: Request
+  /** Its fields and where it goes, until it is answered. */
+  fields: string
+  /** The fields as they are sent, unless there can be files among them (`multipart/form-data`). */
+  text: URLSearchParams | null
+  /** Whether it is on its way. */
+  busy?: boolean
+}
 
 interface HistoryState {
   fyrqo?: 1
@@ -83,6 +95,8 @@ const entry = (): HistoryState => history.state ?? {}
 
 const root = document.documentElement
 const PROGRESS = '--fyrqo-nav-progress'
+/** What tells the server that the router asks. */
+const HEADERS = { [NAV_HEADER]: '1', accept: 'text/html' }
 const meta = (doc: Document): Config => {
   try {
     return JSON.parse(doc.querySelector<HTMLMetaElement>('meta[name="fyrqo-nav"]')?.content ?? '{}')
@@ -90,7 +104,6 @@ const meta = (doc: Document): Config => {
     return {}
   }
 }
-const parsePage = (html: string) => new DOMParser().parseFromString(trustedHTML(html), 'text/html')
 const config = meta(document)
 const SHOW_AFTER = config.showAfter ?? NAV_SHOW_AFTER
 const PREFETCH_TTL = config.prefetchTtl ?? NAV_PREFETCH_TTL
@@ -108,6 +121,8 @@ interface Prefetched {
 /** Pages fetched ahead, oldest first, and the bytes they hold together. */
 const prefetched = new Map<string, Prefetched>()
 let prefetchedBytes = 0
+/** Until the page of the link that is pointed at is fetched ahead. */
+let pointed: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | null = null
 let pendingPop = false
 const pageUrl = () => new URL(location.href)
@@ -117,6 +132,7 @@ let at = entry().fyrqoIndex ?? 0
 let trickle: ReturnType<typeof setInterval> | undefined
 let reveal: ReturnType<typeof setTimeout> | undefined
 let skeleton: ReturnType<typeof setTimeout> | undefined
+let handed: ReturnType<typeof setTimeout> | undefined
 
 const keyOf = (url: URL): string => url.pathname + url.search
 
@@ -272,6 +288,7 @@ function restoreContent(): void {
 function stopTimers(): void {
   clearTimeout(reveal)
   clearTimeout(skeleton)
+  clearTimeout(handed)
   clearInterval(trickle)
 }
 
@@ -302,23 +319,35 @@ function finish(): void {
   delete root.dataset.nav
 }
 
+/**
+ * Lets the browser load a page. What shows that it is on its way does so until it is there, but not for ever: what the
+ * server sends can be a file, which leaves this page on screen.
+ */
+function browse(href: string): void {
+  handed = setTimeout(finish, NAV_FETCH_TIMEOUT)
+  leave(href)
+}
+
 const emit = (name: string, detail: unknown): boolean =>
   document.dispatchEvent(new CustomEvent(`fyrqo:${name}`, { detail, cancelable: true }))
 
 /* ---------------------------------------------------------------- fetch */
 
-async function load(url: URL, init: RequestInit, signal: AbortSignal): Promise<Loaded> {
-  // The timeout belongs to the request, even after a click takes a pending prefetch.
-  const idle = config.fetchTimeout ?? NAV_FETCH_TIMEOUT
+/** Asks for the page of `url`, or sends a form. */
+async function load(url: URL, signal: AbortSignal, form?: Sent): Promise<Loaded> {
+  // The timeout belongs to the request, even after a click takes a pending prefetch. A form has none unless the app
+  // sets one, as in a browser without the router: an upload and an action take the time they take.
+  const idle = config.fetchTimeout ?? (form ? 0 : NAV_FETCH_TIMEOUT)
   const stop = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const reset = () => {
     clearTimeout(timer)
     if (idle > 0) timer = setTimeout(() => stop.abort(), idle)
   }
-  reset()
+  // `fetch` does not tell when it has sent a form's files, so its time starts with the answer then.
+  if (!form || form.text) reset()
   try {
-    return await receive(url, init, AbortSignal.any([signal, stop.signal]), reset)
+    return await receive(url, AbortSignal.any([signal, stop.signal]), reset, form)
   } finally {
     clearTimeout(timer)
   }
@@ -326,18 +355,15 @@ async function load(url: URL, init: RequestInit, signal: AbortSignal): Promise<L
 
 async function receive(
   url: URL,
-  init: RequestInit,
   signal: AbortSignal,
   reset: () => void,
+  form?: Sent,
 ): Promise<Loaded> {
-  const headers = new Headers(init.headers)
-  headers.set(NAV_HEADER, '1')
-  headers.set('accept', 'text/html')
-  const res = await fetch(url, {
-    ...init,
-    headers,
-    signal: signal ?? null,
-    credentials: 'same-origin',
+  // A copy of the form's request: the same one can be sent again. Chrome's developer tools do not show the fields of a
+  // copy, so they are given once more.
+  const res = await fetch(form?.request.clone() ?? new Request(url, { headers: HEADERS }), {
+    signal,
+    body: form?.text ?? null,
   })
   reset()
   const received = res.headers
@@ -389,7 +415,7 @@ function prefetch(url: URL): void {
   if (prefetched.has(key)) return
   const stop = new AbortController()
   const hit: Prefetched = {
-    page: load(url, {}, stop.signal),
+    page: load(url, stop.signal),
     size: 0,
     stop,
     // Expired pages go when they expire: hovering over many links doesn't keep every page until the next hover.
@@ -412,34 +438,32 @@ function prefetch(url: URL): void {
 
 /* ---------------------------------------------------------------- render */
 
-/** Only a nonce authorized by the fetched document's own script policy may be rebound. */
-function carryNonce(next: Document, headers: Headers): void {
-  const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce
-  const csp = headers.get('content-security-policy')
-  if (!nonce || !csp) return
-  const rules = csp.split(';').map((s) => s.trim().split(/\s+/))
-  const scripts = ['script-src-elem', 'script-src', 'default-src']
-    .map((k) => rules.find(([name]) => name === k))
-    .find(Boolean)
-  if (!scripts) return
-  for (const script of next.querySelectorAll<HTMLScriptElement>('script[nonce]')) {
-    const own = script.nonce || script.getAttribute('nonce')
-    if (own && scripts.includes(`'nonce-${own}'`)) script.setAttribute('nonce', nonce)
+/**
+ * Closes what the visitor opened over the page in the shadow roots of its elements, which may stay. What is open because
+ * the server says so (`open` on the element) is part of the page, and a manual popover (messages) closes by itself.
+ */
+function closeInside(root: ParentNode): void {
+  for (const { shadowRoot: inside, $$html } of root.querySelectorAll<Noted>('*')) {
+    if (!inside) continue
+    if (!/^<[^>]* open\b/.test($$html ?? ''))
+      for (const over of inside.querySelectorAll<HTMLDialogElement>(
+        'dialog:modal,:popover-open:not([popover=manual])',
+      ))
+        over.matches(':modal') ? over.close() : over.hidePopover()
+    closeInside(inside)
   }
 }
 
-function swap(next: Document): void {
-  // A streamed page arrives whole here: put each finished region in place of its fallback.
-  for (const t of next.querySelectorAll<HTMLTemplateElement>('template[data-fq]')) {
-    next.getElementById(`fq${t.dataset.fq}`)?.replaceWith(t.content)
-    t.nextElementSibling?.remove() // its `<fyrqo-swap>`
-    t.remove()
-  }
+/** Puts `next` in. `same`: it is the page that is open, loaded again. */
+function swap(next: Document, same: boolean): void {
+  // Read while the page is as it was drawn: with the next page's sheets in, all of it would be styled again for that.
+  const restore = scrolls(document.body)
   // Overlays belong to the page being left. A dialog the server sent open is not one: it is part of the page,
   // and the morph decides whether it stays open.
   for (const el of document.querySelectorAll<HTMLElement>(':popover-open')) el.hidePopover()
   for (const el of document.querySelectorAll<HTMLDialogElement>('dialog[open]'))
     if (!served.get(el)) el.close()
+  if (!same) closeInside(document)
   if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) settleSheets()
   mergeHead(next)
   // The language and its direction (`fyrqo/i18n`): a page in another locale brings both.
@@ -453,7 +477,7 @@ function swap(next: Document): void {
   // The `+loading` page was a placeholder: the page under it is morphed into the new one, as it would have been
   // without it. What both have (an island with the same inputs) lives on; what goes is disposed, once.
   restoreContent()
-  morph(document.body, next.body)
+  morph(document.body, next.body, restore)
   // New server state for stores created on this page (live stores keep their values).
   const reg = (globalThis as Record<symbol, { serverState?: unknown }>)[STORES_KEY]
   if (reg) reg.serverState = undefined
@@ -540,8 +564,8 @@ function saveScroll(): void {
 interface GoOptions extends NavigateOptions {
   type: Navigation['type']
   pop?: { state: HistoryState | null; uaTransition: boolean }
-  /** The request of a form that is not sent by GET. */
-  form?: RequestInit
+  /** A form that is not sent by GET. */
+  form?: Sent
 }
 
 /**
@@ -586,6 +610,8 @@ async function go(href: string, options: GoOptions): Promise<void> {
   const from = current
   let cancelled = false
   const nav: Navigation = { from, to, type: options.type, cancel: () => (cancelled = true) }
+  // Clicked as soon as it was pointed at: the navigation asks for the page.
+  clearTimeout(pointed)
   controller?.abort()
   const ctl = new AbortController()
   const { signal } = ctl
@@ -593,6 +619,8 @@ async function go(href: string, options: GoOptions): Promise<void> {
   pendingPop = !!options.pop
   start(options.form ? 'submitting' : 'loading', to)
   emit('navigate-start', nav)
+  /** The address of the page that is being put in. */
+  let arrived: URL | undefined
   try {
     for (const guard of [...shared.before]) {
       if ((await guard(nav)) === false) cancelled = true
@@ -616,32 +644,35 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // islands, and a guard that says no (an editor with unsaved changes) must find it as the visitor left it.
     if (!options.form) skeleton = setTimeout(() => showLoading(to), SHOW_AFTER)
     const page = options.form
-      ? load(to, options.form, signal)
-      : (drop(keyOf(to), signal) ?? load(to, {}, signal))
+      ? load(to, signal, options.form)
+      : (drop(keyOf(to), signal) ?? load(to, signal))
     const loaded = await page
+    const { status, headers } = loaded.res
+    if (options.form) {
+      // Nobody answered for the app (a proxy's `502`), or it asks to come again (`Retry-After`): no answer yet.
+      if (!/fyrqo-nav/.test(loaded.html) && (status > 501 || headers.has('retry-after')))
+        throw Error(`HTTP ${status}`)
+      options.form.fields = ''
+      shared.drop?.()
+    }
     if (signal.aborted) return
     const final = new URL(loaded.url)
-    if (!final.hash) final.hash = to.hash
-    const out = loaded.res.headers.get('location')
-    if (
-      options.form &&
-      loaded.res.status === 204 &&
-      loaded.res.headers.get(NAV_HEADER) === 'redirect' &&
-      out
-    ) {
+    final.hash ||= to.hash
+    const out = headers.get('location')
+    if (options.form && status === 204 && headers.get(NAV_HEADER) === 'redirect' && out) {
       const target = new URL(out, final)
       if (!/^https?:$/.test(target.protocol)) throw Error('Unsupported redirect protocol')
       finish()
-      location.assign(target.href)
+      leave(target.href)
       return
     }
-    const keep = loaded.res.headers.get('content-disposition') ?? ''
+    const keep = headers.get('content-disposition') ?? ''
     const attachment = /^attachment/i.test(keep)
     const next =
       !attachment && loaded.type.includes('text/html') && final.origin === location.origin
         ? parsePage(loaded.html)
         : null
-    if (!next && (options.form || attachment || loaded.res.status === 204)) {
+    if (!next && (options.form || attachment || status === 204)) {
       // A form answered with something that is not a page (JSON, a file). Asking the browser to load its URL
       // would be a second request, and a GET where the form had posted: show the answer that is here, as the
       // browser would have. One it is told to keep is downloaded, and the visitor stays on the page; so they do
@@ -651,7 +682,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
       const show = /^(text\/(plain|csv)|application\/(pdf|\S*json)|image\/(?!svg))/i.test(
         loaded.type,
       )
-      if (loaded.res.status !== 204) {
+      if (status !== 204) {
         const file = URL.createObjectURL(await loaded.res.blob())
         if (signal.aborted) {
           URL.revokeObjectURL(file)
@@ -672,18 +703,18 @@ async function go(href: string, options: GoOptions): Promise<void> {
       finish()
       return
     }
-    if (!next || meta(next).build !== config.build) {
-      // Not a page, or a new deploy: let the browser load it.
-      finish()
-      location.assign(final.href)
+    if (!next || meta(next).build !== config.build || !ready(next, headers)) {
+      // Not a page, a new deploy, or scripts that only the browser can judge: let it load the page.
+      if (!next) finish()
+      browse(final.href)
       return
     }
-    carryNonce(next, loaded.res.headers)
+    arrived = final
     // Nothing changes on screen until what the new page needs is here (a locale's catalogs, its stylesheets).
     // (Written twice so that without `css.split` it is the one call it always was.)
     await (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__
-      ? Promise.all([swapHooks()?.prepare(next), loadSheets(next, signal)])
-      : swapHooks()?.prepare(next))
+      ? Promise.all([swapHooks()?.prepare(next, final), loadSheets(next, signal)])
+      : swapHooks()?.prepare(next, final))
     if (signal.aborted) return
     // Overlays belong to the page being left, and so do their history entries: this page gets its own, on top
     // of the entry of the page it was chosen on.
@@ -692,7 +723,8 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const here = entry()
     // A form answered on the page it was sent from (an error next to a field, or a redirect back): the visitor
     // has not gone anywhere.
-    const inPlace = !!options.form && keyOf(final) === keyOf(from)
+    const same = keyOf(final) === keyOf(from)
+    const inPlace = !!options.form && same
     // What the page asked to focus before: only an `autofocus` that is new says where to look now.
     const had = inPlace && find('[autofocus]')
     if (!options.pop) {
@@ -711,7 +743,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     current = pageUrl()
     const run = (): void => {
       if (signal.aborted) return
-      swap(next)
+      swap(next, same)
       swapHooks()?.apply(next)
     }
     const doc = document as Document & { startViewTransition?: (fn: () => void) => ViewTransition }
@@ -750,19 +782,24 @@ async function go(href: string, options: GoOptions): Promise<void> {
         emit('navigate-error', { ...done, error })
       }
     }
-    emit('navigate-end', { ...done, status: loaded.res.status })
+    emit('navigate-end', { ...done, status })
   } catch (error) {
     if (signal.aborted) return
     if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) settleSheets(true)
     shared.error.value = error
-    finish()
-    if (emit('navigate-error', { ...nav, error }) && !options.form) location.assign(to.href)
+    // A form that got no answer stays as it is. A page that could not be put in whole does not.
+    if ((emit('navigate-error', { ...nav, error }) && !options.form) || arrived)
+      browse((arrived ?? to).href)
+    else if (!signal.aborted) finish()
   } finally {
     if (controller === ctl) controller = null
   }
 }
 
 shared.go = go
+shared.drop = () => {
+  for (const key of prefetched.keys()) drop(key)
+}
 
 /* ---------------------------------------------------------------- events */
 
@@ -810,8 +847,8 @@ window.addEventListener('click', (e) => {
   void go(url.href, { type: 'link', replace: url.href === location.href })
 })
 
-/** Forms whose submission is on its way. */
-const submitting = new WeakSet<HTMLFormElement>()
+/** What each form sent last. */
+const lastSent = new WeakMap<HTMLFormElement, Sent>()
 
 /**
  * A form's fields as the browser sends them URL-encoded (HTML's "convert to a list of name-value pairs"): a file
@@ -857,26 +894,45 @@ window.addEventListener('submit', (e) => {
     void go(action.href, { type: 'form' })
     return
   }
+  const last = lastSent.get(form)
   // A second click while the first submission is on its way sends nothing.
-  if (submitting.has(form)) return
-  submitting.add(form)
-  // A post can change the session (signing in or out): pages fetched before it may be stale.
-  for (const key of prefetched.keys()) drop(key)
-  // One key per submission: a server that keeps them (`export const idempotent`) runs a retried one once.
-  const key = { 'idempotency-key': `"${crypto.randomUUID()}"` }
-  void go(action.href, {
-    type: 'form',
-    form: {
-      method: 'POST',
-      // The content type as a form sends it (a fetch would add a charset to it).
-      ...(enctype === 'multipart/form-data'
-        ? { body: data, headers: key }
-        : {
-            body: pairs(data),
-            headers: { ...key, 'content-type': 'application/x-www-form-urlencoded' },
+  if (last?.busy) return
+  // A post can change the session (signing in or out): pages fetched before it, and until its answer, may be stale.
+  shared.drop?.()
+  const text = enctype === 'multipart/form-data' ? null : pairs(data)
+  // Of a file, what tells it from another one: its bytes are not read here. (No file is an empty one, made just now.)
+  const fields = JSON.stringify([action, enctype, ...data], (_, value) =>
+    value.name == null ? value : [value.name, value.size, value.size && value.lastModified],
+  )
+  const sent: Sent =
+    last?.fields === fields
+      ? last
+      : {
+          request: new Request(action, {
+            method: 'POST',
+            body: text ?? data,
+            headers: {
+              ...HEADERS,
+              // One key per submission: a server that keeps them (`export const idempotent`) runs a retried one once.
+              'idempotency-key': `"${crypto.randomUUID()}"`,
+              // As a form sends it: a request adds a charset to its own.
+              ...(text && { 'content-type': 'application/x-www-form-urlencoded' }),
+            },
           }),
-    },
-  }).finally(() => submitting.delete(form))
+          fields,
+          text,
+        }
+  lastSent.set(form, sent)
+  sent.busy = true
+  const done = go(action.href, { type: 'form', form: sent })
+  // A form that got no answer is marked until it is sent again (a start clears the error), for the page to say so.
+  // (An answer empties `fields`: a page that fails after it is not about the form.)
+  const mark = () => form.toggleAttribute('data-nav-error', !!(shared.error.value && sent.fields))
+  mark()
+  void done.finally(() => {
+    sent.busy = false
+    mark()
+  })
 })
 
 window.addEventListener('popstate', (e) => {
@@ -976,11 +1032,10 @@ addEventListener('pageshow', (e) => {
 const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
   ?.saveData
 if (maxPages && maxBytes && config.prefetch !== 'none' && !saveData) {
-  let timer: ReturnType<typeof setTimeout> | undefined
   const intent = (e: Event): void => {
-    clearTimeout(timer)
+    clearTimeout(pointed)
     const url = linkTarget(e, true)
-    if (url) timer = setTimeout(() => prefetch(url), e.type === 'pointerover' ? 60 : 0)
+    if (url) pointed = setTimeout(() => prefetch(url), e.type === 'pointerover' ? 60 : 0)
   }
   for (const event of ['pointerover', 'touchstart', 'focusin'])
     document.addEventListener(event, intent, { passive: true })

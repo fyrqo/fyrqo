@@ -10,7 +10,6 @@ import {
   mapArray,
   onCleanup,
   provide,
-  runInScope,
   Show,
   signal,
   untrack,
@@ -380,6 +379,14 @@ describe('equals', () => {
     expect(deep({ a: Number.NaN }, { a: Number.NaN })).toBe(true)
     expect(deep(new Map([[1, { x: 1 }]]), new Map([[1, { x: 1 }]]))).toBe(true)
     expect(deep(new Set([1, 2]), new Set([1, 3]))).toBe(false)
+    expect(deep(new Set([1, 2]), new Set([2, 1]))).toBe(true)
+    // Objects in a Set, or as keys of a Map, are compared by what they hold, in order.
+    const at = (x: number, y = 0): { x: number; y: number } => ({ x, y })
+    expect(deep(new Set([at(1), at(2)]), new Set([at(1), at(2)]))).toBe(true)
+    expect(deep(new Set([at(1), at(2)]), new Set([at(1), at(3)]))).toBe(false)
+    expect(deep(new Map([[at(1), 'a']]), new Map([[at(1), 'a']]))).toBe(true)
+    expect(deep(new Map([[at(1), 'a']]), new Map([[at(1), 'b']]))).toBe(false)
+    expect(deep(new Map([[at(1), 'a']]), new Map([[at(1, 1), 'a']]))).toBe(false)
     const a: Record<string, unknown> = { n: 1 }
     a.self = a
     const b: Record<string, unknown> = { n: 1 }
@@ -394,23 +401,6 @@ describe('equals', () => {
     tags.value = ['x']
     expect(runs).toBe(1)
   })
-})
-
-test('request renders do not retain subscriptions on process-wide signals', () => {
-  const source = signal(0)
-  const shared = computed(() => source.value)
-  for (let i = 0; i < 4; i++) {
-    source.value = i
-    runInScope({ data: new Map() }, () => {
-      const c = computed(() => source.value)
-      expect(c.value).toBe(i)
-      expect(shared.value).toBe(i)
-      effect(() => {
-        throw Error('ran a browser effect on the server')
-      })
-    })
-  }
-  expect(source.observers.size).toBe(0)
 })
 
 test('a computed recovers from transient failure, also through a catching parent', () => {
@@ -447,10 +437,14 @@ test('reactive cycles fail without monopolizing a flush', () => {
   const read = (): number => v.value
   const v = computed(read)
   expect(read).toThrow('Reactive cycle')
-  const n = signal(1)
+  const a = signal(1)
+  const b = signal(1)
+  effect(() => {
+    b.value = a.value + 1
+  })
   expect(() =>
     effect(() => {
-      n.value++
+      a.value = b.value + 1
     }),
   ).toThrow('Reactive cycle')
 })

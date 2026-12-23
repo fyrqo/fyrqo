@@ -1,5 +1,6 @@
+import { INIT_RETRY_MAX } from '#config/defaults'
 import { type ServerInternals, serverWith } from './server.ts'
-import { onSignals, type Running, shutdownTimeout } from './shutdown.ts'
+import { onSignals, type Running, shutdownTimeout, startOrClose } from './shutdown.ts'
 import type { AppLike, ServeOptions } from './types.ts'
 
 /**
@@ -15,17 +16,23 @@ export async function serveJobsOnly(
     console.warn('[fyrqo] --jobs only: this app has no jobs (src/jobs), so there is nothing to run')
   const server = serverWith(app, options, internals)
   // `onStart` (RFC 0031 §5) before anything runs; `onStop` once the jobs have stopped.
-  await server.start()
+  await startOrClose(server, () => {})
+  // While an `init` that failed waits for its next try, there are no jobs yet, and nothing else that keeps the process.
+  const alive = app.jobs && setInterval(() => {}, INIT_RETRY_MAX)
   let removeSignals = (): void => {}
+  const stop = async (): Promise<void> => {
+    clearInterval(alive)
+    removeSignals()
+    server.drain()
+    await server.idle()
+    await server.stop(shutdownTimeout(options))
+  }
+  let stopped: Promise<void> | undefined
   const running: Running = {
     url: new URL('http://localhost/'),
     port: 0,
-    async stop() {
-      removeSignals()
-      server.drain()
-      await server.idle()
-      await server.stop(shutdownTimeout(options))
-    },
+    // Asked again, it is the same stop.
+    stop: () => (stopped ??= stop()),
   }
   removeSignals = onSignals(options, running.stop)
   return running

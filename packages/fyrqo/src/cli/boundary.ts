@@ -1,5 +1,7 @@
-import { join, relative, resolve, sep } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { BuildMetafile, BunPlugin } from 'bun'
+import { parseSync } from 'oxc-parser'
 import { realPath, within } from '#config/fs'
 
 const here = realPath(import.meta.dir)
@@ -39,7 +41,7 @@ const inside = (dir: string, file: string): boolean =>
   relative(dir, file) !== '' && within(dir, file)
 
 /** A file as messages show it: relative to the root, or from its package's name in `node_modules`. */
-function display(root: string, file: string): string {
+export function display(root: string, file: string): string {
   const marker = `${sep}node_modules${sep}`
   const at = file.lastIndexOf(marker)
   const shown = at >= 0 ? file.slice(at + marker.length) : relative(root, file)
@@ -55,6 +57,36 @@ export function serverOnlyFile(file: string, options: ServerOnlyOptions): string
   return undefined
 }
 
+/** The modules a build's `entry` (absolute) imports itself: where chains start when the entry is a generated file. */
+export function importsOf(metafile: BuildMetafile, entry: string): string[] {
+  const cwd = process.cwd()
+  const key = Object.keys(metafile.inputs).find((k) => resolve(cwd, k) === entry)
+  return (key ? (metafile.inputs[key]?.imports ?? []) : [])
+    .filter((i) => !i.external)
+    .map((i) => resolve(cwd, i.path))
+}
+
+type Imports = BuildMetafile['inputs'][string]['imports']
+
+/**
+ * What the module at `file` imports, when all it does is export other modules. Bun leaves such a file (`export * from`)
+ * of a package without side effects out of a metafile, and with it the way to them.
+ */
+function reexports(file: string): Imports {
+  try {
+    const { body } = parseSync(file, readFileSync(file, 'utf8')).program
+    const sources = body.flatMap((s) => (s.type === 'ExportAllDeclaration' ? s.source.value : []))
+    if (sources.length < body.length) return []
+    return sources.map((source) => ({
+      path: Bun.resolveSync(source, dirname(file)),
+      kind: 'import-statement',
+    }))
+  } catch {
+    // Not a module.
+    return []
+  }
+}
+
 /** How `importReaches` walks a graph: what stops it, and how it names what it found. */
 export interface ReachOptions {
   /** The project root: messages name files relative to it. */
@@ -62,7 +94,7 @@ export interface ReachOptions {
   /** What the metafile's paths are relative to. Default: the working directory, as Bun writes them. */
   cwd?: string
   /** After the first module of a chain: `island`. */
-  label: string
+  label?: string
   /** Why the module at `file` (absolute, real) is to be reported, or `undefined` to walk on through it. */
   why: (
     file: string,
@@ -86,11 +118,20 @@ export function importReaches(
   const cwd = options.cwd ?? process.cwd()
   const file = (key: string): string => resolve(cwd, key)
   const root = realPath(options.root)
+  const label = options.label === undefined ? '' : ` (${options.label})`
   const keys = new Map(Object.keys(metafile.inputs).map((key) => [file(key), key]))
   const name = (key: string): string => (BUILT_IN.test(key) ? key : display(root, file(key)))
+  /** What the files import that Bun left out. */
+  const left = new Map<string, Imports>()
+  const imports = (key: string): Imports => {
+    const known = metafile.inputs[key]?.imports ?? left.get(key)
+    if (known) return known
+    const found = reexports(file(key)).map((i) => ({ ...i, path: keys.get(i.path) ?? i.path }))
+    left.set(key, found)
+    return found
+  }
   /** What makes a module of the graph reported, or `undefined`. */
-  const why = (key: string): string | undefined =>
-    options.why(file(key), metafile.inputs[key]?.imports ?? [])
+  const why = (key: string): string | undefined => options.why(file(key), imports(key))
   // Breadth first from all entries at once: the first way into a module is a shortest one.
   const parent = new Map<string, string | undefined>()
   const queue: string[] = []
@@ -98,7 +139,7 @@ export function importReaches(
     const chain: string[] = []
     for (let at: string | undefined = key; at !== undefined; at = parent.get(at))
       chain.unshift(name(at))
-    if (chain[0] !== undefined) chain[0] = `${chain[0]} (${options.label})`
+    if (chain[0] !== undefined) chain[0] += label
     return chain
   }
   const found = new Map<string, ServerOnlyReach>()
@@ -115,11 +156,7 @@ export function importReaches(
       return
     }
     const target = options.named?.(file(key), written) ?? name(key)
-    reach(
-      target,
-      reason,
-      from === undefined ? [`${target} (${options.label})`] : [...chainTo(from), target],
-    )
+    reach(target, reason, from === undefined ? [`${target}${label}`] : [...chainTo(from), target])
   }
   for (const entry of entries) {
     const key = keys.get(entry)
@@ -128,7 +165,7 @@ export function importReaches(
   for (let i = 0; i < queue.length; i++) {
     const key = queue[i]
     if (key === undefined) continue
-    for (const imp of metafile.inputs[key]?.imports ?? []) {
+    for (const imp of imports(key)) {
       // As the code wrote it: `path` for a built-in Bun leaves alone, `original` for one it resolved.
       const written = imp.original ?? imp.path
       if (BUILT_IN.test(written)) {
@@ -138,7 +175,8 @@ export function importReaches(
       }
       // An `import()` of a bundled module points at its output chunk; `entryPoint` is the module.
       const child = imp.entryPoint ?? (imp.external ? undefined : imp.path)
-      if (child !== undefined && child in metafile.inputs) visit(child, key, written)
+      if (child !== undefined && (child in metafile.inputs || imports(child).length > 0))
+        visit(child, key, written)
     }
   }
   return [...found.values()]

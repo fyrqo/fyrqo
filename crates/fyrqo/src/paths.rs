@@ -63,6 +63,35 @@ fn matches_from(want: &[&str], got: &[&str], exact: bool) -> bool {
     }
 }
 
+/// The paths that the config's rules (`rules`, `headers`, `rateLimit`) match a request by: the one it asked for, and
+/// that of the version that answers it (`/v2/users`, for `/users` with a version header). An endpoint keeps the rules
+/// written for it, however a request names its version (`pathCovers` in TS).
+#[derive(Clone, Copy, Debug)]
+pub struct RequestPath<'a> {
+    pub asked: &'a str,
+    pub versioned: Option<&'a str>,
+}
+
+impl RequestPath<'_> {
+    /// True if `pattern` covers the request.
+    pub fn under(&self, pattern: &str) -> bool {
+        let covers = |path: &str| path_matches(pattern, path, false);
+        covers(self.asked) || self.versioned.is_some_and(covers)
+    }
+}
+
+impl<'a> From<&'a str> for RequestPath<'a> {
+    fn from(asked: &'a str) -> Self {
+        RequestPath { asked, versioned: None }
+    }
+}
+
+impl<'a> From<&'a String> for RequestPath<'a> {
+    fn from(asked: &'a String) -> Self {
+        asked.as_str().into()
+    }
+}
+
 /// True if `path` matches one of `rules`.
 pub fn matches_any(rules: &[PathRule], path: &str) -> bool {
     rules.iter().any(|r| path_matches(&r.path, path, r.exact))
@@ -151,6 +180,39 @@ pub fn canonical_path(path: &str, mode: &str) -> String {
         Some(Slash::Redirect(p)) if path.ends_with('/') => p,
         _ => path,
     }
+}
+
+/// What the app knows of a prerendered page, told to a server before it sends the page's file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageFile {
+    /// The path routes, lists and header rules know the page by: without a locale or a translated segment.
+    pub path: String,
+    /// The reader's language, when its file is another one beside the page's (`about.es.html`).
+    pub locale: Option<String>,
+    /// The request headers that language depends on (`Vary`).
+    pub vary: Vec<&'static str>,
+}
+
+/// The address the build named a file after (`router::file_for` the other way round, `builtAddress` in TS), escaped as
+/// a browser does it: `/über` → `/%C3%BCber`, and `/a%3Ab` stays as it is.
+pub fn built_address(file: &str) -> String {
+    let bytes = file.as_bytes();
+    let mut out = String::with_capacity(file.len());
+    for (at, &b) in bytes.iter().enumerate() {
+        let plain = match b {
+            // An escape the name kept.
+            b'%' => {
+                bytes.get(at + 1..at + 3).is_some_and(|hex| hex.iter().all(|h| matches!(h, b'0'..=b'9' | b'A'..=b'F')))
+            }
+            _ => b.is_ascii_graphic() && !b"\"#<>?\\^`{}".contains(&b),
+        };
+        if plain {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// The app's `trailingSlash`, or the default.

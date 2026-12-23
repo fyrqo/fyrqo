@@ -141,6 +141,12 @@ describe('parseRules', () => {
       timeout: '30s',
       headers: { 'X-A': null },
     })
+    // As an answer has it, or not at all.
+    expect(parseRules({ headers: { 'X-A': '\n  Zürich\n' } }, 'x').headers).toEqual({
+      'X-A': 'Zürich',
+    })
+    for (const headers of [{ 'X-A': 'a\nb' }, { 'X-A': '日本' }, { 'X A': 'a' }, { 'X-A': 1 }])
+      expect(() => parseRules({ headers }, 'src/x.ts')).toThrow('`rules.headers` is header values')
   })
 
   test('the config resolves its paths in order', () => {

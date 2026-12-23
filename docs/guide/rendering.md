@@ -37,10 +37,17 @@ export default function About() {
 `fyrqo build` writes `about.html` next to your static files. Bun, Node and Deno serve it before the app runs; Cloudflare, Vercel and Netlify serve it from their CDN, so the function is never called. For a dynamic route, name the params to build:
 
 ```tsx title="src/routes/blog/[slug]/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { posts } from '../../../lib/posts.ts'
+
 export const prerender = { entries: () => posts.map((p) => ({ slug: p.slug })) }
+
+export default function Post({ params }: PageProps<'/blog/[slug]'>) {
+  return <h1>{posts.find((p) => p.slug === params.slug)?.title}</h1>
+}
 ```
 
-Paths not in `entries` still work: the server renders them on request, and a dynamic route without `entries` is rendered on its first request. Two pages that would write the same file (`/` and `/index` both write `index.html`, or a page and a file in `public/`) stop the build with both names. Pages with an `action` aren't prerendered (a form post needs the server).
+Paths not in `entries` still work: the server renders them on request, and a dynamic route without `entries` is rendered on its first request. A file has the decoded name of its address: `/%C3%BCber-uns` is `über-uns.html` ([what stays escaped](/docs/deployment#static)). Two pages that would write the same file (`/` and `/index` both write `index.html`, or a page and a file in `public/`) stop the build with both names. Pages with an `action` aren't prerendered (a form post needs the server).
 
 A `GET` endpoint prerenders the same way: `export const prerender = true` in `src/routes/feed.json/+server.ts` writes `feed.json` with what `GET` returns.
 
@@ -52,16 +59,22 @@ A `GET` endpoint prerenders the same way: `export const prerender = true` in `sr
 A route with `revalidate` keeps one rendered copy on the server and refreshes it while the site runs (often called incremental regeneration, or ISR):
 
 ```tsx title="src/routes/news/+page.tsx"
+import type { PageProps, RequestContext } from 'fyrqo'
+
 export const revalidate = 60 // seconds: the same as { after: 60 }
 
-export async function loader() {
-  return { stories: await db.stories.latest() }
+export async function loader(ctx: RequestContext<'/news'>) {
+  return ctx.db.query<{ title: string }>('SELECT title FROM stories ORDER BY id DESC LIMIT 20')
+}
+
+export default function News({ data }: PageProps<'/news'>) {
+  return <ul>{data.map((story) => <li>{story.title}</li>)}</ul>
 }
 ```
 
 1. The first visitor renders the page; it's cached (`x-fyrqo-cache: MISS`).
 2. For the next 60 seconds every visitor gets the cached copy instantly (`HIT`).
-3. After that, a visitor still gets the cached copy right away (`STALE`), and **one** fresh render starts in the background. On Cloudflare, Vercel and Netlify it runs under `waitUntil`, so it finishes after the response. AWS Lambda has no `waitUntil`: there the fresh render pauses with the function and completes on its next request.
+3. After that, a visitor still gets the cached copy right away (`STALE`), and **one** fresh render starts in the background. On Cloudflare, Vercel and Netlify it runs under `waitUntil`, so it finishes after the response. On AWS Lambda the function ends when the fresh render is done, so the visitor who starts it waits for it, unless the function [streams](/docs/deployment#aws-lambda).
 4. A copy older than `after` + `stale` (default a day) is never served: the next visitor waits for a fresh render (`MISS`).
 
 The response also carries `Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=86400`, so CDNs in front of your app cache it with the same rules. [`cache`](#the-header-cache) replaces it. A route [behind a guard or a hook](#behind-a-guard-or-a-hook) is kept by your server alone.
@@ -105,11 +118,11 @@ export default defineConfig({
 After you change data, from an action or an endpoint:
 
 ```ts title="src/routes/admin/publish/+server.ts"
-import { json, revalidatePath, revalidateTag } from 'fyrqo/server'
+import { json, type RequestContext, revalidatePath, revalidateTag } from 'fyrqo/server'
 
 // The guard in src/routes/admin/+layout.tsx decides who may call it.
-export async function POST() {
-  await db.stories.publish()
+export async function POST(ctx: RequestContext<'/admin/publish'>) {
+  await ctx.db.run('UPDATE stories SET public = 1')
   await revalidatePath('/news') // also drops /news?page=2, other query strings and /es/news
   await revalidateTag('news')   // every route with `tags: ['news']`
   return json({ ok: true })
@@ -173,12 +186,10 @@ What's never stored in the shared cache, so it can't leak one visitor's page to 
 
 ```ts title="src/hooks.ts"
 import type { Handle } from 'fyrqo/server'
-import { userFromSession } from './lib/auth.ts'
 
 export const handle: Handle = async ({ ctx, resolve }) => {
-  ctx.locals.user = await userFromSession(ctx.request)
   // Signed in: this visitor's pages are their own, also where a page has `revalidate`.
-  if (ctx.locals.user) ctx.setHeader('cache-control', 'private, no-store')
+  if (ctx.session.has('userId')) ctx.setHeader('cache-control', 'private, no-store')
   return resolve(ctx)
 }
 ```
@@ -206,6 +217,12 @@ For anything else, give the handler a `CacheStore` of your own as `cache.store`.
 
 ```ts title="src/lib/cache.ts"
 import type { CacheStore } from 'fyrqo/server'
+import { createClient } from 'redis'
+
+// Without an `error` listener, a lost connection ends the server. With one, the client connects again by itself.
+const redis = await createClient({ url: String(process.env.REDIS_URL) })
+  .on('error', (e) => console.error('[redis]', e))
+  .connect()
 
 export const redisCache: CacheStore = {
   get: async (key) => JSON.parse((await redis.get(`page:${key}`)) ?? 'null') ?? undefined,
@@ -230,6 +247,8 @@ import { redisCache } from './src/lib/cache.ts'
 export const handler = createApp(manifest, { ...options, cache: { store: redisCache } }, seed)
 ```
 
+Serve this `handler` as [your own host](/docs/deployment#your-own-host) does.
+
 The options of `fyrqo.config.ts` reach the built server as JSON, so a store object written there can't: the build says so. Use `memoryCache(max)` for an in-memory store with a different size. In Rust, implement `fyrqo::cache::CacheStore` (`set_with_ttl` gets the seconds) and pass it to `App::builder().cache(Arc::new(…))`.
 
 **A store that fails never stops a page.** A cache is a help, not a condition:
@@ -238,6 +257,7 @@ The options of `fyrqo.config.ts` reach the built server as JSON, so a store obje
 - A copy is written behind the answer (under `waitUntil`, where the host has it), so no visitor waits for a slow store. Meanwhile this server gives out the copy it made.
 - One copy is written once a second at most. The newest wins.
 - A failure is reported once, to [`handleError`](/docs/error-handling) or the log, and again only after the store has worked.
+- Requests that come while a page is rendered for the cache wait for it and share its copy, also when the visitor who began it has left. After 30 seconds, or when the host ends that render, one of them renders the page anew.
 - When `revalidatePath` comes while a copy is being written, this server stops giving it out at once, and deletes it when the store is done with it. A late answer can't bring it back.
 
 **A copy belongs to the build that made it.** Its HTML names that build's files, so another build's copy counts as missing: a new build renders its pages anew, also when it shares a store with the servers of the last one, which go on with their own. The same app built twice counts as one build. `revalidatePath` drops the copies of every build, in a store with `keys`.
@@ -271,14 +291,15 @@ import { onMount, type PageProps } from 'fyrqo'
 
 export const ssr = false
 
-export async function loader() {
-  return { points: await db.metrics.week() }
-}
+export const loader = () => ({ points: [3, 5, 4, 8] })
 
-export default function Chart(props: PageProps<{ points: number[] }>) {
-  let canvas: HTMLCanvasElement | undefined
-  onMount(() => draw(canvas, props.data.points, window.devicePixelRatio))
-  return <canvas ref={(el) => (canvas = el as HTMLCanvasElement)} />
+export default function Chart(props: PageProps<'/chart'>) {
+  let canvas!: HTMLCanvasElement
+  onMount(() => {
+    const pen = canvas.getContext('2d')
+    for (const [x, y] of props.data.points.entries()) pen?.fillRect(x * 20, 0, 16, y * 10)
+  })
+  return <canvas ref={(el) => (canvas = el)} />
 }
 ```
 

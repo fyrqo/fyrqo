@@ -659,7 +659,7 @@ export interface RealtimeOptions {
   heartbeat?: number
   /** Largest accepted message, in bytes. */
   maxMessageBytes?: number
-  /** Bytes of outgoing frames one connection may have waiting: a client further behind is disconnected (it reconnects). */
+  /** Bytes one connection may have waiting, each way: frames its client has not read, and messages a TypeScript handler has not got to. Above it the connection is closed (the client reconnects). */
   maxQueuedBytes?: number
   /** Transports offered: `websocket`, `sse`, `webtransport` (explicit host stream). */
   transports?: Transport[]
@@ -849,9 +849,9 @@ export interface ServeOptions {
   reserveInterval?: number
   /** `Retry-After` seconds of the `503` a full `queue` answers. Default 1. */
   retryAfter?: number
-  /** Milliseconds before a TypeScript worker process (or Deno thread) that died is started again. Default 1000. */
+  /** Milliseconds before a TypeScript worker process (or Deno thread) that died is started again, and before an `init` that failed is tried again; each further pause is twice as long, up to 30 seconds. Default 1000. */
   restartDelay?: number
-  /** Written by the build: what the app keeps in one process's memory (`cache`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker. */
+  /** Written by the build: what the app keeps in one process's memory, such as `cache`, `rateLimit`, `idempotency` or `sessions`. The TypeScript server says so when it starts more than one worker. */
   perProcess?: string[]
   /** Static files, served before the app. */
   static?: StaticOptions
@@ -927,6 +927,8 @@ export interface ServeOptions {
         batch?: number
         /** Spans held while the collector is slow or away; past it the oldest go. Default 2048. */
         queue?: number
+        /** Milliseconds a stop waits at most for the last send. Default 2000. */
+        stopTimeout?: number
         sample?: number
       }
   /** Access logs. Off by default. */

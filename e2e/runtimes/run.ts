@@ -58,6 +58,9 @@ function wranglerDev(out: string, port: number): string[] {
     : [process.execPath, join(tools, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), ...args]
 }
 
+/** The last line each adapter printed: its output, and the command that runs it. */
+const printed = new Map<string, string>()
+
 async function buildWith(name: string): Promise<string> {
   const mod = await import(`../../packages/fyrqo/src/adapters/${name}/index.ts`)
   const factory = Object.values(mod).find(
@@ -77,7 +80,7 @@ async function buildWith(name: string): Promise<string> {
     clientDir: result.clientDir,
     serverEntry: result.serverEntry,
     prerendered,
-    log: () => {},
+    log: (line: string) => printed.set(name, line),
   })
   return outDir
 }
@@ -419,6 +422,24 @@ async function checkShared(origin: string): Promise<boolean> {
   return ok
 }
 
+/** examples/cloudflare: letters outside ASCII in the bytes of a header, of a cookie and of an answer's header. */
+async function checkWords(origin: string): Promise<boolean> {
+  // In a header, JavaScript has a character for each byte.
+  const bytes = (text: string): string => Buffer.from(text).toString('latin1')
+  const r = await fetch(`${origin}/api/words`, {
+    headers: { 'x-city': bytes('Zürich'), cookie: bytes('city=Zürich') },
+  })
+  const got = [r.status, await r.text(), r.headers.get('content-disposition')]
+  const ok = Bun.deepEquals(got, [
+    200,
+    '{"header":"Zürich","cookie":"Zürich"}',
+    bytes('attachment; filename="café.pdf"'),
+  ])
+  console.log(`${ok ? '✓' : '✗'} letters outside ASCII in headers and cookies`)
+  if (!ok) console.log(got)
+  return ok
+}
+
 const targets: Record<string, Target> = {
   node: {
     port: 5101,
@@ -462,9 +483,11 @@ const targets: Record<string, Target> = {
   deno: {
     port: 5104,
     start: async () => {
-      const out = await buildWith('deno')
-      return Bun.spawn(['deno', 'run', '-A', join(out, 'deno', 'server.js')], {
-        env: { ...process.env, PORT: '5104', FYRQO_WORKERS: '1', DENO_NO_UPDATE_CHECK: '1' },
+      await buildWith('deno')
+      // As the adapter says to, with a thread for each core.
+      const command = /\(run: (.+)\)$/.exec(printed.get('deno') ?? '')?.[1] ?? ''
+      return Bun.spawn(command.split(' '), {
+        env: { ...process.env, PORT: '5104', DENO_NO_UPDATE_CHECK: '1' },
         stdout: 'ignore',
         stderr: 'ignore',
       })
@@ -595,7 +618,11 @@ for (const name of wanted) {
     await waitFor(target.visitors ? origin + CRON : origin, proc)
     if (target.bindings) {
       homes.set(name, await (await fetch(origin, { headers: { accept: 'text/html' } })).text())
-      if (!(await checkBindings(origin)) || (target.channels && !(await checkChannels(origin))))
+      if (
+        !(await checkBindings(origin)) ||
+        !(await checkWords(origin)) ||
+        (target.channels && !(await checkChannels(origin)))
+      )
         failed.push(name)
       continue
     }

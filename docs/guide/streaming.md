@@ -15,25 +15,25 @@ Pages that don't wait for anything are unaffected: they're still sent whole, as 
 
 Return a value wrapped in `defer()` from a loader, and the page renders without waiting for it. Show it with `<Await>`:
 
-```tsx
-// src/routes/dashboard/+page.tsx
-import { Await, Suspense } from 'fyrqo'
-import { defer, type RequestContext } from 'fyrqo/server'
+```tsx title="src/routes/dashboard/+page.tsx"
+import { Await, type PageProps, Suspense } from 'fyrqo'
+import { defer } from 'fyrqo/server'
+import { getShop, getStats } from '../../lib/stats.ts'
 
-export async function loader(ctx: RequestContext) {
+export async function loader() {
   return {
-    user: await getUser(ctx), // awaited: part of the first bytes
-    stats: defer(getStats(ctx)), // streamed when ready
+    shop: await getShop(), // awaited: part of the first bytes
+    stats: defer(getStats()), // streamed when ready
   }
 }
 
-export default function Dashboard(props: { data: Awaited<ReturnType<typeof loader>> }) {
+export default function Dashboard({ data }: PageProps<'/dashboard'>) {
   return (
     <>
-      <h1>Hello, {props.data.user.name}</h1>
+      <h1>{data.shop.name}</h1>
       <Suspense fallback={<p class="sk">Loading stats…</p>}>
-        <Await value={props.data.stats}>
-          {(stats) => <StatsTable rows={stats} />}
+        <Await value={data.stats}>
+          {(stats) => <ul>{stats.map((day) => <li>{day.date}: {day.visits}</li>)}</ul>}
         </Await>
       </Suspense>
     </>
@@ -44,9 +44,20 @@ export default function Dashboard(props: { data: Awaited<ReturnType<typeof loade
 What the browser gets:
 
 1. **Right away:** the layout, the heading and "Loading stats…". The browser paints it, and islands in it become interactive.
-2. **When `getStats` resolves:** the table, which replaces the fallback in place.
+2. **When `getStats` resolves:** the list, which replaces the fallback in place.
 
-Start slow work without `await` and pass the promise to `defer`, so several requests run at the same time.
+Start slow work without `await` and pass the promise to `defer` at once, so several requests run at the same time:
+
+```tsx
+export async function loader() {
+  const stats = defer(getStats()) // runs while the shop is read
+  return { shop: await getShop(), stats }
+}
+```
+
+`defer` listens to the promise from then on, so it may fail at any time, also before the page is rendered. A promise that
+the loader returns without `defer` streams too, but Fyrqo listens to it only when the loader has returned, and only in
+the first 1,000 values of its data. One that fails before that ends the server process.
 
 ## `<Suspense>` and `<Await>`
 
@@ -95,6 +106,10 @@ If a promise rejects, or gives an `error()` or another answer, which counts the 
 - Otherwise the error goes to the nearest [`<ErrorBoundary>`](/docs/error-handling).
 - If nothing catches it, the region keeps its fallback and the error is logged on the server. The response status was already sent, so a region can't turn the page into a 500.
 
+A value the page doesn't show can fail too: the loader threw `notFound()`, a layout redirected, or no `<Await>` uses it.
+`handleError` then hears the error, with `where: 'stream'`. (The Rust runtime starts deferred work when the page shows
+it, so there it never runs.)
+
 Errors outside any region behave as usual: the `+error` page, with the right status.
 
 ## Timeouts
@@ -113,7 +128,7 @@ Past the timeout, a region keeps its fallback. Data outside any region fails the
 | Where | What you get |
 | --- | --- |
 | Bun, Node, Deno, Cloudflare, Vercel, Netlify | Streamed, and compressed chunk by chunk (by the CDN, or on Bun, Node and Deno with [`compression()`](/docs/caching#compression)). |
-| AWS Lambda (buffered mode) | The complete page in one response (same HTML, no streaming). |
+| AWS Lambda | Streamed with the handler `index.stream` ([AWS Lambda](/docs/deployment#aws-lambda)). With `index.handler`, the complete page in one response (same HTML). |
 | Static sites and prerendered pages | Complete HTML: the build waits for every region. |
 | Client navigation | The router reads the whole response, with the progress bar, then shows it. |
 

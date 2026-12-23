@@ -1,36 +1,47 @@
 /**
  * Unused costs nothing (RFC 0017): an island's client JS holds the framework modules it uses and no others. Each
- * case builds an island as the app build does (the compiler, the framework's resolution, production's defines),
- * unminified so the bundle names each module it holds, and checks which of the framework's modules are there.
+ * case builds an island as the app build does (the compiler, the framework's resolution, production's defines), with
+ * its names and comments kept so the bundle names each module it holds, and checks which of the framework's are there.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { frameworkResolver } from '../../src/cli/build.ts'
-import { builtInEnv, fyrqoPlugin } from '../../src/compiler/index.ts'
+import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin } from '../../src/compiler/index.ts'
 
 const SRC = join(import.meta.dir, '..', '..', 'src')
 const tmp = mkdtempSync(join(tmpdir(), 'fyrqo-unused-'))
 afterAll(() => rmSync(tmp, { recursive: true, force: true }))
 
-/** The framework modules (relative to `src`) the client bundle of an island with this code holds. */
-async function modules(name: string, code: string, server = false): Promise<string[]> {
+/** The client bundle of an island with this code. `server`: the bundle of a server entry instead. */
+async function bundle(name: string, code: string, server = false): Promise<string> {
   const entry = join(tmp, `${name}.tsx`)
   writeFileSync(entry, code)
   const result = await Bun.build({
     entrypoints: [entry],
     target: 'browser',
     format: 'esm',
-    minify: false,
+    minify: { syntax: true },
     // These switches match an app without path translations or per-page locale restrictions.
-    define: { ...builtInEnv(false), __FYRQO_I18N_PATHS__: 'false', __FYRQO_I18N_PAGES__: 'false' },
+    define: {
+      ...builtInEnv(false),
+      ...(server ? {} : BROWSER_DEFINE),
+      __FYRQO_I18N_PATHS__: 'false',
+      __FYRQO_I18N_PAGES__: 'false',
+      __FYRQO_I18N_ONE_ADDRESS__: 'false',
+    },
     plugins: server
       ? [frameworkResolver(tmp)]
       : [frameworkResolver(tmp), fyrqoPlugin({ mode: 'dom', root: tmp })],
   })
   if (!result.success) throw new Error(result.logs.map((l) => l.message).join('\n'))
-  const text = await (result.outputs[0] as Blob).text()
+  return (result.outputs[0] as Blob).text()
+}
+
+/** The framework modules (relative to `src`) that bundle holds. */
+async function modules(name: string, code: string, server = false): Promise<string[]> {
+  const text = await bundle(name, code, server)
   // Bun heads each module's code with a comment naming its file, relative to where the build runs.
   const files = [...text.matchAll(/^\/\/ (\S+\.tsx?)$/gm)].map((m) =>
     join(process.cwd(), m[1] ?? ''),
@@ -61,12 +72,24 @@ export default function Counter() {
 }
 `
 
+/** What of the reactive core only a server needs, by the functions only that has. */
+const SERVER_CORE = ['standIn', 'asks', 'follow', 'unfollow', 'within'] as const
+
 describe('unused costs nothing (RFC 0017)', () => {
   test('an island with a signal holds the reactive core and the DOM runtime, and nothing optional', async () => {
     const found = await modules('counter', COUNTER)
     expect(within(found, ['core/']).length).toBeGreaterThan(0)
     expect(within(found, ['dom/']).length).toBeGreaterThan(0)
     expect(within(found, Object.values(OPTIONAL).flat())).toEqual([])
+  })
+
+  test('its core has none of what only a server needs, and a server entry has it all', async () => {
+    const island = await bundle('counter-core', COUNTER)
+    const server = await bundle('server-core', serverEntry('', ''), true)
+    for (const name of SERVER_CORE) {
+      expect(island, name).not.toContain(`function ${name}(`)
+      expect(server, name).toContain(`function ${name}(`)
+    }
   })
 
   const cases: { name: string; code: string; uses: (keyof typeof OPTIONAL)[] }[] = [

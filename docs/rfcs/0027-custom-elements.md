@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-13
 - Author(s): axxra
-- Status: accepted by the maintainer on 2026-12-22
+- Status: implemented (2026-12-22; accepted by the maintainer on 2026-12-22)
 - Tracking issue:
 
 ## Summary
@@ -31,7 +31,8 @@ www.fyrqo.com moved onto Prismora's elements on 2026-12-13 (fyrqo/site, `docs/pr
 - **Client navigation fought the elements.** The morph made a defined element's attributes and children those the
   server sent, which stripped the roles, tab stops and states `<pm-segmented>` sets on its children. That is fixed
   separately (a patch in `dom/morph.ts`: a defined custom element is left as it is while the server sends the same
-  markup, and replaced when it sends other markup); this RFC builds on it.
+  markup, and replaced when it sends other markup); this RFC builds on it. (Since then, one in a layout stays when the
+  server sends other markup, and takes what the server changed.)
 
 ## Detailed design
 

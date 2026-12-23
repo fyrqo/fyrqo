@@ -27,7 +27,7 @@ import { cacheStore, isCacheStore, notShared } from './cache.ts'
 import { purgeOwn } from './cdn.ts'
 import { type checkCodecs, responseType } from './codecs.ts'
 import { needsCredential, operationOf } from './contract.ts'
-import { createCookies } from './cookies.ts'
+import { createCookies, headerSetter } from './cookies.ts'
 import { observeAs } from './observe.ts'
 import { type PageContext, renderPage } from './pages.ts'
 import { platformTls, sharedPlatform } from './platform.ts'
@@ -88,7 +88,7 @@ function shared(
       return ctx.jobs
     },
     locals,
-    setHeader: (k, v) => headers.set(k, v),
+    setHeader: headerSetter(headers),
     cookies: createCookies(request, headers),
     session: nobodysSession,
   })

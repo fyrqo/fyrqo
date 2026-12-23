@@ -168,7 +168,7 @@ async function vite(tmp: string, framework: string) {
       export function loader() { return title }
       export function Button(props: { label: string }) {
         const label = signal(props.label)
-        return <button onClick={() => label.value = 'done'}>{label.value}</button>
+        return <button onClick={() => label.value = 'done'}>Now {label.value}</button>
       }`,
     'client.tsx': `import { hydrate } from 'fyrqo/vite/client'
       import { Button } from './+page'
@@ -204,8 +204,11 @@ async function vite(tmp: string, framework: string) {
   const cli = ['node', 'node_modules/vite/bin/vite.js', 'build']
   await run(cwd, ...cli)
   for (const file of new Bun.Glob('dist/**/*.js').scanSync(cwd)) {
-    if (readFileSync(join(cwd, file), 'utf8').includes('private<text>'))
+    const code = readFileSync(join(cwd, file), 'utf8')
+    if (code.includes('private<text>'))
       throw new Error('The Vite client bundle contains a server-only import')
+    if (code.includes('[fyrqo] This element'))
+      throw new Error('The Vite client bundle contains a development message')
   }
   await run(cwd, ...cli, '--ssr', 'server.tsx', '--outDir', 'ssr')
   const dom = pathToFileURL(
@@ -228,8 +231,9 @@ async function vite(tmp: string, framework: string) {
     const button = document.querySelector('button')
     await import(${JSON.stringify(`./dist${entry}`)})
     if (button !== document.querySelector('button')) throw Error('SSR button replaced')
+    if (button.textContent !== 'Now ready') throw Error('Hydration changed the text: ' + button.textContent)
     button.click()
-    if (button.textContent !== 'done') throw Error('First click was not handled')
+    if (button.textContent !== 'Now done') throw Error('First click was not handled')
     await GlobalRegistrator.unregister()
   `,
   )

@@ -1,0 +1,6 @@
+{
+  "name": "shop",
+  "compatibility_date": "2026-12-01",
+  "vars": { "CMS_URL": "https://cms.example", "CMS_TOKEN": "token" },
+  "kv_namespaces": [{ "binding": "KV", "id": "seen" }]
+}

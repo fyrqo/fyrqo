@@ -1,13 +1,16 @@
 //! Object field extraction for query strings and forms.
-use super::{Issue, Json, Object, Value, is_array_prop};
+use super::{Issue, Json, Object, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[derive(Default)]
 struct Fields<'a> {
     props: HashMap<&'a str, &'a Json>,
+    /// The schemas of a field that has more than one, from the branches of a union or the parts of `allOf`.
+    others: Vec<(&'a str, &'a Json)>,
     required: HashSet<&'a str>,
     extra: Option<&'a Json>,
+    strict: bool,
 }
 
 impl<'a> Fields<'a> {
@@ -36,8 +39,12 @@ impl<'a> Fields<'a> {
                     for b in branches {
                         let mut fields = Self::default();
                         fields.visit(root, b, depth + 1);
-                        self.props.extend(fields.props);
+                        for (name, field) in fields.props {
+                            self.add(name, field);
+                        }
+                        self.others.extend(fields.others);
                         self.extra = fields.extra.or(self.extra);
+                        self.strict |= fields.strict;
                         if let Some(required) = common.as_mut() {
                             required.retain(|key| fields.required.contains(key));
                         } else {
@@ -52,15 +59,101 @@ impl<'a> Fields<'a> {
         }
         if let Some(props) = s.get("properties").and_then(Json::as_object) {
             for (k, v) in props {
-                self.props.insert(k, v);
+                self.add(k, v);
             }
         }
         if let Some(required) = s.get("required").and_then(Json::as_array) {
             self.required.extend(required.iter().filter_map(Json::as_str));
         }
-        if s.get("additionalProperties").is_some() {
-            self.extra = s.get("additionalProperties");
+        match s.get("additionalProperties") {
+            Some(Json::Bool(false)) => self.strict = true,
+            Some(extra) => self.extra = Some(extra),
+            None => {}
         }
+    }
+    fn add(&mut self, name: &'a str, field: &'a Json) {
+        if let Some(other) = self.props.insert(name, field) {
+            self.others.push((name, other));
+        }
+    }
+    fn get(&self, name: &str) -> Option<&'a Json> {
+        self.props.get(name).copied().or(self.extra)
+    }
+    /// Whether an empty control clears a field: its schema names `null`. An empty file picker only says "no new file".
+    fn clears(&self, root: &Json, name: &str, field: &Json) -> bool {
+        if field.get("x-fyrqo-file").is_some() {
+            return false;
+        }
+        let others = self.others.iter().filter(|(k, _)| *k == name).map(|(_, schema)| *schema);
+        let said: Vec<_> = std::iter::once(field).chain(others).map(|s| takes(s, "null", root, 0)).collect();
+        said.contains(&Some(true)) && !said.contains(&Some(false))
+    }
+}
+
+fn target<'a>(s: &Json, root: &'a Json) -> Option<&'a Json> {
+    root.pointer(s.get("$ref")?.as_str()?.strip_prefix('#')?)
+}
+
+fn names(s: &Json, kind: &str) -> bool {
+    match s.get("type") {
+        Some(Json::String(t)) => t == kind,
+        Some(Json::Array(all)) => all.iter().any(|t| t == kind),
+        _ => false,
+    }
+}
+
+/// Whether a schema takes values of a type; `None` when it says nothing about them.
+fn takes(s: &Json, kind: &str, root: &Json, depth: u64) -> Option<bool> {
+    if s == &Json::Bool(false) {
+        return Some(false);
+    }
+    let rules = s.as_object().filter(|_| depth <= crate::defaults::SCHEMA_MAX_DEPTH)?;
+    let each = |part: &Json| takes(part, kind, root, depth + 1);
+    let mut said = Vec::new();
+    if rules.contains_key("type") {
+        said.push(Some(names(s, kind)));
+    }
+    said.extend(target(s, root).map(each));
+    said.extend(rules.get("allOf").and_then(Json::as_array).into_iter().flatten().map(each));
+    if kind == "null" {
+        said.extend(rules.get("enum").and_then(Json::as_array).map(|all| Some(all.contains(&Json::Null))));
+        said.extend(rules.get("const").map(|v| Some(v.is_null())));
+        if rules.get("not").is_some_and(|not| each(not) != Some(false)) {
+            said.push(Some(false));
+        }
+    }
+    for key in ["anyOf", "oneOf"] {
+        let Some(branches) = rules.get(key).and_then(Json::as_array) else { continue };
+        let open: Vec<_> = branches.iter().map(each).filter(|x| *x != Some(false)).collect();
+        said.push(match open.len() {
+            0 => Some(false),
+            // `oneOf` refuses `null` when two branches take it. Of any other type each can take its own values.
+            n if kind == "null" && key == "oneOf" && n > 1 => Some(false),
+            _ => open.contains(&Some(true)).then_some(true),
+        });
+    }
+    if said.contains(&Some(false)) { Some(false) } else { said.contains(&Some(true)).then_some(true) }
+}
+
+/// Whether a field holds a list: also one that may be `null` instead, or that a `$ref` names.
+fn list(s: &Json, root: &Json) -> bool {
+    if s.get("type").is_some() {
+        return names(s, "array");
+    }
+    let takes = |kind| takes(s, kind, root, 0) == Some(true);
+    takes("array") && !["string", "number", "integer", "boolean"].into_iter().any(takes)
+}
+
+/// Whether a field takes any text, so that an empty control is a value.
+fn text(s: &Json, root: &Json, depth: u64) -> bool {
+    if s.get("minLength").and_then(Json::as_f64).unwrap_or_default() > 0.0
+        || ["format", "pattern", "enum", "const"].iter().any(|name| s.get(*name).is_some())
+    {
+        return false;
+    }
+    match target(s, root).filter(|_| depth <= crate::defaults::SCHEMA_MAX_DEPTH) {
+        Some(named) => text(named, root, depth + 1),
+        None => s.get("type").and_then(Json::as_str) == Some("string"),
     }
 }
 
@@ -68,11 +161,11 @@ pub(super) fn query(schema: &Json, ctx: &crate::Ctx) -> Object {
     let plan = Fields::read(schema);
     let mut out = Object::new();
     for (key, value) in crate::url::query_pairs(ctx.url.search.trim_start_matches('?')) {
-        let prop = plan.props.get(key.as_str()).copied().or(plan.extra);
-        if prop.is_none() && !plan.required.contains(key.as_str()) {
+        let field = plan.get(&key);
+        if field.is_none() && !plan.required.contains(key.as_str()) && !plan.strict {
             continue;
         }
-        if prop.is_some_and(is_array_prop) {
+        if field.is_some_and(|s| list(s, schema)) {
             push(&mut out, key, Value::str(value));
         } else {
             out.entry(key).or_insert_with(|| Value::str(value));
@@ -87,28 +180,33 @@ fn push(out: &mut Object, key: String, value: Value) {
     }
 }
 
+/// The controls of a form, as `formField` in `fields.ts`. A list stays a list with just one control. An empty control
+/// of an optional field is `null` where the schema takes it, else as if it was not sent.
 pub(super) fn form(s: &Json, pairs: impl IntoIterator<Item = (String, Value)>, issues: &mut Vec<Issue>) -> Value {
     let plan = Fields::read(s);
     let mut out = Object::new();
     for (k, v) in pairs {
-        let prop = plan.props.get(k.as_str()).copied().or(plan.extra);
-        if let Some(p) = prop
-            && matches!(&v,Value::String(t) if t.is_empty())
-            && !plan.required.contains(k.as_str())
-            && (p.get("type").and_then(Json::as_str) != Some("string")
-                || p.get("minLength").and_then(Json::as_u64).unwrap_or_default() > 0
-                || ["format", "pattern", "enum", "const"].iter().any(|name| p.get(*name).is_some()))
-        {
+        let field = plan.get(&k);
+        let empty = matches!(&v, Value::String(t) if t.is_empty());
+        if let Some(field) = field.filter(|f| empty && !plan.required.contains(k.as_str()) && !text(f, s, 0)) {
+            if !out.contains_key(&k) && plan.clears(s, &k, field) {
+                out.insert(k, Value::Null);
+            }
             continue;
         }
-        if prop.is_some_and(is_array_prop) {
-            push(&mut out, k, v);
-        } else if out.contains_key(&k) {
-            super::issue(issues, &format!("/body/{k}"), "Expected one value");
-            return Value::Undefined;
-        } else {
-            out.insert(k, v);
-        }
+        let next = match out.get_mut(&k) {
+            Some(Value::Array(items)) => {
+                Arc::make_mut(items).push(v);
+                continue;
+            }
+            None | Some(Value::Null) if field.is_some_and(|f| list(f, s)) => Value::array(vec![v]),
+            None | Some(Value::Null) => v,
+            Some(_) => {
+                super::issue(issues, &format!("/body/{k}"), "Expected one value");
+                return Value::Undefined;
+            }
+        };
+        out.insert(k, next);
     }
     Value::Object(Arc::new(out))
 }

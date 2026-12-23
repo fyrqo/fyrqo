@@ -2,15 +2,17 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
-import { type AdapterContext, bundle, writeHeaders } from '#adapters/utils'
-import { outputFolder } from '#adapters/utils/paths'
-import { fileRules, routesReach } from '#adapters/utils/rules'
+import { dirname, extname, join, relative } from 'node:path'
+import { type AdapterContext, writeHeaders } from '#adapters/utils'
+import { bundleServer } from '#adapters/utils/bundle'
+import { hostRoot, outputFolder } from '#adapters/utils/paths'
+import { fileRules, routesReach, sayHeaderLimit } from '#adapters/utils/rules'
 import {
   REALTIME_HEARTBEAT,
   REALTIME_MAX_MESSAGE_BYTES,
@@ -26,18 +28,28 @@ import {
   CLOUDFLARE_DEV_PERSIST,
   CLOUDFLARE_DIR,
   CLOUDFLARE_REALTIME,
+  CLOUDFLARE_ROUTE_RULE_LENGTH,
   CLOUDFLARE_ROUTE_RULES_MAX,
   CLOUDFLARE_RUN_WORKER_FIRST,
   CLOUDFLARE_TARGET,
 } from '#config/defaults-hosts'
+import { fileFor } from '#config/paths'
+import { besideSource } from '#i18n/resolve'
+import { localizedPatterns, pageAddresses } from '#i18n/static'
 import { builtJobs } from '#jobs'
+import { compilePattern } from '#router'
+import type { I18nOptions } from '#spec'
 import {
   addChannelsObject,
+  covers,
   deployRedirect,
+  exclusive,
   mergeWranglerConfig,
+  ownsFolder,
   readAppConfig,
   rebasePaths,
   redirectDir,
+  validRules,
   workerFirstPatterns,
   workerName,
 } from './config.ts'
@@ -164,56 +176,92 @@ function channelsClass(): string {
   ].join('\n')
 }
 
+/** What the built server entry says of the app's addresses. */
+interface BuiltApp {
+  routes?: { pattern: string; page?: object; endpoint?: object }[]
+  channels?: Record<string, unknown>
+  options?: { builtins?: { path: string }[]; i18n?: I18nOptions }
+}
+
 /**
  * `_routes.json`'s `exclude`: the URLs Pages serves as files, without running the Function. An exclusion wins
- * over `include`, so a folder is excluded as a whole only when no route of the app (in any locale's prefix) and
- * no document Fyrqo serves itself can match a URL in it. Files come before prerendered pages: over Cloudflare's
+ * over `include`, so a folder is excluded as a whole only when no route of the app (at its address in any language)
+ * and no document Fyrqo serves itself can match a URL in it. Files come before prerendered pages: over Cloudflare's
  * limit, a page left out is still rendered by the Function, and a file left out has nothing else to serve it.
  */
 async function pagesExclude(ctx: AdapterContext): Promise<string[]> {
-  const built: {
-    routes?: { pattern: string }[]
-    options?: { builtins?: { path: string }[]; i18n?: { locales: { code: string }[] } }
-  } = await import(ctx.serverEntry)
-  const served = routesReach(
-    [
-      ...(built.routes ?? []).map((route) => route.pattern),
-      ...(built.options?.builtins ?? []).map((document) => document.path),
-    ],
-    (built.options?.i18n?.locales ?? []).map((locale) => locale.code),
+  const { routes = [], options: { builtins = [], i18n } = {} }: BuiltApp = await import(
+    ctx.serverEntry
   )
+  const patterns = [...routes.map((r) => r.pattern), ...builtins.map((document) => document.path)]
+  const served = routesReach(localizedPatterns(i18n, patterns))
   const max = CLOUDFLARE_ROUTE_RULES_MAX - 10
   const assetsPrefix = ctx.assetsPrefix ?? ASSETS_PREFIX
-  const prerendered = ctx.prerendered ?? []
+  // A page with its files in the other languages beside it: without all of them, the Function renders the page.
+  const pages = (ctx.prerendered ?? []).map((page) =>
+    i18n && besideSource(i18n) ? pageAddresses(i18n, page) : [page],
+  )
   // One rule is the build's own folder.
-  const { files, closed } = fileRules(ctx.clientDir, prerendered, assetsPrefix, served, max - 1)
+  const { files, closed } = fileRules(ctx.clientDir, pages.flat(), assetsPrefix, served, max - 1)
   for (const folder of closed)
     ctx.log(
       `cloudflare: warning: ${folder}/ has more files than _routes.json can list one by one (${max} rules), so Pages serves the whole folder as files: no route is reached under ${folder}/. Keep files and routes in folders of their own, or use the Workers target.`,
     )
-  return [...new Set([`${assetsPrefix}*`, ...files, ...prerendered])].slice(0, max)
+  const rules = validRules([`${assetsPrefix}*`, ...files]).slice(0, max)
+  // The Function renders a page no file can be named after (Pages looks for the decoded address), or no rule can name.
+  const named = (address: string): boolean =>
+    address.length <= CLOUDFLARE_ROUTE_RULE_LENGTH && !/%[\dA-F]{2}/.test(fileFor(address))
+  for (const addresses of pages)
+    if (rules.length + addresses.length <= max && addresses.every(named)) rules.push(...addresses)
+  return rules
+}
+
+/**
+ * The static files `globs` take although no route answers their address, as Cloudflare's exceptions (`!/images/*`).
+ * The build's own folder goes by the endings of its files: the server answers addresses in it too, none with one.
+ */
+function filesFirst(
+  ctx: AdapterContext,
+  patterns: readonly string[],
+  globs: readonly string[],
+): string[] {
+  const prefix = ctx.assetsPrefix ?? ASSETS_PREFIX
+  const built = join(ctx.clientDir, prefix)
+  const names = existsSync(built) ? readdirSync(built, { recursive: true, encoding: 'utf8' }) : []
+  const endings = [...new Set(names.map((name) => extname(name)))].filter(Boolean)
+  const routes = patterns.map((pattern) => compilePattern(pattern).regex)
+  const { files } = fileRules(ctx.clientDir, ctx.prerendered ?? [], prefix, routesReach(patterns))
+  const left = files.filter((file) => !routes.some((route) => route.test(file)))
+  return [...endings.map((ending) => `${prefix}*${ending}`), ...left]
+    .filter((rule) => globs.some((glob) => covers(glob, rule)))
+    .map((rule) => `!${rule}`)
 }
 
 /** Resolves `runWorkerFirst` for the generated config; `'routes'` reads the built routes. */
 async function runWorkerFirst(
   option: CloudflareAdapterOptions['runWorkerFirst'],
-  serverEntry: string,
-  log: (message: string) => void,
+  ctx: AdapterContext,
 ): Promise<boolean | string[]> {
   if (option !== 'routes') return option ?? CLOUDFLARE_RUN_WORKER_FIRST
-  const mod = (await import(serverEntry)) as {
-    routes?: { pattern: string }[]
-    channels?: Record<string, unknown>
-  }
-  const patterns = workerFirstPatterns(
-    (mod.routes ?? []).map((r) => r.pattern),
-    Object.keys(mod.channels ?? {}).length > 0,
+  const { routes = [], channels = {}, options }: BuiltApp = await import(ctx.serverEntry)
+  const pages = routes.filter((r) => r.page || !r.endpoint).map((r) => r.pattern)
+  const patterns = [...routes.map((r) => r.pattern), ...localizedPatterns(options?.i18n, pages)]
+  const globs = workerFirstPatterns(patterns, Object.keys(channels).length > 0)
+  const max = CLOUDFLARE_ROUTE_RULES_MAX
+  const rules = validRules([...globs, ...filesFirst(ctx, patterns, globs)])
+  if (rules.length <= max) return rules
+  const all = validRules(['/*', ...filesFirst(ctx, patterns, ['/*'])])
+  ctx.log(
+    `cloudflare: note: the routes need ${rules.length} patterns and Cloudflare takes ${max}, so the Worker runs first for every request but those for static files`,
   )
-  if (patterns.length <= CLOUDFLARE_ROUTE_RULES_MAX) return patterns
-  log(
-    `cloudflare: warning: ${patterns.length} route patterns are over Cloudflare's ${CLOUDFLARE_ROUTE_RULES_MAX}; the Worker runs first for every request instead`,
-  )
-  return true
+  if (all.length > max)
+    ctx.log(
+      `cloudflare: warning: ${all.length - max} static files or folders have no pattern left and are not served: ${all
+        .slice(max, max + 3)
+        .join(', ')
+        .replaceAll('!', '')}… Keep files in folders no route reaches.`,
+    )
+  return all.slice(0, max)
 }
 
 /**
@@ -236,6 +284,8 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
   const env = (): string | undefined => options.env ?? (process.env.CLOUDFLARE_ENV || undefined)
   const workerModule = options.worker ?? WORKER_ENTRY
   const maxGzip = options.maxGzip === undefined ? {} : { maxGzip: options.maxGzip }
+  // A service's own adapter with one of these names its Worker itself.
+  const picked = options.config !== undefined || options.env !== undefined
   return {
     name: 'fyrqo/adapters/cloudflare',
     serverTarget: 'browser',
@@ -251,6 +301,8 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       )
       const app = readAppConfig(ctx.root, { config: options.config, env: env() })
       const source = app ? relative(ctx.root, app.file) : 'wrangler config'
+      const name = workerName(ctx.root, app?.config, ctx.service, picked)
+      const wrangler = { ...app?.config, name }
       const rust = ctx.backend?.runtime === 'rust'
       if (rust && !ctx.rust?.worker)
         throw new Error(
@@ -278,7 +330,12 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       // Jobs (`src/jobs`): their crons and queue (Workers; Pages Functions run only fetch).
       const jobs =
         target === 'workers'
-          ? await workerJobs(ctx.serverEntry, app?.config ?? {}, workerName(ctx.root), () => {})
+          ? await workerJobs(
+              ctx.serverEntry,
+              wrangler,
+              ctx.service ? name : workerName(ctx.root),
+              () => {},
+            )
           : undefined
       if (
         target === 'pages' &&
@@ -287,13 +344,19 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         ctx.log(
           "  note: Pages Functions run only fetch: jobs run after the request that sends them, and schedules don't tick (target 'workers' runs both)",
         )
-      const jobsAdded = jobs ? addJobs(app?.config ?? {}, jobs).added : []
-      const entry = workerEntry(
-        user,
-        exports,
-        channelsDo ? channelsClass() : '',
-        jobs ? { crons: jobsAdded, ...(jobs.queue ? { queue: jobs.queue.name } : {}) } : undefined,
-      )
+      const triggers = jobs && addJobs(wrangler, jobs)
+      const known = `the ${target === 'pages' ? 'Pages project' : 'Worker'} ${name}`
+      for (const what of [known, ...exclusive(triggers?.config ?? wrangler)])
+        ctx.claim?.(
+          what,
+          'Give each service its own: https://www.fyrqo.com/docs/cloudflare#several-services',
+        )
+      const workerCrons = triggers && {
+        crons: triggers.added,
+        others: triggers.others,
+        ...(jobs.queue ? { queue: jobs.queue.name } : {}),
+      }
+      const entry = workerEntry(user, exports, channelsDo ? channelsClass() : '', workerCrons)
       rmSync(out, { recursive: true, force: true })
       const generated = join(out, 'wrangler.json')
       let merged: ReturnType<typeof mergeWranglerConfig>
@@ -304,8 +367,9 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           if (app)
             writeRustBindings(workDir(ctx), app, devVarsFiles(dirname(app.file), app.env), source)
           await ctx.rust?.worker?.(out, maxGzip)
-        } else await bundle(ctx, entry, out, '_worker.js', 'browser', ['cloudflare:*'])
+        } else await bundleServer(ctx, entry, out, '_worker.js', 'cloudflare', ['cloudflare:*'])
         writeHeaders(out, ctx)
+        sayHeaderLimit(out, (m) => ctx.log(`cloudflare: ${m}`))
         writeFileSync(
           join(out, '.assetsignore'),
           '_worker.js\n_routes.json\n_headers\nfyrqo-addon.wasm\nwrangler.json\n',
@@ -314,11 +378,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           join(out, '_routes.json'),
           JSON.stringify({ version: 1, include: ['/*'], exclude }),
         )
-        merged = mergeWranglerConfig(
-          app?.config ?? {},
-          { target, name: workerName(ctx.root) },
-          source,
-        )
+        merged = mergeWranglerConfig(wrangler, { target, name }, source)
       } else {
         const assets = join(out, 'assets')
         const worker = join(out, 'worker')
@@ -338,9 +398,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
                 }
               : {}),
             channels: channelsDo,
-            ...(jobs
-              ? { jobs: { crons: jobsAdded, ...(jobs.queue ? { queue: jobs.queue.name } : {}) } }
-              : {}),
+            ...(workerCrons ? { jobs: workerCrons } : {}),
             ...maxGzip,
           })
           renameSync(join(out, '_worker.js'), worker)
@@ -350,16 +408,17 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
               classes: [...exports.classes, ...built.classes],
               handlers: [...exports.handlers, ...built.handlers.filter(isHandler)],
             }
-        } else await bundle(ctx, entry, worker, 'index.js', 'browser', ['cloudflare:*'])
+        } else await bundleServer(ctx, entry, worker, 'index.js', 'cloudflare', ['cloudflare:*'])
         writeHeaders(assets, ctx)
+        sayHeaderLimit(assets, (m) => ctx.log(`cloudflare: ${m}`))
         merged = mergeWranglerConfig(
-          app?.config ?? {},
+          wrangler,
           {
             target,
             main: 'worker/index.js',
             assetsDirectory: 'assets',
-            runWorkerFirst: await runWorkerFirst(options.runWorkerFirst, ctx.serverEntry, ctx.log),
-            name: workerName(ctx.root),
+            runWorkerFirst: await runWorkerFirst(options.runWorkerFirst, ctx),
+            name,
             ...(ctx.trailingSlash ? { trailingSlash: ctx.trailingSlash } : {}),
           },
           source,
@@ -377,21 +436,31 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       const config = app ? rebasePaths(merged.config, dirname(app.file), out) : merged.config
       mkdirSync(out, { recursive: true })
       writeFileSync(generated, `${JSON.stringify(config, null, 2)}\n`)
-      // Wrangler only follows the redirect next to the app's own config file.
+      // Wrangler only follows the redirect next to the app's own config file. Services would share it: they are deployed
+      // by the config each has, and one left from before would still send the last build it pointed to.
       const from = redirectDir(ctx.root, app)
-      mkdirSync(join(from, '.wrangler', 'deploy'), { recursive: true })
-      writeFileSync(
-        join(from, '.wrangler', 'deploy', 'config.json'),
-        deployRedirect(from, generated),
-      )
+      const redirect = join(from, '.wrangler', 'deploy', 'config.json')
+      const machine = target === 'pages' ? 'CF_PAGES' : 'WORKERS_CI'
+      const redirected =
+        (app && !options.env && ownsFolder(ctx.root, app, ctx.service)) ||
+        hostRoot(ctx, machine, relative(ctx.root, redirect)) === ctx.root
+      if (redirected) {
+        mkdirSync(dirname(redirect), { recursive: true })
+        writeFileSync(redirect, deployRedirect(from, generated))
+      } else rmSync(redirect, { force: true })
 
       const shown = relative(ctx.root, out) || out
       ctx.log(
         `cloudflare: ${shown} (${target === 'pages' ? 'Pages' : 'Workers with static assets'}${app ? `, from ${source}${app.env ? ` env.${app.env}` : ''}` : ''})`,
       )
       for (const note of [...(app?.notes ?? []), ...merged.notes]) ctx.log(`  note: ${note}`)
+      const deploy = target === 'pages' ? 'wrangler pages deploy' : 'wrangler deploy'
+      const file = relative(ctx.root, generated)
       ctx.log(
-        `  deploy: ${target === 'pages' ? 'wrangler pages deploy' : 'wrangler deploy'} (from ${from === ctx.root ? 'the project root' : relative(ctx.root, from)}; it reads ${relative(ctx.root, generated)})`,
+        redirected
+          ? `  deploy: ${deploy} (from ${from === ctx.root ? 'the project root' : relative(ctx.root, from)}; it reads ${file})`
+          : // Pages takes no path to a config, only a folder to run in.
+            `  deploy: ${deploy} ${target === 'pages' ? `--cwd ${shown}` : `-c ${file}`} (${known})`,
       )
       if (!app)
         ctx.log('  bindings: add a wrangler.jsonc (KV, D1, R2, vars…); Fyrqo fills in the rest')
@@ -410,6 +479,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
     },
     devPlatform: (ctx) =>
       startDevPlatform(ctx, {
+        picked,
         config: options.config,
         env: env(),
         worker: workerModule,

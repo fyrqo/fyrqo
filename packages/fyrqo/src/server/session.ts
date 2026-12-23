@@ -22,7 +22,7 @@ import {
 } from '#config/defaults'
 import { hasMethods, isRecord } from '#config/guards'
 import { base64url, unbase64url } from '#config/text'
-import { type KvStore, memoryKv } from '#data'
+import { type KvStore, memoryKv, paced } from '#data'
 import type { CookieOptions, Session, SessionValues } from '#router'
 import type { SessionOptions } from '#spec'
 import { serializeCookie } from './cookies.ts'
@@ -126,7 +126,7 @@ const now = (): number => Math.floor(Date.now() / 1000)
  *
  * The id is 128 random bits Fyrqo draws, never one a client chose: the cookie that carries it is encrypted with the
  * app's keys. A store that throws fails the request (a 500), so a session is never trusted, or reported ended, when
- * the store could not say.
+ * the store could not say. Only a session that nobody changed goes on without its longer life.
  */
 export interface SessionStore {
   /** The data of session `id`, or `null` when there is none: never stored, ended, or past its `ttl`. */
@@ -207,6 +207,30 @@ export function sessionStoreOf(
   if (!kv)
     throw new Error("[fyrqo] app.session.store 'kv' needs ctx.kv (`data.kv` in fyrqo.config.ts)")
   return kvSessionStore(kv)
+}
+
+/** The stores that failed to prolong a session, told once each. */
+const unprolonged = new WeakSet<SessionStore>()
+
+/**
+ * The newest stored data with this request's own changes: the keys it set or deleted (`touched`), and the values it
+ * changed in place since it read `before` (as JSON).
+ */
+function merged(
+  before: string,
+  own: SessionValues,
+  touched: ReadonlySet<string>,
+  newest: SessionValues,
+): SessionValues {
+  if (JSON.stringify(newest) === before) return own
+  const was: SessionValues = JSON.parse(before)
+  const out = { ...newest }
+  for (const key of new Set([...touched, ...Object.keys(was), ...Object.keys(own)])) {
+    if (!touched.has(key) && JSON.stringify(own[key]) === JSON.stringify(was[key])) continue
+    if (Object.hasOwn(own, key)) out[key] = own[key]
+    else delete out[key]
+  }
+  return out
 }
 
 /** `op` of the store, with a failure said as one: the request fails, it does not go on without the session. */
@@ -295,9 +319,9 @@ export function unavailableSession(message: string): Session {
   }
 }
 
-/** `ctx.session` when `app.session` is not configured: any use says how to turn it on. */
+/** `ctx.session` without the sessions plugin: any use says how to turn it on. */
 export const noSession: Session = unavailableSession(
-  '[fyrqo] ctx.session needs `app.session` in fyrqo.config.ts',
+  '[fyrqo] ctx.session needs the sessions plugin in fyrqo.config.ts: `plugins: [sessions()]`',
 )
 
 /** `ctx.session` in the render `revalidate` keeps for everybody. */
@@ -424,7 +448,14 @@ function sessionOf(
 ): LoadedSession {
   /** Ids whose stored data goes when the answer is written: replaced by `regenerate`, or ended by `destroy`. */
   const gone: string[] = []
-  const original = store && payload ? { id: payload.i, data: JSON.stringify(payload.d) } : undefined
+  const original =
+    store && payload
+      ? { id: payload.i, read: JSON.stringify(payload.d), signedIn: payload.r !== undefined }
+      : undefined
+  /** The keys this request set or deleted. */
+  const touched = new Set<string>()
+  /** `destroy` ended the session the request came with: one that is written after all has nothing of it. */
+  let ended = false
   const isNew = !payload
   const t = now()
   // A new session's id is drawn when something reads it or it is written: '' until then.
@@ -444,10 +475,13 @@ function sessionOf(
     has: (key) => Object.hasOwn(state.d, key),
     set(key, value) {
       state.d[key] = value
+      touched.add(key)
       dirty = true
       destroyed = false
     },
     delete(key) {
+      // Another request may have set it meanwhile.
+      touched.add(key)
       if (Object.hasOwn(state.d, key)) {
         delete state.d[key]
         dirty = true
@@ -464,6 +498,7 @@ function sessionOf(
       onEvent('session.destroyed')
       if (state.i) gone.push(state.i)
       state = { i: '', d: {}, c: now(), a: now() }
+      ended = true
       destroyed = true
       dirty = false
     },
@@ -488,38 +523,90 @@ function sessionOf(
       { ...options, maxAge: left },
     )
   }
+  // Kept alive: written again once a quarter of the idle time has passed, so busy sessions don't time out.
+  const stale = () => now() - state.a >= Math.floor(config.idle / 4)
   // Synchronous when there is nothing to write, the common case: no promise for the response to wait on.
   const write = (): string | null | Promise<string> => {
     if (destroyed) return raw ? serializeCookie(config.cookie, '', { ...options, maxAge: 0 }) : null
     const empty = Object.keys(state.d).length === 0
     if (empty && !raw) return null
-    // Kept alive: written again once a quarter of the idle time has passed, so busy sessions don't time out.
-    const stale = now() - state.a >= Math.floor(config.idle / 4)
-    if (!dirty && !stale) return null
+    if (!dirty && !stale()) return null
     return seal()
   }
   // The replaced or ended ids go first: a failure fails the request, so a signed-out session is never left
   // alive in the store behind an expired cookie.
-  const forget = async (from: SessionStore): Promise<void> => {
-    for (const id of gone.splice(0)) await guarded('delete', () => from.delete(id))
-  }
-  const commit = () => (store && gone.length ? forget(store).then(write) : write())
+  const commit = () => (store && gone.length ? forget(store, gone).then(write) : write())
   return {
     session,
     commit() {
       if (!store || !original) return commit()
-      if (!dirty && !gone.length && !destroyed && now() - state.a < Math.floor(config.idle / 4))
-        return null
-      return keyedWrite(store, original.id, async () => {
-        // A later request may have revoked or changed these values while a loader was waiting.
-        if (!destroyed) {
-          const latest = await guarded('get', () => store.get(original.id))
-          if (!latest || JSON.stringify(latest) !== original.data) return null
+      const changed = dirty || gone.length > 0 || destroyed
+      if (!changed && !stale()) return null
+      const own: Own = { ...original, data: state.d, touched, changed }
+      const update = async (): Promise<string | null> => {
+        if (!ended && (state.i === own.id || gone.includes(own.id))) {
+          const newest = await newestWith(store, own, state.i !== own.id)
+          if (!newest) return null
+          state.d = newest
         }
         return commit()
-      })
+      }
+      if (changed) return keyedWrite(store, own.id, () => paced(update))
+      return prolonged(store, keyedWrite(store, own.id, update))
     },
   }
+}
+
+/** The session was read as it is, so the request goes on when keeping it alive fails. The next one tries again. */
+const prolonged = (store: SessionStore, written: Promise<string | null>): Promise<string | null> =>
+  written.catch((e) => {
+    if (!unprolonged.has(store)) console.error('[fyrqo] a session was not prolonged:', e)
+    unprolonged.add(store)
+    return null
+  })
+
+/** Ends the stored sessions `ids`. Each is listed until it is gone: a refused one is tried again. */
+async function forget(store: SessionStore, ids: string[]): Promise<void> {
+  for (let id = ids[0]; id !== undefined; id = ids[0]) {
+    const old = id
+    await guarded('delete', () => store.delete(old))
+    ids.shift()
+  }
+}
+
+/** What a request read of a stored session, and made of it. */
+interface Own {
+  id: string
+  /** The data it read, as JSON. */
+  read: string
+  /** The session had a `regenerate()` before this request. */
+  signedIn: boolean
+  data: SessionValues
+  /** The keys it set or deleted. */
+  touched: ReadonlySet<string>
+  changed: boolean
+}
+
+/**
+ * The newest stored data with this request's own changes: another request of the visitor may have changed the session
+ * since this one read it. `null` when one ended it. A request that gave it a new id (`renewed`) and set values, such as
+ * the second of two sign-ins at the same moment, then has a session of its own: these values, and none of the old one.
+ * Not when the visitor was signed in before: that may have been the sign-out, and it wins.
+ */
+async function newestWith(
+  store: SessionStore,
+  own: Own,
+  renewed: boolean,
+): Promise<SessionValues | null> {
+  const newest = await guarded('get', () => store.get(own.id))
+  if (isRecord(newest)) return merged(own.read, own.data, own.touched, newest)
+  const values = Object.entries(own.data).filter(([key]) => own.touched.has(key))
+  if (renewed && !own.signedIn && values.length) return Object.fromEntries(values)
+  if (own.changed)
+    console.warn(
+      '[fyrqo] ctx.session: another request ended the session while this one changed it, so the change is not kept',
+    )
+  return null
 }
 
 /** Linked into an app's server entry only when it configures sessions. */

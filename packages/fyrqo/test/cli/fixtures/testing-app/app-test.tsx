@@ -55,6 +55,17 @@ test('html and hydrate: an island through the hook it imports', async () => {
   }
 })
 
+test('hydrate: an island gets its children as on a page, shown or not', async () => {
+  const file = join(import.meta.dir, 'src/components/Panel.tsx')
+  for (const open of [true, false]) {
+    const view = await hydrate(file, 'Panel', { open, children: 'Details' })
+    expect(view.queryAllByText('Details')).toHaveLength(open ? 1 : 0)
+    await user.click(view.getByRole('button'))
+    expect(view.getByRole('button').textContent).toBe(open ? 'Open' : 'Close')
+    expect(view.queryAllByText('Details')).toHaveLength(0)
+  }
+})
+
 test('createContext: a loader called directly', async () => {
   const ctx = createContext({ params: { slug: 'hello' } })
   expect(await loader(ctx)).toEqual({ slug: 'hello', seen: 'hello' })

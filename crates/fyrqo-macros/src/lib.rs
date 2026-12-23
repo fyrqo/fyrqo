@@ -18,6 +18,7 @@ use quote::{format_ident, quote};
 use syn::{FnArg, ItemFn, Pat, ReturnType, Type, parse_macro_input};
 
 mod data;
+mod found;
 mod routes;
 
 /// `#[derive(fyrqo::Data)]`: implements `fyrqo::Data`, the exact TypeScript type and JSON Schema
@@ -95,15 +96,15 @@ pub fn api(attr: TokenStream, item: TokenStream) -> TokenStream {
             .to_compile_error()
             .into();
     }
-    expand_export(f)
+    expand_export("api", f)
 }
 
 #[proc_macro_attribute]
 pub fn export(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    expand_export(parse_macro_input!(item as ItemFn))
+    expand_export("export", parse_macro_input!(item as ItemFn))
 }
 
-fn expand_export(f: ItemFn) -> TokenStream {
+fn expand_export(mark: &str, f: ItemFn) -> TokenStream {
     let name = &f.sig.ident;
     let wrapper = format_ident!("{}{}", EXPORT_WRAPPER_PREFIX, name);
     let mut binds = Vec::new();
@@ -146,7 +147,9 @@ fn expand_export(f: ItemFn) -> TokenStream {
     }
     let awaited = if f.sig.asyncness.is_some() { quote!(.await) } else { quote!() };
     let unwrap = if is_result(&f.sig.output) { quote!(.map_err(|e| e.to_string())?) } else { quote!() };
+    let missing = found::check(mark, name);
     let expanded = quote! {
+        #missing
         #f
 
         #[doc(hidden)]
@@ -213,7 +216,9 @@ fn hook(which: &str, attr: TokenStream, item: TokenStream) -> TokenStream {
             ::fyrqo::hook_bridge::after_json(__out).await
         }
     };
+    let missing = found::check(which, name);
     quote! {
+        #missing
         #f
 
         #[doc(hidden)]
@@ -260,7 +265,9 @@ pub fn plugin(attr: TokenStream, item: TokenStream) -> TokenStream {
             })?)
         }
     };
+    let missing = found::check("plugin", name);
     quote! {
+        #missing
         #f
 
         #[doc(hidden)]
@@ -299,7 +306,8 @@ fn worker_entry(attr: &str, item: TokenStream) -> TokenStream {
             .to_compile_error()
             .into();
     }
-    quote!(#f).into()
+    let missing = found::check(attr, &f.sig.ident);
+    quote!(#missing #f).into()
 }
 
 /// The Worker's Cron Trigger handler on the Rust runtime on Cloudflare (one per app):
@@ -346,8 +354,10 @@ pub fn codec(attr: TokenStream, item: TokenStream) -> TokenStream {
         Err(e) => return e.to_compile_error().into(),
     };
     let name = &s.ident;
+    let missing = found::check("codec", name);
     // The registration the build writes needs both: say so here, at the type, rather than in generated code.
     quote! {
+        #missing
         #s
         const _: () = {
             fn __fyrqo_codec<T: ::fyrqo::codec::Codec + ::core::default::Default>() {}

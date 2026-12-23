@@ -133,5 +133,7 @@ export function reportHooks(found: HooksFound, told = new Set<string>()): HookUs
     if (!said.has(text) && !told.has(text)) console.warn(`  [fyrqo] ${text}`)
     told.add(text)
   }
-  return found.uses.filter((use) => use.island)
+  // A server can be bundled more than once, and each time says what it found.
+  const islands = found.uses.filter((use) => use.island).map((use) => [hookNote(use), use] as const)
+  return [...new Map(islands).values()]
 }

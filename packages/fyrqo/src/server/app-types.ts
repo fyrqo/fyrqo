@@ -1,4 +1,5 @@
 /** Request, hook and application contracts shared by the server's runtime modules. */
+import type { PageFile } from '#config/paths'
 import type { Drivers } from '#data'
 import type { JobContext, JobInfo, JobsConfig, JobsHost } from '#jobs'
 import type { ChannelModule } from '#realtime/server'
@@ -10,6 +11,7 @@ import type {
   PageModule,
   PluginContext,
   RouteDef,
+  RouteInfo,
 } from '#router'
 import type { Codec } from '#router/codecs'
 import type * as Spec from '#spec'
@@ -45,9 +47,15 @@ export type ResponseChecker = (
   response: Response,
 ) => Response | Promise<Response>
 
-/** What `handle` in `src/hooks.ts` receives: the request, before routing. */
-// The context of `handle`, which runs before routing and the plugins: none of their values yet.
-export type HookContext = Omit<PluginContext, 'params' | 'search' | 'route'>
+/** What `handle` in `src/hooks.ts` receives: the request before its route runs, so without `params` and `search`. */
+// `handle` runs before the plugins: none of their values yet.
+export type HookContext = Omit<PluginContext, 'params' | 'search' | 'route'> & {
+  /**
+   * The route that will answer, as the hooks after `handle` see it: `ctx.route.id` is `'/v2/users'` also for `/users`
+   * with a version header, and `'/blog/[slug]'` also behind a locale prefix. `null` where no route answers (a 404).
+   */
+  route: RouteInfo
+}
 
 /**
  * Parses a query string with a route module's `search` schema: the value for `ctx.search`, or
@@ -105,12 +113,16 @@ export type Handle = (input: {
 }) => Response | Promise<Response>
 
 /**
- * `init` in `src/hooks.ts`: runs once before the first request is answered (connections, caches, checks). The
- * server's readiness check is 503 until it has finished; one that throws keeps the instance out of rotation.
+ * `init` in `src/hooks.ts`: runs before the first request is answered (connections, caches, checks). The server's
+ * readiness check is 503 until it has finished. One that throws keeps the instance out of rotation and runs again after
+ * a pause, until it works.
  */
 export type Init = (input: { env: Record<string, unknown> }) => unknown
 
-/** `audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). */
+/**
+ * `audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). The host
+ * waits for what it promises; an event it fails on is one JSON line on standard error.
+ */
 export type AuditSink = (event: AuditEvent) => unknown
 
 export interface Hooks {
@@ -183,7 +195,10 @@ export interface App {
 }
 
 export type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
-  /** Runs `init` from `src/hooks.ts` once (later calls get the same promise); servers call it at start. */
+  /**
+   * Runs `init` from `src/hooks.ts` once (later calls get the same promise); servers call it at start. After one that
+   * failed, the next call runs it again.
+   */
   init?(env?: Record<string, unknown>): Promise<void>
   /**
    * Runs `onStart` of the plugins, then of `src/hooks.ts` (once; later calls get the same promise). Servers call it
@@ -192,8 +207,13 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
   start?(env?: Record<string, unknown>): Promise<void>
   /** Runs `onStop` of `src/hooks.ts`, then of the plugins, last first. Servers call it once they stop accepting. */
   stop?(): Promise<void>
-  /** Whether this deployment serves `path` (its route lists); servers ask it before a prerendered page. */
+  /** Whether this deployment serves the route path `path` (its route lists). */
   served(path: string, platform?: unknown): boolean
+  /**
+   * What the app knows of the file at `address`, a prerendered page or one of the app's own: servers ask before they
+   * send it. `null`: a page this deployment leaves out (its route lists), and the app answers.
+   */
+  page(request: Request, address: string, platform?: unknown): PageFile | null
   /** The app's jobs (`src/jobs`): servers start their runner, Workers hand them queue batches and cron ticks. */
   jobs?: JobsHost
 }

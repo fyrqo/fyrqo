@@ -175,6 +175,95 @@ test("runWorkerFirst: 'routes' writes the route globs", async () => {
   expect(assets.run_worker_first).toEqual(['/', '/blog/*'])
 })
 
+/** What asks first for `path` with these `run_worker_first` rules: Cloudflare reads the exceptions (`!`) before the rest. */
+function first(rules: unknown, path: string): 'worker' | 'files' {
+  const list = Array.isArray(rules) ? rules.map(String) : []
+  const takes = (rule: string): boolean =>
+    new RegExp(`^${rule.split('*').map(RegExp.escape).join('.*')}$`).test(path)
+  if (list.some((rule) => rule.startsWith('!') && takes(rule.slice(1)))) return 'files'
+  return list.some(takes) ? 'worker' : 'files'
+}
+
+/** `run_worker_first` of a build with these routes, options and client files, checked by Cloudflare's rules for it. */
+async function workerFirst(
+  routes: { pattern: string; endpoint?: object }[],
+  options: object = {},
+  files: string[] = [],
+): Promise<string[]> {
+  const a = app()
+  writeFileSync(
+    a.serverEntry,
+    `export const routes = ${JSON.stringify(routes)}
+export const options = ${JSON.stringify(options)}
+export const drivers = undefined
+export async function handler() { return new Response('ok') }
+`,
+  )
+  for (const file of files) {
+    mkdirSync(join(a.clientDir, file, '..'), { recursive: true })
+    writeFileSync(join(a.clientDir, file), '')
+  }
+  await run(a, { runWorkerFirst: 'routes' })
+  const { assets } = json(join(a.outDir, 'cloudflare', 'wrangler.json'))
+  const rules = (assets as { run_worker_first: string[] }).run_worker_first
+  expect(rules.length).toBeLessThanOrEqual(100)
+  expect(rules.filter((rule) => rule.length > 100)).toEqual([])
+  const covered = rules.filter((rule) =>
+    rules.some((r) => r !== rule && r.endsWith('*') && rule.startsWith(r.slice(0, -1))),
+  )
+  expect(covered).toEqual([])
+  return rules
+}
+
+const es = {
+  source: 'en',
+  locales: [{ code: 'en' }, { code: 'es' }],
+  routing: 'prefix-except-source',
+  detect: ['url', 'header'],
+  cookie: false,
+  pathTranslations: {
+    es: { '/docs/[slug]': '/documentacion/[slug]', '/about': '/acerca' },
+  },
+}
+
+test("runWorkerFirst: 'routes' names a page's addresses in every language", async () => {
+  const rules = await workerFirst(
+    [
+      { pattern: '/' },
+      { pattern: '/about' },
+      { pattern: '/docs/[slug]' },
+      { pattern: '/api/users', endpoint: {} },
+    ],
+    { i18n: es },
+    ['es/acerca.html', 'es/brochure.pdf'],
+  )
+  for (const path of ['/', '/about', '/docs/a', '/api/users', '/es', '/es/acerca'])
+    expect([path, first(rules, path)]).toEqual([path, 'worker'])
+  expect(first(rules, '/es/documentacion/a')).toBe('worker')
+  for (const path of ['/_fyrqo/a.js', '/favicon.svg', '/es/brochure.pdf'])
+    expect([path, first(rules, path)]).toEqual([path, 'files'])
+})
+
+test("runWorkerFirst: 'routes' leaves the files no route answers to Cloudflare, under a catch-all and over the limit", async () => {
+  const files = ['_fyrqo/deep/b.css', 'images/a.png', 'images/deep/b.png', 'blog/2026/a.png']
+  const kept = ['/_fyrqo/a.js', '/_fyrqo/deep/b.css', ...files.slice(1).map((file) => `/${file}`)]
+  const dynamic = await workerFirst([{ pattern: '/' }, { pattern: '/[slug]' }], {}, files)
+  const many = await workerFirst(
+    Array.from({ length: 60 }, (_, i) => ({ pattern: `/p${i}/[id]` })),
+    { i18n: { ...es, pathTranslations: undefined } },
+    files,
+  )
+  for (const rules of [dynamic, many])
+    for (const path of kept) expect([path, first(rules, path)]).toEqual([path, 'files'])
+  for (const path of ['/', '/hello', '/_fyrqo/ch/chat'])
+    expect([path, first(dynamic, path)]).toEqual([path, 'worker'])
+  // A route wins over a file of the same name, as `/[slug]` over `/favicon.svg`.
+  expect(first(dynamic, '/favicon.svg')).toBe('worker')
+  expect(first(many, '/favicon.svg')).toBe('files')
+  for (const path of ['/p0/a', '/es/p59/a'])
+    expect([path, first(many, path)]).toEqual([path, 'worker'])
+})
+
 test('an app config that sets what Fyrqo owns fails the build, naming the key', async () => {
   const a = app({ 'wrangler.jsonc': '{ "name": "x", "main": "src/index.ts" }' })
   await expect(run(a)).rejects.toThrow('wrangler.jsonc: "main" is written by Fyrqo')
@@ -210,10 +299,24 @@ test("Pages: today's single directory, plus wrangler.json (not uploaded)", async
   expect(logs[0]).toBe('cloudflare: dist/pages (Pages, from wrangler.toml)')
 })
 
+test('a _headers file with more rules than Cloudflare reads is said, with the first path it skips', async () => {
+  // Two lines per rule (`/p0`, `/p0/*`), after the one of the build's own files.
+  const headers = (count: number): Record<string, unknown> => ({
+    headers: Array.from({ length: count }, (_, i) => ({ path: `/p${i}`, set: { 'X-A': 'b' } })),
+  })
+  for (const target of ['workers', 'pages'] as const) {
+    const said = (await run(app(), { target }, headers(50))).filter((m) => m.includes('_headers'))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain('101 rules and Cloudflare reads the first 100')
+    expect(said[0]).toContain('from /p49/* on')
+    expect((await run(app(), { target }, headers(49))).join()).not.toContain('_headers')
+  }
+})
+
 /** Who answers `url` on Pages: an excluded URL never reaches the Function (exclusions win over `include`). */
 function answers(exclude: readonly string[], url: string): 'files' | 'function' {
   const excluded = exclude.some((rule) =>
-    rule.endsWith('/*') ? url.startsWith(rule.slice(0, -1)) : rule === url,
+    rule.endsWith('*') ? url.startsWith(rule.slice(0, -1)) : rule === url,
   )
   return excluded ? 'files' : 'function'
 }
@@ -325,13 +428,83 @@ test("Pages: with locales in the URL, a locale's folder is as open as the routes
     ['/', '/brand/profile'],
     ['es/brand/assets/a.png', 'es/media/b.png', 'brand/assets/a.png', 'media/b.png'],
     {},
-    JSON.stringify({ i18n: { locales: [{ code: 'en' }, { code: 'es' }] } }),
+    JSON.stringify({ i18n: { ...es, pathTranslations: undefined } }),
   )
   expect(exclude).toEqual(
     expect.arrayContaining(['/es/brand/assets/*', '/es/media/*', '/brand/assets/*', '/media/*']),
   )
   for (const url of ['/es/brand/profile', '/brand/profile', '/es/brand', '/es'])
     expect([url, answers(exclude, url)]).toEqual([url, 'function'])
+})
+
+test('Pages: a folder of files beside the translated address of a route stays open', async () => {
+  const exclude = await pagesExclude(
+    ['/', '/docs/[slug]'],
+    ['es/documentacion/logo.png', 'es/docs/logo.png', 'es/media/b.png'],
+    {},
+    JSON.stringify({ i18n: es }),
+  )
+  expect(exclude).toEqual(
+    expect.arrayContaining(['/es/documentacion/logo.png', '/es/docs/logo.png', '/es/media/*']),
+  )
+  for (const url of ['/es/documentacion/intro', '/es/docs/intro', '/docs/intro'])
+    expect([url, answers(exclude, url)]).toEqual([url, 'function'])
+})
+
+test('Pages: the files beside a page in the other languages are served with it, or none of them', async () => {
+  const pages = Array.from({ length: 40 }, (_, i) => `/p${i}`)
+  const written = pages.flatMap((page) => [`${page.slice(1)}.html`, `${page.slice(1)}.es.html`])
+  const exclude = await pagesExclude(
+    ['/', '/[slug]'],
+    ['robots.txt', ...written],
+    { prerendered: pages },
+    JSON.stringify({ i18n: { ...es, routing: 'none', pathTranslations: undefined } }),
+  )
+  expect(answers(exclude, '/robots.txt')).toBe('files')
+  // Cloudflare opens `/p0.es.html` at `/p0.es`.
+  const each = pages.map((page) =>
+    [page, `${page}.es.html`, `${page}.es`].map((url) => answers(exclude, url)).join(),
+  )
+  expect(new Set(each)).toEqual(new Set(['files,files,files', 'function,function,function']))
+  expect(each[0]).toBe('files,files,files')
+  expect(exclude.length).toBeLessThanOrEqual(90)
+})
+
+test('Pages: a file and a page are excluded by the address a browser asks for', async () => {
+  const long = `/ar/${'%D8%AD'.repeat(17)}`
+  const prerendered = ['/ar/%D8%AD%D9%88%D9%84', '/items/a%20b', '/items/a%3Ab', long]
+  const picture = `images/${'é'.repeat(40)}.png`
+  const exclude = await pagesExclude(
+    ['/', '/items/[name]', '/images/[name]', '/%C3%BCber-uns/[name]'],
+    [
+      'ar/حول.html',
+      'items/a b.html',
+      'items/a%3Ab.html',
+      `ar/${'ح'.repeat(17)}.html`,
+      'résumé 1.pdf',
+      'über-uns/logo.svg',
+      picture,
+    ],
+    { prerendered },
+  )
+  for (const url of [
+    '/ar/%D8%AD%D9%88%D9%84',
+    '/items/a%20b',
+    '/r%C3%A9sum%C3%A9%201.pdf',
+    '/%C3%BCber-uns/logo.svg',
+    encodeURI(`/${picture}`),
+  ])
+    expect([url, answers(exclude, url)]).toEqual([url, 'files'])
+  for (const url of [
+    // No file can be named after it: the Function renders the page.
+    '/items/a%3Ab',
+    // A rule has at most 100 characters: the Function renders what has no rule.
+    long,
+    '/%C3%BCber-uns/team',
+    '/images/%C3%A9',
+  ])
+    expect([url, answers(exclude, url)]).toEqual([url, 'function'])
+  expect(exclude.filter((rule) => rule.length > 100)).toEqual([])
 })
 
 test('Pages: over the rule limit, pages lose their rule before files, and a folder too large to list is one rule, with a warning', async () => {

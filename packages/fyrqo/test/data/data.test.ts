@@ -32,7 +32,8 @@ test('reading an expired sqlite key never erases a refresh written meanwhile', a
   const file = join(dir, 'kv.db')
   const disk = sqlite(file)
   expect(await disk.query('PRAGMA journal_mode')).toMatchObject([{ journal_mode: 'wal' }])
-  expect(await disk.query('PRAGMA busy_timeout')).toMatchObject([{ timeout: 5000 }])
+  // A wait inside SQLite would stop the whole process (sqlite-file.test.ts).
+  expect(await disk.query('PRAGMA busy_timeout')).toMatchObject([{ timeout: 0 }])
   const reader = sqliteKv(file)
   const writer = sqliteKv(file)
   for (let i = 0; i < 10; i++) {

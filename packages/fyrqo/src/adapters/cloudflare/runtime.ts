@@ -4,7 +4,8 @@
  * app's `data` options, which the generated Worker entry hands over with `configure()`.
  */
 import { CLOUDFLARE_OPTIONS_KEY } from '#config/keys'
-import { createData, type Database, type DataOptions, type Drivers, type KvStore } from '#data'
+import { createData, type DataOptions, type Drivers } from '#data'
+import { type AppDatabase, type AppDbs, type AppKv, type AppKvs, contextStores } from '#router'
 
 interface Options {
   data?: DataOptions
@@ -19,10 +20,10 @@ export function configure(options: Options): void {
 
 /** What `platformContext` returns: the stores loaders get, and the platform they came from. */
 export interface PlatformContext<E, C> {
-  kv: KvStore
-  db: Database
-  kvs: Readonly<Record<string, KvStore>>
-  dbs: Readonly<Record<string, Database>>
+  kv: AppKv
+  db: AppDatabase
+  kvs: AppKvs
+  dbs: AppDbs
   platform: { env: E; ctx: C }
 }
 
@@ -32,7 +33,8 @@ export function platformContext<E extends object, C = undefined>(
   ctx?: C,
 ): PlatformContext<E, C> {
   const options = ((globalThis as Record<symbol, unknown>)[CLOUDFLARE_OPTIONS_KEY] ?? {}) as Options
-  const data = createData(options.data, () => env as Record<string, unknown>, options.drivers)
-  const { kv, db, kvs, dbs } = data
+  const { kv, db, kvs, dbs } = contextStores(
+    createData(options.data, () => env as Record<string, unknown>, options.drivers),
+  )
   return { kv, db, kvs, dbs, platform: { env, ctx: ctx as C } }
 }

@@ -59,7 +59,7 @@ Supported means tested in CI, on every pull request that touches the code a runt
 
 | Runtime | Versions | What CI runs |
 | --- | --- | --- |
-| Bun | 1.4 and later (`engines` of `fyrqo`) | the latest Bun release: the build, the unit tests and the Bun server |
+| Bun | 1.4.5 and later (`engines` of `fyrqo`) | the latest Bun release: the build, the unit tests and the Bun server; 1.4.5: the unit tests |
 | Node | 22 | the Node adapter, and the hosts that run on Node (Netlify, AWS Lambda) |
 | Deno | 2 | the Deno adapter, on the latest 2.x |
 | Rust | stable; the crates declare 1.89 as their minimum (`fyrqo-worker`: 1.91) | the crates and the Rust runtime on the latest stable Rust |
@@ -69,6 +69,18 @@ Other versions may work (the Node adapter's output runs on Node 20 and later), b
 the crates with their minimum Rust version.
 
 Dropping a runtime version from this table is a breaking change.
+
+### Hosts
+
+| Host | State | What CI runs |
+| --- | --- | --- |
+| Bun, Node, Deno, static hosts | supported | the example apps, started as the guide says, and their answers compared with the last release's |
+| Rust server | experimental | the same, and a comparison with the answers of the TypeScript runtime |
+| Cloudflare | experimental | the same, in Cloudflare's local runtime |
+| Vercel, Netlify, AWS Lambda | experimental | the output of the build, and calls of its function |
+
+Experimental means that some rare cases still behave differently there, or that the tests don't run on the host
+itself. Try your app on it before you rely on it.
 
 ## Benchmark evidence
 

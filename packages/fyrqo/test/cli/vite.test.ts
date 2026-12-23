@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type FyrqoViteOptions, fyrqo } from '../../src/cli/vite.ts'
 import { renderToString } from '../../src/cli/vite-server.ts'
+import { BROWSER_DEFINE } from '../../src/compiler/index.ts'
 import { projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -26,6 +27,8 @@ test('Vite compiles each environment with stable ids and the same local runtime'
   const server = p.transform(source, file, { ssr: true })
   expect(p.enforce).toBe('pre')
   expect(p.config().ssr.noExternal).toContain('fyrqo')
+  // For the browser only: a server needs all of the core.
+  expect(p.config().environments).toEqual({ client: { define: BROWSER_DEFINE } })
   expect(client?.code).toContain('virtual:fyrqo/dom')
   expect(client?.code).toContain('__fi_Count')
   expect(server?.code).toContain('virtual:fyrqo/ssr')

@@ -2,8 +2,8 @@ import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type Kept, physicalPath, within } from '#adapters/utils/paths'
 import { SQLITE_PATH } from '#config/defaults'
+import { crateDirs } from './app-crates.ts'
 import type { ResolvedConfig } from './config.ts'
-import { crateDirs } from './crates.ts'
 
 /** The parts of the config that say where the app's own files are. */
 export type InputDirs = Pick<

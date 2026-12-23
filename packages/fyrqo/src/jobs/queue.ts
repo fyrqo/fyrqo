@@ -32,6 +32,17 @@ export interface JobQueue {
   unlock?(key: string, until: number): Promise<void>
 }
 
+/** The queues that only this process sees. */
+const local = new WeakSet<JobQueue>()
+
+/** Notes that only this process sees `queue`: its locks say nothing to the app's other instances. */
+export function markLocal(queue: JobQueue): void {
+  local.add(queue)
+}
+
+/** Whether all instances of the app see the locks of `queue`. A queue of the app's own has to see to that (`lock`). */
+export const isShared = (queue: JobQueue): boolean => !local.has(queue)
+
 /** Encode both names unambiguously, using the same representation on both runtimes. */
 export const scopedKey = (name: string, key: string): string => `${JSON.stringify(name)}:${key}`
 
@@ -61,7 +72,7 @@ export function memoryQueue(options: MemoryQueueOptions = {}): JobQueue {
     if (job.key !== undefined && keys.get(scopedKey(job.name, job.key)) === job.id)
       keys.delete(scopedKey(job.name, job.key))
   }
-  return {
+  const queue: JobQueue = {
     async push(job) {
       const held = job.key === undefined ? undefined : keys.get(scopedKey(job.name, job.key))
       if (held !== undefined) return held
@@ -134,4 +145,6 @@ export function memoryQueue(options: MemoryQueueOptions = {}): JobQueue {
       return true
     },
   }
+  markLocal(queue)
+  return queue
 }

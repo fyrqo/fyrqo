@@ -5,14 +5,26 @@
 //! comparisons, number formatting, `JSON.stringify`, string and array methods). The output is
 //! therefore byte-identical to the TypeScript runtime's, with no JS engine involved.
 
-use indexmap::IndexMap;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-pub type Object = IndexMap<String, Value>;
+mod checked;
+mod deep;
+mod json;
+mod module;
+pub(crate) use checked::thrown;
+pub use checked::{Fault, fields_of, kind, object};
+pub(crate) use deep::each_leaf;
+pub use deep::{List, Object};
+pub use json::{json_parse, parse};
+pub use module::{Constant, Localized, Module};
+
+/// How deep the lists and objects may be nested in what the runtime keeps as a tree of serde_json, which goes through
+/// its values by calling itself: what it reads back, with room for what is around them.
+const TREE_LEVELS: usize = 100;
 
 /// A JavaScript value. Cheap to clone: strings, arrays and objects are shared.
 #[derive(Clone, Debug, Default)]
@@ -23,7 +35,7 @@ pub enum Value {
     Bool(bool),
     Number(f64),
     String(Arc<str>),
-    Array(Arc<Vec<Value>>),
+    Array(Arc<List>),
     Object(Arc<Object>),
     /// Already-escaped HTML (a rendered JSX element). Rendered as is.
     Html(Arc<str>),
@@ -37,6 +49,18 @@ pub enum Value {
     Error(Arc<crate::answers::ErrorValue>),
     /// A `URL` (`ctx.url`, the `url` prop): its plain fields, and its address where a string is wanted.
     Url(Arc<crate::Url>),
+    /// A child of an island, as the island's code gets it ([`Render::island_props`](crate::Render::island_props)).
+    Children(Arc<Children>),
+}
+
+/// A child of an island: it acts like the value it is, and is an object to `typeof`. Where it is rendered,
+/// `<!--{-->` goes before the first child and `<!--}-->` after the last: the browser has no copy of them and finds
+/// them by these marks.
+#[derive(Debug)]
+pub struct Children {
+    pub(crate) value: Value,
+    pub(crate) first: bool,
+    pub(crate) last: bool,
 }
 
 /// A `File` of a posted form: its name, type and size, and its text (`await file.text()`).
@@ -88,7 +112,7 @@ impl Value {
         Value::Html(s.into())
     }
     pub fn array(items: Vec<Value>) -> Value {
-        Value::Array(Arc::new(items))
+        Value::Array(Arc::new(items.into()))
     }
     pub fn object<I: IntoIterator<Item = (K, Value)>, K: Into<String>>(entries: I) -> Value {
         Value::Object(Arc::new(entries.into_iter().map(|(k, v)| (k.into(), v)).collect()))
@@ -99,7 +123,8 @@ impl Value {
     }
     /// Converts back into a Rust type.
     pub fn to_serde<T: DeserializeOwned>(&self) -> Result<T, serde_json::Error> {
-        serde_json::from_value(self.to_json_value())
+        let json = self.json_tree().map_err(<serde_json::Error as serde::de::Error>::custom)?;
+        serde_json::from_value(json)
     }
 
     pub fn is_nullish(&self) -> bool {
@@ -118,7 +143,8 @@ impl Value {
             | Value::File(_)
             | Value::Response(_)
             | Value::Error(_)
-            | Value::Url(_) => "object",
+            | Value::Url(_)
+            | Value::Children(_) => "object",
             Value::Bool(_) => "boolean",
             Value::Number(_) => "number",
             Value::String(_) => "string",
@@ -152,6 +178,7 @@ impl Value {
             | Value::Response(_)
             | Value::Error(_)
             | Value::Url(_) => string_to_number(&self.to_js_string()),
+            Value::Children(c) => c.value.to_number(),
         }
     }
 
@@ -163,22 +190,23 @@ impl Value {
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => number_to_string(*n),
             Value::String(s) | Value::Html(s) => s.to_string(),
-            Value::Array(items) => items
-                .iter()
-                .map(|v| if v.is_nullish() { String::new() } else { v.to_js_string() })
-                .collect::<Vec<_>>()
-                .join(","),
+            Value::Array(items) => {
+                let mut out = String::new();
+                deep::write_items(&mut out, items, ",", 0);
+                out
+            }
             Value::Object(_) => "[object Object]".into(),
             Value::Promise(_) => "[object Promise]".into(),
             Value::File(_) => "[object File]".into(),
             Value::Response(_) => "[object Response]".into(),
             Value::Error(e) => e.to_string(),
             Value::Url(u) => u.href(),
+            Value::Children(c) => c.value.to_js_string(),
         }
     }
 
-    /// Property access: `v.key` / `v[key]`. Missing → `undefined`; on null/undefined → `undefined`
-    /// (the compiler only emits this for `?.`, or where the TS types say the value exists).
+    /// Property access: `v.key` / `v[key]`. Missing → `undefined`; on null/undefined → `undefined` (compiled code
+    /// calls this on a value that is there, and [`Value::read`] on every other one).
     pub fn get(&self, key: &str) -> Value {
         match self {
             Value::Object(o) => o.get(key).cloned().unwrap_or_default(),
@@ -209,6 +237,7 @@ impl Value {
             Value::Response(r) => r.get(key),
             Value::Error(e) => e.get(key),
             Value::Url(u) => u.get(key),
+            Value::Children(c) => c.value.get(key),
             _ => Value::Undefined,
         }
     }
@@ -216,6 +245,11 @@ impl Value {
     /// `v[i]` with a computed key.
     pub fn index(&self, key: &Value) -> Value {
         match key {
+            // The common read, `items[i]`, without the text of the number.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            Value::Number(n) if n.fract() == 0.0 && (0.0..4_294_967_295.0).contains(n) && self.is_list() => {
+                self.items().get(*n as usize).cloned().unwrap_or_default()
+            }
             Value::Number(n) if n.fract() == 0.0 && *n >= 0.0 => self.get(&number_to_string(*n)),
             other => self.get(&other.to_js_string()),
         }
@@ -223,6 +257,10 @@ impl Value {
 
     pub fn length(&self) -> Value {
         self.get("length")
+    }
+
+    fn is_list(&self) -> bool {
+        matches!(self, Value::Array(_))
     }
 
     /// The array items (empty for anything else).
@@ -255,12 +293,31 @@ impl Value {
             return None;
         }
         let mut out = String::new();
-        write_json(&mut out, self);
+        write_json(&mut out, self, 0);
         Some(out)
     }
 
     /// As a `serde_json::Value` (`undefined` becomes `null`, as in arrays).
+    ///
+    /// # Panics
+    /// Where [`Value::json_tree`] is an error.
     pub fn to_json_value(&self) -> serde_json::Value {
+        self.json_tree().unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// As a `serde_json::Value`, for a value that may be nested deep.
+    ///
+    /// # Errors
+    /// A `RangeError` when it is nested deeper than 100 levels.
+    pub fn json_tree(&self) -> crate::Result<serde_json::Value> {
+        if deep::over(self, TREE_LEVELS) {
+            let message = format!("The value is nested deeper than {TREE_LEVELS} levels");
+            return Err(thrown("RangeError", message));
+        }
+        Ok(self.tree())
+    }
+
+    fn tree(&self) -> serde_json::Value {
         match self {
             Value::Undefined | Value::Null => serde_json::Value::Null,
             Value::Bool(b) => serde_json::Value::Bool(*b),
@@ -275,19 +332,20 @@ impl Value {
                 })
                 .unwrap_or(serde_json::Value::Null),
             Value::String(s) | Value::Html(s) => serde_json::Value::String(s.to_string()),
-            Value::Array(a) => serde_json::Value::Array(a.iter().map(Value::to_json_value).collect()),
+            Value::Array(a) => serde_json::Value::Array(a.iter().map(Value::tree).collect()),
             Value::Object(o) => serde_json::Value::Object(
                 own_properties(o)
                     .filter(|(_, v)| !matches!(v, Value::Undefined))
-                    .map(|(k, v)| (k.clone(), v.to_json_value()))
+                    .map(|(k, v)| (k.clone(), v.tree()))
                     .collect(),
             ),
             // A File has no enumerable property of its own: `{}`, as `JSON.stringify(file)` gives.
             Value::Promise(_) | Value::File(_) | Value::Response(_) => {
                 serde_json::Value::Object(serde_json::Map::new())
             }
-            Value::Error(e) => e.own().to_json_value(),
+            Value::Error(e) => e.own().tree(),
             Value::Url(u) => serde_json::Value::String(u.href()),
+            Value::Children(c) => c.value.tree(),
         }
     }
 }
@@ -319,10 +377,7 @@ pub fn own_properties(o: &Object) -> impl Iterator<Item = (&String, &Value)> {
 }
 
 fn index_of_key(key: &str) -> Option<usize> {
-    if key.is_empty() || (key.len() > 1 && key.starts_with('0')) {
-        return None;
-    }
-    key.parse().ok()
+    array_index(key).map(|index| index as usize)
 }
 
 impl From<serde_json::Value> for Value {
@@ -442,8 +497,9 @@ pub(crate) fn write_json_string(out: &mut String, s: &str) {
     out.push('"');
 }
 
-fn write_json(out: &mut String, v: &Value) {
+fn write_json(out: &mut String, v: &Value, depth: usize) {
     match v {
+        Value::Array(_) | Value::Object(_) if depth == deep::DEEP => deep::write_json_of(out, v),
         Value::Undefined | Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => {
@@ -460,13 +516,14 @@ fn write_json(out: &mut String, v: &Value) {
                 if i > 0 {
                     out.push(',');
                 }
-                write_json(out, item);
+                write_json(out, item, depth + 1);
             }
             out.push(']');
         }
         Value::Promise(_) | Value::File(_) | Value::Response(_) => out.push_str("{}"),
-        Value::Error(e) => write_json(out, &e.own()),
+        Value::Error(e) => write_json(out, &e.own(), 0),
         Value::Url(u) => write_json_string(out, &u.href()),
+        Value::Children(c) => write_json(out, &c.value, depth),
         Value::Object(o) => {
             out.push('{');
             let mut first = true;
@@ -480,7 +537,7 @@ fn write_json(out: &mut String, v: &Value) {
                 first = false;
                 write_json_string(out, k);
                 out.push(':');
-                write_json(out, item);
+                write_json(out, item, depth + 1);
             }
             out.push('}');
         }
@@ -490,11 +547,6 @@ fn write_json(out: &mut String, v: &Value) {
 /// `JSON.stringify` of anything serializable, with JS number formatting.
 pub fn stringify<T: Serialize + ?Sized>(value: &T) -> String {
     Value::from_serde(value).to_json().unwrap_or_else(|| "null".into())
-}
-
-/// `JSON.parse`.
-pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
-    serde_json::from_str::<serde_json::Value>(text).map(Value::from)
 }
 
 /* ---------------------------------------------------------------- operators */
@@ -509,6 +561,7 @@ fn primitive(v: &Value) -> Value {
         | Value::Response(_)
         | Value::Error(_)
         | Value::Url(_) => Value::str(v.to_js_string()),
+        Value::Children(c) => primitive(&c.value),
         other => other.clone(),
     }
 }
@@ -523,6 +576,10 @@ pub fn add(a: &Value, b: &Value) -> Value {
     } else {
         Value::Number(a.to_number() + b.to_number())
     }
+}
+/// `x++` where `x` may hold text: the number it reads as, and `by`.
+pub fn increment(a: &Value, by: &Value) -> Value {
+    Value::Number(a.to_number() + by.to_number())
 }
 pub fn sub(a: &Value, b: &Value) -> Value {
     Value::Number(a.to_number() - b.to_number())
@@ -556,6 +613,8 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::File(x), Value::File(y)) => Arc::ptr_eq(x, y),
         (Value::Response(x), Value::Response(y)) => Arc::ptr_eq(x, y),
         (Value::Error(x), Value::Error(y)) => Arc::ptr_eq(x, y),
+        (Value::Children(x), Value::Children(y)) => Arc::ptr_eq(x, y),
+        (Value::Promise(x), Value::Promise(y)) => x.0.ptr_eq(&y.0),
         // Every read of `ctx.url` makes a value, and compiled code gets a URL from its request only: one address, one URL.
         (Value::Url(x), Value::Url(y)) => Arc::ptr_eq(x, y) || x.href() == y.href(),
         _ => false,
@@ -580,7 +639,7 @@ pub fn passed_on(options: &Value, known: &str) -> crate::Result<Value> {
     }
 }
 
-/// `a == b` (only the cases the portable subset allows: `x == null` and same-type compares).
+/// `a == b`. An array or an object next to text, a number or a boolean counts as its text: `[1] == 1`.
 pub fn loose_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (x, y) if x.is_nullish() || y.is_nullish() => x.is_nullish() && y.is_nullish(),
@@ -588,7 +647,9 @@ pub fn loose_eq(a: &Value, b: &Value) -> bool {
         | (Value::String(_), Value::Number(_))
         | (Value::Bool(_), _)
         | (_, Value::Bool(_)) => a.to_number() == b.to_number(),
-        (Value::Url(url), Value::String(text)) | (Value::String(text), Value::Url(url)) => url.href() == **text,
+        (Value::String(_) | Value::Number(_), Value::String(_) | Value::Number(_)) => strict_eq(a, b),
+        (Value::String(_) | Value::Number(_), _) => loose_eq(a, &primitive(b)),
+        (_, Value::String(_) | Value::Number(_)) => loose_eq(&primitive(a), b),
         _ => strict_eq(a, b),
     }
 }
@@ -687,9 +748,10 @@ pub(crate) fn trim_space(s: &str) -> &str {
     s.trim_matches(is_js_space)
 }
 
-/// Relative index, as `slice`/`at` use: negative counts from the end, clamped to `0..=len`.
+/// Relative index, as `slice`/`at` use: negative counts from the end, clamped to `0..=len`; `undefined` is `default`,
+/// and `null` is 0.
 fn relative(v: &Value, len: usize, default: usize) -> usize {
-    if v.is_nullish() {
+    if matches!(v, Value::Undefined) {
         return default;
     }
     let n = v.to_number();
@@ -720,13 +782,9 @@ impl Value {
     /// `arr.join(sep)` (default `,`); `null`/`undefined` items are empty.
     pub fn join(&self, sep: &Value) -> Value {
         let sep = if matches!(sep, Value::Undefined) { ",".to_string() } else { sep.to_js_string() };
-        Value::str(
-            self.items()
-                .iter()
-                .map(|v| if v.is_nullish() { String::new() } else { v.to_js_string() })
-                .collect::<Vec<_>>()
-                .join(&sep),
-        )
+        let mut out = String::new();
+        deep::write_items(&mut out, self.items(), &sep, 0);
+        Value::str(out)
     }
     /// `slice(start, end)` on arrays and strings.
     pub fn slice(&self, start: &Value, end: &Value) -> Value {
@@ -740,6 +798,7 @@ impl Value {
                 let (a, b) = (relative(start, u.len(), 0), relative(end, u.len(), u.len()));
                 Value::str(if a < b { String::from_utf16_lossy(&u[a..b]) } else { String::new() })
             }
+            Value::Children(c) => c.value.slice(start, end),
             _ => Value::Undefined,
         }
     }
@@ -759,6 +818,7 @@ impl Value {
                 let u = utf16(s);
                 find16(&u, &utf16(&needle.to_js_string()), position(from, u.len(), 0)).is_some()
             }
+            Value::Children(c) => c.value.includes_from(needle, from),
             _ => false,
         }
     }
@@ -779,12 +839,16 @@ impl Value {
                 let u = utf16(s);
                 find16(&u, &utf16(&needle.to_js_string()), position(from, u.len(), 0))
             }
+            Value::Children(c) => return c.value.index_of_from(needle, from),
             _ => None,
         };
         Value::Number(found.map_or(-1.0, |i| i as f64))
     }
     /// `concat`: arrays append the items of array arguments; strings append the text.
     pub fn concat(&self, other: &Value) -> Value {
+        if let Value::Children(c) = self {
+            return c.value.concat(other);
+        }
         if let Value::String(s) = self {
             return Value::str(format!("{s}{}", other.to_js_string()));
         }
@@ -885,13 +949,13 @@ impl Value {
     pub fn try_repeat(&self, n: &Value) -> crate::Result<Value> {
         let number = n.to_number().trunc();
         if number < 0.0 || number.is_infinite() {
-            return Err(crate::other("RangeError: invalid repeat count"));
+            return Err(thrown("RangeError", format!("Invalid count value: {}", n.to_js_string())));
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let count = number as usize;
         let text = self.to_js_string();
         if text.len().saturating_mul(count) > STRING_LIMIT {
-            return Err(crate::other("RangeError: invalid string length"));
+            return Err(thrown("RangeError", "Invalid string length"));
         }
         Ok(Value::str(text.repeat(count)))
     }
@@ -903,7 +967,7 @@ impl Value {
         let n = self.to_number();
         let places = digits.to_number().trunc();
         if !places.is_nan() && !(0.0..=100.0).contains(&places) {
-            return Err(crate::other("RangeError: toFixed requires 0 to 100 digits"));
+            return Err(thrown("RangeError", "toFixed() digits argument must be between 0 and 100"));
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let d = places as usize;
@@ -975,7 +1039,7 @@ fn pad(v: &Value, len: &Value, fill: &Value, start: bool) -> crate::Result<Value
         return Ok(Value::str(s));
     }
     if want > STRING_LIMIT {
-        return Err(crate::other("RangeError: invalid string length"));
+        return Err(thrown("RangeError", "Invalid string length"));
     }
     let fill16 = utf16(&fill);
     let padding: Vec<u16> = fill16.iter().copied().cycle().take(want - have).collect();
@@ -1047,6 +1111,8 @@ pub fn split(text: &Value, sep: &Value, limit: &Value) -> crate::Result<Value> {
 /// `Math.*` for the portable subset.
 pub mod math {
     use super::Value;
+    use std::cmp::Ordering;
+
     /// `Math.round`: halves go towards +Infinity, and a result of zero keeps the sign of the value.
     pub fn round(v: &Value) -> Value {
         let n = v.to_number();
@@ -1075,24 +1141,29 @@ pub mod math {
     pub fn sqrt(v: &Value) -> Value {
         Value::Number(v.to_number().sqrt())
     }
+    /// `a ** b`. Where the C function `pow` says 1, JavaScript says `NaN`: `1 ** NaN`, `1 ** Infinity`.
     pub fn pow(a: &Value, b: &Value) -> Value {
-        Value::Number(a.to_number().powf(b.to_number()))
+        let (a, b) = (a.to_number(), b.to_number());
+        let none = b.is_nan() || (a.abs() == 1.0 && b.is_infinite());
+        Value::Number(if none { f64::NAN } else { a.powf(b) })
     }
     pub fn min(values: &[Value]) -> Value {
-        Value::Number(
-            values
-                .iter()
-                .map(Value::to_number)
-                .fold(f64::INFINITY, |a, b| if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) }),
-        )
+        outermost(values, f64::INFINITY, Ordering::Less)
     }
     pub fn max(values: &[Value]) -> Value {
-        Value::Number(
-            values
-                .iter()
-                .map(Value::to_number)
-                .fold(f64::NEG_INFINITY, |a, b| if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }),
-        )
+        outermost(values, f64::NEG_INFINITY, Ordering::Greater)
+    }
+    /// The value furthest to one side, `NaN` when one is. `-0` is less than `0` here.
+    fn outermost(values: &[Value], none: f64, side: Ordering) -> Value {
+        Value::Number(values.iter().map(Value::to_number).fold(none, |a, b| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else if b.total_cmp(&a) == side {
+                b
+            } else {
+                a
+            }
+        }))
     }
 }
 
@@ -1199,7 +1270,7 @@ impl Serialize for Value {
     /// Like `JSON.stringify`, except that a deferred value serializes as itself when it has
     /// settled (so loader data with `defer()` passes through `from_serde` unchanged).
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::{SerializeMap, SerializeSeq};
+        use serde::ser::{Error as _, SerializeMap, SerializeSeq};
         match self {
             Value::Undefined | Value::Null => s.serialize_unit(),
             Value::Bool(b) => s.serialize_bool(*b),
@@ -1215,6 +1286,7 @@ impl Serialize for Value {
             }
             Value::String(v) | Value::Html(v) => s.serialize_str(v),
             Value::Array(a) => {
+                crate::stack::check().map_err(S::Error::custom)?;
                 let mut seq = s.serialize_seq(Some(a.len()))?;
                 for v in a.iter() {
                     seq.serialize_element(v)?;
@@ -1222,6 +1294,7 @@ impl Serialize for Value {
                 seq.end()
             }
             Value::Object(o) => {
+                crate::stack::check().map_err(S::Error::custom)?;
                 let mut map = s.serialize_map(None)?;
                 for (k, v) in own_properties(o).filter(|(_, v)| !matches!(v, Value::Undefined)) {
                     map.serialize_entry(k, v)?;
@@ -1231,6 +1304,7 @@ impl Serialize for Value {
             Value::Promise(_) | Value::File(_) | Value::Response(_) => s.serialize_map(Some(0))?.end(),
             Value::Error(e) => e.own().serialize(s),
             Value::Url(u) => s.serialize_str(&u.href()),
+            Value::Children(c) => c.value.serialize(s),
         }
     }
 }
@@ -1250,8 +1324,9 @@ pub fn iterable(v: &Value) -> crate::Result<Value> {
     match v {
         Value::Array(_) => Ok(v.clone()),
         Value::String(s) => Ok(Value::array(s.chars().map(|c| Value::str(c.to_string())).collect())),
+        Value::Children(c) => iterable(&c.value),
         Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) => {
-            Err(crate::other(format!("TypeError: {} is not iterable", v.to_js_string())))
+            Err(thrown("TypeError", format!("{} is not iterable", v.to_js_string())))
         }
         Value::Object(_)
         | Value::Html(_)
@@ -1260,7 +1335,7 @@ pub fn iterable(v: &Value) -> crate::Result<Value> {
         | Value::Response(_)
         | Value::Error(_)
         | Value::Url(_) => {
-            Err(crate::other("TypeError: an object is not iterable (loop over Object.keys, values or entries)"))
+            Err(thrown("TypeError", "an object is not iterable (loop over Object.keys, values or entries)"))
         }
     }
 }
@@ -1278,47 +1353,48 @@ pub fn spread_array(items: Vec<Item>) -> Value {
     Value::array(out)
 }
 
+/// The entries `Object.entries(v)` lists: an object's own, or the items of an array and the UTF-16 units of a string
+/// by their index.
+fn own_entries(v: &Value) -> Vec<(String, Value)> {
+    match v {
+        Value::Array(_) | Value::String(_) => {
+            v.values().items().iter().enumerate().map(|(i, item)| (i.to_string(), item.clone())).collect()
+        }
+        Value::Children(c) => own_entries(&c.value),
+        _ => v.entries(),
+    }
+}
+
 /// `{ ...a, b: 1, ...c }`: later keys win, the first position of each key is kept.
 pub fn merge(parts: Vec<Value>) -> Value {
     let mut out = Object::new();
     for part in parts {
         match &part {
-            Value::Object(o) => {
-                for (k, v) in o.iter() {
-                    out.insert(k.clone(), v.clone());
-                }
-            }
-            Value::Array(a) => {
-                for (i, v) in a.iter().enumerate() {
-                    out.insert(i.to_string(), v.clone());
-                }
-            }
-            Value::String(s) => {
-                for (i, c) in s.chars().enumerate() {
-                    out.insert(i.to_string(), Value::str(c.to_string()));
-                }
-            }
-            Value::Error(e) => out.extend(e.own().entries()),
-            _ => {}
+            Value::Object(o) => out.extend(o.iter().map(|(k, v)| (k.clone(), v.clone()))),
+            _ => out.extend(own_entries(&part)),
         }
     }
     Value::Object(Arc::new(out))
 }
 
+/// The props of `<Card {...v} />`: `v` when it is an object, which nothing changes, or what spreading it gives.
+pub fn props(v: Value) -> Value {
+    if matches!(v, Value::Object(_)) { v } else { merge(vec![v]) }
+}
+
 /// `const { a, ...rest } = v`: `rest`.
 pub fn omit(v: &Value, keys: &[&str]) -> Value {
-    Value::object(v.entries().into_iter().filter(|(k, _)| !keys.contains(&k.as_str())))
+    Value::object(own_entries(v).into_iter().filter(|(k, _)| !keys.contains(&k.as_str())))
 }
 
 /// `Object.entries(v)`: `[key, value]` pairs; the keys of an array or a string are its indices, as strings.
 pub fn object_entries(v: &Value) -> Value {
-    let pair = |(key, value): (Value, Value)| Value::array(vec![key, value]);
-    match v {
-        Value::Array(_) | Value::String(_) => {
-            Value::array(v.keys().items().iter().cloned().zip(v.values().items().iter().cloned()).map(pair).collect())
-        }
-        _ => Value::array(v.entries().into_iter().map(|(k, x)| pair((Value::str(k), x))).collect()),
-    }
+    Value::array(own_entries(v).into_iter().map(|(k, x)| Value::array(vec![Value::str(k), x])).collect())
+}
+
+/// What `<For each={v}>` renders a row for: the items of an array, or the characters of a string by their index.
+pub fn rows(v: Value) -> Value {
+    if matches!(v, Value::String(_)) { v.values() } else { v }
 }
 
 /// `v.entries()`: an array's `[index, item]` pairs, the index a number; the fields of what stands in for a
@@ -1383,6 +1459,16 @@ pub fn status(v: &Value) -> u16 {
     if n.is_finite() && (100.0..1000.0).contains(&n) { n as u16 } else { 500 }
 }
 
+/// The status of an argument that may be left out: `redirect('/new', moved ? 308 : undefined)`.
+pub fn status_or(v: &Value, or: u16) -> u16 {
+    if matches!(v, Value::Undefined) { or } else { status(v) }
+}
+
+/// The text of an argument that may be left out: `error(404, text)`, `new Error(text)`.
+pub fn text_or(v: &Value, or: &str) -> String {
+    if matches!(v, Value::Undefined) { or.to_string() } else { v.to_js_string() }
+}
+
 /// A form body as an object of fields (the first value of each name, like `FormData.get`).
 pub fn form_value(pairs: Vec<(String, String)>) -> Value {
     form_fields(pairs.into_iter().map(|(k, v)| (k, Value::str(v))))
@@ -1403,14 +1489,17 @@ pub fn form_fields(fields: impl IntoIterator<Item = (String, Value)>) -> Value {
 pub fn file_text(v: &Value) -> crate::Result<Value> {
     match v {
         Value::File(f) => Ok(Value::str(crate::body::utf8(&f.bytes))),
-        other => Err(crate::other(format!(
-            "TypeError: text() is read from an uploaded file (a file field of request.formData()), not from {}",
-            match other {
-                Value::String(_) => "a string: the field was sent as text",
-                Value::Null | Value::Undefined => "null: the form has no such field",
-                _ => "this value",
-            }
-        ))),
+        other => Err(thrown(
+            "TypeError",
+            format!(
+                "text() is read from an uploaded file (a file field of request.formData()), not from {}",
+                match other {
+                    Value::String(_) => "a string: the field was sent as text",
+                    Value::Null | Value::Undefined => "null: the form has no such field",
+                    _ => "this value",
+                }
+            ),
+        )),
     }
 }
 
@@ -1597,13 +1686,15 @@ pub fn date_iso(value: &Value) -> crate::Result<Value> {
         other => match date_text(&other.to_js_string()) {
             DateText::Time(t) => t,
             DateText::Local => {
-                return Err(crate::other(
+                return Err(thrown(
+                    "RangeError",
                     "Invalid time value: a date-time without an offset is read in the server's local time zone, \
                      which the Rust runtime does not know: add Z for UTC or an offset such as +05:30",
                 ));
             }
             DateText::Format => {
-                return Err(crate::other(
+                return Err(thrown(
+                    "RangeError",
                     "Invalid time value: not in the ECMAScript date-time string format (2026-12-12, \
                      2026-12-12T09:45:30.000Z, 2026-12-12T15:15:30+05:30) both runtimes read the same way",
                 ));
@@ -1611,7 +1702,7 @@ pub fn date_iso(value: &Value) -> crate::Result<Value> {
         },
     };
     if !t.is_finite() || t.abs() > MAX_TIME {
-        return Err(crate::other("Invalid time value"));
+        return Err(thrown("RangeError", "Invalid time value"));
     }
     // TimeClip: towards zero, and never -0.
     Ok(Value::str(iso_string(t.trunc() + 0.0)))
@@ -1657,6 +1748,10 @@ impl State {
     }
     fn cell(&self, init: fn() -> Value) -> &std::sync::Mutex<Value> {
         self.0.get_or_init(|| std::sync::Mutex::new(init()))
+    }
+    /// `let name = value`, when the module's top level runs ([`Module`]).
+    pub fn start(&self, value: Value) {
+        self.set(Value::default, value);
     }
     pub fn get(&self, init: fn() -> Value) -> Value {
         self.cell(init).lock().map(|v| v.clone()).unwrap_or_default()
@@ -1736,6 +1831,25 @@ mod tests {
     }
 
     #[test]
+    fn an_argument_left_out_has_its_default() {
+        assert_eq!((status_or(&Value::Undefined, 303), status_or(&308.into(), 303)), (303, 308));
+        assert_eq!(status_or(&Value::Null, 303), 500);
+        assert_eq!([text_or(&Value::Undefined, "Error"), text_or(&"".into(), "Error")], ["Error", ""]);
+        assert_eq!(text_or(&Value::Null, "Error"), "null");
+    }
+
+    #[test]
+    fn a_child_of_an_island_and_a_promise_are_equal_to_themselves_only() {
+        let child = || Value::Children(Arc::new(Children { value: "a".into(), first: true, last: true }));
+        let promise = || Value::Promise(Promise::new(async { Ok(Value::Null) }));
+        for make in [child as fn() -> Value, promise] {
+            let one = make();
+            assert!(strict_eq(&one, &one.clone()) && loose_eq(&one, &one.clone()));
+            assert!(!strict_eq(&one, &make()));
+        }
+    }
+
+    #[test]
     fn operators_follow_js() {
         assert_eq!(add(&"a".into(), &1.into()).to_js_string(), "a1");
         assert_eq!(add(&1.into(), &2.into()).to_js_string(), "3");
@@ -1751,6 +1865,23 @@ mod tests {
         assert_eq!(rem(&(-5).into(), &3.into()).to_js_string(), "-2");
         assert_eq!(math::round(&(-2.5).into()).to_js_string(), "-2");
         assert_eq!(math::round(&2.5.into()).to_js_string(), "3");
+        let zeros = [Value::from(0), Value::Number(-0.0)];
+        for values in [&zeros, &[zeros[1].clone(), zeros[0].clone()]] {
+            assert!(
+                math::min(values).to_number().is_sign_negative() && math::max(values).to_number().is_sign_positive()
+            );
+        }
+        let of = |f: fn(&[Value]) -> Value, values: &[f64]| {
+            f(&values.iter().map(|n| Value::Number(*n)).collect::<Vec<_>>()).to_js_string()
+        };
+        assert_eq!([of(math::min, &[2.0, -1.0, 3.0]), of(math::max, &[2.0, -1.0, 3.0])], ["-1", "3"]);
+        assert_eq!([of(math::min, &[f64::NAN, 1.0]), of(math::max, &[1.0, f64::NAN])], ["NaN", "NaN"]);
+        assert_eq!([of(math::min, &[]), of(math::max, &[])], ["Infinity", "-Infinity"]);
+        let pow = |a: f64, b: f64| math::pow(&a.into(), &b.into()).to_js_string();
+        for (a, b) in [(1.0, f64::NAN), (1.0, f64::INFINITY), (-1.0, f64::NEG_INFINITY), (f64::NAN, 1.0)] {
+            assert_eq!(pow(a, b), "NaN", "{a} ** {b}");
+        }
+        assert_eq!([pow(f64::NAN, 0.0), pow(2.0, 10.0), pow(4.0, 0.5), pow(2.0, -1.0)], ["1", "1024", "2", "0.5"]);
     }
 
     #[test]
@@ -1761,6 +1892,9 @@ mod tests {
         assert_eq!(a.filter(|v, _| gt(v, &2.into())).to_json().unwrap(), "[3,4]");
         assert_eq!(Value::from(vec![Value::Null, 1.into()]).join(&Value::Undefined).to_js_string(), ",1");
         assert_eq!(Value::str("héllo").slice(&1.into(), &3.into()).to_js_string(), "él");
+        // `undefined` is no argument, `null` is 0.
+        assert_eq!(a.slice(&Value::Null, &Value::Null).items().len(), 0);
+        assert_eq!(a.slice(&Value::Undefined, &Value::Undefined).to_json(), a.to_json());
         assert_eq!(Value::str("😀a").get("length").to_js_string(), "3");
         assert_eq!(Value::from(1.005).to_fixed(&2.into()).to_js_string(), "1.00");
         assert_eq!(Value::from(1.5).to_fixed(&0.into()).to_js_string(), "2");

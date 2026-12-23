@@ -1,0 +1,1 @@
+{ "name": "some-ui-library", "private": true, "type": "module", "exports": { "./before-paint": "./before-paint.js" } }

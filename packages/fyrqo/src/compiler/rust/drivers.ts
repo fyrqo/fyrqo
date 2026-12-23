@@ -98,7 +98,7 @@ export function nativeHooks(file: string, source: string, drivers: readonly Rust
       const init = asNode(entry.init)
       if (!init || entries.length !== 1 || decl.kind !== 'const') return fail(entry.start)
       inspect(init)
-      return stripServerExports(source, parsed.program, new Set(['drivers']))
+      return stripServerExports(source, parsed.program, { omitted: new Set(['drivers']) })
     }
   }
   return source

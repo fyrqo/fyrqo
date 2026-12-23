@@ -23,6 +23,35 @@ Besides the HTML your pages render, the browser receives exactly this:
 
 Nothing else. Loaders, actions, `head`, `search` schemas, middleware, endpoints and channels run on the server, and so does everything only they import.
 
+### A page or layout file with an island
+
+An island may stand in the same file as its page. The browser then gets the island and what it needs, and nothing else of the file: none of the page's options (`loader`, `guard`, `before`, `rules`, `cache` and the others), not its markup, its other exports or its comments.
+
+```tsx title="src/routes/pay/+page.tsx"
+import { signal } from 'fyrqo' // both
+import { audit } from '../../lib/audit.ts' // server
+import { euro } from '../../lib/format.ts' // both: the island uses it
+
+export const after = [audit] // server
+const LIMIT = 500 // both
+
+function Amount() { // the island
+  const n = signal(0)
+  return <button onClick={() => n.value < LIMIT && n.value++}>{euro(n.value)}</button>
+}
+
+export default function Pay() { // server
+  return <main><Amount /></main>
+}
+```
+
+- **A statement at the top of the file** runs on the server. It runs in the browser too when it may change something the island uses: `labels.set('de', 'Preis')`, `LANGUAGES.forEach((l) => add(labels, l))` or `setLocale('de')`. So does a constant that nothing uses, such as `const stop = effect(…)`. The build follows the functions of your app to see what they change, in other files too.
+- **What is written for the browser** runs there as well: a statement that uses an object only a browser has (`window`, `document`, `navigator`, …) or a hook of `fyrqo/navigation`. An import without names (`import './setup.ts'`) runs in both.
+- **For what only the server should run**, write `if (typeof window === 'undefined') { … }`. A branch at the top of the file that only a server takes is not in the browser file, an `else` after `if (typeof window !== 'undefined')` included. A constant of the file may hold the test: `const isServer = typeof window === 'undefined'`. What stands inside a function goes along with the function.
+- **A package's functions are not read.** One that you call for what it does, `register(labels)`, counts as a change of what you give it, and of the package. One whose result you use, `const kinds = picklist(KINDS)`, counts as no change. When it does change something the island uses, make the call a statement of its own.
+- **An island can't use an option of its page**, such as `search` or `rules`, and neither can a statement that runs in the browser: the build stops and names the line. Put what both need in a constant of its own, or pass it as a prop. The build also stops when an option changes something the island uses.
+- **Another browser module may import from the file**, say a constant of `+layout.tsx`. The file then keeps its other exports and its statements in the browser. The options stay on the server even so.
+
 A page or layout can be an [island](/docs/islands) itself: it binds an event, calls a function such as `signal`, says `'use island'`, is a page with [`ssr = false`](/docs/rendering), or is [an island of another file](/docs/islands#imported-hooks) that the route file exports. What its loader returns is its props, so all of it is in the HTML. Put the interactive part in a component of its own to send only what that part shows.
 
 ## Server-only modules
@@ -56,11 +85,11 @@ export const payment = (id: string): Promise<Response> =>
   Load the data in the page's loader and pass what the island needs as props, or fetch it from an endpoint.
 ```
 
-- **A page file may import server-only modules** for its `loader`, `action`, `head` or `search`, even when it also defines an island. Those exports and what only they use are removed from the browser build before the check ([Server code stays on the server](/docs/data-loading#server-code-stays-on-the-server)).
+- **A page or layout file may import server-only modules** for any of its options (`loader`, `action`, `head`, `guard`, `before`, …), even when it also defines an island. The check comes after the options and what only they use are gone ([A page or layout file with an island](#a-page-or-layout-file-with-an-island)).
 - **Type imports are always fine**: `import type { Row } from './db.server.ts'` leaves no code behind.
 - **Node and Bun built-ins** written as `node:fs` or `bun:sqlite` fail the same way, with the chain.
 - **A file that re-exports a server-only module is a way in**, even when the island uses nothing of it: the check follows imports, not what the bundler manages to drop. Import the helper from its own file, and keep server-only modules out of shared `index.ts` files.
-- **The server build is not checked.** Islands render on the server too, so there is no "browser-only" error: put code that needs `window` in `onMount`, or in a page with `ssr = false`.
+- **The server build is not checked.** Islands render on the server too: put code that needs `window` in `onMount`, or in a page with `ssr = false`. When a module needs it to load, the build stops and prints the imports that lead to it.
 
 Other folders can be server-only too. `serverOnly.dirs` replaces the default:
 
@@ -90,6 +119,17 @@ export function Search() {
 - **Public values are fixed at build time**, in server and browser code alike, so both runtimes render the same HTML. To change one, build again. A public variable that isn't set is `undefined`.
 - **Browser code can't read anything else.** `process.env.STRIPE_KEY` or `import.meta.env.MODE` in a module the browser build includes fails the build, naming the variable and the file. `import.meta.env.DEV` and `process.env.NODE_ENV` stay available everywhere, in code compiled to Rust too: both are fixed when the code is built, `false` and `"production"` by `fyrqo build`, `true` and `"development"` in `fyrqo dev`.
 - **Only your own modules are checked.** A package's reads of `process.env` are left as they are and never inlined.
+- **`ctx.platform.env` is the server's environment,** also on Bun, Node and Deno. On Cloudflare `fyrqo sync` types it from your `wrangler.jsonc`. For any other host, name the variables you read once:
+
+  ```ts title="src/env.d.ts"
+  export {}
+
+  declare module 'fyrqo/router' {
+    interface Platform {
+      env: { DATABASE_URL: string; STRIPE_KEY: string }
+    }
+  }
+  ```
 - `env.publicPrefix` changes the prefix.
 
 ```
@@ -100,7 +140,34 @@ export function Search() {
 
 ### `.env` files
 
-Bun reads the `.env` files of the app's folder before a command runs: `.env`, then `.env.development`, `.env.production` or `.env.test` (by `NODE_ENV`), then `.env.local`; a later file wins over an earlier one. A variable set in the environment itself (your shell, the CI system) wins over a file.
+A command reads the `.env` files of the app's folder. A later file wins over an earlier one:
+
+1. `.env`
+2. `.env.production` or `.env.development`
+3. `.env.local`
+4. `.env.production.local` or `.env.development.local`
+
+A variable set in the environment itself (your shell, the CI system) wins over every file. So does one of a file you give to Bun: `bun --env-file=.env.staging ./node_modules/.bin/fyrqo build`. Which of the two modes counts depends on the command:
+
+| Command | Mode |
+| --- | --- |
+| `fyrqo build`, `preview`, `start`, `deploy`, `config`, `resources`, `routes`, `jobs` | `production` |
+| `fyrqo dev` and all the others | `development` |
+
+The command sets `NODE_ENV` to that mode, so `fyrqo.config.ts` sees it too. If the environment sets `NODE_ENV` itself, that value counts: `NODE_ENV=development fyrqo build` reads the files of `development`. `NODE_ENV=test` reads `.env.test` and leaves out `.env.local`. A `NODE_ENV` line in a `.env` file decides nothing.
+
+`fyrqo build` and `fyrqo jobs` print what they used:
+
+```txt
+environment: production (.env, .env.production, .env.local; set by the environment itself: DATABASE_URL)
+```
+
+Two cases need care:
+
+- **A built server you start without `fyrqo`** follows its runtime, not this table. See [environment variables of a deployment](/docs/deployment#environment-variables).
+- **A Bun script of yours that starts `fyrqo build`** passes on the variables Bun read for the script. Start the script with `NODE_ENV=production`.
+
+On macOS and Windows a command can't see where a variable came from. If your shell sets one to exactly the value `.env.development` has for it, the command takes it for the file's. Set `NODE_ENV=production` to rule that out.
 
 The app's folder is the one the command works on. `fyrqo build --root apps/web`, run from the workspace, reads `apps/web/.env` and builds what `fyrqo build` run inside `apps/web` builds. The `.env` files of the folder you run the command from aren't the app's: their variables are left out, unless the environment itself sets them too.
 

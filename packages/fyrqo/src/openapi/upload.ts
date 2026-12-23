@@ -51,7 +51,7 @@ export function checkFile(
   rules: Json,
   value: unknown,
   path: string,
-  issues: { path: string; message: string }[],
+  issues: { push(issue: { path: string; message: string }): unknown },
   nullable: boolean,
 ): unknown {
   if (value === null && nullable) return value

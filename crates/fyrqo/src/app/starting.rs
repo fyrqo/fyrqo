@@ -3,13 +3,15 @@
 use crate::BoxFuture;
 use crate::cache::locked;
 use crate::platform::{Joint, Platform, outside};
+use futures_util::FutureExt;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// How a run went; `Err` has the message.
 pub(super) type Outcome = std::result::Result<(), String>;
 
-/// One run for every call. How it went stays.
+/// One run for every call. One that worked is the last; one that failed is forgotten, so the next call tries again.
 #[derive(Clone, Default)]
 pub(super) struct Starting {
     run: Arc<Mutex<Option<Joint<Outcome>>>>,
@@ -25,12 +27,18 @@ impl Starting {
         start: &impl Fn() -> BoxFuture<'static, Outcome>,
     ) -> (Joint<Outcome>, bool) {
         let mut run = locked(&self.run);
-        if let Some(run) = run.as_ref().filter(|run| !platform.is_some_and(|p| run.lost(&**p))) {
+        let over = |run: &Joint<Outcome>| {
+            matches!(run.work().peek(), Some(Some(Err(_)))) || platform.is_some_and(|p| run.over(&**p))
+        };
+        if let Some(run) = run.as_ref().filter(|run| !over(run)) {
             return (run.clone(), false);
         }
         let (start, done) = (start(), self.done.clone());
-        let work: BoxFuture<'static, Outcome> =
-            Box::pin(async move { start.await.inspect(|()| done.store(true, Ordering::Release)) });
+        let work: BoxFuture<'static, Outcome> = Box::pin(async move {
+            // A native hook can panic. That is a failure like any other, and must not end what tries again.
+            let ran = AssertUnwindSafe(start).catch_unwind().await;
+            ran.unwrap_or_else(|_| Err("it panicked".into())).inspect(|()| done.store(true, Ordering::Release))
+        });
         (run.insert(Joint::new(platform.cloned(), outside(work))).clone(), true)
     }
 
@@ -58,8 +66,21 @@ impl Starting {
         }
     }
 
-    /// For a request, on hosts that never start the app themselves (Workers, tests): whether the start worked.
-    pub async fn before(&self, platform: &Arc<dyn Platform>, start: impl Fn() -> BoxFuture<'static, Outcome>) -> bool {
-        self.done.load(Ordering::Acquire) || self.run(Some(platform.clone()), start).await.is_ok()
+    /// For a request, on hosts that never start the app themselves (Workers, tests): whether it has worked, once this
+    /// run has ended. A failure is logged after `label`, once for all the requests that waited.
+    pub async fn before(
+        &self,
+        platform: &Arc<dyn Platform>,
+        label: &'static str,
+        start: impl Fn() -> BoxFuture<'static, Outcome>,
+    ) -> bool {
+        if self.done.load(Ordering::Acquire) {
+            return true;
+        }
+        let logged = || -> BoxFuture<'static, Outcome> {
+            let started = start();
+            Box::pin(async move { started.await.inspect_err(|e| eprintln!("{label}{e}")) })
+        };
+        self.run(Some(platform.clone()), logged).await.is_ok()
     }
 }

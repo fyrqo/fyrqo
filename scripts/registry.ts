@@ -750,7 +750,17 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
     out['memory-profile-test'] = {
       kind: 'step',
       job: 'rust',
-      cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'memory-profile', '--test', 'ops'],
+      // With the CPU profiler, too: a server that has both must keep them apart.
+      cmd: [
+        'cargo',
+        'test',
+        '-p',
+        'fyrqo-server',
+        '--features',
+        'memory-profile,cpu-profile',
+        '--test',
+        'ops',
+      ],
       roots: ['crate:fyrqo-server'],
     }
   // The CPU profiler (`server.profile.cpu`): pprof, which no other unit compiles.
@@ -777,6 +787,42 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       kind: 'step',
       job: 'rust',
       cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'cpu-profile', '--test', 'ops'],
+      roots: ['crate:fyrqo-server'],
+    }
+  // The native WebTransport and WebRTC peers, which no other unit compiles.
+  if (crateList.some((c) => c.name === 'fyrqo-server'))
+    out.transports = {
+      kind: 'step',
+      job: 'rust',
+      cmd: [
+        'cargo',
+        'clippy',
+        '-p',
+        'fyrqo-server',
+        '--features',
+        'webtransport,webrtc',
+        '--all-targets',
+        '--',
+        '-D',
+        'warnings',
+      ],
+      roots: ['crate:fyrqo-server'],
+    }
+  if (crateList.some((c) => c.name === 'fyrqo-server'))
+    out['transports-test'] = {
+      kind: 'step',
+      job: 'rust',
+      cmd: [
+        'cargo',
+        'test',
+        '-p',
+        'fyrqo-server',
+        '--features',
+        'webtransport,webrtc',
+        '--lib',
+        '--test',
+        'webtransport',
+      ],
       roots: ['crate:fyrqo-server'],
     }
   // The built-in plugins compiled out (RFC 0031 §1): the binary of an app that lists none, which no other unit builds.
@@ -898,14 +944,24 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       cmd: ['cargo', 'clippy', '-p', 'fyrqo-worker', '--target', wasm, '--', '-D', 'warnings'],
       roots: ['crate:fyrqo-worker'],
     }
-  // `e2e:rust`: one unit per example it compares.
+  // The Rust of the guide: its samples of Rust, and what the compiler makes of those in TypeScript.
+  if (files.includes('scripts/guide-rust.ts'))
+    out['guide-rust'] = {
+      kind: 'step',
+      job: 'rust',
+      cmd: ['bun', 'scripts/guide-rust.ts'],
+      roots: ['scripts/guide-rust.ts', ...RUNTIME_CONFIG],
+    }
+  // `e2e:rust`: one unit per example it compares, and one for `rust-parity-values.ts`, which needs none.
   for (const cmd of run['e2e:rust'] ?? []) {
-    const app = cmd.at(-1) ?? ''
-    out[`parity:${posix.basename(app)}`] = {
+    const [, script = '', app] = cmd
+    const name = app ?? posix.basename(script, '.ts').replace('rust-parity-', '')
+    const builds = app === undefined ? ['crate:fyrqo'] : [`app:${app}`, ...RUNTIME_CONFIG]
+    out[`parity:${posix.basename(name)}`] = {
       kind: 'step',
       job: 'rust',
       cmd,
-      roots: [...cmd.slice(1).filter((a) => a.endsWith('.ts')), `app:${app}`, ...RUNTIME_CONFIG],
+      roots: [script, ...builds],
     }
   }
 
@@ -919,6 +975,19 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       roots: [f, ...RUNTIME_CONFIG],
       tests: [f],
     }
+  // The apps of the last release, with it and with this tree: what is packed, and the changesets that tell of it.
+  out['last-release'] = {
+    kind: 'step',
+    job: 'e2e',
+    cmd: ['bun', 'scripts/compare-release.ts'],
+    roots: [
+      'scripts/compare-release.ts',
+      ...['src/', 'bin/', 'package.json', 'CHANGELOG.md'].map((path) => `packages/fyrqo/${path}`),
+      'packages/create-fyrqo/CHANGELOG.md',
+      '.changeset/',
+      ...RUNTIME_CONFIG,
+    ],
+  }
   out.codeql = { kind: 'step', job: 'codeql', cmd: ['bun', 'scripts/codeql.ts'], inputs: 'scanned' }
   return out
 }

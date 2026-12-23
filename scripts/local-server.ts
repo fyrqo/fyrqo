@@ -2,12 +2,19 @@
 // an outgoing connection holds (Linux hands out 32768-60999), and the server then fails to bind: the parity check
 // flaked that way under load.
 
-/** A loopback port free at the time of the call. */
+/** The ports given out so far. Each stays free until its server listens, and the OS could hand it out again. */
+const given = new Set<number>()
+
+/** A loopback port free at the time of the call, and another one each time. */
 export function freePort(): number {
-  const probe = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
-  const { port } = probe
-  probe.stop(true)
-  return port
+  for (;;) {
+    const probe = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
+    const { port } = probe
+    probe.stop(true)
+    if (given.has(port)) continue
+    given.add(port)
+    return port
+  }
 }
 
 /** What `startLocal` gives back: the process, where it listens, and how long it took to answer. */
@@ -35,7 +42,8 @@ export async function startLocal<P extends { kill(): void; readonly exitCode: nu
     const proc = start(port)
     while (proc.exitCode === null && performance.now() - t0 < wait) {
       try {
-        await fetch(`${origin}${path}`)
+        // Without a connection that Bun keeps for the next request: the server starts with none.
+        await fetch(`${origin}${path}`, { keepalive: false })
         return { proc, port, origin, ms: performance.now() - t0 }
       } catch {
         await Bun.sleep(10)

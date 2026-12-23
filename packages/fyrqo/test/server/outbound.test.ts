@@ -138,6 +138,106 @@ test('redirects follow the Fetch standard', async () => {
   )
 })
 
+test("redirect: 'manual' gives the redirect itself, and 'error' fails on one", async () => {
+  const paths: string[] = []
+  const site = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(req) {
+      const { pathname } = new URL(req.url)
+      paths.push(pathname)
+      if (pathname === '/end') return new Response('the end')
+      return new Response('moved', {
+        status: 302,
+        headers: { location: '/end', 'set-cookie': 'state=1' },
+      })
+    },
+  })
+  const at = `http://127.0.0.1:${site.port}`
+  try {
+    const res = await fetch(`${at}/start`, { redirect: 'manual' })
+    expect([res.status, res.redirected, res.url]).toEqual([302, false, `${at}/start`])
+    expect([res.headers.get('location'), res.headers.get('set-cookie')]).toEqual([
+      '/end',
+      'state=1',
+    ])
+    expect(await res.text()).toBe('moved')
+    expect(await thrown(fetch(`${at}/start`, { redirect: 'error' }))).toEqual({
+      name: 'TypeError',
+      message: 'fetch failed',
+    })
+    expect(paths).toEqual(['/start', '/start'])
+    expect(await (await fetch(`${at}/end`, { redirect: 'error' })).text()).toBe('the end')
+    // The limits still hold: one request is one call.
+    configureFetch({ allow: ['example.com'] })
+    expect((await thrown(fetch(`${at}/start`, { redirect: 'manual' }))).message).toBe(
+      `fetch: 127.0.0.1:${site.port} is not in server.fetch.allow`,
+    )
+  } finally {
+    site.stop(true)
+  }
+})
+
+test('integrity is checked on the answer the call ends with', async () => {
+  const hash = (text: string, size = '256') =>
+    `sha${size}-${new Bun.CryptoHasher(size === '256' ? 'sha256' : 'sha512').update(text).digest('base64')}`
+  const body = 'x'.repeat(2000)
+  const wrong = { name: 'TypeError', message: 'fetch failed' }
+  for (const path of ['/big', '/to?302&/big']) {
+    const res = await fetch(base + path, { integrity: hash(body) })
+    expect([res.status, res.url, res.redirected]).toEqual([200, `${base}/big`, path !== '/big'])
+    expect(await res.text()).toBe(body)
+    expect(await thrown(fetch(base + path, { integrity: hash('other') }))).toEqual(wrong)
+  }
+  // Of several, one of the strongest algorithm has to fit; an unknown one says nothing.
+  const both = `${hash(body)} ${hash('other', '512')}`
+  expect(await thrown(fetch(`${base}/big`, { integrity: both }))).toEqual(wrong)
+  const urlSafe = hash(body, '512').replaceAll('+', '-').replaceAll('/', '_')
+  const listed = `${hash('other', '512')} ${urlSafe}?ct=text/plain`
+  expect((await fetch(`${base}/big`, { integrity: listed })).status).toBe(200)
+  expect((await fetch(`${base}/big`, { integrity: 'md5-abc' })).status).toBe(200)
+  configureFetch({ responseBytes: 1000 })
+  expect((await thrown(fetch(`${base}/big`, { integrity: hash(body) }))).message).toBe(
+    'fetch: the response is over 1000 bytes (server.fetch.responseBytes)',
+  )
+})
+
+test("a host's own option goes to each request of the call", async () => {
+  const real = globalThis.fetch
+  const cf = { cacheTtl: 5 }
+  const got: unknown[] = []
+  globalThis.fetch = Object.assign(
+    async (_input: unknown, init?: RequestInit) => {
+      got.push(Reflect.get(init ?? {}, 'cf'))
+      return got.length === 1
+        ? new Response(null, { status: 302, headers: { location: '/next' } })
+        : new Response('ok')
+    },
+    { preconnect: real.preconnect },
+  )
+  try {
+    const options: object = { cf }
+    expect(await (await fetch('https://a.test/', { ...options })).text()).toBe('ok')
+    expect(got).toEqual([cf, cf])
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test('a form is sent with the boundary its body has', async () => {
+  const form = new FormData()
+  form.set('note', 'hi')
+  form.set('file', new File(['data'], 'x.txt', { type: 'text/plain' }))
+  for (const path of ['/echo', '/to?307&/echo']) {
+    const res = await fetch(base + path, { method: 'POST', body: form })
+    const sent = (await res.json()) as { type: string; body: string }
+    const read = await new Response(sent.body, {
+      headers: { 'content-type': sent.type },
+    }).formData()
+    expect([read.get('note'), (read.get('file') as File).name]).toEqual(['hi', 'x.txt'])
+  }
+})
+
 test('limits: time, size and failures', async () => {
   configureFetch({ timeoutMs: 200 })
   const started = performance.now()

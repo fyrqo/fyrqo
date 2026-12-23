@@ -7,6 +7,7 @@ import {
   compilePattern,
   createMatcher,
   createPrefixMatcher,
+  fileFor,
 } from '../../src/router/index.ts'
 import { folderParams } from '../../src/router/match.ts'
 import { importPath, scanRoutes } from '../../src/router/scan.ts'
@@ -213,4 +214,54 @@ test('static Unicode segments round trip, malformed or ambiguous patterns fail d
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+describe('the file of a prerendered address', () => {
+  test('is named as a file server looks for it: by the decoded address', () => {
+    expect(fileFor('/')).toBe('index.html')
+    expect(fileFor('/about')).toBe('about.html')
+    expect(fileFor('/feed.xml', false)).toBe('feed.xml')
+    expect(fileFor('/ar/%D8%AD%D9%88%D9%84')).toBe('ar/حول.html')
+    expect(fileFor('/%c3%bcber-uns')).toBe('über-uns.html')
+    expect(fileFor(buildPath('/items/[name]', { name: 'a b' }))).toBe('items/a b.html')
+    expect(fileFor(buildPath('/tags/[tag]', { tag: "c++ & 50% (it's)" }))).toBe(
+      "tags/c++ & 50% (it's).html",
+    )
+    expect(fileFor('/files/r%C3%A9sum%C3%A9.txt', false)).toBe('files/résumé.txt')
+  })
+
+  test('keeps an escape where the character is no part of a file name everywhere', () => {
+    for (const [char, code] of [
+      ['/', '%2F'],
+      ['\\', '%5C'],
+      [':', '%3A'],
+      ['?', '%3F'],
+      ['#', '%23'],
+      ['"', '%22'],
+      ['<', '%3C'],
+      ['>', '%3E'],
+      ['|', '%7C'],
+      ['\n', '%0A'],
+      ['\u007f', '%7F'],
+    ] as const) {
+      expect(fileFor(buildPath('/x/[y]', { y: `é${char}é` }))).toBe(`x/é${code}é.html`)
+      expect(fileFor(`/a${code.toLowerCase()}b.txt`, false)).toBe(`a${code}b.txt`)
+    }
+    // Windows takes a dot or a space off the end of a name, and `..` is another folder.
+    expect(fileFor('/a%2Ab/c%2E/d%20/e')).toBe('a%2Ab/c%2E/d%20/e.html')
+    expect(fileFor('/%2E%2E/b%2e.')).toBe('%2E%2E/b%2E..html')
+    expect(fileFor('/feed%20', false)).toBe('feed%20')
+  })
+
+  test('two addresses never share a file, and an address without escapes keeps its name', () => {
+    expect(fileFor('/a%3Ab')).toBe('a%3Ab.html')
+    expect(fileFor('/a%253Ab')).toBe('a%253Ab.html')
+    expect(fileFor('/a%25%33%41b')).toBe('a%253Ab.html')
+    expect(fileFor('/a%253%41b')).toBe('a%253Ab.html')
+    expect(fileFor('/100%25')).toBe('100%.html')
+    for (const path of ['/a:b', '/a*b', '/v1./x', '/~me/@you', '/100%', '/[a]'])
+      expect(fileFor(path)).toBe(`${path.slice(1)}.html`)
+    // Not UTF-8: no character to name.
+    expect(fileFor('/caf%E9/%C3%A9')).toBe('caf%E9/%C3%A9.html')
+  })
 })

@@ -58,10 +58,84 @@ regular script report and can include shared dependencies. Do not add them to pa
 
 The default `visible` waits for the first matching element near the viewport. It uses
 `app.islands.visibleMargin` and loads immediately when IntersectionObserver is unavailable.
+An element without a box can never come near it: a closed dialog, menu or tooltip that the
+stylesheet hides. Its definition loads when the browser is idle, or at once when the element is
+shown or a button with `commandfor` or `popovertarget` opens it. The press is not lost: the
+element opens as soon as it is defined.
 Choose `idle` to use the island idle timeout and fallback, or `load` for controls needed on
 arrival. Definitions still wait until a matching tag exists. The observer covers late additions
 and disconnects when the route is removed or every tag is handled. An import failure dispatches
 `fyrqo:element-error` on the element with the exception in `detail`. Keep the fallback usable.
+
+## Trusted Types policies of a library
+
+A library can write the HTML of its elements through a [Trusted Types](/docs/security) policy of its own.
+Every element built with Lit does, with the policy `lit-html`. When your headers list the allowed policies,
+as `securityHeaders({ preset: 'strict' })` does, the browser refuses any other, and the element does not start.
+Add the name, and keep `fyrqo`, the framework's own:
+
+```ts
+securityHeaders({
+  preset: 'strict',
+  csp: { 'trusted-types': ['fyrqo', 'lit-html'] },
+})
+```
+
+The list is not sent in dev. `fyrqo build` reads the files for the browser and warns about each policy that
+your list does not allow, with the file that makes it and the line to add. It finds names written out in the
+code. When a library puts a name together while it runs, the browser's console shows the refused name.
+[Prismora](/docs/styling#using-a-design-system-prismora) needs `lit-html` and `prismora`, and
+`fyrqo add prismora` adds both.
+
+## Import a definition in an island
+
+An island can import the definition itself. The browser then loads it with the island:
+
+```tsx title="src/components/Price.tsx"
+'use island'
+import { signal } from 'fyrqo'
+import '../elements/price'
+
+export function Price() {
+  const amount = signal(1)
+  return <shop-price onClick={() => amount.value++}>{amount.value} × €29</shop-price>
+}
+```
+
+The server sends the tag and has no use for the class. Code that extends `HTMLElement` cannot even load there, so the
+build leaves such an import out of the server's code and keeps its style sheets. A definition that does load on a
+server, as Lit's do, stays in.
+
+- Import it without names, as above. A module you import a name from (`import { ShopPrice } from '../elements/price'`)
+  runs on the server too. When it needs a browser, the build stops and names the file. Load it in
+  `onMount(() => void import('../elements/price'))` instead.
+- Import it in an island. The code of a page without one never reaches the browser, and neither does the element. The
+  build warns about that: name the tag in `elements`.
+
+## From page to page
+
+With [client navigation](/docs/navigation#client-mode) an element in a layout stays when another page opens, and takes
+what the server changed in its markup. Its `connectedCallback` does not run again. An element that reads the address,
+to mark the current link for example, looks again after each page:
+
+```ts title="src/elements/side-nav.ts"
+class SideNav extends HTMLElement {
+  connectedCallback() {
+    document.addEventListener('fyrqo:navigate-end', this)
+    this.handleEvent()
+  }
+  disconnectedCallback() {
+    document.removeEventListener('fyrqo:navigate-end', this)
+  }
+  handleEvent() {
+    for (const link of this.querySelectorAll('a'))
+      link.toggleAttribute('data-current', link.pathname === location.pathname)
+  }
+}
+customElements.define('side-nav', SideNav)
+```
+
+An element in the page itself starts again when its markup changes.
 
 ## Types and events
 

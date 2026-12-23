@@ -5,8 +5,9 @@
  * Node (RFC 6455 over the `upgrade` event, below).
  */
 import { createHash } from 'node:crypto'
-import type { Duplex } from 'node:stream'
+import type { Socket } from 'node:net'
 import { WEBSOCKET_FRAGMENTS } from '#config/defaults'
+import { endSocket } from './end-socket.ts'
 
 export interface ServerSocket {
   readonly bufferedAmount?: number
@@ -114,49 +115,75 @@ export function acceptKey(key: string): string {
     .digest('base64')
 }
 
+/** One unmasked frame, as a server sends it. */
+function frame(opcode: number, payload: Buffer): Buffer {
+  const len = payload.length
+  const header =
+    len < 126
+      ? Buffer.from([0x80 | opcode, len])
+      : len < 65_536
+        ? Buffer.from([0x80 | opcode, 126, len >> 8, len & 0xff])
+        : (() => {
+            const h = Buffer.alloc(10)
+            h[0] = 0x80 | opcode
+            h[1] = 127
+            h.writeBigUInt64BE(BigInt(len), 2)
+            return h
+          })()
+  return Buffer.concat([header, payload])
+}
+
+/** A control frame holds 125 bytes: two of the code, and as many whole characters of the reason as fit. */
+function closeFrame(code: number, reason: string): Buffer {
+  const body = Buffer.alloc(125)
+  body.writeUInt16BE(code)
+  const { written } = new TextEncoder().encodeInto(reason, body.subarray(2))
+  return frame(0x8, body.subarray(0, 2 + written))
+}
+
 /**
  * RFC 6455 server framing for Node's `upgrade` event: text and binary messages, fragments,
  * ping/pong, close, client masking required, and a message size limit.
  */
-export function nodeWebSocket(socket: Duplex, head: Buffer, maxBytes: number): SocketShim {
+export function nodeWebSocket(socket: Socket, head: Buffer, maxBytes: number): SocketShim {
   const shim = new SocketShim()
   let buf: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0)
   let parts: Buffer[] = []
   let partsLen = 0
   let fragments = 0
   let ended = false
+  /** A pong is on its way out, and the newest ping since. */
+  let ponging = false
+  let ping: Buffer | undefined
 
-  const frame = (opcode: number, payload: Buffer): Buffer => {
-    const len = payload.length
-    const header =
-      len < 126
-        ? Buffer.from([0x80 | opcode, len])
-        : len < 65536
-          ? Buffer.from([0x80 | opcode, 126, len >> 8, len & 255])
-          : (() => {
-              const h = Buffer.alloc(10)
-              h[0] = 0x80 | opcode
-              h[1] = 127
-              h.writeBigUInt64BE(BigInt(len), 2)
-              return h
-            })()
-    return Buffer.concat([header, payload])
-  }
-  const end = (code = 1000): void => {
+  const end = (code = 1000, reason = ''): void => {
     if (ended) return
     ended = true
-    const body = Buffer.alloc(2)
-    body.writeUInt16BE(code)
     parts = []
     buf = Buffer.alloc(0)
-    socket.end(frame(0x8, body), () => socket.destroy())
+    socket.write(closeFrame(code, reason))
+    endSocket(socket)
     shim.ended()
+  }
+  /** One pong at a time, then one for the newest ping: a client that doesn't read has no more of them waiting. */
+  const pong = (payload: Buffer): void => {
+    if (ponging) {
+      ping = payload
+      return
+    }
+    ponging = true
+    socket.write(frame(0xa, payload), () => {
+      ponging = false
+      const next = ping
+      ping = undefined
+      if (next && !ended) pong(next)
+    })
   }
   shim.open(
     (text) => {
       if (!ended && socket.writable) socket.write(frame(0x1, Buffer.from(text)))
     },
-    (code) => end(code ?? 1000),
+    end,
     () => socket.writableLength,
   )
   const consume = (chunk: Buffer) => {
@@ -177,9 +204,9 @@ export function nodeWebSocket(socket: Duplex, head: Buffer, maxBytes: number): S
         at = 4
       } else if (len === 127) {
         if (buf.length < 10) return
-        const big = buf.readBigUInt64BE(2)
-        if (big > BigInt(maxBytes)) return end(1009)
-        len = Number(big)
+        const big = Number(buf.readBigUInt64BE(2))
+        if (big > maxBytes) return end(1009)
+        len = big
         at = 10
       }
       if (opcode >= 8 && (!fin || len > 125)) return end(1002)
@@ -192,7 +219,7 @@ export function nodeWebSocket(socket: Duplex, head: Buffer, maxBytes: number): S
       buf = buf.subarray(at + 4 + len)
       if (opcode === 0x8) return end(1000)
       if (opcode === 0x9) {
-        socket.write(frame(0xa, payload))
+        pong(payload)
         continue
       }
       if (opcode === 0xa) continue

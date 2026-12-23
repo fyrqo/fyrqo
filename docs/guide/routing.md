@@ -18,7 +18,7 @@ Routes are folders under `src/routes`. Files whose names start with `+` define w
 | `+404.tsx` | Not-found page for this folder and below |
 | `+loading.tsx` | Placeholder while a page in this folder loads. See [Loading states](/docs/loading-states) |
 
-```bash
+```text
 src/routes/
 ├─ +page.tsx                    →  /
 ├─ about/+page.tsx              →  /about
@@ -96,7 +96,7 @@ export default function Layout(props: LayoutProps<'/'>) {
 }
 ```
 
-Layouts nest from the routes root down. They can also export `loader` and `head`. A page's `head` overrides its layouts' values. A layout's id is its folder, route groups kept: `LayoutProps<'/(app)'>`.
+Layouts nest from the routes root down. They can also export `loader` and `head`. A page's `head` overrides its layouts' values. A layout's id is its folder, route groups kept: `LayoutProps<'/(app)'>`. A layout that is there for its `rules` or its `guard` alone returns its children: `export default ({ children }: LayoutProps) => children`.
 
 ## Route rules
 
@@ -121,9 +121,18 @@ export const rules = { cache: 'private', rateLimit: { limit: 20, window: 60, key
 
 ```ts
 // src/routes/api/upload/+server.ts: the route, and one of its methods
+import { route, s } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+
 export const rules = { timeout: '30s' }
 
-export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: { origins: ['https://app.example.com'] } } }, handler)
+export const POST = route(
+  {
+    body: s.object({ file: s.file({ maxBytes: 20_000_000, types: ['application/pdf'] }) }),
+    rules: { bodyLimit: 20_100_000, cors: { origins: ['https://app.example.com'] } },
+  },
+  async (_ctx, { body }) => json({ bytes: body.file.size }),
+)
 ```
 
 | Key | What | Default |
@@ -142,7 +151,7 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
   wins, key by key. `headers` merge by name.
 - **[Plugins](/docs/plugins#rules)' keys.** A listed plugin with `rules` adds its own key, at these same levels with
   the same precedence; in the config's path rules a key must be a built-in one or name a listed plugin. The plugins
-  run after the refusals below, just before the guards.
+  run after the refusals below, just before the app's hooks and the guards.
 - **`null` turns a key off** at any level: `rules: { rateLimit: null }` in a route frees it of the limit `/api/**`
   sets, and `headers: { 'X-Robots-Tag': null }` removes one header.
 - **The handler still wins.** A header your code sets on its response (`setHeader` in a loader, a `+server.ts`
@@ -161,9 +170,9 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
   413, before any plugin, guard or hook runs. Rules and versions match the path without the trailing slash. The 401 comes first because both only read headers, and a caller that may not call the
   operation learns nothing of its limits, nor has a body without `Content-Length` read. An endpoint picked by its
   version header (`Api-Version: 2` at `/users`) has the rules of its version's route (`v2/+layout`, `v2/users/+server`,
-  its method) over the config's rules for the URL requested (`/users`), and its `timeout`'s 504 carries the
-  operation's `Deprecation`, `Sunset` and `Vary`. A preflight has no version header, so it gets the CORS of the
-  version a request without one would get (`api.version.default`).
+  its method) over the config's rules for both paths, the one requested (`/users`) and its own (`/v2/users`), and its
+  `timeout`'s 504 carries the operation's `Deprecation`, `Sunset` and `Vary`. A preflight has no version header, so it
+  gets the CORS of the version a request without one would get (`api.version.default`).
 - Both runtimes follow the same rules: the build resolves the levels once, and the Rust runtime gets them with the
   route.
 - On the static adapter, `cache` and `headers` go into `_headers`; a rate limit is a build error (the paths would be
@@ -231,10 +240,10 @@ export const search = s.object({
   page: s.integer().min(1).default(1),
 })
 
-export const loader = ({ search }: RequestContext<'/search'>) => find(search.q ?? '', search.page)
+export const loader = (ctx: RequestContext<'/search'>) => ({ offset: (ctx.search.page - 1) * 20 })
 
 export default function Search({ data, search }: PageProps<'/search'>) {
-  return <p>Page {search.page} of results for {search.q}</p> // search.page: number
+  return <p>Page {search.page} for {search.q}, from {data.offset}</p> // search.page: number
 }
 ```
 

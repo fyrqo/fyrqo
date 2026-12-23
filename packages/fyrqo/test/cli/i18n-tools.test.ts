@@ -107,7 +107,10 @@ test('the local editor checks the peer, origin, revision and translation structu
   expect(panel.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
   const revision = /name="revision" value="(\w+)"/.exec(await panel.text())?.[1]
   if (!revision) throw new Error('expected form')
-  const submit = (text: string, origin = 'http://localhost') => {
+  // The `Origin` a browser sends with a form of this page: `null` under `no-referrer` (Fetch, "append a request
+  // `Origin` header"). `e2e/translation-editor.test.ts` saves in a real one.
+  const own = panel.headers.get('referrer-policy') === 'no-referrer' ? 'null' : 'http://localhost'
+  const submit = (text: string, origin = own) => {
     const body = new URLSearchParams({ revision, text, action: 'approve' }).toString()
     const headers = {
       origin,
@@ -116,7 +119,8 @@ test('the local editor checks the peer, origin, revision and translation structu
     }
     return translationEditor(i, new Request(url, { method: 'POST', headers, body }), '::1')
   }
-  expect((await submit('Bonjour', 'https://other.test')).status).toBe(403)
+  for (const other of ['https://other.test', 'null'])
+    expect((await submit('Bonjour', other)).status).toBe(403)
   expect((await submit('Bonjour {user}')).status).toBe(422)
   expect((await submit('<script>alert(1)</script>')).status).toBe(303)
   expect((await submit('stale')).status).toBe(409)
