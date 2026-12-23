@@ -177,6 +177,19 @@ test('what a page refuses is the error page', async () => {
   expect(cases[3]?.[0].headers.has('retry-after')).toBe(true)
 })
 
+test('the loader that fails first answers, and nobody waits for the others', async () => {
+  const loader = () => {
+    throw error(409, 'Out of date')
+  }
+  const waits = {
+    default: (p: { children: unknown }) => p.children,
+    loader: () => new Promise(() => {}),
+  }
+  const ask = app([route('/both', { page: { ...view, loader }, layouts: [waits as never] })])
+  const res = await ask('/both', 'GET', HTML)
+  expect([res.status, await res.text()]).toEqual([409, expect.stringContaining('409: Out of date')])
+})
+
 describe('a page and an endpoint at one address', () => {
   const endpoint = (own: EndpointModule): RouteDef[] => [
     route('/contact', { page: view, endpoint: own }),

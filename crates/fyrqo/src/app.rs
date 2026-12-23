@@ -2426,13 +2426,9 @@ impl Inner {
         loads.push(load_leaf());
         let timeout = self.options.render_timeout.unwrap_or(d::RENDER_TIMEOUT);
         let deadline = ctx.platform.now_ms() + timeout as f64;
-        let load = async {
-            let mut results = Vec::with_capacity(loads.len());
-            for data in futures_util::future::join_all(loads).await {
-                results.push(settled_data(data?).await?);
-            }
-            Ok::<_, Error>(results)
-        };
+        // The first that fails answers at once, as `Promise.all` does on TypeScript: nobody waits for the others.
+        let load =
+            futures_util::future::try_join_all(loads.into_iter().map(|load| async { settled_data(load.await?).await }));
         let loading = race(load, ctx.platform.sleep(timeout));
         let results = if leaf_loads || layouts.iter().any(|l| l.load.is_some()) {
             ctx.timed(Phase::Load, loading).await

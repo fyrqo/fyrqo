@@ -2,7 +2,7 @@
 //! visitor gets the app's error page. The same cases on the TS runtime: `packages/fyrqo/test/server/own-answers.test.ts`.
 
 use futures_executor::block_on;
-use fyrqo::app::{EndpointModule, HandlerFn, LoadFn, handler_fn, load_fn, rule_set};
+use fyrqo::app::{EndpointModule, HandlerFn, LayoutModule, LoadFn, handler_fn, load_fn, rule_set};
 use fyrqo::http::HeaderMap;
 use fyrqo::{
     App, Body, Boundary, BoxFuture, Fallback, PageModule, Platform, Request, Route, TestPlatform, Value, error, json,
@@ -223,6 +223,24 @@ fn what_a_page_refuses_is_the_error_page() {
 
 /// How clients ask: a browser, one that takes anything, one that wants JSON, one that does not say.
 const ACCEPTS: [&[(&str, &str)]; 4] = [&[HTML], &[("accept", "*/*")], &[("accept", "application/json")], &[]];
+
+#[test]
+fn the_loader_that_fails_first_answers_and_nobody_waits_for_the_others() {
+    let waits = LayoutModule {
+        render: Arc::new(|_r, props| Box::pin(async move { Ok(props.get("children")) })),
+        load: Some(load_fn(|_ctx| std::future::pending::<fyrqo::Result<Value>>())),
+        head: None,
+        guard: None,
+        before: vec![],
+        after: vec![],
+    };
+    let fails: LoadFn = load_fn(|_ctx| async { Err::<Value, _>(error(409, "Out of date")) });
+    let mut route = at("/both", Some(PageModule { load: Some(fails), ..page() }), None, "");
+    route.layouts = vec![Arc::new(waits)];
+    let seen = ask(&app(vec![route], "{}"), "GET", "/both", &[HTML], "");
+    assert_eq!(seen.0, 409);
+    assert!(seen.2.contains("409: Out of date"), "{}", seen.2);
+}
 
 #[test]
 fn beside_an_endpoint_without_get_the_page_answers_whoever_asks() {
