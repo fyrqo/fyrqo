@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { packages } from './publish.ts'
-import { collect, others } from './release-files.ts'
+import { collect, MAX_TEXT, others } from './release-files.ts'
 import { id, releaseFiles } from './release-plan.ts'
 import { changelogSection } from './version.ts'
 
@@ -56,6 +56,35 @@ test('each release has its own folder and text, and every file its checksum', ()
   expect(check.exitCode).toBe(0)
   const lines = check.stdout.toString().trim().split('\n')
   expect(lines).toHaveLength(releaseFiles(fyrqo).length + releaseFiles(create).length + 2)
+})
+
+test('a text longer than GitHub takes ends after a whole entry, and names the changelog', () => {
+  const root = temp()
+  const from = temp()
+  const to = temp()
+  mkdirSync(join(root, 'packages', 'create-fyrqo'), { recursive: true })
+  const manifest = { name: 'create-fyrqo', version: '0.12.0' }
+  writeFileSync(join(root, 'packages', 'create-fyrqo', 'package.json'), JSON.stringify(manifest))
+  // 60 entries of 5,000 bytes in two parts, each with a list and a last line of its own.
+  const entry = (n: number): string =>
+    `- ${n}: ${'é'.repeat(2480)}\n\n  - a list\n\n  End of ${n}.\n`
+  const entries = (from: number, to: number): string =>
+    Array.from({ length: to - from }, (_, i) => entry(from + i)).join('')
+  const log = (to: number): string =>
+    `# create-fyrqo\n\n## 0.12.0\n\n### Minor Changes\n\n${entries(0, to)}\n### Patch Changes\n\n${entries(to, 60)}\n## 0.11.0\n\n- old\n`
+  for (const name of releaseFiles({ ...create, version: '0.12.0' }))
+    writeFileSync(join(from, name), '')
+  // The heading of a part of which nothing fits goes with it.
+  for (const minor of [10, 24]) {
+    writeFileSync(join(root, 'packages', 'create-fyrqo', 'CHANGELOG.md'), log(minor))
+    collect(to, ['create-fyrqo@0.12.0'], [from], root)
+    const text = readFileSync(join(to, 'create-fyrqo@0.12.0.md'), 'utf8')
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_TEXT)
+    expect(text).toStartWith(
+      'This release has more changes than fit here: the last 36 are only in the [changelog](https://github.com/fyrqo/fyrqo/blob/create-fyrqo@0.12.0/packages/create-fyrqo/CHANGELOG.md).\n\n### Minor Changes\n\n- 0: ',
+    )
+    expect(text).toEndWith('\n\n  End of 23.\n')
+  }
 })
 
 test('only the releases asked for, and none without all of its files', () => {
