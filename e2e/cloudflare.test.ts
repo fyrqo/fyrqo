@@ -160,7 +160,8 @@ export async function loader({ platform }: RequestContext): Promise<number> {
     JSON.stringify({
       extends: join(root, 'tsconfig.json'),
       compilerOptions: { types: ['@cloudflare/workers-types'] },
-      include: ['src', '.fyrqo/types'],
+      // Here `fyrqo` is its sources, which read `import.meta.env`; the package has declarations without it.
+      include: ['src', '.fyrqo/types', join(root, 'scripts', 'workers-env.d.ts')],
       exclude: [],
     }),
   )
