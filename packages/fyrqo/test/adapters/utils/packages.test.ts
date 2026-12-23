@@ -117,7 +117,7 @@ test('a start file sends a prerendered endpoint as its answer was', async () => 
     const { value } = await server.stdout.getReader().read()
     const url = /http:\S+/.exec(new TextDecoder().decode(value))?.[0]
     const { headers } = await fetch(new URL('/feed', url))
-    server.kill()
+    server.kill('SIGKILL')
     expect([headers.get('content-type'), headers.get('x-own')]).toEqual(Object.values(feed))
     await server.exited
   }
