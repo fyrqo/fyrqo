@@ -225,6 +225,8 @@ describe('offline reads come from the app’s own caches', () => {
       const shown = await w.fetch(ask('/never-visited', kind))
       // The client router takes the address of the answer: the fallback must not bring its own.
       expect([await text(shown), shown?.url]).toEqual(['<p>you are offline</p>', ''])
+      // Nor may the router keep it for a link that was only pointed at: the network may be back when it is opened.
+      expect(shown?.headers.get('cache-control')).toBe('no-store')
     }
     // A picture has no fallback.
     expect(await text(await w.fetch(ask('/never-seen.png', 'image')))).toBe('NO ANSWER')

@@ -419,9 +419,12 @@ const visit = async (event, page) => {
   const hit = await cached(request, page ? [OWN, PAGES, CACHE] : [FILES, CACHE])
   if (hit) return hit
   const fallback = page && FALLBACK && (await cached(asPage(FALLBACK), [CACHE]))
+  if (!fallback) return Response.error()
   // An answer of its own has no address, so the page keeps the one that was asked for: a reload opens it once the
-  // network is back.
-  return fallback ? new Response(fallback.body, fallback) : Response.error()
+  // network is back. The client router keeps it for no link that was only pointed at.
+  const headers = new Headers(fallback.headers)
+  headers.set('cache-control', 'no-store')
+  return new Response(fallback.body, { headers })
 }
 
 self.addEventListener('fetch', (event) => {

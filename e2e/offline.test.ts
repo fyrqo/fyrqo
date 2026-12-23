@@ -197,6 +197,22 @@ test(
 )
 
 test(
+  'a link that was pointed at without a network opens its page when the network is back',
+  () =>
+    visitor(shop, async (page, context) => {
+      await context.setOffline(true)
+      const ahead = page.waitForResponse(`${shop.origin}/news`)
+      await page.hover('a[href="/news"]')
+      await (await ahead).finished()
+      await Bun.sleep(200)
+      await context.setOffline(false)
+      await page.click('a[href="/news"]')
+      await page.waitForSelector('h1:text("News")', { timeout: 5_000 })
+    }),
+  LIMIT,
+)
+
+test(
   'a download is not stored a second time, and only so many pages are',
   () =>
     visitor(shop, async (page) => {
