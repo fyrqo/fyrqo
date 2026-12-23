@@ -194,7 +194,8 @@ class Transformer {
     const parts = meaningfulChildren(children).map((p) => this.childValue(p))
     if (this.mode === 'ssr')
       return `${this.helper('ssr')}(${jsLiteral(['', ...parts.map(() => '')])},${parts.map((p) => `${this.helper('esc')}(${p})`).join(',')})`
-    return parts.length === 1 ? (parts[0] as string) : `[${parts.join(', ')}]`
+    // The code may stand behind an operator, as in `{user && <>{user.name}</>}`.
+    return parts.length === 1 ? `(${parts[0]})` : `[${parts.join(', ')}]`
   }
 
   /** A child as a standalone JS value: text as a string, dynamic expressions as functions. */

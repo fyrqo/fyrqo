@@ -130,6 +130,23 @@ describe('dom mode', () => {
     expect(code).toMatch(/\[_tmpl\$0\(\), " ", \(\) => p\.x\]/)
   })
 
+  test('a fragment with one part can stand behind any operator', () => {
+    const one = '<>{p.x}</>'
+    for (const expression of [
+      `p.on && ${one}`,
+      `p.on ?? ${one}`,
+      `p.on ? ${one} : 1`,
+      `[${one}, ...p.list]`,
+      `show(${one})`,
+      `<Card icon={p.on && ${one}}>${one}</Card>`,
+      `<p>{p.on || ${one}}</p>`,
+    ])
+      for (const { code } of [dom, ssr].map((made) =>
+        made(`export const A = (p) => ${expression}`),
+      ))
+        expect(() => new Bun.Transpiler({ loader: 'js' }).transformSync(code)).not.toThrow()
+  })
+
   test('detects reads nested in expressions but not inside callbacks', () => {
     const { code } = dom(
       'export const A = (p) => <p title={1 + p.n} data-x={x as string}>{a ? p.b : 2}<>y</>{() => p.c}</p>',
