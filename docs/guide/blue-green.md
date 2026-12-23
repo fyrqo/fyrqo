@@ -91,7 +91,8 @@ journal files. Restrict write access to the operator. Each call executes `contro
 directly. Do not pass credentials in either argument. Use the host's credential store.
 
 The JSON plan includes `version: 1`, service, target, state, isolation, runtime, resources, timeout,
-successes, drainTimeout and retain. A change adds a unique id, the next ownership generation,
+successes, drainTimeout, stopTimeout (the app's `server.shutdown.timeout`) and retain. A change adds
+a unique id, the next ownership generation,
 from/to slots, revision, previous revision and the verified digest after checking the release.
 Return a single JSON object on stdout with `ok: true`, `version: 1`, the exact service name
 and the change id when present. Return a nonzero exit code for failures. The driver must enforce
@@ -118,8 +119,8 @@ An optional operator file `runtime.json` starts and stops preconfigured slots. F
 `{"provider":"systemd","blue":"api-blue","green":"api-green"}` names two user units.
 Use `docker` or `podman` for existing containers, or `kubernetes` with a namespace and positive
 replicas for two existing Deployments. Behind the [built-in proxy](#built-in-tcp-proxy) the old unit is
-stopped as soon as the new release is verified, so its server has to finish its requests on `SIGTERM`,
-as Fyrqo's does. Without that proxy it is stopped when `drain` has reported `idle`.
+[told to stop](#connections-to-the-old-release) once the new release is verified, so its server has to finish
+its requests on `SIGTERM`, as Fyrqo's does. Without that proxy it is stopped when `drain` has reported `idle`.
 Give a systemd unit (`TimeoutStopSec`) and pods (`terminationGracePeriodSeconds`) more time for their stop than
 `server.shutdown.timeout`. For containers Fyrqo does that itself (`docker stop -t`).
 The operator still prepares the verified version, applies
@@ -175,8 +176,8 @@ They end in this order, so that no client holds a deployment. All of it takes at
    deployment ends well, and says how many connections that were. `deploy logs` has the number too (`closed`).
 
 A server that is told to stop ends everything after its own [`server.shutdown.timeout`](/docs/containers#graceful-shutdown).
-So where `deploy.drainTimeout` is longer, for uploads and downloads that take their time, the unit is told so much
-later. Set both to the same value, and it is told at once.
+So where `deploy.drainTimeout` is longer, for uploads and downloads that take their time, the unit is told later, by
+the difference. Set both to the same value, and it is told at once.
 
 ### Visitors' addresses
 

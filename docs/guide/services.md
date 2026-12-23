@@ -76,7 +76,8 @@ Apps with folders of their own can have a job of the same name, and one queue fo
 its own: in the queue, the name of such a job has the app in front (`billing/cleanup`), as `ctx.jobs.failed()`
 of another app shows it. Fyrqo knows of the one queue when the apps have the same `data.db`, or the same
 `src/hooks.ts` with your own driver. When each app has a hooks file for your database, give the jobs different
-names.
+names. Do that too for jobs that you send with a `key` from several Workers with `cloudflare-queues` and one KV
+namespace. The key is kept there, and one app's job would take the place of another's.
 
 That name changes when a second app gets a job `cleanup`, when that app no longer has it, and when you rename the
 app in front. Servers of the old version go on with the jobs that wait under the old name. The new ones leave them

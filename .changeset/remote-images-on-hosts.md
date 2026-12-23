@@ -8,6 +8,6 @@ Changes (Hosts): the Vercel adapter writes `images.remote` as the regular expres
 
 Changes (Hosts): the build for Vercel sets up image conversion also when only a single `<Image>` has `loader="vercel"`, or when just `images.remote` is set. Those addresses answered with a `404` unless `images.loader` was `'vercel'`.
 
-Changes (Hosts): the `remote_images` line that the build prints for Netlify is made by the same rules.
+Changes (Hosts): in the `remote_images` line that the build prints for Netlify, each pattern stands for the whole host and the whole path of a picture. A port other than the usual one has to be in it.
 
 **What to do:** on Netlify, build once and put the printed `remote_images` line into your `netlify.toml`, in place of the one you have there.
