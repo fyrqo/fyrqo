@@ -727,13 +727,16 @@ describe('`keepPersonalPages`: a visitor’s own pages open offline until they s
 
   test('a page that was on its way at the sign-out is not stored after it', async () => {
     const w = await visited()
-    const page = answer('<p>Ada</p>', { 'cache-control': 'private' })
     // Its headers are there, the end of its body is not yet.
     let arrive = () => {}
-    const copy = page.clone()
-    copy.blob = () => new Promise((done) => (arrive = () => done(new Blob(['<p>Ada</p>']))))
-    page.clone = () => copy
-    w.serve(() => page)
+    const body = new ReadableStream<Uint8Array>({
+      start(out) {
+        out.enqueue(new TextEncoder().encode('<p>Ada</p>'))
+        arrive = () => out.close()
+      },
+    })
+    const headers = { 'content-type': 'text/html', 'cache-control': 'private' }
+    w.serve(() => like(new Response(body, { headers }), { type: 'basic' }))
     const visit = w.fetch(ask('/late'))
     await Bun.sleep(0)
     w.serve(() => answer('{}', SESSION))
