@@ -333,6 +333,13 @@ export interface Secret {
 /** One spelling of line breaks. An `.env` file or a host may write those of a key as `\n`, code as what they are. */
 const breaks = (text: string): string => text.replace(/\\r\\n|\\[nr]|\r\n?/g, '\n')
 
+/** Whether honest code has a text too: an address, or nothing but words (`same-origin`, `accessToken`, `/oauth2/token`). */
+function isPlain(text: string): boolean {
+  if (/^https?:\/\/[^@]*$/.test(text)) return true
+  const path = text.startsWith('/') ? text.replace(/\d{1,2}(?=\/|$)/g, '') : text
+  return path.split(/[\s_./:-]/).every((s) => /^(?:[A-Z]*|[A-Z]?[a-z]+(?:[A-Z][a-z]+)*)$/.test(s))
+}
+
 /** What is secret in a JSON value by its name (`private_key`, `clientSecret`): code may hold that part alone. */
 function secretMembers(value: string): string[] {
   const found: string[] = []
@@ -340,9 +347,7 @@ function secretMembers(value: string): string[] {
   try {
     JSON.parse(value, (name: string, member: unknown) => {
       const secret = /private|secret|passw|token|credential/i.test(name)
-      // An address such as `token_uri` is in honest code too.
-      if (secret && typeof member === 'string' && !/^https?:\/\/[^@]*$/.test(member))
-        found.push(member)
+      if (secret && typeof member === 'string' && !isPlain(member)) found.push(member)
       return member
     })
   } catch {

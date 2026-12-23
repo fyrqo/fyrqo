@@ -245,7 +245,7 @@ The import check can't see every way a secret travels: a key copied into a const
 | Variables declared in `env.server` | Variables set only by the machine or the CI system (`HOME`, `GITHUB_SERVER_URL`): their values turn up in honest code |
 | Variables your `.env` files define (`.env`, `.env.local`, `.env.production`, …) | Public variables, and a server value that a public value contains |
 | Of those: the ones set at build time, 8 characters or longer (`env.scanMinLength`) | Shorter values, which are found by chance |
-| In a JSON value, such as a service account, also each part with a name like `private_key`, `clientSecret` or `token` | Its other parts alone: a project's name or an address |
+| In a JSON value, such as a service account, also each part with a name like `private_key`, `clientSecret` or `token` | Its other parts alone: a project's name, an address, or nothing but words, such as `same-origin` |
 
 Line breaks match however they are written, as in a private key that `.env` has in one line with `\n`.
 
