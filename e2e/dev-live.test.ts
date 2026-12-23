@@ -479,28 +479,31 @@ test('with the client router, links open their page in place after an edit to th
     ['bun', join(root, 'packages', 'fyrqo', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port + 1)],
     { cwd: own, stdout: 'ignore', stderr: 'ignore' },
   )
-  const at = `http://localhost:${port + 1}/one`
-  await until(async () => (await fetch(at, { headers: { accept: 'text/html' } })).ok)
   const tab = await browser.newPage()
-  let loads = 0
-  tab.on('load', () => loads++)
-  await tab.goto(at)
-  await tab.waitForFunction(() => history.state?.fyrqo === 1)
-  const sheet = join(own, 'src', 'app.css')
-  for (const [i, title] of ['Two', 'One'].entries()) {
-    const spacing = `${i + 3}px`
-    await change(
-      sheet,
-      (css) => `${css}\nh1 { letter-spacing: ${spacing}; }\n`,
-      async () => (await tab.$eval('h1', (h) => getComputedStyle(h).letterSpacing)) === spacing,
-    )
-    await tab.click('a')
-    await until(async () => (await tab.textContent('h1')) === title)
-    expect(await tab.$eval('h1', (h) => getComputedStyle(h).letterSpacing)).toBe(spacing)
+  try {
+    const at = `http://localhost:${port + 1}/one`
+    await until(async () => (await fetch(at, { headers: { accept: 'text/html' } })).ok)
+    let loads = 0
+    tab.on('load', () => loads++)
+    await tab.goto(at)
+    await tab.waitForFunction(() => history.state?.fyrqo === 1)
+    const spaced = (): Promise<string> => tab.$eval('h1', (h) => getComputedStyle(h).letterSpacing)
+    for (const [i, title] of ['Two', 'One'].entries()) {
+      const spacing = `${i + 3}px`
+      await change(
+        join(own, 'src', 'app.css'),
+        (rules) => `${rules}\nh1 { letter-spacing: ${spacing}; }\n`,
+        async () => (await spaced()) === spacing,
+      )
+      await tab.click('a')
+      await until(async () => (await tab.textContent('h1')) === title)
+      expect(await spaced()).toBe(spacing)
+    }
+    expect(loads).toBe(1)
+  } finally {
+    await tab.close()
+    dev.kill()
   }
-  expect(loads).toBe(1)
-  await tab.close()
-  dev.kill()
 })
 
 test('a page whose connection for live updates is refused stays as it is', async () => {
