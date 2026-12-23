@@ -94,6 +94,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Bound the lifetime of a telemetry export when the collector stops responding.',
   ),
   OTLP_RETRY_STATUSES: fixed('The OTLP/HTTP specification lists them.'),
+  OTLP_TEXT: fixed(
+    'What a visitor writes must not make a request that the collector refuses. The longest user agents of real browsers fit.',
+  ),
   OTLP_RETRY_DELAY: fixed('The OTLP/HTTP specification asks for a growing pause after a failure.'),
   OTLP_RETRY_MAX_DELAY: fixed('Bound that pause, so a collector that is back is found soon.'),
   LOG_BUFFER_BYTES: fixed('Bound the memory of log lines nobody reads.'),

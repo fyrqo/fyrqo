@@ -223,6 +223,8 @@ export const OTLP_SEND_TIMEOUT = 10_000
 export const OTLP_STOP_TIMEOUT = 2_000
 /** The answers after which OTLP/HTTP sends the same data again; any other error loses it. */
 export const OTLP_RETRY_STATUSES = [408, 429, 502, 503, 504]
+/** The longest text (characters) that a span says of a request: the visitor writes its path, host and user agent. */
+export const OTLP_TEXT = 512
 /** After a failed send without `Retry-After`: the first pause's ceiling (ms), doubled for each failure in a row. */
 export const OTLP_RETRY_DELAY = 1_000
 /** The highest ceiling (ms). */

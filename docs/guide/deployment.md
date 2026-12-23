@@ -774,6 +774,8 @@ export default defineConfig({
   the collector refuses with another status is dropped, since it would refuse it again. One line on standard error says
   when sending starts to fail and one when it works again; `fyrqo_telemetry_spans_dropped_total` in the metrics counts
   the spans that never arrived.
+- A request that is too large for the collector (`413`) goes again in halves, and later ones are that small from the
+  start. What a visitor writes (the path, the host, the user agent) is cut in a span after 512 characters.
 - When the server stops, it sends what is left once more, after `onStop`. It waits at most `telemetry.stopTimeout` ms
   (2000), and never past `shutdown.timeout`.
 - The Rust binary sends over plain HTTP, to a collector next to it (a sidecar or node agent), which forwards to a

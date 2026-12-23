@@ -330,6 +330,30 @@ async fn a_batch_refused_for_good_is_dropped_and_the_next_ones_are_sent() {
 }
 
 #[tokio::test]
+async fn a_request_too_large_for_the_collector_goes_in_halves() {
+    let (endpoint, sent) = collector_that(|nth| Some(if nth < 3 { "413 Content Too Large\r\n" } else { TAKEN })).await;
+    let s = sending_to(&endpoint, serde_json::json!({ "batch": 100 }));
+    pages(&s, 10).await;
+    s.flush_telemetry().await;
+    assert_eq!(spans_per_send(&sent), [10, 5, 3, 3, 3, 1]);
+    pages(&s, 2).await;
+    s.flush_telemetry().await;
+    assert_eq!(spans_per_send(&sent).last(), Some(&2));
+    assert_eq!(dropped(&s).await, 0);
+}
+
+#[tokio::test]
+async fn what_a_visitor_writes_has_a_limit_in_a_span() {
+    let (endpoint, sent) = collector().await;
+    let s = sending_to(&endpoint, serde_json::json!({}));
+    let agent = "x".repeat(7000);
+    s.fetch(get("/cart", &[("traceparent", PARENT), ("user-agent", &agent)]), None).await;
+    s.flush_telemetry().await;
+    let body = sent.lock().unwrap()[0].1.clone();
+    assert!(body.contains(&format!("\"{}\"", "x".repeat(512))), "{body}");
+}
+
+#[tokio::test]
 async fn a_silent_collector_has_one_request_at_a_time_and_the_stop_waits_its_time_only() {
     let (endpoint, sent) = collector_that(|_| None).await;
     let s = sending_to(&endpoint, serde_json::json!({ "batch": 10, "queue": 50, "stopTimeout": 100 }));

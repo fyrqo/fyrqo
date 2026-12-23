@@ -7,7 +7,7 @@ use crate::trace::TraceContext;
 use fyrqo::defaults as d;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -67,10 +67,12 @@ impl Endpoint {
     }
 }
 
-/// What came of one post: the collector has it, it refused it (sending it again would not help), or try again later.
+/// What came of one post: the collector has it, it refused it (sending it again would not help), it is too large in one
+/// piece, or try again later.
 enum Outcome {
     Taken,
     Refused,
+    Large,
     Retry,
 }
 
@@ -93,8 +95,8 @@ pub struct Exporter {
     url: String,
     service: String,
     headers: Vec<(String, String)>,
-    /// `telemetry.batch`: spans per request to the collector.
-    batch: usize,
+    /// Spans per request to the collector: `telemetry.batch`, or fewer once that was too large for it.
+    size: AtomicUsize,
     /// `telemetry.queue`: spans held while the collector is slow or away; past it the oldest go.
     bound: usize,
     queue: Mutex<VecDeque<ServerSpan>>,
@@ -139,7 +141,7 @@ impl Exporter {
             url: url.trim_end_matches('/').to_string(),
             service,
             headers,
-            batch: size(batch),
+            size: AtomicUsize::new(size(batch)),
             bound: size(queue),
             queue: Mutex::default(),
             dropped: AtomicU64::new(0),
@@ -180,9 +182,16 @@ impl Exporter {
 
     /// Adds a finished span; the oldest go when the queue is full. A full batch is sent in the background, unless a
     /// send runs or waits.
-    pub fn record(self: &Arc<Self>, span: ServerSpan) {
+    pub fn record(self: &Arc<Self>, mut span: ServerSpan) {
         if !span.trace.sampled {
             return;
+        }
+        for (_, value) in &mut span.attributes {
+            if let Value::String(text) = value
+                && let Some((end, _)) = text.char_indices().nth(d::OTLP_TEXT as usize)
+            {
+                *text = text[..end].to_string();
+            }
         }
         let full = {
             let mut q = lock(&self.queue);
@@ -191,7 +200,7 @@ impl Exporter {
                 q.pop_front();
                 self.lose(1);
             }
-            q.len() >= self.batch
+            q.len() >= self.size.load(Ordering::Relaxed)
         };
         if full
             && !self.paused()
@@ -276,8 +285,9 @@ impl Exporter {
         ] }] }] })
     }
 
-    /// One request to the collector. What fails is said, and how long the next try waits.
-    async fn post(&self, path: &'static str, body: &Value) -> Outcome {
+    /// One request to the collector. What fails is said, and how long the next try waits. `parts`: it can go in smaller
+    /// ones.
+    async fn post(&self, path: &'static str, body: &Value, parts: bool) -> Outcome {
         let limit = Duration::from_millis(d::OTLP_SEND_TIMEOUT);
         let answer = tokio::select! {
             biased;
@@ -296,6 +306,7 @@ impl Exporter {
                 }
                 return Outcome::Taken;
             }
+            Ok((http::StatusCode::PAYLOAD_TOO_LARGE, _)) if parts => return Outcome::Large,
             Ok((status, _)) if !d::OTLP_RETRY_STATUSES.contains(&u64::from(status.as_u16())) => {
                 trouble.failures = 0;
                 if trouble.paths.insert(path) {
@@ -372,21 +383,32 @@ impl Exporter {
         while left > 0 {
             let batch: Vec<ServerSpan> = {
                 let mut q = lock(&self.queue);
-                let n = q.len().min(self.batch).min(left);
+                let n = q.len().min(self.size.load(Ordering::Relaxed)).min(left);
                 q.drain(..n).collect()
             };
             if batch.is_empty() {
                 break;
             }
-            left -= batch.len();
-            match self.post("/v1/traces", &self.traces_body(&batch)).await {
-                Outcome::Taken => {}
-                Outcome::Refused => self.lose(batch.len()),
+            let spans = batch.len();
+            match self.post("/v1/traces", &self.traces_body(&batch), spans > 1).await {
+                Outcome::Taken => left -= spans,
+                Outcome::Refused => {
+                    left -= spans;
+                    self.lose(spans);
+                }
+                Outcome::Large => {
+                    let size = spans.div_ceil(2);
+                    self.size.store(size, Ordering::Relaxed);
+                    eprintln!(
+                        "[fyrqo] telemetry: {spans} spans in one request are too large for the collector (413): sending at most {size}"
+                    );
+                    self.restore(batch);
+                }
                 Outcome::Retry => return self.restore(batch),
             }
         }
         if let Some((s, inflight, start)) = metrics {
-            self.post("/v1/metrics", &self.metrics_body(&s, inflight, start)).await;
+            self.post("/v1/metrics", &self.metrics_body(&s, inflight, start), false).await;
         }
     }
 
