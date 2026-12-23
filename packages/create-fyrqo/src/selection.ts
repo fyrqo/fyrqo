@@ -38,15 +38,24 @@ export function readable(path: string): string {
 const reads = (pattern: string, path: string, exact: boolean): boolean =>
   pathExpression(readable(pattern), exact).test(path)
 
+/** A path as an app reads its param that takes it for a file's: `a%2Fb`, `a\b` and `a//b` are `a/b`, `a%2F../b` is `b`. */
+function asFile(path: string): string {
+  const parts: string[] = []
+  for (const part of path.split(/%2F|[\\/]/))
+    if (part === '..') parts.pop()
+    else if (part && part !== '.') parts.push(part)
+  return `/${parts.join('/')}`
+}
+
 /**
  * True if `path` is the pattern's path or under it (see the module's comment); with `exact`, that path alone. However
- * the two are escaped; and a param with an encoded `/` (`/files/a%2Fb`) is under `/files/a` too: the app reads `a/b`.
+ * the two are escaped; and what an app may read as a file's path (`asFile`) is under `/files/a` too: `/files//a`.
  */
 export function pathMatches(pattern: string, path: string, exact = false): boolean {
   const asked = readable(path)
   return (
     reads(pattern, asked, exact) ||
-    (asked.includes('%2F') && reads(pattern, asked.replaceAll('%2F', '/'), exact))
+    (/%2F|\\|\/\//.test(asked) && reads(pattern, asFile(asked), exact))
   )
 }
 
@@ -89,7 +98,7 @@ export function matchesAny(patterns: readonly PathPattern[], path: string): bool
 /** True if the lists serve `path`: in `include` (when given), and not in `exclude`. */
 export function served(lists: RouteLists | undefined, path: string): boolean {
   const { include, exclude } = lists ?? {}
-  // `include` opens: an encoded `/` brings nothing in that is not under one of its paths as it was asked for.
+  // `include` opens: an odd spelling brings nothing in that is not under one of its paths as it was asked for.
   if (include) {
     const asked = readable(path)
     const names = (p: PathPattern): boolean => {

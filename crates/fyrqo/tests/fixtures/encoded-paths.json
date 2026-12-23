@@ -23,5 +23,14 @@
   { "pattern": "/api", "path": "/api%2F", "matches": true, "included": false },
   { "pattern": "/api", "path": "/apiary%2Fx", "matches": false },
   { "pattern": "/api/*/status", "path": "/api/v1%2Fstatus", "matches": true, "included": false },
-  { "pattern": "/api/internal", "path": "/api/internal%252Fx", "matches": false }
+  { "pattern": "/api/internal", "path": "/api/internal%252Fx", "matches": false },
+  { "pattern": "/api/*/status", "path": "/api//v1/status", "matches": true, "included": false },
+  { "pattern": "/files/own", "path": "/files//own/x", "matches": true, "included": false },
+  { "pattern": "/files/own", "path": "/files/%2Fown", "exact": true, "matches": true, "included": false },
+  { "pattern": "/files/own", "path": "/files/own%5Cx", "matches": true, "included": false },
+  { "pattern": "/files/own", "path": "/files/all%2F..%2Fown/x", "matches": true, "included": false },
+  { "pattern": "/files/own", "path": "/files/.%2Fown/x", "matches": true, "included": false },
+  { "pattern": "/files/own", "path": "/files//x", "matches": false },
+  { "pattern": "/files/own", "path": "/files/..%2Fown", "matches": false },
+  { "pattern": "/files/own", "path": "/files//own;v=1", "matches": false }
 ]

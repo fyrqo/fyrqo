@@ -302,8 +302,9 @@ fn a_rule_of_the_config_holds_however_an_address_is_escaped() {
     assert_eq!(status("/%C3%BCber"), 404);
     // A value of a param, with a mark that need not be escaped, or a slash.
     assert_eq!([status("/users/@me"), status("/users/%40me"), status("/users/ann")], [200, 429, 200]);
-    for path in ["/api/internal/x", "/api/internal%2Fx", "/api/%69nternal%2fx"] {
-        assert_eq!(status(path), 404, "{path}");
+    let spelled = ["internal/x", "internal%2Fx", "%69nternal%2fx", "/internal/x", "%2Finternal/x"];
+    for path in spelled.into_iter().chain(["files%2F..%2Finternal/x", "files/.%2F..%5Cinternal"]) {
+        assert_eq!(status(&format!("/api/{path}")), 404, "{path}");
     }
     assert_eq!(ask(&a, "GET", "/api/files%2Fx", &[], "").2, r#"["files/x"]"#);
 }

@@ -25,7 +25,7 @@ export default defineConfig({
 ```
 
 - **A path is a base.** `/api` is `/api` and every route under it (`/api/users`, `/api/users/1`), by whole segments, so never `/apiary`. `*` is one segment (`/users/*/posts`), and inside a segment any run of characters (`/feeds/*.xml`). `{ path, exact: true }` is that path alone. Every option that takes paths (`headers`, `rateLimit`) reads them the same way, on both runtimes.
-- **Write a path as it reads:** `/café`, `/users/@me`. A rule holds however a request escapes its address (`/caf%C3%A9`, `/users/%40me`). A param can hold an encoded slash (`/api/internal%2Fx`): `exclude`, `headers`, `rateLimit` and `rules` take that for a path under `/api/internal`, as your route reads it.
+- **Write a path as it reads:** `/café`, `/users/@me`. A rule holds however a request escapes its address (`/caf%C3%A9`, `/users/%40me`). A param can hold an encoded slash, a second one or a `..` (`/api/internal%2Fx`, `/api//internal/x`): `exclude`, `headers`, `rateLimit` and `rules` take that for a path under `/api/internal`, as a route reads it that opens a file by its param.
 - **`include` first, then `exclude`.** Use either or both; with neither, every route is served.
 - **A route left out is not built.** It isn't bundled or prerendered, and its URL answers 404 like any unknown URL. The build lists how many routes it left out, and warns about a pattern that matches no route (most likely a typo).
 - **Files in `public/` are served, too.** The lists are about routes. One case is left: an `.html` file, or one without an ending, whose address a dynamic page of the build has as well (`[...path]`). It counts as that page.

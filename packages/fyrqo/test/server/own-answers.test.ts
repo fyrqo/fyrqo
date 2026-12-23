@@ -317,8 +317,9 @@ describe('a rule of the config holds however an address is escaped', () => {
     expect((await ask('/users/@me')).status).toBe(200)
     expect((await ask('/users/%40me')).status).toBe(429)
     expect((await ask('/users/ann')).status).toBe(200)
-    for (const path of ['/api/internal/x', '/api/internal%2Fx', '/api/%69nternal%2fx'])
-      expect((await ask(path)).status).toBe(404)
+    const spelled = ['internal/x', 'internal%2Fx', '%69nternal%2fx', '/internal/x', '%2Finternal/x']
+    for (const path of [...spelled, 'files%2F..%2Finternal/x', 'files/.%2F..%5Cinternal'])
+      expect([path, (await ask(`/api/${path}`)).status]).toEqual([path, 404])
     expect(await (await ask('/api/files%2Fx')).json()).toEqual({ rest: 'files/x' })
   })
 })

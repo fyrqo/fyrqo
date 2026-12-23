@@ -88,11 +88,28 @@ fn reads(pattern: &str, path: &str, exact: bool) -> bool {
     matches_from(&rule_segments(&readable(pattern)), &segments(path), exact)
 }
 
-/// True if `path` is the pattern's path or under it; with `exact`, that path alone. However the two are escaped; and a
-/// param with an encoded `/` (`/files/a%2Fb`) is under `/files/a` too: the app reads `a/b`.
+/// A path as an app reads its param that takes it for a file's: `a%2Fb`, `a\b` and `a//b` are `a/b`, `a%2F../b` is `b`.
+/// `None`: it has only one reading.
+fn as_file(path: &str) -> Option<String> {
+    if !path.contains("%2F") && !path.contains('\\') && !path.contains("//") {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split("%2F").flat_map(|part| part.split(['/', '\\'])) {
+        match part {
+            ".." => drop(parts.pop()),
+            "" | "." => {}
+            part => parts.push(part),
+        }
+    }
+    Some(format!("/{}", parts.join("/")))
+}
+
+/// True if `path` is the pattern's path or under it; with `exact`, that path alone. However the two are escaped; and
+/// what an app may read as a file's path (`as_file`) is under `/files/a` too: `/files//a`.
 pub fn path_matches(pattern: &str, path: &str, exact: bool) -> bool {
     let asked = readable(path);
-    reads(pattern, &asked, exact) || (asked.contains("%2F") && reads(pattern, &asked.replace("%2F", "/"), exact))
+    reads(pattern, &asked, exact) || as_file(&asked).is_some_and(|file| reads(pattern, &file, exact))
 }
 
 /// The pattern's segments from here against the path's: `**` takes any number of them.
@@ -153,7 +170,7 @@ pub fn rules_of(value: &str) -> Vec<PathRule> {
 /// True if the lists serve `path`: in `include` (when given), and not in `exclude`.
 pub fn served(lists: Option<&RouteLists>, path: &str) -> bool {
     let Some(lists) = lists else { return true };
-    // `include` opens: an encoded `/` brings nothing in that is not under one of its paths as it was asked for.
+    // `include` opens: an odd spelling brings nothing in that is not under one of its paths as it was asked for.
     if let Some(include) = &lists.include {
         let asked = readable(path);
         if !include.iter().any(|r| reads(&r.path, &asked, r.exact)) {
