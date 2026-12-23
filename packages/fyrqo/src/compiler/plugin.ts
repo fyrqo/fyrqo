@@ -61,14 +61,20 @@ export class RouteCuts {
   private readonly imported = new Set<string>()
   private readonly cut = new Set<string>()
 
-  /** Records an import of `path`, as written in the module `from`, when it leads to a route file. */
-  onImport(path: string, from: string): void {
-    if (IN_PACKAGE.test(from)) return
-    try {
-      const file = Bun.resolveSync(path, dirname(from)).replace(/\?.*$/, '')
-      if (ROUTE_FILE.test(file)) this.imported.add(file)
-    } catch {
-      // The bundler reports an import that leads nowhere.
+  /**
+   * Records the route files that a module imports. Read from its source, not with a resolve hook: a hook that matches a
+   * package's name and leaves it to Bun makes Bun 1.4 forget the package's `sideEffects`, and then every module of the
+   * package that the app does not use stays in the browser's files.
+   */
+  read(source: string, from: string): void {
+    for (const [, , path = ''] of source.matchAll(IMPORT)) {
+      if (!ROUTE_IMPORT.test(path)) continue
+      try {
+        const file = Bun.resolveSync(path, dirname(from)).replace(/\?.*$/, '')
+        if (ROUTE_FILE.test(file)) this.imported.add(file)
+      } catch {
+        // The bundler reports an import that leads nowhere.
+      }
     }
   }
 
@@ -104,6 +110,8 @@ const APP_SCRIPT = /^(?!.*[\\/]node_modules[\\/]).*\.[cm]?[jt]s$/
 const ROUTE_SCRIPT = /[\\/]\+(server|page|layout)\.[jt]s$/
 /** Those that answer with HTML, so may be imported by an island. */
 const PAGE_SCRIPT = /[\\/]\+(?!server\.)[\w-]+\.[jt]s$/
+/** What a module imports: `from '…'`, `import '…'`, `import('…')`. One in a comment does no harm. */
+const IMPORT = /\b(?:from|import)\s*\(?\s*(['"])([^'"\n]+)\1/g
 /** An import that may lead to a route file: `../routes/+layout.tsx`, `./+page`, a name of the app's own (`#layout`). */
 const ROUTE_IMPORT = /(^|[\\/])\+[\w-]+(\.[jt]sx?)?(\?.*)?$|^(?!fyrqo(\/|$))[^./\\]/
 const ROUTE_FILE = /[\\/]\+[^\\/]+$/
@@ -127,13 +135,9 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
     name: `fyrqo:${options.mode}`,
     setup(build) {
       const { cuts } = options
-      if (cuts)
-        build.onResolve({ filter: ROUTE_IMPORT }, ({ path, importer }) => {
-          if (importer) cuts.onImport(path, importer)
-          return undefined
-        })
       build.onLoad({ filter: /\.[jt]sx$/ }, async (args) => {
         const source = change(args.path, await Bun.file(args.path).text())
+        if (!IN_PACKAGE.test(args.path)) cuts?.read(source, args.path)
         const id = relative(options.root, args.path).split('\\').join('/')
         const routeFile = check ? routeFileId(check.dir, args.path) : undefined
         const i18n = options.i18n?.(args.path)
@@ -160,7 +164,7 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
       })
       // In modules without JSX, declared scripts are localized, route files checked, public variables inlined, and `fetch`
       // bounded on the server.
-      if (check || options.env || ssr || options.i18n)
+      if (check || options.env || ssr || options.i18n || cuts)
         build.onLoad({ filter: APP_SCRIPT }, async (args) => {
           const kind = ROUTE_SCRIPT.exec(args.path)?.[1]
           // Without JSX, a page or a layout passes on a component of another file.
@@ -169,10 +173,11 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
           const env = envOf(args.path)
           const i18n = options.i18n?.(args.path)
           const page = !ssr && PAGE_SCRIPT.test(args.path)
-          if (!i18n && !routeFile && !env && !page && !(ssr && ownModule(args.path)))
+          if (!i18n && !routeFile && !env && !page && !cuts && !(ssr && ownModule(args.path)))
             return undefined
           const text = await Bun.file(args.path).text()
           const changed = change(args.path, text)
+          cuts?.read(changed, args.path)
           // A browser module imports from this page or layout: not what runs on the server.
           const source = page
             ? browserPart(changed, parseSync(args.path, changed, { lang: 'ts' }).program, args.path)

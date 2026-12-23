@@ -253,6 +253,8 @@ const NAMESPACE = 'fyrqo-package'
  */
 function leaveOut(inputs: BuildInputs, names: ReadonlyMap<string, string | undefined>): BunPlugin {
   const found = new Map<string, { file: string; to: string; esm: boolean }>()
+  /** Every import this is about, as it is written: in the app, and in the module below that `require`s it. */
+  const imports = new Set<string>()
   for (const [importer, input] of Object.entries(inputs))
     for (const { path, original = '', external } of input.imports) {
       const file = resolve(path)
@@ -265,12 +267,17 @@ function leaveOut(inputs: BuildInputs, names: ReadonlyMap<string, string | undef
       const whole = rest && manifest(dir).exports === undefined
       const below = whole ? file.slice(dir.length).replaceAll('\\', '/') : rest
       const esm = !at || inputs[path]?.format === 'esm'
-      found.set(`${resolve(importer)}\0${original}`, { file, to: at ? at + below : file, esm })
+      const to = at ? at + below : file
+      found.set(`${resolve(importer)}\0${original}`, { file, to, esm })
+      imports.add(original).add(to)
     }
   return {
     name: 'fyrqo:server-packages',
     setup(build) {
-      build.onResolve({ filter: /^(?:[^./#]|\.[^./])/ }, ({ path, importer, namespace, kind }) => {
+      // These imports and no others: a hook that matches a package and leaves it to Bun makes Bun 1.4 forget the
+      // package's `sideEffects`, so modules nobody uses would be bundled, and run.
+      const filter = new RegExp(`^(?:${[...imports].map(RegExp.escape).join('|')})$`)
+      build.onResolve({ filter }, ({ path, importer, namespace, kind }) => {
         if (namespace === NAMESPACE) return { path, external: true }
         const known = found.get(`${importer}\0${path}`)
         if (!known) return undefined

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LayoutModule, PageModule } from '../../src/router/index.ts'
@@ -179,5 +179,65 @@ export default function Page() { return <Rules /> }
 `,
     })
     expect(await buildError(root)).toContain('+page.tsx:2: an island uses `rules`')
+  }, 120_000)
+})
+
+describe('what an app does not use of a package with `sideEffects`', () => {
+  const pkg = (name: string, code: string, more: Record<string, string> = {}) => ({
+    [`node_modules/${name}/package.json`]: JSON.stringify({
+      ...{ name, version: '1.0.0', type: 'module', sideEffects: false },
+      exports: { '.': './index.js', './*': './*.js' },
+    }),
+    [`node_modules/${name}/index.js`]: code,
+    ...Object.fromEntries(
+      Object.entries(more).map(([file, text]) => [`node_modules/${name}/${file}`, text]),
+    ),
+  })
+  const app = {
+    // Reading a member may run code, so only `sideEffects` allows a bundler to leave this module out.
+    ...pkg('shelf', 'export const label = (text) => `${text}!`', {
+      'data.js': "const all = { list: ['UNUSED_data'] }\nexport const list = all.list",
+    }),
+    // One that stays outside of a server bundle.
+    ...pkg('@tools/reader', "export const at = new URL('./text.txt', import.meta.url).pathname"),
+    'src/lib/stock.ts': `import { label } from 'shelf'
+import { list } from 'shelf/data'
+export const has = (name: string): boolean => list.includes(name)
+export const price = (n: number): string => label(String(n))
+`,
+    'src/routes/+page.tsx': `import { signal } from 'fyrqo'
+import { at } from '@tools/reader'
+import { price } from '../lib/stock.ts'
+export const loader = () => ({ at })
+function Price() { const n = signal(1); return <button onClick={() => n.value++}>{price(n.value)}</button> }
+export default function Page(props: { data: { at: string } }) { return <main title={props.data.at}><Price /></main> }
+`,
+  }
+
+  test('is in no file of the build', async () => {
+    const root = create(app)
+    const bundles = spyOn(Bun, 'build')
+    const filters: RegExp[] = []
+    try {
+      expect((await buildApp(root)).packages?.copied).toEqual(['@tools/reader'])
+      const plugins = bundles.mock.calls.flatMap(([config]) => config.plugins ?? [])
+      const builder = new Proxy(bundles, {
+        get: (_, hook) => (options: { filter: RegExp }) => {
+          if (hook === 'onResolve') filters.push(options.filter)
+        },
+      })
+      for (const plugin of plugins) await Reflect.apply(plugin.setup, plugin, [builder])
+    } finally {
+      bundles.mockRestore()
+    }
+    const dist = readdirSync(join(root, 'dist'), { recursive: true, withFileTypes: true })
+    const holding = dist
+      .filter((e) => e.isFile())
+      .filter((e) => readFileSync(join(e.parentPath, e.name), 'utf8').includes('UNUSED_data'))
+    expect(holding.map((e) => e.name)).toEqual([])
+    // Bun 1.4 forgets `sideEffects` for each import that a resolve hook matches and leaves to it. Newer versions do
+    // not, so this asks the hooks as well.
+    expect(filters.length).toBeGreaterThan(5)
+    expect(filters.filter((filter) => filter.test('shelf/data')).map(String)).toEqual([])
   }, 120_000)
 })
