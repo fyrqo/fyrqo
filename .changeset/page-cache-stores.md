@@ -1,5 +1,5 @@
 ---
-"fyrqo": minor
+"fyrqo": patch
 ---
 
 A cache store that fails or hangs no longer stops a page with `revalidate`. The page is rendered when the store gives no copy within a second. A copy is written after the answer is sent, and once a second at most, as Workers KV wants it. A failure is reported once, to `handleError` or the log, until the store works again.

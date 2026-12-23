@@ -34,6 +34,7 @@ import { developmentDrafts } from './i18n/background.ts'
 import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
 import { publicFiles } from './public-assets.ts'
+import { hookNote } from './reactive-modules.ts'
 import { buildAddon, checkPortable } from './rust.ts'
 import { releaseBuildModules, removeStaleSessions } from './sessions.ts'
 import { typeGenerators } from './type-generators.ts'
@@ -118,6 +119,8 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   let buildError: string | null = null
   const transforms = new DevTransforms()
   const told = new Set<string>()
+  /** What the last good build said about its islands by hook. */
+  let hookNotes: Set<string> | undefined
   const stack = new DevStack()
   let packages = new DevPackages()
   let generation = 0
@@ -322,6 +325,10 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       inputs = result.inputs
       buildError = null
       if (expired) rmSync(expired, { recursive: true, force: true })
+      const notes = new Set(result.hookIslands.map(hookNote))
+      // An edit of a hook can make a component an island, and so send its props.
+      for (const note of notes) if (hookNotes?.has(note) === false) console.log(`  ${say}${note}`)
+      hookNotes = notes
       options.onBuilt?.()
       console.log(`\x1b[32m✓\x1b[0m ${say}built in ${Math.round(performance.now() - started)} ms`)
     } catch (e) {

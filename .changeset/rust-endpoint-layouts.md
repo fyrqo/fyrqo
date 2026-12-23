@@ -1,5 +1,5 @@
 ---
-"fyrqo": minor
+"fyrqo": patch
 ---
 
 An `#[fyrqo::api]` endpoint now has the layouts of its folder in `src/routes`, as a `+server.ts` there has: their `guard`, `rules`, `before`, `after` and `docs`. Its folder is the deepest one whose URL its path begins with. The folder may be in a route group (`/dash/stats` in `(app)/dash`) and may name a parameter differently (`/orgs/[org_id]/members` in `orgs/[orgId]`). `fyrqo routes` and the MCP server's `routes` tool list the layouts of each endpoint.

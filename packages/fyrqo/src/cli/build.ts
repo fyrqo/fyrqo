@@ -123,7 +123,13 @@ import {
 import { writeSeed } from './prerender.ts'
 import { copyPublic } from './public-assets.ts'
 import { mergeHead, writePwa } from './pwa.ts'
-import { type HookUse, reactiveModules, reportHooks } from './reactive-modules.ts'
+import {
+  appModules,
+  type HooksFound,
+  type HookUse,
+  reactiveModules,
+  reportHooks,
+} from './reactive-modules.ts'
 import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
@@ -778,8 +784,8 @@ export async function build(
   options.progress?.('bundling server modules')
   // 1. Server bundle. Compiling it also discovers islands and imported CSS.
   const discovered: [id: string, file: string][] = []
-  const reactive = reactiveModules()
-  const hooks: HookUse[] = []
+  const hooks: HooksFound = { uses: [], passing: [], files: appModules(), root: config.root }
+  const reactive = reactiveModules(hooks.files)
   const cssFiles: string[] = []
   const {
     file: entry,
@@ -820,7 +826,8 @@ export async function build(
         routes: { dir: config.routesDir, checkIds: config.routes.checkIds },
         reactive,
         onIslands: (file, id) => discovered.push([id, file]),
-        onHooks: (file, calls) => hooks.push(...calls.map((call) => ({ file, ...call }))),
+        onHooks: (file, calls) => hooks.uses.push(...calls.map((call) => ({ file, ...call }))),
+        onPassesOn: (file) => hooks.passing.push(file),
         onCss: (file) => {
           if (!cssFiles.includes(file)) cssFiles.push(file)
         },
@@ -864,7 +871,7 @@ export async function build(
   const islands = new Map(
     apiOnly ? [] : discovered.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   )
-  const hookIslands = reportHooks(apiOnly ? [] : hooks, options.told)
+  const hookIslands = reportHooks(apiOnly ? { ...hooks, uses: [] } : hooks, options.told)
 
   const cssGraph = importGraph(server.metafile, process.cwd())
   const sources = cssSources(routeScan, config.routesDir)

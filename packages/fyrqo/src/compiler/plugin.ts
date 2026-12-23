@@ -21,6 +21,8 @@ export interface FyrqoPluginOptions {
   reactive?: ReactiveLookup
   /** Called with the components of a module that only an imported hook makes islands, or would. */
   onHooks?: (id: string, calls: HookCall[]) => void
+  /** Called with the route files whose default export can be a component of another file. */
+  onPassesOn?: (file: string) => void
   /** Called for every `.css` file imported in ssr mode; the import itself becomes empty. */
   onCss?: (file: string) => void
   /**
@@ -92,6 +94,7 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
           ...(options.reactive ? { reactive: options.reactive } : {}),
         })
         if (result.hooks) options.onHooks?.(id, result.hooks)
+        if (result.passesOn) options.onPassesOn?.(args.path)
         if (result.messages) options.onMessages?.(args.path, result.messages)
         if (result.serverEnv) options.onServerEnv?.(args.path, result.serverEnv)
         report(result.routeIdIssues, check?.checkIds ?? false)
@@ -105,8 +108,10 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
       // bounded on the server.
       if (check || options.env || ssr || options.i18n)
         build.onLoad({ filter: APP_SCRIPT }, async (args) => {
-          const routeFile =
-            check && ROUTE_SCRIPT.test(args.path) ? routeFileId(check.dir, args.path) : undefined
+          const kind = ROUTE_SCRIPT.exec(args.path)?.[1]
+          // Without JSX, a page or a layout passes on a component of another file.
+          if (kind === 'page' || kind === 'layout') options.onPassesOn?.(args.path)
+          const routeFile = check && kind ? routeFileId(check.dir, args.path) : undefined
           const env = envOf(args.path)
           const i18n = options.i18n?.(args.path)
           if (!i18n && !routeFile && !env && !(ssr && ownModule(args.path))) return undefined

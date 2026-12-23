@@ -48,7 +48,7 @@ Loaders, actions, `head` and the other page options run only on the server. When
 
 The build enforces the rest of the line: a module named `*.server.ts`, in `src/server/` or marked with `import 'fyrqo/server-only'` fails the build if an island reaches it, and so does browser code that reads a server environment variable. [Server and browser code](/docs/server-and-browser-code) lists exactly what the browser receives.
 
-Loader data itself stays on the server too, except what you render or pass to an island as props. A page or layout that is an island itself gets all of it as props, so all of it is in the HTML. Only the file's own source makes it one: an event, a `ref`, a call such as `signal()`, `'use island'` or `ssr = false`. A function it imports never does ([Imported hooks](/docs/islands#imported-hooks)). To fetch it from the browser as JSON, add an endpoint next to the page and choose exactly what it returns:
+Loader data itself stays on the server too, except what you render or pass to an island as props. A page or layout that is an island itself gets all of it as props, so all of it is in the HTML. Its own source makes it one: an event, a `ref`, a call such as `signal()`, `'use island'` or `ssr = false`. A function it imports does not. A route file can also export a component of another file as its page or layout: if that component is an island, for whatever reason, it gets all loader data too ([Imported hooks](/docs/islands#imported-hooks)). To fetch it from the browser as JSON, add an endpoint next to the page and choose exactly what it returns:
 
 ```ts title="src/routes/products/[id]/+server.ts"
 import { json } from 'fyrqo/server'

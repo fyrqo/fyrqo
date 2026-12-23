@@ -1,11 +1,11 @@
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSync } from 'oxc-parser'
-import { compile, envReads, mayReadEnv } from '#compiler'
+import { compile, envReads, type ModuleFiles, mayReadEnv } from '#compiler'
 import { SERVER_ONLY_DIR, SRC_DIR } from '#config/defaults'
 import { within } from '#config/fs'
 import type { ResolverOptions } from './module-resolver.ts'
-import { reactiveModules } from './reactive-modules.ts'
+import { appModules, reactiveModules } from './reactive-modules.ts'
 
 /** Options for the Fyrqo component compiler in a Vite project. */
 export interface FyrqoViteOptions {
@@ -59,6 +59,11 @@ export function fyrqo(options: FyrqoViteOptions = {}) {
   let dirs: string[]
   /** The components whose hooks led to a file, by that file. */
   const callers = new Map<string, Set<string>>()
+  /** The app's modules, as the hooks led to them. Read again when a file has changed. */
+  let files: ModuleFiles | undefined
+  const renew = (): void => {
+    files = undefined
+  }
   return {
     name: 'fyrqo',
     enforce: 'pre' as const,
@@ -109,16 +114,19 @@ export function fyrqo(options: FyrqoViteOptions = {}) {
         if (mode === 'dom') checkEnv(file, source, config)
         return null
       }
+      files ??= appModules({ root: config.root, alias: config.resolve?.alias })
+      const { read, ...known } = files
       const { code, islands } = compile(source, file, {
         mode,
         id: path,
         domRuntime: DOM,
         ssrRuntime: SSR,
-        // Vite has no start of a rebuild to renew this at: made for each module, it sees every edit.
         reactive: reactiveModules({
-          root: config.root,
-          alias: config.resolve?.alias,
-          onRead: (read) => callers.set(read, (callers.get(read) ?? new Set()).add(file)),
+          ...known,
+          read(hook) {
+            callers.set(hook, (callers.get(hook) ?? new Set()).add(file))
+            return read(hook)
+          },
         }),
       })
       // The client compiler has first removed route loaders, actions and their private imports.
@@ -126,6 +134,9 @@ export function fyrqo(options: FyrqoViteOptions = {}) {
       options.onIslands?.(path, islands, mode)
       return { code, map: null }
     },
+    /** A new build and a changed file (`hotUpdate` follows): the hooks are read again. */
+    buildStart: renew,
+    watchChange: renew,
     /** Vite keeps the compiled importers of an edited file. A hook decides what its callers are: compile them again. */
     hotUpdate<Module>(
       this: HotContext<Module>,

@@ -25,7 +25,7 @@ import {
   VOID_ELEMENTS,
 } from './html.ts'
 import { type ExtractedMessage, type LocalizeOptions, localize } from './i18n.ts'
-import { findIslands, type HookCall, nameDefault } from './islands.ts'
+import { findIslands, type Islands, nameDefault } from './islands.ts'
 import type { ReactiveLookup } from './reactive-imports.ts'
 import {
   inlineHref,
@@ -59,12 +59,10 @@ export interface CompileOptions {
   reactive?: ReactiveLookup
 }
 
-export interface CompileResult {
+export interface CompileResult extends Omit<Islands, 'sites'> {
   code: string
   /** Local names of components that need client JavaScript. */
   islands: string[]
-  /** Components that only an imported hook makes an island, or would. */
-  hooks?: HookCall[]
   /** `PageProps<'/x'>` and friends naming another route (with `routeFile`). */
   routeIdIssues?: RouteIdIssue[]
   /** With `i18n`: the module's messages. */
@@ -699,10 +697,10 @@ export function compile(input: string, filename: string, options: CompileOptions
     }
   }
   const found = { clientPage: page, file: filename, reactive: options.reactive }
-  const { sites: islands, hooks } = findIslands(program, source, found)
+  const { sites: islands, ...calls } = findIslands(program, source, found)
   const extra = {
     ...issues,
-    ...(hooks.length > 0 ? { hooks } : {}),
+    ...calls,
     ...(messages ? { messages } : {}),
     ...(serverEnv.length > 0 ? { serverEnv } : {}),
   }

@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type FyrqoViteOptions, fyrqo } from '../../src/cli/vite.ts'
 import { renderToString } from '../../src/cli/vite-server.ts'
@@ -66,14 +66,20 @@ test('an imported hook is followed through aliases, and an edit of it reaches it
       { file: join(app, 'src', edited), modules },
     )
   expect(compiled()).toEqual(['dom', 'ssr'])
-  writeFileSync(
-    join(app, 'src', 'count.ts'),
-    "import { signal } from 'fyrqo'\nexport const count = signal(1)",
-  )
+  const count = join(app, 'src', 'count.ts')
+  const plain = readFileSync(count, 'utf8')
+  writeFileSync(count, "import { signal } from 'fyrqo'\nexport const count = signal(1)")
+  // The components of one build share what was read. Vite says when a file has changed.
+  expect(compiled()).toEqual(['dom', 'ssr'])
+  p.watchChange()
   expect(again('count.ts', 'count')).toEqual(['count', `module ${file}`])
   expect(again('cart.ts')).toEqual([`module ${file}`])
   expect(again('other.ts', 'other')).toBeUndefined()
   expect(compiled()).toEqual(['dom Cart', 'ssr Cart'])
+  // `vite build --watch` starts a build for each change.
+  writeFileSync(count, plain)
+  p.buildStart()
+  expect(compiled()).toEqual(['dom', 'ssr'])
 })
 
 test('only project JSX is compiled and the caller may select a subset', () => {

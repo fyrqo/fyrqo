@@ -41,16 +41,29 @@ export const useCart = () => useStore(cartStore) // a store: its callers are isl
 export const useTexts = () => ({ title: 'Your cart' }) // plain: its callers stay HTML
 ```
 
-It follows the import through your files, re-exports, tsconfig `paths` and packages, whether you import the hook by name, as a default or as `cart.useCart()`. `fyrqo build` lists each component that only a hook makes an island (`island by hook: …`).
+It follows the import through your files, re-exports, tsconfig `paths` and packages, whether you import the hook by name, as a default or as `cart.useCart()`. `fyrqo build` lists each component that only a hook makes an island, and `fyrqo dev` names one when an edit makes it an island:
+
+```txt
+island by hook: src/components/CartCount.tsx · CartCount calls useCart(): its props are in the HTML
+```
 
 Two cases stay plain HTML, with a warning from `fyrqo build`, `fyrqo dev` and `fyrqo check`:
 
-- **A page, a layout or another route file** (`+page.tsx`, `+layout.tsx`, `+error.tsx`, `+404.tsx`, `+loading.tsx`) that calls a hook with state. An island's props are in the page's HTML, and the props of a page and a layout hold everything their loaders return. So only the file's own source makes it an island, never a function it imports.
+- **A page, a layout or another component in a route file** (`+page.tsx`, `+layout.tsx`, `+error.tsx`, `+404.tsx`, `+loading.tsx`) that calls a hook with state. An island's props are in the page's HTML, and the props of a page and a layout hold everything their loaders return. So only the file's own source makes them islands, never a function it imports.
 - **A hook Fyrqo can't read**, for example from a package in CommonJS format.
 
 If the state must follow the reader's actions, move that part into a component of its own and pass it only what it shows. Or add `'use island'` to the page: all its loader data is then sent to the browser. If the page only shows the state once, call the hook in its [loader](/docs/data-loading) and render the result.
 
-Fyrqo follows no function with another name, such as `cartTotal()`, and none that the component's own file declares. A component that gets its signals from one needs `'use island'`.
+A route file can also export a component of another file as its page or layout:
+
+```tsx title="src/routes/account/+page.tsx"
+export const loader = async ({ locals }) => ({ name: locals.user.name })
+export { AccountPage as default } from '../../features/account.tsx'
+```
+
+`AccountPage` is a component like any other, so a hook with state makes it an island. Its props are those of the page: everything the loader returns is in the HTML. Fyrqo warns when that happens. Return only what the page shows, or move the interactive part into a smaller component. If this is meant, add `'use island'` to `AccountPage`, and the warning is gone.
+
+Fyrqo follows no function with another name, such as `cartTotal()`, and none that the component's own file declares. It also can't see the signals that a hook takes out of a `Map` or an `import()`. A component that gets its signals in one of these ways needs `'use island'`.
 
 ## When islands load
 
