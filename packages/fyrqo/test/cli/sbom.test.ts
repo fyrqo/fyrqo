@@ -1,14 +1,15 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { run } from '../../src/cli/cli.ts'
 import {
-  CLIENT_PROPERTY,
+  bundleProperty,
   type Component,
   cargoGraph,
   cycloneDx,
   licenses,
   lockIntegrity,
-  markClient,
+  markBundled,
   npmGraph,
   npmPurl,
   sbomTime,
@@ -106,7 +107,7 @@ describe('npm packages', () => {
       'src/dom/x.ts': '',
       'src/dom/package.json': '{ "type": "module" }',
     })
-    const marked = markClient(
+    const marked = markBundled(
       g,
       [
         join(root, 'node_modules/d/index.js'),
@@ -114,14 +115,15 @@ describe('npm packages', () => {
         join(elsewhere, 'src/dom/x.ts'),
       ],
       'npm:shop@1.2.0',
+      'client',
     )
     expect(marked).toEqual(['d@1.0.0', 'runtime@3.0.0'])
     // Bundled into the browser: it runs for every visitor, so it is no longer a build tool.
     expect(byRef(g.components, 'npm:d@1.0.0')).toMatchObject({
       scope: 'required',
-      properties: [CLIENT_PROPERTY],
+      properties: [bundleProperty('client')],
     })
-    expect(byRef(g.components, 'npm:runtime@3.0.0')?.properties).toEqual([CLIENT_PROPERTY])
+    expect(byRef(g.components, 'npm:runtime@3.0.0')?.properties).toEqual([bundleProperty('client')])
     expect(g.roots).toContain('npm:runtime@3.0.0')
   })
 
@@ -303,6 +305,7 @@ test('fyrqo build --sbom: the app, its packages, and Fyrqo marked as bundled int
     root,
     file,
     clientInputs: result.clientInputs,
+    serverInputs: result.serverInputs,
     fyrqoVersion: '9.9.9',
     timestamp: '2026-01-01T00:00:00Z',
   })
@@ -322,8 +325,64 @@ test('fyrqo build --sbom: the app, its packages, and Fyrqo marked as bundled int
         name: 'fyrqo',
         purl: `pkg:npm/fyrqo@${version}`,
         scope: 'required',
-        properties: [CLIENT_PROPERTY],
+        properties: [bundleProperty('client'), bundleProperty('server')],
       },
     ],
   })
+})
+
+test('what runs on the server is listed as required, wherever its package.json has it', async () => {
+  const lib = (
+    name: string,
+    version: string | undefined,
+    more: object = {},
+    code = `'${name}'`,
+  ) => ({
+    [`${name}/package.json`]: JSON.stringify({ name, version, main: 'index.js', ...more }),
+    [`${name}/index.js`]: `export const text = ${code}`,
+  })
+  const root = create({
+    'package.json': pkg('shop', '1.2.0', {
+      dependencies: { '@acme/ui': 'workspace:*', idle: '1.0.0' },
+      devDependencies: { 'server-lib': '1.0.0', 'dev-tool': '1.0.0' },
+    }),
+    'src/routes/+page.tsx': `import { text as ui } from '@acme/ui'
+import { text as hoisted } from 'hoisted'
+import { text as server } from 'server-lib'
+export const loader = () => server + hoisted + ui
+export default ({ data }) => <p>{data}</p>`,
+    ...Object.fromEntries(
+      Object.entries({
+        // A workspace package: never published, so it has no version.
+        ...lib('@acme/ui', undefined, { private: true, dependencies: { 'left-like': '1.0.0' } }),
+        ...lib('left-like', '1.0.0'),
+        ...lib('server-lib', '1.0.0', { dependencies: { hoisted: '2.0.0' } }),
+        ...lib('hoisted', '2.0.0'),
+        ...lib('dev-tool', '1.0.0'),
+        ...lib('idle', '1.0.0'),
+      }).map(([file, source]) => [`node_modules/${file}`, source]),
+    ),
+  })
+  await run(['build', '--sbom', '--root', root])
+  const doc: { components: Component[] } = JSON.parse(
+    readFileSync(join(root, 'dist', 'sbom.cdx.json'), 'utf8'),
+  )
+  const listed = Object.fromEntries(
+    doc.components
+      .filter(({ name }) => name !== 'fyrqo')
+      .map((c) => [
+        `${c.name}@${c.version}`,
+        [c.scope, ...(c.properties ?? []).map((p) => p.value)].join(' '),
+      ]),
+  )
+  expect(listed).toEqual({
+    '@acme/ui@0.0.0': 'required server',
+    'dev-tool@1.0.0': 'excluded',
+    'hoisted@2.0.0': 'required server',
+    'idle@1.0.0': 'required',
+    'left-like@1.0.0': 'required',
+    'server-lib@1.0.0': 'required server',
+  })
+  // No registry has it, so it has no address there.
+  expect(doc.components.find(({ name }) => name === '@acme/ui')?.purl).toBeUndefined()
 })

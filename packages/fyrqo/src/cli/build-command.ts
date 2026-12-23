@@ -23,7 +23,7 @@ import { hookNote } from './reactive-modules.ts'
 import { buildNotes, checkRenderOptions, storeObjectNote } from './render-options.ts'
 import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
 import { readCargo, writeAppSbom } from './sbom.ts'
-import { packageNotes } from './server-packages.ts'
+import { packageNotes, servesBundle } from './server-packages.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { runApps, serviceContext } from './services.ts'
 import { refusedPolicies } from './trusted-types.ts'
@@ -219,6 +219,8 @@ async function buildInto(
       root,
       file,
       clientInputs: result.clientInputs,
+      // The bundle of a static site or a Rust server only makes pages during the build.
+      serverInputs: servesBundle(config) ? result.serverInputs : [],
       ...(native
         ? { rust: { binary: native.binary, ...readCargo(cargoBin(), native.manifest) } }
         : {}),

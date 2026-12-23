@@ -367,11 +367,14 @@ not among them. It lists:
 
 - the app itself, with the name, version and license of its `package.json`;
 - every npm package installed for it, dependencies of dependencies included, each with its package URL
-  (`pkg:npm/…`), its license and the integrity hash from `bun.lock` or `package-lock.json`. devDependencies have the
-  scope `excluded`: they build the app but are not part of it;
+  (`pkg:npm/…`), its license and the integrity hash from `bun.lock` or `package-lock.json`. A workspace package
+  without a version has `0.0.0` and no package URL. devDependencies have the scope `excluded`, unless their code is
+  in one of the builds: they build the app but are not part of it;
 - the packages the browser build bundled, Fyrqo's own runtime among them (islands, the island loader, the client
   router, before-paint scripts). They carry the property `fyrqo:bundle` = `client` and are always `required`, since
   they run in every visitor's browser;
+- the packages whose code is in the server, `required` with the property `fyrqo:bundle` = `server`, wherever
+  `package.json` has them. One that only another package brought in is listed too;
 - with the Rust runtime, the server binary (`dist/server/<name>`, with its SHA-256) and the crates it is built from,
   with their checksums from `Cargo.lock`. Dev-dependencies are left out.
 

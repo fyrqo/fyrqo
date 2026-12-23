@@ -309,10 +309,23 @@ export interface BuildResult {
   inputs: string[]
   /** The files the browser build bundled or inlined (absolute paths): what the SBOM marks as client code. */
   clientInputs: string[]
+  /** The files whose code is in the server's bundle, or beside it (absolute paths): the SBOM's server code. */
+  serverInputs: string[]
   /** Components that are islands only because of a hook they import. */
   hookIslands: HookUse[]
   /** npm packages that are next to the server, because a bundle cannot hold them. */
   packages?: ServerPackages
+}
+
+/** The files that the outputs of a build hold code of (absolute paths), without what was read and then dropped. */
+const bundledFiles = (metafile: BuildMetafile | undefined): string[] => {
+  const files = Object.values(metafile?.outputs ?? {}).flatMap(({ inputs }) =>
+    Object.entries(inputs).flatMap(([file, { bytesInOutput }]) => (bytesInOutput ? [file] : [])),
+  )
+  return [...new Set(files)]
+    .filter((file) => !file.includes(':') || isAbsolute(file))
+    .map((file) => resolve(file))
+    .sort()
 }
 
 /** Stops a build that breaks the line between server and browser code, leaving no browser files behind. */
@@ -1488,6 +1501,7 @@ export async function build(
     head,
     inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
     clientInputs: [...clientInputs].filter((f) => !f.startsWith(genDir)).sort(),
+    serverInputs: bundledFiles(server.metafile).filter((f) => !f.startsWith(genDir)),
     hookIslands,
     ...(packages ? { packages } : {}),
   }
