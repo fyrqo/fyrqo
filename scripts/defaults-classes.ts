@@ -208,6 +208,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   ENV_WORK_DIR: fixed(
     "The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it.",
   ),
+  ENV_RUST_FOUND: fixed(
+    "The variable Fyrqo's Rust macros read to compare what they stand on with what the build found. The CLI sets it for its own builds.",
+  ),
   ENV_HOST: fixed('The variable hosts set for the address to listen on.'),
   JS_EXTENSIONS: fixed('Fyrqo compiles TypeScript only, so that every app is typed.'),
   RUST_WORKER_CRATE: fixed('The version of workers-rs the generated Worker code is written for.'),

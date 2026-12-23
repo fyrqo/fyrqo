@@ -13,7 +13,6 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { hostBuild } from '#adapters/utils/host'
@@ -21,7 +20,7 @@ import type { RenderReport } from '#adapters/utils/report'
 import { inlineEnvSource, localize } from '#compiler'
 import { compileRustApp, PortableError } from '#compiler/rust'
 import { ENV_WORK_DIR } from '#config/defaults'
-import { CLOUDFLARE_WORKER_MAX_GZIP } from '#config/defaults-hosts'
+import { CLOUDFLARE_WORKER_MAX_GZIP, ENV_RUST_FOUND } from '#config/defaults-hosts'
 import { record } from '#config/guards'
 import { builtinFeatures, builtinUse } from './builtins.ts'
 import type { ResolvedConfig } from './config.ts'
@@ -31,6 +30,7 @@ import {
   type CrateInfo,
   cdylibFile,
   findCrates,
+  foundList,
   patchSection,
   rustDts,
   wasmCrate,
@@ -44,6 +44,8 @@ import { prerenderPages } from './prerender.ts'
 import { reactiveModules } from './reactive-modules.ts'
 import { rustApiFiles } from './rust-api.ts'
 import { RustHalfError } from './rust-plugins.ts'
+import { bindgen, cargoBin, run } from './rust-tools.ts'
+import { wasmHost } from './rust-wasm.ts'
 import {
   RUST_USER_WORKER,
   type RustWorkerExports,
@@ -55,6 +57,7 @@ import {
 import { validatorCode } from './validator-code.ts'
 
 export { CRATE_VERSION, fyrqoDep } from './crate-version.ts'
+export { cargoBin, lockedVersion } from './rust-tools.ts'
 
 export interface RustBuild {
   /** The server binary in `dist/server`. */
@@ -149,31 +152,34 @@ fn main() -> std::io::Result<()> {
 }
 `
 
-export function cargoBin(): string {
-  const home = join(
-    homedir(),
-    '.cargo',
-    'bin',
-    process.platform === 'win32' ? 'cargo.exe' : 'cargo',
-  )
-  return Bun.which('cargo') ?? (existsSync(home) ? home : 'cargo')
-}
-
-/** What every cargo build of the app gets: where to build, and where Fyrqo's macros find the generated Rust. */
+/**
+ * What every cargo build of the app gets: where to build, and for Fyrqo's macros where the generated Rust is and what
+ * the scan found.
+ */
 export const cargoEnv = (config: ResolvedConfig): Record<string, string> => ({
   CARGO_TARGET_DIR: config.rust.targetDir,
   [ENV_WORK_DIR]: config.workDir,
+  [ENV_RUST_FOUND]: join(config.workDir, 'rust', FOUND_FILE),
 })
+const FOUND_FILE = 'found.txt'
 
-async function run(cmd: string[], env: Record<string, string>, label: string): Promise<string> {
-  const proc = Bun.spawn(cmd, { env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' })
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ])
-  if (code !== 0) throw new Error(`${label} failed (exit ${code}):\n${err || out}`)
-  return out
+/** The Wasm target, of the edge module and the Rust Worker. */
+const WASM = 'wasm32-unknown-unknown'
+
+/** Compiles the crate in `dir`, which links the app's. Every build of the app goes through here. */
+async function cargoBuild(
+  config: ResolvedConfig,
+  crates: readonly CrateInfo[],
+  dir: string,
+  options: { release: boolean; target?: string; label?: string },
+): Promise<void> {
+  const { release, target, label } = options
+  const manifest = join(dir, 'Cargo.toml')
+  const args = ['build', '--manifest-path', manifest, '-j', String(config.rust.jobs)]
+  if (release) args.push('--release')
+  if (target) args.push('--target', target)
+  writeFiles(join(config.workDir, 'rust'), { [FOUND_FILE]: foundList(crates) })
+  await run([cargoBin(), ...args], cargoEnv(config), `cargo build${label ? ` (${label})` : ''}`)
 }
 
 /**
@@ -242,11 +248,18 @@ function sourceTransform(
   }
 }
 
-// Cargo releases the target-directory lock before the CLI can copy the resulting binary.
-// Give independent projects and service work directories distinct output names.
-function cargoBinary(config: ResolvedConfig) {
-  return `${config.rust.binary}-${Bun.hash(config.rust.genDir).toString(36)}`
-}
+/**
+ * The name of the generated crate in `dir`, and of what cargo makes of it. Cargo gives its lock on the target folder
+ * back before the CLI copies that file, and projects and services share the folder. A name by the crate's own folder
+ * keeps every other build from writing the same file.
+ */
+const crateName = (base: string, dir: string): string => `${base}-${Bun.hash(dir).toString(36)}`
+const cargoBinary = (config: ResolvedConfig): string =>
+  crateName(config.rust.binary, config.rust.genDir)
+
+/** The Wasm module cargo made of the crate `name`. */
+const wasmFile = (config: ResolvedConfig, name: string): string =>
+  join(config.rust.targetDir, WASM, 'release', `${name.replaceAll('-', '_')}.wasm`)
 
 /**
  * Writes the crate to `rust.genDir`; returns its directory. `features`: more of `fyrqo-server`'s, past the ones the
@@ -257,8 +270,8 @@ export async function writeRustCrate(
   log: (message: string) => void,
   env: BuildEnv = process.env,
   features: readonly string[] = [],
+  crates: CrateInfo[] = findCrates(config.root, config.backend.crate),
 ): Promise<string> {
-  const crates = findCrates(config.root, config.backend.crate)
   const bindings = cloudflareBindings(config.workDir)
   // The plugins' Rust halves; one without a half is a warning that names it (RFC 0031 §1).
   const plugins = rustPlugins(config.plugins, crates, (m) => log(`rust: ${m}`))
@@ -312,12 +325,11 @@ export async function buildRust(
   features: readonly string[] = [],
   report?: RenderReport,
 ): Promise<RustBuild> {
-  const dir = await writeRustCrate(config, log, process.env, features)
+  const crates = findCrates(config.root, config.backend.crate)
+  const dir = await writeRustCrate(config, log, process.env, features, crates)
   const { targetDir, jobs, release, binary } = config.rust
   log(`rust: cargo build${release ? ' --release' : ''} (${jobs} jobs)`)
-  const args = [cargoBin(), 'build', '--manifest-path', join(dir, 'Cargo.toml'), '-j', String(jobs)]
-  if (release) args.push('--release')
-  await run(args, cargoEnv(config), 'cargo build')
+  await cargoBuild(config, crates, dir, { release })
   const exe = process.platform === 'win32' ? `${binary}.exe` : binary
   const built = join(
     targetDir,
@@ -402,60 +414,33 @@ export async function buildAddon(
   options: { release: boolean; log?: (m: string) => void },
 ): Promise<string> {
   const dir = join(config.workDir, 'addon')
-  writeFiles(dir, addonCrate(crates, fyrqoDep('fyrqo', localCrates(config.rust.fyrqo))))
-  const { targetDir, jobs } = config.rust
+  const name = crateName('fyrqo-addon', dir)
+  writeFiles(dir, addonCrate(name, crates, fyrqoDep('fyrqo', localCrates(config.rust.fyrqo))))
+  const { targetDir } = config.rust
   const n = crates.reduce((a, c) => a + c.exports.length, 0)
   options.log?.(`rust: building the addon (${n} exported function${n === 1 ? '' : 's'})`)
-  const args = [cargoBin(), 'build', '--manifest-path', join(dir, 'Cargo.toml'), '-j', String(jobs)]
-  if (options.release) args.push('--release')
-  await run(args, cargoEnv(config), 'cargo build (addon)')
+  await cargoBuild(config, crates, dir, { release: options.release, label: 'addon' })
   mkdirSync(dirname(out), { recursive: true })
-  copyFileSync(cdylibFile(targetDir, 'fyrqo-addon', options.release), out)
+  copyFileSync(cdylibFile(targetDir, name, options.release), out)
   return out
 }
 
-/** Builds the Wasm module (edge targets) and copies it to `out`. */
+/** Builds the Wasm module (edge targets) and copies it to `out`. Returns the JavaScript it needs, if any (`wasmHost`). */
 export async function buildWasm(
   config: ResolvedConfig,
   crates: CrateInfo[],
   out: string,
   log?: (m: string) => void,
-): Promise<string> {
+): Promise<string | undefined> {
   const dir = join(config.workDir, 'wasm')
-  writeFiles(dir, wasmCrate(crates, fyrqoDep('fyrqo', localCrates(config.rust.fyrqo))))
-  const { targetDir, jobs } = config.rust
+  const name = crateName('fyrqo-wasm', dir)
+  writeFiles(dir, wasmCrate(name, crates, fyrqoDep('fyrqo', localCrates(config.rust.fyrqo))))
   log?.('rust: building the Wasm module for the edge')
-  const target = 'wasm32-unknown-unknown'
-  const manifest = join(dir, 'Cargo.toml')
-  const args = [
-    cargoBin(),
-    'build',
-    '--manifest-path',
-    manifest,
-    '-j',
-    String(jobs),
-    '--release',
-    '--target',
-    target,
-  ]
-  await run(args, cargoEnv(config), 'cargo build (wasm)')
+  await cargoBuild(config, crates, dir, { release: true, target: WASM, label: 'wasm' })
+  const { wasm, glue } = await wasmHost(dir, wasmFile(config, name))
   mkdirSync(dirname(out), { recursive: true })
-  copyFileSync(join(targetDir, target, 'release', 'fyrqo_wasm.wasm'), out)
-  return out
-}
-
-/** A tool installed with cargo: on PATH, or in ~/.cargo/bin. */
-function cargoTool(name: string): string | undefined {
-  const home = join(homedir(), '.cargo', 'bin', process.platform === 'win32' ? `${name}.exe` : name)
-  return Bun.which(name) ?? (existsSync(home) ? home : undefined)
-}
-
-/** The version a Cargo.lock pins for a package. */
-export function lockedVersion(lock: string, name: string): string | undefined {
-  const at = lock.indexOf(`name = "${name}"\nversion = "`)
-  if (at < 0) return undefined
-  const from = at + `name = "${name}"\nversion = "`.length
-  return lock.slice(from, lock.indexOf('"', from))
+  copyFileSync(wasm, out)
+  return glue
 }
 
 /** Extras of the Rust Worker build, from the Cloudflare adapter. */
@@ -501,6 +486,7 @@ export async function buildWorker(
   const has = (f: string): string | undefined =>
     existsSync(join(server, f)) ? join(server, f) : undefined
   const dir = `${config.rust.genDir}-worker`
+  const name = crateName('fyrqo-worker-app', dir)
   const code = readFileSync(join(config.rust.genDir, 'src', 'app.rs'), 'utf8')
   writeFiles(
     dir,
@@ -519,54 +505,19 @@ export async function buildWorker(
         ...(options.jobs ? { jobs: options.jobs } : {}),
         builtins: runtimeFeatures(config, code),
       },
+      name,
     ),
   )
   const exported = rustWorkerEntries(crates, !!options.channels, options.jobs)
   writeFiles(dir, { 'src/app.rs': code })
-  const { targetDir, jobs } = config.rust
-  const target = 'wasm32-unknown-unknown'
-  log(`rust: cargo build --target ${target} (Cloudflare Worker, ${jobs} jobs)`)
-  const manifest = join(dir, 'Cargo.toml')
-  await run(
-    [
-      cargoBin(),
-      'build',
-      '--manifest-path',
-      manifest,
-      '-j',
-      String(jobs),
-      '--release',
-      '--target',
-      target,
-    ],
-    cargoEnv(config),
-    'cargo build (worker)',
-  )
-  const wanted = lockedVersion(readFileSync(join(dir, 'Cargo.lock'), 'utf8'), 'wasm-bindgen')
-  const bindgen = cargoTool('wasm-bindgen')
-  const have = bindgen
-    ? (await run([bindgen, '--version'], {}, 'wasm-bindgen')).trim().split(' ')[1]
-    : undefined
-  if (!bindgen || (wanted && have !== wanted))
-    throw new Error(
-      `The Cloudflare Rust Worker needs wasm-bindgen ${wanted ?? ''}${have ? ` (found ${have})` : ''}:\n  cargo install wasm-bindgen-cli --version ${wanted ?? '<version>'} --locked`,
-    )
+  log(`rust: cargo build --target ${WASM} (Cloudflare Worker, ${config.rust.jobs} jobs)`)
+  await cargoBuild(config, crates, dir, { release: true, target: WASM, label: 'worker' })
   const staging = join(dir, 'bindgen')
-  rmSync(staging, { recursive: true, force: true })
-  await run(
-    [
-      bindgen,
-      '--target',
-      'bundler',
-      '--out-name',
-      'index',
-      '--no-typescript',
-      '--out-dir',
-      staging,
-      join(targetDir, target, 'release', 'fyrqo_worker_app.wasm'),
-    ],
-    {},
-    'wasm-bindgen',
+  const snippets = await bindgen(
+    dir,
+    wasmFile(config, name),
+    staging,
+    'The Cloudflare Rust Worker needs',
   )
   // Optional: shrink with binaryen's wasm-opt when it is installed.
   const wasmOpt = Bun.which('wasm-opt')
@@ -585,10 +536,6 @@ export async function buildWorker(
       'wasm-opt',
     )
   renameSync(join(staging, 'index_bg.wasm'), join(staging, 'index.wasm'))
-  // wasm-bindgen "snippets" (inline JS from crates) are imported by module path.
-  const snippets = existsSync(join(staging, 'snippets'))
-    ? [...new Bun.Glob('snippets/**/*.js').scanSync(staging)].sort()
-    : []
   const rust = { classes: exported.classes, handlers: exported.handlers }
   writeFileSync(join(staging, 'shim.js'), workerShim(snippets, rust, options.user))
   // Unbundled ES modules: the platform's bundler (wrangler) loads `.wasm` imports as modules.

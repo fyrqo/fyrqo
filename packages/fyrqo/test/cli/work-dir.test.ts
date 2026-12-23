@@ -49,6 +49,7 @@ describe('workDir: the folder Fyrqo writes its generated files and caches to', (
     expect(cargoEnv(config)).toEqual({
       CARGO_TARGET_DIR: config.rust.targetDir,
       FYRQO_WORK_DIR: join(config.root, 'var', 'fyrqo'),
+      FYRQO_RUST_FOUND: join(config.root, 'var', 'fyrqo', 'rust', 'found.txt'),
     })
   })
 

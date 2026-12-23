@@ -2100,7 +2100,8 @@ function notFound(message?: string): HttpError
 
 #### `redirect`
 
-Creates a redirect `Response` to throw or return: from a loader, action, guard, hook or endpoint.
+Creates a redirect `Response` to throw or return: from a loader, action, guard, hook or endpoint. Characters outside
+ASCII in `location` are escaped, as in every URL.
 
 ```ts
 function redirect(location: string, status?: 301 | 302 | 303 | 307 | 308): Response

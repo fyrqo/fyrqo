@@ -6,6 +6,7 @@ import { findCrates } from '../../src/cli/crates.ts'
 import { rustPlugins } from '../../src/cli/plugins.ts'
 import { checkPortable, writeRustCrate } from '../../src/cli/rust.ts'
 import { RUST_HOOKS, readRustHalves, rustHalves } from '../../src/cli/rust-plugins.ts'
+import { readRust } from '../../src/cli/rust-source.ts'
 import { s } from '../../src/openapi/schema.ts'
 import type { Plugin } from '../../src/server/plugins.ts'
 import { linkFyrqo, projects } from './fixtures/app.ts'
@@ -19,7 +20,7 @@ const methods = (files: Record<string, string>): Record<string, readonly string[
   Object.fromEntries(
     rustHalves(
       Object.entries(files).map(([module, source]) =>
-        readRustHalves(source, (name) => `app::${module}::${name}`),
+        readRustHalves(readRust(source), (name) => `app::${module}::${name}`),
       ),
     ).map((h) => [h.maker.replace('__fyrqo_export_', ''), h.methods]),
   )

@@ -70,6 +70,8 @@ pub mod timing;
 pub mod trace;
 pub mod types;
 pub mod url;
+#[doc(hidden)]
+pub mod wasm_call;
 pub mod webhooks;
 
 pub use app::{App, AppBuilder, Boundary, EndpointModule, Fallback, LayoutModule, Next, PageModule, Route};

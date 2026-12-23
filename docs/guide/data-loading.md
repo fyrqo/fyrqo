@@ -19,6 +19,8 @@ Everything on the server takes a `RequestContext`. Give it the route id, `Reques
 | `locals` | Per-request storage shared by loaders, actions and endpoints |
 | `setHeader(name, value)` | Adds a response header |
 
+A header holds Latin-1 text (`é`, not `日`) without a line break. For any other value `setHeader()` throws a `TypeError`, and so do `json()` and `new Response()` with it in `headers`. Without a `catch` the request ends with a 500, on both runtimes, and never with an answer that lacks the header. Escape text that a visitor chose: `encodeURIComponent(title)`.
+
 ## Loaders
 
 ```tsx title="src/routes/products/[id]/+page.tsx"
@@ -172,7 +174,8 @@ The typed API client reads these handlers' `json()` types by route id: `createCl
 
 ## Helpers
 
-`redirect()` accepts external destinations. For a return URL from a form or query string,
+`redirect()` escapes what is outside ASCII in the address, so `redirect('/café')` works. It
+accepts external destinations. For a return URL from a form or query string,
 select a known local path from an allowlist. Passing an unchecked `next` value can send the
 visitor to another origin, including when the value starts with `//`.
 

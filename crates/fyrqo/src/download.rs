@@ -206,7 +206,7 @@ pub fn file(ctx: &Ctx, mut response: Response, options: &Value) -> Response {
         .map(str::to_owned)
         .or_else(|| headers.get(header::ETAG).and_then(|v| v.to_str().ok()).map(str::to_owned))
         .unwrap_or_else(|| modified.map_or_else(|| etag_bytes(&data), |ms| file_etag(size, ms)));
-    if let Ok(v) = HeaderValue::from_str(&tag) {
+    if let Some(v) = crate::response::header_value(&tag) {
         headers.insert(header::ETAG, v);
     }
     headers.remove(header::CONTENT_LENGTH);

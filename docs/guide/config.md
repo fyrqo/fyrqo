@@ -743,6 +743,7 @@ These can't be changed, and this is why.
 | `ENV_TLS_CERT` | `"FYRQO_TLS_CERT"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_TLS_KEY` | `"FYRQO_TLS_KEY"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_WORK_DIR` | `"FYRQO_WORK_DIR"` | The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it. |
+| `ENV_RUST_FOUND` | `"FYRQO_RUST_FOUND"` | The variable Fyrqo's Rust macros read to compare what they stand on with what the build found. The CLI sets it for its own builds. |
 | `ENV_HOST` | `"HOST"` | The variable hosts set for the address to listen on. |
 | `JS_EXTENSIONS` | `[".js",".jsx",".mjs",".cjs"]` | Fyrqo compiles TypeScript only, so that every app is typed. |
 | `RUST_WORKER_CRATE` | `"0.9"` | The version of workers-rs the generated Worker code is written for. |

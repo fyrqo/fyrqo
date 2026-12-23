@@ -5,7 +5,7 @@ use super::{Inner, Route, wants_page};
 use crate::paths::RequestPath;
 use crate::spec::{HeaderRule, NamedRateLimit, RateLimitKey, RateLimitRule, RouteRules, RuleRevalidate, Toggle};
 use crate::{Ctx, Platform, Response, Result, Value};
-use http::{HeaderMap, HeaderValue, Method};
+use http::{HeaderMap, Method};
 use std::sync::Arc;
 
 /// What answers a request, once routed.
@@ -217,7 +217,7 @@ pub(super) fn with_cdn_tags(mut r: Response, cdn: &crate::spec::CdnOptions, own:
     if tags.is_empty() || r.status() == http::StatusCode::SWITCHING_PROTOCOLS || r.headers().contains_key(name) {
         return r;
     }
-    if let (Ok(k), Ok(v)) = (http::HeaderName::try_from(name), HeaderValue::from_str(&tags)) {
+    if let (Ok(k), Some(v)) = (http::HeaderName::try_from(name), crate::response::header_value(&tags)) {
         r.headers_mut().insert(k, v);
     }
     r

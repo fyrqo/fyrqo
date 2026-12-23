@@ -2448,7 +2448,7 @@ export class Emitter {
           callee.property.name === 'setHeader'
         ) {
           const [k, v] = this.args(e, scope)
-          return `${(scope.get(obj.name) as { rust: string }).rust}.set_header(&${k}.to_js_string(), &${v}.to_js_string());`
+          return `${(scope.get(obj.name) as { rust: string }).rust}.try_set_header(&${k}.to_js_string(), &${v}.to_js_string())?;`
         }
         // response.headers.set(name, value)
         if (
@@ -2461,7 +2461,7 @@ export class Emitter {
           const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
           if (b?.kind === 'response') {
             const [k, v] = this.args(e, scope)
-            return `fyrqo::bridge::set_header(&mut ${b.rust}, &${k}.to_js_string(), &${v}.to_js_string());`
+            return `fyrqo::bridge::set_header(&mut ${b.rust}, &${k}.to_js_string(), &${v}.to_js_string())?;`
           }
         }
       }
@@ -2621,14 +2621,14 @@ export class Emitter {
         return `fyrqo::response::stream(&${this.args(e, scope)[0] ?? U})?`
       if (b?.kind === 'builtin' && b.name === 'json') {
         const [data, init] = this.args(e, scope)
-        return `fyrqo::bridge::json_response(&${data}, &${init ?? 'fyrqo::Value::Undefined'})`
+        return `fyrqo::bridge::json_response(&${data}, &${init ?? 'fyrqo::Value::Undefined'})?`
       }
       if (b?.kind === 'builtin' && b.name === 'problem') {
         const [status, details] = this.args(e, scope)
         return `fyrqo::schema::problem_value(&${status ?? 'fyrqo::Value::Number(500.0)'}, &${details ?? 'fyrqo::Value::Undefined'})`
       }
       if (b?.kind === 'builtin' && b.name === 'redirect')
-        return `fyrqo::response::redirect(${this.redirectTo(e, scope)})`
+        return `fyrqo::response::try_redirect(${this.redirectTo(e, scope)})?`
       // `error()` and `notFound()`: the error page, or problem JSON, as when thrown.
       const error = this.errorOf(e, scope)
       if (error) return `{ ${this.returnAnswer(`Err(${error})`)} }`
@@ -2639,7 +2639,7 @@ export class Emitter {
       unwrapTs(e.callee).name === 'Response'
     ) {
       const [body, init] = this.args(e, scope)
-      return `fyrqo::bridge::response(&${body ?? 'fyrqo::Value::Null'}, &${init ?? 'fyrqo::Value::Undefined'})`
+      return `fyrqo::bridge::response(&${body ?? 'fyrqo::Value::Null'}, &${init ?? 'fyrqo::Value::Undefined'})?`
     }
     if (e.type === 'Identifier' && scope.get(e.name)?.kind === 'response')
       return (scope.get(e.name) as { rust: string }).rust

@@ -4,7 +4,7 @@ use crate::js::{Object, Value};
 use crate::router::Params;
 use crate::{Body, Error, Platform, Result, Url};
 use bytes::Bytes;
-use http::{HeaderMap, HeaderName, Method};
+use http::{HeaderMap, Method};
 use std::sync::{Arc, Mutex};
 
 /// One request. Shared (`Arc<Ctx>`) between the layout loaders and the page loader, which run
@@ -228,9 +228,19 @@ impl Ctx {
             .iter()
             .find_map(|v| crate::http_rules::read_cookie(Some(&String::from_utf8_lossy(v.as_bytes())), name))
     }
-    /// Sets a response header (cookies are appended).
+    /// Sets a response header (cookies are appended). One that cannot be sent is left out, and the log says why:
+    /// [`Ctx::try_set_header`] gives the error.
     pub fn set_header(&self, name: &str, value: &str) {
-        let (Ok(k), Some(v)) = (HeaderName::try_from(name), crate::response::header_value(name, value)) else { return };
+        if let Err(e) = self.try_set_header(name, value) {
+            eprintln!("[fyrqo] ctx.set_header: {e}");
+        }
+    }
+    /// `ctx.setHeader(name, value)`.
+    ///
+    /// # Errors
+    /// A `TypeError` for a name or a value that no header can have: a line break, or a character past U+00FF.
+    pub fn try_set_header(&self, name: &str, value: &str) -> Result<()> {
+        let (k, v) = crate::response::header(name, value)?;
         if let Ok(mut h) = self.out_headers.lock() {
             if k == http::header::SET_COOKIE {
                 h.append(k, v);
@@ -238,6 +248,7 @@ impl Ctx {
                 h.insert(k, v);
             }
         }
+        Ok(())
     }
     /// `ctx.cookies.set(name, value, options)`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless `options`
     /// (`maxAge`, `expires` as ms, `path`, `domain`, `secure`, `httpOnly`, `sameSite`, `partitioned`, `priority`) says otherwise.

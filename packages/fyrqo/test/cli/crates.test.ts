@@ -117,6 +117,39 @@ test('#[fyrqo::plugin] functions: the makers the generated app calls (RFC 0031)'
   }
 })
 
+test('a Rust function may have a name that JavaScript keeps for itself', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-words-'))
+  mkdirSync(join(root, 'server', 'src'), { recursive: true })
+  writeFileSync(join(root, 'server', 'Cargo.toml'), '[package]\nname = "words"\n')
+  const lib =
+    '#[fyrqo::export]\npub fn delete(new: u32) -> u32 { new }\n#[fyrqo::export]\npub fn call() {}\n'
+  writeFileSync(join(root, 'server', 'src', 'lib.rs'), lib)
+  const addon = join(root, 'addon.cjs')
+  writeFileSync(addon, 'exports.call = async (name, args) => JSON.stringify([name, args])\n')
+  const entry = join(root, 'entry.ts')
+  writeFileSync(
+    entry,
+    `import { call, delete as remove } from 'rust:words'\nexport const all = async () => [await remove(7), await call()]\n`,
+  )
+  try {
+    const crates = findCrates(root, 'server')
+    const dts = rustDts(crates)
+    expect(new Bun.Transpiler({ loader: 'ts' }).transformSync(dts)).toBe('')
+    expect(dts).toContain('export { delete_ as delete }')
+    expect(dts).toContain('  function delete_(new_: number): Promise<number>')
+    const plugins = [rustImportPlugin(crates, { kind: 'addon', file: addon })]
+    const outdir = join(root, 'out')
+    const built = await Bun.build({ entrypoints: [entry], target: 'bun', outdir, plugins })
+    const { all } = await import(built.outputs[0]?.path ?? '')
+    expect(await all()).toEqual([
+      ['words.delete', '[7]'],
+      ['words.call', '[]'],
+    ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('the generated declarations and dispatch', () => {
   const crates = findCrates(crate(), 'server')
   const dts = rustDts(crates)
@@ -182,7 +215,9 @@ test('local fyrqo crates are patched in for the app crates that ask crates.io', 
   const toml = cargoToml('app', '/c', [
     { package: 'my-server', dir: '/a/server', exports: [] } as never,
   ])
-  expect(toml).toContain('[patch.crates-io]\nfyrqo = { path = "/c/fyrqo" }')
+  expect(toml).toContain(
+    '[patch.crates-io]\nfyrqo = { path = "/c/fyrqo" }\nfyrqo-worker = { path = "/c/fyrqo-worker" }\n',
+  )
 })
 
 test('the heap and CPU profilers, TLS and the HTTP client are in the Rust binary only when the app asks for them', async () => {

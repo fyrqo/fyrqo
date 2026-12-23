@@ -186,7 +186,7 @@ impl Inner {
         let headers = r.headers_mut();
         headers.clear();
         for (k, v) in &entry.headers {
-            if let (Ok(name), Some(v)) = (HeaderName::try_from(k.as_str()), header_value(k, v)) {
+            if let (Ok(name), Some(v)) = (HeaderName::try_from(k.as_str()), header_value(v)) {
                 headers.append(name, v);
             }
         }

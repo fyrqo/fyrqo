@@ -3,7 +3,7 @@
 
 use crate::paths::RequestPath;
 use crate::spec::HeaderRule;
-use http::{HeaderMap, HeaderName, HeaderValue};
+use http::{HeaderMap, HeaderName};
 
 /// Headers the framework set as defaults on a response (a response extension): rules may replace them.
 #[derive(Clone, Debug, Default)]
@@ -107,7 +107,7 @@ fn apply(headers: &mut HeaderMap, resolved: Vec<(String, Option<String>)>, defau
             }
             Some(v) => {
                 if (!headers.contains_key(&key) || defaults.contains(&name.as_str()))
-                    && let Ok(v) = HeaderValue::from_str(&v)
+                    && let Some(v) = crate::response::header_value(&v)
                 {
                     headers.insert(key, v);
                 }
@@ -119,6 +119,7 @@ fn apply(headers: &mut HeaderMap, resolved: Vec<(String, Option<String>)>, defau
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http::HeaderValue;
 
     fn rule(path: &str, set: &[(&str, &str)], remove: &[&str]) -> HeaderRule {
         HeaderRule {
@@ -156,5 +157,12 @@ mod tests {
         own.insert("cache-control", HeaderValue::from_static("private"));
         apply_header_rules(&mut own, "/", &rules, &[]);
         assert_eq!(own.get("cache-control").unwrap(), "private");
+    }
+
+    #[test]
+    fn a_letter_outside_ascii_is_a_byte_as_on_the_ts_runtime() {
+        let mut h = HeaderMap::new();
+        apply_header_rules(&mut h, "/", &[rule("/*", &[("X-Town", "Zürich")], &[])], &[]);
+        assert_eq!(h.get("x-town").map(HeaderValue::as_bytes), Some(&b"Z\xfcrich"[..]));
     }
 }

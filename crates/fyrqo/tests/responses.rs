@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use fyrqo::schema::{Operation, check_response, is_json_type};
-use fyrqo::{App, Method, TestPlatform, http, json};
+use fyrqo::{App, Body, Ctx, Error, Method, Response, TestPlatform, Value, bridge, http, json, response};
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -138,4 +138,77 @@ fn a_file_is_sent_with_nosniff_unless_the_app_set_the_header() {
     assert_eq!(sent(200, &[("x-content-type-options", "off")], "GET", any), (200, Some("off".to_string())));
     // Anything but a file's own answer passes through.
     assert_eq!(sent(404, &[], "GET", any), (404, None));
+}
+
+/// The ways compiled code sets a header: `ctx.setHeader()`, `response.headers.set()`, and the `headers` of `json()` and
+/// `new Response()`, as an object and as pairs.
+const WAYS: [&str; 5] = ["ctx", "set", "json", "response", "pairs"];
+
+fn answer(ctx: &Ctx, way: &str, name: &str, value: &str) -> fyrqo::Result<Response> {
+    let headers = match way {
+        "pairs" => Value::array(vec![Value::array(vec![name.into(), value.into()])]),
+        _ => Value::object([(name, Value::from(value))]),
+    };
+    let init = Value::object([("headers", headers)]);
+    let mut r = fyrqo::text("ok", 200);
+    match way {
+        "ctx" => ctx.try_set_header(name, value)?,
+        "set" => bridge::set_header(&mut r, name, value)?,
+        "json" => return bridge::json_response(&"ok".into(), &init),
+        _ => return bridge::response(&"ok".into(), &init),
+    }
+    Ok(r)
+}
+
+#[test]
+fn a_header_is_sent_as_on_the_ts_runtime_however_it_is_set() {
+    let values = [("Café", &b"Caf\xe9"[..]), (" padded \r\n", b"padded"), ("a\tb", b"a\tb"), ("", b"")];
+    for (way, (value, bytes)) in WAYS.into_iter().flat_map(|way| values.map(|v| (way, v))) {
+        let handler = move |ctx: Arc<Ctx>| async move { answer(&ctx, way, "X-Title", value) };
+        let app = App::builder().api(Method::GET, "/", handler).build().unwrap();
+        let request = http::Request::get("http://site.test/").body(Body::Empty).unwrap();
+        let sent = block_on(app.fetch(request, Arc::new(TestPlatform::default())));
+        assert_eq!(sent.headers().get("x-title").map(|v| v.as_bytes()), Some(bytes), "{way}: {value:?}");
+    }
+    // What the response had by itself gives way, and a name may come again.
+    let pairs = [("content-type", "text/csv"), ("x-a", "1"), ("x-a", "2")];
+    let pairs = pairs.map(|(k, v)| Value::array(vec![k.into(), v.into()]));
+    let init = Value::object([("headers", Value::array(pairs.to_vec()))]);
+    let sent = bridge::json_response(&"ok".into(), &init).unwrap();
+    let all = |name: &str| sent.headers().get_all(name).iter().map(|v| v.to_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!((all("content-type"), all("x-a")), (vec!["text/csv"], vec!["1", "2"]));
+}
+
+#[test]
+fn a_header_or_a_status_that_cannot_be_sent_is_an_error() {
+    let file = ("content-disposition", "attachment; filename=\"日本.html\"");
+    let why = "TypeError: The value of the header content-disposition has a character that no header can hold: '日'";
+    let ctx = Ctx::detached();
+    for way in WAYS {
+        assert_eq!(answer(&ctx, way, file.0, file.1).unwrap_err().to_string(), why, "{way}");
+        for (name, value) in [("x-a", "😀"), ("x-a", "a\nb"), ("x-a", "a\0b"), ("x y", "a"), ("é", "a"), ("", "a")] {
+            let refused = answer(&ctx, way, name, value);
+            assert!(matches!(refused, Err(Error::Thrown { name: "TypeError", .. })), "{way}: {name:?}: {value:?}");
+        }
+    }
+    let sent = |status: Value| {
+        let sent = bridge::response(&"ok".into(), &Value::object([("status", status)]));
+        sent.map(|r| r.status().as_u16()).map_err(|e| e.to_string())
+    };
+    for (status, code) in [(Value::Undefined, 200), (201.into(), 201), (599.5.into(), 599), ("404".into(), 404)] {
+        assert_eq!(sent(status), Ok(code));
+    }
+    for status in [-1.0, 0.0, 99.0, 199.0, 600.0, 1000.0, 65_736.0, f64::NAN] {
+        assert!(sent(status.into()).is_err_and(|e| e.starts_with("RangeError: ")), "{status}");
+    }
+}
+
+#[test]
+fn a_redirect_escapes_its_address_and_refuses_a_line_break() {
+    let escaped = "/%E6%97%A5%E6%9C%AC?q=caf%C3%A9&r=%2F";
+    for (to, sent) in [("/a", "/a"), (" /a\n", "/a"), ("/日本?q=café&r=%2F", escaped)] {
+        assert_eq!(response::try_redirect(to, 303).unwrap().headers()["location"], sent);
+    }
+    assert!(matches!(fyrqo::redirect("/a\nb", 303), Error::Thrown { name: "TypeError", .. }));
+    assert_eq!(response::redirect("/a\nb", 303).status(), 500);
 }

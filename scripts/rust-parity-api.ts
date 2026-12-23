@@ -182,6 +182,14 @@ export const builtinCases: Case[] = [
     (path) => ({ path, method: 'POST', headers: json, body: '"  one two"' }),
   ),
   { path: '/api/stats/2', method: 'POST', headers: json, body: 'false' },
+  // The function's `Err`: its text is for the log.
+  {
+    path: '/api/stats/20000',
+    method: 'POST',
+    headers: json,
+    body: `"${'x'.repeat(10_001)}"`,
+    status: 500,
+  },
   // The layouts of the folder a Rust endpoint is in by its URL: a guard that reads `ctx.params.orgId` and what the app's hook left on `ctx.locals`, a `before` hook,
   // a body limit and a header. Then a route group's, by the folder in it and by its name in the path, with a rate limit.
   { path: '/orgs/acme/members/7', status: 403 },

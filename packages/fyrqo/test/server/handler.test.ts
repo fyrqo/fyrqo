@@ -373,6 +373,13 @@ describe('handler', () => {
     }
   })
 
+  test('redirect() escapes what is outside ASCII, and leaves an escaped address alone', () => {
+    const to = (location: string) => redirect(location).headers.get('location')
+    expect(to('/日本?q=café&r=%2F#😀')).toBe('/%E6%97%A5%E6%9C%AC?q=caf%C3%A9&r=%2F#%F0%9F%98%80')
+    expect(to('https://example.com/a?b=c d')).toBe('https://example.com/a?b=c d')
+    expect(() => redirect('/a\nb')).toThrow(TypeError)
+  })
+
   test('the trailing-slash redirect is a path on this site, never protocol-relative', async () => {
     const handle = createHandler({ routes: [], manifest })
     for (const [path, to] of [

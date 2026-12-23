@@ -9,11 +9,23 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BunPlugin } from 'bun'
+import { parseSync } from 'oxc-parser'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
+import { record } from '#config/guards'
 import { scriptJson } from '#config/text'
 import { ENDPOINT_METHODS } from '#router/rules'
-import { type DataType, dataFields, dataRef, scanDataTypes, splitTop } from './data-types.ts'
+import {
+  attributesBefore,
+  type DataType,
+  dataFields,
+  dataRef,
+  matching,
+  scanDataTypes,
+  splitTop,
+} from './data-types.ts'
 import { type RustHalf, type RustHalfSource, readRustHalves, rustHalves } from './rust-plugins.ts'
+import { functionAt, type Marked, RUST_MARKS, readRust, structAt, textOf } from './rust-source.ts'
+import { wasmLoader } from './rust-wasm.ts'
 
 export interface RustParam {
   name: string
@@ -68,40 +80,69 @@ export interface CrateInfo {
   plugins?: RustHalf[]
   /** `#[fyrqo::codec("type")]` types: body codecs the Rust server registers (RFC 0031 §6). */
   codecs: { type: string; path: string }[]
+  /** What each of Fyrqo's attributes stands on, `api item` (`foundList`). */
+  marks: string[]
 }
 
-const packageName = (toml: string): string | undefined =>
-  /\[package\][^[]*?\bname\s*=\s*"([^"]+)"/.exec(toml)?.[1]
-
-/** Workspace members (`members = ["crates/*", "server"]`). */
-function members(root: string, toml: string): string[] {
-  const m = /\[workspace\][^[]*?\bmembers\s*=\s*\[([^\]]*)\]/.exec(toml)
-  if (!m) return []
-  const out: string[] = []
-  for (const entry of (m[1] as string).match(/"([^"]+)"/g) ?? []) {
-    const pattern = entry.slice(1, -1)
-    if (pattern.endsWith('/*')) {
-      const base = join(root, pattern.slice(0, -2))
-      if (existsSync(base))
-        for (const d of readdirSync(base))
-          if (existsSync(join(base, d, 'Cargo.toml'))) out.push(join(base, d))
-    } else out.push(join(root, pattern))
+/** What a crate's `Cargo.toml` says of it. `undefined` without one. */
+function manifest(dir: string) {
+  const file = join(dir, 'Cargo.toml')
+  if (!existsSync(file)) return undefined
+  let toml: Record<string, unknown> | undefined
+  try {
+    toml = record(Bun.TOML.parse(readFileSync(file, 'utf8')))
+  } catch (e) {
+    throw new Error(`${file}: ${e instanceof Error ? e.message : e}`)
   }
-  return out
+  const { name } = record(toml?.package) ?? {}
+  const { path } = record(toml?.lib) ?? {}
+  const list = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : [])
+  // The features the app's builds compile it with: the default ones, and what those ask for.
+  const features = new Set<string>()
+  const ask = (feature: string): void => {
+    if (features.has(feature)) return
+    features.add(feature)
+    list(record(toml?.features)?.[feature]).forEach(ask)
+  }
+  ask('default')
+  return {
+    name: typeof name === 'string' ? name : undefined,
+    lib: join(dir, typeof path === 'string' ? path : 'src/lib.rs'),
+    /** `["crates/*", "server"]`. */
+    members: list(record(toml?.workspace)?.members),
+    features,
+  }
 }
 
-function rsFiles(dir: string): string[] {
-  if (!existsSync(dir)) return []
+/** The folders of a workspace's members. */
+function memberDirs(root: string, members: readonly string[]): string[] {
+  const matching = (member: string): string[] => {
+    const manifests = new Bun.Glob(`${member}/Cargo.toml`)
+    return [...manifests.scanSync({ cwd: root, followSymlinks: true })].map(dirname).sort()
+  }
+  const dirs = members.flatMap((m) => (/[*?[]/.test(m) ? matching(m) : [m]))
+  return dirs.map((d) => join(root, d))
+}
+
+/** What is beside a library at the top of its crate, and no part of it. */
+const NOT_THE_LIBRARY = /^(?:target|node_modules|tests|benches|examples|build\.rs)(?:[\\/]|$)/
+
+/** The Rust files of a crate's library: in the folder of its `lib.rs`, and below. */
+function rsFiles(dir: string, lib: string): string[] {
+  const src = dirname(lib)
+  if (!existsSync(src)) return []
   const out: string[] = []
-  for (const f of readdirSync(dir, { recursive: true }).map(String))
-    if (f.endsWith('.rs') && statSync(join(dir, f)).isFile()) out.push(join(dir, f))
+  for (const f of readdirSync(src, { recursive: true }).map(String)) {
+    if (!f.endsWith('.rs') || (src === dir && NOT_THE_LIBRARY.test(f))) continue
+    if (statSync(join(src, f), { throwIfNoEntry: false })?.isFile()) out.push(join(src, f))
+  }
   return out.sort()
 }
 
 /** `src/a/b.rs` → `a::b`; `src/lib.rs` → ``; `src/a/mod.rs` → `a`. */
-function modulePath(srcDir: string, file: string): string {
-  const rel = relative(srcDir, file).split('\\').join('/').replace(/\.rs$/, '')
-  if (rel === 'lib' || rel === 'main') return ''
+function modulePath(lib: string, file: string): string {
+  const rel = relative(dirname(lib), file).split('\\').join('/').replace(/\.rs$/, '')
+  if (file === lib || rel === 'main') return ''
   return rel
     .replace(/\/mod$/, '')
     .split('/')
@@ -111,16 +152,6 @@ function modulePath(srcDir: string, file: string): string {
 /** `&Ctx` / `&fyrqo::Ctx`: the platform context an export may take first. */
 const CTX_PARAM = /^&\s*(?:'\w+\s+)?(?:(?:::)?fyrqo\s*::\s*)?Ctx$/
 
-// Only code can publish an endpoint. Exclude raw strings and comments while
-// preserving quoted attribute arguments and ignoring comment markers in them.
-function stripComments(src: string): string {
-  return src.replace(
-    /r(#+)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
-    (token) =>
-      token.startsWith('"') && !token.includes('#[') ? token : token.replace(/[^\n]/g, ' '),
-  )
-}
-
 /**
  * An endpoint's path: static segments, required `[name]` parameters, and route groups by their folder, `(app)`. The
  * macro checks the same (`is_route_path` in crates/fyrqo-macros, the same cases in its tests/fixtures).
@@ -128,140 +159,137 @@ function stripComments(src: string): string {
 export const isRoutePath = (path: string): boolean =>
   path === '/' || /^(?:\/(?:[\w-][\w.-]*|\[[a-zA-Z_]\w*\]|\([^()/"\\]+\)))+$/.test(path)
 
-function parseApi(args: string, file: string) {
-  const [, method, path] = /^\s*([A-Z]+)\s*,\s*"([^"\\]+)"\s*,?\s*$/.exec(args) ?? []
-  if (!method || !ENDPOINT_METHODS.some((verb) => verb === method) || !path || !isRoutePath(path))
-    throw new Error(
-      `${file}: expected #[fyrqo::api(GET, "/items/[id]")] with an HTTP method and absolute route path`,
-    )
-  return { method, path }
+/** The method and path of `#[fyrqo::api(GET, "/items/[id]")]`, when it has them. */
+function apiOf(args: string): RustExport['api'] {
+  const [, method] = /^\s*([A-Z]+)\s*,\s*"(?:[^"\\]|\\.)*"\s*,?\s*$/.exec(args) ?? []
+  const path = textOf(args)
+  if (!method || !ENDPOINT_METHODS.some((verb) => verb === method)) return undefined
+  return path && isRoutePath(path) ? { method, path } : undefined
 }
 
-/** Finds `#[fyrqo::export]` functions and serde structs in one crate. */
-export function scanCrate(dir: string): CrateInfo | undefined {
-  const toml = join(dir, 'Cargo.toml')
-  if (!existsSync(toml)) return undefined
-  const pkg = packageName(readFileSync(toml, 'utf8'))
-  if (!pkg) return undefined
-  const ident = pkg.replace(/-/g, '_')
-  const src = join(dir, 'src')
-  const exports: RustExport[] = []
-  const structs: RustStruct[] = []
-  const data: DataType[] = []
-  const worker: WorkerEntries = { scheduled: [], queues: [], objects: [] }
-  const halves: RustHalfSource[] = []
-  const codecs: CrateInfo['codecs'] = []
-  for (const file of rsFiles(src)) {
-    const text = readFileSync(file, 'utf8')
-    const code = stripComments(text)
-    const mod = modulePath(src, file)
-    const path = (name: string): string => [ident, mod, name].filter(Boolean).join('::')
-    const entry =
-      /#\[\s*fyrqo\s*::\s*(scheduled|queue)\s*(?:\(\s*"([^"]*)"\s*\))?\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+async\s+fn\s+([A-Za-z_]\w*)/g
-    for (let m = entry.exec(code); m; m = entry.exec(code)) {
-      const fn = path(m[3] as string)
-      if (m[1] === 'scheduled') worker.scheduled.push(fn)
-      else worker.queues.push({ queue: m[2] ?? '', path: fn })
-    }
-    const object =
-      /#\[\s*(?:worker\s*::\s*)?durable_object(?:\s*\([^)]*\))?\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+struct\s+([A-Za-z_]\w*)/g
-    for (let m = object.exec(code); m; m = object.exec(code))
-      worker.objects.push({ name: m[1] as string, path: path(m[1] as string) })
-    const codec =
-      /#\[\s*fyrqo\s*::\s*codec\s*\(\s*"([^"]+)"\s*\)\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+struct\s+([A-Za-z_]\w*)/g
-    for (let m = codec.exec(code); m; m = codec.exec(code)) {
-      const [, type = '', name = ''] = m
-      codecs.push({ type, path: path(name) })
-    }
-    // Hooks: their wrapper is called like an export's, with the request context (and the response) as JSON.
-    const hook =
-      /#\[\s*fyrqo\s*::\s*(before|after)\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+async\s+fn\s+([A-Za-z_]\w*)/g
-    for (let m = hook.exec(code); m; m = hook.exec(code)) {
-      const name = m[2]
-      if (!name) continue
-      exports.push({
-        crate: ident,
-        name,
-        wrapper: path(`${EXPORT_WRAPPER_PREFIX}${name}`),
-        params: [],
-        ret: '()',
-        async: true,
-        file,
-        hook: m[1] === 'before' ? 'before' : 'after',
-      })
-    }
-    halves.push(readRustHalves(text, path))
-    // The path may name a route group, `"/(app)/stats"`, so only a `)` outside its quotes ends the arguments.
-    const attr =
-      /#\[\s*(?:(?:fyrqo\s*::\s*)?export|fyrqo\s*::\s*api\s*\(((?:"[^"]*"|[^")])*)\))\s*\]/g
-    for (let m = attr.exec(code); m; m = attr.exec(code)) {
-      const rest = code.slice(m.index + m[0].length)
-      const sig =
-        /^(?:\s*#\[[^\]]*\])*\s*pub\s+(async\s+)?fn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(/.exec(rest)
-      const api = m[1] === undefined ? undefined : parseApi(m[1], file)
-      if (api && (!sig || sig[0].includes('<')))
-        throw new Error(`${file}: #[fyrqo::api] needs a public, non-generic function`)
-      if (!sig) continue
-      let i = sig[0].length
-      let depth = 1
-      const start = i
-      while (i < rest.length && depth > 0) {
-        if (rest[i] === '(') depth++
-        if (rest[i] === ')') depth--
-        i++
-      }
-      const all = splitTop(rest.slice(start, i - 1)).map((p) => {
-        const at = p.indexOf(':')
-        return {
-          name: p
-            .slice(0, at)
-            .replace(/\bmut\b/, '')
-            .trim(),
-          rust: p.slice(at + 1).trim(),
-        }
-      })
-      // A leading `ctx: &Ctx` is filled in by the macro, not passed from TypeScript.
-      const params = all[0] && CTX_PARAM.test(all[0].rust) ? all.slice(1) : all
-      const tail = /^\s*(?:->\s*([^{]+?))?\s*(?:where\b[^{]*)?\{/.exec(rest.slice(i))
-      const name = sig[2] as string
-      exports.push({
-        crate: ident,
-        name,
-        wrapper: [ident, mod, `${EXPORT_WRAPPER_PREFIX}${name}`].filter(Boolean).join('::'),
-        params,
-        ret: tail?.[1]?.trim() ?? '()',
-        ...(api && { api }),
-        async: !!sig[1],
-        file,
-      })
-    }
-    data.push(...scanDataTypes(code))
-    // Other structs with named fields: an approximate TS type (prefer `#[derive(fyrqo::Data)]`).
-    const st = /((?:#\[[^\]]*\]\s*)*)pub\s+struct\s+([A-Za-z_]\w*)\s*\{([^}]*)\}/g
-    for (let m = st.exec(code); m; m = st.exec(code)) {
-      const attrs = m[1] as string
-      const named = dataFields(attrs, m[3] as string)
-      const fields = /\bData\b/.test(attrs) ? named : named.filter((f) => f.public)
-      const customSerde =
-        fields.length !== named.length ||
-        /#\[\s*serde\([^\]]*\b(?:transparent|flatten|with|serialize_with|deserialize_with|skip_serializing|skip_deserializing|from|into|try_from|tag|serialize|deserialize)\b/.test(
-          m[0],
-        )
-      structs.push({ name: m[2] as string, fields, ...(customSerde && { customSerde }) })
-    }
+/**
+ * Adds what one attribute stands on to its crate. Where the build can't read that, it stops: an endpoint, a hook or a
+ * queue's consumer that is left out is missing from the app, and nothing else says so.
+ */
+function addMarked(
+  crate: CrateInfo,
+  { mark, args, item, macro }: Marked,
+  code: string,
+  file: string,
+  path: (name: string) => string,
+  error: (why: string) => Error,
+): void {
+  const struct = structAt(code, item)
+  if (mark === 'durable_object') {
+    if (struct) crate.worker.objects.push({ name: struct.name, path: path(struct.name) })
+    return
   }
-  const plugins = rustHalves(halves)
-  return { package: pkg, ident, dir, exports, structs, data, worker, plugins, codecs }
+  const needs = `#[fyrqo::${mark}] needs ${RUST_MARKS[mark]}`
+  if (macro)
+    throw error(
+      `#[fyrqo::${mark}] is in the macro \`${macro}\`. The build reads the source, where the functions a macro writes don't show: write each one out, with its attribute`,
+    )
+  if (mark === 'codec') {
+    const type = textOf(args)
+    if (!struct?.pub) throw error(needs)
+    if (!type) throw error('#[fyrqo::codec("type")] needs the media type it reads and writes')
+    crate.marks.push(`${mark} ${struct.name}`)
+    crate.codecs.push({ type, path: path(struct.name) })
+    return
+  }
+  const fn = functionAt(code, item)
+  // The wrapper that the macro adds to an export is public, whatever the function is. The rest is called by its name.
+  if (!fn || (mark !== 'export' && fn.visibility !== 'pub')) throw error(needs)
+  const { name, async, ret } = fn
+  crate.marks.push(`${mark} ${name}`)
+  const own = { crate: crate.ident, name, wrapper: path(EXPORT_WRAPPER_PREFIX + name), async, file }
+  if (mark === 'export' || mark === 'api') {
+    const api = mark === 'api' ? apiOf(args) : undefined
+    if (mark === 'api' && fn.generic) throw error(needs)
+    if (mark === 'api' && !api)
+      throw error(
+        'expected #[fyrqo::api(GET, "/items/[id]")] with an HTTP method and absolute route path',
+      )
+    // A leading `ctx: &Ctx` is filled in by the macro, not passed from TypeScript.
+    const params = CTX_PARAM.test(fn.params[0]?.rust ?? '') ? fn.params.slice(1) : fn.params
+    crate.exports.push({ ...own, params, ret, ...(api && { api }) })
+    return
+  }
+  if (async === (mark === 'plugin')) throw error(needs)
+  // Hooks: their wrapper is called like an export's, with the request context (and the response) as JSON.
+  if (mark === 'before' || mark === 'after')
+    crate.exports.push({ ...own, params: [], ret: '()', hook: mark })
+  else if (mark === 'scheduled') crate.worker.scheduled.push(path(name))
+  else if (mark === 'queue')
+    crate.worker.queues.push({ queue: textOf(args) ?? '', path: path(name) })
+}
+
+/** Structs with named fields: an approximate TS type (prefer `#[derive(fyrqo::Data)]`), and an endpoint's schema. */
+function structsIn(code: string): RustStruct[] {
+  const head = /\bpub\s+struct\s+([A-Za-z_]\w*)\s*\{/g
+  return Array.from(code.matchAll(head), ({ 0: all, 1: name = '', index }) => {
+    const attrs = attributesBefore(code, index)
+    const open = index + all.length - 1
+    const body = code.slice(open + 1, matching(code, open))
+    const named = dataFields(attrs, body)
+    const fields = /\bData\b/.test(attrs) ? named : named.filter((f) => f.public)
+    const customSerde =
+      fields.length !== named.length ||
+      /#\[\s*serde\([^\]]*\b(?:transparent|flatten|with|serialize_with|deserialize_with|skip_serializing|skip_deserializing|from|into|try_from|tag|serialize|deserialize)\b/.test(
+        attrs + body,
+      )
+    return { name, fields, ...(customSerde && { customSerde }) }
+  })
+}
+
+/** Reads one crate: what Fyrqo's attributes stand on in its files, and its serde structs. */
+export function scanCrate(dir: string): CrateInfo | undefined {
+  const { name: pkg, lib, features } = manifest(dir) ?? {}
+  if (!pkg || !lib) return undefined
+  const ident = pkg.replace(/-/g, '_')
+  const crate: CrateInfo = {
+    package: pkg,
+    ident,
+    dir,
+    exports: [],
+    structs: [],
+    data: [],
+    worker: { scheduled: [], queues: [], objects: [] },
+    codecs: [],
+    marks: [],
+  }
+  const halves: RustHalfSource[] = []
+  const joined = (...names: string[]): string => names.filter(Boolean).join('::')
+  const files = rsFiles(dir, lib).map((file) => {
+    const source = readRust(readFileSync(file, 'utf8'), features)
+    return { file, source, module: modulePath(lib, file) }
+  })
+  const absent = files.flatMap((f) => f.source.absent.map((name) => joined(f.module, name)))
+  for (const { file, source, module } of files) {
+    if (absent.some((name) => `${module}::`.startsWith(`${name}::`))) continue
+    const path = (name: string, inner: string): string => joined(ident, module, inner, name)
+    for (const m of source.marked)
+      addMarked(
+        crate,
+        m,
+        source.code,
+        file,
+        (name) => path(name, m.module),
+        (why) => new Error(`${file}:${m.line}: ${why}`),
+      )
+    halves.push(readRustHalves(source, path))
+    crate.data.push(...scanDataTypes(source.attributed))
+    crate.structs.push(...structsIn(source.attributed))
+  }
+  return { ...crate, plugins: rustHalves(halves) }
 }
 
 /** The folders of the app's crates: `backend.crate` and the project root when they have a manifest, and their workspace members. */
 export function crateDirs(root: string, crateDir: string): string[] {
   const dirs = new Set<string>()
   for (const base of [join(root, crateDir), root]) {
-    const toml = join(base, 'Cargo.toml')
-    if (!existsSync(toml)) continue
-    dirs.add(base)
-    for (const d of members(base, readFileSync(toml, 'utf8'))) dirs.add(d)
+    const { members } = manifest(base) ?? {}
+    if (members) for (const d of [base, ...memberDirs(base, members)]) dirs.add(d)
   }
   return [...dirs]
 }
@@ -270,7 +298,7 @@ export function crateDirs(root: string, crateDir: string): string[] {
 export const crateFiles = (root: string, crateDir: string): string[] =>
   crateDirs(root, crateDir).flatMap((dir) => [
     ...['Cargo.toml', 'Cargo.lock', 'build.rs'].map((f) => join(dir, f)).filter(existsSync),
-    ...rsFiles(join(dir, 'src')),
+    ...rsFiles(dir, manifest(dir)?.lib ?? join(dir, 'src', 'lib.rs')),
   ])
 
 /** The app's crates: `backend.crate` (a crate or a workspace) and the root workspace members. */
@@ -311,6 +339,10 @@ function signatureTypes(c: CrateInfo) {
   return seen
 }
 
+/** Whether a module can declare something by this name. `delete` is a word of the language: it can only export it. */
+const declares = (name: string): boolean =>
+  parseSync('name.ts', `const ${name} = 0`, { sourceType: 'module' }).errors.length === 0
+
 /** `.fyrqo/types/rust.d.ts`: one `declare module 'rust:<crate>'` per crate. */
 export function rustDts(crates: CrateInfo[]): string {
   let out = '// Generated by fyrqo from #[fyrqo::export] functions. Do not edit.\n'
@@ -336,24 +368,35 @@ export function rustDts(crates: CrateInfo[]): string {
       out += '  }\n'
     }
     for (const e of c.exports) {
+      const word = !declares(e.name)
+      const name = word ? `${e.name}_` : e.name
+      if (word) out += `  export { ${name} as ${e.name} }\n`
+      const own = word ? '' : 'export '
       if (e.hook) {
         out += `  /** Rust: \`${basename(e.file)}\` #[fyrqo::${e.hook}] fn ${e.name}: a hook for a \`${e.hook}\` list. */\n`
-        out += `  export const ${e.name}: import('fyrqo/server').${e.hook === 'before' ? 'Before' : 'After'}\n`
+        out += `  ${own}const ${name}: import('fyrqo/server').${e.hook === 'before' ? 'Before' : 'After'}\n`
         continue
       }
       const params = e.params
         .map((p) => {
           const type = rustToTs(p.rust, known)
-          return `${p.name}: ${e.api && p.name === 'body' ? `$JsonInput<${type}>` : type}`
+          return `${declares(p.name) ? p.name : `${p.name}_`}: ${e.api && p.name === 'body' ? `$JsonInput<${type}>` : type}`
         })
         .join(', ')
       out += `  /** Rust: \`${basename(e.file)}\` ${e.async ? 'async ' : ''}fn ${e.name}. */\n`
-      out += `  export function ${e.name}(${params}): Promise<${rustToTs(e.ret, known)}>\n`
+      out += `  ${own}function ${name}(${params}): Promise<${rustToTs(e.ret, known)}>\n`
     }
     out += '}\n'
   }
   return out
 }
+
+/**
+ * What the scan found, for Fyrqo's macros to compare with what they stand on: `crate <folder>`, and below it a line
+ * `export slugify` for each (`crates/fyrqo-macros/src/found.rs`).
+ */
+export const foundList = (crates: readonly CrateInfo[]): string =>
+  crates.flatMap((c) => [`crate ${c.dir}`, ...c.marks]).join('\n')
 
 /** `match` arms calling every export's wrapper by `crate.name`. */
 export function dispatchRs(crates: CrateInfo[]): string {
@@ -375,21 +418,25 @@ const depLine = (name: string, dir: string): string =>
   `${JSON.stringify(name)} = { path = ${JSON.stringify(dir)} }`
 
 /**
- * With local fyrqo crates (a checkout, before or between releases), the app's own crates still
- * ask crates.io for `fyrqo`: patch it to the same checkout, so the whole build uses one copy.
+ * With local fyrqo crates (a checkout, before or between releases), the app's own crates still ask crates.io for
+ * `fyrqo`, and for `fyrqo-worker` in code for Cloudflare: patch both to the same checkout, so the whole build uses
+ * one copy.
  */
 export function patchSection(fyrqoDep: string, userCrates: number): string {
-  return fyrqoDep.startsWith('{ path') && userCrates > 0
-    ? `\n[patch.crates-io]\nfyrqo = ${fyrqoDep}\n`
-    : ''
+  if (!fyrqoDep.startsWith('{ path') || userCrates === 0) return ''
+  const worker = fyrqoDep.replace(/"(?= }$)/, '-worker"')
+  return `\n[patch.crates-io]\nfyrqo = ${fyrqoDep}\nfyrqo-worker = ${worker}\n`
 }
 
-/** The Node-API addon crate (dev and the TS runtime). */
-export function addonCrate(crates: CrateInfo[], fyrqoDep: string): Record<string, string> {
-  return {
-    'Cargo.toml': `# Generated by fyrqo. Do not edit.
+/** The manifest of a generated library `name` that links the app's crates. `own`: what else it needs. */
+const libraryToml = (
+  name: string,
+  crates: CrateInfo[],
+  fyrqoDep: string,
+  own: { dependencies: string; sections: string },
+): string => `# Generated by fyrqo. Do not edit.
 [package]
-name = "fyrqo-addon"
+name = ${JSON.stringify(name)}
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -399,15 +446,25 @@ crate-type = ["cdylib"]
 
 [dependencies]
 fyrqo = ${fyrqoDep}
-napi = { version = "3", default-features = false, features = ["napi8", "async", "tokio_rt"] }
-napi-derive = "3"
+${own.dependencies}
 ${crates.map((c) => depLine(c.package, c.dir)).join('\n')}
 
-[build-dependencies]
-napi-build = "2"
-
+${own.sections}
 [workspace]
-${patchSection(fyrqoDep, crates.length)}`,
+${patchSection(fyrqoDep, crates.length)}`
+
+/** The Node-API addon crate `name` (dev and the TS runtime). */
+export function addonCrate(
+  name: string,
+  crates: CrateInfo[],
+  fyrqoDep: string,
+): Record<string, string> {
+  return {
+    'Cargo.toml': libraryToml(name, crates, fyrqoDep, {
+      dependencies: `napi = { version = "3", default-features = false, features = ["napi8", "async", "tokio_rt"] }
+napi-derive = "3"`,
+      sections: '[build-dependencies]\nnapi-build = "2"\n',
+    }),
     'build.rs': 'fn main() {\n    napi_build::setup();\n}\n',
     'src/lib.rs': `// Generated by fyrqo. Do not edit.
 mod dispatch;
@@ -424,34 +481,21 @@ pub async fn call(name: String, args: String) -> napi::Result<String> {
   }
 }
 
-/** The Wasm module for edge targets: `fyrqo_call(ptr, len)` takes and returns JSON. */
-export function wasmCrate(crates: CrateInfo[], fyrqoDep: string): Record<string, string> {
+/** The Wasm module `name` for edge targets. `cli/rust-wasm.ts` calls it, with texts it leaves in the module's memory. */
+export function wasmCrate(
+  name: string,
+  crates: CrateInfo[],
+  fyrqoDep: string,
+): Record<string, string> {
   return {
-    'Cargo.toml': `# Generated by fyrqo. Do not edit.
-[package]
-name = "fyrqo-wasm"
-version = "0.0.0"
-edition = "2024"
-publish = false
-
-[lib]
-crate-type = ["cdylib"]
-
-[dependencies]
-fyrqo = ${fyrqoDep}
-futures-executor = "0.3"
-${crates.map((c) => depLine(c.package, c.dir)).join('\n')}
-
-[profile.release]
-opt-level = "z"
-lto = true
-
-[workspace]
-${patchSection(fyrqoDep, crates.length)}`,
+    'Cargo.toml': libraryToml(name, crates, fyrqoDep, {
+      dependencies: '',
+      sections: '[profile.release]\nopt-level = "z"\nlto = true\n',
+    }),
     'src/lib.rs': `// Generated by fyrqo. Do not edit.
 mod dispatch;
 
-/// Memory for the JSON input.
+/// Memory for the input.
 #[unsafe(no_mangle)]
 pub extern "C" fn fyrqo_alloc(len: usize) -> *mut u8 {
     let mut v = Vec::<u8>::with_capacity(len);
@@ -460,38 +504,35 @@ pub extern "C" fn fyrqo_alloc(len: usize) -> *mut u8 {
     p
 }
 
-/// Frees an output returned by \`fyrqo_call\`.
+/// Frees a text the module gave.
 ///
 /// # Safety
-/// \`ptr\`/\`len\` must come from \`fyrqo_call\`.
+/// \`ptr\`/\`len\` must come from \`give\`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fyrqo_free(ptr: *mut u8, len: usize) {
     drop(unsafe { Vec::from_raw_parts(ptr, len, len) });
 }
 
-/// Calls \`{ name, args }\`; returns \`(ptr << 32) | len\` of \`{ ok }\` or \`{ err }\` JSON.
+/// A text for JavaScript to read and free: \`(ptr << 32) | len\`.
+fn give(text: String) -> u64 {
+    let bytes = Box::leak(text.into_bytes().into_boxed_slice());
+    ((bytes.as_mut_ptr() as u64) << 32) | bytes.len() as u64
+}
+
+/// Calls a function: \`{ name, args, now }\` in, \`{ ok }\` or \`{ err }\` out.
 ///
 /// # Safety
 /// \`ptr\`/\`len\` must come from \`fyrqo_alloc\` and hold the input.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fyrqo_call(ptr: *mut u8, len: usize) -> u64 {
     let input = unsafe { Vec::from_raw_parts(ptr, len, len) };
-    let result = match fyrqo::serde_json::from_slice::<fyrqo::serde_json::Value>(&input) {
-        Ok(v) => {
-            let name = v["name"].as_str().unwrap_or_default().to_string();
-            let args = v["args"].as_array().cloned().unwrap_or_default();
-            futures_executor::block_on(dispatch::dispatch(&name, args))
-        }
-        Err(e) => Err(e.to_string()),
-    };
-    let out = match result {
-        Ok(v) => fyrqo::serde_json::json!({ "ok": v }),
-        Err(e) => fyrqo::serde_json::json!({ "err": e }),
-    };
-    let mut bytes = fyrqo::serde_json::to_vec(&out).unwrap_or_default().into_boxed_slice();
-    let (p, l) = (bytes.as_mut_ptr(), bytes.len());
-    std::mem::forget(bytes);
-    ((p as u64) << 32) | l as u64
+    give(fyrqo::wasm_call::call(&input, dispatch::dispatch))
+}
+
+/// What the last call panicked with.
+#[unsafe(no_mangle)]
+pub extern "C" fn fyrqo_panic() -> u64 {
+    give(fyrqo::wasm_call::last_panic())
 }
 `,
     'src/dispatch.rs': dispatchRs(crates),
@@ -504,7 +545,12 @@ export type RustLoader =
       kind: 'addon' /** Absolute path (dev), or `undefined` to look next to the bundle. */
       file?: string
     }
-  | { kind: 'wasm' /** Module specifier the bundle imports (left external). */; file: string }
+  | {
+      kind: 'wasm' /** Module specifier the bundle imports (left external). */
+      file: string
+      /** The JavaScript the module needs (`wasmHost`). */
+      glue?: string
+    }
   | { kind: 'stub'; reason: string }
 
 const ADDON_FILE = 'fyrqo-addon.node'
@@ -513,37 +559,7 @@ export const WASM_FILE = 'fyrqo-addon.wasm'
 function loaderModule(loader: RustLoader): string {
   if (loader.kind === 'stub')
     return `export const call = () => Promise.reject(new Error(${scriptJson(loader.reason)}))\n`
-  if (loader.kind === 'wasm')
-    return `import mod from ${scriptJson(loader.file)}
-let ready
-/** Edge hosts import a .wasm file as a WebAssembly.Module; Bun gives its path. */
-function instance() {
-  ready ??= (async () => {
-    let m = mod
-    if (!(m instanceof WebAssembly.Module)) {
-      const fs = ['node', 'fs/promises'].join(':')
-      m = await WebAssembly.compile(await (await import(fs)).readFile(String(m)))
-    }
-    return (await WebAssembly.instantiate(m, {})).exports
-  })()
-  return ready
-}
-const enc = new TextEncoder()
-const dec = new TextDecoder()
-export async function call(name, args) {
-  const x = await instance()
-  const input = enc.encode(JSON.stringify({ name, args }))
-  const ptr = x.fyrqo_alloc(input.length)
-  new Uint8Array(x.memory.buffer, ptr, input.length).set(input)
-  const packed = BigInt.asUintN(64, BigInt(x.fyrqo_call(ptr, input.length)))
-  const at = Number(packed >> 32n)
-  const len = Number(packed & 0xffffffffn)
-  const out = JSON.parse(dec.decode(new Uint8Array(x.memory.buffer, at, len).slice()))
-  x.fyrqo_free(at, len)
-  if ('err' in out) throw new Error(out.err)
-  return out.ok
-}
-`
+  if (loader.kind === 'wasm') return wasmLoader(loader.file, loader.glue)
   return `import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 let addon
@@ -624,14 +640,17 @@ export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPl
             `rust:${name}: no such crate. Crates: ${crates.map((c) => c.ident).join(', ') || 'none (add one with `fyrqo add crate:<name>` or set backend.crate)'}`,
           )
         const fns = crate.exports
-          .map((e) => {
+          .map((e, i) => {
             // Generated code: the id as a string literal, escaped like any value written into code.
             const id = scriptJson(`${e.crate}.${e.name}`)
-            if (e.hook === 'before')
-              return `export const ${e.name} = async (ctx) => fromBefore(ctx, await call(${id}, [hookContext(ctx)]))`
-            if (e.hook === 'after')
-              return `export const ${e.name} = async ({ ctx, response }) => answer(await call(${id}, [hookContext(ctx), { status: response.status, headers: [...response.headers] }]), response)`
-            return `export const ${e.name} = (...args) => call(${id}, args)`
+            const code =
+              e.hook === 'before'
+                ? `async (ctx) => fromBefore(ctx, await call(${id}, [hookContext(ctx)]))`
+                : e.hook === 'after'
+                  ? `async ({ ctx, response }) => answer(await call(${id}, [hookContext(ctx), { status: response.status, headers: [...response.headers] }]), response)`
+                  : `(...args) => call(${id}, args)`
+            // Its own name only in the list: a function may be called `delete`.
+            return `const fn${i} = ${code}\nexport { fn${i} as ${e.name} }`
           })
           .join('\n')
         const hooks = crate.exports.some((e) => e.hook) ? HOOK_BRIDGE : ''

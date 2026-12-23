@@ -5,6 +5,7 @@
  */
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import type { Plugin } from '#server'
+import { functionAt, type RustSource } from './rust-source.ts'
 
 /** The hooks of `definePlugin()` that the server runs, and the method of `fyrqo::Plugin` that is each one in Rust. */
 export const RUST_HOOKS: Readonly<
@@ -36,33 +37,6 @@ export interface RustHalfSource {
   impls: { type: string; methods: readonly string[] | undefined }[]
 }
 
-/** Where the block comment at `start` ends: one may hold others. */
-function commentEnd(source: string, start: number): number {
-  const mark = /\/\*|\*\//g
-  mark.lastIndex = start
-  let depth = 0
-  for (let m = mark.exec(source); m; m = mark.exec(source)) {
-    depth += m[0] === '/*' ? 1 : -1
-    if (depth === 0) return mark.lastIndex
-  }
-  return source.length
-}
-
-/** Rust code without comments and without what its texts hold: a brace or a word in one is no code. */
-function bare(source: string): string {
-  const other =
-    /\/\*|\/\/[^\n]*|\b[bc]?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.[^'\n]*|[^\\'\n])'/g
-  let code = ''
-  let at = 0
-  for (let m = other.exec(source); m; m = other.exec(source)) {
-    code += `${source.slice(at, m.index)} `
-    if (m[0] === '/*') other.lastIndex = commentEnd(source, m.index)
-    at = other.lastIndex
-  }
-  // The braces of `Buffer<{ SIZE }>` open no block.
-  return (code + source.slice(at)).replace(/([<,]\s*)\{[^{}]*\}(?=\s*[,>])/g, '$1_')
-}
-
 /** The block that opens just before `at`, with the blocks inside it left empty. */
 function block(code: string, at: number): string {
   let out = ''
@@ -91,30 +65,32 @@ function methodsOf(body: string): string[] | undefined {
   return rest.trim() ? undefined : names
 }
 
-/** Reads one file. `path`: the path of an item of its module, from the crate's name. */
-export function readRustHalves(source: string, path: (name: string) => string): RustHalfSource {
-  const code = bare(source)
-  const makers = code.matchAll(
-    /#\[\s*fyrqo\s*::\s*plugin\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+fn\s+(\w+)([^{;]*)\{/g,
-  )
+/** Reads one file. `path`: the path of an item, from the crate's name, by its name and its module in the file. */
+export function readRustHalves(
+  source: RustSource,
+  path: (name: string, module: string) => string,
+): RustHalfSource {
+  // The braces of `Buffer<{ SIZE }>` open no block.
+  const blocks = (code: string): string => code.replace(/([<,]\s*)\{[^{}]*\}(?=\s*[,>])/g, '$1_')
+  const code = blocks(source.code)
   const impls = code.matchAll(
     /\bimpl\b[^{;]*?((?:(?:\w+\s*)?::\s*)*)\bPlugin\s+for\s+(?:\w+\s*::\s*)*(\w+)[^{;]*\{/g,
   )
   return {
-    makers: Array.from(makers, (m) => {
-      const [all, name = '', signature = ''] = m
-      const gives =
-        signature
-          .replace(/\bwhere\b[\s\S]*/, '')
-          .split('->')
-          .at(-1) ?? ''
+    makers: source.marked.flatMap(({ mark, item, module }) => {
+      const maker = mark === 'plugin' ? functionAt(source.code, item) : undefined
+      if (!maker) return []
       // `-> tenant::Tenant<Store>`: the last name of the path.
-      const type = /^\s*(?:\w+\s*::\s*)*(\w+)/.exec(gives)?.[1] ?? ''
-      const hidden = type === 'impl' || /<\s*dyn\b/.test(gives)
-      return {
-        maker: path(`${EXPORT_WRAPPER_PREFIX}${name}`),
-        types: hidden ? (block(code, m.index + all.length).match(/\w+/g) ?? []) : [type],
-      }
+      const type = /^(?:\w+\s*::\s*)*(\w+)/.exec(maker.ret)?.[1] ?? ''
+      const hidden = type === 'impl' || /<\s*dyn\b/.test(maker.ret)
+      return [
+        {
+          maker: path(`${EXPORT_WRAPPER_PREFIX}${maker.name}`, module),
+          types: hidden
+            ? (block(blocks(source.code.slice(maker.body)), 0).match(/\w+/g) ?? [])
+            : [type],
+        },
+      ]
     }),
     impls: Array.from(impls).flatMap((m) => {
       const [all, trait = '', type = ''] = m

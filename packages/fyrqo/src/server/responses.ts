@@ -54,12 +54,16 @@ export function runtime<F extends (...args: never[]) => unknown>(impls: {
   return impls.ts
 }
 
-/** Creates a redirect `Response` to throw or return: from a loader, action, guard, hook or endpoint. */
+/**
+ * Creates a redirect `Response` to throw or return: from a loader, action, guard, hook or endpoint. Characters outside
+ * ASCII in `location` are escaped, as in every URL.
+ */
 export function redirect(
   location: string,
   status: 301 | 302 | 303 | 307 | 308 = REDIRECT_STATUS,
 ): Response {
-  return new Response(null, { status, headers: { location } })
+  const escaped = location.replace(/[\u0080-\u{10ffff}]/gu, encodeURIComponent)
+  return new Response(null, { status, headers: { location: escaped } })
 }
 
 /**

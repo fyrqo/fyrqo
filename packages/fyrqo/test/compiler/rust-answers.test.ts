@@ -177,7 +177,7 @@ const arrow = () => error(403)
 const maybe = (ctx) => (ctx.locals.user ? undefined : redirect('/login'))
 export const before = [block, arrow, maybe]`)
   expect(body(before, 'f_block')).toContain(
-    'return Ok(fyrqo::app::Before::Answer(fyrqo::response::redirect(',
+    'return Ok(fyrqo::app::Before::Answer(fyrqo::response::try_redirect(',
   )
   expect(body(before, 'f_arrow')).toContain(`return Err(${DENIED});`)
   expect(body(before, 'f_maybe')).toContain('Ok(fyrqo::app::Before::Next(if ')
@@ -189,7 +189,7 @@ export const after = [seal, away]`)
   expect(body(after, 'f_seal')).toMatch(
     /let __v = if .*; fyrqo::answers::decision\(__v\)\.await\?; Ok\(response\)/,
   )
-  expect(body(after, 'f_away')).toContain('Ok(fyrqo::response::redirect(')
+  expect(body(after, 'f_away')).toContain('Ok(fyrqo::response::try_redirect(')
 })
 
 test('an endpoint returns `error()` and `notFound()`, on their own or as one side of a choice', () => {

@@ -3,14 +3,15 @@
 
 use crate::js::Value;
 use crate::{Body, Response, Result};
-use http::{HeaderName, HeaderValue, StatusCode, header};
+use http::{HeaderMap, HeaderValue, StatusCode, header};
 
 /// Converts a JS value into a typed argument for a `rust:` function.
 pub fn arg<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {
     v.to_serde().map_err(|e| crate::error(400, format!("Invalid argument: {e}")))
 }
 
-/// Calls a `#[fyrqo::export]` wrapper with JS values; an `Err` is thrown as a 500 `Error`.
+/// Calls a `#[fyrqo::export]` wrapper with JS values. An `Err` is thrown as an `Error` with its text, which the log,
+/// `handleError` and a `catch` see, and the visitor does not.
 pub async fn call_export(
     f: fn(Vec<serde_json::Value>) -> crate::BoxFuture<'static, std::result::Result<serde_json::Value, String>>,
     args: &[Value],
@@ -18,39 +19,68 @@ pub async fn call_export(
     let json = args.iter().map(Value::json_tree).collect::<Result<_>>()?;
     match f(json).await {
         Ok(v) => Ok(Value::from(v)),
-        Err(e) => Err(crate::error(500, e)),
+        Err(e) => Err(crate::other(e)),
     }
 }
 
 /// `response.headers.set(name, value)`.
-pub fn set_header(res: &mut Response, name: &str, value: &str) {
-    if let (Ok(k), Some(v)) = (HeaderName::try_from(name), crate::response::header_value(name, value)) {
-        res.headers_mut().insert(k, v);
-    }
+///
+/// # Errors
+/// A `TypeError` for a header that cannot be sent.
+pub fn set_header(res: &mut Response, name: &str, value: &str) -> Result<()> {
+    let (name, value) = crate::response::header(name, value)?;
+    res.headers_mut().insert(name, value);
+    Ok(())
 }
 
-fn apply_init(res: &mut Response, init: &Value) {
+/// The `status` and the `headers` of a response's `init`. What Fetch refuses is an error here too, never an answer
+/// without it.
+fn apply_init(res: &mut Response, init: &Value) -> Result<()> {
     let status = init.get("status");
-    if let Value::Number(n) = status {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        if let Ok(s) = StatusCode::from_u16(n as u16) {
-            *res.status_mut() = s;
-        }
+    if !matches!(status, Value::Undefined) {
+        *res.status_mut() = answer_status(&status)?;
     }
-    for (k, v) in init.get("headers").entries() {
-        set_header(res, &k, &v.to_js_string());
+    let pairs = match init.get("headers") {
+        // `[[name, value], …]`
+        Value::Array(list) => list.iter().map(|pair| (pair.get("0").to_js_string(), pair.get("1"))).collect(),
+        record => record.entries(),
+    };
+    let mut given = HeaderMap::new();
+    for (name, value) in pairs {
+        let (name, value) = crate::response::header(&name, &value.to_js_string())?;
+        given.append(name, value);
     }
+    // In place of what the response had by itself: its `Content-Type`.
+    res.headers_mut().extend(given);
+    Ok(())
+}
+
+/// The status of an answer: 200 to 599, a `RangeError` for any other.
+fn answer_status(status: &Value) -> Result<StatusCode> {
+    let n = status.to_number();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let known = (200.0..600.0).contains(&n).then_some(n as u16).and_then(|n| StatusCode::from_u16(n).ok());
+    known.ok_or_else(|| {
+        let message = format!("The status of a response is 200 to 599, not {}", status.to_js_string());
+        crate::Error::Thrown { name: "RangeError", message, cause: None }
+    })
 }
 
 /// `json(data, init)`.
-pub fn json_response(data: &Value, init: &Value) -> Response {
+///
+/// # Errors
+/// As [`response`].
+pub fn json_response(data: &Value, init: &Value) -> Result<Response> {
     let mut res = crate::response::json_text(data.to_json());
-    apply_init(&mut res, init);
-    res
+    apply_init(&mut res, init)?;
+    Ok(res)
 }
 
 /// `new Response(body, init)`: a string body (or none).
-pub fn response(body: &Value, init: &Value) -> Response {
+///
+/// # Errors
+/// What Fetch throws for an `init` with a header or a status that cannot be sent.
+pub fn response(body: &Value, init: &Value) -> Result<Response> {
     let mut res = http::Response::new(match body {
         Value::Null | Value::Undefined => Body::Empty,
         v => Body::from(v.to_js_string()),
@@ -58,6 +88,6 @@ pub fn response(body: &Value, init: &Value) -> Response {
     if !body.is_nullish() {
         res.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain;charset=UTF-8"));
     }
-    apply_init(&mut res, init);
-    res
+    apply_init(&mut res, init)?;
+    Ok(res)
 }

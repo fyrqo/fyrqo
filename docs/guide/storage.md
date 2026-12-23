@@ -308,7 +308,8 @@ So check who writes, take only types from a list, and send a file with that type
 and does not guess another one from the bytes. [`file()`](/docs/openapi#download-ranges) sends it for you. To serve
 any other type of file, pick one of these:
 
-- **A download:** `Content-Disposition: attachment`. The browser saves the file and does not open it.
+- **A download:** `Content-Disposition: attachment`. The browser saves the file and does not open it. To give it the
+  name that the visitor chose, in any script: `` `attachment; filename*=UTF-8''${encodeURIComponent(name)}` ``.
 - **A page without rights:** `Content-Security-Policy: sandbox`. The browser shows the file, runs no script in it and
   keeps it apart from your site.
 - **Another origin:** a domain of its own for files, where your app sets no cookies.

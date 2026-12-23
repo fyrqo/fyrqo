@@ -188,8 +188,9 @@ async function prepareRust(
           : { kind: 'addon' },
     }
   if (config.adapter?.serverTarget === 'browser') {
-    await buildWasm(config, crates, join(serverDir, WASM_FILE), (m) => console.log(`  ${m}`))
-    return { crates, loader: { kind: 'wasm', file: `./${WASM_FILE}` } }
+    const out = join(serverDir, WASM_FILE)
+    const glue = await buildWasm(config, crates, out, (m) => console.log(`  ${m}`))
+    return { crates, loader: { kind: 'wasm', file: `./${WASM_FILE}`, ...(glue ? { glue } : {}) } }
   }
   await buildAddon(config, crates, join(serverDir, ADDON_FILE), {
     release: config.rust.release,

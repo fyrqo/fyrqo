@@ -174,14 +174,15 @@ or boolean returns 400 before the function runs. Run `fyrqo build --runtime rust
 | Parameter matching `[name]` | Required path value. Use `String`, `&str`, `bool`, `f32`, `f64`, or a signed or unsigned 8, 16, 32 or 64-bit integer. Use strings for IDs beyond JavaScript's safe integer range. `usize` and `isize` inputs use portable 32-bit bounds. |
 | `body` on POST, PUT or PATCH | JSON payload. Supports the scalar types above, `Vec<T>`, `Option<T>` and public named structs in the same crate. Use public fields or derive `fyrqo::Data`. Simple serde `rename`, `rename_all`, `default` and `skip` are supported. |
 | Other parameters | Scalar query values. `Option<T>` makes one optional. A leading `&fyrqo::Ctx` has the same detached platform context as a Rust export. |
-| Return type | JSON with status 200, using the body types above. A unit result maps to `null`. `Result<T, E>` forwards errors to the server's error handling. |
+| Return type | JSON with status 200, using the body types above. A unit result maps to `null`. An `Err` is a 500, and its text is [for the log](#errors-of-a-rust-function). |
 
 Use the fully qualified attribute on a public, non-generic function in `backend.crate` or a
 workspace member under it. Function names must be unique per crate. Each named app selects
 its own crate. `api.base`, `backend.routes`, [layouts](#the-layouts-of-an-endpoint), hooks, plugins and
 [OpenAPI validation](/docs/openapi) work as for `+server.ts`. Apply authentication there.
 Write a `+server.ts` calling a Rust export for request headers, custom statuses, recursive
-types, flattened structs or custom serialization. A route can have several Rust methods
+types, flattened structs or custom serialization, and for [an answer of your own](#errors-of-a-rust-function)
+when something is wrong. A route can have several Rust methods
 or one `+server.ts` module. Mixing the two at one URL is a build error.
 
 ### The layouts of an endpoint
@@ -290,8 +291,12 @@ Types for `rust:` imports are generated (`fyrqo sync` writes `.fyrqo/types/rust.
 | Where | How |
 | --- | --- |
 | `fyrqo dev`, TS runtime on Bun/Node/Deno | a Node-API addon, rebuilt when `.rs` files change |
-| TS runtime on Cloudflare/Vercel Edge | a Wasm build of the crate |
+| TS runtime on Cloudflare/Vercel Edge | a [Wasm build](#as-webassembly) of the crate |
 | Rust runtime | a direct function call |
+
+**What the build finds.** Fyrqo reads the source of `backend.crate` and of its workspace members: `lib.rs` and every `.rs` file beside and below it. It finds an attribute by its path (`#[fyrqo::export]`), by a name you import (`use fyrqo::api;`) and in a `#[cfg_attr(…)]`, whatever other attributes, comments and texts are around it. What is only for tests, or for a feature that is not one of the crate's `default` features, is left out. When the build cannot use what an attribute stands on, such as an endpoint that is not `pub` or a function in the body of a `macro_rules!` macro, it stops with the file and the line.
+
+While cargo compiles the crate, each attribute checks that the build found its function. One in an `include!` file, or under another name for the `fyrqo` crate, stops the build at its line, so no endpoint, hook or export is missing without a word.
 
 **Platform access.** An export may take `ctx: &fyrqo::Ctx` first; it is not an argument from TS. It carries the platform of the current request (not the request itself: pass what you need as arguments), so on the Rust runtime on Cloudflare a function reaches the Worker's bindings:
 
@@ -319,6 +324,44 @@ pub async fn visits(ctx: &fyrqo::Ctx, page: String) -> Result<u32, String> {
 On the Rust runtime `ctx.platform` also tells what the host knows of the visitor: `client_address()`, `country()`, `tls_peer()`, `request_id()` and `trace_id()`. They are those of the request the function was called for (in a channel's handlers, the one that opened the connection), also after an `.await` and in work you hand to `ctx.platform.wait_until`. All five are `None` where there is no visitor: in a job, in `init` and `onStart`, in your own cron and queue handlers on Cloudflare, in a copy cached for everyone (`revalidate`), in the Durable Object of a channel on Cloudflare, and in a task or thread you start yourself (`tokio::spawn`). The host's environment and bindings are there all the same. On Cloudflare, `init`, `onStart` and these handlers can also leave work to `ctx.platform.wait_until`: it finishes after they return. Read what your own task needs of the visitor before you start it.
 
 `fyrqo add crate:argon2` adds a crate (creating `server/` if needed). For an npm package on the server of a portable app, `fyrqo add` suggests a Rust equivalent, and `runtime({ ts, rust })` pairs the two per function.
+
+### Errors of a Rust function
+
+An `Err` is a thrown `Error` with that text, on both runtimes. A `catch` in TypeScript sees it in `e.message`. When nothing catches it, the visitor gets a 500 that says "Something went wrong", and the text goes to the log and to [`handleError`](/docs/error-handling#reporting-errors): it may name a host, a query or a file. `fyrqo dev` shows it on the page. So `.map_err(|e| e.to_string())?` is safe for everything that should not happen.
+
+What the visitor should hear is not an `Err`. Return it as a value, and answer with `error()`:
+
+```rust title="server/src/lib.rs"
+#[fyrqo::export]
+pub fn price(list: &str, name: &str) -> Result<Option<f64>, String> {
+    let found = list.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix('='));
+    found.map(|price| price.parse().map_err(|e| format!("{name}={price}: {e}"))).transpose() // an `Err` for the log
+}
+```
+
+```ts title="src/routes/api/prices/[name]/+server.ts"
+import { error, json, type RequestContext } from 'fyrqo/server'
+import { price } from 'rust:server'
+
+const PRICES = 'tea=4.5\ncup=12'
+
+export const GET = async (ctx: RequestContext<'/api/prices/[name]'>) => {
+  const found = await price(PRICES, ctx.params.name)
+  if (found === null) throw error(404, 'No such price') // `None` in Rust
+  return json({ price: found })
+}
+```
+
+### As WebAssembly
+
+On Cloudflare and Vercel's Edge runtime the TypeScript server calls your crate as a WebAssembly module. A function runs there from start to end, with no operating system under it:
+
+- **The time** is `ctx.platform.now_ms()` or `chrono::Utc::now()`. The standard library's `SystemTime::now()` and `Instant::now()` panic.
+- **Crates that use JavaScript** get it: `chrono` for its clock, `getrandom` and `uuid` for random bytes with their JavaScript feature, your own code with `js-sys`. The build connects them with `wasm-bindgen`. When it is missing, the build says which version of `wasm-bindgen-cli` to install.
+- **Nothing to wait for:** an `.await` of a timer, a request or a store is an error. Do that in TypeScript, and pass the function what it needs.
+- **No threads, files, sockets or C code.** A crate that asks its host for anything but JavaScript stops the build, which names it.
+
+A panic ends its own call. The error says which function it was, where and why, and the visitor gets a 500. The next call has a new module, whose `static` values start again.
 
 ## Exact types with `#[derive(fyrqo::Data)]`
 
@@ -379,4 +422,4 @@ FYRQO_WORK_DIR = { value = "node_modules/.fyrqo", relative = true }
 
 ## Build options
 
-`rust.jobs` (default: half the CPU cores) keeps memory low; `rust.targetDir` shares compiled crates between projects. See [Configuration](/docs/config).
+`rust.jobs` (default: half the CPU cores) keeps memory low; `rust.targetDir` shares compiled crates between projects. Projects and services can build at the same time: each writes and takes files of its own there. See [Configuration](/docs/config).

@@ -142,6 +142,7 @@ pub const ENV_PUBLIC_PREFIX: &str = "FYRQO_PUBLIC_";
 pub const ENV_ROUTES_EXCLUDE: &str = "FYRQO_ROUTES_EXCLUDE";
 pub const ENV_ROUTES_INCLUDE: &str = "FYRQO_ROUTES_INCLUDE";
 pub const ENV_RUNTIME: &str = "FYRQO_RUNTIME";
+pub const ENV_RUST_FOUND: &str = "FYRQO_RUST_FOUND";
 pub const ENV_SCAN: bool = true;
 pub const ENV_SCAN_MIN_LENGTH: u64 = 8;
 pub const ENV_STAGE: &str = "FYRQO_ENV";

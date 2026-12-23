@@ -114,7 +114,7 @@ fn replay(seen: &Value, fingerprint: &str) -> Result<Response> {
             let Value::Array(kv) = pair else { continue };
             let (Some(k), Some(v)) = (kv.first(), kv.get(1)) else { continue };
             let (k, v) = (k.to_js_string(), v.to_js_string());
-            if let (Ok(name), Some(v)) = (http::HeaderName::from_bytes(k.as_bytes()), header_value(&k, &v)) {
+            if let (Ok(name), Some(v)) = (http::HeaderName::from_bytes(k.as_bytes()), header_value(&v)) {
                 r.headers_mut().append(name, v);
             }
         }

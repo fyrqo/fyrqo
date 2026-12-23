@@ -368,6 +368,17 @@ fn crate_hooks_take_the_context_as_json_from_the_ts_runtime() {
 }
 
 #[test]
+fn crate_hooks_pass_letters_outside_ascii_on_in_headers() {
+    // A character of these texts is a byte, as in every header JavaScript reads. A visitor's UTF-8 is text in Rust.
+    let ctx = json!({ "method": "GET", "url": "http://site.test/", "headers": [["x-tenant", "Z\u{c3}\u{bc}rich"]] });
+    let out = block_on(__fyrqo_export_tenant(vec![ctx.clone()])).unwrap();
+    assert_eq!(out["locals"]["tenant"], "Zürich");
+    let kept =
+        block_on(__fyrqo_export_stamp(vec![ctx, json!({ "status": 200, "headers": [["x-title", "Café"]] })])).unwrap();
+    assert_eq!(kept["headers"], json!([["x-title", "Café"], ["x-stamped", "rust"]]));
+}
+
+#[test]
 fn crate_hooks_are_plain_hooks_on_the_rust_runtime() {
     let mut route = Route::new("/posts/[slug]");
     let mut endpoint = fyrqo::EndpointModule::default();

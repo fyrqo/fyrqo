@@ -1,7 +1,11 @@
 /**
- * Defaults for static hosting, Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003), AWS Lambda, Vercel and Tauri.
+ * Defaults for the build of an app's crates, static hosting, Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003), AWS
+ * Lambda, Vercel and Tauri.
  * Imported directly (`#config/defaults-<area>`), not re-exported.
  */
+
+/** The variable that tells Fyrqo's Rust macros where the build lists what it found in the app's crates. */
+export const ENV_RUST_FOUND = 'FYRQO_RUST_FOUND'
 
 /** Static adapter's publish folder under `outDir`, shared with local preview. */
 export const STATIC_DIR = 'static'

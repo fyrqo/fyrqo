@@ -661,6 +661,9 @@ pub fn cookie_line(name: &str, value: &str, options: &crate::js::Value) -> Optio
     if let Some(p) = opt("priority") {
         out += &format!("; Priority={}", capital(&p.to_js_string()));
     }
+    if crate::response::header_value(&out).is_none() {
+        return refuse("its path, its domain or another option has a character that no header can hold");
+    }
     Some(out)
 }
 

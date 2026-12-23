@@ -276,11 +276,6 @@ fn address(bytes: &[u8]) -> String {
     std::str::from_utf8(bytes).map_or_else(|_| latin1(bytes), str::to_string)
 }
 
-/// Text as a ByteString: each character a byte, `None` past U+00FF (where JavaScript throws a TypeError).
-fn byte_string(s: &str) -> Option<Vec<u8>> {
-    s.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect()
-}
-
 /// The connection's own headers: the client sets them, never the call.
 const CONNECTION_HEADERS: [&str; 5] = ["connection", "keep-alive", "transfer-encoding", "upgrade", "content-length"];
 /// Not carried to another origin: credentials (Fetch) and what undici drops with them.
@@ -298,13 +293,8 @@ fn request(url: &Value, init: &Value) -> Result<Request> {
     let mut headers = HeaderMap::new();
     if let Value::Object(o) = init.get("headers") {
         for (name, value) in o.iter() {
-            let key = HeaderName::from_bytes(name.as_bytes())
-                .map_err(|_| type_error(format!("fetch: {name} is not a valid header name")))?;
-            let text = value.to_js_string();
-            let value = byte_string(text.trim_matches([' ', '\t', '\n', '\r']))
-                .and_then(|b| HeaderValue::from_bytes(&b).ok())
-                .ok_or_else(|| type_error(format!("fetch: the value of {name} is not a valid header value")))?;
-            headers.append(key, value);
+            let (name, value) = crate::response::header(name, &value.to_js_string())?;
+            headers.append(name, value);
         }
     }
     for h in CONNECTION_HEADERS {
