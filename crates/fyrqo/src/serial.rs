@@ -83,6 +83,7 @@ impl Writer {
             Value::File(_) => return Err(error("a File can't be serialized", path)),
             Value::Response(_) => return Err(error("a fetch response can't be serialized: read it first", path)),
             Value::Error(_) => return Err(error("an error can't be serialized: use its message", path)),
+            Value::Url(u) => Seen::Shared(Arc::as_ptr(u) as usize),
             Value::Undefined => unreachable!("special"),
         };
         if let Some(&i) = self.seen.get(&key) {
@@ -115,6 +116,11 @@ impl Writer {
                 out.push(']');
             }
             Value::Object(o) => self.object(&mut out, o, path)?,
+            Value::Url(u) => {
+                out.push_str("[\"URL\",");
+                write_json_string(&mut out, &u.href());
+                out.push(']');
+            }
             _ => unreachable!("not a node"),
         }
         Ok(out)
@@ -170,6 +176,14 @@ fn from_special(n: i64) -> Result<Value, SerialError> {
     }
 }
 
+/// `["URL", href]`, when a `Url` holds all of the address: a request's, without credentials or a fragment.
+fn url(node: &[serde_json::Value]) -> Option<Value> {
+    let [tag, href] = node else { return None };
+    let href = href.as_str().filter(|_| tag == "URL")?;
+    let whole = |url: &crate::Url| url.href() == href && !url.host.contains('@');
+    crate::Url::parse(href).filter(whole).map(|url| url.to_value())
+}
+
 struct Reader<'a> {
     nodes: &'a [serde_json::Value],
     /// Each node once read: a part used in two places is one `Arc`.
@@ -199,7 +213,7 @@ impl Reader<'_> {
         let v = match &nodes[at] {
             serde_json::Value::Array(items) if items.first().is_some_and(serde_json::Value::is_string) => {
                 let tag = items[0].as_str().unwrap_or_default();
-                return Err(error(&format!("a {tag} can't be read here"), path));
+                url(items).ok_or_else(|| error(&format!("a {tag} can't be read here"), path))?
             }
             serde_json::Value::Array(items) => {
                 let mut out = Vec::with_capacity(items.len());

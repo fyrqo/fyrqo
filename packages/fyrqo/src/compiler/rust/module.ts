@@ -25,6 +25,7 @@ import {
 import { HINT, PortableError } from './errors.ts'
 import { handler } from './handler.ts'
 import { jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
+import { given, propsOf, type Shape } from './members.ts'
 import {
   describesApi,
   type HookRef,
@@ -320,6 +321,10 @@ function localizedValue(value: unknown): boolean {
   return Object.entries(value).some(([key, child]) => key !== 'parent' && localizedValue(child))
 }
 
+/** The name a declaration is exported under. */
+const exportedAs = (scan: ModuleScan, d: Decl): string | undefined =>
+  [...scan.exports].find(([, local]) => local === d.name)?.[0]
+
 /** The binding another module (or this one) sees for a declaration. */
 export function bindingFor(scan: ModuleScan, d: Decl): Binding {
   const pref = preferenceName(scan, d)
@@ -339,8 +344,12 @@ export function bindingFor(scan: ModuleScan, d: Decl): Binding {
     }
     case 'component':
       return { kind: 'component', path }
-    case 'fn':
-      return { kind: 'fn', path, async: !!d.async, params: d.params ?? 0 }
+    case 'fn': {
+      const runs = given(scan.kind, exportedAs(scan, d))
+      // It takes a context, which only the runtime has.
+      if (runs?.ctx) return { kind: 'closure', node: d.node }
+      return { kind: 'fn', path, async: !!d.async, params: Math.max(d.params ?? 0, runs ? 1 : 0) }
+    }
     case 'const':
       if (localizedValue(d.init)) return { kind: 'value', rust: `${path}(&r)?`, localized: true }
       return { kind: 'value', rust: `${path}()?` }
@@ -613,7 +622,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       }
       let body: string
       try {
-        body = component(ctx, fn, scope, island)
+        const shape = scan.exports.get('default') === d.name ? propsOf(scan.kind) : undefined
+        body = component(ctx, fn, scope, island, shape)
       } catch (e) {
         if (!(island && e instanceof PortableError)) throw e
         // An island the compiler can't render on the server: the browser renders it.
@@ -637,7 +647,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       continue
     }
     // Functions: route handlers by export name, helpers otherwise.
-    const exported = [...scan.exports].find(([, local]) => local === d.name)?.[0]
+    const exported = exportedAs(scan, d)
     const routeFn =
       exported &&
       (((scan.kind === 'page' || scan.kind === 'layout') &&
@@ -693,15 +703,21 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, __next: fyrqo::Next) -> fyrqo::Result<fyrqo::Response> { ${handler(ctx, fn, scope, 'hook')} }`,
       )
     } else {
-      const params = (fn.params as Node[]).map((_, i) => `p${i}: fyrqo::Value`).join(', ')
-      const em = new Emitter(ctx, { async: !!d.async, ret: [{ kind: 'own' }], island: false })
+      const runs = given(scan.kind, exported)
+      const list: Node[] = fn.params
+      // What the runtime gives is a parameter of the Rust function whether the app's takes it or not.
+      const params = Array.from(
+        { length: Math.max(list.length, runs ? 1 : 0) },
+        (_, i) => `p${i}: fyrqo::Value`,
+      )
+      if (runs?.ctx) params.unshift('ctx: std::sync::Arc<fyrqo::Ctx>')
+      const async = !!d.async || runs?.ctx !== undefined
+      const em = new Emitter(ctx, { async, ret: [{ kind: 'own' }], island: false })
       const inner = scope.child()
-      let binds = ''
-      ;(fn.params as Node[]).forEach((p, i) => {
-        binds += em.bindPattern(p, `p${i}`, inner)
-      })
+      if (runs?.ctx) inner.set('\0ctx', { kind: 'ctx', rust: 'ctx', app: runs.ctx === 'app' })
+      const binds = list.map((p, i) => em.bindPattern(p, `p${i}`, inner, false, runs?.shape))
       out.push(
-        `pub ${d.async ? 'async ' : ''}fn ${rustName}(${params}) -> fyrqo::Result<fyrqo::Value, ${EXIT}> { ${binds} ${fnBody(em, fn, inner)} }`,
+        `pub ${async ? 'async ' : ''}fn ${rustName}(${params.join(', ')}) -> fyrqo::Result<fyrqo::Value, ${EXIT}> { ${binds.join('')} ${fnBody(em, fn, inner)} }`,
       )
     }
   }
@@ -716,10 +732,17 @@ function fnBody(em: Emitter, fn: Node, scope: Scope): string {
   return `${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`
 }
 
-function component(ctx: EmitContext, fn: Node, scope: Scope, island: boolean): string {
+/** A component's body. `shape`: the members of the props the runtime gives it. */
+function component(
+  ctx: EmitContext,
+  fn: Node,
+  scope: Scope,
+  island: boolean,
+  shape: Shape | undefined,
+): string {
   const em = new Emitter(ctx, { async: true, ret: [{ kind: 'fn' }], island, render: true })
   const inner = scope.child()
-  const binds = fn.params[0] ? em.bindPattern(fn.params[0], 'props', inner) : ''
+  const binds = em.bindPattern(fn.params[0], 'props', inner, false, shape)
   return `${binds} ${fnBody(em, fn, inner)}`
 }
 

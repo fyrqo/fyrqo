@@ -100,9 +100,7 @@ fn savepoint<T>(
 }
 
 fn owned(sql: &str, params: &[Value]) -> Result<(String, Vec<Sql>)> {
-    if params.iter().any(|v| matches!(v, Value::Array(_) | Value::Object(_))) {
-        return Err(err("SQLite parameters must be scalar. Encode arrays and objects as JSON first."));
-    }
+    fyrqo::data::scalars(params)?;
     Ok((sql.to_string(), params.iter().map(to_sql).collect()))
 }
 

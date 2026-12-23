@@ -3,7 +3,7 @@ import { route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
 import type { LayoutModule, RouteDef } from '../../src/router/index.ts'
 import { parseRules, pathRules } from '../../src/router/rules.ts'
-import { createHandler, type Hooks } from '../../src/server/handler.ts'
+import { type AppOptions, createHandler, type Hooks } from '../../src/server/handler.ts'
 import {
   definePlugin,
   lifecycle,
@@ -21,6 +21,7 @@ function app(options: {
   page?: RouteDef['page']
   /** The config's path rules, as the build resolves them. */
   paths?: ReturnType<typeof pathRules>
+  data?: AppOptions['data']
 }) {
   const layouts: LayoutModule[] = options.layout
     ? [{ default: () => null as never, ...options.layout }]
@@ -42,7 +43,10 @@ function app(options: {
     routes: [...routes, ...(host?.routes ?? [])],
     plugins: host,
     lifecycle: serverLifecycle,
-    ...(options.paths ? { options: { rules: options.paths } } : {}),
+    options: {
+      ...(options.paths ? { rules: options.paths } : {}),
+      ...(options.data ? { data: options.data } : {}),
+    },
     ...(options.hooks ? { hooks: options.hooks } : {}),
   })
 }
@@ -360,6 +364,26 @@ describe('lifecycle (RFC 0031 §5)', () => {
       'stop hooks',
       'stop b',
       'stop a',
+    ])
+  })
+
+  test('on Workers, where the first request starts the app, onStart uses stores that are bindings', async () => {
+    const saved = new Map<string, string>()
+    const KV = {
+      get: async (key: string) => saved.get(key) ?? null,
+      put: async (key: string, text: string) => void saved.set(key, text),
+      delete: async (key: string) => void saved.delete(key),
+    }
+    const h = app({
+      plugins: [definePlugin({ name: 'warm', onStart: ({ kv }) => kv.set('plugin', 1) })],
+      hooks: { onStart: ({ env, kv }) => kv.set('hooks', env.MODE) },
+      data: { kv: { driver: 'cloudflare-kv', binding: 'KV' } },
+    })
+    const res = await h(new Request('http://localhost/x'), { env: { KV, MODE: 'test' } })
+    expect(res.status).toBe(200)
+    expect([...saved]).toEqual([
+      ['plugin', '1'],
+      ['hooks', '"test"'],
     ])
   })
 

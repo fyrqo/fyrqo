@@ -439,10 +439,16 @@ pub async fn file_store(files: &dyn FileStore) -> Vec<Failure> {
 async fn file_check(files: &dyn FileStore, which: usize, prefix: &str) -> Outcome {
     let key = |k: &str| format!("{prefix}{k}");
     match which {
-        0 => match ok("get", files.get_text(&key("none.txt")).await)? {
-            None => Ok(()),
-            Some(t) => Err(format!("get of a key never put: expected null, got {t:?}")),
-        },
+        0 => {
+            ok("put", files.put(&key("dir/file"), "x", None).await)?;
+            let long = "n".repeat(300);
+            for k in ["none.txt", "dir", "dir/file/below", &long] {
+                if let Some(t) = ok(&format!("get of {k}"), files.get_text(&key(k)).await)? {
+                    return Err(format!("get of a key never put ({k}): expected null, got {t:?}"));
+                }
+            }
+            Ok(())
+        }
         1 => {
             ok("put", files.put(&key("gone"), "x", None).await)?;
             ok("delete", files.delete(&key("gone")).await)?;

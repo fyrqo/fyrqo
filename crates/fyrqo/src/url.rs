@@ -1,6 +1,8 @@
 //! The request URL, as `new URL(request.url)` gives it.
 
+use crate::js::Value;
 use std::fmt;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Url {
@@ -17,6 +19,9 @@ pub struct Url {
 impl Url {
     /// From a scheme, the `Host` header and the request target.
     pub fn new(scheme: &str, host: &str, target: &str) -> Url {
+        // Most targets are written as `new URL()` writes them: only one with a byte it escapes is parsed in full.
+        let parsed = rewritten(target).then(|| escaped(target)).flatten();
+        let target = parsed.as_deref().unwrap_or(target);
         let (path, query) = match target.split_once('?') {
             Some((p, q)) => (p, q),
             None => (target, ""),
@@ -52,9 +57,76 @@ impl Url {
     pub fn href(&self) -> String {
         format!("{}//{}{}{}", self.protocol, self.host, self.pathname, self.search)
     }
+    /// The host without its port; an IPv6 address keeps its brackets.
+    pub fn hostname(&self) -> &str {
+        self.split_host().0
+    }
+    /// The port as the address names it: empty for the scheme's own.
+    pub fn port(&self) -> &str {
+        self.split_host().1
+    }
+    fn split_host(&self) -> (&str, &str) {
+        // The colons of `[::1]` are inside its brackets.
+        self.host.rsplit_once(':').filter(|(_, port)| !port.ends_with(']')).unwrap_or((&self.host, ""))
+    }
+    /// A member as JavaScript reads it: `url.pathname`, `url.port`… A request's address has no credentials and no
+    /// fragment, so those are empty. `searchParams` is read by name ([`Url::query`]).
+    pub fn get(&self, name: &str) -> Value {
+        match name {
+            "href" => Value::str(self.href()),
+            "origin" => Value::str(self.origin()),
+            "protocol" => Value::str(self.protocol.as_str()),
+            "host" => Value::str(self.host.as_str()),
+            "hostname" => Value::str(self.hostname()),
+            "port" => Value::str(self.port()),
+            "pathname" => Value::str(self.pathname.as_str()),
+            "search" => Value::str(self.search.as_str()),
+            "hash" | "username" | "password" => Value::str(""),
+            _ => Value::Undefined,
+        }
+    }
+    /// As the `URL` compiled TypeScript passes around.
+    pub fn to_value(&self) -> Value {
+        Value::Url(Arc::new(self.clone()))
+    }
     /// `url.searchParams.get(name)`.
     pub fn query(&self, name: &str) -> Option<String> {
         query_pairs(self.search.trim_start_matches('?')).into_iter().find(|(k, _)| k == name).map(|(_, v)| v)
+    }
+}
+
+/// Whether the URL parser writes a byte of this path and query another way (an escape, or `\` as `/`). It looks at every
+/// byte rather than stop at the first: the compiler then compares many at once, and every request comes here.
+fn rewritten(target: &str) -> bool {
+    target.bytes().fold(false, |found, byte| {
+        let special = b"\"'<>\\^`{}".iter().fold(false, |any, special| any | (byte == *special));
+        found | special | !byte.is_ascii_graphic()
+    })
+}
+
+/// `target` with the escapes the URL parser gives it. The host has no part in them.
+fn escaped(target: &str) -> Option<String> {
+    let slash = if target.starts_with('/') { "" } else { "/" };
+    let url = url::Url::parse(&format!("http://h{slash}{target}")).ok()?;
+    Some(url[url::Position::BeforePath..url::Position::AfterQuery].to_string())
+}
+
+/// `value.searchParams.get(name)` in compiled TypeScript: the first value with that name, or `null`.
+pub fn search_param_of(value: &Value, name: &Value) -> crate::Result<Value> {
+    match value {
+        Value::Url(url) => Ok(url.query(&name.to_js_string()).map_or(Value::Null, Value::str)),
+        _ => Err(crate::other("TypeError: `searchParams.get(name)` is read from a URL, and this value is none")),
+    }
+}
+
+/// `value.searchParams` on its own in compiled TypeScript: an object's member of that name. A URL has no such value
+/// here, and says so where it is read rather than give `undefined`.
+pub fn search_params_of(value: &Value) -> crate::Result<Value> {
+    match value {
+        Value::Url(_) => Err(crate::other(
+            "TypeError: a URL's `searchParams` is read by name in portable code: `url.searchParams.get(name)`",
+        )),
+        _ => Ok(value.get("searchParams")),
     }
 }
 
@@ -177,5 +249,62 @@ mod tests {
         assert_eq!(Url::new("https", "h", "/a/b/..").pathname, "/a/");
         assert_eq!(Url::parse("https://h.dev/p?q").unwrap().href(), "https://h.dev/p?q");
         assert_eq!(Url::parse("https://h.dev").unwrap().pathname, "/");
+    }
+
+    #[test]
+    fn every_plain_field_reads_as_in_javascript() {
+        let fields = |scheme: &str, host: &str| {
+            let u = Url::new(scheme, host, "/a/b?q=1");
+            ["href", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash", "username"]
+                .map(|name| u.get(name).as_str().unwrap().to_string())
+        };
+        assert_eq!(
+            fields("http", "Example.com:8080"),
+            [
+                "http://example.com:8080/a/b?q=1",
+                "http://example.com:8080",
+                "http:",
+                "example.com:8080",
+                "example.com",
+                "8080",
+                "/a/b",
+                "?q=1",
+                "",
+                "",
+            ]
+        );
+        // The scheme's own port is not part of the address, and an IPv6 address keeps its brackets.
+        let host = |scheme: &str, host: &str| {
+            let u = Url::new(scheme, host, "/");
+            [u.host.clone(), u.hostname().to_string(), u.port().to_string()]
+        };
+        assert_eq!(host("https", "example.com:443"), ["example.com", "example.com", ""]);
+        assert_eq!(host("http", "[::1]:3000"), ["[::1]:3000", "[::1]", "3000"]);
+        assert_eq!(host("http", "[::1]"), ["[::1]", "[::1]", ""]);
+        // `searchParams` is no value: a read by name is `query`.
+        assert!(matches!(Url::new("http", "h", "/?a=1").get("searchParams"), Value::Undefined));
+    }
+
+    #[test]
+    fn an_address_is_written_as_new_url_writes_it() {
+        // What Bun and Node give for `new URL('http://h.dev' + target)`.
+        for (target, pathname, search) in [
+            ("/ü/%C3%BC", "/%C3%BC/%C3%BC", ""),
+            ("/p?q=ü", "/p", "?q=%C3%BC"),
+            ("/a^b", "/a%5Eb", ""),
+            ("/a`{b}", "/a%60%7Bb%7D", ""),
+            ("/a|b[c]'d", "/a|b[c]'d", ""),
+            ("/a\\b", "/a/b", ""),
+            ("/a\"<b>", "/a%22%3Cb%3E", ""),
+            ("/p?q='x'", "/p", "?q=%27x%27"),
+            ("/p?q=\"<x>\"", "/p", "?q=%22%3Cx%3E%22"),
+            ("/p?q=a^b{c}`d\\e|f", "/p", "?q=a^b{c}`d\\e|f"),
+            ("/a%zz%2fb;c=1~d", "/a%zz%2fb;c=1~d", ""),
+            ("/ü/../b?", "/b", ""),
+            ("ü", "/%C3%BC", ""),
+        ] {
+            let u = Url::new("http", "h.dev", target);
+            assert_eq!((u.pathname.as_str(), u.search.as_str()), (pathname, search), "{target}");
+        }
     }
 }

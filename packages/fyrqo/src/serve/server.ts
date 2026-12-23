@@ -1,4 +1,4 @@
-import { readEnv, resolveEnv, type Stage, type TraceContext, traceFor } from '#config'
+import { processEnv, readEnv, resolveEnv, type Stage, type TraceContext, traceFor } from '#config'
 import {
   BODY_LIMIT,
   CACHE_STATE_HEADER,
@@ -197,7 +197,8 @@ export function serverWith(
   const files = internals.files ?? nodeFiles
   const host = internals.host ?? 'fetch'
   const stage = stageOf()
-  const env = options.env ?? {}
+  // What hooks, jobs and `ctx.platform.env` read: the options' bindings over the process environment, as on Rust.
+  const env = { ...processEnv(), ...options.env }
   const limit = options.limits?.bodyBytes ?? BODY_LIMIT
   const trust = options.trustProxy ?? false
   // `server.compression`: off unless `true` or settings (whose `enabled` is on unless `false`).

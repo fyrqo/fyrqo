@@ -127,7 +127,10 @@ export interface ServeOptions extends Omit<Spec.ServeOptions, 'compression' | 'l
         redact?: string[]
         write?: (entry: LogEntry) => void
       }
-  /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_ROUTES_INCLUDE: '/api' }`. */
+  /**
+   * Bindings passed to the app as `env` (WinterTC), over the variables of the process, e.g.
+   * `{ FYRQO_ROUTES_INCLUDE: '/api' }`.
+   */
   env?: Record<string, unknown>
 }
 

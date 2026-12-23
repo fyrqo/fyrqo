@@ -237,8 +237,21 @@ async function checkBindings(origin: string): Promise<boolean> {
     'Workers KV (text and json)',
     r.kv === 'hello' && (r.doc as { n?: number })?.n === 1,
   ])
-  results.push(['D1', count >= 1])
-  results.push(['R2 (put, get, head)', r.r2 === 'from r2' && head?.size === 7])
+  results.push([
+    'D1 (the row and what run() reports)',
+    count >= 1 &&
+      JSON.stringify(r.wrote) === '{"results":[{"name":"a"}],"success":true,"changes":1}',
+  ])
+  results.push([
+    'R2 (put, get, head)',
+    r.stored === 7 && r.r2 === 'from r2' && head?.size === 7 && r.type === 'text/plain',
+  ])
+  const none = ['kv', 'text', 'json', 'row', 'object', 'header', 'query']
+  results.push([
+    'what is not there is null',
+    JSON.stringify(r.none) === JSON.stringify(Object.fromEntries(none.map((k) => [k, null]))),
+  ])
+  results.push(['onStart has the vars and the stores', r.started === 'hello from vars'])
   results.push([
     'ctx.files on R2',
     r.file === 'from ctx.files' && JSON.stringify(r.files) === '["notes/a.txt"]',

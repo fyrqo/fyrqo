@@ -23,6 +23,13 @@ fn io(e: std::io::Error) -> fyrqo::Error {
     fyrqo::other(format!("ctx.files: {e}"))
 }
 
+/// Whether a read failed because the key names no file: nothing there, a folder, a path below a file, or a name no
+/// file can have.
+fn is_no_file(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::{InvalidFilename, IsADirectory, NotADirectory, NotFound};
+    matches!(kind, NotFound | IsADirectory | NotADirectory | InvalidFilename)
+}
+
 async fn write(path: &Path, data: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await.map_err(io)?;
@@ -43,7 +50,7 @@ impl FileStore for FsFiles {
             match tokio::fs::read(self.root.join(key)).await {
                 // As `(await ctx.files.get(key)).text()` decodes it: without a leading byte-order mark.
                 Ok(bytes) => Ok(Some(fyrqo::body::utf8(&bytes))),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) if is_no_file(e.kind()) => Ok(None),
                 Err(e) => Err(io(e)),
             }
         })

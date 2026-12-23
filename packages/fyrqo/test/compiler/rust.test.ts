@@ -155,7 +155,9 @@ test('compiles an app: routes, layouts, endpoints, hooks, prerender list', async
   expect(app.code).toContain('fyrqo::Route::new("/blog/[slug]")')
   expect(app.code).toContain('e.handlers.insert("GET".to_string()')
   expect(app.code).toContain('b.hooks(fyrqo::app::hook_fn(')
-  expect(app.code).toContain('b = b.on_error(fyrqo::app::error_fn(|v| async move {')
+  expect(app.code).toContain(
+    'b = b.on_error_ctx(fyrqo::jobs::job_fn(|c, v| async move { Ok(m_src_hooks::f_handleError(c, v).await?) }));',
+  )
   expect(app.code).toContain(
     'b = b.audit(fyrqo::app::error_fn(|v| async move { Ok(m_src_hooks::f_audit(v).await?) }));',
   )
@@ -451,8 +453,8 @@ test('platform.env bindings map to the Rust bindings (RFC 0003 §7)', () => {
   await ctx.platform.env.JOBS.send({ id: 1 })
   await ctx.platform.env.JOBS.sendBatch([{ body: 1 }, { body: 2 }])
   return json({ url, token, a, b, rows, one, text, doc, head })`)
-  expect(code).toContain('ctx.env("API_URL")')
-  expect(code).toContain('ctx.env("TOKEN")')
+  expect(code).toContain('ctx.platform.env_var("API_URL")')
+  expect(code).toContain('ctx.platform.env_var("TOKEN")')
   expect(code).toContain('ctx.binding_kv("KV")?.get(&')
   expect(code).toContain('Some(t) => fyrqo::js::parse(&t)?')
   expect(code).toMatch(/binding_kv\("KV"\)\?\.put\(.*"expirationTtl"/)
@@ -880,7 +882,7 @@ test('what the Rust build cannot iterate stops the build', () => {
   fails(loader('for await (const x of [1]) console.log(x)'), /`for await` is not portable/)
   fails(loader('for (const k in { a: 1 }) console.log(k)'), /`ForInStatement` is not portable/)
   // URLSearchParams and FormData are iterable in JavaScript; here only `get(name)` reads them.
-  const only = /Only `ctx\.url\.searchParams\.get\(name\)` is portable/
+  const only = /`searchParams` of a URL is not portable: .* and `searchParams\.get\(name\)`/
   fails(loader('for (const [k, v] of ctx.url.searchParams) console.log(k, v)'), only)
   fails(loader('return [...ctx.url.searchParams]'), only)
   fails(loader('return ctx.url.searchParams.has("q")'), only)
@@ -1199,10 +1201,10 @@ test('plugin rules, plugins and onStart / onStop (RFC 0031): wired only where wr
   // `ctx.tenant`: what the plugins derived, read as any ctx key.
   expect(app.code).toContain('.get("tenant")')
   expect(app.code).toContain(
-    'b = b.on_start(fyrqo::app::error_fn(|v| async move { Ok(m_src_hooks::f_onStart(v).await?) }));',
+    'b = b.on_start_ctx(fyrqo::jobs::job_fn(|c, v| async move { Ok(m_src_hooks::f_onStart(c, v).await?) }));',
   )
   expect(app.code).toContain(
-    'b = b.on_stop(fyrqo::app::error_fn(|v| async move { Ok(m_src_hooks::f_onStop(v)?) }));',
+    'b = b.on_stop_ctx(fyrqo::jobs::job_fn(|c, v| async move { Ok(m_src_hooks::f_onStop(c, v).await?) }));',
   )
   // Nothing for routes without rules, and no plugin lines without plugins.
   expect(ruleSet('plain')).toBeUndefined()
@@ -1254,7 +1256,6 @@ test('context capabilities cannot silently become missing data in portable code'
     'return helper(ctx)',
     'const op = ctx.kv.get("a"); return await op',
     'return await ctx.kv?.get("a")',
-    'return ctx.url.hostname',
   ]) {
     fails(`function helper(c){return c}; export async function loader(ctx){${body}}`, /ctx|context/)
   }

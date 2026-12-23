@@ -74,7 +74,7 @@ pub struct Ctx {
     /// `audit` from hooks: where `ctx.audit` events go; without it, one JSON line on stdout.
     pub(crate) audit_sink: Option<crate::app::AuditFn>,
     /// `handleError` from hooks: where a failure of deferred work (`ctx.defer`) is reported.
-    pub(crate) on_error: Option<crate::app::ErrorFn>,
+    pub(crate) on_error: Option<crate::jobs::JobFn>,
     /// `app.deferMaxTasks`: deferred tasks running at once per instance; past it, `defer` awaits its task.
     pub(crate) defer_max: usize,
     /// What this request tells the server in front (its route, its phases), when asked or in dev. Shared by the copies
@@ -148,7 +148,7 @@ impl Ctx {
     }
 
     /// The same request past routing: the route's params and `ctx.route.id`.
-    pub(crate) fn routed(self: &Arc<Self>, params: Params, route_id: Option<Arc<str>>) -> Arc<Ctx> {
+    pub(crate) fn routed(&self, params: Params, route_id: Option<Arc<str>>) -> Arc<Ctx> {
         Arc::new(Ctx {
             method: self.method.clone(),
             url: self.url.clone(),
@@ -194,7 +194,7 @@ impl Ctx {
     pub fn input(&self) -> Value {
         self.input.get().cloned().unwrap_or_else(|| {
             Value::object([
-                ("params", Value::object(self.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))))),
+                ("params", self.params_value()),
                 ("query", Value::object(Vec::<(String, Value)>::new())),
                 ("body", Value::Undefined),
             ])
@@ -227,6 +227,10 @@ impl Ctx {
         self.stores.clone()
     }
 
+    /// `ctx.params` as a JS value.
+    pub(crate) fn params_value(&self) -> Value {
+        Value::object(self.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))))
+    }
     /// A route param (`[slug]`).
     pub fn param(&self, name: &str) -> Option<&str> {
         self.params.get(name).map(String::as_str)
@@ -725,17 +729,8 @@ impl Ctx {
         Value::object(
             derived.into_iter().chain(
                 [
-                    ("params", Value::object(self.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))))),
-                    (
-                        "url",
-                        Value::object([
-                            ("href", Value::str(self.url.href())),
-                            ("pathname", Value::str(self.url.pathname.as_str())),
-                            ("search", Value::str(self.url.search.as_str())),
-                            ("origin", Value::str(self.url.origin())),
-                            ("host", Value::str(self.url.host.as_str())),
-                        ]),
-                    ),
+                    ("params", self.params_value()),
+                    ("url", self.url.to_value()),
                     ("locals", Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()))),
                     ("route", self.route_value()),
                     ("search", self.search()),

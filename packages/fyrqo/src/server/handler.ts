@@ -758,7 +758,12 @@ export function createAppHandler(app: App): Handler {
   if (jobs) respond.jobs = jobs
   if (app.hooks?.init) respond.init = init
   // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
-  return app.lifecycle?.(respond, app, () => contextStores(data)) ?? respond
+  const life = app.lifecycle?.(respond, app, (env) => {
+    // The app starts before the first request is handled: its stores may be bindings of this `env`.
+    bindings ??= env
+    return contextStores(data)
+  })
+  return life ?? respond
 }
 
 export type {

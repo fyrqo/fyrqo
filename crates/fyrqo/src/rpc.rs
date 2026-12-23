@@ -103,7 +103,7 @@ impl UnaryRpc {
                 crate::app::report_error(
                     ctx.on_error.as_ref(),
                     "Internal RPC failure",
-                    ctx,
+                    &ctx.routed(ctx.params.clone(), ctx.route_id.clone()),
                     "request",
                     500,
                     "RPC handler failed",

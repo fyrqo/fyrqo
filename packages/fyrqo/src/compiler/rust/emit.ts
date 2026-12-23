@@ -28,6 +28,22 @@ import {
   responseNames,
   responseRead,
 } from './fetch.ts'
+import {
+  BINDING_RESULTS,
+  CAUGHT,
+  CTX_OPAQUE,
+  contextMember,
+  contextName,
+  FAILED,
+  fieldIn,
+  isPartial,
+  memberName,
+  refusal,
+  type Shape,
+  shapeIn,
+  shapeOfName,
+  withContextFields,
+} from './members.ts'
 import { stateTransform } from './state.ts'
 import {
   type StoreMember,
@@ -60,6 +76,8 @@ export type Binding =
       field?: boolean
       /** Holds a `fetch` response: `ok`, `status`, `headers.get()`, `await text()` and `await json()` (RFC 0025). */
       response?: boolean
+      /** The members it has on the Rust runtime, when Fyrqo gave it (a URL, a hook's argument). */
+      shape?: Shape
     }
   | { kind: 'signal'; rust: string }
   /** A keyed `<For>` row's item or position (`todo()`, `index()`): its value, read by calling it. */
@@ -68,7 +86,10 @@ export type Binding =
   | { kind: 'fn'; path: string; async: boolean; params: number }
   | { kind: 'builtin'; name: string }
   | { kind: 'rust'; path: string /** `#[fyrqo::export]` JSON wrapper. */; wrapper?: string }
-  | { kind: 'ctx'; rust: string }
+  /** `app`: the context of no request that `onStart` and `onStop` get, which holds the stores. */
+  | { kind: 'ctx'; rust: string; app?: boolean }
+  /** A hook's name for a field of its context: `kv` of `onStart({ kv })`. */
+  | { kind: 'field'; name: string }
   /** A realtime connection (`conn` in `src/channels/*.ts` handlers). */
   | { kind: 'conn'; rust: string }
   | { kind: 'resolve' }
@@ -122,19 +143,6 @@ export interface FnState {
 
 const BUILTIN_FLOW = new Set(['Suspense', 'Await', 'Show', 'For', 'ErrorBoundary'])
 const REACTIVE = new Set(['signal', 'computed'])
-export const CTX_OPAQUE = new Set([
-  'session',
-  'cookies',
-  'request',
-  'kv',
-  'db',
-  'kvs',
-  'dbs',
-  'files',
-  'jobs',
-  'platform',
-  'url',
-])
 const IGNORED_CALLS = new Set(['effect', 'onMount', 'onCleanup', 'batch', 'untrack'])
 
 /** A Rust string literal. */
@@ -233,6 +241,15 @@ export function namesIn(node: Node, out = new Set<string>()): Set<string> {
 }
 
 const U = 'fyrqo::Value::Undefined'
+
+const notCopied = (name: string): string =>
+  `\`${name}\` can't be passed on: use it where you need it, and pass on what its members give.`
+
+/** `value.name`. `searchParams` of a URL has no equivalent as a value: it throws, where `undefined` would hide it. */
+const field = (value: string, name: string): string =>
+  name === 'searchParams'
+    ? `fyrqo::url::search_params_of(&${value})?`
+    : `${value}.get(${rustStr(name)})`
 
 /** `transaction(fn)` takes a callback the Rust build can't hand a database handle to yet. */
 /** The methods of a named store the Rust build compiles, with their argument counts. */
@@ -451,7 +468,7 @@ export class Emitter {
 
   /** The value of `obj` in `obj.x`, `obj[x]` or `obj.m()`: checked first when the link is `?.`. */
   private link(obj: Node, optional: unknown, scope: Scope, at: Node): string {
-    const value = this.expr(obj, scope)
+    const value = this.holder(obj, scope)
     if (optional !== true) return value
     const chain = this.chains[this.chains.length - 1]
     if (!chain) return this.fail(at, 'This optional chain is not portable here.')
@@ -460,10 +477,17 @@ export class Emitter {
     return `({ let ${t} = ${value}; if ${t}.is_nullish() { break '${chain.label} fyrqo::Value::Undefined; } ${t} })`
   }
 
+  /** The value of `node`, to read members of it: `app` of `onStart(app)` is a value for nothing else. */
+  private holder(node: Node, scope: Scope): string {
+    const e = unwrapTs(node)
+    const b = e.type === 'Identifier' ? scope.get(e.name) : undefined
+    return b?.kind === 'value' && b.shape ? `${b.rust}.clone()` : this.expr(node, scope)
+  }
+
   /* ------------------------------------------------------------ expressions */
 
   expr(node: Node, scope: Scope): string {
-    const e = unwrapTs(node)
+    const e = unwrapTs(withContextFields(node, scope))
     switch (e.type) {
       case 'Literal':
         return this.literalExpr(e)
@@ -565,6 +589,8 @@ export class Emitter {
     if (b.kind === 'value' && b.localized) this.page(e, name)
     switch (b.kind) {
       case 'value':
+        if (isPartial(b.shape)) this.fail(e, notCopied(name))
+        return `${b.rust}.clone()`
       case 'signal':
         return `${b.rust}.clone()`
       case 'ctx':
@@ -578,6 +604,8 @@ export class Emitter {
         return this.fail(e, `\`${name}\` comes from "${b.source}". ${HINT.npm}`)
       case 'closure':
         return this.fail(e, `\`${name}\` is a function. ${HINT.closure}`)
+      case 'field':
+        return this.fail(e, notCopied(name))
       case 'accessor':
         return this.fail(
           e,
@@ -682,9 +710,9 @@ export class Emitter {
     if (a === 'platform' && k === 'env' && path.length === 3) {
       const name = path[2] as string
       const kind = this.ctx.bindings?.[name]
-      // Vars, secrets and names that are no binding: environment values (a string, or undefined).
+      // Vars, secrets and names that are no binding: environment values (text, a JSON var's data, or undefined).
       if (!kind || kind === 'var' || kind === 'secret')
-        return `fyrqo::Value::from(${c}.env(${rustStr(name)}))`
+        return `${c}.platform.env_var(${rustStr(name)})`
       return this.fail(e, notPortableBinding(name, kind))
     }
     // Two names and no more: `ctx.locals.user.name` reads `name` of what this gives (`member` does), it was
@@ -706,6 +734,8 @@ export class Emitter {
     if (a === 'db' && field === 'dialect') return `${c}.db_dialect()?`
     if (a === 'dbs' && k && path[2] === 'dialect' && path.length === 3)
       return `${c}.dbs(${rustStr(k)})?.dialect()`
+    if (a === 'url' && path.length < 3)
+      return k ? `${c}.url.get(${rustStr(k)})` : `${c}.url.to_value()`
     if (path.length === 1 && a) {
       if (CTX_OPAQUE.has(a))
         this.fail(
@@ -714,16 +744,46 @@ export class Emitter {
         )
       return `${c}.to_value().get(${rustStr(a)})`
     }
-    // Iterable in JavaScript, with `has`, `getAll` and `size`; a read of anything but one name would be
-    // `undefined` here, and a loop over it would run zero times.
-    if (a === 'url' && k === 'searchParams')
-      this.fail(e, 'Only `ctx.url.searchParams.get(name)` is portable.')
-    if (a === 'url' && k && path.length === 2) {
-      if (!['href', 'pathname', 'search', 'origin', 'host'].includes(k))
-        this.fail(e, `\`ctx.url.${k}\` is not portable. Read ctx.url.href instead.`)
-      return `${c}.to_value().get("url").get(${rustStr(k)})`
-    }
     return undefined
+  }
+
+  /** The members of what `node` gives, when Fyrqo gives it and the Rust runtime has fewer of them. */
+  private shapeOf(node: Node, scope: Scope): Shape | undefined {
+    const e = unwrapChain(node)
+    if (e.type === 'Identifier') return shapeOfName(e.name, scope)
+    if (e.type === 'MemberExpression') {
+      const name = memberName(e)
+      return name === undefined ? undefined : shapeIn(this.shapeOf(e.object, scope), name)
+    }
+    if (e.type !== 'AwaitExpression') return undefined
+    // A D1 result, or what R2 knows of an object: `await platform.env.DB.prepare(sql).bind(…).run()`.
+    let method: string | undefined
+    let on = unwrapChain(e.argument)
+    while (on.type === 'CallExpression') {
+      const callee = unwrapChain(on.callee)
+      if (callee.type !== 'MemberExpression') return undefined
+      method ??= memberName(callee)
+      on = unwrapChain(callee.object)
+    }
+    const result = method !== undefined && Object.hasOwn(BINDING_RESULTS, method)
+    return result && this.envBinding(on, scope) ? BINDING_RESULTS[method ?? ''] : undefined
+  }
+
+  /** Stops the build on a member the Rust runtime does not have of a value Fyrqo gives. */
+  private checkMember(e: Node, scope: Scope): void {
+    const shape = this.shapeOf(e.object, scope)
+    if (!shape) return
+    const name = memberName(e)
+    if (name === undefined && shape.refuse)
+      this.fail(
+        e.property,
+        'Read this value by the name of its member: a computed one is not portable.',
+      )
+    if (name === undefined) return
+    // `app.kv.get(k)` never gets here: it is `ctx.kv.get(k)` by now.
+    const why =
+      fieldIn(shape, name) === undefined ? refusal(shape, name, this.ctx) : notCopied(name)
+    if (why !== undefined) this.fail(e, why)
   }
 
   /** `conn.id`, `conn.data`, `conn.locals`, `conn.url.pathname`. */
@@ -797,6 +857,7 @@ export class Emitter {
   private member(e: Node, scope: Scope): string {
     const stored = storeMember(this, e, scope)
     if (stored !== undefined) return stored
+    this.checkMember(e, scope)
     responseMember(this, e, scope)
     const ctx = this.ctxMember(e, scope)
     if (ctx) return ctx
@@ -839,7 +900,7 @@ export class Emitter {
       }
       const value = this.link(obj, e.optional, scope, e)
       if (prop === 'length') return `${value}.length()`
-      return `${value}.get(${rustStr(prop)})`
+      return field(value, prop)
     }
     const value = this.link(obj, e.optional, scope, e)
     return `${value}.index(&${this.expr(e.property, scope)})`
@@ -921,22 +982,24 @@ export class Emitter {
         const g = this.staticCall(obj.name, method, e, scope)
         if (g) return g
       }
-      // ctx.url.searchParams.get(k)
+      // ctx.url.searchParams.get(k), and of a URL in a variable: `null` when missing, which `=== null` and JSON see.
       if (
         method === 'get' &&
         obj.type === 'MemberExpression' &&
         !obj.computed &&
         obj.property.name === 'searchParams'
       ) {
+        this.arity(e, 1, 'searchParams.get()')
         const u = unwrapTs(obj.object)
         const root =
           u.type === 'MemberExpression' && !u.computed && u.property.name === 'url'
             ? unwrapTs(u.object)
             : undefined
         const b = root?.type === 'Identifier' ? scope.get(root.name) : undefined
-        if (b?.kind !== 'ctx') this.fail(e, 'Only `ctx.url.searchParams.get(name)` is portable.')
-        // `null` when missing, as `URLSearchParams.get` gives: `=== null` and JSON see it.
-        return `${b.rust}.query(&${this.args(e, scope)[0]}.to_js_string()).map_or(fyrqo::Value::Null, fyrqo::Value::from)`
+        const name = this.args(e, scope)[0] ?? U
+        return b?.kind === 'ctx'
+          ? `${b.rust}.query(&${name}.to_js_string()).map_or(fyrqo::Value::Null, fyrqo::Value::from)`
+          : `fyrqo::url::search_param_of(&${this.link(u, obj.optional, scope, obj)}, &${name})?`
       }
       // ctx.request.headers.get(k)
       if (
@@ -1115,7 +1178,7 @@ export class Emitter {
       case 'Number':
         return `fyrqo::js::number(&${a[0] ?? 'fyrqo::Value::Number(0.0)'})`
       case 'String':
-        return `fyrqo::js::string(&${a[0] ?? 'fyrqo::Value::str("")'})`
+        return `fyrqo::js::string(&${a[0] ? this.expr(e.arguments[0], scope) : 'fyrqo::Value::str("")'})`
       case 'Boolean':
         return `fyrqo::js::boolean(&${a[0] ?? U})`
       case 'parseInt':
@@ -1332,8 +1395,9 @@ export class Emitter {
   }
 
   private binary(e: Node, scope: Scope): string {
-    const l = this.expr(e.left, scope)
-    const r = this.expr(e.right, scope)
+    const plus = e.operator === '+'
+    const l = plus ? this.expr(e.left, scope) : this.expr(e.left, scope)
+    const r = plus ? this.expr(e.right, scope) : this.expr(e.right, scope)
     const ops: Record<string, string> = {
       '+': 'add',
       '-': 'sub',
@@ -1511,7 +1575,7 @@ export class Emitter {
 
   private awaitExpr(e: Node, scope: Scope): string {
     if (!this.fn.async) this.fail(e, '`await` is only portable inside async functions.')
-    const arg = unwrapTs(e.argument)
+    const arg = unwrapTs(withContextFields(e.argument, scope))
     const binding = this.bindingCall(arg, scope)
     if (binding) return binding
     if (isFetchCall(arg, scope)) return fetchCall(this, arg, scope)
@@ -1725,8 +1789,9 @@ export class Emitter {
         return `match ${b('binding_kv')}.get(${str(a[0])}).await? { Some(t) => ${found}, None => fyrqo::Value::Null }`
       }
       if (m === 'put') {
+        this.passedOn(call.arguments[2], 'expirationTtl')
         const ttl = a[2]
-          ? `match ${a[2]}.get("expirationTtl") { fyrqo::Value::Number(n) => Some(n), _ => None }`
+          ? `match fyrqo::js::passed_on(&${a[2]}, "expirationTtl")? { fyrqo::Value::Number(n) => Some(n), _ => None }`
           : 'None'
         return unit(`${b('binding_kv')}.put(${str(a[0])}, ${str(a[1])}, ${ttl})`)
       }
@@ -1734,10 +1799,11 @@ export class Emitter {
     }
     if (kind === 'r2') {
       if (m === 'put') {
+        this.passedOn(this.passedOn(call.arguments[2], 'httpMetadata'), 'contentType')
         const type = a[2]
-          ? `match ${a[2]}.get("httpMetadata").get("contentType") { fyrqo::Value::Undefined | fyrqo::Value::Null => None, t => Some(t.to_js_string()) }.as_deref()`
+          ? `match fyrqo::js::passed_on(&fyrqo::js::passed_on(&${a[2]}, "httpMetadata")?, "contentType")? { fyrqo::Value::Undefined | fyrqo::Value::Null => None, t => Some(t.to_js_string()) }.as_deref()`
           : 'None'
-        return unit(`${b('binding_r2')}.put(${str(a[0])}, ${str(a[1])}, ${type})`)
+        return `${b('binding_r2')}.put(${str(a[0])}, ${str(a[1])}, ${type}).await?.unwrap_or(fyrqo::Value::Null)`
       }
       if (m === 'delete') return unit(`${b('binding_r2')}.delete(${str(a[0])})`)
       if (m === 'head')
@@ -1761,6 +1827,24 @@ export class Emitter {
         `\`platform.env.${env.name}.${m}()\` (${KIND_NAMES[kind]}) is not portable: call it from a \`rust:\` function with \`Bindings\`, or keep this route on the TS runtime.`,
       )
     return this.fail(env.at, notPortableBinding(env.name, kind))
+  }
+
+  /**
+   * The option of a binding's call that the Rust Worker passes on. Another one stops the build here where the options are
+   * written in the call, and throws when the code runs where they come from elsewhere (`js::passed_on`).
+   */
+  private passedOn(options: Node | undefined, known: string): Node | undefined {
+    const e = options && unwrapTs(options)
+    if (e?.type !== 'ObjectExpression') return undefined
+    const written: Node[] = e.properties
+    const name = (p: Node): unknown => p.key?.name ?? p.key?.value
+    const other = written.find((p) => name(p) !== known)
+    if (other)
+      this.fail(
+        other,
+        `Only \`${known}\` is portable here: call the binding from a \`rust:\` function.`,
+      )
+    return written[0]?.value
   }
 
   private bindingKind(env: { name: string; at: Node }): string {
@@ -1791,7 +1875,7 @@ export class Emitter {
   /** The request context in scope (`ctx` in a handler), if any. */
   private ctxIn(scope: Scope): string | undefined {
     for (let s: Scope | undefined = scope; s; s = s.parent)
-      for (const b of s.vars.values()) if (b.kind === 'ctx') return b.rust
+      for (const b of s.vars.values()) if (b.kind === 'ctx' && !b.app) return b.rust
     return undefined
   }
 
@@ -1872,19 +1956,28 @@ export class Emitter {
     }
   }
 
-  /** Binds a parameter or declaration pattern to a value; returns the Rust `let`s. */
-  bindPattern(p: Node | undefined, value: string, scope: Scope, mutable = false): string {
+  /** Binds a parameter or declaration pattern to a value; returns the Rust `let`s. `shape`: the value's members. */
+  bindPattern(
+    p: Node | undefined,
+    value: string,
+    scope: Scope,
+    mutable = false,
+    shape?: Shape,
+  ): string {
     if (!p) return ''
     const pat = p.type === 'TSParameterProperty' ? p.parameter : p
     if (pat.type === 'Identifier') {
       const rust = ident(pat.name)
-      scope.set(pat.name, { kind: 'value', rust, mutable })
+      // A `let` may hold another value later.
+      if (mutable && isPartial(shape)) this.fail(pat, notCopied(pat.name))
+      const known = shape && !mutable ? { shape } : {}
+      scope.set(pat.name, { kind: 'value', rust, mutable, ...known })
       return `let ${mutable ? 'mut ' : ''}${rust}: fyrqo::Value = ${value};`
     }
     if (pat.type === 'AssignmentPattern') {
       const t = this.uid('__d')
       const def = this.expr(pat.right, scope)
-      return `let ${t} = { let v = ${value}; if matches!(v, fyrqo::Value::Undefined) { ${def} } else { v } }; ${this.bindPattern(pat.left, t, scope, mutable)}`
+      return `let ${t} = { let v = ${value}; if matches!(v, fyrqo::Value::Undefined) { ${def} } else { v } }; ${this.bindPattern(pat.left, t, scope, mutable, shape)}`
     }
     if (pat.type === 'ObjectPattern') {
       const t = this.uid('__o')
@@ -1897,13 +1990,24 @@ export class Emitter {
             `fyrqo::js::omit(&${t}, &[${used.map(rustStr).join(', ')}])`,
             scope,
             mutable,
+            shape,
           )
           continue
         }
         if (prop.computed) this.fail(prop, 'Computed keys in destructuring are not portable.')
         const key = prop.key.type === 'Identifier' ? prop.key.name : String(prop.key.value)
         used.push(key)
-        out += this.bindPattern(prop.value, `${t}.get(${rustStr(key)})`, scope, mutable)
+        const why = refusal(shape, key, this.ctx)
+        if (why !== undefined) this.fail(prop, why)
+        const name = fieldIn(shape, key)
+        if (name === undefined)
+          out += this.bindPattern(prop.value, field(t, key), scope, mutable, shapeIn(shape, key))
+        else if (name === '' && prop.value.type === 'ObjectPattern')
+          out += this.bindContext(prop.value, '\0ctx', scope, mutable)
+        else if (prop.value.type !== 'Identifier')
+          this.fail(prop.value, `Name \`${key}\` here and use it by its name.`)
+        else
+          scope.set(prop.value.name, name ? { kind: 'field', name } : { kind: 'ctx', rust: 'ctx' })
       }
       return out
     }
@@ -1925,6 +2029,20 @@ export class Emitter {
       return out
     }
     return this.fail(pat, 'This pattern is not portable.')
+  }
+
+  /** `const { url, requestId } = ctx`: each name is the member of the context it stands for. */
+  private bindContext(pat: Node, ctx: string, scope: Scope, mutable: boolean): string {
+    const taken: Node[] = pat.properties
+    const names = taken.map((prop) => {
+      const key: unknown = prop.computed ? undefined : (prop.key?.name ?? prop.key?.value)
+      if (typeof key !== 'string')
+        return this.fail(prop, 'Name each member you take from the context.')
+      const member = contextMember(ctx, key, prop)
+      const shape = this.shapeOf(member, scope)
+      return this.bindPattern(prop.value, this.expr(member, scope), scope, mutable, shape)
+    })
+    return names.join('')
   }
 
   /* ------------------------------------------------------------ statements */
@@ -1999,13 +2117,23 @@ export class Emitter {
       const inner = scope.child()
       const param = s.handler.param as Node | undefined
       // Before the handler's block, which may be async: it can borrow the value, not the error (it is not `Sync`).
-      const bind = this.bindPattern(param, `fyrqo::answers::caught(${err})`, inner)
+      const bind = this.bindPattern(param, `fyrqo::answers::caught(${err})`, inner, false, CAUGHT)
       const caught = completion(() => this.block(s.handler.body.body, inner))
       handle = `let ${t} = match ${t} { Err(${EXIT}::Thrown(${err})) => { ${bind} ${caught} } done => done };`
     }
     const fin = s.finalizer ? this.block(s.finalizer.body, scope.child()) : ''
     const done = response ? this.returnAnswer('__v') : this.returnValue('__v')
     return `let ${t} = ${run}; ${handle} ${fin} match ${t} { Ok(Some(__v)) => { ${done} } Ok(None) => {} Err(${err}) => { return Err(${err}.into()); } }`
+  }
+
+  /** Binds a declaration's names to what `init` gives. */
+  private declare(id: Node, init: Node, scope: Scope, mutable: boolean): string {
+    const ctx = id.type === 'ObjectPattern' ? contextName(init, scope) : undefined
+    if (ctx !== undefined) return this.bindContext(id, ctx, scope, mutable)
+    const value = id.type === 'ObjectPattern' ? this.holder(init, scope) : this.expr(init, scope)
+    const bound = this.bindPattern(id, value, scope, mutable, this.shapeOf(init, scope))
+    this.markHeld(id, init, scope)
+    return bound
   }
 
   /** Notes what a declaration's names hold: a posted form, one of its fields, or a `fetch` response. */
@@ -2029,7 +2157,7 @@ export class Emitter {
               if (s.kind === 'const') this.fail(d, 'const needs a value.')
               return this.bindPattern(d.id, 'fyrqo::Value::Undefined', scope, true)
             }
-            const init = unwrapTs(d.init)
+            const init = unwrapTs(withContextFields(d.init, scope))
             const used = this.storeDecl(d.id, init, scope)
             if (used !== undefined) return used
             if (isFn(init) && d.id.type === 'Identifier') {
@@ -2066,9 +2194,7 @@ export class Emitter {
             }
             if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
             this.held(d.id, init)
-            const bound = this.bindPattern(d.id, this.expr(init, scope), scope, s.kind !== 'const')
-            this.markHeld(d.id, init, scope)
-            return bound
+            return this.declare(d.id, init, scope, s.kind !== 'const')
           })
           .join('\n')
       case 'ReturnStatement': {
@@ -2187,7 +2313,7 @@ export class Emitter {
   }
 
   private exprStmt(e0: Node, scope: Scope): string {
-    const e = unwrapTs(e0)
+    const e = unwrapTs(withContextFields(e0, scope))
     if (e.type === 'AssignmentExpression') return this.assign(e, scope)
     if (e.type === 'UpdateExpression') {
       const stored = storeAssign(this, e, scope)
@@ -2702,7 +2828,13 @@ export class Emitter {
             const ef = unwrapTs(errorFn)
             if (!isFn(ef)) this.fail(errorFn, '`error` must be a function.')
             const es = s.child()
-            const eb = this.bindPattern(ef.params[0], 'fyrqo::answers::caught(fyrqo::other(e))', es)
+            const eb = this.bindPattern(
+              ef.params[0],
+              'fyrqo::answers::caught(fyrqo::other(e))',
+              es,
+              false,
+              FAILED,
+            )
             onErr = `Err(e) => { ${eb} ${this.fnBodyValue(ef, es, [])} }`
           }
           return `match fyrqo::js::settle_result(${this.expr(value, s)}).await { Ok(${v}) => { ${bind} ${this.fnBodyValue(render, inner, [])} } ${onErr} }`
@@ -2757,7 +2889,7 @@ export class Emitter {
         let onErr = 'fyrqo::Value::Undefined'
         if (f && isFn(f)) {
           const es = scope.child()
-          const eb = this.bindPattern(f.params[0], 'fyrqo::answers::caught(e)', es)
+          const eb = this.bindPattern(f.params[0], 'fyrqo::answers::caught(e)', es, false, CAUGHT)
           if (f.params[1]) es.set(f.params[1].name, { kind: 'closure', node: f })
           onErr = `{ ${eb} ${this.fnBodyValue(f, es, [])} }`
         } else if (f) onErr = this.expr(f, scope)

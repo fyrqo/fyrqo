@@ -31,6 +31,29 @@ fn with_page(b: fyrqo::AppBuilder) -> fyrqo::AppBuilder {
     b.route(r)
 }
 
+/// `env` in `init` has the variables of the process under the server's own, as on the TypeScript server.
+#[tokio::test]
+async fn init_gets_the_variables_of_the_process_under_the_servers_own() {
+    // Cargo sets it for every test.
+    let set = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    for own in [serde_json::json!({ "DB": "one" }), serde_json::json!({ "DB": "one", "CARGO_MANIFEST_DIR": "mine" })] {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = seen.clone();
+        let app = with_page(App::builder())
+            .init(Arc::new(move |input: Value| {
+                let env = input.get("env");
+                kept.lock().unwrap().extend(["DB", "CARGO_MANIFEST_DIR"].map(|name| env.get(name).to_js_string()));
+                Box::pin(async { Ok(Value::Undefined) })
+            }))
+            .build()
+            .unwrap();
+        let expected = own.get("CARGO_MANIFEST_DIR").and_then(|v| v.as_str()).unwrap_or(&set).to_string();
+        let s = server(app, serde_json::json!({ "env": own }));
+        assert!(text(s.fetch(get("/page", &[]), None).await).await.contains("PAGE"));
+        assert_eq!(*seen.lock().unwrap(), ["one".to_string(), expected]);
+    }
+}
+
 #[tokio::test]
 async fn ready_waits_for_init_and_liveness_does_not() {
     let gate = Arc::new(tokio::sync::Notify::new());

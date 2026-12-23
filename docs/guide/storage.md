@@ -18,7 +18,7 @@ export async function GET(ctx: RequestContext) {
 }
 ```
 
-- `ctx.kv.get(key)`, `set(key, value, { ttl })` (seconds), `delete(key)`: JSON values.
+- `ctx.kv.get(key)`, `set(key, value, { ttl })` (seconds), `delete(key)`: JSON values. A missing key is `null`.
 - `ctx.db.query(sql, params)` returns rows as objects; `run(sql, params)` returns `{ changes, lastInsertRowid }`. Use `?` placeholders. For portable SQLite bindings use strings, numbers, booleans or null. Encode arrays and objects as JSON first. To return a binary value in portable JSON use SQL `hex(column)` because native byte buffers differ between drivers.
 - `ctx.db.batch(statements)` and `transaction(fn)` write atomically, and `ctx.db.dialect` names the SQL ([Transactions and batches](#transactions-and-batches)).
 - `ctx.kvs.<name>` and `ctx.dbs.<name>` are more stores, by name ([Named stores](#named-stores)), and any store can be a driver of your own ([Your own driver](#your-own-driver)).
@@ -270,10 +270,10 @@ On Workers, `ctx.platform.env` holds every binding of your `wrangler.jsonc`. Por
 
 | TS | Notes |
 | --- | --- |
-| `ctx.platform.env.NAME` for a var or secret | a string (an environment variable off Workers) |
-| `await env.KV.get(k)` / `get(k, 'json')` / `put(k, v, { expirationTtl })` / `delete(k)` | string values, like Workers KV (not `ctx.kv`'s JSON) |
-| `await env.DB.prepare(sql).bind(...).all()` / `.first()` / `.run()` | D1 |
-| `(await env.FILES.get(k))?.text()` / `.json()`, `put(k, string)`, `delete(k)`, `head(k)` | R2, text bodies |
+| `ctx.platform.env.NAME` for a var or secret | a string (an environment variable off Workers), or the data of a JSON var |
+| `await env.KV.get(k)` / `get(k, 'json')` / `put(k, v, { expirationTtl })` / `delete(k)` | string values, like Workers KV (not `ctx.kv`'s JSON); a missing key is `null` |
+| `await env.DB.prepare(sql).bind(...).all()` / `.first()` / `.run()` | D1: `all()` and `run()` give `results`, `success` and `meta`, `first()` a row or `null`. Bind strings, numbers, booleans or `null` |
+| `(await env.FILES.get(k))?.text()` / `.json()`, `put(k, string, { httpMetadata: { contentType } })`, `delete(k)`, `head(k)` | R2, text bodies. `head(k)` and `put()` give `key`, `version`, `size`, `etag`, `httpEtag`, `httpMetadata` and `customMetadata`; `head(k)` of a missing object is `null` |
 | `await env.JOBS.send(body)` / `sendBatch([{ body }])` | queues, JSON bodies |
 
 Anything else (Workers AI, Durable Object stubs, services, `KV.list()`, R2 streams…) is a build error that says so: call it from a `rust:` function with the typed `Bindings` ([Rust backend](/docs/rust-backend)), or keep that route on the TS runtime. On the Rust server, where there are no bindings, these calls fail with "binding KV: not available on this host", as `env.KV` would be undefined on the TS runtime.
