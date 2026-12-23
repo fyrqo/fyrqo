@@ -183,11 +183,21 @@ function threads(
   }
 }
 
+/**
+ * `response` as `Deno.serve` may have it. Over HTTP/2 it sends the body of an answer to `HEAD`, which ends the client's
+ * whole session. The app's answers have none, but the server's own do (a health check, a handler that threw).
+ */
+function forDeno(request: Request, response: Response): Response {
+  if (request.method !== 'HEAD' || !response.body) return response
+  void response.body.cancel().catch(() => {})
+  return new Response(null, response)
+}
+
 /** What `Deno.serve` calls: the server's `fetch`, with the connection's facts and Deno's WebSocket upgrade. */
 function denoHandler(server: ReturnType<typeof serverWith>, deno: DenoLike) {
   return (extra: Partial<Connection>) =>
-    (request: Request, info: { remoteAddr: { hostname?: string } }): Promise<Response> =>
-      server.fetch(request, {
+    async (request: Request, info: { remoteAddr: { hostname?: string } }): Promise<Response> => {
+      const response = await server.fetch(request, {
         remoteAddress: info.remoteAddr.hostname,
         ...extra,
         upgradeWebSocket: () => {
@@ -205,6 +215,8 @@ function denoHandler(server: ReturnType<typeof serverWith>, deno: DenoLike) {
           return { socket: shim, response }
         },
       })
+      return forDeno(request, response)
+    }
 }
 
 /** The URL of the first TCP address (`localhost` for one on every interface). */

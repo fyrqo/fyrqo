@@ -1,8 +1,12 @@
-/** The Deno start command of the guide, run as it is written there, on one core and on all of them. */
+/**
+ * The Deno start command of the guide, run as it is written there, on one core and on all of them, and what Deno's own
+ * server does with an answer.
+ */
 import { afterAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
+import { HEALTH_PATH } from '#config/defaults'
 import { endProcesses, RUNTIMES, serveProcess } from './processes.ts'
 
 afterAll(endProcesses)
@@ -52,4 +56,40 @@ describe.if(process.platform === 'linux' && RUNTIMES.includes('deno'))('the star
     },
     30_000,
   )
+})
+
+/**
+ * Asks the port it is given three things on one HTTP/2 connection, and prints the answers. It is Node's client, which
+ * ends the whole connection when an answer to `HEAD` has a body; Bun's lets that pass.
+ */
+const NODE_CLIENT = `
+const session = require('node:http2').connect('http://127.0.0.1:' + process.argv[1])
+session.on('error', () => {})
+const ask = (method, path) => new Promise((resolve) => {
+  let answer = ''
+  const stream = session.request({ ':method': method, ':path': path })
+  stream.on('response', (headers) => { answer = headers[':status'] + ' ' }).on('data', (data) => { answer += data })
+  stream.on('error', () => {}).on('close', () => resolve(answer))
+})
+void (async () => {
+  const asked = [ask('GET', '/slow'), ask('HEAD', '${HEALTH_PATH}'), ask('HEAD', '/fails')]
+  process.stdout.write(JSON.stringify(await Promise.all(asked)))
+  process.exit()
+})()`
+
+describe.if(RUNTIMES.includes('deno') && RUNTIMES.includes('node'))('an answer to HEAD', () => {
+  // The server's own answers, which the app has no part in: the health check, and the 500 for an app that throws.
+  test('over HTTP/2 leaves the connection to its other requests', async () => {
+    const app = `async (request) => {
+      if (!request.url.endsWith('/slow')) throw new Error('this test wants an app that fails')
+      await sleep(500)
+      return new Response('slow')
+    }`
+    const server = await serveProcess('deno', app, { workers: 1, health: true })
+    expect((await server.pids(1)).size).toBe(1)
+    const client = Bun.spawn(['node', '-e', NODE_CLIENT, String(server.port)], { stdout: 'pipe' })
+    expect(await new Response(client.stdout).json()).toEqual(['200 slow', '200 ', '500 '])
+    server.signalAll('SIGTERM')
+    expect(await server.exited).toBe(0)
+  }, 30_000)
 })
