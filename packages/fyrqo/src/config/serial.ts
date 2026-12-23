@@ -14,6 +14,8 @@
  */
 import { isPlainObject } from './guards.ts'
 
+declare const __FYRQO_BROWSER__: true | undefined
+
 /**
  * The values written as a negative index: `-1 - i` is `SPECIAL[i]`. `-2` is an array's missing item (`[1, , 3]`),
  * which no value stands for.
@@ -58,9 +60,10 @@ const pathOf = (w: Where | null): string => (w ? pathOf(w.up) + w.part : '')
 
 /**
  * `value` as the serialized form: a JSON value (`JSON.stringify` it, or write it in a JSON document). `exact`: only
- * what is read back as it was, so no instance of a class, of which `toJSON` keeps a text or its fields.
+ * what is read back as it was, so no instance of a class, of which `toJSON` keeps a text or its fields; only servers
+ * ask for it, and no bundle for a browser has it.
  */
-export function serialize(value: unknown, exact = false): unknown[] | number {
+export function serialize(value: unknown, exact?: boolean): unknown[] | number {
   const alone = special(value)
   if (alone !== undefined) return alone
   const nodes: unknown[] = []
@@ -110,9 +113,11 @@ export function serialize(value: unknown, exact = false): unknown[] | number {
       for (const key of Object.keys(v)) out[key] = index(v[key], at(where, `.${key}`))
       return out
     }
+    if (typeof __FYRQO_BROWSER__ === 'undefined' && exact)
+      return fail(`a ${v.constructor?.name || 'object'} (a class)`)
     const toJSON: unknown = Reflect.get(v, 'toJSON')
-    if (!exact && typeof toJSON === 'function') return node(Reflect.apply(toJSON, v, []), where)
-    return fail(`a ${v.constructor?.name || 'object'} (${exact ? 'a class' : 'without toJSON'})`)
+    if (typeof toJSON === 'function') return node(Reflect.apply(toJSON, v, []), where)
+    return fail(`a ${v.constructor?.name || 'object'} (without toJSON)`)
   }
 
   index(value, null)

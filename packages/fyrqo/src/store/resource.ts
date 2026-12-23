@@ -404,11 +404,11 @@ function sourced<S, T>(
     const id = idOf(e.key)
     if (cache.get(id) !== e) return
     clearTimeout(e.gc)
-    // The longest wait a browser knows (24.8 days): `Infinity` would end at once.
-    const kept = Math.min(gcTime, 2 ** 31 - 1)
-    e.gc = setTimeout(() => {
-      if (!e.users && cache.get(id) === e) drop(id, e)
-    }, kept)
+    // A timer of more than 24.8 days would end at once, so past 23 (`Infinity` too) there is none.
+    if (gcTime < 2e9)
+      e.gc = setTimeout(() => {
+        if (!e.users && cache.get(id) === e) drop(id, e)
+      }, gcTime)
   }
 
   const attach = (value: S | null | false | undefined): void => {
