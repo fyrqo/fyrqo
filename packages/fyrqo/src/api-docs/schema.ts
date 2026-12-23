@@ -2,15 +2,17 @@
  * JSON Schemas on the page: a type label that links named schemas, a tree of properties with their rules, and an
  * example value (the schema's own examples first, else one made from its types).
  */
-import { record, records } from '#config/guards'
+import { isRecord, record, records } from '#config/guards'
 import { deref, pointerName } from '#openapi/types'
 import type { Json } from './model.ts'
 import { slug } from './model.ts'
 import { esc, prose } from './text.ts'
 
 const SCHEMAS = '#/components/schemas/'
-/** How deep a tree or an example goes: a schema that contains itself stops there. */
+/** How deep a tree goes: a schema that contains itself stops there. */
 const MAX_DEPTH = 8
+/** How many values an example has at most: models that name others twice, layer after layer, would fill the page. */
+const MAX_VALUES = 200
 
 /** The named schema a `$ref` points at (`#/components/schemas/User` → `User`). */
 export function refName(s: unknown): string | undefined {
@@ -168,19 +170,36 @@ const FORMATS: Record<string, string> = {
 }
 
 /** An example of a schema: its examples, default, const or first enum value, else one made from its type. */
-export function sample(doc: Json, schema: unknown, depth = 0): unknown {
-  if (depth > 1 && refName(schema)) return null
+export const sample = (doc: Json, schema: unknown): unknown =>
+  made(doc, schema, { left: MAX_VALUES }, []) ?? null
+
+/**
+ * `undefined` where an example stops: at a schema inside itself (`open`: those around this one), or once it is long
+ * enough. There a list stays empty and an optional field is left out, so that the example still fits its schema.
+ */
+function made(doc: Json, schema: unknown, room: { left: number }, open: readonly Json[]): unknown {
   const s = deref(doc, schema)
-  if (!s || depth > MAX_DEPTH) return null
+  if (!s) return null
+  if (open.includes(s) || room.left-- <= 0) return undefined
+  const inner = (part: unknown): unknown => made(doc, part, room, [...open, s])
   if (Array.isArray(s.examples) && s.examples.length > 0) return s.examples[0]
   if ('example' in s) return s.example
   if ('default' in s) return s.default
   if ('const' in s) return s.const
   if (Array.isArray(s.enum)) return s.enum[0] ?? null
-  const variant = records(s.oneOf ?? s.anyOf)[0]
-  if (variant) return sample(doc, variant, depth + 1)
-  const merged = Array.isArray(s.allOf) ? objectOf(doc, s, depth) : undefined
-  if (merged) return sample(doc, { ...merged, allOf: undefined, type: 'object' }, depth + 1)
+  const variants = records(s.oneOf ?? s.anyOf)
+  if (variants.length) {
+    for (const variant of variants) {
+      const value = inner(variant)
+      if (value !== undefined) return value
+    }
+    return undefined
+  }
+  if (Array.isArray(s.allOf)) {
+    const { allOf: _, ...own } = s
+    const parts = [...s.allOf, own].map(inner).filter((x) => x !== undefined && x !== null)
+    return parts.every(isRecord) ? Object.assign({}, ...parts) : parts[0]
+  }
   const t = types(s).find((x) => x !== 'null') ?? (s.properties ? 'object' : undefined)
   switch (t) {
     case 'string':
@@ -190,12 +209,18 @@ export function sample(doc: Json, schema: unknown, depth = 0): unknown {
       return typeof s.minimum === 'number' ? s.minimum : 0
     case 'boolean':
       return true
-    case 'array':
-      return [sample(doc, s.items, depth + 1)]
+    case 'array': {
+      const item = inner(s.items)
+      return item === undefined ? [] : [item]
+    }
     case 'object': {
       const out: Json = {}
-      for (const [k, v] of Object.entries(record(s.properties) ?? {}))
-        out[k] = sample(doc, v, depth + 1)
+      const required = Array.isArray(s.required) ? s.required : []
+      for (const [k, v] of Object.entries(record(s.properties) ?? {})) {
+        const value = inner(v)
+        if (value !== undefined) out[k] = value
+        else if (required.includes(k)) out[k] = null
+      }
       return out
     }
   }
