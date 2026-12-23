@@ -31,8 +31,9 @@ export function liveProps(...sources: (Source | (() => Source))[]): Props {
       const owner = getOwner()
       const bound = new Set<string>()
       effect(() => {
+        // An element takes a handler or a `ref` once, so one that has no value yet, `{ onClick: on && open }`, waits.
         for (const name of Object.keys(props))
-          if (!bound.has(name)) {
+          if (!bound.has(name) && (!/^(?:on[A-Z:]|ref$)/.test(name) || props[name])) {
             bound.add(name)
             runWithOwner(owner, () => untrack(() => bind(name)))
           }

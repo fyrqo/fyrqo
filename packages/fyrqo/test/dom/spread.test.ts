@@ -86,6 +86,25 @@ describe('a spread that reads a signal', () => {
     })
   }
 
+  test('takes a handler and a `ref` that have no value yet when they come', async () => {
+    const { B } = await load('export const B = (p) => <button {...p.look.value}>go</button>', 'dom')
+    const heard: string[] = []
+    const hear = (what: string) => () => heard.push(what)
+    const look = signal<Record<string, unknown>>({ onClick: undefined, onScroll: null, ref: false })
+    const root = document.createElement('main')
+    document.body.append(root)
+    render(() => B?.({ look }), root)
+    look.value = { onClick: hear('click'), onScroll: hear('scroll'), ref: hear('ref') }
+    const press = () => {
+      for (const type of ['click', 'scroll'])
+        root.querySelector('button')?.dispatchEvent(new Event(type, { bubbles: true }))
+      return heard.splice(0)
+    }
+    expect(press()).toEqual(['ref', 'click', 'scroll'])
+    look.value = { onClick: hear('other'), onScroll: undefined }
+    expect(press()).toEqual(['other'])
+  })
+
   test('reads a value only where it is used, and only what comes after it in the source', async () => {
     const mod = await load(
       `const read = []
