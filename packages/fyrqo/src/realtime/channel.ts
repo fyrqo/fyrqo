@@ -103,7 +103,11 @@ export type RpcCalls<T> =
 /** What goes along with an event or a call: data that may be `undefined` may be left out. */
 export type Sent<T> = undefined extends T ? [data?: T] : [data: T]
 
-type Reply<T> = T | HttpError
+/** Data that is sent. It becomes JSON, so its lists may be `readonly`. */
+export type Given<T> = T extends object ? { readonly [K in keyof T]: Given<T[K]> } : T
+
+/** What a call's function gives. Nothing at all reaches the client as `null`. */
+type Reply<T> = Given<T> | HttpError | (null extends T ? void : never)
 type Handlers<T> =
   T extends Contract<infer C, Events, infer R>
     ? { [K in keyof C]: (conn: Conn<T>, data: Infer<C[K]>) => unknown } & {

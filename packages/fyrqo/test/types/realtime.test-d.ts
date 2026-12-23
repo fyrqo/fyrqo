@@ -163,6 +163,26 @@ export type Input = Exports<ChannelFunctions<typeof input>, typeof input>
 const reply = { ...room, count: async () => 'three' }
 // @ts-expect-error `count` answers something else
 export type Reply = Exports<ChannelFunctions<typeof reply>, typeof reply>
+// What is sent becomes JSON: read-only data will do, and nothing at all is `null`.
+const board = channel({
+  server: { named: s.object({ names: s.array(s.string()) }) },
+  rpc: {
+    names: { input: s.null(), output: s.array(s.object({ tags: s.array(s.string()) })) },
+    touch: { input: s.null(), output: s.null() },
+  },
+})
+const state: readonly { readonly tags: readonly string[] }[] = [{ tags: ['a'] }]
+const given = {
+  contract: board,
+  join: (conn: Conn<typeof board>) => conn.emit('named', { names: state.flatMap((x) => x.tags) }),
+  leave: (conn: Conn<typeof board>) => conn.broadcast('named', { names: ['a'] as const }),
+  names: () => state,
+  touch: async () => {},
+}
+export type ReadOnly = Exports<ChannelFunctions<typeof given>, typeof given>
+const nothing = { ...given, names: () => {} }
+// @ts-expect-error `names` owes a list
+export type Nothing = Exports<ChannelFunctions<typeof nothing>, typeof nothing>
 const untyped = { join: (conn: Conn) => conn.join('room'), anything: () => 1 }
 export type Untyped = Exports<ChannelFunctions<typeof untyped>, typeof untyped>
 

@@ -19,7 +19,7 @@ import { resolveSchema } from '#openapi'
 import type { Before, Platform } from '#router'
 import { dataOf, unlessError } from '#router/answers'
 import type { RealtimeOptions } from '#spec'
-import { type Contract, isReserved, type Sent, type ServerEvents } from './channel.ts'
+import { type Contract, type Given, isReserved, type Sent, type ServerEvents } from './channel.ts'
 import { type Comparison, comparison } from './check.ts'
 import {
   CHANNEL_TOKEN_HEADER,
@@ -53,7 +53,10 @@ export interface Conn<T = Contract> {
   /** This connection's presence data (`set()` it; others see it in `presence()`). */
   readonly data: unknown
   /** Sends an event to this connection. */
-  emit<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<ServerEvents<T>[K]>): void
+  emit<K extends keyof ServerEvents<T> & string>(
+    event: K,
+    ...data: Sent<Given<ServerEvents<T>[K]>>
+  ): void
   join(room: string): void
   leave(room: string): void
   /** Sends to everyone in a room (this connection too, if it is in it). */
@@ -61,7 +64,7 @@ export interface Conn<T = Contract> {
   /** Sends to every connection of this channel. */
   broadcast<K extends keyof ServerEvents<T> & string>(
     event: K,
-    ...data: Sent<ServerEvents<T>[K]>
+    ...data: Sent<Given<ServerEvents<T>[K]>>
   ): void
   /** Presence data of a room's members, in join order. */
   presence(room: string): unknown[]
