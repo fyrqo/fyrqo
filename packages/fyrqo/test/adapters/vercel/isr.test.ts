@@ -106,3 +106,20 @@ test('Vercel ISR validates paths, times and origin before packaging', async () =
     vercelAdapter({ isr: { origin: 'http://example.com', pages: { '/': 1 } } }).build(ctx),
   ).rejects.toThrow('origin')
 })
+
+test('Vercel ISR refuses pages whose language is that of their domain', async () => {
+  const build = (routing: string) => {
+    const translated = join(root, `${routing}.js`)
+    writeFileSync(
+      translated,
+      `export const handler = () => new Response('')
+export const options = { i18n: { source: 'en', routing: ${JSON.stringify(routing)} } }`,
+    )
+    return vercelAdapter({ isr: { origin, pages: { '/': 60 } } }).build({
+      ...ctx,
+      serverEntry: translated,
+    })
+  }
+  await expect(build('domain')).rejects.toThrow('one copy of a page for all domains')
+  await build('prefix-except-source')
+})

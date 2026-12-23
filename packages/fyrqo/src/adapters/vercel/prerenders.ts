@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { type AdapterContext, bundle } from '#adapters/utils'
 import { VERCEL_ISR_RUNTIME } from '#config/defaults-hosts'
+import type { I18nOptions } from '#spec'
 import type { VercelAdapterOptions } from './index.ts'
 
 interface Prerender {
@@ -11,11 +12,16 @@ interface Prerender {
 }
 
 /** Reject mistakes before removing the last good build or creating function paths. */
-export function checkPrerenders(
+export async function checkPrerenders(
   ctx: AdapterContext,
   isr: VercelAdapterOptions['isr'],
-): Prerender[] {
+): Promise<Prerender[]> {
   if (!isr) return []
+  const { options }: { options?: { i18n?: I18nOptions } } = await import(ctx.serverEntry)
+  if (options?.i18n?.routing === 'domain' && Object.keys(isr.pages).length > 0)
+    throw new Error(
+      "[fyrqo] vercel.isr keeps one copy of a page for all domains, so with `i18n.routing: 'domain'` each of them would show the language of isr.origin. Leave these pages out of isr.pages: with `revalidate`, the regular function keeps a copy for each language.",
+    )
   if (isr.runtime !== undefined && !/^nodejs\d+\.x$/.test(isr.runtime))
     throw new Error('[fyrqo] vercel.isr.runtime must be a Vercel Node version.')
   const origin = new URL(isr.origin)

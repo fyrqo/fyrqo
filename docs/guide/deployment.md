@@ -159,6 +159,10 @@ of cookies and query strings. The first request fills the cache. Other routes ke
 Use simple segment names containing letters, digits, hyphens or underscores. The build rejects
 dynamic routes, actions, endpoints, prerendered files and the reserved paths `/index` and `/render`.
 
+There is one copy of each page, in the language its address names. So `/` and the pages of an app with
+[`routing: 'query'` or `'none'`](/docs/i18n#routing) are in the source language for everybody. With `routing: 'domain'`
+the address alone names none: the build refuses `isr.pages`.
+
 A normal page needs nothing for this: Vercel stores it for its interval, and browsers ask again each time. A page that is not
 for everybody is refused: one with `Cache-Control: private` or `no-store`, one that sets a cookie, one that is not HTML or
 does not answer 200. The function then answers 503 and logs the path with the reason, and Vercel keeps the last good copy

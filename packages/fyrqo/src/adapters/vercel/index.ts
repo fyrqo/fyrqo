@@ -80,7 +80,7 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
       // Before anything is written: a configuration the CDN's rules cannot express is an error, not a difference
       // between a static file and the function found after the deploy.
       checkRemovals(ctx)
-      const pages = checkPrerenders(ctx, options.isr)
+      const pages = await checkPrerenders(ctx, options.isr)
       const base = hostRoot(ctx, 'VERCEL', '.vercel/output')
       const output = join(base, '.vercel', 'output')
       // Also the root's for a service: `vercel deploy --prebuilt` would send what an earlier build left there.
