@@ -1074,14 +1074,18 @@ function setupPersistence(
     timer = setTimeout(due, opts.debounce ?? STORE_DEBOUNCE)
   }
   if (typeof document !== 'undefined' && typeof addEventListener === 'function') {
-    listen(document, 'visibilitychange', () => {
-      if (document.hidden) due()
-    })
-    listen(globalThis, 'pagehide', () => {
+    // The page may end here, on a phone also one that is only hidden: there is no later for what waits. Of two writes
+    // on their way either can arrive last, so if the page lives on, it writes again after them.
+    const leave = (): void => {
       due()
-      // The page may end here: there is no later for what waits.
-      if (waits) save(true)
-    })
+      if (waits) {
+        save(true)
+        waits = true
+      }
+    }
+    // Also as it is shown again, when nothing is left to write.
+    listen(document, 'visibilitychange', leave)
+    listen(globalThis, 'pagehide', leave)
     // Pages after this one may have changed the copy, and told it nothing while it was kept.
     listen(globalThis, 'pageshow', (e) => {
       if (!Reflect.get(e, 'persisted') || !on()) return

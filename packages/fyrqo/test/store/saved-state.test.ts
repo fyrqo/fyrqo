@@ -447,21 +447,41 @@ describe('writing to a slow storage', () => {
     expect(writes.map((w) => w.body)).toEqual(['P', text])
   })
 
-  test('leaving the page starts what waits at once', async () => {
-    const { driver, writes } = recorded(60)
-    const store = doc({ persist: { storage: driver, sync: false } })
-    await store.$ready
-    store.body.value = 'a'
-    await tick()
-    store.body.value = 'ab'
-    await tick()
-    store.body.value = 'abc'
-    expect(writes.map((w) => w.body)).toEqual(['a'])
-    window.dispatchEvent(new Event('pagehide'))
-    expect(writes.map((w) => w.body)).toEqual(['a', 'abc'])
-    await tick(150)
-    expect(writes.length).toBe(2)
-    store.$dispose()
+  test('leaving or hiding the page starts what waits at once', async () => {
+    const leave = [
+      () => window.dispatchEvent(new Event('pagehide')),
+      () => document.dispatchEvent(new Event('visibilitychange')),
+    ]
+    for (const go of leave) {
+      // The first write takes longer than the second: it arrives last, with the older state.
+      const times = [60, 10, 10]
+      const started: unknown[] = []
+      let copy: unknown
+      const storage: StorageDriver = {
+        get: () => undefined,
+        set: async (_key, value) => {
+          started.push(fieldsOf(value).body)
+          await Bun.sleep(times[started.length - 1] ?? 0)
+          copy = value
+        },
+        remove: () => {},
+      }
+      const store = doc({ persist: { storage, sync: false } })
+      await store.$ready
+      store.body.value = 'a'
+      await tick()
+      store.body.value = 'ab'
+      await tick()
+      store.body.value = 'abc'
+      expect(started).toEqual(['a'])
+      go()
+      expect(started).toEqual(['a', 'abc'])
+      // A page that lives on writes once more after both.
+      await tick(150)
+      expect(started).toEqual(['a', 'abc', 'abc'])
+      expect(fieldsOf(copy).body).toBe('abc')
+      store.$dispose()
+    }
   })
 
   test("a slow write that ends after another tab's holds that tab's change too", async () => {

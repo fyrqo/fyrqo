@@ -160,7 +160,7 @@ export const settingsStore = defineStore('settings', () => ({ email: signal('') 
 })
 ```
 
-**A slow driver** gets one write at a time. What changes meanwhile waits, and the next write holds the store as it is then: twenty changes during a write are one more write, with the last state. When the visitor leaves the page, that write starts at once. A write that never ends holds up the next ones until then, so give a driver that uses the network a time limit: `fetch(url, { signal: AbortSignal.timeout(10_000) })`.
+**A slow driver** gets one write at a time. What changes meanwhile waits, and the next write holds the store as it is then: twenty changes during a write are one more write, with the last state. When the visitor leaves or hides the page, that write starts at once; if the page lives on, its state is written once more after the others, since any of them can arrive last. A write that never ends holds up the next ones until then, so give a driver that uses the network a time limit: `fetch(url, { signal: AbortSignal.timeout(10_000) })`.
 
 When a driver fails, by throwing or with a promise that rejects, the store keeps working in memory and reports the error to the page's `error` event (`reportError`, where an error tracker sees it), never as an unhandled rejection:
 
