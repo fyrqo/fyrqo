@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import {
   copyFileSync,
   existsSync,
@@ -7,12 +7,15 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveImages } from '../../src/cli/config.ts'
 import { jsquash } from '../../src/cli/images/codecs.ts'
-import { ImagePipeline } from '../../src/cli/images/index.ts'
+import { ImagePipeline, type ResolvedImages } from '../../src/cli/images/index.ts'
+import { atOnce } from '../../src/cli/images/memory.ts'
+import { EncoderPool } from '../../src/cli/images/pool.ts'
 import { probe } from '../../src/cli/images/probe.ts'
 
 const fixtures = join(import.meta.dir, 'fixtures', 'images')
@@ -111,6 +114,64 @@ describe('image pipeline', () => {
       expect(await pipeline.serve('/other')).toBeNull()
     } finally {
       pipeline.close()
+    }
+  })
+
+  test('encodes no more pictures at once than the free memory holds, unless the app chose a number', async () => {
+    const photo = 6000 * 4000
+    expect(atOnce([photo, 100], 8, 16e9)).toEqual({ jobs: 8, note: '' })
+    expect(atOnce([100, photo, photo], 8, 3e9)).toEqual({
+      jobs: 2,
+      note: ', 2 pictures at a time: one of 24.0 megapixels takes 1.4 GB, and 3.0 GB is free (images.jobs)',
+    })
+    // One picture needs one worker, however much more there is room for.
+    expect(atOnce([photo], 8, 2e9)).toEqual({ jobs: 1, note: '' })
+    expect(atOnce([photo], 8, 1e9)).toEqual({
+      jobs: 1,
+      note: ', one at a time. This can end for lack of memory: one of 24.0 megapixels takes 1.4 GB, and 1.0 GB is free',
+    })
+    const said = async (more: Partial<ResolvedImages>): Promise<string> => {
+      const work = mkdtempSync(join(root, 'memory-'))
+      const images = { ...settings(), ...more, cacheDir: join(work, 'cache') }
+      const pipeline = new ImagePipeline(images, work, () => 120e6)
+      for (const name of ['a.jpg', 'b.jpg']) {
+        copyFileSync(join(fixtures, 'rotated.jpg'), join(work, name))
+        writeFileSync(join(work, name), name, { flag: 'a' })
+        pipeline.source(join(work, name))
+      }
+      const lines: string[] = []
+      await pipeline.write(join(work, 'client'), (line) => lines.push(line))
+      pipeline.close()
+      return lines.join('\n')
+    }
+    expect(await said({ jobs: 2, jobsFit: true })).toMatch(
+      /^images: encoding \d+ files, 1 picture at a time: one of 0\.0 megapixels takes 0\.1 GB, and 0\.1 GB is free \(images\.jobs\)$/,
+    )
+    expect(await said({ jobs: 2, jobsFit: false })).toMatch(/^images: encoding \d+ files$/)
+    expect(resolveImages(root, { jobs: 3 })).toMatchObject({ jobs: 3, jobsFit: false })
+  })
+
+  test('a pool that gets smaller ends the workers that are too many', async () => {
+    const pool = new EncoderPool(3)
+    const task = (name: string) => ({
+      root: import.meta.dir,
+      file: join(fixtures, 'rotated.jpg'),
+      decode: 'jpeg' as const,
+      orientation: 1,
+      settings: settings(),
+      outputs: [{ format: 'webp' as const, width: 8, height: 8, file: join(root, name) }],
+    })
+    const ended = spyOn(Worker.prototype, 'terminate')
+    try {
+      await Promise.all(['a', 'b', 'c'].map((name) => pool.run(task(name))))
+      expect(ended).toHaveBeenCalledTimes(0)
+      pool.limit(1)
+      expect(ended).toHaveBeenCalledTimes(2)
+      await Promise.all(['d', 'e'].map((name) => pool.run(task(name))))
+      expect(ended).toHaveBeenCalledTimes(2)
+    } finally {
+      ended.mockRestore()
+      pool.close()
     }
   })
 

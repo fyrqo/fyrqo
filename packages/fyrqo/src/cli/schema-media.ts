@@ -234,7 +234,9 @@ export const mediaOptions: Record<string, Spec> = {
         of: { type: 'string' },
         doc: 'Globs under `public/` encoded at build, for `<Image src="/photos/a.jpg">`.',
       },
-      jobs: num('Encoder workers (each holds its codecs in memory). Default: half the CPU cores.'),
+      jobs: num(
+        'Encoder workers, each with one picture at a time. Default: half the CPU cores, and no more than the free memory holds.',
+      ),
       maxPixels: num(
         'Largest source image accepted, in pixels (width × height). A larger one fails the build: it guards against decompression bombs and running out of memory.',
         d.IMAGE_MAX_PIXELS,

@@ -1357,6 +1357,7 @@ export function resolveImages(
     remote: i.remote ?? [],
     public: i.public ?? [],
     jobs: i.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
+    jobsFit: i.jobs === undefined,
     maxPixels: i.maxPixels ?? d.IMAGE_MAX_PIXELS,
     maxAgeDays: i.cache?.maxAgeDays ?? d.IMAGE_CACHE_MAX_AGE_DAYS,
     cacheDir: join(workDir, 'cache', 'images'),

@@ -19,7 +19,16 @@ export class EncoderPool {
   private started = 0
   private waiting: (() => void)[] = []
 
-  constructor(private readonly size: number) {}
+  constructor(private size: number) {}
+
+  /** Changes how many workers run at most. Of those that are too many, idle ones end now and busy ones after their task. */
+  limit(size: number): void {
+    this.size = size
+    while (this.started > size && this.idle.length > 0) {
+      this.idle.pop()?.terminate()
+      this.started--
+    }
+  }
 
   private async worker(): Promise<Worker> {
     for (;;) {
@@ -51,8 +60,8 @@ export class EncoderPool {
       })
       if (!reply.ok) throw new Error(`[fyrqo] encoding ${task.file} failed: ${reply.error}`)
     } finally {
-      // A worker that crashed (out of memory, a codec abort) is replaced, not reused.
-      if (crashed) {
+      // A worker that crashed (out of memory, a codec abort) is replaced, not reused. One too many ends.
+      if (crashed || this.started > this.size) {
         worker.terminate()
         this.started--
       } else this.idle.push(worker)

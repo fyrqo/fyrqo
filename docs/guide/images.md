@@ -150,9 +150,14 @@ asks for it. Encoded files are cached in `.fyrqo/cache/images` by content (sourc
 width, quality, codec version), so rebuilds only encode what changed, and files no build has used
 for `images.cache.maxAgeDays` (30) are deleted. In CI, keep `.fyrqo/cache/images` between runs.
 
-`images.jobs` encoder workers run in parallel (default: half the CPU cores). Each holds its codecs
-in memory, so lower it on small machines. A source over `images.maxPixels` (40 000 000: width × height) fails the
-build, which guards against decompression bombs and running out of memory. Raise it for larger originals.
+`images.jobs` encoder workers run in parallel, each with one picture. The default is half the CPU cores, and no more
+than the free memory holds: a worker takes about 55 bytes for each pixel of the original. That is 1.4 GB for a photo of
+24 megapixels (6000 × 4000) and 0.2 GB for one of 2 megapixels. The build says so when it starts fewer workers for that
+reason. A number of your own is used as it is. An original twice as wide as your largest `images.widths` is enough: a
+larger one only takes more time and memory.
+
+A source over `images.maxPixels` (40 000 000: width × height) fails the build, which guards against decompression
+bombs and running out of memory. Raise it for larger originals.
 
 ## Config
 

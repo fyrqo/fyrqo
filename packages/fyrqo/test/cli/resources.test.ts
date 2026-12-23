@@ -107,7 +107,8 @@ test.skipIf(process.platform !== 'linux')(
       ['/sys/fs/cgroup/team/cpu.max', '25000 100000'],
       ['/sys/fs/cgroup/team/child/cpu.max', 'max 100000'],
       ['/sys/fs/cgroup/team/memory.max', '1000000'],
-      ['/sys/fs/cgroup/team/memory.current', '250000'],
+      ['/sys/fs/cgroup/team/memory.current', '650000'],
+      ['/sys/fs/cgroup/team/memory.stat', 'anon 250000\ninactive_file 400000\nactive_file 0'],
       ['/sys/fs/cgroup/team/pids.max', '64'],
       ['/sys/fs/cgroup/team/child/pids.max', '32'],
     ])
