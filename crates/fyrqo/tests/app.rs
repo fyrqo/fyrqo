@@ -705,6 +705,10 @@ fn isr_a_render_that_began_before_revalidate_path_is_not_cached_after_it() {
         ("/catalog", translated_options()),
         ("/es/catalog", translated_options()),
         ("/es/catalog?page=2", translated_options()),
+        // Where its address is translated too: that one, and the folders' own spelling.
+        ("/es/catalogo?page=2", translated_paths("prefix-except-source")),
+        ("/es/catalog", translated_paths("prefix-except-source")),
+        ("/catalogo", translated_paths("domain")),
     ] {
         let c = catalog(options);
         block_on(async {
@@ -843,6 +847,15 @@ fn translated_options() -> AppOptions {
         }
     }))
     .unwrap()
+}
+
+/// The same with `/catalog` at `/catalogo` in Spanish, the language of `site.test` with `domain` routing.
+fn translated_paths(routing: &str) -> AppOptions {
+    let mut options = serde_json::to_value(translated_options()).unwrap();
+    options["i18n"]["routing"] = routing.into();
+    options["i18n"]["domains"] = serde_json::json!({ "site.test": "es" });
+    options["i18n"]["pathTranslations"] = serde_json::json!({ "es": { "/catalog": "/catalogo" } });
+    serde_json::from_value(options).unwrap()
 }
 
 fn translated_with(options: AppOptions) -> App {

@@ -123,7 +123,7 @@ import { json, type RequestContext, revalidatePath, revalidateTag } from 'fyrqo/
 // The guard in src/routes/admin/+layout.tsx decides who may call it.
 export async function POST(ctx: RequestContext<'/admin/publish'>) {
   await ctx.db.run('UPDATE stories SET public = 1')
-  await revalidatePath('/news') // also drops /news?page=2, other query strings and /es/news
+  await revalidatePath('/news') // also drops /news?page=2, other query strings, /es/news and /es/noticias
   await revalidateTag('news')   // every route with `tags: ['news']`
   return json({ ok: true })
 }

@@ -999,6 +999,7 @@ impl AppBuilder {
             .security_report
             .clone()
             .map(|o| Arc::new(crate::inventory::Monitor::new(o, self.security_report.clone())));
+        let i18n = self.options.i18n.clone().map(|o| Arc::new(crate::i18n::I18n::new(o)));
         Ok(App {
             inner: Arc::new(Inner {
                 pages_ahead: self.options.pages_ahead() && self.routes.iter().any(|r| r.page.is_some()),
@@ -1026,7 +1027,7 @@ impl AppBuilder {
                 image_options: Arc::new(
                     self.options.images.as_ref().map(Value::from_serde).unwrap_or_else(crate::image::default_options),
                 ),
-                i18n: self.options.i18n.clone().map(|o| Arc::new(crate::i18n::I18n::new(o))),
+                i18n: i18n.clone(),
                 // `app.cdn`, off in dev: nothing there is on the CDN.
                 cdn: self.options.cdn.clone().filter(|_| !self.options.dev && cfg!(feature = "cache")).map(Arc::new),
                 options: self.options,
@@ -1047,7 +1048,7 @@ impl AppBuilder {
                 renders: std::sync::atomic::AtomicU64::new(0),
                 writing: Default::default(),
                 failing: Default::default(),
-                index: Arc::new(Mutex::new(crate::cache::Indexes { seed: self.seed, ..Default::default() })),
+                index: Arc::new(Mutex::new(crate::cache::Indexes { seed: self.seed, i18n, ..Default::default() })),
                 timers: Mutex::new(IndexMap::new()),
                 max_entries: max,
                 life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),

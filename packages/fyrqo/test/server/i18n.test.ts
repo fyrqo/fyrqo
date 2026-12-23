@@ -6,7 +6,13 @@ import * as resolve from '#i18n/resolve'
 import type { LayoutModule, PageModule, RouteDef } from '#router'
 import type { I18nLocale, I18nOptions, I18nRouting, PreferencesOptions } from '#spec'
 import type { App, AppOptions } from '../../src/server/index.ts'
-import { createHandler, redirect, revalidatePath } from '../../src/server/index.ts'
+import {
+  type CacheEntry,
+  type CacheStore,
+  createHandler,
+  redirect,
+  revalidatePath,
+} from '../../src/server/index.ts'
 import { SSRNode } from '../../src/server/runtime.ts'
 
 let seq = 0
@@ -442,6 +448,59 @@ test('revalidatePath drops the cached copy of a translated page in every locale'
     expect(fresh[0]).not.toBe(first[0])
     expect(fresh[1]).not.toBe(first[1])
   }
+})
+
+test('revalidatePath drops a page at the addresses its languages give it', async () => {
+  const pathTranslations = { es: { '/news/[id]': '/noticias/[id]', '/news': '/noticias' } }
+  const domains = { 'a.dev': 'en', 'a.es': 'es' }
+  const cases: [I18nRouting, string[]][] = [
+    ['prefix-except-source', ['/news', '/es/noticias', '/es/news', '/es/noticias?page=2']],
+    ['domain', ['http://a.dev/news', 'http://a.es/noticias', 'http://a.es/noticias?page=2']],
+  ]
+  // The built-in store, which lists its keys, and one of an app's own that does not.
+  for (const keys of [true, false])
+    for (const [routing, addresses] of cases) {
+      let renders = 0
+      const counted: PageModule = {
+        revalidate: 3600,
+        loader: () => ++renders,
+        default: (p) => new SSRNode(`<p>render ${p.data as number}</p>`) as never,
+      }
+      const kept = new Map<string, CacheEntry>()
+      const store: CacheStore = {
+        get: (key) => kept.get(key),
+        set: (key, entry) => void kept.set(key, entry),
+        delete: (key) => void kept.delete(key),
+      }
+      const h = createHandler({
+        routes: [
+          { id: '/news', pattern: '/news', layouts: [], page: counted },
+          { id: '/news/[id]', pattern: '/news/[id]', layouts: [], page: counted },
+        ],
+        manifest,
+        options: {
+          i18n: options(routing, { pathTranslations, domains }),
+          ...(keys ? {} : { cache: { store } }),
+        },
+        i18n: resolve,
+      })
+      const state = async (path: string) => {
+        const res = await h(get(path))
+        await res.text()
+        return res.headers.get('x-fyrqo-cache')
+      }
+      const story = routing === 'domain' ? 'http://a.es/noticias/41' : '/es/noticias/41'
+      const all = [...addresses, story]
+      for (const path of all) await state(path)
+      for (const path of all) expect([path, await state(path)]).toEqual([path, 'HIT'])
+      await revalidatePath('/news')
+      // A store that does not list its keys keeps the copies with a query until they are stale.
+      for (const path of addresses.filter((a) => keys || !a.includes('?')))
+        expect([keys, path, await state(path)]).toEqual([keys, path, 'MISS'])
+      expect(await state(story)).toBe('HIT')
+      await revalidatePath('/news/41')
+      expect(await state(story)).toBe('MISS')
+    }
 })
 
 test('a translated page rendered before revalidatePath is not cached after it, in any locale', async () => {

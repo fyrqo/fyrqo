@@ -108,7 +108,12 @@ export interface AppCache {
   seed: Map<string, CacheEntry>
   /** `app.cdn`: drops the CDN's copies of these tags too (never throws: a failure is logged). */
   purge?: ((tags: readonly string[]) => Promise<void>) | undefined
+  /** With `i18n.translatePaths`: a page's address as `locale` spells it, or back. */
+  spell?: Spell | undefined
 }
+
+/** `/news` → `/noticias` in `es`; with `back`, `/noticias` → `/news`. */
+export type Spell = (path: string, locale: string, back?: boolean) => string
 
 /** Every app's cache, so `revalidatePath` and `revalidateTag` reach them all. */
 const apps = new Set<AppCache>()
@@ -168,12 +173,14 @@ export async function revalidatePath(path: string): Promise<void> {
   // First, before anything is awaited: a render that began before this call read the page as it was. Taken out
   // here, it no longer stores its result, and a request from now on starts a render of its own.
   for (const app of apps) {
-    for (const key of [...app.renders.keys()]) if (cachedPath(key, path)) app.renders.delete(key)
-    for (const [key, copy] of app.writes) if (cachedPath(key, path)) copy.entry = undefined
+    const holds = (key: string) => cachedPath(key, path, app.spell)
+    for (const key of [...app.renders.keys()]) if (holds(key)) app.renders.delete(key)
+    for (const [key, copy] of app.writes) if (holds(key)) copy.entry = undefined
     app.seed.clear()
   }
   for (const app of apps) {
-    const { store, prefix } = app
+    const { store, prefix, spell } = app
+    const holds = (key: string) => cachedPath(key, path, spell)
     // An endpoint's copies in each type besides JSON too (`codecs`).
     const ends = ['', ...[...variants].map((t) => ` ${t}`)]
     for (const host of hosts)
@@ -181,14 +188,16 @@ export async function revalidatePath(path: string): Promise<void> {
         for (const end of at ? ends : ['']) {
           await store.delete(prefix + at + host + path + end)
           for (const locale of locales) {
-            await store.delete(`${prefix}${at}${host}${path}#${locale}${end}`)
-            await store.delete(`${prefix}${at}${host}${localized(path, locale)}#${locale}${end}`)
+            const local = spell ? spelled(path, locale, spell) : path
+            for (const own of new Set([path, local]))
+              for (const address of [own, localized(own, locale)])
+                await store.delete(`${prefix}${at}${host}${address}#${locale}${end}`)
           }
         }
-    for (const key of app.uncacheable.keys()) if (cachedPath(key, path)) app.uncacheable.delete(key)
-    for (const key of [...app.tagged.keys()]) if (cachedPath(key, path)) app.tagged.delete(key)
+    for (const key of app.uncacheable.keys()) if (holds(key)) app.uncacheable.delete(key)
+    for (const key of [...app.tagged.keys()]) if (holds(key)) app.tagged.delete(key)
     if (!store.keys) continue
-    for (const key of [...(await store.keys())]) if (cachedPath(key, path)) await store.delete(key)
+    for (const key of [...(await store.keys())]) if (holds(key)) await store.delete(key)
   }
 }
 
@@ -220,18 +229,32 @@ export async function revalidateTag(tag: string): Promise<void> {
 const localized = (path: string, locale: string): string =>
   path === '/' ? `/${locale}` : `/${locale}${path}`
 
+/** `url` without its locale's prefix: `/es/blog?page=2` → `/blog?page=2`, `/es` → `/`. */
+function unprefixed(url: string, locale: string): string {
+  const rest = url.startsWith(`/${locale}`) ? url.slice(locale.length + 1) : url
+  if (rest.startsWith('/')) return rest
+  return rest === '' || rest.startsWith('?') ? `/${rest}` : url
+}
+
+/** The path before a query string in another spelling. */
+const spelled = (url: string, locale: string, spell: Spell, back?: boolean): string =>
+  url.replace(/^[^?]*/, (path) => spell(path, locale, back))
+
 /**
  * Whether a cache key (its build, then `host + path + query`, then `#<locale>` for a translated page, then ` <type>`
  * for an endpoint's copy in a codec's type) holds `path` or one of its query-string variants, in any locale:
- * `/es/blog#es` holds `/blog`.
+ * `/es/blog#es` holds `/blog`, and `/es/noticias#es` holds `/news` where `spell` says so.
  */
-export function cachedPath(key: string, path: string): boolean {
+export function cachedPath(key: string, path: string, spell?: Spell): boolean {
   const at = key.indexOf('/')
   // A URL's path and query never hold `#` or a space: what follows `#` is the locale, and a space the type.
   const [own = ''] = (at === -1 ? key : key.slice(at)).split(' ')
   const [url = '', locale] = own.split('#')
-  const holds = (p: string) => url === p || url.startsWith(`${p}?`)
-  return holds(path) || (locale !== undefined && holds(localized(path, locale)))
+  const holds = (own: string) => own === path || own.startsWith(`${path}?`)
+  if (locale === undefined) return holds(url)
+  return [url, unprefixed(url, locale)].some(
+    (own) => holds(own) || (spell !== undefined && holds(spelled(own, locale, spell, true))),
+  )
 }
 
 /** Runs `task` after the response, keeping serverless platforms alive until it's done. */

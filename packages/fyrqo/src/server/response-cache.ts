@@ -11,6 +11,7 @@ import {
   cacheKey,
   notShared,
   registerCache,
+  type Spell,
   variantKey,
   waitUntil,
 } from './cache.ts'
@@ -30,6 +31,8 @@ export interface ResponseCacheOptions {
   maxHosts: number | undefined
   /** A translated app keys each copy by its locale too. */
   translated: boolean
+  /** How its languages spell a page's address (`i18n.translatePaths`). */
+  spell?: Spell | undefined
   /** Copies the build rendered, by path (`prerender` with `revalidate`). */
   seed: Record<string, CacheEntry> | undefined
   /** Reports what failed behind an answer: a background render, the store. */
@@ -153,6 +156,7 @@ export function responseCache(o: ResponseCacheOptions): {
     uncacheable,
     seed,
     purge: o.purge,
+    spell: o.spell,
   }
   registerCache(cache)
   /** The `every` timers, by cache key. */
