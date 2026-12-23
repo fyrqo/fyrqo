@@ -710,17 +710,12 @@ export function serveDev(
           })
         },
         websocket: {
+          // Those of the app's channels, all of them. They let a page's live updates be.
+          ...bunWebSocket,
           open(ws) {
-            if (ws.data?.reload !== undefined) {
-              ws.subscribe(ws.data.reload)
-              if (ws.data.error) ws.send(JSON.stringify({ type: 'error', message: ws.data.error }))
-            } else if (ws.data) bunWebSocket.open(ws)
-          },
-          message(ws, message) {
-            if (ws.data?.reload === undefined && ws.data) bunWebSocket.message(ws, message)
-          },
-          close(ws) {
-            if (ws.data?.reload === undefined && ws.data) bunWebSocket.close(ws)
+            if (ws.data?.reload === undefined) return bunWebSocket.open(ws)
+            ws.subscribe(ws.data.reload)
+            if (ws.data.error) ws.send(JSON.stringify({ type: 'error', message: ws.data.error }))
           },
         },
       }),

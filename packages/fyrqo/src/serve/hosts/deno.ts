@@ -1,4 +1,5 @@
 import { SERVER_RESERVE } from '#config/defaults'
+import { DENO_DRAIN_INTERVAL } from '#config/defaults-hosts'
 import { hasMethods, isRecord } from '#config/guards'
 import { withDeployArgs } from '../args.ts'
 import type { CpuClock } from '../capacity.ts'
@@ -203,6 +204,8 @@ function denoHandler(server: ReturnType<typeof serverWith>, deno: DenoLike) {
         upgradeWebSocket: () => {
           const { socket, response } = deno.upgradeWebSocket(request)
           const shim = new SocketShim()
+          // Deno says how much waits, and has no event for what has gone.
+          shim.drained = (fn) => void setTimeout(fn, DENO_DRAIN_INTERVAL)
           socket.addEventListener('open', () =>
             shim.open(
               (t) => socket.send(t),

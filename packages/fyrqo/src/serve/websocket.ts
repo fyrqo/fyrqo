@@ -11,6 +11,8 @@ import { endSocket } from './end-socket.ts'
 
 export interface ServerSocket {
   readonly bufferedAmount?: number
+  /** Calls `fn` once, when some of `bufferedAmount` has gone. */
+  drained?(fn: () => void): void
   send(text: string): void
   close(code?: number, reason?: string): void
   addEventListener(type: 'message', fn: (e: { data: unknown }) => void): void
@@ -37,8 +39,16 @@ export class SocketShim implements ServerSocket {
   private queue: string[] = []
   private queued = 0
   private pending?: () => number
+  private onDrain: (() => void) | undefined
   get bufferedAmount(): number {
     return this.queued + (this.pending?.() ?? 0)
+  }
+  drained(fn: () => void): void {
+    this.onDrain = fn
+  }
+  /** The host calls it whenever some of what waited has gone. */
+  drain(): void {
+    this.onDrain?.()
   }
   private listeners = {
     message: new Set<(e: { data: unknown }) => void>(),
@@ -216,7 +226,11 @@ class Outbox {
   private size = 0
   /** Writes that have not ended. */
   private writes = 0
-  constructor(private readonly socket: Socket) {}
+  /** `drained` hears of each write that has ended. */
+  constructor(
+    private readonly socket: Socket,
+    private readonly drained: () => void,
+  ) {}
   /** How many bytes wait, here and in the socket. */
   get length(): number {
     return this.size + this.socket.writableLength
@@ -236,7 +250,10 @@ class Outbox {
   }
   /** A write has ended. */
   readonly written = (): void => {
-    if (--this.writes > 0 || this.size === 0) return
+    if (--this.writes === 0 && this.size > 0) this.piece()
+    this.drained()
+  }
+  private piece(): void {
     let size = 0
     let count = 0
     for (const frame of this.frames) {
@@ -298,7 +315,7 @@ export function nodeWebSocket(
   let partsLen = 0
   let fragments = 0
   let ended = false
-  const outbox = new Outbox(socket)
+  const outbox = new Outbox(socket, () => shim.drain())
   /** Whether the client may still be sent something. */
   const open = (): boolean => !ended && socket.writable
   const pong = pongs(outbox, open)

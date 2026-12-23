@@ -145,6 +145,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   WEBSOCKET_IDLE_TIMEOUT: fixed(
     'How long a connection is kept whose client is out of reach. One that is there answers a ping, whatever the app does.',
   ),
+  DENO_DRAIN_INTERVAL: fixed(
+    'Deno says how much waits for a client, and has no event for what the client has taken. Nothing is asked while no message waits for that.',
+  ),
   REALTIME_MESSAGE_COST: fixed(
     'About what a waiting message costs in memory, however short it is.',
   ),

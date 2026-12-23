@@ -331,6 +331,19 @@ fn read(events: &mut fyrqo::Body) -> (Vec<Json>, bool) {
     }
 }
 
+/// An SSE client of the channel: its stream, the frames it got at first, and how it sends messages.
+fn listen<'a>(app: &'a App, host: &'a Arc<Host>) -> (Body, Vec<Json>, impl Fn(&str) -> u16 + 'a) {
+    let mut events = ask(app, host, request("GET", "notes", &[], "")).into_body();
+    let frames = read(&mut events).0;
+    let (id, token) = (frames[0]["id"].as_str().unwrap(), frames[0]["token"].as_str().unwrap().to_string());
+    let path = format!("notes?sid={id}");
+    let say = move |body: &str| {
+        let headers = [(fyrqo::defaults::CHANNEL_TOKEN_HEADER, &*token), ("origin", "https://site.test")];
+        ask(app, host, request("POST", &path, &headers, body)).status().as_u16()
+    };
+    (events, frames, say)
+}
+
 #[test]
 fn a_visitor_whose_websocket_never_opens_is_told_to_leave() {
     let (host, log) = (Arc::new(Host::default()), Log::default());
@@ -364,29 +377,79 @@ fn a_client_gets_one_frame_larger_than_what_may_wait_and_is_let_go_when_it_takes
         .handler("send", send)
         .handler("leave", slow(&host, &log, 0, "left"));
     let app = app(channel, json!({ "realtime": { "maxQueuedBytes": 1000, "heartbeat": 7000 } }));
-    let mut events = ask(&app, &host, request("GET", "notes", &[], "")).into_body();
-    let (frames, ended) = read(&mut events);
-    assert_eq!((frames.len(), ended), (2, false));
+    let (mut events, frames, say) = listen(&app, &host);
+    assert_eq!(frames.len(), 2);
     // The client watches the stream: `heartbeat` says how often it shows a sign.
     assert_eq!(frames[0]["heartbeat"], 7000);
     assert_eq!(frames[1]["d"], board);
 
-    let (id, token) = (frames[0]["id"].as_str().unwrap(), frames[0]["token"].as_str().unwrap());
-    let say = |body: &str| {
-        let headers = [(fyrqo::defaults::CHANNEL_TOKEN_HEADER, token), ("origin", "https://site.test")];
-        ask(&app, &host, request("POST", &format!("notes?sid={id}"), &headers, body)).status().as_u16()
-    };
     let one = r#"{"t":"emit","e":"send"}"#;
     // It reads, and gets each.
     assert_eq!(say(one), 204);
     assert_eq!((read(&mut events).0.len(), noted(&log).len()), (1, 0));
-    // It reads nothing: one waits for it, and the next is too much.
+    // It reads nothing: its own messages wait then, and those of others are too much.
     assert_eq!(say(&format!("{one}\n{one}\n{one}")), 204);
     host.pass(0);
-    assert_eq!(noted(&log), ["left"]);
+    assert_eq!(noted(&log).len(), 0);
+    let (_others, _, tell) = listen(&app, &host);
+    host.pass(0);
+    assert_eq!((noted(&log), say(one), tell(one)), (vec!["left".to_string()], 404, 204));
     let (frames, ended) = read(&mut events);
     assert_eq!((frames.len(), ended), (1, true));
-    assert_eq!(say(one), 404);
+}
+
+/// Large answers to many calls at once, over SSE and over a stream whose host says what it has sent.
+#[test]
+fn a_call_waits_while_its_client_has_too_much_to_take() {
+    let (host, log) = (Arc::new(Host::default()), Log::default());
+    let file = {
+        let log = log.clone();
+        handler_fn(move |_, _| {
+            note(&log, "file");
+            async { Ok(Value::str("x".repeat(2000))) }
+        })
+    };
+    let channel = Channel::new("notes").handler("file", file).handler("leave", slow(&host, &log, 0, "left"));
+    // Three answers are more than half of that.
+    let app = app(channel, json!({ "realtime": { "maxQueuedBytes": 10_000 } }));
+    let calls: Vec<_> = (0..40).map(|id| json!({ "t": "rpc", "id": id, "m": "file" }).to_string()).collect();
+    let ids = |frames: &[Json]| frames.iter().filter_map(|frame| frame["id"].as_u64()).collect::<Vec<_>>();
+    let all: Vec<_> = (0..40).collect();
+
+    let (mut events, _, say) = listen(&app, &host);
+    assert_eq!(say(&calls.join("\n")), 204);
+    host.pass(0);
+    let mut answered = Vec::new();
+    while answered.len() < calls.len() {
+        assert!((1..=3).contains(&noted(&log).len()));
+        let (frames, ended) = read(&mut events);
+        assert!(!ended && !frames.is_empty(), "after {} answers", answered.len());
+        answered.extend(ids(&frames));
+        host.pass(0);
+    }
+    assert_eq!(answered, all);
+    // Whoever left takes nothing, so the calls wait for nothing.
+    assert_eq!(say(&calls.join("\n")), 204);
+    host.pass(0);
+    assert_eq!(noted(&log).len(), 3);
+    drop(events);
+    host.pass(0);
+    assert_eq!((noted(&log).len(), say(&calls[0])), (37 + 1, 404));
+
+    let headers = [("upgrade", "websocket"), ("origin", "https://site.test")];
+    let mut answer = ask(&app, &host, request("GET", "notes", &headers, ""));
+    let ws = answer.extensions_mut().remove::<WsUpgrade>().unwrap().0;
+    let mut outgoing = ws.outgoing.lock().unwrap().take().unwrap();
+    calls.iter().for_each(|call| ws.session.accept(call, 1024));
+    let mut answered = Vec::new();
+    while let Some(Some(text)) = outgoing.next().now_or_never() {
+        assert!(noted(&log).len() <= 3);
+        ws.session.delivered(text.len());
+        host.pass(0);
+        answered.push(serde_json::from_str(&text).unwrap());
+    }
+    // The first is `hello`, whose id is a text.
+    assert_eq!((ids(&answered), ws.session.is_open()), (all, true));
 }
 
 #[test]
@@ -436,12 +499,7 @@ fn more_messages_than_may_wait_are_refused() {
     let (host, log) = (Arc::new(Host::default()), Log::default());
     let channel = Channel::new("notes").handler("save", slow(&host, &log, 50, "saved"));
     let app = app(channel, json!({ "realtime": { "maxQueuedBytes": 250 } }));
-    let mut events = ask(&app, &host, request("GET", "notes", &[], "")).into_body();
-    let hello = read(&mut events).0.remove(0);
-    let headers =
-        [(fyrqo::defaults::CHANNEL_TOKEN_HEADER, hello["token"].as_str().unwrap()), ("origin", "https://site.test")];
-    let path = format!("notes?sid={}", hello["id"].as_str().unwrap());
-    let say = |body: &str| ask(&app, &host, request("POST", &path, &headers, body)).status().as_u16();
+    let (_events, _, say) = listen(&app, &host);
     // The answer waits for no handler.
     assert_eq!([say(&emit("save", "one")), say(&emit("save", "two")), say(&emit("save", "three"))], [204; 3]);
     assert_eq!(say(&emit("save", "four")), 429);

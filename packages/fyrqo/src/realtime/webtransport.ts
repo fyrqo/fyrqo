@@ -83,6 +83,7 @@ function channelStream(
   const writer = stream.writable.getWriter()
   let closed = false
   let queued = 0
+  let drained: (() => void) | undefined
   let waiting: Uint8Array[] | undefined = session ? [] : undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
   /** The stream is over. */
@@ -119,6 +120,7 @@ function channelStream(
     void writer.write(bytes).then(
       () => {
         queued -= bytes.length - 4
+        drained?.()
         if (closed && deadline) wait()
       },
       () => {},
@@ -132,7 +134,8 @@ function channelStream(
     if (
       !body ||
       body.length > limits.maxMessageBytes ||
-      queued + body.length > limits.maxQueuedBytes
+      // A server limits what waits and not one frame, as on every transport.
+      (session ? queued : queued + body.length) > limits.maxQueuedBytes
     ) {
       close()
       return false
@@ -152,7 +155,14 @@ function channelStream(
   }
   if (session) {
     deadline = setTimeout(stop, REQUEST_TIMEOUT)
-    session.attach(send)
+    session.attach(send, {
+      get bufferedAmount() {
+        return queued
+      },
+      drained(fn) {
+        drained = fn
+      },
+    })
   } else void writer.write(new Uint8Array(4)).catch(() => {})
   // A stream that breaks fails its writes too.
   void writer.closed.catch(stop)

@@ -1,6 +1,6 @@
 /**
- * Defaults for the build of an app's crates, static hosting, Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003), AWS
- * Lambda, Vercel and Tauri.
+ * Defaults for the build of an app's crates, static hosting, Deno, Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003),
+ * AWS Lambda, Vercel and Tauri.
  * Imported directly (`#config/defaults-<area>`), not re-exported.
  */
 
@@ -9,6 +9,9 @@ export const ENV_RUST_FOUND = 'FYRQO_RUST_FOUND'
 
 /** Static adapter's publish folder under `outDir`, shared with local preview. */
 export const STATIC_DIR = 'static'
+
+/** How often (ms) a WebSocket on Deno is asked whether its client has taken something, while a message waits for that. */
+export const DENO_DRAIN_INTERVAL = 20
 
 // Cloudflare (fyrqo/adapters/cloudflare; RFC 0003)
 /** `workers` (Workers with static assets) or `pages`. */

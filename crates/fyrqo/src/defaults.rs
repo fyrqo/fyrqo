@@ -128,6 +128,7 @@ pub const CSS_TRANSPILE: bool = false;
 pub const CSS_WARN_CONFLICTS: bool = true;
 pub const DATA_FILES_DIR: &str = ".data/files";
 pub const DATA_FILES_TEMP_AGE: u64 = 3_600_000;
+pub const DENO_DRAIN_INTERVAL: u64 = 20;
 pub const DEPLOY_ISOLATION: &str = "standard";
 pub const DEPLOY_READINESS: u64 = 30_000;
 pub const DEPLOY_RETAIN: u64 = 3;
