@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import vectors from '../../spec/fixtures/i18n.json'
-import { evalPlural, pluralRule } from '../../src/cli/i18n/plural.ts'
+import { evalPlural, formOrder, pluralRule } from '../../src/cli/i18n/plural.ts'
 import {
   mergeCatalog,
   type PoFile,
@@ -211,6 +211,50 @@ describe('plural forms', () => {
       for (let n = 0; n <= 300; n++)
         expect([locale, n, categories[evalPlural(expr, n)]]).toEqual([locale, n, rules.select(n)])
     }
+  })
+})
+
+describe('the plural forms of a file from another tool', () => {
+  // The rules of the gettext manual, and two that translation services write.
+  const slavic = 'n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2'
+  const files: [string, string, number[]][] = [
+    ['es', 'nplurals=2; plural=(n != 1);', [0, 1, 1]],
+    ['fr', 'nplurals=2; plural=(n > 1);', [0, 1, 1]],
+    ['fr', 'nplurals=2; plural=n != 1', [0, 1, 1]],
+    ['ru', `nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : ${slavic});`, [0, 1, 2, 2]],
+    ['pl', `nplurals=3; plural=(n==1 ? 0 : ${slavic});`, [0, 1, 2, 2]],
+    ['cs', 'nplurals=3; plural=(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2;', [0, 1, 2, 2]],
+    ['lv', 'nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n != 0 ? 1 : 2);', [2, 0, 1]],
+    [
+      'sl',
+      'nplurals=4; plural=(n%100==1 ? 1 : n%100==2 ? 2 : n%100==3 || n%100==4 ? 3 : 0);',
+      [1, 2, 3, 0],
+    ],
+    ['he', 'nplurals=4; plural=(n==1) ? 0 : (n==2) ? 1 : (n>10 && n%10==0) ? 2 : 3;', [0, 1, 3]],
+    ['ja', 'nplurals=1; plural=0;', [0]],
+  ]
+  for (const [locale, header, order] of files)
+    test(`${locale}: ${header}`, () => {
+      expect(formOrder(header, locale)?.order).toEqual(order)
+      // These draw a line elsewhere: 10 to 20 in Latvian, 20, 30, … in Hebrew, 0 in the French one.
+      if (['lv', 'he'].includes(locale) || header.endsWith('n != 1')) return
+      const [, theirs = ''] = /plural=([^;]+)/.exec(header) ?? []
+      const { expr } = pluralRule(locale)
+      for (let n = 0; n <= 300; n++)
+        expect([n, order[evalPlural(expr, n)]]).toEqual([n, evalPlural(theirs, n)])
+    })
+  test('a template says nothing; a rule that cannot be read is refused', () => {
+    expect(formOrder('nplurals=INTEGER; plural=EXPRESSION;', 'es')).toBeUndefined()
+    for (const [header, why] of [
+      ['nplurals=2', '`nplurals` is not a number'],
+      ['nplurals=2; plural=n / 2;', 'unexpected "/ 2"'],
+      ['nplurals=2; plural=(n != 1;', '")" is missing'],
+      ['nplurals=2; plural=n > 1 ? 1;', '":" is missing'],
+      ['nplurals=2; plural=n >;', 'a number is missing'],
+      ['nplurals=2; plural=n n;', 'unexpected "n"'],
+      ['nplurals=2; plural=n > 1 ? 2 : 0;', '2 takes form 2 of 2'],
+    ] as const)
+      expect(() => formOrder(header, 'es')).toThrow(why)
   })
 })
 
