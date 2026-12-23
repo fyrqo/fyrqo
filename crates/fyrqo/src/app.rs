@@ -23,6 +23,7 @@ use crate::answers::{caught, decision, unless_error};
 use crate::builtins::{is_preflight, preflight, with_cors};
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
 use crate::defaults as d;
+#[cfg(feature = "renderer")]
 use crate::html::escape;
 #[cfg(feature = "renderer")]
 use crate::html::{SWAP_SCRIPT, tag, with_nonce};
@@ -35,7 +36,9 @@ use crate::options::{Css, RouteCss};
 use crate::paths::RequestPath;
 #[cfg(feature = "renderer")]
 use crate::render::IslandUse;
-use crate::response::{Buffered, html, json_status, redirect, text};
+#[cfg(feature = "renderer")]
+use crate::response::html;
+use crate::response::{Buffered, json_status, redirect, text};
 use crate::router::{Matcher, Params};
 use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
@@ -1183,6 +1186,7 @@ fn with_headers(mut r: Response, set: &HeaderMap) -> Response {
     r
 }
 
+#[cfg(feature = "renderer")]
 fn html_response(body: String, status: u16, mut headers: HeaderMap) -> Response {
     let mut r = html(body, status);
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
@@ -1190,6 +1194,7 @@ fn html_response(body: String, status: u16, mut headers: HeaderMap) -> Response 
     r
 }
 
+#[cfg(feature = "renderer")]
 fn plain_error(status: u16, message: &str, headers: HeaderMap) -> Response {
     html_response(
         format!(
