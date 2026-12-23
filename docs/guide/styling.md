@@ -133,7 +133,9 @@ not know.
 
 The build stops at a `{`, `(`, comment or text without an end and at a `}` too many, and names the
 file and the line. A browser would only lose the rest of that file, but in one stylesheet with the
-others it takes their rules too. An `@import` below other rules, which browsers skip, is a warning.
+others it takes their rules too. In a package's stylesheet, which you cannot repair, it is a warning:
+the build closes it at the end of that file, so nothing after it is lost. An `@import` that browsers
+skip, such as one below other rules, is a warning too.
 
 TypeScript checks side-effect imports such as `import '../app.css'`. Fyrqo declares CSS imports in `.fyrqo/types/assets.d.ts`, which `fyrqo dev`, `fyrqo build` and `fyrqo sync` write; the starter's `tsconfig.json` already includes `.fyrqo/types`.
 

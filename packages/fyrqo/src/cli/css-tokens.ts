@@ -34,6 +34,16 @@ export const CSS_UNQUOTED = String.raw`[^\\)]*(?:\\[\s\S][^\\)]*)*\)?`
 /** A whole `url()`. Its groups are the arguments of `cssText`. */
 export const CSS_URL = String.raw`url\(\s*(?:(${CSS_STRING})|(${CSS_BARE_URL}))\s*\)`
 
+/** Past whitespace and comments. */
+export function skipBlank(text: string, at: number): number {
+  for (;;) {
+    while (at < text.length && /\s/.test(text.charAt(at))) at++
+    if (!text.startsWith('/*', at)) return at
+    const end = text.indexOf('*/', at + 2)
+    at = end < 0 ? text.length : end + 2
+  }
+}
+
 const COMMENTS = new RegExp(`${CSS_STRING}|${CSS_COMMENT}`, 'g')
 
 /** `css` with a space for each comment. */

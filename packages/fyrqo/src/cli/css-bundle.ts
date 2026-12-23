@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { importPath } from '#router/scan'
-import { checkCss, shown } from './css-check.ts'
+import { closeCss, shown } from './css-check.ts'
 import {
   CSS_BARE_URL,
   CSS_COMMENT,
@@ -11,6 +11,7 @@ import {
   CSS_UNQUOTED,
   CSS_URL,
   cssText,
+  skipBlank,
   unescapeCss,
   withoutComments,
 } from './css-tokens.ts'
@@ -180,9 +181,7 @@ export function cssHeader(text: string) {
 /** The imports and the rules of a stylesheet that can be joined with others. */
 function readSheet(file: string) {
   const css = readFileSync(file, 'utf8')
-  const sheet = cssHeader(css)
-  checkCss(css, file, css.length - sheet.body.length)
-  return sheet
+  return cssHeader(closeCss(css, file, css.length - cssHeader(css).body.length))
 }
 
 interface Sheets {
@@ -247,16 +246,6 @@ function inline(file: string, state: Sheets, parents: string[]): string {
   }
   state.active.delete(file)
   return out + withAssets(body, file, state.inputs)
-}
-
-/** Past whitespace and comments. */
-function skipBlank(text: string, at: number): number {
-  for (;;) {
-    while (at < text.length && /\s/.test(text.charAt(at))) at++
-    if (!text.startsWith('/*', at)) return at
-    const end = text.indexOf('*/', at + 2)
-    at = end < 0 ? text.length : end + 2
-  }
 }
 
 /** The file an import names: a path beside the importing sheet, or a package's export. */
@@ -393,6 +382,8 @@ export function minifyCss(css: string): string {
       continue
     }
     if (/^\s/.test(piece)) {
+      // Without its line break, a `\` that escapes nothing would escape what follows it.
+      if (last === '\\') out.push('\n')
       const prev = escaped ? '\\' : last?.at(-1)
       const next = css.charAt(i)
       if (prev && !' {};,:'.includes(prev) && next && !'{};,'.includes(next)) out.push(' ')

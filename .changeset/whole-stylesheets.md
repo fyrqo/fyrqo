@@ -4,8 +4,10 @@
 
 Changes (Build): a stylesheet that only browser code imports is in the app's CSS now, after the other rules, and with `css.split` in the sheet of each page that can load it. An example is the stylesheet of a dialog that an `onClick` loads with `import()`. Before, the build wrote it to a file that no page linked, so the dialog had no styles.
 
-Changes (Build): a stylesheet with a `{`, `(`, comment or text that never ends, or with a `}` too many, stops the build with its file and line. Before, the rules of the files after it were lost without a word.
+Changes (Build): a stylesheet of yours with a `{`, `(`, comment or text that never ends, or with a `}` too many, stops the build with its file and line. In a stylesheet of a package it is a warning, and only the rest of that file can be lost, as in a browser. Before, the rules of the files after it were lost without a word.
 
 **What to do:** repair the line that the message names.
 
-`@import "/fonts/site.css"` loads the file from `public/` in the browser, as `url("/fonts/a.woff2")` does. Before, the build failed. An `@import` below other rules, which browsers skip, is a warning.
+A file that ends with `@layer a, b` without a `;`, with `};` or with a `// comment` no longer costs the first rule of the file after it.
+
+`@import "/fonts/site.css"` loads the file from `public/` in the browser, as `url("/fonts/a.woff2")` does. Before, the build failed. An `@import` that browsers skip, because it is below other rules or has no quotes, is a warning.
