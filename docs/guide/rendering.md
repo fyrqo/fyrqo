@@ -49,7 +49,7 @@ export default function Post({ params }: PageProps<'/blog/[slug]'>) {
 
 Paths not in `entries` still work: the server renders them on request, and a dynamic route without `entries` is rendered on its first request. A file has the decoded name of its address: `/%C3%BCber-uns` is `über-uns.html` ([what stays escaped](/docs/deployment#static)). Two pages that would write the same file (`/` and `/index` both write `index.html`, or a page and a file in `public/`) stop the build with both names. Pages with an `action` aren't prerendered (a form post needs the server).
 
-A `GET` endpoint prerenders the same way: `export const prerender = true` in `src/routes/feed.json/+server.ts` writes `feed.json` with what `GET` returns.
+A `GET` endpoint prerenders the same way: `export const prerender = true` in `src/routes/feed.json/+server.ts` writes `feed.json` with what `GET` returns. The build also keeps the headers of the answer, such as its type and its `Cache-Control`: Fyrqo's servers send the file with them, and hosts get them as header rules. A cookie, an `ETag` and `Vary` are left out, because one file answers everybody.
 
 > [!WARNING]
 > A prerendered page is a public file: hosts serve it without running your app, so [middleware](/docs/middleware) and loaders don't run for it. Don't prerender pages that need a login.

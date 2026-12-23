@@ -121,17 +121,20 @@ export async function serveStatic(
   // No folder (a partial `serve.json` the host did not complete): no files to serve.
   if (!options.dir) return null
   const root = normalize(options.dir)
+  const { endpoints = {} } = options
   for (const candidate of candidates) {
     const path = normalize(join(root, candidate))
     if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return null
     const info = await files.stat(path)
     if (!info) continue
-    const isPage = candidate.endsWith('.html')
+    // A prerendered endpoint's file, whatever it is called: a route, with the headers of its answer.
+    const endpoint = Object.hasOwn(endpoints, candidate) ? endpoints[candidate] : undefined
+    const isPage = !endpoint && candidate.endsWith('.html')
     const name = isPage ? pagePath(candidate, index) : candidate
     const own = address === undefined ? name : builtAddress(name)
     // A prerendered page is a route: one the deployment's lists leave out is not served (the app answers 404),
     // however its address is spelled.
-    const known = isPage || pretty ? page(own) : undefined
+    const known = isPage || pretty || endpoint ? page(own) : undefined
     if (known === null || (known && asked && asked !== own && !page(asked))) return null
     // `always`: a page asked for without its slash goes to the URL with it (the files themselves stay where they are),
     // the path as the request wrote it (still encoded).
@@ -149,7 +152,7 @@ export async function serveStatic(
     // A header rule names a file as it is called, by its address, or by its page's path.
     const route = known?.path ?? name
     const names = own === name && route === name ? name : [name, own, route]
-    const response = respond(request, file, found, names, options, files, locale)
+    const response = respond(request, file, found, names, options, files, { locale, endpoint })
     for (const field of vary) response.headers.append('vary', field)
     if (noStore) response.headers.set('cache-control', 'private, no-store')
     return response
@@ -168,6 +171,9 @@ function pagePath(file: string, index: string | false): string {
 
 const CACHE_DEFAULT: ReadonlySet<string> = new Set(['cache-control'])
 
+/** The headers a prerendered endpoint's answer had. */
+type Own = Readonly<Record<string, string>>
+
 function respond(
   request: Request,
   path: string,
@@ -175,7 +181,7 @@ function respond(
   names: string | readonly string[],
   options: StaticOptions,
   files: Files,
-  locale?: string,
+  { locale, endpoint = {} }: { locale?: string | undefined; endpoint?: Own | undefined },
 ): Response {
   const ext = extension(path)
   const prefix = options.immutablePrefix ?? ASSETS_PREFIX
@@ -190,11 +196,13 @@ function respond(
     'cache-control': (typeof names === 'string' ? names : names[0])?.startsWith(prefix)
       ? (options.immutableCacheControl ?? CACHE_IMMUTABLE)
       : (options.cacheControl ?? CACHE_REVALIDATE),
+    ...endpoint,
   })
   if (tag) headers.set('etag', tag)
   if (dated) headers.set('last-modified', new Date(info.mtimeMs).toUTCString())
   // `security` and `headers` from the config; the cache-control above is a default they may replace.
-  applyHeaderRules(headers, names, options.headers ?? [], CACHE_DEFAULT)
+  const defaults = endpoint['cache-control'] === undefined ? CACHE_DEFAULT : undefined
+  applyHeaderRules(headers, names, options.headers ?? [], defaults)
   const inm = tag ? request.headers.get('if-none-match') : null
   const ims = dated ? request.headers.get('if-modified-since') : null
   const unchanged =

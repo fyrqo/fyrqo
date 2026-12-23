@@ -1517,7 +1517,7 @@ function writeHost(
     `import * as app from './app.js'
 import { createApp, routes } from './app.js'
 import { manifest } from './manifest.js'
-import { seed } from './seed.js'
+import { endpoints, seed } from './seed.js'
 export { routes, manifest }
 ${validators ?? ''}/** \`src/channels/*\` modules (Cloudflare's channels Durable Object serves them), and whether what they send is checked. */
 export const channels = app.channels
@@ -1529,8 +1529,9 @@ export const drivers = app.drivers
 export const options = ${JSON.stringify(appOptions)}
 /** Prerendered copies of routes with \`revalidate\`: the cache starts with them (\`prerender\` fills seed.js). */
 export const handler = createApp(manifest, options, seed)
+const server = ${JSON.stringify(serveOptions, (_k, v) => (v instanceof RegExp ? v.source : v))}
 /** \`server\` from fyrqo.config: what @fyrqo/serve (or fyrqo-server) runs this app with. */
-export const serveOptions = { ...${JSON.stringify(serveOptions, (_k, v) => (v instanceof RegExp ? v.source : v))}, compress: app.compressor }
+export const serveOptions = { ...server, static: { ...server.static, endpoints }, compress: app.compressor }
 /** WinterTC fetch handler: Cloudflare, Deno, Bun and @fyrqo/serve call this. */
 export default {
   fetch(request, env, ctx) {

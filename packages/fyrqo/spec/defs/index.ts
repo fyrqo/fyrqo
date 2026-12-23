@@ -1230,6 +1230,12 @@ const StaticOptions = s
     trailingSlash: TrailingSlash.optional().describe(
       "Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`.",
     ),
+    endpoints: s
+      .record(s.record(s.string()))
+      .optional()
+      .describe(
+        'Written by the build: the prerendered endpoints by the path of their file (`/api/plans`), with the headers their answer had. The file is sent with them, and the route lists count for it.',
+      ),
   })
   .named('StaticOptions')
 

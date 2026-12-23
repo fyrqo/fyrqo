@@ -10,6 +10,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { builtEndpoints } from '#adapters/utils/endpoints'
+import { createClient } from '#openapi/client'
+import { createServer } from '#serve'
+import type { Handler } from '#server'
 import { prerenderPages } from '../../src/cli/prerender.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-prerender-'))
@@ -39,12 +43,15 @@ function fakeBinary(dir: string): string {
     `#!/usr/bin/env bun
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-const [cmd, out] = process.argv.slice(2)
+const [cmd, out, answers] = process.argv.slice(2)
 if (cmd !== 'render') process.exit(2)
+const said = {}
 for (const job of JSON.parse(await Bun.stdin.text())) {
   mkdirSync(dirname(join(out, job.file)), { recursive: true })
   writeFileSync(join(out, job.file), 'rust:' + job.path)
+  if (!job.page) said[job.file] = [['content-type', 'text/rust'], ['link', '</a>'], ['link', '</b>']]
 }
+if (answers) writeFileSync(answers, JSON.stringify(said))
 `,
   )
   chmodSync(file, 0o755)
@@ -93,7 +100,14 @@ test('the Rust build prerenders the same pages, dynamic entries included', async
     const seed = JSON.parse(readFileSync(join(dir, 'seed.json'), 'utf8'))
     expect(Object.keys(seed)).toEqual(['/news'])
     expect(seed['/news'].body).toBe(runtime === 'rust' ? 'rust:/news' : 'ts:localhost/news')
-    expect(readFileSync(join(dir, 'seed.js'), 'utf8')).toStartWith('export const seed = {')
+    // What an endpoint said comes from the renderer too, a header it repeated in one line.
+    const { endpoints } = await import(join(dir, 'seed.js'))
+    expect(endpoints).toEqual({
+      '/feed.json':
+        runtime === 'rust'
+          ? { 'content-type': 'text/rust', link: '</a>, </b>' }
+          : { 'content-type': 'text/html' },
+    })
     for (const [path, file] of [
       ['/', 'index.html'],
       ['/titles/a', 'titles/a.html'],
@@ -103,6 +117,103 @@ test('the Rust build prerenders the same pages, dynamic entries included', async
         runtime === 'rust' ? `rust:${path}` : `ts:localhost${path}`,
       )
   }
+})
+
+describe('what a prerendered endpoint answers besides its body', () => {
+  /** A build with the real handler, and its server over the files. */
+  async function built(env: Record<string, string> = {}) {
+    const dir = mkdtempSync(join(root, 'endpoints-'))
+    const client = join(dir, 'client')
+    mkdirSync(client)
+    const headers = [{ path: '/', set: { 'x-rule': '1', 'cache-control': 'no-cache' } }]
+    writeFileSync(join(dir, 'serve.json'), JSON.stringify({ static: { headers } }))
+    const file = join(dir, 'entry.ts')
+    writeFileSync(
+      file,
+      `import { createHandler } from '${join(import.meta.dir, '../../src/server/index.ts')}'
+const at = (pattern, GET, more) => ({ id: pattern, pattern, layouts: [], endpoint: { prerender: true, GET, ...more } })
+export const routes = [
+  at('/api/plans', () => Response.json([{ id: 'pro', price: 10 }])),
+  at('/feed', () => new Response('<rss/>', { headers: {
+    'content-type': 'application/rss+xml', 'cache-control': 'public, max-age=600', 'x-own': '1', 'set-cookie': 'a=1',
+  } })),
+  at('/hello', () => new Response('hello')),
+  at('/internal/data.json', () => Response.json({ customers: 3 })),
+  at('/news.html', () => new Response('news', { headers: { 'content-type': 'text/plain', 'x-own': '1' } })),
+  at('/seeded', () => Response.json(['a'], { headers: { 'x-own': '1' } }), { revalidate: 60 }),
+]
+export const options = ${JSON.stringify({ headers })}
+export const handler = createHandler({ routes, manifest: { islands: {}, loader: '' }, options })
+`,
+    )
+    await prerenderPages(file, client, () => {})
+    const { handler }: { handler: Handler } = await import(file)
+    const written = JSON.parse(readFileSync(join(dir, 'serve.json'), 'utf8'))
+    const server = createServer(handler, { env, static: { ...written.static, dir: client } })
+    return {
+      dir,
+      client,
+      ask: (path: string) => server.fetch(new Request(`http://acme.test${path}`)),
+    }
+  }
+
+  test('is noted by the build, but not what a rule or the server says', async () => {
+    const { dir } = await built()
+    const json = { 'content-type': 'application/json;charset=utf-8' }
+    const noted = {
+      '/api/plans': json,
+      '/feed': {
+        'cache-control': 'public, max-age=600',
+        'content-type': 'application/rss+xml',
+        'x-own': '1',
+      },
+      '/hello': { 'content-type': 'text/plain;charset=utf-8' },
+      '/internal/data.json': json,
+      '/news.html': { 'content-type': 'text/plain', 'x-own': '1' },
+    }
+    expect(builtEndpoints(dir)).toEqual(noted)
+    // For the server entry, and for the copy that a cache starts with.
+    const { endpoints, seed } = await import(join(dir, 'seed.js'))
+    expect(endpoints).toEqual(noted)
+    expect(seed['GET /seeded'].headers.sort()).toEqual([...Object.entries(json), ['x-own', '1']])
+  })
+
+  test('comes with the file: the typed client gets the data, a feed its type', async () => {
+    const { client, ask } = await built()
+    expect(readFileSync(join(client, 'api', 'plans'), 'utf8')).toBe('[{"id":"pro","price":10}]')
+    const api = createClient<Record<string, never>>({
+      baseUrl: 'http://acme.test',
+      fetch: (input) => ask(new URL(new Request(input).url).pathname),
+    })
+    const get: (path: string) => Promise<unknown> = Reflect.get(api, 'get')
+    expect(await get('/api/plans')).toEqual([{ id: 'pro', price: 10 }])
+    const named = ['content-type', 'cache-control', 'x-own', 'x-rule', 'set-cookie'] as const
+    const said = async (path: string) => {
+      const { headers } = await ask(path)
+      return named.map((name) => headers.get(name))
+    }
+    expect(await said('/feed')).toEqual([
+      'application/rss+xml',
+      'public, max-age=600',
+      '1',
+      '1',
+      null,
+    ])
+    // The rule counts where the endpoint says nothing itself.
+    expect(await said('/hello')).toEqual(['text/plain;charset=utf-8', 'no-cache', null, '1', null])
+    expect(await said('/news.html')).toEqual(['text/plain', 'no-cache', '1', '1', null])
+  })
+
+  test('is no file of the app’s own: a deployment that leaves the route out does not send it', async () => {
+    const { ask } = await built({ FYRQO_ROUTES_EXCLUDE: '/internal/**,/news.html' })
+    for (const [path, status] of [
+      ['/api/plans', 200],
+      ['/internal/data.json', 404],
+      ['/internal/%64ata.json', 404],
+      ['/news.html', 404],
+    ] as const)
+      expect([path, (await ask(path)).status]).toEqual([path, status])
+  })
 })
 
 test('two prerendered routes that write the same file fail the build, naming both', async () => {

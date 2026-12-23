@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { endpointRules } from '#adapters/utils/endpoints'
 import {
   bundle,
   headersFile,
@@ -145,6 +146,37 @@ test('headers file: hashed files cached for good, then the build rules; a later 
       // A path is a base on the servers, so the host gets what is under it too.
       '/feed.xml/*',
       '  X-C: 3',
+      '',
+    ].join('\n'),
+  )
+})
+
+test('a prerendered endpoint: a rule for what neither its name nor another rule tells the host', () => {
+  const type = (value: string): Record<string, string> => ({ 'content-type': value })
+  const rules = [{ path: '/', set: { 'X-A': '1' } }]
+  const said = endpointRules(
+    {
+      '/api/plans': type('application/json;charset=utf-8'),
+      '/data.json': { ...type('application/json'), 'x-a': '1' },
+      '/robots.txt': type('text/plain;charset=UTF-8'),
+      '/old.txt': type('text/plain; charset=iso-8859-1'),
+      '/feed.xml': { ...type('application/rss+xml'), 'cache-control': 'public, max-age=60' },
+      '/ar/حول': type('text/plain'),
+      '/bytes': {},
+    },
+    rules,
+  )
+  expect(headersFile({ headers: said })).toBe(
+    [
+      `${IMMUTABLE}/api/plans`,
+      '  content-type: application/json;charset=utf-8',
+      '/old.txt',
+      '  content-type: text/plain; charset=iso-8859-1',
+      '/feed.xml',
+      '  content-type: application/rss+xml',
+      '  cache-control: public, max-age=60',
+      '/ar/%D8%AD%D9%88%D9%84',
+      '  content-type: text/plain',
       '',
     ].join('\n'),
   )

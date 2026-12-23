@@ -1054,6 +1054,8 @@ export interface StaticOptions {
   headers?: HeaderRule[]
   /** Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`. */
   trailingSlash?: TrailingSlash
+  /** Written by the build: the prerendered endpoints by the path of their file (`/api/plans`), with the headers their answer had. The file is sent with them, and the route lists count for it. */
+  endpoints?: Record<string, Record<string, string>>
 }
 
 /** HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time. */

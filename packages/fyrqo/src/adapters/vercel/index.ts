@@ -35,6 +35,15 @@ function cdnPath(page: string): string {
   }
 }
 
+/** The files of prerendered endpoints whose name doesn't tell the CDN their type (`/api/plans`): the build has a rule. */
+const endpointTypes = (ctx: AdapterContext): Record<string, { contentType: string }> =>
+  Object.fromEntries(
+    (ctx.headers ?? []).flatMap(({ path, exact, set }) => {
+      const contentType = exact && set?.['content-type']
+      return contentType ? [[fileFor(path, false), { contentType }]] : []
+    }),
+  )
+
 /** The URLs the CDN serves from `dir`: every file by its path, a prerendered page by the page's (`/about`). */
 function staticUrls(dir: string, prerendered: readonly string[]): string[] {
   const pages = new Map(prerendered.map((p) => [fileFor(p), p]))
@@ -124,15 +133,18 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
                   },
                 }
               : {}),
-            // Prerendered pages: serve `about.html` at `/about`, straight from the CDN.
-            overrides: Object.fromEntries(
-              (ctx.prerendered ?? [])
-                .filter((p) => p !== '/')
-                .map((p) => [
-                  fileFor(p),
-                  { path: cdnPath(p), contentType: 'text/html; charset=utf-8' },
-                ]),
-            ),
+            overrides: {
+              ...endpointTypes(ctx),
+              // Prerendered pages: serve `about.html` at `/about`, straight from the CDN.
+              ...Object.fromEntries(
+                (ctx.prerendered ?? [])
+                  .filter((p) => p !== '/')
+                  .map((p) => [
+                    fileFor(p),
+                    { path: cdnPath(p), contentType: 'text/html; charset=utf-8' },
+                  ]),
+              ),
+            },
             routes: [
               // Hashed build files: cached for good, before anything else.
               ...headerRoutes(ctx).slice(0, 1),

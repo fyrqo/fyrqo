@@ -3,7 +3,7 @@
 
 use crate::{ServeOptions, ServerPlatform, serve};
 use fyrqo::{AppBuilder, AppOptions, ClientManifest, Platform};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -206,7 +206,16 @@ pub struct RenderJob {
 /// Renders `jobs` to files under `out` (static site generation): complete HTML, streamed
 /// regions included.
 pub async fn render(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io::Result<usize> {
+    render_answers(app, jobs, out).await?;
+    Ok(jobs.len())
+}
+
+/// The headers of each endpoint's answer, by the job's file: a file keeps none of them.
+type Answers = BTreeMap<String, Vec<(String, String)>>;
+
+async fn render_answers(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io::Result<Answers> {
     let platform: Arc<dyn Platform> = Arc::new(build_platform());
+    let mut answers = Answers::new();
     for job in jobs {
         // An absolute URL: a locale's domain (`i18n` with `domain` routing).
         let url = if job.path.starts_with("http") { job.path.clone() } else { format!("http://localhost{}", job.path) };
@@ -222,6 +231,10 @@ pub async fn render(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io
         if res.status() != 200 && !job.any_status {
             return Err(std::io::Error::other(format!("Prerender {} returned {}", job.path, res.status())));
         }
+        if !job.page {
+            let said = res.headers().iter().filter_map(|(k, v)| Some((k.to_string(), v.to_str().ok()?.to_string())));
+            answers.insert(job.file.clone(), said.collect());
+        }
         let body = res.into_body().bytes(None).await.map_err(|e| std::io::Error::other(e.to_string()))?;
         let file = out.join(&job.file);
         if let Some(dir) = file.parent() {
@@ -229,11 +242,12 @@ pub async fn render(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io
         }
         std::fs::write(file, body)?;
     }
-    Ok(jobs.len())
+    Ok(answers)
 }
 
 /// `main` for a compiled app. `app prerender` writes the prerendered pages and prints their
-/// paths as JSON; `app render <dir>` renders the pages listed on stdin (static sites);
+/// paths as JSON; `app render <dir> [<answers>]` renders the pages listed on stdin (static sites)
+/// and writes the headers of the endpoints among them to `<answers>`, as JSON;
 /// anything else serves the app (`--port`, `--host`, `--mode` apply).
 pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<()> {
     let dist = dist_dir();
@@ -253,8 +267,12 @@ pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<(
         let mut input = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
         let jobs: Vec<RenderJob> = serde_json::from_str(&input).map_err(|e| invalid("render jobs", e))?;
-        let n = rt.block_on(render(&app, &jobs, &out))?;
-        return writeln!(std::io::stdout(), "{n}");
+        let answers = rt.block_on(render_answers(&app, &jobs, &out))?;
+        // In a file: the app may print too.
+        if let Some(file) = args.get(2) {
+            std::fs::write(file, serde_json::to_string(&answers)?)?;
+        }
+        return writeln!(std::io::stdout(), "{}", jobs.len());
     }
     let options = serve_options(&dist)?;
     // `workers` threads (RFC 0026): known before the runtime starts.
@@ -271,4 +289,77 @@ pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<(
         crate::profile::heap::stop();
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Server;
+    use fyrqo::app::handler_fn;
+    use fyrqo::{Body, EndpointModule, Route};
+    use http::HeaderValue;
+    use serde_json::json;
+
+    /// An endpoint that answers with these headers.
+    fn endpoint(path: &str, headers: &'static [(&'static str, &'static str)]) -> Route {
+        let mut module = EndpointModule::default();
+        let answer = handler_fn(move |_| async move {
+            let mut response = http::Response::new(Body::from("said"));
+            for (name, value) in headers {
+                response.headers_mut().append(*name, HeaderValue::from_static(value));
+            }
+            Ok(response)
+        });
+        module.handlers.insert("GET".into(), answer);
+        let mut route = Route::new(path);
+        route.endpoint = Some(module);
+        route
+    }
+
+    /// The build's own side of it: `packages/fyrqo/test/cli/prerender.test.ts`.
+    #[tokio::test]
+    async fn the_file_of_an_endpoint_comes_with_the_headers_of_its_answer() {
+        let feed = &[("content-type", "application/rss+xml"), ("cache-control", "public, max-age=600"), ("x-own", "1")];
+        let options = json!({ "routes": { "exclude": [{ "path": "/internal" }] } });
+        let app = |options: &str| {
+            let app = AppBuilder::default().options(AppOptions::from_json(options).unwrap());
+            let app =
+                app.route(endpoint("/feed", feed)).route(endpoint("/plans.html", &[("content-type", "text/csv")]));
+            app.route(endpoint("/internal/data.json", &[("link", "</a>"), ("link", "</b>")])).build().unwrap()
+        };
+        let dir = std::env::temp_dir().join(format!("fyrqo-answers-{}", std::process::id()));
+        let jobs = ["feed", "plans.html", "internal/data.json"]
+            .map(|file| json!({ "path": format!("/{file}"), "file": file, "page": false }));
+        let jobs: Vec<RenderJob> = serde_json::from_value(json!(jobs)).unwrap();
+        let answers = render_answers(&app("{}"), &jobs, &dir).await.unwrap();
+        let said = |file: &str| -> Vec<(&str, &str)> {
+            answers[file].iter().map(|(name, value)| (name.as_str(), value.as_str())).collect()
+        };
+        assert_eq!(said("feed"), feed);
+        assert_eq!(said("internal/data.json"), [("link", "</a>"), ("link", "</b>")]);
+
+        // As the build notes them for the server.
+        let endpoints: HashMap<String, HashMap<String, String>> =
+            answers.into_iter().map(|(file, said)| (format!("/{file}"), said.into_iter().collect())).collect();
+        let rules = json!([{ "path": "/", "set": { "x-rule": "1", "cache-control": "no-cache" } }]);
+        let files = json!({ "dir": dir.to_string_lossy(), "endpoints": endpoints, "headers": rules });
+        let serve = ServeOptions::from_json(&json!({ "static": files }).to_string()).unwrap();
+        let server = Server::new(Arc::new(app(&options.to_string())), serve);
+        for (path, status, headers) in [
+            ("/feed", 200, ["application/rss+xml", "public, max-age=600", "1", "1"]),
+            // The rule counts where the endpoint says nothing itself.
+            ("/plans.html", 200, ["text/csv", "no-cache", "", "1"]),
+            // A route the deployment leaves out, and no file of the app's own.
+            ("/internal/data.json", 404, ["", "", "", ""]),
+            ("/internal/%64ata.json", 404, ["", "", "", ""]),
+        ] {
+            let request = http::Request::builder().uri(path).header("host", "acme.test").body(Body::Empty).unwrap();
+            let response = server.fetch(request, None).await;
+            assert_eq!((path, response.status().as_u16()), (path, status));
+            let of = |name: &str| response.headers().get(name).map_or("", |value| value.to_str().unwrap());
+            let sent = ["content-type", "cache-control", "x-own", "x-rule"].map(of);
+            assert!(status == 404 || sent == headers, "{path}: {sent:?}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

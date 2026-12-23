@@ -2797,6 +2797,16 @@
         "trailingSlash": {
           "$ref": "#/$defs/TrailingSlash",
           "description": "Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`."
+        },
+        "endpoints": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "description": "Written by the build: the prerendered endpoints by the path of their file (`/api/plans`), with the headers their answer had. The file is sent with them, and the route lists count for it."
         }
       }
     },

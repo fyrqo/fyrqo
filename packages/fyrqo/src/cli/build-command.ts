@@ -3,7 +3,8 @@
  * builds one), each deployable alone with its adapter.
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
+import { builtEndpoints, endpointRules } from '#adapters/utils/endpoints'
 import { BUILD_REPORT, CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
 import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
 import { localizedRules } from '#i18n/static'
@@ -148,6 +149,7 @@ export async function buildApp(
     : undefined
   if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
   const icon = config.icon
+  const headers = localizedRules(result.fileHeaders, app?.i18n, prerendered)
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
     ...(isStatic ? { report } : {}),
@@ -172,7 +174,7 @@ export async function buildApp(
     serverEntry: result.serverEntry,
     pagePaths: publicPages(routes),
     prerendered,
-    headers: localizedRules(result.fileHeaders, app?.i18n, prerendered),
+    headers: [...headers, ...endpointRules(builtEndpoints(dirname(result.serverEntry)), headers)],
     immutable: {
       prefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
       cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,

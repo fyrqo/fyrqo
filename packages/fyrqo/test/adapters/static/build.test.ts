@@ -15,10 +15,11 @@ import { staticAdapter } from '../../../src/adapters/static/index.ts'
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-static-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
-/** A built app: a client dir and a server entry with these routes. `body`: what its handler answers `req` with. */
+/** A built app: a client dir and a server entry with these routes. Its handler answers `req` with `body`. */
 function app(
   routes: string,
   body = 'new URL(req.url).pathname',
+  headers: Record<string, string> = { 'content-type': 'text/html' },
 ): { outDir: string; clientDir: string; serverEntry: string } {
   const outDir = mkdtempSync(join(root, 'app-'))
   const clientDir = join(outDir, 'client')
@@ -28,7 +29,7 @@ function app(
     serverEntry,
     `export const routes = ${routes}
 export async function handler(req) {
-  return new Response(${body}, { headers: { 'content-type': 'text/html' } })
+  return new Response(${body}, { headers: ${JSON.stringify(headers)} })
 }
 `,
   )
@@ -83,6 +84,26 @@ test('the static report counts the written body once per file, including the fal
     },
   })
   expect(lines).toEqual(['html / 1', 'api /feed.json 10', 'html 404.html 14'])
+})
+
+test('an endpoint keeps the headers of its answer: in _headers, and said where its name tells no type', async () => {
+  const ctx = app(
+    `[
+    { id: '/api/plans', pattern: '/api/plans', layouts: [], endpoint: { GET() {} } },
+    { id: '/feed.json', pattern: '/feed.json', layouts: [], endpoint: { GET() {} } },
+  ]`,
+    "'{}'",
+    { 'content-type': 'application/json', 'x-own': '1' },
+  )
+  const log: string[] = []
+  await staticAdapter().build({ ...ctx, log: (line) => log.push(line) })
+  expect(readFileSync(join(ctx.outDir, 'static', '_headers'), 'utf8')).toEndWith(
+    '/api/plans\n  content-type: application/json\n  x-own: 1\n/feed.json\n  x-own: 1\n',
+  )
+  const said = log.filter((line) => line.includes('/api/plans'))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain('/api/plans (application/json)')
+  expect(said[0]).not.toContain('/feed.json')
 })
 
 test('domain-based locales: every host’s pages, and a sitemap of them', async () => {

@@ -1,8 +1,11 @@
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { HeaderRule } from '#config/headers'
 import { resolveLocale } from '#i18n/resolve'
 import { indexKey } from '#i18n/static'
 import type { I18nOptions } from '#spec'
+import { type EndpointHeaders, endpointHeaders } from './endpoints.ts'
 import { type NativeRenderJob, renderNative } from './index.ts'
 
 export interface RenderReport {
@@ -19,15 +22,32 @@ export type Rendered = (
   pattern?: string,
 ) => void
 
-/** Report only the files the native renderer actually wrote, once the batch succeeds. */
+/**
+ * Renders the files with the app's binary and gives the headers the endpoints among them answered with (`rules`: the
+ * app's own). Report only the files the native renderer actually wrote, once the batch succeeds.
+ */
 export async function renderNativeFiles(
   binary: string,
   outDir: string,
   out: string,
   jobs: readonly (NativeRenderJob & { pattern?: string })[],
   report?: RenderReport,
-): Promise<void> {
-  await renderNative(binary, outDir, out, jobs)
+  rules?: readonly HeaderRule[],
+): Promise<EndpointHeaders> {
+  const endpoints: EndpointHeaders = {}
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-render-'))
+  try {
+    // By file, what each endpoint's answer said: the binary writes it beside the files, for its app may print too.
+    const answers = join(dir, 'answers.json')
+    await renderNative(binary, outDir, out, jobs, answers)
+    const said: Record<string, [string, string][]> = existsSync(answers)
+      ? JSON.parse(readFileSync(answers, 'utf8'))
+      : {}
+    for (const { page, file, path } of jobs)
+      if (!page) endpoints[`/${file}`] = endpointHeaders(new Headers(said[file]), path, rules)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
   if (report)
     for (const job of jobs) {
       const file = join(out, job.file)
@@ -39,6 +59,7 @@ export async function renderNativeFiles(
         job.pattern,
       )
     }
+  return endpoints
 }
 
 /** Record robots exclusions while rendering. No second file pass or extra parsing on ordinary sites. */

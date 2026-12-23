@@ -6,10 +6,17 @@ import {
   type NativeRenderJob,
   writeHeaders,
 } from '#adapters/utils'
+import {
+  type EndpointHeaders,
+  endpointRules,
+  fileAnswer,
+  noteEndpoints,
+} from '#adapters/utils/endpoints'
 import { renderPath, STATIC_OUTPUT, staticFolder } from '#adapters/utils/paths'
 import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { sayHeaderLimit } from '#adapters/utils/rules'
 import { PRERENDER_HEADER } from '#config/defaults'
+import type { FileRule, HeaderRule } from '#config/headers'
 import type { TrailingSlash } from '#config/paths'
 import { localizedRules, prefixRoot, sitemap, staticPages } from '#i18n/static'
 import { builtJobs } from '#jobs'
@@ -56,6 +63,7 @@ interface ServerEntry {
     i18n?: Parameters<typeof sitemap>[0]
     rules?: RulesByPath[]
     rateLimit?: Record<string, RateLimitRule>
+    headers?: HeaderRule[]
   }
 }
 
@@ -150,41 +158,52 @@ function sayUnnamed(jobs: readonly Job[], log: (message: string) => void): void 
     )
 }
 
+/** Says which endpoints a host only sends as what they are if it reads `_headers`: their names have no ending for it. */
+function sayUntyped(rules: readonly FileRule[], log: (message: string) => void): void {
+  const typed = rules.flatMap(({ path, set }) => {
+    const type = set?.['content-type']
+    return type ? [`${path} (${type})`] : []
+  })
+  if (typed.length > 0)
+    log(
+      `static: the type of these is in _headers alone, and a host that does not read it (GitHub Pages) sends them as downloads. An ending in the route's name (\`plans.json\`) tells every host:\n  ${typed.join(', ')}`,
+    )
+}
+
+/** Writes the files, and gives the headers the endpoints among them answered with. */
 async function renderFiles(
   ctx: ContextLike,
   out: string,
   all: Job[],
-  handler: ServerEntry['handler'],
+  { handler, options }: ServerEntry,
   origin: string,
-) {
+): Promise<EndpointHeaders> {
   ctx.log(`rendering ${all.length} static files`)
-  if (ctx.rust) await renderNativeFiles(ctx.rust.binary, ctx.outDir, out, all, ctx.report)
-  else
-    for (const job of all) {
-      const res = await handler(
-        new Request(job.path.startsWith('http') ? job.path : origin + job.path, {
-          // Files must be complete: wait for streamed (Suspense) content too.
-          headers: {
-            accept: job.page ? 'text/html' : '*/*',
-            [PRERENDER_HEADER]: '1',
-            ...job.headers,
-          },
-        }),
-      )
-      if (res.status !== 200 && !job.anyStatus)
-        throw new Error(`Prerender ${job.path} returned ${res.status}`)
-      const file = join(out, job.file)
-      mkdirSync(dirname(file), { recursive: true })
-      const body = new Uint8Array(await res.arrayBuffer())
-      writeFileSync(file, body)
-      ctx.report?.rendered(
-        job.anyStatus ? '404.html' : job.path,
-        job.page,
-        body,
-        false,
-        job.pattern,
-      )
-    }
+  const { headers: rules } = options ?? {}
+  if (ctx.rust) return renderNativeFiles(ctx.rust.binary, ctx.outDir, out, all, ctx.report, rules)
+  const endpoints: EndpointHeaders = {}
+  for (const job of all) {
+    const res = await handler(
+      new Request(job.path.startsWith('http') ? job.path : origin + job.path, {
+        // Files must be complete: wait for streamed (Suspense) content too.
+        headers: {
+          accept: job.page ? 'text/html' : '*/*',
+          [PRERENDER_HEADER]: '1',
+          ...job.headers,
+        },
+      }),
+    )
+    if (res.status !== 200 && !job.anyStatus)
+      throw new Error(`Prerender ${job.path} returned ${res.status}`)
+    const { blob, headers } = await fileAnswer(res, job.page, job.path, rules)
+    if (!job.page) endpoints[`/${job.file}`] = headers
+    const file = join(out, job.file)
+    mkdirSync(dirname(file), { recursive: true })
+    const body = new Uint8Array(await blob.arrayBuffer())
+    writeFileSync(file, body)
+    ctx.report?.rendered(job.anyStatus ? '404.html' : job.path, job.page, body, false, job.pattern)
+  }
+  return endpoints
 }
 
 // Resolve dynamic entries before clearing the previous site's output.
@@ -225,7 +244,8 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
     async build(ctx) {
       // Emptied first: it must be a folder of its own inside outDir.
       const out = staticFolder(ctx.outDir, output)
-      const { handler, routes, options: app } = (await import(ctx.serverEntry)) as ServerEntry
+      const entry = (await import(ctx.serverEntry)) as ServerEntry
+      const { routes, options: app } = entry
       checkStaticRules(routes, app, ctx.log)
       const jobs = await staticJobs(routes, options.paths)
       const i18n = app?.i18n
@@ -278,7 +298,13 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       sayUnnamed(all, ctx.log)
       for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
       const { report, excluded } = indexingReport(i18n, ctx.report, ctx.log)
-      await renderFiles(report ? { ...ctx, report } : ctx, out, all, handler, origin)
+      const endpoints = await renderFiles(
+        report ? { ...ctx, report } : ctx,
+        out,
+        all,
+        entry,
+        origin,
+      )
       if (ctx.previews) await ctx.previews(out, written)
       let headers = ctx.headers ?? []
       if (i18n) {
@@ -299,7 +325,11 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         if (map) writeFileSync(join(out, 'sitemap.xml'), map)
       }
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
-      writeHeaders(out, { ...ctx, headers })
+      const typed = endpointRules(endpoints, headers)
+      writeHeaders(out, { ...ctx, headers: [...headers, ...typed] })
+      sayUntyped(typed, ctx.log)
+      // `fyrqo preview` sends the files as such a host does.
+      noteEndpoints(dirname(ctx.serverEntry), endpoints)
       sayHeaderLimit(out, (m) => ctx.log(`static: ${m}`))
       // Include copied public files, dotfiles, previews and host metadata. Count only the
       // deployable directory and never read file contents or walk directory symlinks.
