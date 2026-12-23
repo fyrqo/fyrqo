@@ -789,6 +789,42 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'cpu-profile', '--test', 'ops'],
       roots: ['crate:fyrqo-server'],
     }
+  // The native WebTransport and WebRTC peers, which no other unit compiles.
+  if (crateList.some((c) => c.name === 'fyrqo-server'))
+    out.transports = {
+      kind: 'step',
+      job: 'rust',
+      cmd: [
+        'cargo',
+        'clippy',
+        '-p',
+        'fyrqo-server',
+        '--features',
+        'webtransport,webrtc',
+        '--all-targets',
+        '--',
+        '-D',
+        'warnings',
+      ],
+      roots: ['crate:fyrqo-server'],
+    }
+  if (crateList.some((c) => c.name === 'fyrqo-server'))
+    out['transports-test'] = {
+      kind: 'step',
+      job: 'rust',
+      cmd: [
+        'cargo',
+        'test',
+        '-p',
+        'fyrqo-server',
+        '--features',
+        'webtransport,webrtc',
+        '--lib',
+        '--test',
+        'webtransport',
+      ],
+      roots: ['crate:fyrqo-server'],
+    }
   // The built-in plugins compiled out (RFC 0031 §1): the binary of an app that lists none, which no other unit builds.
   if (crateList.some((c) => c.name === 'fyrqo-server'))
     out['builtins-off'] = {

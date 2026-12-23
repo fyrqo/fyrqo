@@ -437,15 +437,13 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - *pull_passes
-      # fmt, clippy and the tests per crate, the feature builds (profilers, tls, fetch, the test hooks) and wasm32:
-      # the preflight's Rust units, as `bun run preflight --rust` runs them; the parity runs have their own job.
+      # fmt, clippy and the tests per crate, the feature builds (profilers, native transports, tls, fetch, the test
+      # hooks) and wasm32: the preflight's Rust units, as `bun run preflight --rust` runs them; the parity runs have
+      # their own job.
       # --allow-incomplete: a test skipped for want of a tool on the runner, which CI has always let through.
       - run: "bun run preflight --rust --no-main --except=parity: --allow-incomplete"
       - *pack_passes
       - *keep_passes
-      - name: Native transport loopbacks
-        if: needs.changes.outputs.rust == 'true'
-        run: cargo test --locked -p fyrqo-server --features webtransport,webrtc
       - if: needs.changes.outputs.rust == 'true'
         run: cargo publish --workspace --dry-run
       # Spec types (TS, JSON Schema, Rust), Rust defaults and the config docs are generated: no drift.

@@ -235,8 +235,12 @@ async fn a_handler_that_panics_ends_neither_its_visitor_nor_the_listener() {
     host.stop().await;
 }
 
-/// What this process has in memory, where the system says it.
+/// What this process has in memory, where the system says it. The heap profiler's allocator writes every zeroed
+/// buffer, also the clients' own of 3 MB each: with it, this says nothing.
 fn resident_bytes() -> Option<usize> {
+    if cfg!(feature = "memory-profile") {
+        return None;
+    }
     let pages: usize = std::fs::read_to_string("/proc/self/statm").ok()?.split(' ').nth(1)?.parse().ok()?;
     Some(pages * 4096)
 }
