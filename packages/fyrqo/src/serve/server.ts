@@ -7,6 +7,7 @@ import {
   COMPRESSION,
   ENV_STAGE,
   FORWARDED_HEADERS,
+  FORWARDED_HOST,
   HEALTH_PATH,
   JOBS_MODE,
   METRICS_PATH,
@@ -202,6 +203,7 @@ export function serverWith(
   const env = { ...processEnv(), ...options.env }
   const limit = options.limits?.bodyBytes ?? BODY_LIMIT
   const trust = options.trustProxy ?? false
+  let toldHost = false
   // `server.compression`: off unless `true` or settings (whose `enabled` is on unless `false`).
   const compressing = options.compression ?? COMPRESSION
   const compression =
@@ -407,17 +409,23 @@ export function serverWith(
     let ip = connection?.remoteAddress
     let id: string | undefined
     if (trust !== false && trust !== 0) {
-      const fwd = readForwarded(
-        request.headers,
-        trust,
-        options.forwardedHeaders ?? FORWARDED_HEADERS,
-      )
+      const family = options.forwardedHeaders ?? FORWARDED_HEADERS
+      const fwd = readForwarded(request.headers, trust, family)
       ip = clientAddress(fwd, connection?.remoteAddress, trust)
       if (fwd.proto === 'http' || fwd.proto === 'https') url.protocol = `${fwd.proto}:`
-      if (fwd.host && validHost(fwd.host)) {
-        url.host = fwd.host
+      // An entry of `Forwarded` is the proxy's as a whole. `X-Forwarded-Host` passes through one that does not know it.
+      const named = fwd.host && validHost(fwd.host) ? fwd.host : undefined
+      if (named && family !== 'forwarded' && !(options.forwardedHost ?? FORWARDED_HOST)) {
+        if (!toldHost && options.forwardedHost === undefined && named !== url.host) {
+          toldHost = true
+          console.warn(
+            `[fyrqo] X-Forwarded-Host is ${named} and Host is ${url.host}: the server goes by Host, as a visitor can send the other one too. Set \`server.forwardedHost: true\` when your proxy writes it, or \`false\` to end this message.`,
+          )
+        }
+      } else if (named) {
+        url.host = named
         // The URL host setter keeps the old port when the new host has none.
-        if (!/:\d+$/.test(fwd.host)) url.port = ''
+        if (!/:\d+$/.test(named)) url.port = ''
       }
       if (url.href !== request.url) request = new Request(url, request)
     }

@@ -144,7 +144,7 @@ import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
 import { validatorCode } from './validator-code.ts'
 import { warnOnce } from './warn-once.ts'
-import { ownDrivers, perProcessState, workersKvNote } from './worker-state.ts'
+import { ownDrivers, perProcessState, trustProxyNote, workersKvNote } from './worker-state.ts'
 import { serverlessJobsNotes, serverlessNote } from './workers.ts'
 
 /**
@@ -709,8 +709,8 @@ export async function build(
   const target = options.dev || options.inProcess ? 'host' : rustTarget(config)
   const crates = findCrates(config.root, config.backend.crate, target)
   const endpoints = rustApiFiles(config, crates, (message) => warnOnce(config.root, message))
-  const kvNote = workersKvNote(config)
-  if (kvNote) warnOnce(config.root, kvNote)
+  for (const note of [workersKvNote(config), trustProxyNote(config)])
+    if (note) warnOnce(config.root, note)
   // Before bundling: a build that fails later still updates the route types.
   if (config.routes.types)
     await writeRouteTypes(config.workDir, config.routesDir, {

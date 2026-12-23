@@ -115,6 +115,8 @@ export const KEEP_ALIVE_TIMEOUT = 5
 export const BODY_READ_PAUSE = 1000
 /** Family the reverse proxy supplies when trust is enabled. */
 export const FORWARDED_HEADERS = 'x-forwarded'
+/** Whether the site's host is the one in `X-Forwarded-Host`. A visitor can send it through a proxy that does not know it. */
+export const FORWARDED_HOST = false
 /** Upper bound on fragmentation independent of the message byte count. */
 export const WEBSOCKET_FRAGMENTS = 1024
 /** Seconds a WebSocket's client may be silent before it is let go, as with `Bun.serve`. A ping asks it before. */

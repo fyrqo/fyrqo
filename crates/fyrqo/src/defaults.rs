@@ -167,6 +167,7 @@ pub const FETCH_TIMEOUT: u64 = 10_000;
 pub const FETCH_USER_AGENT: &str = "fyrqo";
 pub const FONT_PRELOADS: u64 = 3;
 pub const FORWARDED_HEADERS: &str = "x-forwarded";
+pub const FORWARDED_HOST: bool = false;
 pub const FORWARDED_PREFIX_HEADER: &str = "x-forwarded-prefix";
 pub const FRAME_OPTIONS: &str = "SAMEORIGIN";
 pub const GZIP_LEVEL: u64 = 6;

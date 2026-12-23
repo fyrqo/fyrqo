@@ -171,7 +171,8 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `server.fetch.idleMs` | `number` | `90000` | Milliseconds an idle connection is kept. Rust server; Bun, Node and Deno keep their own pools. |
 | `server.fetch.allow` | `string[]` | — | Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com` for its subdomains), checked on every redirect too. Any host when unset; set it when URLs are built from input. |
 | `server.forwardedHeaders` | `"x-forwarded" \| "forwarded"` | `"x-forwarded"` | Use only the header family written by your trusted proxy. Requires trustProxy. |
-| `server.trustProxy` | `boolean \| number` | `false` | Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies. |
+| `server.forwardedHost` | `boolean` | `false` | Take the site's host from `X-Forwarded-Host`, not from `Host`. For a proxy that changes `Host` and writes this header itself: a visitor can send it through any other. Requires trustProxy. |
+| `server.trustProxy` | `boolean \| number` | `false` | Trust the `X-Forwarded-*` (or `Forwarded`) headers: the number of [proxies in front](/docs/deployment#forwarded-request-headers). `true` takes the first address in the header, which a visitor can write unless your proxy replaces it. |
 | `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. Use `requestId()` from `fyrqo/plugins`. This key works until 1.0. |
 | `server.requestId.header` | `string` | `"x-request-id"` | Header name. |
 | `server.health` | `boolean (or per stage) \| object` | `false` | Health and readiness endpoints. Off by default. Use `health()` from `fyrqo/plugins`. This key works until 1.0. |

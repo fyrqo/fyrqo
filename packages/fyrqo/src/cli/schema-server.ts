@@ -283,10 +283,14 @@ export const serverSpec: Spec = {
       default: d.FORWARDED_HEADERS,
       doc: 'Use only the header family written by your trusted proxy. Requires trustProxy.',
     },
+    forwardedHost: bool(
+      "Take the site's host from `X-Forwarded-Host`, not from `Host`. For a proxy that changes `Host` and writes this header itself: a visitor can send it through any other. Requires trustProxy.",
+      d.FORWARDED_HOST,
+    ),
     trustProxy: {
       type: 'union',
       of: [{ type: 'boolean' }, { type: 'number' }],
-      doc: 'Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies.',
+      doc: 'Trust the `X-Forwarded-*` (or `Forwarded`) headers: the number of [proxies in front](/docs/deployment#forwarded-request-headers). `true` takes the first address in the header, which a visitor can write unless your proxy replaces it.',
       default: false,
     },
     requestId: {

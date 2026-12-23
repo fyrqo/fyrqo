@@ -880,7 +880,9 @@ export interface ServeOptions {
   fetch?: FetchOptions
   /** Header family written by the trusted proxy. */
   forwardedHeaders?: ForwardedHeaders
-  /** Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default. */
+  /** Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default. */
+  forwardedHost?: boolean
+  /** Trust the `X-Forwarded-*` (or `Forwarded`) headers of the proxies in front: their number. The visitor's address is the entry that the first of them wrote. `true` takes the first entry of all, which a visitor can write unless the proxy replaces the header. Off by default. */
   trustProxy?: boolean | number
   /** Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default. */
   requestId?:

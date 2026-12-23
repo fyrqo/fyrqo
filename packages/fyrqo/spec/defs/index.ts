@@ -1448,7 +1448,13 @@ const ServeOptions = s
       .union([s.boolean(), nonNeg()])
       .optional()
       .describe(
-        'Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default.',
+    forwardedHost: s
+      .boolean()
+      .optional()
+      .describe(
+        "Take the site's host from `X-Forwarded-Host`, not from `Host`: for a proxy that changes `Host` and writes this header itself. A visitor can send it through any other. Off by default.",
+      ),
+        "Trust the `X-Forwarded-*` (or `Forwarded`) headers of the proxies in front: their number. The visitor's address is the entry that the first of them wrote. `true` takes the first entry of all, which a visitor can write unless the proxy replaces the header. Off by default.",
       ),
     requestId: s
       .union([s.boolean(), s.object({ header: s.string().optional() })])

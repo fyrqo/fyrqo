@@ -295,14 +295,47 @@ over HTTP/2 they end the request's own stream.
 
 ### Forwarded request headers
 
-Keep `server.trustProxy` off on a directly reachable host. Behind a trusted proxy that overwrites
-client input, restrict access to that proxy and set the trusted hop count. By default the server
-uses only `X-Forwarded-*`. Select `server.forwardedHeaders: 'forwarded'` when the proxy writes
-RFC 7239 `Forwarded`. Both runtimes ignore the other family. The TCP PROXY protocol has its
-own listener setting.
+Behind a proxy the server sees the proxy's address, and plain HTTP where the browser has HTTPS. The proxy tells the
+rest in headers, and `server.trustProxy` is the number of proxies whose headers count:
 
-The client's address is the element your proxies vouch for: with `trustProxy: 2` the second from the end, with `true`
-the first. When it is no IP address (`unknown`, a name, nothing), the request has no client address:
+```ts
+export default defineConfig({ server: { trustProxy: 1 } })
+```
+
+| In front of the app | `trustProxy` |
+| --- | --- |
+| nginx, Caddy, Traefik or an ingress controller | `1` |
+| AWS Application Load Balancer | `1` |
+| Cloudflare's proxy | `1` |
+| Google Cloud's Application Load Balancer, which adds its own address too | `2` |
+| Cloudflare, and nginx behind it | `2` |
+
+Each proxy adds the address it was asked from to the end of `X-Forwarded-For`, after what the visitor sent. So the
+server counts from the end. nginx sends nothing by itself and needs these lines:
+
+```nginx
+location / {
+  proxy_pass http://127.0.0.1:3000;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+- **Without `trustProxy`**, the headers are ignored. [Rate limits](/docs/sessions#rate-limits) then count all visitors as
+  one, `ctx.url` says `http:`, and older browsers' [forms](/docs/security#cross-site-form-posts) are refused. The log says
+  so when a page comes from HTTPS.
+- **On a host that visitors reach directly**, leave it off. Behind a proxy, let nobody else reach the server: whoever does
+  can write these headers.
+- **`trustProxy: true`** takes the first address in the header. A visitor can write that one, and get past every rate
+  limit, unless the proxy replaces the header (nginx with `X-Forwarded-For $remote_addr`). `fyrqo build` warns of it.
+- **The site's host** is the request's `Host`. Few proxies change it, such as Apache without `ProxyPreserveHost` or Azure
+  Front Door. They send the visitor's in `X-Forwarded-Host`: take it with `server.forwardedHost: true`. Most others
+  pass that header on as a visitor sent it, and links made from `ctx.url` would then lead to a host of their choice.
+- **`Forwarded`** (RFC 7239) instead of `X-Forwarded-*`: `server.forwardedHeaders: 'forwarded'`. The server reads one of
+  the two families and ignores the other. The TCP PROXY protocol has its [own setting](#behind-a-tcp-load-balancer-the-proxy-protocol).
+
+When the entry of your first proxy is no IP address (`unknown`, a name, nothing), the request has no client address:
 `ctx.platform.clientAddress` is `undefined`, and [IP rate limits](/docs/sessions#rate-limits) count such requests
 together and warn. The server never puts the proxy's own address in its place. A request without the header did not
 come through the proxy, such as a check on the machine itself, and has the address of its connection.

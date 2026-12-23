@@ -159,6 +159,8 @@ pub struct Server {
     pub(crate) env: Arc<HashMap<String, String>>,
     limit: u64,
     trust: Trust,
+    /// A forwarded host that is not used is told once.
+    told_host: std::sync::Once,
     #[cfg(feature = "compression")]
     compressor: Option<Compressor>,
     id_header: Option<String>,
@@ -356,6 +358,7 @@ impl Server {
             env: Arc::new(options.env.clone()),
             limit: options.limits.body_bytes.unwrap_or(d::BODY_LIMIT),
             trust: Trust::from_option(options.trust_proxy.as_ref()),
+            told_host: std::sync::Once::new(),
             #[cfg(feature = "compression")]
             compressor: options.compression().map(|c| Compressor::new(&c)),
             id_header,
@@ -629,8 +632,17 @@ impl Server {
             if let Some(p) = fwd.proto.filter(|p| p == "http" || p == "https") {
                 scheme = p;
             }
+            // An entry of `Forwarded` is the proxy's as a whole. `X-Forwarded-Host` passes through one that does not
+            // know it.
+            let asked = self.options.forwarded_host;
             if let Some(h) = fwd.host.filter(|h| valid_host(h)) {
-                host = h;
+                if standard || asked.unwrap_or(fyrqo::defaults::FORWARDED_HOST) {
+                    host = h;
+                } else if asked.is_none() && h != host {
+                    self.told_host.call_once(|| {
+                        eprintln!("[fyrqo] X-Forwarded-Host is {h} and Host is {host}: the server goes by Host, as a visitor can send the other one too. Set `server.forwardedHost: true` when your proxy writes it, or `false` to end this message.");
+                    });
+                }
             }
         }
         let path_and_query = parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string();

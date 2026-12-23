@@ -164,6 +164,15 @@ export function workersKvNote(config: ResolvedConfig): string | undefined {
   return `data.kv: Workers KV takes one write per second to a key, and other locations see it up to a minute later. So ${effects.join(', and ')}. A store that counts exactly: https://www.fyrqo.com/docs/cloudflare#exact-counts`
 }
 
+/**
+ * With `trustProxy: true`, whoever writes `X-Forwarded-For` picks the address their requests are counted by, for
+ * `fyrqo build`: `undefined` without that, or without rate limits.
+ */
+export function trustProxyNote(config: ResolvedConfig): string | undefined {
+  if (config.server.trustProxy !== true || !usesOf(config).limits) return undefined
+  return "server.trustProxy: `true` takes the first address in the proxy's header, and a visitor can write that one. So they get past `rateLimit`, unless the proxy replaces the header. Set the number of proxies instead: https://www.fyrqo.com/docs/deployment#forwarded-request-headers"
+}
+
 /** The names `serve/workers.ts` has words for, of what this app keeps in one process's memory. */
 export function perProcessState(config: ResolvedConfig, channels: number, jobs = 0): string[] {
   const { app } = config

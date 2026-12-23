@@ -322,6 +322,16 @@ spec:
     - { name: http, port: 80, targetPort: http }
 ```
 
+An ingress in front of the Service ends HTTPS and tells the server who the visitor is in headers, which the server
+reads when you say so:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({ server: { trustProxy: 1 } })
+```
+
+Count a load balancer before the ingress too. Without this setting, rate limits count all visitors as one, `ctx.url`
+says `http:`, and older browsers cannot post your forms: [Forwarded request headers](/docs/deployment#forwarded-request-headers).
+
 ### While a release rolls out
 
 During a rolling update both releases answer. A page of one names style sheets and scripts that the pods of the other
