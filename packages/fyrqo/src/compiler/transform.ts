@@ -42,8 +42,10 @@ export type CompileMode = 'dom' | 'ssr'
 export interface CompileOptions {
   /** `dom` emits client code (templates + bindings, which also hydrate); `ssr` emits string rendering. */
   mode: CompileMode
-  /** Only the live dev server instruments local signals and preserves source lines for Bun's maps. */
+  /** Only the live dev server instruments local signals. It keeps the lines, too. */
   live?: boolean
+  /** Leave every statement on its line of the source, for a source map by lines. */
+  keepLines?: boolean
   /** Stable module id used for island lookup, usually the path relative to the project root. */
   id?: string
   /** Module the dom-mode helpers are imported from. */
@@ -643,6 +645,7 @@ function clientOnly(program: Program): boolean {
 export function compile(input: string, filename: string, options: CompileOptions): CompileResult {
   let source = input
   let program = parse(filename, source)
+  const keepLines = !!(options.live || options.keepLines)
   const idIssues = options.routeFile
     ? routeIdIssues(source, filename, program, options.routeFile)
     : []
@@ -657,7 +660,11 @@ export function compile(input: string, filename: string, options: CompileOptions
     }
   }
   if (route && options.mode === 'dom') {
-    const stripped = browserPart(source, program, filename, { ...options, page })
+    const stripped = browserPart(source, program, filename, {
+      ...options,
+      page,
+      live: keepLines,
+    })
     if (stripped !== source) {
       source = stripped
       program = parse(filename, source)
@@ -712,7 +719,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   for (const root of roots) {
     validateJsx(root, filename, source)
     let jsx = t.jsx(root)
-    if (options.live) {
+    if (keepLines) {
       const lines = source.slice(root.start, root.end).split('\n').length - jsx.split('\n').length
       if (lines > 0) jsx += '\n'.repeat(lines)
     }
@@ -725,7 +732,7 @@ export function compile(input: string, filename: string, options: CompileOptions
       if (island.kind === 'declaration') {
         s.appendRight(
           island.end,
-          `${options.live ? ' ' : '\n'}${island.name} = ${t.helper('island')}(${id}, ${jsLiteral(island.name)}, ${island.name});`,
+          `${keepLines ? ' ' : '\n'}${island.name} = ${t.helper('island')}(${id}, ${jsLiteral(island.name)}, ${island.name});`,
         )
       } else {
         s.prependRight(island.initStart, `${t.helper('island')}(${id}, ${jsLiteral(island.name)}, `)
@@ -750,7 +757,8 @@ export function compile(input: string, filename: string, options: CompileOptions
   }
 
   if (t.hoisted.size > 0) templateHelpers(t, program, islands.length > 0)
-  const prelude = importsFor(t, options)
+  const imports = importsFor(t, options)
+  const prelude = keepLines ? imports.replaceAll('\n', ' ') : imports
   if (prelude) s.prepend(prelude)
   return { code: s.toString(), islands: islands.map((i) => i.name), ...extra }
 }
@@ -780,7 +788,7 @@ function importsFor(t: Transformer, options: CompileOptions): string {
     prelude += `const _tmpl$${i} = _$template(${jsLiteral(html)});\n`
   for (const name of ['compare', 'fields']) if (t.helpers.has(name)) prelude += `_$${name}();\n`
   if (t.delegated.size > 0) prelude += `_$delegate(${jsLiteral([...t.delegated].sort())});\n`
-  return options.live ? prelude.replaceAll('\n', ' ') : prelude
+  return prelude
 }
 
 export type { Expression }
