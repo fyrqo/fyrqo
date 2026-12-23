@@ -81,7 +81,7 @@ describe("the Cloudflare guide's kv over D1, as printed", () => {
       .prepare(/CREATE TABLE.*/.exec(code)?.[0] ?? '')
       .bind()
       .run()
-    return (await import(file)).d1Kv(db)
+    return (await import(file)).d1Kv({ env: { DB: db } })
   }
   run(kvConformance(make, { ttl: 1 }))
 

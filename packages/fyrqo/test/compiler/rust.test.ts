@@ -676,6 +676,15 @@ export default function P(props: { todos: { id: string }[] }) {
   )
 })
 
+test('a `message()` that nothing extracted stops the build, with the way to extract it', () => {
+  const source = `import { message } from 'fyrqo/i18n'
+export const title = () => message('About us')
+export default function P() { return <h1>{title().key}</h1> }`
+  expect(() => emit(source)).toThrow(
+    '`message()` is found in .tsx files and in those `i18n.scripts` names. Add this file there.',
+  )
+})
+
 test('compiled messages become fyrqo::i18n lookups, tags render inline', () => {
   const code = emit(`import { l, m, plural, select, t, locale, locales } from '@fyrqo/i18n'
 import { For } from 'fyrqo'

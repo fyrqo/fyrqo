@@ -96,7 +96,7 @@ export default function Layout(props: LayoutProps<'/'>) {
 }
 ```
 
-Layouts nest from the routes root down. They can also export `loader` and `head`. A page's `head` overrides its layouts' values. A layout's id is its folder, route groups kept: `LayoutProps<'/(app)'>`.
+Layouts nest from the routes root down. They can also export `loader` and `head`. A page's `head` overrides its layouts' values. A layout's id is its folder, route groups kept: `LayoutProps<'/(app)'>`. A layout that is there for its `rules` or its `guard` alone returns its children: `export default ({ children }: LayoutProps) => children`.
 
 ## Route rules
 

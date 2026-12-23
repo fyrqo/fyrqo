@@ -271,7 +271,7 @@ impl Ctx {
             return Err(Error::Other(
                 self.session_error
                     .as_deref()
-                    .unwrap_or("[fyrqo] ctx.session needs `app.session` in fyrqo.config.ts")
+                    .unwrap_or("[fyrqo] ctx.session needs the sessions plugin in fyrqo.config.ts: `plugins: [sessions()]`")
                     .to_string(),
             ));
         };

@@ -108,6 +108,21 @@ export const page = (): Element | null => document.querySelector('main')
 export const missing = (ctx: RequestContext): unknown => ctx.platform.env.NOPE
 `,
   )
+  // Cloudflare's own modules, with the bindings of the app.
+  writeFileSync(
+    join(app, 'src', 'counter.ts'),
+    `import { DurableObject, env } from 'cloudflare:workers'
+
+export class Counter extends DurableObject {
+  async value(): Promise<number> {
+    return (await this.ctx.storage.get<number>('value')) ?? 0
+  }
+}
+export const key = (): string => env.API_KEY
+// @ts-expect-error: not a binding of this app
+export const missing = (): unknown => env.NOPE
+`,
+  )
   writeFileSync(
     join(app, 'tsconfig.json'),
     JSON.stringify({

@@ -40,8 +40,8 @@ test('the samples that cannot hold yet only become fewer', () => {
   // Fewer is the point: write the new number here. A sample that joins them needs a reason no code can remove.
   expect({ unchecked: count('not checked'), typescript: count('TypeScript runtime only') }).toEqual(
     {
-      unchecked: 2,
-      typescript: 5,
+      unchecked: 0,
+      typescript: 6,
     },
   )
 })

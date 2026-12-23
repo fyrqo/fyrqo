@@ -319,9 +319,9 @@ export function unavailableSession(message: string): Session {
   }
 }
 
-/** `ctx.session` when `app.session` is not configured: any use says how to turn it on. */
+/** `ctx.session` without the sessions plugin: any use says how to turn it on. */
 export const noSession: Session = unavailableSession(
-  '[fyrqo] ctx.session needs `app.session` in fyrqo.config.ts',
+  '[fyrqo] ctx.session needs the sessions plugin in fyrqo.config.ts: `plugins: [sessions()]`',
 )
 
 /** `ctx.session` in the render `revalidate` keeps for everybody. */

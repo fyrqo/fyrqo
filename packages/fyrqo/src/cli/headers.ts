@@ -5,7 +5,7 @@ import {
   scriptHash,
   securityRule,
 } from '#config/headers'
-import { cacheControlOf, type Rules } from '#router'
+import { type BuiltinRules, cacheControlOf } from '#router'
 import {
   type AppOptions,
   type ClientManifest,
@@ -20,7 +20,7 @@ import type { ResolvedConfig } from './config.ts'
  */
 export async function resolveHeaderRules(
   config: Pick<ResolvedConfig, 'security' | 'headers' | 'stage' | 'adapter'> & {
-    rules?: Record<string, Rules>
+    rules?: Record<string, BuiltinRules>
   },
   manifest: ClientManifest,
   options: AppOptions,
@@ -45,7 +45,7 @@ export async function resolveHeaderRules(
  * `headers: null` removes, on its paths, every header the rules before it set.
  */
 export function ruleHeaderRules(
-  rules: Record<string, Rules> | undefined,
+  rules: Record<string, BuiltinRules> | undefined,
   before: readonly HeaderRule[],
 ): Required<HeaderRule>[] {
   const names = new Set(before.flatMap((r) => Object.keys(r.set ?? {})))
@@ -70,7 +70,7 @@ export function ruleHeaderRules(
  * themselves: these are for the files.
  */
 export function ruleCacheRules(
-  rules: Record<string, Rules> | undefined,
+  rules: Record<string, BuiltinRules> | undefined,
   immutable: { prefix: string; cacheControl: string },
 ): Required<HeaderRule>[] {
   const out: Required<HeaderRule>[] = Object.entries(rules ?? {}).flatMap(([path, r]) => {

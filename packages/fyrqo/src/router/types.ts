@@ -45,21 +45,44 @@ type OwnDrivers = DataRegistry extends { hooks: { drivers: infer D } } ? D : unk
 type Slot<K extends string, Fallback> = OwnDrivers extends { [P in K]?: infer S }
   ? Made<Exclude<S, undefined>, Fallback>
   : Fallback
-/** The names of the `data` options' `kvs` or `dbs`. */
-type OptionNames<K extends string> = DataRegistry extends { [P in K]: infer N } ? N & string : never
+/** A database with methods another driver may lack. */
+type DatabaseWith<K extends keyof Database> = Database & Required<Pick<Database, K>>
+/** The built-in databases by the `driver` of their `data` option. */
+interface BuiltInDatabases {
+  sqlite: DatabaseWith<'dialect' | 'batch' | 'transaction'>
+  d1: DatabaseWith<'dialect' | 'batch'>
+}
+type DatabaseOf<Driver> = Driver extends keyof BuiltInDatabases
+  ? BuiltInDatabases[Driver]
+  : Database
+/** The stores of the `data` options' `kvs` or `dbs`, by name. */
+type OptionStores<K extends string> = DataRegistry extends { [P in K]: infer N }
+  ? N
+  : Record<never, never>
 type OwnNamed<K extends string> = OwnDrivers extends { [P in K]?: infer R }
   ? Exclude<R, undefined>
   : Record<never, never>
-type Named<K extends 'kvs' | 'dbs', Fallback> = [OptionNames<K> | keyof OwnNamed<K>] extends [never]
+type Named<K extends 'kvs' | 'dbs', Fallback> = [
+  keyof OptionStores<K> | keyof OwnNamed<K>,
+] extends [never]
   ? Readonly<Record<string, Fallback>>
-  : { readonly [N in OptionNames<K>]: Fallback } & {
-      readonly [N in keyof OwnNamed<K>]: Made<OwnNamed<K>[N], Fallback>
-    }
+  : {
+      readonly [N in Exclude<keyof OptionStores<K>, keyof OwnNamed<K>>]: K extends 'dbs'
+        ? DatabaseOf<OptionStores<K>[N]>
+        : Fallback
+    } & { readonly [N in keyof OwnNamed<K>]: Made<OwnNamed<K>[N], Fallback> }
 
 /** `ctx.kv`: the `KvStore` of `data.kv`, or the type of `drivers.kv`. */
 export type AppKv = Slot<'kv', KvStore>
-/** `ctx.db`: the `Database` of `data.db`, or the type of `drivers.db` (its own methods included). */
-export type AppDatabase = Slot<'db', Database>
+/**
+ * `ctx.db`: the `Database` of `data.db` (`batch` and `transaction` are there when its driver has them), or the type of
+ * `drivers.db` (its own methods included).
+ */
+export type AppDatabase = [keyof OwnDrivers & 'db'] extends [never]
+  ? DataRegistry extends { db: infer Driver }
+    ? DatabaseOf<Driver>
+    : Database
+  : Slot<'db', Database>
 /** `ctx.files`: the `FileStore` of `data.files`, or the type of `drivers.files`. */
 export type AppFiles = Slot<'files', FileStore>
 /** `ctx.kvs`: the named KV stores (`data.kvs`, `drivers.kvs`). */
@@ -309,7 +332,7 @@ export interface SessionData {}
 /** A session's values: the typed keys of `SessionData`, and any other key as `unknown`. */
 export type SessionValues = SessionData & Record<string, unknown>
 
-/** `ctx.session` (`app.session` in the config): data kept for a visitor in an encrypted, signed cookie. */
+/** `ctx.session` (the `sessions()` plugin): data kept for a visitor in an encrypted, signed cookie. */
 export interface Session {
   /** A random id for this session, new after `regenerate()`. For logs and audit, never as a secret. */
   readonly id: string
@@ -390,7 +413,7 @@ interface ContextBase<P, S, R = unknown> {
   locale: Locale
   /** The request's cookies, and the ones the response sets. */
   cookies: Cookies
-  /** The visitor's session (`app.session`). Without it configured, using it throws. */
+  /** The visitor's session, with the `sessions()` plugin. Without the plugin, using it throws. */
   session: Session
 }
 

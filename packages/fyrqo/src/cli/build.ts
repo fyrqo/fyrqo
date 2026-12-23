@@ -134,6 +134,7 @@ import {
   reportHooks,
 } from './reactive-modules.ts'
 import { areaSpecifier } from './resolve.ts'
+import { checkComponents } from './route-components.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
 import { loadServer } from './server-error.ts'
@@ -323,6 +324,20 @@ export function exportsSearch(file: string): boolean {
   return SEARCH_EXPORT.test(readFileSync(file, 'utf8'))
 }
 
+/** Names the modules of a generated entry as they are asked for, each with its line in `imports`. */
+function moduleNames(genDir: string, imports: string[]): (file: string) => string {
+  const names = new Map<string, string>()
+  return (file) => {
+    let n = names.get(file)
+    if (!n) {
+      n = `m${names.size}`
+      names.set(file, n)
+      imports.push(`import * as ${n} from ${JSON.stringify(importPath(genDir, file))}`)
+    }
+    return n
+  }
+}
+
 /** Writes the generated server entry that statically imports every route module. */
 async function writeServerEntry(
   config: ResolvedConfig,
@@ -338,17 +353,9 @@ async function writeServerEntry(
     routes: config.backend.routes,
   })
   reportLists(config.backend.routes, scan, config.service?.name)
+  checkComponents(scan, config.root, dev)
   const imports: string[] = []
-  const names = new Map<string, string>()
-  const name = (file: string): string => {
-    let n = names.get(file)
-    if (!n) {
-      n = `m${names.size}`
-      names.set(file, n)
-      imports.push(`import * as ${n} from ${JSON.stringify(importPath(genDir, file))}`)
-    }
-    return n
-  }
+  const name = moduleNames(genDir, imports)
   const boundary = (b: BoundaryFile): string =>
     `{ page: ${name(b.file)}, layouts: [${b.layouts.map(name).join(', ')}] }`
   const boundaries = (b: { error?: BoundaryFile; notFound?: BoundaryFile }, parts: string[]) => {
@@ -370,6 +377,10 @@ async function writeServerEntry(
     if (r.loading) parts.push(`loading: ${name(r.loading)}`)
     return `  { ${boundaries(r, parts).join(', ')} }`
   })
+  // Named here, not in the text below: a `+loading` that no page uses is imported for this list alone.
+  const loading = scan.loading.map(
+    (l) => `  { pattern: ${JSON.stringify(l.pattern)}, page: ${name(l.file)} }`,
+  )
   const fallbacks = scan.fallbacks.map((f) => {
     const parts = [`id: ${JSON.stringify(f.id)}`, `pattern: ${JSON.stringify(f.pattern)}`]
     const chain = f.layouts.map((l) => layoutSource(config.routesDir, l))
@@ -424,7 +435,7 @@ export const serverHooks = ${hooks ? 'hooks' : 'undefined'}
 export const codecs = ${hooks ? 'hooks.codecs' : 'undefined'}
 ${builtins.compressor}
 export const loading = [
-${scan.loading.map((l) => `  { pattern: ${JSON.stringify(l.pattern)}, page: ${name(l.file)} }`).join(',\n')}
+${loading.join(',\n')}
 ]
 
 /** Renders every \`+loading\` page to HTML, for the client router. */

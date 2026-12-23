@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -7,6 +7,7 @@ import {
   envBody,
   fallbackDts,
   MISSING_TOOLS,
+  modulesDts,
   typeNames,
   workersTypesExports,
   writeCloudflareTypes,
@@ -87,6 +88,42 @@ test('workersTypesExports reads the export names of workers-types', () => {
   ]).toEqual(['KVNamespace', 'D1Database', 'Ai'])
 })
 
+/** The shape of `@cloudflare/workers-types/index.d.ts`: globals, and the modules of the runtime between them. */
+const GLOBALS = `interface Socket {}
+declare class Request {}
+declare module "cloudflare:workers" {
+  export = CloudflareWorkersModule;
+}
+declare module "assets:*" {
+  export const onRequest: PagesFunction;
+}
+declare module "cloudflare:sockets" {
+  /** Opens a Socket, and says Hidden nowhere else. */
+  export function connect(address: string | SocketAddress): Socket;
+  export type Local = Socket | Hidden.Request;
+}
+`
+
+test('modulesDts declares the runtime’s own modules with what they need, and none of the globals', () => {
+  const names = new Set(['CloudflareWorkersModule', 'Local', 'Request', 'Socket', 'SocketAddress'])
+  expect(modulesDts(GLOBALS, (n) => names.has(n))).toBe(
+    `// Written by fyrqo sync from @cloudflare/workers-types. Do not edit.
+
+declare module 'cloudflare:workers' {
+  import { CloudflareWorkersModule } from '@cloudflare/workers-types/index.ts'
+  export = CloudflareWorkersModule;
+}
+
+declare module 'cloudflare:sockets' {
+  import { Socket, SocketAddress } from '@cloudflare/workers-types/index.ts'
+  /** Opens a Socket, and says Hidden nowhere else. */
+  export function connect(address: string | SocketAddress): Socket;
+  export type Local = Socket | Hidden.Request;
+}
+`,
+  )
+})
+
 test('without wrangler: a fallback that still compiles, and one warning per process', async () => {
   expect(fallbackDts(false)).toContain('env: Record<string, unknown>')
   expect(fallbackDts(false)).toContain('ctx: unknown')
@@ -108,4 +145,27 @@ test('without wrangler: a fallback that still compiles, and one warning per proc
   const workDir = join(root, 'var', 'fyrqo')
   await writeCloudflareTypes({ root, workDir, log: () => {} }, {})
   expect(readFileSync(join(workDir, 'types', 'cloudflare.d.ts'), 'utf8')).toBe(fallbackDts(false))
+})
+
+test('the modules are written with the package installed, unless the app has its globals already', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-cf-modules-'))
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  const types = join(root, 'node_modules', '@cloudflare', 'workers-types')
+  mkdirSync(types, { recursive: true })
+  writeFileSync(
+    join(types, 'package.json'),
+    '{ "name": "@cloudflare/workers-types", "version": "1.0.0" }',
+  )
+  writeFileSync(join(types, 'index.ts'), 'export declare namespace CloudflareWorkersModule {}\n')
+  writeFileSync(join(types, 'index.d.ts'), GLOBALS)
+  const written = async () => {
+    await writeCloudflareTypes({ root, log: () => {} }, {})
+    return readFileSync(join(root, '.fyrqo', 'types', 'cloudflare-modules.d.ts'), 'utf8')
+  }
+  expect(await written()).toContain("declare module 'cloudflare:workers'")
+  writeFileSync(
+    join(root, 'tsconfig.json'),
+    '{ "compilerOptions": { "types": ["@cloudflare/workers-types"] } }',
+  )
+  expect(await written()).not.toContain('declare module')
 })

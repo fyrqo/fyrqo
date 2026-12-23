@@ -15,7 +15,7 @@ export type {
 } from './client.ts'
 export { loadApp, testClient } from './client.ts'
 export { clock, duration } from './clock.ts'
-export type { ContextOptions, TestContext } from './context.ts'
+export type { ContextOptions, RouteContextOptions, TestContext } from './context.ts'
 export { createContext, memoryFiles, memorySession } from './context.ts'
 export type { MockAnswer, MockedFetch, MockMatch, MockRoutes } from './fetch.ts'
 export { mockFetch } from './fetch.ts'

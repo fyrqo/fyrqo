@@ -6,6 +6,7 @@ import { scanRoutes } from '#router/scan'
 import type { ResolvedConfig } from './config.ts'
 import { doctor, type Finding } from './doctor.ts'
 import { appModules, type HooksFound, hookIssues, reactiveModules } from './reactive-modules.ts'
+import { withoutComponent } from './route-components.ts'
 import { checkPortable } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
 import { loadServices } from './service-run.ts'
@@ -50,11 +51,13 @@ async function checkTarget(
   const warn = (message: string) =>
     issues.push({ level: 'warning', message, fix: 'Check the route tree' })
   try {
-    await scanRoutes(config.routesDir, {
+    const scan = await scanRoutes(config.routesDir, {
       apiBase: config.api.base,
       routes: config.backend.routes,
       endpoints: rustApiFiles(config, undefined, warn),
     })
+    for (const message of withoutComponent(scan, root))
+      issues.push({ level: 'error', message, fix: 'Export the component' })
   } catch (e) {
     issues.push({
       level: 'error',

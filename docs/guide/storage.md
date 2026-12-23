@@ -45,15 +45,16 @@ export default defineConfig({
 
 ## Transactions and batches
 
-`batch` runs statements in order, all of them or none. It is portable (both runtimes, SQLite and D1). A driver may
-lack it, so its type is optional: the `!` says that yours has it.
+`batch` runs statements in order, all of them or none. It is portable (both runtimes, SQLite and D1). `ctx.db` has the
+type of your driver, so TypeScript knows whether it has `batch` and `transaction` (the table below). A plain `Database`
+may lack both: ask first, with `if (db.batch)`.
 
 ```ts title="src/routes/api/orders/+server.ts"
 import type { RequestContext } from 'fyrqo/server'
 
 export async function POST(ctx: RequestContext) {
   const { id, items } = await ctx.request.json()
-  await ctx.db.batch!([
+  await ctx.db.batch([
     { sql: 'INSERT INTO orders (id) VALUES (?)', params: [id] },
     ...items.map((sku: string) => ({ sql: 'UPDATE stock SET n = n - 1 WHERE sku = ?', params: [sku] })),
   ])
@@ -67,8 +68,8 @@ transaction, so a statement on `ctx.db` waits until it ends, and one made inside
 `transaction` inside one is a savepoint, undone alone.
 
 ```ts
-export async function move(db: Database, from: string, to: string, amount: number) {
-  return db.transaction!(async (tx) => {
+export async function move(db: AppDatabase, from: string, to: string, amount: number) {
+  return db.transaction(async (tx) => {
     const [row] = await tx.query<{ n: number }>('SELECT n FROM accounts WHERE id = ?', [from])
     if (!row || row.n < amount) throw error(409, 'Not enough')
     await tx.run('UPDATE accounts SET n = n - ? WHERE id = ?', [amount, from])

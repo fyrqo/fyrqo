@@ -31,6 +31,12 @@ export type { RateLimit }
  */
 export type Rules = [keyof PluginRules] extends [never] ? BuiltinRules : BuiltinRules & PluginRules
 
+/**
+ * The rules of a path in the config. The app's plugins are read from the config itself, so its own type can't name
+ * them: `defineConfig` knows the keys of the plugins it lists, and the build refuses a key no plugin has.
+ */
+export type ConfigRules = BuiltinRules & { [plugin: string]: unknown }
+
 /** The built-in rule keys. */
 export interface BuiltinRules {
   /** `Cache-Control` when the handler sets none: a string, the directives as an object, or `false` (`no-store`). */

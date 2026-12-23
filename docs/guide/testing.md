@@ -75,7 +75,7 @@ import { createContext } from 'fyrqo/test'
 import { loader } from '../src/routes/blog/[slug]/+page.tsx'
 
 test('a post is read and may be cached', async () => {
-  const ctx = createContext({ params: { slug: 'hello' }, cookies: { theme: 'dark' } })
+  const ctx = createContext({ route: '/blog/[slug]', params: { slug: 'hello' } })
   expect(await loader(ctx)).toMatchObject({ title: 'Hello' })
   expect(ctx.responseHeaders.get('cache-control')).toBe('max-age=60')
 })
@@ -83,6 +83,8 @@ test('a post is read and may be cached', async () => {
 
 - `createContext()` builds a typed request context: `url`, `method`, `headers`, `body` (a plain object is sent
   as JSON), `cookies`, `params`, `route` (`ctx.route.id`, the URL's path by default), `search`, `locals` and `platform`.
+- Name the `route` for code that names it too (`RequestContext<'/blog/[slug]'>`): `params`, `search` and `locals` then
+  have the types of that route.
 - `ctx.kv`, `ctx.db` (SQLite) and `ctx.files` are fresh and in memory unless you pass your own (`db: myDriver`), and `kvs` / `dbs` give the named stores. A driver of your own proves itself with [`fyrqo/test/drivers`](/docs/storage#testing-a-driver).
 - What the code sets with `setHeader` is in `ctx.responseHeaders`.
 - With the DOM preload, route modules (`+page.tsx`, `+layout.tsx`) are compiled for the server, so their

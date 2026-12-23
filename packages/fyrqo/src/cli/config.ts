@@ -12,7 +12,7 @@ import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
 import type { DataOptions } from '#data'
 import type { TranslationProvider, TranslationStore } from '#i18n'
 import type { JsonSchemaConverter, OpenApiOptions, SecurityScheme, WebhookSpec } from '#openapi'
-import type { Rules } from '#router'
+import type { BuiltinRules, ConfigRules, PluginRules, Rules } from '#router'
 import { pathRules } from '#router/rules'
 import { basePrefix } from '#router/scan'
 import type { ServeOptions } from '#serve/types'
@@ -381,9 +381,10 @@ export interface FyrqoConfig {
   headers?: HeadersConfig
   /**
    * Route rules by path (RFC 0019 §7): `{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`.
-   * Applied in order; a layout's, a route's and a method's own `rules` go over them, and `null` turns a key off.
+   * Applied in order; a layout's, a route's and a method's own `rules` go over them, and `null` turns a key off. A
+   * plugin's own key works here too.
    */
-  rules?: Record<string, Rules>
+  rules?: Record<string, ConfigRules>
   /**
    * The app icon, from one SVG (best) or a PNG of at least 512×512: the build makes the favicon, the Apple touch
    * icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page.
@@ -956,12 +957,19 @@ export interface ConfigOverrides {
   runtime?: string | undefined
 }
 
-/** Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`. */
+/**
+ * Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`. `rules` takes the
+ * built-in keys and those of the plugins listed here.
+ */
 export function defineConfig<
   const P extends readonly Plugin[] = readonly [],
   const S extends Record<string, ServiceConfig> = Record<string, ServiceConfig>,
 >(
-  config: FyrqoConfig & { plugins?: P; services?: S },
+  config: Omit<FyrqoConfig, 'rules'> & {
+    plugins?: P
+    services?: S
+    rules?: Record<string, BuiltinRules & PluginRules<P[number]>>
+  },
 ): FyrqoConfig & { plugins?: P; services?: S } {
   return config
 }

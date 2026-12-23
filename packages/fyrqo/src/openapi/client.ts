@@ -68,7 +68,13 @@ type OpenApiPath<S extends string> = S extends `${infer A}[${infer K}]${infer B}
 type HasKeys<T> = [keyof T] extends [never] ? false : string extends keyof T ? false : true
 
 /** An endpoint function's operation: from `route()`'s types, else from the route and `json()`. */
-type HandlerOp<R extends string, Fn> = TypedOp<Fn, PlainOp<R, Fn>>
+type HandlerOp<R extends string, Fn> = Placed<TypedOp<Fn, PlainOp<R, Fn>>, RouteParams<R>>
+/** An operation at its path, whose params `P` a call fills in: also when its `route()` has no schema for them. */
+type Placed<O, P> = O extends { params: unknown }
+  ? O
+  : HasKeys<P> extends true
+    ? O & { params: P }
+    : O
 /** `route()`'s types, when `Fn` has them; `Plain` otherwise. */
 type TypedOp<Fn, Plain> = Fn extends {
   readonly '~types'?: infer T
@@ -126,13 +132,16 @@ export type ServiceApi<T> = {
 }
 /** The operations of one service endpoint, keyed by client method. */
 type ServiceOps<E> = {
-  [M in Method as Uppercase<M> extends keyof Get<E, 'endpoint'> ? M : never]: TypedOp<
-    Get<Get<E, 'endpoint'>, Uppercase<M>>,
-    ParamsOp<
-      Get<E, 'params'>,
-      ModuleQuery<Get<E, 'endpoint'>>,
-      Get<Get<E, 'endpoint'>, Uppercase<M>>
-    >
+  [M in Method as Uppercase<M> extends keyof Get<E, 'endpoint'> ? M : never]: Placed<
+    TypedOp<
+      Get<Get<E, 'endpoint'>, Uppercase<M>>,
+      ParamsOp<
+        Get<E, 'params'>,
+        ModuleQuery<Get<E, 'endpoint'>>,
+        Get<Get<E, 'endpoint'>, Uppercase<M>>
+      >
+    >,
+    Get<E, 'params'>
   >
 }
 /** What a module's `search` schema takes as a query; any query without one. */

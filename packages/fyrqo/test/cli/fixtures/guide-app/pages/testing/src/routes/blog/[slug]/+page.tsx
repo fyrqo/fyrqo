@@ -3,7 +3,7 @@ import { notFound, type RequestContext } from 'fyrqo/server'
 
 const posts = new Map([['hello', { title: 'Hello' }]])
 
-export async function loader(ctx: RequestContext<{ slug: string }>) {
+export async function loader(ctx: RequestContext<'/blog/[slug]'>) {
   const post = posts.get(ctx.params.slug)
   if (!post) throw notFound()
   ctx.setHeader('cache-control', 'max-age=60')

@@ -6,6 +6,7 @@ const bindings = [
   ...(c.d1_databases ?? []).map((b) => `${b.binding}: D1Database;`),
   ...(c.r2_buckets ?? []).map((b) => `${b.binding}: R2Bucket;`),
   ...(c.queues?.producers ?? []).map((b) => `${b.binding}: Queue;`),
+  ...(c.ratelimits ?? []).map((b) => `${b.name}: RateLimit;`),
   ...Object.entries(c.vars ?? {}).map(([name, value]) => `${name}: ${JSON.stringify(value)};`),
 ]
 await Bun.write(out, `interface Env {\n\t${bindings.join('\n\t')}\n}\n`)

@@ -53,6 +53,7 @@ Keep your Wrangler config (`wrangler.json`, `wrangler.jsonc` or `wrangler.toml`)
   "queues": { "producers": [{ "binding": "JOBS", "queue": "jobs" }], "consumers": [{ "queue": "jobs" }] },
   "durable_objects": { "bindings": [{ "name": "COUNTER", "class_name": "Counter" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Counter"] }],
+  "ratelimits": [{ "name": "LOGINS", "namespace_id": "1", "simple": { "limit": 5, "period": 60 } }],
   "triggers": { "crons": ["0 3 * * *"] }
 }
 ```
@@ -106,7 +107,6 @@ Worker. In `fyrqo dev`, and while the build renders pages, they are empty, so ta
 
 Fyrqo owns the Worker's `fetch`; everything else goes in an optional `src/worker.ts`, as named exports. Classes (Durable Objects, Workflows, entrypoints) are exported from the Worker by name, and `queue`, `scheduled`, `email` and `tail` join its default export. `platformContext(env, ctx)` from `fyrqo/cloudflare` gives that code the same `ctx.kv` and `ctx.db` your loaders get. The file can live elsewhere: `cloudflareAdapter({ worker: 'cf/entry.ts' })` (relative to `srcDir`). Browser code can't import it: the build fails if an island does.
 
-<!-- not checked: fyrqo sync does not declare the module cloudflare:workers -->
 ```ts title="src/worker.ts"
 import type { ExecutionContext, MessageBatch, ScheduledController } from '@cloudflare/workers-types'
 import { DurableObject } from 'cloudflare:workers'
@@ -170,10 +170,10 @@ Workers KV is not made for counting: a key takes one write a second, and other l
 - [`idempotent`](/docs/sessions#idempotency-keys): a repeat that reaches another location within a minute can run again.
 - `verifyWebhook()` with `store: ctx.kv`: a delivery can be taken twice in the same way.
 
-A limit alone can use Cloudflare's [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/). It counts in each location and needs no store:
+A limit alone can use Cloudflare's [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/), such as `LOGINS` in the [`wrangler.jsonc` above](#your-wranglerjsonc). It counts in each location and needs no store. On the Rust runtime a [function of your crate](#the-rust-runtime) asks it; on the TypeScript one a hook does:
 
+<!-- TypeScript runtime only: on Rust a function of the crate asks the binding -->
 ```ts title="src/routes/login/+server.ts"
-// wrangler.jsonc: "ratelimits": [{ "name": "LOGINS", "namespace_id": "1", "simple": { "limit": 5, "period": 60 } }]
 import { type Before, error } from 'fyrqo/server'
 
 const limited: Before = async ({ request, platform }) => {
@@ -189,7 +189,8 @@ All three are exact when `ctx.kv` is a store that counts, such as this one over 
 
 ```ts title="src/lib/d1-kv.ts"
 // migrations/0001_kv.sql: CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, until INTEGER)
-import type { KvStore } from 'fyrqo/server'
+import type { D1Database } from '@cloudflare/workers-types'
+import type { DriverInput, KvStore } from 'fyrqo/server'
 
 const LIVE = '(kv.until IS NULL OR kv.until > unixepoch())'
 const GET = `SELECT value FROM kv WHERE key = ? AND ${LIVE}`
@@ -198,7 +199,8 @@ const COUNT = `INSERT INTO kv VALUES (?, '1', unixepoch() + ?) ON CONFLICT (key)
   value = iif(${LIVE}, value + 1, 1), until = iif(${LIVE}, until, excluded.until) RETURNING value`
 
 /** `ctx.kv` in D1. Remove old rows with a job: `DELETE FROM kv WHERE until < unixepoch()`. */
-export function d1Kv(db: D1Database): KvStore {
+export function d1Kv({ env }: DriverInput): KvStore {
+  const db = env.DB as D1Database
   return {
     async get(key) {
       const row = await db.prepare(GET).bind(key).first<{ value: string }>()
@@ -218,11 +220,10 @@ export function d1Kv(db: D1Database): KvStore {
 }
 ```
 
-```ts title="src/hooks.ts"
-import type { Drivers } from 'fyrqo/server'
-import { d1Kv } from './lib/d1-kv.ts'
+In `src/hooks.ts` it takes the place of `data.kv`:
 
-export const drivers = { kv: ({ env }) => d1Kv(env.DB as D1Database) } satisfies Drivers
+```ts
+export const drivers = { kv: d1Kv } satisfies Drivers
 ```
 
 On the Rust runtime, the store is a type of your crate that implements `increment`, named by a factory ([your own driver](/docs/storage#on-the-rust-runtime)).

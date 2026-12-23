@@ -50,9 +50,13 @@ const NULL: Spec = { type: 'enum', values: [null] }
 /** A rule's value, or `null` to turn the key off. */
 const orNull = (spec: Spec, doc: string): Spec => ({ type: 'union', of: [spec, NULL], doc })
 
-/** The keys of a route rule (RFC 0019 §7), as `rules` in the config takes them. */
+/**
+ * The keys of a route rule (RFC 0019 §7), as `rules` in the config takes them. Any other key is a plugin's (RFC 0031):
+ * `pathRules` refuses one that names no plugin of the list.
+ */
 export const routeRules: Spec = {
   type: 'object',
+  open: true,
   doc: 'The rules of the paths this pattern matches; `null` turns a key off.',
   keys: {
     cache: orNull(

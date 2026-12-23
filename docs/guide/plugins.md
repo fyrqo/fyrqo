@@ -226,7 +226,6 @@ A route with `revalidate` is [rendered for everybody](/docs/rendering#what-a-cac
 
 A plugin with `rules` (any Standard Schema: `s`, Zod, Valibot) owns that key in `rules`, the same [route rules](/docs/routing) the built-in keys (`cache`, `rateLimit`, `bodyLimit`, …) live in. You set it at the same four levels:
 
-<!-- not checked: fyrqo refuses a plugin's key in the rules of the config, as an unknown option -->
 ```ts title="fyrqo.config.ts"
 export default defineConfig({
   plugins: [tenant({ header: 'x-tenant-id' })],

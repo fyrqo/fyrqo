@@ -32,6 +32,8 @@ import {
   type ServerOptions,
   underAssets,
 } from 'fyrqo/config'
+import { s } from 'fyrqo/openapi'
+import { definePlugin } from 'fyrqo/server'
 
 // defineConfig: the config as written, checked; its plugins keep their own types (for `fyrqo sync`).
 expectTypeOf(defineConfig({})).toExtend<FyrqoConfig>()
@@ -53,6 +55,19 @@ export const config = defineConfig({ backend: { runtime: 'rust' }, port: 3000 })
 defineConfig({ backend: { runtime: 'go' } })
 // @ts-expect-error an unknown option is a typo
 defineConfig({ prot: 3000 })
+// Path rules: the built-in keys, and those of the plugins the config lists.
+const tenant = definePlugin({ name: 'tenant', rules: s.object({ required: s.boolean() }) })
+defineConfig({
+  plugins: [tenant],
+  rules: { '/api/*': { tenant: { required: true }, cache: false } },
+})
+defineConfig({ plugins: [tenant], rules: { '/api/*': { tenant: null } } })
+// @ts-expect-error the plugin's rule has a boolean
+defineConfig({ plugins: [tenant], rules: { '/api/*': { tenant: { required: 'yes' } } } })
+// @ts-expect-error no listed plugin has this key
+defineConfig({ rules: { '/api/*': { tenant: { required: true } } } })
+// @ts-expect-error a built-in key keeps its type
+defineConfig({ plugins: [tenant], rules: { '/api/*': { bodyLimit: 'big' } } })
 expectTypeOf<FyrqoConfig['adapter']>().toEqualTypeOf<Adapter | undefined>()
 expectTypeOf<FyrqoConfig['backend']>().toEqualTypeOf<BackendOptions | undefined>()
 expectTypeOf<FyrqoConfig['server']>().toEqualTypeOf<ServerOptions | undefined>()

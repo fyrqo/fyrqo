@@ -68,6 +68,7 @@ test('info: versions, runtime, adapter, features; no environment values', async 
     const lines = (await info(root, '1.0.0')).join('\n')
     expect(lines).toContain('fyrqo        1.0.0')
     expect(lines).toContain(`bun          ${Bun.version}`)
+    expect(lines).toContain('adapter      fyrqo/adapters/bun')
     expect(lines).toMatch(
       /features {5}client navigation, sessions \(kv\), security preset strict, csp, sri/,
     )

@@ -30,6 +30,7 @@ import {
   mockFetch,
   type Queries,
   type Rendered,
+  type RouteContextOptions,
   render,
   runJobs,
   type SentJob,
@@ -96,6 +97,9 @@ expectTypeOf<ContextOptions['body']>().toEqualTypeOf<
 >()
 expectTypeOf<ContextOptions<{ id: string }>['params']>().toEqualTypeOf<{ id: string } | undefined>()
 expectTypeOf<ContextOptions['jobs']>().toEqualTypeOf<ContextJobs | undefined>()
+// By its route: no app's routes are declared here (`test/cli/fixtures/typed-app` has some), so nothing fits.
+expectTypeOf<RouteContextOptions<never>['route']>().toBeNever()
+expectTypeOf<RouteContextOptions<never>['cookies']>().toEqualTypeOf<ContextOptions['cookies']>()
 // @ts-expect-error params are strings
 createContext({ params: { id: 1 } })
 

@@ -51,7 +51,7 @@ test('a paired store has types, native registration, TS implementation and no fa
   const response = await handler(new Request('http://localhost/api/lookup'))
   expect(await response.json()).toEqual({ value: 'typescript' })
   expect(readFileSync(join(c.workDir, 'types', 'data.d.ts'), 'utf8')).toContain(
-    '"lookup" | "other"',
+    'kvs: { "lookup": unknown; "other": "memory"; }',
   )
   expect(readFileSync(join(c.outDir, 'server', 'options.json'), 'utf8')).not.toContain('local_data')
 }, 30000)

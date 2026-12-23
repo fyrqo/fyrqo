@@ -1407,6 +1407,12 @@ export class Emitter {
         return `fyrqo::i18n::locale_route(${this.page(e, f)}, &${value(args[0])})`
       case 'locale':
         return `fyrqo::i18n::locale(${this.page(e, f)})`
+      case 'message':
+        // Compiled away where messages are extracted: this file is none of those.
+        return this.fail(
+          e,
+          '`message()` is found in .tsx files and in those `i18n.scripts` names. Add this file there.',
+        )
       default:
         return this.fail(e, `\`${f}()\` from fyrqo/i18n runs in the browser only.`)
     }

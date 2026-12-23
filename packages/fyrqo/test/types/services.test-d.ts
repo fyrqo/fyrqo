@@ -79,8 +79,15 @@ const getInvoice = route(
   { params: s.object({ id: s.string() }), responses: { 200: s.object({ cents: s.number() }) } },
   async (ctx) => json({ cents: Number(ctx.params.id) }),
 )
+/** Without a schema for its params: they are the path's. */
+const payInvoice = route({ body: s.object({ cents: s.number() }) }, async () =>
+  json({ paid: true }),
+)
 type Billing = ServiceApi<{
-  '/invoices/[id]': { params: { id: string }; endpoint: { GET: typeof getInvoice } }
+  '/invoices/[id]': {
+    params: { id: string }
+    endpoint: { GET: typeof getInvoice; POST: typeof payInvoice }
+  }
   '/health': { params: Record<string, never>; endpoint: { GET: () => Promise<Response> } }
   '/about': { params: Record<string, never> }
 }>
@@ -92,6 +99,11 @@ expectTypeOf(client.get('/invoices/[id]', { params: { id: '1' } })).resolves.toE
 }>()
 // @ts-expect-error its params are required
 client.get('/invoices/[id]')
+expectTypeOf(
+  client.post('/invoices/[id]', { params: { id: '1' }, body: { cents: 5 } }),
+).resolves.toEqualTypeOf<{ paid: boolean }>()
+// @ts-expect-error there too
+client.post('/invoices/[id]', { body: { cents: 5 } })
 // @ts-expect-error a page is no endpoint
 client.get('/about')
 // What `fyrqo sync` augments: an interface of service names, empty until it does.

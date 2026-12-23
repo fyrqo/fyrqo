@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { rmSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from '#compiler'
 import type { PageModule } from '#router'
@@ -276,9 +276,14 @@ describe('sessions', () => {
     expect(sessionSecrets({ ...config, secretEnv: 'FYRQO_TEST_NO_SUCH_KEY' }, {}, true)).toEqual(
       dev,
     )
-    expect(() => noSession.get('a')).toThrow('app.session')
-    expect(() => noSession.id).toThrow('app.session')
-    expect(() => noSession.isNew).toThrow('app.session')
+    const text =
+      '[fyrqo] ctx.session needs the sessions plugin in fyrqo.config.ts: `plugins: [sessions()]`'
+    expect(() => noSession.get('a')).toThrow(text)
+    expect(() => noSession.id).toThrow(text)
+    expect(() => noSession.isNew).toThrow(text)
+    // The Rust runtime says the same.
+    const rust = join(import.meta.dir, '../../../../crates/fyrqo/src/ctx.rs')
+    expect(readFileSync(rust, 'utf8')).toContain(text)
   })
 
   test('without keys, a request gets an unusable session without an error made for it (RFC 0017)', async () => {

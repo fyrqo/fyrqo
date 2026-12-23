@@ -14,6 +14,7 @@ import {
   buildPath,
   type CacheDirectives,
   type CacheHeader,
+  type ConfigRules,
   type CookieOptions,
   type Cookies,
   cacheControlOf,
@@ -338,3 +339,7 @@ export const setPeer = (ctx: RequestContext): void => {
   // @ts-expect-error read-only: the connection's, not the handler's
   ctx.tls.peer = undefined
 }
+
+// The config's rules: the built-in keys as everywhere, and those of plugins, which the config's own type can't name.
+expectTypeOf<ConfigRules['cache']>().toEqualTypeOf<Rules['cache']>()
+expectTypeOf<ConfigRules['tenant']>().toBeUnknown()

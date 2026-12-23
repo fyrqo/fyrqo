@@ -385,7 +385,7 @@ function useContext<T>(ctx: Context<T>): T
 | `Scope` | A render scope. |
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
-| `Session` | `ctx.session` (`app.session` in the config). |
+| `Session` | `ctx.session` (the `sessions()` plugin). |
 | `SessionData` | What sessions hold, by key. |
 | `Settled` | A promise's outcome, once known. |
 | `ShowProps` |  |
@@ -753,7 +753,7 @@ type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined] ? Re
 
 #### `Session`
 
-`ctx.session` (`app.session` in the config): data kept for a visitor in an encrypted, signed cookie.
+`ctx.session` (the `sessions()` plugin): data kept for a visitor in an encrypted, signed cookie.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -2288,10 +2288,13 @@ type ApiStatus = (typeof API_STATUSES)[number]
 
 #### `AppDatabase`
 
-`ctx.db`: the `Database` of `data.db`, or the type of `drivers.db` (its own methods included).
+`ctx.db`: the `Database` of `data.db` (`batch` and `transaction` are there when its driver has them), or the type of
+`drivers.db` (its own methods included).
 
 ```ts
-type AppDatabase = Slot<'db', Database>
+type AppDatabase = [keyof OwnDrivers & 'db'] extends [never] ? DataRegistry extends {
+    db: infer Driver;
+} ? DatabaseOf<Driver> : Database : Slot<'db', Database>
 ```
 
 #### `AuditSink`
@@ -3360,12 +3363,14 @@ function checkAdapter(adapter: Adapter | undefined, runtime: Runtime): void
 
 #### `defineConfig`
 
-Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`.
+Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`. `rules` takes the
+built-in keys and those of the plugins listed here.
 
 ```ts
-function defineConfig<const P extends readonly Plugin[] = readonly [], const S extends Record<string, ServiceConfig> = Record<string, ServiceConfig>>(config: FyrqoConfig & {
+function defineConfig<const P extends readonly Plugin[] = readonly [], const S extends Record<string, ServiceConfig> = Record<string, ServiceConfig>>(config: Omit<FyrqoConfig, 'rules'> & {
     plugins?: P;
     services?: S;
+    rules?: Record<string, BuiltinRules & PluginRules<P[number]>>;
 }): FyrqoConfig & {
     plugins?: P;
     services?: S;
@@ -3634,7 +3639,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes one connection may have waiting, each way, before it is closed. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse' \| 'webtransport')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
 | `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers' \| 'jobs' \| 'api' \| 'rules' \| 'cdn'> & { /** * Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too, with * the credentials from the environment variables `env` names. For another CDN, export `cdn` from src/hooks.ts. */ cdn?: CdnOptions; /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
 | `headers?` | `HeadersConfig` | Response headers by path, on every host and both runtimes: `{ '/*': { 'X-Robots-Tag': 'noindex' } }`. An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`. |
-| `rules?` | `Record<string, Rules>` | Route rules by path (RFC 0019 §7): `{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`. Applied in order; a layout's, a route's and a method's own `rules` go over them, and `null` turns a key off. |
+| `rules?` | `Record<string, ConfigRules>` | Route rules by path (RFC 0019 §7): `{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`. Applied in order; a layout's, a route's and a method's own `rules` go over them, and `null` turns a key off. A plugin's own key works here too. |
 | `icon?` | `string \| IconConfig` | The app icon, from one SVG (best) or a PNG of at least 512×512: the build makes the favicon, the Apple touch icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page. |
 | `og?` | `boolean \| OgOptions` | Link preview images for every prerendered page, and their `og:` / `twitter:` tags. `true` for the built-in card. |
 | `pwa?` | `boolean \| PwaConfig` | Installable and offline: a web app manifest and a service worker. `true` for the defaults. |
@@ -6668,10 +6673,12 @@ const clock: {
 #### `createContext`
 
 A request context to call a `loader`, `action`, endpoint or hook directly:
-`await loader(createContext({ params: { slug: 'hello' } }))`. Storage is in memory unless given.
+`await loader(createContext({ route: '/blog/[slug]', params: { slug: 'hello' } }))`. The route's name gives the
+context the route's types; without it, code that takes any route's context accepts it. Storage is in memory unless
+given.
 
 ```ts
-function createContext(options?: ContextOptions<Record<string, never>>): TestContext<Record<string, never>>
+function createContext<R extends RouteId>(options: RouteContextOptions<R>): TestContext<R>
 ```
 
 #### `duration`
@@ -6832,6 +6839,7 @@ function within(root: Element): Queries
 | `PluginConformanceOptions` | What the checks run the plugin with. |
 | `Queries` |  |
 | `Rendered` | A rendered component, with queries over what it rendered. |
+| `RouteContextOptions` | The options of a context for the route they name. |
 | `SentJob` | A job the code under test sent. |
 | `SentJobs` | What a test reads of the jobs sent. |
 | `TestClient` | The in-process client, plus the raw `fetch`, the cookie jar and `as()`. |
@@ -6984,6 +6992,24 @@ A rendered component, with queries over what it rendered.
 | `container` | `HTMLElement` | The element the component was rendered into (attached to `document.body`). |
 | `unmount` | `(): void` | Removes it and disposes its effects. |
 
+#### `RouteContextOptions`
+
+The options of a context for the route they name: `params`, `search` and `locals` are the route's. `params` is
+required when the route has any.
+
+```ts
+type RouteContextOptions<R extends RouteId> = Omit<ContextOptions, 'route' | 'params' | 'search' | 'locals'> & {
+    /** `ctx.route.id`, the route's id (`'/blog/[slug]'`): the context fits a loader written for it. */
+    route: R;
+    search?: Partial<SearchParams<R>>;
+    locals?: Partial<RouteLocals<R>> & Record<string, unknown>;
+} & (Record<never, never> extends RouteParams<R> ? {
+    params?: RouteParams<R>;
+} : {
+    params: RouteParams<R>;
+})
+```
+
 #### `SentJob`
 
 A job the code under test sent.
@@ -7034,14 +7060,15 @@ type TestClient<P> = Client<P> & {
 
 #### `TestContext`
 
-A request context for a test, with what the code under test set on the response.
+A request context for a test, with what the code under test set on the response. `TestContext<'/blog/[slug]'>` is
+a route's, `TestContext<{ slug: string }>` has these params.
 
 ```ts
-type TestContext<P extends Params = Params> = Omit<RequestContext<P>, 'jobs'> & {
+type TestContext<R = Params> = Omit<RequestContext<R>, 'jobs'> & {
     /** Set, as past routing: a test context can be given to a hook. */
     route: RouteInfo<NonNullable<RouteInfo['id']>>;
     /** `ctx.jobs`, plus `sent()`: what the code under test sent, in order. */
-    jobs: RequestContext<P>['jobs'] & SentJobs;
+    jobs: RequestContext<R>['jobs'] & SentJobs;
     /** The headers `setHeader` added. */
     responseHeaders: Headers;
     /** What `ctx.audit` wrote, in order. */
@@ -7708,6 +7735,7 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | `BuiltinRules` | The built-in rule keys. |
 | `CacheDirectives` | `export const cache` as an object. |
 | `CacheHeader` | `export const cache`. |
+| `ConfigRules` | The rules of a path in the config. |
 | `ContextStores` | What a request's or a job's context holds of the app's stores. |
 | `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
 | `Cookies` | `ctx.cookies`. |
@@ -7765,7 +7793,7 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
 | `SearchValue` | A value `href` can put in a query string. |
-| `Session` | `ctx.session` (`app.session` in the config). |
+| `Session` | `ctx.session` (the `sessions()` plugin). |
 | `SessionData` | What sessions hold, by key. |
 | `SessionValues` | A session's values. |
 | `TlsInfo` | `ctx.tls`. |
@@ -7801,10 +7829,13 @@ type ApiStatus = (typeof API_STATUSES)[number]
 
 #### `AppDatabase`
 
-`ctx.db`: the `Database` of `data.db`, or the type of `drivers.db` (its own methods included).
+`ctx.db`: the `Database` of `data.db` (`batch` and `transaction` are there when its driver has them), or the type of
+`drivers.db` (its own methods included).
 
 ```ts
-type AppDatabase = Slot<'db', Database>
+type AppDatabase = [keyof OwnDrivers & 'db'] extends [never] ? DataRegistry extends {
+    db: infer Driver;
+} ? DatabaseOf<Driver> : Database : Slot<'db', Database>
 ```
 
 #### `AppDbs`
@@ -7919,6 +7950,17 @@ The built-in rule keys.
 
 ```ts
 type CacheHeader = string | false | CacheDirectives
+```
+
+#### `ConfigRules`
+
+The rules of a path in the config. The app's plugins are read from the config itself, so its own type can't name
+them: `defineConfig` knows the keys of the plugins it lists, and the build refuses a key no plugin has.
+
+```ts
+type ConfigRules = BuiltinRules & {
+    [plugin: string]: unknown;
+}
 ```
 
 #### `ContextStores`
@@ -8520,7 +8562,7 @@ type SearchValue = string | number | boolean
 
 #### `Session`
 
-`ctx.session` (`app.session` in the config): data kept for a visitor in an encrypted, signed cookie.
+`ctx.session` (the `sessions()` plugin): data kept for a visitor in an encrypted, signed cookie.
 
 | Member | Type | What it is |
 | --- | --- | --- |

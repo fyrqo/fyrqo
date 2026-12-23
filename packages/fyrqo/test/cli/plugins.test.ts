@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { loadConfig } from '../../src/cli/config.ts'
 import { readPlugins } from '../../src/cli/plugin-source.ts'
 import {
   checkPlugins,
@@ -137,6 +138,27 @@ describe('plugins.d.ts', () => {
     expect(proc.stdout.toString() + proc.stderr.toString()).toBe('')
     expect(proc.exitCode).toBe(0)
   }, 120_000)
+})
+
+test("a plugin's own key in the config's rules; one no listed plugin has is refused with the keys there are", async () => {
+  const root = tmp()
+  const config = (rules: string) =>
+    writeFileSync(
+      join(root, 'fyrqo.config.ts'),
+      `export default { plugins: [{ name: 'tenant' }], rules: { '/api/*': ${rules} } }`,
+    )
+  config('{ tenant: { required: true }, bodyLimit: 10 }')
+  expect((await loadConfig(root)).app.rules).toEqual([
+    {
+      path: '/api/*',
+      rules: expect.objectContaining({ bodyLimit: 10, plugins: { tenant: { required: true } } }),
+    },
+  ])
+  config('{ tenat: { required: true } }')
+  await expect(loadConfig(root, 'production')).rejects.toThrow(
+    /`rules\.tenat` is not a rule \(cache, .*, tenant\)/,
+  )
+  rmSync(root, { recursive: true, force: true })
 })
 
 describe('Rust halves', () => {

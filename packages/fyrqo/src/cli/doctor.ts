@@ -78,6 +78,10 @@ function enabledFeatures(config: ResolvedConfig) {
   ].filter(Boolean)
 }
 
+/** The adapter the app is built with: the config's, else the one of its runtime. */
+const adapterName = ({ adapter, backend }: ResolvedConfig): string =>
+  adapter?.name ?? (backend.runtime === 'rust' ? 'fyrqo/adapters/rust' : 'fyrqo/adapters/bun')
+
 /** Only dependency coordinates and output paths are safe to include in a bug report. */
 function inventory(config: ResolvedConfig) {
   const { root } = config
@@ -89,9 +93,7 @@ function inventory(config: ResolvedConfig) {
   return {
     name: config.service?.name,
     runtime: config.backend.runtime,
-    adapter:
-      config.adapter?.name ??
-      (config.backend.runtime === 'rust' ? 'fyrqo/adapters/rust' : 'fyrqo/adapters/bun'),
+    adapter: adapterName(config),
     output: relative(root, config.outDir),
     features: enabledFeatures(config),
     crates,
@@ -291,7 +293,7 @@ export async function info(root: string, version: string): Promise<string[]> {
     const features = enabledFeatures(config)
     const crates = findCrates(root, config.backend.crate)
     lines.push(
-      `adapter      ${config.adapter?.name ?? 'none'}`,
+      `adapter      ${adapterName(config)}`,
       `backend      ${config.backend.runtime}${config.backend.routes ? ` (routes: ${describeLists(config.backend.routes)})` : ''}${crates.length ? `, ${crates.length} crate${crates.length === 1 ? '' : 's'}` : ''}`,
       `features     ${features.join(', ') || 'none'}`,
     )
