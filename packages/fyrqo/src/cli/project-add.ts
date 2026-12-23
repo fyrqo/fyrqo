@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import {
@@ -11,6 +12,7 @@ import {
 } from '#config/defaults'
 import { I18N_DIR } from '#config/defaults-i18n'
 import { isRecord } from '#config/guards'
+import { securityRule } from '#config/headers'
 import { wranglerPlan } from './add.ts'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { ConfigEdit } from './config-edit.ts'
@@ -20,6 +22,7 @@ import { CONFIG_FILE } from './out-dir.ts'
 import { planFiles, projectTarget } from './project.ts'
 import { current, type ProjectFile, writePlan } from './project-files.ts'
 import { starterParts } from './starter.ts'
+import { allowedPolicies, policyNames } from './trusted-types.ts'
 
 type Parts = Awaited<ReturnType<typeof starterParts>>
 const slash = (base: string, path: string) => relative(base, path).split(sep).join('/')
@@ -166,6 +169,27 @@ function theme(config: ResolvedConfig, parts: Parts, changes: string[]) {
   return files
 }
 
+/** Where the app's headers name the Trusted Types policies a page may make, the elements' own have to be there too. */
+function allowPolicies(config: ResolvedConfig, edit: ConfigEdit, names: readonly string[]) {
+  const allowed = allowedPolicies([securityRule(config.security, 'production', [])])
+  const missing = names.filter((name) => allowed && !allowed.includes(name))
+  if (!allowed || !missing.length) return []
+  const all = [...allowed, ...missing]
+  if (edit.allowPolicies(missing, all)) return []
+  // A service with a start file can have its headers from the project's config.
+  const file = join(config.root, CONFIG_FILE)
+  const before = config.service?.entry ? current(config.root, file) : undefined
+  const shared = new ConfigEdit(before ?? '')
+  if (before && shared.allowPolicies(missing, all)) {
+    edit.changes.push(...shared.changes)
+    return [{ file, before, source: shared.text }]
+  }
+  console.warn(
+    `[fyrqo] Your Content-Security-Policy does not allow the Trusted Types policies of these elements yet, and the browser would stop them. Set this list in the options of securityHeaders: csp: { 'trusted-types': [${policyNames(all)}] }`,
+  )
+  return []
+}
+
 function adapter(config: ResolvedConfig, name: string, edit: ConfigEdit, parts: Parts) {
   const host = ADAPTERS.find((id) => id === name)
   if (!host) throw new Error('Choose an adapter from ' + ADAPTERS.join(', '))
@@ -209,7 +233,11 @@ async function api(config: ResolvedConfig, contracts: boolean, edit: ConfigEdit)
 
 function extra(config: ResolvedConfig, feature: string, edit: ConfigEdit, parts: Parts) {
   const files: ProjectFile[] = []
-  if (feature === 'prismora') return theme(config, parts, edit.changes)
+  if (feature === 'prismora')
+    return [
+      ...allowPolicies(config, edit, parts.PRISMORA_POLICIES),
+      ...theme(config, parts, edit.changes),
+    ]
   const dir = join(config.srcDir, relative(SRC_DIR, I18N_DIR))
   const path = slash(config.root, dir)
   const setting = parts.extraOptions(feature, path === I18N_DIR ? undefined : path)
@@ -217,7 +245,13 @@ function extra(config: ResolvedConfig, feature: string, edit: ConfigEdit, parts:
     edit.add(setting.name, setting.value)
     files.push({ file: join(dir, 'es.po'), source: parts.render('extras/es.po') })
   }
-  if (feature === 'pwa' && !config.pwa && setting) edit.add(setting.name, setting.value)
+  if (feature === 'pwa') {
+    if (!config.icon && existsSync(join(config.root, parts.PWA_ICON))) {
+      edit.add('icon', `'${parts.PWA_ICON}'`)
+      files.push(...dependencies(config.root, 'devDependencies', parts.ICON_DEV, edit.changes))
+    }
+    if (!config.pwa && setting) edit.add(setting.name, setting.value)
+  }
   for (const plugin of parts.pluginsFor(feature)) {
     if (
       (plugin === 'openapi' && config.api.document) ||

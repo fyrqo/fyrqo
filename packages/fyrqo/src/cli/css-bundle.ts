@@ -1,6 +1,17 @@
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { importPath } from '#router/scan'
+import {
+  CSS_BARE_URL,
+  CSS_COMMENT,
+  CSS_ESCAPE,
+  CSS_NAME,
+  CSS_STRING,
+  CSS_URL,
+  cssText,
+  unescapeCss,
+  withoutComments,
+} from './css-tokens.ts'
 
 /** The type of an asset a stylesheet names, for its data URL (css-assets.ts moves the large ones back out). */
 const MIME: Record<string, string> = {
@@ -23,12 +34,39 @@ const MIME: Record<string, string> = {
 }
 
 /** One `@import` at the top of a sheet: what it names and its conditions (`layer(x) supports(y) screen`). */
-const IMPORT =
-  /@import\s+(?:(["'])([^"']+)\1|url\(\s*(?:(["'])([^"']+)\3|([^\s"')]+))\s*\))([^;]*);/iy
-const ORDER = /@layer(?=\s)[^;{}]+;/iy
+const IMPORT = new RegExp(
+  [
+    String.raw`@import(?:\s|${CSS_COMMENT})*`,
+    `(?:(${CSS_STRING})|${CSS_URL})`,
+    `((?:${CSS_COMMENT}|${CSS_STRING}|[^;])*)(?:;|$)`,
+  ].join(''),
+  'iy',
+)
+const ORDER = new RegExp(String.raw`@layer(?=\s)(?:${CSS_COMMENT}|(?!\/\*)[^;{}])+;`, 'iy')
 
-/** Quoted strings and comments, skipped or dropped as one piece wherever the text is scanned. */
-const STRING_OR_COMMENT = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\/\*[\s\S]*?\*\//y
+/** Comments, strings, names (a function's with its parenthesis) and parentheses: what can hold a URL or hide one. */
+const TOKEN = new RegExp(String.raw`${CSS_COMMENT}|${CSS_STRING}|(${CSS_NAME})(\()?|[()]`, 'g')
+/** Up to the parenthesis that ends a `url(` without quotes, right or wrong. */
+const UNQUOTED = String.raw`[^\\)]*(?:\\[\s\S][^\\)]*)*\)?`
+/** What follows `url(`. */
+const REFERENCE = new RegExp(
+  [
+    // A string, which request modifiers may follow: `url("a.png" crossorigin(anonymous))`.
+    String.raw`\s*(${CSS_STRING})(\s*(?:\)|$))?`,
+    String.raw`\s*(${CSS_BARE_URL})\s*(?:\)|$)`,
+    UNQUOTED,
+  ].join('|'),
+  'y',
+)
+/** The pieces `minifyCss` keeps whole or drops, the most frequent first. */
+const SPAN = new RegExp(
+  [
+    String.raw`[^"'\s\\;}/u]+|\s+`,
+    String.raw`url\(\s*(?!["'\s])${UNQUOTED}`,
+    String.raw`${CSS_COMMENT}|${CSS_STRING}|${CSS_ESCAPE}|[\s\S]`,
+  ].join('|'),
+  'iy',
+)
 const REMOTE = /^(?:[a-z][\w+.-]*:|\/\/)/i
 
 /** The bundled stylesheet and every file it was made of (a dev server watches them). */
@@ -116,15 +154,19 @@ export function cssHeader(text: string) {
     ORDER.lastIndex = at
     const order = ORDER.exec(text)
     if (order) {
-      rules.push(order[0])
+      rules.push(withoutComments(order[0]))
       at = skipBlank(text, ORDER.lastIndex)
       continue
     }
     IMPORT.lastIndex = at
     const m = IMPORT.exec(text)
     if (!m) break
-    const [, , quoted, , url, bare, conditions = ''] = m
-    rules.push({ spec: quoted ?? url ?? bare ?? '', conditions: conditions.trim(), raw: m[0] })
+    const [raw, string, quoted, bare, conditions = ''] = m
+    rules.push({
+      spec: cssText(string ?? quoted, bare) ?? raw,
+      conditions: withoutComments(conditions).trim(),
+      raw: raw.endsWith(';') ? raw : `${raw};`,
+    })
     at = skipBlank(text, IMPORT.lastIndex)
   }
   return { rules, body: text.slice(at) }
@@ -191,7 +233,7 @@ function inline(file: string, state: Sheets, parents: string[]): string {
     }
   }
   state.active.delete(file)
-  return out + withAssets(body, dirname(file), state.inputs)
+  return out + withAssets(body, file, state.inputs)
 }
 
 /** Past whitespace and comments. */
@@ -249,75 +291,98 @@ function wrap(css: string, conditions: string): string {
   return out
 }
 
-function asset(ref: string, original: string, dir: string, inputs: Set<string>) {
+/** The file `ref` names as a data URL, or `undefined` for one the browser asks for itself. */
+function asset(ref: string, sheet: string, inputs: Set<string>): string | undefined {
   const path = ref.split(/[?#]/)[0] ?? ref
-  if (!path || path.startsWith('/') || REMOTE.test(path)) return original
+  if (!path || path.startsWith('/') || REMOTE.test(path)) return undefined
   const mime = MIME[extname(path).toLowerCase()]
   if (!mime) {
     console.warn(
-      `[fyrqo] Unsupported CSS asset ${path}. Use an absolute public URL or a supported image or font format.`,
+      `[fyrqo] Unsupported CSS asset ${path} in ${shown(sheet)}. Use an absolute public URL or a supported image or font format.`,
     )
-    return original
+    return undefined
   }
-  const file = resolve(dir, path)
+  const file = resolve(dirname(sheet), path)
   inputs.add(file)
-  const fragment = ref.includes('#') ? ref.slice(ref.indexOf('#')) : ''
-  const encoded = readFileSync(file).toString('base64')
-  return `url(data:${mime};base64,${encoded}${fragment})`
+  // A fragment may hold what a bare `url()` has to escape: `#svgView(viewBox(0,0,8,8))`.
+  const fragment = ref.includes('#')
+    ? ref.slice(ref.indexOf('#')).replace(/[\s"'()\\]/g, '\\$&')
+    : ''
+  return `data:${mime};base64,${readFileSync(file).toString('base64')}${fragment}`
 }
 
+const shown = (file: string): string => relative(process.cwd(), file)
+
 /** Resolve actual URL tokens and image-set candidates without touching strings in rules or comments. */
-function withAssets(css: string, dir: string, inputs: Set<string>): string {
-  const tokens =
-    /\/\*[\s\S]*?\*\/|url\(\s*(?:"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)'|([^'"\s)]*))\s*\)|(?:-webkit-)?image-set\(|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[()]/gi
+function withAssets(css: string, sheet: string, inputs: Set<string>): string {
+  const out: string[] = []
+  let copied = 0
+  const put = (from: number, to: number, text: string): void => {
+    out.push(css.slice(copied, from), text)
+    copied = to
+  }
   let depth = 0
   const sets: number[] = []
-  return css.replace(
-    tokens,
-    (
-      token: string,
-      double: string | undefined,
-      single: string | undefined,
-      bare: string | undefined,
-    ) => {
-      const ref = double ?? single ?? bare
-      if (ref !== undefined) return asset(ref, token, dir, inputs)
-      if (token.startsWith('/*')) return token
-      if (token.endsWith('(')) {
-        depth++
-        if (token.length > 1) sets.push(depth)
-      } else if (token === ')') {
-        if (sets.at(-1) === depth) sets.pop()
-        depth--
-      } else if (sets.at(-1) === depth) return asset(token.slice(1, -1), token, dir, inputs)
-      return token
-    },
-  )
+  TOKEN.lastIndex = 0
+  for (let m = TOKEN.exec(css); m; m = TOKEN.exec(css)) {
+    const [token, name = '', call] = m
+    const called = call ? unescapeCss(name).toLowerCase() : ''
+    if (called === 'url') {
+      const start = TOKEN.lastIndex
+      REFERENCE.lastIndex = start
+      const [text = '', quoted, closed, bare] = REFERENCE.exec(css) ?? []
+      TOKEN.lastIndex = start + text.length
+      // Modifiers are read on like the arguments of any function. Only the string before them is replaced.
+      const modified = quoted !== undefined && closed === undefined
+      if (modified) depth++
+      const ref = cssText(quoted, bare)
+      if (ref === undefined)
+        console.warn(
+          `[fyrqo] Browsers skip url(${text.trim().slice(0, 80)} in ${shown(sheet)}. Put quotes around a path with spaces, quotes or parentheses.`,
+        )
+      const data = ref && asset(ref, sheet, inputs)
+      if (data) put(m.index, TOKEN.lastIndex, modified ? `url("${data}"` : `url(${data})`)
+    } else if (call || token === '(') {
+      depth++
+      if (/^(?:-webkit-)?image-set$/.test(called)) sets.push(depth)
+    } else if (token === ')') {
+      if (sets.at(-1) === depth) sets.pop()
+      depth--
+    } else if (sets.at(-1) === depth && /^["']/.test(token)) {
+      const ref = cssText(token)
+      const data = ref && asset(ref, sheet, inputs)
+      if (data) put(m.index, TOKEN.lastIndex, `url(${data})`)
+    }
+  }
+  out.push(css.slice(copied))
+  return out.join('')
 }
 
 /**
  * Comments and spare whitespace out, nothing else: strings as they are, one space where whitespace separates
- * (a descendant selector, `a :hover`, `calc(1px + 2px)`), none beside `{`, `}`, `;` and `,`, nor after `:` (a space there never means anything).
+ * (a descendant selector, `a :hover`, `calc(1px + 2px)`), none beside `{`, `}`, `;` and `,`, nor after `:` (a space
+ * there never means anything). An escaped character is part of a name: `.a\: .b` keeps its space.
  */
 export function minifyCss(css: string): string {
   // Keep long runs (especially base64) as slices. Inspecting the end of a growing
   // concatenated string repeatedly flattens it, copying earlier font data for every rule.
-  const spans = /url\(\s*[^"')\s][^)]*\)|\\[^\r\n]|[^"'\s\\;}/u]+|\/(?!\*)|\s+|[\s\S]/iy
   const out: string[] = []
   let i = 0
   while (i < css.length) {
-    STRING_OR_COMMENT.lastIndex = spans.lastIndex = i
-    const piece = STRING_OR_COMMENT.exec(css)?.[0] ?? spans.exec(css)?.[0]
+    SPAN.lastIndex = i
+    const piece = SPAN.exec(css)?.[0]
     if (!piece) break
     i += piece.length
     const last = out.at(-1)
+    const escaped = last?.startsWith('\\')
     if (piece.startsWith('/*')) {
       // Discard comments between tokens only when doing so cannot merge them.
-      if (/[\w%.-]/.test(last?.at(-1) ?? '') && /[\w.(%-]/.test(css.charAt(i))) out.push('/**/')
+      if (escaped || (/[\w%.-]/.test(last?.at(-1) ?? '') && /[\w.(%-]/.test(css.charAt(i))))
+        out.push('/**/')
       continue
     }
     if (/^\s/.test(piece)) {
-      const prev = last?.at(-1)
+      const prev = escaped ? '\\' : last?.at(-1)
       const next = css.charAt(i)
       if (prev && !' {};,:'.includes(prev) && next && !'{};,'.includes(next)) out.push(' ')
       continue

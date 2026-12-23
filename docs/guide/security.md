@@ -204,8 +204,8 @@ export default defineConfig({
   A browser refuses a file whose bytes differ from its hash. The import map is an inline script: its hash is added
   to the policy with the others. Both runtimes do the same.
 - **Trusted Types** make the browser refuse a string written into an HTML sink (`innerHTML`, `DOMParser`…), the way
-  most DOM XSS happens. Fyrqo's own sinks (compiled templates, pages the client router fetched) go through a policy
-  named `fyrqo`, so turning them on is two directives:
+  most DOM XSS happens. Fyrqo's own sinks (compiled templates, pages the client router fetched, the address of the
+  [`pwa`](/docs/pwa#offline) service worker) go through a policy named `fyrqo`, so turning them on is two directives:
 
   ```ts
   securityHeaders({
@@ -217,7 +217,9 @@ export default defineConfig({
   ```
 
   An `innerHTML` prop of your own then needs a `TrustedHTML` from a policy you name in `trusted-types`, for example
-  one that runs a sanitizer. That is the point: raw HTML is a decision made in one place.
+  one that runs a sanitizer. That is the point: raw HTML is a decision made in one place. A library can make a policy
+  too, as [elements built with Lit](/docs/elements#trusted-types-policies-of-a-library) do: `fyrqo build` warns about
+  one that your list does not allow.
 - **Try a policy first** with `cspReportOnly: true`: browsers report what it would block
   (`Content-Security-Policy-Report-Only`) without blocking it.
 - **In dev** the policy is not sent, since the dev server adds scripts of its own. Ask for it there with

@@ -19,8 +19,10 @@ import { hookNote } from './reactive-modules.ts'
 import { buildNotes, checkRenderOptions, storeObjectNote } from './render-options.ts'
 import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
 import { readCargo, writeAppSbom } from './sbom.ts'
+import { packageNotes } from './server-packages.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { runApps } from './services.ts'
+import { refusedPolicies } from './trusted-types.ts'
 import { serverlessHost } from './workers.ts'
 
 /** What a build is asked for besides the config. */
@@ -110,8 +112,8 @@ export async function buildApp(
   checkRenderOptions(routes, host, warn, config.app.rules)
   if (!isStatic) for (const m of await buildNotes(config, routes, result.serverEntry)) log(m)
   report.routes(routes, config.app.rules, isStatic)
-  const storeNote = storeObjectNote(config.app.cache)
-  if (storeNote) warn(storeNote)
+  for (const note of [storeObjectNote(config.app.cache), refusedPolicies(root, result)])
+    if (note) warn(note)
   // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
   const native = rust ? await buildRust(config, log, [], report) : undefined
   const prerendered = native
@@ -192,6 +194,7 @@ export async function buildApp(
     log(`sbom → ${relative(root, file)} (browser build: ${client.join(', ') || 'no packages'})`)
   }
   writeService(config)
+  packageNotes(result.packages).forEach(log)
   console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
 }
 

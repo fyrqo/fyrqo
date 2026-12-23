@@ -7,7 +7,10 @@ import {
   CLOUDFLARE_DEV,
   endpoint,
   extraOptions,
+  ICON_DEV,
   libraries,
+  PRISMORA_POLICIES,
+  PWA_ICON,
   pluginsFor,
   render,
 } from './parts.ts'
@@ -64,6 +67,26 @@ export function wranglerStarter(name: string): string {
 export const workerName = (app: string): string =>
   trimDashes(app.toLowerCase().replace(/[^a-z0-9-]+/g, '-')).slice(0, 63) || 'fyrqo-app'
 
+/** The starter's plugin list with those of `extras`, and the policies that Prismora's elements need. */
+function withPlugins(config: string, extras: readonly string[]): string {
+  const names = extras.flatMap(pluginsFor)
+  const strict = "securityHeaders({ preset: 'strict' })"
+  const calls = names.map((name) => `${name}()`)
+  let list = `[${[strict, ...calls].join(', ')}]`
+  if (extras.includes('prismora')) {
+    const policies = ['fyrqo', ...PRISMORA_POLICIES].map((name) => `'${name}'`).join(', ')
+    const secure = `securityHeaders({
+      preset: 'strict',
+      // The Trusted Types policies of Lit and Prismora: their elements need them.
+      csp: { 'trusted-types': [${policies}] },
+    })`
+    list = `[\n    ${[secure, ...calls].join(',\n    ')},\n  ]`
+  }
+  return config
+    .replace('{ securityHeaders }', `{ ${['securityHeaders', ...names].join(', ')} }`)
+    .replace(`[${strict}]`, list)
+}
+
 function configFile(o: Project, template: string, shared?: string): string {
   let config = template
   const lines: string[] = []
@@ -114,18 +137,12 @@ function configFile(o: Project, template: string, shared?: string): string {
     config = `import { convert } from './src/convert.ts'\n${config}`
     lines.push('  api: { toJsonSchema: convert },')
   }
-  const plugins = o.extras.flatMap(pluginsFor)
-  if (plugins.length)
-    config = config
-      .replace('{ securityHeaders }', `{ securityHeaders, ${plugins.join(', ')} }`)
-      .replace(
-        "preset: 'strict' })]",
-        `preset: 'strict' }), ${plugins.map((name) => name + '()').join(', ')}]`,
-      )
+  config = withPlugins(config, o.extras)
   for (const extra of o.extras) {
     if (extra === 'i18n' && o.layout === 'services') continue
     const setting = extraOptions(extra)
     if (setting) lines.push(`  ${setting.name}: ${setting.value},`)
+    if (extra === 'pwa') lines.push(`  icon: '${PWA_ICON}',`)
   }
   if (!lines.length) return config
   const end = config.lastIndexOf('\n})')
@@ -307,7 +324,11 @@ function manifest(o: Project, target: string, range: string, shared?: string) {
       ...(shared ? { [sharedName]: 'workspace:*' } : {}),
       ...(o.extras.includes('prismora') ? libraries.prismora : {}),
     },
-    devDependencies: { ...DEV_DEPENDENCIES, ...(o.adapter === 'cloudflare' ? CLOUDFLARE_DEV : {}) },
+    devDependencies: {
+      ...DEV_DEPENDENCIES,
+      ...(o.adapter === 'cloudflare' ? CLOUDFLARE_DEV : {}),
+      ...(o.extras.includes('pwa') ? ICON_DEV : {}),
+    },
   }
 }
 

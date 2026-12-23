@@ -1,10 +1,16 @@
-import { copyFileSync, existsSync, readFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isRecord } from '#config/guards'
 import { HOST_FEATURES } from '#serve/types'
 
 /** Files `rust:` imports load next to the server bundle (see `fyrqo/src/crates.ts`). */
 const RUST_FILES = ['fyrqo-addon.wasm', 'fyrqo-addon.node']
+
+/** The native files a server bundle loads from its own folder: a Worker has only those of Rust. */
+function nativeFiles(dir: string, target: 'node' | 'browser' | 'bun'): string[] {
+  if (target === 'browser') return RUST_FILES.filter((file) => existsSync(join(dir, file)))
+  return readdirSync(dir).filter((file) => /\.(?:node|wasm)$/.test(file))
+}
 
 /**
  * Fold host feature branches at the final bundle, after stage settings are known. Keep the code
@@ -23,6 +29,14 @@ function hostDefines(serverEntry: string): Record<string, string> {
   return flags
 }
 
+/** The packages in a `node_modules` folder, by name. */
+function packageNames(dir: string): string[] {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir).flatMap((name) =>
+    name.startsWith('@') ? readdirSync(join(dir, name)).map((own) => `${name}/${own}`) : [name],
+  )
+}
+
 export async function bundleServer(
   ctx: { outDir: string; serverEntry: string },
   code: string,
@@ -32,6 +46,9 @@ export async function bundleServer(
   external: string[] = [],
 ): Promise<void> {
   const entry = join(ctx.outDir, `.adapter-entry-${naming.replace(/\W/g, '_')}.js`)
+  // What the build left out of the server bundle (`cli/server-packages.ts`) stays an import here too.
+  const packages = join(ctx.outDir, 'node_modules')
+  const names = packageNames(packages)
   await Bun.write(entry, code.replaceAll('__SERVER_ENTRY__', JSON.stringify(ctx.serverEntry)))
   try {
     // Throws (with the build logs) when bundling fails.
@@ -44,12 +61,16 @@ export async function bundleServer(
       minify: true,
       define: hostDefines(ctx.serverEntry),
       // `rust:` imports: the Wasm module / Node-API addon stays a file next to the bundle.
-      external: ['*.wasm', '*.node', ...external],
+      external: ['*.wasm', '*.node', ...names, ...external],
     })
-    for (const f of RUST_FILES) {
-      const from = join(dirname(ctx.serverEntry), f)
-      if (existsSync(from)) copyFileSync(from, join(outdir, f))
+    for (const name of names) {
+      // One that is there stays: `outdir` can be a folder with installed packages.
+      const to = join(outdir, 'node_modules', name)
+      if (!existsSync(to))
+        cpSync(join(packages, name), to, { recursive: true, verbatimSymlinks: true })
     }
+    const from = dirname(ctx.serverEntry)
+    for (const file of nativeFiles(from, target)) copyFileSync(join(from, file), join(outdir, file))
   } finally {
     await Bun.file(entry).delete()
   }

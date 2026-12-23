@@ -7,9 +7,9 @@ order: 8
 
 # Containers & Kubernetes
 
-A built Fyrqo server is one process with no dependencies to install. It serves pages, endpoints, static files,
-probes and metrics on one port, or the probes and metrics on [a port of their own](#the-admin-port). Each image
-below:
+A built Fyrqo server is one process. It serves pages, endpoints, static files, probes and metrics on one port, or
+the probes and metrics on [a port of their own](#the-admin-port). The build output holds the npm packages it uses, so
+an image installs nothing, with [two exceptions](#what-the-build-cannot-copy). Each image below:
 
 - runs as a non-root user (65532, distroless's `nonroot`);
 - writes nothing to its own filesystem, so the root filesystem can be read-only;
@@ -34,8 +34,9 @@ dist
 
 ### Bun
 
-The Bun adapter (the default) writes `dist/index.js`, `dist/client/` and `dist/server/`. The bundle includes every
-npm package it uses, so the image needs no `node_modules`:
+The Bun adapter (the default) writes `dist/index.js`, `dist/client/` and `dist/server/`. The npm packages are part
+of `index.js`. The few that don't work there are in `dist/node_modules/`
+([which ones](#packages-with-files-of-their-own)), so the image needs only `dist`:
 
 ```dockerfile title="Dockerfile"
 FROM oven/bun:1 AS build
@@ -79,6 +80,48 @@ CMD ["index.js"]
 ```
 
 Node 22 is the version the adapter tests run on (see [Support policy](/docs/support#runtimes)).
+
+### Packages with files of their own
+
+Most npm packages become part of the server's one file. Two kinds can't: packages with a native part, such as
+`sharp` or `better-sqlite3`, and packages that read files next to their code, such as fonts, a word list or a
+`.wasm` file. The build copies them, with everything they need, to `node_modules` next to the server, and names them
+at the end:
+
+```text
+packages copied next to the server, because a bundle cannot hold them: sharp (37.3 MB with what they need)
+native parts among them are for linux x64: build on the kind of machine the server runs on
+```
+
+The Dockerfiles above need no change. When you use such a package:
+
+- **Build on the kind of machine that runs the server.** A native part is made for one system, one processor and one C
+  library. A package installed on macOS doesn't load in a Linux container, and one installed on Alpine (musl)
+  doesn't load on Debian.
+- **Copy the whole output**, `node_modules` included. If you build outside the container, a `.dockerignore` with
+  `**/node_modules` leaves it out.
+- **On Deno**, add `--allow-ffi` for a native part.
+
+### What the build cannot copy
+
+**A package that is only named in a string.** The build follows imports. It can't see a name that is put together or
+looked up at run time, such as the target of a `pino` transport or a plugin named in a settings file. Install it in
+the image: copy `node_modules` to the folder above the server's, where Bun and Node also look:
+
+```dockerfile title="Dockerfile"
+COPY --from=build /src/dist/ /app/
+COPY --from=build /src/node_modules/ /node_modules/
+```
+
+**The files of a package that is compiled with your app**, because it is linked from another folder (a workspace) or
+has JSX or CSS. Its code is in the bundle, the files it reads are not. The build lists it, with "must be installed
+where the server runs". Copy the files to where the code looks for them: with `import.meta.url` that is the folder of
+`index.js`, with `__dirname` it is still the package's folder in the build stage.
+
+```dockerfile title="Dockerfile"
+# packages/db reads new URL('./migrations', import.meta.url)
+COPY --from=build /src/packages/db/migrations/ /app/migrations/
+```
 
 ### Rust
 

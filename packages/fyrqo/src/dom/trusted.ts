@@ -20,7 +20,7 @@ const has = <K extends string, F>(o: unknown, k: K): o is Record<K, F> =>
 /** `html` as the `fyrqo` policy's `TrustedHTML`, or as it is where the browser has no Trusted Types. */
 export function trustedHTML(html: string): string {
   // One policy per page, kept on the global: chunks loaded apart (router, islands, i18n) share it, since a second
-  // `createPolicy('fyrqo')` is refused unless the CSP allows duplicates.
+  // `createPolicy('fyrqo')` is refused unless the CSP allows duplicates. With `pwa` the page's head has made it.
   let policy: unknown = Reflect.get(globalThis, TRUSTED_TYPES_KEY)
   if (!policy) {
     const tt: unknown = Reflect.get(globalThis, 'trustedTypes')

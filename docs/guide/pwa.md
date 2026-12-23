@@ -25,6 +25,9 @@ bun add -d @resvg/resvg-wasm
 
 Without it, a build with an SVG `icon` stops with this command. A PNG icon and `pwa` need nothing installed.
 
+`bun create fyrqo --with pwa` and `fyrqo add pwa` set `pwa` and use the starter's `public/favicon.svg` as the `icon`.
+Replace it with your own.
+
 ## Usage
 
 ```ts
@@ -105,6 +108,10 @@ export default defineConfig({
 The build writes `/manifest.webmanifest`, with the `icon` set in it (unless `manifest.icons` gives its own), and
 adds `<link rel="manifest">` to every page.
 
+Browsers offer to install an app only when its manifest has an icon (Chrome asks for at least 144 px), so set `icon`
+too. A build with `pwa` and no icon says so. An app that only has to open offline needs none: set
+`display: 'browser'`.
+
 ### Offline
 
 With `offline` (on by default), the build also writes a service worker, `/sw.js`, and one small script that
@@ -134,7 +141,9 @@ registers it after the page has loaded, so it costs nothing on the way to the fi
   only. Try offline with `fyrqo preview`.
 
 The registration script is inline, and with a [Content Security Policy](/docs/security) its hash is added to
-`script-src` like Fyrqo's other inline scripts.
+`script-src` like Fyrqo's other inline scripts. With Trusted Types on, as in `preset: 'strict'`, the worker registers
+through Fyrqo's own policy, `fyrqo`, which accepts the address of this worker and no other. Keep `fyrqo` in a
+`trusted-types` list of your own.
 
 `offline: false` makes the app installable without a worker. Turning offline off later does not remove a worker
 browsers have already installed. Deploy one that unregisters itself first, for example in `public/sw.js`:

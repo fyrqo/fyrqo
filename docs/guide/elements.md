@@ -63,6 +63,26 @@ arrival. Definitions still wait until a matching tag exists. The observer covers
 and disconnects when the route is removed or every tag is handled. An import failure dispatches
 `fyrqo:element-error` on the element with the exception in `detail`. Keep the fallback usable.
 
+## Trusted Types policies of a library
+
+A library can write the HTML of its elements through a [Trusted Types](/docs/security) policy of its own.
+Every element built with Lit does, with the policy `lit-html`. When your headers list the allowed policies,
+as `securityHeaders({ preset: 'strict' })` does, the browser refuses any other, and the element does not start.
+Add the name, and keep `fyrqo`, the framework's own:
+
+```ts
+securityHeaders({
+  preset: 'strict',
+  csp: { 'trusted-types': ['fyrqo', 'lit-html'] },
+})
+```
+
+The list is not sent in dev. `fyrqo build` reads the files for the browser and warns about each policy that
+your list does not allow, with the file that makes it and the line to add. It finds names written out in the
+code. When a library puts a name together while it runs, the browser's console shows the refused name.
+[Prismora](/docs/styling#using-a-design-system-prismora) needs `lit-html` and `prismora`, and
+`fyrqo add prismora` adds both.
+
 ## Types and events
 
 Run `fyrqo sync`. When the package declares a local `customElements` manifest, Fyrqo writes

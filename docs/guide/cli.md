@@ -226,11 +226,11 @@ at the project root.
 | `contracts` | Enable shared contract generation, with a status contract, handler and test. Existing endpoints stay unchanged |
 | `service <name>` | A new entry and status endpoint under `services/<name>`. On first use, keep the current app as the first service, normally `main` |
 | `i18n` | English source messages and a Spanish example catalog |
-| `pwa` | Enable the PWA build |
+| `pwa` | Enable the PWA build, with `public/favicon.svg` as its icon when the app has that file and no `icon` yet |
 | `api-docs` | Enable the OpenAPI document and API reference. Check who should have access before deployment |
 | `sessions` | Sessions and a guarded endpoint at `/private`. Follow the [session guide](/docs/sessions) to provide the secret |
 | `store <name>`, `channel <name>` | Generate a named store or realtime channel |
-| `prismora` | Add `@prismora/elements` and use the [existing theme or default tokens](/docs/styling#using-a-design-system-prismora). Register only the controls your feature uses |
+| `prismora` | Add `@prismora/elements`, use the [existing theme or default tokens](/docs/styling#using-a-design-system-prismora) and allow the Trusted Types policies of its elements where `securityHeaders` lists the allowed ones. Register only the controls your feature uses |
 | `adapter <name>` | Set a deployment adapter. The Cloudflare adapter also checks Wrangler files and adds the development packages |
 
 Use `--no-install` to edit dependencies without installing them. The CLI otherwise runs `bun install`

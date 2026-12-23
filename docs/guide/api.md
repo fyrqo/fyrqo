@@ -9115,7 +9115,8 @@ Building blocks for an adapter of your own. See [Deployment](/docs/deployment).
 
 #### `bundle`
 
-Bundles an adapter's entry (`code`, where `__SERVER_ENTRY__` is the server bundle) into `outdir` for a platform.
+Bundles an adapter's entry (`code`, where `__SERVER_ENTRY__` is the server bundle) into `outdir` for a platform. The
+packages the build copied next to the server, because a bundle cannot hold them, are put into `outdir` as well.
 
 ```ts
 function bundle(ctx: AdapterContext, code: string, outdir: string, naming: string, target: 'node' | 'browser' | 'bun', 

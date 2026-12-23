@@ -14,6 +14,10 @@ export function render(part: string, data: Record<string, string> = {}) {
 
 export const CLOUDFLARE_DEV = { wrangler: '^4', '@cloudflare/workers-types': '^5' }
 
+/** Browsers offer to install an app only when it has an icon. The starter's is drawn by a tool of the app's own. */
+export const PWA_ICON = 'public/favicon.svg'
+export const ICON_DEV = { '@resvg/resvg-wasm': '^2' }
+
 export function appStyles(theme: boolean) {
   return (
     render(theme ? 'extras/prismora.css' : 'app/default.css') +
@@ -34,6 +38,9 @@ export const libraries: Record<Schema | 'prismora', Record<string, string>> = {
   typebox: { '@sinclair/typebox': '^0.34' },
   prismora: { '@prismora/elements': '^0.15.0 || ^0.16.0' },
 }
+
+/** The Trusted Types policies that Prismora's elements write their HTML through: Lit's and their own. */
+export const PRISMORA_POLICIES = ['lit-html', 'prismora']
 
 export function adapterName(host: Options['adapter']) {
   return host === 'aws-lambda' ? 'awsLambdaAdapter' : host + 'Adapter'

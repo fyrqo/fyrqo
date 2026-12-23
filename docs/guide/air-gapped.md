@@ -53,9 +53,9 @@ your chosen schema library and the app's other dependencies. For project additio
 `fyrqo add adapter cloudflare` or `fyrqo add prismora`, `--no-install` lets you review the manifest
 before connecting to a mirror.
 
-**The image doesn't need the registry.** The server bundle includes the npm packages it uses. Build the image where
-the registry is reachable, then copy only the image into the closed network. See
-[Containers & Kubernetes](/docs/containers).
+**The image doesn't need the registry.** The build output includes the npm packages the server uses
+([two exceptions](/docs/containers#what-the-build-cannot-copy)). Build the image where the registry is reachable, then
+copy only the image into the closed network. See [Containers & Kubernetes](/docs/containers).
 
 ## Rust crates
 

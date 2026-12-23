@@ -181,6 +181,39 @@ test('route list choices are reflected in the example and the generated test', (
   }
 })
 
+test('a starter with `pwa` has the icon that browsers ask for before they offer to install it', () => {
+  for (const pwa of [true, false]) {
+    const root = temp()
+    scaffold(parse('--kind', 'static', ...(pwa ? ['--with', 'pwa'] : [])), root, '1.0.0')
+    const config = readFileSync(join(root, 'fyrqo.config.ts'), 'utf8')
+    const icon = /icon: '([^']+)'/.exec(config)?.[1]
+    expect(icon !== undefined && existsSync(join(root, icon))).toBe(pwa)
+    expect(config.includes('pwa: {}')).toBe(pwa)
+    // An SVG is drawn by a tool of the app's own.
+    const { devDependencies } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    expect('@resvg/resvg-wasm' in devDependencies).toBe(pwa)
+  }
+})
+
+test('a starter with `prismora` allows the policies its elements make, next to any other plugin', () => {
+  for (const [extras, plugins] of [
+    ['prismora', ''],
+    ['prismora,sessions,api-docs', 'openapi(),\n    apiDocs(),\n    sessions(),'],
+    ['sessions', undefined],
+  ] as const) {
+    const root = temp()
+    scaffold(parse('--with', extras), root, '1.0.0')
+    const config = readFileSync(join(root, 'fyrqo.config.ts'), 'utf8')
+    expect(() => new Bun.Transpiler({ loader: 'ts' }).transformSync(config)).not.toThrow()
+    expect(config.includes("csp: { 'trusted-types': ['fyrqo', 'lit-html', 'prismora'] },")).toBe(
+      plugins !== undefined,
+    )
+    if (plugins) expect(config).toContain(plugins)
+    else if (plugins === undefined)
+      expect(config).toContain("plugins: [securityHeaders({ preset: 'strict' }), sessions()],")
+  }
+})
+
 test('theme selection keeps the layout and focus indicator with no component scripts', () => {
   for (const themed of [true, false]) {
     const root = temp()

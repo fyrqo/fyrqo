@@ -1,4 +1,4 @@
-import { cpSync } from 'node:fs'
+import { cpSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type AdapterContext, bundle } from '#adapters/utils'
 
@@ -38,6 +38,9 @@ export function denoAdapter(options: DenoAdapterOptions = {}): {
         'server.js',
         'node',
       )
+      // Deno takes packages from `node_modules` only next to a package.json. It stays empty: Deno also asks it for the
+      // kind of files in there that have none of their own.
+      if (existsSync(join(out, 'node_modules'))) writeFileSync(join(out, 'package.json'), '{}\n')
       cpSync(ctx.clientDir, join(out, 'client'), { recursive: true })
       ctx.log(
         `deno server: ${join(out, 'server.js')}  (run: deno run -A ${join(out, 'server.js')})`,

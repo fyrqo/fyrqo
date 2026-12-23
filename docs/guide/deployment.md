@@ -33,6 +33,10 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 
 With `backend: { runtime: 'rust' }` the same app is compiled to native Rust: see [Runtimes](/docs/runtimes).
 
+Deploy the whole output folder. It holds the npm packages the server uses: most are part of the server's file, and
+[those with a native part or files of their own](/docs/containers#packages-with-files-of-their-own) are in
+`node_modules` next to it. Workers and edge functions have no files, so such a package doesn't run there.
+
 An API build containing only endpoints and no HTML error pages skips the browser router, islands and app CSS. Layout rules still apply. Files in `public/` are copied as usual.
 
 ## Static
@@ -619,7 +623,7 @@ export function myHost(): Adapter {
 
 | Helper (`fyrqo/adapters/utils`) | What it does |
 | --- | --- |
-| `bundle(ctx, code, outdir, naming, target)` | Writes a wrapper entry around the server build and bundles both into one file |
+| `bundle(ctx, code, outdir, naming, target)` | Writes a wrapper entry around the server build and bundles both into one file. Puts the packages the build copied (`dist/node_modules`) next to it |
 | `writeHeaders(out, ctx?)`, `headersFile(ctx?)` | The `_headers` file Cloudflare and Netlify read: long-lived caching for hashed files and the build's header rules, keeping the app's own |
 | `staticPathRules(dir, limit?, prerendered?)` | Path rules for static files and prerendered pages (`/about`, `/images/*`), for a host's routing config. It doesn't know the app's routes: a folder with no prerendered page is one rule (`/images/*`), so use it where files are only preferred over the server, not where a rule keeps the server from a URL |
 | `remotePattern(pattern)`, `remoteRegex(pattern)` | An `images.remote` pattern split into its parts, or as a regex |

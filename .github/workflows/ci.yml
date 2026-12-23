@@ -285,6 +285,8 @@ jobs:
           deno-version: v2.x
       - run: bun install --frozen-lockfile
       - run: bun run e2e:runtimes
+      # Also in the browser job, which has no Deno.
+      - run: bun test e2e/native-package.test.ts --timeout 600000
 
   rust:
     name: Rust crates (fmt, clippy, test, wasm32)

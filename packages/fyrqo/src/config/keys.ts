@@ -19,7 +19,7 @@ export const PREFERENCES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.
 export const SWAP_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.swap')
 /** The client router's navigation state (on `globalThis`). */
 export const NAVIGATION_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.navigation')
-/** The Trusted Types policy Fyrqo's DOM runtime creates once (on `globalThis`). */
+/** The page's Trusted Types policy (on `globalThis`): made by the service worker's registration, or else on first use. */
 export const TRUSTED_TYPES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.trustedTypes')
 /** The Cloudflare adapter's options (on `globalThis`), so a module bundled twice sees the same. */
 export const CLOUDFLARE_OPTIONS_KEY: unique symbol = /* @__PURE__ */ Symbol.for(

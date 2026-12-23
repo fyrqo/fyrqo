@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type AdapterContext, bundle, remoteRegex, writeHeaders } from '#adapters/utils'
 import { builtJobs, hostCrons, jobsManifest } from '#jobs'
@@ -22,6 +22,13 @@ export default async () => {
 export const config = { schedule: ${JSON.stringify(schedule)} }
 `
 
+/** Netlify packs only the files it sees a function use: the packages the build copied next to it are named. */
+const withPackages = (code: string): string =>
+  code.replace(
+    'config = {',
+    "config = { includedFiles: ['.netlify/functions-internal/node_modules/**'],",
+  )
+
 /**
  * Netlify Functions v2 (web-standard Request/Response). Publishes `dist/client` and writes the
  * function to `.netlify/functions-internal`, where Netlify picks up framework functions.
@@ -37,14 +44,18 @@ export function netlifyAdapter(): {
     async build(ctx) {
       const fnDir = join(ctx.root, '.netlify', 'functions-internal')
       mkdirSync(fnDir, { recursive: true })
-      await bundle(ctx, FUNCTION, fnDir, 'fyrqo-server.mjs', 'node')
+      // `fyrqo build` empties `dist`, not this folder.
+      rmSync(join(fnDir, 'node_modules'), { recursive: true, force: true })
+      const packages = existsSync(join(ctx.outDir, 'node_modules'))
+      const add = (code: string, file: string): Promise<void> =>
+        bundle(ctx, packages ? withPackages(code) : code, fnDir, file, 'node')
+      await add(FUNCTION, 'fyrqo-server.mjs')
       // Schedules (`src/jobs`): one scheduled function per cron, each a tick.
       const crons = hostCrons(
         jobsManifest(await builtJobs(ctx.serverEntry), Date.now(), () => {}),
         true,
       )
-      for (const [i, cron] of crons.entries())
-        await bundle(ctx, scheduled(cron), fnDir, `fyrqo-jobs-${i}.mjs`, 'node')
+      for (const [i, cron] of crons.entries()) await add(scheduled(cron), `fyrqo-jobs-${i}.mjs`)
       writeHeaders(ctx.clientDir, ctx)
       ctx.log(`netlify: function ${join(fnDir, 'fyrqo-server.mjs')}`)
       if (crons.length > 0) ctx.log(`  scheduled functions for the jobs: ${crons.join(', ')}`)

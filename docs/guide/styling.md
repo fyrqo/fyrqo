@@ -120,6 +120,11 @@ a package. Imports under different conditions keep their media queries and layer
 imports stay at the top of the bundle. Use a top-level remote import for anonymous layers
 or nested media queries. The basic-Latin subsets of your first three upright fonts are **preloaded** automatically, which removes late font swaps (layout shift).
 
+Escapes, quotes and comments are read as a browser reads them, so class names such as Tailwind's
+`content-['(']` hide no file. Put quotes around a path with spaces, quotes or parentheses:
+`url("./my photo.png")`. The build names each `url()` that browsers skip and each file type it does
+not know.
+
 TypeScript checks side-effect imports such as `import '../app.css'`. Fyrqo declares CSS imports in `.fyrqo/types/assets.d.ts`, which `fyrqo dev`, `fyrqo build` and `fyrqo sync` write; the starter's `tsconfig.json` already includes `.fyrqo/types`.
 
 ## Using a design system: Prismora
@@ -139,6 +144,21 @@ initialization. The command recognizes direct theme and foundation imports in th
 or `app.css`. With a theme in the layout it can drop the default import from an untouched
 starter and keep the button and focus rules. Review the plan, then apply it without `--dry-run`.
 For customized styles or indirect imports, keep just one palette in the files you maintain.
+
+Prismora's elements write their HTML through [Trusted Types](/docs/security) policies: `lit-html`, from the
+library they are built with, and `prismora`. With `securityHeaders({ preset: 'strict' })`, which every new
+app has, the browser accepts only the policies on a list, and an element whose policy is not there does not
+start. `--with prismora` and `fyrqo add prismora` put both names on the list. In an app that you set up
+another way, add them to `fyrqo.config.ts`:
+
+```ts
+securityHeaders({
+  preset: 'strict',
+  csp: { 'trusted-types': ['fyrqo', 'lit-html', 'prismora'] },
+})
+```
+
+Dev sends no such list, so only a build shows a missing name: `fyrqo build` warns with the line to add.
 
 For a static link, import `@prismora/elements/css/components/button.css` and use the CSS class.
 

@@ -121,6 +121,7 @@ It can't be inside `outDir`, which every build empties. It can be inside `srcDir
 dist/
 ├─ client/               # public files + /_fyrqo/* hashed bundles (cache forever; assetsPrefix names the folder)
 ├─ server/               # app.js, manifest.js, entry.js (web-standard handler)
+├─ node_modules/         # only with packages that a bundle can't hold (native parts, files of their own)
 └─ …                     # adapter output: index.js, static/, cloudflare/, node/ …
 ```
 

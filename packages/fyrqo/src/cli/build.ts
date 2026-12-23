@@ -133,6 +133,7 @@ import {
 import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
+import { bundleServerPackages, type ServerPackages } from './server-packages.ts'
 import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
 import { validatorCode } from './validator-code.ts'
@@ -289,6 +290,8 @@ export interface BuildResult {
   clientInputs: string[]
   /** Components that are islands only because of a hook they import. */
   hookIslands: HookUse[]
+  /** npm packages that are next to the server, because a bundle cannot hold them. */
+  packages?: ServerPackages
 }
 
 /** Stops a build that breaks the line between server and browser code, leaving no browser files behind. */
@@ -835,12 +838,16 @@ export async function build(
     ],
     throw: false,
   }
-  const server =
+  const { server, packages } =
     dev && options.packages && serverConfig.target !== 'browser'
-      ? live && options.modules
-        ? await options.modules.bundle(serverConfig, routeScan, options.packages)
-        : await options.packages.bundle(serverConfig)
-      : await Bun.build(serverConfig)
+      ? {
+          server:
+            live && options.modules
+              ? await options.modules.bundle(serverConfig, routeScan, options.packages)
+              : await options.packages.bundle(serverConfig),
+          packages: undefined,
+        }
+      : await bundleServerPackages(serverConfig, config, { ...options, outDir })
   if (!server.success) fail('Server build', server.logs)
   // A service's runtime imports of another service's code (RFC 0031 §3): the app's `isolation` decides.
   if (config.service && config.service.isolation !== 'off' && server.metafile) {
@@ -1403,6 +1410,7 @@ export async function build(
     inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
     clientInputs: [...clientInputs].filter((f) => !f.startsWith(genDir)).sort(),
     hookIslands,
+    ...(packages ? { packages } : {}),
   }
 }
 
