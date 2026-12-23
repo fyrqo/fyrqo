@@ -2,7 +2,7 @@
 //! `packages/fyrqo/test/server/visitor.test.ts`.
 
 use futures_executor::block_on;
-use fyrqo::app::{EndpointModule, handler_fn};
+use fyrqo::app::{Before, BeforeFn, EndpointModule, LayoutModule, LoadFn, before_fn, handler_fn, load_fn};
 use fyrqo::{App, AppOptions, Body, Ctx, PageModule, Platform, Result, Route, TestPlatform, Value, json};
 use std::sync::Arc;
 
@@ -44,6 +44,15 @@ fn user(ctx: &Ctx) -> Result<()> {
     ctx.session_get("user").map(|_| ())
 }
 
+/// Reads the headers itself, as a library for sign-ins does: the server sees no session and no cookie read.
+fn guard() -> LoadFn {
+    load_fn(|ctx| async move { Ok(Value::Bool(ctx.header("x-user") == Some("ada"))) })
+}
+
+fn hook() -> BeforeFn {
+    before_fn(|_| async { Ok(Before::Next(Value::Undefined)) })
+}
+
 fn app() -> App {
     let mut builder = App::builder();
     let mut open = page(user);
@@ -82,6 +91,34 @@ fn app() -> App {
         route.page = Some(page);
         builder = builder.route(route);
     }
+    for (path, cache) in [("/guarded", None), ("/guarded/open", Some("public, no-cache"))] {
+        let mut page = page(|_| Ok(()));
+        page.guard = Some(guard());
+        page.cache = cache.map(Into::into);
+        let mut route = Route::new(path);
+        route.page = Some(page);
+        builder = builder.route(route);
+    }
+    for (path, guard, before) in [("/folder/0", Some(guard()), vec![]), ("/folder/1", None, vec![hook()])] {
+        let mut route = Route::new(path);
+        route.layouts = vec![Arc::new(LayoutModule {
+            render: Arc::new(|_, props| Box::pin(async move { Ok(props.get("children")) })),
+            load: None,
+            head: None,
+            guard,
+            before,
+            after: Vec::new(),
+        })];
+        route.page = Some(page(|_| Ok(())));
+        builder = builder.route(route);
+    }
+    let mut route = Route::new("/api/guarded");
+    let mut endpoint = EndpointModule { guard: Some(guard()), ..EndpointModule::default() };
+    for method in ["GET", "POST"] {
+        endpoint.handlers.insert(method.to_string(), handler_fn(|_: Arc<Ctx>| async move { Ok(json(&1)) }));
+    }
+    route.endpoint = Some(endpoint);
+    builder = builder.route(route);
     let mut me = Route::new("/api/me");
     let mut endpoint = EndpointModule::default();
     for method in ["GET", "POST"] {
@@ -122,13 +159,14 @@ fn app() -> App {
         .unwrap()
 }
 
-/// The answer's headers, once its body has been read.
-fn ask(app: &App, method: &str, path: &str, cookie: &str) -> fyrqo::http::HeaderMap {
+/// The answer's headers, once its body has been read. `sent`: what the request says of the visitor.
+fn ask_with(app: &App, method: &str, path: &str, sent: (&str, &str)) -> fyrqo::http::HeaderMap {
     let accept = if path.starts_with("/api") { "application/json" } else { "text/html" };
+    let uri = format!("http://site.test{path}");
     let mut request =
-        fyrqo::http::Request::builder().method(method).uri(format!("http://site.test{path}")).header("accept", accept);
-    if !cookie.is_empty() {
-        request = request.header("cookie", cookie);
+        fyrqo::http::Request::builder().method(method).uri(uri).header("accept", accept).header("x-user", "ada");
+    if !sent.1.is_empty() {
+        request = request.header(sent.0, sent.1);
     }
     let env = [("SESSION_SECRET".to_string(), "k-0123456789abcdef-0123456789abcdef".to_string())].into();
     let platform: Arc<dyn Platform> = Arc::new(TestPlatform { env });
@@ -140,8 +178,16 @@ fn ask(app: &App, method: &str, path: &str, cookie: &str) -> fyrqo::http::Header
     })
 }
 
+fn ask(app: &App, method: &str, path: &str, cookie: &str) -> fyrqo::http::HeaderMap {
+    ask_with(app, method, path, ("cookie", cookie))
+}
+
+fn cache_control(headers: &fyrqo::http::HeaderMap) -> Option<String> {
+    headers.get("cache-control").map(|v| v.to_str().unwrap().to_owned())
+}
+
 fn said(app: &App, method: &str, path: &str, cookie: &str) -> Option<String> {
-    ask(app, method, path, cookie).get("cache-control").map(|v| v.to_str().unwrap().to_owned())
+    cache_control(&ask(app, method, path, cookie))
 }
 
 #[test]
@@ -169,6 +215,25 @@ fn an_answer_made_from_the_visitors_session_or_cookies_is_private_any_other_as_b
     assert_eq!(said(&app, "GET", "/account", "__Host-fyrqo-session=v1.no").as_deref(), Some("no-cache"));
     // An answer to a form is kept by nobody anyway.
     assert_eq!(said(&app, "POST", "/api/me", sid), None);
+}
+
+#[test]
+fn what_a_guard_lets_a_visitor_with_cookies_or_credentials_in_to_is_private() {
+    let app = app();
+    for (path, guest, visitor) in [
+        ("/guarded", Some("no-cache"), Some("private, no-cache")),
+        ("/folder/0", Some("no-cache"), Some("private, no-cache")),
+        // A hook may only count visits: there the app says it.
+        ("/folder/1", Some("no-cache"), Some("no-cache")),
+        ("/guarded/open", Some("public, no-cache"), Some("public, no-cache")),
+        ("/api/guarded", None, Some("private")),
+    ] {
+        assert_eq!(said(&app, "GET", path, "").as_deref(), guest, "{path}");
+        for sent in [("cookie", "token=1"), ("authorization", "Basic YTpi")] {
+            assert_eq!(cache_control(&ask_with(&app, "GET", path, sent)).as_deref(), visitor, "{path} {sent:?}");
+        }
+    }
+    assert_eq!(said(&app, "POST", "/api/guarded", "token=1"), None);
 }
 
 #[test]

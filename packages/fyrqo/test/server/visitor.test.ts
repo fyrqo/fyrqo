@@ -14,8 +14,12 @@ const page = (loader?: PageModule['loader'], more: Partial<PageModule> = {}): Pa
   ...more,
 })
 const user = (ctx: RequestContext) => ({ user: ctx.session.get('user') ?? null })
+/** Reads the headers itself, as a library for sign-ins does: the server sees no session and no cookie read. */
+const guard = (ctx: RequestContext) => ctx.request.headers.get('x-user') === 'ada'
 const pages: Record<string, PageModule> = {
   '/plain': page(),
+  '/guarded': page(undefined, { guard }),
+  '/guarded/open': page(undefined, { guard, cache: 'public, no-cache' }),
   '/account': page(user),
   '/theme': page((ctx) => ({ theme: ctx.cookies.get('theme') ?? null })),
   '/visits': page((ctx) => ctx.cookies.set('seen', '1')),
@@ -52,6 +56,14 @@ const app = createHandler({
       ...{ id: '/api/me', pattern: '/api/me', layouts: [] },
       endpoint: { GET: (ctx) => json(user(ctx)), POST: (ctx) => json(user(ctx)) },
     },
+    {
+      ...{ id: '/api/guarded', pattern: '/api/guarded', layouts: [] },
+      endpoint: { guard, GET: () => json(1), POST: () => json(1) },
+    },
+    ...[{ guard }, { before: [() => {}] }].map((asks, i) => ({
+      ...{ id: `/folder/${i}`, pattern: `/folder/${i}`, page: page() },
+      layouts: [{ default: () => html('<h1>Page</h1>'), ...asks }],
+    })),
   ],
   hooks: { handle },
   options: {
@@ -64,9 +76,18 @@ const app = createHandler({
 
 const now = Math.floor(Date.now() / 1000)
 const sid = await sealSession({ i: 'id', d: { user: 'ada' }, c: now, a: now }, KEY, 'sid')
-const said = async (path: string, cookie = '', method = 'GET'): Promise<string | null> => {
+const said = async (
+  path: string,
+  cookie = '',
+  method = 'GET',
+  authorization = '',
+): Promise<string | null> => {
   const accept = path.startsWith('/api') ? 'application/json' : 'text/html'
-  const headers = { accept, origin: 'http://x', ...(cookie ? { cookie } : {}) }
+  const headers = {
+    ...{ accept, origin: 'http://x', 'x-user': 'ada' },
+    ...(cookie ? { cookie } : {}),
+    ...(authorization ? { authorization } : {}),
+  }
   const response = await app(new Request(`http://x${path}`, { method, headers }), {
     env: { FYRQO_TEST_SESSION: KEY },
   })
@@ -99,6 +120,23 @@ test('an answer made from the visitor’s session or cookies is private, any oth
   expect(await said('/account', 'sid=v1.no')).toBe('no-cache')
   // An answer to a form is kept by nobody anyway.
   expect(await said('/api/me', `sid=${sid}`, 'POST')).toBe(null)
+})
+
+test('what a guard lets a visitor with cookies or credentials in to is private', async () => {
+  const rows: [path: string, guest: string | null, visitor: string | null][] = [
+    ['/guarded', 'no-cache', 'private, no-cache'],
+    ['/folder/0', 'no-cache', 'private, no-cache'],
+    // A hook may only count visits: there the app says it.
+    ['/folder/1', 'no-cache', 'no-cache'],
+    ['/guarded/open', 'public, no-cache', 'public, no-cache'],
+    ['/api/guarded', null, 'private'],
+  ]
+  for (const [path, guest, visitor] of rows) {
+    expect([path, await said(path)]).toEqual([path, guest])
+    expect([path, await said(path, 'token=1')]).toEqual([path, visitor])
+    expect([path, await said(path, '', 'GET', 'Basic YTpi')]).toEqual([path, visitor])
+  }
+  expect(await said('/api/guarded', 'token=1', 'POST')).toBe(null)
 })
 
 test('a cookie that is read or given makes it private too', async () => {

@@ -167,11 +167,12 @@ self.addEventListener('activate', () => self.registration.unregister())
 **They are not kept**, so that the next person on the device cannot open them after a sign-out. A page answered with
 `Cache-Control: private` or `no-store`, or with a `Vary` that names `Cookie` or `Authorization`, is not stored. (The
 `Cookie` that the server names for the [language](/docs/i18n) of a page does not count.) The server says `private` by
-itself when the page [read the session or a cookie, or set one](/docs/rendering#the-header-cache), or is
-behind a guard with [`revalidate`](/docs/rendering#behind-a-guard-or-a-hook). Two things are yours to say:
+itself when the page [read the session or a cookie, set one, or is behind a guard](/docs/rendering#the-header-cache).
+Two things are yours to say:
 
-- A page that reads `ctx.request.headers` itself is personal: `export const cache = 'private, no-cache'`.
-- A page that looks at the session or a cookie but shows everybody the same is not:
+- A page without a guard that knows the visitor from `ctx.request.headers`, itself or by a hook, is personal:
+  `export const cache = 'private, no-cache'`.
+- A page that looks at the session or a cookie, or has a guard, but shows everybody the same is not:
   `export const cache = 'public, no-cache'`.
 
 The `precache` pages and the `fallback` are stored as everybody gets them: when they turn out to be personal, the worker

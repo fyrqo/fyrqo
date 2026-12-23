@@ -127,7 +127,7 @@ impl Ctx {
             access: super::Access::default(),
             extensions: Mutex::new(self.extensions.lock().map(|e| e.clone()).unwrap_or_default()),
             out_headers: self.out_headers.clone(),
-            from_cookie: self.from_cookie.clone(),
+            own: self.own.clone(),
             store: self.store.clone(),
             regenerating: self.regenerating.clone(),
             cache_index: self.cache_index.clone(),

@@ -1646,7 +1646,7 @@ impl App {
         }
         ctx.cdn = inner.cdn.clone();
         let answered_by = ctx.answered_by.clone();
-        let from_cookie = ctx.from_cookie.clone();
+        let own = ctx.own.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
         // A store that fails fails the request: `Err`, answered with a 500 in place of the route.
         let store = inner.session_store.as_deref();
@@ -1694,7 +1694,7 @@ impl App {
         // An answer with the session's cookie, or for the client router, is this visitor's alone: no rule lets a cache
         // keep it.
         let mut personal = false;
-        let mut own = from_cookie.load(std::sync::atomic::Ordering::Relaxed);
+        let mut own = own.load(std::sync::atomic::Ordering::Relaxed);
         if let Ok(Some((cfg, state))) = session {
             {
                 let state = crate::cache::locked(&state);
@@ -2206,6 +2206,9 @@ impl Inner {
             return Ok(r);
         }
         let checks = checks_of(&self.before, &route.layouts, guard, before);
+        if checks.iter().any(|check| matches!(check, Check::Guard(_))) {
+            ctx.guarded();
+        }
         ctx.access.enter();
         if let Some(r) = self.ask(route, &checks, ctx).await? {
             return Ok(with_headers(r, &Self::out_headers(ctx)));

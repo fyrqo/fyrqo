@@ -19,9 +19,10 @@ pub(crate) fn kept_by_nobody(headers: &mut HeaderMap) {
     }
 }
 
-/// `response` as `private` when it is the visitor's `own`: made from the session he came with or from a cookie he sent,
-/// or one that gives him a cookie. What the app says of caches stays; no `Cache-Control`, or the bare `no-cache` that
-/// pages have, does not say who may keep the answer (`ownAnswer` in the TS runtime).
+/// `response` as `private` when it is the visitor's `own`: made from the session they came with or from a cookie they
+/// sent, one behind a guard that may know them, or one that gives them a cookie. What the app says of caches stays; no
+/// `Cache-Control`, or the bare `no-cache` that pages have, does not say who may keep the answer (`ownAnswer` in the TS
+/// runtime).
 pub(crate) fn own_answer(method: &http::Method, response: &mut crate::Response, own: bool) {
     let headers = response.headers();
     if !(own || headers.contains_key(http::header::SET_COOKIE))

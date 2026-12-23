@@ -99,7 +99,7 @@ import { securityCode } from './security.ts'
 import { type LoadedSession, noSession, sessionsCode } from './session.ts'
 import { Starting } from './starting.ts'
 import { isUpgrade } from './upgrade.ts'
-import { ownAnswer } from './visitor.ts'
+import { guarded, ownAnswer } from './visitor.ts'
 import { joinWorkers } from './workers.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
@@ -570,6 +570,7 @@ export function createAppHandler(app: App): Handler {
       const entered = entering && (await entering)
       if (entered) return withHeaders(entered, headers)
       const checks = checksOf(app, route.ruleLayouts ?? route.layouts, leaf)
+      if (checks.some((check) => 'guard' in check)) guarded.add(request)
       access = { checks, asked: 0, passed: 0 }
       const asking = ask(route, ctx, access, dev)
       const early = asking && (await asking)

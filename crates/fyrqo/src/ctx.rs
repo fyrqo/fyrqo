@@ -37,9 +37,9 @@ pub struct Ctx {
     /// What the app sets for the answer, whatever that will be (`ctx.setHeader`, `ctx.cookies`). Shared by the copies
     /// made past routing: when `handle` fails after `resolve`, its error page has what the route set too.
     pub(crate) out_headers: Arc<Mutex<HeaderMap>>,
-    /// The app read a cookie that the visitor sent (`ctx.cookies.get`): the answer is his. Shared by the copies made
-    /// past routing.
-    pub(crate) from_cookie: Arc<std::sync::atomic::AtomicBool>,
+    /// The answer is the visitor's own: the app read a cookie they sent (`ctx.cookies.get`), or a guard that may know
+    /// them decides. Shared by the copies made past routing.
+    pub(crate) own: Arc<std::sync::atomic::AtomicBool>,
     /// The page cache, for `revalidatePath()` in endpoints and actions.
     pub store: Option<Arc<dyn crate::cache::CacheStore>>,
     /// The app's renders on their way into `store`: `revalidate_path` takes the page's out.
@@ -115,7 +115,7 @@ impl Ctx {
             access: crate::app::Access::default(),
             extensions: Mutex::new(parts.extensions),
             out_headers: Arc::default(),
-            from_cookie: Arc::default(),
+            own: Arc::default(),
             store: None,
             regenerating: None,
             cache_index: None,
@@ -216,9 +216,16 @@ impl Ctx {
     pub fn cookie(&self, name: &str) -> Option<String> {
         let value = self.sent_cookie(name);
         if value.is_some() {
-            self.from_cookie.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.own.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         value
+    }
+    /// A guard decides about the request. It often goes by what nobody sees it read (a library for sign-ins is given the
+    /// headers), so the cookies or the credentials a request has are enough: what they open is not for everybody.
+    pub(crate) fn guarded(&self) {
+        if self.headers.contains_key(http::header::COOKIE) || self.headers.contains_key(http::header::AUTHORIZATION) {
+            self.own.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     /// [`Ctx::cookie`] for the framework's own use, which makes the answer nobody's.
     pub(crate) fn sent_cookie(&self, name: &str) -> Option<String> {

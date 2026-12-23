@@ -7,9 +7,19 @@ import { defaulted, editHeaders } from './responses.ts'
 import type { LoadedSession } from './session.ts'
 import { isUpgrade } from './upgrade.ts'
 
+/** The requests that a guard decides about. */
+export const guarded = new WeakSet<Request>()
+
+/**
+ * Whether a guard may know who asks. It often goes by what nobody sees it read (a library for sign-ins is given
+ * `ctx.request.headers`), so the cookies or the credentials a request has are enough: what they open is not for everybody.
+ */
+const known = (request: Request): boolean =>
+  guarded.has(request) && (request.headers.has('cookie') || request.headers.has('authorization'))
+
 /**
  * What a page says to caches when the app does not. While it still renders, something may ask for the session after the
- * headers are gone: such a page is the visitor's as soon as he has one.
+ * headers are gone: such a page is the visitor's as soon as they have one.
  */
 export function pageCache(response: Response): string {
   const session: unknown = currentScope()?.data.get(SESSION_KEY)
@@ -18,9 +28,9 @@ export function pageCache(response: Response): string {
 }
 
 /**
- * `response` as `private` when it is the visitor's own: made from the session he came with or from a cookie he sent
- * (`fromCookie`), or one that gives him a cookie. What the app says of caches stays; no `Cache-Control`, or the bare
- * `no-cache` that pages have, does not say who may keep the answer.
+ * `response` as `private` when it is the visitor's own: made from the session they came with or from a cookie they sent
+ * (`fromCookie`), one that gives them a cookie, or one behind a guard that may know them. What the app says of caches
+ * stays; no `Cache-Control`, or the bare `no-cache` that pages have, does not say who may keep the answer.
  */
 export function ownAnswer(
   request: Request,
@@ -34,7 +44,8 @@ export function ownAnswer(
   const said = headers.get('cache-control')
   if (said === null ? headers.has('location') || isUpgrade(response) : said !== CACHE_PAGE)
     return response
-  if (!fromCookie && !session?.known?.used && !headers.has('set-cookie')) return response
+  if (!fromCookie && !session?.known?.used && !headers.has('set-cookie') && !known(request))
+    return response
   const own = editHeaders(response, (h) =>
     h.set('cache-control', said === null ? 'private' : CACHE_GUARDED),
   )
