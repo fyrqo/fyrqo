@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { PageModule } from '#router'
+import { SocketShim } from '../../src/serve/websocket.ts'
 import type { AppOptions } from '../../src/server/app-types.ts'
 import { createHandler, redirect } from '../../src/server/index.ts'
 
@@ -173,6 +174,28 @@ test('a form that reaches the other site in two steps is handed over at the seco
   // One that repeats the request: a `GET` can go on as a visit, a post would lose its fields.
   expect(await ask('GET', '/api/moved', form)).toEqual([204, there, 'redirect'])
   expect(await ask('POST', '/api/moved', form)).toEqual([307, there, null])
+})
+
+test('an opened WebSocket goes out without a look at its request: Deno gives nobody its headers by then', async () => {
+  const handler = createHandler({
+    manifest,
+    routes: [],
+    channels: { box: { echo: (_: unknown, data: unknown) => data } },
+  })
+  const request = new Request('http://localhost/_fyrqo/ch/box', {
+    headers: { connection: 'Upgrade', upgrade: 'websocket' },
+  })
+  const opened = await handler(request, {
+    upgradeWebSocket: () => {
+      Object.defineProperty(request, 'headers', {
+        get: () => {
+          throw new TypeError('Request closed')
+        },
+      })
+      return { socket: new SocketShim(), response: new Response(null, { status: 101 }) }
+    },
+  })
+  expect(opened.status).toBe(101)
 })
 
 test('only a navigation POST hands an external redirect to the browser, preserving cookies', async () => {

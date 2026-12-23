@@ -316,10 +316,15 @@ const ofForm = ({ method, headers }: Request): boolean =>
 
 /** A browser fetch cannot follow a form's redirect to another origin without CORS. Let the document navigate instead. */
 export function navigationRedirect(request: Request, response: Response): Response {
-  if (!ofForm(request) || request.headers.get(NAV_HEADER) !== '1') return response
+  // The answer first: on Deno nobody can read the headers of a request that has become a WebSocket.
+  if (
+    ![301, 302, 303, 307, 308].includes(response.status) ||
+    !ofForm(request) ||
+    request.headers.get(NAV_HEADER) !== '1'
+  )
+    return response
   // A 307 or a 308 repeats the request: only what was asked for with `GET` can go on as a visit.
-  const visit = request.method === 'POST' ? [301, 302, 303] : [301, 302, 303, 307, 308]
-  if (!visit.includes(response.status)) return response
+  if (request.method === 'POST' && response.status > 303) return response
   const target = response.headers.get('location')
   if (!target || !URL.canParse(target, request.url)) return response
   const url = new URL(target, request.url)
