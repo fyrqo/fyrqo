@@ -249,8 +249,8 @@ test('a build with its worker and its manifest in a folder, and with a manifest 
     const read = (path: string) => readFileSync(join(clientDir, path), 'utf8')
     expect(JSON.parse(read(manifestPath))).toMatchObject({ name: 'Shop', scope: '/shop/' })
     // The worker knows of the app what its answers do not say.
-    for (const line of ['PRECACHE = ["/shop/"]', 'LANGUAGE_COOKIES = 1', 'SESSIONS = true'])
-      expect(read('/shop/sw.js')).toContain(`const ${line}`)
+    for (const line of ['PRECACHE = ["/shop/"]', 'LANGUAGE = {}', 'SESSIONS = true'])
+      expect(read('/shop/sw.js')).toContain(`const ${line}\n`)
     expect(icon()).toBe(true)
     warn.mockClear()
     const own = '{"name":"Mine","icons":[{"src":"/i.png","sizes":"512x512"}]}'

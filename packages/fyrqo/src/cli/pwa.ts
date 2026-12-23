@@ -21,7 +21,12 @@ import {
 import { TRUSTED_TYPES_KEY } from '#config/keys'
 import { scriptJson } from '#config/text'
 import type { ManifestIcon } from './icons.ts'
-import { serviceWorker, type WorkerOptions } from './pwa-worker.ts'
+import {
+  type LanguageRules,
+  languageByCookie,
+  serviceWorker,
+  type WorkerOptions,
+} from './pwa-worker.ts'
 
 /** Offline behaviour of the service worker. */
 export interface OfflineConfig {
@@ -179,7 +184,8 @@ function write(clientDir: string, path: string, text: string): void {
 }
 
 /** What `writePwa` has to know of the app beside its `pwa`. */
-export interface PwaApp extends Pick<WorkerOptions, 'sessions' | 'languageCookie'> {
+export interface PwaApp extends Pick<WorkerOptions, 'sessions'> {
+  i18n?: LanguageRules | undefined
   assetsPrefix?: string
   /** Its files are copied over the build's. */
   publicDir?: string
@@ -194,7 +200,7 @@ export function writePwa(
   icons: ManifestIcon[],
   clientDir: string,
   dev: boolean,
-  { assetsPrefix = ASSETS_PREFIX, publicDir, sessions, languageCookie }: PwaApp = {},
+  { assetsPrefix = ASSETS_PREFIX, publicDir, sessions, i18n }: PwaApp = {},
 ): string {
   const manifest = {
     ...pwa.manifest,
@@ -221,7 +227,7 @@ export function writePwa(
       precache,
       assetsPrefix,
       sessions: sessions ?? false,
-      languageCookie: languageCookie ?? false,
+      language: languageByCookie(i18n),
     }
     // The build's files name its cache: a new build gets a new one, and the old one goes when it activates. So
     // does the worker's own code: one that keeps less than the worker before it (a page marked `private`) must not

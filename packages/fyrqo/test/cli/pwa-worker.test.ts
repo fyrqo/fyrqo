@@ -1,5 +1,10 @@
 import { describe, expect, spyOn, test } from 'bun:test'
-import { serviceWorker, type WorkerOptions } from '../../src/cli/pwa-worker.ts'
+import {
+  type LanguageRules,
+  languageByCookie,
+  serviceWorker,
+  type WorkerOptions,
+} from '../../src/cli/pwa-worker.ts'
 
 /**
  * The generated worker, run against a Cache Storage that matches as the specification says
@@ -309,18 +314,48 @@ describe('a page the app marks personal is not kept, and neither is its older co
       expect(await text(await w.fetch(ask('/account')))).toBe('NO ANSWER')
     })
 
-  test('a word that only looks like a directive does not count, nor the cookie that says the language', async () => {
-    const w = worker({ languageCookie: true })
+  test('a word that only looks like a directive does not count', async () => {
+    const w = worker()
     w.serve(() => answer('<p>page</p>', { 'cache-control': 'max-age=60, x-private-beta=1' }))
     await w.fetch(ask('/beta'))
-    w.serve(() => answer('<p>page</p>', { vary: 'Accept, Cookie, Accept-Language' }))
-    await w.fetch(ask('/hallo'))
-    expect(w.paths()).toEqual(['/beta', '/hallo'])
-    // The app's own `Cookie` comes beside it.
-    w.serve(() => answer('<p>page</p>', { vary: 'Cookie, Cookie, Accept-Language' }))
-    await w.fetch(ask('/hallo'))
     expect(w.paths()).toEqual(['/beta'])
   })
+
+  // The server names `Cookie` where the address leaves the language of its page to one.
+  const languages: [Partial<LanguageRules>, kept: string[], own: string[]][] = [
+    [{}, ['/', '/?q=1'], ['/en', '/es', '/about', '/es/about']],
+    [{ neutralPaths: ['/', '/café'] }, ['/', '/café'], ['/es/caf%C3%A9', '/about']],
+    [{ routing: 'prefix' }, [], ['/', '/en/about']],
+    [{ routing: 'query' }, ['/about', '/about?q=1'], ['/about?lang=es']],
+    [{ routing: 'domain', domains: { 'app.es': 'es' } }, ['/', '/about'], []],
+    [{ routing: 'domain', domains: { 'app.test': 'en' } }, [], ['/', '/about']],
+    [{ routing: 'none' }, ['/', '/about?lang=es'], []],
+    [{ detect: ['url', 'header'] }, [], ['/', '/about']],
+    [{ cookie: false }, [], ['/', '/about']],
+  ]
+  for (const [rules, kept, own] of languages)
+    test(`the cookie of the language does not count, where it can say it: ${JSON.stringify(rules)}`, async () => {
+      const i18n: LanguageRules = {
+        routing: 'prefix-except-source',
+        detect: ['url', 'cookie', 'header'],
+        cookie: { name: 'fyrqo-locale', maxAge: 60 },
+        domains: {},
+        queryParam: 'lang',
+        ...rules,
+      }
+      const w = worker({ language: languageByCookie(i18n) })
+      const visit = async (vary: string) => {
+        w.serve(() => answer('<p>page</p>', { vary }))
+        for (const path of [...kept, ...own]) await w.fetch(ask(path))
+        return w.paths().map(decodeURI)
+      }
+      expect(await visit('Accept, Cookie, Accept-Language')).toEqual(kept)
+      // The app's own `Cookie` comes beside it. A picture has no language.
+      expect(await visit('Cookie, Cookie, Accept-Language')).toEqual([])
+      w.serve(() => answer('PICTURE', { ...PNG, vary: 'Cookie' }))
+      await w.fetch(ask('/face.png', 'image'))
+      expect(w.paths('files')).toEqual([])
+    })
 
   test('an error from the server leaves the last copy for offline; a page that is gone takes it along', async () => {
     const w = worker()

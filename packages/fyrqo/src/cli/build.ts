@@ -1337,7 +1337,7 @@ export async function build(
       assetsPrefix,
       publicDir: config.publicDir,
       sessions: Boolean(config.app.session),
-      languageCookie: Boolean(i18n?.cookie && i18n.detect.includes('cookie')),
+      i18n,
     })
   const head = mergeHead(config.app.head ?? '', generated) + (live ? options.devClient : '')
   // 8. Translation and reader preferences: what both runtimes render them with.
