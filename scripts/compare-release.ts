@@ -365,6 +365,12 @@ function movedTo(host: string, config: string): string {
   return moved.replace(/runtime: '\w+'/g, `runtime: '${runtime}'`)
 }
 
+/** Whether an app is written for `host`: it builds and starts there. Another host may not have what it needs. */
+function writtenFor(host: string, side: string, app: string): boolean {
+  const config = readFileSync(join(side, app, CONFIG), 'utf8')
+  return movedTo(host, config) === config
+}
+
 /** Runs what the author of an app runs after an update, then builds it for `host`. */
 export function author(side: string, app: string, host: string): Results {
   const dir = join(side, app)
@@ -462,12 +468,13 @@ async function start(side: string, app: string, service: string, host: Host): Pr
   }
 }
 
-/** Asks every build of an app, in both versions. */
+/** Asks every build of an app, in both versions. `starts`: the one of the last release has to start. */
 async function askApp(
   old: string,
   now: string,
   app: string,
   host: Host,
+  starts: boolean,
 ): Promise<{ found: Difference[]; asked: number }> {
   const all: { found: Difference[]; asked: number } = { found: [], asked: 0 }
   const session = need(join(old, app), 'bun', '-e', SIGN_IN)
@@ -482,8 +489,7 @@ async function askApp(
     ])
     try {
       if ('said' in a) {
-        // As with a build: every app starts on Bun, and another host may not have what one needs.
-        const why = host === HOSTS.bun ? undefined : reasonIn(a.said)
+        const why = starts ? undefined : reasonIn(a.said)
         if (!why) throw new Error(`${name} of the last release does not start:\n${a.said}`)
         console.log(`${name}: does not start on this host. ${why}`)
       } else if ('said' in b) {
@@ -517,9 +523,9 @@ export async function compareSides(
   const found: Difference[] = []
   for (const [app, before] of Object.entries(old.results)) {
     const t0 = performance.now()
+    const own = writtenFor(host, old.dir, app)
     if (!before.built) {
-      // Every app runs on Bun. Another host may not have what one needs.
-      const why = host === 'bun' ? undefined : refusal(before)
+      const why = own ? undefined : refusal(before)
       if (!why) {
         const said = Object.values(before.ran).at(-1)?.output
         throw new Error(`${app} of the last release does not build:\n${said}`)
@@ -532,11 +538,11 @@ export async function compareSides(
     let asked = 0
     let looks = 1
     if (after.built) {
-      const first = await askApp(old.dir, dir, app, on)
+      const first = await askApp(old.dir, dir, app, on, own)
       asked = first.asked
       let lasts = first.found
       for (; looks < LOOKS && !lasts.every(told); looks++)
-        lasts = lasting(lasts, (await askApp(old.dir, dir, app, on)).found, told)
+        lasts = lasting(lasts, (await askApp(old.dir, dir, app, on, own)).found, told)
       differs.push(...lasts)
     }
     found.push(...differs)
