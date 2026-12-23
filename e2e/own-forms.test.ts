@@ -85,6 +85,10 @@ test('a form of the site arrives, whatever its page says of the referrer', async
 
 test('a form on another site does not, whatever its page says', async () => {
   const other = `http://127.0.0.1:${server.port}/`
-  for (const policy of POLICIES)
-    expect([policy, await send(other, policy)]).toEqual([policy, '403 Cross-site form submission'])
+  for (const policy of POLICIES) {
+    const answer = await send(other, policy)
+    // In the app's error page.
+    expect([policy, answer.slice(0, 4)]).toEqual([policy, '403 '])
+    expect(answer).toEndWith('Cross-site form submission')
+  }
 })
