@@ -53,6 +53,9 @@ for (const runtime of ['ts', 'rust'] as const) {
         `<shop-chart rows="[{&quot;name&quot;:&quot;A &amp; \\&quot;B\\&quot; &lt;c&gt;&quot;,&quot;total&quot;:1.5},${row}]" page-sizes="[10,20]" total="2"></shop-chart>`,
       )
       expect(page).toContain(`<shop-total row="${row}" sizes="{&quot;page&quot;:10}"></shop-total>`)
+      expect(page.split('&quot;').join("'")).toContain(
+        `<shop-odd kinds="{'2':[null,null,0,1e+21,null],'10':'ten','name':'odd'}" data-list="[1]"></shop-odd>`,
+      )
       expect(page).toContain('<shop-filter open></shop-filter>')
     })
 

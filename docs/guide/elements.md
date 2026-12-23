@@ -91,7 +91,8 @@ export default function Sales({ data }: PageProps<'/sales'>) {
 }
 ```
 
-The data is then in the HTML, where every visitor can read it. Pass the fields that the element shows.
+The data is then in the HTML, where every visitor can read it. Pass the fields that the element shows. A `Date`, a
+`Map`, a `URL` or an object of a class of your own is not written there: pass its text, or an object with its fields.
 
 A function on a tag is read as a value that changes, as on every element: `total={() => total.value}`. To give the
 element a function, or a property that no attribute can set, such as `false` where the element's own default is `true`,
