@@ -11,10 +11,11 @@ An island is a component that needs JavaScript in the browser. Fyrqo finds them 
 
 - binds an event (`onClick`, `onInput`, [`on:custom-event`](/docs/elements)) or a `ref`,
 - calls a reactive helper such as `signal`, `computed`, `effect`, `onCleanup`, `onMount`, `useStore`, `resource`, `persisted`, `searchParam`, `linked`, `reactive` or `connect`,
-- calls an [imported hook](#imported-hooks) that uses one of these helpers, or
+- calls an [imported hook](#imported-hooks) that uses one of these helpers,
+- shows a constant of its file with such JSX, for example the columns of a table with a button in each row, or
 - contains a `'use island'` directive (or the file starts with one).
 
-Use a top-level function or arrow for each interactive component. TypeScript `as` and `satisfies` wrappers are supported. The compiler gives anonymous JSX defaults a stable name. A client-only route with `ssr = false` still requires a named default function. For a helper that hides its state or handlers from static analysis, add `'use island'` to the component that calls it.
+Use a top-level function or arrow for each interactive component. One that only a call makes (`memo(() => …)`) or an object (`Menu.Item`) stops the build, which names it. TypeScript `as` and `satisfies` wrappers are supported. The compiler gives anonymous JSX defaults a stable name. A client-only route with `ssr = false` still requires a named default function. For a helper that hides its state or handlers from static analysis, add `'use island'` to the component that calls it.
 
 The server renders an island as well, for its first HTML. What belongs to the browser only, such as a timer or a [`connect()`](/docs/realtime), goes in `onMount`, which returns its clean-up.
 
