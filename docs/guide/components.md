@@ -46,14 +46,19 @@ insert(el, () => count.value) // only this text node updates
 - Use `class` (or `className`) and `for` (or `htmlFor`).
 - `style` takes a string or an object, such as `style={{ color: 'red', marginTop: '1rem' }}`. Use trusted CSS. For user preferences, map input to a fixed set of properties and allowed values. HTML escaping does not validate CSS or URLs.
 - `class` also accepts an object: `class={{ active: isActive.value }}`.
-- `value`, `checked`, `innerHTML` and `textContent` are set as DOM properties.
+- `checked`, `innerHTML`, `textContent` and the `value` of a field or a custom element are set as DOM properties. The `value` of `<progress>`, `<meter>`, `<li>`, `<button>`, `<option>` and `<data>` is an attribute: `<progress value={done.value} max={9} />` without a number shows that something is going on.
 - `ref={(el) => …}` receives the element. An omitted optional ref does nothing.
-- `{...props}` forwards attributes, handlers and children in source order. Later properties win. Explicit children replace spread content. A missing or null spread contributes nothing.
+- `{...props}` forwards attributes, handlers and children in source order. Later properties win. Explicit children replace spread content. A spread of `null`, `undefined` or `false` contributes nothing.
+- A spread that reads reactive state follows it: `<input {...field.value} />` gets another attribute or handler when the signal has one, and `<button {...(busy.value && { disabled: true })} />` loses `disabled` again. A spread of a variable, `{...rest}`, has the names that it has when the element is made, and their values stay reactive.
 - Spread only trusted props. Attribute names are checked and inline event strings are dropped, but `innerHTML` is a raw HTML sink, including through a spread. Pick allowed fields when working with data from a request.
-- The server renders `<textarea value={bio} />` as escaped text. A select's `value` selects the matching options, including an array for `multiple`. Give each option an explicit `value` when its label differs from the stored value. The browser reapplies the selection when options arrive.
+- The server renders `<textarea value={bio} />` as escaped text. A select's `value` selects the matching options, including an array for `multiple`. Give each option an explicit `value` when its label differs from the stored value. When options arrive later, the browser selects the `value` that you pass, or what the visitor has chosen since. The visitor's choice holds until you pass another `value`.
 - Boolean ARIA and enumerated attributes such as `draggable` and `spellcheck` keep the words `true` and `false`. A presence-only attribute such as `disabled` is omitted when false.
 
 Expressions that read reactive state (calls, member access) are wrapped automatically. Writing `{count.value}` keeps the text in sync, and you can also pass a signal directly: `{count}`.
+
+### Drawings and formulas
+
+A component can return a part of an SVG drawing or of a MathML formula, such as `<g>`, `<linearGradient>` or `<mfrac>`: the compiler knows their elements by name. HTML has `<a>`, `<title>`, `<style>` and `<script>` too. Write those inside of an element of the drawing. An `<a>` around parts of a drawing, `<a href="/"><circle r="4" /></a>`, is a link of the drawing.
 
 ### Text and valid nesting
 
@@ -64,6 +69,8 @@ Write an explicit `<tbody>` around table rows. A browser inserts it otherwise, c
 ## Events
 
 An event's `currentTarget` has the element's own type. For example, `<input onInput={e => name.value = e.currentTarget.value} />` reads a string.
+
+Every event of the DOM has its attribute, such as `onTimeUpdate` and `onEnded` of a `<video>`. `on:` takes any other name as it is, so a wrapper can listen to what a [custom element](/docs/elements) inside it sends: `<div on:shop-change={(event: CustomEvent) => save(event.detail)}>`.
 
 `onClick`, `onInput`, `onKeyDown` and the other common bubbling events are **delegated**: one listener on the document handles every element. Other events, such as `onScroll`, attach to the element itself.
 

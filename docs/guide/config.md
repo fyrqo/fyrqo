@@ -744,6 +744,7 @@ These can't be changed, and this is why.
 | `IDEMPOTENCY_RETRY_AFTER` | `1` | `Retry-After` in seconds while the first request with the key runs |
 | `IMAGE_WORKER_BYTES` | `100000000` | Measured: what an encoder takes. With the free memory it says how many pictures are converted at once. |
 | `IMAGE_WORKER_PIXEL_BYTES` | `45` | Measured: what each pixel of a picture takes in an encoder, for the same count. |
+| `ISLAND_SUBMIT_TIMEOUT` | `5000` | How long a press waits for the code of its island before the browser sends the form itself. Few visitors wait longer without an answer. |
 | `PREVIEW_HOST` | `"127.0.0.1"` | Local preview binds one loopback address so an occupied port cannot silently select another interface. Production hosts are configurable. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |

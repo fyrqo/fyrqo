@@ -19,7 +19,10 @@ export interface HistoryOptions<K extends string = string> {
 }
 
 /** Undo and redo for the store it is given to: `$undo()`, `$redo()`, `$canUndo`, `$canRedo`, `$batch(fn)`. */
-export function history<K extends string = string>(options: HistoryOptions<K> = {}): StoreHistory {
+export function history<K extends string = never>(
+  options: HistoryOptions<K> = {},
+  // Names that are only known to be strings cannot be checked: any store takes them.
+): StoreHistory<string extends K ? never : K> {
   return { attach: (host) => attach(host, options) }
 }
 

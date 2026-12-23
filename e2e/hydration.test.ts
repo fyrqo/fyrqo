@@ -1,6 +1,7 @@
 /** Pages that come alive in a real browser: what the visitor, the browser and its translator did before stays. */
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { type Browser, chromium, type Page } from 'playwright-core'
+import { MATHML_ELEMENTS, SVG_ELEMENTS } from '../packages/fyrqo/src/compiler/html.ts'
 import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
 import { buildApp, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
@@ -37,6 +38,19 @@ const fixture = {
   'src/routes/edit/+page.tsx': `import { Edit } from '../../components/Edit.tsx'
   export default function Page() { return <main><Edit client:load id="now" /><Edit client:idle id="idle" /></main> }`,
   'src/routes/other/+page.tsx': 'export default function Page() { return <p>other</p> }',
+  // A page that is an island: it reads its address, and its form works without the code.
+  'src/routes/search/+page.tsx': `import { signal } from 'fyrqo'
+  export async function action({ request }) {
+    return { got: [...await request.formData()].map((entry) => entry.join('=')).join(' ') }
+  }
+  export default function Page({ url, form }) {
+    const n = signal(0)
+    return <main>
+      <p>Results for {url.searchParams.get('q')}</p>
+      <form method="post"><input name="who" value="Ann" /><button name="how" value="fast"><b>Send</b></button></form>
+      <button type="button" onClick={() => n.value++}>{n.value}</button><output>{form ? form.got : 'nothing'}</output>
+    </main>
+  }`,
   'src/routes/controls/+page.tsx': `import { signal } from 'fyrqo'
   function Controls() {
     'use island'
@@ -52,6 +66,33 @@ const fixture = {
     </form>
   }
   export default function Page() { return <Controls client:load /> }`,
+  // Every element of a drawing and of a formula, each in a component of its own, taken first and drawn after a click.
+  'src/routes/names/+page.tsx': `import { signal } from 'fyrqo'
+  const drawing = [${[...SVG_ELEMENTS].map((tag) => `() => <${tag} />`)}]
+  const formula = [${[...MATHML_ELEMENTS].map((tag) => `() => <${tag} />`)}]
+  function Names() {
+    'use island'
+    const n = signal(0)
+    return <div onClick={() => n.value++}>
+      <svg>{n.value >= 0 && drawing.map((part) => part())}{n.value >= 0 && <a><title>x</title></a>}</svg>
+      <math>{n.value >= 0 && formula.map((part) => part())}{n.value >= 0 && <a>x</a>}</math>
+    </div>
+  }
+  export default function Page() { return <main><Names client:load /></main> }`,
+  'src/routes/order/+page.tsx': `import { For, signal } from 'fyrqo'
+  function Order() {
+    'use island'
+    const rows = signal(['a', 'b', 'c', 'd', 'e'])
+    const move = (row, by) => {
+      const next = rows.value.filter((r) => r !== row)
+      next.splice(rows.value.indexOf(row) + by, 0, row)
+      rows.value = next
+    }
+    return <ul><For each={rows.value}>{(row) => <li>
+      <input name={row} /><button name="up" onClick={() => move(row, -1)}>{row}</button><button name="down" onClick={() => move(row, 1)} />
+    </li>}</For></ul>
+  }
+  export default function Page() { return <main><Order client:load /></main> }`,
   // HTML of an island's own, in elements whose inside is not read as HTML on its own: an icon, a part of one, a row.
   'src/routes/markup/+page.tsx': `import { signal } from 'fyrqo'
   const ICON = '<path d="M1 1h9"/><circle cx="5" cy="5" r="2"/>'
@@ -241,6 +282,124 @@ test('what a visitor does while the code of an island loads is told as if it wer
     await expectTyped(page, '#idle')
     expect(await page.textContent('#now samp')).toBe((await page.textContent('#idle samp')) ?? '')
     expect(await problem(page)).toBeUndefined()
+  } finally {
+    code.resolve()
+    await page.close()
+  }
+}, 30000)
+
+test('typing goes on where the cursor is when the island starts, in the middle of a word too', async () => {
+  const code = Promise.withResolvers<void>()
+  const page = await open()
+  try {
+    await page.route('**/*Edit*.js', async (route) => {
+      await code.promise
+      await route.continue()
+    })
+    await page.goto('/edit', { waitUntil: 'commit' })
+    await page.waitForSelector('fyrqo-island[data-fyrqo-state="loading"] #now')
+    const { keyboard } = page
+    await page.click('#now textarea')
+    await keyboard.press('Control+Home')
+    await keyboard.type('Oh, ')
+    // The browser puts this text in the field only for as long as the input method works on it.
+    await page.click('#now [name=name]')
+    await keyboard.press('End')
+    const input = await page.context().newCDPSession(page)
+    const compose = (text: string) =>
+      input.send('Input.imeSetComposition', { text, selectionStart: 1, selectionEnd: 1 })
+    await compose('に')
+    code.resolve()
+    await live(page)
+    await compose('にほ')
+    await input.send('Input.insertText', { text: '日本' })
+    expect(await page.inputValue('#now [name=name]')).toBe('Ann日本')
+    await page.locator('#now textarea').focus()
+    await keyboard.type('yes. ')
+    expect(await page.inputValue('#now textarea')).toBe('Oh, yes. Hello')
+    await page.click('#now button')
+    expect(await page.textContent('#now output')).toStartWith('Ann日本|Oh, yes. Hello|')
+    expect(await problem(page)).toBeUndefined()
+  } finally {
+    code.resolve()
+    await page.close()
+  }
+}, 30000)
+
+test('every element of a drawing and of a formula is one, from the server and drawn', async () => {
+  const page = await open()
+  await page.goto('/names')
+  await live(page)
+  const read = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('main svg *, main math *')].map(
+        (el) => `${el.namespaceURI?.split('/').at(-1)} ${el.localName}`,
+      ),
+    )
+  const wanted = [
+    ...[...SVG_ELEMENTS, 'a', 'title'].map((tag) => `svg ${tag}`),
+    ...[...MATHML_ELEMENTS, 'a'].map((tag) => `MathML ${tag}`),
+  ]
+  expect(await read()).toEqual(wanted)
+  expect(await problem(page)).toBeUndefined()
+  await page.evaluate(() => {
+    document.querySelector('main svg a')?.setAttribute('id', 'old')
+    document.querySelector<HTMLElement>('main div')?.click()
+  })
+  expect(await page.locator('#old').count()).toBe(0)
+  expect(await read()).toEqual(wanted)
+  await page.close()
+}, 30000)
+
+test('a row that moves keeps the focus and what is typed in it', async () => {
+  const page = await open()
+  await page.goto('/order')
+  await live(page)
+  const state = () =>
+    page.evaluate(() => {
+      const at = document.activeElement
+      return `${document.querySelector('main ul')?.textContent?.replace(/\s/g, '')} ${at?.parentElement?.textContent?.trim()} ${at?.getAttribute('name')}`
+    })
+  await page.fill('[name=c]', 'typed')
+  await page.locator('li', { hasText: 'c' }).locator('[name=up]').focus()
+  const seen: string[] = []
+  for (const key of ['up', 'up', 'down', 'down', 'down', 'down']) {
+    if (key === 'down' && seen.length === 2) await page.keyboard.press('Tab')
+    await page.keyboard.press('Enter')
+    seen.push(await state())
+  }
+  expect(seen).toEqual([
+    'acbde c up',
+    'cabde c up',
+    'acbde c down',
+    'abcde c down',
+    'abdce c down',
+    'abdec c down',
+  ])
+  expect(await page.inputValue('[name=c]')).toBe('typed')
+  await page.close()
+}, 30000)
+
+test('a page that is an island reads its address, and its form is sent though the code does not come', async () => {
+  const code = Promise.withResolvers<void>()
+  const page = await open()
+  try {
+    await page.goto('/search?q=lamp')
+    await live(page)
+    await page.click('[type=button]')
+    expect(await page.textContent('main')).toBe('Results for lampSend1nothing')
+    expect(await problem(page)).toBeUndefined()
+    await page.clock.install()
+    await page.route(/\/_fyrqo\/.*\.js/, async (route) => {
+      await code.promise
+      await route.continue()
+    })
+    await page.goto('/search?q=chair', { waitUntil: 'commit' })
+    await page.click('b')
+    await page.waitForSelector('fyrqo-island[aria-busy=true]')
+    await page.clock.fastForward(5000)
+    await page.waitForFunction(() => document.querySelector('output')?.textContent !== 'nothing')
+    expect(await page.textContent('main')).toBe('Results for chairSend0who=Ann how=fast')
   } finally {
     code.resolve()
     await page.close()

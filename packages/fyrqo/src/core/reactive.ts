@@ -15,7 +15,7 @@ declare const __FYRQO_BROWSER__: true | undefined
 // defines the constant, leaves out what only a server needs.
 const server = typeof __FYRQO_BROWSER__ === 'undefined'
 
-import { STATE_KEY } from '#config/keys'
+import { LIVE_PROPS, STATE_KEY } from '#config/keys'
 
 type Cleanup = () => void
 
@@ -243,17 +243,17 @@ export class Computation<T> extends Owner implements Source {
     // Nothing marks a request's computed: it looks again after any write.
     if (this.seen > 0 && (!server || this.linked || this.seen === clock)) return this.at
     const { seen } = this
+    const now = clock
     let run = !seen
     if (!run)
       for (const s of this.sources) {
         const at = s instanceof Computation ? (server ? own(s, this) : s).update() : s.at
-        // Or a computed among them wrote a signal that comes before it. (`seen` is negated here only: 0, before the
-        // first run, would become -0, which is no integer and slower.)
-        run = at > (server ? Math.abs(seen) : -seen) || !this.seen
+        // (`seen` is negated here only: 0, before the first run, would become -0, which is no integer and slower.)
+        run = at > (server ? Math.abs(seen) : -seen)
         if (run) break
       }
-    // Nothing marks this one, so it also looks for what was written while it asked the others.
-    if (server && !this.linked) for (const s of this.sources) run ||= s.at > Math.abs(seen)
+    // A computed among them wrote a signal, which may come before it here, or before one asked earlier: once more.
+    if (!run && now !== clock) return this.update()
     this.seen = clock
     if (run) this.run()
     return this.at
@@ -587,8 +587,10 @@ export function isSignal(v: unknown): v is ReadonlySignal<unknown> {
 export function mergeProps<T extends object[]>(...sources: T): UnionToIntersection<T[number]> {
   const target: Record<PropertyKey, unknown> = {}
   for (const source of sources) {
-    if (source == null) continue
-    for (const key of Reflect.ownKeys(source)) {
+    // `{...(busy && props)}` spreads `false`, which has nothing.
+    const props = Object(source)
+    if (props[LIVE_PROPS]) return props[LIVE_PROPS].merge(...sources)
+    for (const key of Reflect.ownKeys(props)) {
       Object.defineProperty(target, key, {
         enumerable: true,
         configurable: true,

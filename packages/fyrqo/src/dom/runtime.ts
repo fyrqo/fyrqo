@@ -1,5 +1,5 @@
 import { DISPATCH_KEY } from '#config/keys'
-import { booleanText, cssProperty, delegated } from '#config/text'
+import { booleanText, cssProperty } from '#config/text'
 import {
   createRoot,
   effect,
@@ -65,7 +65,7 @@ let failed: unknown
 const mismatch = (): unknown => (failed = new Error('hydration mismatch'))
 
 /** An element that may hold what a visitor puts in. */
-interface Field extends Element {
+export interface Field extends Element {
   type?: string
   value?: string
   defaultValue?: string
@@ -83,11 +83,13 @@ interface Field extends Element {
 const known = new Map<Field, unknown>()
 let watch: ((island: Element) => void) | undefined
 
+/** The values of the options that are chosen. */
+const chosen = (el: Field): string[] =>
+  Array.from(el.options ?? []).flatMap((o) => (o.selected ? `${o.value}` : []))
+
 /** What a field holds: the options that are chosen (if it has any yet), whether it is checked, or its text. */
 const held = (el: Field): unknown =>
-  el.options
-    ? el.options[0] && String(Array.from(el.options).flatMap((o) => (o.selected ? o.value : [])))
-    : el.checked || el.value
+  el.options ? el.options[0] && String(chosen(el)) : el.checked || el.value
 
 /** The state has written a field, so it knows what is in there. */
 function note(el: Field): void {
@@ -299,8 +301,7 @@ export function compare(): void {
             const now = s.getAttribute(name)
             const next = node.getAttribute?.(name)
             // A space stands for a value that the browser sets.
-            if (next === ' ') points += now === null ? 0 : 1
-            else points += now === next ? 1 : now ? 0 : -1
+            points += now === next ? 1 : next === ' ' ? (now === null ? 0 : 1) : now ? 0 : -1
             // One that no template has is what a custom element gave itself.
             if (write && (!s.localName.includes('-') || all.join().includes(` ${name}`)))
               put(s, name, next)
@@ -313,11 +314,9 @@ export function compare(): void {
   fits = (t, el, html) => {
     for (const html of made) {
       const tags = `${html.match(/<\/?\w+/g)}`
-      if (!alike[html]) {
-        alike[tags] ??= []
-        alike[tags].push(html)
-        alike[html] = alike[tags]
-      }
+      if (alike[html]) continue
+      alike[html] = alike[tags] ??= []
+      alike[html].push(html)
     }
     made.length = 0
     all = alike[html] ?? []
@@ -415,12 +414,56 @@ function toNodes(value: Value, out: Node[], prev: Node[]): void {
   out.push(t)
 }
 
+type Parent = Node & ParentNode
+type Place = (parent: Parent, nodes: Node[], at: Node | null, end: Node | null) => void
+
+/** Puts `nodes` into `parent`, in this order. `at`: the first of them that is there, or `end`, what comes after them. */
+let place: Place = (parent, nodes, at) => {
+  for (const n of nodes)
+    if (n === at) at = n.nextSibling
+    else parent.insertBefore(n, at)
+}
+
+/**
+ * Moves the fewest nodes when a list changes its order. One that moves keeps its state where the browser can move it:
+ * the focus, a frame, a video, an animation. Called by every module with a `<For>`.
+ */
+export function rows(): void {
+  place = (parent, nodes, at, end) => {
+    /** Those that stay: the most of them that stand in the wanted order. */
+    let stay: Set<Node> | undefined
+    for (const n of nodes) {
+      const here = n.parentNode === parent
+      if (here && n !== at && !stay) {
+        const now = new Map<Node, number>()
+        for (let n = at; n && n !== end; n = n.nextSibling) now.set(n, now.size)
+        // The last one of the best run of each length: that with the lowest place, and the one before it.
+        type Run = [node: Node, place: number, before: Run | undefined]
+        const runs: Run[] = []
+        for (const n of nodes) {
+          const i = now.get(n)
+          if (i === undefined) continue
+          // From the longest one: most rows stand in order.
+          let long = runs.length
+          while ((runs[long - 1]?.[1] ?? 0) > i) long--
+          runs[long] = [n, i, runs[long - 1]]
+        }
+        stay = new Set()
+        for (let run = runs.at(-1); run; run = run[2]) stay.add(run[0])
+      }
+      if (n === at || stay?.has(n)) at = n.nextSibling
+      else if (here && parent.moveBefore) parent.moveBefore(n, at)
+      else parent.insertBefore(n, at)
+    }
+  }
+}
+
 /**
  * Inserts `value` into `parent` before `marker`, updating it when its signals change. Without a marker it comes last.
  * `all`: in the place of what is there.
  */
 export function insert(
-  parent: Node,
+  parent: Parent,
   value: Value,
   marker?: Node | null,
   all: unknown = left,
@@ -446,12 +489,11 @@ export function insert(
     try {
       const next: Node[] = []
       toNodes(value, next, current)
-      next.reverse()
       // Firefox takes every comment out when it translates a page.
       if (end && !here(end))
         parent.insertBefore(end, current.find(here)?.nextSibling ?? (here(after) ? after : null))
       // Mostly the server's nodes are the wanted ones, and stay.
-      if (own?.length !== 0 || next.some((n, i) => n !== current[i])) {
+      if (own?.length !== 0 || next.some((n, i) => n !== current.at(~i))) {
         const keep = new Set(next)
         const old: Node[] = []
         let ref: Node | null = end
@@ -469,14 +511,11 @@ export function insert(
           if (isMark(n, '{')) document.createDocumentFragment().append(...(marked(n) ?? []))
           else if (here(n)) parent.removeChild(n)
         }
-        ref = end
-        for (const n of next) {
-          if (!here(n) || n.nextSibling !== ref) parent.insertBefore(n, ref)
-          ref = n
-        }
-        current = next
+        // In this order the first option of a `<select>` is the chosen one, and elements start as in a page.
+        place(parent, next, old.find(here) ?? end, end)
+        current = next.reverse()
       }
-      if (!next[0]) for (after = end; after?.nodeType === 8; ) after = after.nextSibling
+      if (!current[0]) for (after = end; after?.nodeType === 8; ) after = after.nextSibling
       if (own?.length) mismatch()
     } finally {
       left = outer
@@ -534,7 +573,7 @@ export function prop(el: Element, name: string, value: Value, field: Field = el)
 }
 
 /** Binds the value of a `<select>`: which of its options are chosen. */
-export function select(el: Element, value: Value): void {
+export function select(el: Field, value: Value): void {
   let values: Set<string>
   let keep = known.get(el) === null
   const apply = () => {
@@ -550,8 +589,12 @@ export function select(el: Element, value: Value): void {
     if (!keep) apply()
     keep = false
   })
-  // Choices can arrive later than the binding, for example in a list filled by a resource.
+  // Choices can arrive later than the binding, for example in a list filled by a resource. By then the visitor may have
+  // chosen something else.
   if (getOwner()) {
+    on(el, 'change', () => {
+      values = new Set(chosen(el))
+    })
     const observer = new MutationObserver(apply)
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ['value'] })
     onCleanup(() => observer.disconnect())
@@ -562,14 +605,17 @@ export function select(el: Element, value: Value): void {
 export function html(el: Element, value: Value): void {
   bindValue(value, (v) => {
     v ??= ''
+    if (el.innerHTML === v) return
     if (left) {
-      // The server's HTML stays with what others made of it, if it has the same text, or no text and the same HTML. An
-      // element like it, which belongs to no page, tells: what is in an `svg` is not read as HTML.
+      // The server's HTML stays with what others made of it, if it has the same text. If it has no text, or a drawing,
+      // whose text is only a title: the same HTML, up to a second drawing. An element like it, which belongs to no page,
+      // tells: what is in an `svg` is not read as HTML.
       const own = parse('').content.ownerDocument.importNode(el)
       own.innerHTML = trustedHTML(String(v))
-      if ((el.textContent || el.innerHTML) === (own.textContent || own.innerHTML)) return
+      const shown = (e: Element) => e.outerHTML.split('<svg')[1] ?? (e.textContent || e.innerHTML)
+      if (shown(el) === shown(own)) return
     }
-    if (el.innerHTML !== v) Reflect.set(el, 'innerHTML', v)
+    Reflect.set(el, 'innerHTML', v)
   })
 }
 
@@ -607,41 +653,6 @@ export function style(el: HTMLElement | SVGElement, value: Value): void {
 /** Adds a non-delegated event listener. */
 export function on(el: Element, event: string, handler: EventListener): void {
   el.addEventListener(event, handler)
-}
-
-const PROPS = /^(?:value|checked|selected|muted|indeterminate|textContent|innerText)$/
-
-/** Applies a props object to an element: events, refs, styles, properties and attributes. */
-export function spread(
-  el: HTMLElement,
-  props: Record<string, unknown> | null | undefined,
-  ownChildren = false,
-): void {
-  if (props == null) return
-  for (const key of Object.keys(props)) {
-    if (ownChildren && /^(?:children|textContent|innerText|innerHTML)$/.test(key)) continue
-    if (key === 'children') {
-      insert(el, () => props.children)
-    } else if (key === 'ref') {
-      if (typeof props.ref === 'function') props.ref(el)
-    } else if (/^on[A-Z:]/.test(key)) {
-      const event = key[2] === ':' ? key.slice(3) : key.slice(2).toLowerCase()
-      // As the compiler writes a handler that stands alone: one order, one `stopPropagation()` for all of them.
-      if (delegated(event)) {
-        Reflect.set(el, `$$${event}`, props[key])
-        delegate([event])
-      } else on(el, event, props[key] as EventListener)
-    } else if (!key.startsWith('client:') && !/^on.|[\s"'<>/=\p{Cc}]|^$/iu.test(key)) {
-      // Not `onclick: "…"` (script from data) nor a name no attribute has, as on the server (ssrSpread).
-      const name = key === 'className' ? 'class' : key === 'htmlFor' ? 'for' : key
-      const value = () => props[key]
-      if (name === 'style') style(el, value)
-      else if (name === 'innerHTML') html(el, value)
-      else if (name === 'value' && el.localName === 'select') select(el, value)
-      else if (PROPS.test(name)) prop(el, name, value, el.closest<Field>('select') ?? el)
-      else attr(el, name, value)
-    }
-  }
 }
 
 function dispatch(e: Event): void {

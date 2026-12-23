@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { cleanJsxText, decodeEntities } from '../../src/compiler/html.ts'
+import {
+  cleanJsxText,
+  decodeEntities,
+  MATHML_ELEMENTS,
+  SVG_ELEMENTS,
+} from '../../src/compiler/html.ts'
 import { CompileError, compile } from '../../src/compiler/index.ts'
 
 const dom = (src: string) => compile(src, 'x.tsx', { mode: 'dom', id: 'src/x.tsx' })
@@ -108,15 +113,37 @@ describe('dom mode', () => {
     expect(code).toContain('<input type=\\"text\\" size=\\"3\\" disabled>')
   })
 
+  test('`value` is an attribute where the property would refuse what is no number', () => {
+    const made = (jsx: string) => dom(`export const A = (p) => ${jsx}`).code
+    for (const tag of ['progress', 'meter', 'li', 'button', 'option', 'data'])
+      expect(made(`<${tag} value={p.v} />`)).toContain('_$attr(_el$0, "value", () => p.v)')
+    for (const tag of ['input', 'x-field'])
+      expect(made(`<${tag} value={p.v} />`)).toContain('_$prop(_el$0, "value", () => p.v)')
+    expect(made('<li value={3} />')).toContain('<li value=\\"3\\">')
+  })
+
   test('compiles components with getters for dynamic props', () => {
     const { code } =
       dom(`export const A = (p) => <Card title="t" n={1} v={p.v} fn={() => 1} {...p.rest} client:load>
       <b>x</b>
     </Card>`)
     expect(code).toContain(
-      '_$c(Card, _$mergeProps({ title: "t", n: 1, get v() { return p.v }, fn: () => 1 }, p.rest, { get children() { return _tmpl$0() } }))',
+      '_$c(Card, _$liveProps({ title: "t", n: 1, get v() { return p.v }, fn: () => 1 }, () => p.rest, { get children() { return _tmpl$0() } }))',
     )
     expect(code).not.toContain('client:load')
+  })
+
+  test('a spread that reads something is read again in the browser; a variable is merged once', () => {
+    const made = (jsx: string) => dom(`export const A = (p) => ${jsx}`).code
+    expect(made('<Card {...f.value} />')).toContain('_$c(Card, _$liveProps(() => f.value))')
+    expect(made('<p {...look(p.x)} id="x" />')).toContain(
+      '_$spread(_el$0, _$liveProps(() => look(p.x), { id: "x" }))',
+    )
+    expect(made('<Card {...rest} />')).toContain('_$c(Card, rest)')
+    expect(made('<Card {...rest} a={1} />')).toContain('_$c(Card, _$mergeProps(rest, { a: 1 }))')
+    expect(ssr('export const A = (p) => <p {...p.all} id="x" />').code).toContain(
+      '_$mergeProps(p.all, { id: "x" })',
+    )
   })
 
   test('keeps render-function children as plain functions', () => {
@@ -125,9 +152,33 @@ describe('dom mode', () => {
     expect(code).not.toContain('children: () => (i)')
   })
 
+  test('only a module with a `<For>` loads what moves the fewest rows', () => {
+    const called = (jsx: string) =>
+      dom(`import { For } from 'fyrqo'; export const A = (p) => ${jsx}`).code.includes('_$rows();')
+    expect(called('<ul><For each={p.list}>{(x) => <li>{x}</li>}</For></ul>')).toBe(true)
+    expect(called('<ul>{p.list.map((x) => <li>{x}</li>)}</ul>')).toBe(false)
+  })
+
   test('fragments become arrays', () => {
     const { code } = dom('export const A = (p) => <><a /> {p.x}</>')
     expect(code).toMatch(/\[_tmpl\$0\(\), " ", \(\) => p\.x\]/)
+  })
+
+  test('a fragment with one part can stand behind any operator', () => {
+    const one = '<>{p.x}</>'
+    for (const expression of [
+      `p.on && ${one}`,
+      `p.on ?? ${one}`,
+      `p.on ? ${one} : 1`,
+      `[${one}, ...p.list]`,
+      `show(${one})`,
+      `<Card icon={p.on && ${one}}>${one}</Card>`,
+      `<p>{p.on || ${one}}</p>`,
+    ])
+      for (const { code } of [dom, ssr].map((made) =>
+        made(`export const A = (p) => ${expression}`),
+      ))
+        expect(() => new Bun.Transpiler({ loader: 'js' }).transformSync(code)).not.toThrow()
   })
 
   test('detects reads nested in expressions but not inside callbacks', () => {
@@ -140,9 +191,28 @@ describe('dom mode', () => {
     expect(code).toContain('_$insert(_el$0, () => p.c) })')
   })
 
-  test('svg roots are parsed in the svg namespace', () => {
+  test('a part of a drawing or of a formula is parsed as one', () => {
     const { code } = dom('export const A = () => <path d="M0" />')
     expect(code).toContain('_$template(" <svg><path d=\\"M0\\"></path></svg>")')
+    const around = (jsx: string) =>
+      dom(`export const A = (p) => ${jsx}`)
+        .code.split('_$template("')
+        .slice(1)
+        .map((html) => /^ <(\w+)>/.exec(html)?.[1] ?? 'html')
+    for (const tag of SVG_ELEMENTS) expect([tag, around(`<${tag} />`)]).toEqual([tag, ['svg']])
+    for (const tag of MATHML_ELEMENTS) expect([tag, around(`<${tag} />`)]).toEqual([tag, ['math']])
+    expect(around('<svg><g /></svg>')).toEqual(['html'])
+    // A link is one of what is around it, or of what is in it.
+    expect(around('<a href="/" />')).toEqual(['html'])
+    expect(around('<a href="/"><circle r="1" /></a>')).toEqual(['svg'])
+    expect(around('<a href="/"><mi>x</mi></a>')).toEqual(['math'])
+    expect(around('<svg>{p.on && <a href="/">{p.x}</a>}</svg>')).toEqual(['svg', 'html'])
+    expect(around('<svg><Show when={p.on}><a href="/" /></Show></svg>')).toEqual(['svg', 'html'])
+    expect(around('<math>{p.on && <a href="/" />}</math>')).toEqual(['math', 'html'])
+    expect(around('<svg><foreignObject>{p.on && <a href="/" />}</foreignObject></svg>')).toEqual([
+      'html',
+      'html',
+    ])
   })
 
   test('parts are compared where one can stand in the place of another', () => {

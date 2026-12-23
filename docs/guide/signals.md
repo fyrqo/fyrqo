@@ -146,7 +146,9 @@ move(todos, 0, 3)                                    // reorder (indexes clamped
 
 - A draft can return a new value instead, but not change the draft and return one (that throws). Writing what is
   already there changes nothing, so the same value comes back and nothing updates.
-- Dates, maps and sets in a draft are copies: change them as usual. A map's values are drafts too.
+- Dates, maps and sets in a draft are copies: change them as usual, or put new ones in, made of parts of the draft
+  (`d.byId = new Map(d.list.map((row) => [row.id, row]))`). A map's values are drafts too. The objects in a set are the
+  ones of the old value: do not change them, put changed copies in their place.
 - `merge` makes a missing object, copies only what differs (it ends with `reconcile`), and with
   `arrays: 'byKey'` merges items by `id` (or `key`). An array over an object, or the reverse, takes the partial's
   value, with a warning in development. For a partial update of one item, `merge(todos, [patch], { arrays: 'byKey' })`.

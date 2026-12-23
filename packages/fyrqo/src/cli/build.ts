@@ -14,10 +14,8 @@ import {
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { SERVICE_DOCUMENT_FILE } from '#config/defaults-services'
 import { writeIfChanged } from '#config/fs'
-import { isRecord } from '#config/guards'
 import { type HeaderRule, hashesStyles, resolveSecurity } from '#config/headers'
 import { mediaType } from '#config/http'
-import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
 import { describeLists, served, unmatched } from '#config/paths'
 import { besideSource } from '#i18n/resolve'
@@ -46,9 +44,10 @@ import { checkImplementations } from './api-command.ts'
 import { apiDocsPages } from './api-docs-pages.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from './boundary.ts'
+import { type BuildProblem, buildErrors } from './build-errors.ts'
 import { serverEntryBuiltins } from './builtins.ts'
 import { cacheId } from './cache-id.ts'
-import { hideMaps, integrityOf, islandLoader, reuseFiles } from './client-build.ts'
+import { buildNumber, hideMaps, integrityOf, islandLoader, reuseFiles } from './client-build.ts'
 import { syncClients } from './clients.ts'
 import { compressedSizes } from './compressed-size.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
@@ -71,6 +70,7 @@ import {
   importGraph,
   planCss,
 } from './css-split.ts'
+import { browserDeclarations, declarations } from './declarations.ts'
 import { affectedPages, type DevModules } from './dev-modules.ts'
 import type { DevPackages } from './dev-packages.ts'
 import { browserElements } from './element-imports.ts'
@@ -87,7 +87,7 @@ import {
   serverEnvMessage,
   writeEnvTypes,
 } from './env.ts'
-import { beforePaintScripts, type ReflectedStore, reflectModule } from './head-scripts.ts'
+import { beforePaintScripts, reflectModule } from './head-scripts.ts'
 import { resolveHeaderRules, ruleCacheRules } from './headers.ts'
 import { serverHost } from './host-modules.ts'
 import {
@@ -248,6 +248,7 @@ interface BrowserBuild {
   graph: ImportGraph
   islands: Record<string, string>
   router: string | undefined
+  number: string
 }
 
 export interface BuildOptions {
@@ -294,6 +295,8 @@ export interface BuildResult {
     entries: string[]
     sheet: Styles
     manifest: ClientManifest
+    /** The island loader, without this build's number. */
+    loader: string
     refresh: () => Promise<Styles>
   }
   /** Client JS files with brotli sizes, for the report and budgets. */
@@ -339,10 +342,8 @@ function refuse(clientDir: string, message: string): never {
 /** The full diagnostic belongs in the local terminal only. */
 export class BoundaryError extends Error {}
 
-function fail(label: string, logs: readonly { message: string }[]): never {
-  // One message per problem: a missing package fails each import of it the same way.
-  const messages = [...new Set(logs.map((l) => `  ${l.message}`))]
-  throw new Error(`${label} failed:\n${messages.join('\n')}`)
+function fail(label: string, logs: readonly BuildProblem[], root: string): never {
+  throw new Error(`${label} failed:\n${buildErrors(logs, root)}`)
 }
 
 /** `export const search = …` (or `export { search }`): the module parses its query string. */
@@ -639,72 +640,6 @@ function codecTypes(codecs: unknown): string[] {
 /** `src/channels/<name>.ts` (the modules in `dir`, the app's `channelsDir`): one realtime channel each. */
 export const channelFiles = (dir: string): { name: string; file: string }[] => moduleFiles(dir)
 
-/** A preference as the build sees it. */
-interface DeclaredPreference {
-  name: string
-  values: string[]
-  default: string
-  attribute: string
-}
-
-// A generated module registers preferences while it loads. Keep that short global step
-// exclusive even when separate apps compile and prerender concurrently.
-let reading = Promise.resolve()
-async function readDeclarations(entry: string) {
-  const previous = reading
-  const next = Promise.withResolvers<void>()
-  reading = next.promise
-  await previous
-  try {
-    return await registered(entry)
-  } finally {
-    next.resolve()
-  }
-}
-
-/**
- * What the app declares at module level, read from the server bundle's registries (only when the bundle has one):
- * its preferences (`preference()` from `fyrqo/store`) and the stores that reflect fields (`persist.reflect`).
- */
-async function declarations(
-  outputs: readonly { path: string; text: () => Promise<string> }[],
-  entry: string,
-): Promise<{ preferences: DeclaredPreference[]; reflected: ReflectedStore[] }> {
-  const keys = [PREFERENCES_KEY, REFLECT_KEY]
-  const used = new Set<symbol>()
-  for (const o of outputs) {
-    const text = await o.text()
-    for (const key of keys) if (key.description && text.includes(key.description)) used.add(key)
-  }
-  if (used.size === 0) return { preferences: [], reflected: [] }
-  return readDeclarations(entry)
-}
-async function registered(entry: string) {
-  const keys = [PREFERENCES_KEY, REFLECT_KEY]
-  // A dev rebuild: only what this build declares.
-  for (const key of keys) Reflect.set(globalThis, key, new Map())
-  await import(entry)
-  const entries = (key: symbol): [unknown, unknown][] => {
-    const found: unknown = Reflect.get(globalThis, key)
-    return found instanceof Map ? [...found.entries()] : []
-  }
-  const text = (v: unknown): v is string => typeof v === 'string'
-  const preferences = entries(PREFERENCES_KEY).flatMap(([, p]) =>
-    isRecord(p) &&
-    text(p.name) &&
-    text(p.default) &&
-    text(p.attribute) &&
-    Array.isArray(p.values) &&
-    p.values.every(text)
-      ? [{ name: p.name, values: [...p.values], default: p.default, attribute: p.attribute }]
-      : [],
-  )
-  const reflected = entries(REFLECT_KEY).flatMap(([id, persist]) =>
-    text(id) && isRecord(persist) ? [{ id, persist }] : [],
-  )
-  return { preferences, reflected }
-}
-
 /** Builds server and client bundles into `outDir/server` and `outDir/client`. */
 export async function build(
   config: ResolvedConfig,
@@ -907,7 +842,7 @@ export async function build(
           packages: undefined,
         }
       : await bundleServerPackages(serverConfig, config, { ...options, outDir })
-  if (!server.success) fail('Server build', server.logs)
+  if (!server.success) fail('Server build', server.logs, config.root)
   const misplaced = host.check(server, entry)
   if (misplaced) refuse(clientDir, misplaced)
   // A service's runtime imports of another service's code (RFC 0031 §3): the app's `isolation` decides.
@@ -977,6 +912,7 @@ export async function build(
       : ''
   const reuse = key && options.reuse?.browser.key === key ? options.reuse : undefined
   let browser = reuse?.browser
+  let number = browser?.number ?? ''
   if (reuse) {
     Object.assign(manifestIslands, reuse.browser.islands)
     routerUrl = reuse.browser.router
@@ -1063,7 +999,7 @@ export async function build(
       throw: false,
     })
     const client = await files.bundle(browserConfig, cuts)
-    if (!client.success) fail('Client build', client.logs)
+    if (!client.success) fail('Client build', client.logs, config.root)
     read(client.metafile, clientInputs)
     for (const file of files.copies.keys()) {
       inputs.add(file)
@@ -1123,12 +1059,15 @@ export async function build(
       if (!path) throw new Error('No client output for the router')
       routerUrl = `/${relative(clientDir, path).split('\\').join('/')}`
     }
+    if (bundledFiles(client.metafile).includes(Bun.resolveSync('#store/resource', here)))
+      number = buildNumber(manifestIslands)
     // Stack lookup needs the generated names even with translations. An empty key still prevents reuse.
     if (dev)
       browser = {
         key,
         islands: manifestIslands,
         router: routerUrl,
+        number,
         files: [...client.outputs.map((o) => o.path), ...files.copies.values()].map((path) =>
           relative(clientDir, path),
         ),
@@ -1153,7 +1092,7 @@ export async function build(
 
   // 3. Island loader, inlined into pages that use islands.
   const loader = islands.size
-    ? (live && options.previous?.styles.manifest.loader) ||
+    ? (live && options.previous?.styles.loader) ||
       (await islandLoader(config, router !== undefined))
     : ''
 
@@ -1165,7 +1104,14 @@ export async function build(
   const entryModule =
     join(serverDir, 'app.js') + (dev && options.outDir ? '' : `?build=${performance.now()}`)
   const load = <T>(run: () => Promise<T>): Promise<T> => loadServer(run, serverConfig, config.root)
-  const { preferences, reflected } = await load(() => declarations(server.outputs, entryModule))
+  const { preferences, reflected } = await load(() =>
+    declarations(server.outputs, entryModule, {
+      files: browserDeclarations(browserGraph, bundledFiles(server.metafile), hooks.files.read),
+      bundle: serverConfig,
+      dir: join(genDir, 'declared'),
+      root: config.root,
+    }),
+  )
   const built: {
     serverPlugins?: unknown
     serverHooks?: object
@@ -1245,7 +1191,7 @@ export async function build(
       })
     }
   } catch (e) {
-    fail('CSS build', [{ message: e instanceof Error ? e.message : String(e) }])
+    fail('CSS build', [{ message: e instanceof Error ? e.message : String(e) }], config.root)
   }
   browserFiles.push(...styles.written)
   const { css, fonts, routeCss } = styles
@@ -1253,7 +1199,7 @@ export async function build(
   // 5. Manifest and the entry adapters import.
   const manifest: ClientManifest = {
     islands: manifestIslands,
-    loader,
+    loader: loader && number + loader,
     ...(css ? { css } : {}),
     ...(Object.keys(routeCss).length > 0 ? { routeCss } : {}),
     ...(fonts.length > 0 ? { fonts } : {}),
@@ -1500,6 +1446,7 @@ export async function build(
             entries: allCss,
             sheet: styles,
             manifest,
+            loader,
             refresh: devStyles(
               { config, dev, clientDir, assetDir, assetsPrefix, files: allCss },
               scan,

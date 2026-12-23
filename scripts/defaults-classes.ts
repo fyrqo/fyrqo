@@ -188,6 +188,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   WEBHOOK_ID_PREFIX: option('`sign(payload, secret, { id })`'),
   LOG_REDACT: option('`server.logs.redact` adds names to these'),
   STRICT_CSP_DIRECTIVES: option("`security.csp` directives change them under `preset: 'strict'`"),
+  ISLAND_SUBMIT_TIMEOUT: fixed(
+    'How long a press waits for the code of its island before the browser sends the form itself. Few visitors wait longer without an answer.',
+  ),
   STORE_VERSION: option('`persist.version` in `defineStore`'),
   STORE_DEBOUNCE: option('`persist.debounce` in `defineStore`'),
   RESOURCE_STALE_TIME: option('`staleTime` in `resource`'),

@@ -7,6 +7,10 @@ export { isPlainObject }
 export const isTree = (v: unknown): v is Record<PropertyKey, unknown> | unknown[] =>
   Array.isArray(v) || isPlainObject(v)
 
+/** Whether two lists hold the same, in the same order. */
+export const alike = (a: readonly unknown[], b: readonly unknown[]): boolean =>
+  a.length === b.length && a.every((v, i) => Object.is(v, b[i]))
+
 /** An item's `key` field (`id` by default), `undefined` for an item that isn't a plain object. */
 export const keyOf = (item: unknown, key: string): unknown =>
   isPlainObject(item) ? item[key] : undefined
@@ -24,10 +28,22 @@ export const FIELDS = new WeakMap<object, Field>()
 export const fieldOf = (v: unknown): Field | undefined =>
   v && typeof v === 'object' ? FIELDS.get(v) : undefined
 
+/** A place that an optimistic update changed, a signal or a `reactive` object, and how it left it. */
+export interface Undo {
+  readonly after: unknown
+  /** Whether the place still is like that. */
+  same(): boolean
+  /**
+   * Takes the change out. What something else changed since stays, as does `later`, an update that came after it.
+   * `true`: the two cannot be told apart, so nothing is taken out.
+   */
+  back(later?: Undo): unknown
+}
+
 /** What an optimistic update (`mutation`) changes, while it runs. */
 interface Update {
-  /** Per changed signal or `reactive` object: keeps how the update leaves it, and gives back how to undo that. */
-  readonly marks: Map<object, () => () => void>
+  /** Per changed signal or `reactive` object: looks at how the update leaves it. */
+  readonly marks: Map<object, () => Undo>
   /** The objects it made, each with what it held when the update was done. */
   readonly made: Map<object, object>
 }

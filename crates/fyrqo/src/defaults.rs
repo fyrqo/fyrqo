@@ -259,6 +259,7 @@ pub const ISLAND_LIFECYCLE: bool = false;
 pub const ISLAND_PRELOAD: bool = true;
 pub const ISLAND_PROPS_WARN_BYTES: u64 = 16_384;
 pub const ISLAND_SHARED_PRELOAD_BYTES: u64 = 0;
+pub const ISLAND_SUBMIT_TIMEOUT: u64 = 5_000;
 pub const ISLAND_VISIBLE_MARGIN: &str = "200px";
 pub const ISR_STATES: &[&str] = &["HIT", "STALE", "MISS"];
 pub const JOB_ATTEMPTS: u64 = 3;

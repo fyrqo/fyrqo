@@ -9,7 +9,7 @@
  */
 import { trust } from '#config/guards'
 import { batch, computed, createRoot, type Signal, signal, untrack } from '#core'
-import { FIELDS, isPlainObject, keyOf, putField, UNDO } from './shape.ts'
+import { alike, FIELDS, isPlainObject, keyOf, putField, UNDO, type Undo } from './shape.ts'
 
 /** What reads which keys an object has (or how many entries a collection has) depends on. */
 const KEYS: unique symbol = Symbol('fyrqo.keys')
@@ -69,10 +69,14 @@ function tell(part: Part, keys: unknown[]): void {
   const { signals } = part
   if (!signals) return
   keys.push(ALL)
+  // An optimistic update has nothing to put back here: that it is taken back is one more change.
+  const { update } = UNDO
+  UNDO.update = undefined
   batch(() => {
     // `update`: an effect that writes a state does not follow it.
     for (const key of keys) signals.get(key)?.update((n) => n + 1)
   })
+  UNDO.update = update
 }
 
 /** The object behind a reactive one (the value itself otherwise). */
@@ -96,15 +100,20 @@ function special(o: object, key: PropertyKey): PropertyDescriptor | undefined {
   return d && !('value' in d && (d.enumerable || Array.isArray(o))) ? d : undefined
 }
 
+/** The setter that `o` has from its class for `key`. Not `__proto__`, which the last prototype has. */
+const inherited = (o: object, key: PropertyKey): unknown => {
+  const proto: object | null = Object.getPrototypeOf(o)
+  return proto && (special(o, key)?.set ?? inherited(proto, key))
+}
+
 /** What `o` has besides plain values: objects (1), or also getters, hidden properties or names on a list (2). */
 function level(o: object): number {
   if (Array.isArray(o)) return Object.keys(o).length > o.length ? 2 : 1
   if (isCollection(o)) return Reflect.ownKeys(o).length ? 2 : 1
   let most = 0
   for (const key of Reflect.ownKeys(o)) {
-    const d = Reflect.getOwnPropertyDescriptor(o, key)
-    if (!d?.enumerable || !('value' in d)) return 2
-    if (isObject(d.value)) most = 1
+    if (special(o, key)) return 2
+    if (isObject(Reflect.get(o, key))) most = 1
   }
   return most
 }
@@ -133,9 +142,6 @@ const changes = (a: Contents, b: Contents): unknown[] =>
   [...new Set([...a.keys(), ...b.keys()])].filter(
     (key) => a.has(key) !== b.has(key) || !Object.is(a.get(key), b.get(key)),
   )
-
-const alike = (a: unknown[], b: unknown[]): boolean =>
-  a.length === b.length && a.every((v, i) => Object.is(v, b[i]))
 
 /** Another object of the kind of `from` that holds the same. If it is `extra`, its getters stay getters. */
 function shell(from: object, extra: boolean): object {
@@ -210,8 +216,9 @@ function adopt(value: object, state: State, seen: Map<object, object>): object {
   // What an optimistic update makes goes with the place it was put in: only how the update leaves it is kept.
   const { update } = UNDO
   update?.marks.set(part, () => {
-    update.made.set(raw, shell(raw, part.extra))
-    return () => {}
+    const after = shell(raw, part.extra)
+    update.made.set(raw, after)
+    return left(raw, after, () => {})
   })
   state.given.set(value, raw)
   seen.set(value, raw)
@@ -235,9 +242,16 @@ function remember(part: Part): void {
   const before = shell(raw, extra)
   update.marks.set(part, () => {
     const after = shell(raw, extra)
-    return () => undo(part, before, after, raw, update.made)
+    return left(raw, after, (later) => undo(part, before, after, raw, update.made, later?.after))
   })
 }
+
+/** How an optimistic update left `raw`: `after` is a copy of it from then. */
+const left = (raw: object, after: object, back: Undo['back']): Undo => ({
+  after,
+  same: () => alike(inside(raw, raw), inside(after, raw)),
+  back,
+})
 
 /** Lets `run` change the state's own `list` from `at` on, and tells what read an item that is another one now. */
 function relist<T>(part: Part, list: unknown[], at: number, run: () => T): T {
@@ -288,7 +302,7 @@ function refill(part: Part, next: unknown[]): void {
 
 /**
  * Takes back what an update did to `part`, which held `before` and then `after`. What something else changed in `now`
- * since then stays. `made` has the objects the update made, as it left them.
+ * since then stays. `made` has the objects the update made, as it left them. `later`: how an update that stays left it.
  */
 function undo(
   part: Part,
@@ -296,6 +310,7 @@ function undo(
   after: object,
   now: object,
   made: Map<object, object>,
+  later?: unknown,
 ): void {
   // An object the update put in the place of another one: the old one is back, with what changed in the new one.
   const swap = (old: unknown, by: unknown): void => {
@@ -316,9 +331,11 @@ function undo(
   }
   const next = contents(before, part.raw)
   const at = contents(now, part.raw)
-  for (const key of changes(contents(after, part.raw), at))
-    if (at.has(key)) next.set(key, at.get(key))
-    else next.delete(key)
+  for (const by of [now, later])
+    if (isObject(by))
+      for (const key of changes(contents(after, part.raw), contents(by, part.raw)))
+        if (at.has(key)) next.set(key, at.get(key))
+        else next.delete(key)
   for (const [key, v] of next) swap(v, at.get(key))
   refill(part, [...next].flat())
 }
@@ -508,12 +525,12 @@ const objects: ProxyHandler<object> = {
   },
   set(target, key, value: unknown, receiver) {
     const part = parts.get(target)
+    const had = Object.hasOwn(target, key)
     // A setter writes through the proxy, so what it writes is seen.
-    if (!part || (part.extra && special(target, key)?.set))
+    if (!part || (had ? part.extra && special(target, key)?.set : inherited(target, key)))
       return Reflect.set(target, key, value, receiver)
     remember(part)
     const next = own(value, part.state)
-    const had = Object.hasOwn(target, key)
     if (had && Object.is(Reflect.get(target, key), next)) return true
     const length = Array.isArray(target) ? target.length : 0
     if (!putField(target, key, next)) return false

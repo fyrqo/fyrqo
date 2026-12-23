@@ -766,7 +766,9 @@ export function island<P extends object>(
     ctx.islands.push(catalog ? { id, url, strategy, catalog } : { id, url, strategy })
     const data = escapeHtml(serializeProps(record, children, ctx.dev, name, ctx.propsWarn))
     const l = catalog ? ` data-l="${escapeHtml(catalog)}"` : ''
-    const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${only ? ' data-u' : ''}${tag === undefined ? '' : ` data-k="${tag}"`}`
+    // `data-u`: the browser makes a URL of `url` again. Without a value it takes the page's own, and renders.
+    const u = only ? ' data-u' : record.url instanceof URL ? ' data-u="1"' : ''
+    const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${u}${tag === undefined ? '' : ` data-k="${tag}"`}`
     return new SSRNode(
       `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="${data}"${l}${s}>${html}</fyrqo-island>`,
     )

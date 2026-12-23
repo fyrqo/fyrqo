@@ -53,17 +53,24 @@ export const BUDGETS = {
   // fields (320 B), children (210 B). Every island has about 100 B more.
   // 5.8 KB until an island took all of its children away with it, also those that came after it started, and handed
   // them to a page change: +50 B, 5,938 → 5,988 B, of which about 30 load only with an island that has children.
-  runtime: 5.85 * 1024,
+  // 5.85 KB until a list moved the fewest rows, with `moveBefore()` where the browser has it, and a spread followed the
+  // signals that it reads, with their names: +530 B, 5,985 → 6,515 B. An island without either loads 25 B more, one
+  // with a `<For>` 210 B, one with a spread 120 B, and one whose spread reads a signal 415 B. Asking a computed's
+  // sources again when one of them wrote a signal, and telling two drawings with one title apart: +17 B, 6,532 B.
+  runtime: 6.38 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.
   // 1.47 KB until it kept what it knows of an island on the element, not in a map: -10 B, 1,505 → 1,495 B.
-  loader: 1.46 * 1024,
+  // 1.46 KB until a press that waits for its code showed it (`aria-busy`), and one whose code does not come was given
+  // to the browser, which sends the form (the busy mark 15 B, the time limit 11 B, which forms the browser can send
+  // 20 B, the replay without an island 50 B): +97 B, 1,492 → 1,589 B. A form that nobody sends is a lost visitor.
+  loader: 1.56 * 1024,
   // It notes the markup and the shadow root of the custom elements before an island defines them, for the router
   // (50 B), and what is the page's before an island adds to it (40 B): +90 B.
-  'loader-router': 1.55 * 1024,
+  'loader-router': 1.65 * 1024,
   // RFC 0032. Only sites that opt in ship state reporting.
-  'loader-lifecycle': 1.53 * 1024,
+  'loader-lifecycle': 1.62 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).
@@ -143,7 +150,13 @@ export const BUDGETS = {
   // fields it changed, and a `cacheKey` had an entry for each value of the source: +313 B, 13,837 → 14,150 B.
   // 13.82 KB until a page change brought new data (see `store`), also the `initial` of a resource in use: +316 B,
   // 14,155 → 14,471 B.
-  'store-full': 14.14 * 1024,
+  // 14.14 KB until a write that worked was never applied again over the server's answer, and one that was refused
+  // fetched again what it could not take back: +190 B, 14,454 → 14,644 B, for apps that import `mutation`.
+  // 14.31 KB until `draft` took the maps and sets that a recipe makes or moves: +54 B, 14,644 → 14,698 B, for apps
+  // that import it.
+  // 14.36 KB until the copies of a `cacheKey` were for the build that saved them, and had a bound in the storage:
+  // +122 B, 14,698 → 14,820 B, for apps that import `resource`.
+  'store-full': 14.48 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

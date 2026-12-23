@@ -344,13 +344,14 @@ describe('compiled components', () => {
     const button = document.createElement('button')
     document.body.append(button)
     let calls = 0
+    Reflect.set(button, '$$dblclick', () => calls++)
     try {
       for (const copy of ['1', '2']) {
-        const runtime: { spread: typeof spread } = await import(
+        const runtime: { delegate: typeof delegate } = await import(
           `../../src/dom/runtime.ts?copy=${copy}`
         )
-        expect(runtime.spread).not.toBe(spread)
-        runtime.spread(button, { onDblClick: () => calls++ })
+        expect(runtime.delegate).not.toBe(delegate)
+        runtime.delegate(['dblclick'])
       }
     } finally {
       if (dev === undefined) delete process.env.DEV

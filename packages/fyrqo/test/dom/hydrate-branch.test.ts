@@ -443,6 +443,29 @@ export function Reveal() {
     expect(old.innerHTML).toBe('<article><img src="b.png"></article>')
   })
 
+  test('a drawing stays when it is the same one, not when only its title is', async () => {
+    const path = (d: string): string => `<title>Theme</title><path d="${d}"/>`
+    const svg = (d: string): string => `<svg viewBox="0 0 9 9">${path(d)}</svg>`
+    const views: [view: string, html: (d: string) => string][] = [
+      ['<i innerHTML={props.html} />', svg],
+      ['<svg viewBox="0 0 9 9" innerHTML={props.html} />', path],
+    ]
+    for (const [view, html] of views) {
+      const source = `export function Theme(props) { 'use island'; return ${view} }`
+      // The saved theme is dark, which the server cannot know.
+      for (const [d, same] of [
+        ['M1 1', true],
+        ['M2 2', false],
+      ] as const) {
+        const { el, Comp } = await serve(source, 'Theme', { html: html('M1 1') })
+        const before = nodes(el)
+        hydrate(() => Comp({ html: html(d) }), el)
+        expect(el.querySelector('path')?.getAttribute('d')).toBe(d)
+        expect(identical(nodes(el), before)).toBe(same)
+      }
+    }
+  })
+
   test('details the visitor opened, and a text written in place', async () => {
     const { el, Comp } = await serve(VIEW, 'Page')
     const details = el.querySelector('details')
