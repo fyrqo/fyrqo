@@ -307,4 +307,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   NAV_STEP_TIMEOUT: fixed(
     'How long the client router waits for a history step of its own that the browser never delivered. It only ends a wait that would otherwise never end; a browser delivers the step within a few milliseconds.',
   ),
+  NAV_FRAME_TIMEOUT: fixed(
+    'How long the client router waits for the frame its animation begins with. It only ends a wait that has no end while the browser draws nothing (a covered window, a busy graphics process): the page then changes without the animation.',
+  ),
 }

@@ -283,6 +283,7 @@ pub const METRICS_TOKEN_ENV: &str = "FYRQO_METRICS_TOKEN";
 pub const MULTIPART_HEADERS: u64 = 16_384;
 pub const NAV_CSS_TIMEOUT: u64 = 3_000;
 pub const NAV_FETCH_TIMEOUT: u64 = 30_000;
+pub const NAV_FRAME_TIMEOUT: u64 = 500;
 pub const NAV_HEADER: &str = "x-fyrqo-nav";
 pub const NAV_PREFETCH: &str = "hover";
 pub const NAV_PREFETCH_MAX_BYTES: u64 = 8_000_000;

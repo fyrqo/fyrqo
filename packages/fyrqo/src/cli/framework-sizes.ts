@@ -166,11 +166,14 @@ export const BUDGETS = {
   // router change; 6,584 → 6,588 B).
   // Shadow links and reload opt-outs across host boundaries add 0.04 KB.
   // Bound pending fetches, release stale replies and retain focus, nonces and nested scroll positions.
-  router: 7.04 * 1024,
+  // 7.04 KB until a page change stopped waiting for a frame that does not come, and wrote to `<html>` only what
+  // changes: a click then styles the page being left once, not up to four times (+40 B).
+  router: 7.08 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
   // Load missing route sheets only on navigation, respecting integrity and media.
-  'router-split': 7.27 * 1024,
+  // 7.27 KB until the same change.
+  'router-split': 7.32 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

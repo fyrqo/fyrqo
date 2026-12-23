@@ -13,6 +13,7 @@
 import {
   NAV_CSS_TIMEOUT,
   NAV_FETCH_TIMEOUT,
+  NAV_FRAME_TIMEOUT,
   NAV_HEADER,
   NAV_PREFETCH_MAX_BYTES,
   NAV_PREFETCH_MAX_ENTRIES,
@@ -81,6 +82,7 @@ interface HistoryState {
 const entry = (): HistoryState => history.state ?? {}
 
 const root = document.documentElement
+const PROGRESS = '--fyrqo-nav-progress'
 const meta = (doc: Document): Config => {
   try {
     return JSON.parse(doc.querySelector<HTMLMetaElement>('meta[name="fyrqo-nav"]')?.content ?? '{}')
@@ -187,10 +189,14 @@ function loadSheets(next: Document, signal: AbortSignal): Promise<void> {
 
 /* ---------------------------------------------------------------- state */
 
+/**
+ * The variable is written only while `data-nav` shows the navigation. Every element inherits it: each change makes the
+ * browser work out the style of the whole page again, which a navigation that is over at once has no use for.
+ */
 function setProgress(value: number): void {
   const p = Math.min(1, Math.max(0, value))
   shared.progress.value = p
-  root.style.setProperty('--fyrqo-nav-progress', String(p))
+  if (root.dataset.nav) root.style.setProperty(PROGRESS, String(p))
 }
 
 /* ---------------------------------------------------------------- +loading */
@@ -274,6 +280,7 @@ function start(kind: 'loading' | 'submitting', to: URL): void {
   shared.state.value = kind
   shared.to.value = to
   shared.error.value = null
+  root.style.removeProperty(PROGRESS)
   setProgress(0.08)
   trickle = setInterval(
     () => setProgress(shared.progress.value + (0.85 - shared.progress.value) * 0.08),
@@ -282,6 +289,7 @@ function start(kind: 'loading' | 'submitting', to: URL): void {
   // Progress only. The page stays whole while the guards are asked: see `go`.
   reveal = setTimeout(() => {
     root.dataset.nav = kind
+    setProgress(shared.progress.value)
   }, SHOW_AFTER)
 }
 
@@ -437,6 +445,8 @@ function swap(next: Document): void {
   // The language and its direction (`fyrqo/i18n`): a page in another locale brings both.
   for (const a of ['lang', 'dir']) {
     const v = attr(next.documentElement, a)
+    // Written again, the same language would still make the browser work out the style of every element.
+    if (v === attr(root, a)) continue
     if (v) root.setAttribute(a, v)
     else if (a === 'dir') root.removeAttribute(a)
   }
@@ -707,15 +717,18 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const doc = document as Document & { startViewTransition?: (fn: () => void) => ViewTransition }
     const animate =
       config.viewTransition !== false &&
-      !!doc.startViewTransition &&
       !options.pop?.uaTransition &&
       !matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (animate) {
-      const t = (doc.startViewTransition as (fn: () => void) => ViewTransition).call(doc, run)
+    const t = animate && doc.startViewTransition?.(run)
+    if (t) {
       // A newer navigation may skip this animation: expected, not an error.
       t.ready.catch(() => {})
       t.finished.catch(() => {})
+      // The page changes in the frame the animation begins with. Without a frame (the window is covered, the graphics
+      // process is busy) that would be never: then it changes now, and is there when the browser draws again.
+      const late = setTimeout(() => t.skipTransition(), NAV_FRAME_TIMEOUT)
       await t.updateCallbackDone
+      clearTimeout(late)
       if (signal.aborted) return
     } else run()
     scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)

@@ -108,7 +108,7 @@ staged links. The `cssTimeout` bound also applies when traversing browser histor
 
 Every client navigation goes through `idle → loading → idle`, or `submitting` for form posts. Use it three ways.
 
-**1. CSS only.** The router sets `<html data-nav="loading">` once a navigation takes longer than `showAfter`, and the `--fyrqo-nav-progress` variable (0 to 1):
+**1. CSS only.** The router sets `<html data-nav="loading">` once a navigation takes longer than `showAfter`, and from then on the `--fyrqo-nav-progress` variable (0 to 1):
 
 ```css
 /* A progress bar along the top of the page */

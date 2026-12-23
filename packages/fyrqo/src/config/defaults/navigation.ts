@@ -13,6 +13,8 @@ export const NAV_PREFETCH_MAX_ENTRIES = 32
 export const NAV_PREFETCH_MAX_BYTES = 8_000_000
 /** Milliseconds the client router waits for its own step out of an overlay's history entry before going on without it. */
 export const NAV_STEP_TIMEOUT = 1000
+/** Milliseconds the client router waits for the frame its animation begins with before the page changes without it. */
+export const NAV_FRAME_TIMEOUT = 500
 /**
  * Milliseconds the client router waits for the next page's new stylesheets (`css.split`) before it swaps anyway: a
  * sheet that is slow or fails never holds a navigation for longer.
