@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import { describe, expect, test } from 'bun:test'
 import { hydrate } from '../../src/dom/index.ts'
 import { withoutComments } from '../core/markup.ts'
@@ -54,6 +55,39 @@ export function Plan(props) {
       }
     })
   }
+
+  for (const [name, storage] of [
+    ['IndexedDB', "'indexeddb'"],
+    ["a driver of the app's own", 'later'],
+  ])
+    test(`a cart in ${name}: the HTML waits for it as the browser does`, async () => {
+      const source = `import { Show, signal } from 'fyrqo'
+import { defineStore, useStore } from 'fyrqo/store'
+const later = { get: async () => undefined, set: async () => {}, remove: async () => {} }
+const shop = defineStore('waits-${name.length}', () => ({ items: signal([]) }), {
+  scope: 'browser',
+  persist: { storage: ${storage} },
+})
+export function Cart() {
+  'use island'
+  const cart = useStore(shop)
+  globalThis.cartRead = cart.$ready
+  return <div><Show when={cart.$hydrated.value} fallback={<p class="skeleton">Loading cart…</p>}>
+    <ul><li>{cart.items.value.length || 'Your cart is empty'}</li></ul>
+  </Show></div>
+}`
+      const { el, Comp } = await serve(source, 'Cart')
+      expect(el.textContent).toBe('Loading cart…')
+      // Nor does the server say so once its own render has gone on.
+      await Reflect.get(globalThis, 'cartRead')
+      const reports = mismatches(el)
+      const skeleton = el.querySelector('p')
+      hydrate(() => Comp({}), el)
+      expect(reports).toEqual([])
+      expect(el.querySelector('p') === skeleton).toBe(true)
+      await Reflect.get(globalThis, 'cartRead')
+      expect(el.textContent).toBe('Your cart is empty')
+    })
 
   test('the whole island can be one: its root changes too', async () => {
     const source = `export function Mute(props) {

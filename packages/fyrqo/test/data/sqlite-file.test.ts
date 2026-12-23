@@ -5,7 +5,7 @@
 
 import { Database as Connection } from 'bun:sqlite'
 import { afterEach, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type Database, sqlite, sqliteKv } from '../../src/data/index.ts'
@@ -141,6 +141,26 @@ test('a store opens a new file while another program writes to it', async () => 
   release()
   expect(await rows).toEqual([[], null])
   expect(await sqlite(file).query('PRAGMA journal_mode')).toEqual([{ journal_mode: 'wal' }])
+})
+
+test('a new file gets its folder, which a fresh checkout lacks', async () => {
+  const folder = join(newFile(), '..', 'data', 'shop')
+  const kv = sqliteKv(join(folder, 'app.db'))
+  await kv.set('session', 'new')
+  expect(await sqliteKv(join(folder, 'app.db')).get('session')).toBe('new')
+  // What keeps the folder from being made is named, with its path.
+  writeFileSync(join(folder, 'notes'), '')
+  await expect(sqlite(join(folder, 'notes', 'app.db')).run('SELECT 1')).rejects.toThrow('notes')
+})
+
+test('a file that cannot be opened leaves no folder behind when its path names none', () => {
+  const folder = join(newFile(), '..')
+  mkdirSync(join(folder, 'taken.db'))
+  const code = `import { sqlite } from ${JSON.stringify(import.meta.resolve('../../src/data/index.ts'))}
+    await sqlite('taken.db').run('SELECT 1').catch(() => console.log('refused'))`
+  const run = Bun.spawnSync([process.execPath, '-e', code], { cwd: folder })
+  expect(run.stdout.toString().trim()).toBe('refused')
+  expect(readdirSync(folder)).toEqual(['taken.db'])
 })
 
 test('two named stores on one file: a read inside the transaction of the other does not wait for it', async () => {

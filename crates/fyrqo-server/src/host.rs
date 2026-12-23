@@ -152,7 +152,8 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
         start_init(&server, jobs.clone(), jobs_mode);
         return Ok(jobs_only(server, jobs, signals, limits.shutdown_timeout));
     }
-    for note in notes.iter().chain(tls_note.iter()) {
+    let mode = crate::args::mode_gone(std::env::var("FYRQO_MODE").ok().as_deref());
+    for note in notes.iter().chain(tls_note.iter()).chain(mode.iter()) {
         eprintln!("{note}");
     }
     // Every address opens before `init` starts, so one that can't stops the start with nothing running.

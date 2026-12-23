@@ -190,7 +190,7 @@ The server's values, a saved copy and other tabs' changes are [reconciled](/docs
 | `$dispose()` | Ends this instance (see [instances](#an-instance-per-key)) |
 | `$queue(step)` | Runs async steps on this instance one at a time (see [scopes](#scopes-on-the-server)) |
 | `$ready` | Promise that resolves once persisted data is loaded, and an async `schema` has checked it |
-| `$hydrated` | Signal: `true` once persisted data has been applied |
+| `$hydrated` | Signal: `true` once persisted data has been applied. On the server, `false` for a copy only the browser can read later (IndexedDB, your own driver) |
 
 ```ts
 const cart = useStore(cartStore)

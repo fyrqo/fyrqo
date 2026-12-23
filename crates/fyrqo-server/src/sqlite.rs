@@ -217,10 +217,23 @@ async fn transaction_on(
     out
 }
 
+/// A connection to the file at `path`. Its folder is made where it is missing: a fresh checkout has no `data/`.
+fn connect(path: &str) -> Result<rusqlite::Connection> {
+    let folder = std::path::Path::new(path).parent().filter(|f| !f.as_os_str().is_empty());
+    match (rusqlite::Connection::open(path), folder) {
+        // A `file:` address names its file in its own way.
+        (Err(_), Some(folder)) if !path.starts_with("file:") => {
+            std::fs::create_dir_all(folder).map_err(|e| fyrqo::other(format!("{}: {e}", folder.display())))?;
+            rusqlite::Connection::open(path).map_err(err)
+        }
+        (opened, _) => opened.map_err(err),
+    }
+}
+
 impl Sqlite {
-    /// Opens (or creates) a database file; `:memory:` for a temporary one.
+    /// Opens (or creates) a database file, and makes its folder where it is missing; `:memory:` for a temporary one.
     pub fn open(path: &str) -> Result<Sqlite> {
-        let conn = rusqlite::Connection::open(path).map_err(err)?;
+        let conn = connect(path)?;
         if !path.is_empty() && path != fyrqo::defaults::SQLITE_PATH {
             conn.busy_timeout(WAIT).map_err(err)?;
             wal(&conn).map_err(err)?;

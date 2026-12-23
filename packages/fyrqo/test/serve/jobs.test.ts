@@ -28,6 +28,21 @@ test('--jobs, then FYRQO_JOBS, then server.jobs, then on', () => {
   }
 })
 
+test('a server that still gets FYRQO_MODE, which kept the pages off it, says that it does nothing', () => {
+  const saved = process.env.FYRQO_MODE
+  try {
+    process.env.FYRQO_MODE = 'api'
+    expect(withDeployArgs({}).notes).toEqual([
+      expect.stringMatching(/FYRQO_MODE is gone.*FYRQO_ROUTES_INCLUDE/),
+    ])
+    process.env.FYRQO_MODE = ''
+    expect(withDeployArgs({}).notes).toEqual([])
+  } finally {
+    if (saved === undefined) delete process.env.FYRQO_MODE
+    else process.env.FYRQO_MODE = saved
+  }
+})
+
 test('a stop waits for what the audit and handleError hooks still do, those of a job too', async () => {
   const told: string[] = []
   const later = async (what: string): Promise<void> => {

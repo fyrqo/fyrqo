@@ -380,12 +380,12 @@ export const appSpec: Spec = {
               keys: {
                 get: {
                   type: 'function',
-                  doc: 'Read a cached response by key from a custom store.',
+                  doc: 'A store of your own, in `fyrqo dev` and in a handler you make: reads a copy by its key. The built server gets these options as JSON, without functions.',
                 },
-                set: { type: 'function', doc: 'Write a cached response to a custom store.' },
+                set: { type: 'function', doc: 'The same store: writes a copy.' },
                 delete: {
                   type: 'function',
-                  doc: 'Remove a cached response by key from a custom store.',
+                  doc: 'The same store: removes a copy.',
                 },
               },
             },

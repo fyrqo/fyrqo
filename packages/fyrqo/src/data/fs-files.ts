@@ -43,6 +43,15 @@ function safeKey(key: string): string {
 
 const parent = (path: string): string => path.slice(0, path.lastIndexOf('/'))
 
+/** Built at run time, like the SQLite modules: edge bundles never load it. */
+const nodeFs = (): Promise<Fs> => import(['node', 'fs/promises'].join(':')) as Promise<Fs>
+
+/** Makes the folder of `path` where it is missing: a fresh checkout has no `data/`. */
+export const makeFolder = async (path: string): Promise<void> => {
+  const folder = /^(.+)[\\/]/.exec(path)?.[1]
+  if (folder) await (await nodeFs()).mkdir(folder, { recursive: true })
+}
+
 /** Whether the system refused with `code` (`ENOENT`, `EXDEV`). */
 const failedWith = (e: unknown, code: string): boolean =>
   e instanceof Error && 'code' in e && e.code === code
@@ -104,9 +113,8 @@ export function fsFiles(dir: string = DATA_FILES_DIR): FileStore {
 
   let fs: Promise<Fs> | undefined
   let cleaned = 0
-  // Built at run time, like the SQLite modules: edge bundles never load it.
   const load = (): Promise<Fs> => {
-    fs ??= import(['node', 'fs/promises'].join(':')) as Promise<Fs>
+    fs ??= nodeFs()
     if (Date.now() - cleaned > DATA_FILES_TEMP_AGE) {
       cleaned = Date.now()
       fs.then((f) => removeOld(f, temps)).catch(() => {})

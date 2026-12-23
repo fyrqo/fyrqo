@@ -219,3 +219,18 @@ async fn a_kv_write_inside_a_transaction_on_the_same_file_fails_instead_of_waiti
     kv.set("session", &Value::from("new"), None).await.unwrap();
     assert_eq!(kv.get("session").await.unwrap().as_str(), Some("new"));
 }
+
+#[tokio::test]
+async fn a_new_file_gets_its_folder_which_a_fresh_checkout_lacks() {
+    let file = TempFile::new("folder");
+    let folder = file.0.join("data").join("shop");
+    let path = folder.join("app.db").to_str().unwrap().to_string();
+    SqliteKv::open(&path).unwrap().set("session", &Value::from("new"), None).await.unwrap();
+    let kv = SqliteKv::open(&path).unwrap();
+    assert_eq!(kv.get("session").await.unwrap().as_str(), Some("new"));
+    // What keeps the folder from being made is named, with its path.
+    std::fs::write(folder.join("notes"), "").unwrap();
+    let below = folder.join("notes").join("app.db");
+    let error = Sqlite::open(below.to_str().unwrap()).err().expect("no folder below a file").to_string();
+    assert!(error.contains("notes"), "{error}");
+}

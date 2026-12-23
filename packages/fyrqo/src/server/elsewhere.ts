@@ -62,6 +62,9 @@ export function answerElsewhere(
     const answer = await fromThrown(pages, e, ctx, headers, null, letIn ? access : undefined)
     // Its body may have been read, up to the limit: this is the request to read it from.
     base.request = ctx.request
+    // It may be a built file of the release that another instance runs. A cache in front of the app would keep its
+    // 404 for minutes, also once this instance has the file.
+    answer.headers.set('cache-control', 'no-store')
     return answer
   }
 }

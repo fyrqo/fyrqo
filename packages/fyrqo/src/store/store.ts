@@ -407,7 +407,7 @@ function use<T extends object>(
   // The server renders a browser-only store's defaults, and keeps nothing. Outside any request (a script, a test) it
   // makes a fresh instance, so nothing is shared by accident.
   if (!browser && where !== 'app' && (!scope || where === 'browser'))
-    return create(def, id, key, false, () => {})
+    return create(def, id, key, false, () => {}, null)
   // One per page in the browser. On the server one per request, or per server instance (`app`).
   const stores = scope && where !== 'app' ? storesOf(scope) : registry().stores
   const store = instance(stores, id, (unregister) => {
@@ -517,6 +517,15 @@ function diff(from: unknown, to: unknown, path: string, out: Changes): void {
 /** Only `keys` of `data`, as `pick` does. */
 const only = (data: Data, keys?: readonly string[]): Data =>
   keys ? Object.fromEntries(Object.entries(data).filter(([k]) => keys.includes(k))) : data
+
+/**
+ * Whether a browser has to wait for the saved copy of a store. The server then says it is not there yet, so the HTML
+ * holds what the app shows meanwhile, not an empty state. An app's own driver may be asynchronous: only it knows.
+ */
+function readLater({ persist, scope }: StoreDefinition<object, boolean>['options']): boolean {
+  const storage = typeof persist === 'object' ? persist.storage : undefined
+  return scope !== 'app' && (storage === 'indexeddb' || typeof storage === 'object')
+}
 
 function create<T extends object>(
   def: StoreDefinition<T, boolean>,
@@ -638,7 +647,9 @@ function create<T extends object>(
     // The request's session, and other server instances (`sync`): the browser's build has neither.
     if (server && request) reading = fromSession(id, request, fields, arrive)
     if (server && !browser) registry().sync?.(id, def.options, fields, arrive, told)
-    const hydrated = signal(!reading)
+    // `provideStore` gives no `request`: its stores are not saved.
+    const later = server && !browser && request !== undefined && readLater(def.options)
+    const hydrated = signal(!reading && !later)
     const dirty = computed(() => {
       const base = baseline.value
       return fields.some(([k, f]) => !deep(f.value, base[k]))
@@ -677,7 +688,7 @@ function create<T extends object>(
       $id: id,
       $ready: Promise.resolve(reading).then(() => {
         starting = false
-        hydrated.value = true
+        if (!later) hydrated.value = true
       }),
       $hydrated: hydrated,
       $snapshot: () => values(fields),

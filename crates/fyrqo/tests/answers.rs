@@ -202,6 +202,31 @@ fn after_hooks_run_on_a_redirect_a_before_hook_returns() {
     assert_eq!(res.headers()["x-after"], "ran");
 }
 
+/// A method's own `after` hooks see what its handler returned. An error goes to the route's, and those outside it.
+#[test]
+fn a_methods_after_hooks_run_for_a_returned_answer_only() {
+    let mark = |name: &'static str| {
+        after_fn(move |_ctx: Arc<Ctx>, mut r: Response| async move {
+            r.headers_mut().append("x-after", name.parse().unwrap());
+            Ok(r)
+        })
+    };
+    for (fails, want) in [(false, "method,route"), (true, "route")] {
+        let get = handler_fn(move |_ctx: Arc<Ctx>| async move {
+            if fails { Err(denied()) } else { Ok(fyrqo::response::text("ok", 200)) }
+        });
+        let mut endpoint = EndpointModule::default();
+        endpoint.handlers.insert("GET".into(), with_hooks(get, vec![], vec![mark("method")]));
+        endpoint.after = vec![mark("route")];
+        let mut route = Route::new("/x");
+        route.endpoint = Some(endpoint);
+        let app = App::builder().route(route).build().unwrap();
+        let res = block_on(app.fetch(request("GET", "/x"), Arc::new(TestPlatform::default())));
+        let seen: Vec<_> = res.headers().get_all("x-after").iter().map(|v| v.to_str().unwrap()).collect();
+        assert_eq!(seen.join(","), want);
+    }
+}
+
 /// `return defer(…)` from a guard is what it settles to, never a value that lets the request through.
 #[test]
 fn a_deferred_answer_is_waited_for() {

@@ -41,25 +41,37 @@ For a global indicator (a top bar, a spinner, dimming the page), style `<html da
 
 ## Inside islands
 
-Async data in an island has its own state. `resource()` gives you `loading`, `error` and `data` signals, and can keep a cached copy so revisits render instantly:
+Async data in an island has its own state. `resource()` gives you `data`, `error` and `loading` signals, and can keep a cached copy so revisits render instantly:
 
 ```tsx
 import { Show } from 'fyrqo'
 import { resource } from 'fyrqo/store'
 
+async function getForecast(): Promise<{ summary: string }> {
+  const answer = await fetch('/api/weather')
+  // `fetch` does not fail for a 500. Without this line its error text would count as the weather, and be kept.
+  if (!answer.ok) throw new Error(`HTTP ${answer.status}`)
+  return answer.json()
+}
+
 export function Weather() {
-  const forecast = resource(() => fetch('/api/weather').then((r) => r.json()), {
-    cacheKey: 'weather',
-  })
+  const forecast = resource(getForecast, { cacheKey: 'weather' })
   return (
-    <Show when={!forecast.loading.value} fallback={<p class="sk" />}>
-      <p>{forecast.data.value?.summary}</p>
-    </Show>
+    <>
+      <Show when={forecast.data.value} fallback={<p class="sk" />}>
+        {(now) => <p>{now.summary}</p>}
+      </Show>
+      <Show when={forecast.error.value}>
+        <p>The weather could not be loaded.</p>
+      </Show>
+    </>
   )
 }
 ```
 
-Stores saved to IndexedDB load asynchronously too: `store.$hydrated` is a signal that turns `true` once saved data is back. See [Persistence & sync](/docs/persistence).
+Ask for the data, not for `loading`: that is `true` during a refresh too, while the cached copy could be shown.
+
+Stores saved to IndexedDB load asynchronously too: `store.$hydrated` is a signal that turns `true` once saved data is back, and stays `false` in the server's HTML. See [Persistence & sync](/docs/persistence).
 
 ## Forms
 

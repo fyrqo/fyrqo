@@ -4,7 +4,7 @@
 //! same features, options and defaults as `@fyrqo/serve` on Bun, Node and Deno: static files
 //! (ranges, ETag/304), brotli/gzip, body limits and timeouts, `trustProxy`, request ids, a
 //! health endpoint, access logs, graceful shutdown, a CPU reserve with a bounded queue (RFC 0026), and
-//! `--port`/`--host`/`--mode`/`--workers` flags.
+//! `--port`/`--host`/`--include`/`--workers` flags.
 //!
 //! ```no_run
 //! # async fn run(app: fyrqo::App) -> std::io::Result<()> {

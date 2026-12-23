@@ -73,6 +73,21 @@ describe('error pages', () => {
     expect(res.headers.get('content-type')).toContain('application/json')
   })
 
+  test('nobody keeps the 404 of an address no route has: the next release may have it', async () => {
+    const handler = app({
+      default: () => 'x' as never,
+      loader: () => {
+        throw notFound()
+      },
+    })
+    const cache = async (path: string, accept?: string) =>
+      (await handler(get(path, accept))).headers.get('cache-control')
+    expect(await cache('/_fyrqo/styles-old.css', 'text/css,*/*;q=0.1')).toBe('no-store')
+    expect(await cache('/_fyrqo/styles-old.css')).toBe('no-store')
+    // A route's own 404 as JSON is the app's to keep or not.
+    expect(await cache('/docs/a', 'application/json')).toBeNull()
+  })
+
   test('a thrown error(…) renders the nearest +error inside its layouts', async () => {
     const res = await app({
       default: () => 'x' as never,

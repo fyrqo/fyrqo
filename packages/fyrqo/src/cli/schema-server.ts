@@ -108,7 +108,7 @@ export const envSpec: Spec = {
 
 export const serverSpec: Spec = {
   type: 'object',
-  doc: 'The production server. Flags (`--port`, `--host`, `--mode`, `--workers`) and `PORT` / `HOST` / `FYRQO_WORKERS` override it.',
+  doc: 'The production server. Flags (`--port`, `--host`, `--workers`, `--jobs`) and `PORT` / `HOST` / `FYRQO_WORKERS` / `FYRQO_JOBS` override it.',
   keys: {
     port: num('Port.', d.SERVER_PORT),
     host: str('Interface.', d.SERVER_HOST),

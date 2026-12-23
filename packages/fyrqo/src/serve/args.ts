@@ -99,6 +99,9 @@ function workersOf(flag: Workers | undefined, option: Workers | undefined): Work
   return fromEnv ?? option ?? SERVER_WORKERS
 }
 
+/** Who set it to keep the pages off this server gets them served, so it must not go unsaid. */
+const MODE_GONE = `[fyrqo] FYRQO_MODE is gone and does nothing: ${ENV_ROUTES_INCLUDE} or ${ENV_ROUTES_EXCLUDE} narrow the routes this server serves`
+
 /** The options a host starts with: flags, environment variables, options and defaults applied. */
 export type Deployed = Omit<ServeOptions, 'tls'> & {
   port: number
@@ -153,6 +156,7 @@ export function withDeployArgs(options: ServeOptions, argv: readonly string[] = 
   const tls = tlsOf(options)
   const ignored = tlsIgnored(options)
   if (ignored) notes.push(ignored)
+  if (readEnv('FYRQO_MODE')) notes.push(MODE_GONE)
   return {
     ...rest,
     ...(args.reserve === undefined ? {} : { reserve: args.reserve }),

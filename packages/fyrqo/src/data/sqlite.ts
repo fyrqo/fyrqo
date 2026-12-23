@@ -10,6 +10,7 @@ import {
   SQLITE_KV_SWEEP_WRITES,
   SQLITE_PATH,
 } from '#config/defaults'
+import { makeFolder } from './fs-files.ts'
 import { enter, isBusy, leave, patiently, pause } from './turns.ts'
 import type { Database, KvStore, RunResult, SqlStatement } from './types.ts'
 import { encode, expired, expiresAt } from './values.ts'
@@ -127,7 +128,12 @@ const waitFrom = (since: number): number => since + SQLITE_BUSY_TIMEOUT - perfor
 
 /** WAL, so that reads and the one writer of a file don't wait for each other. The mode stays in the file. */
 async function connect(path: string): Promise<Opened> {
-  const c = await driver(path)
+  const c = await driver(path).catch(async (e: unknown) => {
+    // A `file:` address names its file in its own way.
+    if (path.startsWith('file:')) throw e
+    await makeFolder(path)
+    return driver(path)
+  })
   try {
     const [main] = rows<{ file: string | null }>(c, 'PRAGMA database_list', [])
     const file = main?.file ?? ''

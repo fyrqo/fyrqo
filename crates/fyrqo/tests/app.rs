@@ -272,8 +272,11 @@ fn errors_html_json_and_dev_messages() {
     let dev = app(AppOptions { dev: true, ..AppOptions::default() });
     let (_, _, body) = send(&dev, req("GET", "/blog/boom", &[], ""));
     assert!(body.contains("database down"));
-    let (status, _, body) = send(&a, req("GET", "/nowhere", &[], ""));
+    let (status, h, body) = send(&a, req("GET", "/nowhere", &[], ""));
     assert_eq!((status, body.as_str()), (404, "{\"status\":404,\"message\":\"Not found\"}"));
+    // The next release may have the address. An endpoint's own error is the app's to keep or not.
+    assert_eq!(h["cache-control"], "no-store");
+    assert!(!send(&a, req("GET", "/blog/boom", &[], "")).1.contains_key("cache-control"));
     let (status, _, _) = send(&a, req("GET", "/blog/%E0%A4%A", &[], ""));
     assert_eq!(status, 400);
 }

@@ -67,6 +67,8 @@ Two effects can wake each other until their values agree. When they never do, th
 
 Computeds work the same while a page renders. One runs once however often the page reads it, and again only after something it read changed. A computed in a module or an `app` store that reads something of the request (a `request` or `session` store, a preference, the language) has its own value for each request, so no visitor sees another's.
 
+In an endpoint, Fyrqo knows that only from what the computed reads of Fyrqo before its first `await`. So keep what belongs to a visitor in a `request` store. A shared computed that finds the visitor in an `AsyncLocalStorage` of your own gives the value of one visitor to the next.
+
 An effect made while a page renders doesn't run there. An island's effects run in the browser.
 
 ## When a value counts as changed

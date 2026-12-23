@@ -92,6 +92,42 @@ describe('before and after hooks (RFC 0019 §6)', () => {
     expect(res.headers.get('x-after')).toBe('method, route, layout, global')
   })
 
+  test("a method's `after` sees what was returned, and the route's sees errors too", async () => {
+    let seen: string[] = []
+    const a =
+      (name: string): After =>
+      ({ response }) =>
+        void seen.push(`${name} ${response.status}`)
+    const h = app({
+      endpoint: {
+        after: [a('route')],
+        GET: route(
+          {
+            query: s.object({ do: s.string() }),
+            before: [
+              (_ctx, { query }) =>
+                query.do === 'wait' ? new Response('busy', { status: 429 }) : undefined,
+            ],
+            after: [a('method')],
+          },
+          async (_ctx, { query }) => {
+            if (query.do === 'throw') throw error(403)
+            return new Response('ok')
+          },
+        ),
+      },
+    })
+    const asked = async (query: string) => {
+      seen = []
+      await h(new Request(`http://localhost/x${query}`))
+      return seen
+    }
+    expect(await asked('?do=it')).toEqual(['method 200', 'route 200'])
+    expect(await asked('?do=wait')).toEqual(['method 429', 'route 429'])
+    expect(await asked('?do=throw')).toEqual(['route 403'])
+    expect(await asked('')).toEqual(['route 400'])
+  })
+
   test('a `before` adds to locals, answers, or throws; `after` sees and replaces any answer', async () => {
     const h = app({
       hooks: {

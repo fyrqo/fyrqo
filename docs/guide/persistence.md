@@ -104,6 +104,9 @@ return (
 )
 ```
 
+The server can't read a visitor's copy, so for such a store `$hydrated` is `false` there and the page arrives with the
+fallback. That goes for a [driver of your own](#custom-drivers) too, which may be asynchronous.
+
 A field changed before the read arrives is kept: when the saved copy comes in, the fields edited meanwhile keep their new value, the others take the saved one, and the result is saved. Nothing is written before the read has arrived, so an early edit can't replace the saved copy with defaults.
 
 ## Cross-tab sync
@@ -374,7 +377,12 @@ It updates with `history.replaceState`, and follows back/forward navigation and 
 ```ts
 import { resource } from 'fyrqo/store'
 
-const releases = resource(() => fetch('/api/releases').then((r) => r.json()), {
+const getReleases = async (): Promise<string[]> => {
+  const answer = await fetch('/api/releases')
+  if (!answer.ok) throw new Error(`HTTP ${answer.status}`) // goes to `releases.error`: `fetch` itself takes a 500
+  return answer.json()
+}
+const releases = resource(getReleases, {
   cacheKey: 'releases', // show the last result instantly, then revalidate
 })
 

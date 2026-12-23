@@ -104,6 +104,18 @@ pub fn with_deploy_args(mut options: ServeOptions, args: &Args) -> (ServeOptions
     (options, port, host)
 }
 
+/// What a server says that starts with `FYRQO_MODE` set. Who set it to keep the pages off this server gets them
+/// served, so it must not go unsaid.
+pub(crate) fn mode_gone(value: Option<&str>) -> Option<String> {
+    value.filter(|v| !v.is_empty()).map(|_| {
+        format!(
+            "[fyrqo] FYRQO_MODE is gone and does nothing: {} or {} narrow the routes this server serves",
+            d::ENV_ROUTES_INCLUDE,
+            d::ENV_ROUTES_EXCLUDE
+        )
+    })
+}
+
 /// `--port` / `PORT` and `--host` / `HOST`: the address given at deploy time, when one is. It wins over
 /// `server.listen` (RFC 0031 §4).
 pub fn deploy_address(args: &Args) -> (Option<u16>, Option<String>) {
@@ -147,6 +159,8 @@ mod tests {
         assert!(parse_args(s(&["--workers", "0"])).unwrap_err().contains("--workers must be"));
         assert_eq!(parse_args(s(&["--port", "x"])).unwrap_err(), "[fyrqo] invalid --port");
         assert!(parse_args(s(&["--mode", "api"])).unwrap_err().contains("--mode is gone"));
+        assert!(mode_gone(Some("api")).unwrap().contains("FYRQO_ROUTES_INCLUDE"));
+        assert_eq!([mode_gone(None), mode_gone(Some(""))], [None, None]);
         assert_eq!(parse_args(s(&["--jobs", "only"])).unwrap().jobs, Some(crate::spec::JobsMode::Only));
         assert!(parse_args(s(&["--jobs=sometimes"])).unwrap_err().contains("--jobs must be"));
         assert_eq!(parse_args(s(&["--host"])).unwrap_err(), "[fyrqo] --host needs a value");

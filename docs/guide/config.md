@@ -25,7 +25,7 @@ export default defineConfig({
 
 Any option can be set per stage where its type says so: `{ dev: true, production: false }`. Invalid or unknown options stop `fyrqo dev` and `fyrqo build` with a message naming the option. The Rust runtime reads the same options, with the same defaults.
 
-Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQO_WORKERS`, and `--runtime` / `FYRQO_RUNTIME` at build time.
+Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQO_WORKERS`, `--jobs` / `FYRQO_JOBS`, and `--include` / `FYRQO_ROUTES_INCLUDE` with `--exclude` / `FYRQO_ROUTES_EXCLUDE` for the [routes this server serves](/docs/api-mode). At build time: `--runtime` / `FYRQO_RUNTIME`.
 
 ## TypeScript
 

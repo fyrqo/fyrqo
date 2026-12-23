@@ -163,7 +163,12 @@ They run from the outside in:
 5. for a `route()` method: validation, then the method's `before` (it gets the validated input too);
 6. the handler;
 7. the `after` hooks in the opposite order: the method's, the route's, the layouts' from the innermost out, the
-   global ones. They run on every answer, error pages included.
+   global ones. They run on every answer, error pages included, except the method's own: those see what its handler or
+   its `before` returned, not a 400 for invalid input and not an error that was thrown. What has to see those too goes
+   into the route's `export const after`.
+
+To do something only once a request has succeeded, such as sending a confirmation, call
+[`ctx.defer()`](#work-after-the-response) in the handler after the work is done, or test `response.ok` in the hook.
 
 So a guard sees the `locals` that the hooks outside its folder return, such as the `user` of `session` above. A hook in
 the same file runs after the guard, only for those it lets in. Where a guard refuses, the hooks outside it have run.

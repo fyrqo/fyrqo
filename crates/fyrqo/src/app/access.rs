@@ -98,7 +98,10 @@ impl Inner {
         if self.plugins.is_empty() {
             ctx.access.enter();
         }
-        let answer = self.from_thrown(e, &ctx, None).await;
+        let mut answer = self.from_thrown(e, &ctx, None).await;
+        // It may be a built file of the release that another instance runs. A cache in front of the app would keep its
+        // 404 for minutes, also once this instance has the file.
+        answer.headers_mut().insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
         hand_back(&ctx, base);
         answer
     }

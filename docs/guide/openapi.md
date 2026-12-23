@@ -1006,6 +1006,7 @@ export default job({
       method: 'POST',
       body,
       headers: { 'content-type': 'application/json', ...signed },
+      redirect: 'manual', // a redirect is a failure: followed, a 301 would turn into an empty GET
     })
     if (!answer.ok) throw new Error(`receiver ${receiver} answered ${answer.status}`) // so the job runs again
   },
@@ -1013,6 +1014,8 @@ export default job({
 ```
 
 `sign(payload, secret, { id, timestamp })` returns the three headers for `payload`, which must be the exact body you send (a string or bytes). `id` defaults to `msg_` and 128 random bits, and `timestamp` to now. When you retry a delivery, keep its `id` and sign it again: the receiver uses the id to tell a retry from a new message.
+
+**Addresses that customers enter** can name a service inside your own network. Fyrqo doesn't refuse private addresses, and [`server.fetch.allow`](/docs/config) only helps with hosts you know ahead. So take only `https:` addresses, and send from a place that can't reach your internal services, or through a proxy that refuses private addresses. The specification has [a section on this](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md#server-side-request-forgery-ssrf).
 
 List the events you send in `api.webhooks`, and the OpenAPI document gets a `webhooks` section with each payload's schema and the three headers:
 
