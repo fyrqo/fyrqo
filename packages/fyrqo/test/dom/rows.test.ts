@@ -115,6 +115,38 @@ describe('a list that changes its order', () => {
     expect([texts(ul), moved, put]).toEqual([wanted([4, 1, 5, 2]), ['4'], 1])
   })
 
+  test('the field that the visitor is in keeps the focus, also where the browser puts a row in again', async () => {
+    const source = `import { For } from 'fyrqo'
+    export const all = { Fields: (p) => <ul><For each={p.rows.value}>{(row) => <li><input id={'f' + row} /></li>}</For></ul> }`
+    const { all } = (await load(source, 'dom')) as unknown as { all: { Fields: Component } }
+    const rows: Rows = signal([1, 2, 3, 4])
+    render(() => all.Fields({ rows }), document.body)
+    const focused = (): string | undefined => document.activeElement?.id
+    const field = document.querySelector<HTMLElement>('#f3')
+    field?.focus()
+    for (const next of [
+      [1, 3, 2, 4],
+      [3, 1, 2, 4],
+      [4, 2, 1, 3],
+      [3, 4, 2, 1],
+    ]) {
+      rows.value = next
+      expect(focused()).toBe('f3')
+    }
+    // Its row goes: nobody has the focus then, and it does not come back with the row.
+    rows.value = [1, 2]
+    const { focus } = HTMLElement.prototype
+    let calls = 0
+    HTMLElement.prototype.focus = () => {
+      calls++
+    }
+    rows.value = [3, 2, 1]
+    rows.value = [1, 2, 3]
+    HTMLElement.prototype.focus = focus
+    // (To focus the page would make the browser lay it out for each row that moves.)
+    expect([focused() === 'f3', calls]).toEqual([false, 0])
+  })
+
   test('the rows of the server are taken, and move like others', async () => {
     const rows: Rows = signal([1, 2, 3, 4])
     const { el, Comp } = await serve(SOURCE, 'List', { rows })

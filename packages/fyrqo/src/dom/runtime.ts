@@ -76,6 +76,7 @@ export interface Field extends Element {
   options?: ArrayLike<Field>
   multiple?: boolean
   form?: Element | null
+  focus?: HTMLElement['focus']
 }
 
 /**
@@ -428,7 +429,7 @@ let place: Place = (parent, nodes, at) => {
 
 /**
  * Moves the fewest nodes when a list changes its order. One that moves keeps its state where the browser can move it:
- * the focus, a frame, a video, an animation. Called by every module with a `<For>`.
+ * a frame, a video, an animation. The focus stays in every browser. Called by every module with a `<For>`.
  */
 export function rows(): void {
   place = (parent, nodes, at, end) => {
@@ -442,11 +443,12 @@ export function rows(): void {
         // The last one of the best run of each length: that with the lowest place, and the one before it.
         type Run = [node: Node, place: number, before: Run | undefined]
         const runs: Run[] = []
+        let long = 0
         for (const n of nodes) {
           const i = now.get(n)
           if (i === undefined) continue
-          // From the longest one: most rows stand in order.
-          let long = runs.length
+          // From where the last one went: most rows stand behind it, also when a block of them has moved.
+          while ((runs[long]?.[1] ?? i) < i) long++
           while ((runs[long - 1]?.[1] ?? 0) > i) long--
           runs[long] = [n, i, runs[long - 1]]
         }
@@ -455,7 +457,12 @@ export function rows(): void {
       }
       if (n === at || stay?.has(n)) at = n.nextSibling
       else if (here && parent.moveBefore) parent.moveBefore(n, at)
-      else parent.insertBefore(n, at)
+      else {
+        const focused: Field | null = document.activeElement
+        parent.insertBefore(n, at)
+        // A row that is there and put in again, as in Safari, loses the focus.
+        if (n.contains(focused)) focused?.focus?.({ preventScroll: true })
+      }
     }
   }
 }
