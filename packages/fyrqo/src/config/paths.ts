@@ -145,11 +145,20 @@ function partsOf(p: PathPattern): { parts: string[]; exact: boolean } {
   return { parts, exact: exact && !descendants }
 }
 
-/** A pattern segment as a regex: `**` any number of segments, else the segment with `*` any run but `/`. */
+/**
+ * A pattern segment as a regex: `**` any number of segments, else the segment with `*` any run but `/`. A mark that
+ * `encodeURIComponent` escapes counts in both spellings, as in `hostPaths`.
+ */
 function segmentRegex(s: string): string {
   if (s === '**') return '(?:/[^/]+)*'
   if (s === '*') return '/[^/]+'
-  return `/${s.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}`
+  const marks = s.replace(/[^\w%]/g, (mark) => {
+    if (mark === '*') return '[^/]*'
+    const plain = mark.replace(/[.+?^${}()|[\]\\]/, '\\$&')
+    const escaped = encodeURIComponent(mark)
+    return escaped === mark ? plain : `(?:${plain}|${escaped})`
+  })
+  return `/${marks}`
 }
 
 /** Both sets of lists, the build's and the deployment's: a path is served when both serve it. */
@@ -197,9 +206,16 @@ export function pathRegex(p: PathPattern): string {
 
 /**
  * The pattern in `_headers` syntax (Cloudflare, Netlify), whose `*` is any run of characters, `/` included, and whose
- * `:name` is one segment: a base is its own path and the splat under it; a `*` segment is a placeholder.
+ * `:name` is one segment: a base is its own path and the splat under it; a `*` segment is a placeholder. A path with a
+ * mark that a browser leaves and `encodeURIComponent` escapes is there in both spellings: Cloudflare sends `/c++` on to
+ * `/c%2B%2B`, and compares its rules with that.
  */
-export function hostPaths(p: PathPattern): string[] {
+export const hostPaths = (p: PathPattern): string[] =>
+  headerPaths(p).flatMap((path) => [
+    ...new Set([path, path.replace(/[^\w!'()*./:%~-]/g, encodeURIComponent)]),
+  ])
+
+function headerPaths(p: PathPattern): string[] {
   const { parts: own, exact } = partsOf(p)
   const parts = sent(own)
   // `**` inside: the path without it, and with a splat in its place (`*` takes any run of characters there).
@@ -208,7 +224,7 @@ export function hostPaths(p: PathPattern): string[] {
     const without = [...parts.slice(0, deep), ...parts.slice(deep + 1)]
     const splat = [...parts.slice(0, deep), SPLAT, ...parts.slice(deep + 1)]
     const at = (xs: string[]): string[] =>
-      hostPaths({ path: `/${xs.join('/')}`, exact }).map((h) => h.replace(`/${SPLAT}`, '/*'))
+      headerPaths({ path: `/${xs.join('/')}`, exact }).map((h) => h.replace(`/${SPLAT}`, '/*'))
     return [...new Set([...at(without), ...at(splat)])]
   }
   const under = !exact && parts.at(-1) === '*'

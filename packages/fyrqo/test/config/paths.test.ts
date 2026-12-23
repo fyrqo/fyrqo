@@ -89,6 +89,25 @@ describe('one path rule for every option (crates/fyrqo/src/paths.rs takes the sa
     expect(new RegExp(pathRegex('/café')).test('/caf%C3%A9/menu')).toBe(true)
     expect(new RegExp(pathRegex('/100%')).test('/100%25')).toBe(true)
   })
+  test('a mark that `encodeURIComponent` escapes: the rules of the hosts know both spellings', () => {
+    expect(hostPaths({ path: '/tags/c++', exact: true })).toEqual(['/tags/c++', '/tags/c%2B%2B'])
+    expect(hostPaths('/@me/*/a=b')).toEqual([
+      '/@me/:p1/a=b',
+      '/%40me/:p1/a%3Db',
+      '/@me/:p1/a=b/*',
+      '/%40me/:p1/a%3Db/*',
+    ])
+    for (const name of ['c++', 'r&d', '@me', '$1', '[y]', 'a,b;c', 'a:b', "it's (new)!"]) {
+      const rule = new RegExp(pathRegex({ path: `/tags/${name}`, exact: true }))
+      const plain = new URL(`http://acme.test/tags/${name}`).pathname
+      const escaped = `/tags/${encodeURIComponent(name)}`
+      expect([plain, escaped, '/tags/cpp'].map((path) => rule.test(path))).toEqual([
+        true,
+        true,
+        false,
+      ])
+    }
+  })
   test('`_headers` paths: a base and its splat; a `*` segment is a placeholder', () => {
     expect(hostPaths('/api')).toEqual(['/api', '/api/*'])
     expect(hostPaths('/docs/*')).toEqual(['/docs/*'])
