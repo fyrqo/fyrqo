@@ -1,0 +1,190 @@
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Stage } from '#config'
+import { loadConfig } from '../../src/cli/config.ts'
+import { pathCheckWarning } from '../../src/cli/i18n/path-checks.ts'
+import { buildApp, projects } from './fixtures/app.ts'
+
+const { create, remove } = projects()
+afterAll(remove)
+
+const HOOKS = `import { isPrivate } from './lib/access.ts'
+export const handle = async ({ ctx, resolve }) => {
+  console.log(ctx.url.pathname)
+  if (isPrivate(ctx.url.pathname)) return new Response(null, { status: 403 })
+  return resolve(ctx)
+}
+`
+const ACCESS = `/** Whether a path is in a section for members. */
+export const isPrivate = (path: string) => path.startsWith('/admin')
+`
+const app = (i18n: string, files: Record<string, string> = {}, config = ''): string =>
+  create({
+    'fyrqo.config.ts': `export default { i18n: { source: 'en', ${i18n} }, ${config} }`,
+    'src/routes/+page.tsx': 'export default function Page() { return <p>Home</p> }',
+    'src/hooks.ts': HOOKS,
+    'src/lib/access.ts': ACCESS,
+    ...files,
+  })
+
+/** What a build of the app at `root`, or of one of its services, warns about. */
+async function warning(
+  root: string,
+  stage: Stage = 'production',
+  service?: string,
+): Promise<string | undefined> {
+  const config = await loadConfig(root, stage, {}, service)
+  if (!config.i18n) throw new Error('the app has no i18n')
+  return pathCheckWarning(config, config.i18n)
+}
+
+test('names the places, the reason and the guard', async () => {
+  expect(await warning(app("locales: ['en', 'es']"))).toBe(
+    'src/lib/access.ts:2 compares `url.pathname`. Here one page has several addresses, and those with a locale prefix or a translated path pass such a check. Protect a section with a `guard` in its +layout, or compare `ctx.route.id` in a `before` hook. See https://www.fyrqo.com/docs/middleware#protect-a-section',
+  )
+  const both = HOOKS.replace('console.log(ctx.url.pathname)', "if (ctx.url.pathname === '/x') {}")
+  expect(await warning(app("locales: ['en', 'es']", { 'src/hooks.ts': both }))).toStartWith(
+    'src/hooks.ts:3, src/lib/access.ts:2 compare `url.pathname`.',
+  )
+})
+
+test('only where one page has several paths', async () => {
+  const domains = "routing: 'domain', domains: { 'acme.dev': 'en', 'acme.es': 'es' }"
+  for (const i18n of [
+    "locales: ['en', 'es'], routing: 'prefix'",
+    "locales: ['en'], routing: 'prefix'",
+    `locales: ['en', 'es'], ${domains}, translatePaths: true`,
+  ])
+    expect(await warning(app(i18n))).toStartWith('src/lib/access.ts:2 ')
+  for (const i18n of [
+    "locales: ['en']",
+    `locales: ['en', 'es'], ${domains}`,
+    "locales: ['en', 'es'], routing: 'query'",
+    "locales: ['en', 'es'], routing: 'none'",
+  ])
+    expect(await warning(app(i18n))).toBeUndefined()
+})
+
+test('not for a path that is only read', async () => {
+  const log = HOOKS.replace(/^.*isPrivate.*\n/gm, '')
+  expect(await warning(app("locales: ['en', 'es']", { 'src/hooks.ts': log }))).toBeUndefined()
+})
+
+describe('the document and the reference page, where no guard runs', () => {
+  const hooks = (check: string): Record<string, string> => ({
+    'src/hooks.ts': `export const handle = ({ ctx, resolve }) => {
+  const { pathname } = ctx.url
+  if (${check}) return new Response(null, { status: 403 })
+  return resolve(ctx)
+}
+`,
+  })
+  const reference = `pathname === '/openapi.json' || pathname === '/docs/api' || pathname.startsWith('/docs/api/')`
+
+  test('a comparison with their address is the right check, in each stage', async () => {
+    const root = app(
+      "locales: ['en', 'es']",
+      hooks(reference),
+      'api: { openapi: { enabled: true }, docs: { enabled: { dev: true, production: false } } }',
+    )
+    for (const stage of ['dev', 'preview', 'production'] as const)
+      expect([stage, await warning(root, stage)]).toEqual([stage, undefined])
+    // An app without them can have pages there.
+    expect(await warning(app("locales: ['en', 'es']", hooks(reference)))).toStartWith(
+      'src/hooks.ts:3 compares',
+    )
+  })
+
+  test('at the address the config gives, and one below it for each client and service', async () => {
+    const config = `
+      api: {
+        openapi: { enabled: true, path: '/api.json' },
+        docs: { enabled: true, path: '/docs/', clients: ['billing'] },
+      },
+      services: { web: {}, shop: {} },`
+    const at = async (path: string): Promise<[string, string | undefined]> => {
+      const root = app("locales: ['en', 'es']", hooks(`pathname === '${path}'`), config)
+      return [path, (await warning(root, 'production', 'web'))?.split(' ')[0]]
+    }
+    for (const path of ['/api.json', '/docs', '/docs/billing', '/docs/shop'])
+      expect(await at(path)).toEqual([path, undefined])
+    // A page beside them is the app's.
+    for (const path of ['/docs/intro', '/openapi.json'])
+      expect(await at(path)).toEqual([path, 'src/hooks.ts:3'])
+  })
+
+  test("not at one that no stage serves: there the app's own endpoint can be", async () => {
+    const root = app(
+      "locales: ['en', 'es']",
+      hooks(`pathname === '/openapi.json'`),
+      "api: { openapi: { enabled: true, serve: false, output: 'openapi.json' } }",
+    )
+    expect(await warning(root)).toStartWith('src/hooks.ts:3 compares')
+  })
+
+  test('a warning about another page says how to check them', async () => {
+    const api = 'api: { docs: { enabled: true } }'
+    expect(await warning(app("locales: ['en', 'es']", {}, api))).toContain(
+      'or compare `ctx.route.id` in a `before` hook. No guard and no `before` hook runs for the OpenAPI document and the reference page: compare their address in `handle`. See https://',
+    )
+  })
+})
+
+test('the services of a project each say it once', async () => {
+  const services = `services: {
+    web: { api: { docs: { enabled: true } } },
+    shop: {},
+    blog: {},
+    admin: { entry: 'services/admin/server.ts' },
+  }`
+  const root = app(
+    "locales: ['en', 'es']",
+    {
+      'services/admin/server.ts': 'export default {}',
+      'services/admin/hooks.ts': `export const handle = ({ ctx, resolve }) =>
+  ctx.url.pathname === '/users' ? new Response(null, { status: 403 }) : resolve(ctx)
+`,
+    },
+    services,
+  )
+  const round = async (): Promise<unknown[]> => {
+    const places: unknown[] = []
+    for (const name of ['web', 'shop', 'blog', 'admin'])
+      places.push((await warning(root, 'dev', name))?.split(' ')[0])
+    return places
+  }
+  // `web`, `shop` and `blog` share src/hooks.ts, and `web` has a sentence more to say.
+  expect(await round()).toEqual([
+    'src/lib/access.ts:2',
+    'src/lib/access.ts:2',
+    undefined,
+    'services/admin/hooks.ts:2',
+  ])
+  expect(await round()).toEqual([undefined, undefined, undefined, undefined])
+})
+
+test('a dev server says it once, and again when it changes', async () => {
+  const root = app("locales: ['en', 'es']")
+  const access = join(root, 'src/lib/access.ts')
+  expect(await warning(root)).toStartWith('src/lib/access.ts:2 ')
+  expect(await warning(root)).toBeUndefined()
+  writeFileSync(access, `\n${ACCESS}`)
+  expect(await warning(root)).toStartWith('src/lib/access.ts:3 ')
+  writeFileSync(access, 'export const isPrivate = (path: string) => path.length > 2048')
+  expect(await warning(root)).toBeUndefined()
+  writeFileSync(access, ACCESS)
+  expect(await warning(root)).toStartWith('src/lib/access.ts:2 ')
+})
+
+test('the build prints it once and goes on', async () => {
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    await buildApp(app("locales: ['en', 'es']"))
+    const printed = warn.mock.calls.map(String).filter((line) => line.includes('url.pathname'))
+    expect(printed).toHaveLength(1)
+    expect(printed[0]).toStartWith('  [fyrqo] i18n: src/lib/access.ts:2 compares `url.pathname`.')
+  } finally {
+    warn.mockRestore()
+  }
+})

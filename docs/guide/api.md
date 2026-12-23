@@ -3091,7 +3091,8 @@ until listed in `plugins`. See [Plugins](/docs/plugins#built-in-plugins).
 
 #### `apiDocs`
 
-Serve the API reference page. `enabled` and `tryIt` can be set per stage.
+Serve the API reference page. `enabled` and `tryIt` can be set per stage. No guard and no `before` hook runs for it:
+check `ctx.url.pathname` in `handle` if it needs auth.
 
 ```ts
 function apiDocs(options?: NonNullable<ApiConfig['docs']>): BuiltinPlugin<'apiDocs', NonNullable<ApiConfig['docs']>>
@@ -3171,7 +3172,8 @@ function metrics(options?: Settings<'metrics'>): BuiltinPlugin<'metrics', Settin
 
 #### `openapi`
 
-Generate the OpenAPI document and serve it unless `serve` is off. `enabled` may vary by stage.
+Generate the OpenAPI document and serve it unless `serve` is off. `enabled` may vary by stage. No guard and no
+`before` hook runs for it: check `ctx.url.pathname` in `handle` if it needs auth.
 
 ```ts
 function openapi(options?: NonNullable<ApiConfig['openapi']>): BuiltinPlugin<'openapi', NonNullable<ApiConfig['openapi']>>
@@ -3517,7 +3519,7 @@ What `types` and `devPlatform` receive.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `implements?` | `string[]` | Local OpenAPI files or installed contracts packages that the build must implement. |
-| `openapi?` | `{ /** Generate the OpenAPI 3.2 document. Default `false`. */ enabled?: Env<boolean>; /** Serve it at `path` (else only written at build time). Default `true`. */ serve?: Env<boolean>; /** Default `/openapi.json`. */ path?: string; /** Also write it to this file (relative to the root) at build time. */ output?: string; /** Default: the package.json name and version. */ info?: OpenApiOptions['info']; servers?: OpenApiOptions['servers']; /** `components.securitySchemes`; `api.security` is the same map, and wins on a name both have. */ security?: OpenApiOptions['security']; include?: string[]; exclude?: string[]; }` |  |
+| `openapi?` | `{ /** Generate the OpenAPI 3.2 document. Default `false`. */ enabled?: Env<boolean>; /** * Serve it at `path` (else only written at build time). Default `true`. No guard and no `before` hook runs for it: * check `ctx.url.pathname` in `handle` if it needs auth. */ serve?: Env<boolean>; /** Default `/openapi.json`. */ path?: string; /** Also write it to this file (relative to the root) at build time. */ output?: string; /** Default: the package.json name and version. */ info?: OpenApiOptions['info']; servers?: OpenApiOptions['servers']; /** `components.securitySchemes`; `api.security` is the same map, and wins on a name both have. */ security?: OpenApiOptions['security']; include?: string[]; exclude?: string[]; }` |  |
 | `toJsonSchema?` | `JsonSchemaConverter` | Turns a schema of another library into JSON Schema, for the document and the Rust runtime, when the library doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`). |
 | `webhooks?` | `Record<string, WebhookSpec>` | The webhooks the app sends, by event name (`'order.paid': { payload: Order }`): listed, with their payload schemas, in the document's `webhooks`. Sign each delivery with `sign()` from `fyrqo/server`. |
 | `security?` | `Record<string, SecurityScheme>` | Security schemes by name (OpenAPI Security Scheme objects: `{ bearer: { type: 'http', scheme: 'bearer' } }`): the document's `components.securitySchemes`, and what `route({ security: ['bearer'] })` names. With `securityCheck: 'enforce'`, such a route answers 401 with `WWW-Authenticate` when the request has no credential where the scheme says; verifying one is the app's, in a guard or a `before` hook. |
@@ -3526,7 +3528,7 @@ What `types` and `devPlatform` receive.
 | `version?` | `{ header: string; /** Where a version's endpoints are, below `api.base`, `{version}` in its last segment. Default `/v{version}`. */ path?: string; /** The version of a request without the header. Default: none (routed as its path says). */ default?: string; }` | Versions picked by a request header as well as by path: `{ header: 'Api-Version' }` routes `/users` with `Api-Version: 2` to `src/routes/v2/users` (`path`, below `api.base`: `'/v{version}'`), when it exists. |
 | `base?` | `string` | Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts` at `/v1/users`. Pages stay where their folders put them. Default: none. |
 | `validateResponses?` | `Env<boolean>` | Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Default: on in `fyrqo dev` and tests, off in `preview` and production builds (which then carry none of it). |
-| `docs?` | `Omit<ApiDocsOptions, 'tryIt' \| 'services' \| 'client'> & { /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */ enabled?: Env<boolean>; /** `clients` whose documents get a reference page too, at `<path>/<name>`, with a service switcher. */ clients?: string[]; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
+| `docs?` | `Omit<ApiDocsOptions, 'tryIt' \| 'services' \| 'client'> & { /** * The API reference page. Default `false`. No guard and no `before` hook runs for it: check `ctx.url.pathname` in * `handle` if it needs auth. */ enabled?: Env<boolean>; /** `clients` whose documents get a reference page too, at `<path>/<name>`, with a service switcher. */ clients?: string[]; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
 
 #### `BackendOptions`
 

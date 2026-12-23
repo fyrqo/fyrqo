@@ -49,6 +49,9 @@ export default defineConfig({
 })
 ```
 
+This tenant is what the client says it is: anybody can send the header. That is right when a proxy in front of the app
+sets it on every request. Otherwise take the tenant from `ctx.session` or from the host name.
+
 The config itself reaches the built server as JSON, and functions don't survive JSON. So the build does not serialize `plugins`. It reads the `plugins: [...]` expression of `fyrqo.config.ts`, with the imports and top-level declarations it uses, and bundles that code into the server, the way `src/hooks.ts` is bundled. The server runs the same plugin values the config made. The rest of the config (the adapter, build options) is not bundled. `fyrqo dev` and `fyrqo preview` run the same bundle.
 
 ## Order
@@ -112,7 +115,7 @@ export default defineConfig({
 - **`sessions(options)`** enables [sessions](/docs/sessions). Pass `{ store: 'kv' }` to keep the data in a store. Put keys in the server environment.
 - **`idempotency({ ttl })`** sets the default retention in seconds for [routes that export `idempotent`](/docs/sessions#idempotency-keys). A route can override it.
 - **`openapi(options)`** generates the [OpenAPI document](/docs/openapi#the-document-and-the-reference-page). Use `serve: false` with `output` to write only a file.
-- **`apiDocs(options)`** serves the [reference page](/docs/openapi#the-document-and-the-reference-page). It can use a generated document without exposing a JSON endpoint.
+- **`apiDocs(options)`** serves the [reference page](/docs/openapi#the-document-and-the-reference-page). It can use a generated document without exposing a JSON endpoint. No guard runs for it: [check its address in `handle`](/docs/openapi#the-reference-page).
 - **`health()`** enables liveness and readiness. **`metrics()`** serves [Prometheus metrics](/docs/deployment#health-readiness-and-metrics). Move them behind a private listener with `server.admin`.
 - **`profile(options)`** enables memory readings and profiling. **`telemetry(options)`** sends traces and metrics to an OTLP collector. **`logs(options)`** writes [access logs](/docs/deployment#access-logs). **`requestId(options)`** adds a request identifier.
 
@@ -261,12 +264,14 @@ definePlugin({
 On a Rust build (`backend.runtime: 'rust'`), a plugin runs on the Rust server through its Rust half. The half is a type that implements `fyrqo::Plugin`, in a crate the build links, made by a `#[fyrqo::plugin]` function:
 
 ```rust title="server/src/lib.rs"
-use std::sync::Arc;
-use fyrqo::{BoxFuture, Ctx, Value, plugin::Before};
-
 #[derive(serde::Deserialize)]
-pub struct TenantOptions { pub header: String }
-pub struct Tenant { header: String }
+pub struct TenantOptions {
+    pub header: String,
+}
+
+pub struct Tenant {
+    header: String,
+}
 
 #[fyrqo::plugin]
 pub fn tenant(options: TenantOptions) -> Tenant {
@@ -274,15 +279,52 @@ pub fn tenant(options: TenantOptions) -> Tenant {
 }
 
 impl fyrqo::Plugin for Tenant {
-    fn name(&self) -> &str { "tenant" }
-    fn derive<'a>(&'a self, ctx: &'a Arc<Ctx>) -> BoxFuture<'a, fyrqo::Result<Value>> {
-        let t = ctx.headers.get(self.header.as_str()).and_then(|v| v.to_str().ok()).unwrap_or("public");
-        let out = Value::object([("tenant", Value::str(t))]);
-        Box::pin(async move { Ok(out) })
+    fn name(&self) -> &str {
+        "tenant"
     }
-    // before(ctx, rule), after(ctx, rule, response), routes(), on_start(app), on_stop(app): defaults do nothing.
+
+    fn derive<'a>(&'a self, ctx: &'a std::sync::Arc<fyrqo::Ctx>) -> fyrqo::BoxFuture<'a, fyrqo::Result<fyrqo::Value>> {
+        let tenant = ctx.headers.get(self.header.as_str()).and_then(|v| v.to_str().ok()).unwrap_or("public");
+        let derived = fyrqo::Value::object([("tenant", fyrqo::Value::str(tenant))]);
+        Box::pin(async move { Ok(derived) })
+    }
+
+    fn before<'a>(
+        &'a self,
+        ctx: &'a std::sync::Arc<fyrqo::Ctx>,
+        rule: &'a fyrqo::Value,
+    ) -> fyrqo::BoxFuture<'a, fyrqo::Result<fyrqo::plugin::Before>> {
+        Box::pin(async move {
+            if rule.get("required").truthy() && ctx.derived("tenant").to_js_string() == "public" {
+                let message = format!("{} is required", self.header);
+                return Ok(fyrqo::plugin::Before::Answer(fyrqo::json_status(
+                    &fyrqo::serde_json::json!({ "message": message }),
+                    400,
+                )));
+            }
+            Ok(fyrqo::plugin::Before::Next(fyrqo::Value::Undefined))
+        })
+    }
+
+    fn after<'a>(
+        &'a self,
+        ctx: &'a std::sync::Arc<fyrqo::Ctx>,
+        _rule: &'a fyrqo::Value,
+        mut response: fyrqo::Response,
+    ) -> fyrqo::BoxFuture<'a, fyrqo::Result<fyrqo::Response>> {
+        Box::pin(async move {
+            if let Ok(v) = fyrqo::http::HeaderValue::from_str(&ctx.derived("tenant").to_js_string()) {
+                response.headers_mut().insert("x-tenant", v);
+            }
+            Ok(response)
+        })
+    }
 }
 ```
+
+Write each hook of the TS half in the Rust half too. One that is missing does nothing on the Rust server: without
+`before`, the `required` rule above would refuse nobody. The trait also has `routes()`, `on_start(app)` and
+`on_stop(app)`.
 
 The TS half names it, with the options it is made with (JSON):
 

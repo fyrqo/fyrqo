@@ -31,6 +31,7 @@ export async function send(conn: Conn, msg: { room: string; text: string }) {
 }
 
 export async function history(conn: Conn, input: { room: string }) {
+  if (input.room !== 'lobby') throw error(403)
   return [] // the RPC's reply
 }
 ```

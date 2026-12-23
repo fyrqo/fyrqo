@@ -11,34 +11,80 @@ Export `handle` from `src/hooks.ts` and it runs **for every request**: pages, en
 
 ```ts title="src/hooks.ts"
 import type { Handle } from 'fyrqo/server'
-import { redirect } from 'fyrqo/server'
 import { findUser } from './lib/users.ts'
 
 export const handle: Handle = async ({ ctx, resolve }) => {
-  // 1. Share data with every loader, action and endpoint (type it with `Locals`).
+  // 1. Share data with every guard, loader, action and endpoint (type it with `Locals`).
   const id = ctx.session.get('userId')
-  ctx.locals.user = id ? await findUser(id) : undefined
+  const user = id && (await findUser(id))
+  if (user) ctx.locals.user = user
 
-  // 2. Refuse whole sections (or put a `guard` in the section's layout).
-  if (ctx.url.pathname.startsWith('/admin') && !ctx.locals.user) throw redirect('/login')
-
-  // 3. Render the page (or run the endpoint)...
+  // 2. Render the page (or run the endpoint)...
   const response = await resolve(ctx)
 
-  // 4. ...and change the response.
+  // 3. ...and change the response.
   response.headers.set('x-frame-options', 'DENY')
   return response
 }
 ```
 
-Loaders read it back from `locals`:
+`ctx.session` comes from the [`sessions()` plugin](/docs/sessions#sessions). Declare what it holds in `SessionData`, so
+that `id` is a `string` here.
+
+Loaders read the user back from `locals`:
 
 ```ts title="src/routes/account/+page.tsx"
-export const loader = ({ locals }: RequestContext) => ({ name: (locals.user as User).name })
+export function loader({ locals }: RequestContext) {
+  if (!locals.user) throw redirect('/login')
+  return { name: locals.user.name }
+}
 ```
 
-`handle` sets `locals` by hand, so they are typed only by `Locals`. A `before` hook that returns them gets them typed
-everywhere with no cast: see [Typed `locals`](#typed-locals).
+`handle` sets `locals` by hand, so they are typed only by [`Locals`](/docs/sessions#guards). A `before` hook that
+returns them gets them typed everywhere with no cast: see [Typed `locals`](#typed-locals).
+
+## Protect a section
+
+`handle` shares data and changes responses. Who may open a section is decided by a
+[`guard`](/docs/sessions#guards) in the section's layout:
+
+```tsx title="src/routes/admin/+layout.tsx"
+import type { LayoutProps } from 'fyrqo'
+import { error, type RequestContext, redirect } from 'fyrqo/server'
+
+/** Runs before every page, form post and endpoint under /admin. */
+export function guard({ locals }: RequestContext) {
+  if (!locals.user) throw redirect('/login')
+  if (locals.user.role !== 'admin') throw error(403, 'Admins only')
+}
+
+export default function AdminLayout({ children }: LayoutProps<'/admin'>) {
+  return <main>{children}</main>
+}
+```
+
+**Comparing `ctx.url.pathname` in `handle` does not protect a section.** `handle` sees the address as the visitor
+wrote it, and one route can have several. `/admin/users` is also `/es/admin/users` with a
+[locale prefix](/docs/i18n#routing) and `/es/gestion/usuarios` with
+[translated addresses](/docs/i18n#translating-page-urls). `/v1/admin/users` is also `/admin/users` with a
+[version header](/docs/openapi#versions). A check of one spelling lets the others pass. A guard belongs to the route,
+so it holds for all of them.
+
+An error page in the same folder (`+error`, `+404`) is drawn inside this layout, also for a visitor the guard refused.
+So load private data in the pages, not in the layout's `loader`.
+
+When other code needs to know the route, read `ctx.route.id` in a [`before` hook](#before-and-after-hooks). It is
+`'/admin/users'` whatever the address was. In `handle`, `localeRoute(ctx.url.href).id` from `fyrqo/i18n` gives the path
+without its locale and translation. That works on the TypeScript runtime (the Rust build takes `localeRoute` in
+components only), and it does not know a version picked by a header.
+
+The OpenAPI document and the [API reference page](/docs/openapi#the-reference-page) are the exception: they are not
+routes, so no `guard` and no `before` hook runs for them. Each has one address. There, comparing `ctx.url.pathname` in
+`handle` is the right check, and the only one.
+
+In an app with locale prefixes or translated addresses, `fyrqo dev` and `fyrqo build` warn when `src/hooks.ts`, or a
+file it imports, compares `url.pathname`. Comparing it with the address of the document or of a reference page gives no
+warning.
 
 ## What `handle` can do
 
@@ -46,8 +92,8 @@ everywhere with no cast: see [Typed `locals`](#typed-locals).
 | --- | --- |
 | Continue | `return resolve(ctx)` |
 | Answer itself | `return new Response('Too many requests', { status: 429 })` |
-| Redirect | `throw redirect('/login')` |
-| Show an error page | `throw error(403, 'Admins only')`: renders the nearest `+error` page |
+| Redirect | `throw redirect('/maintenance')` |
+| Show an error page | `throw error(503, 'Back in an hour')`: renders the nearest `+error` page |
 | Change the response | `const res = await resolve(ctx)`, then `res.headers.set(…)` |
 
 `ctx` has `request`, `url`, `locals`, `platform` (Cloudflare bindings and the like, typed by `fyrqo sync`) and `setHeader`. Route `params` don't exist yet: routing happens inside `resolve`.
@@ -62,7 +108,8 @@ route), or a method's `route()` (that method):
 import { background, type RequestContext } from 'fyrqo/server'
 
 async function session(ctx: RequestContext) {
-  return { locals: { user: await findUser(ctx.cookies.get('user')) } }
+  const id = ctx.session.get('userId')
+  return { locals: { user: id ? await findUser(id) : undefined } }
 }
 
 async function securityHeaders({ response }: { ctx: RequestContext; response: Response }) {
@@ -78,11 +125,20 @@ export const after = [securityHeaders, background(audit)]
 ```
 
 ```ts title="src/routes/orders/+server.ts"
+async function signedIn(ctx: RequestContext) {
+  const { user } = ctx.locals // from `session` above
+  if (!user) throw error(401, 'Sign in to order')
+  return { locals: { user } }
+}
+
 export const POST = route(
-  { body: Order, before: [checkStock], after: [background(sendConfirmation)] },
+  { body: Order, before: [signedIn, checkStock], after: [background(sendConfirmation)] },
   async (ctx, { body }) => json(await createOrder(ctx.locals.user, body), { status: 201 }),
 )
 ```
+
+Take the user from `ctx.session`, which only the server can write. A plain cookie such as `ctx.cookies.get('user')`
+holds whatever the visitor put in it, so it is never an identity.
 
 They run in this order:
 
@@ -93,12 +149,17 @@ They run in this order:
 5. the `after` hooks in the opposite order: the method's, the route's, the layouts' from the innermost out, the
    global ones. They run on every answer, error pages included.
 
+A guard runs before every `before` hook, so it does not see the `locals` they return. In a guard, read `ctx.session` or
+what `handle` put on `ctx.locals`, or write the check as a `before` hook.
+
 | A `before` can | Do this |
 | --- | --- |
 | Go on | return nothing |
 | Add to `locals` | `return { locals: { user } }` |
 | Answer itself | `return json({ error: 'busy' }, { status: 429 })`: the hooks after it and the handler don't run; every `after` still does |
 | Stop | `throw error(403)` or `throw redirect('/login')`; returned, they count the same |
+
+The headers and cookies a `before` sets on `ctx` go out with the answer, also when the hook answers itself.
 
 An `after` gets `{ ctx, response }`: change the response's headers, or return another response to send instead.
 
@@ -113,7 +174,8 @@ What a `before` returns in `{ locals }` is typed for what runs after it, with no
 
 ```ts title="src/hooks.ts"
 async function session(ctx: RequestContext) {
-  const user = await findUser(ctx.cookies.get('user')) // User | undefined
+  const id = ctx.session.get('userId')
+  const user = id ? await findUser(id) : undefined // User | undefined
   return { locals: { user } }
 }
 export const before = [session]
@@ -163,8 +225,11 @@ through.
 
 ```ts title="src/channels/chat.ts"
 async function member(ctx: RequestContext) {
-  if (!ctx.locals.user) throw error(401) // refuses the connection
-  return { locals: { room: ctx.url.searchParams.get('room') ?? 'lobby' } }
+  const { user } = ctx.locals
+  const room = ctx.url.searchParams.get('room') ?? 'lobby' // the visitor's choice, so check it
+  if (!user) throw error(401) // refuses the connection
+  if (!(await mayJoin(user, room))) throw error(403)
+  return { locals: { room } }
 }
 export const before = [member]
 ```

@@ -9,6 +9,8 @@ export interface TenantOptions {
 /**
  * A small plugin in both languages (RFC 0031): `ctx.tenant` from a header, a `tenant` key in `rules` that can require
  * one, and an `x-tenant` header on the answer. Its Rust half is `tenant` in `server/src/lib.rs`.
+ *
+ * Anybody can send the header. An app lets the proxy in front of it set it, or takes the tenant from the session.
  */
 export const tenant = (options: TenantOptions) =>
   definePlugin({

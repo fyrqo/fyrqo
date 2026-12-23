@@ -36,6 +36,8 @@ export default function Product({ data }: PageProps<'/products/[id]'>) {
 
 `PageProps<'/products/[id]'>` reads `data` from the loader (awaited), so it never drifts from what the loader returns. `PageProps<Product>` (data given by hand) still works.
 
+`params` are decoded, so one can hold any character, `/` and `?` included. Before it goes into another service's address, encode it again: `encodeURIComponent(params.id)`.
+
 A page's loader and all its layouts' loaders run **in parallel**. Throw `notFound()`, `error(403)` or `redirect('/login')` to short-circuit; see [Error handling](/docs/error-handling).
 
 Such an answer counts the same when a loader or an action **returns** it: the visitor gets the redirect or the error page, and the page never renders with it as `data` or `form`. The samples throw, because `throw` also ends the request from inside a function that the loader calls.

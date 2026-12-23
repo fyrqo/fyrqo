@@ -33,7 +33,7 @@ bun run test       # in-process tests
 
 - `src/routes/`: routes. `src/components/`: any `.tsx`. `src/stores/`: `defineStore` stores.
 - `src/app.css`: global CSS, bundled automatically. Other CSS: `import './x.css'` from a component.
-- `src/hooks.ts` (optional): `export const handle: Handle` middleware for every request.
+- `src/hooks.ts` (optional): `export const handle: Handle` middleware for every request. It shares data and changes responses.
 - `public/`: copied as-is. `fyrqo.config.ts`: `defineConfig` from `fyrqo/config` (adapter, `app.head`, budgets, `portable`, …).
 - `.fyrqo/` and `dist/` are generated: never edit them.
 
@@ -42,7 +42,7 @@ Route files in a folder under `src/routes` (`blog/[slug]`, `docs/[...path]`, `[[
 | File | Purpose |
 | --- | --- |
 | `+page.tsx` | Page. Exports `default` (receives `{ data, params, url, form }`), and optionally `loader`, `action`, `head`, `prerender`, `revalidate`, `ssr`, `cache` |
-| `+layout.tsx` | Wraps pages below it: `export default function Layout(props: LayoutProps<'/'>)` renders `{props.children}`; may export `loader` and `head` |
+| `+layout.tsx` | Wraps pages below it: `export default function Layout(props: LayoutProps<'/'>)` renders `{props.children}`; may export `loader`, `head` and `guard` |
 | `+server.ts` | Endpoint: `export const GET = (ctx: RequestContext<'/api/x'>) => json(…)`; also `POST`, `PUT`, … |
 | `+error.tsx` | Error page for this folder and below; receives `ErrorProps` (`status`, `message`) |
 | `+404.tsx` | Not-found page for this folder and below |
@@ -53,6 +53,7 @@ Route files in a folder under `src/routes` (`blog/[slug]`, `docs/[...path]`, `[[
 - Types take the route id (the folder path without groups): `loader(ctx: RequestContext<'/blog/[slug]'>)` runs on the server; the page gets its result as `data`, typed by `PageProps<'/blog/[slug]'>` (no hand-written data type). Page and layout loaders run in parallel. `fyrqo sync` writes the ids to `.fyrqo/types/routes.d.ts`; the build fails when an id doesn't match its file.
 - Links: `href('/blog/[slug]', { slug })` from `fyrqo` checks the route and params. Query strings: `export const search = s.object({ … })` (from `fyrqo/openapi`) types `ctx.search` and `props.search`.
 - `ctx` has `request`, `url`, `params`, `search`, `locals`, `platform`, `setHeader`, `kv`, `db`. With a route id, `params.slug` is a `string`; with plain `RequestContext` it is `string | undefined`.
+- Protect a section with `export function guard(ctx)` in its `+layout.tsx`: it runs before every page, action and endpoint below. Return `false` for a 403, or `throw redirect('/login')`. Don't compare `ctx.url.pathname` in `handle`: one page can have several addresses.
 - Short-circuit with `throw notFound()`, `throw error(403, 'msg')`, `throw redirect('/login')` (all from `fyrqo/server`).
 - `action` handles `<form method="post">` on the same page; its return value arrives as `form`. Works without JS.
 - `head`: an object or `({ data }) => ({ title, description, meta, links })`. Deeper levels replace `title` and `description`.

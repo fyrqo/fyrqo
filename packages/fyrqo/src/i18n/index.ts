@@ -267,7 +267,7 @@ export function localeRoute(href: string): { id: string; path: string } {
   const o = server()?.links ?? links
   const [code, raw] = o?.routing.startsWith('prefix')
     ? splitPrefix(o, url.pathname)
-    : [o?.domains?.[url.host] ?? locale(), url.pathname]
+    : [o?.domains?.[url.host] ?? o?.domains?.[url.hostname] ?? locale(), url.pathname]
   let name = raw
   if ((typeof __FYRQO_I18N_PATHS__ === 'undefined' || __FYRQO_I18N_PATHS__) && o && code)
     name = routeSpelling(o, raw, code, true)

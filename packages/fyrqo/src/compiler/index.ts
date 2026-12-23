@@ -6,6 +6,8 @@ export type { ExtractedMessage, LocalizeOptions, LocalizeResult } from './i18n.t
 export { localize, messageKey } from './i18n.ts'
 export type { HookCall, IslandSite } from './islands.ts'
 export { findIslands } from './islands.ts'
+export type { PathCheck, SourceFile } from './path-checks.ts'
+export { pathChecks } from './path-checks.ts'
 export type { FyrqoPluginOptions } from './plugin.ts'
 export { fyrqoPlugin } from './plugin.ts'
 export type { ModuleFiles, ModuleOutline, ReactiveLookup } from './reactive-imports.ts'

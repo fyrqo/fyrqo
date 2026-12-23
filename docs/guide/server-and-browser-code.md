@@ -36,10 +36,14 @@ A module is server-only when one of these is true:
 | It imports the marker `'fyrqo/server-only'` | A shared package, or a file you can't rename |
 | It is one of Fyrqo's server entry points | `fyrqo/server`, `fyrqo/openapi`, `fyrqo/adapters/*` |
 
-```ts title="src/lib/admin.ts"
+```ts title="src/lib/payments.ts"
 import 'fyrqo/server-only'
 
-export const isAdmin = (token: string): boolean => token === process.env.ADMIN_TOKEN
+/** Asks the payment service, with the key only the server has. */
+export const payment = (id: string): Promise<Response> =>
+  fetch(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(id)}`, {
+    headers: { authorization: `Bearer ${process.env.STRIPE_KEY}` },
+  })
 ```
 
 `fyrqo build` and `fyrqo dev` walk the imports of every island. When one reaches a server-only module, the build fails and prints the whole chain:
@@ -79,7 +83,7 @@ A variable belongs to the server unless its name starts with `FYRQO_PUBLIC_`.
 const api = import.meta.env.FYRQO_PUBLIC_API_URL ?? '/api'
 
 export function Search() {
-  return <input onInput={(e) => fetch(`${api}/search?q=${e.currentTarget.value}`)} />
+  return <input onInput={(e) => fetch(`${api}/search?q=${encodeURIComponent(e.currentTarget.value)}`)} />
 }
 ```
 

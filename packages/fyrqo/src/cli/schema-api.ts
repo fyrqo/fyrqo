@@ -82,7 +82,7 @@ export const apiOptions: Record<string, Spec> = {
           enabled: perStage({ type: 'boolean' }, 'Generate the document.', d.OPENAPI_ENABLED),
           serve: perStage(
             { type: 'boolean' },
-            'Serve it over HTTP (else only written at build time).',
+            'Serve it over HTTP (else only written at build time). No guard and no `before` hook runs for it: if it needs auth, check its path in `handle`.',
             d.OPENAPI_SERVE,
           ),
           path: str('Where it is served.', d.OPENAPI_PATH),
@@ -119,7 +119,11 @@ export const apiOptions: Record<string, Spec> = {
         type: 'object',
         doc: 'The API reference page. Use `apiDocs()` from `fyrqo/plugins`. This key works until 1.0.',
         keys: {
-          enabled: perStage({ type: 'boolean' }, 'Serve the page.', d.API_DOCS_ENABLED),
+          enabled: perStage(
+            { type: 'boolean' },
+            'Serve the page. No guard and no `before` hook runs for it: if it needs auth, check its path in `handle`.',
+            d.API_DOCS_ENABLED,
+          ),
           path: str('Where it is served.', d.API_DOCS_PATH),
           title: { type: 'string', doc: 'Page title. Default: `info.title`.' },
           logo: { type: 'string', doc: 'Logo URL.' },

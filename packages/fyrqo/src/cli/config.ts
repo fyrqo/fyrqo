@@ -27,7 +27,7 @@ import type {
   VersionRule,
 } from '#spec'
 import type { DepEquivalent } from './add.ts'
-import { type OldKeyUse, withBuiltins } from './builtins.ts'
+import { noteReferencePages, type OldKeyUse, withBuiltins } from './builtins.ts'
 import { resolveClients } from './clients.ts'
 import { type CreateOptions, checkCreate } from './create-options.ts'
 import { type Definitions, elementDefinitions } from './elements.ts'
@@ -1008,7 +1008,10 @@ export interface ApiConfig {
   openapi?: {
     /** Generate the OpenAPI 3.2 document. Default `false`. */
     enabled?: Env<boolean>
-    /** Serve it at `path` (else only written at build time). Default `true`. */
+    /**
+     * Serve it at `path` (else only written at build time). Default `true`. No guard and no `before` hook runs for it:
+     * check `ctx.url.pathname` in `handle` if it needs auth.
+     */
     serve?: Env<boolean>
     /** Default `/openapi.json`. */
     path?: string
@@ -1069,7 +1072,10 @@ export interface ApiConfig {
    */
   validateResponses?: Env<boolean>
   docs?: Omit<ApiDocsOptions, 'tryIt' | 'services' | 'client'> & {
-    /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */
+    /**
+     * The API reference page. Default `false`. No guard and no `before` hook runs for it: check `ctx.url.pathname` in
+     * `handle` if it needs auth.
+     */
     enabled?: Env<boolean>
     /** `clients` whose documents get a reference page too, at `<path>/<name>`, with a service switcher. */
     clients?: string[]
@@ -1602,6 +1608,7 @@ async function resolveConfig(
     : undefined
   const { app, beforePaint, beforePaintMaxBytes } = resolveApp(config)
   const api = await resolveApi(root, config.api, stage)
+  noteReferencePages(api, config.api ?? {}, Object.keys(written.services ?? {}))
   const { data, rustDrivers } = resolveData(root, config.data)
   const resolved: ResolvedConfig = {
     root,

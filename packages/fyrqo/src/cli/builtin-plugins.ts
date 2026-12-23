@@ -33,14 +33,20 @@ export function idempotency(
   return builtin('idempotency', options)
 }
 
-/** Generate the OpenAPI document and serve it unless `serve` is off. `enabled` may vary by stage. */
+/**
+ * Generate the OpenAPI document and serve it unless `serve` is off. `enabled` may vary by stage. No guard and no
+ * `before` hook runs for it: check `ctx.url.pathname` in `handle` if it needs auth.
+ */
 export function openapi(
   options: NonNullable<ApiConfig['openapi']> = {},
 ): BuiltinPlugin<'openapi', NonNullable<ApiConfig['openapi']>> {
   return builtin('openapi', options)
 }
 
-/** Serve the API reference page. `enabled` and `tryIt` can be set per stage. */
+/**
+ * Serve the API reference page. `enabled` and `tryIt` can be set per stage. No guard and no `before` hook runs for it:
+ * check `ctx.url.pathname` in `handle` if it needs auth.
+ */
 export function apiDocs(
   options: NonNullable<ApiConfig['docs']> = {},
 ): BuiltinPlugin<'apiDocs', NonNullable<ApiConfig['docs']>> {

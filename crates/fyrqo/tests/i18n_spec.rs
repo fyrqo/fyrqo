@@ -62,6 +62,29 @@ fn resolve() {
     }
 }
 
+/// `localeRoute` names the path the router matches, for the addresses that are answered as they are: no redirect,
+/// no 404, nothing taken from the visitor's settings.
+#[test]
+fn locale_route_is_the_matched_path() {
+    let mut checked = 0;
+    for c in vectors()["resolve"].as_array().unwrap() {
+        let e = &c["expect"];
+        if str_of(e, "matched") != Some("url") || e.get("redirect").is_some() || e.get("notFound").is_some() {
+            continue;
+        }
+        let o = options(&c["options"]);
+        // The page's own language is the source: the address alone names another.
+        let locale = o.source.clone();
+        let page = i18n::Page { i18n: std::sync::Arc::new(i18n::I18n::new(o)), locale, protocol: "https:".into() };
+        let url = fyrqo::Value::str(str_of(&c["request"], "url").unwrap());
+        let id = i18n::locale_route(Some(&page), &url).get("id");
+        let path = str_of(e, "path").unwrap().trim_end_matches('/');
+        assert_eq!(id.as_str(), Some(if path.is_empty() { "/" } else { path }), "{}", str_of(c, "name").unwrap());
+        checked += 1;
+    }
+    assert!(checked > 10, "{checked} vectors");
+}
+
 #[test]
 fn links() {
     for c in vectors()["links"].as_array().unwrap() {
