@@ -216,6 +216,71 @@ export const handler = createHandler({ routes, manifest: { islands: {}, loader: 
   })
 })
 
+describe('the address a prerendered page reads as its `url`', () => {
+  const at = (path: string) =>
+    `{ id: '${path}', pattern: '${path}', layouts: [], page: { prerender: true } }`
+  /** Builds two pages: one makes links of its address, the other has it in an island's props and names a port. */
+  async function built(options: string, ogSite?: string) {
+    const dir = mkdtempSync(join(root, 'address-'))
+    const client = join(dir, 'client')
+    mkdirSync(client)
+    const file = join(dir, 'entry.ts')
+    writeFileSync(
+      file,
+      `export const routes = [${at('/share')}, ${at('/port')}]
+export const options = ${options}
+export async function handler(req) {
+  const { href, pathname } = new URL(req.url)
+  const share = '<a href="https://social.example/?u=' + encodeURIComponent(href) + '">Share</a>'
+  const other = '<b data-p="{&quot;url&quot;:&quot;' + href + '&quot;}" title="http://localhost:3977/">' + href + '</b>'
+  return new Response(pathname === '/port' ? other : share)
+}
+`,
+    )
+    const log: string[] = []
+    await prerenderPages(file, client, (line) => log.push(line), undefined, undefined, ogSite)
+    const page = readFileSync(join(client, 'share.html'), 'utf8')
+    return {
+      href: decodeURIComponent(/u=([^"]*)/.exec(page)?.[1] ?? ''),
+      warned: log.filter((line) => line.startsWith('warning')),
+    }
+  }
+
+  test('is where the site runs, if the config says so', async () => {
+    const i18n = `{ i18n: { source: 'en', locales: [{ code: 'en', name: 'English', dir: 'ltr' }],
+      routing: 'prefix-except-source', queryParam: 'lang', detect: ['url'], cookie: false, catalogs: {},
+      site: 'https://acme.example' } }`
+    for (const [options, og, href] of [
+      ['{}', 'https://acme.dev/', 'https://acme.dev/share'],
+      [i18n, undefined, 'https://acme.example/share'],
+      [i18n, 'https://acme.dev', 'https://acme.example/share'],
+    ] as const)
+      expect(await built(options, og)).toEqual({ href, warned: [] })
+  })
+
+  test('is the build’s own without that, and the build names the pages that hold it', async () => {
+    const { href, warned } = await built('{}')
+    expect(href).toBe('http://localhost/share')
+    expect(warned).toHaveLength(1)
+    expect(warned[0]).toContain('Set `og.site`')
+    expect(warned[0]).toEndWith(': /share')
+  })
+
+  test('reaches the Rust renderer, also for the copies a cache starts with', async () => {
+    const dir = mkdtempSync(join(root, 'address-rust-'))
+    const client = join(dir, 'client')
+    mkdirSync(client)
+    const native = { binary: fakeBinary(dir), outDir: dir }
+    const file = entry(dir, routes)
+    await prerenderPages(file, client, () => {}, native, undefined, 'https://acme.dev')
+    expect(readFileSync(join(client, 'titles/a.html'), 'utf8')).toBe(
+      'rust:https://acme.dev/titles/a',
+    )
+    const seed = JSON.parse(readFileSync(join(dir, 'seed.json'), 'utf8'))
+    expect(seed['/news'].body).toBe('rust:https://acme.dev/news')
+  })
+})
+
 test('two prerendered routes that write the same file fail the build, naming both', async () => {
   const dir = mkdtempSync(join(root, 'clash-'))
   const client = join(dir, 'client')

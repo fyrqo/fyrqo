@@ -106,6 +106,25 @@ test('an endpoint keeps the headers of its answer: in _headers, and said where i
   expect(said[0]).not.toContain('/feed.json')
 })
 
+test('pages are rendered at the address of the site: `origin`, else what the config names', async () => {
+  const page = `[{ id: '/share', pattern: '/share', layouts: [], page: {} }]`
+  const body = `'<link rel="canonical" href="' + req.url + '">'`
+  for (const [options, ogSite, href] of [
+    [{ origin: 'https://acme.example' }, 'https://acme.dev', 'https://acme.example/share'],
+    [{}, 'https://acme.dev', 'https://acme.dev/share'],
+    [{}, undefined, 'http://localhost/share'],
+  ] as const) {
+    const ctx = app(page, body)
+    const log: string[] = []
+    const site = ogSite ? { ogSite } : {}
+    await staticAdapter(options).build({ ...ctx, ...site, log: (line) => log.push(line) })
+    const html = readFileSync(join(ctx.outDir, 'static', 'share.html'), 'utf8')
+    expect(html).toBe(`<link rel="canonical" href="${href}">`)
+    const warned = log.filter((line) => line.startsWith('warning'))
+    expect(warned.map((line) => line.split(': ').at(-1))).toEqual(ogSite ? [] : ['/share'])
+  }
+})
+
 test('domain-based locales: every host’s pages, and a sitemap of them', async () => {
   const ctx = app(`[{ id: '/pricing', pattern: '/pricing', layouts: [], page: {} }]`)
   const i18n = {

@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   checkOutputFiles,
@@ -12,6 +12,7 @@ import {
   fileAnswer,
   noteEndpoints,
 } from '#adapters/utils/endpoints'
+import { buildAddress, holdsLocalhost, sayLocalhost, siteOrigin } from '#adapters/utils/origin'
 import { renderPath, STATIC_OUTPUT, staticFolder } from '#adapters/utils/paths'
 import { indexingReport, type RenderReport, renderNativeFiles } from '#adapters/utils/report'
 import { sayHeaderLimit } from '#adapters/utils/rules'
@@ -29,7 +30,7 @@ import { writeLocaleWorker } from './locale-worker.ts'
 export interface StaticAdapterOptions {
   /** Output directory, relative to `outDir`. Default `static`. */
   dir?: string
-  /** Origin used for prerender requests. Default `http://localhost`. */
+  /** Origin of the pages while they are rendered, which they read as their `url`. Default `i18n.site` or `og.site`, else `http://localhost`. */
   origin?: string
   /** Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. */
   paths?: string[]
@@ -39,6 +40,8 @@ export interface StaticAdapterOptions {
 
 interface ContextLike extends HeadersContext {
   report?: RenderReport
+  /** `og.site`: where the site runs, if neither `origin` nor `i18n.site` says. */
+  ogSite?: string
   trailingSlash?: TrailingSlash
   outDir: string
   clientDir: string
@@ -176,15 +179,16 @@ async function renderFiles(
   out: string,
   all: Job[],
   { handler, options }: ServerEntry,
-  origin: string,
+  site: string | undefined,
 ): Promise<EndpointHeaders> {
   ctx.log(`rendering ${all.length} static files`)
   const { headers: rules } = options ?? {}
-  if (ctx.rust) return renderNativeFiles(ctx.rust.binary, ctx.outDir, out, all, ctx.report, rules)
+  const { outDir, report, rust } = ctx
+  if (rust) return renderNativeFiles({ ...rust, outDir, site, rules, report }, out, all)
   const endpoints: EndpointHeaders = {}
   for (const job of all) {
     const res = await handler(
-      new Request(job.path.startsWith('http') ? job.path : origin + job.path, {
+      new Request(buildAddress(job.path, site), {
         // Files must be complete: wait for streamed (Suspense) content too.
         headers: {
           accept: job.page ? 'text/html' : '*/*',
@@ -255,7 +259,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         )
       rmSync(out, { recursive: true, force: true })
       cpSync(ctx.clientDir, out, { recursive: true })
-      const origin = options.origin ?? 'http://localhost'
+      const site = siteOrigin(options.origin, app?.i18n?.site, ctx.ogSite)
 
       // Translated: every page once per locale (RFC 0007 §6).
       const all: Job[] = jobs.flatMap((j) =>
@@ -298,13 +302,16 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       sayUnnamed(all, ctx.log)
       for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
       const { report, excluded } = indexingReport(i18n, ctx.report, ctx.log)
-      const endpoints = await renderFiles(
-        report ? { ...ctx, report } : ctx,
-        out,
-        all,
-        entry,
-        origin,
-      )
+      const endpoints = await renderFiles(report ? { ...ctx, report } : ctx, out, all, entry, site)
+      if (!site) {
+        const holds = ({ page, anyStatus, file }: Job): boolean =>
+          page && !anyStatus && holdsLocalhost(readFileSync(join(out, file), 'utf8'))
+        sayLocalhost(
+          all.filter(holds).map((job) => job.path),
+          '`staticAdapter({ origin })`',
+          ctx.log,
+        )
+      }
       if (ctx.previews) await ctx.previews(out, written)
       let headers = ctx.headers ?? []
       if (i18n) {

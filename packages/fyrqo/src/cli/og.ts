@@ -65,7 +65,7 @@ export interface OgOptions {
   missing?: 'error' | 'warn'
   /** The card component (default `src/og.tsx` when it exists, else the built-in card). */
   template?: string
-  /** Origin the image URLs are made absolute with (`https://acme.dev`); else each page's canonical link. */
+  /** Origin of the site (`https://acme.dev`), for the image URLs and the `url` of prerendered pages; else each page's canonical link. */
   site?: string
   /** Site name on the built-in card; also what is cut from the end of page titles. */
   name?: string

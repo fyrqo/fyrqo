@@ -30,6 +30,17 @@ export const head = ({ data }: { data: Post }) => ({ title: `${data.title} · Bl
 
 Layouts and pages are merged from the root down. `title` and `description` are replaced by deeper levels, while `meta` and `links` accumulate.
 
+The function gets the page's `url` as well, for a canonical link or a link to share. A [prerendered](/docs/rendering) page
+is rendered once, by the build, which has to know where the site runs: it takes `i18n.site`, else `og.site`
+(`staticAdapter({ origin })` comes before both). Without one of them `url` starts with `http://localhost`. The build then
+names the pages whose links or tags hold that address. In an app with none of these settings, write the address yourself:
+
+```ts
+export const head = ({ url }: { url: URL }) => ({
+  links: [{ rel: 'canonical', href: `https://acme.dev${url.pathname}` }],
+})
+```
+
 ## Site-wide tags
 
 Favicons, theme colours and fonts go in `fyrqo.config.ts`:

@@ -132,7 +132,14 @@ export async function buildApp(
     ? native.prerendered
     : isStatic
       ? []
-      : await prerenderPages(result.serverEntry, result.clientDir, log, undefined, report)
+      : await prerenderPages(
+          result.serverEntry,
+          result.clientDir,
+          log,
+          undefined,
+          report,
+          config.og?.site,
+        )
   const og = config.og
   const previews = og
     ? async (dir: string, paths: string[]) => {
@@ -152,7 +159,7 @@ export async function buildApp(
   const headers = localizedRules(result.fileHeaders, app?.i18n, prerendered)
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
-    ...(isStatic ? { report } : {}),
+    ...(isStatic ? { report, ...(og?.site ? { ogSite: og.site } : {}) } : {}),
     ...serviceContext(config.service, taken),
     ...(native
       ? {

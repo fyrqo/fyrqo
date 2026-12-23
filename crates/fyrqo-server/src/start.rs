@@ -2,6 +2,7 @@
 //! prerenders its static pages (`app prerender`).
 
 use crate::{ServeOptions, ServerPlatform, serve};
+use fyrqo::defaults::PRERENDER_ORIGIN;
 use fyrqo::{AppBuilder, AppOptions, ClientManifest, Platform};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -167,7 +168,7 @@ pub async fn prerender(app: &fyrqo::App, paths: &[&str], client_dir: &Path) -> s
     for path in paths {
         for page in app.static_pages(path) {
             let url =
-                if page.url.starts_with("http") { page.url.clone() } else { format!("http://localhost{}", page.url) };
+                if page.url.starts_with("http") { page.url.clone() } else { format!("{PRERENDER_ORIGIN}{}", page.url) };
             let (status, res) = app.render_static_with(&url, &page.headers, platform.clone()).await;
             if status != 200 {
                 return Err(std::io::Error::other(format!("Prerendering {} returned {status}", page.url)));
@@ -217,8 +218,9 @@ async fn render_answers(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std
     let platform: Arc<dyn Platform> = Arc::new(build_platform());
     let mut answers = Answers::new();
     for job in jobs {
-        // An absolute URL: a locale's domain (`i18n` with `domain` routing).
-        let url = if job.path.starts_with("http") { job.path.clone() } else { format!("http://localhost{}", job.path) };
+        // An absolute URL: the address of the site, or a locale's domain (`i18n` with `domain` routing).
+        let url =
+            if job.path.starts_with("http") { job.path.clone() } else { format!("{PRERENDER_ORIGIN}{}", job.path) };
         let mut req = http::Request::builder()
             .uri(url)
             .header("accept", if job.page { "text/html" } else { "*/*" })
@@ -359,6 +361,25 @@ mod tests {
             let of = |name: &str| response.headers().get(name).map_or("", |value| value.to_str().unwrap());
             let sent = ["content-type", "cache-control", "x-own", "x-rule"].map(of);
             assert!(status == 404 || sent == headers, "{path}: {sent:?}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A prerendered page reads where the site runs, if the build says so.
+    #[tokio::test]
+    async fn a_job_with_an_absolute_address_is_asked_there() {
+        let mut module = EndpointModule::default();
+        module.handlers.insert("GET".into(), handler_fn(|ctx| async move { Ok(fyrqo::text(ctx.url.href(), 200)) }));
+        let mut route = Route::new("/share");
+        route.endpoint = Some(module);
+        let app = AppBuilder::default().route(route).build().unwrap();
+        let dir = std::env::temp_dir().join(format!("fyrqo-address-{}", std::process::id()));
+        for (path, href) in [("https://acme.dev/share", "https://acme.dev/share"), ("/share", "http://localhost/share")]
+        {
+            let job = json!([{ "path": path, "file": "share" }]);
+            let jobs: Vec<RenderJob> = serde_json::from_value(job).unwrap();
+            assert_eq!(render(&app, &jobs, &dir).await.unwrap(), 1);
+            assert_eq!(std::fs::read_to_string(dir.join("share")).unwrap(), href);
         }
         let _ = std::fs::remove_dir_all(dir);
     }
