@@ -1,3 +1,7 @@
+declare const __FYRQO_BROWSER__: true | undefined
+// Before the imports, as in `#core/reactive`: the browser build leaves out what only a server needs.
+const server = typeof __FYRQO_BROWSER__ === 'undefined'
+
 import { STORE_DEBOUNCE, STORE_GUARD_MESSAGE, STORE_VERSION } from '#config/defaults'
 import { isRecord, trust } from '#config/guards'
 import {
@@ -29,6 +33,7 @@ import {
   untrack,
   useContext,
 } from '#core'
+import { activeScope, outside } from '#core/reactive'
 import { type ReflectTarget, reflect } from './before-paint.ts'
 import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
 import { type Envelope, openEnvelope } from './envelope.ts'
@@ -369,37 +374,27 @@ function use<T extends object>(
   const { key } = options
   const id = key === undefined ? def.id : `${def.id}:${key}`
   const { scope: where, handoff = where !== 'app' } = def.options
-  const scope = currentScope()
-  const server = typeof document === 'undefined'
-  // The server renders a browser-only store's defaults, and keeps nothing.
-  if (where === 'browser' && (scope || server)) return create(def, id, key, false, () => {})
-  let store: Store<T>
-  if (where === 'app') {
-    // One per page in the browser, one per server instance on the server.
-    const { stores } = registry()
-    store = instance(stores, id, () =>
-      create(def, id, key, !scope && !server, () => stores.delete(id)),
-    )
-  } else if (scope) {
-    let map = scope.data.get(STORES_KEY) as Map<string, object> | undefined
-    if (!map) {
-      map = new Map()
-      scope.data.set(STORES_KEY, map)
-    }
-    const stores = map
-    store = instance(stores, id, () =>
-      create(def, id, key, false, () => stores.delete(id), where === 'session' ? scope : undefined),
-    )
-  } else if (server) {
-    // Outside any request (a script, a test): a fresh instance, so nothing is shared by accident.
+  // An `app` store is everybody's, and so is a computed that uses one.
+  const scope = server && where === 'app' ? activeScope() : currentScope()
+  const browser = !scope && typeof document !== 'undefined'
+  // The server renders a browser-only store's defaults, and keeps nothing. Outside any request (a script, a test) it
+  // makes a fresh instance, so nothing is shared by accident.
+  if (!browser && where !== 'app' && (!scope || where === 'browser'))
     return create(def, id, key, false, () => {})
-  } else {
-    const { stores } = registry()
-    return instance(stores, id, () => create(def, id, key, true, () => stores.delete(id)))
-  }
+  // One per page in the browser. On the server one per request, or per server instance (`app`).
+  const stores = scope && where !== 'app' ? storesOf(scope) : registry().stores
+  const store = instance(stores, id, (unregister) => {
+    const make = (): Store<T> =>
+      create(def, id, key, browser, unregister, where === 'session' ? scope : null)
+    if (where !== 'app') return make()
+    // The request that asks for it first does not own it: made outside any, its computeds, effects, storage and
+    // `sync` live on.
+    if (import.meta.env.DEV) checkRoutes(def, scope?.data.get(URL_KEY))
+    return outside(make)
+  })
   // In a render, what goes to the browser with the page.
   const state: unknown = scope?.data.get(STATE_KEY)
-  if (state instanceof Map) {
+  if (server && state instanceof Map) {
     if (handoff)
       state.set(id, () => only(store.$snapshot(), handoff === true ? undefined : handoff))
     else if (
@@ -417,19 +412,40 @@ function use<T extends object>(
   return store
 }
 
+/** Development: a store with `routes` is used on those pages only. `url`: the page's. */
+function checkRoutes<T extends object>(def: StoreDefinition<T, boolean>, url: unknown): void {
+  const { routes } = def.options
+  const here: unknown = Reflect.get(Object(url), 'pathname')
+  if (!routes || typeof here !== 'string') return
+  if (!routes.some((r) => pathExpression(r, false).test(here)))
+    throw new Error(
+      `[fyrqo] useStore('${def.id}') on ${here}: this store lives on ${routes.join(', ')} only`,
+    )
+}
+
 /** Development: the `app` stores already warned about. */
 const warned = new Set<string>()
+
+/** A request's instances, by store id. */
+function storesOf(request: Scope): Map<string, object> {
+  const known: unknown = request.data.get(STORES_KEY)
+  if (known instanceof Map) return known
+  const made = new Map<string, object>()
+  request.data.set(STORES_KEY, made)
+  return made
+}
 
 /** The instance under `id` in `stores`, made by `make` on first use. */
 function instance<T extends object>(
   stores: Map<string, object>,
   id: string,
-  make: () => Store<T>,
+  make: (unregister: () => void) => Store<T>,
 ): Store<T> {
   const known = stores.get(id)
   // Only `make` puts a value under `id`, and ids are one store's: what is there is the `Store<T>` it made.
   if (known && trust<Store<T>>(known)) return known
-  const store = make()
+  // A function of its own, which knows nothing of the request: an `app` store keeps it.
+  const store = make(() => stores.delete(id))
   stores.set(id, store)
   return store
 }
@@ -482,8 +498,9 @@ function create<T extends object>(
   browser: boolean,
   unregister: () => void,
   /** For a `session` store: the request's scope, with its session. */
-  request?: Scope,
+  request?: Scope | null,
 ): Store<T> {
+  if (import.meta.env.DEV) checkRoutes(def, browser ? location : currentScope()?.data.get(URL_KEY))
   return createRoot((dispose) => {
     const { schema, guard, history } = def.options
     const state = def.setup()
@@ -665,29 +682,18 @@ function create<T extends object>(
     }
     const store = Object.assign(state, meta) as Store<T>
     const routes = def.options.routes
-    if (routes && (browser || import.meta.env.DEV)) {
+    if (routes && browser) {
       const rules = routes.map((r) => pathExpression(r, false))
-      const inside = (path: string): boolean => rules.some((rule) => rule.test(path))
-      if (import.meta.env.DEV) {
-        const url: unknown = browser ? location : currentScope()?.data.get(URL_KEY)
-        const here: unknown = Reflect.get(Object(url), 'pathname')
-        if (typeof here === 'string' && !inside(here))
-          throw new Error(
-            `[fyrqo] useStore('${def.id}') on ${here}: this store lives on ${routes.join(', ')} only`,
-          )
-      }
-      if (browser) {
-        // `to` is where the navigation ended, after any redirect.
-        const leave = (e: Event): void => {
-          const to: unknown = Reflect.get(Object(Reflect.get(e, 'detail')), 'to')
-          if (to instanceof URL && !inside(to.pathname)) {
-            forget?.()
-            meta.$dispose()
-          }
+      // `to` is where the navigation ended, after any redirect.
+      const leave = (e: Event): void => {
+        const to: unknown = Reflect.get(Object(Reflect.get(e, 'detail')), 'to')
+        if (to instanceof URL && !rules.some((rule) => rule.test(to.pathname))) {
+          forget?.()
+          meta.$dispose()
         }
-        document.addEventListener('fyrqo:navigate-end', leave)
-        onCleanup(() => document.removeEventListener('fyrqo:navigate-end', leave))
       }
+      document.addEventListener('fyrqo:navigate-end', leave)
+      onCleanup(() => document.removeEventListener('fyrqo:navigate-end', leave))
     }
     if (import.meta.env.DEV && browser) devtools(true)?.set(id, store)
     return store

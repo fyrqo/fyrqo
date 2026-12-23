@@ -16,6 +16,7 @@ import {
   settled,
   untrack,
 } from '#core'
+import { setScopeCarrier } from '#core/reactive'
 import { dataOf, isAnswer } from '#router/answers'
 import { asyncContext } from './async-context.ts'
 import { promisesOf } from './promises.ts'
@@ -252,11 +253,23 @@ let islandDepth = 0
  * Carries the render context across `await` inside async components, so islands they render
  * still become interactive. Without AsyncLocalStorage, islands after an `await` stay static HTML.
  */
-const storage = asyncContext<RenderContext>()
+const storage = asyncContext<RenderContext | undefined>()
 /** The request a call belongs to, across its `await`s: hooks, loaders, actions and endpoints share its stores. */
-const requests = asyncContext<Scope>()
-// After an `await`, a render's own scope first, then its request's.
-if (requests) setScopeLookup(() => storage?.getStore()?.scope ?? requests.getStore())
+const requests = asyncContext<Scope | undefined>()
+if (storage && requests) {
+  // After an `await`, a render's own scope first, then its request's.
+  setScopeLookup(() => storage.getStore()?.scope ?? requests.getStore())
+  setScopeCarrier((scope, fn) => {
+    // What runs for another request, or for none (an `app` store), is no part of the render that caused it.
+    const render = context
+    context = null
+    try {
+      return storage.run(undefined, () => requests.run(scope ?? undefined, fn))
+    } finally {
+      context = render
+    }
+  })
+}
 // Its request's hooks and loaders run outside the render, before and after it.
 SSR_HOOKS.rendering = () => context !== null || storage?.getStore() !== undefined
 

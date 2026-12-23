@@ -34,6 +34,12 @@ export function builtInEnv(dev: boolean): Record<string, string> {
   }
 }
 
+/**
+ * What a bundle for the browser defines besides: the reactive core and the stores leave out what only a server needs.
+ * Never in a server bundle, also not in one whose target is `browser` (a Worker).
+ */
+export const BROWSER_DEFINE = { __FYRQO_BROWSER__: 'true' } as const
+
 /** A cheap test that spares most modules a parse: could `source` read an environment variable? */
 export const mayReadEnv = (source: string): boolean =>
   /\b(?:meta|process)\s*(?:\?\.|\.)\s*env\b/.test(source)

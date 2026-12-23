@@ -7,6 +7,7 @@ import { s } from '#openapi'
 import type { LayoutModule, PageModule } from '#router'
 import { createHandler } from '#server'
 import { SSRNode } from '#server/runtime'
+import { defineStore, useStore } from '#store'
 import {
   type Connection,
   type ConnectOptions,
@@ -114,6 +115,32 @@ test("a connection at the top of an island's file does nothing when a server loa
   expect(opened).toEqual([])
   // Outside a render there is somebody to tell: server code that forgot the server's address.
   await expect(shared.call('echo', 'a')).rejects.toThrow('baseUrl')
+})
+
+test('an `app` store connects to another server, also when a page is the first to use it', async () => {
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response('no', { status: 400 })),
+    websocket: { open: (ws) => void ws.send('{"t":"hello","id":"a"}'), message() {} },
+  })
+  const news = defineStore(
+    'render-news',
+    () => ({ feed: connect<Chat>('chat', { baseUrl: `http://127.0.0.1:${server.port}` }) }),
+    { scope: 'app' },
+  )
+  try {
+    // The page's own connection opens nothing, before and after the store's.
+    const page = () => {
+      const [before, , after] = [use(connect('chat')), useStore(news), use(connect('chat'))]
+      return text(`${before}, ${after}`)
+    }
+    expect(await render(page)).toBe(`200 ${IDLE}, ${IDLE}`)
+    expect(opened).toHaveLength(1)
+  } finally {
+    useStore(news).feed.close()
+    await server.stop(true)
+  }
 })
 
 test("a loader calls a channel on another server, and an error page's loader does too", async () => {

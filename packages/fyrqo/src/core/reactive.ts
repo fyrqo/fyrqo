@@ -1,25 +1,28 @@
 /**
  * Fine-grained reactivity: push-pull, glitch-free, with ownership for disposal.
  *
- * Algorithm: a write marks direct observers DIRTY and their transitive observers CHECK.
- * Before reading or running, a CHECK node asks its sources to update first and only
- * re-runs if one of them actually changed. Effects are queued and flushed after the
- * outermost batch, so every effect sees a consistent graph. A write during an effect can queue it again.
+ * Algorithm: a write marks everything that depends on the signal as stale. Before reading or running, a stale
+ * node asks its sources to update first and only re-runs if one of them changed since it last looked (`at`,
+ * `seen`). Effects are queued and flushed after the outermost batch, so every effect sees a consistent graph.
+ * What a node writes while it runs wakes everything that depends on it, except the node itself.
+ *
+ * On the server a signal knows nothing of the computeds that a request makes: they compare the times of the writes
+ * when they are read. So a request leaves nothing behind on what it shares with others, however it ends.
  */
 
-import { STATE_KEY } from '#config/keys'
+declare const __FYRQO_BROWSER__: true | undefined
+// Before the imports: there the bundler writes the value in place of each use, and the browser build, which
+// defines the constant, leaves out what only a server needs.
+const server = typeof __FYRQO_BROWSER__ === 'undefined'
 
-const CYCLE = 'Reactive cycle: a computation depends on itself'
-const CLEAN = 0
-const CHECK = 1
-const DIRTY = 2
-type State = typeof CLEAN | typeof CHECK | typeof DIRTY
+import { STATE_KEY } from '#config/keys'
 
 type Cleanup = () => void
 
 /** Ownership scope: disposes child computations and cleanups, carries context values. */
 export class Owner {
-  owner: Owner | null
+  // `declare` where the constructor or the first run sets the field: no line for it in the emitted class.
+  declare owner: Owner | null
   children: Owner[] | null = null
   cleanups: Cleanup[] | null = null
   context: Map<symbol, unknown> | null = null
@@ -50,20 +53,33 @@ export class Owner {
   }
 }
 
+/** A computed or an effect as the graph sees it, whatever the type of its value. */
+type Observer = Omit<Computation<unknown>, 'fn' | 'eq'> & { readonly fn: unknown }
+
 let currentOwner: Owner | null = null
-let currentObserver: Computation<unknown> | null = null
+let currentObserver: Observer | null = null
+/** The computed or effect whose function runs: a write made meanwhile is its own. */
+let writer: Observer | null = null
 let batchDepth = 0
-const queue: Computation<unknown>[] = []
+const queue: Observer[] = []
+/** Counts the writes: the time that `at` and `seen` are in. */
+let clock = 1
 
 interface Source {
-  observers: Set<Computation<unknown>>
+  observers: Set<Observer>
+  /** When its value last changed. */
+  at: number
+  /** Server only: a computed made in a request. */
+  inside?: boolean
 }
 
-function track(source: Source & object): void {
+function track(source: Source): void {
   const observer = currentObserver
   if (observer && !observer.disposed) {
     observer.sources.add(source)
+    if (server && !observer.linked) return
     source.observers.add(observer)
+    if (server && source.inside) follow(source)
   }
 }
 
@@ -78,9 +94,9 @@ export interface SignalOptions<T> {
   equals?: Equals<T>
 }
 
-const never = (): boolean => false
-const same = <T>(equals: Equals<T> | undefined): ((a: T, b: T) => boolean) =>
-  equals === false ? never : (equals ?? Object.is)
+/** Whether a new value counts as the old one. */
+const same = <T>(equals: Equals<T> | undefined, a: T, b: T): boolean =>
+  equals !== false && (equals ?? Object.is)(a, b)
 
 /** Told of each signal write while `recordWrites` runs, with the value the signal had before. */
 type Recorder = <T>(signal: Signal<T>, prev: T) => void
@@ -102,13 +118,16 @@ export function recordWrites(fn: () => void, record: Recorder): void {
 
 /** A writable reactive value. */
 export class Signal<T> implements Source {
-  observers: Set<Computation<unknown>> = new Set()
+  observers: Set<Observer> = new Set()
+  // Not the time it was made: whatever reads it looks at the clock later than that.
+  at = 0
+  // Not `declare`: with a line for it JavaScriptCore makes room inside the object for all four fields.
   private _value: T
-  private readonly eq: (a: T, b: T) => boolean
+  declare private readonly eq: Equals<T> | undefined
 
   constructor(value: T, equals?: Equals<T>) {
     this._value = value
-    this.eq = same(equals)
+    this.eq = equals
   }
 
   get value(): T {
@@ -117,11 +136,12 @@ export class Signal<T> implements Source {
   }
 
   set value(next: T) {
-    if (this.eq(next, this._value)) return
+    if (same(this.eq, next, this._value)) return
     recorder?.(this, this._value)
     this._value = next
+    this.at = ++clock
     batch(() => {
-      for (const o of this.observers) o.mark(DIRTY)
+      for (const o of this.observers) o.mark(true)
     })
   }
 
@@ -143,112 +163,267 @@ export class Signal<T> implements Source {
 
 /** A derived value (when `effect` is false) or a side effect (when true). */
 export class Computation<T> extends Owner implements Source {
-  observers: Set<Computation<unknown>> = new Set()
+  observers: Set<Observer> = new Set()
   sources: Set<Source> = new Set()
-  state: State = DIRTY
+  // 0 before the first value, which is always a change.
+  at = 0
+  /**
+   * When it last looked at its sources. Below 0: something it depends on was written since, so it looks again before
+   * it is read, or runs. 0: it has to run.
+   */
+  seen = 0
   // Only queued effects use this count. Reuse the queue to reset it without a map on every write.
   runs = 0
-  readonly fn: (prev: T | undefined) => T
-  readonly effect: boolean
-  // Assigned on the first successful run. A first result of undefined is still a real value.
-  declare private _value: T
-  private initialized = false
-  // A render-local snapshot is evaluated once, without attaching to process-wide sources.
-  private readonly snapshot = rendering()
-  private running = false
+  declare readonly fn: (prev: T | undefined) => T
+  declare readonly effect: boolean
+  /** Server only, an effect: the request it was made in, where it runs; `null` outside any. */
+  declare readonly home: Scope | null
+  /** Server only: made in a request. */
+  declare inside: boolean
+  /** Server only: what it reads knows of it, and marks it. Not a request's computed, unless an effect follows it. */
+  declare linked: boolean
+  /** Server only: its function asks for the request, so its value is one visitor's. */
+  declare personal: true | undefined
+  /** Server only: the computed that this one answers for, in one request. */
+  declare of: Observer | undefined
+  /** Server only: what `steps` found. */
+  declare steps: boolean | undefined
+  // Set by the first successful run (`at`). A first result of undefined is still a real value.
+  private _value!: T
   private failure: { error: unknown } | undefined
-  private readonly eq: (a: T, b: T) => boolean
+  private running = false
+  declare readonly eq: Equals<T> | undefined
 
   constructor(fn: (prev: T | undefined) => T, effect: boolean, equals?: Equals<T>) {
     super(currentOwner)
-    this.fn = fn
     this.effect = effect
-    this.eq = same(equals)
+    this.fn = fn
+    this.eq = equals
+    if (server) {
+      const request = activeScope()
+      this.inside = !!request
+      this.linked = effect || !request
+      if (effect) this.home = request
+    }
   }
 
   get value(): T {
-    if (this.disposed) return this._value
-    if (!this.snapshot && rendering()) return this.peek()
-    this.update()
-    track(this)
-    return this.read()
-  }
-
-  peek(): T {
-    // SSR must neither retain dependencies on shared signals nor cache request-specific results.
-    if (!this.snapshot && rendering()) return untrack(() => this.fn(undefined))
-    this.update()
-    return this.read()
-  }
-
-  private read(): T {
-    if (this.failure) throw this.failure.error
+    if (server) {
+      // In a request another one may answer for it.
+      const c = own(this)
+      if (c !== this) return c.value
+    }
+    if (!this.disposed) {
+      // Before it updates: a write made while it does also reaches the one that reads it.
+      if (!this.running) track(this)
+      this.update()
+      if (this.failure) throw this.failure.error
+    }
     return this._value
   }
 
-  mark(state: State): void {
-    if (this.state >= state || this.disposed) return
-    const wasClean = this.state === CLEAN
-    this.state = state
-    if (!wasClean) return
-    if (this.effect) queue.push(this as Computation<unknown>)
-    for (const o of this.observers) o.mark(CHECK)
+  peek(): T {
+    return untrack(() => this.value)
   }
 
-  update(): void {
-    if (this.running) throw new Error(CYCLE)
-    if (this.state === CHECK) {
-      for (const source of this.sources) {
-        if (source instanceof Computation) source.update()
-        if ((this.state as State) === DIRTY) break
-      }
+  /** Told of a write to something it depends on; `direct`: to a signal it read, so it has to run. */
+  mark(direct?: boolean): void {
+    if (this === writer) return
+    const { seen } = this
+    this.seen = direct ? 0 : seen > 0 ? -seen : seen
+    if (seen > 0) {
+      if (this.effect) queue.push(this)
+      for (const o of this.observers) o.mark()
     }
-    const run = this.state === DIRTY
-    this.state = CLEAN
+  }
+
+  /** Brings it up to date, and returns when its value last changed. */
+  update(): number {
+    if (this.running) throw cycle([this])
+    // Nothing marks a request's computed: it looks again after any write.
+    if (this.seen > 0 && (!server || this.linked || this.seen === clock)) return this.at
+    const { seen } = this
+    let run = !seen
+    if (!run)
+      for (const s of this.sources) {
+        const at = s instanceof Computation ? (server ? own(s, this) : s).update() : s.at
+        // Or a computed among them wrote a signal that comes before it. (`seen` is negated here only: 0, before the
+        // first run, would become -0, which is no integer and slower.)
+        run = at > (server ? Math.abs(seen) : -seen) || !this.seen
+        if (run) break
+      }
+    // Nothing marks this one, so it also looks for what was written while it asked the others.
+    if (server && !this.linked) for (const s of this.sources) run ||= s.at > Math.abs(seen)
+    this.seen = clock
     if (run) this.run()
+    return this.at
+  }
+
+  /** Brings the computeds it read up to date: a write reaches it only through those that are. */
+  refresh(): void {
+    for (const s of this.sources) if (s instanceof Computation) (server ? own(s, this) : s).update()
   }
 
   private detach(): void {
-    for (const source of this.sources) source.observers.delete(this as Computation<unknown>)
-    this.sources.clear()
+    for (const source of this.sources) {
+      source.observers.delete(this)
+      if (server && source.inside) unfollow(source)
+    }
+    // Quicker than `clear`, which makes a new table in V8 and JavaScriptCore. An empty set can stay.
+    if (this.sources.size) this.sources = new Set()
   }
 
   private run(): void {
-    this.reset()
-    this.detach()
     const prevOwner = currentOwner
     const prevObserver = currentObserver
-    currentOwner = this
-    currentObserver = this.snapshot ? null : (this as Computation<unknown>)
-    let next: T
-    this.running = true
+    const prevWriter = writer
+    const before = server ? asked : 0
+    let failure: { error: unknown } | undefined
+    let next = this._value
+    this.detach()
+    // Its cleanups' writes are its own too.
+    writer = this
     try {
-      next = this.fn(this._value)
+      this.reset()
+      this.running = true
+      currentOwner = this
+      currentObserver = this
+      next = this.fn(next)
     } catch (error) {
       if (this.effect) throw error
-      // Notify dependants, but throw only when read, inside the caller's try/catch or boundary.
-      this.failure = { error }
-      for (const o of this.observers) o.state = DIRTY
-      return
+      // Its dependants see a change, but it throws only when read, inside the caller's try/catch or boundary.
+      failure = { error }
     } finally {
       this.running = false
       currentOwner = prevOwner
       currentObserver = prevObserver
+      writer = prevWriter
+      if (this.seen > 0 && this.seen < clock) {
+        // What it wrote itself does not wake it. What a computed writes because of that does.
+        this.seen = clock
+        this.refresh()
+      }
     }
-    if (this.failure || !this.initialized || !this.eq(next, this._value)) {
-      this.failure = undefined
-      this.initialized = true
-      this._value = next
-      for (const o of this.observers) o.state = DIRTY
+    const c = server && asked !== before ? asks(this, before) : this
+    if (failure || c.failure || !c.at || !same(c.eq, next, c._value)) {
+      c._value = next
+      c.failure = failure
+      c.at = clock
     }
   }
 
   override dispose(): void {
-    if (this.disposed) return
-    super.dispose()
     this.detach()
-    this.observers.clear()
+    super.dispose()
   }
+}
+
+/* What only a server needs: the browser build leaves these functions out.
+ *
+ * A computed is everybody's until its function asks for the request (`currentScope`). From then on its value is one
+ * visitor's: each request has its own, kept in the request's scope. A page also works out for itself, once, what was
+ * made outside any request (a module's computeds, an `app` store's). */
+
+/** Counts how often something asked for the current request. */
+let asked = 0
+
+/** Something that is told of writes reads this computed of a request: from now on what the computed reads marks it. */
+function follow(c: Source): void {
+  if (!(c instanceof Computation) || c.linked) return
+  c.linked = true
+  // It looks again: nothing marked it so far.
+  c.seen = -Math.abs(c.seen)
+  for (const source of c.sources) {
+    source.observers.add(c)
+    if (source.inside) follow(source)
+  }
+}
+
+/** When nothing follows this computed of a request any longer, what it reads knows nothing of it again. */
+function unfollow(c: Source): void {
+  if (!(c instanceof Computation) || !c.linked || c.observers.size) return
+  c.linked = false
+  for (const source of c.sources) {
+    source.observers.delete(c)
+    if (source.inside) unfollow(source)
+  }
+}
+
+/** A computed for one request, or for one read outside any, in place of `c`. */
+function copy<T>(c: Computation<T>): Computation<T> {
+  const made = runWithOwner(null, () => new Computation(c.fn, false, c.eq))
+  made.inside = true
+  made.linked = false
+  made.of = c
+  return made
+}
+
+/** What `request` has in place of `c`. */
+function standIn<T>(c: Computation<T>, request: Scope): Computation<T> {
+  const known = request.data.get(c)
+  if (known instanceof Computation) return known
+  const made = copy(c)
+  request.data.set(c, made)
+  return made
+}
+
+/**
+ * Something asked for the request while `c` ran (`before`: the count until then), so what it found is one visitor's.
+ * Returns the computed that keeps it.
+ */
+function asks<T>(c: Computation<T>, before: number): Computation<T> {
+  // What an effect asks for is nothing to the computed whose write woke it.
+  if (c.effect) asked = before
+  if (c.effect || c.personal) return c
+  c.personal = true
+  if (c.of) c.of.personal = true
+  // A change for what reads it, also with an equal value: that is one visitor's now, too.
+  c.at = 0
+  const request = activeScope()
+  if (!request || c.of) return c
+  if (c.inside) {
+    request.data.set(c, c)
+    return c
+  }
+  // Made outside any request it keeps nothing of this one: the request's own computed takes it all.
+  const to = copy(c)
+  if (!request.data.has(c)) request.data.set(c, to)
+  to.sources = c.sources
+  to.children = c.children
+  to.cleanups = c.cleanups
+  to.seen = c.seen
+  for (const source of c.sources) {
+    source.observers.delete(c)
+    if (source.inside) unfollow(source)
+  }
+  c.sources = new Set()
+  c.children = c.cleanups = null
+  c.seen = 0
+  return to
+}
+
+/** Whether the function of `c` takes the value before: then its value depends on all that happened. */
+const steps = <T>(c: Computation<T>): boolean =>
+  // `length` does not count a parameter with a default (`(sum = 0) => …`), the text shows it.
+  (c.steps ??= c.fn.length > 0 || !/^[^(]*\(\s*\)/.test(String(c.fn)))
+
+/** The computed that answers for `c` in the current request. `reader`: what reads it. */
+function own<T>(c: Computation<T>, reader: Observer | null = writer): Computation<T> {
+  if (c.of || c.disposed) return c
+  if (!c.personal) {
+    // Also in a page everybody's: what depends on the values before (`linked`), and what that reads.
+    if (!c.inside && (!reader || reader.inside) && !steps(c)) {
+      const page = activeScope()
+      if (rendering(page)) return standIn(c, page)
+    }
+    // Only a run shows whether it asks for the request.
+    if (c.seen !== clock) c.update()
+    if (!c.personal) return c
+  }
+  asked++
+  const request = activeScope()
+  if (request) return standIn(c, request)
+  return c.inside ? copy(c) : c
 }
 
 /** Context key under which an `ErrorBoundary` registers its handler. */
@@ -266,24 +441,38 @@ export function handleError(owner: Owner | null, e: unknown): void {
   throw e
 }
 
+/** Names what a cycle goes through, by the start of its code. */
+const cycle = (of: Observer[]): Error =>
+  new Error(`Reactive cycle: ${of.map((c) => String(c.fn).slice(0, 80))}`)
+
+/** Server only: whoever wrote, an effect runs in the request it was made in, or outside any. */
+const atHome = (c: Observer, what: 'update' | 'refresh'): unknown => within(c.home, () => c[what]())
+
 function flush(): void {
   if (!queue.length) return
   // An error no boundary takes is thrown once every queued effect has run: one failing effect
   // must not leave the others stale. (`flush` itself marks "none yet".)
   // Effects queued while it runs are appended, and this loop reaches them too.
   let error: unknown = flush
+  let here: Scope | null | undefined
+  if (server) here = activeScope()
   for (const c of queue) {
     if (c.disposed) continue
     try {
-      if (++c.runs > 100) throw new Error(CYCLE)
-      c.update()
+      if (++c.runs > 100) {
+        // Stopped as if it had run: the next change to what it read runs it again.
+        if (server && c.home !== here) atHome(c, 'refresh')
+        else c.refresh()
+        c.seen = clock
+        throw cycle(queue.slice(-5))
+      }
+      if (server && c.home !== here) atHome(c, 'update')
+      else c.update()
     } catch (e) {
-      // Clean again, so the next change to what it read runs it again.
-      c.state = CLEAN
       try {
         handleError(c, e)
-      } catch (x) {
-        if (error === flush) error = x
+      } catch (e) {
+        if (error === flush) error = e
       }
     }
   }
@@ -313,7 +502,7 @@ export function computed<T>(
 
 /** Runs `fn` now and again whenever a signal it read changes. Returns a disposer. */
 export function effect(fn: () => void): () => void {
-  if (rendering()) return () => {}
+  if (server && rendering(activeScope())) return () => {}
   const c = new Computation<void>(fn, true)
   try {
     batch(() => c.update())
@@ -430,7 +619,8 @@ export interface Scope {
   readonly data: Map<unknown, unknown>
 }
 
-let scope: Scope | null = null
+/** `null`: ask `lookup`; `false`: outside any request. */
+let scope: Scope | null | false = null
 
 /** Runs `fn` with `s` as the active scope. */
 export function runInScope<T>(s: Scope, fn: () => T): T {
@@ -443,6 +633,35 @@ export function runInScope<T>(s: Scope, fn: () => T): T {
   }
 }
 
+/** The server's part of `within`: `fn` in the request `s`, or outside any, through its `await`s too. */
+type Carrier = <T>(s: Scope | null, fn: () => T) => T
+let carrier: Carrier | undefined
+
+/** Server only: how `within` changes what `lookup` finds. Internal: `#core/reactive`, not the public API. */
+export function setScopeCarrier(fn: Carrier): void {
+  carrier = fn
+}
+
+/** Server only: runs `fn` in the request `s` whatever the current one is, or outside any (`null`). */
+function within<T>(s: Scope | null, fn: () => T): T {
+  const prev = scope
+  const before = asked
+  scope = carrier ? null : (s ?? false)
+  try {
+    return carrier ? carrier(s, fn) : fn()
+  } finally {
+    scope = prev
+    asked = before
+  }
+}
+
+/**
+ * On the server, runs `fn` outside any request and any component: what it makes belongs to neither. In the browser
+ * just runs it. Internal: `#core/reactive`, not the public API.
+ */
+export const outside = <T>(fn: () => T): T =>
+  server ? within(null, () => runWithOwner(null, fn)) : fn()
+
 /** Where the server keeps the request's scope across `await` (its AsyncLocalStorage), when it has one. */
 let lookup: (() => Scope | undefined) | undefined
 
@@ -451,13 +670,21 @@ export function setScopeLookup(fn: () => Scope | undefined): void {
   lookup = fn
 }
 
-/** A request may set up durable store observers. Only its render is a non-reactive snapshot. */
-const rendering = (): boolean => scope !== null || lookup?.()?.data.has(STATE_KEY) === true
+/** Server only: whether `request` renders a page. Before that, it may set up durable store observers. */
+const rendering = (request: Scope | null): request is Scope =>
+  !!scope || !!request?.data.has(STATE_KEY)
 
 /** The active request or render scope (server only), or `null` in the browser. */
 export function currentScope(): Scope | null {
-  return scope ?? lookup?.() ?? null
+  if (server) asked++
+  return (scope ?? lookup?.()) || null
 }
+
+/**
+ * Server only: `currentScope` for what gives every visitor the same: the computed that calls it stays everybody's.
+ * Internal: `#core/reactive`, not the public API.
+ */
+export const activeScope = (): Scope | null => (scope ?? lookup?.()) || null
 
 /**
  * Runs `fn` after the current client render has been inserted into the document. Return a

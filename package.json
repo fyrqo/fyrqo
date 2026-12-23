@@ -30,7 +30,7 @@
     "standards": "bun scripts/standards.ts --latest",
     "bench": "bun scripts/bench.ts",
     "bench:capacity": "bun scripts/bench.ts --capacity",
-    "bench:reactivity": "bun benchmarks/reactivity.ts",
+    "bench:reactivity": "bun --define __FYRQO_BROWSER__:true benchmarks/reactivity.ts",
     "bench:compare": "bun scripts/bench-compare.ts",
     "crates:check": "cargo publish --workspace --dry-run --allow-dirty",
     "sync": "bun packages/fyrqo/bin/fyrqo.ts sync --root examples/basic && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/rust-app && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/blog && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/i18n && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/services"

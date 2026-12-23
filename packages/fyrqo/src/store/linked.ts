@@ -26,21 +26,20 @@ export function linked<S, T>(
   source: () => S,
   compute: (source: S, previous: Previous<S, T> | undefined) => T,
 ): Linked<T> {
-  let previous: Previous<S, T> | undefined
-  // A new object each time the source changes: a value written is kept only while it is this one's.
-  const base = computed(() => {
+  const written = signal<{ at: object; value: T } | undefined>(undefined)
+  const since = (b: Previous<S, T>): T => {
+    const w = written.value
+    return (w?.at === b ? w : b).value
+  }
+  // A new object each time the source changes: a value written is kept only while it is this one's. Its function takes
+  // the one before, so on the server every request sees the same steps of an `app` store's value.
+  const base = computed((before: Previous<S, T> | undefined): Previous<S, T> => {
     const s = source()
     // Only the source is followed: what `compute` reads is not.
-    return { source: s, value: untrack(() => compute(s, previous)) }
+    const next = () => compute(s, before && { ...before, value: since(before) })
+    return { source: s, value: untrack(next) }
   })
-  const written = signal<{ at: object; value: T } | undefined>(undefined)
-  const read = computed(() => {
-    const b = base.value
-    const w = written.value
-    const value = w && w.at === b ? w.value : b.value
-    previous = { source: b.source, value }
-    return value
-  })
+  const read = computed(() => since(base.value))
   return {
     get value() {
       return read.value

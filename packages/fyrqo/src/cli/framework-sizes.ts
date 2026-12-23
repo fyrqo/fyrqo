@@ -23,7 +23,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
-import { builtInEnv, fyrqoPlugin } from '#compiler'
+import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin } from '#compiler'
 
 /** Brotli bytes each bundle may weigh. */
 export const BUDGETS = {
@@ -271,8 +271,9 @@ export async function measureSizes(): Promise<Size[]> {
       minify: true,
       format: 'esm',
       external,
-      // What a production build defines in every module, so development-only code is measured as shipped: dropped.
-      define: { ...builtInEnv(false), ...define },
+      // What a production build defines in every browser module, so code for development or a server is measured as
+      // shipped: dropped.
+      define: { ...builtInEnv(false), ...BROWSER_DEFINE, ...define },
       // `<Image>` is TSX: compiled as the build compiles islands.
       plugins: [
         fyrqoPlugin({ mode: 'dom', root: tmp }),

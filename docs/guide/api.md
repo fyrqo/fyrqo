@@ -272,7 +272,8 @@ A writable reactive value.
 
 ```ts
 class Signal<T> implements Source {
-    observers: Set<Computation<unknown>>;
+    observers: Set<Observer>;
+    at: number;
     private _value;
     private readonly eq;
     constructor(value: T, equals?: Equals<T>);
@@ -3959,6 +3960,13 @@ function fyrqo(options?: FyrqoViteOptions): {
         };
         ssr: {
             noExternal: string[];
+        };
+        environments: {
+            client: {
+                define: {
+                    readonly __FYRQO_BROWSER__: 'true';
+                };
+            };
         };
     };
     configResolved(resolved: ViteConfig): void;

@@ -2,8 +2,9 @@
  * The reactivity benchmark (RFC 0017): cases after js-reactivity-benchmark (creation, wide and deep propagation, a
  * diamond, dependencies that change, many effects) and keyed `For` over 1,000 and 10,000 rows, in happy-dom.
  *
- *   bun benchmarks/reactivity.ts [--src <a checkout's packages/fyrqo/src>] [--json]
+ *   bun --define __FYRQO_BROWSER__:true benchmarks/reactivity.ts [--src <a checkout's packages/fyrqo/src>] [--json]
  *
+ * The constant is what the browser build defines: the runtime as a page gets it. Without it, as a server has it.
  * `--src` measures another checkout's runtime with these same cases: `scripts/bench-compare.ts` runs it against
  * `main`'s and compares the two as ratios, which hold from one machine to another where milliseconds do not. A case
  * a runtime cannot run is left out of its results, with the reason on stderr.

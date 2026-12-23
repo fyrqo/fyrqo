@@ -50,6 +50,9 @@ export const SUITES: Record<string, Suite> = {
     fail: 0.15,
     command: (root) => [
       'bun',
+      // The core as a page gets it, without what only a server needs.
+      '--define',
+      '__FYRQO_BROWSER__:true',
       join(here, 'benchmarks', 'reactivity.ts'),
       '--json',
       '--src',

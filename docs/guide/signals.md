@@ -43,7 +43,27 @@ Fyrqo uses a push-pull algorithm. A write marks the direct dependants *dirty* an
 - In a diamond (`a → b, c → d`), `d` runs once, never with half-updated inputs.
 - If a computed value comes out the same (`count % 2` is still `1`), nothing downstream runs.
 
-Rendering on the server reads a snapshot. It does not subscribe to browser effects or keep a request's computed value in a shared module. A computed that throws reports the error on read and retries after an input changes. Keep computations acyclic. An effect that repeatedly writes its own dependencies is stopped with a cycle error.
+A computed that throws gives its error to whoever reads it, and runs again after something it read changes. A computed can't read itself: that throws, too. A computed only computes: write signals in an effect or an event handler, not in its function.
+
+## Effects that write
+
+What an effect writes doesn't run that same effect again. It runs everything else that reads the signal, and the next change from elsewhere runs the effect as usual.
+
+```ts
+effect(() => {
+  const path = page.value           // a new page runs it again
+  views.update((n) => n + 1)        // adds to the value without subscribing to it
+  log.value = [...log.peek(), path] // `peek`: a change of `log` from elsewhere doesn't run it either
+})
+```
+
+Two effects can wake each other until their values agree. When they never do, they stop after 100 runs with an error that shows the start of their code.
+
+## On the server
+
+Computeds work the same while a page renders. One runs once however often the page reads it, and again only after something it read changed. A computed in a module or an `app` store that reads something of the request (a `request` or `session` store, a preference, the language) has its own value for each request, so no visitor sees another's.
+
+An effect made while a page renders doesn't run there. An island's effects run in the browser.
 
 ## When a value counts as changed
 

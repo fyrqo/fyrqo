@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BuildConfig, BuildMetafile, BunPlugin } from 'bun'
 import type { DevTransforms } from '#compiler'
-import { builtInEnv, fyrqoPlugin } from '#compiler'
+import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin } from '#compiler'
 import {
   API_SECURITY_CHECK,
   CACHE_IMMUTABLE,
@@ -963,6 +963,7 @@ export async function build(
       },
       define: {
         ...builtInEnv(dev),
+        ...BROWSER_DEFINE,
         ...imageDefine,
         ...i18nDefine,
         // The router's code for pages with their own stylesheets ships only when they have them.
@@ -1095,7 +1096,7 @@ export async function build(
     ...(reflection ? { generated: [{ name: 'persist.reflect', source: reflection }] } : {}),
     root: config.root,
     dir: join(config.workDir, 'cache', 'before-paint'),
-    define: builtInEnv(dev),
+    define: { ...builtInEnv(dev), ...BROWSER_DEFINE },
     plugins: [frameworkResolver(config.root), fyrqoPlugin({ mode: 'dom', root: config.root, env })],
   })
   for (const { where, code } of painted) browserFiles.push({ file: where, text: code })
