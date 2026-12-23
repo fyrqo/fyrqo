@@ -263,11 +263,12 @@ fn a_page_and_an_error_page_get_the_url_and_come_to_life_at_load() {
     };
     assert_eq!(
         island("http://h.dev:81/p?a=1&b=2"),
-        r#"<fyrqo-island data-c="/view.js" data-e="Page" data-p="{'params':{},'url':'http://h.dev:81/p?a=1&b=2'}" data-s="load">h.dev:81"#
+        r#"<fyrqo-island data-c="/view.js" data-e="Page" data-p="{'params':{},'url':'http://h.dev:81/p?a=1&b=2'}" data-s="load" data-u="1">h.dev:81"#
     );
     let missing = island("http://h.dev/none");
     assert!(missing.contains(r#"data-e="Missing" data-p="{'status':404,"#), "{missing}");
-    assert!(missing.contains(r#"'url':'http://h.dev/none'"#) && missing.contains(r#"data-s="load""#), "{missing}");
+    assert!(missing.contains(r#"'url':'http://h.dev/none',"#), "{missing}");
+    assert!(missing.contains(r#"" data-s="load" data-u="1">"#), "{missing}");
 }
 
 #[test]
