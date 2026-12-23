@@ -29,6 +29,11 @@ export const WORKER_STORE_SIZE = 65_536
 /** The `app` stores whose latest changes each worker keeps, for the workers and the stores that start later. */
 export const WORKER_STORES = 1000
 
+/** How many errors that nobody caught or awaited a TypeScript server tells of in `UNCAUGHT_WINDOW`; it counts the rest. */
+export const UNCAUGHT_TOLD = 100
+/** Milliseconds from the first such error until the next hundred are told. */
+export const UNCAUGHT_WINDOW = 10_000
+
 /** How often (ms) a WebSocket on Deno is asked whether its client has taken something, while a message waits for that. */
 export const DENO_DRAIN_INTERVAL = 20
 

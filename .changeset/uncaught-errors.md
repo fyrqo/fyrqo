@@ -8,4 +8,6 @@ Changes (Servers): when a promise fails that nobody awaits (`void audit()` in an
 
 Changes (Servers): after an error that a timer or an event throws, the server finishes the requests it has, runs `onStop` and ends with exit code 1. It ended at once. With several workers the main process starts another one, as before.
 
-Changes (Servers): with `server.shutdown.signals: false` both are left to your own program, as before.
+**What to do:** nothing, unless your process should end at a promise that nobody awaits, as before. Then listen to `unhandledRejection` yourself, and end it there.
+
+Changes (Servers): an app that listens to `unhandledRejection` or `uncaughtException` of the process itself, as some error trackers do, has these errors to itself and decides what becomes of the process, as before. With `server.shutdown.signals: false` both are left to your own program too.

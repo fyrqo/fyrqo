@@ -75,10 +75,12 @@ export const handleError: HandleError = async ({ error, ctx, status, where }) =>
 - Not a request whose body never arrives whole, on the Rust server. When its visitor leaves while sending it, reading the body fails with an `AbortError`, a 499. When it takes longer than `server.limits.requestTimeout`, the answer is a `408`. A handler with a typed body does not run in either case.
 - A promise that nobody awaits, as `void audit()`, or the second of two started calls when the first one fails too (`where: 'background'`). The server logs it and goes on. It names the request where the runtime still knows it: not on Bun below 1.5, and not for work that no request began (a timer of your own, a job). Such an error is in the log only. Give work that should outlive its answer to [`ctx.defer`](/docs/middleware#work-after-the-response): a server that stops waits for it too.
 - An error that a timer throws, or an `error` event without a listener. Nobody can say what it left half done, so the server logs it, tells `handleError` where it knows the request (Bun and Node), finishes the requests it has and ends with exit code 1. With several workers the main process starts another one. A server of one process needs somebody to start it again: a service manager, or the restart policy of its container.
-- It can't change the answer. What it returns is ignored, and an error it throws is logged.
+- It can't change the answer. What it returns is ignored, and an error it throws is logged. So is one of its own work that nobody awaits, or that it defers.
 - It runs in the background (`waitUntil`), so a slow reporter doesn't slow the page.
 
-With `server.shutdown.signals: false` the process is your program's: what nobody awaited or caught ends it as the runtime does.
+Of errors that nobody awaited or caught, a server tells a hundred in ten seconds at most. A line in the log says how many more there were.
+
+**Listeners of your own.** When your app listens to `unhandledRejection` or `uncaughtException` of the process, as some error trackers do, its listener alone gets these errors. It decides whether the process goes on, and `handleError` does not hear of them. With `server.shutdown.signals: false` the process is your program's as well: without a listener such an error ends it, as the runtime does.
 
 **When a visitor leaves.** On Bun, Node, Deno and the Rust server, a request that may change something runs to its end: a closed tab or a second click never stops it between two writes, and a retry with the same [`Idempotency-Key`](/docs/sessions#idempotency-keys) gets its answer. Pass `ctx.request.signal` to a `fetch` that should end when the visitor leaves. On the Rust server a request that only reads (`GET`, `HEAD` or `OPTIONS`, without an `Idempotency-Key`) stops with its connection, and so does one that still waits in [`server.queue`](/docs/config). To limit how long a handler runs, give its route a [`timeout`](/docs/routing#route-rules).
 

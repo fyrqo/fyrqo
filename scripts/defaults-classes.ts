@@ -171,6 +171,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   SHUTDOWN_AGAIN: fixed(
     'Tells a second Ctrl+C from one key press that reaches a server twice: from the terminal and from the command that started it.',
   ),
+  UNCAUGHT_TOLD: fixed(
+    'Keeps a loop that fails each time from filling the disk with its lines. A line says how many errors were left out.',
+  ),
+  UNCAUGHT_WINDOW: fixed('As `UNCAUGHT_TOLD`: the time that this number is for.'),
   PORTABLE_STRING_LIMIT: fixed('Bound memory for a single string expansion in portable code.'),
   WEBSOCKET_FRAGMENTS: fixed('WebSocket message fragment safety limit'),
   WEBSOCKET_IDLE_TIMEOUT: fixed(

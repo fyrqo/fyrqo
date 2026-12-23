@@ -513,6 +513,8 @@ pub const TLS_SELF_SIGNED_DAYS: u64 = 90;
 pub const TLS_SELF_SIGNED_DIR: &str = "tls";
 pub const TRAILING_SLASH: &str = "never";
 pub const TSCONFIG: &str = "tsconfig.json";
+pub const UNCAUGHT_TOLD: u64 = 100;
+pub const UNCAUGHT_WINDOW: u64 = 10_000;
 pub const VERCEL_EDGE_BUNDLED: &[&str] =
     &["constants", "os", "path", "punycode", "querystring", "string_decoder", "timers", "tty", "url"];
 pub const VERCEL_EDGE_CONDITIONS: &[&str] = &["edge-light", "worker"];

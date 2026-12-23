@@ -11,15 +11,35 @@ export interface Asked {
   app: App
   ctx: HookContext
   status: number
+  /** Its `handleError` is at work, or something that it has left behind. */
+  telling?: boolean
 }
 
 const asked = new WeakMap<object, Asked>()
 
+/** The request that the code at work belongs to. */
+const current = (): Asked | undefined => {
+  const scope = requestScope()
+  return scope && asked.get(scope)
+}
+
 /** The request to `app` that the code at work belongs to: an error that reaches the server finds its own. */
 export function askedOf(app: App): Asked | undefined {
-  const scope = requestScope()
-  const at = scope && asked.get(scope)
+  const at = current()
   return at?.app === app ? at : undefined
+}
+
+/** Whether `handleError` is at work. An error of its own is not for it: it would have the same one again, for good. */
+export const isTelling = (): boolean => current()?.telling === true
+
+/** Runs `handleError`: `isTelling()` in it, and in all that it starts. */
+export function telling<T>(hook: () => T): T {
+  const at = current()
+  const scope = requestScope()
+  if (!at || !scope) return hook()
+  const own = { ...scope }
+  asked.set(own, { ...at, telling: true })
+  return runInRequest(own, hook)
 }
 
 /**

@@ -10,6 +10,7 @@ import { inBackground } from './background.ts'
 import { missingBuiltin } from './builtins.ts'
 import { clientGone } from './disconnect.ts'
 import type { idempotencyCode } from './idempotency.ts'
+import { isTelling, telling } from './in-request.ts'
 import { field, platformEnv } from './platform.ts'
 
 /** The client's address: the host's (through trusted proxies), else Cloudflare's header on Cloudflare. */
@@ -182,10 +183,10 @@ export function requestObservers(app: App) {
         status,
       })
     const hook = app.hooks?.handleError
-    if (!hook) return
+    if (!hook || isTelling()) return
     inBackground(
       platform,
-      () => hook({ error, ctx, status, where }),
+      () => telling(() => hook({ error, ctx, status, where })),
       (e) => logError(platform, 'handleError failed', e, { requestId }),
     )
   }
