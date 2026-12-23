@@ -70,6 +70,8 @@ Write an explicit `<tbody>` around table rows. A browser inserts it otherwise, c
 
 An event's `currentTarget` has the element's own type. For example, `<input onInput={e => name.value = e.currentTarget.value} />` reads a string.
 
+Every event of the DOM has its attribute, such as `onTimeUpdate` and `onEnded` of a `<video>`. `on:` takes any other name as it is, so a wrapper can listen to what a [custom element](/docs/elements) inside it sends: `<div on:shop-change={(event: CustomEvent) => save(event.detail)}>`.
+
 `onClick`, `onInput`, `onKeyDown` and the other common bubbling events are **delegated**: one listener on the document handles every element. Other events, such as `onScroll`, attach to the element itself.
 
 ```tsx

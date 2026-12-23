@@ -177,6 +177,8 @@ namespace JSX {
     } & {
         [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes<SVGElementTagNameMap[K]>;
     } & {
+        [K in Exclude<keyof MathMLElementTagNameMap, keyof HTMLElementTagNameMap>]: MathMLAttributes<MathMLElementTagNameMap[K]>;
+    } & {
         [tag: `${string}-${string}`]: CustomElementAttributes;
     };
 }
