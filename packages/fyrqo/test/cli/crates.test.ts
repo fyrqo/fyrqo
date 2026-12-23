@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { frameworkResolver } from '../../src/cli/build.ts'
 import {
   dispatchRs,
   findCrates,
@@ -137,7 +138,10 @@ test('a Rust function may have a name that JavaScript keeps for itself', async (
     expect(new Bun.Transpiler({ loader: 'ts' }).transformSync(dts)).toBe('')
     expect(dts).toContain('export { delete_ as delete }')
     expect(dts).toContain('  function delete_(new_: number): Promise<number>')
-    const plugins = [rustImportPlugin(crates, { kind: 'addon', file: addon })]
+    const plugins = [
+      frameworkResolver(root),
+      rustImportPlugin(crates, { kind: 'addon', file: addon }),
+    ]
     const outdir = join(root, 'out')
     const built = await Bun.build({ entrypoints: [entry], target: 'bun', outdir, plugins })
     const { all } = await import(built.outputs[0]?.path ?? '')
@@ -561,7 +565,10 @@ async function bridged(
   Reflect.set(globalThis, '__answer', answer)
   const out = await Bun.build({
     entrypoints: [join(dir, 'entry.ts')],
-    plugins: [rustImportPlugin(crates, { kind: 'addon', file: join(dir, 'addon.cjs') })],
+    plugins: [
+      frameworkResolver(dir),
+      rustImportPlugin(crates, { kind: 'addon', file: join(dir, 'addon.cjs') }),
+    ],
     target: 'bun',
   })
   const file = join(dir, 'out.mjs')
