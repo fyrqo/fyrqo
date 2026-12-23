@@ -535,22 +535,27 @@ pub fn page_at(o: &I18nOptions, address: &str) -> (String, Option<String>) {
     }
 }
 
-/// What a server needs to know of the prerendered page at `address` before it sends a file. Where a page has one
-/// address for all its languages, it is the request that says which file: the same rules as for a rendered page.
-/// `None`: the app answers.
+/// What a server needs to know of the prerendered page at `address` before it sends a file. Where an address names no
+/// language, it is the request that says which one: the same rules as for a rendered page. `None`: the app answers, with
+/// a redirect to the page in the reader's language or with a page the build did not write.
 pub(crate) fn page_file(o: &I18nOptions, request: &http::request::Parts, address: &str) -> Option<PageFile> {
     let (path, locale) = page_at(o, address);
     let mut page = PageFile { path, ..PageFile::default() };
-    if locale.is_none() && matches!(o.routing, I18nRouting::Query | I18nRouting::None) {
-        let mut url = Url::new("http", "", request.uri.path_and_query().map_or("/", |p| p.as_str()));
-        url.pathname.clone_from(&page.path);
-        let found = resolve(o, &url, LocaleRequest::of(&request.headers));
-        if found.not_found {
-            return None;
-        }
-        page.locale = Some(found.locale).filter(|locale| *locale != o.source);
-        page.vary = found.vary;
+    let beside = matches!(o.routing, I18nRouting::Query | I18nRouting::None);
+    // The address names the language, or its host does. `/about.html` names a file, and no other address stands for it.
+    if locale.is_some() || o.routing == I18nRouting::Domain || (!beside && request.uri.path().ends_with(".html")) {
+        return Some(page);
     }
+    let mut url = Url::new("http", "", request.uri.path_and_query().map_or("/", |p| p.as_str()));
+    url.pathname.clone_from(&page.path);
+    let found = resolve(o, &url, LocaleRequest::of(&request.headers));
+    if found.redirect.is_some() || (beside && found.not_found) {
+        return None;
+    }
+    let persists = o.persist_country.unwrap_or(crate::defaults::I18N_PERSIST_COUNTRY);
+    page.no_store = !found.vary.is_empty() && (o.neutral_paths.is_some() || persists);
+    page.locale = Some(found.locale).filter(|locale| *locale != o.source);
+    page.vary = found.vary;
     Some(page)
 }
 

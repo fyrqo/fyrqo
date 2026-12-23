@@ -1464,14 +1464,20 @@ impl App {
         let i18n = self.inner.i18n.as_ref().map(|i| &i.options);
         let path = i18n.map_or_else(|| address.to_string(), |o| crate::i18n::page_at(o, address).0);
         let plain = |path: String| crate::paths::PageFile { path, ..Default::default() };
-        // No route has it: a file of the app's own (`public/`). The route lists and the languages are about pages.
-        if matches!(self.inner.matcher.find(&path), Ok(None)) {
-            return Some(plain(address.to_string()));
-        }
+        // No route has it: a file of the app's own (`public/`). The route lists are about routes, the languages about
+        // pages.
+        let is_page = match self.inner.matcher.find(&path) {
+            Ok(None) => return Some(plain(address.to_string())),
+            Ok(Some((route, _))) => route.page.is_some(),
+            Err(_) => true,
+        };
         if !self.inner.served_with(&path, env) {
             return None;
         }
-        i18n.map_or_else(|| Some(plain(path)), |o| crate::i18n::page_file(o, request, address))
+        match i18n.filter(|_| is_page) {
+            Some(o) => crate::i18n::page_file(o, request, address),
+            None => Some(plain(path)),
+        }
     }
 
     /// Whether the app has an `init` hook (servers report "starting" until it has run).

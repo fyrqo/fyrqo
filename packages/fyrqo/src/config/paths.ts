@@ -119,6 +119,8 @@ export interface PageFile {
   locale?: string
   /** The request headers that language depends on (`Vary`). */
   vary?: readonly string[]
+  /** One reader's answer, which no cache keeps: `i18n.neutralPaths` and `persistCountry` ask for it. */
+  noStore?: boolean
 }
 
 /** The address a browser asks for a file by, from its path: escaped as the browser does it (`/é 1.pdf`, `/50%.pdf`). */

@@ -738,10 +738,11 @@ export function createAppHandler(app: App): Handler {
   respond.served = isServed
   respond.page = (request, address, platform) => {
     const path = i18n ? i18n.rt.pageAt(i18n.o, address).path : address
-    // No route has it: a file of the app's own (`public/`). The route lists and the languages are about pages.
-    if (!routes.has(path)) return { path: address }
+    const kind = routes.kind(path)
+    // No route has it: a file of the app's own (`public/`). The route lists are about routes, the languages about pages.
+    if (!kind) return { path: address }
     if (!isServed(path, platform)) return null
-    return i18n ? pageFile(i18n, request, address, platform) : { path }
+    return i18n && kind === 'page' ? pageFile(i18n, request, address, platform) : { path }
   }
   if (jobs) respond.jobs = jobs
   if (init) respond.init = (env) => init.run(env)

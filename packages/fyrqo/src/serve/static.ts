@@ -142,7 +142,7 @@ export async function serveStatic(
       })
     // A page's file in the reader's language, beside its own (`about.es.html`). One the build did not write is the
     // app's to render.
-    const { locale, vary = [] }: Partial<PageFile> = (isPage && known) || {}
+    const { locale, vary = [], noStore }: Partial<PageFile> = (isPage && known) || {}
     const file = locale ? path.replace(/html$/, `${locale}.html`) : path
     const found = locale ? await files.stat(file) : info
     if (!found) return null
@@ -151,6 +151,7 @@ export async function serveStatic(
     const names = own === name && route === name ? name : [name, own, route]
     const response = respond(request, file, found, names, options, files, locale)
     for (const field of vary) response.headers.append('vary', field)
+    if (noStore) response.headers.set('cache-control', 'private, no-store')
     return response
   }
   return null

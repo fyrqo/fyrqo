@@ -236,6 +236,8 @@ pub struct PageFile {
     pub locale: Option<String>,
     /// The request headers that language depends on (`Vary`).
     pub vary: Vec<&'static str>,
+    /// One reader's answer, which no cache keeps: `i18n.neutralPaths` and `persistCountry` ask for it.
+    pub no_store: bool,
 }
 
 /// The address the build named a file after (`router::file_for` the other way round, `builtAddress` in TS), escaped as

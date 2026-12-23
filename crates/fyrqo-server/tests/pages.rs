@@ -192,6 +192,55 @@ fn varies(answer: &Answer) -> Vec<&str> {
     answer.headers.get_all("vary").iter().flat_map(|v| v.to_str().unwrap().split(", ")).collect()
 }
 
+/// An answer's status, its file or where it leads to, and its `Vary`.
+fn said(answer: &Answer) -> (u16, &str, String) {
+    let to = || answer.headers.get("location").map_or("", |v| v.to_str().unwrap());
+    (answer.status, answer.file.as_deref().unwrap_or_else(to), varies(answer).join(", "))
+}
+
+#[tokio::test]
+async fn a_home_page_without_a_prefix_is_for_readers_of_the_source_and_leads_others_to_theirs() {
+    let site = site("neutral", "prefix-except-source", &json!([]), json!({}));
+    let english = &[("accept-language", "es-MX,en;q=0.5"), ("cookie", "fyrqo-locale=en")][..];
+    for (path, headers, (status, to, vary)) in [
+        ("/", &[][..], (200, "index.html", "Cookie, Accept-Language")),
+        ("/?from=mail", SPANISH, (302, "/es?from=mail", "Cookie, Accept-Language")),
+        ("/", SAVED, (302, "/de", "Cookie")),
+        ("/", english, (200, "index.html", "Cookie")),
+        // These name a language: the source's own, and Spanish.
+        ("/about", SAVED, (200, "about.html", "")),
+        ("/es", SAVED, (200, "es.html", "")),
+    ] {
+        assert_eq!((path, said(&ask_as(&site, path, headers).await)), (path, (status, to, vary.to_string())));
+    }
+}
+
+#[tokio::test]
+async fn with_a_prefix_for_every_language_the_page_the_build_has_at_the_root_is_for_static_hosts() {
+    let site = site("root", "prefix", &json!([]), json!({}));
+    std::fs::write(site.dir.join("index.html"), "index.html").unwrap();
+    for (headers, to) in [(&[][..], "/en?from=mail"), (SPANISH, "/es?from=mail"), (SAVED, "/de?from=mail")] {
+        let answer = ask_as(&site, "/?from=mail", headers).await;
+        assert_eq!((said(&answer).0, said(&answer).1), (302, to));
+    }
+}
+
+#[tokio::test]
+async fn neutral_paths_count_for_files_whose_answer_is_then_one_readers() {
+    let site = site("listed", "prefix-except-source", &json!([]), json!({ "i18n": { "neutralPaths": ["/about"] } }));
+    let other = ask_as(&site, "/about", SAVED).await;
+    assert_eq!((said(&other).0, said(&other).1), (302, "/de/%C3%BCber"));
+    let own = ask(&site, "/about").await;
+    assert_eq!(said(&own), (200, "about.html", "Cookie, Accept-Language".to_string()));
+    assert_eq!(own.headers["cache-control"], "private, no-store");
+    // Left out of the list, and a file by its own name: the language they are written in.
+    for path in ["/", "/docs/intro", "/about.html"] {
+        let answer = ask_as(&site, path, SAVED).await;
+        assert_eq!((path, answer.status, varies(&answer).len()), (path, 200, 0));
+        assert_eq!(answer.headers["cache-control"], "public, max-age=0, must-revalidate");
+    }
+}
+
 #[tokio::test]
 async fn a_page_with_one_address_is_the_file_of_the_readers_language() {
     for routing in ["query", "none"] {

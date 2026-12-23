@@ -220,9 +220,9 @@ pub(crate) async fn serve_file(
         }
         // A page's file in the reader's language, beside its own (`about.es.html`). One the build did not write is the
         // app's to render.
-        let (locale, vary) = match &known {
-            Some(page) if is_page => (page.locale.as_deref(), page.vary.as_slice()),
-            _ => (None, &[][..]),
+        let (locale, vary, no_store) = match &known {
+            Some(page) if is_page => (page.locale.as_deref(), page.vary.as_slice(), page.no_store),
+            _ => (None, &[][..], false),
         };
         if let Some(locale) = locale {
             file = find(file.path.with_extension(format!("{locale}.html"))).await?;
@@ -234,6 +234,9 @@ pub(crate) async fn serve_file(
         let mut response = respond(method, &file, locale, &names, headers, options).await;
         for field in vary {
             response.headers_mut().append(http::header::VARY, HeaderValue::from_static(field));
+        }
+        if no_store {
+            response.headers_mut().insert(http::header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
         }
         return Some(response);
     }
