@@ -134,8 +134,11 @@ export const POST = route({ body: Note }, async (ctx, { body }) => {
 
 ### Portable validation
 
-Object queries support records, strict properties and union branches.
-Arrays read repeated fields. Repeating a scalar form control returns a 400. An HTML checkbox’s
+Object queries support records, strict properties and union branches. The document lists a field of
+two branches once, with what each branch takes.
+Arrays read repeated fields. A field that takes one value or a list,
+`s.union([s.string(), s.array(s.string())])`, is a list when it is sent more than once, and a field
+without a schema keeps all its values. Repeating a scalar form control returns a 400. An HTML checkbox’s
 `on` becomes `true`. Use strings for identifiers outside the safe integer range. `.nullable()`
 preserves optional and defaulted fields in either order. See [Empty fields](#empty-fields) for
 form controls without a value.
@@ -143,7 +146,8 @@ form controls without a value.
 The portable interpreter accepts local JSON Pointer references, boolean subschemas,
 `anyOf`, `oneOf`, `allOf`, `not` and constraints alongside them. Recursive references must
 descend into an object or array. Fyrqo stops after 100 diagnostics per validation and skips item
-checks when `maxItems` fails.
+checks when `maxItems` fails. A library checks every item of a list by its own code, so give the lists of
+a body a maximum there too: `z.array(Row).max(1000)`.
 
 Some rules are not implemented, such as `multipleOf`, `uniqueItems`, `prefixItems`,
 `patternProperties` and a `propertyNames` that limits the names. None is skipped silently:

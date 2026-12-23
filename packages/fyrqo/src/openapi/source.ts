@@ -3,7 +3,7 @@
  * JSON Schema (TypeBox, a generated file, a plain object), or `type<T>()`. Each resolves once to what validation,
  * the OpenAPI document and the Rust runtime need.
  */
-import { SCHEMA_MAX_ISSUES } from '#config/defaults'
+import { SCHEMA_MAX_DEPTH, SCHEMA_MAX_ISSUES, SCHEMA_SAMPLE } from '#config/defaults'
 import type { StandardIssue, StandardSchemaV1 } from '#config/standard-schema'
 import { dataOf } from '#router/answers'
 import { convert } from './convert.ts'
@@ -53,12 +53,14 @@ export interface Resolved {
   origin: JsonSchemaOrigin
   /**
    * Validates `value`; issue paths start with `at` (`/body`). `strings`: the values are form or query strings,
-   * coerced by the JSON Schema first (`"5"` to `5` where it wants a number) when there is one.
+   * coerced by the JSON Schema first (`"5"` to `5` where it wants a number) when there is one. `large`: there may be
+   * very many values.
    */
   check(
     value: unknown,
     at: string,
     strings: boolean,
+    large?: boolean,
   ): { value: unknown; issues: Issue[] } | Promise<{ value: unknown; issues: Issue[] }>
   /** Whether a missing value (`undefined`) is accepted: `.optional()`, or a library schema that takes it. */
   optional(): boolean
@@ -120,10 +122,26 @@ function standardJson(v: StandardSchemaV1): JsonSchema | undefined {
   }
 }
 
+const keysOf = (issue: StandardIssue): string[] =>
+  (issue.path ?? []).map((p) => String(isObject(p) ? p.key : p))
+
 /** JSON Pointer from a Standard Schema issue path. */
-function pointer(at: string, issue: StandardIssue): string {
-  const keys = (issue.path ?? []).map((p) => String(isObject(p) ? p.key : p))
-  return at + keys.map((k) => `/${k.replaceAll('~', '~0').replaceAll('/', '~1')}`).join('')
+const pointer = (at: string, issue: StandardIssue): string =>
+  at +
+  keysOf(issue)
+    .map((k) => `/${k.replaceAll('~', '~0').replaceAll('/', '~1')}`)
+    .join('')
+
+/** A value with some of the items of each long list, one picked at random from each stretch of it. */
+function sampled(value: unknown, depth = 0): unknown {
+  if (!isObject(value) || depth > SCHEMA_MAX_DEPTH) return value
+  const inner = (x: unknown): unknown => sampled(x, depth + 1)
+  if (!Array.isArray(value))
+    return Object.fromEntries(Object.entries(value).map(([k, x]) => [k, inner(x)]))
+  const stretch = value.length / SCHEMA_SAMPLE
+  if (stretch <= 1) return value.map(inner)
+  const pick = (_: unknown, i: number) => inner(value[Math.floor((i + Math.random()) * stretch)])
+  return Array.from({ length: SCHEMA_SAMPLE }, pick)
 }
 
 /** The JSON Schemas of libraries. On the TS runtime they describe a schema and never judge a value. */
@@ -159,19 +177,21 @@ function resolveUncached(source: SchemaSource | object): Resolved {
     if (json) libraries.add(json)
     const origin: JsonSchemaOrigin =
       json === undefined ? 'none' : standard ? 'standard' : 'converter'
+    /** What the library says about a value. `about`: only the issues at these places. */
     const library = async (
       value: unknown,
       at: string,
+      about?: ReadonlySet<string>,
     ): Promise<{ value: unknown; issues: Issue[] }> => {
       const r = await source['~standard'].validate(value)
-      if (r.issues)
-        return {
-          value,
-          issues: r.issues
-            .slice(0, SCHEMA_MAX_ISSUES)
-            .map((i) => ({ path: pointer(at, i), message: i.message })),
-        }
-      return { value: dataOf(r.value), issues: [] }
+      if (!r.issues) return { value: dataOf(r.value), issues: [] }
+      const issues: Issue[] = []
+      for (const issue of r.issues) {
+        if (issues.length >= SCHEMA_MAX_ISSUES) break
+        if (!about || about.has([at, ...keysOf(issue)].join('/')))
+          issues.push({ path: pointer(at, issue), message: issue.message })
+      }
+      return { value, issues }
     }
     const rules = json && schemaRules(json)
     // A rule the scan does not know may be the one that says what a text means.
@@ -189,12 +209,27 @@ function resolveUncached(source: SchemaSource | object): Resolved {
         r.issues.length ? r : { value: r.value, issues: left },
       )
     }
+    // A library makes an issue for each wrong value, and a body of a few MiB has room for millions: seconds, and
+    // memory by the gigabyte. So where a sample says that many are wrong, the library first gets the part up to the
+    // hundredth that its JSON Schema refuses. If it takes those (`z.coerce`), it gets the whole.
+    const inParts = async (json: JsonSchema, value: unknown, at: string) => {
+      const wrong = scan(json, json, sampled(value), at, false).issues.length > 0
+      const first = wrong && scan(json, json, value, at, false)
+      if (first && first.issues.length >= SCHEMA_MAX_ISSUES) {
+        const places = new Set(first.issues.map((issue) => issue.path))
+        const { issues } = await library(first.value, at, places)
+        if (issues.length) return { value, issues }
+      }
+      return library(value, at)
+    }
     const readable = rules?.endless ? undefined : json
     return {
       json,
       origin,
-      check: (value, at, strings) =>
-        strings && readable ? text(readable, value, at) : library(value, at),
+      check: (value, at, strings, large) => {
+        if (strings && readable) return text(readable, value, at)
+        return large && scans && readable ? inParts(readable, value, at) : library(value, at)
+      },
       // Asked once with `undefined`; a library that only answers asynchronously is taken as requiring a value.
       optional: () => {
         const r = source['~standard'].validate(undefined)

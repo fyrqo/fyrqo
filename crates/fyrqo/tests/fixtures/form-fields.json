@@ -1,5 +1,204 @@
 {
-  "$comment": "What each control of a form becomes, on the TS (packages/fyrqo/test/server/forms.test.ts) and Rust (crates/fyrqo/tests/forms.rs) runtimes. `body` is what the action gets, byte for byte; `errors` is the first message of each field of a form that is sent back with a 400.",
+  "$comment": "What each control of a form becomes, on the TS (packages/fyrqo/test/server/forms.test.ts) and Rust (crates/fyrqo/tests/forms.rs) runtimes. `body` is what the action gets, byte for byte; `errors` is the first message of each field of a form that is sent back with a 400, and `values` what it is filled in with.",
+  "unions": {
+    "$comment": "A name that is a list in one branch of a union and one value in another, with the branches in both orders. `value` is what `fields` become, in a query and in a form.",
+    "schemas": [
+      {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "const": "list"
+              },
+              "id": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "tag": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "mode",
+              "id"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "const": "one"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "tag": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "mode",
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "const": "one"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "tag": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "mode",
+              "id"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "const": "list"
+              },
+              "id": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "tag": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "mode",
+              "id"
+            ]
+          }
+        ]
+      }
+    ],
+    "cases": [
+      {
+        "name": "two values in the branch with the list",
+        "fields": "mode=list&id=1&id=2",
+        "value": {
+          "mode": "list",
+          "id": [
+            1,
+            2
+          ]
+        }
+      },
+      {
+        "name": "one value in the branch with the list",
+        "fields": "mode=list&id=1",
+        "value": {
+          "mode": "list",
+          "id": [
+            1
+          ]
+        }
+      },
+      {
+        "name": "one value in the other branch",
+        "fields": "mode=one&id=1",
+        "value": {
+          "mode": "one",
+          "id": 1
+        }
+      },
+      {
+        "name": "a field for one or many: many",
+        "fields": "mode=one&id=1&tag=a&tag=b",
+        "value": {
+          "mode": "one",
+          "id": 1,
+          "tag": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      {
+        "name": "a field for one or many: one",
+        "fields": "mode=one&id=1&tag=a",
+        "value": {
+          "mode": "one",
+          "id": 1,
+          "tag": "a"
+        }
+      }
+    ],
+    "form": {
+      "name": "a field that the schema does not name keeps all its values",
+      "fields": "mode=one&id=1&more=a&more=b",
+      "value": {
+        "mode": "one",
+        "id": 1,
+        "more": [
+          "a",
+          "b"
+        ]
+      }
+    }
+  },
   "schema": {
     "type": "object",
     "$defs": {
@@ -298,6 +497,40 @@
       "payload": "name=&bio=",
       "errors": {
         "name": "At least 1 character"
+      }
+    },
+    {
+      "name": "multipart: a file picker without a file is nothing, whatever its name",
+      "contentType": "multipart/form-data; boundary=b",
+      "payload": "--b\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nAda\r\n--b\r\nContent-Disposition: form-data; name=\"title\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n--b--\r\n",
+      "body": {
+        "name": "Ada"
+      }
+    },
+    {
+      "name": "multipart: the fields before a refused file go back into the form",
+      "contentType": "multipart/form-data; boundary=b",
+      "payload": "--b\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nAda\r\n--b\r\nContent-Disposition: form-data; name=\"links\"\r\n\r\na\r\n--b\r\nContent-Disposition: form-data; name=\"title\"; filename=\"a.txt\"\r\n\r\nhi\r\n--b--\r\n",
+      "errors": {
+        "title": "Unexpected file"
+      },
+      "values": {
+        "name": "Ada",
+        "links": [
+          "a"
+        ]
+      }
+    },
+    {
+      "name": "multipart: a second value of a field that holds one, with the fields after it",
+      "contentType": "multipart/form-data; boundary=b",
+      "payload": "--b\r\nContent-Disposition: form-data; name=\"bio\"\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name=\"bio\"\r\n\r\ny\r\n--b\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nAda\r\n--b--\r\n",
+      "errors": {
+        "bio": "Expected one value"
+      },
+      "values": {
+        "bio": "x",
+        "name": "Ada"
       }
     },
     {

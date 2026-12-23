@@ -5,6 +5,7 @@
  */
 
 import { lifecycleHeaders } from '#config/api'
+import { SCHEMA_LARGE_BODY } from '#config/defaults'
 import { problemJson, statusTitle } from '#config/http'
 import {
   type After,
@@ -20,7 +21,7 @@ import {
 } from '#router'
 import { type HttpError, unlessError } from '#router/answers'
 import { answerFor, codecsOf } from '#router/codecs'
-import { checkQuery, fields, formField, queryValues } from './fields.ts'
+import { checkQuery, fields, formField, queryValues, repeated } from './fields.ts'
 import { type FormInvalid, type FormOutcome, formState } from './form.ts'
 import { multipart } from './multipart.ts'
 import { s } from './schema.ts'
@@ -256,11 +257,17 @@ export function invalid(issues: Issue[]): Response {
 interface ReadBody {
   value: unknown
   strings: boolean
+  /** Whether it is long enough to hold very many values. */
+  large?: boolean
   error?: Issue
   issue?: string
   /** No codec reads its type (with `codecs` in `src/hooks.ts`): the 415 to answer. */
   unsupported?: Response
 }
+
+/** By its characters or bytes; also when nobody says how many there are. */
+const isLarge = (length: number | string | null): boolean =>
+  !(length !== null && Number(length) <= SCHEMA_LARGE_BODY)
 
 async function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody> {
   const request = ctx.request
@@ -268,7 +275,11 @@ async function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody
   const coded = await codecsOf(ctx)?.read(request)
   if (coded)
     return 'value' in coded
-      ? { value: coded.value, strings: false }
+      ? {
+          value: coded.value,
+          strings: false,
+          large: isLarge(request.headers.get('content-length')),
+        }
       : 'issue' in coded
         ? { value: undefined, strings: false, issue: coded.issue }
         : { value: undefined, strings: false, unsupported: coded.unsupported }
@@ -279,20 +290,16 @@ async function readBody(ctx: RequestContext, schema: Resolved): Promise<ReadBody
     const form = await request.formData()
     const out: Record<string, unknown> = {}
     const plan = fields(schema.json)
-    for (const [k, v] of form) {
-      if (typeof v === 'string' && !formField(out, plan, k, v))
-        return {
-          value: undefined,
-          strings: true,
-          error: { path: `/body/${k}`, message: 'Expected one value' },
-        }
-    }
-    return { value: out, strings: true }
+    let error: Issue | undefined
+    for (const [k, v] of form)
+      if (typeof v === 'string' && !formField(out, plan, k, v)) error ??= repeated(k)
+    // What was read goes back into the form.
+    return { value: out, strings: true, ...(error && { error }) }
   }
   const text = await request.text()
   if (text === '') return { value: undefined, strings: false }
   try {
-    return { value: JSON.parse(text), strings: false }
+    return { value: JSON.parse(text), strings: false, large: isLarge(text.length) }
   } catch {
     return { value: undefined, strings: false, issue: 'Invalid JSON' }
   }
@@ -381,7 +388,7 @@ function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read
       else if (b.issue) issues.push({ path: '/body', message: b.issue })
       else if (b.value === undefined) {
         if (!body.optional()) issues.push({ path: '/body', message: 'Required' })
-      } else return then(body.check(b.value, '/body', b.strings), into('body'))
+      } else return then(body.check(b.value, '/body', b.strings, b.large), into('body'))
     })
   return then(
     params && then(params.check({ ...ctx.params }, '/params', true), into('params')),

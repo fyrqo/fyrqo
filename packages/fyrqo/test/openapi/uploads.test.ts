@@ -116,6 +116,26 @@ test('an oversized upload cancels upstream without reading the next body chunk',
   expect(cancelled).toBe(true)
 })
 
+test('a form of nothing but line breaks costs about what the platform takes to read it', async () => {
+  const text = '\r\n'.repeat(1 << 22)
+  const form = `${head}${text}\r\n--b--\r\n`
+  const request = () => new Request('https://t/', { method: 'POST', body: form, headers })
+  const time = async (read: () => Promise<unknown>) => {
+    const start = performance.now()
+    await read()
+    return performance.now() - start
+  }
+  const read = () => multipart(request(), new Map([['photo', {}]]))
+  const platform = Math.min(
+    ...[await time(() => request().formData()), await time(() => request().formData())],
+  )
+  const own = Math.min(...[await time(read), await time(read), await time(read)])
+  const { value } = await read()
+  expect(await (Reflect.get(Object(value), 'photo') as File).text()).toBe(text)
+  // It took more than a hundred times as long when each line break was copied by itself.
+  expect(own).toBeLessThan(platform * 40 + 50)
+})
+
 test('literal filename backslashes and carriage returns survive multipart decoding', async () => {
   const text = '\r'.repeat(16)
   const data = bytes(

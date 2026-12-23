@@ -5431,7 +5431,7 @@ The text a form sent, by field: what goes back in its inputs.
 
 ```ts
 type FormValues<T> = {
-    readonly [K in FieldName<T>]?: string;
+    readonly [K in FieldName<T>]?: K extends keyof NonNullable<T> ? Sent<NonNullable<NonNullable<T>[K]>> : string;
 }
 ```
 

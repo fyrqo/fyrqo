@@ -10,8 +10,21 @@ import type { Issue } from './validate.ts'
 /** A form's field names, from its schema's input type; any name when the schema has no type. */
 type FieldName<T> = unknown extends T ? string : keyof NonNullable<T> & string
 
+/** What a field sent, as text: a list for a field that takes one, such as a group of checkboxes. */
+type Sent<V> = 0 extends 1 & V
+  ? string
+  : [Extract<V, readonly unknown[]>] extends [never]
+    ? string
+    : [Exclude<V, readonly unknown[]>] extends [never]
+      ? readonly string[]
+      : string | readonly string[]
+
 /** The text a form sent, by field: what goes back in its inputs. */
-export type FormValues<T> = { readonly [K in FieldName<T>]?: string }
+export type FormValues<T> = {
+  readonly [K in FieldName<T>]?: K extends keyof NonNullable<T>
+    ? Sent<NonNullable<NonNullable<T>[K]>>
+    : string
+}
 
 /** The first message of each invalid field: `form.errors.email`. */
 export type FieldErrors<T> = { readonly [K in FieldName<T>]?: string }
@@ -65,8 +78,11 @@ export type AnswersJson<T> = true extends (
   ? true
   : false
 
+const isText = (v: unknown): v is string | string[] =>
+  typeof v === 'string' || (Array.isArray(v) && v.every((x) => typeof x === 'string'))
+
 /** A key set as an own property, also `__proto__` (assignment would set the prototype). */
-function define(into: Record<string, string>, key: string, value: string): void {
+function define<T>(into: Record<string, T>, key: string, value: T): void {
   Object.defineProperty(into, key, { value, enumerable: true, writable: true, configurable: true })
 }
 
@@ -83,14 +99,16 @@ function fieldOf(rest: string, sent: string[]): string {
 }
 
 /**
- * The state of a form whose input was invalid: the body's text fields as sent (`raw`, before coercion), and the
- * first message of each field from the issues whose path is under `/body`.
+ * The state of a form whose input was invalid: the body's text fields as sent (`raw`, before coercion; a list for
+ * one that holds a list), and the first message of each field from the issues whose path is under `/body`.
  */
-export function formState(raw: unknown, issues: Issue[]): FormInvalid<unknown> {
-  const values: Record<string, string> = {}
+export function formState(
+  raw: unknown,
+  issues: Issue[],
+): Omit<FormInvalid<unknown>, 'values'> & { values: Record<string, string | string[]> } {
+  const values: Record<string, string | string[]> = {}
   const sent = isRecord(raw) ? Object.keys(raw) : []
-  if (isRecord(raw))
-    for (const [k, v] of Object.entries(raw)) if (typeof v === 'string') define(values, k, v)
+  if (isRecord(raw)) for (const [k, v] of Object.entries(raw)) if (isText(v)) define(values, k, v)
   const errors: Record<string, string> = {}
   for (const issue of issues) {
     if (!issue.path.startsWith('/body/')) continue

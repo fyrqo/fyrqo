@@ -1,15 +1,19 @@
 import { SCHEMA_MAX_DEPTH } from '#config/defaults'
 import { isRecord, record } from '#config/guards'
 import { referenced } from './rules.ts'
+import type { Issue } from './validate.ts'
 
 type Schema = Record<string, unknown>
+
+/** How two schemas of one field go together: from two branches of a union, or two parts of `allOf`. */
+type Joined = 'anyOf' | 'allOf'
 
 interface Fields {
   /** What a `$ref` in a field's schema points into. */
   root: Schema
   props: Map<string, Schema>
-  /** The schemas of a field that has more than one, from the branches of a union or the parts of `allOf`. */
-  others: [name: string, schema: Schema][]
+  /** The earlier schemas of a field that has more than one, each with how the next one joins it. */
+  others: [name: string, schema: Schema, next: Joined][]
   required: Set<string>
   extra?: Schema
   strict: boolean
@@ -29,18 +33,18 @@ export function fields(schema: Schema | undefined, document?: Schema): Fields {
   if (known) return known
   const out = noFields(document ?? schema)
   const open = new Set<Schema>()
-  function visit(s: Schema, required = out.required) {
+  function visit(s: Schema, required = out.required, joined: Joined = 'allOf') {
     // A `$ref` that leads back here adds nothing.
     if (open.has(s)) return
     open.add(s)
     const target = typeof s.$ref === 'string' && record(referenced(out.root, s.$ref))
-    if (target) visit(target, required)
+    if (target) visit(target, required, joined)
     for (const key of ['anyOf', 'allOf', 'oneOf']) {
       const branches = s[key]
       if (Array.isArray(branches)) {
         const sets = branches.map((branch) => {
           const needed = key === 'allOf' ? required : new Set<string>()
-          if (isRecord(branch)) visit(branch, needed)
+          if (isRecord(branch)) visit(branch, needed, key === 'allOf' ? joined : 'anyOf')
           return needed
         })
         if (key !== 'allOf')
@@ -49,7 +53,7 @@ export function fields(schema: Schema | undefined, document?: Schema): Fields {
     }
     for (const [name, p] of Object.entries(record(s.properties) ?? {})) {
       const other = out.props.get(name)
-      if (other) out.others.push([name, other])
+      if (other) out.others.push([name, other, joined])
       out.props.set(name, record(p) ?? {})
     }
     if (Array.isArray(s.required))
@@ -62,6 +66,33 @@ export function fields(schema: Schema | undefined, document?: Schema): Fields {
   visit(schema)
   if (!document) plans.set(schema, out)
   return out
+}
+
+/** The schemas a field can have: one from each place that names it, else the one of all other names. */
+function schemasOf(plan: Fields, key: string): Schema[] {
+  const field = plan.props.get(key) ?? plan.extra
+  if (!field) return []
+  if (!plan.others.length) return [field]
+  return [...plan.others.filter(([name]) => name === key).map(([, schema]) => schema), field]
+}
+
+/** One schema that says all about a named field, for a reader of the document. */
+export function described(plan: Fields, key: string): Schema {
+  let how: Joined = 'anyOf'
+  let parts: Schema[] = []
+  const add = (schema: Schema): void => {
+    const text = JSON.stringify(schema)
+    if (!parts.some((part) => JSON.stringify(part) === text)) parts.push(schema)
+  }
+  for (const [name, schema, next] of plan.others) {
+    if (name !== key) continue
+    add(schema)
+    // What is there so far is one part of what follows.
+    if (next !== how && parts.length > 1) parts = [{ [how]: parts }]
+    how = next
+  }
+  add(plan.props.get(key) ?? {})
+  return parts.length === 1 && parts[0] ? parts[0] : { [how]: parts }
 }
 
 const names = (s: Schema, type: string): boolean =>
@@ -104,10 +135,25 @@ export function takes(
 
 const SCALARS = ['string', 'number', 'integer', 'boolean']
 /** Whether a field holds a list: also one that may be `null` instead, or that a `$ref` names. */
-function list(p: Schema | undefined, root: Schema): boolean {
-  if (!p) return false
+export function holdsList(p: Schema, root: Schema): boolean {
   if (p.type !== undefined) return names(p, 'array')
   return takes(p, 'array', root) === true && !SCALARS.some((type) => takes(p, type, root))
+}
+
+/** The value of a field, as a list of one where a branch of a union wants a list and another a single value. */
+export function listed(schema: unknown, value: unknown, root: Schema): unknown {
+  const field = typeof value === 'string' ? record(schema) : undefined
+  return field && holdsList(field, root) ? [value] : value
+}
+
+/** Whether a field may hold a list, beside other things. */
+const mayList = (plan: Fields, key: string): boolean =>
+  schemasOf(plan, key).some((s) => takes(s, 'array', plan.root) === true)
+
+/** Whether a field holds nothing but a list, so that one value is a list of one. */
+function onlyList(plan: Fields, key: string): boolean {
+  const all = schemasOf(plan, key)
+  return all.length > 0 && all.every((s) => holdsList(s, plan.root))
 }
 
 /** Whether a field takes any text, so that an empty control is a value. */
@@ -117,11 +163,16 @@ function text(p: Schema, root: Schema, depth = 0): boolean {
   return text(record(referenced(root, p.$ref)) ?? {}, root, depth + 1)
 }
 
+/** What is wrong with a form that sends a field twice whose schema takes one value. */
+export const repeated = (key: string): Issue => ({
+  path: `/body/${key}`,
+  message: 'Expected one value',
+})
+
 /** Whether an empty control clears a field: its schema names `null`. An empty file picker only says "no new file". */
 function clears(plan: Fields, key: string, field: Schema): boolean {
   if (field['x-fyrqo-file']) return false
-  const others = plan.others.filter(([name]) => name === key).map(([, schema]) => schema)
-  const said = [field, ...others].map((schema) => takes(schema, 'null', plan.root))
+  const said = schemasOf(plan, key).map((schema) => takes(schema, 'null', plan.root))
   return said.includes(true) && !said.includes(false)
 }
 
@@ -145,18 +196,17 @@ export function queryValues(
     else grouped.set(k, [v])
   }
   return Object.fromEntries(
-    Array.from(grouped, ([k, values]) => [
-      k,
-      list(plan.props.get(k) ?? plan.extra, plan.root) || (!schema && values.length > 1)
-        ? values
-        : values[0],
-    ]),
+    Array.from(grouped, ([k, values]) => {
+      const list = values.length > 1 ? !schema || mayList(plan, k) : onlyList(plan, k)
+      return [k, list ? values : values[0]]
+    }),
   )
 }
 
 /**
  * Adds one control of a form; `false` for a second one of a field that holds one value. A list stays a list with just
- * one control. An empty control of an optional field is `null` where the schema takes it, else as if it was not sent.
+ * one control, and a field that no schema describes keeps all its values, as in a query. An empty control of an optional
+ * field is `null` where the schema takes it, else as if it was not sent.
  */
 export function formField(out: Schema, plan: Fields, key: string, value: unknown): boolean {
   const field = plan.props.get(key) ?? plan.extra
@@ -168,8 +218,10 @@ export function formField(out: Schema, plan: Fields, key: string, value: unknown
   } else if (Array.isArray(existing)) {
     existing.push(value)
     return true
-  } else if (existing !== undefined && existing !== null) return false
-  else if (list(field, plan.root)) next = [value]
+  } else if (existing !== undefined && existing !== null) {
+    if (field && !mayList(plan, key)) return false
+    next = [existing, value]
+  } else if (onlyList(plan, key)) next = [value]
   Object.defineProperty(out, key, {
     value: next,
     enumerable: true,

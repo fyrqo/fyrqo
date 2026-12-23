@@ -3,9 +3,17 @@
  */
 import { rustStr } from '#compiler/rust'
 import { isRecord, record } from '#config/guards'
+import { holdsList } from '#openapi/portable'
 
 type Json = Record<string, unknown>
-type Field = { name: string; required: boolean; fallback?: string | undefined; check: string }
+type Field = {
+  name: string
+  required: boolean
+  fallback?: string | undefined
+  /** Whether the field holds a list: one text from a URL or a form is a list of one. */
+  list: boolean
+  check: string
+}
 type Limit = { op: string; value: number; message: string }
 interface Node {
   name: string
@@ -53,6 +61,7 @@ function node(name: string, s: Json, visit: (s: Json) => string): Node {
       name,
       required: required.has(name),
       fallback: Object.hasOwn(prop, 'default') ? quote(prop.default) : undefined,
+      list: holdsList(prop, prop),
       check: visit(prop),
     }
   })
@@ -137,9 +146,10 @@ function js(n: Node): string {
     out.push('if(v&&typeof v==="object"&&!Array.isArray(v)){const o={};')
     for (const f of n.fields) {
       const k = quote(f.name),
-        at = `p+${quote(`/${f.name}`)}`
+        at = `p+${quote(`/${f.name}`)}`,
+        x = f.list ? `t&&typeof v[${k}]==="string"?[v[${k}]]:v[${k}]` : `v[${k}]`
       out.push(
-        `if(e.length>=h.limit)return o;if(Object.hasOwn(v,${k})&&v[${k}]!==undefined)h.put(o,${k},${f.check}(v[${k}],${at},e,t));`,
+        `if(e.length>=h.limit)return o;if(Object.hasOwn(v,${k})&&v[${k}]!==undefined)h.put(o,${k},${f.check}(${x},${at},e,t));`,
       )
       if (f.fallback !== undefined) out.push(`else h.put(o,${k},JSON.parse(${quote(f.fallback)}));`)
       else if (f.required) out.push(`else e.push({path:${at},message:"Required"});`)
@@ -214,7 +224,7 @@ function rust(n: Node): string {
   if (!n.types.length || n.types.includes('object')) {
     const fields = n.fields.map(
       (f) =>
-        `(${rustStr(f.name)},${f.required},${f.fallback === undefined ? 'None' : `Some(${rustStr(f.fallback)})`},${f.check})`,
+        `(${rustStr(f.name)},${f.required},${f.fallback === undefined ? 'None' : `Some(${rustStr(f.fallback)})`},${f.list ? `|x,p,e,t|${f.check}(&h::listed(x,t),p,e,t)` : f.check})`,
     )
     out.push(
       `if let Value::Object(obj)=&v{return h::object(obj,p,e,t,&[${fields.join(',')}],${n.extra === false},${n.extra ? `Some(${n.extra})` : 'None'});}`,

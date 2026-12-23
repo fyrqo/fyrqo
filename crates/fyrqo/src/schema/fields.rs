@@ -79,13 +79,25 @@ impl<'a> Fields<'a> {
     fn get(&self, name: &str) -> Option<&'a Json> {
         self.props.get(name).copied().or(self.extra)
     }
+    /// The schemas a field can have: one from each place that names it, else the one of all other names.
+    fn all<'b>(&'b self, name: &'b str) -> impl Iterator<Item = &'a Json> + 'b {
+        let others = self.others.iter().filter(move |(k, _)| *k == name).map(|(_, schema)| *schema);
+        self.get(name).into_iter().chain(others)
+    }
+    /// Whether a field may hold a list, beside other things.
+    fn may_list(&self, root: &Json, name: &str) -> bool {
+        self.all(name).any(|s| takes(s, "array", root, 0) == Some(true))
+    }
+    /// Whether a field holds nothing but a list, so that one value is a list of one.
+    fn only_list(&self, root: &Json, name: &str) -> bool {
+        self.get(name).is_some() && self.all(name).all(|s| holds_list(s, root))
+    }
     /// Whether an empty control clears a field: its schema names `null`. An empty file picker only says "no new file".
     fn clears(&self, root: &Json, name: &str, field: &Json) -> bool {
         if field.get("x-fyrqo-file").is_some() {
             return false;
         }
-        let others = self.others.iter().filter(|(k, _)| *k == name).map(|(_, schema)| *schema);
-        let said: Vec<_> = std::iter::once(field).chain(others).map(|s| takes(s, "null", root, 0)).collect();
+        let said: Vec<_> = self.all(name).map(|s| takes(s, "null", root, 0)).collect();
         said.contains(&Some(true)) && !said.contains(&Some(false))
     }
 }
@@ -136,7 +148,7 @@ fn takes(s: &Json, kind: &str, root: &Json, depth: u64) -> Option<bool> {
 }
 
 /// Whether a field holds a list: also one that may be `null` instead, or that a `$ref` names.
-fn list(s: &Json, root: &Json) -> bool {
+pub(super) fn holds_list(s: &Json, root: &Json) -> bool {
     if s.get("type").is_some() {
         return names(s, "array");
     }
@@ -165,26 +177,28 @@ pub(super) fn query(schema: &Json, ctx: &crate::Ctx) -> Object {
         if field.is_none() && !plan.required.contains(key.as_str()) && !plan.strict {
             continue;
         }
-        if field.is_some_and(|s| list(s, schema)) {
-            push(&mut out, key, Value::str(value));
-        } else {
-            out.entry(key).or_insert_with(|| Value::str(value));
+        let value = Value::str(value);
+        match out.get_mut(&key) {
+            Some(Value::Array(items)) => Arc::make_mut(items).push(value),
+            Some(first) if plan.may_list(schema, &key) => *first = Value::array(vec![first.clone(), value]),
+            // The first value of a field that holds one.
+            Some(_) => {}
+            None => {
+                let value = if plan.only_list(schema, &key) { Value::array(vec![value]) } else { value };
+                out.insert(key, value);
+            }
         }
     }
     out
 }
 
-fn push(out: &mut Object, key: String, value: Value) {
-    if let Value::Array(items) = out.entry(key).or_insert_with(|| Value::array(Vec::new())) {
-        Arc::make_mut(items).push(value);
-    }
-}
-
-/// The controls of a form, as `formField` in `fields.ts`. A list stays a list with just one control. An empty control
-/// of an optional field is `null` where the schema takes it, else as if it was not sent.
+/// The controls of a form, as `formField` in `fields.ts`. A list stays a list with just one control, and a field that
+/// no schema describes keeps all its values. An empty control of an optional field is `null` where the schema takes it,
+/// else as if it was not sent. The value holds what was read, also when a field was sent twice that holds one value.
 pub(super) fn form(s: &Json, pairs: impl IntoIterator<Item = (String, Value)>, issues: &mut Vec<Issue>) -> Value {
     let plan = Fields::read(s);
     let mut out = Object::new();
+    let mut repeated = None;
     for (k, v) in pairs {
         let field = plan.get(&k);
         let empty = matches!(&v, Value::String(t) if t.is_empty());
@@ -199,14 +213,18 @@ pub(super) fn form(s: &Json, pairs: impl IntoIterator<Item = (String, Value)>, i
                 Arc::make_mut(items).push(v);
                 continue;
             }
-            None | Some(Value::Null) if field.is_some_and(|f| list(f, s)) => Value::array(vec![v]),
+            None | Some(Value::Null) if plan.only_list(s, &k) => Value::array(vec![v]),
             None | Some(Value::Null) => v,
+            Some(first) if field.is_none() || plan.may_list(s, &k) => Value::array(vec![first.clone(), v]),
             Some(_) => {
-                super::issue(issues, &format!("/body/{k}"), "Expected one value");
-                return Value::Undefined;
+                repeated.get_or_insert(k);
+                continue;
             }
         };
         out.insert(k, next);
+    }
+    if let Some(k) = repeated {
+        super::issue(issues, &format!("/body/{k}"), "Expected one value");
     }
     Value::Object(Arc::new(out))
 }

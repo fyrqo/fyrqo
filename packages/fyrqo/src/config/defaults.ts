@@ -611,6 +611,10 @@ export const SCHEMA_NUMERIC = '^-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?
 export const SCHEMA_PATTERN_CACHE = 256
 /** Bound request validation work and diagnostic responses in both runtimes. */
 export const SCHEMA_MAX_ISSUES = 100
+/** A longer body is looked at before a schema library gets it, as a library lists all that is wrong: at this many
+ * items of each list. Of a list with one wrong item in thirty that finds ten. */
+export const SCHEMA_LARGE_BODY = 64 * 1024
+export const SCHEMA_SAMPLE = 300
 export const SCHEMA_MAX_DEPTH = 64
 /** How long (ms) a write to a SQLite file waits for another writer, in this process or another one. */
 export const SQLITE_BUSY_TIMEOUT = 5000
