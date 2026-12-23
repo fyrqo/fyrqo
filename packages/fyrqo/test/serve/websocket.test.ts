@@ -4,6 +4,7 @@
  */
 import { afterAll, expect, test } from 'bun:test'
 import { connect, createServer, Socket } from 'node:net'
+import { WEBSOCKET_FRAGMENTS } from '../../src/config/defaults.ts'
 import { nodeWebSocket, type SocketShim } from '../../src/serve/websocket.ts'
 
 /** Seconds: a client has a third of them to answer. */
@@ -184,6 +185,17 @@ test('a large message is not copied again for every piece of it', () => {
   const from = performance.now()
   expect(received(size, pieces)).toEqual([size])
   expect(performance.now() - from).toBeLessThan(2000)
+})
+
+test('a message comes in a limited number of frames, also when they are empty', () => {
+  /** One letter in the first of `count` frames, and nothing in the others. */
+  const inFrames = (count: number) =>
+    Array.from({ length: count }, (_, i) => {
+      const last = i === count - 1 ? 0x80 : 0
+      return Buffer.from(i === 0 ? [last | 1, 0x81, 0, 0, 0, 0, 0x61] : [last, 0x80, 0, 0, 0, 0])
+    })
+  expect(received(1024, inFrames(WEBSOCKET_FRAGMENTS))).toEqual([1])
+  expect(received(1024, inFrames(WEBSOCKET_FRAGMENTS + 1))).toEqual([])
 })
 
 test('the limit counts to the byte, whatever number an app gives', () => {

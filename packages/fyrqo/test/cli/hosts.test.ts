@@ -195,6 +195,36 @@ export default job({
   expect(Reflect.get(globalThis, 'mailSent')).toBe(true)
 })
 
+test.each([
+  ['vercel', '.vercel/output/functions/render.func/index.js'],
+  ['netlify', '.netlify/functions-internal/fyrqo-server.mjs'],
+])(
+  '%s: a limit by address counts each visitor, by the address that the host names',
+  async (host, file) => {
+    const root = app({
+      'fyrqo.config.ts': `import { ${host}Adapter } from 'fyrqo/adapters/${host}'
+export default { adapter: ${host}Adapter(), rules: { '/me': { rateLimit: { limit: 1, window: 60 } } } }
+`,
+      'src/routes/+page.tsx': 'export default function Home() { return <h1>Home</h1> }\n',
+      'src/routes/me/+server.ts':
+        'export const GET = ({ platform }) => Response.json([platform.clientAddress, platform.region])\n',
+    })
+    await build(root)
+    const { default: call } = await import(join(root, file))
+    const visit = async (address: string): Promise<unknown> => {
+      // What a visitor writes into a header of their own is not asked.
+      const headers = new Headers({ 'x-forwarded-for': '198.51.100.1' })
+      if (host === 'vercel') headers.set('x-vercel-forwarded-for', `198.51.100.1, ${address}`)
+      const context = { region: 'fra', ...(host === 'netlify' ? { ip: address } : {}) }
+      const response: Response = await call(new Request('https://a.test/me', { headers }), context)
+      return response.ok ? response.json() : response.status
+    }
+    expect(await visit('203.0.113.7')).toEqual(['203.0.113.7', 'fra'])
+    expect(await visit('203.0.113.8')).toEqual(['203.0.113.8', 'fra'])
+    expect(await visit('203.0.113.7')).toBe(429)
+  },
+)
+
 describe('two services on one host', () => {
   /** A shop: its site and its API, both on `host`. */
   const shop = (
