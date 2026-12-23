@@ -5,13 +5,15 @@
  */
 import {
   IDEMPOTENCY_KV_PREFIX,
+  IDEMPOTENCY_MAX_BYTES,
+  IDEMPOTENCY_MAX_ENTRIES,
   IDEMPOTENCY_PENDING_TTL,
   IDEMPOTENCY_RETRY_AFTER,
   IDEMPOTENCY_TTL,
 } from '#config/defaults'
 import { SharedRun } from '#config/shared-run'
 import { base64url, toHex, unbase64url } from '#config/text'
-import { paced } from '#data'
+import { type ClientKeys, paced } from '#data'
 import type { EndpointModule, RequestContext } from '#router'
 import type { ApiOptions } from '#spec'
 import { waitUntil } from './cache.ts'
@@ -32,6 +34,18 @@ type Replay = (
  */
 const ANSWERS = `${IDEMPOTENCY_KV_PREFIX}:`
 const NOTES = `${IDEMPOTENCY_KV_PREFIX}-run:`
+
+/** What `ctx.kv` in memory has room for. */
+const keys: ClientKeys = {
+  prefix: IDEMPOTENCY_KV_PREFIX,
+  entries: IDEMPOTENCY_MAX_ENTRIES,
+  bytes: IDEMPOTENCY_MAX_BYTES,
+  bytesOf: (text) => text.length,
+  full: () =>
+    console.warn(
+      '[fyrqo] ctx.kv in memory has no room for more Idempotency-Keys, so the oldest are dropped before their `ttl` and a repeat of one runs again. Keep them in a stored driver (`data.kv`), and limit such routes with `rateLimit`.',
+    ),
+}
 
 interface Stored {
   f: string
@@ -143,7 +157,7 @@ function sweep(claims: Map<string, Claim>): void {
 }
 
 /** Reserve a key on this handler before the first asynchronous KV lookup, even for an external driver. */
-export function idempotencyCode(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL): Replay {
+function replays(api?: ApiOptions, defaultTtl = IDEMPOTENCY_TTL): Replay {
   const claims = new Map<string, Claim>()
   const identify = identity(api)
   return async (ctx, scope, options, run) => {
@@ -252,3 +266,6 @@ async function replay(
   await keep({ s: response.status, h, b: base64url(bytes) })
   return response
 }
+
+/** The `idempotency()` plugin's code on the server (RFC 0031 §1): a handler gets it only when the app uses it. */
+export const idempotencyCode = { keys, replays }

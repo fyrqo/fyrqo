@@ -6,16 +6,11 @@
  * `kvCache` keeps the response cache in Workers KV.
  */
 
-import {
-  IDEMPOTENCY_KV_PREFIX,
-  IDEMPOTENCY_MAX_BYTES,
-  IDEMPOTENCY_MAX_ENTRIES,
-} from '#config/defaults'
 import type { DataOptions, DriverOptions } from '#spec'
 import { tooSoon } from './pace.ts'
 import { bind } from './sqlite.ts'
 import type { Database, FileStore, KvStore, RunResult } from './types.ts'
-import { Expiring, encode, readers } from './values.ts'
+import { type ClientKeys, Expiring, encode, readers } from './values.ts'
 
 export {
   checksOnAccess,
@@ -34,7 +29,7 @@ export { paced, tooSoon } from './pace.ts'
 export { memoryPubSub, type PubSub } from './pubsub.ts'
 export { sqlite, sqliteKv } from './sqlite.ts'
 export type { Database, FileStore, KvStore, RunResult, SqlStatement, StoredFile } from './types.ts'
-export { Expiring } from './values.ts'
+export { type ClientKeys, Expiring } from './values.ts'
 
 export type { DataOptions, DriverOptions }
 
@@ -240,19 +235,10 @@ export function kvCache<T = CachedPage>(
 }
 
 /** KV in memory, per process. */
-export function memoryKv(): KvStore {
+export function memoryKv(clients?: ClientKeys): KvStore {
   const values = new Expiring<string>()
-  // Clients choose these keys, so any number of them can come.
-  const answers = new Expiring<string>({
-    entries: IDEMPOTENCY_MAX_ENTRIES,
-    bytes: IDEMPOTENCY_MAX_BYTES,
-    bytesOf: (text) => text.length,
-    full: () =>
-      console.warn(
-        '[fyrqo] ctx.kv in memory has no room for more Idempotency-Keys, so the oldest are dropped before their `ttl` and a repeat of one runs again. Keep them in a stored driver (`data.kv`), and limit such routes with `rateLimit`.',
-      ),
-  })
-  const of = (key: string) => (key.startsWith(IDEMPOTENCY_KV_PREFIX) ? answers : values)
+  const theirs = clients && new Expiring<string>(clients)
+  const of = (key: string) => (theirs && key.startsWith(clients.prefix) ? theirs : values)
   return {
     async get(key) {
       const text = of(key).get(key)

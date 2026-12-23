@@ -36,7 +36,7 @@ export function sessionId(ctx: RequestContext): string | undefined {
 
 /** A retry is scoped to the route and visitor. The route may override the plugin's retention. */
 export function runOnce(
-  retry: ReturnType<typeof idempotencyCode> | undefined,
+  retry: ReturnType<(typeof idempotencyCode)['replays']> | undefined,
   ctx: RequestContext,
   routeId: string,
   setting: import('#router').EndpointModule['idempotent'],

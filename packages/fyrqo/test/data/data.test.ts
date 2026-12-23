@@ -8,6 +8,7 @@ import {
   IDEMPOTENCY_MAX_ENTRIES,
 } from '../../src/config/defaults.ts'
 import { createData, fsFiles, kvCache, memoryKv, sqlite, sqliteKv } from '../../src/data/index.ts'
+import { idempotencyCode } from '../../src/server/idempotency.ts'
 import { fakeKv, fakeR2 } from './fakes.ts'
 
 for (const [name, make] of [
@@ -35,7 +36,7 @@ for (const [name, make] of [
 test('memory keeps the newest answers to idempotency keys, and all that is not one', async () => {
   const warn = spyOn(console, 'warn').mockImplementation(() => {})
   try {
-    const kv = memoryKv()
+    const kv = memoryKv(idempotencyCode.keys)
     const id = (n: number) => `${IDEMPOTENCY_KV_PREFIX}:${n}`
     await kv.set('own', 'value')
     await kv.set(id(0), 'first')

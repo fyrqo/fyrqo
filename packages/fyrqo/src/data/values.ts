@@ -30,6 +30,11 @@ export interface Room<V> {
   full(): void
 }
 
+/** The room for keys that begin with `prefix`, where clients choose them: any number of them can come. */
+export interface ClientKeys extends Room<string> {
+  prefix: string
+}
+
 /**
  * Values in memory that expire. Each write also looks at two old ones, so those that nobody reads again go too,
  * without a timer.

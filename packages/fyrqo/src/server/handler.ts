@@ -167,7 +167,13 @@ export function createAppHandler(app: App): Handler {
   /** The latest platform `env` (Workers bindings are the same object for every request). */
   let bindings: Record<string, unknown> | undefined
   // The app's own drivers (`drivers` in src/hooks.ts) are made on first use, once the host's bindings are known.
-  const data = createData(app.options?.data, () => bindings, app.hooks?.drivers)
+  const data = createData(
+    app.options?.data,
+    () => bindings,
+    app.hooks?.drivers,
+    undefined,
+    code.idempotency?.keys,
+  )
   // The broker between instances (`drivers.pubsub`), if the app has one: `sync` stores and channel rooms use it.
   const pubsub = createPubSub(app.hooks?.drivers, () => bindings)
   installStoreSync(pubsub)
@@ -211,7 +217,7 @@ export function createAppHandler(app: App): Handler {
     : undefined
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
-  const retry = code.idempotency?.(apiOptions, code.idempotencyTtl)
+  const retry = code.idempotency?.replays(apiOptions, code.idempotencyTtl)
   /** `app.trailingSlash`: where `/about/` and `/about` lead. */
   const slashes = app.options?.trailingSlash ?? TRAILING_SLASH
   /** `app.csrf`: refuse form posts from other sites (on unless `false`). */

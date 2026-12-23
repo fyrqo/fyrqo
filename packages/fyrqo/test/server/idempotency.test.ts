@@ -1,11 +1,11 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, mock, test } from 'bun:test'
 import { memoryKv } from '../../src/data/index.ts'
 import { createClient } from '../../src/openapi/client.ts'
 import { contract } from '../../src/openapi/contract.ts'
 import { backoff } from '../../src/openapi/retry.ts'
 import { s } from '../../src/openapi/schema.ts'
 import { createHandler, error } from '../../src/server/handler.ts'
-import { idempotencyKey } from '../../src/server/idempotency.ts'
+import { idempotencyCode, idempotencyKey } from '../../src/server/idempotency.ts'
 
 describe('idempotency keys', () => {
   test('keys: a structured-field string or bare, printable, at most 255', () => {
@@ -257,6 +257,32 @@ test('simultaneous requests share one claim across a slow driver and a 205 has n
   expect(again.status).toBe(205)
   expect(again.body).toBeNull()
   expect(runs).toBe(1)
+})
+
+test('a store in memory keeps no more keys than the plugin has room for', async () => {
+  let runs = 0
+  const full = mock(() => {})
+  const handle = createHandler({
+    routes: [
+      {
+        id: '/save',
+        pattern: '/save',
+        layouts: [],
+        endpoint: { idempotent: {}, POST: () => Response.json(++runs) },
+      },
+    ],
+    manifest: { islands: {}, loader: '' },
+    builtins: {
+      idempotency: { ...idempotencyCode, keys: { ...idempotencyCode.keys, entries: 1, full } },
+    },
+  })
+  const send = async (key: string): Promise<unknown> => {
+    const headers = { 'idempotency-key': key }
+    return (await handle(new Request('http://localhost/save', { method: 'POST', headers }))).json()
+  }
+  // The second key takes the place of the first, which is a new request then.
+  expect([await send('a'), await send('a'), await send('b'), await send('a')]).toEqual([1, 1, 2, 3])
+  expect(full).toHaveBeenCalledTimes(1)
 })
 
 test('event streams are returned immediately and never buffered for replay', async () => {
