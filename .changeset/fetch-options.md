@@ -10,6 +10,6 @@ Changes (Requests): `fetch` in server code passes every option on to the platfor
 - A `FormData` body arrives with the right `boundary`: the other side could not read the form. An async iterable works as a body on Node. A stream no longer gets the type `text/plain`.
 - On Node, the reason of a failed call is in `error.cause` itself (`error.cause.code` is `ECONNREFUSED`), as on Bun. It was one level deeper, in `error.cause.cause`.
 
-**What to do:** search your server code for `fetch` calls with options that did nothing so far. A call with `redirect: 'manual'` now gets the 302 and not the page behind it, a call with `proxy` now goes through the proxy, and a wrong `integrity` hash now fails.
+**What to do:** search your server code for `fetch` calls with options that did nothing so far. A call with `redirect: 'manual'` now gets the 302 and not the page behind it, a call with `proxy` now goes through the proxy, and a wrong `integrity` hash now fails. If your code reads the reason of a failed call on Node, read `error.cause.code`, not `error.cause.cause.code`.
 
 On both runtimes a redirect whose `Location` holds UTF-8 characters that are not percent-encoded goes to the right address.

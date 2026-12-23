@@ -12,4 +12,4 @@ Changes (Servers): a server starts only with the plugins it was built with. The 
 
 **What to do:** set the variables that the list reads for the server too. `process.env.NODE_ENV` in the list keeps the value it had in the build.
 
-Changes (Servers): checks in the config run on the server too, when they are about what the list uses: `if (!secret) throw new Error('Set SECRET')`.
+Changes (Servers): checks in the config run on the server too, when they are about something that the list of plugins uses: `if (!secret) throw new Error('Set SECRET')`.

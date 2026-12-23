@@ -4,7 +4,7 @@
 
 A schema of a library checks itself on the TypeScript runtime, so no keyword of its JSON Schema stops the app or the build any more. A Zod record, tuple, `.multipleOf()` or `.meta()` works in `params`, `query`, `body`, `search` and forms, and so do their counterparts in Valibot and ArkType. Text from a query or a form still becomes the type the schema asks for, now also inside a tuple, a nullable list and a record by name pattern.
 
-Changes (API): for queries and forms, a library's own messages arrive, for every field at once. Before, Fyrqo's messages by the JSON Schema came first (`Expected integer`, `Does not match …`) and could hide the library's. Defaults are filled in by the library alone.
+Changes (API): for queries and forms, the messages of your schema library (Zod, Valibot, ArkType) arrive, for every field at once. Before, Fyrqo's messages by the JSON Schema came first (`Expected integer`, `Does not match …`) and could hide the library's. Defaults are filled in by the library alone.
 
 **What to do:** if a test or a client compares such a message, give it the library's text.
 

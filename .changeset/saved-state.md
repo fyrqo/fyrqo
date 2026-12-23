@@ -4,11 +4,11 @@
 
 Saved state survives Back, other tabs, slow storage and undo.
 
-Changes (State): a storage driver gets one write at a time, and the next one holds the newest state. If your driver counts or logs each `set`, it sees fewer calls. When the visitor leaves the page, the waiting write starts at once.
+Changes (State): the storage of a store's `persist` gets one write at a time, and the next one holds the newest state. If a storage of your own counts or logs each `set`, it sees fewer calls. When the visitor leaves the page, the waiting write starts at once.
 
 Changes (State): with `history()`, loading a saved copy is no step any more, and a step goes back over the fields it changed only. The first undo after opening a page could empty a document and save the empty one.
 
-Changes (State): a field that changes right after the page starts counts as changed. `$commit(saved)` takes the state that you sent, so what was typed while the request ran stays unsaved and the guard still asks. Use it like this: `const sent = form.$snapshot(); await api.save(sent); form.$commit(sent)`. `$commit()` works as before.
+Changes (State): a field of a store that changes right after the page starts counts as changed. `$commit(saved)` takes the state that you sent, so what was typed while the request ran stays unsaved, and leaving the page still asks. Use it like this: `const sent = form.$snapshot(); await api.save(sent); form.$commit(sent)`. `$commit()` works as before.
 
 Changes (State): a `resource` with a fixed `key` and a changing source fetches again, and development says what to write. With `cacheKey` it keeps a result and a saved copy for each value of the source. It showed the first value's result for all of them.
 

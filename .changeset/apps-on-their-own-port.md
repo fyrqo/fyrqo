@@ -9,6 +9,6 @@ Changes (Servers): `fyrqo start` with several named apps gives each app an addre
 - `start()` from `fyrqo/serve` refuses a second app on an address that is in use by the first.
 - An empty `HOST` variable counts as not set, as on the Rust server.
 
-**What to do:** if a proxy or a health check uses one port for all apps, look where each app listens now, or give each app a `port`.
+**What to do:** if a proxy or a health check uses one port for all apps, look where each app listens now, or give each app a `port`. Two apps with the same address stop the start, so give each app a `server.admin.port` of its own if `server.admin` is at the top of the config.
 
 `fyrqo start web` alone works as before: `PORT`, the app's `port`, or 3000.

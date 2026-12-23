@@ -6,8 +6,8 @@ Changes (Servers): on Node, an answer that goes out before the request's body wa
 
 What changes in an app on Node:
 
-- **Work after the answer** (`ctx.defer`, a `background` hook) can finish reading a body it has begun to read. It can no longer begin to: the read fails with an error that says so. On Bun and Workers it was so already.
+- **Work after the answer** (`ctx.defer`, a `background` hook) that begins to read the body gets an error that says so. On Bun and Workers it was so already.
 - **`request.body.cancel()`** no longer closes the connection.
 - **An upload that the client breaks off** fails with the reason of `request.signal`.
 
-**What to do:** read the body before you answer, and give the work what it needs.
+**What to do:** look at work that runs after the answer (`ctx.defer`, a `background` hook) and reads the request's body. It can finish reading a body it has begun to read, but it can no longer begin to. Read the body before you answer, and give that work what it needs.

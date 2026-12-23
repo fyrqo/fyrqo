@@ -18,4 +18,4 @@ Changes (Servers): a `Cache-Control` for pages in the config's `headers` is also
 
 Changes (Servers): on the TypeScript server with the etag plugin, an answer made with json() has its `ETag` also when the app set a header or a cookie for it. So a client that has the answer already gets a 304.
 
-Changes (Servers): on the TypeScript server, such an answer goes out without `Content-Encoding` when it is only a few bytes long. Compressed, it was longer.
+Changes (Servers): on the TypeScript server, an answer made with json() for which the app set a header or a cookie goes out without `Content-Encoding` when it is only a few bytes long. Compressed, it was longer.

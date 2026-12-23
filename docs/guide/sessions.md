@@ -139,7 +139,8 @@ declare module 'fyrqo/router' {
 
 By default the data is in the cookie: nothing to set up, but a cookie holds about 4 KB, and a session lives until it
 times out. With cookie storage, changing an ID or clearing the browser cookie cannot
-revoke a copy held elsewhere. Choose server storage for immediate revocation.
+revoke a copy held elsewhere. A request that is still running when the visitor signs out can bring the session back, if
+it changes or prolongs it and its answer comes last. Choose server storage for immediate revocation.
 `store: 'kv'` keeps the data in [`ctx.kv`](/docs/storage) instead, under `fyrqo:session:<id>`, and the
 cookie carries only the encrypted id:
 
@@ -163,12 +164,13 @@ applies its own changes, the keys it set or deleted, to the newest stored data. 
 
 - `regenerate()` and `destroy()` happen whatever another request has written meanwhile.
 - A change that comes after another request ended the session (a sign-out, or a `regenerate()` that gave it a new id)
-  is not kept, so a session that ended never comes back. The log says so.
+  is not kept, so a session that ended does not come back. The log says so.
 - Of two sign-ins at the same moment (a double click), each gets a session: a request that calls `regenerate()` and sets
-  values has one of its own, with these values. Only when the visitor was not signed in before (the session had no
-  `regenerate()` yet): after a sign-out, nothing brings a session back.
+  values has one of its own, with these values.
+- When the visitor was signed in before (the session had a `regenerate()`), only the first of two such requests gives a
+  new session. The other one's answer has no cookie, because the session it came with may have ended by a sign-out.
 - Requests wait for each other within one server, five seconds at most. Servers that share a store do not: of two
-  changes within the same few milliseconds, the last one wins.
+  changes within the same few milliseconds, the last one wins, also over a sign-out.
 - Workers KV takes one write per second to a key, so there the second change is written a second later. When KV
   refuses to prolong a session that nobody changed, the request goes on and a later one prolongs it.
 

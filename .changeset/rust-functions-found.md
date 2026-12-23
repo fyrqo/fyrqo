@@ -17,7 +17,7 @@ What cargo does not compile is left out: a function under `#[cfg(…)]` for anot
 
 The fields of a struct are read to its end too, also when an attribute in it holds a `}` or a `]`, such as a pattern to check. The endpoint's contract lost fields there.
 
-Changes (Rust): a build stops, with the file and the line, when one of these attributes stands on something it can't use. Examples are `#[fyrqo::codec("…")]` on a struct that is not `pub`, `#[fyrqo::before]` on a function that is not `pub async fn`, and any of them in the body of a `macro_rules!` macro. It also stops when cargo compiles one that the build could not find, in an `include!` file for example. Until now the app was built without it. `fyrqo dev` shows the message on the page, and goes on when the mistake is corrected.
+Changes (Rust): a build stops, with the file and the line, when one of Fyrqo's attributes stands on something it can't use. Examples are `#[fyrqo::codec("…")]` on a struct that is not `pub`, `#[fyrqo::before]` on a function that is not `pub async fn`, and any of them in the body of a `macro_rules!` macro. It also stops when cargo compiles one that the build could not find, in an `include!` file for example. Until now the app was built without it. `fyrqo dev` shows the message on the page, and goes on when the mistake is corrected.
 
 **What to do:** write the function as the message says, or remove the attribute.
 

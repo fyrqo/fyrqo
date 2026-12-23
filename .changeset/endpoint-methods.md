@@ -2,4 +2,6 @@
 'fyrqo': patch
 ---
 
-On the TypeScript runtime, an endpoint now answers only the methods it exports a handler for (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, and `HEAD` through `GET`). Every other method gets the 405, on every host, as on the Rust runtime.
+Changes (API): on the TypeScript runtime, an endpoint answers `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, and `HEAD` through `GET`, when it exports a handler for them. Every other method gets the 405, on every host, as on the Rust runtime.
+
+**What to do:** answer another method, such as `PROPFIND`, in `handle` of `src/hooks.ts`.
