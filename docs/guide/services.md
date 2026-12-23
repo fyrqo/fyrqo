@@ -83,11 +83,7 @@ That name changes when a second app gets a job `cleanup`, when that app no longe
 app in front. Servers of the old version go on with the jobs that wait under the old name. The new ones leave them
 alone, since nobody can tell which app sent them. A dead letter from the time when the name was `cleanup` is
 `/cleanup` for them. So let the queue run empty before such a change, or give what is left to one of the apps
-afterwards:
-
-```sql
-UPDATE fyrqo_jobs SET name = 'billing/cleanup' WHERE name = 'cleanup'
-```
+afterwards, in the database: `UPDATE fyrqo_jobs SET name = 'billing/cleanup' WHERE name = 'cleanup'`.
 
 ## Public assets
 
