@@ -3,9 +3,12 @@
 //! store that fails fails the request instead of letting it go on without, or with a stale, session.
 
 use futures_executor::block_on;
-use fyrqo::app::{EndpointModule, handler_fn, load_fn};
+use fyrqo::app::{EndpointModule, error_fn, handler_fn, load_fn};
 use fyrqo::session::{SessionData, SessionStore};
-use fyrqo::{App, AppOptions, Body, BoxFuture, Platform, Request, Route, TestPlatform, Value, json};
+use fyrqo::{
+    App, AppOptions, Body, Boundary, BoxFuture, Fallback, PageModule, Platform, Request, Route, TestPlatform, Value,
+    json,
+};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -83,6 +86,11 @@ fn at(seconds: f64) -> Arc<dyn Platform> {
 
 /// `POST /login` signs in (a new id), `GET /me` needs a session, `POST /logout` ends it.
 fn app(store: Arc<dyn SessionStore>) -> App {
+    heard_app(store, Arc::default())
+}
+
+/// [`app`], and what `handleError` hears of it.
+fn heard_app(store: Arc<dyn SessionStore>, heard: Arc<Mutex<Vec<String>>>) -> App {
     let mut login = Route::new("/login");
     let mut e = EndpointModule::default();
     e.handlers.insert(
@@ -118,7 +126,26 @@ fn app(store: Arc<dyn SessionStore>) -> App {
     out.endpoint = Some(e);
     let session: fyrqo::spec::SessionOptions = serde_json::from_value(serde_json::json!({})).unwrap();
     let options = AppOptions { session: Some(session), ..Default::default() };
-    App::builder().route(login).route(me).route(out).options(options).session_store(store).build().unwrap()
+    let hear = error_fn(move |v: Value| {
+        let part = |name: &str| v.get(name).to_js_string();
+        let (id, message) = (v.get("ctx").get("requestId").to_js_string(), v.get("error").get("message"));
+        heard.lock().unwrap().push(format!("{id} {} {} {}", part("where"), part("status"), message.to_js_string()));
+        async { Ok(Value::Undefined) }
+    });
+    let sorry = PageModule::new(Arc::new(|_, props: Value| {
+        Box::pin(async move { Ok(Value::html(format!("<h1>Sorry: {}</h1>", props.get("message").to_js_string()))) })
+    }));
+    let error = Boundary { page: sorry, layouts: Vec::new() };
+    App::builder()
+        .route(login)
+        .route(me)
+        .route(out)
+        .fallback(Fallback { pattern: "/".into(), error: Some(Arc::new(error)), not_found: None })
+        .options(options)
+        .session_store(store)
+        .on_error(hear)
+        .build()
+        .unwrap()
 }
 
 /// Sends a request: its status, the session cookie it set (`name=value`, or `name=` when it expired it), its body.
@@ -225,4 +252,42 @@ fn a_store_that_fails_fails_the_request_closed() {
     store.fail_set.store(true, Ordering::SeqCst);
     let (status, set, _) = send(&app, "POST", "/login", None, 1003.0);
     assert_eq!((status, set), (500, None));
+}
+
+#[test]
+fn a_store_that_fails_is_told_to_handle_error_once_and_a_browser_gets_the_apps_error_page() {
+    let store = Arc::new(Recording::default());
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let app = heard_app(store.clone(), heard.clone());
+    let cookie = send(&app, "POST", "/login", None, 1000.0).1.unwrap();
+    let ask = |method: &str, path: &str, id: &str, accept: &str| {
+        let r = fyrqo::http::Request::builder()
+            .method(method)
+            .uri(format!("http://site.test{path}"))
+            .header("cookie", &cookie)
+            .header("accept", accept)
+            .header("x-request-id", id)
+            .body(Body::Empty)
+            .unwrap();
+        block_on(async {
+            let res = app.fetch(r, at(1001.0)).await;
+            let cache = res.headers().get("cache-control").map(|v| v.to_str().unwrap().to_string());
+            let status = res.status().as_u16();
+            let body = String::from_utf8(res.into_body().bytes(None).await.unwrap().to_vec()).unwrap();
+            (status, cache, body, std::mem::take(&mut *heard.lock().unwrap()))
+        })
+    };
+    let json = r#"{"status":500,"message":"Something went wrong"}"#;
+    store.fail_get.store(true, Ordering::SeqCst);
+    let (status, cache, body, told) = ask("GET", "/nowhere", "read-1", "text/html");
+    assert_eq!((status, cache.as_deref()), (500, Some("no-store")));
+    assert!(body.contains("<h1>Sorry: Something went wrong</h1>"), "{body}");
+    assert_eq!(told, ["read-1 request 500 Error: [fyrqo] session store: get failed (get: connection refused)"]);
+    let (status, _, body, told) = ask("GET", "/me", "read-2", "application/json");
+    assert_eq!((status, body.as_str(), told.len()), (500, json, 1));
+    store.fail_get.store(false, Ordering::SeqCst);
+    store.fail_delete.store(true, Ordering::SeqCst);
+    let (status, _, body, told) = ask("POST", "/logout", "write-1", "application/json");
+    assert_eq!((status, body.as_str()), (500, json));
+    assert_eq!(told, ["write-1 request 500 Error: [fyrqo] session store: delete failed (delete: connection refused)"]);
 }

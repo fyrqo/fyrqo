@@ -244,10 +244,13 @@ impl SessionStore for KvSessionStore {
 /// What a store failed to do, and why.
 type Failure = (&'static str, crate::Error);
 
+/// `ctx.session` of a request whose session could not be read, for its error page.
+pub(crate) const UNREAD: &str = "[fyrqo] ctx.session: the session store failed, so this request has no session";
+
 /// A store's failure, said as one: the request fails, it does not go on without the session.
 fn failed((op, e): Failure) -> crate::Error {
-    eprintln!("[fyrqo] session store: {op} failed: {e}");
-    crate::Error::Other(format!("[fyrqo] session store: {op} failed"))
+    let message = format!("[fyrqo] session store: {op} failed");
+    crate::Error::Thrown { name: "Error", message, cause: Some(e.to_string()) }
 }
 
 /// The request's session: from the cookie, and its data from `store` when there is one (none there: it was ended
@@ -313,11 +316,8 @@ pub async fn save(
     let Some(store) = store else {
         let mut state = locked(state);
         let cookie = state.commit(cfg, now).cookie;
-        if let Some(message) = cookie.as_deref().and_then(|line| too_large(line, &state.data, cfg.dev)) {
-            eprintln!("{message}");
-            return Err(crate::Error::Other(message));
-        }
-        return Ok(cookie);
+        let too_large = cookie.as_deref().and_then(|line| too_large(line, &state.data, cfg.dev));
+        return too_large.map_or(Ok(cookie), |message| Err(crate::Error::Other(message)));
     };
     let own = {
         let mut state = locked(state);

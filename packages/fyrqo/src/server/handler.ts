@@ -353,22 +353,28 @@ export function createAppHandler(app: App): Handler {
       ? async (ctx: HookContext): Promise<Response> =>
           localized(await dispatch(ctx, headers, loc), ctx, loc)
       : (ctx: HookContext): Promise<Response> => dispatch(ctx, headers, loc)
-    const answer = hook
-      ? async (): Promise<Response> => {
-          try {
-            return unlessError(await hook({ ctx: base, resolve: run }))
-          } catch (e) {
-            return fromThrown(pages, e, unrouted(base), headers, null)
-          }
-        }
-      : (): Promise<Response> => run(base)
-    return inRequest(url, platform, loaded, waitFor, answer)
+    const failed = (e: unknown, sent = headers): Promise<Response> =>
+      fromThrown(pages, e, unrouted(base), sent, null)
+    const answer =
+      loaded && 'failure' in loaded
+        ? (): Promise<Response> => failed(loaded.failure)
+        : hook
+          ? async (): Promise<Response> => {
+              try {
+                return unlessError(await hook({ ctx: base, resolve: run }))
+              } catch (e) {
+                return failed(e)
+              }
+            }
+          : (): Promise<Response> => run(base)
+    return inRequest(url, platform, loaded, waitFor, answer, failed)
   }
 
   /**
    * Runs a request's answer in its scope: one instance of each store for its hooks, guards, loaders, actions,
    * endpoints and renders (made here, so a render's copy of the scope shares it), the session's part only when there
-   * is one. Waits for the deferred work past `app.deferMaxTasks`, then writes the session.
+   * is one. Waits for the deferred work past `app.deferMaxTasks`, then writes the session. When that fails, the answer
+   * is an error's, with none of the headers of the first: they may say that somebody signed in.
    */
   async function inRequest(
     url: URL,
@@ -376,6 +382,7 @@ export function createAppHandler(app: App): Handler {
     loaded: LoadedSession | undefined,
     waitFor: readonly Promise<unknown>[],
     answer: () => Promise<Response>,
+    failed: (e: unknown, sent: Headers) => Promise<Response>,
   ): Promise<Response> {
     const data = new Map<unknown, unknown>()
     data.set(URL_KEY, url)
@@ -390,11 +397,15 @@ export function createAppHandler(app: App): Handler {
     const response = await runInRequest({ data }, answer)
     if (waitFor.length > 0) await Promise.allSettled(waitFor)
     if (!loaded || !ends) return response
-    // Before the session is written: `session`-scoped stores save into it.
-    for (const end of ends) end()
-    const committing = loaded.commit()
-    const cookie = committing instanceof Promise ? await committing : committing
-    return cookie ? withCookie(response, cookie) : response
+    try {
+      // Before the session is written: `session`-scoped stores save into it.
+      for (const end of ends) end()
+      const committing = loaded.commit()
+      const cookie = committing instanceof Promise ? await committing : committing
+      return cookie ? withCookie(response, cookie) : response
+    } catch (e) {
+      return runInRequest({ data }, () => failed(e, new Headers()))
+    }
   }
 
   /** Redirects to the page in this locale, and `Vary` for pages whose locale was detected. */

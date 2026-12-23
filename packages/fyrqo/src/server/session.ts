@@ -328,6 +328,11 @@ export const noSession: Session = unavailableSession(
   '[fyrqo] ctx.session needs the sessions plugin in fyrqo.config.ts: `plugins: [sessions()]`',
 )
 
+/** `ctx.session` of a request whose session could not be read, for its error page. */
+const unreadSession: Session = unavailableSession(
+  '[fyrqo] ctx.session: the session store failed, so this request has no session',
+)
+
 /** `ctx.session` in the render `revalidate` keeps for everybody. */
 export const nobodysSession: Session = unavailableSession(
   '[fyrqo] ctx.session: a route with `revalidate` is rendered for everybody, so it has no session (read it in an island, or remove `revalidate`)',
@@ -350,7 +355,10 @@ export function requestSession(
   // Without keys nothing is read: not the cookies, and no promise to wait for.
   if (typeof secrets === 'string') return unavailable(secrets)
   const raw = cookie(config.cookie)
-  if (raw) return opened(raw, config, secrets, onEvent, store)
+  if (raw)
+    return opened(raw, config, secrets, onEvent, store).catch(
+      (failure): LoadedSession => ({ session: unreadSession, commit: () => null, failure }),
+    )
   // A visitor without a session: one is made if the request reads it, else nothing is.
   return new Unopened(() => sessionOf(null, undefined, config, secrets, onEvent, store))
 }
@@ -389,6 +397,8 @@ export interface LoadedSession {
   readonly session: Session
   /** The `Set-Cookie` value to send, if the session changed or must be kept alive; `null` otherwise. */
   commit(): string | null | Promise<string | null>
+  /** What the store threw when the session was read: the request fails with it. */
+  readonly failure?: unknown
 }
 
 /**

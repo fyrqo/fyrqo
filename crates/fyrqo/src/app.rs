@@ -1633,7 +1633,7 @@ impl App {
         ctx.cdn = inner.cdn.clone();
         let answered_by = ctx.answered_by.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
-        // A store that fails fails the request: `Err`, answered with a 500 in place of the route.
+        // A store that fails fails the request: `Err`, answered with an error in place of the route.
         let store = inner.session_store.as_deref();
         let session = match inner.options.session.as_ref().filter(|_| cfg!(feature = "sessions")) {
             Some(o) => match crate::session::config(o, inner.dev(), &*ctx.platform) {
@@ -1654,6 +1654,13 @@ impl App {
             },
             None => Ok(None),
         };
+        let (session, unread) = match session {
+            Ok(session) => (session, None),
+            Err(e) => {
+                ctx.session_error = Some(crate::session::UNREAD.into());
+                (None, Some(e))
+            }
+        };
         // `session` stores read and save themselves in the session loaded above.
         ctx.stores = Arc::new(crate::store::Stores::with_session(ctx.session.clone()));
         let stores = ctx.stores.clone();
@@ -1668,14 +1675,13 @@ impl App {
         }
         let ctx = Arc::new(ctx);
         let path = ctx.route_path().to_owned();
-        let mut answer = match &session {
-            Ok(_) => match slash {
-                Some(to) => redirect(&to, 308),
-                None => inner.handle(ctx).await,
-            },
-            Err(e) => inner.store_failed(e),
+        let session = session.map(|(cfg, state)| (cfg, state, ctx.clone()));
+        let mut answer = match (slash, unread) {
+            (Some(to), _) => redirect(&to, 308),
+            (None, Some(e)) => inner.failed(e, &ctx).await,
+            (None, None) => inner.handle(ctx).await,
         };
-        if let Ok(Some((cfg, state))) = session {
+        if let Some((cfg, state, ctx)) = session {
             // Before the session is written: `session` stores that changed save into it.
             stores.save_sessions();
             let now = (now_ms / 1000.0).floor() as i64;
@@ -1688,7 +1694,12 @@ impl App {
                 }
                 Ok(None) => {}
                 // Not the answer the route gave: it may say "signed out" of a session the store still holds.
-                Err(e) => answer = inner.store_failed(&e),
+                Err(e) => {
+                    if let Ok(mut headers) = ctx.out_headers.lock() {
+                        headers.clear();
+                    }
+                    answer = inner.failed(e, &ctx).await;
+                }
             }
         }
         let mut response = inner.finish(&method, &req_headers, answer);
@@ -1778,10 +1789,9 @@ impl Inner {
         self.options.dev
     }
 
-    /// The answer when the session store failed, as the TS runtime gives it: a plain 500 (the message in dev).
-    fn store_failed(&self, e: &crate::Error) -> Response {
-        let message = if self.dev() { e.to_string() } else { "Something went wrong".to_string() };
-        plain_error(500, &message, HeaderMap::new())
+    /// The answer to a request that failed outside its route: in the hook, or with its session.
+    async fn failed(self: &Arc<Self>, e: Error, ctx: &Ctx) -> Response {
+        self.from_thrown(e, &ctx.routed(Params::new(), None), None).await
     }
 
     /// Logs an unexpected error and tells `handleError` (in the background), which can't change the answer.
@@ -1847,7 +1857,7 @@ impl Inner {
         match hook(ctx.clone(), Next { app: self.clone() }).await {
             Ok(r) => r,
             // `ctx.route` said which route would answer: none did.
-            Err(e) => self.from_thrown(e, &ctx.routed(Params::new(), None), None).await,
+            Err(e) => self.failed(e, &ctx).await,
         }
     }
 

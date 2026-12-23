@@ -238,9 +238,9 @@ Serve this `handler` as [your own host](/docs/deployment#your-own-host) does.
   session fixation), and an id read from the store or a log can't be turned into a cookie without your keys.
 - **The cookie** carries the id and the session's timestamps, never its data.
 - **The timeouts** are the cookie's: a session past `idle` or `maxAge` is over, whatever the store still holds.
-- **A store that fails fails the request** with a 500. Fyrqo never goes on with a session it could not read, never
-  sends a cookie for data the store did not keep, and never answers a sign-out that left the session alive in the
-  store.
+- **A store that fails fails the request** with a 500: your [error page](/docs/error-handling), and `handleError`
+  hears of it. Fyrqo never goes on with a session it could not read, never sends a cookie for data the store did not
+  keep, and never answers a sign-out that left the session alive in the store.
 
 `kvSessionStore(kv, prefix)` is the store over any `KvStore` (what `store: 'kv'` uses), and `memorySessionStore()`
 keeps sessions in the process, for tests. A store object is a TS-runtime store. In Rust, implement
