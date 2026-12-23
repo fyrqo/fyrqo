@@ -217,7 +217,9 @@ export const BUDGETS = {
   // the page and frames that only change their place (250 B), fields and dialogs of component libraries (90 B), files,
   // which the browser loads under the name the server gives (150 B), the end of a session and the answer of a newer
   // version to a form (270 B), an address that the app changed, a policy with `sandbox`: +1,253 B, 8,183 → 9,436 B.
-  router: 9.22 * 1024,
+  // 9.22 KB until closing a menu or a dialog took back neither a frame of the page nor the address that the page was given
+  // while it was open, and Back went past the entry that stays for a frame: +194 B, 9,436 → 9,630 B.
+  router: 9.41 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
   // Load missing route sheets only on navigation, respecting integrity and media.
@@ -230,7 +232,8 @@ export const BUDGETS = {
   // 7.99 KB until Chrome's developer tools showed a form's fields (see `router`): +8 B, 8,177 → 8,185 B.
   // 8 KB until more stayed right over a page change (see `router`): +243 B, 8,185 → 8,428 B.
   // 8.24 KB until a page change left alone what is not the page's (see `router`): +1,231 B, 8,428 → 9,659 B.
-  'router-split': 9.44 * 1024,
+  // 9.44 KB until closing a menu took back neither a frame nor an address (see `router`): +194 B, 9,659 → 9,853 B.
+  'router-split': 9.63 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

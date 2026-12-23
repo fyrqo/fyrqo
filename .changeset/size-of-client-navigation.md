@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes (Pages): an app with client navigation loads other `client code` than before, `at most 1.9 KB more` with Brotli. Most of it is in the router: what keeps the focus, the place of the reader, frames, shadow roots and what other scripts added over a change of page. The rest is in the stores.
+Changes (Pages): an app with client navigation loads other `client code` than before, `at most 2.1 KB more` with Brotli. Most of it is in the router: what keeps the focus, the place of the reader, frames, shadow roots and what other scripts added over a change of page. The rest is in the stores.
 
 Changes (Pages): the small inline script that starts islands is another one: `<script type="module"…requestIdleCallback…</script>`. A policy that Fyrqo writes has its new hash.
 
