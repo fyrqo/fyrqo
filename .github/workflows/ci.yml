@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Release starts it on the branch of the version pull request, whose own run would wait for an approval.
+  # Release starts it on the branch of the version pull request. That one's own run waits for an approval, and then
+  # takes over what this one passed.
   workflow_dispatch:
 
 # A newer push to a pull request replaces its run. On main every commit has its own run to the end: Release waits

@@ -158,8 +158,9 @@ Two npm packages are published, `fyrqo` and `create-fyrqo`, each versioned on it
 
 ### A release
 
-1. The [Release workflow](.github/workflows/release.yml) keeps the pull request `chore: version packages` up to date while changesets wait on `main`. Its text says what each new version brings, and its CI starts by itself. The branch is made anew from `main` each time, so other changes belong in `main`, not on it.
-2. Merge it. There is no other step: once CI has passed on that commit, the workflow publishes the two packages to npm and the crates to crates.io, and makes the GitHub releases.
+1. The [Release workflow](.github/workflows/release.yml) keeps the pull request `chore: version packages` up to date while changesets wait on `main`. Its text says what each new version brings. The branch is made anew from `main` each time, so other changes belong in `main`, not on it.
+2. Press "Approve workflows to run" on it. GitHub holds back the checks of a pull request that a workflow has opened, and `main` takes it only with them. The Release workflow has started CI on the branch meanwhile, and the approved checks take over what it passed, so they need a few minutes.
+3. Merge it. There is no other step: once CI has passed on that commit, the workflow publishes the two packages to npm and the crates to crates.io, and makes the GitHub releases.
 
 | Job | Does |
 | --- | --- |

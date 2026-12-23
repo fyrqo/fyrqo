@@ -9,9 +9,9 @@
  * the change over as a patch. The job that runs this script may write: it installs nothing, stages the patch without
  * touching a file (`git apply --cached`), and refuses anything a version change does not consist of (`refused`).
  *
- * The commit is made through GitHub's API, which signs it, and the branch moves once. GitHub does not start the
- * checks of a pull request that a workflow made until somebody approves them, so CI is started on the branch here: its
- * checks count for the pull request, whose head is the same commit.
+ * The commit is made through GitHub's API, which signs it, and the branch moves once. GitHub holds back the checks of a
+ * pull request that a workflow made until somebody approves them, and only those count for the merge. CI is started on
+ * the branch here all the same: it keeps what it passes, so the approved run has little left to do.
  */
 import { join } from 'node:path'
 import { record, records } from '../packages/fyrqo/src/config/guards.ts'
@@ -27,6 +27,8 @@ export const TITLE = 'chore: version packages'
 export const MAX_TEXT = 65_536
 
 const INTRO = `Merging this pull request releases the versions below. Once CI has passed on \`main\`, the Release workflow publishes them to npm and crates.io and makes the GitHub releases, without another step.
+
+**Before the merge,** press "Approve workflows to run" below: GitHub holds back the checks of a pull request that a workflow has opened. CI has run on this branch meanwhile, and these checks take over what it passed.
 
 Not ready yet? Leave it open: every push to \`main\` with a changeset brings it up to date.`
 
