@@ -46,6 +46,8 @@ function inspect(text: string) {
 /** Insert at syntax nodes only. Retain original comments, indentation and line endings. */
 export class ConfigEdit {
   readonly changes: string[] = []
+  /** What else changes for whoever runs the command. */
+  readonly notes: string[] = []
   constructor(
     public text: string,
     private readonly service?: string,

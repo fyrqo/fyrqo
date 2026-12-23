@@ -80,6 +80,18 @@ Use `--usage` with `inherit`, `full` or a percentage such as `95%`. Use `--cpu`,
 `--build-jobs` for explicit allocations and pool sizes. See [resource controls](/docs/blue-green#resource-controls)
 for scope, units, platform enforcement and storage limits. Inspection commands accept `--json`.
 
+## What a build leaves in dist
+
+`fyrqo build` makes the whole output in a folder beside `dist` (or `outDir`), and puts it in its place when everything
+has succeeded: the checks, the budgets, the Rust compile, prerendering and the adapter. A build that fails or that you
+stop leaves the last good one as it was, so a server that runs from it goes on, and can be started again.
+
+- A successful build replaces everything in the folder. Keep no files of your own there.
+- Where the folder itself can't be replaced, such as a Docker volume mounted at `dist`, the build writes its new files
+  into it first and removes the old ones last.
+- When `dist` is a link to another folder, that folder gets the build and the link stays.
+- The build needs room for both versions while it runs. What a killed build leaves (`.dist.fyrqo-…`) is removed by the
+  next one.
 
 ## Build reports
 
@@ -224,7 +236,7 @@ at the project root.
 | --- | --- |
 | `api` | A sample GET endpoint at `/api/hello`, using the configured API directory and type choices when present |
 | `contracts` | Enable shared contract generation, with a status contract, handler and test. Existing endpoints stay unchanged |
-| `service <name>` | A new entry and status endpoint under `services/<name>`. On first use, keep the current app as the first service, normally `main` |
+| `service <name>` | A new entry and status endpoint under `services/<name>`. On first use, keep the current app as the first service, normally `main`. From then on it [builds into `dist/main/`](/docs/services#fyrqo-build-and-fyrqo-start), so change the command that starts it |
 | `i18n` | English source messages and a Spanish example catalog |
 | `pwa` | Enable the PWA build, with `public/favicon.svg` as its icon when the app has that file and no `icon` yet |
 | `api-docs` | Enable the OpenAPI document and API reference. Check who should have access before deployment |

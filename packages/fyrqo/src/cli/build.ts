@@ -257,6 +257,8 @@ export interface BuildOptions {
   dev?: boolean
   /** Output directory (dist, or a per-rebuild dev directory). */
   outDir?: string
+  /** The output directory was made for this build (`stageOutput`): there is nothing of an earlier one to remove. */
+  staged?: boolean
   /** The test kit runs this handler locally, independent of its deployment adapter. */
   inProcess?: boolean
   /** Dev: the Node-API addon already built for `rust:` imports (absolute path). */
@@ -731,7 +733,7 @@ export async function build(
   // Again, by where the folder really is now: the config was checked when it was read, and a dev session or a
   // caller's own folder never was. Those may be inside `workDir` (`.fyrqo/dev/<pid>`), which the config's may not.
   checkOutDir(config, outDir, true)
-  rmSync(outDir, { recursive: true, force: true })
+  if (!options.staged) rmSync(outDir, { recursive: true, force: true })
   mkdirSync(serverDir, { recursive: true })
   mkdirSync(clientDir, { recursive: true })
 

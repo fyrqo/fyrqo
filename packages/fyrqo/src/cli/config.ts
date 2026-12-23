@@ -69,8 +69,13 @@ export type Runtime = 'ts' | 'rust'
 /** What a deployment adapter receives after `fyrqo build`. */
 export interface AdapterContext {
   root: string
-  /** `dist` by default. */
+  /** The folder the build is made in. It takes the place of the config's `outDir` (`dist`) when all has succeeded. */
   outDir: string
+  /**
+   * Where a file of `outDir` is after the build. For a path that is written down: in a config file of the host, in a
+   * script. In what `log` is given and in errors it is done already.
+   */
+  finalPath?: (path: string) => string
   /** Static assets to serve as-is: `public/` plus the hashed bundles under `assetsPrefix` (`/_fyrqo/*`). */
   clientDir: string
   /** The app's sources (`srcDir`), for adapters that read files there (Cloudflare's `src/worker.ts`). */

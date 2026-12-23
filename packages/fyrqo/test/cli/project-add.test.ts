@@ -90,8 +90,16 @@ test('`add pwa` sets the icon of the starter too, also in an app that has `pwa` 
 test('follow the authored folders through the first and subsequent service additions', async () => {
   const initial = `export default {srcDir:'app',routesDir:'pages',hooksFile:'middleware',channelsDir:'live',jobs:{dir:'queue'},create:{apiDir:'v2',schema:'zod',types:'contracts',contractsDir:'shared'}}`
   const { root, read, add } = app(initial)
+  const log = spyOn(console, 'log').mockImplementation(() => {})
   await add('service', 'files-api')
+  // The app is built into another folder from now on: said once, by the command that changes it.
+  const moved =
+    'It builds into dist/main instead of dist: start it from there, or with fyrqo start main'
+  expect(log.mock.calls.join('\n')).toContain(moved)
+  log.mockClear()
   await add('service', 'billing')
+  expect(log.mock.calls.join('\n')).not.toContain('instead of dist')
+  log.mockRestore()
   expect(Object.keys((await loadConfig(root, 'dev')).services)).toEqual([
     'main',
     'files-api',

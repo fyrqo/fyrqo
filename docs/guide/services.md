@@ -231,6 +231,8 @@ By default they share the dev port, one prefix each:
 
 `fyrqo build --all` writes each service into `dist/<name>/`, a build of its own: its server, client files, its adapter's output and a `service.json` naming its runtime. `fyrqo build billing search` builds those. A build is the one-app build: budgets, checks, the Rust compile with `runtime: 'rust'`, the adapter.
 
+An app that gets `services` builds into another folder than before: what was `dist/index.js` is `dist/main/index.js`. Change the command that starts it, or use `fyrqo start main`. Once each service has a build, the files of the earlier one are removed from `dist`, so that nothing starts the old version by mistake.
+
 `fyrqo start billing` runs a built service, on the TypeScript server or its Rust binary, with the port, host and TLS of its config entry. `fyrqo start` runs every built service, a process each, so one that stops leaves the others running. `fyrqo routes billing` lists one service's routes.
 
 Services started together never share an address:

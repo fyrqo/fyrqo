@@ -61,7 +61,12 @@ function addService(config: ResolvedConfig, name: string, edit: ConfigEdit, part
         ? []
         : [key + ': ' + (key === 'jobs' ? '{ dir: ' + value + ' }' : value)]
     })
-    service(name === 'main' ? 'app' : 'main', srcDir, options)
+    const first = name === 'main' ? 'app' : 'main'
+    service(first, srcDir, options)
+    const out = slash(root, config.outDir)
+    edit.notes.push(
+      `The app you had is the service "${first}" now. It builds into ${out}/${first} instead of ${out}: start it from there, or with fyrqo start ${first}`,
+    )
   }
   const dir = join(root, 'services', name)
   service(name, dir, [])
@@ -335,7 +340,11 @@ export async function addProject(
     files.push({ file, source: edit.text, ...(before !== undefined ? { before } : {}) })
   const output = writePlan(root, files, dry)
   console.log(
-    [output || 'Already configured', ...edit.changes.map((line) => '+ ' + line)].join('\n'),
+    [
+      output || 'Already configured',
+      ...edit.changes.map((line) => '+ ' + line),
+      ...edit.notes,
+    ].join('\n'),
   )
   if (!dry && files.some((entry) => entry.file === join(root, 'package.json'))) {
     if (!install) {
