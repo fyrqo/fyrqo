@@ -181,9 +181,10 @@ export const handler = createHandler({ routes, manifest: { islands: {}, loader: 
   test('comes with the file: the typed client gets the data, a feed its type', async () => {
     const { client, ask } = await built()
     expect(readFileSync(join(client, 'api', 'plans'), 'utf8')).toBe('[{"id":"pro","price":10}]')
+    const send = (input: RequestInfo | URL) => ask(new URL(new Request(input).url).pathname)
     const api = createClient<Record<string, never>>({
       baseUrl: 'http://acme.test',
-      fetch: (input) => ask(new URL(new Request(input).url).pathname),
+      fetch: Object.assign(send, { preconnect: fetch.preconnect }),
     })
     const get: (path: string) => Promise<unknown> = Reflect.get(api, 'get')
     expect(await get('/api/plans')).toEqual([{ id: 'pro', price: 10 }])

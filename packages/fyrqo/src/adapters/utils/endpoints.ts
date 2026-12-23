@@ -69,14 +69,15 @@ const toldByName = (file: string, type: string): boolean =>
 export function endpointRules(
   endpoints: EndpointHeaders,
   rules: readonly FileRule[] = [],
-): FileRule[] {
+): (FileRule & Required<HeaderRule>)[] {
   return Object.entries(endpoints).flatMap(([file, headers]) => {
     const path = fileAddress(file)
     const said = resolveHeaders(rules, path)
     const set = Object.entries(headers).filter(([name, value]) =>
       name === 'content-type' ? !toldByName(file, value) : said.get(name) !== value,
     )
-    return set.length > 0 ? [{ path, exact: true, set: Object.fromEntries(set) }] : []
+    if (set.length === 0) return []
+    return [{ path, exact: true, set: Object.fromEntries(set), remove: [] }]
   })
 }
 
