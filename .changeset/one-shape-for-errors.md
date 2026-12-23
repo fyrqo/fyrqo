@@ -32,6 +32,8 @@ Changes (Servers): a compressed 429 has no `Transfer-Encoding: chunked` any more
 
 Changes (API): an endpoint of the TypeScript server that returns data in place of a `Response` answers with a 500, and the log says `GET /users returned an array, not a Response. For data, return json(data).` (so does the answer in `fyrqo dev`). It was a 200 with an empty body, or an error that named neither. An app with `codecs` still returns data.
 
+Changes (Rust): on the Rust server, a body that is no JSON, where an endpoint reads it with ctx.request.json(), is refused with `Invalid JSON`, as on the TypeScript server. The words of its parser stood behind that.
+
 Changes (Requests): a page beside a `+server.ts` without a `GET` answers every `GET` and `HEAD`. Clients that do not ask for HTML by name, such as link previews, uptime checks and `curl`, got a 405.
 
 Changes (Requests): the `Allow` of a 405 names what the page at that address answers too, beside the methods of its endpoint.

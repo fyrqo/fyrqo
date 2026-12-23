@@ -198,6 +198,16 @@ fn an_error_of_an_api_is_json_in_one_shape_whether_the_app_gave_it_or_the_server
 }
 
 #[test]
+fn a_body_that_is_no_json_is_refused_with_just_that_and_not_with_what_a_parser_says() {
+    let reads = handler_fn(|ctx| async move { ctx.json_value().await.map(|body| json(&body.to_json_value())) });
+    let app = app(vec![at("/api/notes", None, Some(endpoint(vec![("POST", reads)])), "")], "{}");
+    for body in [r#"{"text":"#, "text=a", ""] {
+        let seen = ask(&app, "POST", "/api/notes", &[("content-type", "application/json")], body);
+        assert_eq!((seen.0, seen.2), (400, problem(400, "Bad Request", "Invalid JSON")));
+    }
+}
+
+#[test]
 fn what_a_page_refuses_is_the_error_page() {
     let small = r#"{"page":{"bodyLimit":4,"from":{"bodyLimit":"x"}},"methods":{}}"#;
     let app = app(

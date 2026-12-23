@@ -604,16 +604,20 @@ impl Ctx {
     pub async fn text(&self) -> Result<String> {
         Ok(crate::body::utf8(&self.bytes().await?))
     }
-    /// The body as JSON; a parse error is a 400.
-    pub async fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+    async fn parsed<T: serde::de::DeserializeOwned>(&self) -> Result<serde_json::Result<T>> {
         let bytes = self.bytes().await?;
         // `request.json()` decodes the text first, so a file saved with a byte-order mark parses.
-        serde_json::from_slice(crate::body::without_bom(&bytes))
-            .map_err(|e| crate::error(400, format!("Invalid JSON: {e}")))
+        Ok(serde_json::from_slice(crate::body::without_bom(&bytes)))
     }
-    /// The body as JSON, as a JS value (`await ctx.request.json()` in compiled TS).
+    /// The body as JSON; a parse error is a 400.
+    pub async fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+        self.parsed().await?.map_err(|e| crate::error(400, format!("Invalid JSON: {e}")))
+    }
+    /// The body as JSON, as a JS value (`await ctx.request.json()` in compiled TS). A parse error is a 400 in the words
+    /// of the TypeScript server, which leaves out what its parser says: each JavaScript engine says it another way.
     pub async fn json_value(&self) -> Result<Value> {
-        Ok(Value::from(self.json::<serde_json::Value>().await?))
+        let value: serde_json::Value = self.parsed().await?.map_err(|_| crate::error(400, "Invalid JSON"))?;
+        Ok(Value::from(value))
     }
     /// A form body as name/value pairs: urlencoded, or the text fields of `multipart/form-data`
     /// (file parts skipped, as `route()` bodies do in TS). A broken multipart body is a 400.

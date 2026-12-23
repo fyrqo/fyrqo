@@ -131,6 +131,16 @@ describe('an error of an API', () => {
     expect(Number(cases[7]?.[0].headers.get('retry-after'))).toBeGreaterThan(0)
   })
 
+  test('says of a body that is no JSON just that, and not what a parser says', async () => {
+    const notes: EndpointModule = { POST: async (ctx) => json(await ctx.request.json()) }
+    const reads = app([route('/api/notes', { endpoint: notes })])
+    for (const body of ['{"text":', 'text=a', '']) {
+      const res = await reads('/api/notes', 'POST', { 'content-type': 'application/json' }, body)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual(problem(400, 'Bad Request', 'Invalid JSON'))
+    }
+  })
+
   test('is the error page for a visitor who opens the address, as long as the app has pages', async () => {
     const res = await ask('/api/orders', 'GET', HTML)
     expect([res.status, res.headers.get('content-type')]).toEqual([404, PAGE])
