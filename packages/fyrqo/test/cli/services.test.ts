@@ -83,7 +83,7 @@ describe('without `services`, nothing changes', () => {
     expect(config.services).toEqual({})
     expect(config.service).toBeUndefined()
     expect(config.isolation).toBe('warn')
-    expect(config.dev).toEqual({ servicePorts: false })
+    expect(config.dev).toEqual({ servicePorts: false, hosts: [] })
     expect(config.outDir).toBe(join(root, 'dist'))
     expect(config.workDir).toBe(join(root, '.fyrqo'))
   })
@@ -396,6 +396,7 @@ describe('the dev server on one port', () => {
   const app = (name: string, hosts: string[] = []): DevApp => ({
     name,
     hosts,
+    names: hosts,
     port: 0,
     portAttempts: 1,
     topic: `reload:${name}`,

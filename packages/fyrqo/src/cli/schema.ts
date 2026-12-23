@@ -727,10 +727,15 @@ export const configSpec: Spec = {
     },
     dev: {
       type: 'object',
-      doc: '`fyrqo dev` with `services`.',
+      doc: '`fyrqo dev`.',
       keys: {
+        hosts: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: "Host names that the dev server answers for, such as `['app.test']` behind a proxy, or `['.example.com']` for a name and its subdomains. Always allowed: `localhost`, `*.localhost`, IP addresses, the `hosts` of a service, the domains of `i18n` and its `site`.",
+        },
         servicePorts: bool(
-          'Each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`).',
+          'With `services`: each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`).',
           d.DEV_SERVICE_PORTS,
         ),
       },

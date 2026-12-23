@@ -378,6 +378,23 @@ Rebuild older Rust binaries to get preview retries. [Named services](/docs/servi
 
 Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000. [Services started together](/docs/services#fyrqo-build-and-fyrqo-start) without a port of their own count up from there.
 
+## Other host names in dev
+
+The dev server answers requests for `localhost`, names below it (`shop.localhost`), IP addresses and the names your
+config already has: the `hosts` of a [service](/docs/services), the domains of [`i18n`](/docs/i18n) and the site's own.
+It refuses every other name with a `403` that names it. This keeps other websites away from the server on your machine,
+which knows your sources. Live updates and the error overlay are only for pages of these names, too.
+
+Behind a tunnel, a proxy or a name in your hosts file, add the name. A dot in front takes every name below it:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  dev: { hosts: ['shop.test', '.ngrok-free.app'] },
+})
+```
+
+For one run, use `bunx fyrqo dev --allow-host shop.test`. Several names are separated by commas.
+
 ## create-fyrqo
 
 ```bash

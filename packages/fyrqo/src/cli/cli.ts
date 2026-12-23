@@ -65,6 +65,7 @@ const VALUE_FLAGS = new Set([
   '--root',
   '--port',
   '--host',
+  '--allow-host',
   '--runtime',
   '--include',
   '--exclude',
@@ -147,6 +148,7 @@ export async function run(args: string[], enter: (root: string) => void = () => 
   const strict = args.includes('--strict-port')
   const overrides = {
     runtime: flag(args, '--runtime'),
+    hosts: flag(args, '--allow-host')?.split(','),
     ...(['dev', 'build', 'preview', 'start', 'resources', 'deploy', 'config'].includes(
       command ?? '',
     )

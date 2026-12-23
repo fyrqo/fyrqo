@@ -495,9 +495,14 @@ export interface FyrqoConfig {
    * or folder). Types and shared code are fine. `'warn'` (default), `'error'` fails the build, `'off'` never checks.
    */
   isolation?: Isolation
-  /** `fyrqo dev` with `services`. */
+  /** `fyrqo dev`. */
   dev?: {
-    /** Each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */
+    /**
+     * Host names that the dev server answers for, besides `localhost`, `*.localhost`, addresses, the `hosts` of a
+     * service, the domains of `i18n` and its `site`: `['app.test']` behind a proxy, `['.example.com']` with subdomains.
+     */
+    hosts?: string[]
+    /** With `services`: each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */
     servicePorts?: boolean
   }
 }
@@ -951,7 +956,7 @@ export interface ResolvedConfig {
   services: Record<string, ServiceConfig>
   defaultService?: string
   isolation: Isolation
-  dev: { servicePorts: boolean }
+  dev: { servicePorts: boolean; hosts: readonly string[] }
   /** Set when this config is one service's (`loadConfig(root, stage, overrides, name)`). */
   service?: ResolvedService
 }
@@ -960,6 +965,8 @@ export interface ResolvedConfig {
 export interface ConfigOverrides {
   resources?: Resources
   runtime?: string | undefined
+  /** `--allow-host`: names besides `dev.hosts`. */
+  hosts?: string[] | undefined
 }
 
 /**
@@ -1609,6 +1616,14 @@ function serviceResources(
   }
 }
 
+const resolveDev = (
+  dev: FyrqoConfig['dev'],
+  overrides: ConfigOverrides,
+): ResolvedConfig['dev'] => ({
+  servicePorts: dev?.servicePorts ?? d.DEV_SERVICE_PORTS,
+  hosts: [...(dev?.hosts ?? []), ...(overrides.hosts ?? [])],
+})
+
 /** `config` with every default filled in; `written` is the config file as written (its `services`). */
 async function resolveConfig(
   root: string,
@@ -1724,7 +1739,7 @@ async function resolveConfig(
     services: written.services ?? {},
     ...(written.defaultService ? { defaultService: written.defaultService } : {}),
     isolation: written.isolation ?? d.SERVICE_ISOLATION,
-    dev: { servicePorts: written.dev?.servicePorts ?? d.DEV_SERVICE_PORTS },
+    dev: resolveDev(written.dev, overrides),
   }
   checkOutDir(resolved, resolved.outDir)
   return resolved

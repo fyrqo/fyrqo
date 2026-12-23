@@ -1,5 +1,4 @@
 import { type FSWatcher, rmSync, watch } from 'node:fs'
-import { isIP } from 'node:net'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DevTransforms } from '#compiler'
 import { processEnv } from '#config'
@@ -24,6 +23,7 @@ import {
 } from './config.ts'
 import { findCrates } from './crates.ts'
 import { buildMorph, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
+import { devHosts, refuseHost } from './dev-hosts.ts'
 import { DevModules } from './dev-modules.ts'
 import { DevPackages } from './dev-packages.ts'
 import { DevStack, STACK_PATH } from './dev-stack.ts'
@@ -68,6 +68,8 @@ export interface DevApp {
   name: string
   /** `services.<name>.hosts`: on the shared port, requests for these hosts come here. */
   hosts: string[]
+  /** All host names that it answers for, besides `localhost` and addresses. */
+  readonly names: readonly string[]
   /** Its port when it listens on its own (`dev.servicePorts`): its `port`, else the dev port. */
   port: number
   portAttempts: number
@@ -359,6 +361,9 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const app: DevApp = {
     name: options.service ?? '',
     hosts: config.service?.hosts ?? [],
+    get names() {
+      return devHosts(config)
+    },
     port: config.service?.port ?? config.port,
     portAttempts: config.portAttempts,
     topic,
@@ -637,26 +642,6 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
 /** The data of a dev server's WebSocket: a page's live updates (`reload`, its topic) or a channel's socket. */
 export type DevSocket = { fyrqo?: unknown; reload?: string; error?: string } | undefined
 
-/** Restrict the development server to the selected interface and the app's declared hosts. */
-function devRequestAllowed(request: Request, app: DevApp, listenHost: string): boolean {
-  const raw = request.headers.get('host') ?? new URL(request.url).host
-  if (!raw || /[/@?#\s\\]/.test(raw) || !URL.canParse(`http://${raw}`)) return false
-  const host = new URL(`http://${raw}`).hostname.toLowerCase()
-  if (
-    host !== 'localhost' &&
-    !isIP(host.replace(/^\[|\]$/g, '')) &&
-    host !== listenHost.toLowerCase() &&
-    !app.hosts.some((name) => name.toLowerCase() === host)
-  )
-    return false
-  const path = new URL(request.url).pathname
-  if (!path.startsWith(DEV_PATH_PREFIX) && path !== RELOAD_PATH && path !== MORPH_PATH) return true
-  const origin = request.headers.get('origin')
-  return origin === null
-    ? request.headers.get('sec-fetch-site') !== 'cross-site'
-    : origin === new URL(request.url).origin
-}
-
 /** `answer` for a request whose body is within the server's limit. The console says which option stopped a larger one. */
 async function withinLimit(
   request: Request,
@@ -697,10 +682,11 @@ export function serveDev(
         // Each app holds its own limit (`withinLimit`).
         maxRequestBodySize: Number.MAX_SAFE_INTEGER,
         async fetch(request, srv) {
-          const to = pick(request)
+          // HTTP/1.0 without a Host header: the request has no address.
+          const to = URL.canParse(request.url) ? pick(request) : undefined
           if (!to) return new Response('Not found', { status: 404 })
-          if (!devRequestAllowed(to.request, to.app, options.host ?? PREVIEW_HOST))
-            return new Response('Forbidden', { status: 403 })
+          const refusal = refuseHost(to.request, to.app.names, options.host ?? PREVIEW_HOST)
+          if (refusal) return refusal
           srv.timeout(request, 0)
           // The server upgrades and times out the request it was given, whatever the app was handed.
           return to.app.fetch(to.request, {

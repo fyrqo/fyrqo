@@ -8,16 +8,19 @@ import { watch } from 'node:fs'
 import { FORWARDED_PREFIX_HEADER } from '#config/defaults-services'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type DevApp, devApp, serveDev, stopOnSignals } from './dev.ts'
+import { devHosts } from './dev-hosts.ts'
 import { candidate, movedNote } from './listen.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { resolveService, runApps } from './services.ts'
 import { typeGenerators } from './type-generators.ts'
 
 /** Reserve each prefix and host so requests cannot fall through to another service during startup. */
-function unavailable(name: string, message: string, hosts: string[]): DevApp {
+function unavailable(name: string, message: string, config: ResolvedConfig): DevApp {
+  const hosts = config.services[name]?.hosts ?? []
   return {
     name,
     hosts,
+    names: [...devHosts(config), ...hosts],
     port: 0,
     portAttempts: 1,
     topic: `reload:${name}`,
@@ -80,17 +83,14 @@ export async function devServices(
     clearTimeout(typesTimer)
     typesTimer = setTimeout(() => void writeTypes(), 200)
   }
-  const apps = names.map((name) =>
-    unavailable(name, 'is starting', config.services[name]?.hosts ?? []),
-  )
+  const apps = names.map((name) => unavailable(name, 'is starting', config))
   const start = async (name: string, at: number): Promise<void> => {
     try {
       apps[at] = await devApp({ root, overrides, service: name, label: name, onBuilt, generate })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       console.error(`\x1b[31m✗\x1b[0m ${name}: ${message}`)
-      const hosts = config.services[name]?.hosts ?? []
-      apps[at] = unavailable(name, `did not start: ${message}`, hosts)
+      apps[at] = unavailable(name, `did not start: ${message}`, config)
       // Tried again when its folder changes (the start file, its routes): the others never stop for it.
       const dir = resolveService(
         root,
