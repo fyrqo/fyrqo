@@ -6,4 +6,4 @@ Changes (Requests): a path in `headers`, `rateLimit`, `rules` and `backend.route
 
 **What to do:** look through these options for a path with letters outside of ASCII: it takes effect now.
 
-Changes (Hosts): the header rules and routes that the build writes for Cloudflare, Netlify and Vercel have such a path as browsers send it (`/caf%C3%A9`).
+Changes (Hosts): the header rules and routes that the build writes for Cloudflare, Netlify and Vercel have a path with letters outside of ASCII as browsers send it: `/caf%C3%A9` for `/café`.
