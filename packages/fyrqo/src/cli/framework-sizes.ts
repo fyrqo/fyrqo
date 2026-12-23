@@ -59,8 +59,9 @@ export const BUDGETS = {
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.
   // 1.47 KB until it kept what it knows of an island on the element, not in a map: -10 B, 1,505 → 1,495 B.
   loader: 1.46 * 1024,
-  // It notes the markup and the shadow root of the custom elements before an island defines them, for the router: +50 B.
-  'loader-router': 1.51 * 1024,
+  // It notes the markup and the shadow root of the custom elements before an island defines them, for the router
+  // (50 B), and what is the page's before an island adds to it (40 B): +90 B.
+  'loader-router': 1.55 * 1024,
   // RFC 0032. Only sites that opt in ship state reporting.
   'loader-lifecycle': 1.53 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
@@ -213,10 +214,10 @@ export const BUDGETS = {
   // slot, an island that waits in another language, nothing moved for what goes: +239 B, 7,944 → 8,183 B.
   // 8 KB until a page change left alone what is not the page's, and left to the browser what is the browser's: the focus
   // after Back and at a section (about 150 B), shadow roots that the server writes (150 B), what other scripts put on
-  // the page and frames that only change their place (110 B), fields and dialogs of component libraries (90 B), files,
+  // the page and frames that only change their place (250 B), fields and dialogs of component libraries (90 B), files,
   // which the browser loads under the name the server gives (150 B), the end of a session and the answer of a newer
-  // version to a form (270 B), an address that the app changed, a policy with `sandbox`: +1,102 B, 8,183 → 9,285 B.
-  router: 9.08 * 1024,
+  // version to a form (270 B), an address that the app changed, a policy with `sandbox`: +1,253 B, 8,183 → 9,436 B.
+  router: 9.22 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
   // Load missing route sheets only on navigation, respecting integrity and media.
@@ -228,8 +229,8 @@ export const BUDGETS = {
   // 7.95 KB until the progress showed on (see `router`): +41 B, 8,136 → 8,177 B.
   // 7.99 KB until Chrome's developer tools showed a form's fields (see `router`): +8 B, 8,177 → 8,185 B.
   // 8 KB until more stayed right over a page change (see `router`): +243 B, 8,185 → 8,428 B.
-  // 8.24 KB until a page change left alone what is not the page's (see `router`): +1,076 B, 8,428 → 9,504 B.
-  'router-split': 9.29 * 1024,
+  // 8.24 KB until a page change left alone what is not the page's (see `router`): +1,231 B, 8,428 → 9,659 B.
+  'router-split': 9.44 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

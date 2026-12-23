@@ -15,4 +15,4 @@ Changes (Pages): with client navigation, a custom element in a layout goes on fr
 
 A `<template>` whose content changed is now the new one after a page change, and a custom element whose code arrives between two pages shows the page that is open.
 
-Changes (Pages): an app with client navigation loads other `client code` than before, `at most 3 KB more` with Brotli. About 2 KB of it is in the router: what keeps islands, elements, forms, the focus and what other scripts added over a change of page. The rest is in the stores and the islands.
+Changes (Pages): an app with client navigation loads other `client code` than before, `at most 3.2 KB more` with Brotli. About 2 KB of it is in the router: what keeps islands, elements, forms, the focus and what other scripts added over a change of page. The rest is in the stores and the islands.
