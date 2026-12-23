@@ -482,7 +482,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `i18n.ai.batch.maxMessages` | `number` | `40` | Messages per batch. |
 | `i18n.ai.batch.maxTokens` | `number` | `4000` | Estimated tokens per batch. |
 | `i18n.ai.timeoutMs` | `number` | `60000` | Provider timeout per attempt. |
-| `i18n.ai.retries` | `number` | `4` | Retries after a provider error. |
+| `i18n.ai.retries` | `number` | `4` | Retries after a provider error, and for messages whose answer was refused. |
 | `i18n.ai.costPerMillion` | `number` | — | Optional blended price per million tokens for cost estimates. |
 | `i18n.ai.glossary` | `object of string \| false` | — | Whole words: `false` keeps one as it is (a draft without it is refused), a text is its translation, which `fyrqo i18n review` names where a draft has another word. |
 | `i18n.ai.instructions` | `string` | — | Style notes sent with each batch. |

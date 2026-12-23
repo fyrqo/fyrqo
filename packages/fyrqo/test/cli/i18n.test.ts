@@ -668,7 +668,7 @@ describe('explicit translation drafts', () => {
     await run(config, 'extract')
     expect(readFileSync(path, 'utf8')).not.toContain('fuzzy')
   })
-  test('a malformed batch and a broken term lock leave the catalog exactly as it was', async () => {
+  test('a broken term lock leaves the catalog as it was; an import saves what is right', async () => {
     const { root, config } = app({
       ai: {
         include: ['src/**'],
@@ -682,6 +682,7 @@ describe('explicit translation drafts', () => {
     await expect(run(config, 'translate', ...locale, '--max-messages', '1')).rejects.toThrow(
       'glossary',
     )
+    expect(readFileSync(file, 'utf8')).toEqual(old)
     writeFileSync(
       join(root, 'x.json'),
       JSON.stringify({
@@ -692,13 +693,8 @@ describe('explicit translation drafts', () => {
     await expect(run(config, 'pull', ...locale, '--file', 'x.json')).rejects.toThrow(
       'slots or markup',
     )
-    expect(readFileSync(file, 'utf8')).toEqual(old)
-    writeFileSync(
-      join(root, 'x.json'),
-      JSON.stringify({ locale: 'es', messages: { 'Add one': 'Add uno' } }),
-    )
-    await run(config, 'import', ...locale, '--file', 'x.json')
-    expect(readFileSync(file, 'utf8')).toContain('#, ai')
+    expect(readFileSync(file, 'utf8')).toMatch(/#, ai\nmsgid "Add one"\nmsgstr "Add uno"/)
+    expect(readFileSync(file, 'utf8')).not.toContain('Hola')
   })
   test('the command adapter uses JSON stdin and stdout with no shell', async () => {
     const { config } = app({

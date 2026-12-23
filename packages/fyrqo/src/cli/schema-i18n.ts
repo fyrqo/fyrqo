@@ -190,7 +190,11 @@ export const i18nOptions: Record<string, Spec> = {
             },
           },
           timeoutMs: whole('Provider timeout per attempt.', d.I18N_TIMEOUT_MS, 1),
-          retries: whole('Retries after a provider error.', d.I18N_RETRIES, 0),
+          retries: whole(
+            'Retries after a provider error, and for messages whose answer was refused.',
+            d.I18N_RETRIES,
+            0,
+          ),
           costPerMillion: {
             type: 'number',
             min: 0,
