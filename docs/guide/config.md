@@ -497,7 +497,7 @@ Deploy-time overrides: `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQ
 | `i18n.dir` | `string` | `"src/locales"` | Where catalogs live. |
 | `i18n.format` | `"po" \| "json"` | `"po"` | Catalog file format. |
 | `i18n.attributes` | `string[]` | — | Attributes to extract besides the built-in list. |
-| `i18n.manifests` | `string[]` | — | Custom Elements Manifest paths. Only translatable string attributes of the named tag are added. |
+| `i18n.manifests` | `string[]` | — | Custom Elements Manifest paths. They say of each tag which attributes are text (`translatable: true`) and which are links (`href`, `action` and `formaction`, or `link: true`). |
 | `i18n.protect` | `function` | — | Build-only token extractor. Each translation must preserve these strings and their counts. |
 | `i18n.content` | `object[]` | — | Text fields to extract from JSON and Markdown, or from a build-only extractor. |
 | `i18n.scripts` | `string[]` | — | Globs enabling TS and JS source extraction and the script heuristic in render functions. |

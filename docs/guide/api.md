@@ -3717,7 +3717,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `dir?` | `string` |  |
 | `format?` | `'po' \| 'json'` |  |
 | `attributes?` | `string[]` |  |
-| `manifests?` | `string[]` | Custom Elements Manifests with translatable attributes, by package path or file. |
+| `manifests?` | `string[]` | Custom Elements Manifests by package path or file: which attributes of a tag are text, and which are links. |
 | `protect?` | `(text: string) => readonly string[]` | Build-only extractor for tokens that must keep identical spelling and counts after translation. |
 | `content?` | `readonly { include: string; fields: readonly string[]; /** Neutral page patterns that use these fields, independent of shared module imports. */ routes?: readonly string[]; extract?: (source: string, file: string) => readonly { field: string; /** Overrides the rule's pages for this field. */ routes?: readonly string[]; text: string; line: number; context?: string; notes?: string[]; }[]; }[]` | Explicit text fields in JSON, Markdown or a custom document format. |
 | `scripts?` | `string[]` |  |

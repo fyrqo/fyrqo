@@ -145,6 +145,59 @@ describe('rewrite', () => {
     ).toContain('href={__fq_l("/", "es")}')
   })
 
+  test('a link a custom element declares follows the locale, and only that one', () => {
+    const componentAttributes = new Map([
+      ['x-item', new Map([['href', 'link'] as const, ['heading', 'text'] as const])],
+    ])
+    const of = (src: string) => run(`const A = () => ${src}`, { componentAttributes }).code
+    expect(of('<x-item href="/customers" heading="Customers" />')).toContain(
+      '<x-item href={__fq_l("/customers")} heading={__fq_t(0, "Customers")} />',
+    )
+    expect(of('<x-item href={to} hreflang="es">Clientes</x-item>')).toContain(
+      'href={__fq_l(to, "es")}',
+    )
+    expect(of('<p translate="no"><x-item href="/a" /></p>')).toContain('href={__fq_l("/a")}')
+    for (const src of [
+      '<x-item href="/a" data-locale="off" />',
+      '<x-item to="/a" />',
+      '<x-other href="/a" />',
+      '<Item href="/a" />',
+      '<x-item href="https://a.dev/" />',
+    ])
+      expect(of(src)).toContain(src)
+  })
+
+  test('with `query` routing a form that sends GET has the language as its last field', () => {
+    const of = (src: string, queryParam?: string) =>
+      run(`const A = () => ${src}`, queryParam ? { queryParam } : {}).code
+    const field = '<input type="hidden" name={"lang"} value={__fq_locale()} />'
+    const search = '<form action={__fq_l("/search")}><input name="q" />'
+    expect(of('<form action="/search"><input name="q" /></form>', 'lang')).toContain(
+      `${search}${field}</form>`,
+    )
+    expect(of('<form action="/search"><input name="q" /></form>')).toContain(`${search}</form>`)
+    // Its own text is a sentence, which ends where the field begins.
+    const words = of('<form method="GET">Search <b>all</b></form>', 'lang')
+    expect(words).toContain(`[(__c) => <b>{__c}</b>])}${field}</form>`)
+    expect(of('<form translate="no"><input name="q" /></form>', 'lang')).toContain(field)
+    // One that sends its fields in the body, says no, or has the field itself: the switch of a page without scripts.
+    for (const src of [
+      '<form method="post"><input name="q" /></form>',
+      '<form method={how}><input name="q" /></form>',
+      '<form {...rest}><input name="q" /></form>',
+      '<form data-locale="off"><input name="q" /></form>',
+      '<form>{open && <select name="lang" />}</form>',
+    ])
+      expect(of(src, 'lang')).toContain(src)
+    for (const mode of ['dom', 'ssr'] as const)
+      expect(
+        compile('export const A = () => <form><input name="q" /></form>', 'x.tsx', {
+          mode,
+          i18n: { id: () => undefined, queryParam: 'lang' },
+        }).code,
+      ).toContain('locale as __fq_locale')
+  })
+
   test('surrounding whitespace is kept; the output compiles', () => {
     const src = 'export const A = () => <p>\n  Hello <b>{name}</b>!\n</p>'
     const { code } = run(src)

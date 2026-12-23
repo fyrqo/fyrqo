@@ -16,6 +16,8 @@ export {
 } from './env.ts'
 export type { ExtractedMessage, LocalizeOptions, LocalizeResult } from './i18n.ts'
 export { localize, messageKey } from './i18n.ts'
+export { LINK_ATTRIBUTES } from './i18n-nodes.ts'
+export type { ComponentAttributes } from './i18n-source.ts'
 export type { HookCall, IslandSite } from './islands.ts'
 export { findIslands } from './islands.ts'
 export type { ModulePart } from './module-parts.ts'

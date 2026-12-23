@@ -17,12 +17,18 @@ export interface ExtractedMessage {
   lang?: string
 }
 
+/** Tag → attribute → a label to translate, or an address that follows the page's language. */
+export type ComponentAttributes = ReadonlyMap<string, ReadonlyMap<string, 'text' | 'link'>>
+
 export interface LocalizeOptions {
   /** A message's id in the build's catalogs. Without it (or for an unknown key), nothing is rewritten. */
   id?: (key: string) => number | undefined
   /** Attributes to extract besides the built-in list (`i18n.attributes`). */
   attributes?: readonly string[]
-  componentAttributes?: ReadonlyMap<string, ReadonlySet<string>>
+  /** What the attributes of a custom element hold, by tag (`i18n.manifests`). */
+  componentAttributes?: ComponentAttributes
+  /** With `query` routing, the parameter that names the language: forms that send GET need it as a field. */
+  queryParam?: string
   /** This file's script strings use the heuristic (`i18n.scripts`). */
   scripts?: boolean
   /** This file's language, when it is not the source (`i18n.sourceByPath`). */

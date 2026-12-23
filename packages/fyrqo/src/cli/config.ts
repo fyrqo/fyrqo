@@ -613,7 +613,7 @@ export interface I18nConfig {
   dir?: string
   format?: 'po' | 'json'
   attributes?: string[]
-  /** Custom Elements Manifests with translatable attributes, by package path or file. */
+  /** Custom Elements Manifests by package path or file: which attributes of a tag are text, and which are links. */
   manifests?: string[]
   /** Build-only extractor for tokens that must keep identical spelling and counts after translation. */
   protect?: (text: string) => readonly string[]

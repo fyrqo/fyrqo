@@ -14,6 +14,7 @@ import {
   localeInfo,
   localeTypes,
   localeWarnings,
+  localizeOptions,
   preferenceScript,
   readCatalog,
   runtimeConfig,
@@ -500,6 +501,34 @@ describe('publication checks', () => {
     writeFileSync(source, 'export const label = (')
     await expect(run(config, 'extract')).rejects.toThrow('src/components/label.ts:1')
   })
+})
+
+test('a manifest says which attributes of an element are links', () => {
+  const { config, root } = app({ manifests: ['./elements.json'], routing: 'query' })
+  const attributes = [
+    { name: 'href' },
+    { name: 'heading', translatable: true },
+    { name: 'to', link: true },
+    { name: 'action', link: false },
+    { name: 'src' },
+  ]
+  writeFileSync(
+    join(root, 'elements.json'),
+    JSON.stringify({ modules: [{ declarations: [{ tagName: 'x-item', attributes }] }] }),
+  )
+  const i18n = config.i18n
+  if (!i18n) throw new Error('missing i18n')
+  const options = localizeOptions(
+    config,
+    i18n,
+    extract(config, i18n),
+  )(join(root, 'src/routes/+page.tsx'))
+  expect(Object.fromEntries(options?.componentAttributes?.get('x-item') ?? [])).toEqual({
+    href: 'link',
+    heading: 'text',
+    to: 'link',
+  })
+  expect(options?.queryParam).toBe('lang')
 })
 
 test('fields, metadata and inspect opt in only the intended labels', async () => {

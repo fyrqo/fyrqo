@@ -261,7 +261,7 @@ export const i18nOptions: Record<string, Spec> = {
       manifests: {
         type: 'array',
         of: { type: 'string' },
-        doc: 'Custom Elements Manifest paths. Only translatable string attributes of the named tag are added.',
+        doc: 'Custom Elements Manifest paths. They say of each tag which attributes are text (`translatable: true`) and which are links (`href`, `action` and `formaction`, or `link: true`).',
       },
       protect: {
         type: 'function',

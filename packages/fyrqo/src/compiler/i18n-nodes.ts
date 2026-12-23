@@ -77,6 +77,9 @@ export const LINKS: Record<string, string> = {
   input: 'formaction',
 }
 
+/** What HTML calls a link's address: a custom element that declares one of these means the same. */
+export const LINK_ATTRIBUTES: ReadonlySet<string> = new Set(Object.values(LINKS))
+
 export const META_NAME = /^(description|og:.+|twitter:.+)$/
 /** URLs, paths, emails: not language. */
 export const NOT_TEXT = /^(\w+:|\/|\.\.?\/|#|www\.|[\w.+-]+@[\w-]+\.)/
@@ -114,6 +117,31 @@ export function attrLiteral(el: Node, name: string): string | undefined {
     if (e.type === 'Literal' && typeof e.value === 'string') return e.value
   }
   return undefined
+}
+
+/** Whether a form field called `name` is in here, between the elements too. */
+function hasField(node: Node, name: string): boolean {
+  if (node.type === 'JSXElement' && attrLiteral(node, 'name') === name) return true
+  return Object.entries(node).some(
+    ([key, v]) =>
+      key !== 'parent' && [v].flat().some((child) => isNode(child) && hasField(child, name)),
+  )
+}
+
+/**
+ * Where a form ends that needs the language as a field called `name`: one the browser sends with GET, whose fields
+ * take the place of the query of its `action`. At its end an app's own field of that name comes first and counts,
+ * also one that a component renders.
+ */
+export function endOfQueryForm(el: Node, name: string | undefined): number | undefined {
+  const opening = el.openingElement as Node
+  if (!name || jsxName(opening.name as Node) !== 'form') return undefined
+  const method = attrs(el).find((a) => jsxAttrName(a) === 'method')
+  const get = method
+    ? /^get$/i.test(attrLiteral(el, 'method') ?? '')
+    : attrs(el).length === (opening.attributes as Node[]).length
+  if (!get || attrLiteral(el, 'data-locale') === 'off' || hasField(el, name)) return undefined
+  return (el.closingElement as Node | null)?.start
 }
 
 /** Collapses whitespace runs (not `&nbsp;`, which is kept as the character it stands for). */

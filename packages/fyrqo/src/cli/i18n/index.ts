@@ -5,7 +5,12 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { type ExtractedMessage, type LocalizeOptions, localize } from '#compiler'
+import {
+  type ComponentAttributes,
+  type ExtractedMessage,
+  type LocalizeOptions,
+  localize,
+} from '#compiler'
 import { I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { pathExpression, pathMatches } from '#config/paths'
 import { scriptJson } from '#config/text'
@@ -50,7 +55,7 @@ export interface Extraction {
   islandLocales?: ReadonlyMap<string, ReadonlySet<string>>
   /** Message key → id (its index in `messages`). */
   ids: Map<string, number>
-  attributes: Map<string, Set<string>>
+  attributes: ComponentAttributes
   deferred: Map<string, Map<string, string>>
 }
 
@@ -95,6 +100,7 @@ export function localizeOptions(
         : {}),
       attributes: i18n.attributes,
       componentAttributes: attributes,
+      ...(i18n.routing === 'query' ? { queryParam: i18n.queryParam } : {}),
       scripts: declared,
       ...(lang && lang !== i18n.source ? { lang } : {}),
     }
