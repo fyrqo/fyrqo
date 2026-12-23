@@ -15,7 +15,7 @@ declare const __FYRQO_BROWSER__: true | undefined
 // defines the constant, leaves out what only a server needs.
 const server = typeof __FYRQO_BROWSER__ === 'undefined'
 
-import { STATE_KEY } from '#config/keys'
+import { LIVE_PROPS, STATE_KEY } from '#config/keys'
 
 type Cleanup = () => void
 
@@ -587,8 +587,10 @@ export function isSignal(v: unknown): v is ReadonlySignal<unknown> {
 export function mergeProps<T extends object[]>(...sources: T): UnionToIntersection<T[number]> {
   const target: Record<PropertyKey, unknown> = {}
   for (const source of sources) {
-    if (source == null) continue
-    for (const key of Reflect.ownKeys(source)) {
+    // `{...(busy && props)}` spreads `false`, which has nothing.
+    const props = Object(source)
+    if (props[LIVE_PROPS]) return props[LIVE_PROPS].merge(...sources)
+    for (const key of Reflect.ownKeys(props)) {
       Object.defineProperty(target, key, {
         enumerable: true,
         configurable: true,

@@ -1,5 +1,5 @@
 import { DISPATCH_KEY } from '#config/keys'
-import { booleanText, cssProperty, delegated } from '#config/text'
+import { booleanText, cssProperty } from '#config/text'
 import {
   createRoot,
   effect,
@@ -65,7 +65,7 @@ let failed: unknown
 const mismatch = (): unknown => (failed = new Error('hydration mismatch'))
 
 /** An element that may hold what a visitor puts in. */
-interface Field extends Element {
+export interface Field extends Element {
   type?: string
   value?: string
   defaultValue?: string
@@ -607,41 +607,6 @@ export function style(el: HTMLElement | SVGElement, value: Value): void {
 /** Adds a non-delegated event listener. */
 export function on(el: Element, event: string, handler: EventListener): void {
   el.addEventListener(event, handler)
-}
-
-const PROPS = /^(?:value|checked|selected|muted|indeterminate|textContent|innerText)$/
-
-/** Applies a props object to an element: events, refs, styles, properties and attributes. */
-export function spread(
-  el: HTMLElement,
-  props: Record<string, unknown> | null | undefined,
-  ownChildren = false,
-): void {
-  if (props == null) return
-  for (const key of Object.keys(props)) {
-    if (ownChildren && /^(?:children|textContent|innerText|innerHTML)$/.test(key)) continue
-    if (key === 'children') {
-      insert(el, () => props.children)
-    } else if (key === 'ref') {
-      if (typeof props.ref === 'function') props.ref(el)
-    } else if (/^on[A-Z:]/.test(key)) {
-      const event = key[2] === ':' ? key.slice(3) : key.slice(2).toLowerCase()
-      // As the compiler writes a handler that stands alone: one order, one `stopPropagation()` for all of them.
-      if (delegated(event)) {
-        Reflect.set(el, `$$${event}`, props[key])
-        delegate([event])
-      } else on(el, event, props[key] as EventListener)
-    } else if (!key.startsWith('client:') && !/^on.|[\s"'<>/=\p{Cc}]|^$/iu.test(key)) {
-      // Not `onclick: "…"` (script from data) nor a name no attribute has, as on the server (ssrSpread).
-      const name = key === 'className' ? 'class' : key === 'htmlFor' ? 'for' : key
-      const value = () => props[key]
-      if (name === 'style') style(el, value)
-      else if (name === 'innerHTML') html(el, value)
-      else if (name === 'value' && el.localName === 'select') select(el, value)
-      else if (PROPS.test(name)) prop(el, name, value, el.closest<Field>('select') ?? el)
-      else attr(el, name, value)
-    }
-  }
 }
 
 function dispatch(e: Event): void {

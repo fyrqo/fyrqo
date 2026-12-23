@@ -48,7 +48,8 @@ insert(el, () => count.value) // only this text node updates
 - `class` also accepts an object: `class={{ active: isActive.value }}`.
 - `checked`, `innerHTML`, `textContent` and the `value` of a field or a custom element are set as DOM properties. The `value` of `<progress>`, `<meter>`, `<li>`, `<button>`, `<option>` and `<data>` is an attribute: `<progress value={done.value} max={9} />` without a number shows that something is going on.
 - `ref={(el) => …}` receives the element. An omitted optional ref does nothing.
-- `{...props}` forwards attributes, handlers and children in source order. Later properties win. Explicit children replace spread content. A missing or null spread contributes nothing.
+- `{...props}` forwards attributes, handlers and children in source order. Later properties win. Explicit children replace spread content. A spread of `null`, `undefined` or `false` contributes nothing.
+- A spread that reads reactive state follows it: `<input {...field.value} />` gets another attribute or handler when the signal has one, and `<button {...(busy.value && { disabled: true })} />` loses `disabled` again. A spread of a variable, `{...rest}`, has the names that it has when the element is made, and their values stay reactive.
 - Spread only trusted props. Attribute names are checked and inline event strings are dropped, but `innerHTML` is a raw HTML sink, including through a spread. Pick allowed fields when working with data from a request.
 - The server renders `<textarea value={bio} />` as escaped text. A select's `value` selects the matching options, including an array for `multiple`. Give each option an explicit `value` when its label differs from the stored value. The browser reapplies the selection when options arrive.
 - Boolean ARIA and enumerated attributes such as `draggable` and `spellcheck` keep the words `true` and `false`. A presence-only attribute such as `disabled` is omitted when false.

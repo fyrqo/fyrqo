@@ -229,6 +229,7 @@ class Transformer {
   componentProps(attributes: JSXAttributeItem[], children: JSXChild[]): string {
     const groups: string[] = []
     let current: string[] = []
+    let merge = 'mergeProps'
     const flush = (): void => {
       if (current.length) groups.push(`{ ${current.join(', ')} }`)
       current = []
@@ -236,7 +237,11 @@ class Transformer {
     for (const attr of attributes) {
       if (attr.type === 'JSXSpreadAttribute') {
         flush()
-        groups.push(this.code(attr.argument))
+        const code = this.code(attr.argument)
+        // One that reads a signal follows it in the browser, with its names too.
+        const live = this.mode === 'dom' && isDynamic(attr.argument)
+        if (live) merge = 'liveProps'
+        groups.push(live ? thunk(code) : code)
         continue
       }
       const name = jsxAttrName(attr)
@@ -259,8 +264,8 @@ class Transformer {
     }
     flush()
     if (groups.length === 0) return '{}'
-    if (groups.length === 1) return groups[0] as string
-    return `${this.helper('mergeProps')}(${groups.join(', ')})`
+    if (groups.length === 1 && merge === 'mergeProps') return groups[0] as string
+    return `${this.helper(merge)}(${groups.join(', ')})`
   }
 
   propEntry(name: string, value: AnyNode | null): string {

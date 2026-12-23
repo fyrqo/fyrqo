@@ -40,6 +40,8 @@ export const END_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.end')
 export const WAIT_UNTIL_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.waitUntil')
 /** The persisted stores that reflect fields onto `<html>` (on `globalThis`), which the build reads. */
 export const REFLECT_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.reflect')
+/** What props that follow a signal (`liveProps`) bring along. No text: a spread object can come from JSON. */
+export const LIVE_PROPS: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.live')
 /** The start of the storage key of the copies that `resource` saves (`cacheKey`): the router clears them with a session. */
 export const RESOURCE_COPY = 'resource:'
 /** What before-paint scripts hand to the page's runtime (`set` in `fyrqo/before-paint`, `bootValue`), on `globalThis`. */

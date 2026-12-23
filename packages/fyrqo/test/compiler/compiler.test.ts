@@ -128,9 +128,22 @@ describe('dom mode', () => {
       <b>x</b>
     </Card>`)
     expect(code).toContain(
-      '_$c(Card, _$mergeProps({ title: "t", n: 1, get v() { return p.v }, fn: () => 1 }, p.rest, { get children() { return _tmpl$0() } }))',
+      '_$c(Card, _$liveProps({ title: "t", n: 1, get v() { return p.v }, fn: () => 1 }, () => p.rest, { get children() { return _tmpl$0() } }))',
     )
     expect(code).not.toContain('client:load')
+  })
+
+  test('a spread that reads something is read again in the browser; a variable is merged once', () => {
+    const made = (jsx: string) => dom(`export const A = (p) => ${jsx}`).code
+    expect(made('<Card {...f.value} />')).toContain('_$c(Card, _$liveProps(() => f.value))')
+    expect(made('<p {...look(p.x)} id="x" />')).toContain(
+      '_$spread(_el$0, _$liveProps(() => look(p.x), { id: "x" }))',
+    )
+    expect(made('<Card {...rest} />')).toContain('_$c(Card, rest)')
+    expect(made('<Card {...rest} a={1} />')).toContain('_$c(Card, _$mergeProps(rest, { a: 1 }))')
+    expect(ssr('export const A = (p) => <p {...p.all} id="x" />').code).toContain(
+      '_$mergeProps(p.all, { id: "x" })',
+    )
   })
 
   test('keeps render-function children as plain functions', () => {
