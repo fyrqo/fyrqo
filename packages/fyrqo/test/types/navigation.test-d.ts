@@ -37,7 +37,7 @@ expectTypeOf(useNavigation()).toEqualTypeOf<typeof navigation>()
 navigation.state.value = 'idle'
 // The router's shared instance (internal, but reachable from this entry): the same state, writable.
 expectTypeOf(shared.state.value).toEqualTypeOf<NavigationState>()
-expectTypeOf(shared.layers).toEqualTypeOf<(() => void)[]>()
+expectTypeOf(shared.layers).toExtend<{ onBack: () => void }[]>()
 
 // Navigating: options, guards and listeners.
 expectTypeOf(navigate).toEqualTypeOf<(href: string, options?: NavigateOptions) => Promise<void>>()

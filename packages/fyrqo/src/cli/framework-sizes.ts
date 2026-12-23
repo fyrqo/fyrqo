@@ -209,7 +209,9 @@ export const BUDGETS = {
   // 7.76 KB until what is open over the page in a shadow root closed with it (about 95 B), and what stays was right in
   // more cases: children that an element sorted, a choice among other options, a field with another name, a text in a
   // slot, an island that waits in another language, nothing moved for what goes: +239 B, 7,944 → 8,183 B.
-  router: 8 * 1024,
+  // 8 KB until closing a menu or a dialog took back neither a frame of the page nor the address that the page was given
+  // while it was open, and Back went past the entry that stays for a frame: +208 B, 8,183 → 8,391 B.
+  router: 8.2 * 1024,
   // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
   // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
   // Load missing route sheets only on navigation, respecting integrity and media.
@@ -221,7 +223,8 @@ export const BUDGETS = {
   // 7.95 KB until the progress showed on (see `router`): +41 B, 8,136 → 8,177 B.
   // 7.99 KB until Chrome's developer tools showed a form's fields (see `router`): +8 B, 8,177 → 8,185 B.
   // 8 KB until more stayed right over a page change (see `router`): +243 B, 8,185 → 8,428 B.
-  'router-split': 8.24 * 1024,
+  // 8.24 KB until closing a menu took back neither a frame nor an address (see `router`): +204 B, 8,428 → 8,632 B.
+  'router-split': 8.44 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

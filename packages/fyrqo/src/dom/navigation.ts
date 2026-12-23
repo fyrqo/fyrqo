@@ -34,6 +34,20 @@ export interface Navigation {
 
 export type Guard = (nav: Navigation) => unknown
 
+/** What we keep in a history entry, next to what the app keeps there. */
+export interface Entry {
+  /** Where the entry is in history, counted from the first one this document was given. */
+  fyrqoIndex?: number
+  /** How many entries of overlays lie on the page's own, this one included. */
+  fyrqoLayer?: number
+}
+
+interface Layer {
+  onBack: () => void
+  /** The `fyrqoLayer` of its entry; 0 until it has one. */
+  at: number
+}
+
 interface Shared {
   state: Signal<NavigationState>
   to: Signal<URL | null>
@@ -41,7 +55,13 @@ interface Shared {
   error: Signal<unknown>
   before: Set<Guard>
   after: Set<(nav: Navigation) => void>
-  layers: (() => void)[]
+  /** The open overlays, the last one opened at the end. */
+  layers: Layer[]
+  /** What the current entry kept when we came to it or wrote it. */
+  entry?: Entry | null
+  /** `history.length` and the page's address when an overlay was last given an entry. */
+  length?: number
+  href?: string
   /** `history.back()` calls a closed layer made that have not arrived yet (popstate is async). */
   stepping: number
   /** What waits for those steps to arrive: the history entries of layers opened meanwhile, the router's next entry. */
@@ -135,57 +155,94 @@ export async function refresh(): Promise<void> {
  * Call when it opens; call the returned function when it closes some other way.
  */
 export function historyLayer(onBack: () => void): () => void {
-  const depth = shared.layers.length + 1
-  let pushed = false
+  const layer: Layer = { onBack, at: 0 }
   const push = () => {
-    pushed = true
-    const state: { fyrqoIndex?: number } | null = history.state
+    const state: Entry | null = history.state
+    const on = level(state)
+    // The entry on top can be that of an overlay which is closed: this one takes it over. (Not where the page has
+    // another address since: Back to the entry under it would take that back.)
+    const free = on > top() && history.length === shared.length && location.href === shared.href
+    layer.at = free ? on : on + 1
+    if (free) return
     // One entry further than the page's: the client router counts entries to walk back over a refused step.
-    history.pushState({ ...state, fyrqoLayer: depth, fyrqoIndex: (state?.fyrqoIndex ?? 0) + 1 }, '')
+    shared.entry = { ...state, fyrqoLayer: layer.at, fyrqoIndex: index(state) + 1 }
+    history.pushState(shared.entry, '')
+    shared.length = history.length
+    shared.href = location.href
   }
   // A layer that just closed is still stepping back (a menu item that opens a dialog): pushing
   // now would put this entry below where that step lands, and the step would close this layer.
   if (shared.stepping) shared.held.push(push)
   else push()
-  shared.layers.push(onBack)
-  let open = true
+  shared.layers.push(layer)
   return () => {
-    if (!open) return
-    open = false
-    const i = shared.layers.indexOf(onBack)
+    const i = shared.layers.indexOf(layer)
     if (i === -1) return
     shared.layers.splice(i, 1)
-    if (!pushed) {
-      shared.held.splice(shared.held.indexOf(push), 1)
-      return
-    }
-    // Step back over our entry, quietly: `closeLayers` sees nothing left to close.
-    if ((history.state as { fyrqoLayer?: number } | null)?.fyrqoLayer === depth) {
-      shared.stepping++
-      history.back()
-    }
+    if (layer.at) settle()
+    else shared.held.splice(shared.held.indexOf(push), 1)
   }
 }
 
-/** Closes layers above the history entry we arrived at. Returns true if any were closed. */
+const index = (entry?: Entry | null): number => entry?.fyrqoIndex ?? 0
+const level = (entry?: Entry | null): number => entry?.fyrqoLayer ?? 0
+/** How far up the entry of an open overlay lies. */
+const top = (): number => Math.max(0, ...shared.layers.map((layer) => layer.at))
+
+/**
+ * Steps back over the entries on top whose overlays are closed, quietly: `closeLayers` knows the step as ours.
+ * Not on a page with a frame, which goes back too: where it has gone since the overlay opened is undone (also what
+ * replaced its address), and a step over an entry of its own ends in the frame. There the entry stays: the next
+ * overlay takes it over, or the visitor's Back goes past it.
+ */
+export function settle(): void {
+  const over = level(history.state) - top()
+  if (over <= 0 || shared.stepping || window.length || history.length !== shared.length) return
+  shared.stepping = 1
+  shared.entry = history.state
+  shared.href = location.href
+  history.go(-over)
+}
+
+/** Closes the overlays whose entries lie higher than `at`: all of them without it. */
+export function closeAbove(at = 0): void {
+  while (top() > at) shared.layers.pop()?.onBack()
+}
+
+/**
+ * What Back and Forward do to overlays, told the state of the entry arrived at. Returns true for a step that is not
+ * the visitor's: our own, or one on the way past the entry of an overlay that had closed.
+ */
 export function closeLayers(state: unknown): boolean {
-  // Our own step back arrived: stay, and give layers opened meanwhile their entries.
+  const from = shared.entry
+  const entry = state as Entry | null
+  const at = level(entry)
+  shared.entry = entry
   if (shared.stepping) {
-    shared.stepping--
-    if (!shared.stepping) for (const push of shared.held.splice(0)) push()
+    shared.stepping = 0
+    // What the page was given while the overlay was open is the page's: its address (a filter chosen in a menu), and
+    // what the app keeps with it.
+    if (location.href !== shared.href) {
+      shared.entry = { ...from, fyrqoLayer: at, fyrqoIndex: index(entry) }
+      history.replaceState(shared.entry, '', shared.href)
+    }
+    // Our own step back arrived: stay, and give layers opened meanwhile their entries.
+    for (const next of shared.held.splice(0)) next()
+    settle()
     return true
   }
-  const depth = (state as { fyrqoLayer?: number } | null)?.fyrqoLayer ?? 0
-  let closed = false
-  while (shared.layers.length > depth) {
-    closed = true
-    ;(shared.layers.pop() as () => void)()
-  }
-  return closed
+  // Back from the entry of an overlay that had closed already, to the entry under it: the visitor sees no
+  // difference. So on to where Back leads.
+  const over = level(from) - at
+  const past = over > 0 && top() <= at && index(from) - index(entry) === over
+  if (past) history.back()
+  closeAbove(at)
+  return past
 }
 
 if (typeof window !== 'undefined' && !(window as { __fyrqoLayers?: 1 }).__fyrqoLayers) {
   ;(window as { __fyrqoLayers?: 1 }).__fyrqoLayers = 1
+  shared.entry = history.state
   // Document mode: the router (when present) calls closeLayers itself, first.
   addEventListener('popstate', (e) => {
     if (!shared.go) closeLayers((e as PopStateEvent).state)

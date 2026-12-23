@@ -25,10 +25,13 @@ import { STORES_KEY, SWAP_KEY } from '#config/keys'
 import { leave } from './leave.ts'
 import { attr, mergeHead, morph, type Noted, ready, remember, scrolls, served } from './morph.ts'
 import {
+  closeAbove,
   closeLayers,
+  type Entry,
   historyLayer,
   type NavigateOptions,
   type Navigation,
+  settle,
   shared,
 } from './navigation.ts'
 import { parsePage, trustedHTML } from './trusted.ts'
@@ -82,12 +85,9 @@ interface Sent {
   busy?: boolean
 }
 
-interface HistoryState {
+interface HistoryState extends Entry {
   fyrqo?: 1
   fyrqoScroll?: [number, number]
-  fyrqoLayer?: number
-  /** Where the entry is in history, counted from the first one this document was given. */
-  fyrqoIndex?: number
 }
 
 /** The current entry's state: ours, with whatever the page put there. */
@@ -579,11 +579,9 @@ interface GoOptions extends NavigateOptions {
 async function leaveLayers(stay?: unknown): Promise<void> {
   for (let lost = false; ; ) {
     if (!shared.stepping) {
-      const depth = entry().fyrqoLayer
-      closeLayers(null)
-      if (stay || !depth || lost) return
-      shared.stepping++
-      history.go(-depth)
+      closeAbove()
+      if (!stay && !lost) settle()
+      if (!shared.stepping) return
     }
     // `closeLayers` calls what is held when the last step has arrived, from inside its `popstate`. Carrying on
     // takes a turn of its own: an entry written in there is written while the browser is still arriving (it
@@ -729,17 +727,19 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const had = inPlace && find('[autofocus]')
     if (!options.pop) {
       saveScroll()
-      // A form posted back to the same URL: replace instead of stacking. So does an overlay's entry that could
-      // not be left (the step out of it was lost): the overlay is closed, and its entry would lead nowhere.
-      const replace = options.replace || inPlace || !!here.fyrqoLayer
+      // A form posted back to the same URL: replace instead of stacking.
+      const replace = options.replace || inPlace
       const state: HistoryState = {
         fyrqo: 1,
         fyrqoIndex: (here.fyrqoIndex ?? at) + (replace ? 0 : 1),
+        // (In the place of an overlay's entry that could not be left: Back goes past the page's own under it.)
+        ...(replace && here.fyrqoLayer && { fyrqoLayer: here.fyrqoLayer }),
       }
       if (replace) history.replaceState(state, '', final)
       else history.pushState(state, '', final)
     }
-    at = entry().fyrqoIndex ?? at
+    shared.entry = entry()
+    at = shared.entry.fyrqoIndex ?? at
     current = pageUrl()
     const run = (): void => {
       if (signal.aborted) return
@@ -937,8 +937,7 @@ window.addEventListener('submit', (e) => {
 
 window.addEventListener('popstate', (e) => {
   const state: HistoryState | null = e.state
-  // Back closed an overlay (dialog, menu): stay on this page.
-  const closed = closeLayers(state)
+  const ours = closeLayers(state)
   const url = pageUrl()
   const same = keyOf(url) === keyOf(current)
   if (same) {
@@ -948,7 +947,7 @@ window.addEventListener('popstate', (e) => {
       finish()
     }
   }
-  if (closed || same) {
+  if (ours || same) {
     // Another entry of the page on screen (an overlay's, a #hash, the way back from a refused step, or the
     // router's own step out of an overlay's entry).
     at = state?.fyrqoIndex ?? at

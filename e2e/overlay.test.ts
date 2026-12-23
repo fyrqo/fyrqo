@@ -65,6 +65,10 @@ beforeAll(async () => {
         kept?.release()
         return new Response(null, { status: 204 })
       }
+      if (pathname === '/e2e/frame')
+        return new Response('<!doctype html><title>A frame</title>', {
+          headers: { 'content-type': 'text/html' },
+        })
       if (kept && pathname === CHOSEN) {
         kept.arrived()
         await kept.answer
@@ -464,5 +468,151 @@ test("a page fetched again while a dialog is open (refresh()) replaces the entry
   // The page's own entry, with the dialog closed; the dialog's is ahead, as after any dialog that was closed.
   expect(await v.where()).toEqual(before)
   expect(await v.page.evaluate(() => Reflect.get(window, 'e2eMark'))).toBe(1)
+  await v.page.close()
+})
+
+/* What goes back with the page: a step over an overlay's entry is only made where nothing else would move. */
+
+/** Puts a frame in the page, as an embedded map, video or preview is one. */
+async function embed(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise((loaded) => {
+        const frame = document.createElement('iframe')
+        frame.onload = loaded
+        frame.src = '/e2e/frame?1'
+        document.body.append(frame)
+      }),
+  )
+}
+
+/** The frame goes on to its second address, adding a history entry (`assign`) or not (`replace`). */
+async function moveFrame(page: Page, how: 'assign' | 'replace'): Promise<void> {
+  await page.evaluate(
+    (name) =>
+      new Promise((loaded) => {
+        const frame = document.querySelector('iframe')
+        frame?.addEventListener('load', loaded, { once: true })
+        frame?.contentWindow?.location[name]('/e2e/frame?2')
+      }),
+    how,
+  )
+}
+const frameAt = (page: Page): Promise<string | undefined> =>
+  page.evaluate(() => document.querySelector('iframe')?.contentWindow?.location.search)
+
+/** The page the visit came from: one press of Back away, whatever was open in between. */
+const first = { at: '/ Workflow', index: -1, layer: 0, open: [] }
+
+for (const { name, id, button } of OVERLAYS)
+  for (const how of ['replace', 'assign'] as const)
+    test(`a frame that moved (${how}) while ${name} was open stays where it went when that closes`, async () => {
+      const v = await visit()
+      await embed(v.page)
+      await show(v, button)
+      await moveFrame(v.page, how)
+      // The app closes it, as the item of a menu does.
+      await v.page.evaluate((overlay) => {
+        const el = document.getElementById(overlay)
+        if (el instanceof HTMLDialogElement) el.close()
+        else if (el instanceof HTMLDetailsElement) el.open = false
+        else if (el?.hasAttribute('popover')) el.hidePopover()
+        else {
+          const link = el?.querySelector('a')
+          link?.addEventListener('click', (e) => e.preventDefault(), { once: true })
+          link?.click()
+        }
+      }, id)
+      await quiet(v.page)
+      expect(await frameAt(v.page)).toBe('?2')
+      expect((await v.where()).open).toEqual([])
+      if (how === 'assign') {
+        // The entry the frame added is a step of its own.
+        await v.page.evaluate(() => history.back())
+        await v.page.waitForFunction(
+          () => document.querySelector('iframe')?.contentWindow?.location.search === '?1',
+        )
+      }
+      expect(await traverse(v, 'back')).toMatchObject(first)
+      await v.page.close()
+    })
+
+test('a menu opened again and again on a page with a frame has one entry', async () => {
+  const v = await visit()
+  await embed(v.page)
+  for (let i = 0; i < 3; i++) {
+    await show(v, '#open-menu')
+    await v.page.keyboard.press('Escape')
+    await v.page.waitForFunction(() => !document.querySelector('#menu:popover-open'))
+  }
+  await quiet(v.page)
+  expect(await v.where()).toMatchObject({ entries: 1, open: [] })
+  expect(await traverse(v, 'back')).toMatchObject(first)
+  await v.page.close()
+})
+
+for (const [what, link, there] of [
+  ['another page', '#menu > .go', `${CHOSEN} Record 2`],
+  ['a place on the page', '#menu > .place', '/overlays#place Overlays'],
+] as const)
+  test(`${what} chosen in a menu on a page with a frame: one press of Back away from where it was chosen`, async () => {
+    const v = await visit()
+    await embed(v.page)
+    await show(v, '#open-menu')
+    await v.page.click(link)
+    await quiet(v.page)
+    expect(await v.where()).toMatchObject({ at: there, layer: 0, open: [] })
+    expect(await traverse(v, 'back')).toMatchObject({ at: '/overlays Overlays', open: [] })
+    expect(await traverse(v, 'back')).toMatchObject(first)
+    expect(await v.page.evaluate(() => Reflect.get(window, 'e2eMark'))).toBe(1)
+    await v.page.close()
+  })
+
+test('Back closes a dialog in one press, also after a menu was opened and closed in it on a page with a frame', async () => {
+  const v = await visit()
+  await embed(v.page)
+  await show(v, '#open-drawer')
+  await show(v, '#open-drawer-menu', 2)
+  await v.page.keyboard.press('Escape')
+  await quiet(v.page)
+  expect((await v.where()).open).toEqual(['drawer'])
+  expect(await traverse(v, 'back')).toMatchObject({ at: '/overlays Overlays', layer: 0, open: [] })
+  expect(await traverse(v, 'back')).toMatchObject(first)
+  await v.page.close()
+})
+
+test('what is chosen in an open menu and written to the address stays there when the menu closes', async () => {
+  const v = await visit()
+  await show(v, '#open-menu')
+  await v.page.evaluate(() => {
+    const heard: string[] = []
+    Reflect.set(window, 'e2eHeard', heard)
+    addEventListener('popstate', () => heard.push(location.search))
+    // As `searchParam()` writes it.
+    history.replaceState(history.state, '', '?sort=name')
+  })
+  await v.page.keyboard.press('Escape')
+  await quiet(v.page)
+  // The page's own entry has it, and nothing on the page has seen the old address again.
+  expect(await v.where()).toEqual(before)
+  expect(new URL(v.page.url()).search).toBe('?sort=name')
+  expect(await v.page.evaluate(() => Reflect.get(window, 'e2eHeard'))).toEqual(['?sort=name'])
+  // Once more, now with nothing chosen.
+  await show(v, '#open-menu')
+  await v.page.keyboard.press('Escape')
+  await quiet(v.page)
+  expect(await v.where()).toEqual(before)
+  expect(new URL(v.page.url()).search).toBe('?sort=name')
+  expect(await traverse(v, 'back')).toMatchObject(first)
+  await v.page.close()
+})
+
+test('two entries back from a page with an open menu is the page before', async () => {
+  const v = await visit()
+  await show(v, '#open-menu')
+  // As with a long press on the browser's Back button.
+  await v.page.evaluate(() => history.go(-2))
+  await quiet(v.page)
+  expect(await v.where()).toMatchObject(first)
   await v.page.close()
 })

@@ -217,12 +217,14 @@ Every client navigation is a real history entry, so **Android's back button, the
 
 Each entry keeps the position its page was left at, whichever way it was left: Back returns to where the visitor was reading, and Forward after it does too. The position is written to the entry as scrolling ends, so a page loaded again (a reload, or Back from another site) also opens where it was. When the page is not tall enough yet to reach that position (part of it is still to come: a stream, an island, the page's own script), the browser stops short; the entry keeps the position the visitor left, the router goes there as the page grows, and it gives up once the visitor scrolls. A page left for another site goes into the browser's back/forward cache, and comes back from it exactly as it was: the router writes nothing to history as the page is put away, which would make Chrome evict it.
 
-Open overlays count too. In client mode, every `popover` and `<dialog>` gets a history entry while it's open, so **back closes the menu or dialog first**, as users expect on phones. A link followed or a form sent from inside an open overlay (a link to a place on the same page too) closes it and leaves its entry before the choice gets its own: back from the page chosen is the page it was chosen on, with the overlay closed. Opt out with `data-no-history`. For custom overlays (a drawer that isn't a popover), call `historyLayer`:
+Open overlays count too. In client mode, every `popover` and `<dialog>` gets a history entry while it's open, so **back closes the menu or dialog first**, as users expect on phones. A link followed or a form sent from inside an open overlay (a link to a place on the same page too) closes it and leaves its entry before the choice gets its own: back from the page chosen is the page it was chosen on, with the overlay closed. An address that the page is given while an overlay is open, such as a filter chosen in a menu and kept with [`searchParam`](/docs/persistence), stays when it closes. Opt out with `data-no-history`. For custom overlays (a drawer that isn't a popover), call `historyLayer`:
 
 ```ts
 const release = historyLayer(() => drawer.close()) // back button closes it
 drawer.onclose = release // closed another way: drop the history entry
 ```
+
+A frame in the page (an embedded map, a video, a preview) moves through the same history as the page. So a page with a frame keeps the entry of an overlay that was closed: a step back over it would take the frame back too, to where it was when the overlay opened. The next overlay takes that entry over, and Back goes past it.
 
 When the browser plays its own back-swipe animation (iOS Safari), the router skips its view transition so the page doesn't animate twice. Pages restored from the back/forward cache reset the navigation state.
 

@@ -1727,7 +1727,7 @@ Navigation state and hooks. See [Navigation](/docs/navigation).
 | --- | --- |
 | `afterNavigate` | Runs after every client navigation has rendered. |
 | `beforeNavigate` | Runs before every client navigation. |
-| `closeLayers` | Closes layers above the history entry we arrived at. |
+| `closeLayers` | What Back and Forward do to overlays, told the state of the entry arrived at. |
 | `historyLayer` | Gives an open overlay (dialog, menu, sheet) its own history entry, so the back button (Android back, iOS swipe, browser back) closes it instead of leaving the page. |
 | `href` | A link to a route, checked by the compiler. |
 | `navigate` | Goes to `href`. |
@@ -1755,7 +1755,8 @@ function beforeNavigate(guard: Guard): () => void
 
 #### `closeLayers`
 
-Closes layers above the history entry we arrived at. Returns true if any were closed.
+What Back and Forward do to overlays, told the state of the entry arrived at. Returns true for a step that is not
+the visitor's: our own, or one on the way past the entry of an overlay that had closed.
 
 ```ts
 function closeLayers(state: unknown): boolean
