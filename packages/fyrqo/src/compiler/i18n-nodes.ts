@@ -132,7 +132,7 @@ function hasField(node: Node, name: string): boolean {
 /**
  * Where a form ends that needs the language as a field called `name`: one the browser sends with GET, whose fields
  * take the place of the query of its `action`. At its end an app's own field of that name comes first and counts,
- * also one that a component renders.
+ * also one that a component renders. A form that leads to another site has nothing to say there.
  */
 export function endOfQueryForm(el: Node, name: string | undefined): number | undefined {
   const opening = el.openingElement as Node
@@ -141,7 +141,9 @@ export function endOfQueryForm(el: Node, name: string | undefined): number | und
   const get = method
     ? /^get$/i.test(attrLiteral(el, 'method') ?? '')
     : attrs(el).length === (opening.attributes as Node[]).length
-  if (!get || attrLiteral(el, 'data-locale') === 'off' || hasField(el, name)) return undefined
+  const away = /^(?:[a-z][\w+.-]*:|[/\\]{2})/i.test(attrLiteral(el, 'action')?.trim() ?? '')
+  if (!get || away || attrLiteral(el, 'data-locale') === 'off' || hasField(el, name))
+    return undefined
   return (el.closingElement as Node | null)?.start
 }
 

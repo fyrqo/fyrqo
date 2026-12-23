@@ -187,8 +187,12 @@ describe('rewrite', () => {
       '<form {...rest}><input name="q" /></form>',
       '<form data-locale="off"><input name="q" /></form>',
       '<form>{open && <select name="lang" />}</form>',
+      // Another site is told nothing.
+      '<form action="https://find.dev/"><input name="q" /></form>',
+      '<form action="//find.dev/"><input name="q" /></form>',
     ])
       expect(of(src, 'lang')).toContain(src)
+    expect(of('<form action=""><input name="q" /></form>', 'lang')).toContain(field)
     for (const mode of ['dom', 'ssr'] as const)
       expect(
         compile('export const A = () => <form><input name="q" /></form>', 'x.tsx', {
