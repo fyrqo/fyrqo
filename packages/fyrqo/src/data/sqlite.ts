@@ -11,6 +11,7 @@ import {
   SQLITE_PATH,
 } from '#config/defaults'
 import { makeFolder } from './fs-files.ts'
+import { oneStatement } from './one-statement.ts'
 import { enter, isBusy, leave, patiently, pause } from './turns.ts'
 import type { Database, KvStore, RunResult, SqlStatement } from './types.ts'
 import { encode, expired, expiresAt } from './values.ts'
@@ -83,10 +84,15 @@ interface NodeConnection extends Connection {
  */
 const whole = (p: unknown): unknown => (Number.isSafeInteger(p) ? BigInt(Number(p)) : p)
 
+/** A statement of the app's. */
+const prepare = (c: Connection, sql: string): Prepared => {
+  oneStatement(sql)
+  return c.prepare(sql)
+}
+
 /** Plain objects, column order kept (like the Rust driver). */
 const rows = <T>(c: Connection, sql: string, params: readonly unknown[]): T[] =>
-  c
-    .prepare(sql)
+  prepare(c, sql)
     .all(...bind(params))
     .map((r) => {
       const row: Record<string, unknown> = { ...(r as object) }
@@ -95,7 +101,7 @@ const rows = <T>(c: Connection, sql: string, params: readonly unknown[]): T[] =>
     }) as T[]
 
 function exec(c: Connection, sql: string, params: readonly unknown[]): RunResult {
-  const r = c.prepare(sql).run(...bind(params))
+  const r = prepare(c, sql).run(...bind(params))
   return { changes: Number(r.changes), lastInsertRowid: Number(r.lastInsertRowid) }
 }
 

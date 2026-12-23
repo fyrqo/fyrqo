@@ -4,7 +4,7 @@
 #![cfg(feature = "sqlite")]
 
 use fyrqo::Value;
-use fyrqo::data::Database;
+use fyrqo::data::{Database, SqlStatement, TxBody};
 use fyrqo_server::sqlite::Sqlite;
 use serde_json::{Value as Json, json};
 
@@ -53,4 +53,30 @@ async fn whole_numbers_calculate_as_whole_numbers() {
         let sql = case["sql"].as_str().unwrap();
         same(&rows(&db, sql, &params).await, case["rows"].clone(), sql);
     }
+}
+
+#[tokio::test]
+async fn a_text_with_several_statements_is_refused_and_none_of_them_runs() {
+    let db = Sqlite::open(":memory:").unwrap();
+    for case in list(&vectors()["texts"]) {
+        let sql = case["sql"].as_str().unwrap();
+        if case.get("several").is_none() {
+            db.run(sql, &[]).await.expect(sql);
+            continue;
+        }
+        let batch = [SqlStatement { sql: sql.into(), params: Vec::new() }];
+        let inside: TxBody<'_> = Box::new(move |tx| Box::pin(async move { tx.run(sql, &[]).await }));
+        let refused = [
+            db.run(sql, &[]).await.err(),
+            db.query(sql, &[]).await.err(),
+            db.batch(&batch).expect("a batch").await.err(),
+            db.transaction(inside).expect("a transaction").await.err(),
+        ];
+        for error in refused {
+            let told = error.map(|e| e.to_string()).unwrap_or_else(|| format!("ran: {sql}"));
+            assert!(told.contains("one statement"), "{told}");
+        }
+    }
+    let left = rows(&db, "SELECT name FROM sqlite_schema ORDER BY name", &[]).await;
+    same(&left, json!([{ "name": "a" }, { "name": "b" }, { "name": "t" }]), "the tables");
 }
