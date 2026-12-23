@@ -1,5 +1,832 @@
 # fyrqo
 
+## 0.23.0
+
+### Minor Changes
+
+- a01fc8b: Changes (Servers): `fyrqo start` with several named apps gives each app an address of its own. Before, apps without a `port` all listened on 3000 (or on `PORT`), and on Linux a visitor got any one of them.
+  
+  - An app with a `port` or a `server.listen` keeps it, also when `PORT` is set. The others get ports in a row: 3000, 3001, 3002 and so on. `--port`, `PORT` or `server.port` at the top of the config is the first one. The start prints each address.
+  - Two apps with the same address stop the start, with both names. A `server.admin` at the top of the config is such an address, because all apps have it: give each app its own `server.admin.port`. `fyrqo build` and `fyrqo doctor` warn about it before.
+  - `start()` from `fyrqo/serve` refuses a second app on an address that is in use by the first.
+  - An empty `HOST` variable counts as not set, as on the Rust server.
+  
+  **What to do:** if a proxy or a health check uses one port for all apps, look where each app listens now, or give each app a `port`. Two apps with the same address stop the start, so give each app a `server.admin.port` of its own if `server.admin` is at the top of the config.
+  
+  `fyrqo start web` alone works as before: `PORT`, the app's `port`, or 3000.
+- a01fc8b: Changes (Servers): an `init` in `src/hooks.ts` that fails is tried again until it works. Before, a server whose `init` threw once
+  (the database was a moment late) answered 503 until somebody restarted it, and with several workers a part of the
+  visitors got that 503 while the others were served.
+  
+  - The TypeScript and the Rust server try again after 1 second (`server.restartDelay`), then 2, 4 and so on, up to 30.
+    Readiness (`/_fyrqo/ready`) says 503 `failed` meanwhile, and the log names the error once for each try. Background
+    jobs start when `init` has worked.
+  - On hosts that start per request (Workers, functions), the next request runs `init` or `onStart` again. A failure
+    answers 503 with `Retry-After: 5` there too, and is logged.
+  
+  **What to do:** write `init` so that it can run twice in one process. Close what it opened before it throws. To end the
+  process instead, so that a service manager starts a new one, call `process.exit(1)` in `init`.
+- d207578: Changes (Hosts): on AWS Lambda, work after the answer is no longer lost: `ctx.defer`, `background()` hooks, the jobs a request
+  sends and the refresh of a page with `revalidate`. The function now ends when that work is done. With the handler
+  `index.handler` the visitor waits for it.
+  
+  **What to do:** give the function a timeout that covers this work (Lambda's default is 3 seconds).
+  
+  The new handler `index.stream` is for a Function URL with the invoke mode `RESPONSE_STREAM`. The answer goes out as the
+  page renders, and nobody waits for the work after it.
+  
+  Scheduled functions on Lambda and Netlify now also finish the jobs that a job sends.
+- 1ccba2b: Fyrqo needs Bun 1.4.5 or newer, and its tests run on that version too, not only on the newest one. Older ones never
+  worked completely: with Bun 1.4.0 `fyrqo dev` answered with build errors after an edit.
+  
+  Changes (Build): with a Bun older than 1.4.5, every command starts with a line that says so.
+  
+  **What to do:** `bun upgrade`.
+- 221bb2d: Give `reactive` state its own copy of the data you put in, and keep every row the same object.
+  
+  Changes (State): `reactive(data)`, assigning, `push` and `set` copy plain objects, lists, Maps and Sets. Writes no longer reach the object you passed in, later changes to it no longer reach the state, and `reactive(data)` twice gives two states. A module constant, a store's defaults and a history step never change with the state, frozen data works, and two requests on a server share nothing.
+  
+  **What to do:** if you relied on that, read and change the state itself, and share the state instead of the data. Write through the state, not into `toRaw(state)`: an object you put in there by hand is no longer made reactive.
+  
+  Changes (State): `set(state, value)` updates only what differs, without `reconcile`. From another `reactive` state it copies. A value of another kind (a list into an object) is ignored.
+  
+  Changes (State): when a `mutation` fails, the changes `optimistic` made to `reactive` state are undone, also new keys, list items, Maps and Sets. What was changed in the meantime stays.
+  
+  Changes (State): an app that uses `reactive` loads about 2.1 KB more (brotli). For others it is a few bytes.
+  
+  - A row you read and put back (`filter`, a spread, `toSorted`, `map`) stays the same row: `===` and `indexOf` find it, and `For` keeps its elements. After `$undo`, `$redo`, `$reset` and `$revert` the rows are the same objects too, and `$dirty`, `$changes()`, history and saving go on working for each one.
+  - A changed value in a `Map` or `Set` reaches what read it through `values`, `entries`, `forEach` or a spread. Stores see, save and reset such fields, and `set` writes into them. For that, `deep` compares the objects in a `Set`, and objects that are keys of a `Map`, by what they hold, in their order.
+  - `draft` works on a `reactive` object and leaves it as it was.
+- 70f9a0b: Changes (Rust): `fyrqo build` for the Rust runtime stops on methods and operators that did something else there than in JavaScript, and says what to write instead. On the TypeScript runtime, `portable: true` checks the same.
+  
+  **What to do:** build once, and change what the build names:
+  
+  - `xs.reverse()` changes the array itself. Reverse a copy: `[...xs].reverse()`.
+  - `.keys()`, `.values()` and `.entries()` give an iterator. Use them in `for…of`, in `[...xs.entries()]` or in `const [a, b] = …`.
+  - `.get()` reads a form, `searchParams` or headers. A function that takes a form says so in its type, `(form: FormData)` or `({ form }: { form: FormData })`.
+  - A form's fields are read by name, `form.get('email')`: as on the TypeScript runtime, `form.email` and `{ ...form }` have none of them, and `form.entries()` can't be used.
+  - `toString`, `constructor`, `hasOwnProperty` and the like can't be read as fields, and an object literal can't set `__proto__`.
+  - Write `undefined` for a hole in an array (`[1, , 2]`), `throw new Error('text')` for `throw 'text'`, and `typeof window` for `typeof process`.
+  
+  Changes (Rust): on the Rust runtime, `x++` counts when `x` holds text, `{ ...text }` spreads the characters, and errors have their JavaScript names: `e.name` is `RangeError` for `'a'.repeat(-1)`, and `SyntaxError` for `JSON.parse('{')`.
+  
+  More messages of the Rust build say what to write instead: for `for (;;)`, `while`, `continue`, `in`, `instanceof`, enums, `Array.from()`, `Object.assign()`, `Intl` and others.
+- 70f9a0b: Changes (Rust): on the Rust runtime, a member of `null` or `undefined` (`user.name`, `user.tags.map(…)`, `const { name } = user`) throws a `TypeError`, as in JavaScript, and so does a method the value does not have. The request ends with a 500, or your `catch` gets the error. Such a read gave `undefined` before.
+  
+  **What to do:** write `user?.name` where a value may be missing. The TypeScript runtime, and so `fyrqo dev`, throws in the same places.
+- d207578: Changes (Hosts): server code on Cloudflare and Vercel is bundled for the host it runs on. Before, it was bundled for a browser,
+  with stand-ins for Node's modules: `createHash` from `node:crypto` built and then failed on every call.
+  
+  - **Cloudflare**: Node's modules (`node:crypto`, `node:net`, `node:fs`…) are the ones Workers has, in your code, in the
+    packages it uses and in `src/worker.ts`. Routes and packages can also import Cloudflare's own modules, such as
+    `cloudflare:sockets`.
+  - **Vercel**: `assert`, `async_hooks`, `buffer`, `events` and `util` are the ones the Edge runtime has. `os`, `path`, `url`
+    and the other small ones are still added to the function. An import of any other module stops the build, with the files
+    that lead to it. The build warns about modules that are loaded with `import()` or a package's `require()`: they fail only
+    when that code runs.
+  - **Packages** with an entry for the host (`workerd`, `edge-light` or `worker` in their `exports`) give that one. A package
+    whose entry for servers needs no Node module gives it instead of the one for browsers.
+  
+  **What to do when a build for Vercel stops now:** use the global `crypto.randomUUID()` in place of the one from `node:crypto`,
+  `crypto.subtle` for hashes, and web streams for `node:stream`. A page with `prerender` can still read files: load the
+  module where you use it, `await import('node:fs/promises')`.
+- b114233: Changes (Build): an app that uses a package with a native part, such as `sharp`, or a package that reads files next to its own code now starts from its build output alone. A bundle cannot hold such a package, so `fyrqo build` copies it with all it needs into `node_modules` next to the server (`dist/node_modules`, `dist/node/node_modules`, …) and names it at the end. An app without such a package gets the same output as before.
+  
+  **What to do when the build names a package:**
+  
+  - Deploy the whole output folder, `node_modules` included. The Dockerfiles in the guide already do. A copy step of your own for that package is no longer needed.
+  - Build on the kind of machine the server runs on: a native part is made for one system, one processor and one C library.
+  - On Deno, add `--allow-ffi` for a native part.
+  
+  The build also lists packages whose files it cannot copy, because their code is compiled with the app (linked from another folder, or with JSX or CSS). Those files must be installed where the server runs. The guide shows the lines for a Dockerfile, also for packages that are only named in a string.
+  
+  `loadApp` in tests loads these packages from where they are installed. An adapter of your own gets the copies through `bundle()`. A `.node` or `.wasm` file that your own code imports now goes along with the server too, wherever an adapter puts it. In `fyrqo dev`, an installed package that calls `require` with a name it puts together is loaded once and kept across edits, as other packages are.
+- d207578: Changes (Hosts): services of one project no longer replace each other on Cloudflare, Vercel and Netlify. Each one has its own
+  name, `<app>-<service>`, its own output folder and its own deploy command, which the build prints. When two would still
+  take the same name, route, queue or folder, the build stops and names both. An app without `services` is built as before.
+  
+  **What to do when you deploy services:**
+  
+  - **Cloudflare**: the Worker of the service `web` is now `<name>-web`, with the `name` of your Wrangler config. Deploy it
+    with the printed command, `wrangler deploy -c dist/web/cloudflare/wrangler.json`. The first deploy makes a new Worker:
+    set its secrets again. Durable Objects start empty, and the default jobs queue is `<name>-web-jobs` (`jobs.queue` keeps
+    the old one). To go on with the Worker you have, add `--name <its name>` to the command, or give the service an
+    environment or config with that name: `cloudflareAdapter({ env: 'web' })` as its own adapter.
+  - **Vercel**: the output is in `dist/web/.vercel/output`. Deploy it with
+    `vercel deploy --prebuilt --cwd dist/web --project <your project>`.
+  - **Netlify**: the functions are in `dist/web/netlify/functions`. Deploy them with
+    `netlify deploy --no-build --dir dist/web/client --functions dist/web/netlify/functions --site <your site>`.
+  - **Builds on the host's machines** (a connected Git repository): build one service there, with `fyrqo build web`. The
+    output is then where it was. A build of two services for the same host stops there.
+  
+  `fyrqo dev --all` with the Cloudflare adapter runs `src/worker.ts` once per service. The second service stopped the first
+  one's before. The Netlify adapter also removes the functions of earlier builds, so a schedule you removed stops running.
+- 279efcf: Stop an OpenTelemetry collector that is slow, away or overloaded from slowing down requests or a stop. `telemetry()` now sends one request at a time. After one that failed it waits as long as `Retry-After` asks, or about a second, then twice as long each time, up to 30 seconds. Before, each request could start a send while the collector was away. A batch that the collector refuses for good is dropped, and the next ones are still sent.
+  
+  `fyrqo_telemetry_spans_dropped_total` in the metrics counts the spans that never arrived.
+  
+  Changes (Servers): a stop runs `onStop` first and then sends the telemetry that is left. It waits at most `telemetry.stopTimeout` for that, 2000 ms unless you set it. A silent collector could use up the whole `shutdown.timeout` before and leave `onStop` no time.
+  
+  **What to do:** raise `stopTimeout` if your collector needs longer to take the last spans. A Rust program that drives `fyrqo_server::Server` itself has to call the new `stop_telemetry()` at its end: `idle()` no longer sends the last spans. `fyrqo_server::serve()` does it for you.
+
+### Patch Changes
+
+- d207578: Changes (Apps): Tauri on Android with the Rust runtime: a form, an action or an API call that sends data answers 501 and says
+  why. Android's WebView does not pass on the body of a request, so before, the route ran without the data and could
+  store an empty record. A build for Android prints it too. A form without fields looks the same and is refused as well.
+  Desktop and iOS are as before.
+  
+  **What to do:** in an Android app, send data over a channel or to a server of your own.
+- 05d8777: `fyrqo api diff` compares unions as sets of alternatives, and looks at every rule of a schema. An object that becomes a union, or a union that becomes an object, is reported as breaking when an old client can break on it. Before, that counted as a wider or narrower type and passed. What can't be shown to fit is breaking.
+  
+  `fyrqo api verify`, `api.implements` and the changelog in the API reference use the same comparison.
+  
+  Changes (API): `fyrqo api diff --fail-on breaking`, `fyrqo api verify` and the build with `api.implements` can stop on a change that passed before.
+  
+  **What to do:** read the lines marked `breaking`. If the change is meant, publish it as a new version of the API, or keep the old form beside the new one, for example as one more branch of the union.
+  
+  **What else changes for an app**
+  
+  - These are compared now too: `additionalProperties`, `patternProperties`, `propertyNames`, tuples, `multipleOf`, `uniqueItems`, `contains`, `not`, `if`, `dependentRequired`, `dependentSchemas`, the `unevaluated…` keywords, discriminators, and keywords beside a `$ref`. A field added to an answer that allowed no other fields is breaking.
+  - No longer reported: another order of branches, and the same type in another form (`nullable` or a union with `null`, `enum` or a union of `const`s). Two paths that differ in the name of a parameter only, each with its own methods, are two sets of operations.
+  - Large documents whose schemas name each other are compared in seconds. A schema with a name is reported once for each body, at the nearest place that uses it, and a body lists up to 100 breaking changes and 100 others.
+- 97e68aa: Client navigation: Back to a place in a page (`/docs#install`) loads that page once when there is a new deploy, when the server fails or when the connection is gone. Before, the page being left stayed on screen under the other address, and the router asked the server for the new one again and again.
+  
+  `refresh()` at an address with a `#fragment` loads the new version of the page too, in both navigation modes. So does a language switch that keeps the address.
+- 428041d: The browser file of a page or a layout holds the file's islands and what they need, and nothing else of the file. Every option stays on the server, `before`, `after` and `rules` included, and so do the page's markup, its other exports, its comments, and each branch at the top of the file that only a server takes (`if (typeof window === 'undefined') { … }`). A page with an island may use hooks that import `fyrqo/server`.
+  
+  Changes (Pages): a statement at the top of a page file runs in the browser only when it may change something an island of that file uses, or when it is written for the browser: it uses `window` or a hook of `fyrqo/navigation`. The build follows your app's functions for this. A package's functions are not read.
+  
+  **What to do:**
+  
+  - Move other browser code to an island's `onMount`, or to a module the island imports.
+  - Make a call of a package's function that does change its argument a statement of its own. `register(labels)` counts as a change of `labels`, and `const kinds = picklist(KINDS)` as none.
+  
+  Changes (Pages): an island that uses an option of its page, such as `search` or `rules`, stops the build with the file and line. An option that changes something an island uses stops the build too.
+  
+  **What to do:** put the value both need in a constant of its own, or pass it as a prop. Make the change in a statement of its own.
+- f3f896d: Three messages name what helps: `ctx.session` without the `sessions()` plugin asks for that plugin, `fyrqo info` shows the adapter an app without an `adapter` gets, and the Rust build says that a file with `message()` belongs in `i18n.scripts`.
+- f3f896d: Changes (API): the typed client takes the `params` of a path also when the `route()` of its endpoint has no schema for them. Until now TypeScript refused them there, and the call failed with `Missing param "id" for /api/users/[id]`. The `params` of a path like `/api/greet/[[lang]]`, where all of them are optional, can be left out.
+  
+  **What to do:** where TypeScript now asks for `params`, give the call the ones of its path.
+- 535aa55: `close()` on a channel connection lets what was sent arrive. Over WebTransport the last messages could be lost, and Chrome could crash the tab. Now the client ends its stream, and the session once the server has taken the last message. A server that takes nothing for 5 seconds is left. Over SSE, POSTs on their way were cancelled: now they reach the server first. `close()` still returns at once, so an app that waited before it can drop the wait.
+  
+  Closing a connection that is not open yet ends the attempt on every transport, `onState` hears `closed` once, and no event is delivered after `close()`.
+  
+  A burst larger than WebTransport's queue limit loses nothing: what the stream took arrives and is answered, and the rest leaves over the next connection. For that, `acceptWebTransport` writes the last answers before it ends the stream of a client that sends no more.
+- f3f896d: Changes (Hosts): `fyrqo sync` declares Cloudflare's own modules for TypeScript (`cloudflare:workers`, `cloudflare:sockets` and the others), and `env` of `cloudflare:workers` has your bindings. So `src/worker.ts` extends `DurableObject` and the other classes without a declaration of yours. An app that has these declarations already keeps them: those of the `types` in its `tsconfig.json`, of the file that `wrangler types` writes, or its own.
+  
+  **What to do:** nothing, unless a `// @ts-expect-error` stands above such an import. Remove that line.
+- 591053f: `compression()` on the Rust server compresses a file once and keeps one copy of it, whatever query or spelling its URL has. This happens beside the requests: other visitors no longer wait while a large file is compressed. Whoever asks for a file first waits one second at most for its copy, and then gets the file at the `dynamic` quality. Files without a hash in their name are kept too, so they are no longer compressed for every visitor.
+  
+  On both runtimes the copies of files in memory now have a limit: about 64 MB together, or 64 KB for each of your `cacheEntries` when you set more than 1,000. The Rust server keeps copies of pages apart from them, with a limit of the same size. `cacheEntries: 0` keeps no copy and gives every answer the `dynamic` quality.
+- 535aa55: Changes (API): `connect()` does nothing while a server renders a page: no request, no socket, no error. An island that connects as it renders, or at the top of its file, used to fail its page or to leave connections open on the server. Now the page shows the state `connecting`, and the browser connects.
+  
+  **What to do:** if a component waited for a channel's answer while it rendered on the server, load that data in the page's `loader`: there is no answer any more.
+  
+  Outside a browser `connect()` without `baseUrl` no longer throws. Nothing connects, and its calls reject with a `ChannelError`. With `baseUrl` it connects from scripts, endpoints and other servers as before.
+  
+  The realtime guide now shows `connect()` in `onMount`, with its clean-up.
+- 535aa55: A Rust channel handler that panics answers its own message with a 500, as a handler that throws does on the TypeScript runtime. The connection stays open and `presence()` stays right on every transport. Before, the visitor's WebSocket broke and left them in their rooms, and a WebTransport listener stopped for everybody. A `join` that panics refuses its connection, a `leave` that panics still ends it, and `Listener::run` returns only at shutdown.
+- b114233: Find every font and image a stylesheet names. Quotes, commas and parentheses in class names, as Tailwind writes them (`content-['']`, `bg-[url('./photo.png')]`), no longer hide the files after them, and escaped paths such as `url(./my\ photo.png)` are read as a browser reads them. The build now warns about a `url()` that browsers skip because its path needs quotes, and names the stylesheet of an unknown file type.
+  
+  Read `@import"./a.css"`, comments inside an `@import`, and an `@import` without a semicolon at the end of a file. Keep the space in selectors such as `.a\: .b` when minifying. Compare Tailwind's arbitrary values correctly in the warnings of `css.split`.
+- f3f896d: Changes (Data): `ctx.db` has the type of the driver your config names. With `sqlite` it has `batch()` and `transaction()`, with `d1` it has `batch()`, so the `!` after them can go. The databases of `data.dbs` have the types of theirs. `AppDatabase` (`fyrqo/server`) is the type for a function of yours that takes `ctx.db`, and `platformContext()` gives the code of `src/worker.ts` the same types.
+  
+  **What to do:** nothing, unless a test gives `createContext()` a stand-in for the database, or a function of yours makes an `AppDatabase` and returns it. TypeScript now wants the methods your driver has there: add them. A function that does without them can say `Database` instead.
+- aadf510: Changes (Languages): a prerendered page is written under the decoded name of its address, so file servers find it:
+  `/ar/%D8%AD%D9%88%D9%84` is `ar/حول.html`, `/tags/a%20b` is `tags/a b.html`. Before, the file had the
+  escapes in its name: static hosts answered 404 for it, and Fyrqo's own servers rendered the page again
+  for each request. This concerns translated addresses in most languages, accents, and params with a
+  space. Files of prerendered endpoints and link preview images (`og`) are named the same way.
+  
+  **What to do:** nothing, unless a script of yours reads such files by name. A character that Windows or a
+  host refuses in a file name (`" # * : < > ? \ |`) keeps its escape: the static build lists these
+  addresses, because most static hosts can't find them.
+  
+  On Cloudflare Pages, a file in `public/` with an accent or a space in its name is served as a file
+  again, and a page address longer than 100 characters no longer stops the deploy.
+- a01fc8b: Changes (Requests): a promise that a loader hands to its page can fail at any time without ending the server process. Before, a
+  `defer`red promise that failed while the loader still ran, or that the page never showed (`throw notFound()`, a layout
+  that redirected, a value without an `<Await>`), was an unhandled rejection. Bun, Node and Deno then ended the process,
+  and every other visitor's answer with it.
+  
+  - `<Await error>`, the nearest `<ErrorBoundary>` or the region's fallback shows the failure, whenever it came.
+  - `handleError` hears a failure that the page did not show, once, with `where: 'stream'`.
+  - The same holds for a promise in a loader's or an action's data without `defer`, from the moment the loader returned,
+    for a promise that JSX makes anew each time a region renders, and for async components beside one that throws.
+  
+  **What to do:** nothing, but use `defer` for work you start before an `await` in the loader. A failure of deferred data
+  that you ignored on purpose now reaches `handleError`. Catch it inside: `defer(getStats().catch(() => null))`.
+- a01fc8b: Changes (Hosts): the server of the Deno adapter starts on machines with more than one core, and uses them all.
+  
+  **What to do:** start it with `deno run -A --unstable-net dist/deno/server.js`, as the build now prints. Deno lets threads share a port only with that flag.
+  
+  - Without the flag one thread serves, and the start says how to use the others. Before, Deno ended the server with exit code 70.
+  - The worker threads work now. Before, each of them failed and was started again every second. If you set `FYRQO_WORKERS=1` or `--workers 1` because of this, you can remove it. Each thread keeps its own memory, as each process does on Bun and Node: the start names what this concerns in your app.
+- de6cdc8: `fyrqo dev` on Bun 1.4 leaves out the modules of a package that your app does not use, when the package's `sideEffects` allows it, as `fyrqo build` does. Until now it ran them.
+- 05d8777: Changes (API): `file()` derives `Last-Modified` and the ETag from size and date only when the date is known.
+  
+  **What to do** on Bun:
+  
+  - A generated blob such as `file(new Blob([csv]))` now sends no validator, so a new report is never answered with `304`. Pass `etag` or `lastModified` to keep conditional requests. An upload and a date in the future are treated the same way.
+  - A `Bun.file` object that is kept between requests is sent whole and without validators once the file has changed on disk. (Bun 1.4 sends no more of it than there was at first.) Call `Bun.file(path)` in the handler to keep ranges and `304`.
+  - `file(Bun.file(path))` of a missing file is an error (`500`). It was an empty `200`.
+- 8651940: A click made before an island is ready now reaches only the element that was pressed. Mounting can change an island, for example when a store brings back a saved cart. Until now the click then went to whatever stood in the same position, which could be the "Remove" button of another item. It now goes to the element with the same `id`, `name` and label, in the same row of a list. When that element is gone, nothing is pressed.
+  
+  Custom elements with fields of their own, such as the input, checkbox or button of a design system, can be used before their island is ready. What is typed stays there and is sent with the form, the first press on a checkbox or a submit button counts, and the island's handlers hear all of it once.
+  
+  Changes (Pages): the loader in pages with islands, the inline `<script type="module"…>` that wakes each `fyrqo-island`, grows from 1.03 to 1.46 KB (Brotli).
+  
+  **What to do:** nothing. If you wrote the hash of this script into a Content-Security-Policy yourself, write the new one.
+- ab1585a: Computeds and `app` stores work on the server as they do in the browser, and an effect no longer wakes itself.
+  
+  Changes (State): an effect that writes what it reads runs once for each change, as in 0.21. Its own write does not run it again, and neither does a computed's. Everything else that reads the signal runs. In 0.22.0 such an effect ran until the value settled, or stopped after 100 runs with an error that could take its island with it.
+  
+  **What to do:** if an effect relied on its own write to run again, for example to work through a list one item at a time, use a loop in the effect.
+  
+  Changes (State): an `app` store belongs to no request, also when a page is the first to use it. Its computeds, effects, `persist`, `sync` and `$subscribe` go on for every request after that. `useStore` of a `request` or `session` store in its `setup` or its effects gives a fresh instance, not the one of the first visitor.
+  
+  **What to do:** if the `setup` or an effect of an `app` store used a `request` or `session` store, write what it needs into the `app` store from a hook or a loader.
+  
+  Changes (State): a computed in a page runs once however often the page reads it, and shows what the page wrote. In 0.22.0 a computed of a module or an `app` store ran at every read, and one made in the page kept its first value.
+  
+  Changes (State): a computed of a module or an `app` store that reads something of the request (a `request` or `session` store, a preference, the language) has its own value for each request, also in endpoints, loaders and hooks.
+  
+  - **Effects that keep waking each other** still stop after 100 runs. The error now shows the start of their code.
+  - **An effect that a request makes** in a hook, a loader or an endpoint runs in that request, whoever writes what it reads.
+  - **`linked`** gives `compute` the value that was written last as the previous one, also when nothing read it since.
+- d207578: An island that imports a custom element (`import './price-tag'`) builds with every adapter and on both runtimes. Before,
+  builds for Cloudflare and Vercel stopped with `HTMLElement is not defined`, also for packages that load fine on Node, and
+  elements of your own stopped every build. The server sends the tag and leaves out a class that needs a browser. The
+  element's style sheets stay.
+  
+  The build warns when a page that has no island imports an element: the browser never gets its code. When other server code
+  needs a browser to load, the error now names the file and the imports that lead to it.
+- 05d8777: Changes (Requests): a visitor can clear an optional field of a form again. An empty control becomes `null` when the field's schema allows `null`, on both runtimes. Before, it was left out, so an update kept the old value.
+  
+  **What to do:** to keep the stored value when a field is empty, take `.nullable()` off the field or check for `null`. Optional fields without `null` are left out as before, and an empty file picker still means no new file.
+  
+  - A field whose schema is a `$ref` to plain text keeps an empty text as its value, as a field with that schema written out does. Before, it was left out.
+  - A list reads repeated controls and query values however its schema is written: also one that may be `null`, `anyOf` (as Zod does) or `oneOf` of lists, or behind a `$ref`.
+  - Empty controls between those of an optional list are skipped, and an empty control after a filled one of the same name is ignored. The Rust runtime did this already.
+  - The Rust runtime refuses an unknown field of a strict object also when it is empty, as the TypeScript runtime does.
+- a4b3d18: Changes (API): on the TypeScript runtime, an endpoint answers `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, and `HEAD` through `GET`, when it exports a handler for them. Every other method gets the 405, on every host, as on the Rust runtime.
+  
+  **What to do:** answer another method, such as `PROPFIND`, in `handle` of `src/hooks.ts`.
+- 428041d: Changes (Build): `fyrqo build`, `preview`, `start`, `deploy`, `config`, `resources`, `routes` and `jobs` work as `production` when the environment does not set `NODE_ENV`, and read `.env.production` instead of `.env.development`. `fyrqo dev` and the other commands work as `development`. The command sets `NODE_ENV` to match, so `fyrqo.config.ts` sees it. When nothing set it, it was `undefined` there.
+  
+  **What to do:**
+  
+  - **Check your build's values.** A build that ran without `NODE_ENV` took the values of `.env.development`, public variables included. It takes those of `.env.production` now. Values needed in both modes belong in `.env`. To build with the development files, run `NODE_ENV=development fyrqo build`.
+  - **Run `fyrqo jobs send` and `fyrqo jobs retry` with `NODE_ENV=development`** when you mean the development queue. They work on the queue of the production `DATABASE_URL` too.
+  - **Set `NODE_ENV` in the environment.** A `NODE_ENV` line in a `.env` file no longer changes what a command does.
+  - **Start the built server with `NODE_ENV=production bun dist/index.js`.** It still gets its files from Bun. It warns when `NODE_ENV` is not set and there is a `.env.development`.
+  
+  Changes (Build): with `bun --env-file=.env.staging ./node_modules/.bin/fyrqo build`, the variables of that file win, and the app's own files add the others. Before, only that file was read.
+  
+  Changes (Build): the processes a command starts get the same values: the commands of `types.generate`, the translation command of `i18n`, and each app of `fyrqo sync --workspace`, which no longer sees the variables of the workspace's own `.env` files.
+  
+  `fyrqo build` and `fyrqo jobs` print the mode, the files they read and the variables that the environment itself sets over them.
+- ae9f5c1: Changes (Requests): `fetch` in server code passes every option on to the platform's `fetch`, on the TypeScript runtime. Until now it used only `method`, `headers`, `body` and `signal` and dropped the others without a word.
+  
+  - `redirect: 'manual'` gives you the redirect itself, and `redirect: 'error'` fails on one. Both were followed.
+  - The host's own options work: `proxy`, `tls` and `unix` on Bun, `dispatcher` on Node, `cf` on Cloudflare.
+  - `integrity` is checked, on Bun too, on the answer the call ends with. Cloudflare still refuses this option. `cache`, `credentials`, `keepalive`, `mode` and `referrer` do what they do on the host.
+  - A `FormData` body arrives with the right `boundary`: the other side could not read the form. An async iterable works as a body on Node. A stream no longer gets the type `text/plain`.
+  - On Node, the reason of a failed call is in `error.cause` itself (`error.cause.code` is `ECONNREFUSED`), as on Bun. It was one level deeper, in `error.cause.cause`.
+  
+  **What to do:** search your server code for `fetch` calls with options that did nothing so far. A call with `redirect: 'manual'` now gets the 302 and not the page behind it, a call with `proxy` now goes through the proxy, and a wrong `integrity` hash now fails. If your code reads the reason of a failed call on Node, read `error.cause.code`, not `error.cause.cause.code`.
+  
+  On both runtimes a redirect whose `Location` holds UTF-8 characters that are not percent-encoded goes to the right address.
+- ae9f5c1: A browser keeps to the `Content-Type` that you give a file in `file()` from `fyrqo/openapi`, on both runtimes, and does not guess another one from its bytes. A value your response sets stays.
+  
+  Changes (API): what the file() helper of fyrqo/openapi sends carries `X-Content-Type-Options: nosniff`.
+  
+  **What to do:** give each file its real type. A script or stylesheet sent as `text/plain` does not load any more.
+  
+  The storage guide's upload sample checks who writes, takes a list of picture types and sends them with `nosniff`. A new section, "Files from visitors", says how to serve any other type. If you copied the older sample, take over these checks.
+- 221bb2d: Draw `For` again when the `reactive` list it shows is changed in place: `push`, `splice`, `sort`, `list[0] = item`, `list.length = 0` and every other way, with and without `key`. Rows that stay keep their elements.
+- 97e68aa: Client navigation gives a posted form the time it needs, and says when there was no answer.
+  
+  Changes (Requests): with client navigation, a posted form has no time limit any more, as in a browser without the router. Before, an upload or an action that took longer than 30 seconds was cut off, while the server went on with it. A `navigation.fetchTimeout` in your config counts for forms too, from when the form is sent. For a form with files it starts with the answer.
+  
+  Changes (Requests): with client navigation, a form that got no answer has the attribute `data-nav-error` until it is sent again. It stays on the page with everything that was typed, also when a proxy answers for your server (`502`, `503`, `504`), or when the answer is no page and has `Retry-After`. Before, an empty form or the bare text of the answer took its place.
+  
+  **What to do:** show a message next to the button while the form has `data-nav-error`. The navigation guide has an example.
+  
+  A form that is sent again unchanged is the same request with the same `Idempotency-Key`. A page that exports `idempotent` places one order then, and shows the answer to the first request. Before, each click had a key of its own.
+  
+  Changes (API): the `409` for an `Idempotency-Key` whose first request still runs has `Retry-After: 1`, on both servers.
+  
+  Changes (API): an upload (`multipart/form-data`) that a client sends again with the same `Idempotency-Key` is the same request, on both servers. Before, it got a `422`, because a client makes a new boundary each time it sends a form.
+- 591053f: Changes (Servers): behind a trusted proxy, `ctx.platform.clientAddress` is the IP address your proxy wrote, or `undefined`. Both runtimes now count proxies by their place in `X-Forwarded-For` and `Forwarded`, so an element without an address (`unknown`, a name, nothing) keeps its place and gives no address. IP rate limits count requests without an address together and warn. A request without the header keeps the address of its connection.
+  
+  **What to do:** if you see that warning, let the proxy send the visitor's address.
+  
+  The Rust server reads these headers byte for byte, as the TypeScript server does.
+- a467cb4: A Rust Worker on Cloudflare takes letters outside ASCII in headers and cookies. A request with the cookie `city=Zürich`, or an answer with the file name `café.pdf` in `Content-Disposition`, was a 500. Now both work as on the TypeScript runtime, which reads and writes header text as UTF-8 on Cloudflare.
+  
+  On the Rust runtime on every host, such a header was also empty in a page from the cache and in the answer to a repeated `Idempotency-Key`. Now it is the same as in the first answer.
+  
+  Changes (Rust): a Rust Worker answers requests with letters outside ASCII in a header or a cookie, which were a 500 before.
+  
+  **What to do:** if you wrote the Worker's `fetch` function yourself, take `fyrqo_worker::Incoming` in place of `worker::HttpRequest`. The old type still works, but fails for such a request.
+- d8e8229: On the Rust server a header that cannot be sent is an error, as it is on the TypeScript server. Until now the answer went out without it and the log said nothing: a download named `日本.html` lost its `Content-Disposition`. This is so for `ctx.setHeader()`, for `headers.set()` in a hook, for the `headers` of `json()` and `new Response()`, and for the path of a cookie. The log names the header and the character. `ctx.set_header()` in a Rust function logs it too, and the new `ctx.try_set_header()` returns the error.
+  
+  These now work the same on both servers:
+  
+  - The Rust server sends `headers` that are pairs (`[['x-a', '1']]`), and letters like `ü` in the `headers` of `fyrqo.config.ts`, also in a policy with `cspNonce`.
+  - The TypeScript server keeps headers with such letters when a `before` or `after` hook of a Rust crate runs.
+  - `redirect('/日本')` escapes the address on the TypeScript server too, where it was a 500.
+  - An answer with a status that has no body (204, 205, 304) goes out without one on the Rust server too, and `domain: ''` of a cookie is no domain there.
+  
+  Changes (Requests): on the TypeScript server `ctx.setHeader('set-cookie', …)` adds a cookie, as on the Rust server. Until now it took away every cookie set before it. So all cookies that a `before` hook of a Rust crate sets go out, where only the last one did.
+  
+  Changes (Rust): on the Rust server `ctx.setHeader('x-title', '日本')` throws a `TypeError`, and `new Response(text, { status: 0 })` throws a `RangeError`, where it answered 200. Without a `catch` the request ends with a 500.
+  
+  **What to do:** escape text that a visitor chose, such as a file name: `` `attachment; filename*=UTF-8''${encodeURIComponent(name)}` ``.
+  
+  Changes (Build): a build stops at a header in the `headers`, `rules` or `security` of `fyrqo.config.ts` that cannot be sent, such as a policy with a line break in it. The TypeScript server answered every request with a 500 then, and the Rust server left the header out without a word.
+  
+  **What to do:** write the value on one line.
+- 6c5980f: `fyrqo help` lists three options that worked and that it did not name: `--jobs` of a built server, `--limit` of `fyrqo jobs failed`, and `-d` of `fyrqo add`.
+- 8651940: Changes (Pages): custom elements registered in `elements` now also load when they have no box, such as a dialog, menu, popover or tooltip that the stylesheet hides until it is open. With the default `when: 'visible'` they never loaded, so their buttons did nothing. They load when the browser is idle, or at once when the element is shown or a button with `commandfor` or `popovertarget` opens it. The press is not lost: the element opens as soon as it is defined.
+  
+  An element that stays hidden, for example one that your CSS shows only on phones, loads its definition when idle too. Render it only where it is used if that matters to you.
+- cd38ab9: Changes (Requests): guards and `before` hooks run from the outside in: the hooks of `src/hooks.ts`, then each layout's `guard` and its own hooks, then those of the page or endpoint. So a guard sees what the hooks around it put on `ctx.locals`, such as the signed-in user. Before, every guard ran first and found nothing there.
+  
+  **What to do:** check the hooks outside a guard. They now run for visitors it refuses as well.
+  
+  Changes (Rust): at an address with a page and an endpoint, the Rust runtime sends `Vary: Accept` with a guard's own answer (a redirect, say) and with the 405, as the TypeScript runtime does. So a cache in front of the app keeps the two apart.
+  
+  In `sequence()`, too, a hook sees the `locals` of those before it, and what it changes on `ctx.locals` itself stays. `fyrqo dev` warns when a guard or hook reads a field that a later hook adds.
+- 591053f: Changes (Rust): HTTP/3 on the Rust server now keeps `server.limits.headersTimeout`. A request whose headers are not complete by then ends, and so does a connection whose handshake takes longer. Request headers over HTTP/3 may have 64 KB; larger ones get a `431`. One connection can send 8 MB ahead of what the server has read.
+- 97e68aa: Client navigation, `refresh()`, a form that is answered on its page and a language switch keep an island with children when its props are the same. Its state stays, and its children are changed in place, so what was typed in a form among them stays too. Before, other children started the island again: an app shell that is an island around the page closed its menu on every page.
+  
+  Changes (Pages): with client navigation, an island with children goes on from page to page, where it started again before when they were others. In the server's HTML its element has a tag of them, `data-k`.
+  
+  **What to do:**
+  
+  - An island that looked for elements among its children when it started has to look again when it needs them.
+  - An island that has to start again for another record gets that as a prop: `<Gallery product={product.id}>`. With the same props it keeps its count, its chosen tab or its selected rows.
+  - A `+layout.tsx` that is an island itself still starts again on every page, because the address is one of its props. To keep its state, move it into a component that the layout renders around the page.
+  
+  Children that arrive late (`<Suspense>` with `defer()`) are always those of the page that is open. Before, an island could show those of the page before. An island that hides its children takes all of them away, also the ones that arrived after it started, and shows them again.
+  
+  An island that waits for its start, for example with `client:interaction`, is in the new language as soon as the visitor switches. Before, it kept the text of the language before until it started.
+- f815b9e: An island that starts keeps what the server and the visitor put on the page.
+  
+  Changes (Pages): text typed into a form field of an island before its code arrived stays, and so does what the browser fills in again after Back or a reload. Once the island is live, such a field sends one `input` and one `change` event, so your handlers put the text into the state. Before, an `<input>` and a `<select>` jumped back, and a `<textarea>` showed the new text while Save sent the old one. A field nobody changed shows the state, so a saved draft is back in its `<textarea>`.
+  
+  **What to do:** put `<form autocomplete="off">` around a `<select>` whose `change` opens a page or switches the language. Otherwise the browser fills in the old choice after Back, and the change runs again. The language picker in the i18n guide shows it.
+  
+  Changes (Pages): the children of an island stand between two new comments in the server's HTML (`<!--…-->`, with a brace in each).
+  
+  **What to do:** update snapshots of server HTML.
+  
+  Changes (Pages): the data of an island with children has another mark for them (`"children":"W/…"`).
+  
+  The children can be anywhere in the island now, also in a fragment or between other elements. An island that draws the part around them again takes them along, and one that hides them at its start can show them again later. Before, they could vanish. If their place can't be found, the server HTML stays and the island reports `fyrqo:island-error`. `{false}` or `{null}` as the only child counts as none, so `props.children ? … : …` works in an island.
+  
+  Changes (Pages): a component among the children of an island that needs the browser becomes an island of its own on the TypeScript runtime too, as on Rust.
+  
+  Changes (Pages): if the server HTML has other elements than the island wants, only that part is drawn again. The rest stays, with its focus and what was typed in it. Before, the whole island was drawn from scratch. `fyrqo:mismatch` tells of both.
+  
+  Changes (Pages): every module with an island loads more `client code`: about 0.1 KB, 0.3 KB with children or a form field, 0.5 KB if it has branches with the same tag or uses components of other files. An app with all of it loads `at most 1.2 KB more` with Brotli.
+  
+  Changes (Pages): `fyrqo build` can stop with `Size budget exceeded` in an app with islands that was close to its limit, because they load a little more code.
+  
+  **What to do:** raise `budgets.clientJs` by what the build names.
+  
+  - **Another branch.** The browser can want another branch of a condition than the server sent, for example because of a saved setting. The island now shows its own texts and attributes then. Before, those of the server's branch could stay. What a script or an extension changed in the fixed parts of an island stays, as long as the server sent the branch that the island wants.
+  - **Translated pages.** When Chrome or Firefox translates the page, each value shows once, and updates throw no error. Before, the old value stayed next to the new one.
+  - **`fyrqo/vite`.** `hydrate` takes over whatever `renderToString` renders. Before, text next to a value was lost: "Count 0" became "0". In development the console names an element whose HTML does not match its component.
+  - An `innerHTML`, a `<style>` and a `<script>` with a value show the state after a start as well. A static `<style>` that the browser draws keeps its `>` and `&`. The content of a `<noscript>` in an island is no longer part of the browser code.
+- 4494a6d: On the Rust runtime, running jobs go on while the server looks for the next ones. Before, a job that waited for the SQLite database which also keeps the queue could stop every statement on it for good. A statement that waits for its turn no longer holds up others when its own request is not read, and at a shutdown the jobs that are cut off let go of the database before they return to the queue. A job that is sent while the server starts is one of these too: a stop waits for it, and puts it back into the queue when it takes too long.
+- a467cb4: A job that runs behind a request no longer sees the visitor of that request. On hosts without a job runner (Workers without `cloudflare-queues`, Vercel, Netlify, AWS Lambda), queued jobs run after some request, and on the TypeScript runtime `ctx.platform` in the job was that request's: its `clientAddress`, `cf` and client certificate, often of another person than the one who sent the job. Now it holds the host's part only, as on the Rust runtime.
+  
+  Changes (Data): `ctx.platform` in a job has `env` and `waitUntil`, and no `clientAddress`, `cf` or client certificate.
+  
+  **What to do:** put what a job needs to know about a visitor in its payload.
+- 97e68aa: With client navigation, a custom element in a layout (the app shell, the side bar or the header of a component library) stays when another page opens, and on `refresh()`. The menus, listeners, scroll positions and drafts in it stay too. Only what the server changed is written into it: the page, the link that is current, a text, an attribute that the element observes. Before, any change of its markup started it again, with everything in it: with an app shell around the page, that was the whole page on every click.
+  
+  Changes (Pages): with client navigation, a custom element in a layout goes on from page to page, where its `connectedCallback` ran again before when its markup changed. One in the page itself still starts again when its markup changes, and so does one in a layout whose changed attribute is not in its `observedAttributes`.
+  
+  **What to do:**
+  
+  - An element in a layout that reads the address when it is connected, for example to mark the current link, has to follow the address as well: listen to `fyrqo:navigate-end` on `document`. Prismora's `<pm-nav auto-current>` follows it by itself from 0.17.0 on. With an older version, call its `syncCurrent()` then.
+  - An element in a layout that has to start again for another record gets an `id` that names the record.
+  - An element in a layout that prepares its children only when it is connected has to look again when they change (`slotchange`). Or give it an `id` that changes with them, so that it starts again.
+  - What such an element shows over the page from its shadow root, a modal dialog or a popover, closes when another page opens, as before. An overlay of another kind is the element's to close: listen to `fyrqo:navigate-end`.
+  
+  A `<template>` whose content changed is now the new one after a page change, and a custom element whose code arrives between two pages shows the page that is open.
+  
+  Changes (Pages): an app with client navigation loads other `client code` than before, `at most 1.4 KB more` with Brotli. About 1 KB of it is in the router: what keeps islands, elements and forms over a change of page.
+- 05d8777: A schema of a library checks itself on the TypeScript runtime, so no keyword of its JSON Schema stops the app or the build any more. A Zod record, tuple, `.multipleOf()` or `.meta()` works in `params`, `query`, `body`, `search` and forms, and so do their counterparts in Valibot and ArkType. Text from a query or a form still becomes the type the schema asks for, now also inside a tuple, a nullable list and a record by name pattern.
+  
+  Changes (API): for queries and forms, the messages of your schema library (Zod, Valibot, ArkType) arrive, for every field at once. Before, Fyrqo's messages by the JSON Schema came first (`Expected integer`, `Does not match …`) and could hide the library's. Defaults are filled in by the library alone.
+  
+  **What to do:** if a test or a client compares such a message, give it the library's text.
+  
+  **What else changes for an app**
+  
+  - A text that is none of the types asked for stays refused: `?active=0` is no boolean, also with `z.coerce.boolean()`.
+  - A pattern with flags, such as `/^[a-z]+$/i`, is matched by the library alone, so `ABC` is no longer refused.
+  - With `portable: true`, or for the Rust runtime, the build still refuses such a rule. The message now lists every place with its route, field and keyword, also in channels and job payloads. Remove the rule, or set `portable: false` for an app that runs on TypeScript only.
+  - The Rust validator refuses `propertyNames`, `minContains`, `maxContains`, `additionalItems`, `dependencies`, `$dynamicRef` and `$recursiveRef` by name. Before, it read over them.
+  - A JSON Schema of your own with such a rule is refused as before, now with the place of the rule in the message. A rule that takes nothing away, such as `uniqueItems: false` or `propertyNames: { type: 'string' }`, is accepted on both runtimes.
+- a467cb4: Rate limits and requests with an `Idempotency-Key` work with what Workers KV can do. KV takes one write per second to a key and refuses the others. With `data.kv` on `cloudflare-kv`, that made four of five quick requests to a limited route a 500, and a quick `POST` with a key a 500 although it had run.
+  
+  - A count that `ctx.kv` cannot store never fails a request, with any store. The server then goes by what it counted itself.
+  - Requests to a limited route no longer wait for each other on Workers KV, or on your own TypeScript store without an `increment`.
+  - The answer of a handler reaches its client also when `ctx.kv` cannot keep it for a repeat.
+  - A handler that the host ended on its way no longer blocks its key until the server restarts. A repeat gets a 409 for five minutes, and then it runs again.
+  - `fyrqo build` and `fyrqo dev` say when an app on Workers KV uses `rateLimit`, `idempotent` or `verifyWebhook()` with `ctx.kv`: KV cannot count exactly. The [Cloudflare guide](https://www.fyrqo.com/docs/cloudflare#exact-counts) shows a store that can, and Cloudflare's rate limiting binding.
+  
+  Changes (Data): while `ctx.kv` fails, a route with a rate limit answers, and each server counts for itself. The log says so once. Before, every request to such a route was a 500. If a limit has to hold whatever happens, watch for that line.
+  
+  Changes (Data): a running request with an `Idempotency-Key` is noted under `fyrqo:idem-run:` in `ctx.kv`; the answers stay under `fyrqo:idem:`. While servers of the last version and of this one share a store, one of the last version does not see that a new one is still running a request.
+- aadf510: Changes (Languages): a form post is no longer redirected to another language. The `action` of a page at `/`, and
+  at every path of `i18n.neutralPaths`, runs for every visitor, and the page answers in the language of
+  its address. `ctx.locale` there is the source language, also in an endpoint's `POST` at such a path.
+  To answer in the visitor's language, post to the localized address: on a Spanish page `<form
+  action="/">` is already written as `/es`.
+- aadf510: Changes (Languages): the rules and route lists of a page count for its prerendered files in every language. A path in
+  `headers`, `rules` or the route lists names a page by its route: `/docs` covers `/es/docs` and
+  `/es/documentacion` too. Before, this held for rendered pages only. The file of a translated page was sent
+  without the page's headers and `cache`, and a page that `FYRQO_ROUTES_EXCLUDE` leaves out was still served
+  in the other languages. This is so on the Bun, Node, Deno and Rust servers, in `fyrqo preview`, and in
+  what the build writes for static hosts, Cloudflare, Netlify and Vercel.
+  
+  **What to do:** nothing. A rule you wrote for such an address yourself (`'/es/docs'`) can go. The build warns
+  when `_headers` gets more than the 100 rules Cloudflare reads.
+  
+  On Cloudflare:
+  
+  - `runWorkerFirst: 'routes'` runs the Worker first for a page in every language. It also works for an app
+    with a route like `/[slug]` at the top, and for one with more than 100 patterns: files that no route
+    answers stay with Cloudflare. Before, Cloudflare refused the first at the deploy, and the second lost
+    its scripts and styles.
+  - Pages with `routing: 'query'` or `'none'`: a prerendered page opens in the reader's language. Before, it
+    led to a 404. A folder of files at a translated address no longer hides the routes there.
+- 279efcf: Keep the server running when its log can't be written: the disk is full, or the program that reads the log has ended. A Node server ended then, and Deno and Rust servers failed requests. Now the line is lost, the request is answered, and the new metric `fyrqo_log_lines_lost_total` counts it.
+  
+  Changes (Servers): access logs, slow request lines, audit events and job lines of the production servers go straight to standard output and standard error, no longer through `console`. The text is the same.
+  
+  **What to do:** if your code replaces `console.log` to catch these lines, read the process's output instead.
+  
+  Keep the work of an `audit` hook alive after the answer (`waitUntil` on serverless hosts), and wait for it at a graceful stop, as for `handleError`. The same now holds for the `handleError` of a job. When an `audit` or `securityReport` hook fails, or the URL in `security.report` answers with an error, the event or the report itself goes to standard error after the error, so look for `{"audit":…}` and `{"securityReport":…}` there. A BigInt in the details of an audit event, or as the user's id, is written as its digits. It made the request fail before.
+  
+  On Cloudflare with the Rust runtime, Fyrqo's own lines (audit events, jobs, errors) now reach the Workers log. They were written nowhere.
+- 97e68aa: After a visitor's own change, a link shows the page as it is now, not a copy that was made before the change.
+  
+  Changes (Requests): in document mode, the answer to a POST, PUT, PATCH or DELETE that worked has the header `Clear-Site-Data: "prefetchCache", "prerenderCache"`, on both servers. The browser then lets go of the pages it made ahead, and of nothing else. An app with prerendering turned off, with client navigation or without pages does not send it.
+  
+  Changes (Requests): with client navigation, the pages fetched ahead are dropped after a posted form is answered, after a call of the typed client or an RPC call that changes something, after a `mutation()` that worked, by `refresh()` and by a switch of language. The next click asks the server for its page.
+  
+  **What to do:** call `dropPrefetched()`, new in `fyrqo/navigation`, after your own `fetch` that changes something. In document mode there is nothing to do.
+  
+  Changes (Pages): an app with the typed client or a mutation loads other `client code` than before, `at most 0.1 KB more` with Brotli.
+- aadf510: Changes (Languages): prerendered pages with `routing: 'query'` or `'none'` keep their address in every language. Before,
+  a reader of Spanish who opened `/about` was moved to `/about.es.html`. The language switch did not change
+  the page there, the reload after it ended on a 404, and so did that link for readers of another language.
+  
+  - The address stays `/about`. The language switch, a reload, links and shared links work, on Fyrqo's
+    servers and on static hosts, with and without the client router. An old link to `/about.es.html` opens the
+    page in the reader's language.
+  - Fyrqo's own servers (Bun, Node, Deno and Rust) send the file in the reader's language. The address, the
+    cookie and `Accept-Language` decide as for a rendered page, and the response has the same `Vary`. Before,
+    they sent the source's file to everybody.
+  - With `none`, `setLocale` adds no entry to the browser's history: the address is the same.
+  - The 404 page of a static export built with the Rust runtime has no language script any more.
+  
+  **What to do:** nothing in most apps. A CDN in front of Fyrqo's server has to respect `Vary` for these pages, as
+  it does for rendered ones. If you wrote the hash of the language script into a Content-Security-Policy
+  yourself, write the new one: the script changed.
+- 97e68aa: Client navigation asks once for the page of a link that is clicked as soon as it is pointed at. Before, the page was fetched a second time for later.
+- a467cb4: Your own Durable Object in a Rust Worker reaches the Worker's bindings through `fyrqo::Ctx::detached()`, and in the `#[fyrqo::export]` functions it calls, also when it is the first to run in its isolate. Until a request had come, there were no bindings and no variables.
+- 93d9752: Fyrqo reads your code with oxc-parser 0.163 and draws link preview images with satori 0.67.
+- f3f896d: `rules` in `fyrqo.config.ts` takes the keys of your plugins: `rules: { '/shop/**': { tenant: 'eu' } }`. Until now the config refused them as unknown options, though a route file could set them. `defineConfig` knows the keys of the plugins it lists, with their types. A service that leaves a plugin out (`excludePlugins`) inherits the rules without its key.
+- 428041d: The built server runs exactly the plugins and options that `fyrqo.config.ts` gives. The build takes the list with everything that decides about it: the spread that comes last, constants, and whatever may change the options, such as `options.strict = true` or `rules.deny('/admin')`. It follows your app's functions for this. Packages are not read. A call that gives a package's function something the list uses runs on the server too, and so does `import 'reflect-metadata'`.
+  
+  Changes (Build): a build may stop, with the line and what to write. This happens when the source does not show which list of plugins counts: a function around the config (`withLogin(defineConfig({ … }))`), an object of another file spread after `plugins`, a condition around `plugins`, or `config.plugins.push(…)`. Before, such a server could run other options than the config gave, or a build failed without saying where. A config file without `export default` is an error too. None of its options counted.
+  
+  **What to do:** write the final list in the object that is exported, after any spread.
+  
+  Changes (Servers): a server starts only with the plugins it was built with. The list runs again when the server starts, with the server's environment. If it gives other plugins there, the start stops and names them.
+  
+  **What to do:** set the variables that the list reads for the server too. `process.env.NODE_ENV` in the list keeps the value it had in the build.
+  
+  Changes (Servers): checks in the config run on the server too, when they are about something that the list of plugins uses: `if (!secret) throw new Error('Set SECRET')`.
+- b114233: Changes (Pages): Prismora's elements work in a production build with `securityHeaders({ preset: 'strict' })`, which every new app has. They are built with Lit, which makes a Trusted Types policy named `lit-html`. The strict preset allows only the policy `fyrqo`, so the browser stopped the elements, and dev showed nothing because it sends no such list. `bun create fyrqo --with prismora` and `fyrqo add prismora` now put `lit-html` and `prismora` on the list.
+  
+  **What to do:** in an app that has Prismora already, run `fyrqo add prismora` once.
+  
+  `fyrqo build` warns when a library or your own browser code makes a Trusted Types policy that your Content-Security-Policy does not allow. The warning names the policy, the file and the line to add. An app that uses Lit in another way sees it too: add the name to `csp: { 'trusted-types': [...] }`, and keep `fyrqo` there.
+- 97e68aa: The progress of a client navigation shows until the page is there, also when the router leaves the page to the browser: when its request failed or stalled, or when a new version of the app is out. Before, `data-nav` went away while the browser still waited for the page, as if the click had led nowhere.
+  
+  Changes (Pages): when client navigation leaves a page to the browser, `navigation.state` stays `loading`, `<html>` keeps `data-nav`, and a `+loading` page stays in place until the browser has the page. When a file comes instead of a page, they end after 30 seconds, or with the next navigation.
+- 27c5926: Changes (Servers): a file of `public/` is served, whatever `backend.routes` lists. A server for `/api` alone answered 404 for a file without an ending (`apple-app-site-association`) and for an `.html` one (`google1a2b3c.html`). Both runtimes. Where a dynamic page of the build has the address as well (`[...path]`), such a file still counts as that page, and the lists decide.
+- b114233: Register the service worker of `pwa` under `securityHeaders({ preset: 'strict' })`, which every new app has: it goes through the `fyrqo` Trusted Types policy, which accepts the address of that worker and no other. Apps with `pwa` and the strict preset work offline from the next build on. With a `trusted-types` list of your own, keep `fyrqo` in it.
+  
+  `bun create fyrqo --with pwa` and `fyrqo add pwa` now set an icon too, `public/favicon.svg`, with `@resvg/resvg-wasm` as a dev dependency: browsers offer to install an app only when it has one.
+  
+  Changes (Apps): the build warns when `pwa` has no icon.
+  
+  **What to do:** run `fyrqo add pwa` again in an app made before. Or set `icon`, or `pwa: { display: 'browser' }` for an app that only has to open offline.
+  
+  Changes (Apps): an app with a PWA has another inline script to register its worker (`<script>if("serviceWorker"in navigator)…`).
+  
+  **What to do:** nothing. If you wrote its hash into a Content-Security-Policy yourself, write the new one.
+  
+  A page whose text shows something like `(//[a-z])` no longer stops the worker from installing.
+- 05d8777: Checking a value takes time in proportion to its size, also with a recursive schema, on both runtimes. A branch of `anyOf`, `oneOf` or `not` stops at its first issue, and each `$ref` looks at a value once.
+  
+  - A value may hold 64 lists and objects inside each other. The limit counted steps through the schema before, so a recursive union ended after about 16 levels.
+  - A value that goes on deeper is refused with `Schema depth exceeded`, also where `not` or `oneOf` looks at it.
+- a01fc8b: Let requests, streams and WebSockets in flight finish when a stop signal comes more than once. With several workers,
+  a service manager that signals every process (systemd does by default) no longer ends them in the middle of an answer.
+  At a terminal, a second Ctrl+C still ends the server at once, now with every worker, and on the Rust server too. The
+  exit code is then 130.
+  
+  `fyrqo start` waits for its servers however often it is signalled.
+  
+  Changes (Rust): when a Rust server fails, `fyrqo start` exits with that server's exit code instead of 0.
+  
+  **What to do:** check scripts that relied on 0.
+- 8908bb7: However a request ends, both servers now send the same answer: with the headers and cookies the app set through `ctx`, and with nothing of an answer whose place it took.
+  
+  Changes (Rust): on the Rust server, an error or a redirect that `handle` throws after `resolve` goes out with the headers and cookies that the hooks, the loaders and the handler set, as on the TypeScript server. Until now they were lost. After `resolve`, `ctx.locals` in `handle` has what the hooks added, too.
+  
+  Changes (Requests): on the TypeScript server, a redirect or a JSON error in place of a page (thrown by an `after` hook, or by `handle` after `resolve`) has no `Content-Type: text/html`, `X-Accel-Buffering` or `Cache-Control` of that page any more.
+  
+  Changes (Pages): an error page always has `Cache-Control: no-store`, on both servers. Until now a `Cache-Control` that the loader of a layout around it set won, so a cache could keep the error.
+  
+  Changes (Rust): the short texts of the Rust server, such as the one that refuses a form of another site, and those that a crate sends with text() have `Content-Type: text/plain;charset=UTF-8`, as on the TypeScript server. They had none.
+  
+  Changes (Rust): an answer of the Rust server with such a short text names `accept-encoding` in its `Vary` header, as every text that may be compressed does.
+  
+  Changes (API): on the TypeScript server, the 405 of an endpoint has no `Cache-Control` from the `cache` of its rules any more, as on the Rust server. So nothing in front of the app keeps it.
+  
+  Changes (Servers): a `Cache-Control` for pages in the config's `headers` is also on their 304 answers, and on the TypeScript server on the answers to `HEAD`. They said `no-cache`.
+  
+  Changes (Servers): on the TypeScript server with the etag plugin, an answer made with json() has its `ETag` also when the app set a header or a cookie for it. So a client that has the answer already gets a 304.
+  
+  Changes (Servers): on the TypeScript server, an answer made with json() for which the app set a header or a cookie goes out without `Content-Encoding` when it is only a few bytes long. Compressed, it was longer.
+- 591053f: On the Rust server, a `fetch` with `signal: ctx.request.signal` now ends when the visitor leaves in every request, also in one that itself runs to its end. It fails with an `AbortError`, as on the TypeScript servers, and that is not reported as an error of your app.
+- 591053f: Changes (Rust): the Rust server no longer stops a request that may change something when its visitor leaves, over HTTP/1.1, HTTP/2 and HTTP/3. Before, a closed tab or a double click could end an action between two writes. Now such a request runs to its end, as on the TypeScript servers. `GET`, `HEAD` and `OPTIONS` requests without an `Idempotency-Key` still end with their visitor, and so does a request that still waits in `server.queue`.
+  
+  **What to do:** if you want a limit for a handler, give its route a `timeout`. A request with an `Idempotency-Key` is no longer cut with a `504` after `server.limits.requestTimeout`, which is the time to receive a request.
+  
+  - A body that breaks off no longer counts as "no body", so a handler with an optional typed body does not run on it. A body that takes longer than `requestTimeout` gets a `408` instead of a `500`. Neither is reported to `handleError`.
+  - A graceful stop waits for these requests too, within `server.shutdown.timeout`.
+  - One connection runs 200 of them at once at most. More wait for a free place.
+- f3f896d: Changes (Build): `fyrqo build` stops at a page and a layout that has no component, with `has no component` and what to write. Such a file was built until now, and the server answered 500 where it was drawn. Where your app can do without the component, the build warns and goes on: at a page whose `loader`, `action`, `guard` or `before` can answer for it, with a redirect for example, and at an error page or a not-found page, for which the server sends its plain one. `fyrqo dev` warns at all of them, and `fyrqo check` lists them.
+  
+  **What to do:** give each file the build names its default export. A layout that is there for its `rules` or its `guard` alone returns its children: `export default ({ children }: LayoutProps) => children`.
+  
+  A `+loading` without a component stops the build with the same message, and one in a folder without pages no longer stops it.
+- d8e8229: Apps that build at the same time each take their own Rust module. All projects share one cargo folder (`rust.targetDir`), and the addon, the Wasm module and the Rust Worker had the same file name there for every project. With `fyrqo build --all --parallel=2`, or with two checkouts on one machine, an app could be shipped with the Rust functions of another one. The files now have a name of their own for each app, as the server binary has.
+- 70f9a0b: Changes (Rust): on the Rust runtime, a constant of a module is made once, as on the TypeScript runtime, and not again wherever it is read. `const STARTED = Date.now()` is the same time on every request. An object in a constant is one object, so `PRODUCTS.indexOf(PRODUCTS.find(…))` finds it. A module's constants are made in order when a request first uses the module, after those of the modules it imports. One that can't be made throws its error for everyone who uses the module.
+  
+  **What to do:** move a value that has to be new each time, such as `const today = new Date().toISOString()`, into the function that uses it.
+  
+  A lookup in a long table no longer copies the table. The plain values in the setup of a store are made with the store.
+- 70f9a0b: Changes (Rust): on the Rust runtime, a function that calls itself too deep is a `RangeError`, as in JavaScript: that request ends with a 500, or your `catch` gets the error, and the server goes on. There is room for about as many calls as in JavaScript, and in a Rust Worker for more than a thousand.
+  
+  Changes (Rust): on the Rust runtime, a value you keep in the session, send to a job or pass to a `rust:` function may be nested 100 levels deep. A deeper one is a `RangeError`.
+  
+  **What to do:** keep deeper data as text, `JSON.stringify(tree)`, or as a flat list whose items name their parent.
+  
+  Changes (Rust): in Rust code, `Value::Array` and `Value::Object` hold a `fyrqo::js::List` and a `fyrqo::js::Object`. They read like the `Vec<Value>` and the `IndexMap<String, Value>` they were.
+  
+  **What to do:** make them with `Value::array(…)`, `Value::object(…)` or `.into()`. A `match` that names every variant of `Value` needs arms for the new `Value::Error`, `Value::Url` and `Value::Children`. Where a value may be nested very deep, call `value.json_tree()`, which gives an error, instead of `to_json_value()`, which panics.
+  
+  An `async` function that awaits itself and a component that renders itself compile to Rust now.
+- d8e8229: On the Rust server an `Err` of a Rust function is an unexpected error, as it is on the TypeScript server. The visitor gets a 500 that says "Something went wrong", and the text goes to the log and to `handleError`. Until now the Rust server sent the text to the visitor, and told neither the log nor the hook. This is so for `#[fyrqo::api]` endpoints and for `#[fyrqo::export]` functions that a loader, an action, an endpoint or a channel calls.
+  
+  Changes (Rust): on the Rust server `Err("No such item".into())` no longer reaches the visitor, and `e.status` of such an error is `undefined` in a `catch`, where it was 500.
+  
+  **What to do:** for something the visitor should hear, return it as a value (`Ok(None)`) and answer with `throw error(404, 'No such item')` in the `+server.ts` or the loader. [Errors of a Rust function](https://www.fyrqo.com/docs/rust-backend#errors-of-a-rust-function) shows it.
+- 8908bb7: `ctx.platform` in a Rust function is the same where the TypeScript runtime calls it (Bun, Node and Deno, and `fyrqo dev`) as on the Rust server.
+  
+  Changes (Rust): `ctx.platform.sleep(ms).await` in a Rust function that TypeScript calls ends after that time. It never ended, and so the request got no answer.
+  
+  Changes (Rust): `ctx.platform.env(name)` in a Rust function that TypeScript calls has the variables of `process.env`, those of a `.env` file too. It was always `None`.
+  
+  Changes (Rust): work that a Rust function hands to `ctx.platform.wait_until` runs after the answer when TypeScript called it, and a server that is told to stop finishes it first. It was dropped without a word.
+  
+  Changes (Rust): where the Rust functions run as WebAssembly (Cloudflare, Vercel's Edge runtime), work handed to `ctx.platform.wait_until` is done before the call ends. If it waits for a timer, a request or a store, the call fails and says so, as a function that waits itself does. It was dropped too.
+  
+  When the server cannot load the file with the Rust functions, for example because it was built for another system, the error says why. It said that the file was missing.
+- d8e8229: Rust functions keep answering on Cloudflare and Vercel's Edge runtime, where the TypeScript server runs them as WebAssembly. A panic ends the call it happened in and no other one: the next call gets a new module. The error names the function, the place and the reason, where the log had `RuntimeError: unreachable`. Crates that use JavaScript work there, such as `chrono` with `Utc::now()` or `fyrqo-worker` with `bindings!()`. Before, the build finished and then every Rust function answered 500. `ctx.platform.now_ms()` is the time, not 0. The guide lists [what a function has there](https://www.fyrqo.com/docs/rust-backend#as-webassembly).
+  
+  Changes (Rust): for the TypeScript runtime on these hosts, the build of a crate that uses JavaScript needs `wasm-bindgen-cli`, as the Rust Worker does. It names the version to install. When the crate imports something that is not JavaScript (C code, an operating system), the build stops and names that. A function that waits for a timer, a request or a store (`ctx.platform.sleep(…).await`) fails with an error, where it kept the Worker busy until the host ended the request.
+- d8e8229: The build finds every function of your crates that has one of Fyrqo's attributes. Until now some of them were left out without a word, and the endpoint, the hook or the queue's consumer was missing from the app. These no longer hide a function:
+  
+  - a quote as a character (`'"'`), a raw text that ends in a backslash (`r"C:\"`) or a comment in a comment, anywhere above it
+  - another attribute with brackets in it, such as `#[doc = "see [x]"]`, or `#[cfg_attr(not(test), …)]` around it
+  - a name you import: `use fyrqo::api;` and `#[api(GET, "/items")]`
+  - `unsafe`, `const` and `extern "C"` functions, a function called `r#type`, and an export that is not `pub`
+  - a module written inside a file, `mod items { … }`
+  - a name that JavaScript keeps for itself, such as `delete`
+  - a `Cargo.toml` with a list before the package's name, a `[lib] path`, and any pattern in the workspace's `members`
+  - a crate that yours uses by `path`, without being a member of its workspace
+  
+  What cargo does not compile is left out: a function under `#[cfg(…)]` for another system, or for a feature that is off. So a function can be written twice, once with `#[cfg(target_arch = "wasm32")]` and once with `#[cfg(not(target_arch = "wasm32"))]`, or be left out of a build for Cloudflare. A feature is on when the crate has it by default or when another crate of the app asks for it. A crate with a `[lib] name` works too.
+  
+  The fields of a struct are read to its end too, also when an attribute in it holds a `}` or a `]`, such as a pattern to check. The endpoint's contract lost fields there.
+  
+  Changes (Rust): a build stops, with the file and the line, when one of Fyrqo's attributes stands on something it can't use. Examples are `#[fyrqo::codec("…")]` on a struct that is not `pub`, `#[fyrqo::before]` on a function that is not `pub async fn`, and any of them in the body of a `macro_rules!` macro. It also stops when cargo compiles one that the build could not find, in an `include!` file for example. Until now the app was built without it. `fyrqo dev` shows the message on the page, and goes on when the mistake is corrected.
+  
+  **What to do:** write the function as the message says, or remove the attribute.
+  
+  Changes (Rust): a crate that yours uses by `path` is part of the app. Its functions and hooks can be imported from `rust:`, its codecs are used, and on Cloudflare its cron and queue handlers run. Its endpoints are served when it is in a folder below `backend.crate`. The build names an endpoint in any other crate, which the app does not serve.
+  
+  **What to do:** remove the attribute from a function there that this app should not have, or put it behind a feature that only the other app turns on.
+- 8908bb7: The Rust build takes files whose paths differ only in characters that a Rust name cannot have: `src/routes/日本/+page.tsx` next to `src/routes/+page.tsx`, a folder `[id]` next to `id`, or `a-b.ts` next to `a_b.ts`. It stopped in cargo, with `the name … is defined multiple times`.
+- 428041d: A Rust build compares the two halves of each plugin. A hook that only the TypeScript half has does nothing on the Rust server, and nothing said so.
+  
+  Changes (Rust): a Rust build may stop. This happens when the Rust half of a plugin has no `before` and the TypeScript half has one, because the Rust server would let through what the plugin refuses. It also happens when nothing in the Rust half reads the plugin's rule. `fyrqo dev` and `portable: true` stop for the same reasons.
+  
+  **What to do:** write the hook in the `impl fyrqo::Plugin` of the Rust half: the message names it. Check a Rust half that you copied from the plugins page. The page left out `before` and `after`, and now prints both halves of the example in full.
+  
+  - Any other hook that only the TypeScript half has is a warning.
+  - A Rust half whose hooks the source of your crate doesn't show is a warning too, with the hooks to check: its type comes from another crate, or a macro writes its `impl`.
+  - A plugin without a Rust half is still a warning, which now says when the plugin has a `before`.
+- 70f9a0b: Changes (Rust): on the Rust runtime, `error(status, text)`, `notFound(text)`, `redirect(to, status)` and `new Error(text)` use their default for an argument that is `undefined`, as on the TypeScript runtime. `redirect('/new', moved ? 308 : undefined)` answered with a 500.
+  
+  Changes (Rust): on the Rust runtime, `json(undefined)` sends an empty body, not `null`, as on the TypeScript runtime. `1 ** NaN` and `1 ** Infinity` are `NaN`, `Math.min(0, -0)` is `-0`, `xs.slice(1, null)` is empty, and a promise is equal to itself (`===`).
+- 70f9a0b: Changes (Rust): `fyrqo build` for the Rust runtime stops with `Only imports, exports, types and declarations are portable at the top level of a module` where a module runs a statement when it is loaded: `PLANS.push(free)`, `setup()`, a loop, an assignment, `if (!KEY) throw …`. So does the import of a package that names nothing (`import 'dotenv/config'`). The Rust build left such code out without a word, and the app answered with other values than on the TypeScript runtime.
+  
+  **What to do:**
+  
+  - Give a constant its whole value where it is declared: `const PLANS = ALL.filter(…).map(…)`, or `const PLANS = makePlans()`.
+  - Call a function that has to run once in `onStart` of `src/hooks.ts`.
+  - Put code for the browser into `onMount` of an island. A custom element goes into `elements` of `fyrqo.config.ts`.
+  
+  What is nothing for a server to do builds as before: a style sheet, a branch that only browsers or `fyrqo dev` take (`if (typeof window !== 'undefined')`, `if (process.env.NODE_ENV !== 'production')`), a line for the log, and what an island's file, or one that only such files import, does with packages alone (`Chart.register(…)`). A module of yours can be imported for its constants (`import './setup'`). An app on the TypeScript runtime sees all this only with `portable: true`.
+- c29ef1c: Saved state survives Back, other tabs, slow storage and undo.
+  
+  Changes (State): the storage of a store's `persist` gets one write at a time, and the next one holds the newest state. If a storage of your own counts or logs each `set`, it sees fewer calls. When the visitor leaves the page, the waiting write starts at once.
+  
+  Changes (State): with `history()`, loading a saved copy is no step any more, and a step goes back over the fields it changed only. The first undo after opening a page could empty a document and save the empty one.
+  
+  Changes (State): a field of a store that changes right after the page starts counts as changed. `$commit(saved)` takes the state that you sent, so what was typed while the request ran stays unsaved, and leaving the page still asks. Use it like this: `const sent = form.$snapshot(); await api.save(sent); form.$commit(sent)`. `$commit()` works as before.
+  
+  Changes (State): a `resource` with a fixed `key` and a changing source fetches again, and development says what to write. With `cacheKey` it keeps a result and a saved copy for each value of the source. It showed the first value's result for all of them.
+  
+  Changes (State): `$ready` of a store waits for a `schema` that answers with a promise. Its values arrive with it.
+  
+  **What to do:** in a loader or an action that uses a `session` store with such a schema, wait for `$ready` before you read the store. The session is saved only when the values changed.
+  
+  Changes (State): an app with a store loads other `client code` than before, `at most 0.2 KB more` with Brotli.
+  
+  - **Back and forward.** A store whose page the browser kept reads its saved copy again when the page is shown, with every storage and whatever `sync` says. A wizard in session storage lost the answers of its next page when the visitor went back and corrected something.
+  - **Several tabs.** A change from another tab, the server's values and the saved copy no longer count as an edit. With two tabs open, quick changes to a list or an object could be undone by the other tab, and each page load saved the store again. A field that holds `NaN` is saved and sent once, not after each change of another field.
+  - **Several server instances.** An `app` store with `sync` and `persist` no longer sends the copy it reads at its start to the other instances as a new change, which could take back what they had just changed.
+  - **A schema that answers with a promise.** What it lets through is no edit: it isn't saved again, sent to other tabs or counted as an unsaved change. The last of two quick changes from another tab stays, and an early edit no longer replaces the rest of the saved copy.
+  - **A store that ends early**, before its copy was read, still saves what was changed, together with the rest of the copy.
+- 4494a6d: A schedule runs once per due time on serverless hosts, also when each call of the host's scheduler reaches a new instance. A call makes up a run missed in the last hour only where all instances share the queue's locks: with `jobs.driver: 'database'`, or a `JobQueue` of your own.
+  
+  Changes (Hosts): with the job drivers `memory`, and `cloudflare-queues` without `data.db`, a call of the host's scheduler starts only the schedules that are due in the minute it comes. A run whose call comes late is left out.
+  
+  **What to do:** use the `database` driver when such a run must not be left out.
+  
+  Changes (Hosts): on Cloudflare Workers, all schedules share one cron trigger in the generated Wrangler config, instead of one each. The next deploy replaces the old ones, there is nothing to change. Crons of your own start schedules only where the jobs' locks are in a shared database: the jobs' trigger fires in the same minute.
+- d207578: Changes (Build): the check that keeps server-only modules out of the browser also follows files that only have `export * from`,
+  when the `package.json` has `"sideEffects": false`.
+  
+  **What to do:** when a build stops now, it names a module that was part of your browser code before. Fix the import it
+  shows, and replace any secret written in that module.
+- a467cb4: Stored sessions (`store: 'kv'` or a store of your own) keep the changes of requests that come at the same time. Before, the slower of two requests lost its change without a word, for example a cart entry added while another tab saved a setting. A `regenerate()` could be lost the same way: the sign-in answered 200, but without the new cookie. Now each request applies its own changes, the keys it set or deleted, to the newest stored data, and its `regenerate()` or `destroy()` happens whatever others have written, on both runtimes.
+  
+  - A change that comes after another request ended the session is still not kept, so a session that ended never comes back. The log now says so.
+  - A request waits at most five seconds for another one that writes the same session.
+  - When the store fails to prolong a session that the request did not change, the request goes on and the log says so once. Before, it was a 500. A changed session that cannot be stored is a 500 as before.
+  
+  Changes (Requests): when sessions are kept on the server (`store: 'kv'` or a store of your own), of two sign-ins at the same moment (a double click) each answer now has a session of its own. The first one holds the values of the old session too, the later one only what that request set. Before, the answer to the later one had no cookie. A visitor who was signed in before and signs out stays signed out, also when a slower request gives the session a new id.
+- a467cb4: What one request does for others too no longer hangs on that request. A host can end a request while others wait for its work: a Worker does so half a minute after the visitor left, or when the CPU time is used up. This concerns a page with `revalidate`, `init`, `onStart`, the tables of the `database` job queue, and the messages of a channel over SSE with `realtime: 'isolate'`. On the TypeScript runtime, those who waited got a 500 or a 503, and so did every later visitor until the isolate ended. Now one of those who wait does the work again, on both runtimes.
+  
+  - A request waits at most 30 seconds for a page that another one renders for the cache. Then it renders the page itself.
+  - With `realtime: 'isolate'` on a TypeScript Worker, a handler that waits for something (a `fetch`, a store) now runs to its end. Before, it was cut off when the message had been taken.
+  - With `realtime: 'isolate'` on a Rust Worker, messages that one connection sends at the same time over SSE are all handled, in their order. Before, the second one got a 500.
+  - On a Rust Worker with a `PubSub` of your own, messages to the other instances go out again after the host ended a request that was sending one. Before, none did until the isolate ended.
+  
+  Changes (Hosts): on a host that ends requests (Workers), `init` and `onStart` can run a second time in the same isolate, when the host ended the request that ran them.
+  
+  **What to do:** write them so that a second run does no harm, as after a failure.
+- 755e5d0: Changes (Servers): a client that stays silent loses its connection after the limits of `server.limits`, on Bun as on Node, over HTTP/1.1, HTTPS and HTTP/2. Your handlers may take as long as they need, and a stream may be silent: neither is cut.
+  
+  - **On Bun,** `keepAliveTimeout` (5 seconds) holds for every connection without a request. Before, it held only until the first request. `requestTimeout` (60 seconds) is new there. It is the longest pause in the middle of a request's body, and less than 16 KB a second counts as a pause.
+  - **On Bun, the admin port** (`server.admin`) has the same limits. A CPU profile of more than 10 seconds is no longer cut off there.
+  - **On Node over HTTP/2,** a connection without a request closes after `keepAliveTimeout`, and a body that stops halfway is given up after `requestTimeout`.
+  - **On Node,** a `headersTimeout` or `requestTimeout` under 30 seconds ends in time. Before, Node looked every 30 seconds.
+  
+  **What to do on Bun:**
+  
+  - Behind a proxy or load balancer, set `server.limits.keepAliveTimeout` higher than the time it keeps its connections open, for example to 75 when it keeps them for 60 seconds. Otherwise it may send a request just when the server closes the connection. A server on Node has always needed this.
+  - If your visitors upload over slow lines, raise `server.limits.requestTimeout`.
+  
+  Bun takes up to 255 seconds for each.
+- 8651940: Changes (Pages): a handler next to a spread or inside it (`<div {...rest} onClick={open}>`) now behaves like one that stands alone. The handler of the inner element runs first, and `event.stopPropagation()` in it keeps the outer ones from running, so a "Delete" button in such a card no longer opens the card too. Handlers in a spread now need their element in the document, as all others do, and run after listeners you add yourself with `addEventListener`.
+  
+  `onTouchStart` and `onTouchMove` attach to their element everywhere, so `event.preventDefault()` in them holds back scrolling. Such a handler can delay scrolling on its element. If you only want to follow a finger, use `onPointerDown` and `onPointerMove` with the CSS property `touch-action`.
+  
+  Handlers also run in elements you put into an open shadow root. In development, a live update no longer makes a click run its handler twice on pages that stream.
+- 4494a6d: `ctx.kv`, `ctx.db` and named stores that share a SQLite file no longer hold up the whole server while one of them writes. A write that meets an open transaction waits for its turn, at most five seconds as before, and other requests go on meanwhile. `ctx.kv` reads don't wait, now on the Rust runtime too. Several processes can open a new file at the same moment.
+  
+  An expired `ctx.kv` key stays in the file until a later write removes it; `get` still answers `null`. A `ctx.kv` write made inside a `ctx.db` transaction on the same file fails after five seconds, as before (`database is locked`). Make it after the transaction, or give `ctx.kv` a file of its own.
+  
+  When SQLite ends a transaction itself, on a full disk for example, `ctx.db.batch` and `ctx.db.transaction` now report SQLite's own error ("database or disk is full") instead of the failed rollback after it.
+- 755e5d0: With `compression()`, a streamed answer gives every piece as it comes. Some pieces of a stream may be empty: an AI model's answer may have them before its first word and at its end. Before, two empty pieces in a row stopped the answer there, and it never ended.
+- 97e68aa: Client navigation works under the strict preset of `securityHeaders()`, which every new app has. Pages with islands, streamed content, stores, JSON-LD or a script of their own open in place, by a link and after a form. Before, Trusted Types stopped the router halfway: a link ended in a full page load, and after a form the page before stayed on screen under the new address, or the new one came without working buttons. A language switch in an app without client navigation stopped the same way, with a page in two languages.
+  
+  A page that cannot be put in whole is loaded by the browser. After a form that is the page the form led to, so nothing is sent twice.
+  
+  Changes (Pages): with client navigation and a policy that has `'strict-dynamic'`, a page with a script without the page's nonce opens by a normal page load, and the browser decides on that script. So does a page with a script of its own that has a nonce when the page on screen has none, as a prerendered page: before, the browser refused that script. A script with a nonce in a streamed part of a page runs now, too.
+  
+  **What to do:** give your own scripts the nonce (`cspNonce: true`, then `nonce={ctx.nonce}`) if such pages should open in place.
+- 97e68aa: With client navigation and `css.split`, the browser no longer works out the style and layout of the page you leave with the style sheets of the next one. A page with a scrolling box around a custom element did that on every click, for nothing.
+- f3f896d: `createContext({ route: '/blog/[slug]', params: { slug: 'hello' } })` of `fyrqo/test` now fits a loader, an action or an endpoint that names its route (`RequestContext<'/blog/[slug]'>`): `params`, `search` and `locals` have the types of that route. TypeScript refused such a call until now.
+- aadf510: Save, Approve and Reject work in the browser on the local translation editor (`i18n.editor`). They
+  were answered with "Forbidden".
+- 8fd6170: Changes (Rust): with `profile({ heap: true, cpu: true })`, `/_fyrqo/profile?cpu` answers 501 on the Rust server, where the two profilers could stop each other and the server with them.
+  
+  **What to do:** build with one of the two at a time.
+- 755e5d0: Changes (Servers): on Node, an answer that goes out before the request's body was read no longer blocks the connection. The server reads the rest of the body, drops it, and answers the next request. Before, a refused upload (a 401 or a 404) left the next request on that connection without an answer, and a proxy in front showed a 502. When more than 10 MiB are left, the connection ends after the answer.
+  
+  What changes in an app on Node:
+  
+  - **Work after the answer** (`ctx.defer`, a `background` hook) that begins to read the body gets an error that says so. On Bun and Workers it was so already.
+  - **`request.body.cancel()`** no longer closes the connection.
+  - **An upload that the client breaks off** fails with the reason of `request.signal`.
+  
+  **What to do:** look at work that runs after the answer (`ctx.defer`, a `background` hook) and reads the request's body. It can finish reading a body it has begun to read, but it can no longer begin to. Read the body before you answer, and give that work what it needs.
+- d207578: Vercel ISR (`vercelAdapter({ isr })`) stores normal pages. Before, a page that set neither `revalidate` nor `cache`
+  answered 503. Only `Cache-Control: private` and `no-store`, a cookie, an answer that is not HTML and a status other than
+  200 are refused, and the function's log names the page and the reason. Work a stored page defers runs before the function
+  ends.
+- ae9f5c1: Changes (API): with `api.version`, an endpoint keeps the rules written for its own path when a header or the default
+  version picks it. `/v2/users` answers a request for `/users` with `Api-Version: 2`. The config's `rules`, `rateLimit`
+  and `headers` for `/v2/users` (or `/v2/**`) now hold for that request too, next to those for `/users`, on both
+  runtimes. A rate limit counts all requests to the endpoint together, and a CORS preflight for `/users` gets the CORS
+  written for the path of the default version.
+  
+  **What to do** in an app with `api.version`: read your rules for versioned paths once more. Requests that name their
+  version in the header, or not at all, can now get a 429, a `bodyLimit`, a `timeout`, `Cache-Control`, CORS or a
+  header from a rule for a versioned path. When rules for both paths set the same thing, the one written last wins. A
+  rule for `/users` alone still does not hold for a request to `/v2/users`: write it for the versioned path.
+  
+  `ctx.route.id` is there in `handle` too: the route that will answer (`/v2/users` for both addresses, `/blog/[slug]`
+  behind any locale prefix), or `null` for a 404. Use it, not `ctx.url.pathname`, to decide by endpoint. A test that
+  makes a `HookContext` by hand needs a `route`.
+  
+  On the Rust runtime, a malformed parameter (`/users/%E0`) of an endpoint that the version picked is a 400, as on the
+  TypeScript runtime. It was a 404.
+- 755e5d0: Changes (API): what a channel's connection keeps in the memory of a TypeScript server has a limit in both directions. `realtime.maxQueuedBytes` (1 MiB) now also counts the messages that wait for your handler. Above it a WebSocket is closed with code 1008, and a POST of an SSE client gets a 429. The client reconnects in both cases. The order of the messages stays.
+  
+  On Node, a WebSocket that is closed gets the reason with the code, and the last messages arrive before the connection ends. When several pings of a client wait, only the newest gets an answer.
+  
+  **What to do:** if your clients send many messages at once to a slow handler, raise `realtime.maxQueuedBytes`, or make the message an RPC and send the next one after its answer.
+- 637c84a: On Node, `server.limits.bodyBytes` may be no whole number (`0.1 * 1024 * 1024`) for WebSockets too.
+- 535aa55: The native Rust WebTransport listener limits what a client can hold before the app admits it. It has one `handshake_timeout` for everything from its first packet to its open stream, and 64 KiB in seven streams at most. Then the listener closes the connection.
+  
+  Changes (Rust): `max_sessions` of the native Rust WebTransport listener counts connections, from their first packet to their end, so one that has no session yet, or whose `leave` still runs, counts too.
+  
+  **What to do:** raise it if you had set it to the exact number of visitors.
+  
+  An admitted client can have 1 MiB of messages waiting for a slow handler, and the rest waits at the client. When a client goes away or the listener stops, the messages that have arrived still have as long as a handshake to be handled, and then `leave` runs. Before, a handler or `leave` could be cut off in the middle.
+  
+  A client that ends its stream still gets the answers to its last calls, from the listener and from `fyrqo_server::webtransport::serve` in a host of your own. `serve` then returns `Ok`. It used to be an `UnexpectedEof` error.
+  
+  `Listener::run` returns an error when its socket fails. It used to panic.
+- 4494a6d: `ctx.files` in a folder (`driver: 'fs'`) replaces a file as a whole, on both runtimes. A reader gets the old file or the new one. A write that fails, on a full disk for example, changes nothing. Of several writes of one file at once, the last one stays, with its type.
+  
+  Changes (Data): a file that `ctx.files` replaces is a new file on the disk. It has the default permissions and owner of the server, it takes the place of a symbolic link instead of following it, and the disk needs room for both versions for a moment.
+  
+  **What to do:** when other programs read these files, let the server's `umask` give them access.
+  
+  Files are written in `.fyrqo-meta/tmp` first, and what a crash leaves there is removed an hour later.
+  
+  On the Rust runtime, `ctx.files.get` of a name that only a folder has is `null` instead of an error, and `list` follows links to folders, both as on TypeScript.
+  
+  The file checks of `fyrqo/test/drivers` and `fyrqo::data::conformance` cover this, so a driver of your own may fail the new "a file is whole while others write it". Such a driver writes to a temporary name first, then renames.
+- a01fc8b: Changes (Servers): a built TypeScript server runs one process per core, and each has its own memory. When it starts more than one,
+  it now names everything your app keeps there, with the setting that shares it: also idempotency keys, webhook deliveries
+  that `verifyWebhook()` has seen, sessions with `store: 'kv'`, a SQLite database without a file, and stores with
+  `scope: 'app'`. Before, it named only the response cache, `ctx.kv`, rate limits, channels and jobs.
+  
+  **What to do:** if your app has a route with `export const idempotent`, or receives webhooks, share `ctx.kv` between the
+  processes: `data: { kv: { driver: 'sqlite', path: 'state.db' } }` in `fyrqo.config.ts`, and `{ store: ctx.kv }` in
+  `verifyWebhook()`. Until then a retry that reaches another process runs again, and a copied delivery passes there.
+  
+  The start no longer warns about a driver that you brought yourself in `src/hooks.ts`.
+- 221bb2d: Changes (State): an effect that only writes runs once. An effect that changes `reactive` state, calls `run` of a `mutation` or calls `$undo()` no longer follows what it writes, so an effect that saves on change sends one request per change. It runs again for what it reads.
+  
+  **What to do:** read a value in the effect if it must follow it.
+
 ## 0.22.1
 
 ### Patch Changes
