@@ -19,7 +19,7 @@ export const apiOptions: Record<string, Spec> = {
       },
       validateResponses: perStage(
         { type: 'boolean' },
-        "Check each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Both runtimes.",
+        "Check each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Also what channels send, against their contract. Both runtimes.",
         { dev: d.API_VALIDATE_RESPONSES_DEV, production: d.API_VALIDATE_RESPONSES },
       ),
       security: {

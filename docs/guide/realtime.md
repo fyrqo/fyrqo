@@ -25,7 +25,7 @@ export async function join(conn: Conn) {
   conn.join('lobby')
 }
 
-export async function send(conn: Conn, msg: { room: string; text: string }) {
+export async function send(conn: Conn<typeof contract>, msg: { room: string; text: string }) {
   if (msg.room !== 'lobby') throw error(403)
   conn.to(msg.room).emit('message', { from: conn.id, text: msg.text })
 }
@@ -66,6 +66,7 @@ Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `conne
 - **Hooks:** opening a connection runs `src/hooks.ts`'s `before` hooks, then the `before` the channel exports (`export const before = [member]`). One can refuse the connection (return a `Response`, `throw error(401)`) before `join` runs, or add to `locals`. See [channel connections](/docs/middleware#channel-connections).
 - **`conn`:** `id`, `locals` (from the `before` hooks), `url` (the address the connection was opened with), `platform` (the host's bindings, as `ctx.platform`; not in [portable code](/docs/rust-backend#portable-ts)), `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
 - **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`). Data whose schema is `.optional()` may be left out, and the handler gets `undefined`. With `.default(…)` it gets the default.
+- **What the channel sends** is held to the contract too. `Conn<typeof contract>` takes only the events of `server`, each with its data. `fyrqo sync`, `dev` and `build` write the comparison of every channel with its contract to `.fyrqo/types/channels.ts`, so a missing handler, or one that takes or replies something else, is a type error there. `fyrqo dev` also compares what is sent (`api.validateResponses`, as for [endpoints](/docs/openapi#response-validation)): a reply that differs fails its call with a 500 that names the fields, an event that differs goes out, and the log says so.
 - **A handler that fails** answers its own message only: `throw error(403)` (an `Err(error(403, …))` in Rust) with that status, anything else, a Rust panic included, with a 500 and a line in the server's log. [`handleError`](/docs/error-handling#reporting-errors) hears of the second kind (`where: 'channel'`). The connection stays open, and other visitors notice nothing. A `join` that fails refuses the connection.
 - **A refused connection** (`throw error(401)` in a hook or `join`) stays closed: `onError` gets the problem once, `state` is `closed`, and calls reject with it. When the client router has shown the next page, the client asks once more, since the visitor may have signed in. Every 4xx is a refusal except 400, 408, 425, 426 and 429. After those, a 5xx or a lost network it reconnects. With `transport: 'websocket'` it always reconnects: a browser does not say why a WebSocket was refused.
 - **Room authorization** happens in the channel. `connect('chat', { room: 'lobby' })` sends a request for a room. Read `conn.url.searchParams.get('room')`, check it against the authenticated user’s allowed rooms and call `conn.join(room)`. A URL alone grants no membership. Only the connection’s own `conn:<id>` room is automatic. Check the destination of each send and history request as well.

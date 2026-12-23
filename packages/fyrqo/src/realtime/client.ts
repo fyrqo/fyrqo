@@ -10,7 +10,7 @@ import {
   REALTIME_MAX_MESSAGE_BYTES,
 } from '#config/defaults'
 import { SSR_HOOKS } from '#core'
-import type { ClientEvents, RpcCalls, ServerEvents } from './channel.ts'
+import type { ClientEvents, RpcCalls, Sent, ServerEvents } from './channel.ts'
 import {
   CHANNEL_PREFIX,
   CHANNEL_TOKEN_HEADER,
@@ -91,7 +91,7 @@ export interface Connection<T> {
    */
   onError(fn: (problem: Problem) => void): () => void
   onState(fn: (state: State) => void): () => void
-  emit<K extends keyof ClientEvents<T> & string>(event: K, data: ClientEvents<T>[K]): void
+  emit<K extends keyof ClientEvents<T> & string>(event: K, ...data: Sent<ClientEvents<T>[K]>): void
   rpc: RpcCalls<T>
   call(method: string, input?: unknown): Promise<unknown>
   /** Ends the connection. What was sent still arrives; calls without an answer fail. */
@@ -570,7 +570,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     },
     onError: (fn) => listen(errorFns, fn),
     onState: (fn) => listen(stateFns, fn),
-    emit(event, data) {
+    emit(event, ...[data]) {
       send({ t: 'emit', e: event, d: data })
     },
     rpc: new Proxy(

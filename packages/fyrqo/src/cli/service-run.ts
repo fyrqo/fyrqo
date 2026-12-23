@@ -9,7 +9,7 @@ import type { BuildMetafile } from 'bun'
 import * as d from '#config/all-defaults'
 import { realPath } from '#config/fs'
 import { mergedRouteTypes, type ScanResult, scanRoutes, serviceEndpoints } from '#router/scan'
-import { hooksModule, writeAppTypes, writeIfChanged } from './app-types.ts'
+import { hooksModule, writeAppTypes, writeChannelChecks, writeIfChanged } from './app-types.ts'
 import { importReaches, importsOf } from './boundary.ts'
 import { channelFiles } from './build.ts'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
@@ -170,6 +170,10 @@ function writeRegistry(
       }
     })
     writeIfChanged(join(outDir, 'routes.d.ts'), mergedRouteTypes(parts))
+    writeChannelChecks(
+      outDir,
+      parts.flatMap((p) => p.options.channels),
+    )
   }
   if (!app.service)
     writeIfChanged(

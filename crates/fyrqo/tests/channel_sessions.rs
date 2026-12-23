@@ -443,3 +443,23 @@ fn the_pages_of_the_trusted_origins_read_a_channels_answers() {
         assert_eq!(allowed(&own, method, "https://app.test").0, None, "{method}");
     }
 }
+
+#[test]
+fn a_reply_that_breaks_the_contract_fails_its_call_where_that_is_checked() {
+    let host = Arc::new(Host::default());
+    let answers = |sent: Json| {
+        let list = json!({ "type": "array", "items": { "type": "integer" } });
+        let sent = if sent == json!(true) { json!({ "events": {}, "replies": { "list": list } }) } else { Json::Null };
+        let schemas: ContractSchemas =
+            serde_json::from_value(json!({ "client": {}, "rpc": { "list": {} }, "sent": sent })).unwrap();
+        let handler = handler_fn(|_conn, _data| async { Ok(Value::from(json!([1, "two"]))) });
+        let (session, frames) = open(&host, Channel::new("notes").handler("list", handler).schemas(schemas));
+        session.accept(&json!({ "t": "rpc", "id": 7, "m": "list" }).to_string(), 1024);
+        frames.lock().unwrap().pop().unwrap()
+    };
+    let problem = &answers(json!(true))["problem"];
+    assert_eq!(problem["status"], 500);
+    assert_eq!(problem["detail"], "The reply to \"list\" of channel notes does not match its schema.");
+    assert_eq!(problem["errors"], json!([{ "path": "/1", "message": "Expected integer" }]));
+    assert_eq!(answers(json!(false)), json!({ "t": "rpc", "id": 7, "d": [1, "two"] }));
+}

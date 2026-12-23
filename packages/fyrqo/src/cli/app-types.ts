@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeIfChanged } from '#config/fs'
-import { importPath, routesRs, routeTypes, scanRoutes } from '#router/scan'
+import { channelChecks, importPath, routesRs, routeTypes, scanRoutes } from '#router/scan'
 import type { DataConfig } from './native-data.ts'
 
 export { writeIfChanged }
@@ -112,6 +112,17 @@ export function writeAppTypes(
 export const hooksModule = (hooksFile: string): string | undefined =>
   ['.ts', '.js'].map((ext) => hooksFile + ext).find((f) => existsSync(f))
 
+/** `types/channels.ts`: each channel's module compared with its contract. It goes with the last channel. */
+export function writeChannelChecks(
+  outDir: string,
+  channels: readonly { name: string; file: string }[],
+): void {
+  const file = join(outDir, 'channels.ts')
+  const text = channelChecks(outDir, [...new Set(channels.map((c) => c.file))])
+  if (text) writeIfChanged(file, text)
+  else rmSync(file, { force: true })
+}
+
 /**
  * `types/routes.d.ts` in the work folder: route ids, params, and the modules `PageProps<'/x'>` reads its
  * types from. Rewritten only when route files, channels, jobs or the hooks file are added, removed or renamed.
@@ -135,5 +146,6 @@ export async function writeRouteTypes(
     ...(hooks ? { hooks } : {}),
   })
   if (sources.rust) writeIfChanged(join(workDir, 'rust', 'routes.rs'), routesRs(scan))
+  writeChannelChecks(outDir, sources.channels ?? [])
   return { routes: scan.routes.length, written: writeIfChanged(join(outDir, 'routes.d.ts'), text) }
 }

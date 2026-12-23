@@ -645,7 +645,9 @@ test('channels: the FyrqoChannels Durable Object, its binding and its declaratio
   const a = app({ 'wrangler.jsonc': '{ "name": "shop" }' })
   writeFileSync(
     a.serverEntry,
-    `${readFileSync(a.serverEntry, 'utf8')}export const channels = { chat: { async join() {} } }\n`,
+    `${readFileSync(a.serverEntry, 'utf8')}export const channels = { chat: { async join() {} } }
+export const checksChannels = true
+`,
   )
   await run(a)
   const config = json(join(a.outDir, 'cloudflare', 'wrangler.json'))

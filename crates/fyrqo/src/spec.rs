@@ -383,6 +383,9 @@ pub struct ContractSchemas {
     /// The RPCs whose input may be left out.
     #[serde(rename = "rpcOptional", default, skip_serializing_if = "Option::is_none")]
     pub rpc_optional: Option<Vec<String>>,
+    /// Replies and events are compared with these (`api.validateResponses`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<SentSchemas>,
 }
 
 /// Cross-origin access (CORS) for browsers on other origins. Off unless configured.
@@ -1405,6 +1408,23 @@ pub struct SecurityReportOptions {
     #[serde(rename = "maxEntries", default, skip_serializing_if = "Option::is_none")]
     pub max_entries: Option<u64>,
     pub inventory: ScriptInventory,
+}
+
+/// What a channel sends (`ContractSchemas`), for a build that checks it.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct SentSchemas {
+    /// Event name → schema of what the server sends.
+    #[serde(default)]
+    pub events: IndexMap<String, serde_json::Value>,
+    /// RPC name → schema of its output.
+    #[serde(default)]
+    pub replies: IndexMap<String, serde_json::Value>,
+    /// The events that may be sent without data.
+    #[serde(rename = "eventsOptional", default, skip_serializing_if = "Option::is_none")]
+    pub events_optional: Option<Vec<String>>,
+    /// The RPCs that may answer with nothing.
+    #[serde(rename = "repliesOptional", default, skip_serializing_if = "Option::is_none")]
+    pub replies_optional: Option<Vec<String>>,
 }
 
 /// `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM).

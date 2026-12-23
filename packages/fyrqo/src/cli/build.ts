@@ -30,7 +30,7 @@ import {
   useJsonSchemaConverter,
 } from '#openapi'
 import { checkedByLibrary, portableError } from '#openapi/portable'
-import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
+import { type ChannelModule, type ContractSchemas, contractSchemas, unhandled } from '#realtime'
 import type { RouteDef } from '#router'
 import { buildRules, layoutSource, verifyHookLists } from '#router/rules'
 import {
@@ -430,7 +430,7 @@ export const fallbacks = [
 ${fallbacks.join(',\n')}
 ]
 
-${channels.length ? `export const channels = { ${channelMap} }\n` : ''}${jobs.exports}
+${channels.length ? `export const channels = { ${channelMap} }\nexport const checksChannels = ${checkResponse}\n` : ''}${jobs.exports}
 /** \`drivers\` in src/hooks.ts: the app's own data drivers (RFC 0023). */
 ${driverSource(config.rustDrivers, !!hooks)}
 /** \`codecs\` in src/hooks.ts: their media types go in the OpenAPI document (RFC 0031 §6). */
@@ -518,13 +518,21 @@ async function apiArtifacts(
   const contracts = routesUse(config.routesDir, 'implement(')
   // `route({ security })` names schemes of `api.security`: checked against them.
   const secured = api.enforced?.security !== undefined || routesUse(config.routesDir, 'security')
-  if (!api.document && !api.implements && !portable && !contracts && !secured && !compile)
+  const connects = channelFiles(config.channelsDir).length > 0
+  if (!(api.document || api.implements || portable || contracts || secured || connects || compile))
     return { builtins: [] }
   const { routes, channels, codecs } = (await import(entry)) as {
     routes: RouteDef[]
-    channels?: Record<string, { contract?: Contract }>
+    channels?: Record<string, ChannelModule>
     codecs?: unknown
   }
+  const missing = Object.entries(channels ?? {}).flatMap(([name, mod]) =>
+    unhandled(mod).map((entry) => `  ${name}: ${entry}`),
+  )
+  if (missing.length)
+    console.warn(
+      `[fyrqo] Channels whose contract names what their module has no function for (whoever sends it gets a 404):\n${missing.join('\n')}`,
+    )
   const undeclared = undeclaredSchemes(routes, api.enforced?.security ?? {})
   // Enforced (`api.securityCheck: 'enforce'`), no request could pass such a route; documented, it is a gap in it.
   const enforce = (api.enforced?.securityCheck ?? API_SECURITY_CHECK) === 'enforce'
@@ -550,7 +558,7 @@ async function apiArtifacts(
       )
     const contracts: Record<string, ContractSchemas> = {}
     for (const [name, mod] of Object.entries(channels ?? {}))
-      if (mod.contract) contracts[name] = contractSchemas(mod.contract)
+      if (mod.contract) contracts[name] = contractSchemas(mod.contract, api.validateResponses)
     const problem = portableError({
       ...operations,
       ...Object.fromEntries(Object.entries(contracts).map(([n, c]) => [`channel ${n}`, c])),
@@ -1511,8 +1519,9 @@ import { createApp, routes } from './app.js'
 import { manifest } from './manifest.js'
 import { seed } from './seed.js'
 export { routes, manifest }
-${validators ?? ''}/** \`src/channels/*\` modules (Cloudflare's channels Durable Object serves them). */
+${validators ?? ''}/** \`src/channels/*\` modules (Cloudflare's channels Durable Object serves them), and whether what they send is checked. */
 export const channels = app.channels
+export const checksChannels = app.checksChannels
 /** \`src/jobs/*\` modules: the adapters read their schedules. */
 export const jobs = app.jobs
 /** \`drivers\` in src/hooks.ts: Worker code outside a request makes its stores with them too. */

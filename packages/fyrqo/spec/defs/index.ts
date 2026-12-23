@@ -1613,6 +1613,22 @@ const Operation = s
     'The schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation).',
   )
 
+const SentSchemas = s
+  .object({
+    events: s.record(JsonSchema).describe('Event name → schema of what the server sends.'),
+    replies: s.record(JsonSchema).describe('RPC name → schema of its output.'),
+    eventsOptional: s
+      .array(s.string())
+      .optional()
+      .describe('The events that may be sent without data.'),
+    repliesOptional: s
+      .array(s.string())
+      .optional()
+      .describe('The RPCs that may answer with nothing.'),
+  })
+  .named('SentSchemas')
+  .describe('What a channel sends (`ContractSchemas`), for a build that checks it.')
+
 const ContractSchemas = s
   .object({
     client: s.record(JsonSchema).describe('Event name → schema of what clients send.'),
@@ -1622,6 +1638,9 @@ const ContractSchemas = s
       .optional()
       .describe('The events whose data may be left out.'),
     rpcOptional: s.array(s.string()).optional().describe('The RPCs whose input may be left out.'),
+    sent: SentSchemas.optional().describe(
+      'Replies and events are compared with these (`api.validateResponses`).',
+    ),
   })
   .named('ContractSchemas')
   .describe(
@@ -1772,6 +1791,7 @@ export const NAMED = [
   TrailingSlash,
   CacheStoreOptions,
   RevalidateDefaults,
+  SentSchemas,
   ContractSchemas,
   CorsOptions,
   Css,

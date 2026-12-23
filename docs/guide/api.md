@@ -3556,7 +3556,7 @@ What `types` and `devPlatform` receive.
 | `securityCheck?` | `'enforce' \| 'document'` | `'document'` (the default): the schemes only go into the document and the typed client, and checking the credential is the app's. `'enforce'`: a request without the credential a route's `security` needs is also a 401. |
 | `version?` | `{ header: string; /** Where a version's endpoints are, below `api.base`, `{version}` in its last segment. Default `/v{version}`. */ path?: string; /** The version of a request without the header. Default: none (routed as its path says). */ default?: string; }` | Versions picked by a request header as well as by path: `{ header: 'Api-Version' }` routes `/users` with `Api-Version: 2` to `src/routes/v2/users` (`path`, below `api.base`: `'/v{version}'`), when it exists. |
 | `base?` | `string` | Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts` at `/v1/users`. Pages stay where their folders put them. Default: none. |
-| `validateResponses?` | `Env<boolean>` | Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Default: on in `fyrqo dev` and tests, off in `preview` and production builds (which then carry none of it). |
+| `validateResponses?` | `Env<boolean>` | Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Also what a channel sends, against its contract: a reply that differs fails its call, an event that differs is named in the log. Default: on in `fyrqo dev` and tests, off in `preview` and production builds. |
 | `docs?` | `Omit<ApiDocsOptions, 'tryIt' \| 'services' \| 'client'> & { /** * The API reference page. Default `false`. No guard and no `before` hook runs for it: check `ctx.url.pathname` in * `handle` if it needs auth. */ enabled?: Env<boolean>; /** `clients` whose documents get a reference page too, at `<path>/<name>`, with a service switcher. */ clients?: string[]; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
 
 #### `BackendOptions`
@@ -5827,6 +5827,7 @@ function webTransport(options?: Options): {
 | --- | --- |
 | `AsyncApiDocument` | An AsyncAPI 3 description of the application messages on selected channels, from the server's perspective. |
 | `ChannelContract` |  |
+| `ChannelFunctions` | What the channel module `M` exports for its `contract`. |
 | `ChannelId` | Names of the app's channels. |
 | `Channels` | The app's channels by name (`src/channels/<name>.ts`), filled in by `fyrqo sync`. |
 | `Conn` | What a channel handler receives. |
@@ -5856,6 +5857,18 @@ An AsyncAPI 3 description of the application messages on selected channels, from
 | --- | --- | --- |
 | `__channel` | `true` |  |
 
+#### `ChannelFunctions`
+
+What the channel module `M` exports for its `contract`: a function for each event of `client` and each call of
+`rpc`, which takes their data and gives the call's `output`. `fyrqo sync` writes the comparison down for every
+channel of the app (`.fyrqo/types/channels.ts`).
+
+```ts
+type ChannelFunctions<M> = Pick<ChannelModule, 'before' | 'join' | 'leave'> & (M extends {
+    contract: infer T;
+} ? Handlers<T> : unknown)
+```
+
 #### `ChannelId`
 
 Names of the app's channels.
@@ -5875,7 +5888,8 @@ interface Channels {
 
 #### `Conn`
 
-What a channel handler receives: this connection, its rooms, and the request it came from.
+What a channel handler receives: this connection, its rooms, and the request it came from. `Conn<typeof contract>`
+sends the contract's `server` events only, with their data.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -5884,11 +5898,11 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `url` | `URL` | Route-like params: `{ name }` of the channel. |
 | `platform` | `Platform` | The host's bindings for the request that opened this connection (`ctx.platform`). |
 | `data` | `unknown` | This connection's presence data (`set()` it; others see it in `presence()`). |
-| `emit` | `(event: string, data?: unknown): void` | Sends an event to this connection. |
+| `emit` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<ServerEvents<T>[K]>): void` | Sends an event to this connection. |
 | `join` | `(room: string): void` |  |
 | `leave` | `(room: string): void` |  |
-| `to` | `(room: string): { emit(event: string, data?: unknown): void; }` | Sends to everyone in a room (this connection too, if it is in it). |
-| `broadcast` | `(event: string, data?: unknown): void` | Sends to every connection of this channel. |
+| `to` | `(room: string): Pick<Conn<T>, 'emit'>` | Sends to everyone in a room (this connection too, if it is in it). |
+| `broadcast` | `<K extends keyof ServerEvents<T> & string>(event: K, ...data: Sent<ServerEvents<T>[K]>): void` | Sends to every connection of this channel. |
 | `presence` | `(room: string): unknown[]` | Presence data of a room's members, in join order. |
 | `set` | `(data: unknown): void` |  |
 
@@ -5902,7 +5916,7 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `on` | `<K extends keyof ServerEvents<T> & string>(event: K, fn: (data: ServerEvents<T>[K]) => void): () => void` |  |
 | `onError` | `(fn: (problem: Problem) => void): () => void` | Errors the server sent for events (RPC errors reject the call instead), and why it refused the connection (401, 403): then the state is `closed`, and the next try comes after the next client navigation. |
 | `onState` | `(fn: (state: State) => void): () => void` |  |
-| `emit` | `<K extends keyof ClientEvents<T> & string>(event: K, data: ClientEvents<T>[K]): void` |  |
+| `emit` | `<K extends keyof ClientEvents<T> & string>(event: K, ...data: Sent<ClientEvents<T>[K]>): void` |  |
 | `rpc` | `RpcCalls<T>` |  |
 | `call` | `(method: string, input?: unknown): Promise<unknown>` |  |
 | `close` | `(): void` | Ends the connection. What was sent still arrives; calls without an answer fail. |
@@ -5935,7 +5949,7 @@ Where `peer` connects to, and how.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `to` | `string` | The other connection's id (`connection.id` on its side). |
-| `initiator` | `boolean` | This side starts the offer. |
+| `initiator` | `boolean` | Either side may offer. When both do at once, the offer of this one counts. `true` on one side only. |
 | `rtc?` | `RTCConfiguration` |  |
 | `event?` | `string` | Event name used for signalling. Default `signal`. |
 | `signal?` | `AbortSignal` | Abort to detach signalling and close the peer, also when leaving a page or shutting down a host. |

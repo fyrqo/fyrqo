@@ -11,6 +11,7 @@
 
 import { CHANNEL_LOCALS_HEADER } from '#config/defaults'
 import type { RealtimeOptions } from '#spec'
+import { comparison } from './check.ts'
 import { CHANNEL_PREFIX, PING, PONG, problemOf, type ServerFrame } from './protocol.ts'
 import {
   type ChannelModule,
@@ -152,6 +153,8 @@ export interface ChannelsObjectOptions {
   /** The binding name of the namespace (for `to()` and `broadcast` across rooms). */
   binding: string
   realtime?: RealtimeOptions | undefined
+  /** Compares replies and events with the contract (`api.validateResponses`). */
+  check?: boolean
   defaults: { heartbeat: number; maxMessageBytes: number; transports: readonly string[] }
 }
 
@@ -278,6 +281,7 @@ export function channelsObject(
       if (existing) return existing
       const s = hub.restore(a.id, mod, a.locals, new URL(a.url), this.platform(), a.data, a.rooms, {
         maxQueued: options.realtime?.maxQueuedBytes,
+        comparison: comparison(options.check, a.channel, mod.contract),
       })
       s.attach((text) => ws.send(text))
       s.afterFrame = () => this.save(s, ws)
@@ -317,6 +321,7 @@ export function channelsObject(
           this.save(s, ws)
         },
         ...(options.realtime ? { options: options.realtime } : {}),
+        check: options.check ?? false,
         defaults: options.defaults,
       })
       if (room !== '' && (response.status === 101 || response.status === 200))

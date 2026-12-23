@@ -169,10 +169,10 @@ function channelsClass(): string {
   }
   const from = JSON.stringify(Bun.resolveSync('#realtime/cloudflare', import.meta.dir))
   return [
-    'import { channels } from __SERVER_ENTRY__',
+    'import { channels, checksChannels } from __SERVER_ENTRY__',
     `import { channelsObject } from ${from}`,
     `/** Channels: one Durable Object per room (RFC 0003 §6). */`,
-    `export class ${CLOUDFLARE_CHANNELS_CLASS} extends channelsObject(channels, { ...${JSON.stringify(options)}, realtime: options.realtime }) {}`,
+    `export class ${CLOUDFLARE_CHANNELS_CLASS} extends channelsObject(channels, { ...${JSON.stringify(options)}, check: checksChannels, realtime: options.realtime }) {}`,
   ].join('\n')
 }
 

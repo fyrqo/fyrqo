@@ -12,6 +12,7 @@ import {
 } from '../packages/fyrqo/src/config/defaults.ts'
 import type { ClientManifest } from '../packages/fyrqo/src/spec/types.ts'
 import { apiCases, builtinCases, type Case, headersToCompare, json } from './rust-parity-api.ts'
+import { channelScript, socketFrames } from './rust-parity-channel.ts'
 
 const dir = resolve(process.argv[2] ?? 'examples/basic')
 const skipBuild = process.argv.includes('--no-build')
@@ -662,84 +663,6 @@ async function basicOnly(): Promise<void> {
   }
 
   // Realtime channel (src/channels/chat.ts) over SSE + POST: the same frames on both runtimes.
-  type Send = (path: string, init?: RequestInit) => Promise<Response>
-  async function channelScript(send: Send): Promise<unknown[]> {
-    const sse = { headers: { accept: 'text/event-stream' } }
-    const open = async (query = '') => {
-      const res = await send(`/_fyrqo/ch/chat${query}`, sse)
-      const reader = (res.body as ReadableStream<Uint8Array>).getReader()
-      const dec = new TextDecoder()
-      let buf = ''
-      const frames: Record<string, unknown>[] = []
-      void (async () => {
-        for (;;) {
-          const { value, done } = await reader
-            .read()
-            .catch(() => ({ value: undefined, done: true }))
-          if (done) return
-          buf += dec.decode(value)
-          for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
-            const chunk = buf.slice(0, i)
-            buf = buf.slice(i + 2)
-            if (chunk.startsWith('data: ')) frames.push(JSON.parse(chunk.slice(6)))
-          }
-        }
-      })()
-      const until = async (n: number) => {
-        for (let t = 0; t < 200 && frames.length < n; t++) await Bun.sleep(10)
-      }
-      await until(1)
-      const { id, token } = frames[0] as { id: string; token: string }
-      return { id, token, frames, until, close: () => reader.cancel() }
-    }
-    const a = await open()
-    await a.until(2)
-    const b = await open('?room=a%20b&room=c')
-    await b.until(2)
-    await a.until(3)
-    const post = (who: { id: string; token: string }, frame: unknown) =>
-      send(`/_fyrqo/ch/chat?sid=${who.id}`, {
-        method: 'POST',
-        headers: { 'x-fyrqo-channel-token': who.token },
-        body: typeof frame === 'string' ? frame : JSON.stringify(frame),
-      })
-    const statuses = [
-      (await post(a, { t: 'emit', e: 'send', d: { room: 'lobby', text: 'hi' } })).status,
-      (await post(a, { t: 'rpc', id: 1, m: 'history', d: { room: 'lobby' } })).status,
-      (await post(a, { t: 'emit', e: 'send', d: { room: 'lobby', text: '' } })).status,
-      (await post(a, { t: 'rpc', id: 2, m: 'history', d: {} })).status,
-      (await post(a, { t: 'emit', e: 'nope' })).status,
-      (await post(a, 'garbage')).status,
-      (await post(a, { t: 'ping' })).status,
-      (await post(a, { t: 'emit', e: 'signal', d: { to: b.id, data: { sdp: 'x' } } })).status,
-      (await post({ id: 'missing', token: a.token }, { t: 'ping' })).status,
-      // The public id alone, or b's token for a's session, is no way in.
-      (await post({ id: a.id, token: '' }, { t: 'ping' })).status,
-      (await post({ id: a.id, token: b.token }, { t: 'ping' })).status,
-    ]
-    await a.until(11)
-    await b.until(5)
-    // Refused by `join`, which throws or returns its answer, and by the channel's `before` hook, before `join`.
-    const refusals: unknown[] = []
-    for (const query of ['blocked=1', 'blocked=returned', 'gate=closed']) {
-      const refused = await send(`/_fyrqo/ch/chat?${query}`, sse)
-      refusals.push([refused.status, await refused.text()])
-    }
-    await b.close()
-    await Bun.sleep(50)
-    await a.until(12)
-    await a.close()
-    const ok = /^[\da-f]{64}$/.test(a.token) && /^[\da-f]{64}$/.test(b.token) && a.token !== b.token
-    const ids = (v: unknown): unknown =>
-      JSON.parse(
-        JSON.stringify(v)
-          .replaceAll(a.id, '<A>')
-          .replaceAll(b.id, '<B>')
-          .replaceAll(a.token, '<TA>')
-          .replaceAll(b.token, '<TB>'),
-      )
-    return [ok, statuses, ids(a.frames), ids(b.frames), refusals]
-  }
   console.error = () => {}
   const tsFrames = await channelScript((p, init) =>
     handler(new Request(`http://localhost${p}`, init)),
@@ -754,16 +677,7 @@ async function basicOnly(): Promise<void> {
   }
 
   // WebSocket on the Rust server.
-  const ws = new WebSocket(`${origin.replace('http', 'ws')}/_fyrqo/ch/chat`)
-  const wsFrames: Record<string, unknown>[] = []
-  ws.onmessage = (e) => wsFrames.push(JSON.parse(String(e.data)))
-  await new Promise<void>((resolve, reject) => {
-    ws.onopen = () => resolve()
-    ws.onerror = () => reject(new Error('WebSocket failed'))
-  })
-  ws.send(JSON.stringify({ t: 'rpc', id: 9, m: 'history', d: { room: 'lobby' } }))
-  for (let t = 0; t < 200 && !wsFrames.some((f) => f.t === 'rpc'); t++) await Bun.sleep(10)
-  ws.close()
+  const wsFrames = await socketFrames(origin)
   const wsOk =
     wsFrames[0]?.t === 'hello' &&
     wsFrames.some((f) => f.t === 'rpc' && f.id === 9 && Array.isArray(f.d))

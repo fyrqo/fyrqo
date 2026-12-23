@@ -631,6 +631,10 @@
             "type": "string"
           },
           "description": "The RPCs whose input may be left out."
+        },
+        "sent": {
+          "$ref": "#/$defs/SentSchemas",
+          "description": "Replies and events are compared with these (`api.validateResponses`)."
         }
       },
       "required": ["client", "rpc"],
@@ -2143,6 +2147,43 @@
       },
       "required": ["inventory"],
       "description": "`security.report`: responses whose scripts or security headers differ from the inventory are reported, once per route and difference."
+    },
+    "SentSchemas": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonSchema",
+            "description": "A JSON Schema 2020-12 document."
+          },
+          "description": "Event name → schema of what the server sends."
+        },
+        "replies": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonSchema",
+            "description": "A JSON Schema 2020-12 document."
+          },
+          "description": "RPC name → schema of its output."
+        },
+        "eventsOptional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The events that may be sent without data."
+        },
+        "repliesOptional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The RPCs that may answer with nothing."
+        }
+      },
+      "required": ["events", "replies"],
+      "description": "What a channel sends (`ContractSchemas`), for a build that checks it."
     },
     "ServeOptions": {
       "type": "object",

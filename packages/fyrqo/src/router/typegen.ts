@@ -165,6 +165,25 @@ declare module 'fyrqo/router' {
 }
 
 /**
+ * The text of `channels.ts`: every channel's module compared with its own contract. A module of its own, not a
+ * declaration file, since most apps leave the errors in those out (`skipLibCheck`). `undefined` without a channel.
+ */
+export function channelChecks(outDir: string, files: readonly string[]): string | undefined {
+  if (files.length === 0) return undefined
+  const checks = files.map((file, i) => {
+    const mod = `typeof import(${JSON.stringify(importPath(outDir, file))})`
+    return `export type Channel${i + 1} = Exports<ChannelFunctions<${mod}>, ${mod}>\n`
+  })
+  return `// Written by fyrqo from src/channels. Do not edit.
+import type { ChannelFunctions } from 'fyrqo/realtime'
+
+// An error below is one in the channel it names: a function its \`contract\` asks for is missing there, or differs.
+type Exports<Wanted, Module extends Wanted> = Module
+
+${checks.join('')}`
+}
+
+/**
  * One service's endpoints for `Services` (RFC 0031 §3): each endpoint route's params and module, by route id, as
  * `ServiceApi` of `fyrqo/client` reads them. Module contents are reached through `typeof import()`.
  */

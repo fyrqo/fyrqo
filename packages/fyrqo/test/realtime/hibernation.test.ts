@@ -3,7 +3,9 @@
  * the runtime: `WebSocketPair`, `DurableObjectState` (hibernatable sockets, attachments, storage)
  * and a namespace that routes `idFromName` to one object per name.
  */
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test'
+import { s } from '../../src/openapi/index.ts'
+import { channel } from '../../src/realtime/channel.ts'
 import {
   ATTACHMENT_MAX_BYTES,
   asciiJson,
@@ -136,7 +138,7 @@ const FyrqoChannels = channelsObject({ chat }, { binding: 'FYRQO_CHANNELS', defa
 type Instance = InstanceType<typeof FyrqoChannels>
 
 /** One object per name; `wake` replaces an object with a fresh instance over the same state. */
-function namespace() {
+function namespace(Channels = FyrqoChannels) {
   const states = new Map<string, FakeState>()
   const objects = new Map<string, Instance>()
   const env: Record<string, unknown> = {}
@@ -158,7 +160,7 @@ function namespace() {
   const object = (name: string): Instance => {
     let o = objects.get(name)
     if (!o) {
-      o = new FyrqoChannels(state(name), env)
+      o = new Channels(state(name), env)
       objects.set(name, o)
     }
     return o
@@ -222,6 +224,37 @@ test('a hibernated object rebuilds its hub from the attachments: rooms, data, lo
   await woken.webSocketClose(a, 1000, 'bye')
   await woken.webSocketMessage(b, rpc(4, 'enter', 'lobby'))
   expect(b.frames().at(-1)).toEqual({ t: 'rpc', id: 4, d: [{ user: 'bob' }] })
+})
+
+test('what a channel sends is compared with its contract, also when the object has slept', async () => {
+  const output = s.array(s.string())
+  const contract = channel({ rpc: { list: { input: s.object({}), output } } })
+  const chat: ChannelModule = { contract, list: () => [1] }
+  const error = spyOn(console, 'error').mockImplementation(() => {})
+  const last = async (check: boolean): Promise<unknown[]> => {
+    const world = namespace(
+      channelsObject({ chat }, { binding: 'FYRQO_CHANNELS', defaults, check }),
+    )
+    const a = await connect(world)
+    const name = roomObjectName('chat', '')
+    await world.object(name).webSocketMessage(a, rpc(1, 'list', {}))
+    await world.wake(name).webSocketMessage(a, rpc(2, 'list', {}))
+    return a.frames().slice(-2)
+  }
+  try {
+    const wrong = { problem: expect.objectContaining({ status: 500 }) }
+    expect(await last(true)).toEqual([
+      { t: 'error', id: 1, ...wrong },
+      { t: 'error', id: 2, ...wrong },
+    ])
+    expect(await last(false)).toEqual([
+      { t: 'rpc', id: 1, d: [1] },
+      { t: 'rpc', id: 2, d: [1] },
+    ])
+    expect(error).toHaveBeenCalledTimes(2)
+  } finally {
+    error.mockRestore()
+  }
 })
 
 test('the pings of the clients do not wake the object: its host answers them', async () => {

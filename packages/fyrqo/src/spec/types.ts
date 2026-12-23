@@ -244,6 +244,8 @@ export interface ContractSchemas {
   clientOptional?: string[]
   /** The RPCs whose input may be left out. */
   rpcOptional?: string[]
+  /** Replies and events are compared with these (`api.validateResponses`). */
+  sent?: SentSchemas
 }
 
 /** Cross-origin access (CORS) for browsers on other origins. Off unless configured. */
@@ -835,6 +837,18 @@ export interface SecurityReportOptions {
   /** Differences one process remembers, each reported once; past it, none new are reported (said once). Default 1000. */
   maxEntries?: number
   inventory: ScriptInventory
+}
+
+/** What a channel sends (`ContractSchemas`), for a build that checks it. */
+export interface SentSchemas {
+  /** Event name → schema of what the server sends. */
+  events: Record<string, JsonSchema>
+  /** RPC name → schema of its output. */
+  replies: Record<string, JsonSchema>
+  /** The events that may be sent without data. */
+  eventsOptional?: string[]
+  /** The RPCs that may answer with nothing. */
+  repliesOptional?: string[]
 }
 
 /** `serve.json`: the `server` options, the same keys for `@fyrqo/serve` and `fyrqo-server`. */

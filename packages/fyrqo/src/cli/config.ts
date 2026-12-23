@@ -1084,8 +1084,9 @@ export interface ApiConfig {
   base?: string
   /**
    * Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't
-   * match becomes a 500 problem naming the operation and the fields. Default: on in `fyrqo dev` and tests, off in
-   * `preview` and production builds (which then carry none of it).
+   * match becomes a 500 problem naming the operation and the fields. Also what a channel sends, against its contract: a
+   * reply that differs fails its call, an event that differs is named in the log. Default: on in `fyrqo dev` and tests,
+   * off in `preview` and production builds.
    */
   validateResponses?: Env<boolean>
   docs?: Omit<ApiDocsOptions, 'tryIt' | 'services' | 'client'> & {

@@ -261,6 +261,7 @@ export function importPath(fromDir: string, file: string): string {
   return rel.startsWith('.') ? rel : `./${rel}`
 }
 export {
+  channelChecks,
   layoutId,
   mergedRouteTypes,
   type PatternParam,

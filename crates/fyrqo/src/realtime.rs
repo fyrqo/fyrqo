@@ -23,6 +23,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod check;
 mod inbox;
 
 /// The frames that ask whether the other side is there, and answer it. The client sends just this text.
@@ -208,11 +209,6 @@ pub struct Session {
 #[derive(Clone)]
 pub struct Conn(Arc<Session>);
 
-fn emit_frame(e: &Value, d: &Value) -> String {
-    let d = if matches!(d, Value::Undefined) { Value::Null } else { d.clone() };
-    Value::object([("t", Value::str("emit")), ("e", e.clone()), ("d", d)]).to_json().unwrap_or_default()
-}
-
 impl Conn {
     pub fn id(&self) -> Value {
         Value::str(self.0.id.as_str())
@@ -232,7 +228,7 @@ impl Conn {
         self.0.url.query(&name.to_js_string()).map_or(Value::Null, Value::str)
     }
     pub fn emit(&self, event: &Value, data: &Value) {
-        self.0.send(emit_frame(event, data));
+        self.0.send(self.0.event(event, data));
     }
     pub fn join(&self, room: &Value) {
         self.0.hub.join(&self.0, &room.to_js_string());
@@ -241,10 +237,10 @@ impl Conn {
         self.0.hub.leave(&self.0, &room.to_js_string());
     }
     pub fn to(&self, room: &Value) -> Room {
-        Room { hub: self.0.hub.clone(), room: room.to_js_string() }
+        Room { session: self.0.clone(), room: room.to_js_string() }
     }
     pub fn broadcast(&self, event: &Value, data: &Value) {
-        let text = emit_frame(event, data);
+        let text = self.0.event(event, data);
         self.0.hub.to_all(&text);
         if let Some(relay) = &self.0.hub.relay {
             relay.all(&text);
@@ -269,17 +265,17 @@ impl Conn {
 
 /// `conn.to(room)`.
 pub struct Room {
-    hub: Arc<Hub>,
+    session: Arc<Session>,
     room: String,
 }
 
 impl Room {
     pub fn emit(&self, event: &Value, data: &Value) {
-        let text = emit_frame(event, data);
+        let (hub, text) = (&self.session.hub, self.session.event(event, data));
         // A connection's own room is relayed only to find it on another instance.
-        let here = !self.hub.members(&self.room).is_empty();
-        self.hub.to_room(&self.room, &text);
-        if let Some(relay) = &self.hub.relay
+        let here = !hub.members(&self.room).is_empty();
+        hub.to_room(&self.room, &text);
+        if let Some(relay) = &hub.relay
             && (!self.room.starts_with("conn:") || (relay.conns() && !here))
         {
             relay.room(&self.room, &text);
@@ -649,6 +645,13 @@ impl Session {
         self.rooms.lock().map(|r| r.clone()).unwrap_or_default()
     }
 
+    /// The frame of an event the app sends, compared with the contract where that is asked for.
+    fn event(&self, e: &Value, d: &Value) -> String {
+        check::event(&self.channel, e, d);
+        let d = if matches!(d, Value::Undefined) { Value::Null } else { d.clone() };
+        Value::object([("t", Value::str("emit")), ("e", e.clone()), ("d", d)]).to_json().unwrap_or_default()
+    }
+
     /// Sends an error frame (`id`: the RPC it answers).
     pub fn fail(self: &Arc<Self>, problem: Value, id: Option<f64>) {
         let mut fields = vec![("t", Value::str("error"))];
@@ -802,6 +805,9 @@ impl Session {
         match if rpc { out.and_then(data_of) } else { out } {
             Ok(out) => {
                 if let Some(id) = id {
+                    if let Some((detail, issues)) = check::reply(&self.channel, &name, &out) {
+                        return self.fail(problem_json(500, Some(&detail), Some(&issues)), Some(id));
+                    }
                     let d = if matches!(out, Value::Undefined) { Value::Null } else { out };
                     self.send(
                         Value::object([("t", Value::str("rpc")), ("id", Value::Number(id)), ("d", d)])
