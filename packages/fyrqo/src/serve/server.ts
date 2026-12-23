@@ -504,7 +504,8 @@ export function serverWith(
       const auth = request.headers.get('authorization') ?? ''
       // Not found rather than unauthorized: the endpoint does not say it is there.
       if (metricsToken && !sameSecret(auth, `Bearer ${metricsToken}`)) return notFound()
-      return new Response(metrics.text(inflight, exporter?.dropped), {
+      // Without the scrape itself, which the other counts leave out as well.
+      return new Response(metrics.text(inflight - 1, exporter?.dropped), {
         headers: {
           'content-type': 'text/plain; version=0.0.4; charset=utf-8',
           'cache-control': 'no-store',

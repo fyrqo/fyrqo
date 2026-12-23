@@ -73,9 +73,10 @@ impl Server {
             {
                 return Some(fyrqo::text("Not Found", 404));
             }
-            let mut r = Response::new(Body::from(
-                m.text(self.inflight(), self.telemetry.as_ref().map(|t| t.exporter.dropped())),
-            ));
+            // Without the scrape itself, which the other counts leave out as well.
+            let inflight = self.inflight().saturating_sub(1);
+            let mut r =
+                Response::new(Body::from(m.text(inflight, self.telemetry.as_ref().map(|t| t.exporter.dropped()))));
             r.headers_mut()
                 .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"));
             return Some(uncached(r));
