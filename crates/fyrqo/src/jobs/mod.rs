@@ -9,7 +9,7 @@ pub mod database;
 pub mod queue;
 mod runner;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -639,6 +639,38 @@ impl Jobs {
             ran.extend(futures_util::future::join_all(runs).await);
         }
         ran
+    }
+
+    /// Runs claimed jobs that a host brings (Cloudflare's queue), each job's `concurrency` at a time. The answer: those
+    /// not started, because their `timeout` could end after `until`. The first ones of each job always start.
+    pub async fn run_all(
+        self: &Arc<Self>,
+        jobs: Vec<JobRecord>,
+        platform: &Arc<dyn Platform>,
+        until: f64,
+    ) -> Vec<JobRecord> {
+        let mut by_name: IndexMap<String, VecDeque<JobRecord>> = IndexMap::new();
+        for job in jobs {
+            by_name.entry(job.name.clone()).or_default().push_back(job);
+        }
+        let by_name: Vec<_> = by_name.into_iter().map(|(name, waiting)| (name, Mutex::new(waiting))).collect();
+        let lanes = by_name.iter().flat_map(|(name, waiting)| {
+            let (concurrency, timeout) = self.specs.get(name).map_or((1, 0), |s| (s.concurrency, s.timeout));
+            let count = waiting.lock().map_or(0, |w| w.len()).min(usize::try_from(concurrency).unwrap_or(1));
+            #[allow(clippy::cast_precision_loss)]
+            let last_start = until - timeout as f64;
+            (0..count).map(move |_| async move {
+                loop {
+                    let Some(job) = waiting.lock().ok().and_then(|mut w| w.pop_front()) else { return };
+                    self.run(job, platform).await;
+                    if platform.now_ms() > last_start {
+                        return;
+                    }
+                }
+            })
+        });
+        futures_util::future::join_all(lanes).await;
+        by_name.into_iter().flat_map(|(_, waiting)| waiting.into_inner().unwrap_or_default()).collect()
     }
 
     /// What a runner would have done between `since` and `now`, done at once (`runJobs()` of `fyrqo/test`): each

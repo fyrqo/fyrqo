@@ -304,6 +304,37 @@ async fn a_host_s_cron_makes_the_other_runs_when_the_queue_fails_for_one_schedul
     assert_eq!(runs.try_recv().ok(), Some("minutely"));
 }
 
+/// What a host brings at once (Cloudflare's queue): each job keeps its `concurrency`, and what the call has no time for
+/// is given back.
+#[tokio::test(flavor = "multi_thread")]
+async fn jobs_that_a_host_brings_keep_their_concurrency_and_its_time() {
+    let clock = Arc::new(Ahead(AtomicU64::new(0)));
+    let (now, most) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let (c, n, m) = (clock.clone(), now.clone(), most.clone());
+    let run = jobs::job_fn(move |_, _| {
+        let (clock, now, most) = (c.clone(), n.clone(), m.clone());
+        async move {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            now.fetch_sub(1, Ordering::SeqCst);
+            clock.0.fetch_add(20_000, Ordering::SeqCst);
+            Ok(Value::Undefined)
+        }
+    });
+    let jobs = Arc::new(work(run, serde_json::json!({}), jobs::Stores::default(), None));
+    let platform: Arc<dyn Platform> = clock.clone();
+    let brought = |n: u32| {
+        (0..n).map(|i| JobRecord { id: format!("job-{i}"), name: "work".into(), attempts: 1, ..JobRecord::default() })
+    };
+    let left = jobs.run_all(brought(5).collect(), &platform, f64::MAX).await;
+    assert!(left.is_empty());
+    assert_eq!(most.load(Ordering::SeqCst), 2, "two at a time, as the job says");
+    // A run may take a minute, and each takes 20 seconds here: the third and the fourth begin with a minute to go.
+    let until = platform.now_ms() + 101_000.0;
+    let left = jobs.run_all(brought(7).collect(), &platform, until).await;
+    assert_eq!(left.iter().map(|j| j.id.as_str()).collect::<Vec<_>>(), ["job-4", "job-5", "job-6"]);
+}
+
 /// The jobs in `ctx.db` itself: a request holds the database, the job waits for it, and the runner looks for more.
 #[cfg(feature = "sqlite")]
 #[tokio::test(flavor = "multi_thread")]

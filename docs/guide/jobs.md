@@ -52,7 +52,7 @@ export async function POST(ctx: RequestContext) {
 | `retry.minDelay` | `'10s'` | The wait before the first retry |
 | `retry.maxDelay` | `'1h'` | The longest wait |
 | `timeout` | `'60s'` | How long one run may take; a run past it fails (and is retried) |
-| `concurrency` | 1 | Runs of this job at once, per process |
+| `concurrency` | 1 | Runs of this job at once, per process (per call of the consumer with [`cloudflare-queues`](#cloudflare-workers)) |
 | `schedule` | none | A cron expression: the job runs on it ([Schedules](#schedules)) |
 | `timezone` | UTC | The schedule's IANA time zone (`'Europe/London'`) |
 
@@ -167,7 +167,9 @@ Schedules become one [cron trigger](https://developers.cloudflare.com/workers/co
 
 With `jobs.driver: 'database'`, or a queue of your own, the trigger fires every minute, also when no job has a schedule: a retry and a delayed job wait in the queue until somebody looks. When your own config has a trigger for every minute, that one does it, and Fyrqo adds none.
 
-With `jobs.driver: 'cloudflare-queues'`, jobs go to a [queue](https://developers.cloudflare.com/queues/): the build adds its producer (binding `FYRQO_JOBS_QUEUE`, or `jobs.binding`) and consumer (queue `<worker name>-jobs`, or `jobs.queue`), and the Worker's `queue` handler runs the jobs. Cloudflare holds the retries and their delays (at most 12 hours); dead letters are kept in `ctx.db` when `data.db` is set (D1), else in the isolate's memory. A `key` is remembered in `ctx.kv` while its job waits. Create the queue once with `wrangler queues create <name>`. Another queue's batches still go to your own `queue` handler.
+With `jobs.driver: 'cloudflare-queues'`, jobs go to a [queue](https://developers.cloudflare.com/queues/): the build adds its producer (binding `FYRQO_JOBS_QUEUE`, or `jobs.binding`) and consumer (queue `<worker name>-jobs`, or `jobs.queue`), and the Worker's `queue` handler runs the jobs. Cloudflare holds the retries and their delays. It holds a message for 12 hours at most: a job with a longer delay comes back then, and is sent again with the rest of it. Dead letters are kept in `ctx.db` when `data.db` is set (D1), else in the isolate's memory. A `key` is remembered in `ctx.kv` while its job waits. Create the queue once with `wrangler queues create <name>`. Another queue's batches still go to your own `queue` handler.
+
+`concurrency` holds for each call of the consumer, which brings up to 10 jobs. When many jobs wait, Cloudflare makes several calls at once. For a job that must run alone, write the consumer in your own Wrangler config (`queues.consumers`), with the queue's name, `max_concurrency: 1`, and as `max_retries` the most `attempts` that a job of yours has. Fyrqo keeps a consumer that is there. A call ends after 15 minutes, so the jobs it has no time for go back to the queue, without a count of their attempts.
 
 Pages Functions run only `fetch`: there, jobs run after the request that sent them, and schedules don't tick. The Workers target (the default) runs both.
 

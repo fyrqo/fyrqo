@@ -92,16 +92,19 @@ export async function tick(rt: JobsRuntime, time: number): Promise<number> {
   return queued
 }
 
+/** Says what the queue refused to note of `job`. */
+export const refused =
+  (job: JobRecord) =>
+  (e: unknown): undefined => {
+    console.error(`[fyrqo] job ${job.name}: the queue failed:`, e)
+  }
+
 /** Runs a claimed job. What the queue refuses to note of it is said: the job then runs again after its lease. */
 const runOf = (
   rt: JobsRuntime,
   job: JobRecord,
   platform: unknown,
-): Promise<RunResult | undefined> =>
-  rt.run(job, platform).catch((e) => {
-    console.error(`[fyrqo] job ${job.name}: the queue failed:`, e)
-    return undefined
-  })
+): Promise<RunResult | undefined> => rt.run(job, platform).catch(refused(job))
 
 /**
  * Runs every due job, each job's `concurrency` at a time, until none is left (passes are bounded): where no runner
@@ -130,6 +133,34 @@ export async function drain(
   }
   throwFailures(failures)
   return ran
+}
+
+/**
+ * Runs claimed jobs that a host brings (Cloudflare's queue), each job's `concurrency` at a time. The answer: those not
+ * started, because their `timeout` could end after `until`. The first ones of each job always start.
+ */
+export async function runAll(
+  rt: JobsRuntime,
+  jobs: readonly JobRecord[],
+  platform: unknown,
+  until: number,
+): Promise<JobRecord[]> {
+  const byName = new Map<string, JobRecord[]>()
+  for (const job of jobs) byName.set(job.name, [...(byName.get(job.name) ?? []), job])
+  const lane = async (waiting: JobRecord[], lastStart: number): Promise<void> => {
+    do {
+      const job = waiting.shift()
+      if (!job) return
+      await runOf(rt, job, platform)
+    } while (Date.now() <= lastStart)
+  }
+  const lanes = [...byName].flatMap(([name, waiting]) => {
+    const { concurrency = 1, timeout = 0 } = rt.specs[name] ?? {}
+    const length = Math.min(concurrency, waiting.length)
+    return Array.from({ length }, () => lane(waiting, until - timeout))
+  })
+  await Promise.all(lanes)
+  return [...byName.values()].flat()
 }
 
 /**
