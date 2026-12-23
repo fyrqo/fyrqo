@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from 'node:path'
 import { WORK_DIR } from '#config/defaults'
+import type { BuildEnv } from './env.ts'
 import { CONFIG_FILE } from './out-dir.ts'
 
 interface Member {
@@ -95,13 +96,17 @@ export function contractMember(app: string, name: string) {
   throw new Error(`Expected a unique workspace package "${name}" with fyrqo.contracts set to true`)
 }
 
-async function run(dir: string, args: string[]) {
-  const status = await Bun.spawn(args, { cwd: dir, stdio: ['ignore', 'inherit', 'inherit'] }).exited
+async function run(dir: string, args: string[], env: BuildEnv) {
+  const status = await Bun.spawn(args, { cwd: dir, env, stdio: ['ignore', 'inherit', 'inherit'] })
+    .exited
   if (status) throw new Error(`[fyrqo] sync failed in ${dir} (${status})`)
 }
 
-/** Emit contracts before app declarations, one process at a time to isolate .env files and compiler state. */
-export async function syncWorkspace(root: string) {
+/**
+ * Emit contracts before app declarations, one process at a time to isolate .env files and compiler state. `env` is
+ * the environment without the variables of the workspace's own `.env` files: each package reads its own.
+ */
+export async function syncWorkspace(root: string, env: BuildEnv = process.env) {
   const packages = members(root)
   if (!packages.length)
     throw new Error('No workspace packages found. Check workspaces in package.json.')
@@ -118,26 +123,13 @@ export async function syncWorkspace(root: string) {
     const bin = process.platform === 'win32' ? 'tsc.cmd' : 'tsc'
     const tsc = [dir, root].map((p) => join(p, 'node_modules', '.bin', bin)).find(existsSync)
     if (!tsc) throw new Error('Install TypeScript in the workspace before syncing contracts.')
-    await run(dir, [
-      tsc,
-      '-p',
-      'tsconfig.json',
-      '--declaration',
-      '--emitDeclarationOnly',
-      '--noEmit',
-      'false',
-      '--outDir',
-      join(out, 'types'),
-    ])
+    const emit = ['--declaration', '--emitDeclarationOnly', '--noEmit', 'false']
+    await run(dir, [tsc, '-p', 'tsconfig.json', ...emit, '--outDir', join(out, 'types')], env)
   }
   for (const { dir } of packages) {
     if (!lstatSync(join(dir, CONFIG_FILE), { throwIfNoEntry: false })?.isFile()) continue
     console.log(`  ${relative(root, dir)}`)
-    await run(dir, [
-      process.execPath,
-      join(import.meta.dir, '../../bin/fyrqo.ts'),
-      'sync',
-      '--workspace-member',
-    ])
+    const bin = join(import.meta.dir, '../../bin/fyrqo.ts')
+    await run(dir, [process.execPath, bin, 'sync', '--workspace-member'], env)
   }
 }

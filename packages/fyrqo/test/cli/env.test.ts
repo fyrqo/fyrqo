@@ -560,24 +560,37 @@ process.stdout.write(await response.text())`,
     }
   }, 120_000)
 
-  test('appEnv: what changes in the environment, and nothing when the app is the current folder', () => {
+  test('appEnv: what changes in the environment', () => {
     const root = workspace({
       '.env': 'SHARED=workspace\nONLY_HERE=1\nKEPT=same\n',
       'app/.env': 'SHARED=app\nAPP_ONLY=$SHARED-2\n',
     })
     const app = join(root, 'app')
-    expect(appEnv(app, app, {})).toBeUndefined()
-    expect(appEnv(join(root, 'missing'), root, {})).toBeUndefined()
+    const none = { set: { NODE_ENV: 'production' }, mode: 'production', files: [], outside: [] }
+    expect(
+      appEnv({ root: join(root, 'missing'), cwd: app, env: {}, mode: 'production' }),
+    ).toMatchObject({ remove: [], ...none })
     // As Bun leaves it for a process started in `root`: its files' variables are set.
-    const started = { PATH: '/bin', SHARED: 'workspace', ONLY_HERE: '1', KEPT: 'from the shell' }
-    expect(appEnv(app, root, started)).toEqual({
+    const env = { PATH: '/bin', SHARED: 'workspace', ONLY_HERE: '1', KEPT: 'from the shell' }
+    const command = { root: app, cwd: root, mode: 'development' } as const
+    const read = { mode: 'development', files: ['.env'] }
+    expect(appEnv({ ...command, env })).toEqual({
       remove: ['SHARED', 'ONLY_HERE'],
-      set: { SHARED: 'app', APP_ONLY: 'app-2' },
+      set: { NODE_ENV: 'development', SHARED: 'app', APP_ONLY: 'app-2' },
+      outside: [],
+      ...read,
     })
     // Set in the environment itself (another value than the file's): it stays, and wins.
-    expect(appEnv(app, root, { ...started, SHARED: 'shell' })).toEqual({
+    const shell = { ...env, SHARED: 'shell' }
+    const kept = { set: { NODE_ENV: 'development', APP_ONLY: 'shell-2' }, outside: ['SHARED'] }
+    expect(appEnv({ ...command, env: shell })).toEqual({ remove: ['ONLY_HERE'], ...kept, ...read })
+    // The same value as the file's: known where the process can say what it was started with.
+    const started = { PATH: '/bin', SHARED: 'workspace', KEPT: 'from the shell' }
+    expect(appEnv({ ...command, env, started })).toEqual({
       remove: ['ONLY_HERE'],
-      set: { APP_ONLY: 'shell-2' },
+      set: { NODE_ENV: 'development', APP_ONLY: 'workspace-2' },
+      outside: ['SHARED'],
+      ...read,
     })
   })
 })

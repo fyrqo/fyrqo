@@ -44,7 +44,7 @@ Such an answer counts the same when a loader or an action **returns** it: the vi
 
 ### Server code stays on the server
 
-Loaders, actions, `head` and the other page options run only on the server. When a page file also defines an [island](/docs/islands), the client build removes those exports **and everything only they use**: helper functions, and imports such as your database client or API keys. They never reach the browser.
+Loaders, actions, `head` and the other options of a page or a layout run only on the server. When the file also defines an [island](/docs/islands), the browser gets the island and what it needs. The options stay out, **with everything only they use**: helper functions, and imports such as your database client or API keys. So do the page's markup and its other exports ([the exact rules](/docs/server-and-browser-code#a-page-or-layout-file-with-an-island)).
 
 The build enforces the rest of the line: a module named `*.server.ts`, in `src/server/` or marked with `import 'fyrqo/server-only'` fails the build if an island reaches it, and so does browser code that reads a server environment variable. [Server and browser code](/docs/server-and-browser-code) lists exactly what the browser receives.
 

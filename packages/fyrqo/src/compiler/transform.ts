@@ -10,6 +10,7 @@ import type {
 import { parseSync } from 'oxc-parser'
 import { booleanText, delegated } from '#config/text'
 import { type AnyNode, isNode, jsxAttrName, jsxName, type Spanned, unwrapTs } from './ast.ts'
+import type { CodeFiles } from './code-files.ts'
 import { devSignals } from './dev-signals.ts'
 import { SourceEdits } from './edits.ts'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
@@ -33,7 +34,7 @@ import {
   type RouteIdIssue,
   routeIdIssues,
 } from './routes.ts'
-import { stripServerExports } from './server-exports.ts'
+import { browserPart } from './server-exports.ts'
 
 export type CompileMode = 'dom' | 'ssr'
 
@@ -56,6 +57,10 @@ export interface CompileOptions {
   env?: EnvOptions
   /** Says whether an imported hook uses reactive state. Both modes need the same one. */
   reactive?: ReactiveLookup
+  /** A route file in `dom` mode that no other browser module imports: its islands and what they need, nothing else. */
+  islandsOnly?: boolean
+  /** The app's modules of this build, for `islandsOnly`. */
+  files?: CodeFiles
 }
 
 export interface CompileResult extends Omit<Islands, 'sites'> {
@@ -664,8 +669,7 @@ export function compile(input: string, filename: string, options: CompileOptions
     }
   }
   if (route && options.mode === 'dom') {
-    // Loaders, actions and whatever only they import never reach the browser.
-    const stripped = stripServerExports(source, program, undefined, options.live)
+    const stripped = browserPart(source, program, filename, { ...options, page })
     if (stripped !== source) {
       source = stripped
       program = parse(filename, source)

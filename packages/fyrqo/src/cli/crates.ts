@@ -13,6 +13,7 @@ import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import { scriptJson } from '#config/text'
 import { ENDPOINT_METHODS } from '#router/rules'
 import { type DataType, dataFields, dataRef, scanDataTypes, splitTop } from './data-types.ts'
+import { type RustHalf, type RustHalfSource, readRustHalves, rustHalves } from './rust-plugins.ts'
 
 export interface RustParam {
   name: string
@@ -63,8 +64,8 @@ export interface CrateInfo {
   /** `#[derive(fyrqo::Data)]` types: their exact TS (the derive's `ts()`). */
   data: DataType[]
   worker: WorkerEntries
-  /** `#[fyrqo::plugin]` functions (RFC 0031): the paths of the makers the generated app calls. */
-  plugins?: string[]
+  /** `#[fyrqo::plugin]` functions (RFC 0031): the plugins' Rust halves. */
+  plugins?: RustHalf[]
   /** `#[fyrqo::codec("type")]` types: body codecs the Rust server registers (RFC 0031 §6). */
   codecs: { type: string; path: string }[]
 }
@@ -148,10 +149,11 @@ export function scanCrate(dir: string): CrateInfo | undefined {
   const structs: RustStruct[] = []
   const data: DataType[] = []
   const worker: WorkerEntries = { scheduled: [], queues: [], objects: [] }
-  const plugins: string[] = []
+  const halves: RustHalfSource[] = []
   const codecs: CrateInfo['codecs'] = []
   for (const file of rsFiles(src)) {
-    const code = stripComments(readFileSync(file, 'utf8'))
+    const text = readFileSync(file, 'utf8')
+    const code = stripComments(text)
     const mod = modulePath(src, file)
     const path = (name: string): string => [ident, mod, name].filter(Boolean).join('::')
     const entry =
@@ -188,11 +190,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
         hook: m[1] === 'before' ? 'before' : 'after',
       })
     }
-    // Plugins' Rust halves: the generated app adds each one the config lists, with its options. Their makers are
-    // named as export wrappers are: a function is one or the other, so the names never meet.
-    const plugin = /#\[\s*fyrqo\s*::\s*plugin\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+fn\s+([A-Za-z_]\w*)/g
-    for (let m = plugin.exec(code); m; m = plugin.exec(code))
-      if (m[1]) plugins.push(path(`${EXPORT_WRAPPER_PREFIX}${m[1]}`))
+    halves.push(readRustHalves(text, path))
     // The path may name a route group, `"/(app)/stats"`, so only a `)` outside its quotes ends the arguments.
     const attr =
       /#\[\s*(?:(?:fyrqo\s*::\s*)?export|fyrqo\s*::\s*api\s*\(((?:"[^"]*"|[^")])*)\))\s*\]/g
@@ -252,6 +250,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
       structs.push({ name: m[2] as string, fields, ...(customSerde && { customSerde }) })
     }
   }
+  const plugins = rustHalves(halves)
   return { package: pkg, ident, dir, exports, structs, data, worker, plugins, codecs }
 }
 

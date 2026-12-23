@@ -1,13 +1,15 @@
-import { relative, sep } from 'node:path'
+import { dirname, relative, sep } from 'node:path'
 import type { BunPlugin } from 'bun'
 import { parseSync } from 'oxc-parser'
 import { realPath } from '#config/fs'
+import { CodeFiles } from './code-files.ts'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import { type ExtractedMessage, type LocalizeOptions, localize } from './i18n.ts'
 import type { HookCall } from './islands.ts'
 import { OUTBOUND_IMPORT, readsGlobalFetch } from './outbound.ts'
 import type { ReactiveLookup } from './reactive-imports.ts'
 import { type RouteIdIssue, routeFileId, routeIdIssues } from './routes.ts'
+import { browserPart } from './server-exports.ts'
 import { CompileError, type CompileMode, compile } from './transform.ts'
 
 export interface FyrqoPluginOptions {
@@ -46,6 +48,43 @@ export interface FyrqoPluginOptions {
    * removed. The browser build fails on them; the server build has no use for it.
    */
   onServerEnv?: (file: string, reads: string[]) => void
+  /** Browser build: which route files it takes whole, and which it cuts down to their islands. */
+  cuts?: RouteCuts
+}
+
+/**
+ * The route files of one browser build. A file is cut down to its islands, unless another module of the build
+ * imports it. That import may be read after the file was cut (`late`): then the build runs once more.
+ */
+export class RouteCuts {
+  readonly files = new CodeFiles()
+  private readonly imported = new Set<string>()
+  private readonly cut = new Set<string>()
+
+  /** Records an import of `path`, as written in the module `from`, when it leads to a route file. */
+  onImport(path: string, from: string): void {
+    if (IN_PACKAGE.test(from)) return
+    try {
+      const file = Bun.resolveSync(path, dirname(from)).replace(/\?.*$/, '')
+      if (ROUTE_FILE.test(file)) this.imported.add(file)
+    } catch {
+      // The bundler reports an import that leads nowhere.
+    }
+  }
+
+  /** Whether `file`, read now, gives its islands only. */
+  only(file: string): boolean {
+    if (this.imported.has(file)) return false
+    this.cut.add(file)
+    return true
+  }
+
+  /** Whether a file was cut that turned out to be imported. Starts over, with those known. */
+  late(): boolean {
+    const late = [...this.cut].some((file) => this.imported.has(file))
+    this.cut.clear()
+    return late
+  }
 }
 
 /** Fails the build (`'error'`) or warns about route ids that name another route. */
@@ -63,6 +102,11 @@ const APP_SCRIPT = /^(?!.*[\\/]node_modules[\\/]).*\.[cm]?[jt]s$/
 
 /** `+server.ts`, `+page.ts`, `+layout.ts`: route files without JSX. */
 const ROUTE_SCRIPT = /[\\/]\+(server|page|layout)\.[jt]s$/
+/** Those that answer with HTML, so may be imported by an island. */
+const PAGE_SCRIPT = /[\\/]\+(?!server\.)[\w-]+\.[jt]s$/
+/** An import that may lead to a route file: `../routes/+layout.tsx`, `./+page`, a name of the app's own (`#layout`). */
+const ROUTE_IMPORT = /(^|[\\/])\+[\w-]+(\.[jt]sx?)?(\?.*)?$|^(?!fyrqo(\/|$))[^./\\]/
+const ROUTE_FILE = /[\\/]\+[^\\/]+$/
 
 /** Bun bundler plugin that compiles `.tsx`/`.jsx` with the Fyrqo compiler. */
 export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
@@ -82,6 +126,12 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
   return {
     name: `fyrqo:${options.mode}`,
     setup(build) {
+      const { cuts } = options
+      if (cuts)
+        build.onResolve({ filter: ROUTE_IMPORT }, ({ path, importer }) => {
+          if (importer) cuts.onImport(path, importer)
+          return undefined
+        })
       build.onLoad({ filter: /\.[jt]sx$/ }, async (args) => {
         const source = change(args.path, await Bun.file(args.path).text())
         const id = relative(options.root, args.path).split('\\').join('/')
@@ -95,6 +145,7 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
           ...(i18n ? { i18n } : {}),
           ...(env ? { env } : {}),
           ...(options.reactive ? { reactive: options.reactive } : {}),
+          ...(cuts?.only(args.path) ? { islandsOnly: true, files: cuts.files } : {}),
         })
         if (result.hooks) options.onHooks?.(id, result.hooks)
         if (result.passesOn) options.onPassesOn?.(args.path)
@@ -117,13 +168,19 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
           const routeFile = check && kind ? routeFileId(check.dir, args.path) : undefined
           const env = envOf(args.path)
           const i18n = options.i18n?.(args.path)
-          if (!i18n && !routeFile && !env && !(ssr && ownModule(args.path))) return undefined
+          const page = !ssr && PAGE_SCRIPT.test(args.path)
+          if (!i18n && !routeFile && !env && !page && !(ssr && ownModule(args.path)))
+            return undefined
           const text = await Bun.file(args.path).text()
-          const source = change(args.path, text)
+          const changed = change(args.path, text)
+          // A browser module imports from this page or layout: not what runs on the server.
+          const source = page
+            ? browserPart(changed, parseSync(args.path, changed, { lang: 'ts' }).program, args.path)
+            : changed
           const reads = env !== undefined && mayReadEnv(source)
           const fetchImport = outbound(args.path, source)
           // Nothing to do: Bun loads the file itself.
-          if (!i18n && !routeFile && !reads && !fetchImport && source === text) return undefined
+          if (source === text && !i18n && !routeFile && !reads && !fetchImport) return undefined
           let code = source
           if (routeFile || reads) {
             const program = parseSync(args.path, source, { lang: 'ts' }).program

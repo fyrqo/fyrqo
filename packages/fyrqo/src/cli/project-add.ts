@@ -344,6 +344,7 @@ export async function addProject(
     }
     const proc = Bun.spawn([process.execPath, 'install'], {
       cwd: root,
+      env: process.env,
       stdio: ['inherit', 'inherit', 'inherit'],
     })
     if ((await proc.exited) !== 0)

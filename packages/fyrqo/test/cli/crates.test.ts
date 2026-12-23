@@ -108,8 +108,8 @@ test('#[fyrqo::plugin] functions: the makers the generated app calls (RFC 0031)'
   try {
     const c = scanCrate(root)
     expect(c?.plugins).toEqual([
-      'my_plugins::__fyrqo_export_tenant',
-      'my_plugins::__fyrqo_export_audit',
+      { maker: 'my_plugins::__fyrqo_export_tenant' },
+      { maker: 'my_plugins::__fyrqo_export_audit' },
     ])
     expect(c?.exports).toEqual([])
   } finally {

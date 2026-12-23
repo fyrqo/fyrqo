@@ -66,7 +66,7 @@ function envObject(node: unknown): EnvRead['object'] | undefined {
 }
 
 /** The property a member expression names: `x.NAME` or `x['NAME']`. */
-function propertyName(node: Node): string | undefined {
+export function propertyName(node: Node): string | undefined {
   const property = node.property
   if (!isNode(property)) return undefined
   if (node.computed !== true)

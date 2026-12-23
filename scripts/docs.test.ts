@@ -86,6 +86,24 @@ test('the sizes the README and the guide quote are the budgets the size check en
   expect(missing).toEqual([])
 })
 
+test('the plugins page prints both halves of the plugin in examples/rust-app', () => {
+  const read = (file: string): string => readFileSync(join(root, file), 'utf8')
+  /** Without comments: the example has its own. */
+  const code = (text: string): string => text.replace(/^ *\/\/.*\n/gm, '')
+  /** The first sample of the page with this title. */
+  const printed = (title: string): string => {
+    const sample = read('docs/guide/plugins.md').split(`title="${title}"\n`)[1]?.split('```')[0]
+    if (!sample) throw new Error(`plugins.md has no sample ${title}`)
+    return code(sample)
+  }
+  const call = (text: string): string => text.slice(text.indexOf('definePlugin({'))
+  const example = code(read('examples/rust-app/src/plugins/tenant.ts'))
+  // The page names the Rust half further down.
+  const alone = call(example).replace(/^ *rust: .*\n/m, '')
+  expect(call(printed('src/plugins/tenant.ts'))).toBe(alone)
+  expect(code(read('examples/rust-app/server/src/lib.rs'))).toContain(printed('server/src/lib.rs'))
+})
+
 test('AGENTS.md names every example app', () => {
   const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8')
   const row = agents.split('\n').find((l) => l.startsWith('| `examples/` |')) ?? ''

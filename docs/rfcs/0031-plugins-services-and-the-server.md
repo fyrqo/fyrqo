@@ -126,7 +126,9 @@ export const tenant = definePlugin({
   plugin's `derive` result and `Rules` with its rule keys. A plugin that isn't installed adds nothing to the types.
 - **Both runtimes:** each built-in plugin has a Rust half in the `fyrqo` crate behind a Cargo feature, enabled only
   when the plugin is listed. A published plugin can ship a crate (`#[fyrqo::plugin]`). One without a crate runs on
-  the TypeScript runtime only, and a Rust build warns, naming it. Parity tests cover every built-in.
+  the TypeScript runtime only, and a Rust build warns, naming it. A Rust build compares the hooks of the two halves: it
+  stops when only the TypeScript half can refuse a request, and warns about any other hook the Rust half does not have.
+  Parity tests cover every built-in.
 - **Built-ins (`fyrqo/plugins`):**
   - `cors`, `rateLimit`, `cache` (the server response cache and CDN purge), `compression`, `etag`;
   - `securityHeaders` (everything `security` holds today, including `preset: 'strict'`);

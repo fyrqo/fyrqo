@@ -46,6 +46,16 @@ const fixture = {
   }`,
   'src/routes/form/+page.tsx': `import {Search} from '../../components/Search.tsx'
     export default function Form(){return <Search client:interaction/>}`,
+  'src/routes/pay/+page.tsx': `import {signal} from 'fyrqo'
+    import {error} from 'fyrqo/server'
+    export const before=[({request})=>{if(request.headers.has('x-closed')) throw error(403)}]
+    const prices=new Map([['tea',3]])
+    prices.set('cake',5)
+    function Amount({item}){
+      const n=signal(1)
+      return <button id="amount" onClick={()=>n.value++}>{n.value*prices.get(item)}</button>
+    }
+    export default function Pay(){return <main><Amount item="cake"/></main>}`,
   [`${section}/+layout.tsx`]: `import './group.css'
     export default function Layout({children}){return <main>{children}<a href="/">Home</a></main>}`,
   [`${section}/group.css`]: 'h1{color:green;border-top:2px solid}',
@@ -213,6 +223,20 @@ test('the first key and submit share one load, preserving the input and replay o
     await page.close()
   }
 }, 15000)
+
+test('an island in the file of a page with server hooks gets all it needs of that file', async () => {
+  const page = await observing()
+  try {
+    const closed = await page.request.get('/pay', { headers: { 'x-closed': '1' } })
+    expect(closed.status()).toBe(403)
+    await page.goto('/pay')
+    expect(await page.locator('#amount').textContent()).toBe('5')
+    await page.locator('#amount').click()
+    await page.waitForFunction(() => document.querySelector('#amount')?.textContent === '10')
+  } finally {
+    await page.close()
+  }
+}, 20000)
 
 test('native keystrokes edit a focused input while its module is in flight', async () => {
   const page = await observing()

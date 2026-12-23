@@ -90,6 +90,7 @@ import {
   type UnknownRoute,
 } from 'fyrqo/router'
 import { error, type HttpError, redirect } from 'fyrqo/server'
+import type { ROUTE_EXPORTS } from '../../src/compiler/server-exports.ts'
 
 // The types `fyrqo` re-exports are these.
 expectTypeOf<ActionData<{ action: () => 1 }>>().toEqualTypeOf<
@@ -179,6 +180,8 @@ expectTypeOf<PageModule['before']>().toEqualTypeOf<readonly Before[] | undefined
 expectTypeOf<EndpointModule['GET']>().toEqualTypeOf<EndpointHandler | undefined>()
 expectTypeOf<EndpointModule['after']>().toEqualTypeOf<readonly After[] | undefined>()
 expectTypeOf<LayoutModule['guard']>().toEqualTypeOf<Guard | undefined>()
+// The browser build sorts every option of a page and of a layout into server or browser code: a new one is an error here.
+expectTypeOf<keyof typeof ROUTE_EXPORTS>().toEqualTypeOf<keyof PageModule | keyof LayoutModule>()
 // `docs`: what the API reference page says of a route file's operations, or of everything below a layout.
 expectTypeOf<LayoutModule['docs']>().toEqualTypeOf<RouteDocs | undefined>()
 expectTypeOf<EndpointModule['docs']>().toEqualTypeOf<RouteDocs | undefined>()

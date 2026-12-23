@@ -20,7 +20,7 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 
 | Adapter | Import | Output | Run / deploy |
 | --- | --- | --- | --- |
-| Bun *(default)* | `fyrqo/adapters/bun` | `dist/index.js` | `bun dist/index.js` |
+| Bun *(default)* | `fyrqo/adapters/bun` | `dist/index.js` | `NODE_ENV=production bun dist/index.js` |
 | Node | `fyrqo/adapters/node` | `dist/node/` | `node dist/node/index.js` |
 | Deno | `fyrqo/adapters/deno` | `dist/deno/` | `deno run -A --unstable-net dist/deno/server.js` |
 | Static | `fyrqo/adapters/static` | `dist/static/` | any static host, GitHub Pages, S3 |
@@ -40,6 +40,20 @@ Deploy the whole output folder. It holds the npm packages the server uses: most 
 With several [services](/docs/services#deploying) each one has its own output folder, name and deploy command, on every host.
 
 An API build containing only endpoints and no HTML error pages skips the browser router, islands and app CSS. Layout rules still apply. Files in `public/` are copied as usual.
+
+## Environment variables
+
+Set the server's variables on the host: they win over any `.env` file. Public variables (`FYRQO_PUBLIC_…`) are written into the code by `fyrqo build`, so changing them needs a new build. The variables that your list of `plugins` reads must be set for the build and for the server: [the server makes the list again](/docs/plugins#the-list-on-the-server).
+
+If you keep values in `.env` files on the server, it depends on how the server is started:
+
+| Started with | `.env` files it reads |
+| --- | --- |
+| `fyrqo start`, `fyrqo preview` | The app's, for `production`, [as `fyrqo build` does](/docs/server-and-browser-code#env-files) |
+| `bun dist/index.js` | Those of the folder it is started in, picked by `NODE_ENV`. Set `NODE_ENV=production`: without it Bun reads `.env.development`, and the server warns when there is one |
+| `node dist/node/index.js` | None. Name them, the last one wins: `node --env-file=.env --env-file=.env.production dist/node/index.js` |
+| `deno run -A dist/deno/server.js` | None. Name them, the last one wins: `deno run -A --env-file=.env --env-file=.env.production dist/deno/server.js` |
+| `./dist/server/app` (Rust) | None |
 
 ## Static
 

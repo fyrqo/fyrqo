@@ -37,7 +37,7 @@ function calls(item: Node, local: string): boolean {
 function inspect(text: string) {
   const { program, errors } = parseSync('config.ts', text)
   const statements = isNode(program) ? children(program, 'body') : []
-  const object = configObject(statements, true)
+  const object = configObject(statements)
   if (errors.length || !object)
     throw new Error('Use a default export with a literal config object to edit it automatically')
   return { object, statements }

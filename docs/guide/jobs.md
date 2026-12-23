@@ -128,6 +128,7 @@ export default job({
 **Splitting HTTP from jobs.** The built server takes `--jobs` (or `FYRQO_JOBS`, or `server.jobs` in the config):
 
 ```bash
+export NODE_ENV=production
 bun dist/index.js --jobs off     # HTTP only: jobs it sends wait in the queue
 bun dist/index.js --jobs only    # the jobs and schedules, no HTTP
 ```

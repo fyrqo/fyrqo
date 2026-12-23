@@ -16,7 +16,7 @@ import { EXTRAS } from './create-options.ts'
 import { dev } from './dev.ts'
 import { doctor, info, projectInfo } from './doctor.ts'
 import { writeElementTypes } from './element-types.ts'
-import { appEnv, writeEnvTypes } from './env.ts'
+import { appEnv, type CommandEnv, envNote, ownEnv, startEnv, writeEnvTypes } from './env.ts'
 import { HELP } from './help.ts'
 import { i18nCommand } from './i18n/command.ts'
 import { localeTypes } from './i18n/index.ts'
@@ -72,6 +72,18 @@ export function positionals(args: readonly string[]): string[] {
   return args.filter((a, i) => !a.startsWith('-') && !VALUE_FLAGS.has(args[i - 1] ?? ''))
 }
 
+/** The commands that work on the app as production runs it. The others see it as `fyrqo dev` does. */
+const PRODUCTION = new Set([
+  'build',
+  'preview',
+  'start',
+  'deploy',
+  'config',
+  'resources',
+  'routes',
+  'jobs',
+])
+
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name)
   return i >= 0 ? args[i + 1] : args.find((s) => s.startsWith(`${name}=`))?.slice(name.length + 1)
@@ -104,12 +116,18 @@ export async function run(args: string[]): Promise<void> {
     const { projectCommand } = await import('./project.ts')
     return projectCommand(command, args.slice(1), root)
   }
-  // Bun read the `.env` files of the folder the command was started in: with `--root` the app's are elsewhere.
-  const env = appEnv(root, process.cwd(), process.env)
-  if (env) {
-    for (const name of env.remove) delete process.env[name]
-    Object.assign(process.env, env.set)
+  // Bun has read `.env` files already: of the folder the command was started in, and for `NODE_ENV` as it was.
+  const commandEnv: CommandEnv = {
+    root,
+    cwd: process.cwd(),
+    env: { ...process.env },
+    started: startEnv(),
+    flags: process.execArgv,
+    mode: PRODUCTION.has(command) ? 'production' : 'development',
   }
+  const env = appEnv(commandEnv)
+  for (const name of env.remove) delete process.env[name]
+  Object.assign(process.env, env.set)
   const portArg = flag(args, '--port')
   const port = portArg ? Number(portArg) : undefined
   const strict = args.includes('--strict-port')
@@ -151,6 +169,8 @@ export async function run(args: string[]): Promise<void> {
     const selection = appArguments(args.slice(1))
     const { names: given, parallel, all } = selection
     if (command === 'start') return startCommand(root, given, selection.flags)
+    // Under resource limits the build runs again in a process of its own, which gets these values as its environment.
+    if (command === 'build' && !process.env.FYRQO_TRANSIENT_SCOPE) console.log(`  ${envNote(env)}`)
     if (overrides.resources && Object.keys(overrides.resources).length) {
       const { runLimited } = await import('./resource-host.ts')
       if (await runLimited(root, overrides.resources, args)) return
@@ -248,7 +268,7 @@ export async function run(args: string[]): Promise<void> {
       if (!workspace) return
       await typeGenerators()(config)
       const { syncWorkspace } = await import('./workspace.ts')
-      return syncWorkspace(root)
+      return syncWorkspace(root, ownEnv(commandEnv))
     }
     if (args.includes('--workspace-member') && !workspace) return
     await typeGenerators()(config)
@@ -468,6 +488,8 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
     return
   }
   if (command === 'jobs') {
+    // It reads and changes the queue of this environment: say which one that is.
+    console.log(`  ${envNote(env)}`)
     const config = await loadConfig(root, 'production', overrides)
     return jobsCommand(config, args.slice(1))
   }

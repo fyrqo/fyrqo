@@ -35,7 +35,7 @@ export function unwrap(n: Node | undefined): Node | undefined {
 }
 
 /** The config object of the default export: `defineConfig({ … })`, `{ … }`, or a constant holding one. */
-export function configObject(body: Node[], editing = false): Node | undefined {
+export function configObject(body: Node[]): Node | undefined {
   const top = new Map<string, Node>()
   for (const stmt of body) {
     const decl = stmt.type === 'ExportNamedDeclaration' ? child(stmt, 'declaration') : stmt
@@ -51,24 +51,22 @@ export function configObject(body: Node[], editing = false): Node | undefined {
   for (let i = 0; i < 4 && e; i++) {
     if (e.type === 'ObjectExpression') return e
     if (e.type === 'CallExpression') {
-      if (editing) {
-        const name = nameOf(e.callee)
-        const source = body.find(
-          (s) =>
-            s.type === 'ImportDeclaration' &&
-            children(s, 'specifiers').some((v) => nameOf(v.local) === name),
-        )
-        const from = source && child(source, 'source')?.value
-        const original =
-          source && children(source, 'specifiers').find((v) => nameOf(v.local) === name)
-        const helper = original ? nameOf(original.imported) : name
-        if (
-          (source && from !== 'fyrqo/config' && from !== 'fyrqo/server') ||
-          (helper !== 'defineConfig' && helper !== 'defineService') ||
-          children(e, 'arguments').length !== 1
-        )
-          return undefined
-      }
+      const name = nameOf(e.callee)
+      const source = body.find(
+        (s) =>
+          s.type === 'ImportDeclaration' &&
+          children(s, 'specifiers').some((v) => nameOf(v.local) === name),
+      )
+      const from = source && child(source, 'source')?.value
+      const original =
+        source && children(source, 'specifiers').find((v) => nameOf(v.local) === name)
+      const helper = original ? nameOf(original.imported) : name
+      if (
+        (source && from !== 'fyrqo/config' && from !== 'fyrqo/server') ||
+        (helper !== 'defineConfig' && helper !== 'defineService') ||
+        children(e, 'arguments').length !== 1
+      )
+        return undefined
       e = unwrap(children(e, 'arguments')[0])
     } else if (e.type === 'Identifier') e = unwrap(top.get(nameOf(e) ?? ''))
     else return undefined

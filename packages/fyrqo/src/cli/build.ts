@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BuildConfig, BuildMetafile, BunPlugin } from 'bun'
 import type { DevTransforms } from '#compiler'
-import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin } from '#compiler'
+import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin, RouteCuts } from '#compiler'
 import {
   API_SECURITY_CHECK,
   CACHE_IMMUTABLE,
@@ -399,7 +399,7 @@ async function writeServerEntry(
   // Jobs: src/jobs/<name>.ts.
   const jobs = jobsEntry(jobFiles(config), (f) => importPath(genDir, f))
   imports.push(...jobs.imports)
-  const { plugins, lifecycle } = pluginImports(config, genDir, hooks, imports)
+  const { plugins, lifecycle } = pluginImports(config, genDir, hooks, imports, dev)
   // The built-in plugins' code (RFC 0031 §1): only the parts the app uses.
   const builtins = serverEntryBuiltins(config)
   imports.push(...builtins.imports)
@@ -436,7 +436,7 @@ export function renderLoading() {
 }
 
 export function createApp(manifest, options, seed) {
-${plugins ? '  const host = pluginHost(plugins, routes)\n' : ''}  return createAppHandler({ routes${plugins ? ': [...routes, ...(host?.routes ?? [])]' : ''}, fallbacks, manifest, options, seed${config.rustDrivers ? (hooks ? ', hooks: {...hooks, drivers}' : ', hooks: {drivers}') : hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''}${checkResponse ? ', checkResponse' : ''}${i18n ? ', i18n' : ''}${jobs.arg}${plugins ? ', plugins: host' : ''}${lifecycle ? ', lifecycle: serverLifecycle' : ''}${builtins.arg} })
+${plugins ? `  const host = pluginHost(plugins, routes, ${JSON.stringify(config.plugins.map((p) => p.name))})\n` : ''}  return createAppHandler({ routes${plugins ? ': [...routes, ...(host?.routes ?? [])]' : ''}, fallbacks, manifest, options, seed${config.rustDrivers ? (hooks ? ', hooks: {...hooks, drivers}' : ', hooks: {drivers}') : hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''}${checkResponse ? ', checkResponse' : ''}${i18n ? ', i18n' : ''}${jobs.arg}${plugins ? ', plugins: host' : ''}${lifecycle ? ', lifecycle: serverLifecycle' : ''}${builtins.arg} })
 }
 `
   const file = join(genDir, 'server-entry.js')
@@ -455,17 +455,15 @@ function pluginImports(
   genDir: string,
   hooks: string | undefined,
   imports: string[],
+  dev: boolean,
 ): { plugins: string | undefined; lifecycle: boolean } {
-  const plugins =
-    config.plugins.length > 0
-      ? writePluginsModule(
-          config.root,
-          genDir,
-          config.service?.entry,
-          config.service?.name,
-          config.service?.pluginSelection,
-        )
-      : undefined
+  const plugins = writePluginsModule(config.root, genDir, {
+    entry: config.service?.entry,
+    service: config.service?.name,
+    selection: config.service?.pluginSelection,
+    custom: config.plugins.length > 0,
+    dev,
+  })
   if (config.plugins.length && !plugins) verifyServerPlugins(config.plugins, undefined)
   if (plugins)
     imports.push(
@@ -936,7 +934,8 @@ export async function build(
   } else if (islands.size > 0 || router) {
     /** Variables only the server has, read by modules of the browser build. */
     const serverEnv = new Map<string, string[]>()
-    const client = await Bun.build({
+    const cuts = new RouteCuts()
+    const browserConfig = (): BuildConfig => ({
       entrypoints: [...new Set(islands.values()), ...(router ? [router.entry] : [])],
       root: config.root,
       outdir: clientDir,
@@ -986,6 +985,7 @@ export async function build(
           env,
           reactive,
           onServerEnv: (file, reads) => serverEnv.set(file, reads),
+          cuts,
           ...(i18nCompile
             ? {
                 i18n: i18nCompile,
@@ -997,6 +997,11 @@ export async function build(
       ],
       throw: false,
     })
+    let client = await Bun.build(browserConfig())
+    while (cuts.late()) {
+      for (const output of client.outputs) rmSync(output.path, { force: true })
+      client = await Bun.build(browserConfig())
+    }
     if (!client.success) fail('Client build', client.logs)
     read(client.metafile, clientInputs)
     if (!client.metafile)

@@ -61,7 +61,11 @@ test('nested defaults, plugin replacement, selective reset, generated modules an
   expect(a.plugins.map((p) => p.name)).toEqual(['base', 'start', 'audit'])
   await writeServicesTypes(app, services)
   const gen = join(a.workDir, 'gen')
-  writePluginsModule(root, gen, a.service?.entry, 'a', a.service?.pluginSelection)
+  writePluginsModule(root, gen, {
+    entry: a.service?.entry,
+    service: 'a',
+    selection: a.service?.pluginSelection,
+  })
   const actual = await import(join(gen, 'plugins.ts'))
   expect(actual.plugins).toEqual(a.plugins)
   const types = readFileSync(join(a.workDir, 'types/plugins.d.ts'), 'utf8')

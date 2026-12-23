@@ -72,8 +72,8 @@ error pages. If only endpoints remain, errors use JSON.
 At deploy time, `--include` and `--exclude` (or `FYRQO_ROUTES_INCLUDE` and `FYRQO_ROUTES_EXCLUDE`, comma-separated, a platform variable on Cloudflare) narrow what the build serves. They never widen it, since a route the build left out isn't in it:
 
 ```bash
-./dist/server/app --include /api                    # Rust
-FYRQO_ROUTES_INCLUDE=/api bun dist/index.js         # TS
+./dist/server/app --include /api                                       # Rust
+NODE_ENV=production FYRQO_ROUTES_INCLUDE=/api bun dist/index.js        # TS
 ```
 
 The static file server follows the lists too: a prerendered page they leave out is not served, in any [language](/docs/i18n#rules-and-route-lists).

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { ApiDocsOptions } from '#api-docs'
@@ -1429,6 +1429,12 @@ async function readConfigFile(root: string, prepare: typeof freshModule): Promis
   const file = join(root, CONFIG_FILE)
   if (!existsSync(file)) return {}
   const mod = (await import(prepare(file))) as { default?: FyrqoConfig }
+  // An empty file, or one of comments, is a config without options. Anything else would be left out unsaid.
+  const comments = /\/\*[\s\S]*?\*\/|\/\/.*/g
+  if (mod.default === undefined && readFileSync(file, 'utf8').replace(comments, '').trim())
+    throw new Error(
+      `[fyrqo] ${CONFIG_FILE} has no default export, so none of its options count: write \`export default defineConfig({ … })\`.`,
+    )
   const config = mod.default ?? {}
   if (config.backend && 'mode' in config.backend)
     throw new Error(

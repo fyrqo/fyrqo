@@ -77,6 +77,7 @@ export interface ResolvedService {
   entry?: string
   /** The start file's folder (absolute): the service's `srcDir`. */
   dir: string
+  /** What it takes of the project's plugins, its start file's and its own. */
   pluginSelection?: PluginSelection[]
   hosts: string[]
   isolation: Isolation
@@ -259,18 +260,14 @@ export function serviceConfig(
   const config = overlay(first, local)
   service.ownAdapter = config.adapter !== undefined && config.adapter !== app.adapter
   const { plugins, selection } = selectPlugins(
+    entry.inherit !== false && entry.inherit?.plugins !== false,
     base.plugins,
     file.plugins,
     named.plugins,
     excludePlugins,
   )
   config.plugins = plugins
-  if (
-    entry.inherit === false ||
-    entry.inherit?.plugins === false ||
-    selection.some((s) => s.total !== s.indices.length)
-  )
-    service.pluginSelection = selection
+  service.pluginSelection = selection
   applyLocale(config, service, i18n)
   const crate = start.backend?.crate
   const shared = service.dir === resolve(root, base.srcDir ?? d.SRC_DIR)

@@ -43,6 +43,7 @@ import { rustPlugins } from './plugins.ts'
 import { prerenderPages } from './prerender.ts'
 import { reactiveModules } from './reactive-modules.ts'
 import { rustApiFiles } from './rust-api.ts'
+import { RustHalfError } from './rust-plugins.ts'
 import {
   RUST_USER_WORKER,
   type RustWorkerExports,
@@ -341,7 +342,8 @@ export async function buildRust(
 }
 
 /**
- * `portable: true`: checks that the server-side TS translates to Rust (no cargo involved).
+ * `portable: true`: checks that the server-side TS translates to Rust, and that the plugins' Rust halves have the hooks
+ * that can refuse a request (no cargo involved).
  * Returns the problem with a code frame, or `null`. `dev`: the check runs next to a dev bundle.
  */
 export async function checkPortable(
@@ -364,9 +366,11 @@ export async function checkPortable(
       ...(bindings ? { bindings } : {}),
       ...sourceTransform(config, env, dev),
     })
+    // Its warnings are the Rust build's.
+    rustPlugins(config.plugins, crates, () => {})
     return null
   } catch (e) {
-    if (!(e instanceof PortableError)) throw e
+    if (!(e instanceof PortableError || e instanceof RustHalfError)) throw e
     return `Not portable to the Rust runtime (set \`portable: false\` for a TS-only app):\n${e.message}`
   }
 }

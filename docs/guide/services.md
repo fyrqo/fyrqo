@@ -178,9 +178,11 @@ to discard the whole root server group before applying local values.
 
 Plugins normally run in project, start-file and named order. A later plugin with the same name
 replaces the earlier instance and runs in the later layer. Duplicates within a layer fail.
-Use `excludePlugins` to remove individual inherited plugins. Write a literal array for partial
-replacement so the compiler can omit unused imports. Use `inherit: { plugins: false }` to skip
-the entire project list. A local empty plugin list adds nothing.
+Use `excludePlugins` to remove individual inherited plugins. When an app replaces or excludes some
+plugins of a list, write each plugin of that list as an element of its own, in the config or in a
+constant. The build leaves the others out of the app's server, and stops at a list it can't split
+(see [The list on the server](/docs/plugins#the-list-on-the-server)). Use `inherit: { plugins: false }`
+to skip the entire project list. A local empty plugin list adds nothing.
 `inherit: false` keeps workspace paths, registry, source isolation and selection. It removes all
 inherited application settings, including application security plugins. Review the result before deploying.
 
@@ -268,7 +270,7 @@ A second service in the same process needs an address of its own too: `start()` 
 
 ## Deploying
 
-A deployment takes `dist/billing/` alone: `bun dist/billing/index.js`, `dist/billing/server/app` for Rust (with `FYRQO_DIST` set to the folder), or the platform's output its adapter wrote. Two services behind one address are routed by your load balancer, by host or path.
+A deployment takes `dist/billing/` alone: `NODE_ENV=production bun dist/billing/index.js`, `dist/billing/server/app` for Rust (with `FYRQO_DIST` set to the folder), or the platform's output its adapter wrote. Two services behind one address are routed by your load balancer, by host or path.
 
 On a hosting platform every service is a deployment of its own, with its own output folder and a name that starts with the app's: `<app>-<service>`. The build prints the command for each one. For the service `web` of an app named `shop`, from the project's root:
 

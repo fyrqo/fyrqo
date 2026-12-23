@@ -14,7 +14,10 @@ export interface AdapterContextLike {
   log: (message: string) => void
 }
 
-/** Builds `dist/index.js`, a self-contained Bun server. Run it with `bun dist/index.js`. */
+/**
+ * Builds `dist/index.js`, a self-contained Bun server. Run it with `NODE_ENV=production bun dist/index.js`: Bun picks
+ * the `.env` files by `NODE_ENV`.
+ */
 export function bunAdapter(options: BunAdapterOptions = {}): {
   name: string
   serverTarget: 'bun'
@@ -40,7 +43,8 @@ console.log(server.port ? 'fyrqo listening on ' + server.url : 'fyrqo: running j
         out,
         'bun',
       )
-      ctx.log(`bun server: ${join(ctx.outDir, out)}  (run: bun ${join(ctx.outDir, out)})`)
+      const file = join(ctx.outDir, out)
+      ctx.log(`bun server: ${file}  (run: NODE_ENV=production bun ${file})`)
     },
   }
 }

@@ -1,4 +1,11 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { type BuildResult, build } from '../../../src/cli/build.ts'
@@ -51,6 +58,13 @@ export function projects(): {
       for (const root of roots) rmSync(root, { recursive: true, force: true })
     },
   }
+}
+
+/** Lets the files of `root` import `fyrqo`, as an installed app does. */
+export function linkFyrqo(root: string): string {
+  mkdirSync(join(root, 'node_modules'), { recursive: true })
+  symlinkSync(join(import.meta.dir, '../../..'), join(root, 'node_modules', 'fyrqo'), 'dir')
+  return root
 }
 
 /** Builds the project at `root` as `fyrqo build` does, with `env` as its environment. */

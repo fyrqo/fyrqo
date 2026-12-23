@@ -187,7 +187,7 @@ export function agentsSetup(o: Options, app: string): string {
     )
   else if (o.adapter === 'bun')
     lines.push(
-      '- Adapter: Bun server (`fyrqo/adapters/bun`, the default). `bun run build` writes `dist/index.js`; run it with `bun dist/index.js`.',
+      '- Adapter: Bun server (`fyrqo/adapters/bun`, the default). `bun run build` writes `dist/index.js`; run it with `bunx fyrqo start`, or `NODE_ENV=production bun dist/index.js`.',
     )
   if (o.adapter === 'static')
     lines.push(

@@ -38,6 +38,8 @@ export function typeGenerators() {
         try {
           child = Bun.spawn([...args], {
             cwd: root,
+            // Without it a child gets what Bun read before the command chose its `.env` files.
+            env: process.env,
             stdin: 'ignore',
             stdout: 'inherit',
             stderr: 'inherit',

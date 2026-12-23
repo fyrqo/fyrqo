@@ -1,4 +1,5 @@
 import cluster from 'node:cluster'
+import { existsSync } from 'node:fs'
 import { ALT_SVC_MAX_AGE } from '#config/defaults'
 import { type Deployed, withDeployArgs } from '../args.ts'
 import type { Files } from '../files.ts'
@@ -210,6 +211,17 @@ function openAdmin(
   }
 }
 
+/** Bun picks the `.env` files by `NODE_ENV`. Without one a server would run on development's values, and say nothing. */
+function envFilesNote(): void {
+  // Read by name: a bundler writes `process.env.NODE_ENV` as a constant.
+  if (['NODE_ENV', 'BUN_ENV'].some((name) => process.env[name])) return
+  const read = ['.env.development', '.env.development.local'].filter((file) => existsSync(file))
+  if (read.length > 0)
+    console.warn(
+      `[fyrqo] NODE_ENV is not set, so Bun read ${read.join(' and ')}. Start the server with NODE_ENV=production to use production's .env files.`,
+    )
+}
+
 /** Where a `Bun.serve` listens, as `listen` writes it. */
 const boundText = (s: ReturnType<typeof Bun.serve>, address: Address): string =>
   address.kind === 'unix' ? addressText(address) : addressText({ ...address, port: s.port ?? 0 })
@@ -225,6 +237,7 @@ export async function serveBun(
   argv: readonly string[] = [],
 ): Promise<Running> {
   const opts = withDeployArgs(options, argv)
+  if (!cluster.isWorker) envFilesNote()
   if (opts.jobs === 'only') return serveJobsOnly(app, opts, { host: 'bun', memory: bunMemory })
   const needs = needsNodeApis(opts)
   if (needs) {

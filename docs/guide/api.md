@@ -2733,7 +2733,8 @@ type PluginRules<P = Installed> = [P] extends [never] ? Record<never, never> : {
 #### `PluginRust`
 
 A plugin's Rust half, for the Rust runtime: a `#[fyrqo::plugin]` function by path (`'my_crate::tenant'`) in a crate
-the build links, and the options it is made with (JSON).
+the build links, and the options it is made with (JSON). A Rust build stops when only the TypeScript half has a
+`before`.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -2756,7 +2757,7 @@ What `definePlugin()` takes.
 | `onStop?` | `(app: RunningApp) => unknown` | Runs after the server stops accepting, in reverse order, within `server.shutdown.timeout`. |
 | `build?` | `PluginBuild` | Build steps: files to emit. |
 | `validate?` | `(config: Readonly<Record<string, unknown>>) => Findings` | Checks the config as written (`fyrqo.config.ts`) when it is read: returned messages are warnings; a throw stops the build or the dev server with its message. |
-| `rust?` | `PluginRust` | Its Rust half. Without one, a Rust build warns and runs without the plugin. |
+| `rust?` | `PluginRust` | Its Rust half, with the same hooks. Without one, a Rust build warns and the server runs without the plugin. |
 
 #### `PluginValues`
 
@@ -8695,7 +8696,8 @@ See [Deployment](/docs/deployment).
 
 #### `bunAdapter`
 
-Builds `dist/index.js`, a self-contained Bun server. Run it with `bun dist/index.js`.
+Builds `dist/index.js`, a self-contained Bun server. Run it with `NODE_ENV=production bun dist/index.js`: Bun picks
+the `.env` files by `NODE_ENV`.
 
 ```ts
 function bunAdapter(options?: BunAdapterOptions): {
