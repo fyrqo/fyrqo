@@ -206,26 +206,26 @@ fn of_form(method: &http::Method, headers: &http::HeaderMap) -> bool {
 /// What the client router has to be told, as its `fetch` follows a redirect without a word: a form that leads to another
 /// origin, which only a document can follow without CORS, and (`session`) that the visitor's session ended or another
 /// one began. The router then lets the document go to where the answer leads. (Not after a `307` or `308` to a form:
-/// that one is sent again there.) `origin`: the request's.
+/// that one is sent again there.) `origin`: the request's. Gives whether the answer is for the router alone now.
 pub(crate) fn navigation_redirect(
     method: &http::Method,
     headers: &http::HeaderMap,
     origin: &str,
     session: bool,
     response: &mut Response,
-) {
+) -> bool {
     let name = crate::defaults::NAV_HEADER;
     if !headers.get(name).is_some_and(|v| v == "1") {
-        return;
+        return false;
     }
     if session {
         response.headers_mut().insert(name, HeaderValue::from_static("session"));
     }
     let status = response.status().as_u16();
     if !(matches!(status, 301..=303) || matches!(status, 307 | 308) && !changes(method)) {
-        return;
+        return false;
     }
-    let Some(raw) = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()) else { return };
+    let Some(raw) = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()) else { return false };
     let target = if raw.starts_with("//") {
         format!("{}:{raw}", origin.split(':').next().unwrap_or("https"))
     } else {
@@ -239,7 +239,7 @@ pub(crate) fn navigation_redirect(
         // A path of the app.
         None => session,
     };
-    let Some(location) = HeaderValue::from_str(&target).ok().filter(|_| leaves) else { return };
+    let Some(location) = HeaderValue::from_str(&target).ok().filter(|_| leaves) else { return false };
     *response.status_mut() = StatusCode::NO_CONTENT;
     *response.body_mut() = Body::Empty;
     let h = response.headers_mut();
@@ -249,6 +249,7 @@ pub(crate) fn navigation_redirect(
         h.insert(name, HeaderValue::from_static("redirect"));
     }
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    true
 }
 
 #[cfg(test)]

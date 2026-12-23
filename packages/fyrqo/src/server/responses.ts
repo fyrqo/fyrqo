@@ -119,7 +119,7 @@ export function htmlResponse(html: string, status: number, headers: Headers): Re
 /** Headers the framework set as defaults on a response, which `headers` rules may replace. */
 export const defaulted = new WeakMap<Response, Set<string>>()
 
-/** In `defaulted`: an answer with the session's cookie. No rule lets a cache keep it. */
+/** In `defaulted`: an answer with the session's cookie, or for the client router. No rule lets a cache keep it. */
 const PERSONAL: Set<string> = new Set()
 
 /** Nobody but the visitor keeps the answer: a CDN would follow the fields of its own (RFC 9213) before `Cache-Control`. */
@@ -342,5 +342,7 @@ export function navigationRedirect(
   headers.set(NAV_HEADER, session ? 'session' : 'redirect')
   headers.set('cache-control', 'private, no-store')
   void response.body?.cancel().catch(() => {})
-  return new Response(null, { status: 204, headers })
+  const told = new Response(null, { status: 204, headers })
+  defaulted.set(told, PERSONAL)
+  return told
 }

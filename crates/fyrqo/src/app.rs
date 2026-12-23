@@ -1683,7 +1683,8 @@ impl App {
             Err(e) => inner.store_failed(e),
         };
         let mut other_session = false;
-        // An answer with the session's cookie is this visitor's alone: no rule lets a cache keep it.
+        // An answer with the session's cookie, or for the client router, is this visitor's alone: no rule lets a cache
+        // keep it.
         let mut personal = false;
         if let Ok(Some((cfg, state))) = session {
             other_session = crate::cache::locked(&state).other;
@@ -1705,7 +1706,8 @@ impl App {
         }
         let mut response = inner.finish(&method, &req_headers, answer);
         if let Some(origin) = nav_origin {
-            crate::response::navigation_redirect(&method, &req_headers, &origin, other_session, &mut response);
+            personal |=
+                crate::response::navigation_redirect(&method, &req_headers, &origin, other_session, &mut response);
         }
         // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
         let defaulted =

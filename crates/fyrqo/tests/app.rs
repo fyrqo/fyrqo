@@ -1364,6 +1364,33 @@ fn sessions_carry_between_requests_and_guards_refuse_without_one() {
     assert!(!body.contains("SESSION_SECRET") || body.contains("set SESSION_SECRET"));
 }
 
+/// No cache keeps an answer that only the client router understands, whatever the config says of the address: a visitor
+/// who opens it without the router would get nothing.
+#[test]
+fn an_answer_for_the_client_router_is_kept_by_no_cache() {
+    use fyrqo::app::{EndpointModule, handler_fn};
+    let mut pay = Route::new("/api/pay");
+    let mut e = EndpointModule::default();
+    e.handlers.insert(
+        "GET".to_string(),
+        handler_fn(|_ctx| async move { Err(fyrqo::redirect("https://pay.example/order", 303)) }),
+    );
+    pay.endpoint = Some(e);
+    let options: AppOptions = serde_json::from_value(serde_json::json!({
+        "headers": [{ "path": "/api/*", "set": { "CDN-Cache-Control": "max-age=300" } }]
+    }))
+    .unwrap();
+    let app = App::builder().route(pay).options(options).build().unwrap();
+    let ask = |sent: &[(&str, &str)]| {
+        let (status, headers, _) = send(&app, req("GET", "/api/pay", sent, ""));
+        let header = |name: &str| headers.get(name).map(|v| v.to_str().unwrap().to_owned());
+        (status, header("cache-control"), header("cdn-cache-control"))
+    };
+    let form = [("x-fyrqo-nav", "1"), HTML, ("idempotency-key", "\"one\"")];
+    assert_eq!(ask(&form), (204, Some("private, no-store".into()), None));
+    assert_eq!(ask(&[]).2.as_deref(), Some("max-age=300"));
+}
+
 #[test]
 fn csp_nonces_are_fresh_per_request_and_only_on_fyrqo_scripts() {
     let options: AppOptions = serde_json::from_value(serde_json::json!({

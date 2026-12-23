@@ -176,6 +176,28 @@ test('a form that reaches the other site in two steps is handed over at the seco
   expect(await ask('POST', '/api/moved', form)).toEqual([307, there, null])
 })
 
+test('no cache keeps an answer that only the client router understands, whatever the config says of the address', async () => {
+  const handler = createHandler({
+    manifest,
+    routes: [
+      {
+        id: '/api/pay',
+        pattern: '/api/pay',
+        layouts: [],
+        endpoint: { GET: () => redirect('https://pay.example/order') },
+      },
+    ],
+    options: { headers: [{ path: '/api/*', set: { 'CDN-Cache-Control': 'max-age=300' } }] },
+  })
+  const ask = async (sent: Record<string, string>): Promise<unknown[]> => {
+    const res = await handler(new Request('http://localhost/api/pay', { headers: sent }))
+    return [res.status, res.headers.get('cache-control'), res.headers.get('cdn-cache-control')]
+  }
+  const form = { 'x-fyrqo-nav': '1', accept: 'text/html', 'idempotency-key': '"one"' }
+  expect(await ask(form)).toEqual([204, 'private, no-store', null])
+  expect((await ask({})).slice(1)).toEqual([null, 'max-age=300'])
+})
+
 test('an opened WebSocket goes out without a look at its request: Deno gives nobody its headers by then', async () => {
   const handler = createHandler({
     manifest,
