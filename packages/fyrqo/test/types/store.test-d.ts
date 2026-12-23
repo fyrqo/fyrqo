@@ -136,6 +136,7 @@ expectTypeOf<HistoryOptions<'a'>>().toEqualTypeOf<{
 expectTypeOf<StoreHistory['attach']>().toEqualTypeOf<(host: HistoryHost) => HistoryControls>()
 expectTypeOf<HistoryControls['canUndo']>().toEqualTypeOf<ReadonlySignal<boolean>>()
 expectTypeOf<HistoryHost['patch']>().toEqualTypeOf<(data: Record<string, unknown>) => void>()
+expectTypeOf<HistoryHost['known']>().toEqualTypeOf<Record<string, unknown>>()
 
 // Storage drivers.
 expectTypeOf(memoryStorage).toEqualTypeOf<() => StorageDriver>()

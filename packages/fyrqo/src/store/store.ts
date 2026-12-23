@@ -38,6 +38,7 @@ import { type ReflectTarget, reflect } from './before-paint.ts'
 import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
 import { type Envelope, openEnvelope } from './envelope.ts'
 import { deep } from './equals.ts'
+import { listen } from './listen.ts'
 import { type ReconcileOptions, reconciler } from './reconcile.ts'
 import { type Field, fieldOf, isPlainObject } from './shape.ts'
 
@@ -159,6 +160,11 @@ export interface HistoryHost {
   readonly fields: Fields
   /** Writes these fields, as one batch. */
   patch(data: Data): void
+  /**
+   * For the history's own notes of what each field holds. What arrives from outside (the saved copy, another tab) is
+   * put in here as it is written, so it is no step to undo.
+   */
+  readonly known: Data
 }
 
 /** What `history()` gives a store. */
@@ -203,8 +209,11 @@ export interface StoreMeta<K extends string = string> {
   $reset(fields?: K[]): void
   /** Back to the baseline (the data the store started from, or the last `$commit`): all fields, or these. */
   $revert(fields?: K[]): void
-  /** The current state becomes the baseline: nothing is dirty. */
-  $commit(): void
+  /**
+   * The current state becomes the baseline: nothing is dirty. With what was saved (a `$snapshot()` taken before the
+   * request), that is the baseline, and what changed while the request ran stays dirty.
+   */
+  $commit(saved?: object): void
   /** Whether anything differs from the baseline, compared all the way down. */
   readonly $dirty: ReadonlySignal<boolean>
   $isDirty(field: K): boolean
@@ -290,8 +299,14 @@ export type StoreSync = (
   id: string,
   options: StoreOptions<never>,
   fields: Fields,
-  arrive: (data: Data, from: string) => void,
+  arrive: Arrive,
 ) => void
+
+/**
+ * Takes data from outside: checked by the store's schema, and written. `notes` get what each field then holds. A
+ * promise while an async schema is at work.
+ */
+type Arrive = (data: Data, from: string, ...notes: Data[]) => Promise<void> | undefined
 
 interface Registry {
   stores: Map<string, object>
@@ -510,38 +525,48 @@ function create<T extends object>(
 
     const write =
       (merge?: <V>(old: unknown, next: V) => V) =>
-      (data: Data): void => {
+      (data: Data, ...notes: Data[]): void => {
         // A write after `$dispose` (a resource answering late) goes nowhere.
         if (disposed) return
         batch(() => {
           for (const [k, s] of fields)
-            if (Object.hasOwn(data, k)) s.value = merge ? merge(s.peek(), data[k]) : data[k]
+            if (Object.hasOwn(data, k)) {
+              s.value = merge ? merge(s.peek(), data[k]) : data[k]
+              if (merge) for (const note of notes) note[k] = s.peek()
+            }
         })
       }
     const patch = write()
     const reconciled = write(reconciler(def.options.reconcile))
+    // What the history knows of the fields.
+    const undoable: Data = {}
     // What arrives from outside the app's own code is checked by the schema, if any, and reconciled. A part (a
-    // picked copy, another tab's change) is checked as part of the whole, and only its fields are taken.
-    const arrive = (data: Data, from: string): void => {
-      if (!schema) {
-        reconciled(data)
-        return
-      }
+    // picked copy, another tab's change) is checked as part of the whole, and only its fields are taken. What a field
+    // then holds goes into `notes` before any effect runs: who compares with those sees no change made here.
+    const arrive: Arrive = (data, from, ...notes) => {
+      notes.push(undoable)
+      if (!schema) return void reconciled(data, ...notes)
+      const before = values(fields)
       const take = (r: StandardResult<unknown>): void => {
         if (r.issues) {
           if (import.meta.env.DEV)
             console.error(
               `[fyrqo] store ${id}: ${from} rejected by its schema: ${describeIssues(r.issues)}`,
             )
-        } else if (isRecord(r.value)) reconciled(only(r.value, Object.keys(data)))
+        } else if (isRecord(r.value)) {
+          // A field changed here while an async schema was at work stays.
+          const now = values(fields)
+          const keys = Object.keys(data).filter((k) => now[k] === before[k])
+          reconciled(only(r.value, keys), ...notes)
+        }
       }
-      const r = schema['~standard'].validate({ ...values(fields), ...data })
-      if (r instanceof Promise) r.then(take, reportError)
-      else take(r)
+      const r = schema['~standard'].validate({ ...before, ...data })
+      return r instanceof Promise ? r.then(take, reportError) : void take(r)
     }
 
-    // The read of the saved copy, when it is on its way (an async storage).
+    // The read of the saved copy, when it is on its way (an async storage), and what it brought.
     let reading: Promise<void> | undefined
+    const brought: Data = {}
     let forget: (() => void) | undefined
     const fromServer = browser ? serverSnapshot(id) : undefined
     if (fromServer) arrive(fromServer, 'the server snapshot')
@@ -559,6 +584,7 @@ function create<T extends object>(
           fields,
           arrive,
           fromServer,
+          brought,
         ))
       else if (import.meta.env.DEV)
         console.warn(
@@ -579,12 +605,8 @@ function create<T extends object>(
     browser || registry().sync?.(id, def.options, fields, arrive)
     const hydrated = signal(!reading)
     // The baseline: the data the store started with (the server's, then the saved copy's), then each `$commit`.
-    const baseline = signal(values(fields))
-    let committed = false
-    const commit = (): void => {
-      committed = true
-      baseline.value = values(fields)
-    }
+    const started = values(fields)
+    const baseline = signal(started)
     const dirty = computed(() => {
       const base = baseline.value
       return fields.some(([k, f]) => !deep(f.value, base[k]))
@@ -610,24 +632,20 @@ function create<T extends object>(
       // Listening only while dirty: a `beforeunload` listener keeps some browsers from caching the page for Back.
       effect(() => {
         if (!dirty.value) return
-        addEventListener('beforeunload', unload)
-        document.addEventListener('fyrqo:navigate-start', navigate)
-        onCleanup(() => {
-          removeEventListener('beforeunload', unload)
-          document.removeEventListener('fyrqo:navigate-start', navigate)
-        })
+        listen(globalThis, 'beforeunload', unload)
+        listen(document, 'fyrqo:navigate-start', navigate)
       })
     }
 
-    const steps = history?.attach({ fields, patch })
+    const steps = history?.attach({ fields, patch, known: undoable })
     const subscriptions = new Set<() => void>()
     let queue: Promise<unknown> = Promise.resolve()
 
     const meta: StoreMeta = {
       $id: id,
       $ready: Promise.resolve(reading).then(() => {
-        // The saved copy decides the baseline, unless the app has committed meanwhile.
-        if (!committed) baseline.value = values(fields)
+        // What was changed here meanwhile is no part of what the store started with. A `$commit` meanwhile stands.
+        if (baseline.peek() === started) baseline.value = { ...started, ...brought }
         hydrated.value = true
       }),
       $hydrated: hydrated,
@@ -635,7 +653,13 @@ function create<T extends object>(
       $patch: patch,
       $reset: (keys) => patch(only(defaults, keys)),
       $revert: (keys) => patch(only(baseline.peek(), keys)),
-      $commit: commit,
+      // An event or an answer without any of the fields (`onClick={store.$commit}`) is no state.
+      $commit: (saved) => {
+        baseline.value =
+          saved && fields.some(([k]) => Object.hasOwn(saved, k))
+            ? { ...baseline.peek(), ...saved }
+            : values(fields)
+      },
       $dirty: dirty,
       $isDirty: (k) => !deep(fields.find(([f]) => f === k)?.[1].peek(), baseline.peek()[k]),
       $changes: () => changes(baseline.peek(), values(fields)),
@@ -692,8 +716,7 @@ function create<T extends object>(
           meta.$dispose()
         }
       }
-      document.addEventListener('fyrqo:navigate-end', leave)
-      onCleanup(() => document.removeEventListener('fyrqo:navigate-end', leave))
+      listen(document, 'fyrqo:navigate-end', leave)
     }
     if (import.meta.env.DEV && browser) devtools(true)?.set(id, store)
     return store
@@ -725,12 +748,7 @@ const isSession = (v: unknown): v is SessionLike =>
  * A `session` store starts from its copy in the request's session (none once it expired: the defaults), and saves
  * itself there when the response is ready, if it changed.
  */
-function fromSession(
-  id: string,
-  request: Scope,
-  fields: Fields,
-  arrive: (data: Data, from: string) => void,
-): void {
+function fromSession(id: string, request: Scope, fields: Fields, arrive: Arrive): void {
   // The server keeps the request's session behind a getter (`{ session }`): it is made when read.
   const session: unknown = Reflect.get(Object(request.data.get(SESSION_KEY)), 'session')
   const ends: unknown = request.data.get(END_KEY)
@@ -794,9 +812,11 @@ function setupPersistence(
   id: string,
   opts: PersistOptions<object>,
   fields: Fields,
-  arrive: (data: Data, from: string) => void,
+  arrive: Arrive,
   /** The server's snapshot, which `source` weighs against the saved copy. */
   server: Data | undefined,
+  /** Gets what arrives: until the first read is done, that is what the store starts with. */
+  brought: Data,
 ): { reading: Promise<void> | undefined; forget: () => void } {
   const driver = resolveStorage(opts.storage)
   const key = opts.key ?? `fyrqo:${id}`
@@ -807,25 +827,6 @@ function setupPersistence(
     ([k]) => (!opts.pick || opts.pick.includes(k as never)) && !opts.omit?.includes(k as never),
   )
   let channel: BroadcastChannel | null = null
-  // Writes and removals in order: a slow write can't bring the copy back after a removal. One that fails, at
-  // once or later, is reported (the page's `error` event) and the next goes on: a later write saves every field.
-  let last: Promise<unknown> | undefined
-  const run = (op: () => unknown): void => {
-    try {
-      // Web storage writes synchronously, including the final pagehide flush.
-      const operation = last ? last.then(op) : op()
-      if (operation instanceof Promise) {
-        const pending = operation.catch(reportError)
-        last = pending
-        void pending.then(() => {
-          if (last === pending) last = undefined
-        })
-      }
-    } catch (error) {
-      reportError(error)
-    }
-  }
-
   // What each field held when the effect last looked: a field that differs was changed here.
   const known = values(persisted)
   // When each field last changed, in this tab or in another: of two changes to one field the later
@@ -838,8 +839,15 @@ function setupPersistence(
   const tab = Math.random()
   // When this tab last wrote to storage.
   let wrote = 0
+  // How many writes are on their way, and whether a newer state waits for them.
+  let writing = 0
+  let waits = false
+  // The store's pages are left: its copy goes.
+  let gone = false
   // 1 while a read of the saved copy is on its way, 2 once it has been applied.
   let loaded = 0
+  // Whether the browser kept this page and has shown it again (Back).
+  let back = false
   // Whether a field changed here since the last write.
   let edited = false
   let wasOn = on()
@@ -847,93 +855,120 @@ function setupPersistence(
 
   // Takes the fields of `data` that are persisted and have no later change: an old or tampered
   // entry can't set a field that isn't listed.
-  const merge = (data: Data, t: number, from: string): void => {
+  const merge = (data: Data, t: number, from: string): Promise<void> | undefined => {
     const d: Data = {}
     for (const [k] of persisted)
       if (Object.hasOwn(data, k) && t > (at[k] ?? 0)) {
         at[k] = t
-        d[k] = known[k] = data[k]
+        d[k] = data[k]
       }
-    arrive(d, from)
+    return arrive(d, from, known, brought)
   }
 
   const unwrap = (raw: unknown): Data | null =>
     openEnvelope(raw, { version, maxAge: opts.maxAge, migrate: opts.migrate })
 
-  const save = (): void => {
-    wrote = clock = Math.max(Date.now() + tab, clock + 1)
-    const d = values(persisted)
-    run(() =>
-      driver.set(key, { v: version, f: 1, w: Date.now(), d: encode(id, d) } satisfies Envelope),
-    )
+  // Writes the store as it is now, or removes the copy. One at a time: a slow write can't bring the copy back after a
+  // removal, and what waits needs no line of its own, since every write holds the whole store of its moment. One that
+  // fails, at once or later, is reported (the page's `error` event), and the next goes on.
+  const save = (now?: boolean): void => {
+    waits = !now && writing > 0
+    if (waits) return
+    try {
+      wrote = clock = Math.max(Date.now() + tab, clock)
+      // Web storage writes synchronously, including the final pagehide flush.
+      const done =
+        gone || !on()
+          ? driver.remove(key)
+          : driver.set(key, {
+              v: version,
+              f: 1,
+              w: Date.now(),
+              d: encode(id, values(persisted)),
+            } satisfies Envelope)
+      if (!(done instanceof Promise)) return
+      writing++
+      void done.catch(reportError).then(() => {
+        if (--writing) return
+        if (waits) save()
+        else if (back && loaded === 1) void load()
+      })
+    } catch (e) {
+      reportError(e)
+    }
   }
   const flush = (): void => {
-    const ok = on()
-    if (ok) save()
-    else run(() => driver.remove(key))
+    clock = Math.max(Date.now() + tab, clock + 1)
+    const t = clock
     // Other tabs get the fields that changed, not all of them: a field this tab never touched
     // can't undo another tab's change to it.
     const d: Data = {}
     for (const [k, s] of persisted)
       if (at[k] === PENDING) {
-        at[k] = wrote
+        at[k] = t
         d[k] = s.peek()
       }
     edited = false
-    if (ok) channel?.postMessage({ v: version, t: wrote, d } satisfies Message)
+    save()
+    if (on()) channel?.postMessage({ v: version, t, d } satisfies Message)
+  }
+  // Writes what waits for its time.
+  const due = (): void => {
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timer = undefined
+    flush()
   }
   const schedule = (): void => {
     clearTimeout(timer)
-    timer = setTimeout(() => {
-      timer = undefined
-      flush()
-    }, opts.debounce ?? STORE_DEBOUNCE)
+    timer = setTimeout(due, opts.debounce ?? STORE_DEBOUNCE)
   }
   if (typeof document !== 'undefined' && typeof addEventListener === 'function') {
-    const leave = () => {
-      if (timer === undefined) return
-      clearTimeout(timer)
-      timer = undefined
-      flush()
-    }
-    const visibility = () => {
-      if (document.hidden) leave()
-    }
-    addEventListener('pagehide', leave)
-    document.addEventListener('visibilitychange', visibility)
-    onCleanup(() => {
-      removeEventListener('pagehide', leave)
-      document.removeEventListener('visibilitychange', visibility)
+    listen(document, 'visibilitychange', () => {
+      if (document.hidden) due()
+    })
+    listen(globalThis, 'pagehide', () => {
+      due()
+      // The page may end here: there is no later for what waits.
+      if (waits) save(true)
+    })
+    // Pages after this one may have changed the copy, and told it nothing while it was kept.
+    listen(globalThis, 'pageshow', (e) => {
+      if (!Reflect.get(e, 'persisted') || !on()) return
+      back = true
+      loaded = 1
+      if (!writing) void load()
     })
   }
   // A disposed instance saves what is still waiting for its write, and stops listening to other tabs.
   onCleanup(() => {
-    if (timer !== undefined) {
-      clearTimeout(timer)
-      flush()
-    }
+    due()
     channel?.close()
   })
 
-  const apply = (raw: unknown): void => {
+  const apply = (raw: unknown): Promise<void> | undefined => {
     loaded = 0
     // Consent withdrawn while an async read was on its way: the read is dropped, and so is the copy.
     if (!on()) {
       flush()
       return
     }
+    let taken: Promise<void> | undefined
     try {
       const saved = unwrap(raw) ?? undefined
       const { source } = opts
-      const data =
-        typeof source === 'function'
+      const data = back
+        ? saved
+        : typeof source === 'function'
           ? source(server, saved)
           : source === 'server' && server
             ? undefined
             : saved
       if (data) {
-        if (import.meta.env.DEV && server) mismatch(id, server, data)
-        merge(data, 1, 'the saved copy')
+        if (import.meta.env.DEV && server && !back) mismatch(id, server, data)
+        // Read again, it is like a change in another tab: later than what this page changed before it was left.
+        const { w } = Object(raw)
+        taken = merge(data, (back && w) || 1, 'the saved copy')
       }
       // The store holds something other than the saved copy (the server's, or what `source` chose): save it.
       if (data !== saved) edited = true
@@ -944,6 +979,7 @@ function setupPersistence(
     loaded = 2
     // Fields edited while the read was on its way were kept: save them with what was read.
     if (edited) schedule()
+    return taken
   }
   // A read that failed, at once or later: the saved copy may still be there, so nothing is written over it.
   // The store goes on in memory, and the next change (or grant) reads again before anything is saved.
@@ -961,8 +997,7 @@ function setupPersistence(
       unread(e)
       return
     }
-    if (raw instanceof Promise) return raw.then(apply, unread)
-    apply(raw)
+    return raw instanceof Promise ? raw.then(apply, unread) : apply(raw)
   }
 
   // Runs from the start, before the saved copy is read: an edit made while an async read is on its
@@ -1008,7 +1043,8 @@ function setupPersistence(
   const forget = (): void => {
     clearTimeout(timer)
     timer = undefined
-    run(() => driver.remove(key))
+    gone = true
+    save()
   }
   return { reading: on() ? load() : undefined, forget }
 }

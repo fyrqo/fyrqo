@@ -52,6 +52,8 @@ If storage is unavailable (private mode, quota exceeded, blocked cookies), Fyrqo
 
 Pending debounced writes flush when the page hides or the document becomes hidden. Local and session storage can finish synchronously. IndexedDB reports success only after a transaction commits, reopens a closed connection on the next operation and may still be interrupted by a browser shutdown.
 
+**Back and forward.** A browser may keep a page and show it again as it was left. Its stores then read their saved copies again, with every storage and whatever `sync` says: a wizard that goes back a step keeps what the visitor typed on the next one.
+
 ## Which fields are saved
 
 By default every **writable signal** the store returns is saved. Computed values, functions and plain values never are. Narrow it down with `pick` (only these) or `omit` (all but these):
@@ -112,6 +114,8 @@ Two tabs can change the store at the same moment (inside one `debounce` delay, f
 
 Every message carries the store's `version`, and a tab takes only messages of its own. During a deploy, a tab of the previous release (a store that keeps dollars, `version: 1`) and one of the next (cents, `version: 2`) ignore each other's changes, before any field moves: a partial message can't go through `migrate`, which upgrades a whole saved copy. Each keeps its own values until it is reloaded; the saved copy is the one written last, and `migrate` upgrades it when a newer tab loads it. A tab of an earlier Fyrqo, whose messages carry no version, is ignored too. Bump `version` whenever the shape of a field changes, and when two versions must not replace each other's saved copy at all, give the new one its own `key` and import the old copy explicitly.
 
+What arrives from another tab, from the server or from the saved copy is never taken for an edit of this tab: it isn't saved or sent again, and [`$undo()`](/docs/state-management#undo-and-redo-history) leaves it alone.
+
 Try it: open the [cart example](/playground#example=cart) in two tabs and add something to the cart.
 
 ## Migrations
@@ -137,19 +141,24 @@ const remote: StorageDriver = {
     const res = await kv(key)
     return res.status === 404 ? undefined : res.json()
   },
-  set: async (key, value) => void (await kv(key, { method: 'PUT', body: JSON.stringify(value) })),
-  remove: async (key) => void (await kv(key, { method: 'DELETE' })),
+  // `keepalive`: the request goes on when the visitor leaves the page. Browsers allow 64 KB for these.
+  set: async (key, value) =>
+    void (await kv(key, { method: 'PUT', body: JSON.stringify(value), keepalive: true })),
+  remove: async (key) => void (await kv(key, { method: 'DELETE', keepalive: true })),
 }
 
-defineStore('settings', setup, { persist: { storage: remote } })
+// `debounce`: one request once the visitor stops typing, not one for each key.
+defineStore('settings', setup, { persist: { storage: remote, debounce: 300 } })
 ```
+
+**A slow driver** gets one write at a time. What changes meanwhile waits, and the next write holds the store as it is then: twenty changes during a write are one more write, with the last state. When the visitor leaves the page, that write starts at once.
 
 When a driver fails, by throwing or with a promise that rejects, the store keeps working in memory and reports the error to the page's `error` event (`reportError`, where an error tracker sees it), never as an unhandled rejection:
 
 - **Expiry:** `maxAge` (ms) drops a saved copy older than that, counted from when it was written: for drafts and caches. A copy written "in the future" (the clock moved back) counts as expired, and so does one saved before write times were kept.
 - **What is saved** is the store's fields in the [serialized form](/docs/state-management#server-browser-handoff): a `Date`, `Map` or `Set` field comes back as one. A field that can't be saved (a function) is reported through the page's `error` event, naming the store and the field. Copies saved by an earlier Fyrqo, in plain JSON, still read.
 - **A failed read** leaves the store at its defaults (and `$ready` resolves). Nothing is written over the copy it could not read: the next change reads again first, and once a read works, the changes made meanwhile are merged with the saved copy and saved.
-- **A failed write or removal** leaves the value on screen. The next change writes again, with every field, the one whose write failed included. Writes stay in order: a failed one doesn't hold back the next.
+- **A failed write or removal** leaves the value on screen. The next change writes again, with every field, the one whose write failed included. A failed write doesn't hold back the next.
 
 Return the driver's promise (not `void fetch(...)`) so a failure is seen and writes keep their order.
 
@@ -444,6 +453,10 @@ started last, by either of them, is the one whose answer (or error) is shown. An
 dropped, so a slow first request can't replace the newer result, on screen or in the cache. Without either, each
 resource is on its own.
 
+With a [source](#from-a-source), each of its values has a result and a saved copy of its own:
+`resource(() => id.value, getProduct, { cacheKey: 'product' })` keeps product 1 and product 2 apart.
+`invalidate(['product'])` reaches both.
+
 ## Writes: `mutation`
 
 ```ts
@@ -518,7 +531,7 @@ Options of `resource`.
 | --- | --- | --- |
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
 | `key?` | `ResourceKey \| ((source: S) => ResourceKey)` | Resources with one key share one entry: its data, its state and the request in flight. With a source, a function of the source's value. Results under one key must be of one type. |
-| `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry. |
+| `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry, one for each value of the source. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the `cacheKey` copy is kept. Default `'session'`. |
 | `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing. `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. |
 | `staleTime?` | `number` | How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. |

@@ -1,5 +1,6 @@
-import { currentScope, effect, onCleanup, type Signal, signal } from '#core'
-import { defineStore, type PersistOptions, useStore } from './store.ts'
+import { currentScope, effect, type Signal, signal } from '#core'
+import { listen } from './listen.ts'
+import { defineStore, type PersistOptions, type Store, useStore } from './store.ts'
 
 /**
  * A single persisted value shared across the page (and tabs, with `sync`).
@@ -10,11 +11,23 @@ export function persisted<T>(
   initial: T,
   options: Omit<PersistOptions<never>, 'key' | 'pick' | 'omit'> = {},
 ): Signal<T> {
+  return persistedStore(key, initial, options).value
+}
+
+/** The store of a `persisted` value. `handoff: false`: what the server had is not sent to the browser. */
+export function persistedStore<T>(
+  key: string,
+  initial: T,
+  options: Omit<PersistOptions<never>, 'key' | 'pick' | 'omit'>,
+  handoff?: false,
+): Store<{ value: Signal<T> }> {
   // useStore already shares instances by id in the current request or browser.
-  const def = defineStore(`persisted:${key}`, () => ({ value: signal(initial) }), {
-    persist: { key, ...options },
-  })
-  return useStore(def).value
+  return useStore(
+    defineStore(`persisted:${key}`, () => ({ value: signal(initial) }), {
+      persist: { key, ...options },
+      ...(handoff === false && { handoff }),
+    }),
+  )
 }
 
 /** In a browser, outside a server request's scope. */
@@ -40,11 +53,7 @@ export function searchParam(name: string, initial = ''): Signal<string> {
   }
   // Back and Forward, and the client router's navigations, which move to the next URL without a `popstate`:
   // its `navigate-end` comes once one has committed, at the URL it ended at (a cancelled one never ends).
-  addEventListener('popstate', sync)
-  document.addEventListener('fyrqo:navigate-end', sync)
-  onCleanup(() => {
-    removeEventListener('popstate', sync)
-    document.removeEventListener('fyrqo:navigate-end', sync)
-  })
+  listen(globalThis, 'popstate', sync)
+  listen(document, 'fyrqo:navigate-end', sync)
   return s
 }

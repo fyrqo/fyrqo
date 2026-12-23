@@ -168,6 +168,8 @@ describe('persistence', () => {
     globalThis.reportError = original
     expect(store.count.value).toBe(0)
     expect(errors.map(String)).toEqual(['Error: unexpected shape'])
+    // It would report again for each `pageshow` of the tests that run after this one.
+    store.$dispose()
     // Saved data that can't be read at all (or a prototype trick) is ignored too.
     for (const [suffix, raw] of [
       ['garbled', '{not json'],

@@ -85,7 +85,9 @@ export const BUDGETS = {
   // 5.31 KB until listening and TLS (RFC 0031): the same code, but the minifier names two helpers the other way round
   // (`I`/`C`), and brotli finds 40 B less to share: 5.28 KB on main, 5.32 KB here, byte for byte the same length.
   // Order writes and recover interrupted storage without crossing request boundaries.
-  store: 5.57 * 1024,
+  // 5.57 KB until what arrives from outside was told apart from an edit, a page kept for Back read its copy again, a
+  // slow storage got the newest state only, and `$commit` took what was saved: +152 B, 5,683 → 5,835 B.
+  store: 5.7 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -123,7 +125,9 @@ export const BUDGETS = {
   // 11.49 KB until `reactive` state had objects of its own: what is put in is copied, a row that is put back stays the
   // same row, a refused optimistic update takes back what it wrote, and a `Map` or `Set` tells all its readers. Only
   // apps that import `reactive` load it: +2,115 B, 11,758 → 13,873 B.
-  'store-full': 13.55 * 1024,
+  // 13.55 KB until saved state survived Back, other tabs and slow storage (see `store`), an undo step held only the
+  // fields it changed, and a `cacheKey` had an entry for each value of the source: +313 B, 13,837 → 14,150 B.
+  'store-full': 13.82 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

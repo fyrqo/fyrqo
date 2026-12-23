@@ -24,7 +24,8 @@ import {
 } from '#core'
 import { recordWrites } from '#core/reactive'
 import type { StorageDriver, StorageKind } from './drivers.ts'
-import { isBrowser, persisted } from './helpers.ts'
+import { isBrowser, persistedStore } from './helpers.ts'
+import { listen } from './listen.ts'
 import { type ReconcileOptions, reconciler } from './reconcile.ts'
 import { UNDO } from './shape.ts'
 
@@ -87,7 +88,7 @@ export interface ResourceOptions<T, S = true> {
   key?: ResourceKey | ((source: S) => ResourceKey)
   /**
    * Keep the last result in storage under this key, so revisits render it at once while it is fetched again.
-   * Without `key`, resources with one `cacheKey` share their entry.
+   * Without `key`, resources with one `cacheKey` share their entry, one for each value of the source.
    */
   cacheKey?: string
   /** Where the `cacheKey` copy is kept. Default `'session'`. */
@@ -118,6 +119,8 @@ interface Common {
   users: number
   stale: boolean
   gc?: ReturnType<typeof setTimeout> | undefined
+  /** Lets go of the store of its saved copy. The copy stays. */
+  free?: (() => void) | undefined
   /** Starts a fetch with the latest resource's fetcher (`force`: even if one is running). */
   load?: ((force: boolean) => Promise<void>) | undefined
 }
@@ -135,11 +138,13 @@ const cache = new Map<string, Common>()
 
 /** A key as text, with object keys in order, so equal keys are one entry. */
 const idOf = (key: readonly unknown[]): string =>
-  JSON.stringify(key, (_k, v: unknown) =>
-    v && typeof v === 'object' && !Array.isArray(v)
+  JSON.stringify(key, (_k, v: unknown) => {
+    if (typeof v === 'bigint') return `${v}n`
+    if (v instanceof Map || v instanceof Set) return [...v]
+    return v && typeof v === 'object' && !Array.isArray(v)
       ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : v,
-  )
+      : v
+  })
 
 const keyOf = (key: ResourceKey): readonly unknown[] => (typeof key === 'string' ? [key] : key)
 
@@ -185,10 +190,16 @@ function trim(max: number, keep?: Common): void {
   for (const [k, e] of cache) {
     if (unused <= max) break
     if (!idle(e)) continue
-    clearTimeout(e.gc)
-    cache.delete(k)
+    drop(k, e)
     unused--
   }
+}
+
+/** Takes an entry nothing uses out of the cache. */
+function drop(id: string, e: Common): void {
+  clearTimeout(e.gc)
+  cache.delete(id)
+  e.free?.()
 }
 
 /** Waits `ms`, or less if `signal` aborts first: `true` when the wait ran out. */
@@ -339,22 +350,35 @@ function sourced<S, T>(
     updatedAt: computed(() => current.value?.updatedAt.value ?? 0),
     refetch: () => Promise.resolve(),
   }
+  const { key: named } = options
+  // What names the entry of a value of the source (`true`: there is none): `key`, or `cacheKey` and the value.
+  const keyFor = (value: S): readonly unknown[] | undefined => {
+    if (named !== undefined) return keyOf(typeof named === 'function' ? named(value) : named)
+    return cacheKey ? [cacheKey, ...(value === true ? [] : [value])] : undefined
+  }
   // `initial` (from the loader) is the first source's data; a later source starts with none. It wins over the
   // `cacheKey` copy, which may be older (RFC 0014), and replaces it.
-  const store = (name: string, seed: T | undefined): Signal<T | undefined> =>
-    cacheKey
-      ? persisted<T | undefined>(`resource:${name}`, seed, {
-          storage: options.storage ?? 'session',
-          sync: false,
-          ...(seed === undefined ? {} : { source: () => ({ value: seed }) }),
-        })
-      : signal<T | undefined>(seed)
+  const make = (value: S, seed: T | undefined, key = keyFor(value) ?? []): Entry<T> => {
+    if (!cacheKey) return entry(key, signal<T | undefined>(seed))
+    const name = named === undefined && value === true ? cacheKey : `${cacheKey}:${idOf(key)}`
+    const copy = persistedStore<T | undefined>(
+      `resource:${name}`,
+      seed,
+      {
+        storage: options.storage ?? 'session',
+        sync: false,
+        ...(seed === undefined ? {} : { source: () => ({ value: seed }) }),
+      },
+      false,
+    )
+    return { ...entry(key, copy.value), free: copy.$dispose }
+  }
 
   // On the server, nothing is fetched or shared between requests: the resource shows `initial`.
   if (!isBrowser()) {
     const value = source()
     if (value !== null && value !== false && value !== undefined)
-      current.value = entry([], store(cacheKey ?? '', initial))
+      current.value = make(value, initial)
     return out
   }
 
@@ -367,17 +391,19 @@ function sourced<S, T>(
   const stale = (e: Entry<T>): boolean =>
     e.stale || e.data.peek() === undefined || Date.now() - e.updatedAt.peek() >= staleTime
   let first = true
+  let last: string | undefined
   let own: ((force: boolean) => Promise<void>) | undefined
 
   const release = (e: Entry<T>): void => {
     if (--e.users > 0) return
     stop(e)
     e.load = undefined
-    if (!cache.has(idOf(e.key)) || !e.key.length) return
     trim(maxEntries)
+    const id = idOf(e.key)
+    if (cache.get(id) !== e) return
     clearTimeout(e.gc)
     e.gc = setTimeout(() => {
-      if (!e.users) cache.delete(idOf(e.key))
+      if (!e.users && cache.get(id) === e) drop(id, e)
     }, gcTime)
   }
 
@@ -389,35 +415,38 @@ function sourced<S, T>(
       if (old) release(old)
       return
     }
-    const k =
-      options.key === undefined
-        ? undefined
-        : typeof options.key === 'function'
-          ? options.key(value)
-          : options.key
-    const key = k === undefined ? (cacheKey ? [cacheKey] : undefined) : keyOf(k)
-    const make = (): Entry<T> => {
-      const name =
-        key && cacheKey && k !== undefined ? `${cacheKey}:${idOf(key)}` : (cacheKey ?? '')
-      const e = entry(key ?? [], store(name, first ? initial : undefined))
+    const key = keyFor(value)
+    const seeded = (): Entry<T> => {
+      const e = make(value, first ? initial : undefined, key)
       // `initial` is fresh for `staleTime`: with none, it is fetched again once, as before.
       if (first && initial !== undefined && staleTime > 0) e.updatedAt.value = Date.now()
       return e
     }
-    const e = key ? shared(idOf(key), make, maxEntries) : make()
+    const e = key ? shared(idOf(key), seeded, maxEntries) : seeded()
     first = false
-    if (e === old) return
-    previous = data.peek()
-    e.users++
-    clearTimeout(e.gc)
     // `refetch` uses this resource's fetcher; `invalidate` the latest reader's.
     own = (force) => start(e, { ...how, fetch: (signal) => fetcher(value, { signal }) }, force)
     e.load = own
+    const before = last
+    last = named === undefined || typeof named === 'function' ? undefined : idOf([value])
+    if (e === old) {
+      // One name for every value: what the entry holds belongs to the value before.
+      if (last === before) return
+      if (import.meta.env.DEV)
+        console.warn(
+          `[fyrqo] resource ${idOf(e.key)}: its source gave another value, and \`key\` is the same for both, so the page shows the last result until the new one is there. Make \`key\` a function of the value: \`key: (id) => ['product', id]\`.`,
+        )
+      void own(true)
+      return
+    }
+    previous = data.peek()
+    e.users++
+    clearTimeout(e.gc)
     current.value = e
     if (old) release(old)
     // Under a `key`, one request serves every reader; under only a `cacheKey`, each mount fetches and the newest
     // answer is the one that counts, as before keys.
-    if (stale(e)) void own(options.key === undefined)
+    if (stale(e)) void own(named === undefined)
   }
 
   effect(() => {
@@ -433,12 +462,10 @@ function sourced<S, T>(
   const shown = (): void => {
     if (document.visibilityState === 'visible') again()
   }
-  if (refetchOn.focus) document.addEventListener('visibilitychange', shown)
-  if (refetchOn.reconnect) addEventListener('online', again)
+  if (refetchOn.focus) listen(document, 'visibilitychange', shown)
+  if (refetchOn.reconnect) listen(globalThis, 'online', again)
   const timer = refetchOn.interval ? setInterval(again, refetchOn.interval) : undefined
   onCleanup(() => {
-    document.removeEventListener('visibilitychange', shown)
-    removeEventListener('online', again)
     clearInterval(timer)
     const e = current.peek()
     current.value = undefined

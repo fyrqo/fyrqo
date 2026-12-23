@@ -1,5 +1,6 @@
 import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
+import { STORES_KEY } from '#config/keys'
 import { createRoot, effect, runInScope, signal } from '#core'
 import { invalidate, mutation, resource } from '../../src/store/index.ts'
 
@@ -186,6 +187,115 @@ describe('resource: shared cache', () => {
     expect(many.calls.length).toBe(3)
     resource(() => 1, many.fetch, { key: (n) => [lru, n], maxEntries: 2, staleTime: 60_000 })
     expect(many.calls.length).toBe(4)
+  })
+})
+
+describe('resource: a saved copy (`cacheKey`)', () => {
+  const copies = (cacheKey: string): string[] =>
+    Object.keys(sessionStorage).filter((k) => k.startsWith(`resource:${cacheKey}`))
+
+  test('each value of the source has an entry and a copy of its own', async () => {
+    const cacheKey = uid('product')
+    const id = signal(1)
+    const api = server(5, (n: number) => `product ${n}`)
+    const r = resource(() => id.value, api.fetch, { cacheKey })
+    await tick(15)
+    expect(r.data.value).toBe('product 1')
+    id.value = 2
+    expect([r.data.value, r.status.value]).toEqual([undefined, 'loading'])
+    await tick(15)
+    expect(r.data.value).toBe('product 2')
+    await r.refetch()
+    expect(api.calls.map((c) => c.source)).toEqual([1, 2, 2])
+    // Back to the first: shown at once, and fetched again.
+    id.value = 1
+    expect([r.data.value, r.status.value]).toEqual(['product 1', 'refreshing'])
+    await tick(15)
+    expect(copies(cacheKey).length).toBe(2)
+    // Another reader of the same product shares its entry, `invalidate` reaches both products.
+    const other = resource(() => 1, api.fetch, { cacheKey, staleTime: 60_000 })
+    expect(other.data.value).toBe('product 1')
+    const before = api.calls.length
+    await invalidate([cacheKey])
+    expect(api.calls.length).toBe(before + 1)
+  })
+
+  test('a fixed key fetches again for another value of the source, and development says so', async () => {
+    const warnings: string[] = []
+    const original = console.warn
+    const dev = process.env.DEV
+    process.env.DEV = 'true'
+    console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(' '))
+    try {
+      const key = uid('fixed')
+      const id = signal({ id: 1 })
+      const api = server(5, (p: { id: number }) => `product ${p.id}`)
+      const r = resource(() => id.value, api.fetch, { key })
+      await tick(15)
+      // Another object that says the same: nothing to fetch.
+      id.value = { id: 1 }
+      await tick(15)
+      expect([api.calls.length, warnings.length]).toEqual([1, 0])
+      id.value = { id: 2 }
+      expect(r.status.value).toBe('refreshing')
+      await tick(15)
+      expect(r.data.value).toBe('product 2')
+      await r.refetch()
+      expect(api.calls.map((c) => c.source.id)).toEqual([1, 2, 2])
+      expect(warnings.length).toBe(1)
+      expect(warnings[0]).toContain(`resource ["${key}"]: its source gave another value`)
+    } finally {
+      console.warn = original
+      if (dev === undefined) delete process.env.DEV
+      else process.env.DEV = dev
+    }
+  })
+
+  test('keys of large numbers, maps and sets are told apart', async () => {
+    const api = server(1, (of: unknown) => String(of))
+    const values = [
+      1n,
+      2n,
+      new Set(['a']),
+      new Set(['b']),
+      new Map([['a', 1]]),
+      new Map([['a', 2]]),
+    ]
+    const name = uid('kinds')
+    const all = values.map((v) => resource(() => v, api.fetch, { key: (v) => [name, v] }))
+    await tick(15)
+    expect(api.calls.length).toBe(values.length)
+    expect(all.map((r) => r.data.value)).toEqual(values.map(String))
+  })
+
+  test('an entry that is freed gives up the store of its copy, and the copy stays', async () => {
+    const cacheKey = uid('search')
+    const stores = (): string[] => {
+      const known: unknown = Reflect.get(globalThis, STORES_KEY)
+      const map: unknown = Reflect.get(Object(known), 'stores') ?? known
+      return map instanceof Map ? [...map.keys()].filter((k) => String(k).includes(cacheKey)) : []
+    }
+    const q = signal('a')
+    const api = server(0, (text: string) => `results for ${text}`)
+    const options = { key: (text: string) => [cacheKey, text], cacheKey, maxEntries: 3, gcTime: 30 }
+    const [r, dispose] = createRoot(
+      (d) => [resource(() => q.value, api.fetch, options), d] as const,
+    )
+    for (const letter of 'bcdefghij') {
+      await tick(2)
+      q.value = letter
+    }
+    await tick(10)
+    expect(r.data.value).toBe('results for j')
+    // The one in use, and the three that may be used again.
+    expect(stores().length).toBe(4)
+    dispose()
+    await tick(60)
+    expect(stores()).toEqual([])
+    expect(copies(cacheKey).length).toBe(10)
+    // A later visit shows the copy at once.
+    const again = resource(() => 'b', api.fetch, options)
+    expect([again.data.value, again.status.value]).toEqual(['results for b', 'refreshing'])
   })
 })
 

@@ -182,7 +182,7 @@ The server's values, a saved copy and other tabs' changes are [reconciled](/docs
 | `$patch(data)` | Set several signals in one batch |
 | `$reset(fields?)` | Back to the values `setup` created (all fields, or these) |
 | `$revert(fields?)` | Back to the baseline (all fields, or these) |
-| `$commit()` | The current state becomes the baseline |
+| `$commit(saved?)` | The current state becomes the baseline, or the state that was saved |
 | `$dirty` | Signal: anything differs from the baseline, compared all the way down |
 | `$isDirty(field)`, `$changes()` | One field; or what differs, by path: `{ 'address.city': { from, to } }` |
 | `$subscribe(fn, { fields? })` | Calls `fn(state, changes)` after each change, outside components; returns the unsubscribe |
@@ -208,11 +208,21 @@ const settings = useStore(settingsStore)
 settings.$dirty.value            // false: as loaded
 settings.email.value = 'new@example.com'
 settings.$changes()              // { email: { from: 'old@example.com', to: 'new@example.com' } }
-await api.save(settings.$snapshot())
-settings.$commit()               // saved: this is the baseline now
 ```
 
-Equal data never counts as a change: an object replaced by an equal copy, or reconciled data from the server, leaves `$dirty` false. A `$commit()` made while the saved copy is still being read keeps its baseline; the copy only sets the baseline when nothing was committed first.
+**Saving.** Keep what you send and give it to `$commit()` when the server has said yes. What the visitor types while the request runs then stays unsaved: `$dirty` is true, and the guard below still asks. When the request fails, commit nothing.
+
+```ts
+async function save(): Promise<void> {
+  const sent = settings.$snapshot()
+  await api.save(sent)           // throws when the server says no
+  settings.$commit(sent)         // saved: this is the baseline now
+}
+```
+
+`$commit()` without an argument takes the state of that moment. Give it some of the fields and only their baseline moves.
+
+Equal data never counts as a change: an object replaced by an equal copy, or reconciled data from the server, leaves `$dirty` false. A saved copy that arrives later sets the baseline of the fields it brings. What was changed before it arrived stays a change, and a `$commit()` made before keeps its baseline.
 
 **Asking before leaving.** With `guard: 'dirty'`, a store that has unsaved changes asks before the page is left: a client navigation (refused, it is cancelled) and a reload or a closed tab (the browser's own question). `guard: { message }` words the question a client navigation asks; a function is read each time, for a translated message.
 
@@ -237,7 +247,7 @@ doc.$canUndo.value
 doc.$batch(() => { doc.title.value = 'New'; doc.tags.value = [] })   // one step
 ```
 
-Changes less than `groupMs` apart are one step, as typing a word is; `$batch(fn)` makes one step of anything. `fields` limits which fields are undone, and `limit` how many steps are kept (the oldest goes first). `$reset()` and `$revert()` are steps of their own, `$commit()` keeps the history, and a `reactive` field is undone whole, with its rows the same objects as before. History lives in memory only. It's a function, not an option object, so a page whose stores have no history doesn't load it.
+Changes less than `groupMs` apart are one step, as typing a word is; `$batch(fn)` makes one step of anything. `fields` limits which fields are undone, and `limit` how many steps are kept (the oldest goes first). `$reset()` and `$revert()` are steps of their own, `$commit()` keeps the history, and a `reactive` field is undone whole, with its rows the same objects as before. A step goes back over the fields it changed and no others. What arrives from the saved copy, the server or another tab is no step. History lives in memory only. It's a function, not an option object, so a page whose stores have no history doesn't load it.
 
 ## Who can change a store
 

@@ -1279,6 +1279,7 @@ What a store gives the `history()` it is created with.
 | --- | --- | --- |
 | `fields` | `Fields` |  |
 | `patch` | `(data: Data): void` | Writes these fields, as one batch. |
+| `known` | `Data` | For the history's own notes of what each field holds. What arrives from outside (the saved copy, another tab) is put in here as it is written, so it is no step to undo. |
 
 #### `HistoryOptions`
 
@@ -1452,7 +1453,7 @@ Options of `resource`.
 | --- | --- | --- |
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
 | `key?` | `ResourceKey \| ((source: S) => ResourceKey)` | Resources with one key share one entry: its data, its state and the request in flight. With a source, a function of the source's value. Results under one key must be of one type. |
-| `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry. |
+| `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry, one for each value of the source. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the `cacheKey` copy is kept. Default `'session'`. |
 | `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing. `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. |
 | `staleTime?` | `number` | How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. |
@@ -1518,7 +1519,7 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | `$patch` | `(data: Data): void` | Sets several fields at once (one batch). |
 | `$reset` | `(fields?: K[]): void` | Back to the values the store was created with (`setup`'s): all fields, or these. |
 | `$revert` | `(fields?: K[]): void` | Back to the baseline (the data the store started from, or the last `$commit`): all fields, or these. |
-| `$commit` | `(): void` | The current state becomes the baseline: nothing is dirty. |
+| `$commit` | `(saved?: object): void` | The current state becomes the baseline: nothing is dirty. With what was saved (a `$snapshot()` taken before the request), that is the baseline, and what changed while the request ran stays dirty. |
 | `$dirty` | `ReadonlySignal<boolean>` | Whether anything differs from the baseline, compared all the way down. |
 | `$isDirty` | `(field: K): boolean` |  |
 | `$changes` | `(): Changes` | What differs from the baseline, by path. |
