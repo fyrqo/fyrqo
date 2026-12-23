@@ -1,0 +1,142 @@
+/**
+ * What AWS calls the function with over HTTP, as a web `Request`, and the form its answer needs. Three forms exist: a
+ * function URL and an HTTP API send payload 2.0, a REST API (and an HTTP API set to it) 1.0, a load balancer one of its
+ * own, close to 1.0. AWS documents them for each service.
+ */
+import { FORWARDED_HEADERS } from '#config/defaults'
+import { clientAddress, readForwarded, validHost } from '#serve/proxy'
+import type { ServeOptions } from '#spec'
+
+type One = Record<string, string | null | undefined>
+type Many = Record<string, string[] | null | undefined>
+
+/** The parts of an event that make the request. */
+export interface HttpEvent {
+  /** `1.0` or `2.0` from an HTTP API. */
+  version?: string
+  /** Payload 2.0. */
+  rawPath?: string
+  rawQueryString?: string
+  cookies?: string[]
+  /** Payload 1.0, and a load balancer. */
+  path?: string
+  httpMethod?: string
+  headers?: One | null
+  multiValueHeaders?: Many | null
+  queryStringParameters?: One | null
+  multiValueQueryStringParameters?: Many | null
+  body?: string | null
+  isBase64Encoded?: boolean
+  requestContext?: {
+    stage?: string
+    domainName?: string
+    http?: { method?: string; sourceIp?: string }
+    identity?: { sourceIp?: string }
+    /** Set by a load balancer. */
+    elb?: unknown
+  }
+}
+
+/** The settings of `server` that say which headers a proxy in front has written. */
+type ProxyOptions = Pick<ServeOptions, 'forwardedHeaders' | 'trustProxy'> & {
+  forwardedHost?: boolean
+}
+
+/** Each name with its values: a caller that sends lists has them all there, and only the last one in the other. */
+function values(many?: Many | null, one?: One | null): [string, string[]][] {
+  if (many) return Object.entries(many).map(([name, list]) => [name, list ?? []])
+  return Object.entries(one ?? {}).map(([name, value]) => [name, value == null ? [] : [value]])
+}
+
+function headersOf(event: HttpEvent): Headers {
+  const headers = new Headers()
+  for (const [name, list] of values(event.multiValueHeaders, event.headers))
+    if (list.length > 0) headers.set(name, list.join(name.toLowerCase() === 'cookie' ? '; ' : ', '))
+  if (event.cookies?.length) headers.set('cookie', event.cookies.join('; '))
+  return headers
+}
+
+function pathOf(event: HttpEvent): string {
+  let path = event.rawPath ?? event.path ?? '/'
+  const stage = event.requestContext?.stage
+  // An HTTP API has the name of its stage in the path, a REST API has not.
+  if (stage && stage !== '$default' && (event.rawPath !== undefined || event.version)) {
+    const prefix = `/${stage}`
+    if (path === prefix || path.startsWith(`${prefix}/`)) path = path.slice(prefix.length) || '/'
+  }
+  // Some callers send the path decoded: these two would end it.
+  return path.replace(/[?#]/g, encodeURIComponent)
+}
+
+function queryOf(event: HttpEvent): string {
+  if (event.rawPath !== undefined) return event.rawQueryString ?? ''
+  const pairs = values(event.multiValueQueryStringParameters, event.queryStringParameters).flatMap(
+    ([name, list]) => list.map((value) => [name, value]),
+  )
+  // A load balancer sends names and values as the browser wrote them, the others decoded.
+  return event.requestContext?.elb
+    ? pairs.map((pair) => pair.join('=')).join('&')
+    : new URLSearchParams(pairs).toString()
+}
+
+/** The request that `event` holds and the visitor's address, or `undefined` when it is no HTTP request. */
+export function toRequest(
+  event: HttpEvent,
+  options: ProxyOptions = {},
+): { request: Request; clientAddress: string | undefined } | undefined {
+  if (event.rawPath === undefined && event.path === undefined) return undefined
+  const { http, identity, elb, domainName } = event.requestContext ?? {}
+  const headers = headersOf(event)
+  // Who asked AWS. It ends `X-Forwarded-For` too, after what the proxies in front of AWS wrote.
+  const own = readForwarded(headers, true, 'x-forwarded').for.at(-1)
+  const source = elb ? own : (http?.sourceIp ?? identity?.sourceIp)
+  // Only a load balancer can be asked without TLS.
+  let protocol = elb && headers.get('x-forwarded-proto') === 'http' ? 'http' : 'https'
+  let host = headers.get('host') ?? domainName ?? 'localhost'
+  let visitor = source
+  const trust = options.trustProxy ?? false
+  if (trust !== false && trust !== 0) {
+    const family = options.forwardedHeaders ?? FORWARDED_HEADERS
+    const forwarded = readForwarded(headers, trust, family)
+    if (forwarded.for.at(-1) === source) forwarded.for.pop()
+    visitor = clientAddress(forwarded, source, trust)
+    if (forwarded.proto === 'http' || forwarded.proto === 'https') protocol = forwarded.proto
+    if (forwarded.host && validHost(forwarded.host))
+      if (options.forwardedHost || family === 'forwarded') host = forwarded.host
+  }
+  const query = queryOf(event)
+  const method = http?.method ?? event.httpMethod ?? 'GET'
+  const body = method === 'GET' || method === 'HEAD' ? undefined : event.body || undefined
+  return {
+    clientAddress: visitor,
+    request: new Request(`${protocol}://${host}${pathOf(event)}${query && `?${query}`}`, {
+      method,
+      headers,
+      ...(body ? { body: event.isBase64Encoded ? Buffer.from(body, 'base64') : body } : {}),
+    }),
+  }
+}
+
+/** `set-cookie` in another mix of capitals for each cookie: a caller that takes one value a name sends them all then. */
+function cookieName(nth: number): string {
+  const letters = [...'setcookie'].map((c, at) => ((nth >> at) & 1 ? c.toUpperCase() : c)).join('')
+  return `${letters.slice(0, 3)}-${letters.slice(3)}`
+}
+
+/** The status and headers of `response`, as the caller that sent `event` reads them. */
+export function answerHead(event: HttpEvent, response: Response): Record<string, unknown> {
+  const statusCode = response.status
+  const cookies = response.headers.getSetCookie()
+  const headers = [...response.headers].filter(([name]) => name !== 'set-cookie')
+  if (event.rawPath !== undefined)
+    return { statusCode, headers: Object.fromEntries(headers), cookies }
+  // A load balancer reads lists only when it is set to send them.
+  if (event.requestContext?.elb && !event.multiValueHeaders)
+    return {
+      statusCode,
+      headers: Object.fromEntries([...headers, ...cookies.map((c, i) => [cookieName(i), c])]),
+    }
+  const lists = headers.map(([name, value]) => [name, [value]])
+  if (cookies.length > 0) lists.push(['set-cookie', cookies])
+  return { statusCode, multiValueHeaders: Object.fromEntries(lists) }
+}

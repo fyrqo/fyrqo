@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { LAMBDA_ANSWER_MARGIN } from '#config/defaults-hosts'
 
 /**
- * The Lambda function: payload v2 events in, a web `Request` to the app, the response back. `handler` returns the whole
+ * The Lambda function: AWS's events in, a web `Request` to the app, the response back. `handler` returns the whole
  * answer: text bodies go as UTF-8, everything else (binary, or already encoded) as base64. `stream` is for a function
  * URL in `RESPONSE_STREAM` mode: the answer goes out as the app writes it.
  *
@@ -11,10 +11,11 @@ import { LAMBDA_ANSWER_MARGIN } from '#config/defaults-hosts'
  * `__SERVER_ENTRY__` is replaced with the server bundle when it is built.
  */
 export const HANDLER = `import { pipeline } from 'node:stream/promises'
-import { handler as app } from __SERVER_ENTRY__
+import { handler as app, serveOptions } from __SERVER_ENTRY__
+import { answerHead, toRequest } from ${JSON.stringify(join(import.meta.dir, 'event.ts'))}
 import { background } from ${JSON.stringify(join(import.meta.dir, '..', 'utils', 'background.ts'))}
 
-const TEXT = /^(text\\/|application\\/(json|xml|javascript|rss\\+xml|manifest\\+json)|image\\/svg)/
+const TEXT = /^(text\\/|application\\/(([\\w.-]+\\+)?(json|xml)|javascript)|image\\/svg)/
 
 /** Answers with \`run\`, and waits for the work it hands over, also when the answer breaks off. */
 async function finish(context, run) {
@@ -34,25 +35,14 @@ async function answer(event, context, waitUntil) {
     await app.jobs?.scheduled(Date.now(), platform)
     return {}
   }
-  const http = event.requestContext?.http ?? {}
-  const host = event.headers?.host ?? event.requestContext?.domainName ?? 'localhost'
-  const stage = event.requestContext?.stage
-  let path = event.rawPath ?? '/'
-  if (stage && stage !== '$default') {
-    const prefix = '/' + stage
-    if (path === prefix || path.startsWith(prefix + '/')) path = path.slice(prefix.length) || '/'
+  const asked = toRequest(event, serveOptions)
+  if (!asked) {
+    console.warn('[fyrqo] this event is no HTTP request (it has no rawPath and no path), so there is no answer')
+    return {}
   }
-  const url = 'https://' + host + path + (event.rawQueryString ? '?' + event.rawQueryString : '')
-  const headers = new Headers(event.headers ?? {})
-  if (event.cookies?.length) headers.set('cookie', event.cookies.join('; '))
-  const method = http.method ?? 'GET'
-  const body = event.body == null || method === 'GET' || method === 'HEAD'
-    ? undefined
-    : event.isBase64Encoded ? Buffer.from(event.body, 'base64') : event.body
-  const response = await app(new Request(url, { method, headers, body }), { ...platform, clientAddress: http.sourceIp })
-  const outHeaders = {}
-  response.headers.forEach((v, k) => { if (k !== 'set-cookie') outHeaders[k] = v })
-  return { response, head: { statusCode: response.status, headers: outHeaders, cookies: response.headers.getSetCookie() } }
+  const { request, clientAddress } = asked
+  const response = await app(request, { ...platform, clientAddress })
+  return { response, head: answerHead(event, response) }
 }
 
 export const handler = (event, context) => finish(context, async (waitUntil) => {

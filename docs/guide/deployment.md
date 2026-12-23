@@ -27,7 +27,7 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 | Cloudflare | `fyrqo/adapters/cloudflare` | `dist/cloudflare/` | `wrangler deploy` ([Cloudflare](/docs/cloudflare)) |
 | Vercel | `fyrqo/adapters/vercel` | `.vercel/output/` | `vercel deploy --prebuilt` |
 | Netlify | `fyrqo/adapters/netlify` | `.netlify/functions-internal/` | `netlify deploy` |
-| AWS Lambda | `fyrqo/adapters/aws-lambda` | `dist/lambda/` | zip, then deploy behind a Function URL or API Gateway |
+| AWS Lambda | `fyrqo/adapters/aws-lambda` | `dist/lambda/` | the function behind a Function URL, API Gateway or a load balancer, and its files on S3 ([AWS Lambda](#aws-lambda)) |
 | Rust *(Rust runtime)* | `fyrqo/adapters/rust` | `dist/server/app` + `Dockerfile` | `./dist/server/app --port 8080` |
 | Tauri | `fyrqo/tauri` | `dist/tauri/` | `bunx @tauri-apps/cli build` ([Apps](/docs/apps)) |
 
@@ -173,13 +173,45 @@ Writes a Netlify Functions v2 function and prints the `publish` directory to put
 
 ## AWS Lambda
 
-Writes the function to `dist/lambda/index.mjs` and the static files to `dist/lambda/client`. Serve `/_fyrqo/*` and your
-public files from S3 (behind CloudFront), and everything else from the function. The function has two handlers:
+Writes the function to `dist/lambda/index.mjs` and the static files to `dist/lambda/client`. The function answers pages
+and endpoints. It has no files: without the second part, a page comes without styles, pictures and islands.
+
+1. Upload what is in `dist/lambda/client` to an S3 bucket.
+2. Zip the rest of `dist/lambda` (`index.mjs`, and `node_modules` if there is one) and give the function a Function URL.
+3. Put a CloudFront distribution in front, with both as its origins. `/_fyrqo/*` (or your `assetsPrefix`) and the paths of
+   your files in `public/` go to the bucket. All other paths go to the function: allow every method there, and choose the
+   managed policies `CachingDisabled` and `AllViewerExceptHostHeader`.
+4. Tell the app about CloudFront:
+
+```ts title="fyrqo.config.ts"
+import { awsLambdaAdapter } from 'fyrqo/adapters/aws-lambda'
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  adapter: awsLambdaAdapter(),
+  // One proxy in front of AWS's own address: limits count each visitor, not CloudFront.
+  server: { trustProxy: 1 },
+  // The function sees its own host name, so the forms of the site come from another one.
+  app: { trustedOrigins: ['https://www.example.com'] },
+})
+```
+
+`server.trustProxy` counts the proxies in front of the Function URL, the gateway or the load balancer. Without it, the
+visitor is whoever asked that one. Whoever finds out the function's own address can go around CloudFront and write any
+visitor's address: let CloudFront add a header with a secret, and refuse requests without it in `src/hooks.ts`.
+
+The function has two handlers:
 
 | Handler | Use it for | The answer |
 | --- | --- | --- |
-| `index.handler` | API Gateway (HTTP API), or a Function URL in its default mode | Goes out whole, after the work that follows it |
+| `index.handler` | A Function URL in its default mode, API Gateway (an HTTP API, or a REST API), a load balancer | Goes out whole, after the work that follows it |
 | `index.stream` | A Function URL with the invoke mode `RESPONSE_STREAM` | Goes out as the page renders, before the work that follows it |
+
+- **A REST API** needs the binary media type `*/*`. Without it, pictures and compressed answers arrive as text.
+- **A load balancer** keeps only the last of several values with one name. Turn on *multi value headers* in its target
+  group to get them all.
+- **The stage of an HTTP API** is taken off the path. The links of the site do not have it: use the stage `$default`, or
+  a domain of your own.
 
 Lambda stops the process when the function ends, so the function ends only when the work after the answer is done:
 `ctx.defer`, `background()` hooks, the [jobs](/docs/jobs#where-jobs-run) a request sends, the refresh of a page with
@@ -269,9 +301,8 @@ For shared SQLite state point each process at the same writable local file. The 
 `:memory:` database stays private. File-backed connections enable WAL and wait up to five
 seconds on a busy database. Keep writable space for the WAL and shared-memory files.
 
-The managed adapters pass the visitor address from the Lambda v2 HTTP event, Netlify context
-or Vercel’s forwarded visitor header. A missing address makes IP limits share a bucket and
-triggers a warning. Lambda strips a matching named stage prefix from API Gateway’s raw path.
+The managed adapters pass the visitor's address: AWS's event has it, Netlify's context, and a header that Vercel writes.
+Requests without an address share one [IP limit](/docs/sessions#rate-limits), and the log says so.
 
 ### Slow and silent clients
 
