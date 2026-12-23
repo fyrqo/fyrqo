@@ -268,6 +268,13 @@ export async function handler(req) {
       expect(await built(options, og)).toEqual({ href, warned: [] })
   })
 
+  test('needs a protocol, and the build says so', async () => {
+    for (const site of ['acme.dev', 'acme.dev:443', '//acme.dev'])
+      await expect(built('{}', site)).rejects.toThrow(
+        `needs its protocol: "https://…", not "${site}"`,
+      )
+  })
+
   test('is the build’s own without that, and the build names the pages that hold it', async () => {
     const { href, warned } = await built('{}')
     expect(href).toBe('http://localhost/share')
