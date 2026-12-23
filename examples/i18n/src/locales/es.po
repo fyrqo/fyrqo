@@ -25,7 +25,7 @@ msgstr[0] "Un clic"
 msgstr[1] "# clics"
 msgstr[2] "# clics"
 
-#: src/components/LanguagePicker.tsx:8
+#: src/components/LanguagePicker.tsx:10
 msgid "Language"
 msgstr "Idioma"
 

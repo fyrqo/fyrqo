@@ -45,8 +45,12 @@ export const BUDGETS = {
   // (`setScopeLookup`, set by the server runtime): +35 B, 4,022 → 4,057 B.
   // Recover failed computations, bound reactive cycles and preserve pre-hydration input and selection.
   // 4.6 KB until a handler in a spread waited at the document like one that stands alone, which takes the compiler's
-  // rule for those events into the browser: +96 B, 4,707 → 4,803 B.
-  runtime: 4.7 * 1024,
+  // rule for those events into the browser: +96 B, 4,707 → 4,803 B. And until an island that starts kept what the
+  // server and the visitor put there (RFC 0006 as amended): its children by marks of their own, the texts and
+  // attributes of the branch it wants, one value in a translated page, and typed or restored fields with the state
+  // told. Most of it loads only where it is needed, as named exports of their own: comparing branches (about 440 B),
+  // fields (320 B), children (210 B). Every island has about 100 B more.
+  runtime: 5.8 * 1024,
   // Preserve native editing, links and keyboard focus while an island loads.
   // 1.03 KB until an early click reached only the element that was pressed, whatever mounting put in its place, and
   // custom elements could be used before their island was ready: +449 B, 1,055 → 1,504 B.

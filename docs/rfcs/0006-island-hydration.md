@@ -5,12 +5,17 @@
 - Status: accepted (the maintainer asked for this fix; it supersedes point 2 of ADR 0003)
 - Tracking issue: —
 
+> **Amended 2026-12-23:** an island that starts keeps what the server and the visitor put on the page. Its children
+> have marks of their own, static text and attributes of another branch are written instead of ignored, fields keep
+> what was typed or restored and tell the state, and a region that a page translation changed is repaired. A part that
+> does not match is drawn on its own, and the rest of the island stays. The sections below are updated to match.
+
 ## Summary
 
 An island adopts the HTML the server sent for it instead of rendering its component again over it. The server wraps
 each dynamic child inside an island in `<!--[-->…<!--]-->`; the browser's compiled code walks the existing nodes,
-claims them, and binds events, effects and refs to them. If the HTML does not match, that island alone falls back
-to the old behaviour (render from scratch). The island loader also bounds every wait, so an island always hydrates.
+claims them, and binds events, effects and refs to them. Where the HTML does not match, the island draws that part
+itself. The island loader also bounds every wait, so an island always hydrates.
 
 ## Motivation
 
@@ -37,14 +42,20 @@ run at all on a busy machine or in a hidden tab.
 fragment). Inside an island (`islandDepth > 0`, `island_depth > 0`) the output goes between `<!--[-->` and
 `<!--]-->`. Elsewhere the output is unchanged, so pages without islands are byte-identical to before.
 
+- The children of an island (`props.children`, which only the server renders) go between `<!--{-->` and `<!--}-->`,
+  wherever the island places them. The browser finds its slot by them. They are not the region marks, because a
+  region ends at the first `<!--]-->` beside its start. Children that show nothing reach the island as they are.
+  Of others it gets a tag of the island's HTML, in a list if that HTML has no such marks: the island did not show
+  them, or only their text, in an attribute or a `<textarea>`.
+- `fyrqo/vite` renders its root like the inside of an island, so `hydrate` works there too.
 - Raw text elements (`textarea`, `title`, `style`, `script`, …) get no markers: a comment there would be text.
 - A client-only page's fallback (`client:only`, `data-u`) is rendered outside the island depth: it is replaced,
   not hydrated. This also matches what the Rust renderer already did.
 - A streamed Suspense region keeps the island depth it was found at (the Rust renderer already did), so a region
   inside an island streams with markers.
 
-Fragments and arrays add no markers: their content is one region, and adjacent texts merged by the HTML parser
-are split again in the browser.
+Fragments and arrays add no markers: their content is one region. The HTML parser makes one node of adjacent texts:
+the first of them takes it in the browser, and the others get nodes of their own.
 
 ### Compiled code
 
@@ -60,29 +71,58 @@ on the copy, as before. `n(node, ...path)` finds a node by template child indexe
 as one node, its `<!--]-->`, which stands where the template has its `<!>` marker. The new form is also shorter than
 the old IIFE, so island chunks get smaller.
 
+A module calls `compare()` if one of its templates can stand where another one does, such as the branches of a
+condition. The compiler finds that out: two templates of the module have the same tag, it uses components of other
+files (those of `fyrqo`, such as `<Show>`, only show what they are given), or it has no island, so its parts are for
+others. Other modules do not load the code for it.
+
 ### Claiming
 
-While an island hydrates, a module-level cursor (the next server node, and the node the current region ends
-before) is set.
+While an island hydrates, a module-level list is set: the server nodes that are left for the region being filled.
 
 - **Templates are claimed when inserted, not when created.** JSX is a value: it can be created before its place
   (`const icon = <svg/>` above `return <button>{icon}</button>`), and component arguments are evaluated before the
   `insert` that places them. So while hydrating, a template call returns a function that, when the enclosing
-  `insert` reaches it, claims the node at the cursor and runs the bindings in the owner the JSX was created in.
+  `insert` reaches it, takes the next node of the list and runs the bindings in the owner the JSX was created in.
   If it is first used after hydration (a `Show` that was closed), it copies the template as usual.
 - **`insert` claims its region.** The region ends at its marker (or at a trailing `<!--]-->`, which then stays the
   marker) and starts after the matching `<!--[-->`. With neither (the island root) it is the whole container.
-  Text values claim text nodes: split where the parser merged adjacent texts, patched where the text differs.
-  `<For>`, `<Show>`, `<Suspense>`, `<ErrorBoundary>` and `.map()` need nothing special: their values are claimed
-  in order like any other.
-- **Checks.** A claimed template root must have the template's static structure: node types, tag names, and
-  regions where the template has `<!>`. Attributes and static text are not compared, because extensions and
-  user agents (`<details open>`) change them, and dynamic attributes are set again by their bindings anyway. A
-  region must end exactly at its marker.
-- **Fallback.** A mismatch throws and also sets a flag, so an error boundary that catches it does not hide it.
-  `hydrate()` disposes the partly hydrated island, dispatches `fyrqo:mismatch` on it (`fyrqo dev` logs one warning
-  naming the island) and renders it from scratch with `render()`. That is the old behaviour, so a mismatch is never
-  worse than before, and never leaves a half-bound island.
+  Text values take text nodes, corrected where the text differs. `<For>`, `<Show>`, `<Suspense>`, `<ErrorBoundary>`
+  and `.map()` need nothing special: their values are claimed in order like any other.
+- **Checks.** A node must have the template's static structure: node types, tag names, and regions where the template
+  has `<!>`. A dynamic last child has one too if it has siblings, so a region that no `insert` fills is noticed. It
+  goes when the template is drawn.
+- **What does not match is drawn.** A template whose node does not match is copied, as after a change of its state,
+  and takes the place of that node. Nodes that nothing took go. Both are a mismatch. All other nodes stay, with their
+  focus and what was typed in them.
+- **Another branch.** Two branches with the same tags fit each other, so the browser can want another one than the
+  server sent. After `compare()` a template counts how many of its texts and attributes are on the server's nodes,
+  less those that are not, and does the same for the other templates of the page that have these tags. If another one
+  has more of them, or itself less than none, the nodes get its own, and attributes that it does not have go (on a
+  custom element only those that a template has: the others are what the element gave itself). In all other cases
+  nothing is written: what a script, an extension or the visitor changed stays, such as a class, `<details open>` or
+  the text in a `contenteditable` element. A space after the HTML of a template says that its elements without
+  children show nothing. Content in one counts against it then, which tells `<td>{n}</td>` from `<td></td>`. Where
+  templates of a module have the same tags, but not the same attributes with a value from the state, these are in the
+  HTML with a space as their value. They count if they are there, whatever their value is.
+- **Children.** They are claimed where they stand and never drawn. An island that draws the part around them takes
+  their nodes along, also if it shows them later. If the server showed them and they cannot be found, the server HTML
+  stays and the loader reports `fyrqo:island-error`.
+- **Fields.** A field that differs from its own default was changed by the visitor or filled in by the browser: the
+  first write of its binding is skipped, and the field sends one `input` and one `change` event once the island is
+  live. A field that still has its default gets the state's value. Chrome restores fields after the page is parsed,
+  and sends no event for it, so the fields of an island are looked at again until `pageshow`. This runs before a click
+  or submit, and after the events that waited for the island. The code for it is in `fields()`, which only modules
+  with a form field or an `input`/`change` handler call.
+- **Report.** After a mismatch `hydrate()` dispatches `fyrqo:mismatch` on the island, once (`fyrqo dev` logs one
+  warning naming it).
+- **Fallback.** Code can throw because of the hydration itself, for example if it calls a DOM method on JSX. Then
+  `hydrate()` disposes the island and renders it from scratch with `render()`. That is the old behaviour, so it is
+  never worse than before, and never leaves a half-bound island. The server HTML stays until the new view is ready.
+
+**After hydration** a page translation goes on changing the page: Chrome replaces each text by a `<font>`, Firefox
+removes all comments. `insert` puts its end marker back if it is gone, and a new text goes in the place of the
+`<font>`, so a value is there once and nothing throws. Nodes that others added to a region stay.
 
 The loader calls `__fh` (`hydrate`) for islands and `__fr` (`render`) for client-only pages (`data-u`). Event
 capture and replay are unchanged, and better: the replayed event now reaches the same element the user touched.
@@ -130,4 +170,4 @@ right away should use a `ref`. If such code throws, the island falls back to ren
 ## Unresolved questions
 
 - `<Await>` on a promise that is still pending in the browser renders its fallback, which doesn't match the
-  server's resolved content, so that island falls back to rendering.
+  server's resolved content, so that part of the island is drawn again.

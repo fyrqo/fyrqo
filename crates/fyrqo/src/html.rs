@@ -30,18 +30,37 @@ pub fn esc(v: &Value) -> String {
 }
 
 pub fn esc_into(out: &mut String, v: &Value) {
+    write(out, v, true);
+}
+
+/// `esc_into` for an element that holds only text (`textarea`, `title`), where the marks around an island's children
+/// would show.
+pub fn text_into(out: &mut String, v: &Value) {
+    write(out, v, false);
+}
+
+fn write(out: &mut String, v: &Value, marks: bool) {
     match v {
         Value::Undefined | Value::Null | Value::Bool(_) => {}
         // Settled promises render their value; pending ones render nothing (like `esc`).
         Value::Promise(p) => {
             if let Some(Ok(v)) = p.peek() {
-                esc_into(out, &v);
+                write(out, &v, marks);
             }
         }
         Value::Html(h) => out.push_str(h),
         Value::Array(items) => {
             for item in items.iter() {
-                esc_into(out, item);
+                write(out, item, marks);
+            }
+        }
+        Value::Children(c) => {
+            if marks && c.first {
+                out.push_str("<!--{-->");
+            }
+            write(out, &c.value, marks);
+            if marks && c.last {
+                out.push_str("<!--}-->");
             }
         }
         other => out.push_str(&escape(&other.to_js_string())),
@@ -71,6 +90,9 @@ fn kebab(key: &str) -> String {
 
 /// One attribute with its leading space, or nothing (`ssrAttr`).
 pub fn attr(name: &str, value: &Value) -> String {
+    if let Value::Children(c) = value {
+        return attr(name, &c.value);
+    }
     let name = if name == "className" { "class" } else { name };
     let v = match (name, value) {
         ("class", Value::Array(items)) => {
@@ -105,6 +127,7 @@ pub fn attr(name: &str, value: &Value) -> String {
         // An object for any other attribute is a custom element's property, set in the browser.
         Value::Object(_)
         | Value::Array(_)
+        | Value::Html(_)
         | Value::Promise(_)
         | Value::File(_)
         | Value::Response(_)

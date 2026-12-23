@@ -45,7 +45,7 @@ test('raw text elements hold no hydration markers', () => {
   const code = emit(
     'export default function T(props: { v: string }) { return <div><textarea>{props.v}</textarea></div> }',
   )
-  expect(code).toContain('fyrqo::html::esc_into(&mut __h, &v_props')
+  expect(code).toContain('fyrqo::html::text_into(&mut __h, &v_props')
   expect(code).not.toContain('r.hole(')
 })
 
@@ -115,6 +115,8 @@ test('islands render their initial state; handlers are dropped', () => {
     "import { signal } from 'fyrqo'\nexport function C(props: { start?: number }) { const n = signal(props.start ?? 0); return <button onClick={() => n.value++}>{n.value}</button> }\nexport default function P() { return <C start={2} /> }",
   )
   expect(code).toContain('r.island("src/routes/+page.tsx", "C"')
+  // Its own code gets the props with the children marked for the browser.
+  expect(code).toContain('let p = r.island_props("src/routes/+page.tsx", &props)')
   expect(code).not.toContain('onClick')
 })
 

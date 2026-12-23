@@ -37,6 +37,18 @@ pub enum Value {
     Error(Arc<crate::answers::ErrorValue>),
     /// A `URL` (`ctx.url`, the `url` prop): its plain fields, and its address where a string is wanted.
     Url(Arc<crate::Url>),
+    /// A child of an island, as the island's code gets it ([`Render::island_props`](crate::Render::island_props)).
+    Children(Arc<Children>),
+}
+
+/// A child of an island: it acts like the value it is, and is an object to `typeof`. Where it is rendered,
+/// `<!--{-->` goes before the first child and `<!--}-->` after the last: the browser has no copy of them and finds
+/// them by these marks.
+#[derive(Debug)]
+pub struct Children {
+    pub(crate) value: Value,
+    pub(crate) first: bool,
+    pub(crate) last: bool,
 }
 
 /// A `File` of a posted form: its name, type and size, and its text (`await file.text()`).
@@ -118,7 +130,8 @@ impl Value {
             | Value::File(_)
             | Value::Response(_)
             | Value::Error(_)
-            | Value::Url(_) => "object",
+            | Value::Url(_)
+            | Value::Children(_) => "object",
             Value::Bool(_) => "boolean",
             Value::Number(_) => "number",
             Value::String(_) => "string",
@@ -152,6 +165,7 @@ impl Value {
             | Value::Response(_)
             | Value::Error(_)
             | Value::Url(_) => string_to_number(&self.to_js_string()),
+            Value::Children(c) => c.value.to_number(),
         }
     }
 
@@ -174,6 +188,7 @@ impl Value {
             Value::Response(_) => "[object Response]".into(),
             Value::Error(e) => e.to_string(),
             Value::Url(u) => u.href(),
+            Value::Children(c) => c.value.to_js_string(),
         }
     }
 
@@ -209,6 +224,7 @@ impl Value {
             Value::Response(r) => r.get(key),
             Value::Error(e) => e.get(key),
             Value::Url(u) => u.get(key),
+            Value::Children(c) => c.value.get(key),
             _ => Value::Undefined,
         }
     }
@@ -288,6 +304,7 @@ impl Value {
             }
             Value::Error(e) => e.own().to_json_value(),
             Value::Url(u) => serde_json::Value::String(u.href()),
+            Value::Children(c) => c.value.to_json_value(),
         }
     }
 }
@@ -467,6 +484,7 @@ fn write_json(out: &mut String, v: &Value) {
         Value::Promise(_) | Value::File(_) | Value::Response(_) => out.push_str("{}"),
         Value::Error(e) => write_json(out, &e.own()),
         Value::Url(u) => write_json_string(out, &u.href()),
+        Value::Children(c) => write_json(out, &c.value),
         Value::Object(o) => {
             out.push('{');
             let mut first = true;
@@ -509,6 +527,7 @@ fn primitive(v: &Value) -> Value {
         | Value::Response(_)
         | Value::Error(_)
         | Value::Url(_) => Value::str(v.to_js_string()),
+        Value::Children(c) => primitive(&c.value),
         other => other.clone(),
     }
 }
@@ -740,6 +759,7 @@ impl Value {
                 let (a, b) = (relative(start, u.len(), 0), relative(end, u.len(), u.len()));
                 Value::str(if a < b { String::from_utf16_lossy(&u[a..b]) } else { String::new() })
             }
+            Value::Children(c) => c.value.slice(start, end),
             _ => Value::Undefined,
         }
     }
@@ -759,6 +779,7 @@ impl Value {
                 let u = utf16(s);
                 find16(&u, &utf16(&needle.to_js_string()), position(from, u.len(), 0)).is_some()
             }
+            Value::Children(c) => c.value.includes_from(needle, from),
             _ => false,
         }
     }
@@ -779,12 +800,16 @@ impl Value {
                 let u = utf16(s);
                 find16(&u, &utf16(&needle.to_js_string()), position(from, u.len(), 0))
             }
+            Value::Children(c) => return c.value.index_of_from(needle, from),
             _ => None,
         };
         Value::Number(found.map_or(-1.0, |i| i as f64))
     }
     /// `concat`: arrays append the items of array arguments; strings append the text.
     pub fn concat(&self, other: &Value) -> Value {
+        if let Value::Children(c) = self {
+            return c.value.concat(other);
+        }
         if let Value::String(s) = self {
             return Value::str(format!("{s}{}", other.to_js_string()));
         }
@@ -1231,6 +1256,7 @@ impl Serialize for Value {
             Value::Promise(_) | Value::File(_) | Value::Response(_) => s.serialize_map(Some(0))?.end(),
             Value::Error(e) => e.own().serialize(s),
             Value::Url(u) => s.serialize_str(&u.href()),
+            Value::Children(c) => c.value.serialize(s),
         }
     }
 }
@@ -1250,6 +1276,7 @@ pub fn iterable(v: &Value) -> crate::Result<Value> {
     match v {
         Value::Array(_) => Ok(v.clone()),
         Value::String(s) => Ok(Value::array(s.chars().map(|c| Value::str(c.to_string())).collect())),
+        Value::Children(c) => iterable(&c.value),
         Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) => {
             Err(crate::other(format!("TypeError: {} is not iterable", v.to_js_string())))
         }

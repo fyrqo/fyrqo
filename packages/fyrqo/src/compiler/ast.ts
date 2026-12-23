@@ -90,3 +90,17 @@ export const jsxAttrName = (attr: unknown): string => {
   const name = field(attr, 'name')
   return field(name, 'type') === 'JSXNamespacedName' ? jsxName(name) : text(field(name, 'name'))
 }
+
+/** Whether `test` holds for a node or one in it. */
+export function some(node: AnyNode, test: (n: AnyNode) => boolean): boolean {
+  if (test(node)) return true
+  for (const key in node) {
+    const value = node[key]
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item) && some(item, test)) return true
+    } else if (isNode(value) && some(value, test)) {
+      return true
+    }
+  }
+  return false
+}

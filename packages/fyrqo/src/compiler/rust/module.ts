@@ -635,7 +635,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       }
       if (island) {
         out.push(
-          `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { let p = props.clone(); r.island(${rustStr(scan.id)}, ${rustStr(d.name)}, props, move |r| ${rustName}__body(r, p), None).await }`,
+          `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { let p = r.island_props(${rustStr(scan.id)}, &props); r.island(${rustStr(scan.id)}, ${rustStr(d.name)}, props, move |r| ${rustName}__body(r, p), None).await }`,
         )
         out.push(
           `async fn ${rustName}__body(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${body} }`,

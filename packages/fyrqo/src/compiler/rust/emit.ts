@@ -2581,8 +2581,9 @@ export class Emitter {
           const child = this.childValue(kid, scope)
           if (literal) code += `__h.push_str(&fyrqo::html::raw(&${child}));`
           else {
-            const helper =
-              kid.kind === 'element' || RAW_TEXT_ELEMENTS.has(tag)
+            const helper = RAW_TEXT_ELEMENTS.has(tag)
+              ? 'fyrqo::html::text_into'
+              : kid.kind === 'element'
                 ? 'fyrqo::html::esc_into'
                 : 'r.hole'
             code += `${helper}(&mut __h, &${child});`
@@ -2647,7 +2648,7 @@ export class Emitter {
           raw =
             name === 'innerHTML'
               ? `__h.push_str(&fyrqo::html::raw(&${this.expr(expr, scope)}));`
-              : `fyrqo::html::esc_into(&mut __h, &${this.expr(expr, scope)});`
+              : `fyrqo::html::text_into(&mut __h, &${this.expr(expr, scope)});`
           continue
         }
         const lit = name === 'style' ? undefined : literal(expr)
@@ -2663,7 +2664,7 @@ export class Emitter {
       push('>')
       if (VOID_ELEMENTS.has(tag)) return
       // Dynamic children are marked inside islands (`hole`), like the TS runtime does.
-      const hole = RAW_TEXT_ELEMENTS.has(tag) ? 'fyrqo::html::esc_into(' : 'r.hole('
+      const hole = RAW_TEXT_ELEMENTS.has(tag) ? 'fyrqo::html::text_into(' : 'r.hole('
       if (raw !== undefined) op(raw)
       else
         for (const kid of children(el.children)) {

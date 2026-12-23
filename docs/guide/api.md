@@ -4018,17 +4018,15 @@ Mount or hydrate a component in a Vite browser entry.
 
 | Export | What it does |
 | --- | --- |
-| `hydrate` | Hydrates `container`. |
+| `hydrate` | Bind a component to existing server HTML. |
 | `render` | Renders `fn()` into `container`, replacing its content. |
 
 #### `hydrate`
 
-Hydrates `container`: adopts the server-rendered DOM inside it as the output of `fn()`, binding
-events and effects to the existing nodes. If the DOM does not match, dispatches `fyrqo:mismatch`
-on `container` and renders `fn()` from scratch instead. Returns a disposer.
+Bind a component to existing server HTML. In development the console names an element that does not match.
 
 ```ts
-function hydrate(fn: () => Value, container: Element): () => void
+function hydrate(fn: () => unknown, container: Element): () => void
 ```
 
 #### `render`
@@ -4055,7 +4053,8 @@ Render a component in a Vite SSR entry.
 
 #### `renderToString`
 
-Render one Vite root in its own request scope. The browser hydrates that root as a whole.
+Render one Vite root in its own request scope. The browser hydrates that root as a whole: comments in the HTML tell
+it where the text of a value starts and ends.
 
 ```ts
 function renderToString(component: () => unknown, options?: {

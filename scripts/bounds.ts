@@ -57,6 +57,13 @@ export const BOUNDS: Record<string, Bound> = {
     "The next page's new stylesheets (`css.split`), added before its swap and dropped at the swap.",
   ),
   'dom/router.ts:prefetched': limit('NAV_PREFETCH_MAX_ENTRIES', 'NAV_PREFETCH_MAX_BYTES'),
+  'dom/runtime.ts:made': keys(
+    'The HTML of each template in the modules a page has loaded, taken over by `alike` when an island compares them.',
+  ),
+  'dom/runtime.ts:alike': keys('The templates in the modules a page has loaded, by their tags.'),
+  'dom/runtime.ts:known': emptied(
+    'The form fields of the islands that started while the page was loading, dropped once it has loaded.',
+  ),
   'openapi/validate.ts:patterns': limit('SCHEMA_PATTERN_CACHE'),
   'data/turns.ts:lines': emptied(
     'The files somebody writes to now, and who waits for each; one leaves with its last writer.',

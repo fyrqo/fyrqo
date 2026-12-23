@@ -83,8 +83,11 @@ export function renderPage() {
 
 Run `npx vite build --ssr server.tsx --outDir dist-server`. In your
 [Vite SSR host](https://vite.dev/guide/ssr), call `await renderPage()` for each request.
-Put the returned HTML inside the empty `<main>` in the built index. Use the same props in
-both entries. The client example above attaches to the existing nodes. Each server render
+Put the returned HTML inside the empty `<main>` in the built index, as it is: the comments
+in it tell `hydrate` where a value starts and ends. Use the same props in
+both entries. The client example above attaches to the existing nodes. A part that doesn't
+match the component is drawn again, and in development the console names the element. What a
+visitor typed before the script arrived [stays](/docs/islands#form-fields). Each server render
 has a fresh request scope and waits for async content. A second argument such as
 `{ timeout: 3000 }` bounds the wait in milliseconds.
 

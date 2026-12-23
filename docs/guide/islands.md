@@ -256,11 +256,36 @@ Reconnecting starts at `waiting`.
 
 An island **hydrates**: its code adopts the HTML the server sent instead of rendering it again. Event handlers, effects and refs attach to the nodes already on the page, so nothing is removed or rebuilt. CSS entrance animations and `@starting-style` transitions play once, images and custom elements inside stay as they are, and focus, scroll position and text selection survive.
 
-To make that possible, the server wraps each dynamic child inside an island in a pair of comments, `<!--[-->…<!--]-->`. Static pages and the static parts of a page carry none.
+To make that possible, the server wraps each dynamic child inside an island in a pair of comments, `<!--[-->…<!--]-->`, and the [children](#static-children) of the island in `<!--{-->…<!--}-->`. Static pages and the static parts of a page carry none.
 
-When the HTML in the browser doesn't match what the island renders (something edited it before the island loaded, or the server and browser computed different structure), that island alone is rendered from scratch, as if it had no server HTML, and `fyrqo dev` logs a warning naming it. Text that differs (a clock, a random id) is simply updated in place. A [client-only page](/docs/rendering) (`export const ssr = false`) is always rendered in the browser: its server HTML is only the loading state.
+The page can differ from what the island renders. Then this happens:
 
-JSX inside an island is placed when it is inserted. While an island hydrates, a JSX value is not a DOM node yet: don't call DOM methods on it directly (`(<div />).append(…)`); use a `ref` instead.
+| What differs when the island starts | What you see |
+| --- | --- |
+| A value or a branch of a condition: a clock, a saved setting | The island's own. If the other branch has the same tags, the elements stay and get its texts and attributes |
+| Something a script, an extension or the visitor changed in the fixed parts: a class, an attribute, `<details open>`, text in a `contenteditable` element | It stays, if the server sent the branch that the island wants |
+| A form field: the visitor changed it, or the browser filled it in again | It stays, and [the island is told](#form-fields) |
+| The elements: one is missing, one was added, or the tag is another | The island draws that part again. The rest stays, with its focus and what was typed. `fyrqo dev` logs a warning naming the island |
+
+A [client-only page](/docs/rendering) (`export const ssr = false`) is always rendered in the browser: its server HTML is only the loading state.
+
+When a visitor lets the browser translate the page, islands go on working: each value shows once, and the browser translates new values too.
+
+JSX inside an island is placed when it is inserted. While an island hydrates, a JSX value is not a DOM node yet: don't call DOM methods on it directly (`(<div />).append(…)`); use a `ref` instead. If the code of an island throws because of that, the island is rendered from scratch, as if it had no server HTML.
+
+### Form fields
+
+A visitor can type before the code of the island has arrived. And a browser fills in a form again after Back or a reload. A field that no longer has the value the server sent keeps what is in it. Once the island is live, that field sends one `input` and one `change` event, as if the visitor changed it at that moment, so your handlers put the text into the state. A field that nobody changed shows the state, for example a saved draft.
+
+If a change does more than set state, such as a `<select>` that opens another page, tell the browser not to fill it in. Otherwise Back opens that page again:
+
+```tsx
+<form autocomplete="off">
+  <select onChange={(e) => location.assign(e.currentTarget.value)}>…</select>
+</form>
+```
+
+All browsers read `autocomplete="off"` on the form. On the `<select>` itself Safari ignores it.
 
 ## Props
 
@@ -281,9 +306,22 @@ export function Disclosure(props: ParentProps<{ label: string }>) {
 }
 ```
 
-Render the slot once and unconditionally in its own JSX expression. Use `hidden` or a native
-control to reveal it. This is static markup. A render callback, a nested interactive island or
-a client-only page needs its own data and browser component instead.
+Render the slot once, in its own JSX expression, anywhere in the island: alone, in a fragment
+or between other elements. A `<Show>` can take it away and bring it back. The server has to
+render it though: a panel that is closed in the server HTML has no children to show later. Use
+`hidden` or a native control there.
+
+`props.children ? … : …` tells whether there are children: `{show && <p />}` counts as none while
+`show` is false.
+
+For the island this is static markup. A component among the children that needs the browser
+becomes an island of its own. A render callback or a client-only page needs its own data and
+browser component instead.
+
+An island that draws the part around its children again takes their nodes along. If it
+can't find them, the server HTML stays as it is, and the island reports
+[`fyrqo:island-error`](/docs/error-handling). This happens when something removed the comments
+around them before the island started. Firefox does so when it translates a page.
 
 ## Behaviour islands
 

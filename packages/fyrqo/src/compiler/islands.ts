@@ -1,5 +1,5 @@
 import type { Program } from 'oxc-parser'
-import { type AnyNode, anyNode, asNode, asNodes, isNode, jsxName, unwrapTs } from './ast.ts'
+import { type AnyNode, anyNode, asNode, asNodes, isNode, jsxName, some, unwrapTs } from './ast.ts'
 import {
   type ImportedName,
   importedName,
@@ -46,19 +46,6 @@ export interface Islands {
 }
 
 const UNREAD: ReactiveLookup = () => undefined
-
-function some(node: AnyNode, test: (n: AnyNode) => boolean): boolean {
-  if (test(node)) return true
-  for (const key in node) {
-    const value = node[key]
-    if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item) && some(item, test)) return true
-    } else if (isNode(value) && some(value, test)) {
-      return true
-    }
-  }
-  return false
-}
 
 const isComponentIdent = (name: string): boolean => /^[A-Z]/.test(name)
 

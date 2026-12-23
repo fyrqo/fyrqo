@@ -48,19 +48,28 @@ describe('dom mode', () => {
     expect(code).toContain('export const A = () => _tmpl$0()')
   })
 
+  test('has no tag in the value of a fixed attribute', () => {
+    const { code } = dom(
+      `export const A = (p) => <a title="<b><!></b>" data-x={'<i>'}>All {p.n}</a>`,
+    )
+    expect(code).toContain(
+      '_$template("<a title=\\"&lt;b>&lt;!>&lt;/b>\\" data-x=\\"&lt;i>\\">All <!></a>")',
+    )
+  })
+
   test('binds dynamic children, attributes, properties and events', () => {
     const { code } =
       dom(`export const A = (p) => <label for="x" title={p.t} onClick={p.go} onScroll={p.s}>
       Name: {p.name} <input value={p.v} ref={p.r} /> {p.after}
     </label>`)
-    expect(code).toContain('_$template("<label for=\\"x\\">Name: <!> <input> </label>")')
+    expect(code).toContain('_$template("<label for=\\"x\\">Name: <!> <input> <!></label>")')
     expect(code).toContain('_$attr(_el$0, "title", () => p.t)')
     expect(code).toContain('_el$0.$$click = p.go')
     expect(code).toContain('_$on(_el$0, "scroll", p.s)')
     expect(code).toContain('_$insert(_el$0, () => p.name, _el$0_0)')
     expect(code).toContain('_$prop(_el$0_1, "value", () => p.v)')
     expect(code).toContain('(p.r)?.(_el$0_1)')
-    expect(code).toContain('_$insert(_el$0, () => p.after)')
+    expect(code).toContain('_$insert(_el$0, () => p.after) })')
     expect(code).toContain('_$delegate(["click"])')
   })
 
@@ -74,13 +83,22 @@ describe('dom mode', () => {
     expect(code).toContain('_$delegate(["touchend"])')
   })
 
+  test('loads the care for form fields only where there are any, or a handler of their events', () => {
+    const called = (source: string) => dom(source).code.includes('_$fields();')
+    for (const field of ['<input />', '<textarea />', '<select />', '<p><input name="q" /></p>'])
+      expect(called(`export const A = () => ${field}`)).toBe(true)
+    for (const event of ['onInput', 'onChange', 'on:input'])
+      expect(called(`export const A = (p) => <form ${event}={p.f}>{p.children}</form>`)).toBe(true)
+    expect(called('export const A = (p) => <button onClick={p.f}>input {p.n}</button>')).toBe(false)
+  })
+
   test("sets a select's value once its options are in", () => {
     const { code } = dom(
       `const f = (p) => <select value={p.v} onChange={p.f}>{p.list.map((o) => <option value={o}>{o}</option>)}</select>`,
     )
     const options = code.indexOf('_$insert(_el$0')
     expect(options).toBeGreaterThan(-1)
-    expect(code.indexOf('_$prop(_el$0, "value"')).toBeGreaterThan(options)
+    expect(code.indexOf('_$select(_el$0, () => p.v)')).toBeGreaterThan(options)
   })
 
   test('inlines literal expressions and drops false attributes', () => {
@@ -119,12 +137,81 @@ describe('dom mode', () => {
     expect(code).toContain('_$attr(_el$0, "title", () => 1 + p.n)')
     expect(code).toContain('_$attr(_el$0, "data-x", x as string)')
     expect(code).toContain('() => a ? p.b : 2')
-    expect(code).toContain('_$insert(_el$0, () => p.c)')
+    expect(code).toContain('_$insert(_el$0, () => p.c) })')
   })
 
   test('svg roots are parsed in the svg namespace', () => {
     const { code } = dom('export const A = () => <path d="M0" />')
-    expect(code).toContain('_$template("<path d=\\"M0\\"></path>", true)')
+    expect(code).toContain('_$template(" <svg><path d=\\"M0\\"></path></svg>")')
+  })
+
+  test('parts are compared where one can stand in the place of another', () => {
+    const compares = (source: string) => dom(source).code.includes('_$compare();')
+    const apart = [
+      'export const A = (p) => <button onClick={p.f}>{p.n}</button>',
+      // Parts with another root tag each. The components of `fyrqo` show what they are given.
+      `import { For, Show } from 'fyrqo'
+      export const A = (p) => <div onClick={p.f}>
+        <Show when={p.on} fallback={<i>no</i>}><b>yes</b></Show>
+        <For each={p.list}>{(x) => <li>{x}</li>}</For>
+      </div>`,
+      'const Row = (p) => <li>{p.x}</li>; export function A(p) { return <ul onClick={p.f}><Row x={1} /></ul> }',
+      // What other files use as a component is compared there.
+      `const row = (x) => <li>{x}</li>
+      export const Icon = () => <svg />
+      export const size = 1
+      export const A = (p) => <ul onClick={p.f}>{p.list.map(row)}</ul>`,
+    ]
+    for (const source of apart) expect([source, compares(source)]).toEqual([source, false])
+    const alike = [
+      'export const A = (p) => <div onClick={p.f}>{p.on ? <b>yes</b> : <b>no</b>}</div>',
+      "import { Icon } from './Icon.tsx'; export const A = (p) => <button onClick={p.f}><Icon /></button>",
+      'export const A = (p) => <button onClick={p.f}><p.icon /></button>',
+      // Without an island its parts are for those of other files.
+      'export const Icon = () => <b>x</b>',
+      'export const row = (x) => <li>{x}</li>; export const A = (p) => <ul onClick={p.f} />',
+      'const icon = <i />; export const A = (p) => <ul onClick={p.f} />; export { icon as star }',
+    ]
+    for (const source of alike) expect([source, compares(source)]).toEqual([source, true])
+  })
+
+  test('a template tells whether its elements without a value show nothing, and stands once', () => {
+    const made = (jsx: string) =>
+      [...dom(`export const A = (p) => ${jsx}`).code.matchAll(/_\$template\((".*?")\);/g)].map(
+        (m) => JSON.parse(m[1] ?? ''),
+      )
+    expect(made('<td>{p.x}</td>')).toEqual(['<td></td>'])
+    expect(made('<td></td>')).toEqual(['<td></td> '])
+    expect(made('<tr><td>{p.x}</td><td class="no" /></tr>')).toEqual([
+      '<tr><td><!></td><td class="no"></td></tr> ',
+    ])
+    // These can have content that is not in the source.
+    for (const filled of [
+      '<div ref={p.r} />',
+      '<p innerHTML={p.html} />',
+      '<x-tabs />',
+      '<p {...p.all} />',
+      '<textarea />',
+    ])
+      expect(made(filled)[0]).not.toEndWith(' ')
+    expect(made('p.on ? <td>{p.x}</td> : <td>{p.y}</td>')).toEqual(['<td></td>'])
+    // A space stands for a value of an attribute where that tells templates with the same tags apart.
+    expect(made('p.on ? <p class={p.c} title={p.t}>{p.x}</p> : <p title={p.t}>{p.y}</p>')).toEqual([
+      '<p class=" " title=" "></p>',
+      '<p title=" "></p>',
+    ])
+    expect(made('p.on ? <p class={p.c}>{p.x}</p> : <p class={p.d} lang="en">{p.y}</p>')).toEqual([
+      '<p></p>',
+      '<p lang="en"></p>',
+    ])
+    // Not one that the browser would act on before it has its value.
+    expect(made('p.on ? <img src={p.a} alt="A" /> : <img alt="B" />')).toEqual([
+      '<img alt="A">',
+      '<img alt="B">',
+    ])
+    expect(made('p.on ? <x-a open={p.a}><b /></x-a> : <x-a><b /></x-a>')).toEqual([
+      '<x-a><b></b></x-a>',
+    ])
   })
 
   test('exports islands for the loader', () => {
@@ -141,7 +228,7 @@ describe('dom mode', () => {
     const { code } = dom(
       'export const A = (p) => <ul><li>a</li><li onClick={p.go}>{p.x} b</li>{p.rest}</ul>',
     )
-    expect(code).toContain('_$template("<ul><li>a</li><li><!> b</li></ul>")')
+    expect(code).toContain('_$template("<ul><li>a</li><li><!> b</li><!></ul>")')
     // Child nodes are found by `n` (which steps over server regions), never by childNodes.
     expect(code).toContain(
       'export const A = (p) => _tmpl$0((_el$0) => { const _el$0_0 = _$n(_el$0, 1); const _el$0_1 = _$n(_el$0, 1, 0);',
@@ -170,8 +257,9 @@ describe('ssr mode', () => {
       'export const A = (p) => <div>{p.a}<Card />{p.b}<title>{p.t}</title><textarea>{p.v}</textarea></div>',
     )
     expect(code).toContain('_$hole(() => p.a), _$hole(_$c(Card, {})), _$hole(() => p.b)')
-    expect(code).toContain('_$esc(() => p.t)')
-    expect(code).toContain('_$esc(() => p.v)')
+    // `false`: without the marks around the children of an island either.
+    expect(code).toContain('_$esc(() => p.t, false)')
+    expect(code).toContain('_$esc(() => p.v, false)')
   })
 
   test('handles innerHTML, spread and self-closing elements', () => {

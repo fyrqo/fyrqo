@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import type { PageModule } from '#router'
 import { ISLAND_PROPS_WARN_BYTES } from '../../src/config/defaults.ts'
 import { createHandler } from '../../src/server/index.ts'
-import { island, largeProps, renderToString, SSRNode } from '../../src/server/runtime.ts'
+import { esc, island, largeProps, renderToString, SSRNode } from '../../src/server/runtime.ts'
 
 // The same cases and words as the Rust runtime's test in `crates/fyrqo/src/render.rs`.
 test('large island props get a warning: they are in the HTML of every page that renders the island', () => {
@@ -83,4 +83,23 @@ test('the handler passes `app.islands.propsWarn` to the render', async () => {
     expect.stringContaining('its props are 3 KB of JSON'),
   ])
   expect(await warnings({ propsWarn: 0 })).toEqual([])
+})
+
+// As in the Rust runtime's test of the children's marks, with the same tag.
+test('the children arrive as a tag of the HTML, in a list if that has no marks of them', () => {
+  const render = (view: (props: { children: unknown }) => string): string => {
+    const Box = island(
+      '/box.tsx',
+      'Box',
+      (props: { children: unknown }) => new SSRNode(view(props)),
+    )
+    const ctx = { resolveIsland: () => '/_fyrqo/box.js', islands: [], dev: false }
+    return renderToString(() => Box({ children: new SSRNode('<p>x</p>') }), ctx)
+  }
+  expect(render(() => '<b>closed</b>')).toBe(
+    '<fyrqo-island data-c="/_fyrqo/box.js" data-e="Box" data-p="{&quot;children&quot;:[&quot;W/\\&quot;d-113g45i\\&quot;&quot;]}"><b>closed</b></fyrqo-island>',
+  )
+  const open = render((props) => `<b>${esc(props.children)}</b>`)
+  expect(open).toContain('data-p="{&quot;children&quot;:&quot;W/')
+  expect(open).toContain('<b><!--{--><p>x</p><!--}--></b>')
 })

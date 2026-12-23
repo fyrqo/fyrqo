@@ -65,14 +65,67 @@ describe('scope and onMount', () => {
 })
 
 describe('runtime primitives', () => {
+  test('a drawn copy has no mark of a last child, and a fixed attribute its text', async () => {
+    const m = await load(
+      `export const A = (p) => <p title="<b><!></b>">Hi {p.a}, <b>all {p.b}</b> and {p.c}</p>`,
+    )
+    const el = document.createElement('div')
+    const A = m.A as (p: Record<string, unknown>) => Node
+    render(() => A({ a: 1, b: 2, c: 3 }), el)
+    expect(el.firstElementChild?.getAttribute('title')).toBe('<b><!></b>')
+    expect(el.textContent).toBe('Hi 1, all 2 and 3')
+    // The one that is left stands before a text, where its value goes.
+    const marks = [...el.innerHTML.matchAll(/<!--.*?-->/g)]
+    expect(marks).toHaveLength(1)
+  })
+
+  test('a new text is written once, and rows go in the order of the page', async () => {
+    const m = await load(
+      `import { For, signal } from 'fyrqo'
+       export const rows = signal(['a', 'b', 'c'])
+       export const A = () => <ul><For each={rows.value}>{(r) => <li>{r}</li>}</For></ul>`,
+    )
+    const el = document.createElement('div')
+    document.body.append(el)
+    const read: string[] = []
+    const data = Object.getOwnPropertyDescriptor(CharacterData.prototype, 'data')
+    if (!data) throw new Error('no data')
+    Object.defineProperty(CharacterData.prototype, 'data', {
+      ...data,
+      get(this: CharacterData) {
+        const text: string = data.get?.call(this)
+        read.push(text)
+        return text
+      },
+    })
+    const dispose = render(m.A as () => unknown, el)
+    Object.defineProperty(CharacterData.prototype, 'data', data)
+    expect([el.textContent, read]).toEqual(['abc', []])
+    const gone: string[] = []
+    const ul = el.firstElementChild
+    if (!ul) throw new Error('no list')
+    ul.removeChild = (node) => {
+      gone.push(node.textContent ?? '')
+      return Element.prototype.removeChild.call<Element, [typeof node], typeof node>(ul, node)
+    }
+    ;(m.rows as { value: string[] }).value = ['b']
+    expect([el.textContent, gone]).toEqual(['b', ['a', 'c']])
+    dispose()
+    el.remove()
+  })
+
   test('template clones parsed html', () => {
     const t = template('<p class="a">hi</p>')
     const a = t() as HTMLElement
     const b = t() as HTMLElement
     expect(a.outerHTML).toBe('<p class="a">hi</p>')
     expect(a).not.toBe(b)
-    const svg = template('<circle r="2"></circle>', true)() as Element
+    const svg = template(' <svg><circle r="2"></circle></svg>')() as Element
+    expect(svg.outerHTML).toBe('<circle r="2"></circle>')
     expect(svg.namespaceURI).toBe('http://www.w3.org/2000/svg')
+    // An `svg` of its own with the same content is another template.
+    const whole = template('<svg><circle r="2"></circle></svg>')() as Element
+    expect(whole.outerHTML).toBe('<svg><circle r="2"></circle></svg>')
   })
 
   test('insert renders and updates values', () => {
