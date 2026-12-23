@@ -9,6 +9,7 @@ import type { RevalidateOptions, Rules } from '#router'
 import type { RateLimit } from '#router/rules'
 import { isNode } from '../ast.ts'
 import { findIslands, nameDefault } from '../islands.ts'
+import type { ReactiveLookup } from '../reactive-imports.ts'
 import { EXIT } from './answers.ts'
 import { isCodecLiteral } from './codecs.ts'
 import {
@@ -100,6 +101,7 @@ export function scanModule(
   id: string,
   source: string,
   kind: ModuleKind = moduleKind(file),
+  reactive?: ReactiveLookup,
 ): ModuleScan {
   const parsed = parseSync(file, source, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' })
   const fatal = parsed.errors.filter((e) => e.severity === 'Error')
@@ -107,7 +109,7 @@ export function scanModule(
   const program = parsed.program
   if (!/\bssr\s*=\s*false\b/.test(source)) {
     const named = nameDefault(program, source)
-    if (named !== source) return scanModule(file, id, named, kind)
+    if (named !== source) return scanModule(file, id, named, kind, reactive)
   }
   const scan: ModuleScan = {
     file,
@@ -294,7 +296,8 @@ export function scanModule(
       readOption(scan.options, name, local.init ?? null, kind, file, source)
   }
   scan.clientOnly = kind === 'page' && scan.options.ssr === false
-  scan.islands = findIslands(program, source, scan.clientOnly, file).map((i) => i.name)
+  const found = { clientPage: scan.clientOnly, file, reactive }
+  scan.islands = findIslands(program, source, found).sites.map((i) => i.name)
   return scan
 }
 

@@ -1,7 +1,12 @@
-import { expect, test } from 'bun:test'
+import { afterAll, expect, test } from 'bun:test'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type FyrqoViteOptions, fyrqo } from '../../src/cli/vite.ts'
 import { renderToString } from '../../src/cli/vite-server.ts'
+import { projects } from './fixtures/app.ts'
+
+const { create, remove } = projects()
+afterAll(remove)
 
 const root = join(import.meta.dir, 'app')
 const config = { root, env: { DEV: true, BASE_URL: '/' }, envPrefix: ['PUBLIC_'] }
@@ -36,6 +41,39 @@ test('Vite compiles each environment with stable ids and the same local runtime'
     'widgets/Count.tsx:ssr:Count',
     'widgets/Count.tsx:dom',
   ])
+})
+
+test('an imported hook is followed through aliases, and an edit of it reaches its callers', () => {
+  const seen: string[] = []
+  const app = create({
+    'src/cart.ts': "import { count } from './count'\nexport const useCart = () => count",
+    'src/count.ts': 'export const count = { value: 1 }',
+  })
+  const p = fyrqo({ onIslands: (_id, names, mode) => seen.push([mode, ...names].join(' ')) })
+  const alias = [{ find: '@', replacement: join(app, 'src') }]
+  p.configResolved({ ...config, root: app, resolve: { alias } })
+  const file = join(app, 'src', 'Cart.tsx')
+  const compiled = (): string[] => {
+    const source =
+      "import { useCart } from '@/cart'\nexport const Cart = () => <p>{useCart().value}</p>"
+    p.transform(source, file)
+    p.transform(source, `${file}?t=1`, { ssr: true })
+    return seen.splice(0)
+  }
+  const again = (edited: string, ...modules: string[]) =>
+    p.hotUpdate.call(
+      { environment: { moduleGraph: { getModulesByFile: (f: unknown) => [`module ${f}`] } } },
+      { file: join(app, 'src', edited), modules },
+    )
+  expect(compiled()).toEqual(['dom', 'ssr'])
+  writeFileSync(
+    join(app, 'src', 'count.ts'),
+    "import { signal } from 'fyrqo'\nexport const count = signal(1)",
+  )
+  expect(again('count.ts', 'count')).toEqual(['count', `module ${file}`])
+  expect(again('cart.ts')).toEqual([`module ${file}`])
+  expect(again('other.ts', 'other')).toBeUndefined()
+  expect(compiled()).toEqual(['dom Cart', 'ssr Cart'])
 })
 
 test('only project JSX is compiled and the caller may select a subset', () => {

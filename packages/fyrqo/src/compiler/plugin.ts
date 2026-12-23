@@ -4,7 +4,9 @@ import { parseSync } from 'oxc-parser'
 import { realPath } from '#config/fs'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import { type ExtractedMessage, type LocalizeOptions, localize } from './i18n.ts'
+import type { HookCall } from './islands.ts'
 import { OUTBOUND_IMPORT, readsGlobalFetch } from './outbound.ts'
+import type { ReactiveLookup } from './reactive-imports.ts'
 import { type RouteIdIssue, routeFileId, routeIdIssues } from './routes.ts'
 import { CompileError, type CompileMode, compile } from './transform.ts'
 
@@ -15,6 +17,10 @@ export interface FyrqoPluginOptions {
   root: string
   /** Called with every module that contains islands, for building the client manifest. */
   onIslands?: (file: string, id: string, names: string[]) => void
+  /** Says whether an imported hook uses reactive state: one for the server and the browser build of an app. */
+  reactive?: ReactiveLookup
+  /** Called with the components of a module that only an imported hook makes islands, or would. */
+  onHooks?: (id: string, calls: HookCall[]) => void
   /** Called for every `.css` file imported in ssr mode; the import itself becomes empty. */
   onCss?: (file: string) => void
   /**
@@ -83,7 +89,9 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
           ...(routeFile ? { routeFile } : {}),
           ...(i18n ? { i18n } : {}),
           ...(env ? { env } : {}),
+          ...(options.reactive ? { reactive: options.reactive } : {}),
         })
+        if (result.hooks) options.onHooks?.(id, result.hooks)
         if (result.messages) options.onMessages?.(args.path, result.messages)
         if (result.serverEnv) options.onServerEnv?.(args.path, result.serverEnv)
         report(result.routeIdIssues, check?.checkIds ?? false)

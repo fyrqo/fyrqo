@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { join } from 'node:path'
 import {
   cleanup,
@@ -14,7 +14,7 @@ import {
   testStore,
   user,
 } from 'fyrqo/test'
-import { cartStore } from './src/cart.ts'
+import { cartStore, useCart } from './src/cart.ts'
 import { Counter } from './src/components/Counter.tsx'
 import welcome from './src/jobs/welcome.ts'
 import { loader } from './src/routes/+page.tsx'
@@ -40,6 +40,19 @@ test('html and hydrate: the server HTML, adopted by the browser version', async 
   const view = await hydrate(file, 'Counter', { start: 5 })
   await user.click(view.getByRole('button'))
   expect(view.getByText('Count: 6')).toBeTruthy()
+})
+
+test('html and hydrate: an island through the hook it imports', async () => {
+  const warn = spyOn(console, 'warn')
+  try {
+    const view = await hydrate(join(import.meta.dir, 'src/components/CartCount.tsx'), 'CartCount')
+    expect(warn).not.toHaveBeenCalled()
+    expect(view.container.textContent).toBe('In the cart: 0')
+    useCart().items.value = ['tee', 'mug']
+    expect(view.container.textContent).toBe('In the cart: 2')
+  } finally {
+    warn.mockRestore()
+  }
 })
 
 test('createContext: a loader called directly', async () => {

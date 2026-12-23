@@ -25,8 +25,15 @@ import {
   VOID_ELEMENTS,
 } from './html.ts'
 import { type ExtractedMessage, type LocalizeOptions, localize } from './i18n.ts'
-import { findIslands, nameDefault } from './islands.ts'
-import { inlineHref, type RouteFileId, type RouteIdIssue, routeIdIssues } from './routes.ts'
+import { findIslands, type HookCall, nameDefault } from './islands.ts'
+import type { ReactiveLookup } from './reactive-imports.ts'
+import {
+  inlineHref,
+  isRouteModule,
+  type RouteFileId,
+  type RouteIdIssue,
+  routeIdIssues,
+} from './routes.ts'
 import { stripServerExports } from './server-exports.ts'
 
 export type CompileMode = 'dom' | 'ssr'
@@ -48,12 +55,16 @@ export interface CompileOptions {
   i18n?: LocalizeOptions
   /** Inline the public environment variables this module reads (RFC 0015). */
   env?: EnvOptions
+  /** Says whether an imported hook uses reactive state. Both modes need the same one. */
+  reactive?: ReactiveLookup
 }
 
 export interface CompileResult {
   code: string
   /** Local names of components that need client JavaScript. */
   islands: string[]
+  /** Components that only an imported hook makes an island, or would. */
+  hooks?: HookCall[]
   /** `PageProps<'/x'>` and friends naming another route (with `routeFile`). */
   routeIdIssues?: RouteIdIssue[]
   /** With `i18n`: the module's messages. */
@@ -626,9 +637,6 @@ function parse(filename: string, source: string): Program {
   return parsed.program
 }
 
-/** `+page.tsx`, `+layout.tsx`, `+error.tsx`...: route modules, which may hold server code. */
-const isRouteModule = (filename: string): boolean => /(^|[\\/])\+[\w-]+\.[jt]sx$/.test(filename)
-
 /** `export const ssr = false` */
 function clientOnly(program: Program): boolean {
   for (const stmt of program.body) {
@@ -690,8 +698,11 @@ export function compile(input: string, filename: string, options: CompileOptions
       program = parse(filename, source)
     }
   }
+  const found = { clientPage: page, file: filename, reactive: options.reactive }
+  const { sites: islands, hooks } = findIslands(program, source, found)
   const extra = {
     ...issues,
+    ...(hooks.length > 0 ? { hooks } : {}),
     ...(messages ? { messages } : {}),
     ...(serverEnv.length > 0 ? { serverEnv } : {}),
   }
@@ -707,7 +718,6 @@ export function compile(input: string, filename: string, options: CompileOptions
     return undefined
   })
 
-  const islands = findIslands(program, source, page, filename)
   if (roots.length === 0 && islands.length === 0) return { code: source, islands: [], ...extra }
 
   for (const root of roots) {

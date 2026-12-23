@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { JS_EXTENSIONS, STRICT_OPTIONS, TSCONFIG } from '#config/defaults'
 
@@ -37,8 +38,20 @@ export function parseJsonc(text: string): unknown {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'))
 }
 
+/** The file that `extends` names in the tsconfig `file`: a path, or a package's. A package's name alone is its tsconfig. */
+function presetFile(base: string, file: string): string {
+  if (isAbsolute(base) || base.startsWith('.')) return resolve(dirname(file), base)
+  const from = createRequire(file)
+  try {
+    return from.resolve(base)
+  } catch {
+    return from.resolve(`${base}/${TSCONFIG}`)
+  }
+}
+
 /**
- * The effective `compilerOptions` of a tsconfig, following `extends` (paths and packages).
+ * The effective `compilerOptions` of a tsconfig, following `extends` (paths and packages). As TypeScript keeps them,
+ * `baseUrl` is absolute, and `pathsBasePath` is the folder of the file that sets `paths`.
  * `chain` holds the files being followed down to this one, not every file read: two presets may
  * share a base, and only a file that leads back to itself is a cycle.
  */
@@ -53,15 +66,18 @@ export function compilerOptions(file: string, chain = new Set<string>()): Record
     json.extends === undefined ? [] : Array.isArray(json.extends) ? json.extends : [json.extends]
   let merged: Record<string, unknown> = {}
   for (const base of bases) {
-    let path =
-      isAbsolute(base) || base.startsWith('.')
-        ? resolve(dirname(file), base)
-        : Bun.resolveSync(base, dirname(file))
+    let path = presetFile(base, file)
     if (!path.endsWith('.json') && !existsSync(path)) path += '.json'
     merged = { ...merged, ...compilerOptions(path, chain) }
   }
   chain.delete(file)
-  return { ...merged, ...json.compilerOptions }
+  const own = json.compilerOptions
+  return {
+    ...merged,
+    ...own,
+    ...(typeof own?.baseUrl === 'string' ? { baseUrl: resolve(dirname(file), own.baseUrl) } : {}),
+    ...(own?.paths ? { pathsBasePath: dirname(file) } : {}),
+  }
 }
 
 function walk(dir: string, found: string[], skip?: string): void {

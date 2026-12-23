@@ -3949,6 +3949,11 @@ function fyrqo(options?: FyrqoViteOptions): {
         code: string;
         map: null;
     } | null;
+    /** Vite keeps the compiled importers of an edited file. A hook decides what its callers are: compile them again. */
+    hotUpdate<Module>(this: HotContext<Module>, { file, modules }: {
+        file: string;
+        modules: Module[];
+    }): Module[] | undefined;
 }
 ```
 

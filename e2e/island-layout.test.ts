@@ -61,6 +61,18 @@ const fixture = {
   [`${section}/two/+page.tsx`]: `import './two.css'
     export default function Two(){return <><h1>Two</h1><a href="/one">First</a></>}`,
   [`${section}/two/two.css`]: 'h1{color:purple}',
+  'src/lib/cart.ts': `import {signal} from 'fyrqo'
+    import {defineStore,useStore} from 'fyrqo/store'
+    const cart=defineStore('cart',()=>({count:signal(1)}))
+    export const useCart=()=>useStore(cart).count`,
+  'src/lib/index.ts': `export * from './cart.ts'
+    export const useUnit=()=>'items'`,
+  'src/components/Cart.tsx': `import {useCart,useUnit} from '../lib/index.ts'
+    export function Badge(){return <output>{useCart().value}</output>}
+    export function Add(){return <button id="add" onClick={()=>useCart().value++}>Add</button>}
+    export function Unit(){return <i>{useUnit()}</i>}`,
+  'src/routes/cart/+page.tsx': `import {Add,Badge,Unit} from '../../components/Cart.tsx'
+    export default function Cart(){return <><Badge client:load/><Unit/><Add client:load/></>}`,
   'src/routes/client/+page.tsx': `export const ssr=false
     export default function Client(){return <p>Rendered</p>}`,
 }
@@ -124,6 +136,20 @@ test('a slow client router cannot hold the first island action behind it', async
     await page.locator('a[href="/two"]').click()
     await page.waitForURL('**/two')
     expect(await page.locator('h1').textContent()).toBe('Two')
+  } finally {
+    await page.close()
+  }
+}, 20000)
+
+test('a component that only reads state through an imported hook follows it', async () => {
+  const page = await observing()
+  try {
+    await page.goto('/cart')
+    expect(await page.locator('output').textContent()).toBe('1')
+    // A helper with the name of a hook needs no script.
+    expect(await page.locator('fyrqo-island').count()).toBe(2)
+    await page.locator('#add').click()
+    await page.waitForFunction(() => document.querySelector('output')?.textContent === '2')
   } finally {
     await page.close()
   }

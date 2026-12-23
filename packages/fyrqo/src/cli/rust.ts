@@ -39,6 +39,7 @@ import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
 import { rustPlugins } from './plugins.ts'
 import { prerenderPages } from './prerender.ts'
+import { reactiveModules } from './reactive-modules.ts'
 import { rustApiFiles } from './rust-api.ts'
 import {
   RUST_USER_WORKER,
@@ -267,6 +268,7 @@ export async function writeRustCrate(
     root: config.root,
     srcDir: config.srcDir,
     ...conventions(config),
+    reactive: reactiveModules(),
     crates,
     plugins,
     ...(bindings ? { bindings } : {}),
@@ -352,6 +354,7 @@ export async function checkPortable(
       root: config.root,
       srcDir: config.srcDir,
       ...conventions(config),
+      reactive: reactiveModules(),
       crates,
       endpoints: rustApiFiles(config, crates),
       drivers: config.rustDrivers,
