@@ -269,6 +269,25 @@ describe('loadConfig', () => {
     ])
       expect(error).toContain(line)
   })
+  test('a number that the built server would not get is refused: its options are JSON', async () => {
+    const error = await loadConfig(
+      project(`export default {
+        server: { limits: { bodyBytes: Infinity, requestTimeout: Number('30s') }, workers: Infinity },
+        realtime: { maxMessageBytes: 1024 * 1024 },
+      }`),
+    ).then(
+      () => '',
+      (e: unknown) => String(e),
+    )
+    expect(error).toContain(
+      'server.limits.bodyBytes: expected a number that JSON can hold, got Infinity',
+    )
+    expect(error).toContain(
+      'server.limits.requestTimeout: expected a number that JSON can hold, got NaN',
+    )
+    expect(error).toMatch(/server\.workers: expected .*, got Infinity/)
+    expect(error).not.toContain('maxMessageBytes')
+  })
   test('routes: types and id checks for the CLI, invalidSearch for both runtimes', async () => {
     const plain = await loadConfig(project('export default {}'))
     expect(plain.routes).toEqual({ types: true, checkIds: 'error' })

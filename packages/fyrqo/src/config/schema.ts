@@ -68,16 +68,17 @@ function distance(a: string, b: string): number {
 function check(value: unknown, spec: Spec, path: string, out: Issue[]): void {
   if (value === undefined) return
   const fail = (): void => {
-    out.push({
-      path,
-      message: `expected ${describe(spec)}, got ${JSON.stringify(value) ?? typeof value}`,
-    })
+    const got = typeof value === 'number' ? value : (JSON.stringify(value) ?? typeof value)
+    out.push({ path, message: `expected ${describe(spec)}, got ${got}` })
   }
   switch (spec.type) {
     case 'any':
       return
     case 'number':
-      if (typeof value !== 'number' || Number.isNaN(value)) fail()
+      if (typeof value !== 'number') fail()
+      // The built server reads its options as JSON: it would get `null`, and take the default.
+      else if (!Number.isFinite(value))
+        out.push({ path, message: `expected a number that JSON can hold, got ${value}` })
       else if ((spec.integer && !Number.isInteger(value)) || value < (spec.min ?? -Infinity))
         out.push({
           path,
