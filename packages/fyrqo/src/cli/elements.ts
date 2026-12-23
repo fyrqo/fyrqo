@@ -43,6 +43,21 @@ export function elementDefinitions(input: Record<string, Input> = {}): Definitio
   return definitions
 }
 
+/** Gives the bundler the loaders made here, which are on no disk. */
+const loaderFiles = (modules: ReadonlyMap<string, string>): BunPlugin => ({
+  name: 'fyrqo:elements',
+  setup(builder) {
+    const filter = /fyrqo-elements-[0-9a-f]{16}\.js$/
+    builder.onResolve({ filter }, ({ path, importer }) =>
+      !importer && modules.has(path) ? { path } : undefined,
+    )
+    builder.onLoad({ filter }, ({ path }) => {
+      const contents = modules.get(path)
+      return contents ? { contents, loader: 'js' } : undefined
+    })
+  },
+})
+
 /** Find only the tags reachable from each page, including layouts and conditional island JSX. */
 export function elementEntries(
   config: ResolvedConfig,
@@ -103,21 +118,8 @@ export const __fi_Elements = () => watchElements({${rows.join(',')}},${args.map(
   }
   for (const tag of Object.keys(entries))
     if (!used.has(tag)) console.warn(`[fyrqo] elements: no page uses <${tag}>`)
-  const plugin: BunPlugin = {
-    name: 'fyrqo:elements',
-    setup(builder) {
-      const filter = /fyrqo-elements-[0-9a-f]{16}\.js$/
-      builder.onResolve({ filter }, ({ path, importer }) =>
-        !importer && modules.has(path) ? { path } : undefined,
-      )
-      builder.onLoad({ filter }, ({ path }) => {
-        const contents = modules.get(path)
-        return contents ? { contents, loader: 'js' } : undefined
-      })
-    },
-  }
   return {
-    plugin,
+    plugin: loaderFiles(modules),
     analyze(meta: BuildMetafile, urls: Record<string, string>, report?: LoadingReport) {
       const staticImports = new Map<string, string[]>()
       const owners = new Map<string, string[]>()
