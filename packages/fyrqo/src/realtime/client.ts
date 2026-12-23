@@ -206,6 +206,8 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
   let ping: ReturnType<typeof setInterval> | undefined
   /** How many pings in a row may go without an answer. */
   let patience = 1
+  /** Whether SSE is worth a try when a WebSocket takes its time: not where the server has said that it has none. */
+  let sse = options.transport !== 'websocket'
   /** Why calls fail once the connection is closed. */
   let ended = DISCONNECTED
 
@@ -349,7 +351,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       lost()
     }
     // A proxy can take the handshake and never answer it. The browser waits for minutes.
-    const late = alone ? undefined : setTimeout(end, REALTIME_HANDSHAKE_TIMEOUT)
+    const late = sse ? setTimeout(end, REALTIME_HANDSHAKE_TIMEOUT) : undefined
     link = { send: (t) => ws.send(t), close: () => ws.close() }
     ws.onopen = () => {
       clearTimeout(late)
@@ -455,6 +457,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       let refused: Problem | undefined
       try {
         const res = await fetch(path, { ...request, headers: { accept: 'text/event-stream' } })
+        sse = res.status !== 400
         if (refuses(res.status)) refused = await problemIn(res)
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
         const reader = res.body.getReader()

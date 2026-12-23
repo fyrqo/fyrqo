@@ -302,6 +302,32 @@ test('a WebSocket that never opens gives way to SSE', async () => {
   })
 })
 
+test('a WebSocket has all the time it needs where the server has no SSE', async () => {
+  await silently(async (settled) => {
+    let asked = 0
+    Object.assign(globalThis, {
+      fetch: async () => {
+        asked++
+        return new Response(null, { status: 400 })
+      },
+    })
+    const c = connect<typeof chat>('chat', {
+      baseUrl: 'https://test.invalid',
+      reconnect: { min: 10, max: 10 },
+    })
+    // Its `join` takes three times as long as a client waits for a WebSocket.
+    for (let i = 0; i < 3 && c.state !== 'open'; i++) {
+      const socket = Silent.all.at(-1)
+      jest.advanceTimersByTime(REALTIME_HANDSHAKE_TIMEOUT * 3)
+      if (!socket?.closed) socket?.open()
+      await settled()
+      jest.advanceTimersByTime(10)
+    }
+    expect([c.state, c.transport, asked]).toEqual(['open', 'websocket', 1])
+    c.close()
+  })
+})
+
 test('with `transport: websocket` there is nothing to give way to', async () => {
   await silently(async (settled, requests) => {
     const c = connect<typeof chat>('chat', {
