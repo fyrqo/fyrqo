@@ -183,12 +183,15 @@ export function stream<T>(events: Iterable<T> | AsyncIterable<T>): WithData<Asyn
   const source =
     Symbol.asyncIterator in events ? events[Symbol.asyncIterator]() : events[Symbol.iterator]()
   let request: Request | undefined
+  /** Whether the visitor left. What the source still does then concerns nobody. */
+  let left = false
   const encoder = new TextEncoder()
   const body = new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
         try {
           const item = await source.next()
+          if (left) return
           if (item.done) {
             controller.close()
             return
@@ -197,6 +200,7 @@ export function stream<T>(events: Iterable<T> | AsyncIterable<T>): WithData<Asyn
           if (json === undefined) throw new TypeError('SSE events must be JSON values')
           controller.enqueue(encoder.encode(`data: ${json}\n\n`))
         } catch (error) {
+          if (left) return
           reportError(request, error, 'stream')
           controller.enqueue(
             encoder.encode('event: error\ndata: {"title":"Stream failed","status":500}\n\n'),
@@ -210,6 +214,7 @@ export function stream<T>(events: Iterable<T> | AsyncIterable<T>): WithData<Asyn
         }
       },
       async cancel() {
+        left = true
         await source.return?.()
       },
     },

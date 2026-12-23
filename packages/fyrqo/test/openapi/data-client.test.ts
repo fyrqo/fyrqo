@@ -320,6 +320,44 @@ test('event streams retain caller cancellation after the header deadline', async
   expect(signal?.aborted).toBe(true)
 })
 
+test('a visitor who leaves an event stream is no failure', async () => {
+  const failures: unknown[] = []
+  let ended = 0
+  /** Each waits for its next event when the visitor leaves, and one of them does not take it well. */
+  async function* source(fails: boolean) {
+    try {
+      for (let i = 0; ; i++) {
+        yield { text: String(i) }
+        await Bun.sleep(5)
+        if (fails && i) throw new Error('cut off')
+      }
+    } finally {
+      ended++
+    }
+  }
+  const handle = createHandler({
+    manifest,
+    hooks: { handleError: (e) => void failures.push(e.error) },
+    routes: [false, true].map((fails) => ({
+      id: `${fails}`,
+      pattern: `/${fails}`,
+      layouts: [],
+      endpoint: { GET: () => stream(source(fails)) },
+    })),
+  })
+  for (const path of ['false', 'true']) {
+    const reader = (await handle(new Request(`https://host/${path}`))).body?.getReader()
+    await reader?.read()
+    await reader?.read()
+    const next = reader?.read()
+    await Bun.sleep(1)
+    await reader?.cancel()
+    expect((await next)?.done).toBe(true)
+  }
+  await Bun.sleep(20)
+  expect([ended, failures]).toEqual([2, []])
+})
+
 test('a failed event stream reports the failure after delivering preceding events', async () => {
   const failures: unknown[] = []
   const error = new Error('internal')
