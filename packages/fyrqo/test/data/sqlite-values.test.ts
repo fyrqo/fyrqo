@@ -43,5 +43,6 @@ test.each(RUNTIMES)('%s', async (_, command) => {
       kept: typeof value === 'boolean' ? Number(value) : value === 0 ? 0 : value,
     })),
     queries: vectors.queries.map(({ rows }) => rows),
+    beyond: 'SQLite has 64 bits for a whole number: 9223372036854775808 does not fit.',
   })
 })

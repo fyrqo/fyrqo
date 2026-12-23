@@ -36,6 +36,9 @@ export const bind = (params: readonly unknown[]): unknown[] =>
       throw new TypeError(
         'SQLite parameters must be scalar. Encode arrays and objects as JSON first.',
       )
+    // Bun would keep its lowest 64 bits.
+    if (typeof p === 'bigint' && BigInt.asIntN(64, p) !== p)
+      throw new RangeError(`SQLite has 64 bits for a whole number: ${p} does not fit.`)
     return p === undefined ? null : typeof p === 'boolean' ? (p ? 1 : 0) : p === 0 ? 0 : p
   })
 

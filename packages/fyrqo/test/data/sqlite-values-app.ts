@@ -12,4 +12,8 @@ for (const { value } of vectors.values) {
 }
 const queries: unknown[] = []
 for (const { sql, params } of vectors.queries) queries.push(await db.query(sql, params))
-console.log(JSON.stringify({ values, queries }))
+// The first whole number that SQLite has no room for: no runtime may keep another one in its place.
+const beyond = await db
+  .query('SELECT ? AS n', [2n ** 63n])
+  .catch((e: unknown) => (e instanceof Error ? e.message : e))
+console.log(JSON.stringify({ values, queries, beyond }))
