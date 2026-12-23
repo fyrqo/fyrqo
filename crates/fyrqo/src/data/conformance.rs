@@ -57,6 +57,7 @@ pub const FILE_CHECKS: &[&str] = &[
     "files: a missing file is null",
     "files: delete removes, and a missing key is no error",
     "files: list gives the keys under a prefix, sorted",
+    "files: a file is whole while others write it",
 ];
 
 type Outcome = std::result::Result<(), String>;
@@ -420,7 +421,8 @@ async fn batch_atomic(db: &dyn Database, t: &str) -> Outcome {
     same("the rows", &names(db, t).await?, "[]")
 }
 
-/// Runs the file checks on `files` (text bodies): missing files, delete, and listing by prefix.
+/// Runs the file checks on `files` (text bodies): missing files, delete, listing by prefix, and whole files while others
+/// write them.
 pub async fn file_store(files: &dyn FileStore) -> Vec<Failure> {
     let mut failures = Vec::new();
     for (i, check) in FILE_CHECKS.iter().enumerate() {
@@ -440,9 +442,10 @@ async fn file_check(files: &dyn FileStore, which: usize, prefix: &str) -> Outcom
     let key = |k: &str| format!("{prefix}{k}");
     match which {
         0 => {
-            ok("put", files.put(&key("dir/file"), "x", None).await)?;
+            // A part of a stored key is a key like any other, with nothing there. So is a name no file can have.
+            ok("put", files.put(&key("dir/a.txt"), "a", None).await)?;
             let long = "n".repeat(300);
-            for k in ["none.txt", "dir", "dir/file/below", &long] {
+            for k in ["none.txt", "dir", "dir/a.txt/b", &long] {
                 if let Some(t) = ok(&format!("get of {k}"), files.get_text(&key(k)).await)? {
                     return Err(format!("get of a key never put ({k}): expected null, got {t:?}"));
                 }
@@ -457,7 +460,7 @@ async fn file_check(files: &dyn FileStore, which: usize, prefix: &str) -> Outcom
             }
             ok("delete of a key never put", files.delete(&key("never-put")).await)
         }
-        _ => {
+        2 => {
             for k in ["b/2", "a", "b/1", "c"] {
                 ok("put", files.put(&key(k), k, Some("text/plain")).await)?;
             }
@@ -470,6 +473,26 @@ async fn file_check(files: &dyn FileStore, which: usize, prefix: &str) -> Outcom
                 &want(&["a", "b/1", "b/2", "c"]),
             )?;
             same("list(a prefix with no keys)", &list(ok("list", files.list(&key("z")).await)?), "[]")
+        }
+        _ => {
+            let k = key("shared.txt");
+            // Each body has a letter and a length of its own.
+            let bodies: Vec<String> =
+                ('a'..='t').zip(1..).map(|(c, n)| c.to_string().repeat(100_000 - 1_000 * n)).collect();
+            let read = async |what: &str| {
+                let text = ok("get", files.get_text(&k).await)?.unwrap_or_default();
+                if bodies.contains(&text) {
+                    return Ok(());
+                }
+                Err(format!("{what}: not one of the bodies: {} bytes", text.len()))
+            };
+            let writers = bodies.iter().map(async |body| {
+                ok("put", files.put(&k, body, Some("text/plain")).await)?;
+                read("a read while others write").await
+            });
+            // All to their end: a write that is still on its way would bring the key back after the clean-up.
+            futures_util::future::join_all(writers).await.into_iter().collect::<Outcome>()?;
+            read("the file after all writes").await
         }
     }
 }

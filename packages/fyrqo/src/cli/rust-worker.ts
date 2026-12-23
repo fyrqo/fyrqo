@@ -63,10 +63,11 @@ export function rustWorkerEntries(
   }
 }
 
-/** The app's jobs in a Rust Worker: the crons Fyrqo added (the app's own `scheduled` doesn't get them), and the
- * jobs queue it consumes (`cloudflare-queues`). */
+/** The app's jobs in a Rust Worker: the crons Fyrqo added (the app's own `scheduled` doesn't get them), the app's
+ * other ones, and the jobs queue it consumes (`cloudflare-queues`). */
 export interface WorkerJobs {
   crons: string[]
+  others?: string[]
   queue?: string
 }
 
@@ -85,10 +86,10 @@ async fn scheduled(event: worker::ScheduledEvent, env: worker::Env, ctx: worker:
 
 `
       : ''
-  const crons = jobs.crons.map((c) => JSON.stringify(c)).join(', ')
+  const list = (crons: string[] = []): string => crons.map((c) => JSON.stringify(c)).join(', ')
   return `#[worker::event(scheduled)]
 async fn scheduled(event: worker::ScheduledEvent, env: worker::Env, ctx: worker::ScheduleContext) {
-    let own = fyrqo_worker::scheduled(app::app, &BUILD, &event, env.clone(), ctx.clone(), &[${crons}]).await;
+    let own = fyrqo_worker::scheduled(app::app, &BUILD, &event, env.clone(), ctx.clone(), &[${list(jobs.crons)}], &[${list(jobs.others)}]).await;
 ${user ? `    if own {\n        ${own(user, 'event')}\n    }\n` : '    let _ = own;\n'}}
 
 `

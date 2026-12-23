@@ -599,14 +599,16 @@ impl Jobs {
         Ok(true)
     }
 
-    /// A host's cron fired at `time` (ms): recovers the latest due run within the bounded lookback. Returns how many it queued.
+    /// A host's cron fired at `time` (ms): queues the schedules that are due. Returns how many. Where all instances
+    /// share the queue's locks, this makes up the latest run missed in the last hour. Otherwise only the minute of the
+    /// call counts: nothing here can tell a missed run from one that another instance made.
     #[allow(clippy::cast_possible_truncation)]
     pub async fn tick(&self, time: f64) -> Result<usize> {
         let minute = (time as i64).div_euclid(60_000) * 60_000;
+        let lookback = if self.queue.is_shared() { i64::try_from(d::JOBS_CRON_CATCHUP).unwrap_or(1) } else { 1 };
         let mut queued = 0;
         for s in &self.schedules {
-            let lookback = i64::try_from(d::JOBS_CRON_CATCHUP).unwrap_or(1) * 60_000;
-            if let Some(due) = s.next(minute - lookback)
+            if let Some(due) = s.next(minute - lookback * 60_000)
                 && due <= minute
                 && self.enqueue_tick(&s.name, s.latest(due, minute), time).await?
             {

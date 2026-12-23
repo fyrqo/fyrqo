@@ -11,7 +11,7 @@ import { cloudflareQueue, consume, type QueueBatch } from './cloudflare.ts'
 import { nextRun } from './cron.ts'
 import { databaseQueue } from './database.ts'
 import type { Jobs } from './job.ts'
-import { memoryQueue } from './queue.ts'
+import { isShared, memoryQueue } from './queue.ts'
 import { drain, type Runner, schedules, startRunner, tick } from './runner.ts'
 import { createJobs, type JobsRuntime, type JobsRuntimeOptions } from './runtime.ts'
 
@@ -43,8 +43,12 @@ export interface JobsHost {
   start(platform: unknown): Runner
   /** A server that runs no jobs (`--jobs off`): what it sends waits in the queue for another process. */
   queueOnly(): void
-  /** A host's cron fired at `time`: queues what is due, and runs it where no runner or consumer does. */
-  scheduled(time: number, platform: unknown): Promise<void>
+  /**
+   * A host's cron fired at `time`: queues what is due, and runs it where no runner or consumer does. `jobsCron` is
+   * `false` for a cron of the app's own beside the jobs' one: it leaves the schedules to that one, unless all instances
+   * share the queue's locks.
+   */
+  scheduled(time: number, platform: unknown, jobsCron?: boolean): Promise<void>
   /** A batch of the jobs queue (`cloudflare-queues`). */
   consume(batch: QueueBatch, platform: unknown): Promise<void>
   /**
@@ -79,9 +83,9 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
     if (!cf) o.waitUntil(platform, drain(runtime, platform))
   }
   runtime.onSend(background)
-  const scheduled = async (time: number, platform: unknown): Promise<void> => {
+  const scheduled = async (time: number, platform: unknown, jobsCron = true): Promise<void> => {
     o.bind(platform)
-    await tick(runtime, time)
+    if (jobsCron || isShared(runtime.queue)) await tick(runtime, time)
     if (!cf) await drain(runtime, platform)
   }
   return {

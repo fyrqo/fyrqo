@@ -112,14 +112,14 @@ export default job({
 - **Cron syntax:** five fields (minute, hour, day of month, month, day of week) with `*`, lists, ranges and steps (`*/15`, `1-5`, `MON-FRI`, `JAN`), or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. As in cron, a schedule that restricts both day fields runs when either matches. A schedule that can't be parsed is a warning, and the job is not scheduled.
 - **Once across instances.** Each tick takes a lock in the queue's store, so three servers on the `database` driver run the nightly report once, not three times.
 - **Time zones and clock changes.** A schedule in a time zone follows its local time. A job at a fixed time that a clock change skips (02:30 on the night the clock goes forward) runs right after the jump; one at a time that happens twice (when the clock goes back) runs once. Wildcard schedules (`*/15 * * * *`) run on real minutes.
-- **Missed ticks** on a busy runner coalesce into its latest due tick. A host cron looks back at most one hour and queues the latest matching minute. A failed enqueue releases the lock on built-in queues. A custom queue can implement `unlock(key, until)` to release that specific lease when its push fails.
+- **Missed runs.** A busy runner makes up the latest one. Where the host's own scheduler calls the app, each call looks back one hour for a run that nobody made, if all instances share the queue's locks: with the `database` driver, or a queue of your own (its `lock` has to hold for all instances). With `memory`, and with `cloudflare-queues` without `data.db`, only the minute of the call counts, because a new instance can't tell a missed run from one that was made. A run whose call comes a minute late, or not at all, is then left out. A failed enqueue releases the lock on built-in queues. A custom queue can implement `unlock(key, until)` to release that specific lease when its push fails.
 
 ## Where jobs run
 
 | Host | Jobs | Schedules |
 | --- | --- | --- |
 | A server (`fyrqo/adapters/bun`, `node`, `deno`, `rust`), and `fyrqo dev` | The server's runner: it polls the queue every `jobs.poll` ms (1000) and starts due jobs | The server's runner |
-| Cloudflare Workers | The queue consumer Fyrqo generates (`cloudflare-queues`), or in the background of the request that sent them | Cron triggers Fyrqo adds to the Worker's config |
+| Cloudflare Workers | The queue consumer Fyrqo generates (`cloudflare-queues`), or in the background of the request that sent them | A cron trigger Fyrqo adds to the Worker's config |
 | Vercel | In the background of the request that sent them | Vercel crons, written to the build |
 | Netlify | In the background of the request that sent them | Scheduled functions, written to the build |
 | AWS Lambda | In the background of the request that sent them | Deploy the generated EventBridge Scheduler template |
@@ -142,7 +142,7 @@ The queue records a generic error and leaves the panic details out of the dead l
 
 ### Cloudflare Workers
 
-Schedules become [cron triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/) in the generated Wrangler config, next to your own. A schedule in a time zone becomes an hourly trigger at its minutes, and the job runs when its local time comes. Your own `scheduled` handler in `src/worker.ts` keeps its crons; the ones Fyrqo added never reach it.
+Schedules become one [cron trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) in the generated Wrangler config, next to your own. It has the minutes and hours of all schedules, and each time the jobs run that are due. For a schedule in a time zone it fires every hour, and the job runs when its local time comes. Your own `scheduled` handler in `src/worker.ts` keeps its crons; the one Fyrqo added never reaches it.
 
 With `jobs.driver: 'cloudflare-queues'`, jobs go to a [queue](https://developers.cloudflare.com/queues/): the build adds its producer (binding `FYRQO_JOBS_QUEUE`, or `jobs.binding`) and consumer (queue `<worker name>-jobs`, or `jobs.queue`), and the Worker's `queue` handler runs the jobs. Cloudflare holds the retries and their delays (at most 12 hours); dead letters are kept in `ctx.db` when `data.db` is set (D1), else in the isolate's memory. A `key` is remembered in `ctx.kv` while its job waits. Create the queue once with `wrangler queues create <name>`. Another queue's batches still go to your own `queue` handler.
 
@@ -165,7 +165,7 @@ late by the polling interval plus the host’s own delay.
 
 ## The Rust runtime
 
-Jobs compile to Rust with the rest of the app (`--runtime rust`): `run` becomes an async Rust function, and `ctx.jobs` works in compiled routes. The native server runs them as the TS one does (`--jobs`, `FYRQO_JOBS`, the shutdown), with the `memory` and `database` drivers; the Rust Worker gets the same cron triggers and queue consumer. Cron parsing, the time zones, the backoff and the `database` driver's SQL are the same on both runtimes, checked by shared tests. A `JobQueue` object is a TS-runtime driver.
+Jobs compile to Rust with the rest of the app (`--runtime rust`): `run` becomes an async Rust function, and `ctx.jobs` works in compiled routes. The native server runs them as the TS one does (`--jobs`, `FYRQO_JOBS`, the shutdown), with the `memory` and `database` drivers; the Rust Worker gets the same cron trigger and queue consumer. Cron parsing, the time zones, the backoff and the `database` driver's SQL are the same on both runtimes, checked by shared tests. A `JobQueue` object is a TS-runtime driver.
 
 ## Visibility
 

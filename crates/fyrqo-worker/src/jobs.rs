@@ -157,6 +157,9 @@ impl JobQueue for CloudflareQueue {
     fn lock<'a>(&'a self, key: &'a str, now: f64, until: f64) -> BoxFuture<'a, fyrqo::Result<bool>> {
         self.store.lock(key, now, until)
     }
+    fn is_shared(&self) -> bool {
+        self.store.is_shared()
+    }
 }
 
 /// A message body that is a job record (what this driver sends).
@@ -240,7 +243,8 @@ pub(crate) fn with_jobs(
 
 /// The `scheduled` handler: queues the schedules due at the event's time and, unless the jobs go through the
 /// queue, runs them. Returns whether the app's own `scheduled` handler gets this cron too (Fyrqo added
-/// `fyrqo_crons`: those are the jobs').
+/// `fyrqo_crons`: those are the jobs'). The `other_crons` of the app leave the schedules to the jobs' one, which fires
+/// in the same minute, unless all isolates share the queue's locks.
 pub async fn scheduled(
     app: fn() -> AppBuilder,
     build: &Build,
@@ -248,8 +252,10 @@ pub async fn scheduled(
     env: worker::Env,
     ctx: worker::ScheduleContext,
     fyrqo_crons: &[&str],
+    other_crons: &[&str],
 ) -> bool {
-    let own = !fyrqo_crons.contains(&event.cron().as_str());
+    let cron = event.cron();
+    let own = !fyrqo_crons.contains(&cron.as_str());
     let app = match app_for(app, build, &env) {
         Ok(a) => a,
         Err(e) => {
@@ -259,7 +265,11 @@ pub async fn scheduled(
     };
     if let Some(jobs) = app.jobs().cloned() {
         let platform: Arc<dyn Platform> = Arc::new(WorkerPlatform::new(env, crate::Waiter::Schedule(Rc::new(ctx))));
-        jobs.scheduled(event.schedule(), &platform).await;
+        if jobs.queue().is_shared() || !other_crons.contains(&cron.as_str()) {
+            jobs.scheduled(event.schedule(), &platform).await;
+        } else {
+            jobs.drain(&platform).await;
+        }
     }
     own
 }

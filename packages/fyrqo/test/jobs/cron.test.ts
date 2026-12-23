@@ -139,26 +139,35 @@ describe('zones', () => {
 })
 
 describe('hostCrons', () => {
-  test('a UTC schedule keeps its minutes and hours; a zoned one runs hourly at its minutes under each offset', () => {
-    const spec = {
-      attempts: 3,
-      backoff: 'exponential' as const,
-      minDelay: 1,
-      maxDelay: 1,
-      timeout: 1,
-      concurrency: 1,
+  const spec = {
+    attempts: 3,
+    backoff: 'exponential' as const,
+    minDelay: 1,
+    maxDelay: 1,
+    timeout: 1,
+    concurrency: 1,
+  }
+
+  test('one cron for all schedules: two of them would be two calls in the minutes they share', () => {
+    const jobs = {
+      a: { ...spec, schedule: '0 2 * * 1' },
+      b: { ...spec, schedule: '*/20 14 1 * *' },
+      c: { ...spec },
     }
+    expect(hostCrons({ jobs })).toEqual(['0,20,40 2,14 * * *'])
+    expect(hostCrons({ jobs: { c: jobs.c } })).toEqual([])
+  })
+
+  test('a schedule in a time zone needs every hour, at its minutes under each offset', () => {
     expect(
       hostCrons({
         jobs: {
           a: { ...spec, schedule: '0 2 * * 1' },
-          b: { ...spec, schedule: '@hourly' },
-          c: { ...spec, schedule: '15 9 * * *', timezone: 'Asia/Kolkata' },
-          d: { ...spec },
+          b: { ...spec, schedule: '15 9 * * *', timezone: 'Asia/Kolkata' },
         },
         zones: { 'Asia/Kolkata': [[0, 330]] },
       }),
-    ).toEqual(['0 * * * *', '0 2 * * *', '45 * * * *'])
+    ).toEqual(['0,45 * * * *'])
   })
 })
 

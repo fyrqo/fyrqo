@@ -753,10 +753,12 @@ These can't be changed, and this is why.
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `EXPORT_WRAPPER_PREFIX` | `"__fyrqo_export_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
 | `SQLITE_KV_SWEEP_WRITES` | `64` | Amortize indexed cleanup of expired keys in both runtimes. |
-| `SQLITE_BUSY_TIMEOUT` | `5000` | The SQLite connection busy wait shared by both runtimes. |
+| `SQLITE_BUSY_TIMEOUT` | `5000` | How long a write to a SQLite file waits for another writer. |
+| `SQLITE_BUSY_PAUSE` | `25` | The longest pause between two tries while another process writes to a SQLite file. |
+| `DATA_FILES_TEMP_AGE` | `3600000` | From this age on, a temporary file of `ctx.files` was left by a crash and is removed. |
 | `SCHEMA_MAX_ISSUES` | `100` | Bounded error response on both runtimes. |
 | `SCHEMA_MAX_DEPTH` | `64` | Bounded validator recursion on both runtimes. |
-| `JOBS_CRON_CATCHUP` | `60` | Bounded host scheduler recovery interval. |
+| `JOBS_CRON_CATCHUP` | `60` | How far back a call of the host's scheduler looks for a missed run, where all instances share the locks. |
 | `SCHEMA_FORMAT_EMAIL` | `"^[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_UUID` | `"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
 | `SCHEMA_FORMAT_URI` | `"^[a-zA-Z][a-zA-Z0-9+.-]*:[^\\t\\n\\v\\f\\r \\u00a0\\u168…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |

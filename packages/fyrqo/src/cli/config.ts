@@ -117,8 +117,8 @@ export interface AdapterContext {
       options?: {
         user?: { file: string; module: string; classes: string[]; handlers: string[] }
         channels?: boolean
-        /** The jobs' crons Fyrqo added, and the jobs queue the Worker consumes (`src/jobs`). */
-        jobs?: { crons: string[]; queue?: string }
+        /** The jobs' crons Fyrqo added, the app's other ones, and the jobs queue the Worker consumes (`src/jobs`). */
+        jobs?: { crons: string[]; others?: string[]; queue?: string }
         /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */
         maxGzip?: number
       },

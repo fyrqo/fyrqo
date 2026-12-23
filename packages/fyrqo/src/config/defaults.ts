@@ -483,6 +483,8 @@ export const STORE_HISTORY_GROUP_MS = 300
 // Data (`ctx.kv`, `ctx.db`, `ctx.files`)
 /** The `fs` file store's folder, relative to the project root. */
 export const DATA_FILES_DIR = '.data/files'
+/** The age (ms) from which a temporary file in that folder is a crash's leftover, not a write that still runs. */
+export const DATA_FILES_TEMP_AGE = 3_600_000
 
 // Languages: TypeScript and Rust only
 /** The app's tsconfig, relative to the project root. */
@@ -554,11 +556,13 @@ export const SCHEMA_PATTERN_CACHE = 256
 /** Bound request validation work and diagnostic responses in both runtimes. */
 export const SCHEMA_MAX_ISSUES = 100
 export const SCHEMA_MAX_DEPTH = 64
-/** File SQLite connections wait this many milliseconds for a competing writer. */
+/** How long (ms) a write to a SQLite file waits for another writer, in this process or another one. */
 export const SQLITE_BUSY_TIMEOUT = 5000
+/** The longest pause (ms) between two tries while another process writes to a SQLite file. */
+export const SQLITE_BUSY_PAUSE = 25
 /** Write interval for bounded expiry collection in SQLite KV. */
 export const SQLITE_KV_SWEEP_WRITES = 64
-/** Minutes of recent scheduled work a late host invocation can recover. */
+/** How far back (minutes) a call of the host's scheduler looks for a missed run, where all instances share the locks. */
 export const JOBS_CRON_CATCHUP = 60
 
 // Realtime channels (`src/channels/<name>.ts`, served at `/_fyrqo/ch/<name>`)

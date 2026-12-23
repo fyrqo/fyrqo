@@ -54,12 +54,20 @@ async fn run(jobs: Arc<Jobs>, platform: Arc<dyn Platform>, poll: u64, state: Run
     // The last failure, said once until it changes (a database that is down fails every poll).
     let mut last_error = String::new();
     while !state.stopping.load(Ordering::Acquire) {
+        // A send from now on wakes the runner, also one that comes while it looks for jobs.
+        let (tx, rx) = futures_channel::oneshot::channel();
+        if let Ok(mut w) = jobs.waker.lock() {
+            *w = Some(tx);
+        }
         let now = platform.now_ms().floor();
-        let result = cycle(&jobs, now, &mut next).await;
-        let claimed = match result {
-            Ok(()) => claim(&jobs, now, &busy).await,
-            Err(e) => Err(e),
+        let look = async {
+            cycle(&jobs, now, &mut next).await?;
+            claim(&jobs, now, &busy).await
         };
+        let (claimed, ended) = driving(&mut running, look).await;
+        for (name, id) in &ended {
+            done(&mut busy, &mut held, name, id);
+        }
         match claimed {
             Ok(list) => {
                 last_error.clear();
@@ -82,13 +90,13 @@ async fn run(jobs: Arc<Jobs>, platform: Arc<dyn Platform>, poll: u64, state: Run
                 last_error = message;
             }
         }
+        if !ended.is_empty() {
+            // There is room again.
+            continue;
+        }
         let mut wait = poll as i64;
         for t in next.iter().flatten().filter(|_| last_error.is_empty()) {
             wait = wait.min(t - now as i64);
-        }
-        let (tx, rx) = futures_channel::oneshot::channel();
-        if let Ok(mut w) = jobs.waker.lock() {
-            *w = Some(tx);
         }
         let idle = select(rx, platform.sleep(u64::try_from(wait.max(0)).unwrap_or(0)));
         if running.is_empty() {
@@ -111,6 +119,8 @@ async fn run(jobs: Arc<Jobs>, platform: Arc<dyn Platform>, poll: u64, state: Run
         futures_util::pin_mut!(finish);
         let _ = select(finish, grace).await;
     }
+    // Cut off first: they may hold what the queue needs (a transaction in the jobs' database).
+    drop(running);
     let left: Vec<JobRecord> = held.into_values().collect();
     if !left.is_empty()
         && let Err(e) = jobs.queue.release(&left).await
@@ -118,6 +128,23 @@ async fn run(jobs: Arc<Jobs>, platform: Arc<dyn Platform>, poll: u64, state: Run
         eprintln!("[fyrqo] jobs: giving back {} running jobs failed: {e}", left.len());
     }
     jobs.mode.store(super::BACKGROUND, Ordering::Release);
+}
+
+/// What `look` answers, and the jobs that ended meanwhile. The running jobs go on while it waits: one of them may have
+/// what it waits for (its place in line for the database, or a transaction).
+async fn driving<T>(
+    running: &mut FuturesUnordered<impl Future<Output = (String, String)>>,
+    look: impl Future<Output = T>,
+) -> (T, Vec<(String, String)>) {
+    futures_util::pin_mut!(look);
+    let mut ended = Vec::new();
+    while !running.is_empty() {
+        match select(&mut look, running.next()).await {
+            Either::Left((out, _)) => return (out, ended),
+            Either::Right((job, _)) => ended.extend(job),
+        }
+    }
+    (look.await, ended)
 }
 
 fn done(busy: &mut HashMap<String, u32>, held: &mut HashMap<String, JobRecord>, name: &str, id: &str) {

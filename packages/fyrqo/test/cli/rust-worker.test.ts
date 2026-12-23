@@ -112,7 +112,7 @@ test('entries that would clash are build errors', () => {
 
 test('jobs: the crons Fyrqo added tick the jobs, the app keeps its own, and the jobs queue is consumed', () => {
   const { root, crates } = app({ 'lib.rs': LIB, 'jobs.rs': JOBS, 'counter.rs': '' })
-  const jobs = { crons: ['0 3 * * *'], queue: 'app-jobs' }
+  const jobs = { crons: ['0 3 * * *'], others: ['*/5 * * * *'], queue: 'app-jobs' }
   const files = workerCrate(
     '/repo/crates',
     crates,
@@ -122,7 +122,7 @@ test('jobs: the crons Fyrqo added tick the jobs, the app keeps its own, and the 
   const lib = files['src/lib.rs'] ?? ''
   expect(lib).toContain('jobs: Some(include_str!(')
   expect(lib).toContain(
-    'let own = fyrqo_worker::scheduled(app::app, &BUILD, &event, env.clone(), ctx.clone(), &["0 3 * * *"]).await;',
+    'let own = fyrqo_worker::scheduled(app::app, &BUILD, &event, env.clone(), ctx.clone(), &["0 3 * * *"], &["*/5 * * * *"]).await;',
   )
   // The app's own handlers run on the platform of their event.
   expect(lib).toContain(

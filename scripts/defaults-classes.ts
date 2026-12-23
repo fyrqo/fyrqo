@@ -222,10 +222,18 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A name between the `fyrqo-macros` crate and the build, which ship together.',
   ),
   SQLITE_KV_SWEEP_WRITES: fixed('Amortize indexed cleanup of expired keys in both runtimes.'),
-  SQLITE_BUSY_TIMEOUT: fixed('The SQLite connection busy wait shared by both runtimes.'),
+  SQLITE_BUSY_TIMEOUT: fixed('How long a write to a SQLite file waits for another writer.'),
+  SQLITE_BUSY_PAUSE: fixed(
+    'The longest pause between two tries while another process writes to a SQLite file.',
+  ),
+  DATA_FILES_TEMP_AGE: fixed(
+    'From this age on, a temporary file of `ctx.files` was left by a crash and is removed.',
+  ),
   SCHEMA_MAX_ISSUES: fixed('Bounded error response on both runtimes.'),
   SCHEMA_MAX_DEPTH: fixed('Bounded validator recursion on both runtimes.'),
-  JOBS_CRON_CATCHUP: fixed('Bounded host scheduler recovery interval.'),
+  JOBS_CRON_CATCHUP: fixed(
+    "How far back a call of the host's scheduler looks for a missed run, where all instances share the locks.",
+  ),
   SCHEMA_FORMAT_EMAIL: fixed(SCHEMA_RULE),
   SCHEMA_FORMAT_UUID: fixed(SCHEMA_RULE),
   SCHEMA_FORMAT_URI: fixed(SCHEMA_RULE),

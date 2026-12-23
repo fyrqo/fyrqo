@@ -3494,7 +3494,7 @@ What a deployment adapter receives after `fyrqo build`.
 | `images?` | `AdapterImages` | `images`: the runtime loader and what it may ask for (Vercel and Netlify configure their image CDN). |
 | `previews?` | `(dir: string, paths: string[]) => Promise<void>` | With `og` in the config: draws the link preview images of these prerendered pages (URL paths) in `dir` and adds their tags. An adapter that prerenders pages itself calls it on its output. |
 | `backend?` | `{ runtime: Runtime; }` | The resolved backend: which runtime this build targets. |
-| `rust?` | `{ binary: string; /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */ appRs?: string; /** * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts` * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports. */ worker?: (out: string, options?: { user?: { file: string; module: string; classes: string[]; handlers: string[]; }; channels?: boolean; /** The jobs' crons Fyrqo added, and the jobs queue the Worker consumes (`src/jobs`). */ jobs?: { crons: string[]; queue?: string; }; /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */ maxGzip?: number; }) => Promise<{ worker: string; wasm: string; bytes: number; /** Durable Object classes the Worker exports. */ classes: string[]; /** `scheduled` / `queue`, when the Rust crate defines them. */ handlers: string[]; }>; }` | `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`). |
+| `rust?` | `{ binary: string; /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */ appRs?: string; /** * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts` * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports. */ worker?: (out: string, options?: { user?: { file: string; module: string; classes: string[]; handlers: string[]; }; channels?: boolean; /** The jobs' crons Fyrqo added, the app's other ones, and the jobs queue the Worker consumes (`src/jobs`). */ jobs?: { crons: string[]; others?: string[]; queue?: string; }; /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */ maxGzip?: number; }) => Promise<{ worker: string; wasm: string; bytes: number; /** Durable Object classes the Worker exports. */ classes: string[]; /** `scheduled` / `queue`, when the Rust crate defines them. */ handlers: string[]; }>; }` | `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`). |
 | `log` | `(message: string) => void` |  |
 
 #### `AdapterImages`
@@ -7091,7 +7091,8 @@ function databaseConformance(make: Make<Database>): ConformanceCheck[]
 
 #### `fileStoreConformance`
 
-The checks a `FileStore` passes: bodies of every kind, size, type, etag, `text()`, `json()`, delete and list.
+The checks a `FileStore` passes: bodies of every kind, size, type, etag, `text()`, `json()`, delete, list, and whole
+files while others write them.
 
 ```ts
 function fileStoreConformance(make: Make<FileStore>): ConformanceCheck[]

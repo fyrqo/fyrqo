@@ -189,7 +189,10 @@ import { manifest, options } from './dist/server/entry.js'
 import { seed } from './dist/server/seed.js'
 import { redisSessions } from './src/lib/sessions.ts'
 
-const redis = await createClient({ url: process.env.REDIS_URL }).connect()
+// Without an `error` listener, a lost connection ends the server. With one, the client connects again by itself.
+const redis = await createClient({ url: String(process.env.REDIS_URL) })
+  .on('error', (e) => console.error('[redis]', e))
+  .connect()
 const session = { ...options.session, store: redisSessions(redis) }
 export const handler = createApp(manifest, { ...options, session }, seed)
 ```

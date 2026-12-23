@@ -86,7 +86,7 @@ export function serverlessJobsNotes(
   const notes: string[] = []
   if (driver === 'memory')
     notes.push(
-      `[fyrqo] jobs: the memory driver on ${host} keeps a queued job in one instance's memory: a retry or a delayed job is lost when the instance stops. jobs.driver 'database' keeps them${host === 'cloudflare' ? ", and 'cloudflare-queues' uses the Worker's queue" : ''}.`,
+      `[fyrqo] jobs: the memory driver on ${host} keeps a queued job in one instance's memory: a retry or a delayed job is lost when the instance stops${host === 'cloudflare' ? '' : ', and a scheduled run whose call comes late is left out'}. jobs.driver 'database' keeps them${host === 'cloudflare' ? ", and 'cloudflare-queues' uses the Worker's queue" : ''}.`,
     )
   if (host === 'vercel')
     notes.push(

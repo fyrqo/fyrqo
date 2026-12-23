@@ -116,6 +116,16 @@ export function scanWorker(source: string, file: string = DEFAULT_WORKER): Worke
   return { classes: [...new Set(classes)].sort(), handlers: [...new Set(handlers)].sort() }
 }
 
+/** The crons and the queue of a Worker with jobs. */
+export interface WorkerCrons {
+  /** The crons Fyrqo added for the jobs: the app's own `scheduled` doesn't get them. */
+  crons: string[]
+  /** The app's other crons. */
+  others?: string[]
+  /** The jobs queue the Worker consumes. */
+  queue?: string
+}
+
 /**
  * The generated Worker entry: Fyrqo's `fetch`, the app's handlers and classes, and the data
  * options for `platformContext`. `__SERVER_ENTRY__` is filled in by the bundler step.
@@ -124,7 +134,7 @@ export function workerEntry(
   userWorker: string | undefined,
   exports: WorkerExports,
   extra = '',
-  jobs?: { crons: string[]; queue?: string },
+  jobs?: WorkerCrons,
 ): string {
   const lines = [
     'import { handler, options, drivers } from __SERVER_ENTRY__',
@@ -160,15 +170,18 @@ export function workerEntry(
 
 /**
  * The Worker's `scheduled` and `queue` handlers when the app has jobs: a cron tick queues the schedules that are
- * due (any cron may be one: the tick knows), then goes to the app's own `scheduled` unless Fyrqo added that cron; a
- * batch of the jobs queue runs its jobs, any other goes to the app's own `queue`.
+ * due (the jobs' own cron does; the app's others may), then goes to the app's own `scheduled` unless Fyrqo added that
+ * cron; a batch of the jobs queue runs its jobs, any other goes to the app's own `queue`.
  */
-function jobHandlers(handlers: string[], jobs: { crons: string[]; queue?: string }): string[] {
+function jobHandlers(handlers: string[], jobs: WorkerCrons): string[] {
   const own = (h: string): boolean => handlers.includes(h)
+  const jobsCron = jobs.others?.length
+    ? `, !${JSON.stringify(jobs.others)}.includes(controller.cron)`
+    : ''
   const out = [
     '  scheduled(controller, env, ctx) {',
     '    const platform = { env, ctx }',
-    '    ctx.waitUntil(handler.jobs.scheduled(controller.scheduledTime, platform))',
+    `    ctx.waitUntil(handler.jobs.scheduled(controller.scheduledTime, platform${jobsCron}))`,
   ]
   if (own('scheduled'))
     out.push(

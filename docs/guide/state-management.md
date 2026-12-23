@@ -102,8 +102,10 @@ import { createClient } from 'redis'
 import type { Drivers, PubSub } from 'fyrqo/server'
 
 function redisPubSub(url: string): PubSub {
-  const pub = createClient({ url })
-  const sub = pub.duplicate()
+  // Without an `error` listener, a lost connection ends the server. With one, the client connects again by itself.
+  const onError = (e: unknown) => console.error('[redis]', e)
+  const pub = createClient({ url }).on('error', onError)
+  const sub = pub.duplicate().on('error', onError) // a duplicate starts without listeners
   const ready = Promise.all([pub.connect(), sub.connect()])
   return {
     async publish(topic, message) {

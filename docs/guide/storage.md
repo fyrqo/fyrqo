@@ -71,6 +71,11 @@ const balance = await ctx.db.transaction(async (tx) => {
 })
 ```
 
+Stores may share a SQLite file (`ctx.kv` and `ctx.db` in `data/app.db`), and the file has one writer at a time. While a
+`ctx.db` transaction is open, `ctx.kv` still reads, and its writes wait for the end, at most five seconds. So keep slow
+calls, to other services too, out of a transaction. A `ctx.kv` write made inside one would wait for itself: after the
+five seconds it fails (`database is locked`). Write it afterwards, or give `ctx.kv` a file of its own.
+
 | Driver | `batch` | `transaction` | `dialect` |
 | --- | --- | --- | --- |
 | `sqlite` | yes | yes | `'sqlite'` |
@@ -136,6 +141,8 @@ export const drivers = {
   environment. Named driver functions run when the request or job first reads that particular store.
   Listing names with `Object.keys(ctx.dbs)` leaves connections unopened. An object is used as it is: open its
   connection lazily, since the module is also loaded by the build.
+- **Listen to your client's errors.** Most clients of a server (Redis, Postgres) report a lost connection as an `error`
+  event. Without a listener (`client.on('error', …)`, on each client) that event ends the server process.
 - A driver that isn't a store (a `Database` without `run`…) fails on first use, naming what it lacks; a `data`
   option and a driver of the same name is a warning, and the driver wins.
 
@@ -221,7 +228,8 @@ for (const c of kvConformance(() => redisKv(process.env.TEST_REDIS_URL), { ttl: 
   bad SQL rejects, and, when the driver has them, a transaction commits, rolls back, and keeps other statements
   out, a batch reports each statement and changes nothing when one fails, and `dialect` is a name.
 - `fileStoreConformance(make)`: string, byte, buffer and stream bodies, size, type, etag, `text()`, `json()`, a `put`
-  that replaces, `delete`, and `list` by prefix, sorted.
+  that replaces, `null` for a file that isn't there, `delete`, `list` by prefix, sorted, and files that are whole
+  while others write them.
 
 Each check uses keys and tables of its own and removes what it wrote. On the Rust side,
 `fyrqo::data::conformance::{kv_store, database, file_store}` run the checks of the same names on a trait object
@@ -258,6 +266,7 @@ export async function GET(ctx: RequestContext) {
 - `ctx.locals.user` is what your sign-in puts there. [Declare its type](/docs/sessions#guards) once in the app.
 - `get(key)` returns `{ body, size, type?, etag, text(), json() }` or `null`; `put(key, body, { type })` takes a string, bytes or a stream; `delete(key)`; `list(prefix)` returns the keys, sorted.
 - Keys are paths like `avatars/ann.png`; `..` and absolute paths are refused.
+- A file is replaced as a whole: a reader gets the old one or the new one, and a `put` that fails (the body breaks off, the disk is full) changes nothing. Of several `put`s at once, one stays, with its type.
 
 | Driver | Where |
 | --- | --- |

@@ -90,7 +90,7 @@ To run the built Worker itself, `fyrqo build && wrangler dev`.
 
 ## Queues, crons and Durable Objects: `src/worker.ts`
 
-[Jobs and schedules](/docs/jobs#cloudflare-workers) (`src/jobs`) need none of this: the build adds their cron triggers, and with `jobs.driver: 'cloudflare-queues'` their queue's producer and consumer, next to yours. `src/worker.ts` is for the Worker's own handlers.
+[Jobs and schedules](/docs/jobs#cloudflare-workers) (`src/jobs`) need none of this: the build adds their cron trigger, and with `jobs.driver: 'cloudflare-queues'` their queue's producer and consumer, next to yours. `src/worker.ts` is for the Worker's own handlers.
 
 Fyrqo owns the Worker's `fetch`; everything else goes in an optional `src/worker.ts`, as named exports. Classes (Durable Objects, Workflows, entrypoints) are exported from the Worker by name, and `queue`, `scheduled`, `email` and `tail` join its default export. `platformContext(env, ctx)` from `fyrqo/cloudflare` gives that code the same `ctx.kv` and `ctx.db` your loaders get. The file can live elsewhere: `cloudflareAdapter({ worker: 'cf/entry.ts' })` (relative to `srcDir`). Browser code can't import it: the build fails if an island does.
 

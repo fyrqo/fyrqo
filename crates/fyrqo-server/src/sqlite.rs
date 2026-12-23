@@ -1,10 +1,16 @@
-//! SQLite drivers: `ctx.db` (SQL with `?` placeholders, transactions and batches) and a persistent `ctx.kv`.
+//! SQLite drivers: `ctx.db` (SQL with `?` placeholders, transactions and batches) and a persistent `ctx.kv`. Stores may
+//! share a file: reads pass a transaction that is open on another connection. SQLite lets one write at a time, and who
+//! asks again after a pause can lose every time: so the transactions and `ctx.kv`'s writes of this process take turns.
 
+use crate::turns::{Gate, alone, turn_of};
+use futures_util::FutureExt;
 use fyrqo::data::{Database, KvStore, SqlStatement, TxBody, decode, encode, expired, expires_at, run_result};
 use fyrqo::{BoxFuture, Result, Value};
 use rusqlite::types::{Value as Sql, ValueRef};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::OwnedMutexGuard;
 
 type Conn = Arc<Mutex<rusqlite::Connection>>;
 
@@ -13,7 +19,17 @@ type Conn = Arc<Mutex<rusqlite::Connection>>;
 #[derive(Clone)]
 pub struct Sqlite {
     conn: Conn,
-    gate: Arc<tokio::sync::Mutex<()>>,
+    gate: Arc<Gate>,
+    /// The turn to write to the file: one for all connections of this process to it.
+    turn: Arc<Gate>,
+}
+
+/// How long a write waits for another writer.
+const WAIT: Duration = Duration::from_millis(fyrqo::defaults::SQLITE_BUSY_TIMEOUT);
+
+/// The turn to write, unless the others need too long: then the error SQLite gives for a locked file.
+async fn enter(turn: Arc<Gate>) -> Result<OwnedMutexGuard<()>> {
+    tokio::time::timeout(WAIT, turn.lock_owned()).await.map_err(|_| err("database is locked"))
 }
 
 fn err(e: impl std::fmt::Display) -> fyrqo::Error {
@@ -145,8 +161,11 @@ struct Unfinished {
     live: Arc<AtomicBool>,
     sql: Option<String>,
     // Held by the blocking task even if its awaiting request is cancelled.
-    _gate: Option<tokio::sync::OwnedMutexGuard<()>>,
+    _held: Option<Held>,
 }
+
+/// What a transaction holds: its connection and the turn to write.
+type Held = (OwnedMutexGuard<()>, OwnedMutexGuard<()>);
 
 impl Drop for Unfinished {
     fn drop(&mut self) {
@@ -164,13 +183,13 @@ async fn transaction_on(
     depth: u32,
     sql: [String; 3],
     body: TxBody<'_>,
-    gate: Option<tokio::sync::OwnedMutexGuard<()>>,
+    held: Option<Held>,
 ) -> Result<Value> {
     let [begin, commit, undo] = sql;
     let live = Arc::new(AtomicBool::new(true));
     // Arm the guard inside the blocking task. Cancellation while BEGIN is being executed
     // must still roll back a successfully opened transaction before another caller can enter.
-    let mut pending = Unfinished { conn: conn.clone(), live: live.clone(), sql: None, _gate: gate };
+    let mut pending = Unfinished { conn: conn.clone(), live: live.clone(), sql: None, _held: held };
     let mut active = with(conn, move |c| {
         c.execute_batch(&begin)?;
         pending.sql = Some(undo);
@@ -184,7 +203,9 @@ async fn transaction_on(
     with(conn, move |c| {
         let Some(undo) = active.sql.take() else { return Ok(()) };
         if !success {
-            return c.execute_batch(&undo);
+            // After some failures (a full disk) SQLite has done that itself. The body's error says more.
+            let _ = c.execute_batch(&undo);
+            return Ok(());
         }
         if let Err(e) = c.execute_batch(&commit) {
             let _ = c.execute_batch(&undo);
@@ -201,10 +222,12 @@ impl Sqlite {
     pub fn open(path: &str) -> Result<Sqlite> {
         let conn = rusqlite::Connection::open(path).map_err(err)?;
         if !path.is_empty() && path != fyrqo::defaults::SQLITE_PATH {
-            conn.busy_timeout(std::time::Duration::from_millis(fyrqo::defaults::SQLITE_BUSY_TIMEOUT)).map_err(err)?;
-            conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0)).map_err(err)?;
+            conn.busy_timeout(WAIT).map_err(err)?;
+            wal(&conn).map_err(err)?;
         }
-        Ok(Sqlite { conn: Arc::new(Mutex::new(conn)), gate: Arc::new(tokio::sync::Mutex::new(())) })
+        // By the real path. A temporary database has none, and a turn of its own.
+        let turn = conn.path().filter(|file| !file.is_empty()).map(turn_of).unwrap_or_default();
+        Ok(Sqlite { conn: Arc::new(Mutex::new(conn)), gate: Arc::default(), turn })
     }
 
     /// Runs `f` once no transaction holds the connection.
@@ -212,14 +235,54 @@ impl Sqlite {
         &self,
         f: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T> + Send + 'static,
     ) -> Result<T> {
-        // A database job can be awaiting a statement when the runner claims its next job.
-        // Release the gate when the blocking work completes, even if the job isn't polled again yet.
-        let gate = self.gate.clone().lock_owned().await;
+        if let Ok(gate) = self.gate.clone().try_lock_owned() {
+            return self.holding(gate, f).await;
+        }
+        let db = self.clone();
+        alone(self.gate.clone().lock_owned().map(Ok), |gate| async move { db.holding(gate, f).await }).await
+    }
+
+    /// Runs the write `f` in turn with the other writers of the file.
+    async fn write<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T> + Send + 'static,
+    ) -> Result<T> {
+        if let (Ok(turn), Ok(gate)) = (self.turn.clone().try_lock_owned(), self.gate.clone().try_lock_owned()) {
+            return self.holding((turn, gate), f).await;
+        }
+        let db = self.clone();
+        alone(enter(self.turn.clone()), |turn| async move {
+            let gate = db.gate.clone().lock_owned().await;
+            db.holding((turn, gate), f).await
+        })
+        .await
+    }
+
+    /// Runs `f` with what it holds, which goes when the statement has run, also when its caller is not polled again.
+    async fn holding<T: Send + 'static>(
+        &self,
+        held: impl Send + 'static,
+        f: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T> + Send + 'static,
+    ) -> Result<T> {
         with(&self.conn, move |c| {
-            let _held = gate;
+            let _held = held;
             f(c)
         })
         .await
+    }
+}
+
+/// WAL, so that reads and the one writer of a file don't wait for each other. SQLite's own wait does not cover this
+/// change, which needs the file for itself: several programs that open a new file at once try again here.
+fn wal(conn: &rusqlite::Connection) -> rusqlite::Result<String> {
+    let start = Instant::now();
+    loop {
+        match conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0)) {
+            Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) && start.elapsed() < WAIT => {
+                std::thread::sleep(Duration::from_millis(fyrqo::defaults::SQLITE_BUSY_PAUSE));
+            }
+            done => return done,
+        }
     }
 }
 
@@ -227,7 +290,8 @@ impl Database for Sqlite {
     statements!();
     fn transaction<'a>(&'a self, body: TxBody<'a>) -> Option<BoxFuture<'a, Result<Value>>> {
         Some(Box::pin(async move {
-            let held = self.gate.clone().lock_owned().await;
+            let gate = self.gate.clone().lock_owned().await;
+            let held = (gate, enter(self.turn.clone()).await?);
             let sql = ["BEGIN IMMEDIATE".to_string(), "COMMIT".to_string(), "ROLLBACK".to_string()];
             transaction_on(&self.conn, 1, sql, body, Some(held)).await
         }))
@@ -283,6 +347,9 @@ impl Database for SqliteTx {
 /// `ctx.kv` in a SQLite table (`fyrqo_kv`), so values survive restarts.
 pub struct SqliteKv {
     db: Sqlite,
+    /// A connection of their own for reads: a write that waits for another writer does not hold them up. (A temporary
+    /// database has one connection.)
+    reads: Sqlite,
     writes: std::sync::atomic::AtomicU64,
 }
 
@@ -297,7 +364,9 @@ impl SqliteKv {
                 CREATE INDEX IF NOT EXISTS fyrqo_kv_expiry ON fyrqo_kv(expires) WHERE expires IS NOT NULL",
             )
             .map_err(err)?;
-        Ok(SqliteKv { db, writes: std::sync::atomic::AtomicU64::new(0) })
+        let temporary = path.is_empty() || path == fyrqo::defaults::SQLITE_PATH;
+        let reads = if temporary { db.clone() } else { Sqlite::open(path)? };
+        Ok(SqliteKv { db, reads, writes: std::sync::atomic::AtomicU64::new(0) })
     }
 
     fn sweep_due(&self) -> bool {
@@ -312,18 +381,6 @@ impl SqliteKv {
             .execute(rusqlite::params![now,i64::try_from(2*fyrqo::defaults::SQLITE_KV_SWEEP_WRITES).unwrap_or(i64::MAX)])?;
         Ok(())
     }
-
-    /// Deletes `key` only while it still holds the expired row a read saw (`expires`): a refresh
-    /// written since then keeps its new value.
-    async fn drop_expired(&self, key: String, expires: Option<f64>) -> Result<()> {
-        self.db
-            .with(move |c| {
-                c.prepare_cached("DELETE FROM fyrqo_kv WHERE key = ? AND expires = ?")?
-                    .execute(rusqlite::params![key, expires])
-            })
-            .await?;
-        Ok(())
-    }
 }
 
 impl KvStore for SqliteKv {
@@ -335,7 +392,7 @@ impl KvStore for SqliteKv {
         let sweep = self.sweep_due();
         Box::pin(async move {
             self.db
-                .with(move |c| {
+                .write(move |c| {
                     if sweep {
                         Self::sweep(c, now)?;
                     }
@@ -350,15 +407,15 @@ impl KvStore for SqliteKv {
                 .map(i64::unsigned_abs)
         })
     }
+    /// Only reads, so it never waits for a writer: an expired row stays until a write removes it.
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Value>> {
         let key = key.to_string();
         Box::pin(async move {
-            let k = key.clone();
             let row: Option<(String, Option<f64>)> = self
-                .db
+                .reads
                 .with(move |c| {
                     let mut s = c.prepare_cached("SELECT value, expires FROM fyrqo_kv WHERE key = ?")?;
-                    let mut rows = s.query([k])?;
+                    let mut rows = s.query([key])?;
                     Ok(match rows.next()? {
                         Some(r) => Some((r.get(0)?, r.get(1)?)),
                         None => None,
@@ -366,12 +423,8 @@ impl KvStore for SqliteKv {
                 })
                 .await?;
             match row {
-                Some((_, e)) if expired(e) => {
-                    self.drop_expired(key, e).await?;
-                    Ok(Value::Null)
-                }
-                Some((v, _)) => decode(&v),
-                None => Ok(Value::Null),
+                Some((v, e)) if !expired(e) => decode(&v),
+                _ => Ok(Value::Null),
             }
         })
     }
@@ -381,7 +434,7 @@ impl KvStore for SqliteKv {
         Box::pin(async move {
             let text = text?;
             self.db
-                .with(move |c| {
+                .write(move |c| {
                     if let Some(now) = sweep {
                         Self::sweep(c, now)?;
                     }
@@ -395,7 +448,7 @@ impl KvStore for SqliteKv {
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>> {
         let key = key.to_string();
         Box::pin(async move {
-            self.db.with(move |c| c.prepare_cached("DELETE FROM fyrqo_kv WHERE key = ?")?.execute([key])).await?;
+            self.db.write(move |c| c.prepare_cached("DELETE FROM fyrqo_kv WHERE key = ?")?.execute([key])).await?;
             Ok(())
         })
     }
@@ -485,26 +538,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_expired_read_never_erases_a_refresh_written_before_its_cleanup() {
+    async fn an_expired_key_is_null_and_its_row_is_left_to_the_writes() {
         fyrqo::platform::set_current(std::sync::Arc::new(fyrqo::platform::TestPlatform::default()));
         let kv = SqliteKv::open(":memory:").unwrap();
         kv.set("k", &Value::from("old"), Some(0.001)).await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        let seen: Option<f64> = kv
-            .db
-            .with(|c| c.query_row("SELECT expires FROM fyrqo_kv WHERE key = 'k'", [], |r| r.get(0)))
-            .await
-            .unwrap();
-        assert!(expired(seen));
-        // The refresh lands between the read and its cleanup.
-        kv.set("k", &Value::from("fresh"), None).await.unwrap();
-        kv.drop_expired("k".into(), seen).await.unwrap();
-        assert_eq!(kv.get("k").await.unwrap().as_str(), Some("fresh"));
-        // With nothing written in between, the cleanup does delete.
-        kv.set("gone", &Value::from(1), Some(0.001)).await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        assert!(matches!(kv.get("gone").await.unwrap(), Value::Null));
-        let left: i64 = kv.db.with(|c| c.query_row("SELECT count(*) FROM fyrqo_kv", [], |r| r.get(0))).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        assert!(matches!(kv.get("k").await.unwrap(), Value::Null));
+        let rows = "SELECT count(*) FROM fyrqo_kv";
+        let left: i64 = kv.db.with(|c| c.query_row(rows, [], |r| r.get(0))).await.unwrap();
         assert_eq!(left, 1);
+        kv.set("k", &Value::from("fresh"), None).await.unwrap();
+        assert_eq!(kv.get("k").await.unwrap().as_str(), Some("fresh"));
     }
 }

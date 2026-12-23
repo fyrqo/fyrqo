@@ -131,6 +131,23 @@ test('sqlite: a nested transaction is a savepoint, undone alone', async () => {
   expect(await names(db)).toEqual(['kept', 'outer'])
 })
 
+test('sqlite: a failure after which SQLite has rolled back itself keeps its message', async () => {
+  const db = sqlite()
+  await db.run('CREATE TABLE t (name TEXT)')
+  // As on a full disk.
+  await db.query('PRAGMA max_page_count = 5')
+  const sql = 'INSERT INTO t VALUES (zeroblob(100000))'
+  const all = [
+    () => db.run(sql),
+    () => db.batch?.([{ sql }]),
+    () => db.transaction?.((tx) => tx.run(sql)),
+    () => db.transaction?.(async (tx) => tx.transaction?.((inner) => inner.run(sql))),
+  ]
+  for (const f of all) await expect(Promise.resolve(f())).rejects.toThrow('disk is full')
+  await db.run('INSERT INTO t VALUES (?)', ['fits'])
+  expect(await names(db)).toEqual(['fits'])
+})
+
 test('sqlite: a transaction handle used after its transaction ended throws', async () => {
   const db = sqlite()
   await db.run('CREATE TABLE t (name TEXT)')

@@ -27,6 +27,9 @@ export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/schema.rs:PATTERNS': limit('SCHEMA_PATTERN_CACHE'),
   'crates/fyrqo/src/webhooks.rs:SEEN': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
   'crates/fyrqo/src/inventory.rs:REPORTED': limit('SECURITY_REPORT_MAX_ENTRIES'),
+  'crates/fyrqo-server/src/turns.rs:TURNS': emptied(
+    'The files of `ctx.kv`, `ctx.db` and `ctx.files` that are open or written now; the next new one drops the others.',
+  ),
   'crates/fyrqo/src/store.rs:ONCE': keys(
     'The `sync` stores warned about once (no pub/sub adapter, or not an `app` store), by id and message (as `store/sync.ts:warned`).',
   ),
@@ -55,6 +58,9 @@ export const BOUNDS: Record<string, Bound> = {
   ),
   'dom/router.ts:prefetched': limit('NAV_PREFETCH_MAX_ENTRIES', 'NAV_PREFETCH_MAX_BYTES'),
   'openapi/validate.ts:patterns': limit('SCHEMA_PATTERN_CACHE'),
+  'data/turns.ts:lines': emptied(
+    'The files somebody writes to now, and who waits for each; one leaves with its last writer.',
+  ),
   'jobs/zone.ts:formats': keys(
     'One date formatter per time zone the schedules of `src/jobs` name.',
   ),

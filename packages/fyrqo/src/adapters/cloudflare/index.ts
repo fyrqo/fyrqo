@@ -287,13 +287,13 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         ctx.log(
           "  note: Pages Functions run only fetch: jobs run after the request that sends them, and schedules don't tick (target 'workers' runs both)",
         )
-      const jobsAdded = jobs ? addJobs(app?.config ?? {}, jobs).added : []
-      const entry = workerEntry(
-        user,
-        exports,
-        channelsDo ? channelsClass() : '',
-        jobs ? { crons: jobsAdded, ...(jobs.queue ? { queue: jobs.queue.name } : {}) } : undefined,
-      )
+      const triggers = jobs && addJobs(app?.config ?? {}, jobs)
+      const workerCrons = triggers && {
+        crons: triggers.added,
+        others: triggers.others,
+        ...(jobs.queue ? { queue: jobs.queue.name } : {}),
+      }
+      const entry = workerEntry(user, exports, channelsDo ? channelsClass() : '', workerCrons)
       rmSync(out, { recursive: true, force: true })
       const generated = join(out, 'wrangler.json')
       let merged: ReturnType<typeof mergeWranglerConfig>
@@ -338,9 +338,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
                 }
               : {}),
             channels: channelsDo,
-            ...(jobs
-              ? { jobs: { crons: jobsAdded, ...(jobs.queue ? { queue: jobs.queue.name } : {}) } }
-              : {}),
+            ...(workerCrons ? { jobs: workerCrons } : {}),
             ...maxGzip,
           })
           renameSync(join(out, '_worker.js'), worker)

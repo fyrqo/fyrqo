@@ -41,6 +41,11 @@ pub trait JobQueue: MaybeSend + MaybeSync {
     fn unlock<'a>(&'a self, _key: &'a str, _until: f64) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
+    /// Whether all instances of the app see these locks. A queue of the app's own has to see to that.
+    #[doc(hidden)]
+    fn is_shared(&self) -> bool {
+        true
+    }
 }
 
 struct Held {
@@ -80,6 +85,9 @@ fn ready<'a, T: MaybeSend + 'a>(value: Result<T>) -> BoxFuture<'a, Result<T>> {
 }
 
 impl JobQueue for MemoryQueue {
+    fn is_shared(&self) -> bool {
+        false
+    }
     fn push(&self, job: JobRecord) -> BoxFuture<'_, Result<String>> {
         let max = self.max_queued;
         ready(

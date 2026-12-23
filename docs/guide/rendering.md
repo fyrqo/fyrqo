@@ -206,6 +206,12 @@ For anything else, give the handler a `CacheStore` of your own as `cache.store`.
 
 ```ts title="src/lib/cache.ts"
 import type { CacheStore } from 'fyrqo/server'
+import { createClient } from 'redis'
+
+// Without an `error` listener, a lost connection ends the server. With one, the client connects again by itself.
+const redis = await createClient({ url: String(process.env.REDIS_URL) })
+  .on('error', (e) => console.error('[redis]', e))
+  .connect()
 
 export const redisCache: CacheStore = {
   get: async (key) => JSON.parse((await redis.get(`page:${key}`)) ?? 'null') ?? undefined,
