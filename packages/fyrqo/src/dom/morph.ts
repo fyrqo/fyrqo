@@ -28,10 +28,10 @@ const ISLAND_ATTRS = ['data-c', 'data-e', 'data-p', 'data-s']
 /**
  * An element with the markup the server sent for it, as it came. A custom element that is defined changes its own
  * attributes and children, so the page no longer says what it was sent. (On the element, as the island loader notes it
- * too: the code of an island can define an element before this module runs.) For an island the loader says whether it
- * has started.
+ * too: the code of an island can define an element before this module runs.) `$$root`: the same of the shadow root that
+ * the server wrote for it. For an island the loader says whether it has started.
  */
-export type Noted = Element & { $$html?: string; $$live?: { loading?: unknown } }
+export type Noted = Element & { $$html?: string; $$root?: string; $$live?: { loading?: unknown } }
 
 const isElement = (n: Node): n is Noted => n.nodeType === 1
 
@@ -164,8 +164,10 @@ function compatible(a: Node | undefined, b: Node): boolean {
   if (!isElement(a)) return true
   const e = b as Element
   if (a.tagName !== e.tagName || idOf(a) !== idOf(e)) return false
-  // What a `<template>` holds is not among its children.
+  // What a `<template>` holds is not among its children, and neither is a shadow root.
   if (a.tagName === 'TEMPLATE') return a.innerHTML === e.innerHTML
+  const root = roots.get(e)
+  if (root?.innerHTML !== (a.$$root ?? (root && a.shadowRoot?.innerHTML))) return false
   if (a.tagName === ISLAND)
     return ISLAND_ATTRS.every((k) => a.getAttribute(k) === e.getAttribute(k))
   if (a.hasAttribute('data-persist'))
@@ -199,6 +201,39 @@ const runnable = (script: Element): Element | null =>
   document.createRange().createContextualFragment(trustedHTML(script.outerHTML)).firstElementChild
 
 /**
+ * The shadow roots that the server wrote into a fetched page (`<template shadowrootmode>`), by the element each is for:
+ * only the parser of a page that loads makes them.
+ */
+const roots = new WeakMap<Element, HTMLTemplateElement>()
+
+/** Takes the shadow roots out of the markup in `tree`, and gives each with its element to `take`. */
+function shadows(
+  tree: ParentNode,
+  take: (host: Element, root: HTMLTemplateElement) => unknown,
+): void {
+  for (const t of tree.querySelectorAll<HTMLTemplateElement>('template[shadowrootmode]')) {
+    const host = t.parentElement
+    t.remove()
+    if (host) take(host, t)
+  }
+}
+
+/** Makes the shadow root of `host` from what the server wrote. */
+function attach(host: Noted, t: HTMLTemplateElement): void {
+  host.$$root = t.innerHTML
+  try {
+    const root = host.attachShadow({
+      mode: attr(t, 'shadowrootmode') === 'open' ? 'open' : 'closed',
+      delegatesFocus: t.hasAttribute('shadowrootdelegatesfocus'),
+    })
+    root.append(document.importNode(t.content, true))
+    shadows(root, attach)
+  } catch {
+    // It has made one of its own by now.
+  }
+}
+
+/**
  * Makes a fetched page ready to be put in, or leaves it to the browser: `false`. A streamed one is whole here: each
  * region goes in place of its fallback. The scripts that its own policy authorizes, and no others, get the nonce of the
  * page that is open. Without one there, a script that the page itself has a nonce for may need it. And under
@@ -211,6 +246,7 @@ export function ready(next: Document, headers: Headers): boolean {
     t.nextElementSibling?.remove() // its `<fyrqo-swap>`
     t.remove()
   }
+  shadows(next, (host, root) => roots.set(host, root))
   const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce
   // (Several policies come as one text, with a comma between them.)
   const rules = (headers.get('content-security-policy') ?? '').split(/[;,]\s*/)
@@ -246,6 +282,8 @@ function adopt(node: Node): Node {
   for (const [i, el] of [copy, ...copy.querySelectorAll<Noted>('*')].entries()) {
     const from = sent[i]
     if (from && own(el)) el.$$html = from.outerHTML
+    const root = from && roots.get(from)
+    if (root) attach(el, root)
     const fresh = el.localName === 'script' && !ranBefore(el) && runnable(el)
     if (fresh) {
       if (el === copy) whole = fresh
@@ -495,6 +533,17 @@ function pairs(old: Node[], nodes: Node[]): number[] {
 }
 
 /**
+ * Puts `n` before `ref`. One that only changes its place keeps its state where the browser can move it: a frame goes on,
+ * and so do a video, an animation and the focus.
+ */
+const put = (parent: Node, n: Node, ref: Node | null): void =>
+  Reflect.apply(
+    (n.parentNode === parent && Reflect.get(parent, 'moveBefore')) || parent.insertBefore,
+    parent,
+    [n, ref],
+  )
+
+/**
  * Morphs `old`, neighbours in `parent`, into `nodes`. `was`: what the server sent for each of `old`, where that is not
  * what is on screen.
  */
@@ -519,7 +568,7 @@ function merge(
     let node: Node
     if (match) {
       while (ref && gone.has(ref)) ref = ref.nextSibling
-      if (match !== ref) parent?.insertBefore(match, ref)
+      if (parent && match !== ref) put(parent, match, ref)
       node = update(match, b, was[at])
     } else {
       node = adopt(b)
@@ -590,7 +639,7 @@ export function mergeHead(next: Document): void {
     // What other scripts put between them stays where it is.
     let ref: Element | null = prev ? prev.nextElementSibling : head.firstElementChild
     while (ref && foreign(ref)) ref = ref.nextElementSibling
-    if (el !== ref) head.insertBefore(el, ref)
+    if (el !== ref) put(head, el, ref)
     brought(el)
     prev = el
   }
