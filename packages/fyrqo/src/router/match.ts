@@ -3,10 +3,13 @@ import type { Params, RouteDef } from './types.ts'
 // Static folder names are URL path components. Keep existing URL escapes and path punctuation.
 const staticPath = (s: string): string => s.replace(/[^!-~]|[?#]/gu, encodeURIComponent)
 
+/** Whether a folder name is a route group (`(app)`). */
+export const isGroup = (name: string): boolean => /^\(.*\)$/.test(name)
+
 /** A route folder's URL pattern: route groups (`(app)`) add nothing to the URL. */
 export const urlPattern = (dir: string): string =>
   `/${(dir ? dir.split('/') : [])
-    .filter((p) => !/^\(.*\)$/.test(p))
+    .filter((p) => !isGroup(p))
     .map(staticPath)
     .join('/')}`
 

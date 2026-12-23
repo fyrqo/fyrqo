@@ -383,6 +383,7 @@ for (const c of cases) {
   const [a, b] = [normalize(regions(await ts.text())), normalize(regions(await rs.text()))]
   const problems: string[] = []
   if (ts.status !== rs.status) problems.push(`status ${ts.status} ≠ ${rs.status}`)
+  if (ts.status !== (c.status ?? ts.status)) problems.push(`status ${ts.status}, not ${c.status}`)
   for (const h of headersToCompare(c, translated || basic)) {
     // The Rust server compresses: its own `Vary: accept-encoding` is not the app's.
     const own = (v: string | null): string | null =>

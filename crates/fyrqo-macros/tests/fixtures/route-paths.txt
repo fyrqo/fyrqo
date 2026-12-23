@@ -1,0 +1,31 @@
+# Paths `#[fyrqo::api]` takes (+) and refuses (-). The macro and the build's scan of the crate
+# (`isRoutePath` in packages/fyrqo/src/cli/crates.ts) are held to the same lines.
++ /
++ /health
++ /items/[id]
++ /items/[id]/files/[_name2]
++ /v1.2/a-b/_c/-d
++ /(app)
++ /(app)/dash/stats
++ /orgs/[org_id]/(admin)/members
++ /(two words)/x
+-
+- health
+- //health
+- /health/
+- /../file
+- /.well-known
+- /a b
+- /items/[]
+- /items/[2id]
+- /items/[a-b]
+- /items/[id
+- /items/x[id]
+- /items/[[id]]
+- /items/[...path]
+- /()/x
+- /(app/x
+- /app)/x
+- /(a)(b)/x
+- /(app)x
+- /café

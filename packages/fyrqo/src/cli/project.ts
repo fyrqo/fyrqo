@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { CONTRACTS_DIR, SRC_DIR } from '#config/defaults'
 import { ENDPOINT_METHODS } from '#router/rules'
-import { basePrefix, importPath, urlPattern } from '#router/scan'
+import { endpointPattern, importPath } from '#router/scan'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { type ProjectFile, writePlan } from './project-files.ts'
 import { starterDir, starterParts } from './starter.ts'
@@ -147,9 +147,7 @@ export async function planFiles(
   if (kind !== 'server' && prefix && !('/' + parts.join('/') + '/').startsWith('/' + prefix + '/'))
     parts = [...prefix.split('/'), ...parts]
   const dir = join(config.routesDir, ...parts)
-  const base = basePrefix(config.api.base)
-  const pattern = urlPattern(parts.join('/'))
-  const id = base && pattern === '/' ? base : base + pattern
+  const id = endpointPattern(parts.join('/'), config.api.base)
   const pkg = options?.contractsPackage
   const member = pkg && kind !== 'server' ? contractMember(config.root, pkg) : undefined
   const contracts = member

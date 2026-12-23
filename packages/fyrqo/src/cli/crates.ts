@@ -120,14 +120,16 @@ function stripComments(src: string): string {
   )
 }
 
+/**
+ * An endpoint's path: static segments, required `[name]` parameters, and route groups by their folder, `(app)`. The
+ * macro checks the same (`is_route_path` in crates/fyrqo-macros, the same cases in its tests/fixtures).
+ */
+export const isRoutePath = (path: string): boolean =>
+  path === '/' || /^(?:\/(?:[\w-][\w.-]*|\[[a-zA-Z_]\w*\]|\([^()/"\\]+\)))+$/.test(path)
+
 function parseApi(args: string, file: string) {
   const [, method, path] = /^\s*([A-Z]+)\s*,\s*"([^"\\]+)"\s*,?\s*$/.exec(args) ?? []
-  if (
-    !method ||
-    !ENDPOINT_METHODS.some((verb) => verb === method) ||
-    !path ||
-    (path !== '/' && !/^(?:\/(?:[a-zA-Z0-9_-][\w.-]*|\[[a-zA-Z_]\w*\]))+$/.test(path))
-  )
+  if (!method || !ENDPOINT_METHODS.some((verb) => verb === method) || !path || !isRoutePath(path))
     throw new Error(
       `${file}: expected #[fyrqo::api(GET, "/items/[id]")] with an HTTP method and absolute route path`,
     )
@@ -191,7 +193,9 @@ export function scanCrate(dir: string): CrateInfo | undefined {
     const plugin = /#\[\s*fyrqo\s*::\s*plugin\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+fn\s+([A-Za-z_]\w*)/g
     for (let m = plugin.exec(code); m; m = plugin.exec(code))
       if (m[1]) plugins.push(path(`${EXPORT_WRAPPER_PREFIX}${m[1]}`))
-    const attr = /#\[\s*(?:(?:fyrqo\s*::\s*)?export|fyrqo\s*::\s*api\s*\(([^)]*)\))\s*\]/g
+    // The path may name a route group, `"/(app)/stats"`, so only a `)` outside its quotes ends the arguments.
+    const attr =
+      /#\[\s*(?:(?:fyrqo\s*::\s*)?export|fyrqo\s*::\s*api\s*\(((?:"[^"]*"|[^")])*)\))\s*\]/g
     for (let m = attr.exec(code); m; m = attr.exec(code)) {
       const rest = code.slice(m.index + m[0].length)
       const sig =

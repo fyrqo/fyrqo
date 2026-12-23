@@ -15,6 +15,7 @@ import type { FyrqoConfig, ResolvedConfig } from './config.ts'
 import type { BuiltinFeatures } from './crate-version.ts'
 import { CONFIG_FILE } from './out-dir.ts'
 import { cors as corsSpec } from './schema-app.ts'
+import { warnOnce } from './warn-once.ts'
 
 /** Any built-in plugin, as its factory makes it: the name says the options' type. */
 type AnyBuiltin = ReturnType<typeof import('./builtin-plugins.ts')[BuiltinPluginName]>
@@ -182,19 +183,13 @@ export function oldKeyFix(use: OldKeyUse): string {
   return `${move}write \`plugins: [${use.line}]\` (import { ${use.plugin} } from 'fyrqo/plugins') and remove \`${use.key}\``
 }
 
-/** Old keys already warned about per project in this process: once per start, not once per rebuild (again if its line changes). */
-const warned = new Set<string>()
-
 /** Warns once about each old key in use. */
 function warnOldKeys(uses: readonly OldKeyUse[], root: string): void {
-  for (const use of uses) {
-    const id = `${root}:${use.key}:${use.both}:${use.line}`
-    if (warned.has(id)) continue
-    warned.add(id)
-    console.warn(
-      `[fyrqo] \`${use.key}\` is the ${use.plugin}() plugin now (RFC 0031), and works until 1.0: ${oldKeyFix(use)}.`,
+  for (const use of uses)
+    warnOnce(
+      root,
+      `\`${use.key}\` is the ${use.plugin}() plugin now (RFC 0031), and works until 1.0: ${oldKeyFix(use)}.`,
     )
-  }
 }
 
 /** The config with the built-in plugins' options where their old keys are, and the other plugins. */

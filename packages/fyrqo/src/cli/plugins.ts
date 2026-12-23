@@ -27,6 +27,7 @@ import {
   unwrap,
 } from './config-ast.ts'
 import type { CrateInfo } from './crates.ts'
+import { mayExport } from './module-exports.ts'
 import { CONFIG_FILE } from './out-dir.ts'
 import type { PluginSelection } from './service-options.ts'
 
@@ -153,16 +154,8 @@ export function pluginsModule(
  * Whether `src/hooks.ts` exports `onStart` or `onStop`, read from its source: the server entry then carries the
  * lifecycle. An `export *` might, so it counts as one.
  */
-export function hasLifecycle(hooksFile: string): boolean {
-  const { module } = parseSync(hooksFile, readFileSync(hooksFile, 'utf8'))
-  return module.staticExports.some((e) =>
-    e.entries.some(
-      (x) =>
-        String(x.exportName.kind) === 'None' ||
-        ['onStart', 'onStop'].includes(x.exportName.name ?? ''),
-    ),
-  )
-}
+export const hasLifecycle = (hooksFile: string): boolean =>
+  mayExport(hooksFile, ['onStart', 'onStop']).length > 0
 
 /**
  * Writes the plugins' module into the generated folder; the import path the server entry uses, or none. A service's

@@ -1,4 +1,5 @@
-//! `fyrqo::routes!()`: includes the route types `fyrqo sync` writes to `.fyrqo/rust/routes.rs`.
+//! `fyrqo::routes!()`: includes the route types `fyrqo sync` writes to `.fyrqo/rust/routes.rs`. Also the paths
+//! `#[fyrqo::api]` takes.
 //!
 //! `.fyrqo` is the app's work folder (`workDir` in `fyrqo.config.ts`). An app that moves it says where in
 //! `FYRQO_WORK_DIR`: the Fyrqo CLI sets it for its own builds, and `[env]` in `.cargo/config.toml` sets it for
@@ -43,10 +44,41 @@ pub fn include(input: TokenStream) -> TokenStream {
     }
 }
 
+/// Whether `#[fyrqo::api]` takes a path: static segments, required `[name]` parameters, and route groups by their
+/// folder, `(app)`. The build's scan of the crate checks the same (`isRoutePath` in
+/// `packages/fyrqo/src/cli/crates.ts`): the cases in `tests/fixtures/route-paths.txt` hold both to it.
+pub fn is_route_path(path: &str) -> bool {
+    path == "/" || path.strip_prefix('/').is_some_and(|rest| rest.split('/').all(is_segment))
+}
+
+fn is_segment(segment: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let inside = |open: char, close: char| segment.strip_prefix(open).and_then(|s| s.strip_suffix(close));
+    if let Some(name) = inside('[', ']') {
+        return !name.starts_with(|c: char| c.is_ascii_digit()) && !name.is_empty() && name.chars().all(word);
+    }
+    if let Some(name) = inside('(', ')') {
+        return !name.is_empty() && !name.contains(['(', ')', '"', '\\']);
+    }
+    segment.starts_with(|c: char| c != '.') && segment.chars().all(|c| word(c) || c == '-' || c == '.')
+}
+
 #[cfg(test)]
 mod tests {
-    use super::find;
+    use super::{find, is_route_path};
     use std::path::Path;
+
+    #[test]
+    fn the_paths_of_an_endpoint_are_those_the_build_reads() {
+        let cases = include_str!("../tests/fixtures/route-paths.txt").lines().filter(|l| !l.starts_with('#'));
+        let mut checked = 0;
+        for line in cases {
+            let (sign, path) = line.split_at(1);
+            assert_eq!(is_route_path(path.trim_start()), sign == "+", "{line}");
+            checked += 1;
+        }
+        assert!(checked > 20);
+    }
 
     #[test]
     fn the_generated_rust_is_found_in_the_work_folder() {

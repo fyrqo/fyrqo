@@ -2,6 +2,8 @@
 
 `#[fyrqo::api]` publishes a typed JSON endpoint from the app's backend crate.
 `fyrqo sync` reads its signature for the client, and both runtimes validate incoming values.
+The layouts of the `src/routes` folder with its URL cover it. The path can name a route group,
+`"/(app)/greeting"`, which is not in the URL.
 
 ```rust
 #[fyrqo::api(GET, "/greeting/[name]")]
