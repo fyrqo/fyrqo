@@ -1,16 +1,18 @@
 //! WebSocket upgrades for realtime channels: the app answers 101 with a
 //! `fyrqo::realtime::WsUpgrade`; this completes the handshake and pumps frames both ways.
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use fyrqo::defaults::WEBSOCKET_IDLE_TIMEOUT;
 use fyrqo::realtime::{WsSession, WsUpgrade};
 use fyrqo::{Body, Response};
 use http::{HeaderValue, StatusCode, header};
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
+use std::pin::pin;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::time::{interval, timeout};
+use tokio::task::unconstrained;
+use tokio::time::{MissedTickBehavior, interval, timeout};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig, frame::coding::CloseCode};
@@ -67,6 +69,7 @@ async fn pump<S: AsyncRead + AsyncWrite + Unpin>(stream: S, ws: &WsSession, idle
     };
     // A client out of reach closes nothing. After two thirds of the time it is asked, and then it is let go.
     let mut watch = interval(idle / 3);
+    watch.set_missed_tick_behavior(MissedTickBehavior::Delay);
     watch.tick().await;
     let mut silent = 0;
     let end = loop {
@@ -106,7 +109,19 @@ async fn pump<S: AsyncRead + AsyncWrite + Unpin>(stream: S, ws: &WsSession, idle
                 }
             }
         };
-        match timeout(idle, tx.send(message)).await {
+        let mut sends = pin!(tx.send(message));
+        // Unconstrained: only the network makes it wait, not how much this task has done already.
+        let sent = match unconstrained(sends.as_mut()).now_or_never() {
+            Some(sent) => Ok(sent),
+            None => {
+                let sent = timeout(idle, sends).await;
+                // The client made room for it, so it is there and has all of its time again.
+                silent = 0;
+                watch.reset();
+                sent
+            }
+        };
+        match sent {
             Ok(Ok(())) => {}
             Ok(Err(_)) => break End::Closed,
             Err(_) => break End::OutOfReach,
@@ -150,6 +165,7 @@ mod tests {
     /// Long enough for a busy machine: a client has a third of it to answer.
     const IDLE: Duration = Duration::from_millis(1500);
     const WORK: &str = r#"{"t":"emit","e":"work"}"#;
+    const TELL: &str = r#"{"t":"emit","e":"tell"}"#;
 
     type Log = Arc<Mutex<Vec<String>>>;
     type Client = WebSocketStream<DuplexStream>;
@@ -232,6 +248,64 @@ mod tests {
         }
         // The app may work for longer: the client could have answered meanwhile. `leave` waits for that work.
         assert!(busy >= IDLE * 2 && busy < IDLE * 3, "{busy:?}");
+    }
+
+    /// Fails when the server lets go of a client that comes back from `away`, reads on and answers what it is asked.
+    async fn keeps(server: DuplexStream, open: &WsSession, away: impl Future<Output = Client>) {
+        let client = async {
+            // The answer to a ping goes out with the next read.
+            away.await.for_each(async |_| sleep(Duration::from_millis(100)).await).await
+        };
+        tokio::select! {
+            () = pump(server, open, IDLE) => panic!("let go of a client that answers"),
+            () = client => panic!("the server closed"),
+            () = sleep(IDLE * 5) => {}
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_reads_nothing_for_a_while_is_kept() {
+        let (server, mut client) = network(1024).await;
+        let open = connection(&Log::default(), 100_000).await;
+        let away = async {
+            client.next().await.unwrap().unwrap();
+            sleep(Duration::from_millis(450)).await;
+            client.send(Message::text(TELL)).await.unwrap();
+            // The first large frame waits meanwhile.
+            sleep(Duration::from_millis(1100)).await;
+            client
+        };
+        keeps(server, &open, away).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_has_its_time_from_when_the_ping_went_out() {
+        let mut frames = connection(&Log::default(), 1000).await.outgoing.lock().unwrap().take().unwrap();
+        let hello = frames.next().await.unwrap();
+        for away in [1000, 1100] {
+            // Full with the `hello`: the ping after 1,000 ms waits until the client reads that.
+            let (server, mut client) = network(hello.len() + 2).await;
+            let open = connection(&Log::default(), 1000).await;
+            let away = async {
+                sleep(Duration::from_millis(450)).await;
+                client.send(Message::text(r#"{"t":"emit","e":"note"}"#)).await.unwrap();
+                sleep(Duration::from_millis(away)).await;
+                client
+            };
+            keeps(server, &open, away).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_stood_still_asks_before_it_lets_go() {
+        let (server, client) = network(1024).await;
+        let open = connection(&Log::default(), 1000).await;
+        let away = async {
+            sleep(Duration::from_millis(250)).await;
+            tokio::time::advance(IDLE).await;
+            client
+        };
+        keeps(server, &open, away).await;
     }
 
     #[tokio::test]
@@ -333,7 +407,7 @@ mod tests {
     async fn a_client_that_does_not_keep_up_hears_why() {
         let log = Log::default();
         let (server, mut client) = network(1024).await;
-        client.send(Message::text(r#"{"t":"emit","e":"tell"}"#)).await.unwrap();
+        client.send(Message::text(TELL)).await.unwrap();
         let open = connection(&log, 1000).await;
         let hears = async {
             sleep(IDLE / 3).await;
