@@ -261,7 +261,8 @@ export function clearPagesAhead(request: Request, response: Response): Response 
 /**
  * What the client router has to be told, as its `fetch` follows a redirect without a word: a form that leads to another
  * origin, which only a document can follow without CORS, and (`session`) that the visitor's session ended or another one
- * began. The router then lets the document go to where the answer leads.
+ * began. The router then lets the document go to where the answer leads. (Not after a `307` or `308` to a form: that one
+ * is sent again there.)
  */
 export function navigationRedirect(
   request: Request,
@@ -270,8 +271,9 @@ export function navigationRedirect(
 ): Response {
   if (request.headers.get(NAV_HEADER) !== '1') return response
   const target = response.headers.get('location')
+  const leads = [301, 302, 303, ...(UNSAFE.has(request.method) ? [] : [307, 308])]
   const to =
-    [301, 302, 303].includes(response.status) && target && URL.canParse(target, request.url)
+    leads.includes(response.status) && target && URL.canParse(target, request.url)
       ? new URL(target, request.url)
       : null
   const away = to?.origin !== new URL(request.url).origin

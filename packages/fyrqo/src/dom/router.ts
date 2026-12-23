@@ -126,9 +126,12 @@ const outdated = (): void => {
   config.build = `#${policyOf(config.build)}`
 }
 
+/** Whether this page is of a session that is over. */
+let over = false
 /** The session ended or another one began: the copies that `resource` saved are not for the next visitor. */
 function forget(): void {
   outdated()
+  over = true
   try {
     for (const storage of [sessionStorage, localStorage])
       for (const key of Object.keys(storage))
@@ -355,11 +358,13 @@ function finish(): void {
 
 /**
  * Lets the browser load a page. What shows that it is on its way does so until it is there, but not for ever: what the
- * server sends can be a file, which leaves this page on screen.
+ * server sends can be a file, which leaves this page on screen. `answered`: a form was, or the session is another one.
+ * Then what was typed here goes, which Firefox puts back when the open address is loaded again.
  */
-function browse(href: string): void {
+function browse(href: string, answered?: unknown): void {
   handed = setTimeout(finish, NAV_FETCH_TIMEOUT)
-  leave(href)
+  if (answered && !href.includes('#')) location.assign(href)
+  else leave(href)
 }
 
 const emit = (name: string, detail: unknown): boolean =>
@@ -401,6 +406,8 @@ async function receive(
   })
   reset()
   const { headers, body } = res
+  // (Also when nobody waits for this answer any more, or it was fetched ahead.)
+  if (headers.get(NAV_HEADER) === 'session') forget()
   // Exact progress only for uncompressed bodies: otherwise the length is of the compressed bytes.
   const total = headers.get('content-encoding') ? 0 : Number(headers.get('content-length'))
   let size = 0
@@ -746,6 +753,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // Only now may a `+loading` page take the place of what is on screen. Taking a page out disposes its
     // islands, and a guard that says no (an editor with unsaved changes) must find it as the visitor left it.
     if (!options.form) skeleton = setTimeout(() => showLoading(to), SHOW_AFTER)
+    const { build } = config
     const page = options.form
       ? load(to, signal, options.form)
       : (drop(keyOf(to), signal) ?? load(to, signal))
@@ -762,15 +770,12 @@ async function go(href: string, options: GoOptions): Promise<void> {
     if (signal.aborted) return
     const final = new URL(loaded.url)
     final.hash ||= to.hash
-    const { build } = config
-    const told = headers.get(NAV_HEADER)
     const out = headers.get('location')
-    if (told === 'session') forget()
-    if (status === 204 && told && out) {
+    if (status === 204 && headers.has(NAV_HEADER) && out) {
       // It leads to where only the document can go.
       const target = new URL(out, final)
       if (!/^https?:$/.test(target.protocol)) throw Error('Unsupported redirect protocol')
-      browse(target.href)
+      browse(target.href, true)
       return
     }
     if (html === undefined || final.origin !== location.origin) {
@@ -824,7 +829,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     }
     if ((theirs !== build && !other) || !ready(next, headers)) {
       // A new deploy, or scripts that only the browser can judge: let it load the page.
-      browse(final.href)
+      browse(final.href, options.form)
       return
     }
     arrived = final
@@ -1168,9 +1173,12 @@ window.addEventListener('pagehide', (e) => e.persisted || noteScroll())
 for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown'])
   addEventListener(type, () => owe(undefined), { capture: true, passive: true })
 
-// Restored from the back/forward cache: nothing is loading any more.
-addEventListener('pageshow', (e) => {
-  if ((e as PageTransitionEvent).persisted && shared.state.value !== 'idle') finish()
+// Restored from the back/forward cache: nothing is loading any more. What it shows of a session that is over is not for
+// the next visitor.
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted) return
+  if (over) location.reload()
+  else if (shared.state.value !== 'idle') finish()
 })
 
 /* ---------------------------------------------------------------- prefetch */

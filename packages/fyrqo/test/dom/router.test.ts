@@ -28,6 +28,10 @@ interface Page {
   retryAfter?: string
   /** The connection is lost after the first piece of it. */
   cut?: boolean
+  /** The server says that the session ended or another one began. */
+  session?: boolean
+  /** Where only the document can go. */
+  to?: string
 }
 const pages: Record<string, Page> = {
   '/_fyrqo/loading.json': {
@@ -155,6 +159,8 @@ beforeAll(async () => {
         ...(page.cacheControl ? { 'cache-control': page.cacheControl } : {}),
         ...(page.disposition ? { 'content-disposition': page.disposition } : {}),
         ...(page.retryAfter ? { 'retry-after': page.retryAfter } : {}),
+        ...(page.session ? { 'x-fyrqo-nav': 'session' } : {}),
+        ...(page.to ? { location: page.to } : {}),
       },
     })
     return Object.defineProperties(res, {
@@ -2296,6 +2302,59 @@ describe('what comes from another version of the app, or for another session', (
       expect(assigned).toEqual(['/a'])
     } finally {
       assign.mockRestore()
+    }
+  })
+
+  test('what is saved for a session goes with the answer that ends it, also with one that was fetched ahead', async () => {
+    const reload = spyOn(location, 'reload').mockImplementation(() => {})
+    const stores = [sessionStorage, localStorage]
+    try {
+      for (const storage of stores)
+        for (const key of ['resource:orders', 'theme']) storage.setItem(key, '1')
+      pages['/out'] = { html: doc_('Out', ''), session: true }
+      const link = document.createElement('a')
+      link.href = '/out'
+      notify([{ isIntersecting: true, target: link }])
+      await read['/out']
+      expect(stores.map((s) => [s.getItem('resource:orders'), s.getItem('theme')])).toEqual([
+        [null, '1'],
+        [null, '1'],
+      ])
+      // Back can show this page again as the browser kept it: from the server then.
+      dispatchEvent(new Event('pageshow'))
+      expect(reload).not.toHaveBeenCalled()
+      dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      expect(reload).toHaveBeenCalled()
+    } finally {
+      reload.mockRestore()
+      for (const storage of stores) storage.removeItem('theme')
+    }
+  })
+
+  test('the browser asks anew for the open address after a form: a reload can put back what was typed', async () => {
+    const calls: string[] = []
+    const assign = spyOn(location, 'assign').mockImplementation((to) => {
+      calls.push(`assign ${new URL(to, location.href).pathname}`)
+    })
+    const reload = spyOn(location, 'reload').mockImplementation(() => {
+      calls.push('reload')
+    })
+    const { href } = location
+    history.replaceState(history.state, '', '/account')
+    document.body.innerHTML = '<form method="post" action="/account"><input name="note"></form>'
+    try {
+      for (const answer of [
+        { html: doc_('Account', '').replace('"b1"', '"b3"'), url: '/account' },
+        { html: '', status: 204, session: true, to: '/account' },
+      ]) {
+        pages['/account'] = answer
+        submit(document.querySelector('form') as HTMLFormElement)
+        while (!calls.length) await Bun.sleep(1)
+        expect(calls.splice(0)).toEqual(['assign /account'])
+      }
+    } finally {
+      for (const spy of [assign, reload]) spy.mockRestore()
+      history.replaceState(history.state, '', href)
     }
   })
 })

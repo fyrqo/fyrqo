@@ -382,18 +382,17 @@ describe('the handler', () => {
 
   test('the client router is told that the session is another one, and leaves the redirect to the browser', async () => {
     const act =
-      (change: (session: Session) => unknown, to?: string) =>
+      (change: (session: Session) => unknown, to?: string, status = 303) =>
       async (ctx: { session: Session }): Promise<Response> => {
         await change(ctx.session)
-        return to
-          ? new Response(null, { status: 303, headers: { location: to } })
-          : new Response('here')
+        return to ? new Response(null, { status, headers: { location: to } }) : new Response('here')
       }
     const paths = {
       '/in': act((s) => s.regenerate(), '/me'),
       '/out': act((s) => s.destroy(), 'https://other.example/'),
       '/stay': act((s) => s.destroy()),
       '/keep': act((s) => s.set('a', 1), '/me'),
+      '/again': act((s) => s.destroy(), '/me', 307),
     }
     const handle = createHandler({
       manifest,
@@ -431,13 +430,20 @@ describe('the handler', () => {
       ['/stay', 200, null, 'session'],
       ['/keep', 303, '/me', null],
     ]
-    expect(await answers('1')).toEqual([...told, ...told])
+    // A `307` keeps the method: the router sends the form again to where it leads.
+    expect(await answers('1')).toEqual([
+      ...told,
+      ['/again', 204, '/me', 'session'],
+      ...told,
+      ['/again', 307, '/me', 'session'],
+    ])
     // Without the router the browser follows the redirects itself.
     const plain = [
       ['/in', 303, '/me', null],
       ['/out', 303, 'https://other.example/', null],
       ['/stay', 200, null, null],
       ['/keep', 303, '/me', null],
+      ['/again', 307, '/me', null],
     ]
     expect(await answers()).toEqual([...plain, ...plain])
   })

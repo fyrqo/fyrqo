@@ -157,12 +157,15 @@ export default () => (
 With [client navigation](/docs/navigation#client-mode), what the browser kept for the session goes with it, after
 `destroy()` and after `regenerate()`. The router removes the results that `resource` saved under a `cacheKey` in session
 and local storage. Then the browser loads the next page as a document, so the stores, the data and the pages in memory end
-too. What is left is for your app to decide:
+too. Back loads the page again that was open. What is left is for your app to decide:
 
 - **What a store saved** (`persist`) stays, since a theme or a guest's cart is not the account's. For one that is, call
   `$reset()` as the person signs out, or name the person in its `key`.
-- **Results in IndexedDB or a storage of your own** stay, and so do all of them without client navigation. Name the person
-  in the `key` or the `cacheKey`, such as `` cacheKey: `orders-${userId}` ``, and nobody is shown the result of another.
+- **Results in IndexedDB or a storage of your own** stay, and so do all of them without client navigation or with
+  `data-reload` on the form. Name the person in the `key` or the `cacheKey`, such as `` cacheKey: `orders-${userId}` ``,
+  and nobody is shown the result of another.
+- **Another tab** keeps what it has in memory until it loads a document. Tell the open tabs with a `BroadcastChannel`, and
+  let them call `location.reload()`.
 - **A call of your own** that ends the session (`fetch('/api/logout', { method: 'POST' })`) is not the router's. Load the
   next page as a document after it: `location.assign('/')`.
 
