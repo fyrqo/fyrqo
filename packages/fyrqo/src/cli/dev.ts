@@ -15,6 +15,7 @@ import type { JobsHost, Runner } from '#jobs'
 import { isUpgraded, limitBody, profileOf, profileResponse, serveStatic } from '#serve'
 import { bunFiles, bunMemory, bunProfiler, bunUpgrader, bunWebSocket } from '#serve/bun'
 import { BoundaryError, type BuildResult, build } from './build.ts'
+import { colour } from './colour.ts'
 import {
   type ConfigOverrides,
   type DevPlatform,
@@ -156,7 +157,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   process.once('exit', cleanup)
   const fail = (e: unknown): string => {
     const message = e instanceof Error ? e.message : String(e)
-    console.error(`\x1b[31m✗\x1b[0m ${say}${message}`)
+    console.error(`${colour('red', '✗')} ${say}${message}`)
     return e instanceof BoundaryError
       ? 'Browser output blocked. See the server terminal for details.'
       : message
@@ -342,7 +343,9 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       for (const note of notes) if (hookNotes?.has(note) === false) console.log(`  ${say}${note}`)
       hookNotes = notes
       options.onBuilt?.()
-      console.log(`\x1b[32m✓\x1b[0m ${say}built in ${Math.round(performance.now() - started)} ms`)
+      console.log(
+        `${colour('green', '✓')} ${say}built in ${Math.round(performance.now() - started)} ms`,
+      )
     } catch (e) {
       buildError = fail(e)
     } finally {
@@ -781,5 +784,7 @@ export async function dev(
   const server = listening.server
   if (listening.moved) console.log(movedNote(wanted, listening.port))
   app.publish = (message) => server.publish(app.topic, message)
-  console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m dev server ready at \x1b[36m${server.url}\x1b[0m\n`)
+  console.log(
+    `\n  ${colour('orange', 'fyrqo')} dev server ready at ${colour('cyan', server.url.href)}\n`,
+  )
 }

@@ -6,6 +6,7 @@
  */
 import { watch } from 'node:fs'
 import { FORWARDED_PREFIX_HEADER } from '#config/defaults-services'
+import { colour } from './colour.ts'
 import type { ConfigOverrides, ResolvedConfig } from './config.ts'
 import { type DevApp, devApp, serveDev, stopOnSignals } from './dev.ts'
 import { RELOAD_PATH, SERVICE_PARAM } from './dev-client.ts'
@@ -89,7 +90,7 @@ export async function devServices(
       await generate(all.app)
       await writeServicesTypes(all.app, all.services, !selection?.names.length)
     } catch (e) {
-      console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
+      console.error(`${colour('red', '✗')} ${e instanceof Error ? e.message : String(e)}`)
     }
   }
   await writeTypes()
@@ -104,7 +105,7 @@ export async function devServices(
       apps[at] = await devApp({ root, overrides, service: name, label: name, onBuilt, generate })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
-      console.error(`\x1b[31m✗\x1b[0m ${name}: ${message}`)
+      console.error(`${colour('red', '✗')} ${name}: ${message}`)
       apps[at] = unavailable(name, `did not start: ${message}`, config)
       // Tried again when its folder changes (the start file, its routes): the others never stop for it.
       const dir = resolveService(
@@ -145,7 +146,7 @@ export async function devServices(
       })
       if (listening.moved) console.log(movedNote(wanted, listening.port))
       servers[i] = listening.server
-      lines.push(`${app.name} at \x1b[36m${listening.server.url}\x1b[0m`)
+      lines.push(`${app.name} at ${colour('cyan', listening.server.url.href)}`)
     }
   } else {
     const wanted = port ?? config.port
@@ -164,11 +165,11 @@ export async function devServices(
     for (const [i, app] of apps.entries()) {
       const hosts = app.hosts.length > 0 ? `, and for ${app.hosts.join(', ')}` : ''
       lines.push(
-        `${app.name} at \x1b[36m${base}/${app.name}\x1b[0m${i === 0 ? ' (and /)' : ''}${hosts}`,
+        `${app.name} at ${colour('cyan', `${base}/${app.name}`)}${i === 0 ? ' (and /)' : ''}${hosts}`,
       )
     }
   }
-  console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m dev: ${names.length} services\n`)
+  console.log(`\n  ${colour('orange', 'fyrqo')} dev: ${names.length} services\n`)
   // Reserve in declaration order even when a later app finishes first.
   await runApps(names, selection?.parallel ?? 1, async (name, i) => {
     await start(name, i)

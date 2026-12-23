@@ -1,4 +1,5 @@
 import { PORT_ATTEMPTS } from '#config/defaults'
+import { colour } from './colour.ts'
 
 export interface ListenOptions {
   /** Fail instead of trying the next port when `port` is taken. */
@@ -83,5 +84,5 @@ function allTaken(port: number, attempts: number, options: ListenOptions, last: 
 
 /** The line printed when the preferred port was taken. */
 export function movedNote(wanted: number, got: number): string {
-  return `  \x1b[33mport ${wanted} is in use, using ${got}\x1b[0m`
+  return `  ${colour('yellow', `port ${wanted} is in use, using ${got}`)}`
 }
