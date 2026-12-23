@@ -157,7 +157,9 @@ export default defineService({ adapter: staticAdapter() })
 
 The project supplies defaults. The optional start file overrides those defaults. The named block
 overrides both. Deployment variables and CLI flags have the last word on settings they support.
-Use `fyrqo config show web` or `fyrqo config diff web api --json` to inspect safe values.
+Use `fyrqo config show web` to see the options of an app, each with where it was set, and `fyrqo config diff web api`
+to see what two apps have that is not the same, their plugins too. A value that may be private shows as `[redacted]`,
+or as `differs` when the other app has another one.
 
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'

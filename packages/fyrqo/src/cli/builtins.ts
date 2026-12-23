@@ -219,6 +219,20 @@ function cacheOptions(
   return rest
 }
 
+/** The names of all plugins that a config lists, by its list of those that are no built-ins. */
+const namesOf = new WeakMap<readonly Plugin[], string[]>()
+
+/** The names of the plugins of a resolved config as it lists them, the built-ins among them. */
+export const pluginNames = (plugins: readonly Plugin[]): string[] =>
+  namesOf.get(plugins) ?? plugins.map((p) => p.name)
+
+/** The options that the built-ins among `listed` stand for, each at its key: `health()` is `server.health`. */
+export function builtinOptions(listed: readonly Plugin[]): FyrqoConfig {
+  const config: FyrqoConfig = {}
+  for (const p of listed) if (isBuiltinPlugin(p)) apply(config, p)
+  return config
+}
+
 /**
  * Splits the built-in plugins from the others, and puts their options where the old keys put them (RFC 0031 §1).
  * A built-in listed twice is an error; an old key warns once per start, and the plugin wins over it.
@@ -229,6 +243,10 @@ export function withBuiltins(
   root = '',
 ): WithBuiltins {
   const plugins: Plugin[] = []
+  namesOf.set(
+    plugins,
+    listed.map((p) => p.name),
+  )
   const builtins: AnyBuiltin[] = []
   for (const p of listed) {
     if (!isBuiltinPlugin(p)) {
