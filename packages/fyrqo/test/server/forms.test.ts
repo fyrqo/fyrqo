@@ -13,7 +13,7 @@ import { contract, implement } from '../../src/openapi/contract.ts'
 import { route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
 import { createHandler, redirect } from '../../src/server/index.ts'
-import { SSRNode } from '../../src/server/runtime.ts'
+import { SSRNode, ssrTag } from '../../src/server/runtime.ts'
 
 const manifest = { islands: {}, loader: 'LOADER()', css: { inline: '' } }
 
@@ -262,4 +262,23 @@ describe('without JavaScript', () => {
       await Bun.file(file).delete()
     }
   })
+})
+
+/** What a select has selected, and the HTML of the option for it. The same cases on Rust: `crates/fyrqo/src/render.rs`. */
+const OPTIONS: [string, string][] = [
+  ['Bosnia & Herzegovina', 'Bosnia &amp; Herzegovina'],
+  ["Côte d'Ivoire", 'Côte d&#39;Ivoire'],
+  ['"5 < 6" > 4', '&quot;5 &lt; 6&quot; &gt; 4'],
+  ['&amp; itself', '&amp;amp; itself'],
+  ['New York', '\n  New\t York <!--[--><!--]-->'],
+  ['Bold one', '<b title="a">Bold</b> one'],
+]
+
+test('a select finds an option without a `value` by its text, as a browser reads it', () => {
+  for (const [value, label] of OPTIONS) {
+    const select = (selected: string) =>
+      ssrTag('select', { value: selected }, () => ssrTag('option', {}, () => label))
+    expect(select(value)).toBe(`<select><option selected>${label}</option></select>`)
+    expect(select(label)).toBe(`<select><option>${label}</option></select>`)
+  }
 })

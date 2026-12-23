@@ -22,6 +22,14 @@ pub fn escape(s: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
+/// The text behind what [`escape`] wrote.
+pub(crate) fn unescape(v: &str) -> String {
+    if !v.contains('&') {
+        return v.to_string();
+    }
+    v.replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
 /// Renders any child value to escaped HTML (`esc` in the TS runtime).
 pub fn esc(v: &Value) -> String {
     let mut out = String::new();

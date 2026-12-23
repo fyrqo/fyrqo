@@ -1,7 +1,7 @@
 import { ISLAND_PROPS_WARN_BYTES, RENDER_TIMEOUT } from '#config/defaults'
 import { etag } from '#config/download'
 import { STATE_KEY } from '#config/keys'
-import { booleanText, cssProperty, escapeHtml } from '#config/text'
+import { booleanText, cssProperty, escapeHtml, unescapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
  * the per-render context can live in a module variable for the duration of one render call.
@@ -157,6 +157,13 @@ export function ssrSpread(props: Record<string, unknown> | null | undefined, tag
 // Like islandDepth, this is scoped to one synchronous render. The callback covers nested optgroups.
 let selection: Set<string> | undefined
 
+/** What an option without a `value` stands for: its text as a browser reads it, white space collapsed. */
+const optionText = (html: string): string =>
+  unescapeHtml(html.split(/<[^>]*>/).join(''))
+    .split(/[\t\n\f\r ]+/)
+    .filter(Boolean)
+    .join(' ')
+
 /** Renders an intrinsic element with merged props or special HTML content rules. */
 export function ssrTag(
   tag: string,
@@ -181,19 +188,7 @@ export function ssrTag(
     else if (Object.hasOwn(attrs, 'children'))
       text =
         tag === 'textarea' || tag === 'title' ? esc(attrs.children, false) : hole(attrs.children)
-    // Compare option labels without hydration markers. Preserve the original HTML for rendering.
-    if (
-      tag === 'option' &&
-      selection?.has(
-        String(
-          read(attrs.value) ??
-            text
-              .split(/<!--[[\]{}]-->/)
-              .join('')
-              .trim(),
-        ),
-      )
-    )
+    if (tag === 'option' && selection?.has(String(read(attrs.value) ?? optionText(text))))
       start += ' selected'
     if (tag === 'style') text = text.replaceAll('</', '<\\/')
     if (tag === 'script' && /^application\/(?:ld\+)?json$/i.test(String(attrs.type)))

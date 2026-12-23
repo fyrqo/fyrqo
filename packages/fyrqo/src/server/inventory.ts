@@ -7,6 +7,7 @@
 import { CSP_NONCE_SOURCE, SECURITY_REPORT_MAX_ENTRIES } from '#config/defaults'
 import { resolveHeaders, scriptHash } from '#config/headers'
 import { logLine } from '#config/log'
+import { unescapeHtml } from '#config/text'
 import type {
   ReportedHeader,
   ReportedScript,
@@ -29,16 +30,6 @@ export interface PageScript {
 
 /** The route id of pages no route matched, and of routes the inventory doesn't list. */
 export const ANY_ROUTE = '*'
-
-const ENTITIES: Record<string, string> = {
-  '&amp;': '&',
-  '&quot;': '"',
-  '&#39;': "'",
-  '&lt;': '<',
-  '&gt;': '>',
-}
-const unescapeHtml = (v: string): string =>
-  v.replace(/&(amp|quot|#39|lt|gt);/g, (e) => ENTITIES[e] ?? e)
 
 // The patterns are the Rust runtime's too (crates/fyrqo/src/inventory.rs): whitespace is HTML's (ASCII), not Unicode's.
 

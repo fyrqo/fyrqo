@@ -310,13 +310,7 @@ impl Render {
         };
         if name == "option"
             && self.selection.as_ref().is_some_and(|selection| {
-                let key = if value.is_nullish() {
-                    let marks = ["<!--[-->", "<!--]-->", "<!--{-->", "<!--}-->"];
-                    marks.iter().fold(text.clone(), |label, mark| label.replace(mark, "")).trim().to_string()
-                } else {
-                    value.to_js_string()
-                };
-                selection.contains(&key)
+                selection.contains(&if value.is_nullish() { option_text(&text) } else { value.to_js_string() })
             })
         {
             start.push_str(" selected");
@@ -442,6 +436,17 @@ impl Render {
     }
 }
 
+/// What an option without a `value` stands for: its text as a browser reads it, white space collapsed.
+fn option_text(html: &str) -> String {
+    let mut parts = html.split('<');
+    let mut text = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        text.push_str(part.split_once('>').map_or("", |(_, rest)| rest));
+    }
+    let text = crate::html::unescape(&text);
+    text.split([' ', '\t', '\n', '\x0c', '\r']).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 /// Whether the children of an island show nothing (`nothing` in the TS runtime).
 fn shows_nothing(v: &Value) -> bool {
     !v.truthy() || matches!(v, Value::Bool(_)) || matches!(v, Value::Array(items) if items.is_empty())
@@ -523,6 +528,17 @@ pub fn ssr(parts: &[&str], values: &[String]) -> Value {
 mod tests {
     use super::{Render, Value, large_props};
 
+    /// What a select has selected, and the HTML of the option for it. The TS runtime has the same cases
+    /// (`packages/fyrqo/test/server/forms.test.ts`).
+    const OPTIONS: [(&str, &str); 6] = [
+        ("Bosnia & Herzegovina", "Bosnia &amp; Herzegovina"),
+        ("Côte d'Ivoire", "Côte d&#39;Ivoire"),
+        ("\"5 < 6\" > 4", "&quot;5 &lt; 6&quot; &gt; 4"),
+        ("&amp; itself", "&amp;amp; itself"),
+        ("New York", "\n  New\t York <!--[--><!--]-->"),
+        ("Bold one", "<b title=\"a\">Bold</b> one"),
+    ];
+
     #[test]
     fn merged_attrs_and_form_values_render_like_html() {
         let r = Render::new(std::sync::Arc::default(), false, false);
@@ -535,6 +551,15 @@ mod tests {
             r#"<option value="b" selected>B</option>"#
         );
         assert_eq!(r.element("option", &option, None, false), r#"<option value="b">B</option>"#);
+        // Without a `value` an option stands for its text, as a browser reads it.
+        for (value, label) in OPTIONS {
+            let within = r.with_selection(&Value::object([("value", Value::str(value))]));
+            let html = within.element("option", &Value::Undefined, Some(label.to_string()), false);
+            assert_eq!(html, format!("<option selected>{label}</option>"), "{value}");
+            let other = r.with_selection(&Value::object([("value", Value::str(label))]));
+            let html = other.element("option", &Value::Undefined, Some(label.to_string()), false);
+            assert_eq!(html, format!("<option>{label}</option>"), "{value}");
+        }
         let text = Value::object([("type", Value::str("application/ld+json"))]);
         assert_eq!(
             r.element("script", &text, Some(r#"{"name":"A & B </script>"}"#.to_string()), false),
