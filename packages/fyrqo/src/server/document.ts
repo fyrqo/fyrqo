@@ -375,8 +375,9 @@ export function streamResponse(
       open = false
     },
   })
-  headers.set('content-type', 'text/html; charset=utf-8')
+  const response = new Response(body, { status, headers })
+  response.headers.set('content-type', 'text/html; charset=utf-8')
   // Proxies that buffer (nginx) would hold the shell back.
-  headers.set('x-accel-buffering', 'no')
-  return new Response(body, { status, headers })
+  response.headers.set('x-accel-buffering', 'no')
+  return response
 }

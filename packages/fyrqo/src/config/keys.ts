@@ -36,6 +36,8 @@ export const CLOUDFLARE_OPTIONS_KEY: unique symbol = /* @__PURE__ */ Symbol.for(
 export const SESSION_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.session')
 /** What runs when the request's response is ready, before its session is written (a `Set` of functions). */
 export const END_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.end')
+/** Hands the host work of the request to finish after its answer (a function), in the request's scope. */
+export const WAIT_UNTIL_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.waitUntil')
 /** The persisted stores that reflect fields onto `<html>` (on `globalThis`), which the build reads. */
 export const REFLECT_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.reflect')
 /** What before-paint scripts hand to the page's runtime (`set` in `fyrqo/before-paint`, `bootValue`), on `globalThis`. */

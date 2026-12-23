@@ -399,7 +399,7 @@ interface ContextBase<P, S, R = unknown> {
    * keeps the work alive (`waitUntil`); servers finish it before a graceful stop; a failure goes to `handleError`.
    */
   defer: (task: PromiseLike<unknown> | (() => unknown)) => void
-  /** Adds a header to the response. */
+  /** Sets a header of the response. `set-cookie` is added to the cookies set before it. */
   setHeader: (name: string, value: string) => void
   /** Key-value storage (`data.kv`, or `drivers.kv` in `src/hooks.ts`; in memory by default). The same on the Rust runtime. */
   kv: AppKv

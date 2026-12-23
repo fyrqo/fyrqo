@@ -450,10 +450,7 @@ export async function run(args: string[]): Promise<void> {
       ...(dir ? { dir } : {}),
       ...(config.service ? { service: config.service.name } : {}),
       devUrl: `http://localhost:${port ?? config.service?.port ?? config.port ?? DEV_PORT}`,
-      crates: findCrates(root, config.backend.crate).map((c) => ({
-        package: c.package,
-        dir: c.dir,
-      })),
+      crates: findCrates(root, config.backend.crate, 'host'),
       fyrqoDep: fyrqoDep('fyrqo', local),
       fyrqoTauriDep: fyrqoDep('fyrqo-tauri', local),
     })

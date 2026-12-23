@@ -102,6 +102,9 @@ warning.
 
 `ctx` has `request`, `url`, `route`, `locals`, `platform` (Cloudflare bindings and the like, typed by `fyrqo sync`) and `setHeader`. Route `params` don't exist yet: `resolve` reads them.
 
+After `resolve`, `ctx.locals` has what the route's hooks added. An error or a redirect that `handle` throws then goes out
+with the headers and cookies the route set through `ctx`.
+
 ## Before and after hooks
 
 `handle` runs for every request, also where no route answers. A hook runs for a route, and has its `params`: export

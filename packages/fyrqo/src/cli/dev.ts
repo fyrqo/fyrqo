@@ -227,18 +227,15 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const rebuildAddon = async (): Promise<void> => {
     if (!rustDirty) return
     rustDirty = false
-    const crates = findCrates(root, config.backend.crate)
-    if (!crates.some((c) => c.exports.length > 0)) {
-      addon = undefined
-      rustError = null
-      return
-    }
     try {
+      const crates = findCrates(root, config.backend.crate, 'host')
       // A new file each time: a loaded addon can't be replaced in-process.
-      addon = await buildAddon(config, crates, join(session, `addon-${generation + 1}.node`), {
-        release: false,
-        log: (m) => console.log(`  ${say}${m}`),
-      })
+      addon = crates.some((c) => c.exports.length > 0)
+        ? await buildAddon(config, crates, join(session, `addon-${generation + 1}.node`), {
+            release: false,
+            log: (m) => console.log(`  ${say}${m}`),
+          })
+        : undefined
       rustError = null
     } catch (e) {
       rustError = e instanceof Error ? e.message : String(e)

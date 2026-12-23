@@ -17,7 +17,7 @@ Everything on the server takes a `RequestContext`. Give it the route id, `Reques
 | `search` | The query string parsed with the route's `search` schema (`{}` without one). See [Search params](/docs/routing#search-params) |
 | `platform` | Host bindings from the adapter (Cloudflare `env`, Vercel context, …). Typed by `fyrqo sync` on Cloudflare: `platform.env.DB` |
 | `locals` | Per-request storage shared by loaders, actions and endpoints |
-| `setHeader(name, value)` | Adds a response header |
+| `setHeader(name, value)` | Sets a response header. `set-cookie` is added to the cookies set before it |
 
 A header holds Latin-1 text (`é`, not `日`) without a line break. For any other value `setHeader()` throws a `TypeError`, and so do `json()` and `new Response()` with it in `headers`. Without a `catch` the request ends with a 500, on both runtimes, and never with an answer that lacks the header. Escape text that a visitor chose: `encodeURIComponent(title)`.
 

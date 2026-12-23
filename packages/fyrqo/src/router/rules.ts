@@ -10,6 +10,7 @@
  * so they go under a route's rules per request (`overlay`), the same on both.
  */
 import { duration } from '#config/duration'
+import { headerValue } from '#config/headers'
 import { pathMatches } from '#config/paths'
 import type * as Spec from '#spec'
 import type { PluginRules } from './plugins.ts'
@@ -151,15 +152,11 @@ export function parseRules(v: unknown, where: string, plugins?: readonly string[
         out.rateLimit = rateLimitOf(value)
         break
       }
-      case 'headers': {
-        if (
-          !isRecord(value) ||
-          !Object.values(value).every((h) => typeof h === 'string' || h === null)
-        )
-          fail(key, 'header values by name (`null` removes one)')
-        out.headers = headersOf(value)
+      case 'headers':
+        out.headers =
+          headersOf(value) ??
+          fail(key, 'header values by name, each one line of Latin-1 text (`null` removes one)')
         break
-      }
       case 'cors':
         if (value !== false && !(isRecord(value) && Array.isArray(value.origins)))
           fail(key, '`false` or `{ origins, … }`')
@@ -199,10 +196,15 @@ function rateLimitOf(v: unknown): RateLimit | null {
   }
 }
 
-function headersOf(v: unknown): Record<string, string | null> | null {
-  if (!isRecord(v)) return null
+/** The headers of a rule as answers have them, or nothing when one of them can't be sent. */
+function headersOf(v: unknown): Record<string, string | null> | undefined {
+  if (!isRecord(v)) return undefined
   const out: Record<string, string | null> = {}
-  for (const [k, h] of Object.entries(v)) if (typeof h === 'string' || h === null) out[k] = h
+  for (const [name, h] of Object.entries(v)) {
+    const sent = typeof h === 'string' ? headerValue(name, h) : h
+    if (typeof sent !== 'string' && sent !== null) return undefined
+    out[name] = sent
+  }
   return out
 }
 

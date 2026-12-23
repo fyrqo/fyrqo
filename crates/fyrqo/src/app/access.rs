@@ -4,10 +4,10 @@
 //! asks before it renders. An error page asks what a page in its folder would be asked, unless the request was.
 
 use super::{BeforeFn, Inner, LayoutModule, LoadFn};
-use crate::Ctx;
 use crate::router::Params;
-use std::sync::Arc;
+use crate::{Ctx, Error, Response};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 #[cfg(feature = "renderer")]
 use {
     super::{AnsweredBy, Boundary, Fallback, Leaf, Route, before_result, race, wants_page},
@@ -16,7 +16,6 @@ use {
     crate::router::PrefixMatcher,
     crate::spec::{RouteRuleSet, RouteRules},
     std::future::Future,
-    std::sync::Mutex,
 };
 
 /// One thing a request is asked: a guard, or a `before` hook, which may also add to `ctx.locals`.
@@ -92,14 +91,16 @@ impl Access {
 }
 
 impl Inner {
-    /// `base` at an address without a route, where nothing was asked yet. With plugins it was not let in either: they
-    /// run for routes only, and any of them may refuse a request.
-    pub(super) fn elsewhere(&self, base: &Arc<Ctx>) -> Arc<Ctx> {
+    /// The answer at an address without a route, where nothing was asked yet: `e` says why there is none. With plugins
+    /// the request was not let in either: they run for routes only, and any of them may refuse a request.
+    pub(super) async fn answer_elsewhere(self: &Arc<Self>, e: Error, base: &Arc<Ctx>) -> Response {
         let ctx = base.routed(Params::new(), None);
         if self.plugins.is_empty() {
             ctx.access.enter();
         }
-        ctx
+        let answer = self.from_thrown(e, &ctx, None).await;
+        hand_back(&ctx, base);
+        answer
     }
 }
 
@@ -195,7 +196,6 @@ pub(super) fn at_home(before: &Arc<Ctx>, ctx: &Ctx, folder: Option<&Folder>) -> 
     before.routed(params, Some(Arc::from(f.pages.pattern.as_str())))
 }
 
-#[cfg(feature = "renderer")]
 fn copy<T: Clone>(from: &Mutex<T>, to: &Mutex<T>) {
     if !std::ptr::eq(from, to)
         && let (Ok(from), Ok(mut to)) = (from.lock(), to.lock())
@@ -204,11 +204,11 @@ fn copy<T: Clone>(from: &Mutex<T>, to: &Mutex<T>) {
     }
 }
 
-/// Gives the request what the hooks left on a copy of it, and its body back when no hook read it: its `after` hooks
-/// are still to come.
-#[cfg(feature = "renderer")]
+/// Gives the request what the hooks left on a copy of it, and its body back when no hook read it: its `after` hooks,
+/// or the rest of `handle`, are still to come.
 pub(super) fn hand_back(from: &Ctx, ctx: &Ctx) {
     copy(&from.locals, &ctx.locals);
+    copy(&from.derived, &ctx.derived);
     copy(&from.extensions, &ctx.extensions);
     if let (Ok(mut from), Ok(mut to)) = (from.body.lock(), ctx.body.lock()) {
         *to = from.take();
@@ -219,7 +219,6 @@ pub(super) fn hand_back(from: &Ctx, ctx: &Ctx) {
 #[cfg(feature = "renderer")]
 pub(super) fn drawn_with(ctx: &Ctx, at: &Arc<Ctx>, params: Params) -> Arc<Ctx> {
     let page = at.routed(params, ctx.route_id.clone());
-    copy(&page.out_headers, &ctx.out_headers);
     hand_back(&page, ctx);
     page
 }

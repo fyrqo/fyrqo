@@ -30,8 +30,8 @@ export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo-server/src/turns.rs:TURNS': emptied(
     'The files of `ctx.kv`, `ctx.db` and `ctx.files` that are open or written now; the next new one drops the others.',
   ),
-  'crates/fyrqo-macros/src/found.rs:LEFT': keys(
-    'The compiler only: one line per attribute that the build found in the crate it compiles.',
+  'crates/fyrqo-macros/src/found.rs:LEFT': emptied(
+    'In the compiler, for one crate: what the build found in it, and each attribute takes its line away.',
   ),
   'crates/fyrqo/src/store.rs:ONCE': keys(
     'The `sync` stores warned about once (no pub/sub adapter, or not an `app` store), by id and message (as `store/sync.ts:warned`).',

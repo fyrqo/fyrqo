@@ -14,6 +14,7 @@
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
+import { rustModName } from '../packages/fyrqo/src/compiler/rust/kind.ts'
 import {
   type App,
   appsOf,
@@ -174,9 +175,9 @@ function originOf(
     if (own) return { page, line: own.piece.line + line - own.before - 1 }
     // The compiled app has a module for each file: `src/jobs/send-receipt.ts` is `m_src_jobs_send_receipt`.
     const above = readFileSync(file, 'utf8').split('\n').slice(0, line).join('\n')
-    const [, name] = [...above.matchAll(/^pub mod m_(\w+)/gm)].at(-1) ?? []
-    const from = [...app.files].find(
-      ([path]) => path.replace(/\.tsx?$/, '').replace(/\W+/g, '_') === name,
+    const [, name] = [...above.matchAll(/^pub mod (m_\w+)/gm)].at(-1) ?? []
+    const from = [...app.files].find(([path]) =>
+      [rustModName(path), rustModName(path, true)].some((own) => own === name),
     )
     return { page, line: from?.[1].piece.line ?? 1 }
   }

@@ -503,8 +503,6 @@ async function renderError(
 ): Promise<Response> {
   const { report } = pages
   const boundary = await boundaryFor(pages, status, ctx, route, access)
-  // After the hooks around the page, which may set headers.
-  headers.set('cache-control', 'no-store')
   if (!boundary) return plainError(status, message, headers)
   const { at } = boundary
   const props: ErrorProps = {
@@ -567,5 +565,8 @@ export async function fromThrown(
   if (!wantsHtml(ctx.request) || (!route?.page && !pagesServed(ctx.platform)))
     return withHeaders(json({ status, message }, { status }), headers)
   const stack = !known && dev && e instanceof Error ? e.stack : undefined
-  return renderError(pages, status, message, ctx, headers, route, access, stack)
+  const page = await renderError(pages, status, message, ctx, headers, route, access, stack)
+  // Whatever the hooks and the loaders around the page set: nobody keeps an error page.
+  page.headers.set('cache-control', 'no-store')
+  return page
 }

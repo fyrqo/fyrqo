@@ -150,6 +150,64 @@ fn empty_page() -> fyrqo::PageModule {
     fyrqo::PageModule::new(Arc::new(|_, _| Box::pin(async { Ok(Value::html("")) })))
 }
 
+/// `handle` goes on after `resolve` with the request as the route left it, and an answer in place of the route's has the
+/// headers and the cookies the route set (`packages/fyrqo/test/server/request-ends.test.ts`).
+#[test]
+fn handle_goes_on_after_resolve_with_what_the_route_set() {
+    let sets = |ctx: &fyrqo::Ctx| {
+        ctx.set_header("x-route", "1");
+        ctx.set_cookie("seen", "1", &Value::Undefined);
+    };
+    let mut endpoint = Route::new("/endpoint");
+    let mut module = fyrqo::EndpointModule::default();
+    module.handlers.insert(
+        "GET".to_string(),
+        handler_fn(move |ctx: Arc<fyrqo::Ctx>| async move {
+            sets(&ctx);
+            Ok(fyrqo::json(&true))
+        }),
+    );
+    endpoint.endpoint = Some(module);
+    let mut page = Route::new("/page");
+    let mut module = empty_page();
+    module.load = Some(load_fn(move |ctx: Arc<fyrqo::Ctx>| async move {
+        sets(&ctx);
+        Ok(Value::Undefined)
+    }));
+    page.page = Some(module);
+    let app = App::builder()
+        .route(endpoint)
+        .route(page)
+        .before(before_fn(|ctx: Arc<fyrqo::Ctx>| async move {
+            ctx.set_local("user", Value::str("ada"));
+            Ok(Before::Next(Value::Undefined))
+        }))
+        .hooks(Arc::new(|ctx, next| {
+            Box::pin(async move {
+                let answer = next.resolve(ctx.clone()).await;
+                match ctx.query("late").as_deref() {
+                    Some("user") => Ok(fyrqo::response::text(ctx.local("user").to_js_string(), 200)),
+                    Some("moved") => Err(fyrqo::redirect("/elsewhere", 303)),
+                    Some(_) => Err(fyrqo::error(403, "Too late")),
+                    None => Ok(answer),
+                }
+            })
+        }))
+        .build()
+        .unwrap();
+    for path in ["/endpoint", "/page"] {
+        assert_eq!(text(fetch(&app, req(&format!("{path}?late=user"), &[]))), "ada", "{path}");
+        for (late, status) in [("", 200), ("?late=moved", 303), ("?late=refused", 403)] {
+            let answer = fetch(&app, req(&format!("{path}{late}"), &[("accept", "text/html")]));
+            assert_eq!(answer.status(), status, "{path}{late}");
+            let of =
+                |name: &str| answer.headers().get_all(name).iter().map(|v| v.to_str().unwrap()).collect::<Vec<_>>();
+            assert_eq!(of("x-route"), ["1"], "{path}{late}");
+            assert_eq!(of("set-cookie"), ["seen=1; Path=/; Secure; HttpOnly; SameSite=Lax"], "{path}{late}");
+        }
+    }
+}
+
 /// `handle` runs before the route is asked anything, so its error page is that of no route: without the route's style
 /// sheet, and without a layout that keeps something (`packages/fyrqo/test/server/error-page-access.test.ts`).
 #[test]
@@ -354,7 +412,11 @@ fn crate_hooks_take_the_context_as_json_from_the_ts_runtime() {
     assert_eq!(
         out,
         json!({
-            "response": { "status": 400, "headers": [], "body": "Which tenant?" },
+            "response": {
+                "status": 400,
+                "headers": [["content-type", "text/plain;charset=UTF-8"]],
+                "body": "Which tenant?"
+            },
             "headers": [["x-why", "no tenant"]],
         })
     );

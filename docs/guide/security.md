@@ -40,6 +40,7 @@ export default defineConfig({
 - A rule fills in a header the response does not have, and replaces Fyrqo's defaults (the `Cache-Control` of a page,
   of a file). It does not replace a header your code set (`setHeader` in a loader, a `+server.ts` response, hooks):
   the code is the more specific of the two. `null` removes the header in every case.
+- A value is one line of Latin-1 text (`é`, not `日`). The build stops at a header that cannot be sent.
 - On static hosts, `_headers` gets the same rules. Cloudflare and Netlify join the values of a header that two rules
   set, so Fyrqo writes `! Name` first where an earlier rule could have set the header: the last rule wins there too.
 - A `_headers` file of your own in `public/` is still kept, after the generated rules. Cloudflare reads the first 100

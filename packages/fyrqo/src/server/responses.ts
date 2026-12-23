@@ -82,13 +82,29 @@ export function json<T>(data: T, init: ResponseInit = {}): TypedResponse<T> {
   return buffered(JSON.stringify(data), { ...init, headers })
 }
 
+/** `headers`: what the app set for this request. They stay as they are: another answer may take this one's place. */
 export function htmlResponse(html: string, status: number, headers: Headers): Response {
-  headers.set('content-type', 'text/html; charset=utf-8')
-  return buffered(html, { status, headers })
+  const response = buffered(html, { status, headers })
+  response.headers.set('content-type', 'text/html; charset=utf-8')
+  return response
 }
 
 /** Headers the framework set as defaults on a response, which `headers` rules may replace. */
 export const defaulted = new WeakMap<Response, Set<string>>()
+
+/** `to` in place of `from`: the headers that were defaults on `from` are on `to` too. */
+function sameDefaults(from: Response, to: Response): Response {
+  const own = defaulted.get(from)
+  if (own) defaulted.set(to, own)
+  return to
+}
+
+/** `to` in place of `from`, with the same body: its ETag and the header rules find what they would on `from`. */
+export function inPlaceOf(from: Response, to: Response): Response {
+  const body = bodies.get(from)
+  if (body !== undefined) bodies.set(to, body)
+  return sameDefaults(from, to)
+}
 
 /**
  * The config's `headers` and `security` rules (see @fyrqo/config/headers), on a response: those for the request's path,
@@ -140,16 +156,12 @@ export function finish(
     if (noneMatch(request.headers.get('if-none-match'), value)) {
       const headers = new Headers(response.headers)
       headers.delete('content-length')
-      return new Response(null, { status: 304, headers })
+      return sameDefaults(response, new Response(null, { status: 304, headers }))
     }
   }
   if (method === 'HEAD' && response.body) {
     void response.body.cancel().catch(() => {})
-    return new Response(null, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-    })
+    return sameDefaults(response, new Response(null, response))
   }
   return response
 }
@@ -190,10 +202,8 @@ function editHeaders(response: Response, edit: (headers: Headers) => void): Resp
     return response
   } catch {
     if (isUpgrade(response)) return response
-    const out = new Response(response.body, response)
+    const out = inPlaceOf(response, new Response(response.body, response))
     edit(out.headers)
-    const body = bodies.get(response)
-    if (body !== undefined) bodies.set(out, body)
     return out
   }
 }
@@ -232,11 +242,8 @@ export function withHeaders(response: Response, headers: Headers): Response {
   }
   const merged = new Headers(response.headers)
   for (const [k, v] of headers) if (!merged.has(k) || k === 'set-cookie') merged.append(k, v)
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: merged,
-  })
+  const { status, statusText } = response
+  return inPlaceOf(response, new Response(response.body, { status, statusText, headers: merged }))
 }
 
 /** A browser fetch cannot follow a cross-origin POST redirect without CORS. Let the document navigate instead. */

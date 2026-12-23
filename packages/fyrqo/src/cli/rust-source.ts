@@ -101,14 +101,51 @@ function read(source: string) {
   return { code: code + source.slice(at), texts }
 }
 
-/** Whether a `cfg` condition holds in the app's builds. None: that is up to more than the crate, such as the target. */
-function holds(condition: string, features?: ReadonlySet<string>): boolean | undefined {
-  const [, name, list = '', value = ''] =
+/** Where the app's crates run: on a system like this computer's, or as WebAssembly. */
+export type RustTarget = 'host' | 'wasm'
+
+/** What cargo calls the second one. */
+export const WASM_TARGET = 'wasm32-unknown-unknown'
+
+/** The build that a crate is read for, as far as it is known: the crate's features, and where it runs. */
+export interface RustBuildOf {
+  features?: ReadonlySet<string> | undefined
+  target?: RustTarget | undefined
+}
+
+const HOST_OS = new Map([
+  ['darwin', 'macos'],
+  ['win32', 'windows'],
+])
+const HOST_ARCH = new Map([
+  ['x64', 'x86_64'],
+  ['arm64', 'aarch64'],
+])
+/** What `cfg` says of each target. */
+const TARGETS: Record<RustTarget, ReadonlyMap<string, string>> = {
+  host: new Map([
+    ['target_os', HOST_OS.get(process.platform) ?? process.platform],
+    ['target_arch', HOST_ARCH.get(process.arch) ?? process.arch],
+    ['target_family', process.platform === 'win32' ? 'windows' : 'unix'],
+  ]),
+  wasm: new Map([
+    ['target_os', 'unknown'],
+    ['target_arch', 'wasm32'],
+    ['target_family', 'wasm'],
+  ]),
+}
+
+/** Whether a `cfg` condition holds in a build. None: that is up to something else, such as the crate's build script. */
+export function holds(condition: string, build: RustBuildOf = {}): boolean | undefined {
+  const [, name = '', list = '', value = ''] =
     /^(\w+)\s*(?:\(([\s\S]*)\)|=\s*(".*"))?$/.exec(condition.trim()) ?? []
   if (name === 'true' || name === 'false') return name === 'true'
   if (name === 'test') return false
-  if (name === 'feature') return features?.has(textOf(value) ?? '')
-  const parts = splitTop(list).map((part) => holds(part, features))
+  if (name === 'feature') return build.features?.has(textOf(value) ?? '')
+  const target = build.target && TARGETS[build.target]
+  if (name === 'unix' || name === 'windows') return target && target.get('target_family') === name
+  if (target?.has(name)) return target.get(name) === textOf(value)
+  const parts = splitTop(list).map((part) => holds(part, build))
   if (name === 'not') return parts[0] === undefined ? undefined : !parts[0]
   if (name !== 'any' && name !== 'all') return undefined
   // One part that holds decides `any`, one that does not decides `all`.
@@ -124,14 +161,14 @@ interface Attribute {
 }
 
 /** What stands between the brackets of `#[…]`. `cfg_attr` gives what it adds, unless its condition never holds. */
-function attributesIn(text: string, features?: ReadonlySet<string>): Attribute[] {
+function attributesIn(text: string, build?: RustBuildOf): Attribute[] {
   const [, written = '', args = ''] =
     /^\s*((?:::\s*)?\w+(?:\s*::\s*\w+)*)\s*(?:[([{]([\s\S]*)[)\]}]\s*)?$/.exec(text) ?? []
   const path = written.replace(/\s/g, '')
   if (path !== 'cfg_attr') return [{ path, args }]
   const [condition = '', ...added] = splitTop(args)
-  if (holds(condition, features) === false) return []
-  return added.flatMap((attribute) => attributesIn(attribute, features))
+  if (holds(condition, build) === false) return []
+  return added.flatMap((attribute) => attributesIn(attribute, build))
 }
 
 /** The attributes of one item, and where it begins. */
@@ -143,7 +180,7 @@ interface Group {
 /** Every item with `#[…]` on it, and the code with what the texts in them say. */
 function groups(
   { code, texts }: ReturnType<typeof read>,
-  features?: ReadonlySet<string>,
+  build?: RustBuildOf,
 ): { found: Group[]; attributed: string } {
   const found: Group[] = []
   let attributed = ''
@@ -165,7 +202,7 @@ function groups(
     at = end + 1
     thing.lastIndex = at
     const item = thing.exec(code)?.index ?? code.length
-    const own = attributesIn(text, features).map((a) => ({ ...a, at: m.index }))
+    const own = attributesIn(text, build).map((a) => ({ ...a, at: m.index }))
     const last = found.at(-1)
     if (last?.item === m.index) {
       last.attributes.push(...own)
@@ -197,19 +234,17 @@ function markOf(path: string, names: Map<string, string>): Marked['mark'] | unde
 }
 
 /**
- * Reads one file. What no build of the app has is left out: items and modules under `#[cfg(test)]`, or under a feature
- * that is not one of `features`, the crate's own by default.
+ * Reads one file for a build. What that build does not have is left out: items and modules under `#[cfg(test)]`, under a
+ * feature that is off or for another target, and the code that a macro makes of tokens (`quote!`).
  */
-export function readRust(source: string, features?: ReadonlySet<string>): RustSource {
+export function readRust(source: string, build?: RustBuildOf): RustSource {
   const file = read(source)
   const { code } = file
-  const { found, attributed } = groups(file, features)
+  const { found, attributed } = groups(file, build)
   const names = imported(code)
   const gone = new Set(
     found
-      .filter((g) =>
-        g.attributes.some((a) => a.path === 'cfg' && holds(a.args, features) === false),
-      )
+      .filter((g) => g.attributes.some((a) => a.path === 'cfg' && holds(a.args, build) === false))
       .map((g) => g.item),
   )
   const blocks = (head: RegExp) =>
@@ -221,6 +256,7 @@ export function readRust(source: string, features?: ReadonlySet<string>): RustSo
     })
   const modules = blocks(/(?:\bpub\s*(?:\([^)]*\)\s*)?)?\bmod\s+((?:r#)?\p{XIDC}+)\s*[{;]/gu)
   const macros = blocks(/\bmacro_rules\s*!\s*(\w+)\s*[([{]/g)
+  const quotes = blocks(/\b(?:parse_)?quote(?:_spanned)?\s*!\s*[([{]/g)
   const around = (item: number, all: typeof modules) =>
     all.filter((b) => b.start < item && item < b.end)
   const path = (item: number, name?: string): string =>
@@ -230,7 +266,7 @@ export function readRust(source: string, features?: ReadonlySet<string>): RustSo
       const mark = markOf(path, names)
       return mark ? [{ mark, args, line: code.slice(0, at).split('\n').length }] : []
     })
-    if (marks.length === 0 || gone.has(item)) return []
+    if (marks.length === 0 || gone.has(item) || around(item, quotes).length > 0) return []
     const [macro] = around(item, macros)
     if ([...around(item, modules), macro].some((b) => b?.gone)) return []
     return marks.map(

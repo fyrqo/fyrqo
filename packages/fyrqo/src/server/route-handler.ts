@@ -12,6 +12,7 @@ import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realti
 import {
   type After,
   type Before,
+  type EndpointHandler,
   type EndpointModule,
   type HookRequestContext,
   type LayoutModule,
@@ -180,7 +181,15 @@ async function answerEndpoint(
   set: Headers,
   cache: string | undefined,
 ): Promise<Response> {
-  const response = await callEndpoint(mod, ctx)
+  const asked = ctx.request.method === 'HEAD' ? 'GET' : ctx.request.method
+  // A host may pass any name on as the method, and the module exports more than its handlers.
+  const method = ENDPOINT_METHODS.find((m) => m === asked)
+  const fn = method && mod[method]
+  if (!fn) {
+    const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
+    return new Response('Method Not Allowed', { status: 405, headers: { allow } })
+  }
+  const response = await callEndpoint(fn, ctx)
   if (cache === undefined || response.headers.has('cache-control') || set.has('cache-control'))
     return response
   try {
@@ -210,15 +219,7 @@ export async function checkedAnswer(
     : response
 }
 
-async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
-  const asked = ctx.request.method === 'HEAD' ? 'GET' : ctx.request.method
-  // A host may pass any name on as the method, and the module exports more than its handlers.
-  const method = ENDPOINT_METHODS.find((m) => m === asked)
-  const fn = method && mod[method]
-  if (!fn) {
-    const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
-    return new Response('Method Not Allowed', { status: 405, headers: { allow } })
-  }
+async function callEndpoint(fn: EndpointHandler, ctx: RequestContext): Promise<Response> {
   const out = unlessError(await timed(ctx.request, 'handler', async () => fn(ctx)))
   // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
   const codecs = out instanceof Response ? undefined : codecsOf(ctx)

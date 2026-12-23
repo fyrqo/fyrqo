@@ -126,7 +126,7 @@ impl Ctx {
             plugins_entered: Mutex::new(Vec::new()),
             access: super::Access::default(),
             extensions: Mutex::new(self.extensions.lock().map(|e| e.clone()).unwrap_or_default()),
-            out_headers: Mutex::new(self.out_headers.lock().map(|h| h.clone()).unwrap_or_default()),
+            out_headers: self.out_headers.clone(),
             store: self.store.clone(),
             regenerating: self.regenerating.clone(),
             cache_index: self.cache_index.clone(),

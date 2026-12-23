@@ -2,8 +2,10 @@
 //! for `rust:` functions.
 
 use crate::js::Value;
+use crate::response::{TEXT, null_body_status};
 use crate::{Body, Response, Result};
-use http::{HeaderMap, HeaderValue, StatusCode, header};
+use http::header::CONTENT_TYPE;
+use http::{HeaderMap, HeaderValue, StatusCode};
 
 /// Converts a JS value into a typed argument for a `rust:` function.
 pub fn arg<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T> {
@@ -76,18 +78,16 @@ pub fn json_response(data: &Value, init: &Value) -> Result<Response> {
     Ok(res)
 }
 
-/// `new Response(body, init)`: a string body (or none).
+/// `new Response(body, init)`: a string body (or none, also with a status that has none, such as 204).
 ///
 /// # Errors
 /// What Fetch throws for an `init` with a header or a status that cannot be sent.
 pub fn response(body: &Value, init: &Value) -> Result<Response> {
-    let mut res = http::Response::new(match body {
-        Value::Null | Value::Undefined => Body::Empty,
-        v => Body::from(v.to_js_string()),
-    });
-    if !body.is_nullish() {
-        res.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain;charset=UTF-8"));
-    }
+    let mut res = crate::response::empty(200);
     apply_init(&mut res, init)?;
+    if !matches!(body, Value::Null | Value::Undefined) && !null_body_status(res.status()) {
+        *res.body_mut() = Body::from(body.to_js_string());
+        res.headers_mut().entry(CONTENT_TYPE).or_insert(HeaderValue::from_static(TEXT));
+    }
     Ok(res)
 }

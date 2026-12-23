@@ -22,6 +22,7 @@ import type { ReactiveLookup } from '../reactive-imports.ts'
 import { codecsLine, codecWarnings, hooksCodecs, type RustCodec } from './codecs.ts'
 import { driverLines, nativeHooks, type RustDriver } from './drivers.ts'
 import { type Node, namesIn, rustStr } from './emit.ts'
+import { nameModules } from './kind.ts'
 import {
   crateHookPath,
   declRust,
@@ -213,6 +214,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   // Visit these last so a layout also used by a page or error boundary is always compiled in full.
   for (const r of scan.routes)
     for (const file of r.ruleLayouts ?? []) if (!metadata.has(file)) load(file, true)
+  nameModules([...modules.values()])
 
   const clientOnlyIslands: string[] = []
   const rustExports = options.crates

@@ -204,6 +204,32 @@ fn a_header_or_a_status_that_cannot_be_sent_is_an_error() {
 }
 
 #[test]
+fn a_status_without_a_body_is_sent_without_one() {
+    let sent = |way: &'static str, status: u16| {
+        let handler = move |_| async move {
+            let init = Value::object([("status", f64::from(status).into())]);
+            match way {
+                "json" => bridge::json_response(&"ok".into(), &init),
+                "text" => bridge::response(&"ok".into(), &init),
+                _ => Ok(fyrqo::text("ok", status)), // a crate's own
+            }
+        };
+        let app = App::builder().api(Method::GET, "/", handler).build().unwrap();
+        let request = http::Request::get("http://site.test/").body(Body::Empty).unwrap();
+        let sent = block_on(app.fetch(request, Arc::new(TestPlatform::default())));
+        let typed = sent.headers().contains_key("content-type");
+        (sent.status().as_u16(), typed, body(sent))
+    };
+    for status in [204, 205, 304] {
+        assert_eq!(sent("json", status), (status, true, String::new()));
+        assert_eq!(sent("text", status), (status, false, String::new()));
+        assert_eq!(sent("crate", status).2, "", "{status}");
+    }
+    assert_eq!(sent("json", 201), (201, true, "\"ok\"".to_string()));
+    assert_eq!(sent("text", 404), (404, true, "ok".to_string()));
+}
+
+#[test]
 fn a_redirect_escapes_its_address_and_refuses_a_line_break() {
     let escaped = "/%E6%97%A5%E6%9C%AC?q=caf%C3%A9&r=%2F";
     for (to, sent) in [("/a", "/a"), (" /a\n", "/a"), ("/日本?q=café&r=%2F", escaped)] {

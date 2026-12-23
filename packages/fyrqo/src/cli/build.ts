@@ -52,12 +52,12 @@ import { syncClients } from './clients.ts'
 import { compressedSizes } from './compressed-size.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
 import {
-  ADDON_FILE,
   type CrateInfo,
   findCrates,
   type RustLoader,
   rustClientGuard,
   rustImportPlugin,
+  rustTarget,
   WASM_FILE,
   workerClientGuard,
 } from './crates.ts'
@@ -136,6 +136,7 @@ import {
 import { areaSpecifier } from './resolve.ts'
 import { checkComponents } from './route-components.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
+import { ADDON_FILE } from './rust-addon.ts'
 import { rustApiFiles } from './rust-api.ts'
 import { loadServer } from './server-error.ts'
 import { bundleServerPackages, type ServerPackages } from './server-packages.ts'
@@ -158,7 +159,8 @@ async function prepareRust(
 ): Promise<{ crates: CrateInfo[]; loader: RustLoader }> {
   if (!crates.some((c) => c.exports.length > 0))
     return { crates, loader: { kind: 'stub', reason: 'No #[fyrqo::export] functions found.' } }
-  writeRustTypes(config.workDir, crates)
+  // What any build has: the types are the same whatever this one is for.
+  writeRustTypes(config.workDir, findCrates(config.root, config.backend.crate))
   // loadApp runs the TS handler directly, even for a project deployed as a Rust binary.
   // It has no dev watcher to compile the bindings before the first request.
   if (options.inProcess) {
@@ -696,7 +698,8 @@ export async function build(
   writeEnvTypes(config.workDir, config.env)
   assertPublicEnv(config.env, buildEnv)
   const env = publicEnv(config.env, buildEnv)
-  const crates = findCrates(config.root, config.backend.crate)
+  const target = options.dev || options.inProcess ? 'host' : rustTarget(config)
+  const crates = findCrates(config.root, config.backend.crate, target)
   const endpoints = rustApiFiles(config, crates, (message) => warnOnce(config.root, message))
   const kvNote = workersKvNote(config)
   if (kvNote) warnOnce(config.root, kvNote)

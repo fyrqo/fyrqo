@@ -34,7 +34,9 @@ pub struct Ctx {
     pub(crate) access: crate::app::Access,
     /// Typed values for Rust code (`ctx.extensions.lock().insert(user)`).
     pub extensions: Mutex<http::Extensions>,
-    pub(crate) out_headers: Mutex<HeaderMap>,
+    /// What the app sets for the answer, whatever that will be (`ctx.setHeader`, `ctx.cookies`). Shared by the copies
+    /// made past routing: when `handle` fails after `resolve`, its error page has what the route set too.
+    pub(crate) out_headers: Arc<Mutex<HeaderMap>>,
     /// The page cache, for `revalidatePath()` in endpoints and actions.
     pub store: Option<Arc<dyn crate::cache::CacheStore>>,
     /// The app's renders on their way into `store`: `revalidate_path` takes the page's out.
@@ -109,7 +111,7 @@ impl Ctx {
             plugins_entered: Mutex::new(Vec::new()),
             access: crate::app::Access::default(),
             extensions: Mutex::new(parts.extensions),
-            out_headers: Mutex::new(HeaderMap::new()),
+            out_headers: Arc::default(),
             store: None,
             regenerating: None,
             cache_index: None,

@@ -6,7 +6,7 @@
 import { RUST_WORKER_CRATE, RUST_WORKER_FEATURES } from '#config/defaults'
 import { CLOUDFLARE_CHANNELS_CLASS } from '#config/defaults-hosts'
 import { type BuiltinFeatures, fyrqoDep, withFeatures } from './crate-version.ts'
-import { type CrateInfo, patchSection } from './crates.ts'
+import { type CrateInfo, crateDeps, patchSection } from './crates.ts'
 
 /** What the Rust Worker exports besides `fetch` (RFC 0003 §7). */
 export interface RustWorkerExports {
@@ -190,9 +190,6 @@ export function workerCrate(
   const entries = rustWorkerEntries(user, !!worker.channels, worker.jobs)
   const items = workerItems(entries, !!worker.channels, worker.jobs)
   const dep = (name: string): string => fyrqoDep(name, crates)
-  const userDeps = user
-    .map((c) => `${JSON.stringify(c.package)} = { path = ${JSON.stringify(c.dir)} }\n`)
-    .join('')
   const file = (p: string | undefined): string =>
     p ? `Some(include_str!(${JSON.stringify(p)}))` : 'None'
   return {
@@ -210,7 +207,7 @@ crate-type = ["cdylib"]
 fyrqo = ${worker.builtins ? withFeatures(dep('fyrqo'), worker.builtins.fyrqo, false) : dep('fyrqo')}
 fyrqo-worker = ${dep('fyrqo-worker')}
 worker = { version = ${JSON.stringify(RUST_WORKER_CRATE)}, features = [${RUST_WORKER_FEATURES.map((f) => JSON.stringify(f)).join(', ')}] }
-${worker.channels ? '# `#[worker::durable_object]` expands to `wasm_bindgen` paths of the crate itself.\nwasm-bindgen = "0.2"\n' : ''}${userDeps}
+${worker.channels ? '# `#[worker::durable_object]` expands to `wasm_bindgen` paths of the crate itself.\nwasm-bindgen = "0.2"\n' : ''}${crateDeps(user)}
 [profile.release]
 opt-level = "z"
 lto = true

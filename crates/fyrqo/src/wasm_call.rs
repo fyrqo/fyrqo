@@ -2,6 +2,7 @@
 //! JavaScript calls the module and has the answer when the call returns. The module has no clock, no timer and no
 //! host that could wake a function later.
 
+use crate::platform::scope;
 use crate::{BoxFuture, Platform};
 use serde_json::{Value as Json, json};
 use std::pin::pin;
@@ -12,6 +13,23 @@ use std::task::{Context, Poll, Wake, Waker};
 /// The host of one call: JavaScript says the time with it.
 struct Host {
     now: f64,
+    /// Work for after the answer. Nothing runs after the call, so it is done before the call ends.
+    left: Mutex<Vec<BoxFuture<'static, ()>>>,
+}
+
+impl Host {
+    /// Does the work that was left, and what that leaves in turn.
+    async fn rest(&self) {
+        loop {
+            let left = self.left.lock().map(|mut left| std::mem::take(&mut *left)).unwrap_or_default();
+            if left.is_empty() {
+                return;
+            }
+            for task in left {
+                task.await;
+            }
+        }
+    }
 }
 
 impl Platform for Host {
@@ -19,7 +37,9 @@ impl Platform for Host {
         None
     }
     fn wait_until(&self, task: BoxFuture<'static, ()>) {
-        drop(task);
+        if let Ok(mut left) = self.left.lock() {
+            left.push(task);
+        }
     }
     fn now_ms(&self) -> f64 {
         self.now
@@ -61,13 +81,17 @@ pub fn call(input: &[u8], dispatch: impl AsyncFnOnce(&str, Vec<Json>) -> Result<
             _ => Vec::new(),
         };
         let name = call["name"].as_str().unwrap_or_default();
-        let host = Arc::new(Host { now: call["now"].as_f64().unwrap_or_default() });
-        finish(crate::platform::scope(host, pin!(dispatch(name, args)))).unwrap_or_else(|| {
-            Err(format!(
+        let host = Arc::new(Host { now: call["now"].as_f64().unwrap_or_default(), left: Mutex::default() });
+        let out = finish(scope(host.clone(), pin!(dispatch(name, args))));
+        let rest = finish(scope(host.clone(), pin!(host.rest())));
+        match (out, rest) {
+            (Some(Err(message)), _) => Err(message),
+            (Some(out), Some(())) => out,
+            _ => Err(format!(
                 "{name} waits for a timer, a request or a store. The Wasm module of the TypeScript runtime has none: \
                  wait in TypeScript, and pass the function what it needs"
-            ))
-        })
+            )),
+        }
     });
     match done {
         Ok(value) => json!({ "ok": value }),
@@ -123,6 +147,33 @@ mod tests {
         let input = json!({ "name": "server.now", "args": [], "now": 1_766_476_800_000_u64 });
         let out = answer(&input, async |_, _| Ok(json!(Ctx::detached().platform.now_ms())));
         assert_eq!(out, json!({ "ok": 1_766_476_800_000.0 }));
+    }
+
+    #[test]
+    fn work_for_after_the_answer_is_done_before_the_call_ends() {
+        let input = json!({ "name": "server.save", "args": [] });
+        let done = Arc::new(Mutex::new(Vec::new()));
+        let note = |line: &'static str| {
+            let done = done.clone();
+            async move { done.lock().unwrap().push(line) }
+        };
+        let (first, then) = (note("first"), note("then"));
+        let out = answer(&input, async |_, _| {
+            Ctx::detached().platform.wait_until(Box::pin(async move {
+                first.await;
+                Ctx::detached().platform.wait_until(Box::pin(then));
+            }));
+            Ok(json!("saved"))
+        });
+        assert_eq!(out, json!({ "ok": "saved" }));
+        assert_eq!(*done.lock().unwrap(), ["first", "then"]);
+        // Work that cannot end here fails the call: it would be lost without a word.
+        let out = answer(&input, async |_, _| {
+            let platform = Ctx::detached().platform.clone();
+            platform.wait_until(platform.sleep(1));
+            Ok(Json::Null)
+        });
+        assert!(out["err"].as_str().unwrap().starts_with("server.save waits for a timer, a request or a store."));
     }
 
     #[test]

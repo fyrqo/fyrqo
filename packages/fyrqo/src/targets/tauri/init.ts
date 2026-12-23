@@ -27,7 +27,7 @@ export interface InitOptions {
   devUrl: string
   service?: string
   /** The app's `#[fyrqo::export]` crates (linked into the app with the Rust runtime). */
-  crates?: { package: string; dir: string }[]
+  crates?: { package: string; dir: string; features?: string[] }[]
   /** `fyrqo` crate dependency (a version, or `{ path = … }` in this repo). */
   fyrqoDep?: string
   /** `fyrqo-tauri` crate dependency. */
@@ -71,7 +71,13 @@ export function tauriFiles(o: InitOptions): Record<string, string> {
   const rust = o.runtime === 'rust'
   const pkg = `${crateName(o.name)}-app`
   const userDeps = (o.crates ?? [])
-    .map((c) => `${JSON.stringify(c.package)} = { path = ${JSON.stringify(rel(c.dir))} }\n`)
+    .map(({ package: name, dir, features }) => {
+      // One the app's crates only use, with the features they ask for (`crateDeps` of the CLI).
+      const only = features
+        ? `, default-features = false, features = ${JSON.stringify(features)}`
+        : ''
+      return `${JSON.stringify(name)} = { path = ${JSON.stringify(rel(dir))}${only} }\n`
+    })
     .join('')
   const cwd = relative(dirname(tauriDir), o.root).replaceAll('\\', '/') || '.'
   const conf = {

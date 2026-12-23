@@ -8,7 +8,7 @@ import {
   TRAILING_SLASH,
 } from '#config/defaults'
 import { wantsNonce } from '#config/headers'
-import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY } from '#config/keys'
+import { END_KEY, SESSION_KEY, STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import { canonicalPath, normalizedPath, trailingSlash } from '#config/paths'
 import { createData, createPubSub, deferredKv } from '#data'
 import {
@@ -24,7 +24,7 @@ import {
   withPluginValues,
 } from '#router'
 import { unlessError } from '#router/answers'
-import { bindCodecs, bindErrors, bodies, buffered } from '#router/codecs'
+import { bindCodecs, bindErrors, buffered } from '#router/codecs'
 import { folderParams } from '#router/match'
 import { verifyHookLists } from '#router/rules'
 import type * as Spec from '#spec'
@@ -36,7 +36,7 @@ import { waitUntil } from './cache.ts'
 import { cdnCode, withCdnTags } from './cdn.ts'
 import { checkCodecs, requestCodecs } from './codecs.ts'
 import { type Operation, operationOf, unauthorized } from './contract.ts'
-import { cookieNamed, createCookies } from './cookies.ts'
+import { cookieNamed, createCookies, headerSetter } from './cookies.ts'
 import { corsCode } from './cors.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
 import { answerElsewhere } from './elsewhere.ts'
@@ -64,6 +64,7 @@ import {
   endpointAnswer,
   error,
   finish,
+  inPlaceOf,
   json,
   navigationRedirect,
   notFound,
@@ -317,7 +318,7 @@ export function createAppHandler(app: App): Handler {
       route: NO_ROUTE,
       audit,
       defer,
-      setHeader: (name, value) => headers.set(name, value),
+      setHeader: headerSetter(headers),
       ...contextStores(data),
       // A configured locale (resolution only returns those), or the app's `lang`.
       locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
@@ -353,7 +354,7 @@ export function createAppHandler(app: App): Handler {
           }
         }
       : (): Promise<Response> => run(base)
-    return inRequest(url, loaded, waitFor, answer)
+    return inRequest(url, platform, loaded, waitFor, answer)
   }
 
   /**
@@ -363,6 +364,7 @@ export function createAppHandler(app: App): Handler {
    */
   async function inRequest(
     url: URL,
+    platform: unknown,
     loaded: LoadedSession | undefined,
     waitFor: readonly Promise<unknown>[],
     answer: () => Promise<Response>,
@@ -370,6 +372,7 @@ export function createAppHandler(app: App): Handler {
     const data = new Map<unknown, unknown>()
     data.set(URL_KEY, url)
     data.set(STORES_KEY, new Map())
+    data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(platform, task))
     const ends = loaded ? new Set<() => void>() : undefined
     if (loaded) {
       // The loaded session, not the session: a `session` store reads it, so that a request without one makes none.
@@ -393,7 +396,9 @@ export function createAppHandler(app: App): Handler {
     const vary = loc.vary && (response.headers.get('content-type') ?? '').startsWith('text/html')
     if (!(location?.startsWith('/') && response.status >= 300 && response.status < 400) && !vary)
       return response
-    const out = isUpgrade(response) ? response : new Response(response.body, response)
+    const out = isUpgrade(response)
+      ? response
+      : inPlaceOf(response, new Response(response.body, response))
     if (location?.startsWith('/') && response.status >= 300 && response.status < 400)
       out.headers.set(
         'location',
@@ -407,8 +412,6 @@ export function createAppHandler(app: App): Handler {
       )
     if (vary) for (const v of loc.vary ?? []) out.headers.append('vary', v)
     if (vary && localePages?.has(ctx.request)) out.headers.set('cache-control', 'private, no-store')
-    const body = bodies.get(response)
-    if (body !== undefined) bodies.set(out, body)
     return out
   }
 
@@ -423,9 +426,10 @@ export function createAppHandler(app: App): Handler {
     if (channel) return channelResponse(pages, base, headers, pubsub, channel.name, channel.mod)
     const builtin = routes.builtin(request, url.pathname)
     if (builtin) {
-      headers.set('content-type', builtin.type)
-      headers.set('cache-control', CACHE_BUILTIN)
-      return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
+      const response = new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
+      response.headers.set('content-type', builtin.type)
+      response.headers.set('cache-control', CACHE_BUILTIN)
+      return response
     }
     const routePath = loc?.path ?? url.pathname
     let found: Found | null

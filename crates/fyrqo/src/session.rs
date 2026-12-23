@@ -620,7 +620,7 @@ pub fn cookie_line(name: &str, value: &str, options: &crate::js::Value) -> Optio
     let same_site = opt("sameSite").map_or_else(|| "lax".to_string(), |v| v.to_js_string());
     let secure = flag("secure", true);
     let path = opt("path").map_or_else(|| "/".to_string(), |v| v.to_js_string());
-    let domain = opt("domain").map(|v| v.to_js_string());
+    let domain = opt("domain").map(|v| v.to_js_string()).filter(|domain| !domain.is_empty());
     let refuse = |why: &str| {
         eprintln!("[fyrqo] cookie {name}: {why}");
         None
@@ -704,6 +704,9 @@ mod tests {
         let none = Value::object([("sameSite", Value::str("none")), ("secure", Value::Bool(false))]);
         assert_eq!(cookie_line("a", "1", &none), None);
         assert_eq!(cookie_line("__Host-a", "1", &Value::object([("domain", Value::str("x.com"))])), None);
+        // An empty domain is none.
+        let host = Some("__Host-a=1; Path=/; Secure; HttpOnly; SameSite=Lax");
+        assert_eq!(cookie_line("__Host-a", "1", &Value::object([("domain", Value::str(""))])).as_deref(), host);
         assert_eq!(cookie_line("bad name", "1", &Value::Undefined), None);
     }
 

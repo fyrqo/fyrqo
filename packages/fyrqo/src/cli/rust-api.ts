@@ -1,8 +1,8 @@
 /** Rust-first endpoints use the same route contract, compiler and dispatch as +server.ts. */
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { within, writeIfChanged } from '#config/fs'
 import type { ResolvedConfig } from './config.ts'
-import { type CrateInfo, findCrates, type RustExport } from './crates.ts'
+import { type CrateInfo, findCrates, type RustExport, rustTarget } from './crates.ts'
 import { splitTop } from './data-types.ts'
 import { endpointFolders, paramNames } from './rust-api-folder.ts'
 
@@ -101,23 +101,36 @@ function handler(
 export const ${method} = route({ ${spec.join(', ')} }, async (${args.length ? '_ctx, input' : ''}) => json(${call}))`
 }
 
+/** What a build says of an endpoint in a crate whose endpoints the app doesn't serve. */
+const notServed = (root: string, crate: string, { name, file, api }: RustExport): string =>
+  `${api?.method} ${api?.path} (\`${name}\` in ${relative(root, file)}) is not served: an endpoint belongs in the crate ${crate}, or in a member of its workspace below that folder. Write one there that calls this function`
+
 /**
  * Generates one ordinary endpoint module per URL in the app's own backend crate or workspace, by the route folder
- * whose `+server.ts` it stands for. `warn` gets a message for each layout that an endpoint's URL matches but that does
- * not cover the endpoint, unless that stops the build.
+ * whose `+server.ts` it stands for. `warn` gets a message for each endpoint in another crate, and for each layout that
+ * an endpoint's URL matches but that does not cover the endpoint, unless that stops the build.
  */
 export function rustApiFiles(
-  config: Pick<ResolvedConfig, 'root' | 'backend' | 'workDir' | 'routesDir' | 'api'>,
-  crates: readonly CrateInfo[] = findCrates(config.root, config.backend.crate),
+  config: Pick<
+    ResolvedConfig,
+    'root' | 'backend' | 'workDir' | 'routesDir' | 'api' | 'adapter' | 'service'
+  >,
+  crates: readonly CrateInfo[] = findCrates(config.root, config.backend.crate, rustTarget(config)),
   warn?: (message: string) => void,
 ): Map<string, string> {
   const groups = new Map<string, Map<string, string>>()
   const owner = resolve(config.root, config.backend.crate)
   const { folderOf, warnings } = endpointFolders(config)
   for (const crate of crates) {
-    if (!within(owner, crate.dir)) continue
+    const served = within(owner, crate.dir)
+    // A crate that a service doesn't use can be another service's.
+    const told = crate.backend || !config.service
     for (const fn of crate.exports) {
       if (!fn.api) continue
+      if (!served) {
+        if (told) warn?.(notServed(config.root, config.backend.crate, fn))
+        continue
+      }
       const { path, method } = fn.api
       try {
         if (

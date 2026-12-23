@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig } from '../../src/cli/config.ts'
-import { ruleCacheRules, ruleHeaderRules } from '../../src/cli/headers.ts'
+import { resolveHeaderRules, ruleCacheRules, ruleHeaderRules } from '../../src/cli/headers.ts'
 
 const dirs: string[] = []
 const project = (config: string): string => {
@@ -49,6 +49,35 @@ test("the path rules' headers are header rules; headers: null removes what earli
     { path: '/api/**', set: { 'X-A': '1' }, remove: ['X-B'] },
     { path: '/api/open/**', set: {}, remove: ['X-Frame-Options', 'X-A'] },
   ])
+})
+
+test('a header of the config that no answer can have stops the build', async () => {
+  const rules = async (config: object) =>
+    await resolveHeaderRules(
+      await loadConfig(project(`export default ${JSON.stringify(config)}`), 'production'),
+      { islands: {}, loader: '' },
+      {},
+    )
+  // Written over several lines, as answers have it.
+  const policy = "\n  default-src 'self'; img-src https://bücher.example\n"
+  const sent = { path: '/*', set: { 'X-Policy': policy.trim() }, remove: [] }
+  expect(await rules({ headers: { '/*': { 'X-Policy': policy } } })).toContainEqual(sent)
+  for (const [name, value] of [
+    ['X-Policy', "default-src 'self';\n  img-src *"],
+    ['X-Title', '日本'],
+    ['X-Title', 'a\u0001b'],
+    ['X Title', 'a'],
+    ['', 'a'],
+  ]) {
+    const message = `the header ${JSON.stringify(name)} for /docs cannot be sent`
+    const headers = { [`${name}`]: `${value}` }
+    await expect(rules({ headers: { '/docs': headers } })).rejects.toThrow(message)
+    await expect(rules({ rules: { '/docs': { headers } } })).rejects.toThrow()
+  }
+  const csp = { 'img-src': ['https://日本.example'] }
+  await expect(rules({ security: { csp } })).rejects.toThrow(
+    'the header "Content-Security-Policy" for /* cannot be sent',
+  )
 })
 
 test("the path rules' cache for the files a host serves, the hashed assets kept immutable", () => {

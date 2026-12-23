@@ -41,6 +41,12 @@ export function cookieNamed(header: string | null, name: string): string | undef
   return header?.includes(name) ? parseCookies(header)[name] : undefined
 }
 
+/** `ctx.setHeader` over the headers of an answer. `Set-Cookie` holds one cookie, so each is added to those before it. */
+export const headerSetter =
+  (headers: Headers) =>
+  (name: string, value: string): void =>
+    name.toLowerCase() === 'set-cookie' ? headers.append(name, value) : headers.set(name, value)
+
 /** `ctx.cookies` over a request's `Cookie` header, appending `Set-Cookie` to `headers`. */
 export function createCookies(request: Request, headers: Headers): Cookies {
   let jar: Record<string, string> | undefined

@@ -133,6 +133,20 @@ export function applyHeaderRules(
   }
 }
 
+/**
+ * The value of a header as an answer has it: without the spaces and line ends around it. `undefined` when no answer can
+ * hold the header: its name is not one word, or its value has a line break or a character past U+00FF in it.
+ */
+export function headerValue(name: string, value: string): string | undefined {
+  try {
+    const sent = new Headers([[name, value]]).get(name) ?? ''
+    // `Headers` takes the other control characters. Servers refuse to send them.
+    return /[^\t -~\u0080-\u00ff]/.test(sent) ? undefined : sent
+  } catch {
+    return undefined
+  }
+}
+
 /** `headers` from the config as rules, in the order written. */
 export function headerRules(config: HeadersConfig | undefined): Required<HeaderRule>[] {
   return Object.entries(config ?? {}).map(([path, values]) => {

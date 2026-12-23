@@ -1,7 +1,8 @@
 import { afterAll, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type CrateInfo, crateDirs, foundList, scanCrate } from '../../src/cli/crates.ts'
+import { crateDirs } from '../../src/cli/app-crates.ts'
+import { type CrateInfo, foundList, scanCrate } from '../../src/cli/crates.ts'
 import { RUST_MARKS, readRust } from '../../src/cli/rust-source.ts'
 import { projects } from './fixtures/app.ts'
 
@@ -224,7 +225,7 @@ pub struct Csv;
     'queue type',
     'codec Csv',
   ]
-  expect(foundList([none, app]).split('\n')).toEqual([
+  expect(foundList([none.dir, app.dir], [none, app]).split('\n')).toEqual([
     `crate ${none.dir}`,
     `crate ${app.dir}`,
     ...marks,

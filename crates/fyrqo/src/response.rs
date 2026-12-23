@@ -17,13 +17,15 @@ fn build(status: u16, content_type: &str, body: String) -> Response {
     r
 }
 
-/// Statuses whose response has no body (101, 204, 205, 304): hosts like Workers refuse one with a body.
+/// Statuses whose response has no body (101, 204, 205, 304).
 #[doc(hidden)]
 pub fn null_body_status(status: StatusCode) -> bool {
     matches!(status.as_u16(), 101 | 204 | 205 | 304)
 }
 
 const JSON: &str = "application/json; charset=utf-8";
+/// The type `new Response('text')` has.
+pub(crate) const TEXT: &str = "text/plain;charset=UTF-8";
 
 /// A JSON response (`application/json; charset=utf-8`), serialized like `JSON.stringify`.
 pub fn json<T: serde::Serialize + ?Sized>(data: &T) -> Response {
@@ -53,6 +55,7 @@ pub fn html(body: impl Into<String>, status: u16) -> Response {
 pub fn text(body: impl Into<String>, status: u16) -> Response {
     let mut r = http::Response::new(Body::from(body.into()));
     *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(TEXT));
     r
 }
 

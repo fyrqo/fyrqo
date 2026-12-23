@@ -1,6 +1,6 @@
 import type { ISR_STATES } from '#config/defaults'
 import { CACHE_STATE_HEADER, SHARED_RUN_TIMEOUT } from '#config/defaults'
-import { STORES_KEY, URL_KEY } from '#config/keys'
+import { STORES_KEY, URL_KEY, WAIT_UNTIL_KEY } from '#config/keys'
 import { LOST, SharedRun, shared } from '#config/shared-run'
 import { isThenable } from '#core'
 import type { RequestContext, RevalidateRule } from '#router'
@@ -207,6 +207,7 @@ export function responseCache(o: ResponseCacheOptions): {
     const data = new Map<unknown, unknown>()
     data.set(URL_KEY, new URL(ctx.request.url))
     data.set(STORES_KEY, new Map())
+    data.set(WAIT_UNTIL_KEY, (task: Promise<unknown>) => waitUntil(ctx.platform, task))
     const res = await runInRequest({ data }, route.render)
     if (!res || !shareable(res)) {
       if ((!res || res.status === 200) && current(key, id)) {

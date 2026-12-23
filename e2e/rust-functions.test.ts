@@ -46,7 +46,18 @@ export default { adapter: cloudflareAdapter() }
 }
 const CLOCK = {
   ...APP,
-  'server/Cargo.toml': crate('chrono = "0.4"\njs-sys = "0.3"'),
+  // What asks for an operating system is left out of a build for these hosts, as its error says.
+  'server/Cargo.toml': crate(`chrono = "0.4"
+js-sys = "0.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+native = { path = "../native" }`),
+  'native/Cargo.toml': crate('').replace('app-server', 'native').replace('[workspace]', ''),
+  'native/src/lib.rs': `#[cfg(target_arch = "wasm32")]
+compile_error!("not for WebAssembly");
+#[fyrqo::export]
+pub fn threads() -> usize { std::thread::available_parallelism().map_or(1, usize::from) }
+`,
   'server/src/lib.rs': `#[fyrqo::api(GET, "/api/items/[id]")]
 pub fn item(id: usize) -> u32 { [10, 20, 30][id] }
 
@@ -58,6 +69,14 @@ pub fn encoded(text: &str) -> String { js_sys::encode_uri_component(text).into()
 
 #[fyrqo::api(GET, "/api/waits")]
 pub async fn waits(ctx: &fyrqo::Ctx) -> bool { ctx.platform.sleep(1).await; true }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[fyrqo::api(GET, "/api/place")]
+pub fn place() -> usize { native::threads() }
+
+#[cfg(target_arch = "wasm32")]
+#[fyrqo::api(GET, "/api/place")]
+pub fn place() -> &'static str { "the edge" }
 `,
 }
 const VISITS = {
@@ -146,6 +165,13 @@ test.skipIf(!tools)('a crate gets what it needs of JavaScript, also after a pani
     expect(context).toBeLessThan(10_000)
   }
 })
+
+test.skipIf(!tools)(
+  'the build has the functions for WebAssembly, and not those for a system',
+  async () => {
+    expect(await clock('/api/place')).toEqual([200, 'the edge'])
+  },
+)
 
 test.skipIf(!tools)('a function that waits for a timer fails, and says why', async () => {
   expect(await clock('/api/waits')).toEqual([500, wrong])

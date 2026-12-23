@@ -171,14 +171,20 @@ fn the_viewport_tag_and_island_preloads_can_be_turned_off_and_the_etag_on() {
 
 #[test]
 fn etag_304_head_and_trailing_slash() {
-    let a = app(AppOptions { etag: Some(true), ..AppOptions::default() });
+    // A `headers` rule may replace the `Cache-Control` a page has by default: on a 304 and on a HEAD as on the page.
+    let rule = serde_json::json!([{ "path": "/blog", "set": { "cache-control": "max-age=9" } }]);
+    let headers = Some(serde_json::from_value(rule).unwrap());
+    let a = app(AppOptions { etag: Some(true), headers, ..AppOptions::default() });
     let (_, h, _) = send(&a, req("GET", "/blog/hi", &[HTML], ""));
+    assert_eq!(h["cache-control"], "max-age=9");
     let tag = h["etag"].to_str().unwrap().to_string();
-    let (status, _, body) = send(&a, req("GET", "/blog/hi", &[HTML, ("if-none-match", &tag)], ""));
+    let (status, h, body) = send(&a, req("GET", "/blog/hi", &[HTML, ("if-none-match", &tag)], ""));
     assert_eq!((status, body.as_str()), (304, ""));
+    assert_eq!((&h["cache-control"], &h["etag"]), (&"max-age=9".parse().unwrap(), &tag.parse().unwrap()));
     let (status, h, body) = send(&a, req("HEAD", "/blog/hi", &[HTML], ""));
     assert_eq!((status, body.as_str()), (200, ""));
     assert!(h.contains_key("etag"));
+    assert_eq!(h["cache-control"], "max-age=9");
     let (status, h, _) = send(&a, req("GET", "/blog/hi/?x=1", &[HTML], ""));
     assert_eq!(status, 308);
     assert_eq!(h["location"], "/blog/hi?x=1");

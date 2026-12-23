@@ -11,9 +11,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { BunPlugin } from 'bun'
 import { parseSync } from 'oxc-parser'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
-import { record } from '#config/guards'
 import { scriptJson } from '#config/text'
 import { ENDPOINT_METHODS } from '#router/rules'
+import { type AppCrate, appCrates } from './app-crates.ts'
+import type { ResolvedConfig } from './config.ts'
 import {
   attributesBefore,
   type DataType,
@@ -23,8 +24,18 @@ import {
   scanDataTypes,
   splitTop,
 } from './data-types.ts'
+import { areaSpecifier } from './resolve.ts'
+import { ADDON_DEPENDENCIES, ADDON_LIB, addonLoader } from './rust-addon.ts'
 import { type RustHalf, type RustHalfSource, readRustHalves, rustHalves } from './rust-plugins.ts'
-import { functionAt, type Marked, RUST_MARKS, readRust, structAt, textOf } from './rust-source.ts'
+import {
+  functionAt,
+  type Marked,
+  RUST_MARKS,
+  type RustTarget,
+  readRust,
+  structAt,
+  textOf,
+} from './rust-source.ts'
 import { wasmLoader } from './rust-wasm.ts'
 
 export interface RustParam {
@@ -71,6 +82,10 @@ export interface CrateInfo {
   /** Import name: `rust:<ident>`. */
   ident: string
   dir: string
+  /** Whether it is `backend.crate`, a member of its workspace, or a crate that these use. */
+  backend: boolean
+  /** The features the app's own crates use it with, for one that they only use by `path`. */
+  features?: string[]
   exports: RustExport[]
   structs: RustStruct[]
   /** `#[derive(fyrqo::Data)]` types: their exact TS (the derive's `ts()`). */
@@ -82,46 +97,6 @@ export interface CrateInfo {
   codecs: { type: string; path: string }[]
   /** What each of Fyrqo's attributes stands on, `api item` (`foundList`). */
   marks: string[]
-}
-
-/** What a crate's `Cargo.toml` says of it. `undefined` without one. */
-function manifest(dir: string) {
-  const file = join(dir, 'Cargo.toml')
-  if (!existsSync(file)) return undefined
-  let toml: Record<string, unknown> | undefined
-  try {
-    toml = record(Bun.TOML.parse(readFileSync(file, 'utf8')))
-  } catch (e) {
-    throw new Error(`${file}: ${e instanceof Error ? e.message : e}`)
-  }
-  const { name } = record(toml?.package) ?? {}
-  const { path } = record(toml?.lib) ?? {}
-  const list = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : [])
-  // The features the app's builds compile it with: the default ones, and what those ask for.
-  const features = new Set<string>()
-  const ask = (feature: string): void => {
-    if (features.has(feature)) return
-    features.add(feature)
-    list(record(toml?.features)?.[feature]).forEach(ask)
-  }
-  ask('default')
-  return {
-    name: typeof name === 'string' ? name : undefined,
-    lib: join(dir, typeof path === 'string' ? path : 'src/lib.rs'),
-    /** `["crates/*", "server"]`. */
-    members: list(record(toml?.workspace)?.members),
-    features,
-  }
-}
-
-/** The folders of a workspace's members. */
-function memberDirs(root: string, members: readonly string[]): string[] {
-  const matching = (member: string): string[] => {
-    const manifests = new Bun.Glob(`${member}/Cargo.toml`)
-    return [...manifests.scanSync({ cwd: root, followSymlinks: true })].map(dirname).sort()
-  }
-  const dirs = members.flatMap((m) => (/[*?[]/.test(m) ? matching(m) : [m]))
-  return dirs.map((d) => join(root, d))
 }
 
 /** What is beside a library at the top of its crate, and no part of it. */
@@ -202,6 +177,8 @@ function addMarked(
   if (!fn || (mark !== 'export' && fn.visibility !== 'pub')) throw error(needs)
   const { name, async, ret } = fn
   crate.marks.push(`${mark} ${name}`)
+  // One function, written once for each system or feature (`#[cfg(…)]`): cargo compiles one of them.
+  if (crate.exports.some((e) => e.wrapper === path(EXPORT_WRAPPER_PREFIX + name))) return
   const own = { crate: crate.ident, name, wrapper: path(EXPORT_WRAPPER_PREFIX + name), async, file }
   if (mark === 'export' || mark === 'api') {
     const api = mark === 'api' ? apiOf(args) : undefined
@@ -242,15 +219,16 @@ function structsIn(code: string): RustStruct[] {
   })
 }
 
-/** Reads one crate: what Fyrqo's attributes stand on in its files, and its serde structs. */
-export function scanCrate(dir: string): CrateInfo | undefined {
-  const { name: pkg, lib, features } = manifest(dir) ?? {}
-  if (!pkg || !lib) return undefined
-  const ident = pkg.replace(/-/g, '_')
+/** Reads one crate for a build: what Fyrqo's attributes stand on in its files, and its serde structs. */
+function scan(from: AppCrate, target?: RustTarget): CrateInfo | undefined {
+  const { name: pkg, ident, dir, lib, on } = from
+  if (!pkg) return undefined
   const crate: CrateInfo = {
     package: pkg,
     ident,
     dir,
+    backend: from.backend,
+    ...(!from.own && { features: [...on].filter((feature) => from.features.has(feature)) }),
     exports: [],
     structs: [],
     data: [],
@@ -260,8 +238,8 @@ export function scanCrate(dir: string): CrateInfo | undefined {
   }
   const halves: RustHalfSource[] = []
   const joined = (...names: string[]): string => names.filter(Boolean).join('::')
-  const files = rsFiles(dir, lib).map((file) => {
-    const source = readRust(readFileSync(file, 'utf8'), features)
+  const files = (from.macros ? [] : rsFiles(dir, lib)).map((file) => {
+    const source = readRust(readFileSync(file, 'utf8'), { features: on, target })
     return { file, source, module: modulePath(lib, file) }
   })
   const absent = files.flatMap((f) => f.source.absent.map((name) => joined(f.module, name)))
@@ -284,31 +262,40 @@ export function scanCrate(dir: string): CrateInfo | undefined {
   return { ...crate, plugins: rustHalves(halves) }
 }
 
-/** The folders of the app's crates: `backend.crate` and the project root when they have a manifest, and their workspace members. */
-export function crateDirs(root: string, crateDir: string): string[] {
-  const dirs = new Set<string>()
-  for (const base of [join(root, crateDir), root]) {
-    const { members } = manifest(base) ?? {}
-    if (members) for (const d of [base, ...memberDirs(base, members)]) dirs.add(d)
-  }
-  return [...dirs]
+/**
+ * What the app's crates are compiled for. None is for both: a Rust Worker, whose pages the same app prerenders as a
+ * native program.
+ */
+export function rustTarget(
+  config: Pick<ResolvedConfig, 'adapter' | 'backend'>,
+): RustTarget | undefined {
+  if (config.adapter?.serverTarget !== 'browser') return 'host'
+  return config.backend.runtime === 'rust' ? undefined : 'wasm'
+}
+
+/** One crate on its own, with its default features. */
+export function scanCrate(dir: string): CrateInfo | undefined {
+  const [crate] = appCrates(dir, '.')
+  return crate && scan(crate)
 }
 
 /** The files the app's crates are made of: each one's manifest, lock file, build script and Rust sources. */
 export const crateFiles = (root: string, crateDir: string): string[] =>
-  crateDirs(root, crateDir).flatMap((dir) => [
+  appCrates(root, crateDir).flatMap(({ dir, lib }) => [
     ...['Cargo.toml', 'Cargo.lock', 'build.rs'].map((f) => join(dir, f)).filter(existsSync),
-    ...rsFiles(dir, manifest(dir)?.lib ?? join(dir, 'src', 'lib.rs')),
+    ...rsFiles(dir, lib),
   ])
 
-/** The app's crates: `backend.crate` (a crate or a workspace) and the root workspace members. */
-export function findCrates(root: string, crateDir: string): CrateInfo[] {
-  const out: CrateInfo[] = []
-  for (const d of crateDirs(root, crateDir)) {
-    const c = scanCrate(d)
-    if (c) out.push(c)
-  }
-  return out
+/**
+ * The crates a build for `target` links: the app's own (`backend.crate`, the project's and their workspace members), and
+ * of those they use by `path` the ones with something for the app. Without a target, what any build has.
+ */
+export function findCrates(root: string, crateDir: string, target?: RustTarget): CrateInfo[] {
+  return appCrates(root, crateDir, target).flatMap((from) => {
+    const crate = scan(from, target)
+    if (!crate) return []
+    return from.own || crate.marks.length + crate.worker.objects.length > 0 ? [crate] : []
+  })
 }
 
 /**
@@ -392,11 +379,13 @@ export function rustDts(crates: CrateInfo[]): string {
 }
 
 /**
- * What the scan found, for Fyrqo's macros to compare with what they stand on: `crate <folder>`, and below it a line
- * `export slugify` for each (`crates/fyrqo-macros/src/found.rs`).
+ * What the scan found in the crates in `dirs`, for Fyrqo's macros to compare with what they stand on: `crate <folder>`,
+ * and below it a line `export slugify` for each (`crates/fyrqo-macros/src/found.rs`).
  */
-export const foundList = (crates: readonly CrateInfo[]): string =>
-  crates.flatMap((c) => [`crate ${c.dir}`, ...c.marks]).join('\n')
+export const foundList = (dirs: readonly string[], crates: readonly CrateInfo[]): string =>
+  dirs
+    .flatMap((dir) => [`crate ${dir}`, ...(crates.find((c) => c.dir === dir)?.marks ?? [])])
+    .join('\n')
 
 /** `match` arms calling every export's wrapper by `crate.name`. */
 export function dispatchRs(crates: CrateInfo[]): string {
@@ -414,8 +403,19 @@ ${arms}
 `
 }
 
-const depLine = (name: string, dir: string): string =>
-  `${JSON.stringify(name)} = { path = ${JSON.stringify(dir)} }`
+/**
+ * The app's crates as dependencies of a generated one. One that they only use by `path` stays as they use it, with the
+ * features they ask for.
+ */
+export const crateDeps = (crates: readonly CrateInfo[]): string =>
+  crates
+    .map(({ package: name, dir, features }) => {
+      const only = features
+        ? `, default-features = false, features = ${JSON.stringify(features)}`
+        : ''
+      return `${JSON.stringify(name)} = { path = ${JSON.stringify(dir)}${only} }\n`
+    })
+    .join('')
 
 /**
  * With local fyrqo crates (a checkout, before or between releases), the app's own crates still ask crates.io for
@@ -447,13 +447,12 @@ crate-type = ["cdylib"]
 [dependencies]
 fyrqo = ${fyrqoDep}
 ${own.dependencies}
-${crates.map((c) => depLine(c.package, c.dir)).join('\n')}
-
+${crateDeps(crates)}
 ${own.sections}
 [workspace]
 ${patchSection(fyrqoDep, crates.length)}`
 
-/** The Node-API addon crate `name` (dev and the TS runtime). */
+/** The Node-API addon crate `name` (dev and the TS runtime). `cli/rust-addon.ts` calls it. */
 export function addonCrate(
   name: string,
   crates: CrateInfo[],
@@ -461,22 +460,11 @@ export function addonCrate(
 ): Record<string, string> {
   return {
     'Cargo.toml': libraryToml(name, crates, fyrqoDep, {
-      dependencies: `napi = { version = "3", default-features = false, features = ["napi8", "async", "tokio_rt"] }
-napi-derive = "3"`,
+      dependencies: ADDON_DEPENDENCIES,
       sections: '[build-dependencies]\nnapi-build = "2"\n',
     }),
     'build.rs': 'fn main() {\n    napi_build::setup();\n}\n',
-    'src/lib.rs': `// Generated by fyrqo. Do not edit.
-mod dispatch;
-
-#[napi_derive::napi]
-pub async fn call(name: String, args: String) -> napi::Result<String> {
-    let args: Vec<fyrqo::serde_json::Value> =
-        fyrqo::serde_json::from_str(&args).map_err(|e| napi::Error::from_reason(e.to_string()))?;
-    let out = dispatch::dispatch(&name, args).await.map_err(napi::Error::from_reason)?;
-    Ok(out.to_string())
-}
-`,
+    'src/lib.rs': ADDON_LIB,
     'src/dispatch.rs': dispatchRs(crates),
   }
 }
@@ -553,36 +541,13 @@ export type RustLoader =
     }
   | { kind: 'stub'; reason: string }
 
-const ADDON_FILE = 'fyrqo-addon.node'
 export const WASM_FILE = 'fyrqo-addon.wasm'
 
 function loaderModule(loader: RustLoader): string {
   if (loader.kind === 'stub')
     return `export const call = () => Promise.reject(new Error(${scriptJson(loader.reason)}))\n`
   if (loader.kind === 'wasm') return wasmLoader(loader.file, loader.glue)
-  return `import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
-let addon
-function load() {
-  const require = createRequire(import.meta.url)
-  const tries = [
-    globalThis.process?.env?.FYRQO_ADDON,
-    ${loader.file ? scriptJson(loader.file) : 'undefined'},
-    fileURLToPath(new URL('./${ADDON_FILE}', import.meta.url)),
-    fileURLToPath(new URL('./server/${ADDON_FILE}', import.meta.url)),
-  ].filter(Boolean)
-  for (const f of tries) {
-    try {
-      return require(f)
-    } catch {}
-  }
-  throw new Error('[fyrqo] the Rust addon (${ADDON_FILE}) was not found next to the server bundle; set FYRQO_ADDON to its path')
-}
-export async function call(name, args) {
-  addon ??= load()
-  return JSON.parse(await addon.call(name, JSON.stringify(args)))
-}
-`
+  return addonLoader(loader.file)
 }
 
 /**
@@ -625,6 +590,9 @@ export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPl
       build.onResolve({ filter: /^fyrqo-rust-loader$/ }, () => ({
         path: 'loader',
         namespace: 'fyrqo-rust',
+      }))
+      build.onResolve({ filter: /^@fyrqo\//, namespace: 'fyrqo-rust' }, ({ path }) => ({
+        path: Bun.resolveSync(areaSpecifier(path), import.meta.dir),
       }))
       if (loader.kind === 'wasm')
         build.onResolve({ filter: new RegExp(`${WASM_FILE.replaceAll('.', '\\.')}$`) }, (args) => ({
@@ -715,5 +683,3 @@ export function cdylibFile(targetDir: string, name: string, release: boolean): s
         : `lib${lib}.so`
   return join(targetDir, release ? 'release' : 'debug', file)
 }
-
-export { ADDON_FILE }

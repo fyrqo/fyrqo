@@ -372,12 +372,7 @@ pub async fn fetch(
     let (parts, body) = request.into_parts();
     let body = fyrqo::Body::stream(body.map(|r| r.map_err(|e| -> fyrqo::body::BoxError { e.to_string().into() })));
     let platform = Arc::new(WorkerPlatform { env, waiter: Waiter::Request(Rc::new(ctx)), cf, client });
-    let mut response = app.fetch(http::Request::from_parts(parts, body), platform).await;
-    // Workers throw converting a 101, 204, 205 or 304 with a body (a stream counts, even empty).
-    if fyrqo::response::null_body_status(response.status()) {
-        *response.body_mut() = fyrqo::Body::Empty;
-    }
-    wire::outgoing(response)
+    wire::outgoing(app.fetch(http::Request::from_parts(parts, body), platform).await)
 }
 
 /// Workers KV for `ctx.kv`: JSON values; `ttl` in seconds (KV's minimum is 60).

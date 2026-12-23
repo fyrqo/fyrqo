@@ -185,9 +185,9 @@ or boolean returns 400 before the function runs. Run `fyrqo build --runtime rust
 | Other parameters | Scalar query values. `Option<T>` makes one optional. A leading `&fyrqo::Ctx` has the same detached platform context as a Rust export. |
 | Return type | JSON with status 200, using the body types above. A unit result maps to `null`. An `Err` is a 500, and its text is [for the log](#errors-of-a-rust-function). |
 
-Use the fully qualified attribute on a public, non-generic function in `backend.crate` or a
-workspace member under it. Function names must be unique per crate. Each named app selects
-its own crate. `api.base`, `backend.routes`, [layouts](#the-layouts-of-an-endpoint), hooks, plugins and
+Use the attribute on a public, non-generic function in `backend.crate` or a
+workspace member under it. One in any other crate is not served, and the build says so.
+Function names must be unique per crate. Each named app selects its own crate. `api.base`, `backend.routes`, [layouts](#the-layouts-of-an-endpoint), hooks, plugins and
 [OpenAPI validation](/docs/openapi) work as for `+server.ts`. Apply authentication there.
 Write a `+server.ts` calling a Rust export for request headers, custom statuses, recursive
 types, flattened structs or custom serialization, and for [an answer of your own](#errors-of-a-rust-function)
@@ -303,9 +303,11 @@ Types for `rust:` imports are generated (`fyrqo sync` writes `.fyrqo/types/rust.
 | TS runtime on Cloudflare/Vercel Edge | a [Wasm build](#as-webassembly) of the crate |
 | Rust runtime | a direct function call |
 
-**What the build finds.** Fyrqo reads the source of `backend.crate` and of its workspace members: `lib.rs` and every `.rs` file beside and below it. It finds an attribute by its path (`#[fyrqo::export]`), by a name you import (`use fyrqo::api;`) and in a `#[cfg_attr(…)]`, whatever other attributes, comments and texts are around it. What is only for tests, or for a feature that is not one of the crate's `default` features, is left out. When the build cannot use what an attribute stands on, such as an endpoint that is not `pub` or a function in the body of a `macro_rules!` macro, it stops with the file and the line.
+**What the build finds.** Fyrqo reads the source of `backend.crate`, of its workspace members and of every crate these use by `path`: `lib.rs` and every `.rs` file beside and below it. It finds an attribute by its path (`#[fyrqo::export]`), by a name you import (`use fyrqo::api;`) and in a `#[cfg_attr(…)]`, whatever other attributes, comments and texts are around it. What cargo leaves out of a build is left out here too: what is only for tests, for another system (`#[cfg(not(target_arch = "wasm32"))]`) or for a feature that is off. A feature is on when it is one of the crate's `default` features, or when another crate of the app asks for it. When the build cannot use what an attribute stands on, such as an endpoint that is not `pub` or a function in the body of a `macro_rules!` macro, it stops with the file and the line.
 
 While cargo compiles the crate, each attribute checks that the build found its function. One in an `include!` file, or under another name for the `fyrqo` crate, stops the build at its line, so no endpoint, hook or export is missing without a word.
+
+A crate from crates.io or Git is not read: write a function in your own crate that calls it. The endpoints of a crate outside `backend.crate` [are not served](#rust-first-endpoints), and the build names them.
 
 **Platform access.** An export may take `ctx: &fyrqo::Ctx` first; it is not an argument from TS. It carries the platform of the current request (not the request itself: pass what you need as arguments), so on the Rust runtime on Cloudflare a function reaches the Worker's bindings:
 
@@ -329,6 +331,8 @@ pub async fn visits(ctx: &fyrqo::Ctx, page: String) -> Result<u32, String> {
 ```
 
 `fyrqo_worker::bindings!()` includes `.fyrqo/rust/bindings.rs` (one method per binding, typed by kind; your crate is never edited), and needs `fyrqo-worker` as a `wasm32` dependency of the crate. `ctx.platform.cloudflare()` is `None` everywhere else, including the TS runtime's addon and Wasm builds, where `ctx` has no host bindings.
+
+Wherever a function runs, `ctx.platform` has `env(name)` for the environment, `now_ms()` for the time, `sleep(ms).await`, and `wait_until(work)` for work that goes on after the answer. A server that is told to stop finishes that work first. Two things differ where the TypeScript runtime calls the crate [as WebAssembly](#as-webassembly): there is no environment, and nothing to wait for.
 
 On the Rust runtime `ctx.platform` also tells what the host knows of the visitor: `client_address()`, `country()`, `tls_peer()`, `request_id()` and `trace_id()`. They are those of the request the function was called for (in a channel's handlers, the one that opened the connection), also after an `.await` and in work you hand to `ctx.platform.wait_until`. All five are `None` where there is no visitor: in a job, in `init` and `onStart`, in your own cron and queue handlers on Cloudflare, in a copy cached for everyone (`revalidate`), in the Durable Object of a channel on Cloudflare, and in a task or thread you start yourself (`tokio::spawn`). The host's environment and bindings are there all the same. On Cloudflare, `init`, `onStart` and these handlers can also leave work to `ctx.platform.wait_until`: it finishes after they return. Read what your own task needs of the visitor before you start it.
 
@@ -366,8 +370,8 @@ export const GET = async (ctx: RequestContext<'/api/prices/[name]'>) => {
 On Cloudflare and Vercel's Edge runtime the TypeScript server calls your crate as a WebAssembly module. A function runs there from start to end, with no operating system under it:
 
 - **The time** is `ctx.platform.now_ms()` or `chrono::Utc::now()`. The standard library's `SystemTime::now()` and `Instant::now()` panic.
-- **Crates that use JavaScript** get it: `chrono` for its clock, `getrandom` and `uuid` for random bytes with their JavaScript feature, your own code with `js-sys`. The build connects them with `wasm-bindgen`. When it is missing, the build says which version of `wasm-bindgen-cli` to install.
-- **Nothing to wait for:** an `.await` of a timer, a request or a store is an error. Do that in TypeScript, and pass the function what it needs.
+- **Crates that use JavaScript** get it: `chrono` for its clock, `getrandom` and `uuid` for random bytes with their JavaScript feature, your own code with `js-sys`. The build connects them with `wasm-bindgen`. When it is missing, the build says which version of `wasm-bindgen-cli` to install. A fresh checkout, as in CI, takes the newest one. To stay at a version, name it in your crate: `wasm-bindgen = "=0.2.130"` under `[target.'cfg(target_arch = "wasm32")'.dependencies]`.
+- **Nothing to wait for:** an `.await` of a timer, a request or a store is an error. Do that in TypeScript, and pass the function what it needs. Work you hand to `ctx.platform.wait_until` is done before the call ends, by the same rule.
 - **No threads, files, sockets or C code.** A crate that asks its host for anything but JavaScript stops the build, which names it.
 
 A panic ends its own call. The error says which function it was, where and why, and the visitor gets a 500. The next call has a new module, whose `static` values start again.

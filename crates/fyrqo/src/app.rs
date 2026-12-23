@@ -9,8 +9,8 @@ mod ruled;
 mod starting;
 pub(crate) use access::Access;
 #[cfg(feature = "renderer")]
-use access::{Admission, Folder, at_home, drawn_with, hand_back, pages_of, root_of};
-use access::{Check, checks_of};
+use access::{Admission, Folder, at_home, drawn_with, pages_of, root_of};
+use access::{Check, checks_of, hand_back};
 pub(crate) use cached::Regenerating;
 pub(crate) use routing::Found;
 pub(crate) use ruled::AnsweredBy;
@@ -1116,11 +1116,6 @@ fn cross_site(ctx: &Ctx, trusted: &[String]) -> bool {
     ctx.header("sec-fetch-site") == Some("cross-site")
 }
 
-fn with_status(mut r: Response, status: u16) -> Response {
-    *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    r
-}
-
 /// Copies headers set during the request (cookies...) onto an early response.
 /// Adds `field` to the response's `Vary` unless it's there (or `*`).
 fn vary_on(mut r: Response, field: &str) -> Response {
@@ -1514,7 +1509,10 @@ impl App {
         crate::platform::adopt(&platform);
         let work = std::pin::pin!(self.answer(request, platform.clone()));
         let response = crate::platform::scope(platform.clone(), work).await;
+        // Whoever made the answer: Workers throw at a body with such a status, and a server would send it.
+        let bodiless = crate::response::null_body_status(response.status());
         response.map(|body| match body {
+            _ if bodiless => Body::Empty,
             Body::Stream(chunks) => Body::stream(crate::platform::scope(platform, chunks)),
             whole => whole,
         })
@@ -1805,11 +1803,9 @@ impl Inner {
         {
             set_header(r.headers_mut(), "etag", &tag_value);
             if none_match(header_str(req, "if-none-match"), &tag_value) {
-                let mut headers = r.headers().clone();
-                headers.remove(header::CONTENT_LENGTH);
-                let mut out = with_status(http::Response::new(Body::Empty), 304);
-                *out.headers_mut() = headers;
-                return out;
+                r.headers_mut().remove(header::CONTENT_LENGTH);
+                *r.status_mut() = StatusCode::NOT_MODIFIED;
+                *r.body_mut() = Body::Empty;
             }
         }
         if *method == Method::HEAD && !r.body().is_empty() {
@@ -1849,7 +1845,10 @@ impl Inner {
 
     async fn dispatch(self: &Arc<Self>, base: Arc<Ctx>) -> Response {
         if let Some((name, channel)) = self.channel_at(&base.url.pathname) {
-            return self.open_channel(&base, &name, &channel).await;
+            let ctx = base.routed(Params::new(), Some(routing::channel_id(&name)));
+            let answer = self.open_channel(&ctx, &name, &channel).await;
+            hand_back(&ctx, &base);
+            return answer;
         }
         if let Some(b) = self.builtin_at(&base.method, &base.url.pathname) {
             let mut r = Response::new(Body::from(b.body.clone()));
@@ -1859,10 +1858,8 @@ impl Inner {
         }
         let Found { route, params, versioned } = match self.find_route(&base) {
             Ok(Some(found)) => found,
-            Ok(None) => return self.from_thrown(crate::not_found(), &self.elsewhere(&base), None).await,
-            Err(_) => {
-                return self.from_thrown(crate::error(400, "Malformed URL"), &self.elsewhere(&base), None).await;
-            }
+            Ok(None) => return self.answer_elsewhere(crate::not_found(), &base).await,
+            Err(_) => return self.answer_elsewhere(crate::error(400, "Malformed URL"), &base).await,
         };
         if let Some(o) = &base.observed {
             let _ = o.route.set(route.pattern.clone());
@@ -1911,38 +1908,41 @@ impl Inner {
         if self.monitor.is_some() {
             response.extensions_mut().insert(crate::inventory::Routed(Arc::from(route.pattern.as_str())));
         }
+        // `handle` goes on with `base`.
+        if self.hooks.is_some() {
+            hand_back(&ctx, &base);
+        }
         response
     }
 
     /// Opens a connection to a realtime channel, after the origin check and the hooks.
     async fn open_channel(
         self: &Arc<Self>,
-        base: &Arc<Ctx>,
+        ctx: &Arc<Ctx>,
         name: &str,
         channel: &Arc<crate::realtime::Channel>,
     ) -> Response {
         // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
-        if cross_site(base, &self.trusted) {
+        if cross_site(ctx, &self.trusted) {
             return text("Cross-site channel connection", 403);
         }
-        let ctx = base.routed(Params::new(), Some(routing::channel_id(name)));
         // Opening a connection runs the hooks a route would: the global `before`, then the channel's own. An
         // SSE session's frames (POST) belong to a connection they let through.
         if ctx.method == Method::GET {
             let hooks: Vec<BeforeFn> = self.before.iter().chain(channel.before.iter()).cloned().collect();
             if !hooks.is_empty() {
-                match ctx.timed(Phase::Hooks, run_befores(&hooks, &ctx)).await {
+                match ctx.timed(Phase::Hooks, run_befores(&hooks, ctx)).await {
                     Ok(None) => {}
-                    Ok(Some(r)) => return with_headers(r, &Self::out_headers(&ctx)),
-                    Err(e) => return self.from_thrown(e, &ctx, None).await,
+                    Ok(Some(r)) => return with_headers(r, &Self::out_headers(ctx)),
+                    Err(e) => return self.from_thrown(e, ctx, None).await,
                 }
             }
         }
-        if let Some(forwarded) = base.platform.forward_channel(name, &ctx) {
+        if let Some(forwarded) = ctx.platform.forward_channel(name, ctx) {
             return forwarded.await;
         }
         let can_upgrade = ctx.platform.can_upgrade();
-        crate::realtime::serve(channel, &ctx, self.options.realtime.as_ref(), can_upgrade).await
+        crate::realtime::serve(channel, ctx, self.options.realtime.as_ref(), can_upgrade).await
     }
 
     /// The plugins (RFC 0031) for a routed request, just before the app's hooks and the guards: `derive` and `before`
@@ -2054,11 +2054,7 @@ impl Inner {
                     && (loc.path != ctx.url.pathname || !i.options.routing.as_str().starts_with("prefix"))
             })
         {
-            let alone = self.elsewhere(ctx);
-            let answer = self.from_thrown(crate::not_found(), &alone, None).await;
-            #[cfg(feature = "renderer")]
-            hand_back(&alone, ctx);
-            return Some(answer);
+            return Some(self.answer_elsewhere(crate::not_found(), ctx).await);
         }
         loc.redirect.as_ref().map(|to| {
             let mut response = crate::response::redirect(to, loc.status.unwrap_or(302));
@@ -2722,7 +2718,8 @@ impl Inner {
         });
         set_header(&mut headers, "content-type", "text/html; charset=utf-8");
         set_header(&mut headers, "x-accel-buffering", "no");
-        let mut r = with_status(http::Response::new(Body::stream(stream)), status);
+        let mut r = http::Response::new(Body::stream(stream));
+        *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         *r.headers_mut() = headers;
         r
     }
@@ -2754,7 +2751,7 @@ impl Inner {
             Some(r) => own.as_ref().map(|_| Folder::of(r, &self.folders)).unwrap_or_default(),
             None => Folder::at(ctx.route_path(), &self.folders),
         };
-        // One copy after the other: the headers the hooks set go on.
+        // One copy after the other: the body goes along.
         let mut at = ctx.clone();
         for (page, home) in pages_of(own.as_ref(), &folders, picked) {
             at = at_home(&at, ctx, home);
@@ -2782,10 +2779,6 @@ impl Inner {
         stack: Option<String>,
     ) -> Response {
         let (boundary, at) = self.boundary_for(status, ctx, route).await;
-        // After the hooks around the page, which may set headers.
-        if let Ok(mut h) = at.out_headers.lock() {
-            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        }
         let Some(boundary) = boundary else {
             return plain_error(status, message, Self::out_headers(&at));
         };
@@ -2878,7 +2871,10 @@ impl Inner {
             if wants_html(&ctx.headers)
                 && (route.is_some_and(|r| r.page.is_some()) || self.pages_served(&*ctx.platform))
             {
-                return self.render_error(status, &message, ctx, route, None).await;
+                let mut page = self.render_error(status, &message, ctx, route, None).await;
+                // Whatever the hooks and the loaders around the page set: nobody keeps an error page.
+                page.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                return page;
             }
             let body = Value::object([("status", Value::from(status)), ("message", Value::str(message))]);
             with_headers(json_status(&body.to_json_value(), status), &Self::out_headers(ctx))

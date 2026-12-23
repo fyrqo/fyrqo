@@ -1,9 +1,10 @@
 /**
- * End-to-end: what a visitor gets of the app's Rust functions, and of an answer that cannot be sent as the app wrote it,
- * on the TypeScript server (Bun, the crate as an addon) and on the Rust server. The same app is built for each, and both
- * get the same requests.
+ * End-to-end: what a visitor gets of the app's Rust functions, of an answer that cannot be sent as the app wrote it, and
+ * of a request that a step of it ends, on the TypeScript server (Bun, the crate as an addon) and on the Rust server. The
+ * same app is built for each, and both get the same requests.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { join } from 'node:path'
 import type { Subprocess } from 'bun'
 import { CRATE_VERSION, cargoBin } from '../packages/fyrqo/src/cli/rust.ts'
 import { linkFyrqo, projects } from '../packages/fyrqo/test/cli/fixtures/app.ts'
@@ -11,6 +12,16 @@ import { type LocalServer, startLocal } from '../scripts/local-server.ts'
 
 const { create, remove } = projects()
 const cargo = Bun.which(cargoBin()) !== null
+
+/** A step of a request: it sets a header and a cookie, and ends the request as the address says (`?late=redirect`). */
+const step = (name: string): string => `
+  ctx.setHeader('x-${name}', '1')
+  ctx.cookies.set('${name}', '1')
+  const ${name} = ctx.url.searchParams.get('${name}')
+  if (${name} === 'error') throw error(404, 'gone')
+  if (${name} === 'fail') throw new Error('broken')
+  if (${name} === 'redirect') throw redirect('/')`
+const STEPS = ['first', 'hook', 'route', 'after', 'late']
 
 const APP = {
   'package.json': '{"name":"answers","private":true}',
@@ -27,8 +38,33 @@ edition = "2024"
 
 [dependencies]
 fyrqo = { version = "${CRATE_VERSION}", default-features = false }
+shared = { path = "../shared", features = ["greet"] }
 
 [workspace]
+`,
+  // A crate beside the app's own, which uses it by its path. One of its functions needs a feature that the app asks for.
+  'shared/Cargo.toml': `[package]
+name = "shared"
+version = "0.0.0"
+edition = "2021"
+
+[features]
+greet = []
+
+[dependencies]
+fyrqo = { version = "${CRATE_VERSION}", default-features = false }
+`,
+  'shared/src/lib.rs': `#[cfg(feature = "greet")]
+#[fyrqo::export]
+pub fn greet(name: String) -> String { format!("hello {name}") }
+
+#[cfg(target_arch = "wasm32")]
+#[fyrqo::export]
+pub fn place() -> &'static str { "wasm" }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[fyrqo::export]
+pub fn place() -> &'static str { "native" }
 `,
   'server/src/lib.rs': `use fyrqo::{Ctx, Response, Result, app::Before};
 use std::sync::Arc;
@@ -36,6 +72,13 @@ use std::sync::Arc;
 #[fyrqo::before]
 pub async fn note(ctx: Arc<Ctx>) -> Result<Before> {
     ctx.set_header("x-note", ctx.header("x-note").unwrap_or("none"));
+    Ok(Before::Next(fyrqo::Value::Undefined))
+}
+
+#[fyrqo::before]
+pub async fn two_cookies(ctx: Arc<Ctx>) -> Result<Before> {
+    ctx.set_cookie("second", "2", &fyrqo::Value::Undefined);
+    ctx.set_cookie("third", "3", &fyrqo::Value::Undefined);
     Ok(Before::Next(fyrqo::Value::Undefined))
 }
 
@@ -49,13 +92,48 @@ pub fn row(id: u32) -> Result<String, String> {
 
 #[fyrqo::api(GET, "/api/rows/[id]")]
 pub fn rows(id: u32) -> Result<String, String> { row(id) }
+
+/// Rests, and gives how long that was.
+#[fyrqo::export]
+pub async fn rest(ctx: &Ctx, ms: u32) -> f64 {
+    let start = ctx.platform.now_ms();
+    ctx.platform.sleep(ms.into()).await;
+    ctx.platform.now_ms() - start
+}
+
+/// Writes \`file\` in the folder \`NOTES\` names, after the answer.
+#[fyrqo::export]
+pub fn write_later(ctx: &Ctx, file: String, ms: u32) -> bool {
+    let Some(folder) = ctx.platform.env("NOTES") else { return false };
+    let platform = ctx.platform.clone();
+    ctx.platform.wait_until(Box::pin(async move {
+        platform.sleep(ms.into()).await;
+        let _ = std::fs::write(std::path::Path::new(&folder).join(file), "done");
+    }));
+    true
+}
 `,
   'src/heard.ts': `let heard: string[] = []
 export function hear(line: string) { heard = [...heard, line] }
 export function all() { return heard }
 `,
-  'src/hooks.ts': `import type { HandleError } from 'fyrqo/server'
+  'src/hooks.ts': `import { type After, error, type Handle, type HandleError, redirect, type RequestContext } from 'fyrqo/server'
 import { hear } from './heard.ts'
+export const handle: Handle = async ({ ctx, resolve }) => {
+  if (!ctx.url.pathname.startsWith('/ends')) return resolve(ctx)${step('first')}
+  const response = await resolve(ctx)${step('late')}
+  return late === 'locals' ? new Response(String(ctx.locals.who)) : response
+}
+async function hooked(ctx: RequestContext) {
+  if (!ctx.url.pathname.startsWith('/ends')) return${step('hook')}
+  return { locals: { who: 'ada' } }
+}
+export const before = [hooked]
+const last: After = async ({ ctx, response }) => {
+  if (!ctx.url.pathname.startsWith('/ends')) return response${step('after')}
+  return response
+}
+export const after = [last]
 export const handleError: HandleError = ({ error, ctx, status, where }) => {
   hear(\`\${where} \${status} \${ctx.url.pathname} \${String(error)}\`)
 }
@@ -79,6 +157,22 @@ export const GET = async (ctx: RequestContext) => {
   }
 }
 `,
+  'src/routes/api/shared/[name]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { greet, place } from 'rust:shared'
+export const GET = async (ctx: RequestContext) => json([await greet(ctx.params.name), await place()])
+`,
+  'src/routes/api/rest/+server.ts': `import { json } from 'fyrqo/server'
+import { rest } from 'rust:app-server'
+export const GET = async () => {
+  const ms = await rest(30)
+  return json(ms > 25 && ms < 5000)
+}
+`,
+  'src/routes/api/later/[file]/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { write_later } from 'rust:app-server'
+export const GET = async (ctx: RequestContext) =>
+  json(await write_later(ctx.params.file, Number(ctx.url.searchParams.get('ms'))))
+`,
   // Sends what the request says, in each way an app has, through the hooks of the crate.
   'src/routes/api/sent/+server.ts': `import { json, redirect, type RequestContext } from 'fyrqo/server'
 import { note, passed } from 'rust:app-server'
@@ -95,6 +189,46 @@ export const POST = async (ctx: RequestContext) => {
   return json('ok')
 }
 `,
+  'src/routes/api/cookies/+server.ts': `import { json, type RequestContext } from 'fyrqo/server'
+import { two_cookies } from 'rust:app-server'
+async function first(ctx: RequestContext) { ctx.cookies.set('first', '1', { domain: '' }) }
+export const before = [first, two_cookies]
+export const GET = async (ctx: RequestContext) => {
+  ctx.setHeader('Set-Cookie', 'fourth=4')
+  ctx.setHeader('set-cookie', 'fifth=5')
+  return json('ok')
+}
+`,
+  'src/routes/ends/+layout.tsx': `import type { RequestContext } from 'fyrqo/server'
+export async function loader(ctx: RequestContext) {
+  if (ctx.url.searchParams.get('kept')) ctx.setHeader('cache-control', 'public, max-age=60')
+  return {}
+}
+export default ({ children }) => <main>{children}</main>
+`,
+  'src/routes/ends/page/+page.tsx': `import { error, redirect, type RequestContext } from 'fyrqo/server'
+export async function loader(ctx: RequestContext) {${step('route')}
+  return {}
+}
+export default () => <h1>Page</h1>
+`,
+  'src/routes/ends/streamed/+page.tsx': `import { Await } from 'fyrqo'
+import { defer, error, redirect, type RequestContext, sleep } from 'fyrqo/server'
+export async function loader(ctx: RequestContext) {${step('route')}
+  return { late: defer(sleep(5, 'late')) }
+}
+export default ({ data }) => <h1><Await value={data.late} fallback={<i>wait</i>}>{(v) => <b>{v}</b>}</Await></h1>
+`,
+  'src/routes/ends/api/+server.ts': `import { error, json, redirect, type RequestContext } from 'fyrqo/server'
+export const rules = { cache: 'public, max-age=5' }
+export async function GET(ctx: RequestContext) {${step('route')}
+  return json('ok')
+}
+`,
+  // Files whose paths differ only in characters that no Rust name has.
+  'src/routes/+page.tsx': 'export default () => <h1>root</h1>\n',
+  'src/routes/日本/+page.tsx': 'export default () => <h1>日本</h1>\n',
+  'src/routes/中国/+page.tsx': 'export default () => <h1>中国</h1>\n',
   'src/routes/rows/[id]/+page.tsx': `import type { PageProps } from 'fyrqo'
 import type { RequestContext } from 'fyrqo/server'
 import { row } from 'rust:app-server'
@@ -104,6 +238,8 @@ export default ({ data }: PageProps<'/rows/[id]'>) => <h1>{data.row}</h1>
 }
 
 interface Server extends LocalServer<Subprocess<'ignore', 'pipe', 'pipe'>> {
+  /** The app's folder, which its functions write to. */
+  cwd: string
   /** What it printed so far. */
   printed: string
 }
@@ -125,7 +261,8 @@ async function serve(build: string[], ...command: string[]): Promise<Server> {
   const started = await startLocal(
     command.join(' '),
     (port) => {
-      const env = { ...process.env, NODE_ENV: undefined, FYRQO_WORKERS: '1', PORT: String(port) }
+      const own = { NODE_ENV: undefined, FYRQO_WORKERS: '1', NOTES: cwd, PORT: String(port) }
+      const env = { ...process.env, ...own }
       const proc = Bun.spawn(command, { cwd, env, stdout: 'pipe', stderr: 'pipe' })
       void keep(proc.stdout)
       void keep(proc.stderr)
@@ -133,7 +270,7 @@ async function serve(build: string[], ...command: string[]): Promise<Server> {
     },
     '/api/heard',
   )
-  return Object.defineProperty({ ...started, printed }, 'printed', { get: () => printed })
+  return Object.defineProperty({ ...started, cwd, printed }, 'printed', { get: () => printed })
 }
 
 beforeAll(async () => {
@@ -208,6 +345,13 @@ test.skipIf(!cargo)('the text of an `Err` goes to the log and to handleError', a
   }
 })
 
+test.skipIf(!cargo)(
+  'a crate that the app uses by `path` has functions for the app too',
+  async () => {
+    expect(await ask('/api/shared/ada')).toEqual([200, '["hello ada","native"]'])
+  },
+)
+
 test.skipIf(!cargo)('a `catch` sees the text, and no status', async () => {
   const caught = { name: 'Error', message: 'db.internal has no row 5', status: 'none' }
   expect(await ask('/api/caught/5')).toEqual([200, JSON.stringify(caught)])
@@ -235,4 +379,83 @@ test.skipIf(!cargo)('a status that is none fails the request', async () => {
     expect(await sent('status', '', `${status}`)).toEqual([status, null])
   for (const status of ['0', '99', '600', '1000', 'x'])
     expect(await sent('status', '', status)).toEqual([500, null])
+  // One without a body goes without it.
+  for (const status of [204, 205, 304]) {
+    const body = JSON.stringify({ way: 'status', value: status })
+    const answer = await whole('/api/sent', 'application/json', { method: 'POST', body })
+    expect([answer.status, answer.text]).toEqual([status, ''])
+  }
 })
+
+/** What both servers answer, whole: the body, and each header but those that a host adds itself. */
+const whole = (path: string, accept: string, init: RequestInit = {}) =>
+  both(`${init.method ?? 'GET'} ${path} (${accept})`, async (origin) => {
+    const headers = { accept, origin }
+    const response = await fetch(`${origin}${path}`, { redirect: 'manual', ...init, headers })
+    const text = await response.text()
+    for (const name of ['connection', 'content-length', 'date', 'keep-alive', 'transfer-encoding'])
+      response.headers.delete(name)
+    // Bun writes the charset of its own texts in small letters.
+    const sent = [...response.headers].map(([name, value]) => `${name}: ${value.toLowerCase()}`)
+    return { status: response.status, headers: sent, text }
+  })
+
+test.skipIf(!cargo)('each cookie goes out, also those a hook of the crate sets', async () => {
+  const { headers } = await whole('/api/cookies', 'application/json')
+  const own = (name: string) => `set-cookie: ${name}; path=/; secure; httponly; samesite=lax`
+  expect(headers.filter((line) => line.startsWith('set-cookie'))).toEqual([
+    ...['first=1', 'second=2', 'third=3'].map(own),
+    'set-cookie: fourth=4',
+    'set-cookie: fifth=5',
+  ])
+})
+
+test.skipIf(!cargo)('a request that a step of it ends gets the same answer', async () => {
+  const paths = ['page', 'streamed', 'api', 'nowhere'].map((name) => `/ends/${name}`)
+  for (const path of paths)
+    for (const accept of ['text/html', 'application/json']) {
+      for (const name of STEPS)
+        for (const how of ['error', 'fail', 'redirect'])
+          await whole(`${path}?${name}=${how}`, accept)
+      await whole(path, accept, { method: 'POST' })
+      await whole(path, accept, { method: 'HEAD' })
+    }
+  const failed = await whole('/ends/page?kept=1&route=fail', 'text/html')
+  expect([failed.status, ...failed.headers]).toContain('cache-control: no-store')
+  // `handle` goes on after `resolve`: the answer it gives has what each step before it set, and nothing of the page.
+  const cookie = (name: string) => `set-cookie: ${name}=1; path=/; secure; httponly; samesite=lax`
+  for (const path of paths.slice(0, 3)) {
+    const { status, headers } = await whole(`${path}?late=redirect`, 'text/html')
+    const own = headers.filter((line) => !line.startsWith('x-town')).sort()
+    const steps = STEPS.flatMap((name) => [cookie(name), `x-${name}: 1`])
+    expect([status, own], path).toEqual([303, ['location: /', ...steps].sort()])
+    expect((await whole(`${path}?late=locals`, 'text/html')).text, path).toBe('ada')
+  }
+})
+
+test.skipIf(!cargo)('files whose names are none in Rust are pages of their own', async () => {
+  for (const [path, title] of [
+    ['/', 'root'],
+    ['/日本', '日本'],
+    ['/中国', '中国'],
+  ])
+    expect((await ask(`${path}`, 'text/html'))[1]).toContain(`<h1>${title}</h1>`)
+})
+
+test.skipIf(!cargo)(
+  'a function waits for a timer, and leaves work for after the answer',
+  async () => {
+    expect(await ask('/api/rest')).toEqual([200, 'true'])
+    const written = (file: string): Promise<boolean[]> =>
+      Promise.all(servers.map(({ cwd }) => Bun.file(join(cwd, file)).exists()))
+    expect(await ask('/api/later/soon?ms=1')).toEqual([200, 'true'])
+    for (let i = 0; i < 50 && (await written('soon')).includes(false); i++) await Bun.sleep(20)
+    expect(await written('soon')).toEqual([true, true])
+    // A server that is told to stop finishes such work first.
+    expect(await ask('/api/later/at-the-end?ms=300')).toEqual([200, 'true'])
+    expect(await written('at-the-end')).toEqual([false, false])
+    for (const { proc } of servers) proc.kill()
+    await Promise.all(servers.map(({ proc }) => proc.exited))
+    expect(await written('at-the-end')).toEqual([true, true])
+  },
+)

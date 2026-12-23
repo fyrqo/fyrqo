@@ -2,6 +2,7 @@ import {
   type HeaderRule,
   hashesStyles,
   headerRules,
+  headerValue,
   scriptHash,
   securityRule,
 } from '#config/headers'
@@ -33,11 +34,25 @@ export async function resolveHeaderRules(
     ? await Promise.all(inlineStyleBodies(manifest, options, streaming).map(scriptHash))
     : []
   const own = headerRules(config.headers)
-  return [
+  const rules = [
     securityRule(config.security, stage, hashes, styles),
     ...own,
     ...ruleHeaderRules(config.rules, own),
   ]
+  return rules.map((rule) => ({ ...rule, set: sentHeaders(rule) }))
+}
+
+/** What a rule sets, as answers have it. Stops at a header that none can have: every request of its path would fail. */
+function sentHeaders({ path, set }: Required<HeaderRule>): Record<string, string> {
+  const entries = Object.entries(set).map(([name, value]) => {
+    const sent = headerValue(name, value)
+    if (sent === undefined)
+      throw new Error(
+        `[fyrqo] fyrqo.config.ts: the header ${JSON.stringify(name)} for ${path} cannot be sent. Its name has no spaces, and its value is one line of Latin-1 text. It is ${JSON.stringify(value)}`,
+      )
+    return [name, sent]
+  })
+  return Object.fromEntries(entries)
 }
 
 /**

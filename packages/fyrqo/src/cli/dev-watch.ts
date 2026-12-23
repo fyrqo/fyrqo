@@ -1,7 +1,7 @@
 import { existsSync, type FSWatcher, realpathSync, watch } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { appCrates } from './app-crates.ts'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
-import { findCrates } from './crates.ts'
 import type { DevChange } from './dev-client.ts'
 import { importClosure } from './fresh.ts'
 import { CONFIG_FILE } from './out-dir.ts'
@@ -144,6 +144,17 @@ function watchRoot(dir: string, workDir: string, schedule: Schedule): () => void
   }
 }
 
+/** The folders of the app's crates, also of those that only help the others: a change in them is one in the app. */
+function crateFolders({ root, backend }: ResolvedConfig): string[] {
+  try {
+    const crates = appCrates(root, backend.crate)
+    return crates.filter(({ name }) => name).map(({ dir }) => dir)
+  } catch {
+    // A manifest with a mistake: the build shows it, and goes on once it is corrected.
+    return [resolve(root, backend.crate)]
+  }
+}
+
 /** A config reload can move the roots, including the service's Rust workspace. */
 export function watchSources(
   config: ResolvedConfig,
@@ -154,13 +165,13 @@ export function watchSources(
   const roots = new Set([config.srcDir, config.publicDir])
   if (config.i18n && !inside(config.srcDir, config.i18n.dir)) roots.add(config.i18n.dir)
   const closeRoots = [...roots].map((dir) => watchRoot(dir, config.workDir, schedule))
-  for (const c of findCrates(config.root, config.backend.crate)) {
+  for (const dir of crateFolders(config)) {
     try {
       watchers.push(
-        watch(c.dir, { recursive: true }, (_event, file) => {
+        watch(dir, { recursive: true }, (_event, file) => {
           if (file && /(\.rs|Cargo\.toml)$/.test(file) && !file.startsWith('target')) {
             rustChanged()
-            schedule(join(c.dir, file))
+            schedule(join(dir, file))
           }
         }),
       )

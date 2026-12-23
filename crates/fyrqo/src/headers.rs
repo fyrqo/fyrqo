@@ -2,6 +2,7 @@
 //! the TS runtime: the same path matching, the same order, the same precedence.
 
 use crate::paths::RequestPath;
+use crate::response::{header_value, latin1};
 use crate::spec::HeaderRule;
 use http::{HeaderMap, HeaderName};
 
@@ -44,12 +45,12 @@ pub fn wants_nonce(rules: &[HeaderRule]) -> bool {
 /// The policy headers with `nonce` in place of `security.cspNonce`'s source.
 pub fn apply_nonce(headers: &mut HeaderMap, nonce: &str) {
     for name in ["content-security-policy", "content-security-policy-report-only"] {
-        let Some(v) = headers.get(name).and_then(|v| v.to_str().ok()) else { continue };
+        let Some(v) = headers.get(name).map(|v| latin1(v.as_bytes())) else { continue };
         if !v.contains(crate::defaults::CSP_NONCE_SOURCE) {
             continue;
         }
         let value = v.replace(crate::defaults::CSP_NONCE_SOURCE, &format!("'nonce-{nonce}'"));
-        if let Ok(v) = http::HeaderValue::from_str(&value) {
+        if let Some(v) = header_value(&value) {
             headers.insert(name, v);
         }
     }
@@ -107,7 +108,7 @@ fn apply(headers: &mut HeaderMap, resolved: Vec<(String, Option<String>)>, defau
             }
             Some(v) => {
                 if (!headers.contains_key(&key) || defaults.contains(&name.as_str()))
-                    && let Some(v) = crate::response::header_value(&v)
+                    && let Some(v) = header_value(&v)
                 {
                     headers.insert(key, v);
                 }
@@ -157,6 +158,16 @@ mod tests {
         own.insert("cache-control", HeaderValue::from_static("private"));
         apply_header_rules(&mut own, "/", &rules, &[]);
         assert_eq!(own.get("cache-control").unwrap(), "private");
+    }
+
+    #[test]
+    fn a_policy_with_letters_outside_ascii_gets_its_nonce() {
+        let mut h = HeaderMap::new();
+        let policy = format!("script-src {}; img-src https://bücher.example", crate::defaults::CSP_NONCE_SOURCE);
+        apply_header_rules(&mut h, "/", &[rule("/*", &[("Content-Security-Policy", &policy)], &[])], &[]);
+        apply_nonce(&mut h, "abc");
+        let sent = h.get("content-security-policy").map(|v| latin1(v.as_bytes()));
+        assert_eq!(sent.as_deref(), Some("script-src 'nonce-abc'; img-src https://bücher.example"));
     }
 
     #[test]
