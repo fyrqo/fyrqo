@@ -93,12 +93,17 @@ export class RouteCuts {
   }
 }
 
-/** Fails the build (`'error'`) or warns about route ids that name another route. */
-function report(issues: RouteIdIssue[] | undefined, level: 'error' | 'warn' | false): void {
+/** Fails the build (`'error'`) or warns about route ids that name another route, once by `told`. */
+function report(
+  issues: RouteIdIssue[] | undefined,
+  level: 'error' | 'warn' | false,
+  told: Set<string>,
+): void {
   if (!issues || issues.length === 0 || !level) return
   const text = issues.map((i) => `${i.message}\n${i.frame}`).join('\n\n')
   if (level === 'error') throw new CompileError(text)
-  console.warn(`[fyrqo] ${text}`)
+  if (!told.has(text)) console.warn(`[fyrqo] ${text}`)
+  told.add(text)
 }
 
 /** A module of an installed package. */
@@ -131,6 +136,8 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
   const outbound = (file: string, source: string): string =>
     ssr && ownModule(file) && readsGlobalFetch(file, source) ? OUTBOUND_IMPORT : ''
   const change = options.source ?? ((_file: string, source: string) => source)
+  // A server can be bundled more than once.
+  const told = new Set<string>()
   return {
     name: `fyrqo:${options.mode}`,
     setup(build) {
@@ -155,7 +162,7 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
         if (result.passesOn) options.onPassesOn?.(args.path)
         if (result.messages) options.onMessages?.(args.path, result.messages)
         if (result.serverEnv) options.onServerEnv?.(args.path, result.serverEnv)
-        report(result.routeIdIssues, check?.checkIds ?? false)
+        report(result.routeIdIssues, check?.checkIds ?? false, told)
         if (result.islands.length > 0) options.onIslands?.(args.path, id, result.islands)
         return {
           contents: result.code + outbound(args.path, source),
@@ -190,7 +197,7 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
           if (routeFile || reads) {
             const program = parseSync(args.path, source, { lang: 'ts' }).program
             if (check && routeFile)
-              report(routeIdIssues(source, args.path, program, routeFile), check.checkIds)
+              report(routeIdIssues(source, args.path, program, routeFile), check.checkIds, told)
             if (env && reads) {
               const inlined = inlineEnv(source, program, env)
               code = inlined.code

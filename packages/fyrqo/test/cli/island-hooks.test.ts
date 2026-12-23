@@ -182,20 +182,27 @@ export default () => <main>${names.map((n) => `<${n} />`).join('')}</main>`,
     })
   })
 
-  test('is named in the log of fyrqo build', async () => {
+  test('is named once in the log of fyrqo build', async () => {
     const root = create({
       ...STORE,
-      'src/routes/+page.tsx':
-        "import { Card } from '../components/Card.tsx'\nexport default () => <Card />",
+      // It stays outside of the server, which is bundled a second time without it.
+      'node_modules/reader/package.json': '{"name":"reader","version":"1.0.0","main":"index.js"}',
+      'node_modules/reader/index.js': "exports.at = require('node:path').join(__dirname, 'a.txt')",
+      'node_modules/reader/a.txt': 'a',
+      'src/routes/+page.tsx': `import { at } from 'reader'
+import { Card } from '../components/Card.tsx'
+export const loader = () => ({ at })
+export default () => <Card />`,
       'src/components/Card.tsx': badge('Card', "{ useItems } from '../lib/state.ts'", 'useItems'),
     })
     const log = spyOn(console, 'log').mockImplementation(() => {})
     try {
       await buildCommand(await loadConfig(root, 'production'), { sbom: false, version: '1.0.0' })
       const lines = log.mock.calls.map(([line]) => String(line).trim())
-      expect(lines).toContain(
+      expect(lines.join('\n')).toContain('packages copied next to the server')
+      expect(lines.filter((line) => line.startsWith('island by hook'))).toEqual([
         'island by hook: src/components/Card.tsx · Card calls useItems(): its props are in the HTML',
-      )
+      ])
     } finally {
       log.mockRestore()
     }
