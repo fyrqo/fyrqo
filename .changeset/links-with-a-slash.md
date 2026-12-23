@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-With `app.trailingSlash: 'always'`, the addresses that Fyrqo writes end with a slash too.
+With `app.trailingSlash: 'always'`, the links that Fyrqo writes to your pages end with a slash too.
 
 Changes (Languages): with `app.trailingSlash: 'always'`, the canonical link, the language links and the sitemap name `/en/about/`. They named `/en/about`, which is only a redirect to it. So did the page at `/` of an export with `prefix` routing.
 
