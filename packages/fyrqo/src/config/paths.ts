@@ -147,7 +147,7 @@ function partsOf(p: PathPattern): { parts: string[]; exact: boolean } {
 
 /**
  * A pattern segment as a regex: `**` any number of segments, else the segment with `*` any run but `/`. A mark that
- * `encodeURIComponent` escapes counts in both spellings, as in `hostPaths`.
+ * `encodeURIComponent` escapes counts in both spellings (`otherSpelling`).
  */
 function segmentRegex(s: string): string {
   if (s === '**') return '(?:/[^/]+)*'
@@ -206,16 +206,9 @@ export function pathRegex(p: PathPattern): string {
 
 /**
  * The pattern in `_headers` syntax (Cloudflare, Netlify), whose `*` is any run of characters, `/` included, and whose
- * `:name` is one segment: a base is its own path and the splat under it; a `*` segment is a placeholder. A path with a
- * mark that a browser leaves and `encodeURIComponent` escapes is there in both spellings: Cloudflare sends `/c++` on to
- * `/c%2B%2B`, and compares its rules with that.
+ * `:name` is one segment: a base is its own path and the splat under it; a `*` segment is a placeholder.
  */
-export const hostPaths = (p: PathPattern): string[] =>
-  headerPaths(p).flatMap((path) => [
-    ...new Set([path, path.replace(/[^\w!'()*./:%~-]/g, encodeURIComponent)]),
-  ])
-
-function headerPaths(p: PathPattern): string[] {
+export function hostPaths(p: PathPattern): string[] {
   const { parts: own, exact } = partsOf(p)
   const parts = sent(own)
   // `**` inside: the path without it, and with a splat in its place (`*` takes any run of characters there).
@@ -224,7 +217,7 @@ function headerPaths(p: PathPattern): string[] {
     const without = [...parts.slice(0, deep), ...parts.slice(deep + 1)]
     const splat = [...parts.slice(0, deep), SPLAT, ...parts.slice(deep + 1)]
     const at = (xs: string[]): string[] =>
-      headerPaths({ path: `/${xs.join('/')}`, exact }).map((h) => h.replace(`/${SPLAT}`, '/*'))
+      hostPaths({ path: `/${xs.join('/')}`, exact }).map((h) => h.replace(`/${SPLAT}`, '/*'))
     return [...new Set([...at(without), ...at(splat)])]
   }
   const under = !exact && parts.at(-1) === '*'
@@ -233,6 +226,15 @@ function headerPaths(p: PathPattern): string[] {
   if (exact) return [base]
   if (under || base === '/') return [base === '/' ? '/*' : `${base}/*`]
   return [base, `${base}/*`]
+}
+
+/**
+ * A path of `hostPaths` with the marks escaped that a browser leaves and `encodeURIComponent` does not; `undefined`: it
+ * has none. Cloudflare sends `/c++` on to `/c%2B%2B`, and compares its rules with that.
+ */
+export function otherSpelling(path: string): string | undefined {
+  const escaped = path.replace(/[^\w!'()*./:%~-]/g, encodeURIComponent)
+  return escaped === path ? undefined : escaped
 }
 
 /** The lists as one line: `include /api, /health; exclude /api/internal`. */

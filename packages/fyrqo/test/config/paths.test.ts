@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   hostPaths,
+  otherSpelling,
   pathMatches,
   pathRegex,
   routeKept,
@@ -90,12 +91,18 @@ describe('one path rule for every option (crates/fyrqo/src/paths.rs takes the sa
     expect(new RegExp(pathRegex('/100%')).test('/100%25')).toBe(true)
   })
   test('a mark that `encodeURIComponent` escapes: the rules of the hosts know both spellings', () => {
-    expect(hostPaths({ path: '/tags/c++', exact: true })).toEqual(['/tags/c++', '/tags/c%2B%2B'])
-    expect(hostPaths('/@me/*/a=b')).toEqual([
-      '/@me/:p1/a=b',
+    expect(hostPaths({ path: '/tags/c++', exact: true }).map(otherSpelling)).toEqual([
+      '/tags/c%2B%2B',
+    ])
+    expect(hostPaths('/@me/*/a=b').map(otherSpelling)).toEqual([
       '/%40me/:p1/a%3Db',
-      '/@me/:p1/a=b/*',
       '/%40me/:p1/a%3Db/*',
+    ])
+    expect(hostPaths('/café/*/(new)/**/x').map(otherSpelling)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
     ])
     for (const name of ['c++', 'r&d', '@me', '$1', '[y]', 'a,b;c', 'a:b', "it's (new)!"]) {
       const rule = new RegExp(pathRegex({ path: `/tags/${name}`, exact: true }))
