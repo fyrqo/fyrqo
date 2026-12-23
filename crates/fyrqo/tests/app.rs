@@ -909,10 +909,10 @@ impl Platform for Forwarding {
 
 #[test]
 fn a_forwarded_websocket_upgrade_keeps_its_socket_and_no_body() {
-    let cors = serde_json::from_str(r#"{"origins":["https://app.test"]}"#).unwrap();
+    let options = r#"{"cors":{"origins":["https://app.test"]},"headers":[{"path":"/*","set":{"x-rule":"1"}}]}"#;
     let a = App::builder()
         .channel(fyrqo::realtime::Channel::new("chat"))
-        .options(AppOptions { cors: Some(cors), ..AppOptions::default() })
+        .options(serde_json::from_str(options).unwrap())
         .build()
         .unwrap();
     let r = req("GET", "/_fyrqo/ch/chat", &[("upgrade", "websocket"), ("origin", "https://app.test")], "");
@@ -920,8 +920,9 @@ fn a_forwarded_websocket_upgrade_keeps_its_socket_and_no_body() {
     assert_eq!(res.status(), 101);
     assert!(res.extensions().get::<Socket>().is_some());
     assert!(matches!(res.body(), Body::Empty));
-    // Headers are added in place: the response is never rebuilt.
-    assert_eq!(res.headers()["access-control-allow-origin"], "https://app.test");
+    // Headers are added in place: the response is never rebuilt. CORS adds none: browsers look at them on no WebSocket.
+    assert_eq!(res.headers()["x-rule"], "1");
+    assert!(!res.headers().contains_key("access-control-allow-origin") && !res.headers().contains_key("vary"));
     assert!(fyrqo::response::null_body_status(res.status()));
     assert!(!fyrqo::response::null_body_status(fyrqo::http::StatusCode::OK));
 }

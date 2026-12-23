@@ -554,7 +554,7 @@ test('Cloudflare: with the FYRQO_CHANNELS binding, a channel request goes to its
   expect(await own.text()).toBe('from the object')
 })
 
-test('a WebSocket upgrade (101) passes through untouched: header rules, CORS, hook headers', async () => {
+test('a WebSocket upgrade (101) is never copied: header rules and hook headers are set on it, CORS adds none', async () => {
   // workerd's 101 carries the client socket, and a copy of it would lose it (or throw).
   const upgrade = (): Response =>
     Object.assign(new Response(null, { status: 101 }), { webSocket: {} })
@@ -590,8 +590,9 @@ test('a WebSocket upgrade (101) passes through untouched: header rules, CORS, ho
   const res = await handler(request())
   expect(res).toBe(mutable)
   expect(res.headers.get('x-hook')).toBe('1')
-  expect(res.headers.get('access-control-allow-origin')).toBe('https://app.example')
   expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+  // Browsers look at CORS on no WebSocket.
+  expect(res.headers.has('access-control-allow-origin') || res.headers.has('vary')).toBe(false)
   next = frozenUpgrade()
   const frozenRes = await handler(request())
   expect(frozenRes).toBe(next)

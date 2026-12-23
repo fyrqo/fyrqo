@@ -316,9 +316,10 @@ const ofForm = ({ method, headers }: Request): boolean =>
 
 /** A browser fetch cannot follow a form's redirect to another origin without CORS. Let the document navigate instead. */
 export function navigationRedirect(request: Request, response: Response): Response {
+  // The answer first: on Deno nobody can read the headers of a request that has become a WebSocket.
   if (
-    !ofForm(request) ||
     ![301, 302, 303].includes(response.status) ||
+    !ofForm(request) ||
     request.headers.get(NAV_HEADER) !== '1'
   )
     return response
