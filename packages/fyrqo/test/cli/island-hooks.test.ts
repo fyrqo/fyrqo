@@ -7,8 +7,8 @@ import { buildApp as buildCommand } from '../../src/cli/build-command.ts'
 import { projectCheck } from '../../src/cli/check.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import { devApp } from '../../src/cli/dev.ts'
-import { reportHooks } from '../../src/cli/reactive-modules.ts'
-import { writeRustCrate } from '../../src/cli/rust.ts'
+import { appModules, reportHooks } from '../../src/cli/reactive-modules.ts'
+import { checkPortable, writeRustCrate } from '../../src/cli/rust.ts'
 import { buildApp, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -193,7 +193,9 @@ export default () => <main>${names.map((n) => `<${n} />`).join('')}</main>`,
     try {
       await buildCommand(await loadConfig(root, 'production'), { sbom: false, version: '1.0.0' })
       const lines = log.mock.calls.map(([line]) => String(line).trim())
-      expect(lines).toContain('island by hook: src/components/Card.tsx · Card calls useItems()')
+      expect(lines).toContain(
+        'island by hook: src/components/Card.tsx · Card calls useItems(): its props are in the HTML',
+      )
     } finally {
       log.mockRestore()
     }
@@ -228,6 +230,86 @@ export default () => <main>${names.map((n) => `<${n} />`).join('')}</main>`,
   })
 })
 
+describe('a page or layout whose component is in another file', () => {
+  const account = (first = ''): string => `import { useItems } from '../lib/state.ts'
+export function Account(props) {
+  ${first}
+  return <h1>{useItems().value} of {props.data.note.length}</h1>
+}`
+  const loader = (note: string): string => `export const loader = () => ({ note: '${note}' })`
+  const page = 'src/routes/+page.tsx'
+  const passOn = `${loader('private-page')}
+export { Account as default } from '../components/Account.tsx'`
+
+  test('is named when a hook makes that an island and its loader returns data', async () => {
+    const shell = 'src/components/index.ts'
+    const root = create({
+      ...STORE,
+      'src/components/Account.tsx': account(),
+      [shell]: "export { default as Shell } from './Shell.tsx'",
+      'src/components/Shell.tsx': `import useCart from '../lib/cart.ts'
+export default (props) => <div><nav>{useCart().value} {props.data.note.length}</nav>{props.children}</div>`,
+      [page]: passOn,
+      'src/routes/+layout.tsx': `import { Shell } from '../components/index.ts'
+${loader('private-layout')}
+export default Shell`,
+      'src/routes/cart/+page.ts': `import * as account from '../../components/Account.tsx'
+export { load as loader } from 'shop'
+const Cart = account.Account
+export default Cart`,
+      'node_modules/shop/package.json': JSON.stringify({ name: 'shop', main: 'index.js' }),
+      'node_modules/shop/index.js': "exports.load = () => ({ note: 'private-cart' })",
+      // No loader, no data.
+      'src/routes/open/+page.tsx': "export { default } from '../../components/Open.tsx'",
+      'src/components/Open.tsx': `import useCart from '../lib/cart.ts'
+export default function Open() { return <p>{useCart().value}</p> }`,
+    })
+    const { result, warned } = await buildWith(root)
+    for (const [path, notes] of [
+      ['/', ['private-layout', 'private-page']],
+      ['/cart', ['private-layout', 'private-cart']],
+    ] as const) {
+      const html = await render(result.serverEntry, path)
+      for (const note of notes) expect(html).toContain(note)
+    }
+    const shown =
+      "an island because it calls useItems(). Everything the loader returns is in the page's HTML."
+    const from = 'its default export is'
+    const issues = [
+      `src/routes/+layout.tsx: ${from} the default export of src/components/Shell.tsx, ${shown.replace('useItems', 'useCart')}`,
+      `${page}: ${from} Account of src/components/Account.tsx, ${shown}`,
+      `src/routes/cart/+page.ts: ${from} Account of src/components/Account.tsx, ${shown}`,
+    ]
+    expect(warned).toEqual(issues.map((issue) => expect.stringContaining(issue)))
+    expect(warned[1]).toEndWith(
+      "Return only what the page shows, or move the interactive part into a smaller component. If this is meant, add 'use island' to Account in src/components/Account.tsx, and this warning is gone.",
+    )
+    expect((await check(root)).issues).toEqual(issues)
+  })
+
+  test('is not, when it says so itself or when that needs no browser', async () => {
+    const files = { ...STORE, [page]: passOn, 'src/components/Account.tsx': account() }
+    const quiet = {
+      "the component says 'use island'": {
+        'src/components/Account.tsx': account("'use island'"),
+      },
+      'the component binds an event': {
+        'src/components/Account.tsx': account().replace('<h1>', '<h1 onClick={() => {}}>'),
+      },
+      'the page is for the browser only': { [page]: `export const ssr = false\n${passOn}` },
+      'the hook is a plain helper': {
+        'src/lib/state.ts': "export const useItems = () => ({ value: 'plain' })",
+        'src/lib/cart.ts': 'export default 1',
+      },
+    }
+    for (const [why, change] of Object.entries(quiet)) {
+      const root = create({ ...files, ...change })
+      const { warned } = await buildWith(root)
+      expect([why, warned, (await check(root)).issues]).toEqual([why, [], []])
+    }
+  })
+})
+
 test('the Rust build finds the islands of the TypeScript build', async () => {
   const title = (name: string): string => `import { useTitle } from '../lib/index.ts'
 export default function ${name}(props) {
@@ -235,6 +317,7 @@ export default function ${name}(props) {
 }`
   const root = create({
     ...PLAIN,
+    'fyrqo.config.ts': 'export default { portable: true }',
     'src/lib/index.ts': `import { setTitle } from './title.ts'
 export function useTitle(text: string) {
   setTitle(text)
@@ -244,7 +327,11 @@ export function useTitle(text: string) {
 export function setTitle(text: string) {
   onMount(() => { document.title = text })
 }`,
-    'src/components/Title.tsx': title('Title'),
+    // Rust has no `Intl.ListFormat`. The browser renders an island it cannot.
+    'src/components/Title.tsx': title('Title').replace(
+      '<h2>',
+      "<h2 title={new Intl.ListFormat('en').format(['a', 'b'])}>",
+    ),
     'src/routes/about/+layout.tsx': title('About').replace('../lib', '../../lib'),
     'src/routes/about/+page.tsx':
       "import Title from '../../components/Title.tsx'\nexport default () => <Title />",
@@ -255,6 +342,7 @@ export function setTitle(text: string) {
   expect(await rustIslands(root)).toEqual(['src/components/Title.tsx Title'])
   expect((await check(root)).islands).toEqual(['src/components/Title.tsx Title'])
   expect(warned).toEqual([expect.stringContaining('src/routes/about/+layout.tsx: About calls')])
+  expect(await checkPortable(await loadConfig(root), {})).toBeNull()
 })
 
 test('a hook that cannot be read makes no island and is named', async () => {
@@ -280,9 +368,11 @@ test('a dev session says each warning when it appears', async () => {
   const cart = { file: 'a.tsx', component: 'Cart', hook: 'useCart', reactive: true, island: false }
   const menu = { ...cart, component: 'Menu' }
   const live = { ...cart, component: 'Live', island: true }
-  const build = async (...uses: (typeof cart)[]) =>
-    (await warnings(() => expect(reportHooks(uses, told)).toEqual(uses.filter((u) => u.island))))
-      .length
+  const build = async (...uses: (typeof cart)[]) => {
+    const found = { uses, passing: [], files: appModules(), root: '/' }
+    const islands = uses.filter((use) => use.island)
+    return (await warnings(() => expect(reportHooks(found, told)).toEqual(islands))).length
+  }
   expect(await build(cart, live)).toBe(1)
   expect(await build(cart, live)).toBe(0)
   expect(await build(cart, menu)).toBe(1)
@@ -290,9 +380,15 @@ test('a dev session says each warning when it appears', async () => {
   expect(await build(cart, menu)).toBe(1)
 })
 
-test('an edit of a hook reaches the components that call it', async () => {
+test('an edit of a hook reaches the components that call it, and dev says so once', async () => {
   const label = (body: string): string => `${body}\nexport const useLabel = () => label`
   const root = create({
+    // An island and a static layout from the start.
+    'src/lib/size.ts':
+      "import { signal } from 'fyrqo'\nconst size = signal('L')\nexport const useSize = () => size",
+    'src/components/Size.tsx': badge('Size', "{ useSize } from '../lib/size.ts'", 'useSize'),
+    'src/routes/+layout.tsx': `import { useSize } from '../lib/size.ts'
+export default function Layout(props) { return <div>{useSize().value}{props.children}</div> }`,
     'src/lib/label.ts': label("const label = { value: 'first' }"),
     'src/components/Label.tsx': badge('Label', "{ useLabel } from '../lib/label.ts'", 'useLabel'),
     // This module has a browser build from the start.
@@ -300,8 +396,17 @@ test('an edit of a hook reaches the components that call it', async () => {
 export function Button() { return <button onClick={() => {}}>Add</button> }`,
     'src/routes/+page.tsx': `import { Button, Second } from '../components/Both.tsx'
 import { Label } from '../components/Label.tsx'
-export default () => <main><Button /><Second /><Label /></main>`,
+import { Size } from '../components/Size.tsx'
+export default () => <main><Button /><Size /><Second /><Label /></main>`,
   })
+  const lines: string[] = []
+  const spies = (['log', 'warn'] as const).map((method) =>
+    spyOn(console, method).mockImplementation((line) => {
+      lines.push(String(line).trim())
+    }),
+  )
+  /** What the session said about islands since the last call. */
+  const news = (): string[] => lines.splice(0).filter((line) => line.includes('island'))
   const app = await devApp({ root, overrides: {} })
   const text = async (path: string): Promise<string> => {
     const accept = path === '/' ? 'text/html' : '*/*'
@@ -328,12 +433,20 @@ export default () => <main><Button /><Second /><Label /></main>`,
     return found.map(([, , name = '']) => name)
   }
   try {
-    expect(await islands('first')).toEqual(['Button'])
+    expect(await islands('first')).toEqual(['Button', 'Size'])
+    expect(news()).toEqual([expect.stringContaining('+layout.tsx: Layout calls useSize()')])
     await edit("import { signal } from 'fyrqo'\nconst label = signal('second')")
-    expect(await islands('second')).toEqual(['Button', 'Second', 'Label'])
+    expect(await islands('second')).toEqual(['Button', 'Size', 'Second', 'Label'])
+    const sent = 'calls useLabel(): its props are in the HTML'
+    expect(news()).toEqual([
+      `island by hook: src/components/Both.tsx · Second ${sent}`,
+      `island by hook: src/components/Label.tsx · Label ${sent}`,
+    ])
     await edit("const label = { value: 'third' }")
-    expect(await islands('third')).toEqual(['Button'])
+    expect(await islands('third')).toEqual(['Button', 'Size'])
+    expect(news()).toEqual([])
   } finally {
+    for (const spy of spies) spy.mockRestore()
     await app.stop()
   }
 }, 25000)

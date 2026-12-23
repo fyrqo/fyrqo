@@ -118,6 +118,99 @@ describe('an imported hook that reaches reactive state', () => {
   })
 })
 
+/** Modules that hold state next to plain texts, one inside the other. `cart.ts` has both. */
+const STATE = {
+  'all.ts': "export * as state from './state'",
+  'state.ts': `import { computed, signal } from 'fyrqo'
+export const items = signal([])
+export const total = computed(() => items.value.length)
+export const texts = { title: 'Cart' }`,
+}
+const over = (code: string) => ({
+  ...STATE,
+  'cart.ts': `import * as state from './state'\nimport * as all from './all'\n${code}`,
+})
+
+describe('a hook around a whole module', () => {
+  const live: Record<string, string> = {
+    'that returns it': 'export const useCart = () => state',
+    'that spreads it': 'export const useCart = () => ({ ...state })',
+    'that passes it on': 'const open = (x) => x\nexport const useCart = () => open(state)',
+    'that reads any member': 'export const useCart = (name) => state[name]',
+    'that takes a signal out':
+      'export function useCart() { const { total } = state; return { total } }',
+    'that takes the rest out':
+      'export function useCart() { const { texts, ...rest } = state; return rest }',
+    'that got a signal at load':
+      'const { total, texts } = state\nexport const useCart = () => total',
+    'in another one': 'export const useCart = () => all.state.total',
+    'in another one, taken out':
+      'export function useCart() { const { state: { total } } = all; return total }',
+  }
+  for (const [what, code] of Object.entries(live))
+    test(`${what} uses its state`, () => expect(uses(over(code))).toBe(true))
+
+  const plain: Record<string, string> = {
+    'that reads a text': 'export const useCart = () => state.texts.title',
+    'that reads a text behind TypeScript syntax':
+      'export const useCart = () => (state as any)?.texts!.title',
+    'that takes a text out':
+      'export function useCart() { const { texts: t = {} } = state; return t }',
+    'that got a text at load':
+      'export const { total, texts } = state\nexport const useCart = () => texts',
+    'that reads a text of another one': 'export const useCart = () => all.state.texts',
+    'that takes a text out of another one':
+      'export function useCart() { const { state: { texts } } = all; return texts }',
+    'that only names its type': 'export const useCart = (): typeof state | null => null',
+  }
+  for (const [what, code] of Object.entries(plain))
+    test(`${what} is a plain helper`, () => expect(uses(over(code))).toBe(false))
+
+  test('goes by what that module exports', () => {
+    const cart = "import * as shop from './shop'\nexport const useCart = () => shop"
+    expect(uses({ 'cart.ts': cart, 'shop.ts': "export const name = 'Acme'" })).toBe(false)
+    expect(uses({ 'cart.ts': cart, 'shop.ts': "export * from './state'", ...STATE })).toBe(true)
+    // A component is an island of its own.
+    const gallery =
+      "import { signal } from 'fyrqo'\nexport const Gallery = () => <p>{signal(0).value}</p>"
+    expect(uses({ 'cart.ts': cart, 'shop.tsx': gallery })).toBe(false)
+  })
+})
+
+describe('a hook around a variable that gets its value later', () => {
+  const live: Record<string, string> = {
+    'at load': 'let cart\ncart = open()\nexport const useCart = () => cart',
+    'in a block at load':
+      "let cart\nif (typeof window === 'object') { cart = open() }\nexport const useCart = () => cart",
+    'in a function':
+      'let cart\nexport function start() { cart = open() }\nexport const useCart = () => cart',
+    'on first use':
+      'let cart\nexport const start = () => (cart ??= { a: open() })\nexport const useCart = () => cart',
+    'in a chain': 'let cart, last\nlast = cart = open()\nexport const useCart = () => cart',
+    'out of an object':
+      'let cart\n;({ cart } = { cart: open() })\nexport const useCart = () => cart',
+    'as a member': 'const carts = {}\ncarts.main.a = open()\nexport const useCart = () => carts',
+    'as any member, behind a type':
+      'const carts = {}\nexport const add = (id) => { (carts as any)[id] = open() }\nexport const useCart = () => carts',
+  }
+  const from = "import { signal as open } from 'fyrqo'\n"
+  for (const [what, code] of Object.entries(live))
+    test(`${what} uses its state`, () => expect(uses({ 'cart.ts': from + code })).toBe(true))
+
+  const plain: Record<string, string> = {
+    'in a function that also changes state':
+      "let cart = 'a'\nconst busy = open(false)\nexport const change = (to) => { cart = to; busy.value = true }\nexport const useCart = () => cart",
+    'next to one that holds state':
+      "let cart, other\nother = open()\ncart = 'a'\nexport const useCart = () => cart",
+    'and shares its name with a parameter':
+      'const cart = {}\nexport function fill(cart) { cart.a = open() }\nexport const useCart = () => cart',
+    'and shares its name with a local':
+      'const cart = {}\nexport function fill() { const cart = {}; cart.a = open(); return cart }\nexport const useCart = () => cart',
+  }
+  for (const [what, code] of Object.entries(plain))
+    test(`${what} is a plain helper`, () => expect(uses({ 'cart.ts': from + code })).toBe(false))
+})
+
 test('a module that passes on all of fyrqo has the exports of its other modules too', () => {
   const all = {
     'cart.ts': "export * from './base'\nexport * from './store'",
@@ -162,6 +255,9 @@ test('a hook that cannot be followed is told apart from a plain one', () => {
   expect(uses({ 'cart.ts': 'export const useCart = (' })).toBeUndefined()
   expect(uses({ 'cart.ts': 'exports.useCart = () => 1' })).toBeUndefined()
   expect(uses({ 'cart.ts': "export * from './cart'" })).toBeUndefined()
+  // More strings joined than a walk can go deep.
+  const text = `const text = ${"'a' + ".repeat(20_000)}'a'`
+  expect(uses({ 'cart.ts': `${text}\nexport const useCart = () => text` })).toBeUndefined()
   // One it needs is lost: nobody knows. State found on another way decides.
   const lost = "import { useApi } from 'api'\nexport const useCart = () => useApi()"
   expect(uses({ 'cart.ts': lost })).toBeUndefined()
@@ -178,7 +274,8 @@ function islands(file: string, code: string, modules: Record<string, string>): s
 }
 
 describe('islands by hook', () => {
-  const modules = { '/app/cart.ts': `${STORE}export default useCart` }
+  const cart = `${STORE}export default useCart\nexport const openCart = useCart`
+  const modules = { '/app/cart.ts': cart }
   const COMPONENTS = `import useBasket, { useCart, useCart as cart, useCurrency } from './cart'
 import * as stores from './cart'
 import { useApi } from 'api'
@@ -188,12 +285,15 @@ export const Default = () => <p>{useBasket().items.value.length}</p>
 export const Member = () => <p>{stores.useCart().items.value.length}</p>
 export const Price = () => <p>{useCurrency()} {stores.useCurrency()}</p>
 export const Lost = () => <p>{useApi()}</p>
+export const Both = () => <p>{useApi()} {useCart().items.value.length}</p>
+export const Other = () => <p>{stores.openCart()} {useCart.peek()}</p>
 export const Button = () => <button onClick={() => useCurrency()}>{useCart().items.value.length}</button>
 `
 
   test('a component is one for a hook that uses state, however it is imported', () => {
     const found = islands('/app/Cart.tsx', COMPONENTS, modules)
-    expect(found).toEqual(['Direct', 'Renamed', 'Default', 'Member', 'Button'])
+    // `Other` calls no hook by its name: `openCart()` and `useCart.peek()` can be anything.
+    expect(found).toEqual(['Direct', 'Renamed', 'Default', 'Member', 'Both', 'Button'])
   })
 
   test('none is, when nothing follows the hooks', () => {
@@ -219,18 +319,47 @@ export const Button = () => <button onClick={() => useCurrency()}>{useCart().ite
       { component: 'Default', hook: 'useBasket', reactive: true, island: true },
       { component: 'Member', hook: 'stores.useCart', reactive: true, island: true },
       { component: 'Lost', hook: 'useApi', reactive: false, island: false },
+      { component: 'Both', hook: 'useCart', reactive: true, island: true },
     ])
     const page =
       "import { useCart } from './cart'\nexport default () => <p>{useCart().items.value}</p>"
     expect(of('/app/+page.tsx', page)).toEqual([
-      { component: 'the default export', hook: 'useCart', reactive: true, island: false },
+      { component: 'default', hook: 'useCart', reactive: true, island: false },
     ])
     // Inside a page that is an island, every component is in the browser.
     const inside = `import { useCart } from './cart'\nconst Row = () => <p>{useCart().items.value}</p>\nexport default function Page() { 'use island'; return <Row /> }`
     expect(of('/app/+page.tsx', inside)).toBeUndefined()
+    const named = `${inside.replace('export default ', '')}\nexport { Page as default }`
+    expect(of('/app/+page.tsx', named)).toBeUndefined()
+    expect(of('/app/+page.tsx', named.replace("'use island'; ", ''))).toHaveLength(1)
     expect(
       of('/app/+page.tsx', `export const ssr = false\n${inside.replace("'use island'; ", '')}`),
     ).toBeUndefined()
+  })
+
+  test('says when a route file passes on a component of another file', () => {
+    const passes = (code: string, file = '/app/+page.tsx') =>
+      compile(code, file, { mode: 'ssr' }).passesOn ?? false
+    for (const code of [
+      "export { default } from './Cart'",
+      "export { Cart as default } from './Cart'",
+      "import { Cart } from './Cart'\nexport default Cart",
+      "import Cart from './Cart'\nexport { Cart as default }",
+      "import { Cart } from './Cart'\nconst Page = Cart\nexport default Page",
+      "import * as carts from './Cart'\nexport default carts.Cart",
+      "import * as carts from './Cart'\nconst { Cart } = carts\nexport { Cart as default }",
+    ]) {
+      expect(passes(code)).toBe(true)
+      expect(passes(code, '/app/+layout.tsx')).toBe(true)
+      expect(passes(code, '/app/Page.tsx')).toBe(false)
+    }
+    for (const code of [
+      "import { Cart } from './Cart'\nexport default () => <Cart />",
+      "import { Cart } from './Cart'\nexport default function Page() { return <Cart /> }",
+      'const Page = () => <p />\nexport { Page as default }',
+      "export { Cart } from './Cart'",
+    ])
+      expect(passes(code)).toBe(false)
   })
 
   test('a wrapped component is refused for a hook that uses state, not for a helper', () => {

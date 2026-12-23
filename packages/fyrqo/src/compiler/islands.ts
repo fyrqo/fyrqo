@@ -6,7 +6,9 @@ import {
   isFyrqo,
   isHookName,
   isReactiveImport,
+  moduleNames,
   type ReactiveLookup,
+  renamed,
 } from './reactive-imports.ts'
 import { isRouteModule, nameOf } from './routes.ts'
 
@@ -16,6 +18,7 @@ export type IslandSite =
 
 /** A component that calls an imported hook, where only that call says whether it needs the browser. */
 export interface HookCall {
+  /** Its name, or `default` for a default export that has none. */
   component: string
   /** As it is written: `useCart`, or `cart.useCart` of `import * as cart`. */
   hook: string
@@ -36,7 +39,10 @@ export interface IslandOptions {
 
 export interface Islands {
   sites: IslandSite[]
-  hooks: HookCall[]
+  /** Components that only an imported hook makes an island, or would. */
+  hooks?: HookCall[]
+  /** This route file does not declare its default export: a component of another file, also under a new name. */
+  passesOn?: true
 }
 
 const UNREAD: ReactiveLookup = () => undefined
@@ -116,26 +122,20 @@ function reactiveNames(program: Program): {
   return { direct, hooks }
 }
 
-/** The imported hooks that `fn` calls, by how it writes them. */
-function hookCalls(
-  fn: AnyNode,
+/** The imported hook that a call of `callee` runs, and how it is written: `useCart`, or `cart.useCart`. */
+function hookOf(
+  callee: AnyNode,
   hooks: ReadonlyMap<string, ImportedName>,
-): Map<string, ImportedName> {
-  const found = new Map<string, ImportedName>()
-  if (hooks.size === 0) return found
-  some(fn, (n) => {
-    const callee = n.type === 'CallExpression' ? asNode(n.callee) : undefined
-    const member = callee?.type === 'MemberExpression' && !callee.computed
-    const local = nameOf(member ? callee.object : callee)
-    const from = local === undefined ? undefined : hooks.get(local)
-    if (local === undefined || !from) return false
-    const name = member ? nameOf(callee.property) : undefined
-    if (from.name !== '*' && !member) found.set(local, from)
-    else if (from.name === '*' && name !== undefined && isHookName(name))
-      found.set(`${local}.${name}`, { source: from.source, name })
-    return false
-  })
-  return found
+): [hook: string, from: ImportedName] | undefined {
+  const member = callee.type === 'MemberExpression' && !callee.computed
+  const local = nameOf(member ? callee.object : callee)
+  const from = local === undefined ? undefined : hooks.get(local)
+  if (local === undefined || !from) return undefined
+  if (from.name !== '*') return member ? undefined : [local, from]
+  const name = member ? nameOf(callee.property) : undefined
+  return name !== undefined && isHookName(name)
+    ? [`${local}.${name}`, { source: from.source, name }]
+    : undefined
 }
 
 /**
@@ -157,16 +157,20 @@ export function findIslands(
 
   const needsClient = (component: string, fn: AnyNode): boolean => {
     if (fileWide || hasDirective(asNode(fn.body), 'use island')) return true
+    const called = new Map<string, ImportedName>()
     const own = some(fn, (n) => {
       if (n.type === 'JSXAttribute') {
         const attr = jsxName(n.name)
         return attr === 'ref' || /^on[A-Z:]/.test(attr)
       }
-      const callee = n.type === 'CallExpression' ? nameOf(n.callee) : undefined
-      return callee !== undefined && imported.direct.has(callee)
+      const callee = n.type === 'CallExpression' ? asNode(n.callee) : undefined
+      const hook = callee && hookOf(callee, imported.hooks)
+      if (hook) called.set(...hook)
+      const name = nameOf(callee)
+      return name !== undefined && imported.direct.has(name)
     })
     if (own) return true
-    const calls = [...hookCalls(fn, imported.hooks)].map(([hook, from]) => ({
+    const calls = [...called].map(([hook, from]) => ({
       hook,
       reactive: reactive(file, from.source, from.name),
     }))
@@ -174,8 +178,8 @@ export function findIslands(
     if (!call) return false
     const uses = call.reactive === true
     const island = uses && !route
-    const shown = UNNAMED.test(component) ? 'the default export' : component
-    hooks.push({ component: shown, hook: call.hook, reactive: uses, island })
+    const name = UNNAMED.test(component) ? 'default' : component
+    hooks.push({ component: name, hook: call.hook, reactive: uses, island })
     return island
   }
 
@@ -208,28 +212,35 @@ export function findIslands(
     }
   }
 
-  let main: string | undefined
   for (const stmt of asNodes(program.body)) {
     if (stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportDefaultDeclaration') {
       const decl = asNode(stmt.declaration)
-      if (stmt.type === 'ExportDefaultDeclaration') main = nameOf(decl) ?? nameOf(decl?.id)
       // `export const ssr = false`: the whole page renders in the browser, as one island.
       if (options.clientPage && stmt.type === 'ExportDefaultDeclaration') {
-        if (decl?.type !== 'FunctionDeclaration' || !main || !isComponentIdent(main))
+        const name = nameOf(decl?.id)
+        if (decl?.type !== 'FunctionDeclaration' || !name || !isComponentIdent(name))
           throw new Error(
             'A page with `export const ssr = false` needs a named default export: `export default function Page() {...}`',
           )
-        sites.push({ kind: 'declaration', name: main, end: decl.end })
+        sites.push({ kind: 'declaration', name, end: decl.end })
         continue
       }
       if (stmt.type === 'ExportDefaultDeclaration' && decl?.type === 'CallExpression')
-        unsupported('the default export', decl)
+        unsupported('default', decl)
       if (decl) consider(decl)
     } else {
       consider(stmt)
     }
   }
+  const names = route ? moduleNames(program) : undefined
+  const main = names?.exports.get('default')
   // What a page renders is in the browser with it when the page is an island.
-  const live = route && sites.some((s) => s.name === main)
-  return { sites, hooks: live ? [] : hooks }
+  const live = sites.some((s) => s.name === main)
+  const page = typeof main === 'string' ? names?.nodes.get(main) : undefined
+  const passesOn = main !== undefined && (!page || renamed(page) !== undefined)
+  return {
+    sites,
+    ...(hooks.length > 0 && !live ? { hooks } : {}),
+    ...(passesOn ? { passesOn } : {}),
+  }
 }

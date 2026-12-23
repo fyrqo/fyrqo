@@ -1,5 +1,5 @@
 ---
-"fyrqo": minor
+"fyrqo": patch
 ---
 
 `redirect()`, `error()`, `notFound()` and any other `Response` answer the request whether you throw or return them, on both runtimes. `return redirect('/login')` in a loader and `return error(403)` in a guard now do what `throw` does.

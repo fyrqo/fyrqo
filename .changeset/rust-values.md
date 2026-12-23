@@ -1,5 +1,5 @@
 ---
-"fyrqo": minor
+"fyrqo": patch
 ---
 
 On the Rust runtime, a value Fyrqo gives your code now reads as it does on the TypeScript runtime, or the build stops and names what is there. Some members used to read as `undefined`.

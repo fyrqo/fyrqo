@@ -67,8 +67,9 @@ Route files in a folder under `src/routes` (`blog/[slug]`, `docs/[...path]`, `[[
 A top-level, capitalized component becomes an island (gets client JS) if it binds an `on*` event or
 `ref`, calls `signal`, `computed`, `effect`, `onMount`, `onCleanup` or `useStore` (imported from
 `fyrqo` / `fyrqo/store`) or an imported `use…` hook that does, or contains `'use island'`. An imported
-hook alone never makes a route file (`+page.tsx`, `+layout.tsx`) an island: the build warns, because
-its loader data would go to the browser. Everything else is static HTML (0 KB).
+hook alone never makes a page or layout an island (the build warns), because its loader data would go
+to the browser. So declare them in `+page.tsx` and `+layout.tsx`: a component of another file that is
+exported there can be an island, and then gets all loader data. Everything else is static HTML (0 KB).
 
 - When it loads: `client:visible` (default), `client:idle`, `client:load`, `client:interaction`, e.g. `<Search client:idle />`.
 - Island props are serialized to JSON in the HTML: pass strings, numbers, booleans, null, arrays and plain objects. Functions are dropped and static children stay in the HTML; `Map`/`Set` arrive as `{}`. Never pass secrets.

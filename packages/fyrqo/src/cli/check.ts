@@ -5,7 +5,7 @@ import { compile, routeFileId, routeIdIssues } from '#compiler'
 import { scanRoutes } from '#router/scan'
 import type { ResolvedConfig } from './config.ts'
 import { doctor, type Finding } from './doctor.ts'
-import { hookIssue, reactiveModules } from './reactive-modules.ts'
+import { appModules, type HooksFound, hookIssues, reactiveModules } from './reactive-modules.ts'
 import { checkPortable } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
 import { loadServices } from './service-run.ts'
@@ -63,7 +63,8 @@ async function checkTarget(
     })
     return
   }
-  const reactive = reactiveModules()
+  const hooks: HooksFound = { uses: [], passing: [], files: appModules(), root }
+  const reactive = reactiveModules(hooks.files)
   const glob = new Bun.Glob('**/*.{ts,tsx}')
   if (existsSync(config.srcDir))
     for (const path of glob.scanSync({
@@ -87,8 +88,9 @@ async function checkTarget(
             })
           : undefined
         if (output?.islands.length) islands.push({ file: id, names: output.islands })
-        for (const call of output?.hooks ?? [])
-          if (!call.island) issues.push({ level: 'warning', ...hookIssue({ file: id, ...call }) })
+        for (const call of output?.hooks ?? []) hooks.uses.push({ file: id, ...call })
+        if (routeFile && routeFile.kind !== 'server' && (!output || output.passesOn))
+          hooks.passing.push(file)
         if (!routeFile || !config.routes.checkIds) continue
         const mismatches = output
           ? output.routeIdIssues
@@ -107,6 +109,7 @@ async function checkTarget(
         })
       }
     }
+  for (const issue of hookIssues(hooks)) issues.push({ level: 'warning', ...issue })
   if (await checkPortable(config, process.env, true))
     issues.push({
       level: 'error',
