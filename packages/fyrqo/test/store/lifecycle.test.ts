@@ -3,7 +3,7 @@ import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
 import { stringify } from '#config/serial'
 import type { StandardSchemaV1 } from '#config/standard-schema'
-import { effect, signal } from '#core'
+import { createRoot, effect, signal } from '#core'
 import { s } from '../../src/openapi/index.ts'
 import type { StorageDriver, StoreOptions } from '../../src/store/index.ts'
 import {
@@ -285,6 +285,21 @@ describe('history', () => {
     expect(store.doc.title).toBe('a')
     store.$redo()
     expect(store.doc.title).toBe('b')
+  })
+
+  test('an effect that undoes a step undoes one', () => {
+    const store = counter()
+    for (let i = 1; i <= 4; i++) store.count.value = i
+    const back = signal(0)
+    const stop = createRoot((dispose) => {
+      effect(() => {
+        if (back.value) store.$undo()
+      })
+      return dispose
+    })
+    back.value++
+    expect(store.count.value).toBe(3)
+    stop()
   })
 
   test('without history the controls do nothing', () => {

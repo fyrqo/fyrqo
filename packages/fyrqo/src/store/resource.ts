@@ -26,6 +26,7 @@ import { recordWrites } from '#core/reactive'
 import type { StorageDriver, StorageKind } from './drivers.ts'
 import { isBrowser, persisted } from './helpers.ts'
 import { type ReconcileOptions, reconciler } from './reconcile.ts'
+import { UNDO } from './shape.ts'
 
 /** Where a resource is: nothing to fetch, a first fetch, a fetch over data it has, done, or failed. */
 export type ResourceStatus = 'idle' | 'loading' | 'refreshing' | 'success' | 'error'
@@ -473,22 +474,31 @@ interface Layer {
 }
 const layers: Layer[] = []
 
-/** Applies `layer`, recording each signal it writes and the value that signal had before. */
+/** Applies `layer`, keeping what each signal and `reactive` object it writes was before. */
 function apply(layer: Layer): void {
-  const seen = new Set<object>()
-  const marks: (() => () => void)[] = []
-  recordWrites(layer.apply, (s, prev) => {
-    if (seen.has(s)) return
-    seen.add(s)
-    // Undone only while the signal still holds what this update left: a newer answer from the server stays.
-    marks.push(() => {
-      const after = s.peek()
-      return () => {
-        if (Object.is(s.peek(), after)) s.value = prev
-      }
-    })
-  })
-  layer.undo = marks.map((mark) => mark())
+  // By the first write of each; `reactive` adds its objects itself.
+  const marks = new Map<object, () => () => void>()
+  const outer = UNDO.update
+  UNDO.update = { marks, made: new Map() }
+  try {
+    // Untracked: an effect that runs a mutation does not depend on what the update reads.
+    recordWrites(
+      () => untrack(layer.apply),
+      (s, prev) => {
+        if (marks.has(s)) return
+        // Undone only while the signal still holds what this update left: a newer answer from the server stays.
+        marks.set(s, () => {
+          const after = s.peek()
+          return () => {
+            if (Object.is(s.peek(), after)) s.value = prev
+          }
+        })
+      },
+    )
+  } finally {
+    UNDO.update = outer
+    layer.undo = [...marks.values()].map((mark) => mark()).reverse()
+  }
 }
 
 /** Takes `layer` out: the updates after it are undone, it is undone, and they are applied again over the result. */
@@ -556,7 +566,7 @@ export function mutation<I, R>(
           ? { apply: () => optimistic(input), undo: [], settled: false }
           : undefined
       batch(() => {
-        running.value++
+        running.update((n) => n + 1)
         error.value = undefined
         if (layer) {
           layers.push(layer)
@@ -580,7 +590,7 @@ export function mutation<I, R>(
         })
         return undefined
       } finally {
-        running.value--
+        running.update((n) => n - 1)
       }
     },
   }

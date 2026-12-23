@@ -16,7 +16,7 @@ export function shallow<T>(a: T, b: T): boolean {
   return true
 }
 
-/** Plain objects, arrays, dates, maps and sets compared all the way down. */
+/** Plain objects, arrays, dates, maps and sets compared all the way down (a set of objects in its order). */
 export function deep<T>(a: T, b: T): boolean {
   return same(a, b, new Map())
 }
@@ -29,14 +29,17 @@ function same(a: unknown, b: unknown, seen: Map<object, object>): boolean {
   if (seen.get(a) === b) return true
   seen.set(a, b)
   if (a instanceof Date && b instanceof Date) return Object.is(a.getTime(), b.getTime())
-  if (a instanceof Map && b instanceof Map) {
-    if (a.size !== b.size) return false
-    for (const [k, v] of a) if (!b.has(k) || !same(v, b.get(k), seen)) return false
-    return true
-  }
+  // The objects in a `Set`, or as keys of a `Map`, are others in a copy: then all is compared, in its order.
   if (a instanceof Set && b instanceof Set) {
     if (a.size !== b.size) return false
-    for (const v of a) if (!b.has(v)) return false
+    for (const v of a) if (!b.has(v)) return same([...a], [...b], seen)
+    return true
+  }
+  if (a instanceof Map && b instanceof Map) {
+    if (a.size !== b.size) return false
+    for (const [k, v] of a)
+      if (!b.has(k)) return same([...a], [...b], seen)
+      else if (!same(v, b.get(k), seen)) return false
     return true
   }
   const ka = Object.keys(a)

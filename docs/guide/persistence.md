@@ -465,6 +465,10 @@ write's optimistic change made since stays (it is applied again over the undone 
 the meantime is not replaced. When the write works, the resources under `invalidate` are fetched again. On the
 server a mutation only runs its write.
 
+It can change [`reactive`](/docs/signals#reactive-write-it-as-plain-javascript) state too:
+`optimistic: (todo) => { state.todos.push(todo) }`. That is undone key by key and item by item, so a row added or a
+field typed in the meantime stays.
+
 ## API
 
 The storage drivers and the helpers of this page, from `fyrqo/store`. Every export of it is in the

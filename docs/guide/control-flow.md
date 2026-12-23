@@ -9,7 +9,7 @@ order: 4
 
 ## For
 
-`For` renders a list. Rows are keyed by item identity: when the list changes, existing rows are moved rather than re-created, and removed rows are disposed.
+`For` renders a list. Rows are keyed by item identity: when the list changes, existing rows are moved rather than re-created, and removed rows are disposed. The list can be a new array each time, or a [`reactive`](/docs/signals#reactive-write-it-as-plain-javascript) one that you change in place (`push`, `splice`, `sort`, `list[0] = item`).
 
 ```tsx
 import { For } from 'fyrqo'

@@ -22,7 +22,8 @@ function mapRows<T, U>(
     for (const r of rows) r[2]()
   })
   const c = new Computation<U[]>(() => {
-    const next = list() ?? []
+    // Read item by item, so a list that is changed in place (`push` on a `reactive` one) makes the rows again too.
+    const next = [...(list() ?? [])]
     // Untracked: the rows' own reads belong to them. Batched: a row given a new item and position updates once.
     return untrack(() =>
       batch(() => {

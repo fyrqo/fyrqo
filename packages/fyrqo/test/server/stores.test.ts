@@ -4,7 +4,7 @@ import { signal } from '#core'
 import type { PageModule, RouteDef } from '#router'
 import { createHandler, type HookContext } from '../../src/server/handler.ts'
 import { island, SSRNode } from '../../src/server/runtime.ts'
-import { defineStore, memoryStorage, useStore } from '../../src/store/index.ts'
+import { defineStore, memoryStorage, reactive, useStore } from '../../src/store/index.ts'
 
 const KEY = 'k'.repeat(32)
 let n = 0
@@ -100,6 +100,39 @@ describe('request scope', () => {
     expect(handed(html)[def.id]).toEqual({ n: 10, secret: '' })
     expect(html).toContain('<script type="module" src="/router.js"></script>')
     expect(html).toContain('</script><script type="module" async>L</script></body>')
+  })
+
+  test('each request starts its `reactive` state from the constant it is made with', async () => {
+    const CART = { rows: [{ name: 'pen', tags: ['new'] }], owner: { name: '' } }
+    const def = defineStore(uid('constant'), () => ({ cart: reactive(CART) }))
+    const change = (cart: typeof CART): void => {
+      cart.rows.push({ name: `row ${cart.rows.length}`, tags: [] })
+      cart.rows[0]?.tags.push('seen')
+      cart.owner.name += 'Ada'
+    }
+    const route: RouteDef = {
+      id: '/cart',
+      pattern: '/cart',
+      layouts: [],
+      page: {
+        loader: () => change(useStore(def).cart),
+        default: view(() => {
+          // A component's own state, made from the same constant.
+          const mine = reactive(CART)
+          change(mine)
+          return JSON.stringify([useStore(def).cart, mine])
+        }),
+      },
+    }
+    const handler = app([route])
+    const cart = structuredClone(CART)
+    change(cart)
+    for (let request = 0; request < 2; request++) {
+      const html = await (await get(handler, '/cart')).text()
+      expect(html).toContain(JSON.stringify([cart, cart]))
+      expect(handed(html)[def.id]).toEqual({ cart })
+    }
+    expect(CART).toEqual({ rows: [{ name: 'pen', tags: ['new'] }], owner: { name: '' } })
   })
 
   test('concurrent requests never see each other’s instance', async () => {

@@ -24,6 +24,17 @@ export const FIELDS = new WeakMap<object, Field>()
 export const fieldOf = (v: unknown): Field | undefined =>
   v && typeof v === 'object' ? FIELDS.get(v) : undefined
 
+/** What an optimistic update (`mutation`) changes, while it runs. */
+interface Update {
+  /** Per changed signal or `reactive` object: keeps how the update leaves it, and gives back how to undo that. */
+  readonly marks: Map<object, () => () => void>
+  /** The objects it made, each with what it held when the update was done. */
+  readonly made: Map<object, object>
+}
+
+/** The update that runs. `mutation` sets it and `reactive` adds to it, so neither module loads the other. */
+export const UNDO: { update?: Update | undefined } = {}
+
 /** Write a data field even if it has the name of a legacy prototype setter. */
 export function putField(target: object, key: PropertyKey, value: unknown): boolean {
   return key === '__proto__' && !Object.hasOwn(target, key)

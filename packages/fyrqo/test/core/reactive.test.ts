@@ -380,6 +380,14 @@ describe('equals', () => {
     expect(deep({ a: Number.NaN }, { a: Number.NaN })).toBe(true)
     expect(deep(new Map([[1, { x: 1 }]]), new Map([[1, { x: 1 }]]))).toBe(true)
     expect(deep(new Set([1, 2]), new Set([1, 3]))).toBe(false)
+    expect(deep(new Set([1, 2]), new Set([2, 1]))).toBe(true)
+    // Objects in a Set, or as keys of a Map, are compared by what they hold, in order.
+    const at = (x: number, y = 0): { x: number; y: number } => ({ x, y })
+    expect(deep(new Set([at(1), at(2)]), new Set([at(1), at(2)]))).toBe(true)
+    expect(deep(new Set([at(1), at(2)]), new Set([at(1), at(3)]))).toBe(false)
+    expect(deep(new Map([[at(1), 'a']]), new Map([[at(1), 'a']]))).toBe(true)
+    expect(deep(new Map([[at(1), 'a']]), new Map([[at(1), 'b']]))).toBe(false)
+    expect(deep(new Map([[at(1), 'a']]), new Map([[at(1, 1), 'a']]))).toBe(false)
     const a: Record<string, unknown> = { n: 1 }
     a.self = a
     const b: Record<string, unknown> = { n: 1 }

@@ -53,7 +53,7 @@ function attach({ fields, patch }: HistoryHost, options: HistoryOptions): Histor
     forced = false
     lastAt = now
     current = next
-    version.value++
+    version.update((n) => n + 1)
   })
 
   // Moves one step from one list to the other, writing the state it arrives at.
@@ -64,7 +64,7 @@ function attach({ fields, patch }: HistoryHost, options: HistoryOptions): Histor
     current = target
     lastAt = 0
     patch(target)
-    version.value++
+    version.update((n) => n + 1)
   }
 
   return {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { reactive } from '#store'
 import { createRoot, For, onCleanup, Show, signal } from '../../src/core/index.ts'
 
 /** A component's output, read as the DOM runtime reads it: functions are called until a value comes out. */
@@ -185,5 +186,92 @@ describe('For with a key (finding 74, RFC 0016 part 3)', () => {
     expect(read(view)).toEqual(['a0', 'b1'])
     list.value = [b, a]
     expect(read(view)).toEqual(['b1', 'a0'])
+  })
+})
+
+describe('For over a `reactive` list that is changed in place', () => {
+  interface Item {
+    id: string
+  }
+  const items = (ids: string): Item[] => [...ids].map((id) => ({ id }))
+
+  const changes: [string, (list: Item[]) => unknown][] = [
+    ['push', (list) => list.push(...items('de'))],
+    ['pop', (list) => list.pop()],
+    ['shift', (list) => list.shift()],
+    ['unshift', (list) => list.unshift(...items('d'))],
+    ['splice', (list) => list.splice(1, 1, ...items('de'))],
+    ['sort', (list) => list.sort((x, y) => (x.id < y.id ? 1 : -1))],
+    ['reverse', (list) => list.reverse()],
+    ['fill', (list) => list.fill({ id: 'd' }, 1)],
+    ['copyWithin', (list) => list.copyWithin(0, 1)],
+    ['an item', (list) => Object.assign(list, { 1: { id: 'd' } })],
+    ['an item after the last', (list) => Object.assign(list, { 3: { id: 'd' } })],
+    ['a shorter length', (list) => Object.assign(list, { length: 1 })],
+    ['no length', (list) => Object.assign(list, { length: 0 })],
+  ]
+
+  for (const [name, change] of changes)
+    test(name, () => {
+      const state = reactive({ list: items('abc') })
+      const byItem = createRoot(() =>
+        For({
+          get each() {
+            return state.list
+          },
+          children: (x) => x.id,
+        }),
+      )
+      const byKey = createRoot(() =>
+        For({
+          get each() {
+            return state.list
+          },
+          key: (x) => x.id,
+          children: (x) => () => x().id,
+        }),
+      )
+      const shown = (): string[] =>
+        [byItem, byKey].map((view) => {
+          const out = read(view)
+          return Array.isArray(out) ? out.map(read).join('') : ''
+        })
+      expect(shown()).toEqual(['abc', 'abc'])
+      const plain = items('abc')
+      change(plain)
+      change(state.list)
+      const ids = plain.map((x) => x.id).join('')
+      expect(shown()).toEqual([ids, ids])
+    })
+
+  test('the rows that stay are the same rows', () => {
+    const state = reactive({ list: items('abc') })
+    const made: string[] = []
+    const gone: string[] = []
+    const row = (id: string): (() => string) => {
+      made.push(id)
+      onCleanup(() => gone.push(id))
+      return () => id
+    }
+    const view = createRoot(() =>
+      For({
+        get each() {
+          return state.list
+        },
+        children: (x) => row(x.id),
+      }),
+    )
+    const rows = (): unknown[] => {
+      const out = read(view)
+      return Array.isArray(out) ? out : []
+    }
+    const [a, b, c] = rows()
+    state.list.push({ id: 'd' })
+    state.list.reverse()
+    expect([rows()[1] === c, rows()[2] === b, rows()[3] === a]).toEqual([true, true, true])
+    state.list = state.list.filter((x) => x.id !== 'b')
+    expect([rows()[1] === c, rows()[2] === a]).toEqual([true, true])
+    expect(made).toEqual(['a', 'b', 'c', 'd'])
+    expect(gone).toEqual(['b'])
   })
 })

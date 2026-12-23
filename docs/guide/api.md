@@ -827,7 +827,7 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 | --- | --- |
 | `bootValue` | What a before-paint script handed over with `set(name, value)` (`fyrqo/before-paint`), or `undefined`. |
 | `declaredPreferences` | The preferences declared so far, in declaration order. |
-| `deep` | Plain objects, arrays, dates, maps and sets compared all the way down. |
+| `deep` | Plain objects, arrays, dates, maps and sets compared all the way down (a set of objects in its order). |
 | `defineStore` | Defines a global store. |
 | `draft` | Turns a function that changes a draft into one that gives the next value. |
 | `history` | Undo and redo for the store it is given to. |
@@ -875,7 +875,7 @@ function declaredPreferences(): PreferenceDeclaration[]
 
 #### `deep`
 
-Plain objects, arrays, dates, maps and sets compared all the way down.
+Plain objects, arrays, dates, maps and sets compared all the way down (a set of objects in its order).
 
 ```ts
 function deep<T>(a: T, b: T): boolean
@@ -1037,7 +1037,8 @@ function provideStore<T extends object, R>(def: StoreDefinition<T, boolean>, fn:
 #### `reactive`
 
 Nested state that reads and writes as plain JavaScript; each property is its own signal, so only what read a
-changed property updates. A store field can be one (it is saved and restored whole).
+changed property updates. The state is a copy: `value` itself never changes. A store field can be one (it is saved
+and restored whole).
 
 ```ts
 const user = reactive({ name: 'Ada', address: { city: 'London' } })
@@ -1109,12 +1110,12 @@ function select<T extends object, R>(store: Store<T>, fn: (store: Store<T>) => R
 
 #### `set`
 
-Writes `value` into a reactive object property by property: what is equal stays, so with `reconcile` only what
-changed updates. Array items with the same `id` (or at the same place, without ids) are written into; others are
-replaced.
+Writes `value` into a reactive object property by property: what is equal stays, so only what changed updates.
+Array items with the same `id` (or at the same place, without ids) are written into, so they stay the same objects;
+others are replaced. `value` itself never changes.
 
 ```ts
-set(user, reconcile(toRaw(user), next))
+set(user, await load())
 ```
 
 ```ts

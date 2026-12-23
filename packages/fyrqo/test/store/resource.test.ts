@@ -1,6 +1,6 @@
 import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
-import { createRoot, runInScope, signal } from '#core'
+import { createRoot, effect, runInScope, signal } from '#core'
 import { invalidate, mutation, resource } from '../../src/store/index.ts'
 
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms))
@@ -333,5 +333,31 @@ describe('mutation', () => {
     items.value = ['a', 'from server']
     await run
     expect(items.value).toEqual(['a', 'from server'])
+  })
+
+  test('an effect that runs one runs again for what it reads, not for what the mutation does', async () => {
+    const text = signal('a')
+    const items = list([])
+    const sent: string[] = []
+    const save = mutation(async (t: string) => sent.push(t), {
+      optimistic: (t) => {
+        items.value = [...items.value, t]
+      },
+    })
+    const stop = createRoot((dispose) => {
+      effect(() => {
+        // Bounded: one that followed the mutation would never end.
+        if (sent.length < 9) void save.run(text.value)
+      })
+      return dispose
+    })
+    await tick()
+    text.value = 'b'
+    await tick()
+    expect([sent, items.value]).toEqual([
+      ['a', 'b'],
+      ['a', 'b'],
+    ])
+    stop()
   })
 })

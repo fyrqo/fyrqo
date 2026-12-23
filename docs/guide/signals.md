@@ -63,7 +63,7 @@ const page = computed(() => ({ n: Math.floor(index.value / 10) }), { equals: (a,
 ```
 
 `shallow` compares own keys or array items with `Object.is`; `deep` compares objects, arrays, dates, maps and sets
-all the way down. Both come from `fyrqo/store`, so pages that don't compare by value don't load them. A computed's
+all the way down (objects in a set, or as keys of a map, in their order). Both come from `fyrqo/store`, so pages that don't compare by value don't load them. A computed's
 `equals` is never called with its first value.
 
 ### Keeping what didn't change: `reconcile`
@@ -130,9 +130,21 @@ user.tags.push('b')         // what reads the length or the items
 ```
 
 Each property is its own signal, made on its first read. Arrays track their items and length, and their methods
-are one write each; `Map` and `Set` track by key and by size. `set(user, value)` writes a whole value in, property
-by property, so with `reconcile` only what changed updates: `set(user, reconcile(toRaw(user), next))`. `toRaw` gives
-the object behind it. A store field can be a `reactive` object: it is saved, restored and synced whole.
+are one write each; `Map` and `Set` track by key and by size.
+
+- **The state has its own copy.** What you put in is copied, so a constant never changes with the state:
+  `reactive(EMPTY_FORM)` can start every form. A later change to your object doesn't reach the state either.
+- **A row stays the same row.** What you read from the state and put back is not copied:
+  `list.rows = list.rows.filter((r) => !r.done)`, a spread and a sort keep the objects. A selected row is still found with
+  `===` or `indexOf`, and [`For`](/docs/control-flow#for) keeps its elements.
+- As in plain JavaScript, one object put in twice is one row. For a new row each time, push a copy:
+  `list.rows.push({ ...EMPTY_ROW })`.
+- `set(user, value)` writes a whole value in and updates only what differs: `set(user, await load())`. Items with the
+  same `id` (without ids: at the same place) are written into, so they stay the same objects.
+- `toRaw(user)` gives the plain object behind it, to read or to pass on. Write through the state, not into that
+  object: nothing updates, and an object you put in there isn't reactive.
+- A store field can be a `reactive` object. It is saved, restored, synced, reset and undone whole, and its rows stay
+  the same objects.
 
 ### `linked`: a value that starts again when its source changes
 

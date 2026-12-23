@@ -236,7 +236,7 @@ doc.$canUndo.value
 doc.$batch(() => { doc.title.value = 'New'; doc.tags.value = [] })   // one step
 ```
 
-Changes less than `groupMs` apart are one step, as typing a word is; `$batch(fn)` makes one step of anything. `fields` limits which fields are undone, and `limit` how many steps are kept (the oldest goes first). `$reset()` and `$revert()` are steps of their own, `$commit()` keeps the history, and a `reactive` field is undone whole. History lives in memory only. It's a function, not an option object, so a page whose stores have no history doesn't load it.
+Changes less than `groupMs` apart are one step, as typing a word is; `$batch(fn)` makes one step of anything. `fields` limits which fields are undone, and `limit` how many steps are kept (the oldest goes first). `$reset()` and `$revert()` are steps of their own, `$commit()` keeps the history, and a `reactive` field is undone whole, with its rows the same objects as before. History lives in memory only. It's a function, not an option object, so a page whose stores have no history doesn't load it.
 
 ## Who can change a store
 

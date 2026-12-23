@@ -492,16 +492,16 @@ function create<T extends object>(
     let disposed = false
 
     const write =
-      (merge: <V>(old: unknown, next: V) => V) =>
+      (merge?: <V>(old: unknown, next: V) => V) =>
       (data: Data): void => {
         // A write after `$dispose` (a resource answering late) goes nowhere.
         if (disposed) return
         batch(() => {
           for (const [k, s] of fields)
-            if (Object.hasOwn(data, k)) s.value = merge(s.peek(), data[k])
+            if (Object.hasOwn(data, k)) s.value = merge ? merge(s.peek(), data[k]) : data[k]
         })
       }
-    const patch = write((_old, next) => next)
+    const patch = write()
     const reconciled = write(reconciler(def.options.reconcile))
     // What arrives from outside the app's own code is checked by the schema, if any, and reconciled. A part (a
     // picked copy, another tab's change) is checked as part of the whole, and only its fields are taken.
