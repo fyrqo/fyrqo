@@ -1515,7 +1515,7 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `$id` | `string` | The store's id, and `:<key>` for a keyed instance. |
-| `$ready` | `Promise<void>` | Resolves once persisted data has been loaded, or its read failed (immediately when not persisted). |
+| `$ready` | `Promise<void>` | Resolves once the store holds what it starts with: persisted data has been loaded (or its read failed), and an async `schema` has checked what arrived. At once without either. |
 | `$hydrated` | `ReadonlySignal<boolean>` | True after persisted data has been applied. |
 | `$snapshot` | `(): Data` | Plain values of every writable signal field. |
 | `$patch` | `(data: Data): void` | Sets several fields at once (one batch). |

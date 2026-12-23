@@ -360,6 +360,58 @@ describe('session scope', () => {
     }
   })
 
+  test('an async schema: `$ready` waits for the session copy, and only a change is saved', async () => {
+    process.env.FYRQO_TEST_STORE_SESSION = KEY
+    try {
+      const form = defineStore(uid('form'), () => ({ name: signal(''), city: signal('') }), {
+        scope: 'session',
+        schema: {
+          '~standard': {
+            version: 1,
+            vendor: 'test',
+            validate: async (value) => {
+              await wait(5)
+              return { value: Object(value) }
+            },
+          },
+        },
+      })
+      const answer = async (change: { name?: string; city?: string }) => {
+        const store = useStore(form)
+        await store.$ready
+        store.$patch(change)
+        return Response.json(store.$snapshot())
+      }
+      const handler = app(
+        [
+          {
+            id: '/form',
+            pattern: '/form',
+            layouts: [],
+            endpoint: {
+              GET: () => answer({}),
+              PUT: () => answer({ name: 'Ada' }),
+              PATCH: () => answer({ city: 'Paris' }),
+            },
+          },
+        ],
+        undefined,
+        true,
+      )
+      const ask = (method: string, cookie = '') =>
+        get(handler, '/form', { method, headers: { origin: 'http://localhost', cookie } })
+      const first = await ask('PUT')
+      const second = await ask('PATCH', cookieOf(first))
+      expect(await second.json()).toEqual({ name: 'Ada', city: 'Paris' })
+      const third = await ask('GET', cookieOf(second))
+      expect(await third.json()).toEqual({ name: 'Ada', city: 'Paris' })
+      // Only read: nothing to save, so no cookie.
+      expect(third.headers.get('set-cookie')).toBeNull()
+    } finally {
+      delete process.env.FYRQO_TEST_STORE_SESSION
+    }
+  })
+
   test('without sessions it lives for the request, and development says so', async () => {
     const dev = process.env.DEV
     process.env.DEV = 'true'

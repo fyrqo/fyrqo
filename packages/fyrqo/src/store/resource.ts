@@ -24,6 +24,7 @@ import {
 } from '#core'
 import { recordWrites } from '#core/reactive'
 import type { StorageDriver, StorageKind } from './drivers.ts'
+import { deep } from './equals.ts'
 import { isBrowser, persistedStore } from './helpers.ts'
 import { listen } from './listen.ts'
 import { type ReconcileOptions, reconciler } from './reconcile.ts'
@@ -391,7 +392,7 @@ function sourced<S, T>(
   const stale = (e: Entry<T>): boolean =>
     e.stale || e.data.peek() === undefined || Date.now() - e.updatedAt.peek() >= staleTime
   let first = true
-  let last: string | undefined
+  let last: S | undefined
   let own: ((force: boolean) => Promise<void>) | undefined
 
   const release = (e: Entry<T>): void => {
@@ -427,16 +428,19 @@ function sourced<S, T>(
     // `refetch` uses this resource's fetcher; `invalidate` the latest reader's.
     own = (force) => start(e, { ...how, fetch: (signal) => fetcher(value, { signal }) }, force)
     e.load = own
-    const before = last
-    last = named === undefined || typeof named === 'function' ? undefined : idOf([value])
+    // One name for every value: what the entry holds belongs to the value before.
+    const other =
+      last !== undefined &&
+      named !== undefined &&
+      typeof named !== 'function' &&
+      !deep<unknown>(value, last)
+    last = value
+    if (other && import.meta.env.DEV)
+      console.warn(
+        `[fyrqo] resource ${idOf(e.key)}: its source gave another value, and \`key\` is the same for both, so the page shows the last result until the new one is there. Make \`key\` a function of the value: \`key: (id) => ['product', id]\`.`,
+      )
     if (e === old) {
-      // One name for every value: what the entry holds belongs to the value before.
-      if (last === before) return
-      if (import.meta.env.DEV)
-        console.warn(
-          `[fyrqo] resource ${idOf(e.key)}: its source gave another value, and \`key\` is the same for both, so the page shows the last result until the new one is there. Make \`key\` a function of the value: \`key: (id) => ['product', id]\`.`,
-        )
-      void own(true)
+      if (other) void own(true)
       return
     }
     previous = data.peek()
@@ -446,7 +450,7 @@ function sourced<S, T>(
     if (old) release(old)
     // Under a `key`, one request serves every reader; under only a `cacheKey`, each mount fetches and the newest
     // answer is the one that counts, as before keys.
-    if (stale(e)) void own(named === undefined)
+    if (other || stale(e)) void own(other || named === undefined)
   }
 
   effect(() => {

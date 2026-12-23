@@ -355,6 +355,24 @@ describe('handler', () => {
     expect(slash.headers.get('location')).toBe('/blog/x?a=1')
   })
 
+  test('an endpoint answers the methods it has handlers for, whatever else its module exports', async () => {
+    const endpoint = {
+      GET: () => json('ok'),
+      guard: () => true,
+      priceFor: () => json({ cost: 1 }),
+    }
+    const handle = createHandler({
+      manifest,
+      routes: [{ id: 'api', pattern: '/api', layouts: [], endpoint }],
+    })
+    const ask = (method: string) => handle(new Request('http://localhost/api', { method }))
+    expect([(await ask('GET')).status, (await ask('HEAD')).status]).toEqual([200, 200])
+    for (const method of ['POST', 'guard', 'priceFor']) {
+      const r = await ask(method)
+      expect([method, r.status, r.headers.get('allow')]).toEqual([method, 405, 'GET'])
+    }
+  })
+
   test('the trailing-slash redirect is a path on this site, never protocol-relative', async () => {
     const handle = createHandler({ routes: [], manifest })
     for (const [path, to] of [

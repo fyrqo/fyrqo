@@ -55,10 +55,12 @@ export function sequence(...hooks: Before[]): (ctx: HookRequestContext) => Promi
       const returned = await hook(ctx)
       const answer = beforeAnswer(returned, ctx.locals)
       if (answer) return answer
-      // And for who runs this one, which adds them as the `locals` of one hook.
       beforeAnswer(returned, added)
     }
-    return { locals: added }
+    // Who runs this one adds them again, as the `locals` of one hook: as they are now, since a later hook may have
+    // changed one of them, or taken it away.
+    const now = Object.entries(ctx.locals).filter(([field]) => Object.hasOwn(added, field))
+    return { locals: Object.fromEntries(now) }
   }
 }
 

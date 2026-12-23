@@ -84,7 +84,7 @@ export function storeSync(pubsub: () => PubSub | undefined, given?: string): Sto
     mine ??= randomHex(8)
     return mine
   }
-  return (id, options, fields, arrive) => {
+  return (id, options, fields, arrive, known) => {
     if (!options.sync) return
     if (options.scope !== 'app') {
       warn(
@@ -108,9 +108,6 @@ export function storeSync(pubsub: () => PubSub | undefined, given?: string): Sto
     const at = new Map<string, Stamp>()
     // The latest time seen: this instance's changes are stamped after it.
     let clock = 0
-    // The fields being written from a message: their change is not this instance's.
-    let applying: ReadonlySet<string> | null = null
-    const known: Record<string, unknown> = {}
     for (const [k, f] of fields) known[k] = f.peek()
 
     const receive = (text: string): void => {
@@ -118,18 +115,15 @@ export function storeSync(pubsub: () => PubSub | undefined, given?: string): Sto
       if (!m || m.i === self() || m.v !== version) return
       if (m.t > clock) clock = m.t
       const take: Record<string, unknown> = {}
+      const stamp = { t: m.t, i: m.i }
       for (const [k] of fields)
         if (Object.hasOwn(m.d, k) && later(m, at.get(k))) {
-          at.set(k, { t: m.t, i: m.i })
+          at.set(k, stamp)
           take[k] = m.d[k]
         }
       if (Object.keys(take).length === 0) return
-      applying = new Set(Object.keys(take))
-      try {
-        arrive(take, 'another server instance')
-      } finally {
-        applying = null
-      }
+      // An async schema may be at work for a while: a field changed since then, here or by a later message, stays.
+      arrive(take, 'another server instance', (k) => at.get(k) === stamp)
     }
     onCleanup(ps.subscribe(topic, receive))
 
@@ -140,7 +134,6 @@ export function storeSync(pubsub: () => PubSub | undefined, given?: string): Sto
         const value = f.value
         if (Object.is(known[k], value)) continue
         known[k] = value
-        if (applying?.has(k)) continue
         changed[k] = value
         any = true
       }

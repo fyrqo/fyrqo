@@ -189,7 +189,7 @@ The server's values, a saved copy and other tabs' changes are [reconciled](/docs
 | `$undo()`, `$redo()`, `$canUndo`, `$canRedo`, `$batch(fn)` | With [`history()`](#undo-and-redo-history) |
 | `$dispose()` | Ends this instance (see [instances](#an-instance-per-key)) |
 | `$queue(step)` | Runs async steps on this instance one at a time (see [scopes](#scopes-on-the-server)) |
-| `$ready` | Promise that resolves once persisted data is loaded |
+| `$ready` | Promise that resolves once persisted data is loaded, and an async `schema` has checked it |
 | `$hydrated` | Signal: `true` once persisted data has been applied |
 
 ```ts
@@ -234,6 +234,10 @@ export const settingsStore = defineStore('settings', setup, {
 ```
 
 **Checking what arrives.** `schema` takes any [Standard Schema](https://standardschema.dev) (`s.object(…)`, Zod, Valibot, ArkType…) and checks data that comes from outside: the server's snapshot, the saved copy and other tabs' changes. What it rejects is dropped and the store keeps what it has (development shows why in the console); what it accepts is what it parsed to. A part (a copy saved with `pick`, another tab's change) is checked as part of the whole store.
+
+Write the schema for what the store may hold at any moment, a half-filled form included. With a rule of the finished form in it (`s.string().email()`), one unfinished field makes it reject the whole saved draft, and what other tabs change. Check such rules when the form is sent.
+
+A schema may answer with a promise. `$ready` then waits for it, a field changed in the meantime keeps its change, and nothing is saved before the saved copy is checked. On the server, wait for `$ready` before you read or change a `session` store that has one.
 
 **Watching from outside components.** `$subscribe((state, changes) => …, { fields })` is for analytics, logging and code that isn't reactive. `select(store, (s) => s.items.value.length)` is a computed that updates only when its result changes (pass `{ equals }` to compare otherwise).
 

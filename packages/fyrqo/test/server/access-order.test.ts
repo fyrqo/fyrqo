@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import type { Before, Guard, LayoutModule, RouteDef } from '../../src/router/index.ts'
 import { createHandler } from '../../src/server/handler.ts'
-import { error, json } from '../../src/server/index.ts'
+import { error, json, redirect } from '../../src/server/index.ts'
 import { definePlugin, pluginHost, serverLifecycle } from '../../src/server/plugins.ts'
 
 const seen: string[] = []
@@ -155,6 +155,53 @@ describe('a guard and the visitor a hook of the app found', () => {
   })
 })
 
+test('a refusal goes out with what the hooks around the guard set, whichever way it refuses', async () => {
+  const refuse: Guard = (ctx) => {
+    const way = ctx.request.headers.get('x-way')
+    if (way === 'error') throw error(401, 'Sign in')
+    if (way === 'redirect') throw redirect('/login')
+    return way === 'returned' ? redirect('/login') : way !== 'false'
+  }
+  const layouts: LayoutModule[] = [{ default: (props) => props.children, guard: refuse }]
+  const page = { default: () => html('the page') }
+  const handler = createHandler({
+    manifest: { islands: {}, loader: '' },
+    lifecycle: serverLifecycle,
+    routes: [
+      { id: '/page', pattern: '/page', layouts, page },
+      { id: '/api', pattern: '/api', layouts, endpoint: { GET: () => json(true) } },
+      { id: '/both', pattern: '/both', layouts, page, endpoint: { GET: () => json(true) } },
+      { id: '/post', pattern: '/post', layouts, page, endpoint: { POST: () => json(true) } },
+    ],
+    hooks: {
+      before: [
+        (ctx) => {
+          ctx.setHeader('x-from', 'the hook')
+          ctx.cookies.set('seen', '1')
+        },
+      ],
+    },
+  })
+  const answers = async (path: string) => {
+    const all: string[] = []
+    for (const way of ['false', 'error', 'redirect', 'returned', 'pass']) {
+      const headers = { accept: 'application/json', 'x-way': way }
+      const r = await handler(new Request(`http://localhost${path}`, { headers }))
+      expect(r.headers.get('x-from')).toBe('the hook')
+      expect(r.headers.get('set-cookie')).toStartWith('seen=1;')
+      all.push(`${r.status} ${r.headers.get('location') ?? '-'} ${r.headers.get('vary') ?? '-'}`)
+    }
+    return all
+  }
+  const alone = ['403 - -', '401 - -', '303 /login -', '303 /login -', '200 - -']
+  expect(await answers('/page')).toEqual(alone)
+  expect(await answers('/api')).toEqual(alone)
+  // A page and an endpoint at one address: the guard's own answer varies by `Accept`, as every other there.
+  const shared = ['403 - -', '401 - -', '303 /login Accept', '303 /login Accept']
+  expect(await answers('/both')).toEqual([...shared, '200 - Accept'])
+  expect(await answers('/post')).toEqual([...shared, '405 - Accept'])
+})
+
 describe('in development, a check that reads what a later hook adds', () => {
   const warned: string[] = []
   let spy: ReturnType<typeof spyOn>
@@ -167,6 +214,8 @@ describe('in development, a check that reads what a later hook adds', () => {
   const notBanned: Before = (ctx) => {
     if (Object(ctx.locals.user).banned) throw error(403)
   }
+  /** What the endpoint found on `ctx.locals`. */
+  let fields: unknown
   const visit = async (dev: boolean, own: Partial<LayoutModule>, appHooks: Before[] = []) => {
     warned.length = 0
     const handler = createHandler({
@@ -185,7 +234,9 @@ describe('in development, a check that reads what a later hook adds', () => {
     })
     const ask = () => handler(new Request('http://localhost/club'))
     await ask()
-    return (await ask()).status
+    const res = await ask()
+    if (res.ok) fields = await res.json()
+    return res.status
   }
 
   test('is told once, with who read and who adds', async () => {
@@ -198,6 +249,18 @@ describe('in development, a check that reads what a later hook adds', () => {
     expect(warned).toEqual([
       expect.stringContaining('/club: the hook `notBanned` read `ctx.locals.user`, and the hook'),
     ])
+  })
+
+  test('a hook that puts another object in the place of ctx.locals keeps it, as in production', async () => {
+    const replaces: Before = (ctx) => {
+      ctx.locals = { ...ctx.locals, user: { banned: true } }
+    }
+    for (const dev of [true, false]) {
+      expect(await visit(dev, { guard: notBanned as Guard }, [replaces])).toBe(403)
+      expect(await visit(dev, { before: [replaces] })).toBe(200)
+      expect(fields).toEqual(['user'])
+    }
+    expect(warned).toEqual([])
   })
 
   test('is not told when it is right, for a field nobody adds, or in production', async () => {

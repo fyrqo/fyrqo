@@ -211,8 +211,10 @@ export async function checkedAnswer(
 }
 
 async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
-  const method = ctx.request.method as (typeof ENDPOINT_METHODS)[number] | 'HEAD'
-  const fn = method === 'HEAD' ? mod.GET : mod[method]
+  const asked = ctx.request.method === 'HEAD' ? 'GET' : ctx.request.method
+  // A host may pass any name on as the method, and the module exports more than its handlers.
+  const method = ENDPOINT_METHODS.find((m) => m === asked)
+  const fn = method && mod[method]
   if (!fn) {
     const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
     return new Response('Method Not Allowed', { status: 405, headers: { allow } })

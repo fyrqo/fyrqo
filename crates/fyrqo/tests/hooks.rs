@@ -454,3 +454,65 @@ fn a_guard_finds_what_the_hooks_around_it_left_on_locals() {
         assert_eq!(ran(&[("x-refused", refused)]), (403, all[..checks].iter().map(|s| s.to_string()).collect()));
     }
 }
+
+/// What the hooks around a guard set goes out with its refusal, whichever way it refuses. Where a page and an endpoint
+/// share an address, the guard's own answer and the 405 say that they vary by `Accept`, as every other answer there
+/// (`packages/fyrqo/test/server/access-order.test.ts`).
+#[test]
+fn a_refusal_goes_out_with_what_the_hooks_around_the_guard_set() {
+    let guard = load_fn(|ctx: Arc<fyrqo::Ctx>| {
+        let way = ctx.header("x-way").map(str::to_string);
+        async move {
+            match way.as_deref() {
+                Some("false") => Ok(Value::Bool(false)),
+                Some("error") => Err(fyrqo::error(401, "Sign in")),
+                Some("redirect") => Err(fyrqo::Error::Response(fyrqo::response::redirect("/login", 303))),
+                _ => Ok(Value::Undefined),
+            }
+        }
+    });
+    let layout = Arc::new(fyrqo::app::LayoutModule {
+        render: Arc::new(|_, props: Value| Box::pin(async move { Ok(props.get("children")) })),
+        load: None,
+        head: None,
+        guard: Some(guard),
+        before: vec![],
+        after: vec![],
+    });
+    let route = |path: &str, page: bool, method: Option<&str>| {
+        let mut route = Route::new(path);
+        route.layouts = vec![layout.clone()];
+        route.page = page.then(empty_page);
+        route.endpoint = method.map(|method| {
+            let mut endpoint = fyrqo::EndpointModule::default();
+            endpoint.handlers.insert(method.to_string(), handler_fn(|_| async { Ok(fyrqo::json(&true)) }));
+            endpoint
+        });
+        route
+    };
+    let app = App::builder()
+        .route(route("/page", true, None))
+        .route(route("/api", false, Some("GET")))
+        .route(route("/both", true, Some("GET")))
+        .route(route("/post", true, Some("POST")))
+        .before(before_fn(|ctx: Arc<fyrqo::Ctx>| {
+            ctx.set_header("x-from", "the hook");
+            ctx.set_cookie("seen", "1", &Value::Undefined);
+            async { Ok(Before::Next(Value::Undefined)) }
+        }))
+        .build()
+        .unwrap();
+    let answers = |path: &str| {
+        ["false", "error", "redirect", "pass"].map(|way| {
+            let r = fetch(&app, req(path, &[("accept", "application/json"), ("x-way", way)]));
+            let header = |name: &str| r.headers().get(name).map_or("-", |v| v.to_str().unwrap()).to_string();
+            assert_eq!(header("x-from"), "the hook", "{path} {way}");
+            assert!(header("set-cookie").starts_with("seen=1;"), "{path} {way}");
+            format!("{} {} {}", r.status().as_u16(), header("location"), header("vary"))
+        })
+    };
+    assert_eq!(answers("/page"), ["403 - -", "401 - -", "303 /login -", "200 - -"]);
+    assert_eq!(answers("/api"), ["403 - -", "401 - -", "303 /login -", "200 - -"]);
+    assert_eq!(answers("/both"), ["403 - -", "401 - -", "303 /login Accept", "200 - Accept"]);
+    assert_eq!(answers("/post"), ["403 - -", "401 - -", "303 /login Accept", "405 - Accept"]);
+}

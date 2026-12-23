@@ -18,7 +18,7 @@ export function watchLocals(
   // By field, who read it while it was not there.
   const early = new Map<string, string>()
   let current = ''
-  ctx.locals = new Proxy(locals, {
+  const watched = new Proxy(locals, {
     get(target, key) {
       if (typeof key === 'string' && !(key in target) && !early.has(key)) early.set(key, current)
       return Reflect.get(target, key)
@@ -29,12 +29,14 @@ export function watchLocals(
       return Reflect.set(target, key, value)
     },
   })
+  ctx.locals = watched
   return {
     next: (name) => {
       current = name
     },
     end: () => {
-      ctx.locals = locals
+      // A hook may have put another object in its place.
+      if (ctx.locals === watched) ctx.locals = locals
     },
   }
 }

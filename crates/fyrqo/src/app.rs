@@ -1945,9 +1945,9 @@ impl Inner {
         crate::realtime::serve(channel, &ctx, self.options.realtime.as_ref(), can_upgrade).await
     }
 
-    /// The plugins (RFC 0031) for a routed request, just before its guards: `derive` and `before` in order. What
-    /// answers on the request's headers alone (429, 401, the CSRF 403, 413) comes first, so a refused request runs
-    /// nothing of theirs. The answer of a `before` that answered has the headers the hooks set.
+    /// The plugins (RFC 0031) for a routed request, just before the app's hooks and the guards: `derive` and `before`
+    /// in order. What answers on the request's headers alone (429, 401, the CSRF 403, 413) comes first, so a refused
+    /// request runs nothing of theirs. The answer of a `before` that answered has the headers the hooks set.
     async fn enter_plugins(&self, rules: &crate::spec::RouteRules, ctx: &Arc<Ctx>) -> Result<crate::plugin::Entered> {
         if self.plugins.is_empty() {
             return Ok(crate::plugin::Entered::default());
@@ -2155,7 +2155,7 @@ impl Inner {
                 ENDPOINT_METHODS.iter().copied().filter(|m| endpoint.handlers.contains_key(*m)).collect();
             let mut r = text("Method Not Allowed", 405);
             set_header(r.headers_mut(), "allow", &allow.join(", "));
-            return Ok(with_headers(r, &Self::out_headers(ctx)));
+            return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
         }
         if route.page.is_some() {
             if let Some(cached) = self.cached_route(route, ctx, &rules, false, gated) {
@@ -2188,25 +2188,26 @@ impl Inner {
     async fn ask(&self, route: &Route, checks: &[Check], ctx: &Arc<Ctx>) -> Result<Option<Response>> {
         for check in checks {
             ctx.access.ask();
-            match check {
+            let answer = match check {
                 Check::Guard(guard) => ctx.timed(Phase::Guard, Self::ask_guard(guard, route, ctx)).await?,
                 Check::Before(hook) => {
                     let asking = async { before_result(hook(ctx.clone()).await?, ctx).await };
-                    if let Some(r) = ctx.timed(Phase::Hooks, asking).await? {
-                        return Ok(Some(r));
-                    }
+                    ctx.timed(Phase::Hooks, asking).await?
                 }
+            };
+            if answer.is_some() {
+                return Ok(answer);
             }
             ctx.access.pass();
         }
         Ok(None)
     }
 
-    /// `false` is a 403. An answer counts the same returned or thrown.
-    async fn ask_guard(guard: &LoadFn, route: &Route, ctx: &Arc<Ctx>) -> Result<()> {
+    /// `false` is a 403. An answer counts the same returned or thrown: an error renders the error page.
+    async fn ask_guard(guard: &LoadFn, route: &Route, ctx: &Arc<Ctx>) -> Result<Option<Response>> {
         let refusal = match async { decision(guard(ctx.clone()).await?).await }.await {
             Ok(Value::Bool(false)) => crate::error(403, "Forbidden"),
-            Ok(_) => return Ok(()),
+            Ok(_) => return Ok(None),
             Err(e) => e,
         };
         if let Some(status) = refusal.status() {
@@ -2215,7 +2216,10 @@ impl Inner {
                 Value::object([("route", Value::str(route.id.as_str())), ("status", Value::from(status))]),
             );
         }
-        Err(refusal)
+        match refusal {
+            Error::Response(r) => Ok(Some(r)),
+            e => Err(e),
+        }
     }
 
     /// An endpoint's handler for `method`, after its `route()` input is validated; with its `cache` when the

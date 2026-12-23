@@ -251,6 +251,40 @@ describe('resource: a saved copy (`cacheKey`)', () => {
     }
   })
 
+  test('a fixed key: another value after none, and values that point back to themselves', async () => {
+    const id = signal<number | null>(1)
+    const api = server(1, (n: number) => `product ${n}`)
+    const r = resource(() => id.value, api.fetch, { key: uid('dialog'), staleTime: 60_000 })
+    await tick(10)
+    for (const next of [null, 2, null, 2]) {
+      id.value = next
+      await tick(10)
+    }
+    // Fetched for 2 though the answer for 1 was fresh, and not again for the same value.
+    expect([r.data.value, api.calls.map((c) => c.source)]).toEqual(['product 2', [1, 2]])
+
+    interface Node {
+      name: string
+      parent?: Node
+      children: Node[]
+    }
+    const node = (name: string): Node => {
+      const parent: Node = { name: 'root', children: [] }
+      const child: Node = { name, parent, children: [] }
+      parent.children.push(child)
+      return child
+    }
+    const at = signal(node('a'))
+    const tree = server(1, (n: Node) => n.name)
+    const open = resource(() => at.value, tree.fetch, { key: uid('tree') })
+    await tick(10)
+    at.value = node('a')
+    await tick(10)
+    at.value = node('b')
+    await tick(10)
+    expect([open.data.value, tree.calls.length]).toEqual(['b', 2])
+  })
+
   test('keys of large numbers, maps and sets are told apart', async () => {
     const api = server(1, (of: unknown) => String(of))
     const values = [

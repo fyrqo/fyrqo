@@ -69,6 +69,8 @@ defineStore('editor', () => ({
 
 Data loaded from storage is filtered the same way, so an old or tampered entry can't set fields you didn't list.
 
+A change is a new value. An array or object changed in place is not saved or sent to other tabs, not even with [`equals: false`](/docs/signals#when-a-value-counts-as-changed). Write a copy (`tags.value = [...tags.value, 'new']`), or keep it in [`reactive`](/docs/signals#reactive-write-it-as-plain-javascript).
+
 ## Consent
 
 Laws like the GDPR and ePrivacy may require consent before you store non-essential data on a visitor's device. Pass `enabled` (a boolean, or a function that's re-checked whenever the signals it reads change):
@@ -155,7 +157,7 @@ export const settingsStore = defineStore('settings', () => ({ email: signal('') 
 })
 ```
 
-**A slow driver** gets one write at a time. What changes meanwhile waits, and the next write holds the store as it is then: twenty changes during a write are one more write, with the last state. When the visitor leaves the page, that write starts at once.
+**A slow driver** gets one write at a time. What changes meanwhile waits, and the next write holds the store as it is then: twenty changes during a write are one more write, with the last state. When the visitor leaves the page, that write starts at once. A write that never ends holds up the next ones until then, so give a driver that uses the network a time limit: `fetch(url, { signal: AbortSignal.timeout(10_000) })`.
 
 When a driver fails, by throwing or with a promise that rejects, the store keeps working in memory and reports the error to the page's `error` event (`reportError`, where an error tracker sees it), never as an unhandled rejection:
 
@@ -465,7 +467,8 @@ resource is on its own.
 
 With a [source](#from-a-source), each of its values has a result and a saved copy of its own:
 `resource(() => id.value, getProduct, { cacheKey: 'product' })` keeps product 1 and product 2 apart.
-`invalidate(['product'])` reaches both.
+`invalidate(['product'])` reaches both. The saved copies stay in their storage, one for each value: in session
+storage until the tab is closed. Use `storage: 'local'` for a source with few values, not for a search text.
 
 ## Writes: `mutation`
 

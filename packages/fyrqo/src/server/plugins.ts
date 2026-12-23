@@ -255,9 +255,9 @@ export interface PluginHost {
   /** The plugins' routes, as routes of the app. */
   routes: RouteDef[]
   /**
-   * Runs each plugin's `derive` and `before` for a routed request, in order, just before its guards. `rules`: the
-   * request's route rules (the config's path rules, the layouts, the route, the method), whose plugin keys are the
-   * plugins' rules. The answer of a `before` that answered, else `undefined`.
+   * Runs each plugin's `derive` and `before` for a routed request, in order, just before the app's hooks and the
+   * guards. `rules`: the request's route rules (the config's path rules, the layouts, the route, the method), whose
+   * plugin keys are the plugins' rules. The answer of a `before` that answered, else `undefined`.
    */
   enter(ctx: HookRequestContext, rules: RouteRules): Promise<Response | undefined>
   /** Adds each plugin's `derive` values to a context its hooks don't run for: the render `revalidate` shares. */

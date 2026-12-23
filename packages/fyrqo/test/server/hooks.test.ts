@@ -145,6 +145,18 @@ describe('before and after hooks (RFC 0019 §6)', () => {
     }
   })
 
+  test('sequence(): what a hook writes on ctx.locals itself stays, as in a list', async () => {
+    const auth: Before = () => ({ locals: { user: 'mallory', admin: true, seen: 1 } })
+    const signOut: Before = (ctx) => {
+      ctx.locals.user = 'nobody'
+      Reflect.deleteProperty(ctx.locals, 'admin')
+    }
+    for (const before of [[auth, signOut], [sequence(auth, signOut)]]) {
+      const h = app({ hooks: { before } })
+      expect(await (await get(h)).json()).toEqual({ user: 'nobody', seen: 1 })
+    }
+  })
+
   test('ctx.defer and background() run after the answer, never delaying it; failures go to handleError', async () => {
     tasks.length = 0
     const order: string[] = []

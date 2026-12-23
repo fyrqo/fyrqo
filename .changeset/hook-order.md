@@ -6,4 +6,6 @@ Changes: guards and `before` hooks run from the outside in: the hooks of `src/ho
 
 **What to do:** check the hooks outside a guard. They now run for visitors it refuses as well.
 
-In `sequence()`, too, a hook sees the `locals` of those before it, and `fyrqo dev` warns when a guard or hook reads a field that a later hook adds.
+Changes: at an address with a page and an endpoint, the Rust runtime sends `Vary: Accept` with a guard's own answer (a redirect, say) and with the 405, as the TypeScript runtime does. So a cache in front of the app keeps the two apart.
+
+In `sequence()`, too, a hook sees the `locals` of those before it, and what it changes on `ctx.locals` itself stays. `fyrqo dev` warns when a guard or hook reads a field that a later hook adds.
