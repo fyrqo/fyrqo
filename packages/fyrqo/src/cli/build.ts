@@ -1087,10 +1087,13 @@ export async function build(
           config.env.publicPrefix,
         ),
       )
-    if (scan.length)
-      for (const path of [...client.outputs.map((o) => o.path), ...files.copies.values()])
-        if (/\.(js|css|json|map|html|svg|txt)$/.test(path))
-          browserFiles.push({ file: relative(clientDir, path), text: await Bun.file(path).text() })
+    if (scan.length) {
+      const text = client.outputs
+        .map((o) => o.path)
+        .filter((path) => /\.(js|css|json|map|html|svg|txt)$/.test(path))
+      for (const path of [...text, ...files.copies.values()])
+        browserFiles.push({ file: relative(clientDir, path), text: await Bun.file(path).text() })
+    }
     // Scanned for secrets above like the rest; then out of what is served.
     if (!dev && config.sourcemap === 'hidden')
       hideMaps(client.outputs, clientDir, join(outDir, SOURCEMAP_DIR, 'client'))

@@ -80,7 +80,9 @@ self.onmessage = (event: MessageEvent<number[]>) =>
 
 - **A script** (`.ts`, `.js`) is built with everything it imports, for a `Worker`, a `SharedWorker` or a worklet's
   `addModule()`. It obeys the same rules as an island: no server-only modules, and only public variables.
-- **Any other file**, such as a `.wasm` module or a picture, is copied as it is.
+- **Any other file**, such as a `.wasm` module or a picture, is copied as it is. The
+  [strict policy](/docs/security#content-security-policy) lets WebAssembly run once `script-src` has
+  `'wasm-unsafe-eval'`.
 - Packages may do the same: the WebAssembly module or the worker of a package you import is in the build too.
 - Write the path as plain text. The build cannot see one that is put together at run time. Put such files in `public/`
   and use their address: `fetch('/models/' + name)`.

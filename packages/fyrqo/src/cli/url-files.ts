@@ -46,6 +46,15 @@ const keyOf = ({ file, classic }: UrlScript): string => `${classic ? 'classic' :
 /** What stands in the code for a script that has no bundle yet. */
 const pending = (key: string): string => `fyrqo-script-${Bun.hash(key).toString(36)}:`
 
+/** The file at an address. None has a slash in its name, which `%2F` stands for. */
+function fileAt(url: URL): string | undefined {
+  try {
+    return realPath(fileURLToPath(url))
+  } catch {
+    return undefined
+  }
+}
+
 /** The files that a module's code names. */
 function references(module: string, code: string): Reference[] {
   if (!code.includes('import.meta.url') || !/\bnew\s+URL\b/.test(code)) return []
@@ -67,9 +76,10 @@ function references(module: string, code: string): Reference[] {
               ? address.quasis[0]?.value.cooked
               : undefined
         const url = typeof text === 'string' && !OTHER.test(text) ? URL.parse(text, base) : null
-        if (!url) return
+        const file = url && fileAt(url)
+        if (!file) return
         const at = { start: address.start, end: address.end, suffix: url.search + url.hash }
-        found.push({ file: realPath(fileURLToPath(url)), classic: classic.has(start), ...at })
+        found.push({ file, classic: classic.has(start), ...at })
       }
     },
   }).visit(parseSync(module, code, { lang: 'ts' }).program)
@@ -96,8 +106,10 @@ export class UrlFiles {
   /** What the modules name, and which one does: scripts by their key, other files by their address. */
   readonly #scripts = new Map<string, UrlScript & { module: string }>()
   readonly #files = new Map<string, { file: string; module: string }>()
-  /** The modules of packages that name files. */
-  readonly #modules = new Set<string>()
+  /** The modules of packages that name files. Those of the last build are known: each one new takes a build more. */
+  readonly #modules = new Set(
+    [...naming].flatMap(([known, names]) => (names ? known.slice(0, known.lastIndexOf(':')) : [])),
+  )
   /** The scripts being bundled, the innermost last. */
   readonly #bundling: string[] = []
   readonly #told = new Set<string>()
@@ -241,7 +253,8 @@ export class UrlFiles {
           if (!part.success) return part
           const entry = part.outputs.find(({ kind }) => kind === 'entry-point')
           if (!entry) throw new Error(`No client output for ${display(root, file)}`)
-          this.#bundles.set(key, `/${relative(clientDir, entry.path).split('\\').join('/')}`)
+          const names = relative(clientDir, entry.path).split(/[\\/]/)
+          this.#bundles.set(key, `/${names.map(encodeURIComponent).join('/')}`)
           parts.push(part)
         }
       }
