@@ -19,8 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::task::{Context, Poll};
 
-/// The route id of pages no route matched, and of routes the inventory doesn't list.
-pub const ANY_ROUTE: &str = "*";
+pub use crate::app::ANY_ROUTE;
 
 /// The route a response answered (a response extension), for the report.
 #[derive(Clone, Debug)]

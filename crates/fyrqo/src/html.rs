@@ -23,6 +23,7 @@ pub fn escape(s: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// The text behind what [`escape`] wrote.
+#[cfg(any(feature = "renderer", feature = "security-headers"))]
 pub(crate) fn unescape(v: &str) -> String {
     if !v.contains('&') {
         return v.to_string();

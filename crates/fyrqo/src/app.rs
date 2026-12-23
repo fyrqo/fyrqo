@@ -184,6 +184,9 @@ pub struct EndpointModule {
     pub cache: Option<String>,
 }
 
+/// The route id of pages no route matched, and of routes a build's lists do not have.
+pub const ANY_ROUTE: &str = "*";
+
 /// One route.
 #[derive(Clone)]
 pub struct Route {
@@ -2490,7 +2493,7 @@ impl Inner {
             node = (layout.render)(render.clone(), props).await?;
         }
         let mut shell = crate::html::esc(&node);
-        let id = format!(":elements:{}", ctx.route_id().unwrap_or(crate::inventory::ANY_ROUTE));
+        let id = format!(":elements:{}", ctx.route_id().unwrap_or(ANY_ROUTE));
         if self.manifest.islands.contains_key(&id) {
             let props = Value::object([("client:load", Value::Bool(true))]);
             let marker = render.island(&id, "Elements", props, |_| async { Ok(Value::Null) }, None).await?;
