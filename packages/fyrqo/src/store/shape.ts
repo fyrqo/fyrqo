@@ -24,10 +24,22 @@ export const FIELDS = new WeakMap<object, Field>()
 export const fieldOf = (v: unknown): Field | undefined =>
   v && typeof v === 'object' ? FIELDS.get(v) : undefined
 
+/** A place that an optimistic update changed, a signal or a `reactive` object, and how it left it. */
+export interface Undo {
+  readonly after: unknown
+  /** Whether the place still is like that. */
+  same(): boolean
+  /**
+   * Takes the change out. What something else changed since stays, as does `later`, an update that came after it.
+   * `true`: the two cannot be told apart, so nothing is taken out.
+   */
+  back(later?: Undo): unknown
+}
+
 /** What an optimistic update (`mutation`) changes, while it runs. */
 interface Update {
-  /** Per changed signal or `reactive` object: keeps how the update leaves it, and gives back how to undo that. */
-  readonly marks: Map<object, () => () => void>
+  /** Per changed signal or `reactive` object: looks at how the update leaves it. */
+  readonly marks: Map<object, () => Undo>
   /** The objects it made, each with what it held when the update was done. */
   readonly made: Map<object, object>
 }

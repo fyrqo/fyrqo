@@ -9,7 +9,7 @@
  */
 import { trust } from '#config/guards'
 import { batch, computed, createRoot, type Signal, signal, untrack } from '#core'
-import { FIELDS, isPlainObject, keyOf, putField, UNDO } from './shape.ts'
+import { FIELDS, isPlainObject, keyOf, putField, UNDO, type Undo } from './shape.ts'
 
 /** What reads which keys an object has (or how many entries a collection has) depends on. */
 const KEYS: unique symbol = Symbol('fyrqo.keys')
@@ -69,10 +69,14 @@ function tell(part: Part, keys: unknown[]): void {
   const { signals } = part
   if (!signals) return
   keys.push(ALL)
+  // An optimistic update has nothing to put back here: that it is taken back is one more change.
+  const { update } = UNDO
+  UNDO.update = undefined
   batch(() => {
     // `update`: an effect that writes a state does not follow it.
     for (const key of keys) signals.get(key)?.update((n) => n + 1)
   })
+  UNDO.update = update
 }
 
 /** The object behind a reactive one (the value itself otherwise). */
@@ -210,8 +214,9 @@ function adopt(value: object, state: State, seen: Map<object, object>): object {
   // What an optimistic update makes goes with the place it was put in: only how the update leaves it is kept.
   const { update } = UNDO
   update?.marks.set(part, () => {
-    update.made.set(raw, shell(raw, part.extra))
-    return () => {}
+    const after = shell(raw, part.extra)
+    update.made.set(raw, after)
+    return left(raw, after, () => {})
   })
   state.given.set(value, raw)
   seen.set(value, raw)
@@ -235,9 +240,16 @@ function remember(part: Part): void {
   const before = shell(raw, extra)
   update.marks.set(part, () => {
     const after = shell(raw, extra)
-    return () => undo(part, before, after, raw, update.made)
+    return left(raw, after, (later) => undo(part, before, after, raw, update.made, later?.after))
   })
 }
+
+/** How an optimistic update left `raw`: `after` is a copy of it from then. */
+const left = (raw: object, after: object, back: Undo['back']): Undo => ({
+  after,
+  same: () => alike(inside(raw, raw), inside(after, raw)),
+  back,
+})
 
 /** Lets `run` change the state's own `list` from `at` on, and tells what read an item that is another one now. */
 function relist<T>(part: Part, list: unknown[], at: number, run: () => T): T {
@@ -288,7 +300,7 @@ function refill(part: Part, next: unknown[]): void {
 
 /**
  * Takes back what an update did to `part`, which held `before` and then `after`. What something else changed in `now`
- * since then stays. `made` has the objects the update made, as it left them.
+ * since then stays. `made` has the objects the update made, as it left them. `later`: how an update that stays left it.
  */
 function undo(
   part: Part,
@@ -296,6 +308,7 @@ function undo(
   after: object,
   now: object,
   made: Map<object, object>,
+  later?: unknown,
 ): void {
   // An object the update put in the place of another one: the old one is back, with what changed in the new one.
   const swap = (old: unknown, by: unknown): void => {
@@ -316,9 +329,11 @@ function undo(
   }
   const next = contents(before, part.raw)
   const at = contents(now, part.raw)
-  for (const key of changes(contents(after, part.raw), at))
-    if (at.has(key)) next.set(key, at.get(key))
-    else next.delete(key)
+  for (const by of [now, later])
+    if (isObject(by))
+      for (const key of changes(contents(after, part.raw), contents(by, part.raw)))
+        if (at.has(key)) next.set(key, at.get(key))
+        else next.delete(key)
   for (const [key, v] of next) swap(v, at.get(key))
   refill(part, [...next].flat())
 }

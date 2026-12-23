@@ -1344,7 +1344,7 @@ Options of `mutation`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `optimistic?` | `(input: I) => void` | Changes the page at once, as if the write had worked; undone on its own when it fails. |
-| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. |
+| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. A list of keys also counts when it failed and something else has changed a signal since that `optimistic` changed. |
 
 #### `Path`
 

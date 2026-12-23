@@ -506,14 +506,19 @@ save.error.value     // what the last write threw
 save.data.value      // the last write's result
 ```
 
-`optimistic` changes the page at once. When the write fails, its change is undone, and only its change: another
-write's optimistic change made since stays (it is applied again over the undone state), and data the server sent in
-the meantime is not replaced. When the write works, the resources under `invalidate` are fetched again. On the
+`optimistic` changes the page at once. When the write works, the resources under `invalidate` are fetched again. On the
 server a mutation only runs its write.
 
-It can change [`reactive`](/docs/signals#reactive-write-it-as-plain-javascript) state too:
+When the write fails, its change is undone, and only its change: another write's optimistic change made since stays (it
+is applied again over the undone state, but not over a newer answer of the server), and data the server sent in the
+meantime is not replaced. A signal that something else has changed since, such as a list in which the visitor ticked
+another row, does not go back to its old value: the resources under `invalidate` are fetched again, and the server's
+answer replaces it. This needs `invalidate` as a list of keys. A function gets the result of a write that worked, so it
+is not called then, and a warning in development tells that the page may show what was not saved.
+
+`optimistic` can change [`reactive`](/docs/signals#reactive-write-it-as-plain-javascript) state too:
 `optimistic: (todo) => { state.todos.push(todo) }`. That is undone key by key and item by item, so a row added or a
-field typed in the meantime stays.
+field typed in the meantime stays, and nothing is fetched for it.
 
 ## API
 
@@ -623,7 +628,7 @@ Options of `mutation`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `optimistic?` | `(input: I) => void` | Changes the page at once, as if the write had worked; undone on its own when it fails. |
-| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. |
+| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. A list of keys also counts when it failed and something else has changed a signal since that `optimistic` changed. |
 
 ### `Mutation`
 

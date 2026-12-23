@@ -34,7 +34,7 @@ import { deep } from './equals.ts'
 import { isBrowser, persistedStore } from './helpers.ts'
 import { listen } from './listen.ts'
 import { type ReconcileOptions, reconciler } from './reconcile.ts'
-import { UNDO } from './shape.ts'
+import { UNDO, type Undo } from './shape.ts'
 
 /** Where a resource is: nothing to fetch, a first fetch, a fetch over data it has, done, or failed. */
 export type ResourceStatus = 'idle' | 'loading' | 'refreshing' | 'success' | 'error'
@@ -125,6 +125,8 @@ interface Common {
   readonly updatedAt: Signal<number>
   users: number
   stale: boolean
+  /** The next answer is told as a new one, also if it is equal: what the page made of the last one is wrong. */
+  anew?: boolean
   gc?: ReturnType<typeof setTimeout> | undefined
   /** Lets go of the store of its saved copy. The copy stays. */
   free?: (() => void) | undefined
@@ -261,7 +263,8 @@ function start<T>(e: Entry<T>, how: Fetching<T>, force: boolean): Promise<void> 
         const value = await how.fetch(controller.signal)
         if (!latest()) return
         batch(() => {
-          e.data.value = how.merge(e.data.peek(), value)
+          e.data.value = how.merge(e.anew ? undefined : e.data.peek(), value)
+          e.anew = false
           e.updatedAt.value = Date.now()
           e.status.value = 'success'
         })
@@ -519,6 +522,11 @@ function sourced<S, T>(
  *   await invalidate(['product'])
  */
 export function invalidate(filter: KeyFilter): Promise<void> {
+  return renew(filter)
+}
+
+/** `anew`: the next answer is told as a new one, also if it is what the last one was. */
+function renew(filter: KeyFilter, anew?: boolean): Promise<void> {
   const match =
     typeof filter === 'function'
       ? filter
@@ -527,24 +535,25 @@ export function invalidate(filter: KeyFilter): Promise<void> {
   for (const e of cache.values()) {
     if (!match(e.key)) continue
     e.stale = true
+    if (anew) e.anew = true
     const run = e.users ? e.load?.(true) : undefined
     if (run) runs.push(run)
   }
   return Promise.all(runs).then(() => undefined)
 }
 
-/** One optimistic update still on the page: how to apply it again, and how to undo what it wrote. */
+/** One optimistic update still on the page: how to apply it again, and how to undo what it wrote, by place. */
 interface Layer {
   apply: () => void
-  undo: (() => void)[]
-  settled: boolean
+  undo: [place: object, how: Undo][]
+  settled?: boolean
 }
 const layers: Layer[] = []
 
 /** Applies `layer`, keeping what each signal and `reactive` object it writes was before. */
 function apply(layer: Layer): void {
   // By the first write of each; `reactive` adds its objects itself.
-  const marks = new Map<object, () => () => void>()
+  const marks = new Map<object, () => Undo>()
   const outer = UNDO.update
   UNDO.update = { marks, made: new Map() }
   try {
@@ -552,38 +561,52 @@ function apply(layer: Layer): void {
     recordWrites(
       () => untrack(layer.apply),
       (s, prev) => {
-        if (marks.has(s)) return
-        // Undone only while the signal still holds what this update left: a newer answer from the server stays.
+        if (marks.has(s) || !UNDO.update) return
         marks.set(s, () => {
           const after = s.peek()
-          return () => {
-            if (Object.is(s.peek(), after)) s.value = prev
+          const same = (): boolean => Object.is(s.peek(), after)
+          return {
+            after,
+            same,
+            back(later) {
+              if (later || !same()) return true
+              s.value = prev
+            },
           }
         })
       },
     )
   } finally {
     UNDO.update = outer
-    layer.undo = [...marks.values()].map((mark) => mark()).reverse()
+    layer.undo = [...marks].map(([place, mark]): [object, Undo] => [place, mark()]).reverse()
   }
 }
 
-/** Takes `layer` out: the updates after it are undone, it is undone, and they are applied again over the result. */
-function rollback(layer: Layer): void {
+/**
+ * Takes the change of `layer` back, and tells whether something else changed the same thing since: that stays then.
+ * The updates after it are undone too, and applied again over the result. One of them that is no longer as it left the
+ * page stays as it is: the visitor went on with it, or it is in the server's answer already. It is not applied twice.
+ */
+function rollback(layer: Layer): boolean {
   const at = layers.indexOf(layer)
-  if (at < 0) return
-  const after = layers.slice(at + 1)
-  batch(() => {
-    for (const l of [...after].reverse()) for (const u of l.undo) u()
-    for (const u of layer.undo) u()
-    layers.splice(at, 1)
-    for (const l of after) apply(l)
-  })
+  layers.splice(at, 1)
+  const again: Layer[] = []
+  /** What stays, by place. */
+  const held = new Map<object, Undo>()
+  for (const l of layers.slice(at).reverse()) {
+    const same = l.undo.every(([place, how]) => !held.has(place) && how.same())
+    for (const [place, how] of l.undo)
+      if (same) how.back()
+      else held.set(place, how)
+    if (same) again.unshift(l)
+  }
+  const mixed = layer.undo.filter(([place, how]) => how.back(held.get(place)))
+  again.forEach(apply)
+  return mixed.length > 0
 }
 
-/** Keeps a settled update's change, once no update before it can still be undone. */
-function settle(layer: Layer): void {
-  layer.settled = true
+/** Lets go of the settled updates that no update before them can undo any more. */
+function settle(): void {
   while (layers[0]?.settled) layers.shift()
 }
 
@@ -591,7 +614,10 @@ function settle(layer: Layer): void {
 export interface MutationOptions<I, R> {
   /** Changes the page at once, as if the write had worked; undone on its own when it fails. */
   optimistic?: (input: I) => void
-  /** The resource keys to mark stale and fetch again when the write worked. */
+  /**
+   * The resource keys to mark stale and fetch again when the write worked. A list of keys also counts when it failed
+   * and something else has changed a signal since that `optimistic` changed.
+   */
   invalidate?: readonly KeyFilter[] | ((result: R, input: I) => readonly KeyFilter[])
 }
 
@@ -628,35 +654,43 @@ export function mutation<I, R>(
     error,
     data,
     async run(input) {
-      const { optimistic } = options
+      const { optimistic, invalidate: stale } = options
       const layer: Layer | undefined =
-        optimistic && isBrowser()
-          ? { apply: () => optimistic(input), undo: [], settled: false }
-          : undefined
-      batch(() => {
-        running.update((n) => n + 1)
-        error.value = undefined
-        if (layer) {
-          layers.push(layer)
-          apply(layer)
-        }
-      })
+        optimistic && isBrowser() ? { apply: () => optimistic(input), undo: [] } : undefined
+      const refresh = (filters: readonly KeyFilter[] = [], anew?: boolean): Promise<unknown> =>
+        Promise.all(filters.map((filter) => renew(filter, anew)))
       try {
+        batch(() => {
+          running.update((n) => n + 1)
+          error.value = undefined
+          if (layer) {
+            layers.push(layer)
+            apply(layer)
+          }
+        })
         const result = await write(input)
         dropPrefetched()
-        batch(() => {
-          data.value = result
-          if (layer) settle(layer)
-        })
-        const stale = options.invalidate
-        const filters = typeof stale === 'function' ? stale(result, input) : (stale ?? [])
-        await Promise.all(filters.map(invalidate))
+        data.value = result
+        if (layer) {
+          layer.settled = true
+          settle()
+        }
+        await refresh(typeof stale === 'function' ? stale(result, input) : stale)
         return result
       } catch (e) {
+        let mixed = false
         batch(() => {
           error.value = e
-          if (layer) rollback(layer)
+          // One that was saved stays, also when `invalidate` throws.
+          if (layer && !layer.settled) mixed = rollback(layer)
         })
+        settle()
+        // What the page shows is neither the old state nor the server's.
+        if (mixed && typeof stale === 'object') await refresh(stale, true)
+        else if (mixed && import.meta.env.DEV)
+          console.warn(
+            '[fyrqo] mutation: the server refused a write, and something else has changed what `optimistic` changed, so the page may show what was not saved. Give `invalidate` a list of keys: they are fetched again then.',
+          )
         return undefined
       } finally {
         running.update((n) => n - 1)
