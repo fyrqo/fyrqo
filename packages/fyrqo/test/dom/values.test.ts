@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { signal } from '#core'
 import { hydrate, render } from '../../src/dom/index.ts'
 import { type Component, islands, mismatches } from './islands.ts'
@@ -46,6 +46,69 @@ test('what the visitor chose stays chosen when the list grows, and the state sti
   list.value = ['rom', 'ber', 'par']
   await Bun.sleep(0)
   expect(select.value).toBe('rom')
+})
+
+describe('a choice that somebody takes back', () => {
+  const source = `import { For } from 'fyrqo'
+    const Options = (p) => <For each={p.list.value}>{(o) => <option value={o}>{o}</option>}</For>
+    export const all = {
+      after: (p) => <form><select value={p.city.value} onChange={p.hear}><Options list={p.list} /></select></form>,
+      before: (p) => <form><select onChange={p.hear} value={p.city.value}><Options list={p.list} /></select></form>,
+      input: (p) => <form><select onInput={p.hear} value={p.city.value}><Options list={p.list} /></select></form>,
+      spread: (p) => <form><select {...{ onChange: p.hear, value: p.city.value }}><Options list={p.list} /></select></form>,
+    }`
+  const orders = ['after', 'before', 'input', 'spread'] as const
+
+  const pause = () => new Promise((done) => setTimeout(done))
+
+  /** A list of cities in which the visitor chooses `par`, which `hear` is told. */
+  const choose = async (order: (typeof orders)[number], hear: (e: Event) => void) => {
+    const { all } = (await load(source, 'dom')) as unknown as { all: Record<string, Component> }
+    const list = signal(['ber', 'par'])
+    const city = signal('ber')
+    document.body.replaceChildren()
+    render(() => all[order]?.({ list, city, hear: (e: Event) => hear(e) }), document.body)
+    const select = document.querySelector('select') as HTMLSelectElement
+    select.value = 'par'
+    for (const type of ['input', 'change']) select.dispatchEvent(new Event(type, { bubbles: true }))
+    await pause()
+    /** What is chosen once other options came. */
+    const after = async (...options: string[]): Promise<string> => {
+      list.value = options
+      await pause()
+      return select.value
+    }
+    return { select, city, after }
+  }
+
+  test.each(orders)('by the app, past its state: %s', async (order) => {
+    const page = await choose(order, (e) => {
+      ;(e.target as HTMLSelectElement).value = 'ber'
+    })
+    expect(page.select.value).toBe('ber')
+    expect(await page.after('ber', 'par', 'rom')).toBe('ber')
+  })
+
+  test.each(orders)('by the state, for one that has no option yet: %s', async (order) => {
+    let set: (() => void) | undefined
+    const page = await choose(order, () => set?.())
+    set = () => {
+      page.city.value = 'rom'
+    }
+    page.select.value = 'ber'
+    for (const type of ['input', 'change'])
+      page.select.dispatchEvent(new Event(type, { bubbles: true }))
+    expect(await page.after('ber', 'par', 'rom')).toBe('rom')
+  })
+
+  test('by a reset of the form', async () => {
+    const page = await choose('after', () => {})
+    expect(page.select.value).toBe('par')
+    page.select.form?.reset()
+    await pause()
+    expect(page.select.value).toBe('ber')
+    expect(await page.after('ber', 'par', 'rom')).toBe('ber')
+  })
 })
 
 test('a value that is no number, or none, does not stop an island', async () => {

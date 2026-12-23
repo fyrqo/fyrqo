@@ -74,6 +74,8 @@ export interface Field extends Element {
   selected?: boolean
   defaultSelected?: boolean
   options?: ArrayLike<Field>
+  multiple?: boolean
+  form?: Element | null
 }
 
 /**
@@ -576,12 +578,15 @@ export function prop(el: Element, name: string, value: Value, field: Field = el)
 export function select(el: Field, value: Value): void {
   let values: Set<string>
   let keep = known.get(el) === null
+  /** What it held after the last look. */
+  let was: unknown
   const apply = () => {
     for (const option of el.querySelectorAll('option')) {
       const selected = values.has(option.value)
       if (option.selected !== selected) option.selected = selected
-      if (selected && !el.hasAttribute('multiple')) break
+      if (selected && !el.multiple) break
     }
+    was = held(el)
     note(el)
   }
   bindValue(value, (v) => {
@@ -592,9 +597,22 @@ export function select(el: Field, value: Value): void {
   // Choices can arrive later than the binding, for example in a list filled by a resource. By then the visitor may have
   // chosen something else.
   if (getOwner()) {
-    on(el, 'change', () => {
-      values = new Set(chosen(el))
-    })
+    const look = () => {
+      if (held(el) !== was) values = new Set(chosen(el))
+      was = held(el)
+    }
+    // Once the event is over: the app may take the choice back, and a reset of the form chooses the first option.
+    const later = () => setTimeout(look)
+    // Before the handlers of the app: they may give the select another value, or other options.
+    el.addEventListener(
+      'change',
+      () => {
+        look()
+        later()
+        if (el.form) on(el.form, 'reset', later)
+      },
+      true,
+    )
     const observer = new MutationObserver(apply)
     observer.observe(el, { childList: true, subtree: true, attributeFilter: ['value'] })
     onCleanup(() => observer.disconnect())
