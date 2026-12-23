@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BuildConfig, BuildMetafile, BunPlugin } from 'bun'
 import type { DevTransforms } from '#compiler'
-import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin, RouteCuts } from '#compiler'
+import { BROWSER_DEFINE, builtInEnv, fyrqoPlugin, inputFile, RouteCuts } from '#compiler'
 import {
   API_SECURITY_CHECK,
   CACHE_IMMUTABLE,
@@ -909,7 +909,7 @@ export async function build(
   const inputs = new Set<string>()
   // Bun records inputs relative to the process even when --root sets the output layout.
   const read = (metafile: BuildMetafile | undefined, browser?: Set<string>): void => {
-    for (const key of Object.keys(metafile?.inputs ?? {}))
+    for (const key of Object.keys(metafile?.inputs ?? {}).map(inputFile))
       if (!key.includes(':') || isAbsolute(key)) {
         const path = resolve(key)
         inputs.add(path)

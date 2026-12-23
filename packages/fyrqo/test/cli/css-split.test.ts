@@ -375,6 +375,37 @@ export function Open() {
   }, 15_000)
 })
 
+test('a stylesheet imported as text is that text in the module, and in no page', async () => {
+  const root = create({
+    'fyrqo.config.ts': `export default { elements: { 'x-card': './src/card.ts' } }\n`,
+    'src/routes/+page.tsx': `import { Frame } from '../Frame.tsx'
+export default function Home() {
+  return <main><Frame /><x-card /></main>
+}
+`,
+    // An island: the server renders it too. It shows the sheet of the element on the page itself.
+    'src/Frame.tsx': `import css from './frame.css' with { type: 'text' }
+import './card.css'
+export function Frame() {
+  return <iframe srcdoc={css} onLoad={() => {}} />
+}
+`,
+    'src/frame.css': 'body { order: 1; }',
+    'src/card.ts': `import css from './card.css' with { type: 'text' }
+customElements.define('x-card', class extends HTMLElement { css = css })
+`,
+    'src/card.css': '.card { order: 2; }',
+  })
+  const { clientDir, serverEntry } = await buildApp(root)
+  expect(textOf(clientDir, manifestOf(clientDir).css)).toBe('.card{order:2}')
+  const app: { handler: (r: Request) => Promise<Response> } = await import(serverEntry)
+  const response = await app.handler(new Request('http://localhost/'))
+  expect(await response.text()).toContain('<iframe srcdoc="body { order: 1; }"')
+  const scripts = [...new Bun.Glob('**/*.js').scanSync({ cwd: clientDir, absolute: true })]
+  const code = scripts.map((file) => readFileSync(file, 'utf8')).join('\n')
+  for (const text of ['body { order: 1; }', '.card { order: 2; }']) expect(code).toContain(text)
+})
+
 describe('the client router', () => {
   /** The router chunk of a build of an app with client navigation and `css`. */
   const router = async (css: string): Promise<string> => {
