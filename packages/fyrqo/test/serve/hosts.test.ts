@@ -217,6 +217,39 @@ test('node:http: a `//host/` target can neither pass the cross-site check nor re
   }
 })
 
+test.each([
+  ['bun', serveBun],
+  ['node:http', serveNode],
+] as const)(
+  '%s: a body over the limit gets the 413 that says so, by whatever length',
+  async (_, start) => {
+    const s = await start(app, {
+      port: 0,
+      host: '127.0.0.1',
+      limits: { bodyBytes: 1000 },
+      shutdown: { signals: false, timeout: 200 },
+    })
+    try {
+      const upload = async (size: number, declared: boolean) => {
+        const body = 'x'.repeat(size)
+        const answer = await fetch(`http://127.0.0.1:${s.port}/x`, {
+          method: 'POST',
+          body: declared ? body : new Blob([body]).stream(),
+        })
+        return [answer.status, await answer.text()]
+      }
+      const refused = [413, '{"status":413,"message":"Request body is larger than 1000 bytes"}']
+      for (const declared of [true, false]) {
+        expect((await upload(1000, declared))[0]).toBe(200)
+        expect(await upload(1001, declared)).toEqual(refused)
+        expect(await upload(500_000, declared)).toEqual(refused)
+      }
+    } finally {
+      await s.stop()
+    }
+  },
+)
+
 test('serve() picks the host it runs on', async () => {
   const s = await serve(app, { port: 0, host: '127.0.0.1', shutdown: { signals: false } }, [
     '--include',

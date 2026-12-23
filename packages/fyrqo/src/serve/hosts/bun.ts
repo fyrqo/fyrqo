@@ -31,6 +31,9 @@ const noSharedPort =
     ? null
     : `Bun on ${process.platform} gives every connection to one of the processes sharing a port`
 
+/** The largest body that Bun takes unless it is told otherwise. */
+const BUN_BODY_BYTES = 128 * 1024 * 1024
+
 /** `Bun.file` streams with sendfile where it can. */
 export const bunFiles: Files = {
   async stat(path) {
@@ -143,10 +146,8 @@ function openAll(
     return Bun.serve({
       ...where,
       ...(tls ? { tls: { cert: tls.cert, key: tls.key } } : {}),
-      // One more byte than the limit, so our own check answers with a clear 413.
-      ...(opts.limits?.bodyBytes !== undefined
-        ? { maxRequestBodySize: opts.limits.bodyBytes + 1 }
-        : {}),
+      // Not our own limit: Bun would answer with an empty 413 before our check, whose 413 says what the limit is.
+      maxRequestBodySize: Math.max(BUN_BODY_BYTES, (opts.limits?.bodyBytes ?? 0) + 1),
       async fetch(request, srv) {
         let upgraded = false
         limit.begin(request, srv)
