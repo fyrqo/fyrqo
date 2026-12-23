@@ -365,7 +365,8 @@ export function syncCatalogs(
   return out
 }
 
-const TOKEN = /\\[\s\S]|\{([\w$]+)\}|<(\/?\d+\/?)>/g
+/** What is no text in a message: an escaped character, a slot (its name in group 1), a tag (group 2). */
+export const TOKEN = /\\[\s\S]|\{([\w$]+)\}|<(\/?\d+\/?)>/g
 
 /** Stress layout in dev while keeping placeholders, markup and protected words byte-for-byte. */
 function pseudo(text: string, i: ResolvedI18n): string {

@@ -7,7 +7,7 @@ import type { TranslationBatch, TranslationRequest, TranslationStore } from '#i1
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
 import { catalogFile, catalogText, readCatalog, readText } from './catalog.ts'
 import { pathMatcher } from './content.ts'
-import { type AppMessage, brokenTranslation, extractProject, syncCatalogs } from './index.ts'
+import { type AppMessage, brokenTranslation, extractProject, syncCatalogs, TOKEN } from './index.ts'
 import { validSegment } from './paths.ts'
 import { pluralRule } from './plural.ts'
 import { entryKey, type PoEntry, type PoFile } from './po.ts'
@@ -38,21 +38,37 @@ function candidate(entry: PoEntry, previous?: string[]): boolean {
 
 /** Finds words in every script, also in those that write no spaces. */
 const words = new Intl.Segmenter('en', { granularity: 'word' })
+const inWord = /[\p{L}\p{M}\p{N}_]/u
 
-/** Whether the message has this term as a word: "Pro" is not in "Profile". */
+/** A message as it reads: no tags, a space for each slot, and one spelling of a letter with an accent. */
+const asRead = (text: string): string =>
+  text
+    .replace(TOKEN, (token, slot, tag) => (slot ? ' ' : tag ? '' : token.slice(1)))
+    .normalize('NFC')
+
+/** Whether the message has this term as a word: "Pro" is in "Pro's", not in "Profile". */
 const hasTerm = (message: AppMessage, term: string): boolean =>
-  [message.msgid, message.plural ?? ''].some((text) => {
-    if (!text.includes(term)) return false
-    const edges = new Set([text.length, ...Array.from(words.segment(text), (word) => word.index)])
-    return [...edges].some((at) => text.startsWith(term, at) && edges.has(at + term.length))
+  [message.msgid, message.plural ?? ''].map(asRead).some((text) => {
+    const wanted = term.normalize('NFC')
+    if (!text.includes(wanted)) return false
+    const starts = new Set(Array.from(words.segment(text), (word) => word.index))
+    const edge = (at: number) =>
+      starts.has(at) || !inWord.test(text[at - 1] ?? '') || !inWord.test(text[at] ?? '')
+    for (let at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + 1))
+      if (edge(at) && edge(at + wanted.length)) return true
+    return false
   })
+
+/** Whether a form of the translation does without these words. */
+const lacks = (forms: string[], wanted: string, spelling = (text: string) => text): boolean =>
+  forms.some((text) => !spelling(asRead(text)).includes(spelling(wanted.normalize('NFC'))))
 
 /** The glossary's translations that a proposal does without. It may be right: words are inflected, and move. */
 const otherWords = ({ message, entry }: Item, glossary: Options['glossary'] = {}) =>
   Object.entries(glossary).flatMap(([term, translation]) =>
     translation !== false &&
     hasTerm(message, term) &&
-    entry.msgstr.some((text) => !text.toLowerCase().includes(translation.toLowerCase()))
+    lacks(entry.msgstr, translation, (text) => text.toLowerCase())
       ? [{ term, translation }]
       : [],
   )
@@ -75,11 +91,7 @@ function examine(
   if (problem) return problem.startsWith('protected') ? problem : 'slots or markup'
   if (item.entry.msgctxt === 'route' && !forms.every(validSegment)) return 'route segment'
   for (const [term, translation] of Object.entries(glossary))
-    if (
-      translation === false &&
-      forms.some((text) => !text.includes(term)) &&
-      hasTerm(source, term)
-    )
+    if (translation === false && lacks(forms, term) && hasTerm(source, term))
       return `glossary: "${term}" stays as it is`
   return forms
 }
@@ -221,14 +233,8 @@ async function request(
       clearTimeout(timer)
       signal?.removeEventListener('abort', stop)
     }
-    if (
-      !isRecord(result) ||
-      !Array.isArray(result.translations) ||
-      result.translations.length !== batch.messages.length
-    )
-      throw new Error(
-        '[fyrqo] Provider must return one translation per message in order. Fewer messages in a batch can help (i18n.ai.batch.maxMessages).',
-      )
+    if (!isRecord(result) || !Array.isArray(result.translations))
+      throw new Error('[fyrqo] Provider must return { translations }, one per message in order.')
     return result.translations
   }
 }
@@ -293,12 +299,14 @@ function batches(
   make: (subset: Item[]) => TranslationBatch,
   /** What the run has spent of its limit. */
   spent = 0,
+  /** Messages in a request, where the provider lost count of more. */
+  most = Number.MAX_SAFE_INTEGER,
 ) {
   const maxMessages = Number(flag(args, '--max-messages') ?? Number.MAX_SAFE_INTEGER)
   const limit = Number(flag(args, '--max-tokens') ?? Number.MAX_SAFE_INTEGER)
   if (![limit, maxMessages].every((n) => Number.isSafeInteger(n) && n > 0))
     throw new Error('Use positive integer message and token limits')
-  const max = options?.batch?.maxMessages ?? d.I18N_BATCH
+  const max = Math.min(options?.batch?.maxMessages ?? d.I18N_BATCH, most)
   const ceiling = options?.batch?.maxTokens ?? d.I18N_BATCH_TOKENS
   const overhead = estimate(make([]))
   let tokens = spent
@@ -406,8 +414,8 @@ interface Job {
   i18n: ResolvedI18n
   locale: string
   make: (items: Item[]) => TranslationBatch
-  /** The next requests for these messages, within the limits of the run. */
-  plan: (items: Item[]) => Item[][]
+  /** The next requests for these messages, within the limits of the run and with `most` messages each. */
+  plan: (items: Item[], most?: number) => Item[][]
   /** Texts that are there already, by message key: nobody is asked. */
   values: Record<string, unknown> | undefined
   save: (drafts: Draft[]) => number
@@ -424,8 +432,14 @@ async function answers(job: Job, group: Item[], batch: TranslationBatch): Promis
   return request(config, i18n.ai.provider, batch, i18n.ai, watch, signal)
 }
 
+interface Open extends Refused {
+  item: Item
+  /** Set where the provider lost count of its texts: how many messages the next request has at most. */
+  most?: number
+}
+
 /** Each answer counts alone: a wrong one costs no other message its translation. */
-async function completeBatch(job: Job, group: Item[], refused: (Refused & { item: Item })[]) {
+async function completeBatch(job: Job, group: Item[], refused: Open[]) {
   const { i18n, locale, queue } = job
   const lease = await queue?.claim(
     locale,
@@ -436,7 +450,13 @@ async function completeBatch(job: Job, group: Item[], refused: (Refused & { item
   try {
     const batch = job.make(group)
     const drafts: Draft[] = []
-    for (const [index, value] of (await answers(job, group, batch)).entries()) {
+    const texts = await answers(job, group, batch)
+    // Too few or too many: nobody knows which text is whose, so none is taken.
+    const lost = texts.length !== group.length
+    const why = `${texts.length} translations for ${group.length} messages`
+    const most = Math.ceil(group.length / 2)
+    if (lost) refused.push(...group.map((item) => ({ item, message: item.message, why, most })))
+    for (const [index, value] of lost ? [] : texts.entries()) {
       const item = group[index]
       if (!item || value === null) continue
       const count = batch.categories?.length ?? 1
@@ -463,7 +483,7 @@ async function completeBatch(job: Job, group: Item[], refused: (Refused & { item
 /** Asks for every message once, then again for the refused ones alone, while that helps. */
 async function completeAll(job: Job, groups: Item[][], done: (written: number) => void) {
   const retries = job.values ? 0 : (job.i18n.ai?.retries ?? d.I18N_RETRIES)
-  let refused: (Refused & { item: Item })[] = []
+  let refused: Open[] = []
   for (let tries = 0, open = groups; open.length; tries++) {
     const asked = new Set(open.flat())
     const before = refused.length
@@ -471,7 +491,9 @@ async function completeAll(job: Job, groups: Item[][], done: (written: number) =
     for (const group of open) done(await completeBatch(job, group, refused))
     // No answer fits some messages: each further try would cost the same.
     const helps = tries === 0 || refused.length < before
-    open = helps && tries < retries ? job.plan(refused.map((r) => r.item)) : []
+    const most = Math.min(...refused.flatMap((r) => r.most ?? []))
+    const next = refused.map((r) => r.item)
+    open = helps && tries < retries ? job.plan(next, most) : []
   }
   return refused
 }
@@ -576,15 +598,15 @@ export async function drafts(
   const { groups, tokens } = batches(eligible, ai, args, make)
   let spent = tokens
   let written = 0
-  let refused: Refused[] = []
+  let refused: Open[] = []
   if (!dry) {
     const job: Job = {
       config,
       i18n,
       locale,
       make,
-      plan(items) {
-        const next = batches(items, ai, args, make, spent)
+      plan(items, most) {
+        const next = batches(items, ai, args, make, spent, most)
         spent = next.tokens
         return next.groups
       },
@@ -625,14 +647,18 @@ export async function drafts(
       ? JSON.stringify(result)
       : `${locale}: ${count} messages in ${groups.length} batches, ~${spent} tokens${result.estimatedCost === null ? '' : ` (~${result.estimatedCost.toFixed(4)})`}, ${written} drafts saved`,
   )
-  if (refused.length)
+  if (refused.length) {
+    const smaller = refused.some((r) => r.most)
+      ? ' Fewer messages in a request can help (`i18n.ai.batch.maxMessages`).'
+      : ''
     throw new Refusal(
       refused,
       `${locale}: ${refused.length} message${refused.length === 1 ? '' : 's'} got no valid translation`,
       pulling
         ? 'Correct them and import them again.'
-        : `Translate them in ${relative(config.root, catalogFile(i18n, locale))}, or run the command again.`,
+        : `Translate them in ${relative(config.root, catalogFile(i18n, locale))}, or run the command again.${smaller}`,
     )
+  }
 }
 
 const onDisk = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)

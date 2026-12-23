@@ -70,6 +70,27 @@ describe('the glossary', () => {
     await run('approve', '--key', 'Profile')
     expect(saved().Profile).toBe('Perfil')
   })
+  test('a word ends at an apostrophe or a dot too, and is read without tags and slots', async () => {
+    const cases: [string, string, NonNullable<Ai['glossary']>, string[]][] = [
+      ["Fyrqo's apps", 'Sus aplicaciones', { Fyrqo: false }, ['"Fyrqo" stays as it is']],
+      ['More on Fyrqo.com', 'Más en la web', { Fyrqo: false }, ['"Fyrqo" stays as it is']],
+      // The letter and its accent are two characters here.
+      ['Cafe\u0301 menu', 'Carta', { Café: false }, ['"Café" stays as it is']],
+      ['On <b>Fyrqo</b> Cloud', 'En <0>Fyrqo</0> Cloud', { 'Fyrqo Cloud': false }, []],
+      ['Hello {props.name}', 'Hola {name}', { name: 'nombre' }, []],
+    ]
+    for (const [text, answer, glossary, hints] of cases) {
+      const { run } = await app([text], () => answer, { glossary, retries: 0 })
+      const said = await run('translate').then(
+        () => run('review'),
+        (error: Error) => error.message,
+      )
+      expect([text, ...Array.from(said.matchAll(/glossary: (.+?)\)?$/gm), (m) => m[1])]).toEqual([
+        text,
+        ...hints,
+      ])
+    }
+  })
   test('a word that stays must be there; one with a translation is named in the review', async () => {
     const words: Record<string, string> = {
       'Your invoice': 'Tu factura',
@@ -151,6 +172,35 @@ describe('an answer that cannot be used', () => {
 Correct them and import them again.`,
     )
     expect(saved()).toEqual({ Home: 'Inicio, ai' })
+  })
+  test('of another length than the request: smaller requests follow, and the dev server does not pay again', async () => {
+    const eight = Array.from({ length: 8 }, (_, i) => `Text ${i}`)
+    /** A provider that loses count of more than `most` texts. */
+    const counting = async (most: number, settings: Partial<Ai> = {}) => {
+      const sizes: number[] = []
+      const provider: Ai['provider'] = async ({ messages }) => {
+        sizes.push(messages.length)
+        const all = messages.map((m) => `${m.id} (es)`)
+        return { translations: messages.length > most ? all.slice(1) : all }
+      }
+      return { sizes, ...(await app(eight, () => undefined, { provider, ...settings })) }
+    }
+    const some = await counting(3, { batch: { maxMessages: 6 } })
+    await some.run('translate')
+    // The two of the first plan that fit are kept.
+    expect(some.sizes).toEqual([6, 2, 3, 3])
+    expect(Object.keys(some.saved())).toHaveLength(8)
+    // One that never counts right costs a second try, not one for each half.
+    const none = await counting(0, { dev: true, requestsPerMinute: 100 })
+    await expect(none.run('translate')).rejects.toThrow('es: 8 messages got no valid translation')
+    await expect(none.run('translate')).rejects.toThrow('"Text 0" (3 translations for 4 messages)')
+    none.sizes.length = 0
+    const jobs = developmentDrafts(() => {})
+    await jobs.start(none.config)
+    expect(none.sizes).toEqual([8, 4, 4])
+    none.save(...eight, 'New')
+    await jobs.start(none.config)
+    expect(none.sizes.slice(3)).toEqual([1, 1])
   })
   test('is not paid for at each save during development', async () => {
     const { config, i18n, sent, save } = await app(texts, wrong, { dev: true })
