@@ -2,7 +2,7 @@
 "fyrqo": patch
 ---
 
-Changes (API): the end of a channel's connection, on every host. What a client sent before it left is handled first, in its order, and then `leave` runs, once for each connection that `join` let in. Before, messages were dropped when the client left, and a visitor who left while `join` ran never got their `leave`.
+Changes (API): the end of a channel's connection, on every host. What a client sent before it left is handled first, in its order, and then `leave` runs, once for each connection that `join` let in. Before, messages were dropped when the client left, and a visitor who left while `join` ran, or on the Rust server before their WebSocket was open, never got their `leave`.
 
 Changes (API): over SSE, the messages of one client arrive in the order it sent them, also when a network delays one of its requests. The Rust server answers such a request at once, as the others do. Before, it answered when the handler was done.
 

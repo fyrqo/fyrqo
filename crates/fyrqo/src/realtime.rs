@@ -1087,19 +1087,20 @@ pub struct WsUpgrade(pub Arc<WsSession>);
 #[derive(Clone)]
 pub struct WebTransport;
 
-/// A channel opened over WebTransport. Dropping the upgrade also closes an abandoned session.
+/// A channel opened over WebTransport.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 pub struct WebTransportUpgrade {
     pub stream: Arc<WsSession>,
-    _cleanup: Arc<CloseOnDrop>,
 }
 
-/// A stream-bound session: feed it messages, send what `outgoing` yields, `close` at the end.
+/// A stream-bound session: feed it messages, send what `outgoing` yields, `close` at the end. Dropping it closes the
+/// session too: no host serves the one of a visitor who left first, or of an answer that the app replaced.
 pub struct WsSession {
     pub session: Arc<Session>,
     pub outgoing: Mutex<Option<UnboundedReceiver<String>>>,
     pub max_bytes: usize,
+    _cleanup: CloseOnDrop,
 }
 
 struct CloseOnDrop {
@@ -1227,11 +1228,12 @@ async fn answer(
             // The host reports each frame it sends (`Session::delivered`).
             s.attach(tx, Some(Arc::default()));
             let mut r = http::Response::new(crate::Body::Empty);
-            let stream = Arc::new(WsSession { session: s, outgoing: Mutex::new(Some(rx)), max_bytes: max });
+            let cleanup = CloseOnDrop { session: s.clone(), platform: ctx.platform.clone() };
+            let outgoing = Mutex::new(Some(rx));
+            let stream = Arc::new(WsSession { session: s, outgoing, max_bytes: max, _cleanup: cleanup });
             if webtransport {
                 *r.status_mut() = http::StatusCode::NO_CONTENT;
-                let cleanup = CloseOnDrop { session: stream.session.clone(), platform: ctx.platform.clone() };
-                r.extensions_mut().insert(WebTransportUpgrade { stream, _cleanup: Arc::new(cleanup) });
+                r.extensions_mut().insert(WebTransportUpgrade { stream });
             } else {
                 *r.status_mut() = http::StatusCode::SWITCHING_PROTOCOLS;
                 r.extensions_mut().insert(WsUpgrade(stream));

@@ -45,6 +45,9 @@ impl Platform for Host {
     fn request_id(&self) -> Option<String> {
         Some("r1".into())
     }
+    fn can_upgrade(&self) -> bool {
+        true
+    }
 }
 
 impl Host {
@@ -317,6 +320,23 @@ fn read(events: &mut fyrqo::Body) -> (Vec<Json>, bool) {
             None => return (frames, false),
         }
     }
+}
+
+#[test]
+fn a_visitor_whose_websocket_never_opens_is_told_to_leave() {
+    let (host, log) = (Arc::new(Host::default()), Log::default());
+    let channel = Channel::new("notes")
+        .handler("join", slow(&host, &log, 0, "joined"))
+        .handler("leave", slow(&host, &log, 0, "left"));
+    let app = app(channel, json!({}));
+    let headers = [("upgrade", "websocket"), ("origin", "https://site.test")];
+    let answer = ask(&app, &host, request("GET", "notes", &headers, ""));
+    host.pass(0);
+    assert_eq!((answer.status().as_u16(), noted(&log)), (101, vec!["joined".to_string()]));
+    // The visitor leaves before the host has it, or the app gives another answer in its place.
+    drop(answer);
+    host.pass(0);
+    assert_eq!(noted(&log), ["left"]);
 }
 
 #[test]

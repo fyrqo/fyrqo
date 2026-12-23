@@ -23,8 +23,6 @@ pub fn finish_upgrade(mut response: Response, key: Option<HeaderValue>, on_upgra
     }
     let Some(WsUpgrade(ws)) = response.extensions_mut().remove::<WsUpgrade>() else { return response };
     let Some(key) = key else {
-        let session = ws.session.clone();
-        tokio::spawn(async move { session.close().await });
         let mut r = Response::new(Body::from("Missing Sec-WebSocket-Key"));
         *r.status_mut() = StatusCode::BAD_REQUEST;
         return r;
@@ -39,7 +37,6 @@ pub fn finish_upgrade(mut response: Response, key: Option<HeaderValue>, on_upgra
         if let Ok(upgraded) = on_upgrade.await {
             pump(TokioIo::new(upgraded), &ws, Duration::from_secs(WEBSOCKET_IDLE_TIMEOUT)).await;
         }
-        ws.session.close().await;
     });
     response
 }
