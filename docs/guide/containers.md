@@ -202,7 +202,9 @@ On a read-only root filesystem, mount a volume at that path.
 | readiness | `/_fyrqo/ready` | `init` in `src/hooks.ts` has finished | before that, after `init` threw until a later try works, while the queue of the app's jobs does not answer, and during shutdown |
 
 - **Probes don't wait in the queue.** At the CPU limit (`server.reserve`), requests wait in a queue, but probes,
-  metrics and profiles answer at once. A busy pod is not restarted for being busy.
+  metrics and profiles answer at once. A busy pod is not restarted for being busy. A probe still waits for the page that
+  is being made right now, and in the first seconds of a peak for several of them: give it more time than the one second
+  that Kubernetes has as the default (`timeoutSeconds`, below).
 - **A failed `init` doesn't restart the pod.** The pod stays alive, is not ready, and tries `init` again: after
   1 second, 2, 4 and so on, up to 30. It becomes ready when, say, the database is back. A rollout waits at that pod
   meanwhile. The server's log says why `init` failed, once for each try.
@@ -307,9 +309,11 @@ spec:
           livenessProbe:
             httpGet: { path: /_fyrqo/health, port: http }
             periodSeconds: 10
+            timeoutSeconds: 5
           readinessProbe:
             httpGet: { path: /_fyrqo/ready, port: http }
             periodSeconds: 5
+            timeoutSeconds: 5
           lifecycle:
             preStop:
               sleep: { seconds: 5 }

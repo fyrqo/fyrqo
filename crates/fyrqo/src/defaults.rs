@@ -41,6 +41,7 @@ pub const CACHE_UNSHARED_TIME: u64 = 5_000;
 pub const CACHE_WRITE_INTERVAL: u64 = 1_000;
 pub const CACHE_WRITE_TIMEOUT: u64 = 10_000;
 pub const CAPACITY_INTERVAL: u64 = 1_000;
+pub const CAPACITY_LATE: u64 = 100;
 pub const CAPACITY_RETRY_AFTER: u64 = 1;
 pub const CDN_CLOUDFLARE_TAG_HEADER: &str = "Cache-Tag";
 pub const CDN_CLOUDFLARE_TOKEN_ENV: &str = "CLOUDFLARE_API_TOKEN";
@@ -320,6 +321,7 @@ pub const LOG_REDACT: &[&str] = &[
     "auth",
 ];
 pub const LOG_REDACTED: &str = "[redacted]";
+pub const LOOP_TURN: u64 = 10;
 pub const MASKABLE_PADDING: f64 = 0.1;
 pub const METRICS_BUCKETS: &[f64] = &[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0];
 pub const METRICS_PATH: &str = "/_fyrqo/metrics";
@@ -467,7 +469,6 @@ pub const SPECULATION_EAGERNESS: &str = "moderate";
 pub const SQLITE_BUSY_PAUSE: u64 = 25;
 pub const SQLITE_BUSY_TIMEOUT: u64 = 5_000;
 pub const SQLITE_KV_SWEEP_WRITES: u64 = 64;
-pub const SQLITE_LOOP_TURN: u64 = 10;
 pub const SQLITE_PATH: &str = ":memory:";
 pub const SRC_DIR: &str = "src";
 pub const START_PARENT_ENV: &str = "FYRQO_START_PARENT";

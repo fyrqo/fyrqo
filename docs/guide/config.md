@@ -730,6 +730,8 @@ These can't be changed, and this is why.
 | `WORKER_STORE_INTERVAL` | `50` | Keeps an `app` store that changes at every request from filling the line between the workers. The first change goes at once. |
 | `WORKER_STORE_SIZE` | `65536` | Keeps large data that every worker loads for itself from going round. `sync: true` on a store sends any size. |
 | `WORKER_STORES` | `1000` | Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first. |
+| `CAPACITY_LATE` | `100` | A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second. |
+| `LOOP_TURN` | `10` | How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn. |
 | `START_RETRY_AFTER` | `5` | Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it. |
 | `SHUTDOWN_RESERVE` | `1000` | What a stop keeps of `server.shutdown.timeout` for its last steps, or a request or a job that takes all of it leaves them none. |
 | `SHUTDOWN_LOOK` | `20` | How soon a stop notices that the last answer is out. Bun has a count to look at, and no event. |
@@ -807,7 +809,6 @@ These can't be changed, and this is why.
 | `SQLITE_KV_SWEEP_WRITES` | `64` | Amortize indexed cleanup of expired keys in both runtimes. |
 | `SQLITE_BUSY_TIMEOUT` | `5000` | How long a write to a SQLite file waits for another writer. |
 | `SQLITE_BUSY_PAUSE` | `25` | The longest pause between two tries while another process writes to a SQLite file. |
-| `SQLITE_LOOP_TURN` | `10` | How long statements in a row keep the event loop, before the requests have their turn. |
 | `DATA_FILES_TEMP_AGE` | `3600000` | From this age on, a temporary file of `ctx.files` was left by a crash and is removed. |
 | `SCHEMA_MAX_ISSUES` | `100` | Bounded error response on both runtimes. |
 | `SCHEMA_MAX_DEPTH` | `64` | How many lists and objects inside each other a check goes through, on both runtimes. |

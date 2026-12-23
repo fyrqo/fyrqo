@@ -19,6 +19,7 @@ import {
 import { type TlsMaterial, tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
+import { cpuClocks } from './allowance.ts'
 import { idleLimit, keepAliveSeconds } from './bun-idle.ts'
 import type { BunServer } from './bun-reads.ts'
 import { loadTls } from './certs.ts'
@@ -307,8 +308,7 @@ export async function serveBun(
     memory: bunMemory,
     watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? bunProfiler : undefined,
-    cpu: role.cpu,
-    cores: role.cores,
+    cpu: cpuClocks(opts, role.cores),
   })
   const streams = new EventStreams()
   const servers = openAll(server, opts, tls, worker, streams)

@@ -5,7 +5,7 @@
  * another process holds is asked for again after a pause.
  */
 
-import { SQLITE_BUSY_PAUSE, SQLITE_LOOP_TURN } from '#config/defaults'
+import { LOOP_TURN, SQLITE_BUSY_PAUSE } from '#config/defaults'
 
 /** Those who wait for their turn, in the order they came. Short work (a statement) goes before a transaction. */
 interface Line {
@@ -99,7 +99,5 @@ export function inLoop<T>(value: T): T | Promise<T> {
       since = 0
     })
   }
-  return now - since < SQLITE_LOOP_TURN
-    ? value
-    : new Promise((next) => afterTurn(() => next(value)))
+  return now - since < LOOP_TURN ? value : new Promise((next) => afterTurn(() => next(value)))
 }

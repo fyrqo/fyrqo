@@ -242,6 +242,11 @@ workers use [WebSocket-only channels or sticky upstreams](/docs/realtime).
 metrics and profile endpoints answer at once, so an orchestrator still sees a live server. Below the limit nothing
 waits: the check is one comparison.
 
+On a machine with more cores than workers the process never comes near 90%, however busy a worker is. So the server
+measures its workers too. When they have no time left and answer nobody for more than a tenth of a second, requests wait
+in the same queue and start one after the other (on Rust one for each worker). A health check, or an answer of the
+database that has come meanwhile, goes before the next one. When that is not enough, fewer requests run at once.
+
 **Its 503.** When the queue is full, a request gets `503` with `Retry-After: 1` (`server.retryAfter`) and
 `Service Unavailable` as [JSON](/docs/error-handling), counted in `fyrqo_requests_total{status="503"}`. It means this
 server is at its limit: add instances or cores, or find what made requests slower. A `503` with `Retry-After: 5` is

@@ -31,6 +31,7 @@ import {
 import { type TlsMaterial, tlsNotes, watchCertificate } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
+import { cpuClocks } from './allowance.ts'
 import { loadTls } from './certs.ts'
 import { joinOthers, listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
@@ -504,8 +505,7 @@ export async function serveNode(
     memory: nodeMemory,
     watchBody,
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
-    cpu: role.cpu,
-    cores: role.cores,
+    cpu: cpuClocks(opts, role.cores),
   })
   const answers = new Answers()
   const { fronts, bound, port } = await openAll(server, opts, tls, answers)

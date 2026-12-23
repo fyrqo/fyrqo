@@ -41,7 +41,7 @@ import { startTimer } from '#config/timer'
 import type { Observe } from '#config/timing'
 import type { TlsPeer } from '#spec'
 import { limitBody } from './body-limit.ts'
-import { busy, Capacity, type CpuClock, watchCpu } from './capacity.ts'
+import { busy, Capacity, type CpuClocks, watchCpu } from './capacity.ts'
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
 import { type Files, nodeFiles } from './files.ts'
@@ -121,10 +121,8 @@ export interface ServerInternals {
   memory?: Memory
   /** The host's CPU profiler, for `profile`'s `?cpu`; without it the endpoint answers 501. */
   profiler?: CpuProfiler | undefined
-  /** How the host reads its process's CPU time, for `reserve`; without it the reserve is off. */
-  cpu?: CpuClock | undefined
-  /** The cores this process may use: the machine's, over the number of workers. */
-  cores?: number | undefined
+  /** How the host reads the CPU time it uses, for `reserve`; without it the reserve is off. */
+  cpu?: CpuClocks | undefined
   /** The admission state (tests set its limit by hand); made from `reserve` and `queue` by default. */
   capacity?: Capacity
   /** Where slow-request lines go (`profile.slow`): one JSON line on stderr by default. */
@@ -307,12 +305,7 @@ export function serverWith(
     (reserve > 0 && internals.cpu ? new Capacity(reserve, options.queue ?? SERVER_QUEUE) : null)
   const unwatch =
     capacity && internals.cpu
-      ? watchCpu(
-          capacity,
-          internals.cpu,
-          internals.cores ?? 1,
-          Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL),
-        )
+      ? watchCpu(capacity, internals.cpu, Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL))
       : null
   const retryAfter = options.retryAfter ?? CAPACITY_RETRY_AFTER
 

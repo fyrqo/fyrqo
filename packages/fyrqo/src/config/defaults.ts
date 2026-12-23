@@ -131,6 +131,13 @@ export const SERVER_QUEUE = 1024
 export const ENV_WORKERS = 'FYRQO_WORKERS'
 /** `server.reserveInterval`: milliseconds between two measurements of the CPU the server uses, for the reserve. */
 export const CAPACITY_INTERVAL = 1000
+/** The server is busy and answers nobody for this long (ms) at a stretch: half as many requests run from then on. */
+export const CAPACITY_LATE = 100
+/**
+ * How long (ms) the event loop of a TypeScript server goes without a turn for work that waits for nothing: statements
+ * in a row, the next requests of a server at its limit.
+ */
+export const LOOP_TURN = 10
 /** `server.retryAfter`: `Retry-After` seconds of the 503 a full queue answers. */
 export const CAPACITY_RETRY_AFTER = 1
 /**
@@ -636,8 +643,6 @@ export const SCHEMA_MAX_DEPTH = 64
 export const SQLITE_BUSY_TIMEOUT = 5000
 /** The longest pause (ms) between two tries while another process writes to a SQLite file. */
 export const SQLITE_BUSY_PAUSE = 25
-/** How long (ms) statements in a row, which never wait for anything, keep the event loop of a TypeScript server. */
-export const SQLITE_LOOP_TURN = 10
 /** Write interval for bounded expiry collection in SQLite KV. */
 export const SQLITE_KV_SWEEP_WRITES = 64
 /** How far back (minutes) a call of the host's scheduler looks for a missed run, where all instances share the locks. */

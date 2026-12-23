@@ -147,6 +147,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   WORKER_STORES: fixed(
     'Bounds what each worker remembers of `app` stores that have a key. The one changed longest ago goes first.',
   ),
+  CAPACITY_LATE: fixed(
+    'A part of how `server.reserve` finds the number of requests that run at once: probes give up after a second.',
+  ),
+  LOOP_TURN: fixed(
+    'How long work that waits for nothing keeps the event loop of a TypeScript server before the others have a turn.',
+  ),
   START_RETRY_AFTER: fixed(
     'Tells a client when to try a server again that has not started yet: the next try of `init` is not known to it.',
   ),
@@ -346,9 +352,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   SQLITE_BUSY_TIMEOUT: fixed('How long a write to a SQLite file waits for another writer.'),
   SQLITE_BUSY_PAUSE: fixed(
     'The longest pause between two tries while another process writes to a SQLite file.',
-  ),
-  SQLITE_LOOP_TURN: fixed(
-    'How long statements in a row keep the event loop, before the requests have their turn.',
   ),
   DATA_FILES_TEMP_AGE: fixed(
     'From this age on, a temporary file of `ctx.files` was left by a crash and is removed.',

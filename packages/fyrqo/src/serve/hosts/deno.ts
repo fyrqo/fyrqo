@@ -1,8 +1,6 @@
-import { SERVER_RESERVE } from '#config/defaults'
 import { hasMethods, isRecord } from '#config/guards'
 import { BROKEN_ANSWER } from '#config/log'
 import { withDeployArgs } from '../args.ts'
-import type { CpuClock } from '../capacity.ts'
 import { hearFailures } from '../failures.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
@@ -22,7 +20,7 @@ import { tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { SocketShim } from '../websocket.ts'
 import { type Machine, perProcessWarning, restartDelay, workerCount } from '../workers.ts'
-import { availableCpu } from './allowance.ts'
+import { availableCpu, cpuClocks } from './allowance.ts'
 import { loadTls } from './certs.ts'
 import { inspectorProfiler } from './inspector.ts'
 import { clearSocketFile } from './listeners.ts'
@@ -132,20 +130,6 @@ function mainThreadCount(
 function scope(name: string, ...args: unknown[]): void {
   const fn: unknown = Reflect.get(globalThis, name)
   if (typeof fn === 'function') Reflect.apply(fn, globalThis, args)
-}
-
-/** The process's CPU time (all threads), from Deno's `process.cpuUsage`. */
-function denoCpu(): CpuClock | undefined {
-  const proc: unknown = Reflect.get(globalThis, 'process')
-  const fn: unknown =
-    typeof proc === 'object' && proc !== null ? Reflect.get(proc, 'cpuUsage') : undefined
-  if (typeof fn !== 'function') return undefined
-  return () => {
-    const u: unknown = Reflect.apply(fn, proc, [])
-    return typeof u === 'object' && u !== null
-      ? Number(Reflect.get(u, 'user')) + Number(Reflect.get(u, 'system'))
-      : 0
-  }
 }
 
 /** A thread, as the main one writes to it. */
@@ -324,20 +308,16 @@ export async function serveDeno(
   const inThread = threadCount()
   const cores = availableCpu(Math.max(1, navigator.hardwareConcurrency || 1))
   const count = inThread ?? mainThreadCount(opts, deno, cores)
-  const cpu = (opts.reserve ?? SERVER_RESERVE) > 0 ? denoCpu() : undefined
-  if (!cpu && inThread === undefined && (opts.reserve ?? SERVER_RESERVE) > 0)
-    console.warn("[fyrqo] this host can't read the process's CPU time: server.reserve is off")
   // Deno has no heap snapshot API for a running program: readings only. CPU profiles come from its `node:inspector`
-  // where that has a session; where not, the endpoint answers 501 with Deno's reason. The threads share one process,
-  // so its CPU time is measured against every core.
+  // where that has a session; where not, the endpoint answers 501 with Deno's reason. The threads share one process:
+  // its CPU time is measured against every core, and that of each thread against one.
   const relay = workerRelay<Peer>((peer, m) => peer.postMessage(m))
   if (count > 1) await joinThreads(app, inThread === undefined ? relay : undefined)
   const server = serverWith(app, opts, {
     host: 'deno',
     memory: { read: () => deno.memoryUsage() },
     profiler: import.meta.fyrqoHostProfile !== false ? inspectorProfiler : undefined,
-    cpu,
-    cores,
+    cpu: cpuClocks(opts, cores),
   })
   if (inThread === undefined) for (const note of opts.notes) console.warn(note)
   const tls = opts.tls
