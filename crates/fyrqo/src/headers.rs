@@ -59,12 +59,17 @@ pub fn apply_nonce(headers: &mut HeaderMap, nonce: &str) {
 /// sets it, or `None` when the last rule to name it removes it (`resolveHeaders` in TS).
 pub fn resolve_headers<'a>(rules: &[HeaderRule], path: impl Into<RequestPath<'a>>) -> Vec<(String, Option<String>)> {
     let path = path.into();
+    resolve_where(rules, |rule| path.under(rule))
+}
+
+/// `resolve_headers` with the rules whose path `counts`.
+fn resolve_where(rules: &[HeaderRule], counts: impl Fn(&str) -> bool) -> Vec<(String, Option<String>)> {
     let mut out: Vec<(String, Option<String>)> = Vec::new();
     let mut put = |name: String, value: Option<String>| match out.iter_mut().find(|(n, _)| *n == name) {
         Some(entry) => entry.1 = value,
         None => out.push((name, value)),
     };
-    for rule in rules.iter().filter(|r| path.under(&r.path)) {
+    for rule in rules.iter().filter(|r| counts(&r.path)) {
         for (name, value) in &rule.set {
             put(name.to_ascii_lowercase(), Some(value.clone()));
         }
@@ -83,7 +88,18 @@ pub fn apply_header_rules<'a>(
     rules: &[HeaderRule],
     defaults: &[&str],
 ) {
-    for (name, value) in resolve_headers(rules, path) {
+    apply(headers, resolve_headers(rules, path), defaults);
+}
+
+/// `apply_header_rules` for a file that goes by several names (as it is called, its address, its route's path).
+#[doc(hidden)]
+pub fn apply_file_rules(headers: &mut HeaderMap, names: &[&str], rules: &[HeaderRule], defaults: &[&str]) {
+    let resolved = resolve_where(rules, |rule| names.iter().any(|name| RequestPath::from(*name).under(rule)));
+    apply(headers, resolved, defaults);
+}
+
+fn apply(headers: &mut HeaderMap, resolved: Vec<(String, Option<String>)>, defaults: &[&str]) {
+    for (name, value) in resolved {
         let Ok(key) = HeaderName::from_bytes(name.as_bytes()) else { continue };
         match value {
             None => {

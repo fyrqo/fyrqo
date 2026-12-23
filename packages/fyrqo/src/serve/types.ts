@@ -1,5 +1,6 @@
 import type { Env, TraceContext } from '#config'
 import type { WriteLine } from '#config/log'
+import type { PageFile } from '#config/paths'
 import type { Observe } from '#config/timing'
 import type * as Spec from '#spec'
 
@@ -30,6 +31,8 @@ export interface Starts {
   stop?(): Promise<void>
   /** Whether this deployment serves the page at `path` (its route lists): a prerendered page it doesn't is no file. */
   served?(path: string, platform: unknown): boolean
+  /** What the app knows of the prerendered page at `address`, in place of `served`; `null`: the app answers. */
+  page?(request: Request, address: string, platform: unknown): PageFile | null
   /** Background jobs (`src/jobs`): the server starts their runner once `init` has run, and stops it on shutdown. */
   jobs?: {
     readonly driver: string

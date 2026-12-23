@@ -6485,7 +6485,7 @@ What the build defines in server and client bundles: the `i18n` options the runt
 | `routing` | `I18nRouting` |  |
 | `domains` | `Record<string, string>` |  |
 | `queryParam` | `string` |  |
-| `detect` | `('url' \| 'cookie' \| 'header' \| 'country')[]` |  |
+| `detect?` | `('url' \| 'cookie' \| 'header' \| 'country')[]` | Only where a page has one address for all its languages. |
 | `cookie` | `I18nCookie \| false` |  |
 | `switch` | `'swap' \| 'reload'` |  |
 | `unlocalized` | `string[]` | Path prefixes links never localize (the app's API folders). |
@@ -6529,7 +6529,7 @@ What the client router (or the swap) calls around a page swap: catalogs first, t
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `prepare` | `(next: Document) => Promise<unknown> \| undefined` |  |
+| `prepare` | `(next: Document, url: URL) => Promise<unknown> \| undefined` |  |
 | `apply` | `(next: Document) => void` |  |
 
 #### `Tag`
@@ -7563,6 +7563,8 @@ function derivedCacheControl(rule: RevalidateRule): string
 #### `fileFor`
 
 The file a prerendered URL is written to: `/` → `index.html`, `/about` → `about.html`, `/feed.xml` → `feed.xml`.
+A file server decodes the address before it looks for the file, so the name is the decoded one (`/%C3%BCber` →
+`über.html`); only a character that can't be in a file name everywhere keeps its escape (`/a%3Ab` → `a%3Ab.html`).
 
 ```ts
 function fileFor(path: string, isPage?: boolean): string
@@ -9242,7 +9244,7 @@ What the `_headers` file is made of.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `headers?` | `readonly HeaderRule[]` | The build's rules: `security` (with the CSP hashes) and `headers` from the config. Default: the default security headers. |
+| `headers?` | `readonly FileRule[]` | The build's rules: `security` (with the CSP hashes) and `headers` from the config, also at the addresses of the other languages. With `exact`, a rule names its path alone. Default: the default security headers. |
 | `immutable?` | `{ prefix: string; cacheControl: string; }` | Files cached for good: their URL prefix (`assetsPrefix`, unless `server.static` names another) and `Cache-Control`. |
 
 #### `NativeRenderJob`

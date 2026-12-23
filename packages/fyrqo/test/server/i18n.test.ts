@@ -5,8 +5,8 @@ import { compile } from '#compiler'
 import * as resolve from '#i18n/resolve'
 import type { LayoutModule, PageModule, RouteDef } from '#router'
 import type { I18nLocale, I18nOptions, I18nRouting, PreferencesOptions } from '#spec'
-import type { App } from '../../src/server/index.ts'
-import { createHandler, revalidatePath } from '../../src/server/index.ts'
+import type { App, AppOptions } from '../../src/server/index.ts'
+import { createHandler, redirect, revalidatePath } from '../../src/server/index.ts'
 import { SSRNode } from '../../src/server/runtime.ts'
 
 let seq = 0
@@ -242,12 +242,115 @@ describe('other routing modes', () => {
   })
 })
 
+describe('a request that sends something', () => {
+  const sent: string[] = []
+  const contact: PageModule = {
+    action: async (ctx) => {
+      const name = (await ctx.request.formData()).get('name')
+      sent.push(`${ctx.locale} ${name}`)
+      if (name === 'Bea') throw redirect('/about')
+      return 'thanks'
+    },
+    default: (p) => new SSRNode(`<p>${p.form ?? 'form'}</p>`) as never,
+  }
+  const run = (routing: I18nRouting, extra: Partial<I18nOptions> = {}) => {
+    const h = handler(options(routing, extra), {
+      routes: [
+        { id: '/', pattern: '/', page: contact, layouts: [] },
+        { id: '/contact', pattern: '/contact', page: contact, layouts: [] },
+      ],
+    })
+    return async (
+      path: string,
+      headers: Record<string, string>,
+      name = 'Ada',
+      platform?: unknown,
+    ) => {
+      sent.length = 0
+      const { url, headers: asked } = get(path, headers)
+      const body = new URLSearchParams({ name })
+      const res = await h(new Request(url, { method: 'POST', headers: asked, body }), platform)
+      const page = await res.text()
+      return {
+        status: res.status,
+        location: res.headers.get('location'),
+        lang: page.match(/<html lang="(\w+)"/)?.[1],
+        thanked: page.includes('<p>thanks</p>'),
+        sent: [...sent],
+      }
+    }
+  }
+  const answered = (lang: string) => ({
+    status: 200,
+    location: null,
+    lang,
+    thanked: true,
+    sent: [`${lang} Ada`],
+  })
+  const spanish = { 'accept-language': 'es-ES,es;q=0.9' }
+
+  test('is answered where it was sent, in the language of that address', async () => {
+    const post = run('prefix-except-source', { neutralPaths: ['/', '/contact'] })
+    for (const path of ['/', '/contact', '/en', '/en/contact'])
+      for (const reader of [spanish, { cookie: 'fyrqo-locale=es' }])
+        expect([path, await post(path, reader)]).toEqual([path, answered('en')])
+    expect(await post('/es/contact', { 'accept-language': 'en' })).toEqual(answered('es'))
+    // The same address asked for by the same reader is still negotiated.
+    const h = handler(options('prefix-except-source'))
+    expect((await h(get('/', spanish))).headers.get('location')).toBe('/es')
+  })
+
+  test('a redirect of its action stays in that language', async () => {
+    const post = run('prefix-except-source')
+    expect(await post('/', spanish, 'Bea')).toMatchObject({ status: 303, location: '/about' })
+    expect(await post('/es', {}, 'Bea')).toMatchObject({ status: 303, location: '/es/about' })
+  })
+
+  test('an address that names no language is answered in the reader’s', async () => {
+    expect(await run('prefix')('/contact', spanish)).toEqual(answered('es'))
+    expect(await run('query')('/contact', spanish)).toEqual(answered('es'))
+    expect(await run('none')('/contact', spanish)).toEqual(answered('es'))
+  })
+
+  test('a trusted country does not move it either', async () => {
+    const post = run('prefix-except-source', {
+      detect: ['url', 'cookie', 'country'],
+      countries: { ES: 'es' },
+      persistCountry: true,
+    })
+    expect(await post('/', {}, 'Ada', { country: 'ES' })).toEqual(answered('en'))
+  })
+})
+
 describe('prerendering', () => {
   test('a static locale script for query routing, and root-relative alternates without site', async () => {
     const h = handler(options('query', { site: undefined, script: 'OPEN_LOCALE()' }))
     const html = await (await h(get('/', { 'x-fyrqo-prerender': '1' }))).text()
     expect(html).toContain('initial-scale=1"><script>OPEN_LOCALE()</script><title>Home</title>')
     expect(html).toContain('<link rel="alternate" hreflang="es" href="/?lang=es">')
+  })
+
+  test('a page whose languages share its address names it for that script', async () => {
+    const missing = await load<PageModule>(
+      'export default function Missing() { return <p>missing</p> }',
+    )
+    const html = async (path: string, more: AppOptions = {}): Promise<string> => {
+      const i18n = options('none', { script: 'OPEN_LOCALE()' })
+      const h = handler(i18n, { notFound: missing, options: { i18n, preferences, ...more } })
+      return (await h(get(path, { 'x-fyrqo-prerender': '1' }))).text()
+    }
+    const about = await html('/about?x=1')
+    expect(about).toContain('<html lang="en" dir="ltr" data-fyrqo-page="/about" data-text-size="')
+    expect(about).toContain('<script>SET_PREFS()</script><script>OPEN_LOCALE()</script>')
+    // The address as the app writes it.
+    expect(await html('/about/', { trailingSlash: 'always' })).toContain(
+      ' data-fyrqo-page="/about/"',
+    )
+    // An address without a page has no files to choose from.
+    const none = await html('/nope')
+    expect(none).toContain('<p>missing</p>')
+    expect(none).toContain('SET_PREFS()')
+    expect(none).not.toMatch(/OPEN_LOCALE|data-fyrqo-page/)
   })
 })
 

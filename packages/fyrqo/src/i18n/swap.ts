@@ -26,12 +26,16 @@ export async function switchLocale(
   if (typeof __FYRQO_I18N_PATHS__ === 'undefined' || __FYRQO_I18N_PATHS__)
     path = routeSpelling(links, path, current, true)
   const url = localizeHref(links, path + search + hash, code, current, location.protocol)
-  if (config.switch === 'reload' || new URL(url, href).origin !== location.origin)
-    return location.assign(url)
+  const to = new URL(url, href)
+  // One address for all languages (`none` routing): the page again, with no entry of its own in history.
+  const same = to.href === href
+  if (config.switch === 'reload' || to.origin !== location.origin)
+    // The address that is open would only scroll to its fragment.
+    return same && hash ? location.reload() : location.assign(url)
   const go = (globalThis as Record<symbol, { go?: (u: string, o: object) => Promise<void> }>)[
     NAVIGATION_KEY
   ]?.go
-  if (go) return go(url, { type: 'code', replace: url === href })
+  if (go) return go(url, { type: 'code', replace: same })
   return swap(url)
 }
 
@@ -47,8 +51,11 @@ export async function swap(url: string): Promise<void> {
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('text/html'))
       return location.assign(url)
     const next = new DOMParser().parseFromString(trustedHTML(await res.text()), 'text/html')
+    const final = new URL(res.url || url, location.href)
+    // Fetch omits the fragment from response.url.
+    final.hash ||= new URL(url, location.href).hash
     const hooks = (globalThis as Record<symbol, SwapHooks | undefined>)[SWAP_KEY]
-    await hooks?.prepare(next)
+    await hooks?.prepare(next, final)
     const run = (): void => {
       mergeHead(next)
       for (const a of ['lang', 'dir']) {
@@ -65,11 +72,8 @@ export async function swap(url: string): Promise<void> {
     if (doc.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches)
       await doc.startViewTransition(run).updateCallbackDone
     else run()
-    // Fetch omits the fragment from response.url.
-    const final = res.url
-      ? res.url + (res.url.includes('#') ? '' : new URL(url, location.href).hash)
-      : url
-    if (final !== location.href) history.pushState(null, '', final)
+    if (final.href === location.href) return
+    history.pushState(null, '', final.href)
     // Back to the page in the old locale: load it (there is no router to swap it in).
     addEventListener('popstate', () => location.reload(), { once: true })
   } finally {

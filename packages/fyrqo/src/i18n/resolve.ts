@@ -8,8 +8,8 @@
 import { PRERENDER_HEADER } from '#config/defaults'
 import { I18N_CRAWLERS, I18N_NEUTRAL_PATHS, I18N_REDIRECT_STATUS } from '#config/defaults-i18n'
 import { isCookieName, mediaType, negotiate, readCookie, varyWith } from '#config/http'
-import { pathMatches } from '#config/paths'
-import { compilePattern, fileFor } from '#router/match'
+import { fileFor, pathMatches } from '#config/paths'
+import { compilePattern } from '#router/match'
 import type { I18nCookie, I18nOptions, I18nPage, I18nRouting } from '#spec'
 import {
   type LinkOptions,
@@ -357,6 +357,28 @@ export function staticPages(o: ResolveOptions, path: string): StaticPage[] {
       return out
     }
   }
+}
+
+/** Languages without an address of their own: a page's files are beside the source's (`about.es.html`). */
+export const besideSource = (o: Pick<ResolveOptions, 'routing'>): boolean =>
+  o.routing === 'query' || o.routing === 'none'
+
+/**
+ * The page whose prerendered file is at `address` (`staticPages` the other way round): its route path, and the locale
+ * when the address names one (`/es/precios`, `/acme.es/precios`, `/pricing.es`).
+ */
+export function pageAt(o: ResolveOptions, address: string): { path: string; locale?: string } {
+  if (besideSource(o)) {
+    const code = address.slice(address.lastIndexOf('.') + 1)
+    if (code === o.source || !o.locales.some((l) => l.code === code)) return { path: address }
+    const path = address.slice(0, -code.length - 1)
+    return { path: path === '/index' ? '/' : path, locale: code }
+  }
+  const end = address.indexOf('/', 1)
+  const first = address.slice(1, end < 0 ? undefined : end)
+  const locale = o.routing === 'domain' ? o.domains?.[first] : first
+  if (!locale || !o.locales.some((l) => l.code === locale)) return { path: address }
+  return { path: routeSpelling(o, end < 0 ? '/' : address.slice(end), locale, true), locale }
 }
 
 function acceptsPage(request: Request): boolean {

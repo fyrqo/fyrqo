@@ -5,15 +5,26 @@
  */
 
 import { readCookie } from '#config/http'
+import { type PageFile, type TrailingSlash, trailingSlash } from '#config/paths'
 import { escapeMessage, unescapeMessage } from '#config/text'
-import { localePage, type localeResponse, type resolveLocale, routeSpelling } from '#i18n/resolve'
+import {
+  besideSource,
+  type LocaleResolution,
+  localePage,
+  type localeResponse,
+  type pageAt,
+  type resolveLocale,
+  routeSpelling,
+} from '#i18n/resolve'
 import type * as Spec from '#spec'
+import { field } from './platform.ts'
 import { escapeHtml } from './runtime.ts'
 
 /** What `@fyrqo/i18n/resolve` gives the handler (passed in by the generated server entry). */
 export interface I18nRuntime {
   resolveLocale: typeof resolveLocale
   localeResponse: typeof localeResponse
+  pageAt: typeof pageAt
   linkOptions(o: Spec.I18nOptions): unknown
   localizeHref(o: never, href: string, target: string, current: string, protocol: string): string
   splitPrefix(o: never, path: string): [string | undefined, string]
@@ -30,6 +41,57 @@ export interface RequestLocale {
   vary?: string[]
 }
 
+/**
+ * The request's locale. One that sends something is answered where it was sent, in the language of that address:
+ * a redirect to another one would lose what it sends. Only an address that names no language (`prefix` routing
+ * without its prefix) is answered in the reader's.
+ */
+export function requestLocale(
+  { o, rt }: { o: Spec.I18nOptions; rt: I18nRuntime },
+  request: Request,
+  url: URL,
+  platform: unknown,
+): LocaleResolution {
+  const country = o.countries
+    ? (field(platform, 'country') ?? field(field(platform, 'cf'), 'country'))
+    : null
+  const found = rt.resolveLocale(o, {
+    url: url.href,
+    cookie: request.headers.get('cookie'),
+    acceptLanguage: request.headers.get('accept-language'),
+    userAgent: request.headers.get('user-agent'),
+    country: typeof country === 'string' ? country : null,
+  })
+  if (!found.redirect || request.method === 'GET' || request.method === 'HEAD') return found
+  const { redirect: _to, status: _status, ...here } = found
+  return o.routing === 'prefix' ? here : { locale: o.source, matched: 'url', path: found.path }
+}
+
+/**
+ * What a server needs to know of the prerendered page at `address` before it sends a file. Where a page has one
+ * address for all its languages, it is the request that says which file: the same rules as for a rendered page.
+ * `null`: the app answers.
+ */
+export function pageFile(
+  i18n: { o: Spec.I18nOptions; rt: I18nRuntime },
+  request: Request,
+  address: string,
+  platform: unknown,
+): PageFile | null {
+  const { o, rt } = i18n
+  const { path, locale } = rt.pageAt(o, address)
+  if (locale || !besideSource(o)) return { path }
+  const url = new URL(request.url)
+  url.pathname = path
+  const found = requestLocale(i18n, request, url, platform)
+  if (found.notFound) return null
+  return {
+    path,
+    ...(found.locale === o.source ? {} : { locale: found.locale }),
+    ...(found.vary ? { vary: found.vary } : {}),
+  }
+}
+
 /** A `head` string in the request's locale (by its text, as extracted). */
 export function translateHead(o: Spec.I18nOptions, locale: string, text: string): string {
   const id = o.head?.[escapeMessage(text)]
@@ -42,6 +104,15 @@ export function translateHead(o: Spec.I18nOptions, locale: string, text: string)
 export function htmlLang(o: Spec.I18nOptions, locale: string): string {
   const l = o.locales.find((x) => x.code === locale)
   return `lang="${escapeHtml(locale)}"${l?.dir === 'rtl' ? ' dir="rtl"' : ' dir="ltr"'}`
+}
+
+/**
+ * The attribute of `<html>` that says which page a prerendered file is, by the page's address. The languages of a page
+ * can be files beside one another: the head script (`o.script`) and the client router read it to find the reader's.
+ */
+export function pageMark(path: string, mode: TrailingSlash): string {
+  const slash = trailingSlash(path, mode)
+  return ` data-fyrqo-page="${escapeHtml(slash && 'redirect' in slash ? slash.redirect : path)}"`
 }
 
 /**

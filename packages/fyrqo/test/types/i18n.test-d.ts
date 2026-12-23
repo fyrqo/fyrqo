@@ -91,7 +91,7 @@ expectTypeOf<I18nState>().toExtend<{
   protocol: string
 }>()
 expectTypeOf<SwapHooks>().toEqualTypeOf<{
-  prepare: (next: Document) => Promise<unknown> | undefined
+  prepare: (next: Document, url: URL) => Promise<unknown> | undefined
   apply: (next: Document) => void
 }>()
 

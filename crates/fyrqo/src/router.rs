@@ -478,11 +478,48 @@ impl PrefixMatcher {
     }
 }
 
-/// The file a prerendered URL is written to: `/` → `index.html`, `/about` → `about.html`.
+/// The file a prerendered URL is written to, as `fileFor` has it in TS: `/` → `index.html`, `/about` → `about.html`.
+/// The name is the decoded address, as file servers look for it (`/%C3%BCber` → `über.html`); only a character that
+/// can't be in a file name everywhere keeps its escape (`/a%3Ab` → `a%3Ab.html`).
 pub fn file_for(path: &str, is_page: bool) -> String {
     if path == "/" {
         return "index.html".into();
     }
     let clean = path.strip_prefix('/').unwrap_or(path);
-    if is_page { format!("{clean}.html") } else { clean.into() }
+    let file = if is_page { format!("{clean}.html") } else { clean.into() };
+    file_name(&file).unwrap_or(file)
+}
+
+/// `file` with the escapes decoded that a file name can hold; `None` when they are not UTF-8.
+fn file_name(file: &str) -> Option<String> {
+    let raw = file.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    // For each decoded byte, whether it was escaped.
+    let mut escaped = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    while let Some(&b) = raw.get(at) {
+        let code = file.get(at + 1..at + 3).filter(|hex| b == b'%' && hex.bytes().all(|h| h.is_ascii_hexdigit()));
+        let decoded = code.and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        bytes.push(decoded.unwrap_or(b));
+        escaped.push(decoded.is_some());
+        at += if decoded.is_some() { 3 } else { 1 };
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    let mut out = String::with_capacity(file.len());
+    for (at, c) in text.char_indices() {
+        let hex = |n: usize| text.as_bytes().get(at + n).is_some_and(u8::is_ascii_hexdigit);
+        // What Windows or a host refuses in a name, `/` and `.` (another folder), a `%` that would read as an escape.
+        let refused = c.is_ascii_control() || "\"#*./:<>?\\|".contains(c) || (c == '%' && hex(1) && hex(2));
+        if escaped[at] && refused {
+            out.push_str(&format!("%{:02X}", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    // Windows takes a space off the end of a name.
+    let out = out.replace(" /", "%20/");
+    Some(match out.strip_suffix(' ') {
+        Some(start) => format!("{start}%20"),
+        None => out,
+    })
 }

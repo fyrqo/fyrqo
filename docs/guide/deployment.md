@@ -60,6 +60,12 @@ They answer 404 there; a server adapter serves them.
 
 `/about` is written to `about.html`, which hosts serve at `/about`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
 
+A file has the decoded name of its address, because a file server decodes an address before it looks for the file:
+`/%C3%BCber-uns` is `über-uns.html`, `/tags/a%20b` is `tags/a b.html`. A character that Windows or a host refuses in
+a file name (`" # * : < > ? \ |`), an escaped `/` or `.` and a space at the end of a name keep their escape:
+`/tags/a%3Ab` is `tags/a%3Ab.html`. Fyrqo's own servers find that file, but most static hosts don't, so the static
+build lists such addresses. Choose other params for them, or use a server adapter.
+
 Each URL needs a file of its own: when two inputs would write the same one (`/` and `/index` both write `index.html`, a `/404` route clashes with the generated `404.html`, a route with a file in `public/`), the build stops and lists every clash with both owners.
 
 To change the publish folder, use `staticAdapter({ dir: 'site/export' })`. Both `fyrqo build` and

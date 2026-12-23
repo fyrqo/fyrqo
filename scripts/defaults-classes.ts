@@ -206,6 +206,8 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A missing file must reach the Worker, which renders your `+404` page.',
   ),
   CLOUDFLARE_ROUTE_RULES_MAX: fixed("Cloudflare's own limit on route rules."),
+  CLOUDFLARE_ROUTE_RULE_LENGTH: fixed("Cloudflare's own limit on the length of a route rule."),
+  CLOUDFLARE_HEADER_RULES_MAX: fixed("Cloudflare's own limit on the rules of `_headers`."),
   VERCEL_ISR_RUNTIME: option(
     '`vercelAdapter({ isr: { runtime } })` chooses the Node runtime of public prerender functions.',
   ),

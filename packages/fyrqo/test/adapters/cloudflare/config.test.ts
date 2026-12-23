@@ -299,11 +299,14 @@ test('the deploy redirect points from .wrangler/deploy to the generated file', (
 test("runWorkerFirst: 'routes' turns route patterns into Worker-first globs", () => {
   expect(
     workerFirstPatterns(
-      ['/', '/about', '/blog/[slug]', '/docs/[...rest]', '/[[lang]]/shop', '/api/users/[id]'],
+      ['/', '/about', '/blog/[slug]', '/docs/[...rest]', '/api/users/[id]', '/api/users/me'],
       true,
     ),
-  ).toEqual(['/', '/about', '/blog/*', '/docs/*', '/docs', '/*', '/api/users/*', '/_fyrqo/ch/*'])
+  ).toEqual(['/', '/about', '/blog/*', '/docs/*', '/docs', '/api/users/*', '/_fyrqo/ch/*'])
   expect(workerFirstPatterns(['/'], false)).toEqual(['/'])
+  // Cloudflare refuses a rule another one covers, and one over 100 characters.
+  expect(workerFirstPatterns(['/', '/[[lang]]/shop', '/blog/[slug]'], true)).toEqual(['/*'])
+  expect(workerFirstPatterns([`/${'a'.repeat(120)}`], false)).toEqual([`/${'a'.repeat(98)}*`])
 })
 
 test('addChannelsObject: keeps an app that binds it itself, refuses a clash', () => {

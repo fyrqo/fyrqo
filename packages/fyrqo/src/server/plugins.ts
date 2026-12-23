@@ -456,6 +456,7 @@ export function serverLifecycle(
   }
   // What the handler carries stays on it.
   wrapped.served = respond.served
+  wrapped.page = respond.page
   if (respond.init) wrapped.init = respond.init
   if (respond.jobs) wrapped.jobs = respond.jobs
   wrapped.start = (from) => starting.run(from)

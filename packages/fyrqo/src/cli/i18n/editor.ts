@@ -12,7 +12,8 @@ const headers = {
   'content-security-policy':
     "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src 'unsafe-inline'",
   'cross-origin-resource-policy': 'same-origin',
-  'referrer-policy': 'no-referrer',
+  // Not `no-referrer`: under it a browser sends `Origin: null` with this page's own forms, which are then refused.
+  'referrer-policy': 'same-origin',
   'x-content-type-options': 'nosniff',
 }
 const failure = (status: number, text: string) => new Response(text, { status, headers })

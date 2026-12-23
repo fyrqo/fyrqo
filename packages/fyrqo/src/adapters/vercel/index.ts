@@ -23,6 +23,15 @@ export default function (request, context) {
 }
 `
 
+/** The path the CDN finds a page's file by: the decoded address, but for an escaped slash, which is no folder's. */
+function cdnPath(page: string): string {
+  try {
+    return decodeURIComponent(page.slice(1).replace(/%2f/gi, '%252F'))
+  } catch {
+    return page.slice(1)
+  }
+}
+
 /** The URLs the CDN serves from `dir`: every file by its path, a prerendered page by the page's (`/about`). */
 function staticUrls(dir: string, prerendered: readonly string[]): string[] {
   const pages = new Map(prerendered.map((p) => [fileFor(p), p]))
@@ -114,8 +123,8 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
               (ctx.prerendered ?? [])
                 .filter((p) => p !== '/')
                 .map((p) => [
-                  `${p.slice(1)}.html`,
-                  { path: p.slice(1), contentType: 'text/html; charset=utf-8' },
+                  fileFor(p),
+                  { path: cdnPath(p), contentType: 'text/html; charset=utf-8' },
                 ]),
             ),
             routes: [

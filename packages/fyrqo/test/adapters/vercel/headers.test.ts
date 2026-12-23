@@ -19,13 +19,18 @@ interface Route {
   status?: number
 }
 
+interface Config {
+  routes: Route[]
+  overrides: Record<string, { path: string; contentType: string }>
+}
+
 /** Builds the Vercel output of an app with these static `files`, prerendered pages and header rules. */
 async function output(
   files: string[],
   prerendered: string[],
   headers: HeaderRule[],
   trailingSlash?: 'never' | 'always' | 'ignore',
-): Promise<Route[]> {
+): Promise<Config> {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-vercel-headers-'))
   roots.push(root)
   const outDir = join(root, 'dist')
@@ -46,8 +51,7 @@ async function output(
     ...(trailingSlash ? { trailingSlash } : {}),
     log: () => {},
   })
-  const config = readFileSync(join(root, '.vercel', 'output', 'config.json'), 'utf8')
-  return (JSON.parse(config) as { routes: Route[] }).routes
+  return JSON.parse(readFileSync(join(root, '.vercel', 'output', 'config.json'), 'utf8'))
 }
 
 /**
@@ -90,7 +94,11 @@ describe('a header one rule sets and a later one removes', () => {
   ]
 
   test('static files get what the function’s responses get, on every path', async () => {
-    const routes = await output(files, ['/embed/widget', '/embed/partners/card', '/open'], rules)
+    const { routes } = await output(
+      files,
+      ['/embed/widget', '/embed/partners/card', '/open'],
+      rules,
+    )
     for (const path of paths)
       expect([path, fromCdn(routes, path)]).toEqual([path, fromFunction(rules, path)])
     // Spelled out for the path the removal is for.
@@ -99,7 +107,7 @@ describe('a header one rule sets and a later one removes', () => {
   })
 
   test('is written as routes that set, never as a removal: the rule that sets steps aside', async () => {
-    const routes = await output(files, [], rules)
+    const { routes } = await output(files, [], rules)
     const hit = routes.findIndex((r) => r.handle === 'hit')
     expect(routes.slice(hit + 1)).toEqual([
       {
@@ -128,7 +136,7 @@ describe('a header one rule sets and a later one removes', () => {
       { path: '/docs/a', set: { 'X-Robots-Tag': 'all', 'X-Debug': '1' }, remove: ['x-debug'] },
       { path: '/*', remove: ['X-Frame-Options'] },
     ]
-    const routes = await output(['docs/a.html', 'logo.svg'], ['/docs/a'], all)
+    const { routes } = await output(['docs/a.html', 'logo.svg'], ['/docs/a'], all)
     for (const path of ['/docs/a', '/docs/b', '/logo.svg', '/_fyrqo/app.js']) {
       expect([path, fromCdn(routes, path)]).toEqual([path, fromFunction(all, path)])
       expect(fromCdn(routes, path)).not.toHaveProperty('x-frame-options')
@@ -148,7 +156,7 @@ describe('a header one rule sets and a later one removes', () => {
       { path: '/*', set: { 'X-Robots-Tag': 'noindex' } },
       { path: '/docs/*', set: { 'X-Robots-Tag': 'all' }, remove: ['X-Debug'] },
     ]
-    const routes = await output(['docs/a.html'], [], plain)
+    const { routes } = await output(['docs/a.html'], [], plain)
     const hit = routes.findIndex((r) => r.handle === 'hit')
     expect(routes.slice(hit + 1)).toEqual([
       { src: '^/.*$', headers: { 'X-Robots-Tag': 'noindex' }, continue: true },
@@ -157,9 +165,31 @@ describe('a header one rule sets and a later one removes', () => {
   })
 })
 
+test('a prerendered page: its file, and the address the CDN finds it by, decoded', async () => {
+  const pages = {
+    'index.html': '/',
+    'about.html': '/about',
+    'ar/حول.html': '/ar/%D8%AD%D9%88%D9%84',
+    'items/a b.html': '/items/a%20b',
+    'items/a%3Ab.html': '/items/a%3Ab',
+    // An escaped slash is no folder's: `/items/a/b` is another address.
+    'items/a%2Fb.html': '/items/a%2Fb',
+    '%E9.html': '/%E9',
+  }
+  const { overrides } = await output(Object.keys(pages), Object.values(pages), [])
+  expect(Object.fromEntries(Object.entries(overrides).map(([f, o]) => [f, o.path]))).toEqual({
+    'about.html': 'about',
+    'ar/حول.html': 'ar/حول',
+    'items/a b.html': 'items/a b',
+    'items/a%3Ab.html': 'items/a:b',
+    'items/a%2Fb.html': 'items/a%2Fb',
+    '%E9.html': '%E9',
+  })
+})
+
 describe('app.trailingSlash on the CDN', () => {
   test('always: prerendered pages are sent to the URL with the slash before the CDN serves them', async () => {
-    const routes = await output(['about.html'], ['/about'], [], 'always')
+    const { routes } = await output(['about.html'], ['/about'], [], 'always')
     const first = routes.findIndex((r) => r.handle === 'filesystem')
     const redirects = routes.slice(0, first).filter((r) => r.status === 308)
     expect(redirects).toHaveLength(1)
@@ -172,7 +202,9 @@ describe('app.trailingSlash on the CDN', () => {
 
   test('never and ignore add no route: a path with a slash reaches the function, which applies the rule', async () => {
     for (const mode of [undefined, 'never', 'ignore'] as const)
-      expect((await output(['about.html'], ['/about'], [], mode)).some((r) => r.status)).toBe(false)
+      expect(
+        (await output(['about.html'], ['/about'], [], mode)).routes.some((r) => r.status),
+      ).toBe(false)
   })
 })
 
@@ -202,7 +234,7 @@ describe('a removal the CDN cannot follow stops the build', () => {
   })
 
   test('not where the rule meets no static file, nor when a later rule sets the header again', async () => {
-    const routes = await output(
+    const { routes } = await output(
       ['logo.svg', 'api-docs/index.html'],
       [],
       [

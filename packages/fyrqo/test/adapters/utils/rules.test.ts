@@ -48,6 +48,40 @@ test('static rules: files and folders, prerendered pages by URL, server-rendered
   }
 })
 
+test('static rules name a file by its address, as a browser asks for it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-rules-'))
+  try {
+    for (const f of [
+      'ar/حول.html',
+      'ar/صور/a.png',
+      'items/a b.html',
+      'items/a%3Ab.html',
+      'items/cover.png',
+      'résumé #1 (50%).pdf',
+      'photo[1].png',
+      'über/logo.svg',
+    ]) {
+      mkdirSync(join(dir, f, '..'), { recursive: true })
+      writeFileSync(join(dir, f), '')
+    }
+    const pages = ['/ar/%D8%AD%D9%88%D9%84', '/items/a%20b', '/items/a%3Ab', '/%C3%BCber/uns']
+    expect(staticPathRules(dir, 90, pages).sort()).toEqual(
+      [
+        ...pages,
+        '/_fyrqo/*',
+        '/ar/%D8%B5%D9%88%D8%B1/*',
+        '/items/cover.png',
+        '/r%C3%A9sum%C3%A9%20%231%20(50%25).pdf',
+        '/photo[1].png',
+        // A page below it is no file here: the folder is listed file by file all the same.
+        '/%C3%BCber/logo.svg',
+      ].sort(),
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('bundle: wraps the server entry into one minified file, and reports build errors', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-bundle-'))
   try {

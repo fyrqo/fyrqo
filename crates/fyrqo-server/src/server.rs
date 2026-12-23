@@ -4,7 +4,7 @@
 
 #[cfg(feature = "compression")]
 use crate::compress::Compressor;
-use crate::files::serve_static;
+use crate::files::serve_file;
 use crate::options::{ServeOptions, feature};
 pub use crate::platform::ServerPlatform;
 use crate::proxy::{Trust, client_address, trusted_forwarded, valid_host};
@@ -12,6 +12,7 @@ use crate::visitor::{Gone, while_here};
 use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
 use fyrqo::defaults as d;
+use fyrqo::paths::PageFile;
 use fyrqo::{Body, BoxFuture, Platform, Request, Response};
 use http::{HeaderValue, header};
 use std::collections::HashMap;
@@ -34,6 +35,9 @@ pub struct Conn {
     pub admin: bool,
 }
 
+/// Reads a variable of the server's `env`, or else of the process.
+type ReadEnv<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
+
 /// Anything that answers requests: a [`fyrqo::App`], or a plain async function.
 pub trait Fetch: Send + Sync + 'static {
     fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response>;
@@ -46,8 +50,12 @@ pub trait Fetch: Send + Sync + 'static {
         Box::pin(async { Ok(()) })
     }
     /// Whether this deployment serves the page at `path` (its route lists): a prerendered page it doesn't is no file.
-    fn served(&self, _path: &str, _env: &(dyn Fn(&str) -> Option<String> + Sync)) -> bool {
+    fn served(&self, _path: &str, _env: ReadEnv<'_>) -> bool {
         true
+    }
+    /// What the app knows of the prerendered page at `address`, before its file is sent: `None`, and the app answers.
+    fn page(&self, _request: &http::request::Parts, address: &str, env: ReadEnv<'_>) -> Option<PageFile> {
+        self.served(address, env).then(|| PageFile { path: address.to_string(), ..PageFile::default() })
     }
     /// `onStart` of the app's plugins and hooks (RFC 0031 §5): run before the server accepts connections.
     fn on_start(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
@@ -80,8 +88,11 @@ impl Fetch for fyrqo::App {
     fn init(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
         Box::pin(fyrqo::App::init(self, env_value(env)))
     }
-    fn served(&self, path: &str, env: &(dyn Fn(&str) -> Option<String> + Sync)) -> bool {
+    fn served(&self, path: &str, env: ReadEnv<'_>) -> bool {
         self.served_with(path, env)
+    }
+    fn page(&self, request: &http::request::Parts, address: &str, env: ReadEnv<'_>) -> Option<PageFile> {
+        self.page_file(request, address, env)
     }
     fn on_start(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
         Box::pin(fyrqo::App::start(self, env_value(env)))
@@ -707,10 +718,12 @@ impl Server {
         };
         if let Some(s) = &self.options.r#static
             && s.dir.as_deref().is_some_and(|d| !d.is_empty())
-            && let Some(file) = serve_static(&parts.method, &path, &search_of(&parts.uri), &parts.headers, s, &|page| {
-                self.app.served(page, &|name| self.env.get(name).cloned().or_else(|| std::env::var(name).ok()))
-            })
-            .await
+            && let Some(file) =
+                serve_file(&parts.method, &path, &search_of(&parts.uri), &parts.headers, s, &|address| {
+                    let env = |name: &str| self.env.get(name).cloned().or_else(|| std::env::var(name).ok());
+                    self.app.page(&parts, address, &env)
+                })
+                .await
         {
             return (file, id, ip, log_path);
         }

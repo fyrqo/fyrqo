@@ -40,7 +40,7 @@ export default function About() {
 export const prerender = { entries: () => posts.map((p) => ({ slug: p.slug })) }
 ```
 
-Paths not in `entries` still work: the server renders them on request, and a dynamic route without `entries` is rendered on its first request. Two pages that would write the same file (`/` and `/index` both write `index.html`, or a page and a file in `public/`) stop the build with both names. Pages with an `action` aren't prerendered (a form post needs the server).
+Paths not in `entries` still work: the server renders them on request, and a dynamic route without `entries` is rendered on its first request. A file has the decoded name of its address: `/%C3%BCber-uns` is `über-uns.html` ([what stays escaped](/docs/deployment#static)). Two pages that would write the same file (`/` and `/index` both write `index.html`, or a page and a file in `public/`) stop the build with both names. Pages with an `action` aren't prerendered (a form post needs the server).
 
 A `GET` endpoint prerenders the same way: `export const prerender = true` in `src/routes/feed.json/+server.ts` writes `feed.json` with what `GET` returns.
 

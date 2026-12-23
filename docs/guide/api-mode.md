@@ -75,7 +75,7 @@ At deploy time, `--include` and `--exclude` (or `FYRQO_ROUTES_INCLUDE` and `FYRQ
 FYRQO_ROUTES_INCLUDE=/api bun dist/index.js         # TS
 ```
 
-The static file server follows the lists too: a prerendered page they leave out is not served.
+The static file server follows the lists too: a prerendered page they leave out is not served, in any [language](/docs/i18n#rules-and-route-lists).
 
 CORS is off unless the [`cors()` plugin](/docs/plugins#built-in-plugins) is listed (`backend.cors` before). Origins listed there may also post forms (the cross-site form check allows them). For a typed client in the separate frontend, see [OpenAPI](/docs/openapi#typed-client).
 

@@ -71,6 +71,55 @@ export function canonicalPath(path: string, mode: TrailingSlash): string {
   return slash && path.endsWith('/') ? slash.redirect : path
 }
 
+// What stays escaped in a file name: what Windows or a host refuses in one, `/` and `.` (another folder), and a `%`
+// that would read as an escape itself.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it looks for
+const ESCAPED = /[\0-\x1f"#*./:<>?\\|\x7f]|%(?=[\da-f]{2})/gi
+
+const nameOf = (escapes: string): string =>
+  decodeURIComponent(escapes).replace(
+    ESCAPED,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`,
+  )
+
+/**
+ * The file a prerendered URL is written to: `/` → `index.html`, `/about` → `about.html`, `/feed.xml` → `feed.xml`.
+ * A file server decodes the address before it looks for the file, so the name is the decoded one (`/%C3%BCber` →
+ * `über.html`); only a character that can't be in a file name everywhere keeps its escape (`/a%3Ab` → `a%3Ab.html`).
+ */
+export function fileFor(path: string, isPage = true): string {
+  if (path === '/') return 'index.html'
+  const clean = path.replace(/^\//, '')
+  const file = isPage ? `${clean}.html` : clean
+  try {
+    // An escape and the hex digits after it together: `%253A` must not turn into the `%3A` of another address.
+    return file
+      .replace(/%[\da-f]{2}(?:%[\da-f]{2}|[\da-f])*/gi, nameOf)
+      .replace(/ (?=\/|$)/g, '%20')
+  } catch {
+    // Not UTF-8: no characters to name.
+    return file
+  }
+}
+
+/** What the app knows of a prerendered page, told to a server before it sends the page's file. */
+export interface PageFile {
+  /** The path routes, lists and header rules know the page by: without a locale or a translated segment. */
+  path: string
+  /** The reader's language, when its file is another one beside the page's (`about.es.html`). */
+  locale?: string
+  /** The request headers that language depends on (`Vary`). */
+  vary?: readonly string[]
+}
+
+/** The address a browser asks for a file by, from its path: escaped as the browser does it (`/é 1.pdf`, `/50%.pdf`). */
+export const fileAddress = (file: string): string =>
+  new URL(file.replace(/[^!-~]|[%?#\\]/gu, encodeURIComponent), 'http://localhost').pathname
+
+/** The address the build named a file after (`fileFor` the other way round): `/a%3Ab` → `/a%3Ab`, `/über` → `/%C3%BCber`. */
+export const builtAddress = (file: string): string =>
+  fileAddress(file).replace(/%25(?=[\dA-F]{2})/g, '%')
+
 /**
  * A trailing `/**` covers descendants even with `exact`. Represent it as a base for the build
  * and host rules. Only the entire pattern `/*` is a root alias, never a `*` inside a path.

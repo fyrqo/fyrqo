@@ -2,8 +2,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { staticFolder } from '#adapters/utils/paths'
 import { PREVIEW_HOST } from '#config/defaults'
+import { pageAt } from '#i18n/resolve'
 import { compressor, createServer, type ServeOptions } from '#serve'
 import { bunFiles, serveBun } from '#serve/bun'
+import type { AppOptions } from '#spec'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { bindingsFor, requiredServerEnv } from './env.ts'
 import { candidate, listen, listenAsync, movedNote, portAttempts } from './listen.ts'
@@ -20,6 +22,12 @@ export function hostCompression(
   set: ServeOptions['compression'],
 ): NonNullable<ServeOptions['compression']> {
   return set ?? true
+}
+
+/** `file` of the build's `server/` folder, if the build wrote one. */
+function builtJson(config: ResolvedConfig, file: string): unknown {
+  const path = join(config.outDir, 'server', file)
+  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : undefined
 }
 
 /** The local listener uses the same asset rules and security headers as the production build. */
@@ -41,10 +49,7 @@ function previewOptions(config: ResolvedConfig, host: string) {
     compress: compressor,
   }
   // The header rules the build resolved (`security`, with the CSP hashes, and `headers`), as production has them.
-  const serveJson = join(config.outDir, 'server', 'serve.json')
-  const built = existsSync(serveJson)
-    ? (JSON.parse(readFileSync(serveJson, 'utf8')) as ServeOptions).static?.headers
-    : undefined
+  const built = (builtJson(config, 'serve.json') as ServeOptions | undefined)?.static?.headers
   // Static files as production serves them: the build's files are cached for good wherever `assetsPrefix` puts them.
   const files = {
     ...config.server.static,
@@ -99,6 +104,9 @@ export async function preview(
         status: 404,
         headers: { 'content-type': 'text/html; charset=utf-8' },
       })
+    // The rules name a page by its route path, so a translated one is asked by that, as the written `_headers` do.
+    const i18n = (builtJson(config, 'options.json') as AppOptions | undefined)?.i18n
+    if (i18n) missing.page = (_: Request, address: string) => ({ path: pageAt(i18n, address).path })
     const {
       server,
       port: got,

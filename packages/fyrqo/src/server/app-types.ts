@@ -1,4 +1,5 @@
 /** Request, hook and application contracts shared by the server's runtime modules. */
+import type { PageFile } from '#config/paths'
 import type { Drivers } from '#data'
 import type { JobContext, JobInfo, JobsConfig, JobsHost } from '#jobs'
 import type { ChannelModule } from '#realtime/server'
@@ -206,8 +207,13 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
   start?(env?: Record<string, unknown>): Promise<void>
   /** Runs `onStop` of `src/hooks.ts`, then of the plugins, last first. Servers call it once they stop accepting. */
   stop?(): Promise<void>
-  /** Whether this deployment serves `path` (its route lists); servers ask it before a prerendered page. */
+  /** Whether this deployment serves the route path `path` (its route lists). */
   served(path: string, platform?: unknown): boolean
+  /**
+   * What the app knows of the prerendered page at `address`: servers ask before they send its file. `null`: this
+   * deployment leaves the page out (its route lists), and the app answers.
+   */
+  page(request: Request, address: string, platform?: unknown): PageFile | null
   /** The app's jobs (`src/jobs`): servers start their runner, Workers hand them queue batches and cron ticks. */
   jobs?: JobsHost
 }

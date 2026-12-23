@@ -1,6 +1,7 @@
 /** Run page actions and layout loaders, render the document and recover through the nearest boundary. */
 import { CACHE_PAGE, LANG, PRERENDER_HEADER, RENDER_TIMEOUT } from '#config/defaults'
 import { I18N_KEY, PREFS_KEY, PROMISES_KEY, STATE_KEY, URL_KEY } from '#config/keys'
+import type { TrailingSlash } from '#config/paths'
 import { currentScope, isThenable, type JSX, Suspense } from '#core'
 import {
   type Boundary,
@@ -30,6 +31,7 @@ import {
 import {
   htmlLang,
   type I18nRuntime,
+  pageMark,
   preferenceAttrs,
   readPreferences,
   seoTags,
@@ -56,7 +58,7 @@ export interface PageContext {
   dev: boolean
   report: ReturnType<typeof requestObservers>['report']
   pagesServed: (platform: unknown) => boolean
-  slashes: AppOptions['trailingSlash']
+  slashes: TrailingSlash
   csrf: boolean
   trusted: string[]
   i18n: { o: NonNullable<AppOptions['i18n']>; rt: I18nRuntime } | null
@@ -114,7 +116,10 @@ function pageScope(
           },
           (head.links ?? []).some((l) => l.rel === 'canonical'),
         )
-      if (prerender && status === 200 && o.script) extras.scripts += `<script>${o.script}</script>`
+      if (prerender && status === 200 && o.script) {
+        extras.scripts += `<script>${o.script}</script>`
+        extras.html += pageMark(ctx.url.pathname, pages.slashes)
+      }
     } else extras.html = ` lang="${escapeHtml(app.options?.lang ?? LANG)}"`
     if (prefs) {
       const values = readPreferences(prefs, ctx.request.headers.get('cookie'))

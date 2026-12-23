@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { runInScope } from '#core'
 import vectors from '../../spec/fixtures/i18n.json'
+import { builtAddress } from '../../src/config/paths.ts'
 import { I18N_KEY, localeRoute } from '../../src/i18n/index.ts'
 import { parts, plain } from '../../src/i18n/message.ts'
 import {
   linkOptions,
   localizeHref,
+  pageAt,
   type ResolveOptions,
   resolveLocale,
   staticPages,
@@ -47,6 +49,21 @@ describe('static files per locale (spec vectors)', () => {
     test(c.name, () => {
       expect(staticPages(c.options as ResolveOptions, c.path)).toEqual(c.expect as never)
     })
+})
+
+describe('the page a file is, by its address (spec vectors)', () => {
+  for (const c of vectors.pages)
+    test(c.name, () => {
+      expect(pageAt(c.options as ResolveOptions, c.address)).toEqual(c.expect)
+    })
+  test('every file of `static` is the page it was written for', () => {
+    for (const c of vectors.static)
+      for (const { file } of c.expect) {
+        const address = builtAddress(`/${file}`).replace(/\.html$/, '')
+        const page = pageAt(c.options as ResolveOptions, address === '/index' ? '/' : address)
+        expect([file, page.path]).toEqual([file, c.path])
+      }
+  })
 })
 
 describe('messages (spec vectors)', () => {

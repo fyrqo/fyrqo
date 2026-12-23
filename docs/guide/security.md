@@ -42,7 +42,9 @@ export default defineConfig({
   the code is the more specific of the two. `null` removes the header in every case.
 - On static hosts, `_headers` gets the same rules. Cloudflare and Netlify join the values of a header that two rules
   set, so Fyrqo writes `! Name` first where an earlier rule could have set the header: the last rule wins there too.
-- A `_headers` file of your own in `public/` is still kept, after the generated rules.
+- A `_headers` file of your own in `public/` is still kept, after the generated rules. Cloudflare reads the first 100
+  rules of the file (`/docs` and `/docs/*` are two). The build warns when there are more.
+- With [`i18n`](/docs/i18n#rules-and-route-lists), a rule covers the page in every language.
 
 ## `security`
 

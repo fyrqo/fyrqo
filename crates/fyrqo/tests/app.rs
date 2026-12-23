@@ -1773,3 +1773,98 @@ fn locale_country_cookie_on_document_visits_only() {
         assert!(!headers.contains_key("set-cookie"));
     }
 }
+
+/// What is sent is answered where it was sent, in the language of that address, as
+/// `packages/fyrqo/test/server/i18n.test.ts` checks on the TS runtime.
+#[test]
+fn what_is_sent_stays_at_its_address_and_in_its_language() {
+    use fyrqo::spec::{I18nOptionsDetectItem as Detect, I18nRouting};
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let site = |change: fn(&mut fyrqo::spec::I18nOptions)| {
+        let mut options = translated_options();
+        change(options.i18n.as_mut().unwrap());
+        let mut b = App::builder().options(options);
+        for path in ["/", "/contact"] {
+            let mut contact = Route::new(path);
+            contact.page = Some(page(|props| format!("<p>{}</p>", props.get("form").to_js_string())));
+            let sent = sent.clone();
+            b = b.route(contact).action(path, move |ctx| {
+                let away = ctx.query("away").is_some();
+                sent.lock().unwrap().push(ctx.locale.clone());
+                async move { if away { Err(fyrqo::redirect("/about", 303)) } else { Ok("thanks") } }
+            });
+        }
+        b.build().unwrap()
+    };
+    // Status, `Location`, the page's language, and the languages the action ran in.
+    let post = |a: &App, path: &str, headers: &[(&str, &str)], p: Arc<dyn Platform>| {
+        sent.lock().unwrap().clear();
+        let form = ("content-type", "application/x-www-form-urlencoded");
+        let (status, h, body) = send_on(a, req("POST", path, &[&[HTML, form], headers].concat(), "x=1"), p);
+        let lang = body.split("<html lang=\"").nth(1).map(|rest| rest[..2].to_string());
+        assert_eq!(body.contains("<p>thanks</p>"), status == 200, "{path}: {body}");
+        (status, h.get("location").map(|l| l.to_str().unwrap().to_string()), lang, sent.lock().unwrap().clone())
+    };
+    let answered = |lang: &str| (200, None, Some(lang.to_string()), vec![lang.to_string()]);
+    let spanish: &[(&str, &str)] = &[("accept-language", "es-ES,es;q=0.9")];
+    let here = || platform(&[]);
+
+    let a = site(|o| o.neutral_paths = Some(vec!["/".into(), "/contact".into()]));
+    for path in ["/", "/contact", "/en", "/en/contact"] {
+        for reader in [spanish, &[("cookie", "fyrqo-locale=es")]] {
+            assert_eq!(post(&a, path, reader, here()), answered("en"), "{path}");
+        }
+    }
+    assert_eq!(post(&a, "/es/contact", &[("accept-language", "en")], here()), answered("es"));
+    // The same address asked for by the same reader is still negotiated.
+    let (status, h, _) = send(&a, req("GET", "/", &[HTML, spanish[0]], ""));
+    assert_eq!((status, h["location"].to_str().unwrap()), (302, "/es"));
+    // A redirect of the action stays in that language.
+    let to = |path: &str| post(&a, path, spanish, here()).1.unwrap();
+    assert_eq!([to("/?away"), to("/es?away")], ["/about", "/es/about"]);
+    // An address that names no language is answered in the reader's.
+    for change in [
+        (|o| o.routing = I18nRouting::Prefix) as fn(&mut fyrqo::spec::I18nOptions),
+        |o| o.routing = I18nRouting::Query,
+        |o| o.routing = I18nRouting::None,
+    ] {
+        assert_eq!(post(&site(change), "/contact", spanish, here()), answered("es"));
+    }
+    // A trusted country does not move it either.
+    let a = site(|o| {
+        o.detect = vec![Detect::Url, Detect::Cookie, Detect::Country];
+        o.countries = Some([("ES".to_string(), "es".to_string())].into_iter().collect());
+        o.persist_country = Some(true);
+    });
+    assert_eq!(post(&a, "/", &[], Arc::new(LanguageHost { country: "ES", allow: true })), answered("en"));
+}
+
+/// A prerendered page whose languages share its address says which page it is, to the script that opens the file in
+/// the reader's, as `packages/fyrqo/test/server/i18n.test.ts` checks on the TS runtime.
+#[test]
+fn a_prerendered_page_with_one_address_names_it_for_its_script() {
+    use fyrqo::spec::{I18nRouting, TrailingSlash};
+    let html = |path: &str, slash: Option<TrailingSlash>| {
+        let mut options = translated_options();
+        options.trailing_slash = slash;
+        let i18n = options.i18n.as_mut().unwrap();
+        i18n.routing = I18nRouting::None;
+        i18n.script = Some("OPEN_LOCALE()".into());
+        let mut about = Route::new("/about");
+        about.page = Some(page(|_| "about".into()));
+        let missing = page(|_| "missing".into());
+        let a = App::builder().route(about).not_found(missing).options(options).build().unwrap();
+        send(&a, req("GET", path, &[HTML, ("x-fyrqo-prerender", "1")], "")).2
+    };
+    let about = html("/about?x=1", None);
+    let start = "<html lang=\"en\" dir=\"ltr\" data-fyrqo-page=\"/about\" data-text-size=\"normal\">";
+    assert!(about.contains(start), "{about}");
+    assert!(about.contains("<script>SET()</script><script>OPEN_LOCALE()</script>"), "{about}");
+    // The address as the app writes it.
+    let about = html("/about/", Some(TrailingSlash::Always));
+    assert!(about.contains(" data-fyrqo-page=\"/about/\""), "{about}");
+    // An address without a page has no files to choose from.
+    let missing = html("/nope", None);
+    assert!(missing.contains("missing</body>") && missing.contains("SET()"), "{missing}");
+    assert!(!missing.contains("OPEN_LOCALE") && !missing.contains("data-fyrqo-page"), "{missing}");
+}

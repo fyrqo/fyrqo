@@ -6,6 +6,7 @@
 use crate::defaults as d;
 use crate::html::escape;
 use crate::js::Value;
+use crate::paths::PageFile;
 use crate::spec::{I18nLocaleDir, I18nOptions, I18nOptionsDetectItem, I18nPage, I18nRouting, PreferencesOptions};
 use crate::url::{Url, query_pairs};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +26,14 @@ pub struct LocaleRequest<'a> {
     pub user_agent: Option<&'a str>,
 }
 
+impl<'a> LocaleRequest<'a> {
+    /// Out of a request's headers.
+    pub fn of(headers: &'a http::HeaderMap) -> Self {
+        let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+        LocaleRequest { cookie: get("cookie"), accept_language: get("accept-language"), user_agent: get("user-agent") }
+    }
+}
+
 /// The request's locale and the path its routes are matched against.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resolution {
@@ -40,6 +49,23 @@ pub struct Resolution {
     pub not_found: bool,
     /// Request headers the answer depends on (`Vary`).
     pub vary: Vec<&'static str>,
+}
+
+impl Resolution {
+    /// For a request that sends something: answered where it was sent, in the language of that address, for a
+    /// redirect to another one would lose what it sends. Only an address that names no language (`prefix` routing
+    /// without its prefix) is answered in the reader's.
+    pub(crate) fn answered_here(mut self, o: &I18nOptions) -> Self {
+        if self.redirect.take().is_some() {
+            self.status = None;
+            if o.routing != I18nRouting::Prefix {
+                self.locale.clone_from(&o.source);
+                self.matched = "url";
+                self.vary.clear();
+            }
+        }
+        self
+    }
 }
 
 fn codes(o: &I18nOptions) -> impl Iterator<Item = &str> {
@@ -486,6 +512,57 @@ pub fn static_pages(o: &I18nOptions, path: &str) -> Vec<StaticPage> {
             out
         }
     }
+}
+
+/// The page whose prerendered file is at `address` (`static_pages` the other way round): its route path, and the
+/// locale when the address names one (`/es/precios`, `/acme.es/precios`, `/pricing.es`).
+pub fn page_at(o: &I18nOptions, address: &str) -> (String, Option<String>) {
+    let plain = || (address.to_string(), None);
+    if matches!(o.routing, I18nRouting::Query | I18nRouting::None) {
+        return match address.rsplit_once('.') {
+            Some((path, code)) if code != o.source && has_code(o, code) => {
+                (if path == "/index" { "/" } else { path }.to_string(), Some(code.to_string()))
+            }
+            _ => plain(),
+        };
+    }
+    let rest = address.strip_prefix('/').unwrap_or(address);
+    let (first, path) = rest.find('/').map_or((rest, "/"), |at| rest.split_at(at));
+    let code = if o.routing == I18nRouting::Domain { o.domains.get(first).map(String::as_str) } else { Some(first) };
+    match code.filter(|code| has_code(o, code)) {
+        Some(code) => (spelling(o, path, code, true).into_owned(), Some(code.to_string())),
+        None => plain(),
+    }
+}
+
+/// What a server needs to know of the prerendered page at `address` before it sends a file. Where a page has one
+/// address for all its languages, it is the request that says which file: the same rules as for a rendered page.
+/// `None`: the app answers.
+pub(crate) fn page_file(o: &I18nOptions, request: &http::request::Parts, address: &str) -> Option<PageFile> {
+    let (path, locale) = page_at(o, address);
+    let mut page = PageFile { path, ..PageFile::default() };
+    if locale.is_none() && matches!(o.routing, I18nRouting::Query | I18nRouting::None) {
+        let mut url = Url::new("http", "", request.uri.path_and_query().map_or("/", |p| p.as_str()));
+        url.pathname.clone_from(&page.path);
+        let found = resolve(o, &url, LocaleRequest::of(&request.headers));
+        if found.not_found {
+            return None;
+        }
+        page.locale = Some(found.locale).filter(|locale| *locale != o.source);
+        page.vary = found.vary;
+    }
+    Some(page)
+}
+
+/// The attribute of `<html>` that says which page a prerendered file is, by the page's address. The languages of a
+/// page can be files beside one another: the head script (`script`) and the client router read it to find the reader's.
+#[cfg(feature = "renderer")]
+pub(crate) fn page_mark(path: &str, mode: &str) -> String {
+    let address = match crate::paths::trailing_slash(path, mode) {
+        Some(crate::paths::Slash::Redirect(to)) => to,
+        _ => path.to_string(),
+    };
+    format!(" data-fyrqo-page=\"{}\"", escape(&address))
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -6,7 +6,9 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { BUILD_REPORT, CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
 import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
+import { localizedRules } from '#i18n/static'
 import type { RouteDef } from '#router'
+import type { I18nOptions } from '#spec'
 import { sharedInConfig } from './addresses.ts'
 import { build, checkBudgets } from './build.ts'
 import { buildReport, type ReportMode } from './build-report.ts'
@@ -72,6 +74,12 @@ async function compile(
   return { result, loading }
 }
 
+/** The routes and options of the server entry just built, however often this process builds it. */
+const builtApp = (
+  file: string,
+): Promise<{ routes: RouteDef[]; options?: { i18n?: I18nOptions } }> =>
+  import(`${file}?check=${Date.now()}`)
+
 function publicPages(routes: RouteDef[]): string[] {
   return routes
     .filter((r) => r.page && !r.page.action && !r.endpoint && !r.pattern.includes('['))
@@ -105,9 +113,7 @@ export async function buildApp(
       ? (await import('#adapters/rust')).rustAdapter()
       : (await import('#adapters/bun')).bunAdapter())
   const isStatic = adapter.name === 'fyrqo/adapters/static'
-  const { routes } = (await import(`${result.serverEntry}?check=${Date.now()}`)) as {
-    routes: RouteDef[]
-  }
+  const { routes, options: app } = await builtApp(result.serverEntry)
   const serverless = serverlessHost(config)
   const host = { ...(serverless ? { serverless } : {}), static: isStatic }
   checkRenderOptions(routes, host, warn, config.app.rules)
@@ -162,7 +168,7 @@ export async function buildApp(
     serverEntry: result.serverEntry,
     pagePaths: publicPages(routes),
     prerendered,
-    headers: result.fileHeaders,
+    headers: localizedRules(result.fileHeaders, app?.i18n, prerendered),
     immutable: {
       prefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
       cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,

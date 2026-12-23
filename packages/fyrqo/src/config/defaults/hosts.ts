@@ -27,6 +27,10 @@ export const CLOUDFLARE_HTML_HANDLING = 'drop-trailing-slash'
 export const CLOUDFLARE_NOT_FOUND_HANDLING = 'none'
 /** Cloudflare's limit on `run_worker_first` patterns and `_routes.json` rules. */
 export const CLOUDFLARE_ROUTE_RULES_MAX = 100
+/** Cloudflare's limit on the characters of one such rule. */
+export const CLOUDFLARE_ROUTE_RULE_LENGTH = 100
+/** Cloudflare's limit on the rules of a `_headers` file: it skips the rest without a word. */
+export const CLOUDFLARE_HEADER_RULES_MAX = 100
 /**
  * Headers Vercel's CDN adds to a static file itself (not to a function's response). Its routes can set a header
  * and cannot take one away, so the `headers` config cannot remove these from static files.

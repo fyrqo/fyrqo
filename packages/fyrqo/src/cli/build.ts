@@ -19,6 +19,7 @@ import { mediaType } from '#config/http'
 import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
 import { describeLists, type RouteLists, unmatched } from '#config/paths'
+import { besideSource } from '#i18n/resolve'
 import {
   apiDts,
   contractMismatches,
@@ -765,6 +766,7 @@ export async function build(
   const i18nDefine = {
     __FYRQO_I18N_PATHS__: String(!!pathTranslations),
     __FYRQO_I18N_PAGES__: String(!!i18n && Object.keys(i18n.pages).length > 0),
+    __FYRQO_I18N_ONE_ADDRESS__: String(!!i18n && besideSource(i18n)),
     ...(i18n
       ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized, pathTranslations)) }
       : {}),
@@ -1261,7 +1263,7 @@ export async function build(
             i18n,
             catalogs,
             headIds(extraction.messages),
-            i18n.routing === 'query' || i18n.routing === 'none'
+            besideSource(i18n)
               ? staticLocaleScript(i18n, config.preferences.guardTimeout)
               : undefined,
             unlocalized,

@@ -64,7 +64,7 @@ interface Loaded {
 /** Set by `fyrqo/i18n`: the next page's catalogs load before the swap, the locale changes with it. */
 interface SwapHooks {
   path?: (pathname: string) => string
-  prepare: (next: Document) => Promise<unknown> | undefined
+  prepare: (next: Document, url: URL) => Promise<unknown> | undefined
   apply: (next: Document) => void
 }
 const swapHooks = (): SwapHooks | undefined =>
@@ -621,7 +621,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const loaded = await page
     if (signal.aborted) return
     const final = new URL(loaded.url)
-    if (!final.hash) final.hash = to.hash
+    final.hash ||= to.hash
     const out = loaded.res.headers.get('location')
     if (
       options.form &&
@@ -682,8 +682,8 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // Nothing changes on screen until what the new page needs is here (a locale's catalogs, its stylesheets).
     // (Written twice so that without `css.split` it is the one call it always was.)
     await (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__
-      ? Promise.all([swapHooks()?.prepare(next), loadSheets(next, signal)])
-      : swapHooks()?.prepare(next))
+      ? Promise.all([swapHooks()?.prepare(next, final), loadSheets(next, signal)])
+      : swapHooks()?.prepare(next, final))
     if (signal.aborted) return
     // Overlays belong to the page being left, and so do their history entries: this page gets its own, on top
     // of the entry of the page it was chosen on.

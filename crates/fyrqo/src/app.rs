@@ -1440,6 +1440,21 @@ impl App {
         self.inner.served_with(path, env)
     }
 
+    /// What the app knows of the prerendered page at `address`: servers ask before they send its file. `None`: this
+    /// deployment leaves the page out (its route lists), and the app answers.
+    pub fn page_file(
+        &self,
+        request: &http::request::Parts,
+        address: &str,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<crate::paths::PageFile> {
+        let page = match &self.inner.i18n {
+            Some(i) => crate::i18n::page_file(&i.options, request, address)?,
+            None => crate::paths::PageFile { path: address.to_string(), ..Default::default() },
+        };
+        self.inner.served_with(&page.path, env).then_some(page)
+    }
+
     /// Whether the app has an `init` hook (servers report "starting" until it has run).
     pub fn has_init(&self) -> bool {
         self.inner.init.is_some()
@@ -1566,16 +1581,15 @@ impl App {
         match &inner.i18n {
             Some(i18n) => {
                 let country = i18n.options.countries.as_ref().and_then(|_| ctx.platform.country());
-                let loc = crate::i18n::resolve_with_country(
+                let mut loc = crate::i18n::resolve_with_country(
                     &i18n.options,
                     &ctx.url,
-                    crate::i18n::LocaleRequest {
-                        cookie: header_str(&req_headers, "cookie"),
-                        accept_language: header_str(&req_headers, "accept-language"),
-                        user_agent: header_str(&req_headers, "user-agent"),
-                    },
+                    crate::i18n::LocaleRequest::of(&req_headers),
                     country.as_deref(),
                 );
+                if !matches!(method, Method::GET | Method::HEAD) {
+                    loc = loc.answered_here(&i18n.options);
+                }
                 ctx.locale.clone_from(&loc.locale);
                 ctx.resolution = Some(Arc::new(loc));
             }
@@ -2579,8 +2593,13 @@ impl Inner {
                     canonical,
                 );
             }
-            if prerender && let Some(s) = &o.script {
+            if prerender
+                && status == 200
+                && let Some(s) = &o.script
+            {
                 x.scripts = format!("<script>{s}</script>");
+                let mode = crate::paths::slash_mode(self.options.trailing_slash);
+                x.html.push_str(&crate::i18n::page_mark(&ctx.url.pathname, mode));
             }
             page = Some(crate::i18n::Page {
                 i18n: i18n.clone(),

@@ -4,7 +4,7 @@
  */
 import * as d from './defaults.ts'
 import { type Env, isPerStage, resolveEnv, type Stage } from './env.ts'
-import { pathCovers, pathMatches } from './paths.ts'
+import { pathMatches } from './paths.ts'
 
 /** Headers for the responses whose path matches (`HeaderRule` in @fyrqo/spec). */
 export interface HeaderRule {
@@ -12,6 +12,11 @@ export interface HeaderRule {
   path: string
   set?: Record<string, string>
   remove?: string[]
+}
+
+/** A rule for a host that serves the files itself: `exact` names one address, without the paths under it. */
+export interface FileRule extends HeaderRule {
+  exact?: boolean
 }
 
 /** `headers` in fyrqo.config.ts: by path, header values; `null` removes a header. */
@@ -68,6 +73,12 @@ export interface SecurityConfig {
 
 export { pathMatches } from './paths.ts'
 
+/** True if a rule applies to `path`, or to one of several names: its path is a base covering it. */
+const ruleMatches = (rule: FileRule, path: string | readonly string[]): boolean =>
+  typeof path === 'string'
+    ? pathMatches(rule.path, path, rule.exact)
+    : path.some((name) => pathMatches(rule.path, name, rule.exact))
+
 /**
  * Which path-specific rules (not `/*`) setting or removing a document policy (`Content-Security-Policy`,
  * `Permissions-Policy`, `Referrer-Policy`...) apply to `path`: their indices, `,`-joined. Pages with
@@ -88,17 +99,17 @@ export function policyKey(rules: readonly HeaderRule[], path: string): string {
 }
 
 /**
- * What the rules that match `path` (or `versioned`, the path of the version that answers it) say about each header, by
- * its name in lower case: the value of the last rule that sets it, or `null` when the last rule to name it removes it.
+ * What the rules that match `path` say about each header, by its name in lower case: the value of the last rule that
+ * sets it, or `null` when the last rule to name it removes it. `path` can be several: of a request and of the version
+ * that answers it, or the names a file goes by.
  */
 export function resolveHeaders(
-  rules: readonly HeaderRule[],
-  path: string,
-  versioned?: string,
+  rules: readonly FileRule[],
+  path: string | readonly string[],
 ): Map<string, string | null> {
   const out = new Map<string, string | null>()
   for (const rule of rules) {
-    if (!pathCovers(rule.path, path, versioned)) continue
+    if (!ruleMatches(rule, path)) continue
     for (const [name, value] of Object.entries(rule.set ?? {})) out.set(name.toLowerCase(), value)
     for (const name of rule.remove ?? []) out.set(name.toLowerCase(), null)
   }
@@ -106,18 +117,17 @@ export function resolveHeaders(
 }
 
 /**
- * Applies the rules that match `path` (or `versioned`) to `headers`, in order; a later rule wins for a header. A header
- * is set when the response lacks it or when the framework set it as a default (`defaults`); headers the app set itself
- * are kept. Removing always applies.
+ * Applies the rules that match `path` (see `resolveHeaders`) to `headers`, in order; a later rule wins for a header. A
+ * header is set when the response lacks it or when the framework set it as a default (`defaults`); headers the app set
+ * itself are kept. Removing always applies.
  */
 export function applyHeaderRules(
   headers: Headers,
-  path: string,
+  path: string | readonly string[],
   rules: readonly HeaderRule[],
   defaults?: ReadonlySet<string>,
-  versioned?: string,
 ): void {
-  for (const [name, value] of resolveHeaders(rules, path, versioned)) {
+  for (const [name, value] of resolveHeaders(rules, path)) {
     if (value === null) headers.delete(name)
     else if (!headers.has(name) || defaults?.has(name)) headers.set(name, value)
   }

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
-import type { HeaderRule } from '#config/headers'
+import type { FileRule } from '#config/headers'
 import { hostPaths, overlap, pathRegex, type TrailingSlash } from '#config/paths'
 import { bundleServer } from './bundle.ts'
 import { fileRules, staticRules } from './rules.ts'
@@ -64,8 +64,11 @@ export async function bundle(
 
 /** What the `_headers` file is made of. */
 export interface HeadersContext {
-  /** The build's rules: `security` (with the CSP hashes) and `headers` from the config. Default: the default security headers. */
-  headers?: readonly HeaderRule[]
+  /**
+   * The build's rules: `security` (with the CSP hashes) and `headers` from the config, also at the addresses of the
+   * other languages. With `exact`, a rule names its path alone. Default: the default security headers.
+   */
+  headers?: readonly FileRule[]
   /** Files cached for good: their URL prefix (`assetsPrefix`, unless `server.static` names another) and `Cache-Control`. */
   immutable?: { prefix: string; cacheControl: string }
 }
@@ -80,9 +83,9 @@ export function headerRoutes(
   ctx: HeadersContext = {},
 ): { src: string; headers: Record<string, string>; continue: true }[] {
   // A rule's paths as a regex body, without the anchors.
-  const pattern = (rule: HeaderRule): string => pathRegex(rule).slice(1, -1)
+  const pattern = (rule: FileRule): string => pathRegex(rule).slice(1, -1)
   const rules = staticRules(ctx)
-  const removes = (rule: HeaderRule, name: string): boolean =>
+  const removes = (rule: FileRule, name: string): boolean =>
     (rule.remove ?? []).some((n) => n.toLowerCase() === name.toLowerCase())
   return rules.flatMap((rule, i) => {
     // What the rule sets, by the later rules that remove it where both match.

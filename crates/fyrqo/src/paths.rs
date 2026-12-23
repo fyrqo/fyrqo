@@ -182,6 +182,39 @@ pub fn canonical_path(path: &str, mode: &str) -> String {
     }
 }
 
+/// What the app knows of a prerendered page, told to a server before it sends the page's file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageFile {
+    /// The path routes, lists and header rules know the page by: without a locale or a translated segment.
+    pub path: String,
+    /// The reader's language, when its file is another one beside the page's (`about.es.html`).
+    pub locale: Option<String>,
+    /// The request headers that language depends on (`Vary`).
+    pub vary: Vec<&'static str>,
+}
+
+/// The address the build named a file after (`router::file_for` the other way round, `builtAddress` in TS), escaped as
+/// a browser does it: `/über` → `/%C3%BCber`, and `/a%3Ab` stays as it is.
+pub fn built_address(file: &str) -> String {
+    let bytes = file.as_bytes();
+    let mut out = String::with_capacity(file.len());
+    for (at, &b) in bytes.iter().enumerate() {
+        let plain = match b {
+            // An escape the name kept.
+            b'%' => {
+                bytes.get(at + 1..at + 3).is_some_and(|hex| hex.iter().all(|h| matches!(h, b'0'..=b'9' | b'A'..=b'F')))
+            }
+            _ => b.is_ascii_graphic() && !b"\"#<>?\\^`{}".contains(&b),
+        };
+        if plain {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// The app's `trailingSlash`, or the default.
 pub fn slash_mode(mode: Option<crate::spec::TrailingSlash>) -> &'static str {
     mode.map_or(crate::defaults::TRAILING_SLASH, crate::spec::TrailingSlash::as_str)

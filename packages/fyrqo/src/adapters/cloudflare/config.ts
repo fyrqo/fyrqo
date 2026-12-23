@@ -15,6 +15,7 @@ import {
   CLOUDFLARE_CONFIG_FILES,
   CLOUDFLARE_HTML_HANDLING,
   CLOUDFLARE_NOT_FOUND_HANDLING,
+  CLOUDFLARE_ROUTE_RULE_LENGTH,
   CLOUDFLARE_ROUTE_RULES_MAX,
 } from '#config/defaults-hosts'
 import { isRecord } from '#config/guards'
@@ -413,7 +414,18 @@ export function deployRedirect(configDir: string, generated: string): string {
 export const redirectDir = (root: string, app: AppConfig | undefined): string =>
   app ? dirname(app.file) : root
 
-/** Route patterns as `run_worker_first` globs: `/blog/[slug]` → `/blog/*`, `/[...rest]` → `/*` and `/`. */
+/** Whether a rule that ends in `*` takes every address of another one. */
+export const covers = (rule: string, other: string): boolean =>
+  rule.endsWith('*') && other.startsWith(rule.slice(0, -1))
+
+/** Rules as Cloudflare takes them: a long one is cut to its length with a `*`, and one another rule covers goes. */
+export function validRules(rules: readonly string[]): string[] {
+  const max = CLOUDFLARE_ROUTE_RULE_LENGTH
+  const fit = [...new Set(rules.map((r) => (r.length > max ? `${r.slice(0, max - 1)}*` : r)))]
+  return fit.filter((rule) => !fit.some((other) => other !== rule && covers(other, rule)))
+}
+
+/** Route patterns as `run_worker_first` globs: `/blog/[slug]` → `/blog/*`, `/docs/[...rest]` → `/docs/*` and `/docs`. */
 export function workerFirstPatterns(patterns: readonly string[], channels: boolean): string[] {
   const out = new Set<string>()
   for (const pattern of patterns) {
@@ -429,5 +441,5 @@ export function workerFirstPatterns(patterns: readonly string[], channels: boole
     if (/^\[(\[|\.\.\.)/.test(segments[i] ?? '')) out.add(base || '/')
   }
   if (channels) out.add(`${CHANNEL_PREFIX}*`)
-  return [...out]
+  return validRules([...out])
 }

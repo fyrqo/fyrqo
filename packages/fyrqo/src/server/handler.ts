@@ -41,7 +41,7 @@ import { corsCode } from './cors.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
 import { answerElsewhere } from './elsewhere.ts'
 import { etagCode } from './etag.ts'
-import type { I18nRuntime } from './i18n.ts'
+import { type I18nRuntime, pageFile, requestLocale } from './i18n.ts'
 import { idempotencyCode } from './idempotency.ts'
 import { appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
@@ -272,18 +272,7 @@ export function createAppHandler(app: App): Handler {
     if (slash) url.pathname = slash.path
     const headers = new Headers()
     // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
-    const country = i18n?.o.countries
-      ? (field(platform, 'country') ?? field(field(platform, 'cf'), 'country'))
-      : null
-    const loc = i18n
-      ? i18n.rt.resolveLocale(i18n.o, {
-          url: url.href,
-          cookie: request.headers.get('cookie'),
-          acceptLanguage: request.headers.get('accept-language'),
-          userAgent: request.headers.get('user-agent'),
-          country: typeof country === 'string' ? country : null,
-        })
-      : undefined
+    const loc = i18n ? requestLocale(i18n, request, url, platform) : undefined
     if (loc || slash || headerRules.length) resolvedPaths.set(request, loc?.path ?? url.pathname)
     // The jar is made when `ctx.cookies` is read; the session needs only its own cookie, found without it.
     let jar: Cookies | undefined
@@ -733,6 +722,10 @@ export function createAppHandler(app: App): Handler {
     }
   }
   respond.served = isServed
+  respond.page = (request, address, platform) => {
+    const page = i18n ? pageFile(i18n, request, address, platform) : { path: address }
+    return page && isServed(page.path, platform) ? page : null
+  }
   if (jobs) respond.jobs = jobs
   if (init) respond.init = (env) => init.run(env)
   // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.

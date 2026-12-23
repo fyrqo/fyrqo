@@ -100,7 +100,7 @@ export function withHeaderRules(
 ): Response {
   const own = defaulted.get(response)
   const apply = (headers: Headers): void => {
-    applyHeaderRules(headers, path, rules, own, versioned)
+    applyHeaderRules(headers, versioned === undefined ? path : [path, versioned], rules, own)
     if (nonce) nonce.apply(headers, nonce.value)
   }
   try {

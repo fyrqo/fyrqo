@@ -529,9 +529,10 @@ export function serverWith(
     }
 
     if (options.static) {
-      const file = await serveStatic(request, options.static, files, (path) =>
-        app.served ? app.served(path, { env }) : true,
-      )
+      const file = await serveStatic(request, options.static, files, (path) => {
+        if (app.page) return app.page(request, path, { env })
+        return !app.served || app.served(path, { env }) ? { path } : null
+      })
       if (file) return file
     }
     // Closed: the next connection may reach a worker whose `init` has worked.

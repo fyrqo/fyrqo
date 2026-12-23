@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { nodeFiles } from '../../src/serve/files.ts'
 import { bunFiles } from '../../src/serve/hosts/bun.ts'
 import { fileEtag, noneMatch, parseRange, serveStatic } from '../../src/serve/static.ts'
@@ -17,6 +17,21 @@ writeFileSync(join(dir, 'data.bin'), '0123456789')
 writeFileSync(join(dir, 'model.glb'), 'glb')
 writeFileSync(join(dir, '.env'), 'SECRET=1')
 writeFileSync(join(dir, 'noext'), 'plain')
+// Named as the build names a prerendered address, or by hand in public/.
+for (const file of [
+  'ar/حول.html',
+  'items/a b.html',
+  'items/a%3Ab.html',
+  'items/a%2Fb.html',
+  'items/a/b.html',
+  'items/a%3Ab.txt',
+  'items/list #1.html',
+  'items/c++.html',
+  'résumé #1.pdf',
+]) {
+  mkdirSync(dirname(join(dir, file)), { recursive: true })
+  writeFileSync(join(dir, file), file)
+}
 utimesSync(
   join(dir, 'data.bin'),
   new Date('2026-01-01T00:00:00Z'),
@@ -44,6 +59,78 @@ for (const [name, files] of [
       expect(page?.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate')
       expect(page?.headers.get('content-length')).toBe('14')
       expect(page?.headers.get('accept-ranges')).toBe('bytes')
+    })
+    test('finds a file by its address, however that is escaped', async () => {
+      const text = async (path: string) => (await serve(get(path)))?.text()
+      expect(await text('/ar/%D8%AD%D9%88%D9%84')).toBe('ar/حول.html')
+      expect(await text('/ar/%d8%ad%d9%88%d9%84')).toBe('ar/حول.html')
+      expect(await text('/items/a%20b')).toBe('items/a b.html')
+      expect(await text('/items/%61%20b.html')).toBe('items/a b.html')
+      expect(await text('/items/a%3Ab')).toBe('items/a%3Ab.html')
+      expect(await text('/items/a%3ab.txt')).toBe('items/a%3Ab.txt')
+      expect(await text('/items/list%20%231')).toBe('items/list #1.html')
+      expect(await text('/r%C3%A9sum%C3%A9%20%231.pdf')).toBe('résumé #1.pdf')
+      // An escaped slash is part of a name first, then a folder.
+      expect(await text('/items/a%2Fb')).toBe('items/a%2Fb.html')
+      expect(await text('/items/a/b')).toBe('items/a/b.html')
+      expect(await text('/items%2Fa%20b')).toBe('items/a b.html')
+      const always = { trailingSlash: 'always' as const }
+      expect(await (await serve(get('/ar/%D8%AD%D9%88%D9%84/'), always))?.text()).toBe(
+        'ar/حول.html',
+      )
+      const moved = await serve(get('/items/a%3Ab?x=1'), always)
+      expect(moved?.headers.get('location')).toBe('/items/a%3Ab/?x=1')
+    })
+    test('a header rule names a file as it is called, or by its address', async () => {
+      const headers = [
+        { path: '/ar/حول', set: { 'x-called': '1' } },
+        { path: '/ar/%D8%AD%D9%88%D9%84', set: { 'x-address': '1' } },
+        { path: '/items/a%3Ab', set: { 'x-address': '1' } },
+        { path: '/r%C3%A9sum%C3%A9%20%231.pdf', set: { 'x-address': '1' } },
+        { path: '/résumé #1.pdf', set: { 'x-called': '1' } },
+        { path: '/items/list', set: { 'x-other': '1' } },
+      ]
+      const sent = async (path: string): Promise<string[]> => {
+        const response = await serve(get(path), { headers })
+        return [...(response?.headers.keys() ?? [])].filter((name) => name.startsWith('x-'))
+      }
+      expect(await sent('/ar/%d8%ad%d9%88%d9%84')).toEqual(['x-address', 'x-called'])
+      expect(await sent('/items/a%3Ab')).toEqual(['x-address'])
+      expect(await sent('/r%C3%A9sum%C3%A9%20%231.pdf')).toEqual(['x-address', 'x-called'])
+      expect(await sent('/about')).toEqual([])
+    })
+    test('asks the app about a page by the address its routes match', async () => {
+      const asked: string[] = []
+      const ask = (path: string, o = {}) =>
+        serveStatic(get(path), { dir, ...o }, files, (page) => {
+          asked.push(page)
+          return page.includes('%3A') ? null : { path: page }
+        })
+      expect((await ask('/ar/%d8%ad%d9%88%d9%84'))?.status).toBe(200)
+      expect((await ask('/%61bout.html'))?.status).toBe(200)
+      expect((await ask('/docs%2Fintro'))?.status).toBe(200)
+      expect((await ask('/about/', { trailingSlash: 'always' }))?.status).toBe(200)
+      expect((await ask('/'))?.status).toBe(200)
+      expect((await ask('/data.bin'))?.status).toBe(200)
+      expect(await ask('/items/a%3ab')).toBeNull()
+      expect(asked).toEqual([
+        '/ar/%D8%AD%D9%88%D9%84',
+        '/about',
+        // By the address of the file, then as it was asked for.
+        '/docs/intro',
+        '/docs%2Fintro',
+        '/about',
+        '/',
+        '/items/a%3Ab',
+      ])
+      // A list that names the page as it is linked keeps it from every other spelling of its address too.
+      const listed = (path: string) =>
+        serveStatic(get(path), { dir }, files, (page) =>
+          page === '/items/c++' ? null : { path: page },
+        )
+      expect(await listed('/items/c++')).toBeNull()
+      expect(await listed('/items/c%2B%2B')).toBeNull()
+      expect(await listed('/items/%63++.html')).toBeNull()
     })
     test('hashed assets are cached forever', async () => {
       const js = await serve(get('/_fyrqo/a-123.js'))
