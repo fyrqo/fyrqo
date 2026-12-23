@@ -163,7 +163,7 @@ The server's own limit comes before a route's, and is 10 MB. Files of 20 MB need
 - **Shorthands.** `export const cache`, `rateLimit`, `revalidate` and `prerender` are the same as those keys of
   `rules` in the module (`rules` wins when both set one), and the `headers` option is a path rule's `headers`.
 - **Paths** are written as in `headers`: a base path covers what is under it, `*` is one segment, and `**` is any
-  number of segments (`'/**'`, `'/api/**'`, `'/docs/**/edit'`).
+  number of segments (`'/**'`, `'/api/**'`, `'/docs/**/edit'`). Write other letters as they are: `'/über-uns'`.
 - A rate limit counts per place it was written: the config path (`/api/**`), the layout (`admin/+layout`), the route.
   The config's `rateLimit` option still adds its own limits on top.
 - At an address that does not exist, `rateLimit`, `bodyLimit` and `timeout` hold for the guards and hooks of

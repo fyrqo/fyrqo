@@ -29,6 +29,7 @@ import type {
 import type { DepEquivalent } from './add.ts'
 import { noteReferencePages, type OldKeyUse, withBuiltins } from './builtins.ts'
 import { resolveClients } from './clients.ts'
+import { withAddresses } from './config-paths.ts'
 import { type CreateOptions, checkCreate } from './create-options.ts'
 import { type Definitions, elementDefinitions } from './elements.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
@@ -1588,7 +1589,7 @@ function resolvePlugins(input: FyrqoConfig, root: string) {
     assertValid(config, configSpec, CONFIG_FILE)
   }
   checkLoading(config)
-  return resolved
+  return { ...resolved, config: withAddresses(config) }
 }
 
 function serviceResources(
