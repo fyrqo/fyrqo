@@ -588,8 +588,8 @@ export interface ChannelRequest {
   /** The app's broker (`drivers.pubsub`): the process's hub reaches the other instances through it. */
   pubsub?: () => PubSub | undefined
   /**
-   * Takes the server end of a `WebSocketPair` instead of `accept()` and listeners: the Durable
-   * Object host accepts it for hibernation and delivers its messages itself.
+   * Takes the server end of a `WebSocketPair` in place of `upgrade`: the Durable Object host
+   * accepts it for hibernation and delivers its messages itself.
    */
   hibernate?: (socket: UpgradedSocket, session: Session) => void
   options?: RealtimeOptions
@@ -624,39 +624,28 @@ function gone(r: ChannelRequest, s: Session): void {
 
 /** What makes the two ends of a WebSocket on Workers. */
 const socketPair = () =>
-  (
-    globalThis as {
-      WebSocketPair?: new () => Record<number, UpgradedSocket & { accept(): void }>
-    }
-  ).WebSocketPair
+  (globalThis as { WebSocketPair?: new () => { 0: unknown; 1: UpgradedSocket } }).WebSocketPair
 
-async function upgradeChannel(
+/**
+ * What gives a session its WebSocket: the room's Durable Object or the host, if one of them can. The isolate of a
+ * Worker cannot: a socket belongs to the request that opened it there, and what another visitor sends fails on it.
+ */
+function socketFor(
   r: ChannelRequest,
   max: number,
   maxQueued: number,
-): Promise<Response> {
-  const pair = socketPair()
-  if (!r.upgrade && !pair)
-    return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
-  const opened = await openFor(r, maxQueued)
-  if (opened instanceof Response) return opened
-  const s = opened
-  try {
-    if (pair && r.hibernate) {
-      const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
-      r.hibernate(p[1] as UpgradedSocket, s)
-      return new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
+): ((s: Session) => Response) | undefined {
+  const { hibernate, upgrade } = r
+  const Pair = hibernate && socketPair()
+  if (Pair)
+    return (s) => {
+      const { 0: webSocket, 1: socket } = new Pair()
+      hibernate(socket, s)
+      return new Response(null, { status: 101, webSocket } as ResponseInit)
     }
-    let socket: UpgradedSocket
-    let response: Response
-    if (r.upgrade) ({ socket, response } = r.upgrade(r.request, { maxMessageBytes: max }))
-    else {
-      const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
-      const server = p[1] as UpgradedSocket & { accept(): void }
-      server.accept()
-      socket = server
-      response = new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
-    }
+  if (!upgrade) return undefined
+  return (s) => {
+    const { socket, response } = upgrade(r.request, { maxMessageBytes: max })
     const close = (code: number, reason: string): void => socket.close(code, reason)
     socket.addEventListener('message', (e) => void receiveOr(close, s, e.data, max))
     socket.addEventListener('close', () => gone(r, s))
@@ -675,6 +664,20 @@ async function upgradeChannel(
       }
     }, socket)
     return response
+  }
+}
+
+async function upgradeChannel(
+  r: ChannelRequest,
+  max: number,
+  maxQueued: number,
+): Promise<Response> {
+  const take = socketFor(r, max, maxQueued)
+  if (!take) return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
+  const s = await openFor(r, maxQueued)
+  if (s instanceof Response) return s
+  try {
+    return take(s)
   } catch {
     await s.hub.close(s)
     return problemResponse(400, 'WebSocket upgrade failed')
