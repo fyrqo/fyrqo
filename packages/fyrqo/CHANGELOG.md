@@ -1,5 +1,157 @@
 # fyrqo
 
+## 0.22.1
+
+### Patch Changes
+
+- f263e17: On the Rust runtime, the headers and cookies a `before` hook sets on `ctx` now go out also when the hook answers
+  itself, as on the TypeScript runtime. Until now they were lost: a 401 went out without its `WWW-Authenticate`, from
+  which the typed client learns what to send. A header the answer sets itself wins.
+  
+  If your app runs on the Rust runtime, look at the hooks that set a header or a cookie and then answer: the visitor now
+  gets it.
+- 6bcec48: A page or endpoint with `revalidate` that a guard protects is now cached by your server alone. Its answers say `Cache-Control: private, no-cache`. Before, they let CDNs and proxies keep one too. This holds for a `guard` or a `before` hook (the route's own, a layout's, the app's), a plugin with a `before`, and an endpoint that names a credential (`security`, `api.defaultSecurity`). The guard runs for every request, as before, and your server still answers from its copy.
+  
+  **What to do:** purge the CDN in front of your app once, when you deploy this version. If such an answer is for everybody, export the `cache` that `fyrqo build` and `fyrqo routes` print for the route. A PWA no longer keeps these pages for offline use, unless they say so with `cache`. A check in `handle` is not counted, so refuse the visitors of a cached route in a `guard`.
+  
+  The render that everybody shares is now the same in `fyrqo dev`, in production and on both runtimes. It has what plugins add to `ctx` with `derive`, and the host's part of `ctx.platform` (`env`, `waitUntil`, timers). It has nothing of the visitor who caused it: no header, cookie, address or `locals`. What you may notice:
+  
+  - `fyrqo dev` renders these routes without the visitor too. A page that reads a cookie or `ctx.session` now shows there what it always gave in production.
+  - A plugin whose `derive` needs a visitor leaves the route uncached, and the log says so.
+  - On the Rust runtime, what a loader, a handler or a method's `before` throws in this render is every visitor's answer, as on the TypeScript runtime. Before, the route was rendered a second time, for that visitor alone. So a check of the visitor in `route({ before })` belongs in the endpoint's `guard`.
+  - A cookie, `private` or `no-store` that an endpoint sets through `ctx` keeps its answer out of the cache. Other headers it sets that way stay with the copy.
+  - The `cache` of an endpoint no longer replaces a `Cache-Control` that its handler or a hook set with `ctx.setHeader`.
+  - `ctx.platform.waitUntil` works in `fyrqo dev`.
+- c5ac2db: An error page is drawn inside the layouts that let its visitor in. A layout with a `loader`, a `guard` or `before` hooks is drawn around an error page, and its `loader` runs, only for a request that it and the layouts around it let in. Both runtimes do the same.
+  
+  What changes in an app:
+  
+  - **A visitor whom a guard or hook of a folder refuses** gets the error page of a folder further out that lets them in. The status stays the same, and so does a redirect.
+  - **An address that does not exist** below a folder whose layouts have a `loader`, a `guard` or hooks: who that folder lets in gets its `+404`. Everybody else gets the one above it. What a guard or hook answers, such as a redirect, is not sent. The headers and cookies it sets are.
+  - **Each folder is asked for itself:** its guards and `before` hooks run as they would for a page in it, those of `src/hooks.ts` too, with the folder as `ctx.route.id` (`'/admin'`). So one request can run a guard more than once, for another folder each time. A guard or hook that refused the page itself is not asked again.
+  - **The rules of the folder come first** at an address that does not exist: `rateLimit`, `bodyLimit` and `timeout`. Past one of them no guard or hook runs, and the answer stays a 404.
+  - **A request that `handle`, a plugin or a `before` hook in `src/hooks.ts` refuses** gets an error page without layouts that have a `loader`, a `guard` or hooks. The same goes for addresses that do not exist in an app that has plugins with a `derive`, a `before` or a Rust half, because plugins run for routes only. The built-in plugins have none of these.
+  - **When no layout lets the visitor in,** the error page at the root is drawn on its own, without layouts.
+  - **An error page further out** is drawn with the `params` of its own folder: the loaders of its layouts get those, not the ones of the page the visitor asked for. At an address that does not exist, the error page gets them too: `params.team` in `teams/[team]`. There they were empty before. Who was let in gets the nearest error page with all the `params`, as before.
+  - **Which folder is nearest** goes by the files, not by the URL: the error page of a group such as `(shop)` is not drawn for a page of another group. At an address that does not exist, a folder with a fixed name (`admin`) comes before one with a param (`[org]`), as in routing.
+  
+  **What to do:**
+  
+  - Give a layout that shows private data a `guard`, in the same file or in a layout above it. The `guard` of a page does not protect what the layouts around it load, and a layout with none of the three is drawn for everybody.
+  - If a layout with public data (a menu, for example) should be around every error page, load that data in a component instead of the `loader`.
+  
+  On the Rust runtime, a page asked for in a locale that `i18n.pages` does not list for it is an address that does not exist, as on the TypeScript runtime: its 404 page is chosen by the address.
+- a3fdd0b: A page or layout is no longer an island because of a function that its file imports. In 0.22.0 every imported function named `use…` made the component that calls it an island, also a plain helper such as `useTexts()`. An island's props are written into the HTML, so a page or layout that called one sent everything its loader returned to the browser. This release does not.
+  
+  - **Route files** (`+page.tsx`, `+layout.tsx`, `+error.tsx`, `+404.tsx`, `+loading.tsx`) are islands only for what their own source has: an event, a `ref`, a call such as `signal()`, or `'use island'`. This was so in 0.21.0 too.
+  - **Other components** are islands for an imported hook only when it uses signals, a store or another reactive function of Fyrqo. A component of another file that a route file exports as its page or layout follows this rule too: if it is an island, it gets everything the loader returns. The build follows the import through your files, re-exports, tsconfig `paths` and packages. The browser build, both server builds, `fyrqo/vite`, `fyrqo check` and `fyrqo/test` give the same answer, and in dev an edit of the hook changes it at once.
+  - **New warnings** in `fyrqo build`, `fyrqo dev` and `fyrqo check` name a page that calls a hook with state and a component whose hook could not be read. Both stay plain HTML. They also name a page or layout that comes from another file and is an island because of a hook, if its route has a loader.
+  - **New lines in the log**, `island by hook: …`, name the components that only a hook makes islands: all of them in `fyrqo build`, and in `fyrqo dev` those that an edit adds.
+  
+  What to do: build once, and read the warnings and the `island by hook` lines.
+  
+  - **A page that must change in the browser** and gets its state from a hook needs `'use island'`, and its loader data is then sent to the browser. It is better to move that part into a component of its own and pass it only what it shows.
+  - **A page or layout from another file** that the build names: return only what it shows, or move the interactive part into a smaller component. If this is meant, add `'use island'` to it, and the warning is gone.
+  - **New islands.** A component that calls a hook with state as `cart.useCart()`, or a function that it imports under a hook's name (`import { cart as useCart }`), was plain HTML and is an island now. Its props are in the HTML from now on. The `island by hook` lines name it: pass it only what it shows.
+  - **Islands that stay plain HTML now.** A hook that uses none of Fyrqo's reactive functions makes no island any more, also when it returns event handlers or a `ref`, or listens to the document. The same goes for a hook that takes its signals out of a `Map` or an `import()`. No warning names these components: add `'use island'` to one that has to work in the browser.
+  - **A build that stops.** A component that is not a top-level function of its own, such as one inside `memo(…)` or an object, cannot be an island. If it calls a hook with state in one of the two ways above, the build now says "Declare interactive components as named top-level functions or arrows". Give it a name and a top-level function.
+  
+  If you deployed pages with 0.22.0 that call an imported `use…` helper, deploy them again and purge the cached copies.
+  
+  On the Rust runtime, and with `portable: true`, a component that is no island any more must be portable server code. If it is not, the build stops and names the line.
+- f263e17: `localeRoute()` knows the locale of an address with a port, such as `http://acme.es:3000/gestion`, when `i18n.domains`
+  names the host without one. The router already did. Both runtimes.
+- 6bcec48: A cache store that fails or hangs no longer stops a page with `revalidate`. The page is rendered when the store gives no copy within a second. A copy is written after the answer is sent, and once a second at most, as Workers KV wants it. A failure is reported once, to `handleError` or the log, until the store works again.
+  
+  Each build now has its own copies. After a deploy nobody gets a page of the last build any more, whose scripts and styles may be gone. The first request for each page renders it anew. The same app built twice counts as one build.
+  
+  **What to do:**
+  
+  - A CDN in front of your app still keeps the pages of the last build. Purge it when you deploy.
+  - A store of your own should let a copy expire after the `ttl` that `set` gets, in seconds. Otherwise the copies of earlier builds stay in it. In Rust, `CacheStore` has a new method for that, `set_with_ttl`. A store without it works as before.
+  - With the copies in Workers KV, delete the keys under `cache:` once. No build reads those of earlier versions any more, and some of them never expire: all that the Rust runtime wrote, and those of a route that names only `tags`. New copies expire on both runtimes, after 30 days at the latest.
+  
+  The copies that the build renders (`prerender` with `revalidate`) stay in memory. They are no longer written to the store.
+- ebd6c78: Client navigation: a click always changes the page. The page changes in the frame its animation begins with, and while a browser draws no frame (a covered window, a busy graphics process) the click seemed to do nothing until it drew again. After half a second the page now changes without the animation.
+  
+  A navigation also costs the browser less. The router wrote the language and the progress to `<html>` on every navigation, and each time the browser worked out the style of every element of the page being left. The language is written when it changes, and `--fyrqo-nav-progress` from the moment `data-nav` shows the navigation. If your own progress bar reads the variable without `data-nav`, set `navigation: { showAfter: 0 }`.
+- c1623ad: `redirect()`, `error()`, `notFound()` and any other `Response` answer the request whether you throw or return them, on both runtimes. `return redirect('/login')` in a loader and `return error(403)` in a guard now do what `throw` does.
+  
+  What changes in an app that returns them:
+  
+  - **Loaders** of pages and layouts: the visitor gets the redirect or the error page. The page no longer renders with the answer as its `data`. The types `LoaderData` and `ActionData` leave `Response` and `HttpError` out.
+  - **Guards, `before` and `after` hooks, `handle` and plugins:** a returned `error()` refuses, as a returned `Response` does. Any other `Error` they return is a 500.
+  - **Page actions:** a returned `error()` gives the error page with its status, not `form`. For something the form should show, return an object, such as `{ message: 'Taken' }`.
+  - **Everything else that gives the framework a value** follows the same rule: endpoints, RPC and channel handlers, jobs, `ctx.defer`, `init`, `onStart`, schema transforms, body codecs, `head`, `defer()` and components. A job that returns an error has failed and runs again. A channel's `join` can refuse with a `Response` too.
+  - **Audit:** `guard.denied` is written for every refusal of a guard, also for one it throws. In an app without an `audit` hook that is one more line of JSON in the log.
+  
+  **What to do:** if a loader gave the response of a `fetch` to its page, read it first (`return await res.json()`), because the request is now answered with it.
+  
+  On the Rust runtime:
+  
+  - Portable code may keep an answer in a variable, return it as one side of `a ? b : c` or from an arrow function, and return `error()` and `notFound()` from an endpoint. An answer that nothing throws or returns still stops the build. In a function of a store, throw it: one returned there stops the build now.
+  - When a function of yours returns an answer, the functions that called it end with that answer, as before. New is that no `catch` on the way gets it. Throw it if a `catch` should.
+  - An error in `head` answers the request. Before, the page rendered without that `head`.
+  - `after` hooks also run on a redirect that a `before` hook returns, as on the TypeScript runtime.
+  - A caught error reads as on the TypeScript runtime: the `name` of an `error()` is `Error`, not `HttpError`, and `JSON.stringify` gives its `status` only.
+  - In your own crates, a `match` on `fyrqo::Value` needs an arm for the new `Value::Error`.
+- 44ed5de: An `#[fyrqo::api]` endpoint now has the layouts of its folder in `src/routes`, as a `+server.ts` there has: their `guard`, `rules`, `before`, `after` and `docs`. Its folder is the deepest one whose URL its path begins with. The folder may be in a route group (`/dash/stats` in `(app)/dash`) and may name a parameter differently (`/orgs/[org_id]/members` in `orgs/[orgId]`). `fyrqo routes` and the MCP server's `routes` tool list the layouts of each endpoint.
+  
+  What changes in an app with Rust endpoints:
+  
+  - Run `fyrqo routes` and read which layouts cover each endpoint. The guards, rules (rate and body limits, cache, prerendering) and hooks of those layouts now apply to it.
+  - A route has the parameter names of its folder. With `orgs/[orgId]`, the endpoint is `/orgs/[orgId]/members` in the typed client, the OpenAPI document, `routes.rs` and `ctx.route.id`. Change the calls that used the function's name. The function keeps its own argument.
+  - Hooks in `src/hooks.ts`, plugins and Rust hooks see the folder's names too. Update what reads `ctx.params` or compares `ctx.route.id`: an access check for `/orgs/[org_id]/members` has to look for `/orgs/[orgId]/members` and read `ctx.params.orgId`.
+  - The build stops when another folder matches the URL too and has a `guard` or a `before` hook that would not cover the endpoint. That is a folder in another group, or a `[[name]]` or `[...name]` folder, which cannot hold a Rust endpoint. When that layout has only `rules`, `after` or `docs`, the build warns and goes on. Both messages say what to write:
+    - To choose a group, name it in the path: `#[fyrqo::api(GET, "/(app)/dash/stats")]`. The URL does not change.
+    - For endpoints that need none of those layouts, add `src/routes/(api)/+layout.ts` with `export {}` and write `#[fyrqo::api(GET, "/(api)/api/items")]`.
+  - A page and a Rust endpoint at one URL are one route, also when the page is in a group or names a parameter differently.
+  - `/orgs/[org_id]/members/[id]` is not in the folder `orgs/[id]`, since its route would have two parameters called `id`. It is served as before. If a layout of that folder has a `guard` or a `before` hook, the build stops: give the last `[id]` and its argument another name.
+  
+  An endpoint that `backend.routes` leaves out neither stops the build nor warns. The attribute refuses a malformed path when the crate compiles.
+- c692336: Give a Rust function the platform of its own request. In 0.22.0 and earlier, `ctx` in a Rust function could carry the address, client certificate and request id of a request that ran at the same time. This concerns `#[fyrqo::export]` and `#[fyrqo::api]` functions with a `ctx: &fyrqo::Ctx` parameter on the Rust runtime. Update, rebuild and deploy an app that has one. Its code can stay as it is, except in these cases:
+  
+  - A job, a schedule, `init`, `onStart`, your own cron and queue handlers on Cloudflare, and a page or endpoint cached for everyone (`revalidate`) have no visitor. `client_address()`, `country()`, `tls_peer()`, `request_id()` and `trace_id()` are `None` there. Send a job what it needs in its payload.
+  - The same goes for a task or thread that a Rust function starts itself (`tokio::spawn`). Read these values before you start it, or hand the work to `ctx.platform.wait_until`, which keeps the platform of the request.
+  - The handlers of a channel keep the platform of the request that opened the connection. On Cloudflare they run in the room's Durable Object, which knows no visitor: `fetch` and the bindings now always work there.
+  - If you wrote your own host around the `fyrqo` crate: wrap the tasks that `Platform::wait_until` and `Platform::timer` spawn in `fyrqo::platform::inherit`, and implement `without_visitor` where you implement `as_any`. `fyrqo::platform::set_current` now sets the platform for code outside every request, without a visitor. A request no longer replaces it.
+  - If your Rust code builds a `fyrqo::js::Promise` from a shared future: use `Promise::new` or `fyrqo::defer` instead. The type of its field changed.
+  
+  On Cloudflare, the work that `init`, `onStart` and your own cron and queue handlers hand to `ctx.platform.wait_until` now finishes. These handlers have the Worker's bindings also when no request came before them.
+- 0c9d76e: On the Rust runtime, a value Fyrqo gives your code now reads as it does on the TypeScript runtime, or the build stops and names what is there. Some members used to read as `undefined`.
+  
+  - **A missing key is `null`.** `ctx.kv.get(key)` gave `undefined` on a Rust Worker: compare with `null`, as on every other host. On the Rust server, `ctx.files.get(key)` is also `null` for a folder, a path below a file and a name that is too long, where it threw.
+  - **URLs.** `ctx.url`, `conn.url` in a channel and the `url` of pages, layouts, error pages and `head` all have `href`, `origin`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search` and `searchParams.get(name)`. Keep one in a variable, destructure it or pass it on. As text it is the address, escaped as `new URL()` escapes it (`/ü` is `/%C3%BC`). Any other member stops the build. An island that gets `url` receives the address as text, as on the TypeScript runtime: pass `url.pathname` if that is what it reads.
+  - **Hooks.** `onStart` and `onStop` get the app's stores next to `env`. `handleError` gets the context of the request or job that failed, its session and stores included. On Workers, `init` and `onStart` get the vars and secrets. On a server, `env` in `init`, `onStart` and `onStop` holds the variables of the process, on both runtimes: it was empty once the app was built. On Bun, Node and Deno, `ctx.platform.env.NAME` reads them too, as on the Rust server. The whole argument of `onStart`, `onStop` or `handleError` can't be handed to another function, which would miss the stores and the context: pass on what it needs, as in `report(error, ctx.requestId)`.
+  - **Errors.** `String(e)`, `` `${e}` `` and `'…' + e` give the name and the message of an error in `catch`, `<ErrorBoundary>` and `handleError`; they gave `[object Object]`. `e.name` of a caught `error(404)` is `Error`, as on the TypeScript runtime: check `e.status`.
+  - **More stops the build:** members the Rust runtime doesn't have on a caught error (`e.code`), `ctx.route`, `ctx.tls`, `ctx.job`, a hook's argument, and a D1 or R2 result; `cookies`, `session`, `request` and `requestId` in `head` (return what it needs from the loader and read it from `data`); `ctx.audit`, `ctx.defer`, `ctx.setHeader` and `ctx.signal` as values (use them where you need them); `ctx` as a condition in `handleError` (it is always there); `env[name]` in a hook (write `env.NAME`).
+  - **More compiles:** `const { requestId, params } = ctx`, `fetch(url, { signal: ctx.signal })` in a job, and `head` and the hooks without a parameter.
+  - **Cloudflare bindings.** A JSON var reads as its data. D1's `run()` gives `results`, and `meta` has all of D1's fields. R2's `head()` gives `version`, `httpMetadata` and `customMetadata` too, and `put()` gives the same instead of `undefined`. An option of `put()` that the Rust Worker does not pass on (`onlyIf`, `customMetadata`, KV's `metadata`) stops the build: call the binding from a `rust:` function. Options that come from a variable are checked when the code runs, and such an option is an error. An array or an object bound to a D1 statement is an error, not JSON text: bind `JSON.stringify(value)`. So is `undefined` bound through `ctx.platform.env`, as in D1 itself: bind `null`.
+  - **On a TypeScript Worker,** `onStart` in `src/hooks.ts` or a plugin can use `kv`, `db` and `files` that are bindings. The first use failed, and every request got a 503.
+  - **Interactive pages and error pages** come to life at load, as on the TypeScript runtime, not when they scroll into view.
+  - **In Rust code,** `fyrqo::Value` has a new variant, `Url`, which `ctx.to_value().get("url")` and a page's `url` are: add an arm to a `match` that lists every variant. `Platform` has `env_var` and `env_value` (both with a default), and `RunningApp` has the named stores in `named`. `RawR2::put` gives what it stored, as `head` does, and `Jobs::with_reporting` takes the hook as a `JobFn` (`fyrqo::jobs::job_fn`).
+- f263e17: `fyrqo dev` and `fyrqo build` warn when `src/hooks.ts`, or a file it imports, compares `url.pathname` in an app with
+  locale prefixes or translated addresses. A page has several addresses there, and such a check sees only the one it
+  names. Protect a section with a `guard` in its `+layout`, or compare `ctx.route.id` in a `before` hook.
+  
+  The guide's access samples now do the same. If you copied one from "Middleware", or from "Security schemes" in "OpenAPI
+  & validation", compare your app with the new one: a section is protected by a guard, and an API answers only after it
+  has verified a token or a key.
+  
+  The OpenAPI document and the API reference page are not routes: no guard and no `before` hook runs for them. To close
+  them, compare `ctx.url.pathname` in `handle`. "The reference page" in "OpenAPI & validation" has the code, and the
+  warning leaves such a check out.
+- a3fdd0b: A `tsconfig.json` can extend a package by its name alone, as in TypeScript: `"extends": "@acme/tsconfig"` reads the package's `tsconfig.json`. Before, the build stopped with "Cannot find package".
+- 92ed384: Answer all requests that wait for the same work on a Rust Worker. When several requests came at once, one of them did the work and the others got a 500. This happened while `init` or `onStart` ran, while a page or endpoint with `revalidate` had no copy yet, and when requests changed one session or raised one rate limit in Workers KV. Now the others wait and get their answer. `init`, `onStart` and a render for the cache run once, however long they take. Only if the request that runs one of them ends before it is done, another request begins it anew, after about three seconds.
+  
+  On the Rust runtime, a render for the cache now goes on when the route's `timeout` answers its request. The visitor gets the 504, and the next one gets the copy. Before, the render stopped there until another request came. If your code panics in such a render, the next request renders anew. Before, later requests for that page got a 500 as well.
+  
+  On a TypeScript Worker, such a render goes on too, for up to 30 seconds. Before, Cloudflare ended it together with the request that got the 504, and later requests for that page got a 500.
+  
+  On both runtimes, a request on Cloudflare now runs to its end when the visitor leaves, for up to 30 seconds. Before, Cloudflare could stop it in the middle: work that other requests waited for was lost, and what its code does last did not run.
+  
+  If you wrote your own host around the `fyrqo` crate and its requests can't share I/O, let `Platform::io_per_request` return `true`. If that host calls `App::init` or `App::start` itself, let it call `fyrqo::platform::set_current` before.
+
 ## 0.22.0
 
 ### Security
