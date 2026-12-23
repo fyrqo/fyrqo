@@ -16,7 +16,7 @@ Changes (State): `$ready` of a store waits for a `schema` that answers with a pr
 
 **What to do:** in a loader or an action that uses a `session` store with such a schema, wait for `$ready` before you read the store. The session is saved only when the values changed.
 
-Changes (State): an app with a store loads other `client code` than before, `at most 0.2 KB more` with Brotli.
+Changes (State): an app with a store loads other `client code` than before, `at most 0.4 KB more` with Brotli.
 
 - **Back and forward.** A store whose page the browser kept reads its saved copy again when the page is shown, with every storage and whatever `sync` says. A wizard in session storage lost the answers of its next page when the visitor went back and corrected something.
 - **Several tabs.** A change from another tab, the server's values and the saved copy no longer count as an edit. With two tabs open, quick changes to a list or an object could be undone by the other tab, and each page load saved the store again. A field that holds `NaN` is saved and sent once, not after each change of another field.
