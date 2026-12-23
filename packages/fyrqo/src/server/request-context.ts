@@ -1,5 +1,5 @@
 /** Request identity, origin checks, deployment visibility and reporting hooks. */
-import { parseTraceparent, readEnv } from '#config'
+import { parseTraceparent, processEnv, readEnv } from '#config'
 import { ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, REQUEST_ID_HEADER } from '#config/defaults'
 import { isRequestId } from '#config/http'
 import { deployLists, type RouteLists, routeKept, servedByAll } from '#config/paths'
@@ -85,9 +85,12 @@ export function crossSite(ctx: RequestContext, trusted: string[] = []): boolean 
 export const wantsHtml = (request: Request): boolean =>
   (request.headers.get('accept') ?? '').includes('text/html')
 
-/** The host's `env` bindings on a platform object, if it has them. */
+/**
+ * What `init`, `onStart` and `onStop` get as `env`: the host's bindings, else, on a host that passes none (a function
+ * on Node), the variables of the process.
+ */
 export function envOf(platform: unknown): Record<string, unknown> {
-  return { ...platformEnv(platform) }
+  return { ...(platformEnv(platform) ?? processEnv()) }
 }
 
 export function requestObservers(app: App) {

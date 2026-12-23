@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { createServer, profileOf } from '../../src/serve/server.ts'
 import type { Platform } from '../../src/serve/types.ts'
 import { createHandler } from '../../src/server/handler.ts'
+import { serverLifecycle } from '../../src/server/plugins.ts'
 
 /** A fresh app each time: `init` is set on the function itself. */
 const ok =
@@ -79,6 +80,56 @@ describe('readiness', () => {
     await handler(new Request('http://x/b'), { env: { DB: 'two' } })
     await handler.init?.({ DB: 'three' })
     expect(seen).toEqual(['one'])
+  })
+})
+
+describe("the hooks' `env`", () => {
+  const hooked = (seen: unknown[]) => {
+    const note = (hook: string) => (app: { env: Readonly<Record<string, unknown>> }) =>
+      void seen.push([hook, app.env.PATH, app.env.OWN])
+    return createHandler({
+      routes: [
+        {
+          id: '/',
+          pattern: '/',
+          layouts: [],
+          endpoint: { GET: ({ platform }) => Response.json(Reflect.get(platform, 'env').PATH) },
+        },
+      ],
+      manifest: { islands: {}, loader: '' },
+      hooks: { init: note('init'), onStart: note('start'), onStop: note('stop') },
+      lifecycle: serverLifecycle,
+    })
+  }
+  const { PATH } = process.env
+
+  test('has the variables of the process on a server, under its own, and so has `ctx.platform.env`', async () => {
+    const seen: unknown[] = []
+    const server = createServer(hooked(seen), { env: { OWN: 'yes' } })
+    await server.start()
+    const answer = await server.fetch(new Request('http://x/'))
+    await server.stop(1000)
+    expect(await answer.json()).toBe(PATH ?? '')
+    expect(seen).toHaveLength(3)
+    for (const [, path, own] of seen as unknown[][]) expect([path, own]).toEqual([PATH, 'yes'])
+
+    const own = createServer(hooked(seen), { env: { PATH: 'mine' } })
+    expect(await (await own.fetch(new Request('http://x/'))).json()).toBe('mine')
+  })
+
+  test('on a host without a server: its bindings alone, or the process when it has none', async () => {
+    const worker: unknown[] = []
+    await hooked(worker)(new Request('http://x/'), { env: { OWN: 'bound' } })
+    expect(worker).toEqual([
+      ['start', undefined, 'bound'],
+      ['init', undefined, 'bound'],
+    ])
+    const lambda: unknown[] = []
+    await hooked(lambda)(new Request('http://x/none'), { clientAddress: '192.0.2.1' })
+    expect(lambda).toEqual([
+      ['start', PATH, undefined],
+      ['init', PATH, undefined],
+    ])
   })
 })
 

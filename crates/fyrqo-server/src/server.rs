@@ -61,9 +61,10 @@ pub trait Fetch: Send + Sync + 'static {
     }
 }
 
-/// The server's `env` as the app's hooks get it: `{ NAME: value }`.
+/// What the app's hooks get as `env`: the server's own over the variables of the process.
 fn env_value(env: &HashMap<String, String>) -> fyrqo::Value {
-    fyrqo::Value::object(env.iter().map(|(k, v)| (k.clone(), fyrqo::Value::String(v.as_str().into()))))
+    let own = env.iter().map(|(name, value)| (name.clone(), fyrqo::Value::str(value.as_str())));
+    fyrqo::Value::object(fyrqo::platform::process_env().chain(own))
 }
 
 impl Fetch for fyrqo::App {

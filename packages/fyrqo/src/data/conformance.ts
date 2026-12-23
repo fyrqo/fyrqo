@@ -310,7 +310,9 @@ export function fileStoreConformance(make: Make<FileStore>): ConformanceCheck[] 
   })
   return [
     on('a missing file is null', async (files, key) => {
-      same('get of a key never put', await files.get(key('none.txt')), null)
+      await files.put(key('dir/file'), 'x')
+      for (const k of ['none.txt', 'dir', 'dir/file/below', 'n'.repeat(300)])
+        same(`get of a key never put (${k})`, await files.get(key(k)), null)
     }),
     on('a string body, its size, type and text', async (files, key) => {
       await files.put(key('a.txt'), 'héllo', { type: 'text/plain' })

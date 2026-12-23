@@ -36,6 +36,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
+use worker::js_sys::{Array, JSON, Object, Reflect};
+use worker::wasm_bindgen::{JsCast, JsValue};
 
 pub use worker;
 
@@ -112,9 +114,32 @@ impl CloudflarePlatform for dyn Platform + '_ {
     }
 }
 
+/// A var or a secret as JavaScript reads it from `env`: text, or the data of a JSON var. `None` for a binding.
+fn var_value(value: &JsValue) -> Option<Value> {
+    if let Some(text) = value.as_string() {
+        return Some(Value::from(text));
+    }
+    // A binding (KV, D1, a service) is an object of a class of its own; the data of a JSON var is not.
+    let plain = Object::get_prototype_of(&Object::new());
+    let data = !value.is_object() || Array::is_array(value) || Object::get_prototype_of(value) == plain;
+    let json = data.then(|| JSON::stringify(value).ok()).flatten()?.as_string()?;
+    fyrqo::js::parse(&json).ok()
+}
+
 impl Platform for WorkerPlatform {
     fn env(&self, name: &str) -> Option<String> {
         self.env.var(name).map(|v| v.to_string()).or_else(|_| self.env.secret(name).map(|v| v.to_string())).ok()
+    }
+    fn env_var(&self, name: &str) -> Value {
+        let value = Reflect::get(&self.env, &JsValue::from_str(name)).ok();
+        value.and_then(|v| var_value(&v)).unwrap_or(Value::Undefined)
+    }
+    fn env_value(&self) -> Value {
+        let read = |name: JsValue| {
+            let value = Reflect::get(&self.env, &name).ok()?;
+            Some((name.as_string()?, var_value(&value)?))
+        };
+        Value::object(Object::keys(self.env.unchecked_ref::<Object>()).iter().filter_map(read))
     }
     fn wait_until(&self, task: BoxFuture<'static, ()>) {
         let task = fyrqo::platform::inherit(task);
@@ -182,8 +207,7 @@ thread_local! {
 
 /// `crypto.getRandomValues`: the CSPRNG behind channel session ids and tokens on Workers.
 fn web_crypto_fill(buf: &mut [u8]) -> bool {
-    use worker::js_sys::{Function, Reflect, Uint8Array, global};
-    use worker::wasm_bindgen::{JsCast, JsValue};
+    use worker::js_sys::{Function, Uint8Array, global};
     let Ok(crypto) = Reflect::get(&global(), &JsValue::from_str("crypto")) else { return false };
     let Some(get) =
         Reflect::get(&crypto, &JsValue::from_str("getRandomValues")).ok().and_then(|f| f.dyn_into::<Function>().ok())
@@ -356,7 +380,7 @@ impl KvStore for WorkersKv {
         Box::pin(async move {
             match self.0.get(key).text().await.map_err(other)? {
                 Some(t) => fyrqo::data::decode(&t),
-                None => Ok(Value::Undefined),
+                None => Ok(Value::Null),
             }
         })
     }
@@ -379,18 +403,20 @@ impl KvStore for WorkersKv {
 /// D1 for `ctx.db`: rows as objects; `run` gives `{ changes, lastInsertRowid }`.
 pub struct D1(pub worker::D1Database);
 
-fn bind(params: &[Value]) -> Vec<worker::wasm_bindgen::JsValue> {
-    use worker::wasm_bindgen::JsValue;
-    params
+/// `sql` with its values as D1 takes them. `undefined` is `NULL` for `ctx.db`; D1 itself refuses it (`missing`).
+fn statement(db: &D1, sql: &str, params: &[Value], missing: &JsValue) -> fyrqo::Result<worker::D1PreparedStatement> {
+    fyrqo::data::scalars(params)?;
+    let values: Vec<JsValue> = params
         .iter()
         .map(|p| match p {
-            Value::Undefined | Value::Null => JsValue::NULL,
-            Value::Bool(b) => JsValue::from_f64(if *b { 1.0 } else { 0.0 }),
+            Value::Undefined => missing.clone(),
+            Value::Null => JsValue::NULL,
+            Value::Bool(b) => JsValue::from_f64(f64::from(u8::from(*b))),
             Value::Number(n) => JsValue::from_f64(*n),
-            Value::String(s) => JsValue::from_str(s),
-            other => JsValue::from_str(&other.to_json().unwrap_or_default()),
+            text => JsValue::from_str(&text.to_js_string()),
         })
-        .collect()
+        .collect();
+    db.0.prepare(sql).bind(&values).map_err(other)
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -403,14 +429,14 @@ fn d1_run_result(meta: Option<worker::D1ResultMeta>) -> Value {
 impl Database for D1 {
     fn query<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Vec<Value>>> {
         Box::pin(async move {
-            let stmt = self.0.prepare(sql).bind(&bind(params)).map_err(other)?;
+            let stmt = statement(self, sql, params, &JsValue::NULL)?;
             let rows: Vec<serde_json::Value> = stmt.all().await.map_err(other)?.results().map_err(other)?;
             Ok(rows.into_iter().map(Value::from).collect())
         })
     }
     fn run<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Value>> {
         Box::pin(async move {
-            let stmt = self.0.prepare(sql).bind(&bind(params)).map_err(other)?;
+            let stmt = statement(self, sql, params, &JsValue::NULL)?;
             Ok(d1_run_result(stmt.run().await.map_err(other)?.meta().map_err(other)?))
         })
     }
@@ -428,7 +454,7 @@ impl Database for D1 {
             }
             let prepared = statements
                 .iter()
-                .map(|s| self.0.prepare(&s.sql).bind(&bind(&s.params)).map_err(other))
+                .map(|s| statement(self, &s.sql, &s.params, &JsValue::NULL))
                 .collect::<fyrqo::Result<Vec<_>>>()?;
             let results = self.0.batch(prepared).await.map_err(other)?;
             results.into_iter().map(|r| r.meta().map(d1_run_result).map_err(other)).collect()
@@ -459,45 +485,83 @@ impl RawKv for RawWorkersKv {
     }
 }
 
-fn d1_meta(meta: Option<worker::D1ResultMeta>) -> Value {
-    #[allow(clippy::cast_precision_loss)]
-    let (changes, last) =
-        meta.map_or((0.0, 0.0), |m| (m.changes.unwrap_or(0) as f64, m.last_row_id.unwrap_or(0) as f64));
-    Value::object([("changes", Value::Number(changes)), ("last_row_id", Value::Number(last))])
+/// `meta` of a D1 result, under D1's own names.
+#[allow(clippy::cast_precision_loss)]
+fn d1_meta(meta: worker::D1ResultMeta) -> Value {
+    let count = |n: Option<usize>| n.map(|n| n as f64).into();
+    Value::object([
+        ("duration", meta.duration.into()),
+        ("changes", count(meta.changes)),
+        ("last_row_id", meta.last_row_id.map(|n| n as f64).into()),
+        ("changed_db", meta.changed_db.into()),
+        ("size_after", count(meta.size_after)),
+        ("rows_read", count(meta.rows_read)),
+        ("rows_written", count(meta.rows_written)),
+    ])
 }
 
 impl RawD1 for D1 {
     fn all<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Value>> {
         Box::pin(async move {
-            let result = self.0.prepare(sql).bind(&bind(params)).map_err(other)?.all().await.map_err(other)?;
+            let result = statement(self, sql, params, &JsValue::UNDEFINED)?.all().await.map_err(other)?;
             let rows: Vec<serde_json::Value> = result.results().map_err(other)?;
             Ok(Value::object([
                 ("results", Value::array(rows.into_iter().map(Value::from).collect())),
                 ("success", Value::Bool(result.success())),
-                ("meta", d1_meta(result.meta().map_err(other)?)),
+                ("meta", result.meta().map_err(other)?.map(d1_meta).into()),
             ]))
         })
     }
     fn first<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Value>> {
         Box::pin(async move {
-            let stmt = self.0.prepare(sql).bind(&bind(params)).map_err(other)?;
+            let stmt = statement(self, sql, params, &JsValue::UNDEFINED)?;
             let row: Option<serde_json::Value> = stmt.first(None).await.map_err(other)?;
             Ok(row.map_or(Value::Null, Value::from))
         })
     }
     fn run<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Value>> {
-        Box::pin(async move {
-            let result = self.0.prepare(sql).bind(&bind(params)).map_err(other)?.run().await.map_err(other)?;
-            Ok(Value::object([
-                ("success", Value::Bool(result.success())),
-                ("meta", d1_meta(result.meta().map_err(other)?)),
-            ]))
-        })
+        // One and the same call in D1: `run()` gives the rows of a `RETURNING` too.
+        RawD1::all(self, sql, params)
     }
 }
 
 /// `platform.env.FILES`: an R2 bucket, text bodies.
 pub struct R2(pub worker::Bucket);
+
+impl R2 {
+    async fn store(&self, key: &str, body: &str, content_type: Option<&str>) -> fyrqo::Result<Option<worker::Object>> {
+        let mut put = self.0.put(key, body.to_string());
+        if let Some(t) = content_type {
+            put = put.http_metadata(worker::HttpMetadata { content_type: Some(t.to_string()), ..Default::default() });
+        }
+        put.execute().await.map_err(other)
+    }
+}
+
+/// What R2 says of an object, under its own names.
+fn r2_object(o: &worker::Object) -> fyrqo::Result<Value> {
+    let mut custom: Vec<_> = o.custom_metadata().map_err(other)?.into_iter().collect();
+    custom.sort();
+    let http = o.http_metadata();
+    let http = [
+        ("contentType", http.content_type),
+        ("contentLanguage", http.content_language),
+        ("contentDisposition", http.content_disposition),
+        ("contentEncoding", http.content_encoding),
+        ("cacheControl", http.cache_control),
+    ];
+    #[allow(clippy::cast_precision_loss)]
+    let size = o.size() as f64;
+    Ok(Value::object([
+        ("key", Value::from(o.key())),
+        ("version", Value::from(o.version())),
+        ("size", Value::Number(size)),
+        ("etag", Value::from(o.etag())),
+        ("httpEtag", Value::from(o.http_etag())),
+        ("httpMetadata", Value::object(http.into_iter().filter_map(|(k, v)| Some((k, Value::from(v?)))))),
+        ("customMetadata", Value::object(custom.into_iter().map(|(k, v)| (k, Value::from(v))))),
+    ]))
+}
 
 impl RawR2 for R2 {
     fn get_text<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Option<String>>> {
@@ -514,31 +578,14 @@ impl RawR2 for R2 {
         key: &'a str,
         body: &'a str,
         content_type: Option<&'a str>,
-    ) -> BoxFuture<'a, fyrqo::Result<()>> {
-        Box::pin(async move {
-            let mut put = self.0.put(key, body.to_string());
-            if let Some(t) = content_type {
-                put =
-                    put.http_metadata(worker::HttpMetadata { content_type: Some(t.to_string()), ..Default::default() });
-            }
-            put.execute().await.map(|_| ()).map_err(other)
-        })
+    ) -> BoxFuture<'a, fyrqo::Result<Option<Value>>> {
+        Box::pin(async move { self.store(key, body, content_type).await?.as_ref().map(r2_object).transpose() })
     }
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<()>> {
         Box::pin(async move { self.0.delete(key).await.map_err(other) })
     }
     fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Option<Value>>> {
-        Box::pin(async move {
-            #[allow(clippy::cast_precision_loss)]
-            Ok(self.0.head(key).await.map_err(other)?.map(|o| {
-                Value::object([
-                    ("key", Value::str(o.key().as_str())),
-                    ("size", Value::Number(o.size() as f64)),
-                    ("etag", Value::str(o.etag().as_str())),
-                    ("httpEtag", Value::str(o.http_etag().as_str())),
-                ])
-            }))
-        })
+        Box::pin(async move { self.0.head(key).await.map_err(other)?.as_ref().map(r2_object).transpose() })
     }
 }
 
@@ -568,7 +615,7 @@ impl fyrqo::data::FileStore for R2 {
         body: &'a str,
         content_type: Option<&'a str>,
     ) -> BoxFuture<'a, fyrqo::Result<()>> {
-        RawR2::put(self, key, body, content_type)
+        Box::pin(async move { self.store(key, body, content_type).await.map(|_| ()) })
     }
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<()>> {
         RawR2::delete(self, key)

@@ -2,6 +2,7 @@ import { type FSWatcher, rmSync, watch } from 'node:fs'
 import { isIP } from 'node:net'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DevTransforms } from '#compiler'
+import { processEnv } from '#config'
 import { DEV_BATCH_MS, DEV_PATH_PREFIX, PREVIEW_HOST, PROFILE_TOKEN_ENV } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import type { HeaderRule } from '#config/headers'
@@ -98,7 +99,10 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   let config = await settings.read(options.initial)
   let assets = publicFiles(config, bunFiles)
   const translations = developmentDrafts((message) => console.warn(say + message))
-  let bindings = bindingsFor(config.env, process.env)
+  // What the app's code sees of the process, as a built server gives it: a service has its own variables only.
+  const variables = (): Record<string, string> =>
+    config.service ? bindingsFor(config.env, process.env) : processEnv()
+  let bindings = variables()
   // Kept across rebuilds: it encodes the files under `/_fyrqo/img/` (`img/` in `assetsPrefix`) when they are first requested.
   let images = new ImagePipeline(config.images, config.publicDir)
   let handler: Handler | null = null
@@ -139,11 +143,11 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   // The adapter's platform (Cloudflare: local KV, D1, R2… through wrangler). One per dev server,
   // kept across rebuilds; replaced when its config file changes, the old one disposed after the swap.
   let platform: DevPlatform | undefined
-  const servicePlatform = () => {
+  /** `env` in the hooks and `ctx.platform.env`. A Worker has its bindings and no variables of a process. */
+  const envWith = (own: Record<string, string>): Record<string, unknown> => {
     const env = platform?.platform?.env
-    return config.service
-      ? { ...platform?.platform, env: { ...bindings, ...(isRecord(env) ? env : {}) } }
-      : platform?.platform
+    if (!isRecord(env)) return own
+    return config.service ? { ...own, ...env } : env
   }
   const platformFiles = new Set<string>()
   let stopped = false
@@ -283,20 +287,20 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       const invalid = rustError ?? (await checkPortable(config, process.env, true))
       if (invalid) throw new Error(invalid)
       const next = createApp(result.devStyles.manifest, result.devStyles.options)
-      const current = bindingsFor(config.env, process.env)
+      const current = variables()
+      await platformChain
       // `onStop` of the last build's plugins and hooks, then `onStart` of this one's (RFC 0031 §5): one copy runs.
       await handler?.stop?.()
       try {
-        await next.start?.(config.service ? current : process.env)
+        await next.start?.(envWith(current))
       } catch (error) {
-        await handler?.start?.(config.service ? bindings : process.env)
+        await handler?.start?.(envWith(bindings))
         throw error
       }
       // Jobs (`src/jobs`): this build's runner takes over from the last one's (a memory queue starts empty).
       await jobsRunner?.stop(0)
-      await platformChain
       bindings = current
-      jobsRunner = next.jobs?.start(servicePlatform() ?? { env: {} })
+      jobsRunner = next.jobs?.start({ ...platform?.platform, env: envWith(bindings) })
       // Commit the handler and its assets together. Keep one generation for pages already sent.
       const expired = retired
       retired = activeBuild
@@ -412,7 +416,8 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       await platformChain
       // Channels can upgrade to WebSocket in dev too.
       const response = await handler(request, {
-        ...servicePlatform(),
+        ...platform?.platform,
+        env: envWith(bindings),
         upgradeWebSocket: bunUpgrader(srv, request),
       })
       return isUpgraded(response) ? undefined : response

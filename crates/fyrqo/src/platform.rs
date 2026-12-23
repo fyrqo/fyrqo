@@ -12,10 +12,30 @@ pub(crate) use current::{SharedRun, adopt, background, outside, running, unvisit
 /// Cancels a timer `Platform::timer` armed.
 pub type Cancel = Box<dyn FnOnce() + Send>;
 
+/// The variables of the process that are text, as `{ NAME: value }` has them. None on Wasm, which has no process.
+#[doc(hidden)]
+pub fn process_env() -> impl Iterator<Item = (String, Value)> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let vars = std::env::vars_os();
+    #[cfg(target_arch = "wasm32")]
+    let vars = std::iter::empty::<(std::ffi::OsString, std::ffi::OsString)>();
+    vars.filter_map(|(name, value)| Some((name.into_string().ok()?, Value::str(value.into_string().ok()?))))
+}
+
 /// The host a request runs on: `fyrqo-server` (tokio), a Cloudflare Worker, Tauri, a test.
 pub trait Platform: MaybeSend + MaybeSync {
     /// An environment variable or platform binding (`FYRQO_ROUTES_INCLUDE`, a Cloudflare var...).
     fn env(&self, name: &str) -> Option<String>;
+    /// `platform.env.NAME` in compiled code: the variable's text, the data of a Worker's JSON var, or `undefined`.
+    fn env_var(&self, name: &str) -> Value {
+        Value::from(self.env(name))
+    }
+    /// `{ NAME: value }`, as `init` and `onStart` get it on a host that runs them with the first request (Workers).
+    /// A host that calls [`App::start`](crate::App::start) and [`App::init`](crate::App::init) gives it there. The
+    /// default: the variables of the process.
+    fn env_value(&self) -> Value {
+        Value::object(process_env())
+    }
     /// Keeps `task` running after the response is sent (a cached copy's refresh). A host that spawns it wraps it in
     /// [`inherit`], so that it stays the request's.
     fn wait_until(&self, task: BoxFuture<'static, ()>);
@@ -110,11 +130,11 @@ pub trait RawKv: MaybeSend + MaybeSync {
 
 /// A D1 database, as `platform.env.DB.prepare(sql).bind(...)` uses it.
 pub trait RawD1: MaybeSend + MaybeSync {
-    /// `.all()`: `{ results, success, meta }`.
+    /// `.all()`: `{ results, success, meta }`, with D1's own names in `meta` (`changes`, `last_row_id`, …).
     fn all<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Value>>;
     /// `.first()`: the first row, or `null`.
     fn first<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Value>>;
-    /// `.run()`: `{ success, meta: { changes, last_row_id } }`.
+    /// `.run()`: the same.
     fn run<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Value>>;
 }
 
@@ -122,9 +142,15 @@ pub trait RawD1: MaybeSend + MaybeSync {
 pub trait RawR2: MaybeSend + MaybeSync {
     /// The object's body as text, or `None`.
     fn get_text<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<String>>>;
-    fn put<'a>(&'a self, key: &'a str, body: &'a str, content_type: Option<&'a str>) -> BoxFuture<'a, Result<()>>;
+    /// What was stored, as `head` gives it.
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        body: &'a str,
+        content_type: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<Value>>>;
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>>;
-    /// `{ key, size, etag, httpEtag }`, or `None`.
+    /// `{ key, version, size, etag, httpEtag, httpMetadata, customMetadata }`, or `None`.
     fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Value>>>;
 }
 
@@ -152,6 +178,9 @@ pub struct TestPlatform {
 impl Platform for TestPlatform {
     fn env(&self, name: &str) -> Option<String> {
         self.env.get(name).cloned()
+    }
+    fn env_value(&self) -> Value {
+        Value::object(self.env.iter().map(|(name, value)| (name.clone(), Value::str(value.as_str()))))
     }
     fn wait_until(&self, task: BoxFuture<'static, ()>) {
         drop(task);

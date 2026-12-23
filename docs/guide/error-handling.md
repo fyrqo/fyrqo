@@ -91,8 +91,9 @@ that moves the router or rewrites those imports. Check each `sourceMappingURL` r
 can include original source text and paths. Enabling maps does not shrink a script. Use
 [`--report files`](/docs/cli#build-reports) to trace a large chunk and its imports.
 
-**On the Rust runtime,** `handleError` is compiled like the rest. `ctx` there is the request as data: `requestId`,
-`url.href`, `url.pathname`, `url.search`, `request.method` and `params`. `error` has `name` and `message`.
+**On the Rust runtime,** `handleError` is compiled like the rest and gets the same `ctx`, its stores and session
+included. `error` has a `message`, the text the log shows, and the `name` `Error`. `String(error)` is both, and there
+is no `stack`.
 
 ## Not-found pages
 

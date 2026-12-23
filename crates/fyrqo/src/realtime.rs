@@ -164,12 +164,9 @@ impl Conn {
     pub fn locals(&self) -> Value {
         self.0.locals.clone()
     }
+    /// `conn.url`: the address the connection was opened with.
     pub fn url_value(&self) -> Value {
-        Value::object([
-            ("href", Value::str(self.0.url.href())),
-            ("pathname", Value::str(self.0.url.pathname.as_str())),
-            ("search", Value::str(self.0.url.search.as_str())),
-        ])
+        self.0.url.to_value()
     }
     /// `conn.url.searchParams.get(name)`.
     pub fn query(&self, name: &Value) -> Value {
@@ -494,7 +491,7 @@ impl Session {
     /// Runs one of the channel's handlers. A frame may come with another request (a POST) or from the host's own task:
     /// the handler sees the platform of the connection all the same.
     async fn run(self: &Arc<Self>, handler: &ChannelHandler, data: Value) -> Result<Value> {
-        self.on_platform(handler(Conn(self.clone()), data)).await
+        self.on_platform(async { handler(Conn(self.clone()), data).await }).await
     }
     /// `work` on the platform of the request that opened this connection.
     async fn on_platform<T>(&self, work: impl Future<Output = T>) -> T {

@@ -224,7 +224,7 @@ export const init: Init = async ({ env }) => {
 }
 ```
 
-- `env` holds the host's bindings (`server.env` with Fyrqo's server, the Worker's `env` on Cloudflare).
+- `env` holds the variables of the server's process, and on Cloudflare the Worker's `env`: its vars, secrets and bindings.
 - A request that arrives while `init` runs waits for it. On hosts that start per request (Workers, functions),
   the first request runs it.
 - With `server.health` on, the readiness check (`/_fyrqo/ready`) answers 503 until `init` has finished, so an

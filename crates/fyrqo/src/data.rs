@@ -197,13 +197,25 @@ pub struct Named {
     pub dbs: indexmap::IndexMap<String, Arc<dyn Database>>,
 }
 
+/// Refuses arrays and objects among a statement's parameters, as every SQLite driver does (D1 too): stored as
+/// JSON text without a word, they would not be what the query compares with.
+pub fn scalars(params: &[Value]) -> Result<()> {
+    if params.iter().any(|v| matches!(v, Value::Array(_) | Value::Object(_) | Value::Url(_))) {
+        return Err(crate::other("SQLite parameters must be scalar. Encode arrays and objects as JSON first."));
+    }
+    Ok(())
+}
+
 /// A KV store as compiled TS calls it: `Value` arguments, JS results.
 pub struct KvCalls<'a>(pub &'a dyn KvStore);
 
 impl KvCalls<'_> {
-    /// `await kv.get(key)`: the value, or `null`.
+    /// `await kv.get(key)`: the value, or `null`, also with a driver that gives `undefined` for a key it lacks.
     pub async fn get(&self, key: &Value) -> Result<Value> {
-        self.0.get(&key.to_js_string()).await
+        Ok(match self.0.get(&key.to_js_string()).await? {
+            Value::Undefined => Value::Null,
+            value => value,
+        })
     }
     /// `await kv.set(key, value, { ttl })`.
     pub async fn set(&self, key: &Value, value: &Value, options: &Value) -> Result<Value> {

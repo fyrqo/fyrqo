@@ -35,6 +35,8 @@ pub enum Value {
     Response(Arc<crate::fetch::Response>),
     /// An error or an answer (`error()`, `redirect()`, `new Error()`), and what `catch (e)` binds.
     Error(Arc<crate::answers::ErrorValue>),
+    /// A `URL` (`ctx.url`, the `url` prop): its plain fields, and its address where a string is wanted.
+    Url(Arc<crate::Url>),
 }
 
 /// A `File` of a posted form: its name, type and size, and its text (`await file.text()`).
@@ -115,7 +117,8 @@ impl Value {
             | Value::Promise(_)
             | Value::File(_)
             | Value::Response(_)
-            | Value::Error(_) => "object",
+            | Value::Error(_)
+            | Value::Url(_) => "object",
             Value::Bool(_) => "boolean",
             Value::Number(_) => "number",
             Value::String(_) => "string",
@@ -147,7 +150,8 @@ impl Value {
             | Value::Promise(_)
             | Value::File(_)
             | Value::Response(_)
-            | Value::Error(_) => string_to_number(&self.to_js_string()),
+            | Value::Error(_)
+            | Value::Url(_) => string_to_number(&self.to_js_string()),
         }
     }
 
@@ -169,6 +173,7 @@ impl Value {
             Value::File(_) => "[object File]".into(),
             Value::Response(_) => "[object Response]".into(),
             Value::Error(e) => e.to_string(),
+            Value::Url(u) => u.href(),
         }
     }
 
@@ -203,6 +208,7 @@ impl Value {
             },
             Value::Response(r) => r.get(key),
             Value::Error(e) => e.get(key),
+            Value::Url(u) => u.get(key),
             _ => Value::Undefined,
         }
     }
@@ -281,6 +287,7 @@ impl Value {
                 serde_json::Value::Object(serde_json::Map::new())
             }
             Value::Error(e) => e.own().to_json_value(),
+            Value::Url(u) => serde_json::Value::String(u.href()),
         }
     }
 }
@@ -459,6 +466,7 @@ fn write_json(out: &mut String, v: &Value) {
         }
         Value::Promise(_) | Value::File(_) | Value::Response(_) => out.push_str("{}"),
         Value::Error(e) => write_json(out, &e.own()),
+        Value::Url(u) => write_json_string(out, &u.href()),
         Value::Object(o) => {
             out.push('{');
             let mut first = true;
@@ -499,7 +507,8 @@ fn primitive(v: &Value) -> Value {
         | Value::Promise(_)
         | Value::File(_)
         | Value::Response(_)
-        | Value::Error(_) => Value::str(v.to_js_string()),
+        | Value::Error(_)
+        | Value::Url(_) => Value::str(v.to_js_string()),
         other => other.clone(),
     }
 }
@@ -547,7 +556,27 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::File(x), Value::File(y)) => Arc::ptr_eq(x, y),
         (Value::Response(x), Value::Response(y)) => Arc::ptr_eq(x, y),
         (Value::Error(x), Value::Error(y)) => Arc::ptr_eq(x, y),
+        // Every read of `ctx.url` makes a value, and compiled code gets a URL from its request only: one address, one URL.
+        (Value::Url(x), Value::Url(y)) => Arc::ptr_eq(x, y) || x.href() == y.href(),
         _ => false,
+    }
+}
+
+/// The option `known` of a host's call, for options that are only known when the code runs. Another one that is set is
+/// an error: the Rust Worker would drop it without a word, and with `onlyIf` overwrite what the call must keep.
+pub fn passed_on(options: &Value, known: &str) -> crate::Result<Value> {
+    if options.is_nullish() {
+        return Ok(Value::Undefined);
+    }
+    match options.entries().into_iter().find(|(name, value)| name != known && !matches!(value, Value::Undefined)) {
+        Some((name, _)) => Err(crate::Error::Thrown {
+            name: "TypeError",
+            message: format!(
+                "the option `{name}` is not portable, only `{known}` is: call the binding from a `rust:` function"
+            ),
+            cause: None,
+        }),
+        None => Ok(options.get(known)),
     }
 }
 
@@ -559,6 +588,7 @@ pub fn loose_eq(a: &Value, b: &Value) -> bool {
         | (Value::String(_), Value::Number(_))
         | (Value::Bool(_), _)
         | (_, Value::Bool(_)) => a.to_number() == b.to_number(),
+        (Value::Url(url), Value::String(text)) | (Value::String(text), Value::Url(url)) => url.href() == **text,
         _ => strict_eq(a, b),
     }
 }
@@ -1200,6 +1230,7 @@ impl Serialize for Value {
             }
             Value::Promise(_) | Value::File(_) | Value::Response(_) => s.serialize_map(Some(0))?.end(),
             Value::Error(e) => e.own().serialize(s),
+            Value::Url(u) => s.serialize_str(&u.href()),
         }
     }
 }
@@ -1227,7 +1258,8 @@ pub fn iterable(v: &Value) -> crate::Result<Value> {
         | Value::Promise(_)
         | Value::File(_)
         | Value::Response(_)
-        | Value::Error(_) => {
+        | Value::Error(_)
+        | Value::Url(_) => {
             Err(crate::other("TypeError: an object is not iterable (loop over Object.keys, values or entries)"))
         }
     }

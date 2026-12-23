@@ -141,7 +141,10 @@ fn a_failing_job_is_retried_then_becomes_a_reported_dead_letter() {
         );
         let reports = Arc::new(Mutex::new(Vec::<Value>::new()));
         let told = reports.clone();
-        let on_error = fyrqo::app::error_fn(move |input| {
+        let on_error = fyrqo::jobs::job_fn(move |ctx, input| {
+            // The context of the job that failed: what the hook reads of it, and its stores, are that job's.
+            assert_eq!(ctx.job.as_ref().unwrap().name, "flaky");
+            assert_eq!(ctx.request_id(), "req-1");
             told.lock().unwrap().push(input);
             async { Ok(Value::Undefined) }
         });

@@ -1,5 +1,6 @@
-import { CTX_OPAQUE, type EmitContext, Emitter, type Node, type Scope } from './emit.ts'
+import { type EmitContext, Emitter, type Node, type Scope } from './emit.ts'
 import { PortableError } from './errors.ts'
+import { CTX_OPAQUE, shapeOfName } from './members.ts'
 
 /** An after hook may rename the response it receives. Keep that binding for implicit returns. */
 function bindAfter(ctx: EmitContext, p: Node, inner: Scope): { given: string; binds: string } {
@@ -104,7 +105,7 @@ export function handler(
           ctx.source,
           pat.start,
         )
-      binds = em.bindPattern(pat, 'ctx.to_value()', inner)
+      binds = em.bindPattern(pat, 'ctx.to_value()', inner, false, shapeOfName('\0ctx', inner))
     }
   }
   // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` and a page

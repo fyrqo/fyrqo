@@ -174,7 +174,7 @@ pub struct Jobs {
     max_payload: usize,
     poll: u64,
     stores: Stores,
-    on_error: Option<crate::app::ErrorFn>,
+    on_error: Option<JobFn>,
     dev: bool,
     /// The driver's name (`memory`, `database`, `cloudflare-queues`, `custom`).
     pub driver: String,
@@ -248,7 +248,7 @@ impl Jobs {
     }
 
     /// `handleError` and whether this is a dev server (readable logs).
-    pub fn with_reporting(mut self, on_error: Option<crate::app::ErrorFn>, dev: bool) -> Jobs {
+    pub fn with_reporting(mut self, on_error: Option<JobFn>, dev: bool) -> Jobs {
         self.on_error = on_error;
         self.dev = dev;
         self
@@ -529,13 +529,13 @@ impl Jobs {
         let Some(hook) = self.on_error.clone() else { return };
         let job = ctx.job.as_ref().map_or(Value::Undefined, JobInfo::to_value);
         let input = Value::object([
-            ("error", Value::object([("name", Value::str("Error")), ("message", Value::str(message))])),
+            ("error", crate::answers::caught(crate::other(message))),
             ("ctx", Value::object([("requestId", Value::str(ctx.request_id())), ("job", job.clone())])),
             ("status", Value::Number(500.0)),
             ("where", Value::str("job")),
             ("job", job),
         ]);
-        let Ok(task) = std::panic::catch_unwind(AssertUnwindSafe(|| hook(input))) else {
+        let Ok(task) = std::panic::catch_unwind(AssertUnwindSafe(|| hook(ctx.clone(), input))) else {
             eprintln!("[fyrqo] handleError panicked");
             return;
         };

@@ -5,7 +5,7 @@
  *
  * - `await fetch(url)`, `await fetch(url, { method, headers, body, signal, redirect: 'follow' })`: the options an
  *   object literal, `headers` one too, `body` text (`JSON.stringify(…)`, a string), `signal` the request's
- *   (`ctx.request.signal`) or `AbortSignal.timeout(ms)`.
+ *   (`ctx.request.signal`), a job's (`ctx.signal`) or `AbortSignal.timeout(ms)`.
  * - on the response: `ok`, `status`, `statusText`, `headers.get(name)`, `await res.text()`, `await res.json()`.
  * - `await Promise.all([…])` over calls: they run at once.
  */
@@ -55,16 +55,15 @@ export function isResponse(node: Node, scope: Scope): boolean {
   return e.type === 'AwaitExpression' && isFetchCall(e.argument, scope)
 }
 
-/** `signal`: the request's own (the call ends when the request does), or `AbortSignal.timeout(ms)`. */
+/** `signal`: the request's or the job's own (the call ends when it does), or `AbortSignal.timeout(ms)`. */
 function signal(em: FetchEmitter, node: Node, scope: Scope): string {
   const e = unwrapTs(node)
   if (e.type === 'MemberExpression' && !e.computed && e.property.name === 'signal') {
-    const req = unwrapTs(e.object)
-    if (req.type === 'MemberExpression' && !req.computed && req.property.name === 'request') {
-      const root = unwrapTs(req.object)
-      // The Rust host drops the call when the request goes away: nothing to pass.
-      if (root.type === 'Identifier' && scope.get(root.name)?.kind === 'ctx') return U
-    }
+    const of = unwrapTs(e.object)
+    const request = of.type === 'MemberExpression' && !of.computed && of.property.name === 'request'
+    const root = request ? unwrapTs(of.object) : of
+    // The Rust host drops the call when the request goes away or the job's time is up: nothing to pass.
+    if (root.type === 'Identifier' && scope.get(root.name)?.kind === 'ctx') return U
   }
   if (e.type === 'CallExpression') {
     const callee = unwrapTs(e.callee)
@@ -79,7 +78,7 @@ function signal(em: FetchEmitter, node: Node, scope: Scope): string {
   }
   return em.fail(
     e,
-    'A portable `signal` is `ctx.request.signal` (the call ends with the request) or `AbortSignal.timeout(ms)`. `server.fetch.timeoutMs` bounds every call.',
+    'A portable `signal` is `ctx.request.signal` (the call ends with the request), `ctx.signal` in a job, or `AbortSignal.timeout(ms)`. `server.fetch.timeoutMs` bounds every call.',
   )
 }
 

@@ -28,7 +28,7 @@ describe('server pipeline', () => {
       { static: { dir }, env: { FYRQO_MODE: 'api' } },
     )
     expect(await (await s.fetch(new Request('http://x/robots.txt'))).text()).toBe('User-agent: *')
-    expect(await (await s.fetch(new Request('http://x/api'))).json()).toEqual({
+    expect(await (await s.fetch(new Request('http://x/api'))).json()).toMatchObject({
       path: '/api',
       env: { FYRQO_MODE: 'api' },
     })

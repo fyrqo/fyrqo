@@ -82,6 +82,13 @@ const { proc, origin } = await startLocal(
 )
 
 const html = { accept: 'text/html' }
+/** Asks the Rust server under the name the TS handler is asked by. */
+const askRust = (path: string, init: RequestInit = {}): Promise<Response> =>
+  fetch(`${origin}${path}`, {
+    ...init,
+    headers: { ...Object.fromEntries(new Headers(init.headers)), host: 'localhost' },
+    redirect: 'manual',
+  })
 /** examples/basic covers every feature; other examples (rust-app) get a short list. */
 const basic = dir.endsWith(join('examples', 'basic'))
 const rustAppCases: Case[] = [
@@ -151,6 +158,9 @@ const basicCases: Case[] = [
   { path: '/search?q=rust&page=2', headers: html },
   { path: '/search?q=a%20b&page=0', headers: html },
   { path: '/search?page=abc&q=i', headers: html },
+  // `ctx.url`, `head`'s url and the `url` prop, as values and as text; this page is an island, with `url` in its props.
+  { path: '/address', headers: html },
+  { path: '/address?tag=a%20b&x=1%2B1', headers: html },
   { path: '/errors/private', headers: html },
   { path: '/errors/crash', headers: html },
   { path: '/errors/broken-island', headers: html },
@@ -375,11 +385,7 @@ for (const c of cases) {
       ...(c.body ? { body: new TextEncoder().encode(c.body) } : {}),
     }),
   )
-  const rs = await fetch(`${origin}${c.path}`, {
-    ...init,
-    headers: { ...init.headers, host: 'localhost' },
-    redirect: 'manual',
-  })
+  const rs = await askRust(c.path, init)
   const [a, b] = [normalize(regions(await ts.text())), normalize(regions(await rs.text()))]
   const problems: string[] = []
   if (ts.status !== rs.status) problems.push(`status ${ts.status} ≠ ${rs.status}`)
@@ -465,12 +471,7 @@ async function buildFiles(): Promise<void> {
 async function sessions(): Promise<void> {
   const ts = (path: string, init: RequestInit = {}) =>
     handler(new Request(`http://localhost${path}`, init))
-  const rs = (path: string, init: RequestInit = {}) =>
-    fetch(`${origin}${path}`, {
-      ...init,
-      headers: { ...Object.fromEntries(new Headers(init.headers)), host: 'localhost' },
-      redirect: 'manual',
-    })
+  const rs = askRust
   const problems: string[] = []
   const signIn = {
     method: 'POST',
@@ -536,11 +537,7 @@ async function sessionStores(): Promise<void> {
     body: JSON.stringify({ answer }),
   })
   const ts = (init: RequestInit = {}) => handler(new Request('http://localhost/api/wizard', init))
-  const rs = (init: RequestInit = {}) =>
-    fetch(`${origin}/api/wizard`, {
-      ...init,
-      headers: { ...Object.fromEntries(new Headers(init.headers)), host: 'localhost' },
-    })
+  const rs = (init: RequestInit = {}) => askRust('/api/wizard', init)
   const cookie = (r: Response) =>
     r.headers
       .getSetCookie()
@@ -666,8 +663,8 @@ async function basicOnly(): Promise<void> {
   type Send = (path: string, init?: RequestInit) => Promise<Response>
   async function channelScript(send: Send): Promise<unknown[]> {
     const sse = { headers: { accept: 'text/event-stream' } }
-    const open = async () => {
-      const res = await send('/_fyrqo/ch/chat', sse)
+    const open = async (query = '') => {
+      const res = await send(`/_fyrqo/ch/chat${query}`, sse)
       const reader = (res.body as ReadableStream<Uint8Array>).getReader()
       const dec = new TextDecoder()
       let buf = ''
@@ -695,7 +692,7 @@ async function basicOnly(): Promise<void> {
     }
     const a = await open()
     await a.until(2)
-    const b = await open()
+    const b = await open('?room=a%20b&room=c')
     await b.until(2)
     await a.until(3)
     const post = (who: { id: string; token: string }, frame: unknown) =>
@@ -745,7 +742,7 @@ async function basicOnly(): Promise<void> {
   const tsFrames = await channelScript((p, init) =>
     handler(new Request(`http://localhost${p}`, init)),
   )
-  const rsFrames = await channelScript((p, init) => fetch(`${origin}${p}`, init))
+  const rsFrames = await channelScript(askRust)
   console.error = logError
   const same = JSON.stringify(tsFrames) === JSON.stringify(rsFrames)
   console.log(`${same ? '✓' : '✗'} channel chat over SSE + POST`)

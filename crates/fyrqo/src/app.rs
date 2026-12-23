@@ -16,6 +16,7 @@ use crate::html::escape;
 #[cfg(feature = "renderer")]
 use crate::html::{SWAP_SCRIPT, tag, with_nonce};
 use crate::http_rules::none_match;
+use crate::jobs::JobFn;
 use crate::js::Value;
 use crate::options::{AppOptions, ClientManifest};
 #[cfg(feature = "renderer")]
@@ -279,12 +280,12 @@ struct Inner {
     before: Vec<BeforeFn>,
     after: Vec<AfterFn>,
     /// `handleError` from `src/hooks.ts`.
-    on_error: Option<ErrorFn>,
+    on_error: Option<JobFn>,
     /// `audit` from `src/hooks.ts`.
     audit: Option<AuditFn>,
     /// `init` from `src/hooks.ts`, and its one run once started (every caller awaits the same one).
     init: Option<InitFn>,
-    started: std::sync::OnceLock<SharedRun<std::result::Result<(), String>>>,
+    started: std::sync::OnceLock<Started>,
     #[cfg(feature = "renderer")]
     fallbacks: Vec<(PrefixMatcher, Fallback)>,
     #[cfg(feature = "renderer")]
@@ -337,8 +338,11 @@ struct Inner {
     plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
     /// `onStart` / `onStop` of the plugins and `src/hooks.ts`, and its one start (every caller awaits the same).
     life: Arc<crate::plugin::Lifecycle>,
-    life_started: std::sync::OnceLock<SharedRun<std::result::Result<(), String>>>,
+    life_started: std::sync::OnceLock<Started>,
 }
+
+/// The one run of `init` or `onStart`: every caller awaits it, and `Err` carries the failure's message.
+type Started = SharedRun<std::result::Result<(), String>>;
 
 /// A Fyrqo app: a WinterTC-style fetch handler (`app.fetch(request, platform)`).
 #[derive(Clone)]
@@ -353,7 +357,7 @@ pub struct AppBuilder {
     hooks: Option<HookFn>,
     before: Vec<BeforeFn>,
     after: Vec<AfterFn>,
-    on_error: Option<ErrorFn>,
+    on_error: Option<JobFn>,
     audit: Option<AuditFn>,
     security_report: Option<AuditFn>,
     init: Option<InitFn>,
@@ -380,8 +384,8 @@ pub struct AppBuilder {
     plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
     /// A plugin the generated app could not make (its options): `build` fails with it.
     plugin_error: Option<String>,
-    on_start: Option<InitFn>,
-    on_stop: Option<InitFn>,
+    on_start: Option<JobFn>,
+    on_stop: Option<JobFn>,
 }
 
 /// Wraps a typed loader/action into a [`LoadFn`].
@@ -699,7 +703,12 @@ impl AppBuilder {
         self
     }
     /// `handleError` in `src/hooks.ts`: told of every unexpected error, with `{ error, ctx, status, where }`.
-    pub fn on_error(mut self, f: ErrorFn) -> Self {
+    pub fn on_error(self, f: ErrorFn) -> Self {
+        self.on_error_ctx(Arc::new(move |_ctx, input| f(input)))
+    }
+    /// [`AppBuilder::on_error`] of compiled TypeScript, which reads the context itself: its stores, session and env.
+    #[doc(hidden)]
+    pub fn on_error_ctx(mut self, f: JobFn) -> Self {
         self.on_error = Some(f);
         self
     }
@@ -719,12 +728,22 @@ impl AppBuilder {
         self
     }
     /// `onStart` in `src/hooks.ts` (RFC 0031 §5): after the plugins' own, before the server accepts connections.
-    pub fn on_start(mut self, f: InitFn) -> Self {
+    pub fn on_start(self, f: InitFn) -> Self {
+        self.on_start_ctx(Arc::new(move |_ctx, input| f(input)))
+    }
+    /// `onStop` in `src/hooks.ts`: once the server stops accepting, before the plugins' own.
+    pub fn on_stop(self, f: InitFn) -> Self {
+        self.on_stop_ctx(Arc::new(move |_ctx, input| f(input)))
+    }
+    /// [`AppBuilder::on_start`] of compiled TypeScript, which reaches the app's stores through the context.
+    #[doc(hidden)]
+    pub fn on_start_ctx(mut self, f: JobFn) -> Self {
         self.on_start = Some(f);
         self
     }
-    /// `onStop` in `src/hooks.ts`: once the server stops accepting, before the plugins' own.
-    pub fn on_stop(mut self, f: InitFn) -> Self {
+    /// [`AppBuilder::on_stop`] of compiled TypeScript, as [`AppBuilder::on_start_ctx`].
+    #[doc(hidden)]
+    pub fn on_stop_ctx(mut self, f: JobFn) -> Self {
         self.on_stop = Some(f);
         self
     }
@@ -1405,14 +1424,18 @@ impl App {
     /// Runs `init` from `src/hooks.ts` once, with `{ env }`: the first call starts it, every call awaits the same
     /// run. `Err` carries the failure's message; servers then keep the instance out of rotation.
     pub fn init(&self, env: Value) -> impl Future<Output = std::result::Result<(), String>> + use<> {
-        let hook = self.inner.init.clone();
+        self.init_once(move || env)
+    }
+
+    /// `env` is made by the call that starts the run, not by each request that awaits it.
+    fn init_once(&self, env: impl FnOnce() -> Value) -> Started {
         self.inner
             .started
-            .get_or_init(move || {
+            .get_or_init(|| {
+                let (hook, input) = (self.inner.init.clone(), Value::object([("env", env())]));
                 let run: BoxFuture<'static, _> = Box::pin(async move {
                     let Some(hook) = hook else { return Ok(()) };
-                    let ran = hook(Value::object([("env".to_string(), env)])).await;
-                    ran.and_then(unless_error).map(|_| ()).map_err(|e| e.to_string())
+                    hook(input).await.and_then(unless_error).map(|_| ()).map_err(|e| e.to_string())
                 });
                 crate::platform::outside(run).shared()
             })
@@ -1432,17 +1455,21 @@ impl App {
             kv: self.inner.kv.clone(),
             db: self.inner.db.clone(),
             files: self.inner.files.clone(),
+            named: self.inner.named.clone(),
         }
     }
 
     /// Runs `onStart` of the plugins, then of `src/hooks.ts` (RFC 0031 §5), once: every call awaits the same run.
     /// `Err` names the one that failed; what had started is stopped again.
     pub fn start(&self, env: Value) -> impl Future<Output = std::result::Result<(), String>> + use<> {
-        let life = self.inner.life.clone();
-        let app = self.running(env);
+        self.start_once(move || env)
+    }
+
+    fn start_once(&self, env: impl FnOnce() -> Value) -> Started {
         self.inner
             .life_started
-            .get_or_init(move || {
+            .get_or_init(|| {
+                let (life, app) = (self.inner.life.clone(), self.running(env()));
                 let run: BoxFuture<'static, _> = Box::pin(async move { life.start(&app).await });
                 crate::platform::outside(run).shared()
             })
@@ -1474,11 +1501,11 @@ impl App {
             r
         };
         // Hosts that never called `start` (Workers, tests) run it with the first request.
-        if self.inner.life.any() && self.start(Value::object(Vec::<(String, Value)>::new())).await.is_err() {
+        if self.inner.life.any() && self.start_once(|| platform.env_value()).await.is_err() {
             return unavailable();
         }
         // Hosts that never called `init` (Workers, tests) run it with the first request.
-        if self.inner.init.is_some() && self.init(Value::object(Vec::<(String, Value)>::new())).await.is_err() {
+        if self.inner.init.is_some() && self.init_once(|| platform.env_value()).await.is_err() {
             return unavailable();
         }
         let inner = self.inner.clone();
@@ -1702,7 +1729,7 @@ impl Inner {
     }
 
     /// Logs an unexpected error and tells `handleError` (in the background), which can't change the answer.
-    fn report(&self, message: &str, ctx: &Ctx, place: &'static str, status: u16, label: &str) {
+    fn report(&self, message: &str, ctx: &Arc<Ctx>, place: &'static str, status: u16, label: &str) {
         report_error(self.on_error.as_ref(), message, ctx, place, status, label);
     }
     /// The deployment's lists: `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (a binding, else the process env).
@@ -2288,32 +2315,24 @@ impl Inner {
         }
         let loading = route.loading.clone();
         let p = page.clone();
-        let base = Value::object([("params", ctx.to_value().get("params")), ("url", ctx.to_value().get("url"))]);
-        let base2 = base.clone();
+        let (params, url) = (ctx.params_value(), ctx.url.to_value());
         // `search` only for pages with a schema: page islands serialize their props.
         let search = page.search.then(|| ctx.search());
         let view = move |r: Render, data: Value| -> BoxFuture<'static, Result<Value>> {
-            let mut entries = vec![
-                ("params".to_string(), base2.get("params")),
-                ("url".to_string(), base2.get("url")),
-                ("data".to_string(), data),
-                ("form".to_string(), form.clone()),
-            ];
-            if let Some(s) = &search {
-                entries.push(("search".to_string(), s.clone()));
+            let mut entries = vec![("params", params), ("url", url), ("data", data), ("form", form)];
+            if let Some(s) = search {
+                entries.push(("search", s));
             }
+            // A page that is an island is the page itself, on screen from the start: it comes to life at load.
+            entries.push((if p.ssr { "client:load" } else { "client:only" }, Value::Bool(true)));
             let props = Value::object(entries);
-            let p = p.clone();
-            let loading = loading.clone();
             Box::pin(async move {
                 if !p.ssr {
                     let (id, name) = p.client.clone().unwrap_or_default();
                     let fb: Option<BoxFuture<'static, Result<Value>>> =
-                        loading.clone().map(|l| l(r.clone(), Value::object(Vec::<(String, Value)>::new())));
-                    let mut only = props.entries();
-                    only.push(("client:only".into(), Value::Bool(true)));
+                        loading.map(|l| l(r.clone(), Value::object(Vec::<(String, Value)>::new())));
                     let render = p.render.clone();
-                    return r.island(&id, &name, Value::object(only), move |r2| render(r2, Value::Undefined), fb).await;
+                    return r.island(&id, &name, props, move |r2| render(r2, Value::Undefined), fb).await;
                 }
                 match loading {
                     Some(l) => {
@@ -2350,7 +2369,6 @@ impl Inner {
             // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
             response.extensions_mut().insert(crate::headers::Defaulted(vec!["cache-control"]));
         }
-        let _ = base;
         Ok(response)
     }
 
@@ -2749,21 +2767,23 @@ impl Inner {
         let Some(boundary) = self.boundary_for(status, route, ctx.route_path()) else {
             return plain_error(status, message, Self::out_headers(ctx));
         };
-        let cv = ctx.to_value();
         let mut props = vec![
-            ("status".to_string(), Value::from(status)),
-            ("message".into(), Value::str(message)),
-            ("params".into(), cv.get("params")),
-            ("url".into(), cv.get("url")),
-            ("requestId".into(), Value::str(ctx.request_id())),
+            ("status", Value::from(status)),
+            ("message", Value::str(message)),
+            ("params", ctx.params_value()),
+            ("url", ctx.url.to_value()),
+            ("requestId", Value::str(ctx.request_id())),
         ];
         if let Some(s) = stack {
-            props.push(("stack".into(), Value::str(s)));
+            props.push(("stack", Value::str(s)));
         }
+        let data = Value::object(props.clone());
+        // An error page that is an island comes to life at load, as a page does.
+        props.push(("client:load", Value::Bool(true)));
         let props = Value::object(props);
         for layouts in [boundary.layouts.clone(), Vec::new()] {
             let page = boundary.page.clone();
-            let p1 = props.clone();
+            let p1 = data.clone();
             let p2 = props.clone();
             let empty = layouts.is_empty();
             match self
@@ -2933,36 +2953,31 @@ pub(crate) fn uuid() -> String {
 
 /// Logs an unexpected error and tells `handleError` (in the background), which can't change the answer.
 pub(crate) fn report_error(
-    on_error: Option<&ErrorFn>,
+    on_error: Option<&JobFn>,
     message: &str,
-    ctx: &Ctx,
+    ctx: &Arc<Ctx>,
     place: &'static str,
     status: u16,
     label: &str,
 ) {
     eprintln!("[fyrqo] {label} (request {}): {message}", ctx.request_id());
     let Some(hook) = on_error.cloned() else { return };
-    let url = Value::object([
-        ("href", Value::str(ctx.url.href())),
-        ("pathname", Value::str(ctx.url.pathname.as_str())),
-        ("search", Value::str(ctx.url.search.as_str())),
-    ]);
     let input = Value::object([
-        ("error", Value::object([("name", Value::str("Error")), ("message", Value::str(message))])),
+        ("error", crate::answers::caught(crate::other(message))),
         (
             "ctx",
             Value::object([
                 ("requestId", Value::str(ctx.request_id())),
-                ("url", url),
+                ("url", ctx.url.to_value()),
                 ("request", Value::object([("method", Value::str(ctx.method.as_str()))])),
-                ("params", Value::object(ctx.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))))),
+                ("params", ctx.params_value()),
             ]),
         ),
         ("status", Value::from(status)),
         ("where", Value::str(place)),
     ]);
     // Called now (it sees the request as it was); what it awaits runs in the background.
-    let task = hook(input);
+    let task = hook(ctx.clone(), input);
     let task = Box::pin(async move {
         if let Err(e) = task.await {
             eprintln!("[fyrqo] handleError failed: {e}");

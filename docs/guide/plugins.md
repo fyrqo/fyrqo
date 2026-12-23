@@ -254,7 +254,7 @@ definePlugin({
 - **`build.files`.** Writes files into the client output, served as static files on both runtimes. A path outside the output is an error.
 - **`validate`.** Gets the config as written when it is read. A message it returns is a warning naming the plugin. A throw stops the build or the dev server.
 
-`onStart` and `onStop` can also be exported from `src/hooks.ts` without any plugin.
+`onStart` and `onStop` can also be exported from `src/hooks.ts` without any plugin. There they compile to Rust with the rest of the file, and get the same `env` and stores on both runtimes ([Portable TS](/docs/rust-backend#portable-ts)).
 
 ## Rust
 

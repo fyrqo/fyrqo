@@ -27,7 +27,7 @@ import type { RouteRules } from '#spec'
 import { BUILTIN_PLUGINS, isBuiltinName } from './builtins.ts'
 import { goneResponse } from './disconnect.ts'
 import type { App, Handler } from './handler.ts'
-import { platformEnv } from './platform.ts'
+import { envOf } from './request-context.ts'
 
 /** A Standard Schema (`s.object(…)`, Zod, Valibot…): the shape of a plugin's key in `rules`. */
 export type RuleSchema = StandardSchemaV1
@@ -419,13 +419,13 @@ export function lifecycle(
 export function serverLifecycle(
   respond: Handler,
   app: Pick<App, 'plugins' | 'hooks'> & Partial<Pick<App, 'options'>>,
-  stores: () => ContextStores,
+  stores: (env: Record<string, unknown>) => ContextStores,
 ): Handler {
   // The plugins in order, then `src/hooks.ts`.
   const life = lifecycle([...(app.plugins?.plugins ?? []), ...(app.hooks ? [app.hooks] : [])])
   if (!life) return respond
-  let env: Readonly<Record<string, unknown>> = {}
-  const running = (): RunningApp => ({ env, ...stores() })
+  let env: Record<string, unknown> = {}
+  const running = (): RunningApp => ({ env, ...stores(env) })
   let started: Promise<void> | undefined
   const start = (from?: Record<string, unknown>): Promise<void> => {
     if (!started) {
@@ -442,7 +442,7 @@ export function serverLifecycle(
     return false
   }
   const wrapped: Handler = async (request, platform) => {
-    if (!(await start({ ...platformEnv(platform) }).then(() => true, failed)))
+    if (!(await start(envOf(platform)).then(() => true, failed)))
       return Response.json(
         { status: 503, message: 'Service Unavailable' },
         { status: 503, headers: { 'retry-after': '5' } },

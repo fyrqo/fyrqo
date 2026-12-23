@@ -19,7 +19,8 @@
 
 use crate::answers::unless_error;
 pub use crate::app::Before;
-use crate::app::{HandlerFn, InitFn};
+use crate::app::HandlerFn;
+use crate::jobs::JobFn;
 use crate::js::Value;
 use crate::{BoxFuture, Ctx, MaybeSend, MaybeSync, Response, Result};
 use std::sync::{Arc, Mutex};
@@ -31,6 +32,20 @@ pub struct RunningApp {
     pub kv: Arc<dyn crate::data::KvStore>,
     pub db: Option<Arc<dyn crate::data::Database>>,
     pub files: Option<Arc<dyn crate::data::FileStore>>,
+    /// The named stores (`data.kvs`, `data.dbs`).
+    pub named: Arc<crate::data::Named>,
+}
+
+impl RunningApp {
+    /// Runs `onStart` or `onStop` of `src/hooks.ts`: with `{ env }`, and a context of no request that holds the stores.
+    fn run(&self, hook: &JobFn) -> BoxFuture<'static, Result<Value>> {
+        let mut ctx = Ctx::detached();
+        ctx.kv = Some(self.kv.clone());
+        ctx.db.clone_from(&self.db);
+        ctx.files.clone_from(&self.files);
+        ctx.named = self.named.clone();
+        hook(Arc::new(ctx), Value::object([("env", self.env.clone())]))
+    }
 }
 
 /// A plugin's route: its URL pattern and its handlers by method (`GET` also answers `HEAD`).
@@ -162,14 +177,14 @@ pub(crate) async fn leave(
 /// What starts and stops with the server: the plugins in order, then `onStart` / `onStop` of `src/hooks.ts`.
 pub(crate) struct Lifecycle {
     pub plugins: Vec<Arc<dyn Plugin>>,
-    pub on_start: Option<InitFn>,
-    pub on_stop: Option<InitFn>,
+    pub on_start: Option<JobFn>,
+    pub on_stop: Option<JobFn>,
     /// How many plugins have started (and must stop), and whether the hooks' `onStart` ran.
     started: Mutex<(usize, bool)>,
 }
 
 impl Lifecycle {
-    pub fn new(plugins: Vec<Arc<dyn Plugin>>, on_start: Option<InitFn>, on_stop: Option<InitFn>) -> Self {
+    pub fn new(plugins: Vec<Arc<dyn Plugin>>, on_start: Option<JobFn>, on_stop: Option<JobFn>) -> Self {
         Lifecycle { plugins, on_start, on_stop, started: Mutex::new((0, false)) }
     }
 
@@ -195,7 +210,7 @@ impl Lifecycle {
         }
         self.set(self.plugins.len(), false);
         if let Some(hook) = &self.on_start
-            && let Err(e) = hook(Value::object([("env", app.env.clone())])).await.and_then(unless_error)
+            && let Err(e) = app.run(hook).await.and_then(unless_error)
         {
             self.stop(app).await;
             return Err(format!("[fyrqo] onStart of src/hooks.ts failed: {e}"));
@@ -209,7 +224,7 @@ impl Lifecycle {
         let (plugins, hooks) = self.started.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default();
         if hooks
             && let Some(hook) = &self.on_stop
-            && let Err(e) = hook(Value::object([("env", app.env.clone())])).await.and_then(unless_error)
+            && let Err(e) = app.run(hook).await.and_then(unless_error)
         {
             eprintln!("[fyrqo] onStop of src/hooks.ts failed: {e}");
         }

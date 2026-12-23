@@ -437,7 +437,14 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     const isAsync = hooks.locals.get(hooks.exports.get(name) ?? '')?.async === true
     return `  b = b.${method}(fyrqo::app::error_fn(|v| async move { Ok(${fn}(v)${isAsync ? '.await' : ''}?) }));\n`
   }
-  const errorHook = valueHook('handleError', 'on_error')
+  /** One that gets a context as well: the request's, or for `onStart` and `onStop` one that holds the stores. */
+  const contextHook = (name: string, method: string): string => {
+    const fn = hooks ? exportFn(hooks, name) : undefined
+    return fn
+      ? `  b = b.${method}(fyrqo::jobs::job_fn(|c, v| async move { Ok(${fn}(c, v).await?) }));\n`
+      : ''
+  }
+  const errorHook = contextHook('handleError', 'on_error_ctx')
   // `ctx.audit` events, `security.report`'s change reports, and `init`, run once before the first request.
   const auditHook = valueHook('audit', 'audit')
   const securityHook = valueHook('securityReport', 'security_report')
@@ -474,8 +481,9 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
         `  b = b.made_plugin(${p.maker}(fyrqo::serde_json::from_str(${rustStr(p.options)}).unwrap_or_default()));\n`,
     )
     .join('')
-  // `onStart` and `onStop` in src/hooks.ts (RFC 0031 §5): run with `{ env }`.
-  const lifecycleHooks = valueHook('onStart', 'on_start') + valueHook('onStop', 'on_stop')
+  // `onStart` and `onStop` in src/hooks.ts (RFC 0031 §5): run with `{ env }` and the app's stores.
+  const lifecycleHooks =
+    contextHook('onStart', 'on_start_ctx') + contextHook('onStop', 'on_stop_ctx')
   const loading = scan.loading.map((l) => `    (${rustStr(l.pattern)}, ${renderOf(mod(l.file))})`)
 
   parts.push(`/// Every route, as \`fyrqo build\` found them in src/routes.

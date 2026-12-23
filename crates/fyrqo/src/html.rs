@@ -108,7 +108,8 @@ pub fn attr(name: &str, value: &Value) -> String {
         | Value::Promise(_)
         | Value::File(_)
         | Value::Response(_)
-        | Value::Error(_) => String::new(),
+        | Value::Error(_)
+        | Value::Url(_) => String::new(),
         v => format!(" {name}=\"{}\"", escape(&v.to_js_string())),
     }
 }
