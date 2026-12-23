@@ -27,7 +27,12 @@ struct Answer {
 }
 
 /// `options`: the app's, `i18n` in them added to the site's own.
-fn site(name: &str, routing: &str, headers: &Json, mut options: Json) -> Site {
+fn site(name: &str, routing: &str, headers: &Json, options: Json) -> Site {
+    site_with(name, routing, headers, options, &[])
+}
+
+/// [`site`], where the app has `own` files in `public/`.
+fn site_with(name: &str, routing: &str, headers: &Json, mut options: Json, own: &[&str]) -> Site {
     let locale = |code: &str| {
         json!({ "code": code, "name": code, "dir": "ltr", "og": code,
             "plural": { "categories": ["one", "other"], "expr": "n == 1 ? 0 : 1" } })
@@ -56,7 +61,8 @@ fn site(name: &str, routing: &str, headers: &Json, mut options: Json) -> Site {
     }
     let app = app.options(serde_json::from_value(options).unwrap()).build().unwrap();
     let dir = std::env::temp_dir().join(format!("fyrqo-pages-{name}-{routing}-{}", std::process::id()));
-    for file in PAGES.iter().flat_map(|path| app.static_pages(path)).map(|page| page.file) {
+    let pages = PAGES.iter().flat_map(|path| app.static_pages(path)).map(|page| page.file);
+    for file in pages.chain(own.iter().map(|path| path[1..].to_string())) {
         let at = dir.join(&file);
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
         std::fs::write(&at, file).unwrap();
@@ -170,11 +176,9 @@ async fn a_file_of_the_apps_own_is_no_route_so_neither_the_lists_nor_the_languag
         for (name, options) in
             [("own", json!({})), ("own-lists", json!({ "routes": { "include": [{ "path": "/internal" }] } }))]
         {
-            let site = site(name, routing, &json!([]), options);
-            for path in ["/site-association", "/proof-1a2b.html", "/legal/terms.html"] {
-                let file = site.dir.join(&path[1..]);
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(&file, &path[1..]).unwrap();
+            let own = ["/site-association", "/proof-1a2b.html", "/legal/terms.html"];
+            let site = site_with(name, routing, &json!([]), options, &own);
+            for path in own {
                 for headers in [&[][..], SPANISH] {
                     let answer = ask_as(&site, path, headers).await;
                     assert_eq!((routing, path, answer.status, answer.text.as_str()), (routing, path, 200, &path[1..]));

@@ -96,7 +96,9 @@ export async function serveStatic(
   if (slashed) pathname = slash.path
   if (!(options.dotfiles ?? STATIC_DOTFILES) && hidden(pathname)) return null
   const index = options.index ?? INDEX_FILE
-  const pretty = !extension(pathname) && (options.htmlExtension ?? STATIC_HTML_EXTENSION)
+  // A name with an ending is a file's: the disk says whether it is there now.
+  const ending = extension(pathname) !== ''
+  const pretty = !ending && (options.htmlExtension ?? STATIC_HTML_EXTENSION)
   const candidates =
     pathname === '/'
       ? index
@@ -123,6 +125,7 @@ export async function serveStatic(
   const root = normalize(options.dir)
   const { endpoints = {} } = options
   for (const candidate of candidates) {
+    if (!ending && files.has?.(candidate) === false) continue
     const path = normalize(join(root, candidate))
     if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return null
     const info = await files.stat(path)

@@ -4,7 +4,7 @@
 
 #[cfg(feature = "compression")]
 use crate::compress::Compressor;
-use crate::files::serve_file;
+use crate::files::{Names, serve_file};
 use crate::options::{ServeOptions, feature};
 pub use crate::platform::ServerPlatform;
 use crate::proxy::{Trust, client_address, trusted_forwarded, valid_host};
@@ -164,6 +164,8 @@ pub struct Server {
     pub(crate) app: Arc<dyn Fetch>,
     pub(crate) options: ServeOptions,
     pub(crate) env: Arc<HashMap<String, String>>,
+    /// What the `static` folder held at the start.
+    names: Names,
     limit: u64,
     trust: Trust,
     /// A forwarded host that is not used is told once.
@@ -397,6 +399,12 @@ impl Server {
             test_key: crate::test_hooks::start(&options, &app),
             app,
             env: Arc::new(options.env.clone()),
+            names: options
+                .r#static
+                .as_ref()
+                .and_then(|s| s.dir.as_ref())
+                .map(|dir| Names::read(dir.as_ref()))
+                .unwrap_or_default(),
             limit: options.limits.body_bytes.unwrap_or(d::BODY_LIMIT),
             trust: Trust::from_option(options.trust_proxy.as_ref()),
             told_host: std::sync::Once::new(),
@@ -794,12 +802,18 @@ impl Server {
         };
         if let Some(s) = &self.options.r#static
             && s.dir.as_deref().is_some_and(|d| !d.is_empty())
-            && let Some(file) =
-                serve_file(&parts.method, &path, &search_of(&parts.uri), &parts.headers, s, &|address| {
+            && let Some(file) = serve_file(
+                &parts.method,
+                &path,
+                &search_of(&parts.uri),
+                &parts.headers,
+                (s, Some(&self.names)),
+                &|address| {
                     let env = |name: &str| self.env.get(name).cloned().or_else(|| std::env::var(name).ok());
                     self.app.page(&parts, address, &env)
-                })
-                .await
+                },
+            )
+            .await
         {
             return (file, id, ip, log_path);
         }

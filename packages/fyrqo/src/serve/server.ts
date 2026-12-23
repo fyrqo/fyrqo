@@ -44,7 +44,7 @@ import { limitBody } from './body-limit.ts'
 import { busy, Capacity, type CpuClocks, watchCpu } from './capacity.ts'
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
-import { type Files, nodeFiles } from './files.ts'
+import { type Files, listed, nodeFiles } from './files.ts'
 import { Init } from './init.ts'
 import { redactNames, redactQuery, writeLine } from './log.ts'
 import { Metrics } from './metrics.ts'
@@ -214,7 +214,8 @@ export function serverWith(
   // Before anything listens: a server that lacks a variable it needs must not take requests.
   assertEnv(options)
   const handler = toHandler(app)
-  const files = internals.files ?? nodeFiles
+  const reader = internals.files ?? nodeFiles
+  const files = options.static?.dir ? listed(reader, options.static.dir) : reader
   const host = internals.host ?? 'fetch'
   const stage = stageOf()
   // What hooks, jobs and `ctx.platform.env` read: the options' bindings over the process environment, as on Rust.
