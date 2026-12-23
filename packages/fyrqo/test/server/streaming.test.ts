@@ -294,8 +294,9 @@ describe('renderToStream', () => {
 
     test('data that takes too long is such an error; without a boundary the fallback stays', async () => {
       const late = (): unknown => region(() => waits(new Promise(() => {})))
-      const [shown, unheard] = await sent(() => around(late, () => html('later')), 20)
-      expect([shown, unheard]).toEqual([['later'], []])
+      // In the words of the error page, on the Rust server too (`crates/fyrqo/tests/app.rs`).
+      const [shown, unheard] = await sent(() => around(late, says), 20)
+      expect([shown, unheard]).toEqual([['[The page took too long to load]'], []])
       const [none, heard] = await sent(late, 20)
       expect([none, heard.length]).toEqual([[], 1])
       expect(await sent(() => region(() => waits(fails())))).toEqual([[], ['down']])

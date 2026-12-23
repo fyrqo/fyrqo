@@ -473,7 +473,7 @@ export class RenderTimeoutError extends Error {}
 const settle = (pending: Set<PromiseLike<unknown>>, deadline: number): Promise<void> =>
   new Promise((resolve, reject) => {
     const timer = setTimeout(
-      () => reject(new RenderTimeoutError('Timed out waiting for data while rendering')),
+      () => reject(new RenderTimeoutError('The page took too long to load')),
       Math.max(0, deadline - Date.now()),
     )
     Promise.allSettled(pending).then(() => {

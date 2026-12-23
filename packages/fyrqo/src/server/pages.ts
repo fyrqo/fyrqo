@@ -562,7 +562,7 @@ export async function fromThrown(
   if (clientGone(thrown, ctx.request)) return goneResponse(ctx.request, dev)
   const e =
     thrown instanceof RenderTimeoutError
-      ? new HttpError(504, 'The page took too long to load')
+      ? new HttpError(504, thrown.message)
       : thrown
   const known = e instanceof HttpError
   const status = known ? e.status : 500
