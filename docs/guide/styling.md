@@ -185,8 +185,10 @@ export function Counter() {
 ```
 
 Import the component into a page and render `<Counter client:load />`. The framework sends the
-markup with the page and attaches the handler in the browser. To fill a named slot, place the
-island inside an element such as `<div slot="end"><Counter client:load /></div>`.
+markup with the page and attaches the handler in the browser. The server does not need the
+element's code ([Import a definition in an island](/docs/elements#import-a-definition-in-an-island)).
+To fill a named slot, place the island inside an element such as
+`<div slot="end"><Counter client:load /></div>`.
 
 When a `<Show>` opens, Fyrqo creates the elements in the page's document before setting their
 properties. A registered element's `value` setter receives later writes in the same event handler.

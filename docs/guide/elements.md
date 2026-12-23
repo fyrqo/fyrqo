@@ -87,6 +87,31 @@ code. When a library puts a name together while it runs, the browser's console s
 [Prismora](/docs/styling#using-a-design-system-prismora) needs `lit-html` and `prismora`, and
 `fyrqo add prismora` adds both.
 
+## Import a definition in an island
+
+An island can import the definition itself. The browser then loads it with the island:
+
+```tsx title="src/components/Price.tsx"
+'use island'
+import { signal } from 'fyrqo'
+import '../elements/price'
+
+export function Price() {
+  const amount = signal(1)
+  return <shop-price onClick={() => amount.value++}>{amount.value} × €29</shop-price>
+}
+```
+
+The server sends the tag and has no use for the class. Code that extends `HTMLElement` cannot even load there, so the
+build leaves such an import out of the server's code and keeps its style sheets. A definition that does load on a
+server, as Lit's do, stays in.
+
+- Import it without names, as above. A module you import a name from (`import { ShopPrice } from '../elements/price'`)
+  runs on the server too. When it needs a browser, the build stops and names the file. Load it in
+  `onMount(() => void import('../elements/price'))` instead.
+- Import it in an island. The code of a page without one never reaches the browser, and neither does the element. The
+  build warns about that: name the tag in `elements`.
+
 ## Types and events
 
 Run `fyrqo sync`. When the package declares a local `customElements` manifest, Fyrqo writes

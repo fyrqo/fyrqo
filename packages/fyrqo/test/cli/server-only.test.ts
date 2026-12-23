@@ -206,6 +206,27 @@ ${FIX}`,
     )
   })
 
+  test('a file with only `export *` is a way in too, also in a package without side effects', async () => {
+    const root = create({
+      'package.json': '{ "name": "shop", "type": "module", "sideEffects": false }',
+      'src/routes/+page.tsx': PAGE,
+      'src/components/Cart.tsx': island("import { db } from '../lib'", 'export const rows = db'),
+      'src/lib/index.ts': "export * from './all.ts'\n",
+      'src/lib/all.ts':
+        "// Everything.\nexport * from './cart.ts'\nexport * from './db.server.ts'\n",
+      'src/lib/cart.ts': 'export const cart = 1',
+      'src/lib/db.server.ts': "export const db = 'postgres://secret'",
+    })
+    expect(await buildError(root)).toBe(
+      `✖ src/lib/db.server.ts is server-only, but the browser build reaches it:
+    src/components/Cart.tsx (island)
+    → src/lib/index.ts
+    → src/lib/all.ts
+    → src/lib/db.server.ts
+${FIX}`,
+    )
+  })
+
   test('a server module the island does not reach is not an error', async () => {
     const root = create({
       'src/routes/+page.tsx': `import { db } from '../lib/db.server.ts'

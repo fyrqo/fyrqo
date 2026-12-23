@@ -25,6 +25,10 @@ export interface AdapterContext extends HeadersContext {
   trailingSlash?: TrailingSlash
   /** `images`: the runtime loader and what it may ask for. */
   images?: { loader: string; widths: number[]; quality: number; remote: string[] }
+  /** With `services`: the one this build is for, and whether the adapter is its own or the project's. */
+  service?: { name: string; ownAdapter: boolean }
+  /** With `services`: takes a name or folder of the host; stops the build when another service of the run has it. */
+  claim?: (what: string, hint: string) => void
   log: (message: string) => void
 }
 

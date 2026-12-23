@@ -4,6 +4,7 @@ import { SOURCEMAP_DIR } from '#config/defaults'
 import { STATIC_DIR } from '#config/defaults-hosts'
 import { within } from '#config/fs'
 import { type TrailingSlash, trailingSlash } from '#config/paths'
+import type { AdapterContext } from './index.ts'
 
 /** A file or folder a recursive removal must leave alone, with the name to report it by. */
 export interface Kept {
@@ -66,6 +67,25 @@ export function outputFolder(outDir: string, dir: string, label: string): string
   )
     throw new Error(`[fyrqo] ${label}: dir "${dir}" must be a folder inside outDir`)
   return out
+}
+
+/**
+ * The folder in which a host's tools look for `output` by themselves: the project's root. An app writes there. A service
+ * of `services` writes to its own `dist/<name>`, as two in the root would replace each other. The exception are the
+ * host's own build machines (they set the variable `machine`): they read the root alone, and build one service per project.
+ */
+export function hostRoot(
+  ctx: Pick<AdapterContext, 'root' | 'outDir' | 'service' | 'claim'>,
+  machine: string,
+  output: string,
+): string {
+  if (!ctx.service) return ctx.root
+  if (!process.env[machine]) return ctx.outDir
+  ctx.claim?.(
+    output,
+    "On the host's machines one project is for one service: set its build command to `fyrqo build <service>`.",
+  )
+  return ctx.root
 }
 
 // Loaded configuration can use a different copy of the package from the CLI.

@@ -15,6 +15,8 @@ export interface FyrqoPluginOptions {
   transform?: typeof compile
   /** Project root; island ids are paths relative to it. */
   root: string
+  /** Changes a module's source before it is compiled. */
+  source?: (file: string, source: string) => string
   /** Called with every module that contains islands, for building the client manifest. */
   onIslands?: (file: string, id: string, names: string[]) => void
   /** Says whether an imported hook uses reactive state: one for the server and the browser build of an app. */
@@ -76,11 +78,12 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
   const ssr = options.mode === 'ssr'
   const outbound = (file: string, source: string): string =>
     ssr && ownModule(file) && readsGlobalFetch(file, source) ? OUTBOUND_IMPORT : ''
+  const change = options.source ?? ((_file: string, source: string) => source)
   return {
     name: `fyrqo:${options.mode}`,
     setup(build) {
       build.onLoad({ filter: /\.[jt]sx$/ }, async (args) => {
-        const source = await Bun.file(args.path).text()
+        const source = change(args.path, await Bun.file(args.path).text())
         const id = relative(options.root, args.path).split('\\').join('/')
         const routeFile = check ? routeFileId(check.dir, args.path) : undefined
         const i18n = options.i18n?.(args.path)
@@ -115,11 +118,12 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
           const env = envOf(args.path)
           const i18n = options.i18n?.(args.path)
           if (!i18n && !routeFile && !env && !(ssr && ownModule(args.path))) return undefined
-          const source = await Bun.file(args.path).text()
+          const text = await Bun.file(args.path).text()
+          const source = change(args.path, text)
           const reads = env !== undefined && mayReadEnv(source)
           const fetchImport = outbound(args.path, source)
           // Nothing to do: Bun loads the file itself.
-          if (!i18n && !routeFile && !reads && !fetchImport) return undefined
+          if (!i18n && !routeFile && !reads && !fetchImport && source === text) return undefined
           let code = source
           if (routeFile || reads) {
             const program = parseSync(args.path, source, { lang: 'ts' }).program

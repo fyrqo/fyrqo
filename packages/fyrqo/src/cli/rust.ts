@@ -16,6 +16,7 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
+import { hostBuild } from '#adapters/utils/host'
 import type { RenderReport } from '#adapters/utils/report'
 import { inlineEnvSource, localize } from '#compiler'
 import { compileRustApp, PortableError } from '#compiler/rust'
@@ -34,6 +35,7 @@ import {
   rustDts,
   wasmCrate,
 } from './crates.ts'
+import { browserElements } from './element-imports.ts'
 import { type BuildEnv, publicEnv } from './env.ts'
 import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
@@ -227,9 +229,10 @@ function sourceTransform(
   const env = { ...publicEnv(config.env, buildEnv), dev }
   const i18n = config.i18n
   const options = i18n ? localizeOptions(config, i18n, extract(config, i18n)) : undefined
+  const browserOnly = browserElements(config.root)
   return {
     transform: (file, source) => {
-      const code = inlineEnvSource(file, source, env).code
+      const code = inlineEnvSource(file, browserOnly.source(file, source), env).code
       const o = options?.(file)
       return o ? localize(code, file, { ...o, native: true }).code : code
     },
@@ -596,7 +599,7 @@ export async function buildWorker(
     // src/worker.ts: bundled for the Worker; `cloudflare:*` modules are the runtime's.
     const result = await Bun.build({
       entrypoints: [options.user.module],
-      target: 'browser',
+      ...hostBuild('cloudflare'),
       format: 'esm',
       minify: true,
       external: ['cloudflare:*'],

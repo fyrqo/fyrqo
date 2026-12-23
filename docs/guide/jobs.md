@@ -122,7 +122,7 @@ export default job({
 | Cloudflare Workers | The queue consumer Fyrqo generates (`cloudflare-queues`), or in the background of the request that sent them | A cron trigger Fyrqo adds to the Worker's config |
 | Vercel | In the background of the request that sent them | Vercel crons, written to the build |
 | Netlify | In the background of the request that sent them | Scheduled functions, written to the build |
-| AWS Lambda | In the background of the request that sent them | Deploy the generated EventBridge Scheduler template |
+| AWS Lambda | In the request that sent them: the function ends when they are done ([AWS Lambda](/docs/deployment#aws-lambda)) | Deploy the generated EventBridge Scheduler template |
 | Static | Not run (the build says which jobs) | Not run |
 
 **Splitting HTTP from jobs.** The built server takes `--jobs` (or `FYRQO_JOBS`, or `server.jobs` in the config):

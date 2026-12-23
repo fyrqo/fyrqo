@@ -696,6 +696,12 @@ These can't be changed, and this is why.
 | `MULTIPART_HEADERS` | `16384` | Per-part header limit shared by both multipart parsers. The request body and file limits can be lowered separately. |
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
+| `LAMBDA_ANSWER_MARGIN` | `500` | The time an AWS Lambda function needs to send its answer before the platform stops it. The function's timeout is yours to set. |
+| `CLOUDFLARE_CONDITIONS` | `["workerd","worker"]` | Wrangler's own: packages name their entry for Workers with them. |
+| `VERCEL_EDGE_CONDITIONS` | `["edge-light","worker"]` | Packages name their entry for the Edge runtime with them. |
+| `VERCEL_EDGE_MODULES` | `["assert","async_hooks","buffer","events","util"]` | A fact of the runtime. |
+| `VERCEL_EDGE_BUNDLED` | `["constants","os","path","punycode","querystring","string…` | Which of its Node modules Bun has whole in JavaScript. |
+| `TAURI_ANDROID_BODY` | `"Android's WebView does not pass on the body of a request…` | What an app on Android says of a request whose body the system drops. |
 | `OTLP_SEND_TIMEOUT` | `10000` | Bound the lifetime of a telemetry export when the collector stops responding. |
 | `OTLP_RETRY_STATUSES` | `[408,429,502,503,504]` | The OTLP/HTTP specification lists them. |
 | `OTLP_RETRY_DELAY` | `1000` | The OTLP/HTTP specification asks for a growing pause after a failure. |

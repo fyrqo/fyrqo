@@ -81,6 +81,8 @@ export const AREAS = {
   serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts', types: 'types.ts' },
   server: {
     runtime: 'runtime.ts',
+    // `cache`: which `Cache-Control` forbids a shared copy (Vercel's prerender function).
+    cache: 'cache.ts',
     cookies: 'cookies.ts',
     session: 'session.ts',
     // `fyrqo/plugins`: the built-in plugins, made by the config (RFC 0031 §1).
@@ -97,7 +99,10 @@ export const AREAS = {
   'adapters/rust': {},
   'adapters/static': {},
   'adapters/utils': {
+    names: 'names.ts',
+    background: 'background.ts',
     bundle: 'bundle.ts',
+    host: 'host.ts',
     paths: 'paths.ts',
     report: 'report.ts',
     rules: 'rules.ts',

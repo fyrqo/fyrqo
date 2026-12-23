@@ -24,7 +24,7 @@ import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions
 import { readCargo, writeAppSbom } from './sbom.ts'
 import { packageNotes } from './server-packages.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
-import { runApps } from './services.ts'
+import { runApps, serviceContext } from './services.ts'
 import { refusedPolicies } from './trusted-types.ts'
 import { serverlessHost } from './workers.ts'
 
@@ -86,10 +86,14 @@ function publicPages(routes: RouteDef[]): string[] {
     .map((r) => r.pattern)
 }
 
-/** Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. */
+/**
+ * Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. `taken`: what the
+ * services of this run have on their hosts.
+ */
 export async function buildApp(
   config: ResolvedConfig,
   options: BuildCommandOptions,
+  taken = new Map<string, string>(),
 ): Promise<void> {
   const started = performance.now()
   const { root } = config
@@ -147,7 +151,7 @@ export async function buildApp(
   progress(`packaging with ${adapter.name}`)
   await adapter.build({
     ...(isStatic ? { report } : {}),
-    ...(config.service ? { serviceDir: config.service.dir } : {}),
+    ...serviceContext(config.service, taken),
     ...(native
       ? {
           rust: {
@@ -232,16 +236,17 @@ export async function buildServices(
   // Each build writes local types. A partial build must never replace a complete client registry.
   if (!names.length) await writeServicesTypes(app, services)
   const read = new Map<string, string>()
+  const taken = new Map<string, string>()
   await runApps(services, options.parallel ?? 1, async (config) => {
     if (config.api.docs) read.set(config.service?.name ?? '', documentsOf(config))
-    await buildApp(config, options)
+    await buildApp(config, options, taken)
   })
   for (const config of services)
     if (config.api.docs && read.get(config.service?.name ?? '') !== documentsOf(config)) {
       console.log(
         `  ${config.service?.name}: another service's document changed; its reference page is built again`,
       )
-      await buildApp(config, options)
+      await buildApp(config, options, taken)
     }
 }
 

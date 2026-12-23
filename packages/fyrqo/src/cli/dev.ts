@@ -176,6 +176,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
         ...(config.app.data ? { data: config.app.data } : {}),
         workDir: config.workDir,
         sessionDir: join(session, 'platform'),
+        ...(config.service ? { service: config.service } : {}),
         log,
       })
     } catch (e) {

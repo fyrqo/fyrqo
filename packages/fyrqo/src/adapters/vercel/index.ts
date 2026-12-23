@@ -1,6 +1,9 @@
 import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { type AdapterContext, bundle, headerRoutes, remotePattern } from '#adapters/utils'
+import { join, relative } from 'node:path'
+import { type AdapterContext, headerRoutes, remotePattern } from '#adapters/utils'
+import { bundleServer } from '#adapters/utils/bundle'
+import { appName, serviceName } from '#adapters/utils/names'
+import { hostRoot } from '#adapters/utils/paths'
 import { unremovable } from '#adapters/utils/rules'
 import { CHANNEL_PREFIX, JOBS_CRON_PATH } from '#config/defaults'
 import { VERCEL_STATIC_HEADERS } from '#config/defaults-hosts'
@@ -78,12 +81,15 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
       // between a static file and the function found after the deploy.
       checkRemovals(ctx)
       const pages = checkPrerenders(ctx, options.isr)
-      const output = join(ctx.root, '.vercel', 'output')
-      rmSync(output, { recursive: true, force: true })
+      const base = hostRoot(ctx, 'VERCEL', '.vercel/output')
+      const output = join(base, '.vercel', 'output')
+      // Also the root's for a service: `vercel deploy --prebuilt` would send what an earlier build left there.
+      for (const dir of [ctx.root, base])
+        rmSync(join(dir, '.vercel', 'output'), { recursive: true, force: true })
       cpSync(ctx.clientDir, join(output, 'static'), { recursive: true })
       const fn = join(output, 'functions', 'render.func')
       mkdirSync(fn, { recursive: true })
-      await bundle(ctx, FUNCTION, fn, 'index.js', 'browser')
+      await bundleServer(ctx, FUNCTION, fn, 'index.js', 'vercel')
       writeFileSync(
         join(fn, '.vc-config.json'),
         JSON.stringify({
@@ -154,7 +160,11 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
           2,
         ),
       )
-      ctx.log(`vercel: ${output}  (deploy: vercel deploy --prebuilt)`)
+      const where =
+        ctx.service && base !== ctx.root
+          ? ` --cwd ${relative(ctx.root, base)} --project ${serviceName(appName(ctx.root), ctx.service.name)}`
+          : ''
+      ctx.log(`vercel: ${output}  (deploy: vercel deploy --prebuilt${where})`)
     },
   }
 }

@@ -50,8 +50,12 @@ impl Handler {
         &self.app
     }
 
-    /// One request from the WebView; the body is buffered (custom protocols don't stream).
+    /// One request from the WebView; the body is buffered (custom protocols don't stream). On Android a request that
+    /// sends data answers 501: its body never gets here.
     pub async fn respond(&self, request: http::Request<Vec<u8>>) -> http::Response<Vec<u8>> {
+        if cfg!(target_os = "android") && lost_body(&request) {
+            return refuse_body();
+        }
         let (mut parts, body) = request.into_parts();
         // Windows/Android requests arrive as http://fyrqo.localhost: the app sees one origin.
         if parts.headers.get(http::header::HOST).is_none()
@@ -66,6 +70,24 @@ impl Handler {
         let bytes = body.bytes(None).await.map(|b| b.to_vec()).unwrap_or_default();
         http::Response::from_parts(parts, bytes)
     }
+}
+
+/// Whether a request announces a body that is not there: Android's WebView hands requests over without their bodies.
+fn lost_body(request: &http::Request<Vec<u8>>) -> bool {
+    let headers = request.headers();
+    request.body().is_empty()
+        && !matches!(*request.method(), http::Method::GET | http::Method::HEAD)
+        && (headers.contains_key(http::header::CONTENT_TYPE)
+            || headers.get(http::header::CONTENT_LENGTH).is_some_and(|length| length != "0"))
+}
+
+/// The answer to it. Run without its data, the route would store an empty record or blame the visitor.
+fn refuse_body() -> http::Response<Vec<u8>> {
+    let mut refused = http::Response::new(fyrqo::defaults::TAURI_ANDROID_BODY.as_bytes().to_vec());
+    *refused.status_mut() = http::StatusCode::NOT_IMPLEMENTED;
+    let text = http::HeaderValue::from_static("text/plain; charset=utf-8");
+    refused.headers_mut().insert(http::header::CONTENT_TYPE, text);
+    refused
 }
 
 /// Realtime channels over IPC: `open` → frames to `send_frame`; `message` with client frames;
@@ -155,4 +177,33 @@ impl Bridge {
 /// Where `fyrqo build` puts the bundled copy, relative to Tauri's resource dir.
 pub fn dist_in(resource_dir: &Path) -> PathBuf {
     resource_dir.join("fyrqo")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{lost_body, refuse_body};
+
+    #[test]
+    fn a_request_that_lost_its_body_is_refused() {
+        let request = |method: &str, header: Option<(&str, &str)>, body: &[u8]| {
+            let mut r = http::Request::builder().method(method).uri("http://fyrqo.localhost/notes");
+            if let Some((name, value)) = header {
+                r = r.header(name, value);
+            }
+            r.body(body.to_vec()).unwrap()
+        };
+        let form = Some(("content-type", "application/x-www-form-urlencoded"));
+        assert!(lost_body(&request("POST", form, b"")));
+        assert!(lost_body(&request("PUT", Some(("content-type", "application/json")), b"")));
+        assert!(lost_body(&request("POST", Some(("content-length", "12")), b"")));
+        // Nothing to lose: no body was sent, or it is there.
+        assert!(!lost_body(&request("POST", None, b"")));
+        assert!(!lost_body(&request("DELETE", Some(("content-length", "0")), b"")));
+        assert!(!lost_body(&request("GET", form, b"")));
+        assert!(!lost_body(&request("POST", form, b"title=Milk")));
+
+        let refused = refuse_body();
+        assert_eq!(refused.status(), 501);
+        assert!(String::from_utf8_lossy(refused.body()).starts_with("Android's WebView does not pass on the body"));
+    }
 }

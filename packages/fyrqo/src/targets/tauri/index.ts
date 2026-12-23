@@ -20,6 +20,7 @@ import {
 import { join, relative } from 'node:path'
 import { staticAdapter } from '#adapters/static'
 import { outputFolder } from '#adapters/utils/paths'
+import { TAURI_ANDROID_BODY } from '#config/defaults-hosts'
 
 export interface TauriOptions {
   /** Output directory relative to `outDir`. Default `tauri`. */
@@ -29,7 +30,7 @@ export interface TauriOptions {
 }
 
 interface Context {
-  serviceDir?: string
+  service?: { dir: string }
   root: string
   outDir: string
   clientDir: string
@@ -44,6 +45,13 @@ interface Context {
 
 /** What the window loads before the Rust runtime takes over (it opens `fyrqo://localhost/`). */
 const PLACEHOLDER = '<!doctype html><meta charset="utf-8"><title>Loading…</title>\n'
+
+/** Whether the build is for Android: Tauri tells its `beforeBuildCommand`; on its own, a build looks for the project. */
+function forAndroid(tauriDir: string): boolean {
+  const platform = process.env.TAURI_ENV_PLATFORM
+  if (platform !== undefined) return platform.startsWith('android')
+  return existsSync(join(tauriDir, 'gen', 'android'))
+}
 
 /** The Tauri target: the app's pages and its Rust runtime in a desktop or mobile window. Used as `adapter` in the config. */
 export function tauri(options: TauriOptions = {}): {
@@ -63,7 +71,7 @@ export function tauri(options: TauriOptions = {}): {
       const out = join(ctx.outDir, dir)
       const tauriDir = options.tauriDir
         ? join(ctx.root, options.tauriDir)
-        : join(ctx.serviceDir ?? ctx.root, 'src-tauri')
+        : join(ctx.service?.dir ?? ctx.root, 'src-tauri')
       if (ctx.backend?.runtime !== 'rust') {
         await staticAdapter({ dir }).build(ctx)
         ctx.log(
@@ -86,6 +94,7 @@ export function tauri(options: TauriOptions = {}): {
         // src-tauri compiles the generated routes (`#[path] mod app;`).
         copyFileSync(ctx.rust.appRs, join(out, 'app.rs'))
         ctx.log(`tauri: embedded Rust app in ${relative(ctx.root, out)} (resources: fyrqo/)`)
+        if (forAndroid(tauriDir)) ctx.log(`tauri: ${TAURI_ANDROID_BODY}`)
       }
       if (existsSync(tauriDir) && ctx.icons) {
         const icons = await ctx.icons.tauri(tauriDir)

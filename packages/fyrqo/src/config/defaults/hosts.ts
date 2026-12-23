@@ -1,6 +1,6 @@
 /**
- * Defaults for static hosting, Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003) and Vercel. Imported directly
- * (`#config/defaults-<area>`), not re-exported.
+ * Defaults for static hosting, Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003), AWS Lambda, Vercel and Tauri.
+ * Imported directly (`#config/defaults-<area>`), not re-exported.
  */
 
 /** Static adapter's publish folder under `outDir`, shared with local preview. */
@@ -54,5 +54,34 @@ export const CLOUDFLARE_DEV_PERSIST = true
 /** Cloudflare's Worker size limit on the free plan (gzip); the Rust Worker build warns past it. */
 export const CLOUDFLARE_WORKER_MAX_GZIP = 3 * 1024 * 1024
 
+/**
+ * AWS Lambda: ms before the function's timeout at which it stops waiting for the work after the answer (`ctx.defer`,
+ * jobs) and answers, so slow work never costs a visitor the answer.
+ */
+export const LAMBDA_ANSWER_MARGIN = 500
+
+/** Tauri on Android with the Rust runtime: the 501 of a request that sends data, and what a build for Android prints. */
+export const TAURI_ANDROID_BODY =
+  "Android's WebView does not pass on the body of a request, so forms, actions and API calls that send data do not work in the Android app."
+
 /** Vercel's Node launcher for opt-in prerender functions. */
 export const VERCEL_ISR_RUNTIME = 'nodejs22.x'
+
+/** Package `exports` conditions of Workers. `browser` and `default` come after them, as in Wrangler. */
+export const CLOUDFLARE_CONDITIONS = ['workerd', 'worker']
+/** The same for Vercel's Edge runtime. */
+export const VERCEL_EDGE_CONDITIONS = ['edge-light', 'worker']
+/** The Node modules Vercel's Edge runtime has. */
+export const VERCEL_EDGE_MODULES = ['assert', 'async_hooks', 'buffer', 'events', 'util']
+/** Node modules it does not have that Bun has as plain JavaScript: they are bundled into the function. */
+export const VERCEL_EDGE_BUNDLED = [
+  'constants',
+  'os',
+  'path',
+  'punycode',
+  'querystring',
+  'string_decoder',
+  'timers',
+  'tty',
+  'url',
+]

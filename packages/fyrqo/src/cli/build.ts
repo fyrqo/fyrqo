@@ -65,6 +65,7 @@ import { buildStyles, type Styles, type StylesInput } from './css-build.ts'
 import { cssOrder, cssSources, importGraph, planCss } from './css-split.ts'
 import { affectedPages, type DevModules } from './dev-modules.ts'
 import type { DevPackages } from './dev-packages.ts'
+import { browserElements } from './element-imports.ts'
 import { writeElementTypes } from './element-types.ts'
 import { elementEntries } from './elements.ts'
 import {
@@ -80,6 +81,7 @@ import {
 } from './env.ts'
 import { beforePaintScripts, type ReflectedStore, reflectModule } from './head-scripts.ts'
 import { resolveHeaderRules, ruleCacheRules } from './headers.ts'
+import { serverHost } from './host-modules.ts'
 import {
   appI18nOptions,
   compileCatalogs,
@@ -134,6 +136,7 @@ import {
 import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { rustApiFiles } from './rust-api.ts'
+import { loadServer } from './server-error.ts'
 import { bundleServerPackages, type ServerPackages } from './server-packages.ts'
 import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
@@ -799,14 +802,14 @@ export async function build(
     validators,
   } = await writeServerEntry(config, genDir, dev, endpoints)
   const rustLoader = await prepareRust(config, serverDir, options, crates)
+  const host = serverHost(config, dev || options.inProcess === true)
+  const browserOnly = browserElements(config.root)
   const serverConfig: BuildConfig = {
     entrypoints: [entry],
     outdir: serverDir,
     naming: 'app.js',
-    target:
-      options.inProcess && rustLoader.loader.kind === 'addon'
-        ? 'bun'
-        : (config.adapter?.serverTarget ?? 'node'),
+    target: options.inProcess && rustLoader.loader.kind === 'addon' ? 'bun' : host.target,
+    ...(host.conditions ? { conditions: host.conditions } : {}),
     // Dev: error stacks point at your source files. The server's maps are never served.
     sourcemap: dev ? 'inline' : config.sourcemap === false ? 'none' : 'linked',
     format: 'esm',
@@ -826,6 +829,7 @@ export async function build(
       fyrqoPlugin({
         ...(dev && options.transforms ? { transform: options.transforms.begin('ssr') } : {}),
         mode: 'ssr',
+        source: browserOnly.source,
         root: config.root,
         env,
         ...(i18nCompile ? { i18n: i18nCompile } : {}),
@@ -838,6 +842,7 @@ export async function build(
           if (!cssFiles.includes(file)) cssFiles.push(file)
         },
       }),
+      ...host.plugins,
     ],
     throw: false,
   }
@@ -852,6 +857,8 @@ export async function build(
         }
       : await bundleServerPackages(serverConfig, config, { ...options, outDir })
   if (!server.success) fail('Server build', server.logs)
+  const misplaced = host.check(server.metafile, entry)
+  if (misplaced) refuse(clientDir, misplaced)
   // A service's runtime imports of another service's code (RFC 0031 §3): the app's `isolation` decides.
   if (config.service && config.service.isolation !== 'off' && server.metafile) {
     const message = isolationMessage(config, server.metafile, entry, await serviceOwners(config))
@@ -1065,18 +1072,21 @@ export async function build(
     ? (live && options.previous?.styles.manifest.loader) || (await islandLoader(config))
     : ''
 
+  browserOnly.check(clientInputs)
+
   // 3b. Before-paint scripts: the stores' `persist.reflect`, then `app.beforePaint`. Browser code too, so the
   // secret scan below reads them.
   // Each dev generation already has a unique path. Discovery and serving must evaluate it once.
   const entryModule =
     join(serverDir, 'app.js') + (dev && options.outDir ? '' : `?build=${performance.now()}`)
-  const { preferences, reflected } = await declarations(server.outputs, entryModule)
+  const load = <T>(run: () => Promise<T>): Promise<T> => loadServer(run, serverConfig, config.root)
+  const { preferences, reflected } = await load(() => declarations(server.outputs, entryModule))
   const built: {
     serverPlugins?: unknown
     serverHooks?: object
     routes: RouteDef[]
     channels?: Record<string, object>
-  } = await import(entryModule)
+  } = await load(() => import(entryModule))
   if (config.plugins.length) verifyServerPlugins(config.plugins, built.serverPlugins)
   verifyHookLists(built.routes, built.serverHooks, built.channels)
   const reflection = reflectModule(reflected)

@@ -1,6 +1,6 @@
 ---
 title: Desktop & mobile apps
-description: Ship a Fyrqo app to Windows, macOS, Linux, Android and iOS with Tauri 2, with the whole backend running offline inside the app.
+description: Ship a Fyrqo app to Windows, macOS, Linux, Android and iOS with Tauri 2, with the backend running offline inside the app.
 section: Deploy
 order: 4
 ---
@@ -47,9 +47,23 @@ bunx @tauri-apps/cli build      # installers
 bunx @tauri-apps/cli android init && bunx @tauri-apps/cli android build
 ```
 
+On Android, forms and API calls that send data [do not work](#on-android-no-request-that-sends-data) with the Rust runtime.
+
 ## With the Rust runtime: everything in the app
 
 Pages, loaders, actions, API routes and realtime channels run **inside the app**, served on a custom `fyrqo://` scheme by the `fyrqo-tauri` crate. No server, works offline. Channels use Tauri IPC instead of the network, through the same `connect()` API.
+
+### On Android: no request that sends data
+
+Android's WebView does not pass on the body of a request. A `POST` form, an action or an API call that sends data would
+run without it, so it answers 501 with that reason, and a build for Android prints it. Pages, loaders, `GET` endpoints,
+calls without a body and channels work. To save something in an Android app, send it over a [channel](/docs/realtime) or
+to a server of your own. Desktop and iOS have no such limit.
+
+- `tauri android dev` shows the pages of `fyrqo dev`, where forms do work: try them in a build.
+- A form without fields looks the same as one that lost them, so it is refused too.
+- A body without a `Content-Type` (`fetch(url, { method: 'POST', body: bytes })`) looks like no body at all: the route
+  runs and finds it empty. Set the header, so that the call is refused.
 
 ## With the TS runtime: static pages
 

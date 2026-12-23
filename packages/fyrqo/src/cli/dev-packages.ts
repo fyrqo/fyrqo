@@ -1,7 +1,8 @@
 import { resolve } from 'node:path'
 import type { BuildConfig, BuildMetafile, BuildOutput, BunPlugin } from 'bun'
 
-const installed = /(?:^|[\\/])node_modules[\\/]/
+/** A file of an installed package. */
+export const installed = /(?:^|[\\/])node_modules[\\/]/
 const script = /\.[cm]?js$/
 
 export type BuildInputs = BuildMetafile['inputs']

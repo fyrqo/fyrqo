@@ -2,14 +2,19 @@ import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync } from 'nod
 import { dirname, join } from 'node:path'
 import { isRecord } from '#config/guards'
 import { HOST_FEATURES } from '#serve/types'
+import { type EdgeHost, hostBuild } from './host.ts'
 
 /** Files `rust:` imports load next to the server bundle (see `fyrqo/src/crates.ts`). */
 const RUST_FILES = ['fyrqo-addon.wasm', 'fyrqo-addon.node']
 
+/** What a server bundle runs on. */
+type Target = 'node' | 'browser' | 'bun' | EdgeHost
+
 /** The native files a server bundle loads from its own folder: a Worker has only those of Rust. */
-function nativeFiles(dir: string, target: 'node' | 'browser' | 'bun'): string[] {
-  if (target === 'browser') return RUST_FILES.filter((file) => existsSync(join(dir, file)))
-  return readdirSync(dir).filter((file) => /\.(?:node|wasm)$/.test(file))
+function nativeFiles(dir: string, target: Target): string[] {
+  if (target === 'node' || target === 'bun')
+    return readdirSync(dir).filter((file) => /\.(?:node|wasm)$/.test(file))
+  return RUST_FILES.filter((file) => existsSync(join(dir, file)))
 }
 
 /**
@@ -42,7 +47,7 @@ export async function bundleServer(
   code: string,
   outdir: string,
   naming: string,
-  target: 'node' | 'browser' | 'bun',
+  target: Target,
   external: string[] = [],
 ): Promise<void> {
   const entry = join(ctx.outDir, `.adapter-entry-${naming.replace(/\W/g, '_')}.js`)
@@ -56,7 +61,7 @@ export async function bundleServer(
       entrypoints: [entry],
       outdir,
       naming,
-      target,
+      ...(target === 'cloudflare' || target === 'vercel' ? hostBuild(target) : { target }),
       format: 'esm',
       minify: true,
       define: hostDefines(ctx.serverEntry),

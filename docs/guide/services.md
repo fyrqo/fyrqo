@@ -266,7 +266,26 @@ await billing.stop()
 
 A second service in the same process needs an address of its own too: `start()` refuses one that is in use.
 
+## Deploying
+
 A deployment takes `dist/billing/` alone: `bun dist/billing/index.js`, `dist/billing/server/app` for Rust (with `FYRQO_DIST` set to the folder), or the platform's output its adapter wrote. Two services behind one address are routed by your load balancer, by host or path.
+
+On a hosting platform every service is a deployment of its own, with its own output folder and a name that starts with the app's: `<app>-<service>`. The build prints the command for each one. For the service `web` of an app named `shop`, from the project's root:
+
+| Host | It is | Output in `dist/web/` | Command |
+| --- | --- | --- | --- |
+| Cloudflare | the Worker `shop-web` | `cloudflare/` | `wrangler deploy -c dist/web/cloudflare/wrangler.json` |
+| Vercel | the project `shop-web` | `.vercel/output/` | `vercel deploy --prebuilt --cwd dist/web --project shop-web` |
+| Netlify | the site `shop-web` | `client/`, `netlify/functions/` | `netlify deploy --no-build --dir dist/web/client --functions dist/web/netlify/functions --site shop-web` |
+| AWS Lambda | a function you name | `lambda/` | zip the folder |
+
+Vercel and Netlify want the project or site to exist: create it once. If yours has another name, put that name in the command. More on Workers, and how a service gets its own name and domain there, is on [Cloudflare](/docs/cloudflare#several-services).
+
+When two services would still take the same name, domain, queue or folder of a host, the build stops and names both.
+
+**Builds on the host's machines** (a Git repository connected to Vercel, Netlify or Cloudflare): one project there is for one service. Set its build command to `fyrqo build web`. The output then goes where the host looks for it, so its own deploy step needs no options.
+
+Services that share a source folder share its `src/jobs` too, and each deployment runs the schedules in it. To run them once, move the jobs to the folder of one service, or point the others at a folder of their own with [`jobs.dir`](#a-services-options).
 
 ## Calls between services
 

@@ -9,8 +9,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, extname, join, relative } from 'node:path'
-import { type AdapterContext, bundle, writeHeaders } from '#adapters/utils'
-import { outputFolder } from '#adapters/utils/paths'
+import { type AdapterContext, writeHeaders } from '#adapters/utils'
+import { bundleServer } from '#adapters/utils/bundle'
+import { hostRoot, outputFolder } from '#adapters/utils/paths'
 import { fileRules, routesReach, sayHeaderLimit } from '#adapters/utils/rules'
 import {
   REALTIME_HEARTBEAT,
@@ -42,7 +43,9 @@ import {
   addChannelsObject,
   covers,
   deployRedirect,
+  exclusive,
   mergeWranglerConfig,
+  ownsFolder,
   readAppConfig,
   rebasePaths,
   redirectDir,
@@ -281,6 +284,8 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
   const env = (): string | undefined => options.env ?? (process.env.CLOUDFLARE_ENV || undefined)
   const workerModule = options.worker ?? WORKER_ENTRY
   const maxGzip = options.maxGzip === undefined ? {} : { maxGzip: options.maxGzip }
+  // A service's own adapter with one of these names its Worker itself.
+  const picked = options.config !== undefined || options.env !== undefined
   return {
     name: 'fyrqo/adapters/cloudflare',
     serverTarget: 'browser',
@@ -296,6 +301,8 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       )
       const app = readAppConfig(ctx.root, { config: options.config, env: env() })
       const source = app ? relative(ctx.root, app.file) : 'wrangler config'
+      const name = workerName(ctx.root, app?.config, ctx.service, picked)
+      const wrangler = { ...app?.config, name }
       const rust = ctx.backend?.runtime === 'rust'
       if (rust && !ctx.rust?.worker)
         throw new Error(
@@ -323,7 +330,12 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       // Jobs (`src/jobs`): their crons and queue (Workers; Pages Functions run only fetch).
       const jobs =
         target === 'workers'
-          ? await workerJobs(ctx.serverEntry, app?.config ?? {}, workerName(ctx.root), () => {})
+          ? await workerJobs(
+              ctx.serverEntry,
+              wrangler,
+              ctx.service ? name : workerName(ctx.root),
+              () => {},
+            )
           : undefined
       if (
         target === 'pages' &&
@@ -332,7 +344,13 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         ctx.log(
           "  note: Pages Functions run only fetch: jobs run after the request that sends them, and schedules don't tick (target 'workers' runs both)",
         )
-      const triggers = jobs && addJobs(app?.config ?? {}, jobs)
+      const triggers = jobs && addJobs(wrangler, jobs)
+      const known = `the ${target === 'pages' ? 'Pages project' : 'Worker'} ${name}`
+      for (const what of [known, ...exclusive(triggers?.config ?? wrangler)])
+        ctx.claim?.(
+          what,
+          'Give each service its own: https://www.fyrqo.com/docs/cloudflare#several-services',
+        )
       const workerCrons = triggers && {
         crons: triggers.added,
         others: triggers.others,
@@ -349,7 +367,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           if (app)
             writeRustBindings(workDir(ctx), app, devVarsFiles(dirname(app.file), app.env), source)
           await ctx.rust?.worker?.(out, maxGzip)
-        } else await bundle(ctx, entry, out, '_worker.js', 'browser', ['cloudflare:*'])
+        } else await bundleServer(ctx, entry, out, '_worker.js', 'cloudflare', ['cloudflare:*'])
         writeHeaders(out, ctx)
         sayHeaderLimit(out, (m) => ctx.log(`cloudflare: ${m}`))
         writeFileSync(
@@ -360,11 +378,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           join(out, '_routes.json'),
           JSON.stringify({ version: 1, include: ['/*'], exclude }),
         )
-        merged = mergeWranglerConfig(
-          app?.config ?? {},
-          { target, name: workerName(ctx.root) },
-          source,
-        )
+        merged = mergeWranglerConfig(wrangler, { target, name }, source)
       } else {
         const assets = join(out, 'assets')
         const worker = join(out, 'worker')
@@ -394,17 +408,17 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
               classes: [...exports.classes, ...built.classes],
               handlers: [...exports.handlers, ...built.handlers.filter(isHandler)],
             }
-        } else await bundle(ctx, entry, worker, 'index.js', 'browser', ['cloudflare:*'])
+        } else await bundleServer(ctx, entry, worker, 'index.js', 'cloudflare', ['cloudflare:*'])
         writeHeaders(assets, ctx)
         sayHeaderLimit(assets, (m) => ctx.log(`cloudflare: ${m}`))
         merged = mergeWranglerConfig(
-          app?.config ?? {},
+          wrangler,
           {
             target,
             main: 'worker/index.js',
             assetsDirectory: 'assets',
             runWorkerFirst: await runWorkerFirst(options.runWorkerFirst, ctx),
-            name: workerName(ctx.root),
+            name,
             ...(ctx.trailingSlash ? { trailingSlash: ctx.trailingSlash } : {}),
           },
           source,
@@ -422,21 +436,31 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       const config = app ? rebasePaths(merged.config, dirname(app.file), out) : merged.config
       mkdirSync(out, { recursive: true })
       writeFileSync(generated, `${JSON.stringify(config, null, 2)}\n`)
-      // Wrangler only follows the redirect next to the app's own config file.
+      // Wrangler only follows the redirect next to the app's own config file. Services would share it: they are deployed
+      // by the config each has, and one left from before would still send the last build it pointed to.
       const from = redirectDir(ctx.root, app)
-      mkdirSync(join(from, '.wrangler', 'deploy'), { recursive: true })
-      writeFileSync(
-        join(from, '.wrangler', 'deploy', 'config.json'),
-        deployRedirect(from, generated),
-      )
+      const redirect = join(from, '.wrangler', 'deploy', 'config.json')
+      const machine = target === 'pages' ? 'CF_PAGES' : 'WORKERS_CI'
+      const redirected =
+        (app && !options.env && ownsFolder(ctx.root, app, ctx.service)) ||
+        hostRoot(ctx, machine, relative(ctx.root, redirect)) === ctx.root
+      if (redirected) {
+        mkdirSync(dirname(redirect), { recursive: true })
+        writeFileSync(redirect, deployRedirect(from, generated))
+      } else rmSync(redirect, { force: true })
 
       const shown = relative(ctx.root, out) || out
       ctx.log(
         `cloudflare: ${shown} (${target === 'pages' ? 'Pages' : 'Workers with static assets'}${app ? `, from ${source}${app.env ? ` env.${app.env}` : ''}` : ''})`,
       )
       for (const note of [...(app?.notes ?? []), ...merged.notes]) ctx.log(`  note: ${note}`)
+      const deploy = target === 'pages' ? 'wrangler pages deploy' : 'wrangler deploy'
+      const file = relative(ctx.root, generated)
       ctx.log(
-        `  deploy: ${target === 'pages' ? 'wrangler pages deploy' : 'wrangler deploy'} (from ${from === ctx.root ? 'the project root' : relative(ctx.root, from)}; it reads ${relative(ctx.root, generated)})`,
+        redirected
+          ? `  deploy: ${deploy} (from ${from === ctx.root ? 'the project root' : relative(ctx.root, from)}; it reads ${file})`
+          : // Pages takes no path to a config, only a folder to run in.
+            `  deploy: ${deploy} ${target === 'pages' ? `--cwd ${shown}` : `-c ${file}`} (${known})`,
       )
       if (!app)
         ctx.log('  bindings: add a wrangler.jsonc (KV, D1, R2, vars…); Fyrqo fills in the rest')
@@ -455,6 +479,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
     },
     devPlatform: (ctx) =>
       startDevPlatform(ctx, {
+        picked,
         config: options.config,
         env: env(),
         worker: workerModule,

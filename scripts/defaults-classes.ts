@@ -64,6 +64,16 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_COMPATIBILITY_DATE: option(
     '`compatibility_date` in your Wrangler config (a newer date is kept)',
   ),
+  LAMBDA_ANSWER_MARGIN: fixed(
+    "The time an AWS Lambda function needs to send its answer before the platform stops it. The function's timeout is yours to set.",
+  ),
+  CLOUDFLARE_CONDITIONS: fixed("Wrangler's own: packages name their entry for Workers with them."),
+  VERCEL_EDGE_CONDITIONS: fixed('Packages name their entry for the Edge runtime with them.'),
+  VERCEL_EDGE_MODULES: fixed('A fact of the runtime.'),
+  VERCEL_EDGE_BUNDLED: fixed('Which of its Node modules Bun has whole in JavaScript.'),
+  TAURI_ANDROID_BODY: fixed(
+    'What an app on Android says of a request whose body the system drops.',
+  ),
   CLOUDFLARE_ASSETS_BINDING: option('`assets.binding` in your Wrangler config'),
   CLOUDFLARE_HTML_HANDLING: option('`assets.html_handling` in your Wrangler config'),
   CACHE_PAGE: option('`export const cache` in a page, or `headers` in the config'),

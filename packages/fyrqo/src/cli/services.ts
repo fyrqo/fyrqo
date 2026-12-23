@@ -10,7 +10,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { assertValid, type Spec } from '#config'
 import * as d from '#config/all-defaults'
 import { isRecord } from '#config/guards'
-import type { FyrqoConfig } from './config.ts'
+import type { AdapterContext, FyrqoConfig } from './config.ts'
 import { freshModule } from './fresh.ts'
 import { configSpec } from './schema.ts'
 import {
@@ -82,6 +82,28 @@ export interface ResolvedService {
   isolation: Isolation
   /** `port` of its entry, when set. */
   port?: number
+  /** Whether its adapter is its own (the start file's or the entry's), not the project's. */
+  ownAdapter: boolean
+}
+
+/**
+ * What an adapter is told of the service it builds for. `claim` takes a name or folder of the host for it. When another
+ * service of the run (`taken`) has it, the build stops: the second deployment would replace the first.
+ */
+export function serviceContext(
+  service: ResolvedService | undefined,
+  taken: Map<string, string>,
+): Pick<AdapterContext, 'service' | 'claim'> {
+  if (!service) return {}
+  const claim = (what: string, hint: string): void => {
+    const first = taken.get(what) ?? service.name
+    if (first !== service.name)
+      throw new Error(
+        `[fyrqo] services.${first} and services.${service.name} both take ${what}: the second would replace the first. ${hint}`,
+      )
+    taken.set(what, service.name)
+  }
+  return { service, claim }
 }
 
 /** A service name is a folder and a URL segment: letters, digits, `-` and `_`. */
@@ -131,6 +153,7 @@ export function resolveService(root: string, config: FyrqoConfig, name: string):
     hosts: [...(entry.hosts ?? [])],
     isolation: entry.isolation ?? config.isolation ?? d.SERVICE_ISOLATION,
     ...(entry.port === undefined ? {} : { port: entry.port }),
+    ownAdapter: false,
   }
 }
 
@@ -234,6 +257,7 @@ export function serviceConfig(
     plugins: named.plugins,
   })
   const config = overlay(first, local)
+  service.ownAdapter = config.adapter !== undefined && config.adapter !== app.adapter
   const { plugins, selection } = selectPlugins(
     base.plugins,
     file.plugins,

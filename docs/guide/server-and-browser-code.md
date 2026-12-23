@@ -60,7 +60,7 @@ export const payment = (id: string): Promise<Response> =>
 - **Type imports are always fine**: `import type { Row } from './db.server.ts'` leaves no code behind.
 - **Node and Bun built-ins** written as `node:fs` or `bun:sqlite` fail the same way, with the chain.
 - **A file that re-exports a server-only module is a way in**, even when the island uses nothing of it: the check follows imports, not what the bundler manages to drop. Import the helper from its own file, and keep server-only modules out of shared `index.ts` files.
-- **The server build is not checked.** Islands render on the server too, so there is no "browser-only" error: put code that needs `window` in `onMount`, or in a page with `ssr = false`.
+- **The server build is not checked.** Islands render on the server too: put code that needs `window` in `onMount`, or in a page with `ssr = false`. When a module needs it to load, the build stops and prints the imports that lead to it.
 
 Other folders can be server-only too. `serverOnly.dirs` replaces the default:
 

@@ -3497,6 +3497,8 @@ What a deployment adapter receives after `fyrqo build`.
 | `assetsPrefix?` | `string` | URL prefix of the files the build wrote (`assetsPrefix`, `/_fyrqo/` by default): their folder in `clientDir`. |
 | `icons?` | `{ tauri: (tauriDir: string) => Promise<string[]>; }` | With `icon` in the config: writes Tauri's icons into a Tauri project; returns the files. |
 | `images?` | `AdapterImages` | `images`: the runtime loader and what it may ask for (Vercel and Netlify configure their image CDN). |
+| `service?` | `{ name: string; dir: string; ownAdapter: boolean; }` | With `services`: the one this build is for (its name and its start file's folder), and whether the adapter is its own or the project's. What an adapter calls the app on the host carries the name. |
+| `claim?` | `(what: string, hint: string) => void` | With `services`: takes a name or a folder of the host; stops the build when another service of the run has it. |
 | `previews?` | `(dir: string, paths: string[]) => Promise<void>` | With `og` in the config: draws the link preview images of these prerendered pages (URL paths) in `dir` and adds their tags. An adapter that prerenders pages itself calls it on its output. |
 | `backend?` | `{ runtime: Runtime; }` | The resolved backend: which runtime this build targets. |
 | `rust?` | `{ binary: string; /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */ appRs?: string; /** * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts` * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports. */ worker?: (out: string, options?: { user?: { file: string; module: string; classes: string[]; handlers: string[]; }; channels?: boolean; /** The jobs' crons Fyrqo added, the app's other ones, and the jobs queue the Worker consumes (`src/jobs`). */ jobs?: { crons: string[]; others?: string[]; queue?: string; }; /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */ maxGzip?: number; }) => Promise<{ worker: string; wasm: string; bytes: number; /** Durable Object classes the Worker exports. */ classes: string[]; /** `scheduled` / `queue`, when the Rust crate defines them. */ handlers: string[]; }>; }` | `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`). |
@@ -3524,6 +3526,7 @@ What `types` and `devPlatform` receive.
 | `data?` | `DataOptions` | The app's `data` options (`ctx.kv`, `ctx.db`). |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir`, `.fyrqo` by default), absolute: generated files and caches go here. |
 | `sessionDir?` | `string` | A folder of this dev session for generated files (dev only). |
+| `service?` | `{ name: string; ownAdapter: boolean; }` | With `services`: the one this is for, and whether the adapter is its own or the project's. |
 | `log` | `(message: string) => void` |  |
 
 #### `ApiConfig`
@@ -8918,6 +8921,7 @@ What the dev server hands the adapter.
 | `data?` | `unknown` | The app's `data` options, for `platformContext` in `src/worker.ts`. |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir` in the config), absolute. Default `<root>/.fyrqo`. |
 | `sessionDir?` | `string` | A folder of this dev session for generated files. Default `dev/cloudflare` in the work folder. |
+| `service?` | `{ name: string; ownAdapter: boolean; }` | With `services`: the one this dev server runs. |
 | `log` | `(message: string) => void` |  |
 
 #### `DevPlatformHandle`
@@ -8998,7 +9002,8 @@ See [Deployment](/docs/deployment).
 #### `netlifyAdapter`
 
 Netlify Functions v2 (web-standard Request/Response). Publishes `dist/client` and writes the
-function to `.netlify/functions-internal`, where Netlify picks up framework functions.
+function to `.netlify/functions-internal`, where Netlify picks up framework functions; a service's
+to its own `dist/<name>/netlify/functions`.
 
 ```ts
 function netlifyAdapter(): {
@@ -9024,7 +9029,8 @@ See [Deployment](/docs/deployment).
 
 #### `awsLambdaAdapter`
 
-Builds `dist/lambda/index.mjs` (handler: `index.handler`) and `dist/lambda/client` for S3/CloudFront.
+Builds `dist/lambda/index.mjs` (handler: `index.handler`, or `index.stream` for a function URL that streams its
+answers) and `dist/lambda/client` for S3/CloudFront.
 Route the build's files (`/_fyrqo/*`, or your `assetsPrefix`) and public files to S3, everything else to the
 function URL.
 
@@ -9236,6 +9242,8 @@ function writeHeaders(out: string, ctx?: HeadersContext): void
 | `assetsPrefix?` | `string` | URL prefix of the files the build wrote (`assetsPrefix` in the config). Default `/_fyrqo/`. |
 | `trailingSlash?` | `TrailingSlash` | `app.trailingSlash`, for hosts that serve the static files themselves. Default `never`. |
 | `images?` | `{ loader: string; widths: number[]; quality: number; remote: string[]; }` | `images`: the runtime loader and what it may ask for. |
+| `service?` | `{ name: string; ownAdapter: boolean; }` | With `services`: the one this build is for, and whether the adapter is its own or the project's. |
+| `claim?` | `(what: string, hint: string) => void` | With `services`: takes a name or folder of the host; stops the build when another service of the run has it. |
 | `log` | `(message: string) => void` |  |
 
 #### `HeadersContext`

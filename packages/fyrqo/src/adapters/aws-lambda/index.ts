@@ -5,7 +5,8 @@ import { builtJobs } from '#jobs'
 import { HANDLER } from './handler.ts'
 
 /**
- * Builds `dist/lambda/index.mjs` (handler: `index.handler`) and `dist/lambda/client` for S3/CloudFront.
+ * Builds `dist/lambda/index.mjs` (handler: `index.handler`, or `index.stream` for a function URL that streams its
+ * answers) and `dist/lambda/client` for S3/CloudFront.
  * Route the build's files (`/_fyrqo/*`, or your `assetsPrefix`) and public files to S3, everything else to the
  * function URL.
  */
@@ -55,7 +56,7 @@ export function awsLambdaAdapter(): {
       }
       cpSync(ctx.clientDir, join(out, 'client'), { recursive: true })
       ctx.log(
-        `aws lambda: ${join(out, 'index.mjs')} (handler index.handler); static files: ${join(out, 'client')}`,
+        `aws lambda: ${join(out, 'index.mjs')} (handler index.handler, or index.stream for a function URL in RESPONSE_STREAM mode); static files: ${join(out, 'client')}`,
       )
     },
   }

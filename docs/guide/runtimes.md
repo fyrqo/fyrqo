@@ -30,7 +30,7 @@ export default defineConfig({
 
 | Pick | When |
 | --- | --- |
-| `ts` | You want any npm package on the server, or the widest choice of hosts |
+| `ts` | You want npm packages on the server, or the widest choice of hosts |
 | `rust` | You want lower latency and memory, one binary to ship, an offline desktop/mobile app, or a Rust codebase to grow into |
 
 On the TypeScript runtime, `dev` and `build` allow TypeScript and npm packages by default. Set `portable: true` to validate server code during development before switching to Rust. Rust builds always check compatibility. Explicit `portable: false` prevents switching to Rust. See [Rust backend](/docs/rust-backend).
@@ -44,3 +44,7 @@ On the TypeScript runtime, `dev` and `build` allow TypeScript and npm packages b
 | `fyrqo/adapters/static` | yes | yes (pages rendered by the binary) |
 | `fyrqo/tauri` | static pages | the whole app, in-process |
 | Bun, Node, Deno, Vercel, Netlify, AWS Lambda | yes | — (a clear error) |
+
+A package that needs Node's own modules runs on Bun, Node, Deno, Netlify and AWS Lambda. Cloudflare Workers has
+[most of these modules](/docs/cloudflare#nodes-modules-and-npm-packages), Vercel's Edge runtime
+[only a few](/docs/deployment#nodes-modules-on-vercel).

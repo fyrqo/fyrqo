@@ -61,7 +61,7 @@ Keep your Wrangler config (`wrangler.json`, `wrangler.jsonc` or `wrangler.toml`)
 | --- | --- |
 | `main`, `assets.directory`, `assets.not_found_handling` (`none`: a miss renders `+404`) | Fyrqo. Setting them yourself is a build error |
 | `compatibility_date` | The newer of yours and the date Fyrqo is tested at (an older one is raised, with a note) |
-| `compatibility_flags` | Yours, plus `nodejs_compat` (streaming uses `AsyncLocalStorage`) |
+| `compatibility_flags` | Yours, plus `nodejs_compat` ([Node's modules](#nodes-modules-and-npm-packages)) |
 | `assets.binding`, `assets.run_worker_first`, `assets.html_handling` | You, else Fyrqo (`ASSETS`, `false`, `drop-trailing-slash`, or `force-trailing-slash` with `app.trailingSlash: 'always'`) |
 | `FYRQO_CHANNELS` and its migration | Fyrqo, when the app has channels (see [Channels](#channels-on-durable-objects)) |
 | Everything else (bindings, `vars`, `routes`, `triggers`, …) | You, passed through |
@@ -87,6 +87,16 @@ Without wrangler installed, `platform.env` is a plain record and sync prints one
 `fyrqo dev` starts your KV, D1, R2, queues, vars and `.dev.vars` secrets locally with Wrangler's `getPlatformProxy()`, the same simulators `wrangler dev` uses. Data is kept in `.wrangler/state`, so `wrangler d1 migrations apply --local` and `fyrqo dev` see the same database. The bindings survive rebuilds and restart when `wrangler.jsonc` changes.
 
 To run the built Worker itself, `fyrqo build && wrangler dev`.
+
+## Node's modules and npm packages
+
+Server code and the packages it uses can import Node's modules (`node:crypto`, `node:net`, `node:fs`…). The Worker gets
+the ones Workers has: the build leaves these imports as they are. [Cloudflare's list](https://developers.cloudflare.com/workers/runtime-apis/nodejs/)
+says what works there. A package with an entry for Workers (`workerd` or `worker` in the `exports` of its `package.json`)
+gives that one.
+
+Cloudflare's own modules (`cloudflare:sockets`, `cloudflare:workers`) can be imported in routes too. They only exist in the
+Worker. In `fyrqo dev`, and while the build renders pages, they are empty, so take your bindings from `ctx.platform.env`.
 
 ## Queues, crons and Durable Objects: `src/worker.ts`
 
@@ -172,6 +182,44 @@ The crate needs `worker` (the version in the generated crate, with the `queue` f
 ## Environments
 
 `fyrqo build --cf-env staging` (or `CLOUDFLARE_ENV=staging`, or `cloudflareAdapter({ env: 'staging' })`) flattens `env.staging` the way Wrangler does: bindings and `vars` come from the environment only, keys like `compatibility_date` and `routes` are inherited, and the Worker is named `<name>-staging`. Deploy it with `wrangler deploy` as usual.
+
+## Several services
+
+With [`services`](/docs/services), every service is a Worker of its own. It is called `<name>-<service>`, after the `name` in your `wrangler.jsonc` (without one, your package's name). The build prints the command that deploys each one:
+
+```bash
+fyrqo build --all
+wrangler deploy -c dist/web/cloudflare/wrangler.json   # the Worker shop-web
+wrangler deploy -c dist/api/cloudflare/wrangler.json   # the Worker shop-api
+```
+
+Other Wrangler commands take the same `-c`, such as `wrangler secret put` and `wrangler tail`: each Worker has its own secrets. `wrangler dev` does too. Add `--persist-to .wrangler/state` there to use the local data of `fyrqo dev`.
+
+All services read the same `wrangler.jsonc`, so they get the same bindings and `vars`. A domain, a route and the consumer of a queue belong to one Worker. When the shared part has one, a build of two services stops. Give the service an environment of its own:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  adapter: cloudflareAdapter(),
+  services: {
+    web: { routes: { exclude: ['/api'] }, adapter: cloudflareAdapter({ env: 'web' }) },
+    api: { routes: { include: ['/api'] }, adapter: cloudflareAdapter({ env: 'api' }) },
+  },
+})
+```
+
+```jsonc title="wrangler.jsonc"
+{
+  "name": "shop",
+  "env": {
+    "web": { "routes": [{ "pattern": "shop.example", "custom_domain": true }] },
+    "api": { "routes": [{ "pattern": "api.shop.example", "custom_domain": true }], "vars": { "MODE": "live" } }
+  }
+}
+```
+
+A service whose own adapter picks an environment or a file (`cloudflareAdapter({ config: 'web/wrangler.jsonc' })`) is called as that says: `shop-web` here, or the `name` the environment has. With a `wrangler.jsonc` in a folder of its own, a plain `wrangler deploy` in that folder is enough.
+
+**Workers Builds.** One Worker there builds one service: set the build command to `fyrqo build web`, and leave the deploy command as it is.
 
 ## Options
 

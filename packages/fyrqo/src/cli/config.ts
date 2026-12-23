@@ -94,6 +94,13 @@ export interface AdapterContext {
   /** `images`: the runtime loader and what it may ask for (Vercel and Netlify configure their image CDN). */
   images?: AdapterImages
   /**
+   * With `services`: the one this build is for (its name and its start file's folder), and whether the adapter is its
+   * own or the project's. What an adapter calls the app on the host carries the name.
+   */
+  service?: { name: string; dir: string; ownAdapter: boolean }
+  /** With `services`: takes a name or a folder of the host; stops the build when another service of the run has it. */
+  claim?: (what: string, hint: string) => void
+  /**
    * With `og` in the config: draws the link preview images of these prerendered pages (URL paths) in `dir` and adds
    * their tags. An adapter that prerenders pages itself calls it on its output.
    */
@@ -174,6 +181,8 @@ export interface AdapterToolContext {
   workDir?: string
   /** A folder of this dev session for generated files (dev only). */
   sessionDir?: string
+  /** With `services`: the one this is for, and whether the adapter is its own or the project's. */
+  service?: { name: string; ownAdapter: boolean }
   log: (message: string) => void
 }
 

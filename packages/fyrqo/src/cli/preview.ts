@@ -8,6 +8,7 @@ import { bunFiles, serveBun } from '#serve/bun'
 import type { AppOptions } from '#spec'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { bindingsFor, requiredServerEnv } from './env.ts'
+import { runCloudflareModules } from './host-modules.ts'
 import { candidate, listen, listenAsync, movedNote, portAttempts } from './listen.ts'
 import { runApps } from './services.ts'
 import { onEachSignal } from './signals.ts'
@@ -135,6 +136,7 @@ export async function preview(
     return previewRust(config, wanted, portAttempts(wanted, policy), host)
   const entry = join(config.outDir, 'server', 'entry.js')
   if (!existsSync(entry)) throw new Error('No build found. Run `fyrqo build` first.')
+  runCloudflareModules(config)
   const { handler } = (await import(entry)) as {
     handler: (r: Request, p?: unknown) => Promise<Response>
   }

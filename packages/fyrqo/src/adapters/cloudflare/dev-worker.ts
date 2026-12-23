@@ -7,6 +7,7 @@
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import { hostBuild } from '#adapters/utils/host'
 import { DEV_PATH_PREFIX } from '#config/defaults'
 import { records } from '#config/guards'
 import {
@@ -107,9 +108,9 @@ export async function startPlatformWorker(options: {
     entrypoints: [entry],
     outdir: join(dir, 'worker'),
     naming: 'index.js',
-    target: 'browser',
+    ...hostBuild('cloudflare'),
     format: 'esm',
-    external: ['cloudflare:*', 'node:*'],
+    external: ['cloudflare:*'],
     throw: false,
   })
   if (!built.success)

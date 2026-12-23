@@ -1,6 +1,8 @@
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type AdapterContext, bundle, remoteRegex, writeHeaders } from '#adapters/utils'
+import { appName, serviceName } from '#adapters/utils/names'
+import { hostRoot } from '#adapters/utils/paths'
 import { builtJobs, hostCrons, jobsManifest } from '#jobs'
 
 const FUNCTION = `import { handler } from __SERVER_ENTRY__
@@ -14,9 +16,13 @@ export const config = { path: '/*', preferStatic: true }
 
 /** A scheduled function: Netlify runs it on `schedule` (UTC), and it ticks the app's schedules. */
 const scheduled = (schedule: string): string => `import { handler } from __SERVER_ENTRY__
+import { background } from ${JSON.stringify(join(import.meta.dir, '..', 'utils', 'background.ts'))}
 
+// The function ends when the jobs are done, with the ones they send.
 export default async () => {
-  await handler.jobs?.scheduled(Date.now(), {})
+  const { waitUntil, done } = background()
+  await handler.jobs?.scheduled(Date.now(), { waitUntil })
+  await done()
 }
 
 export const config = { schedule: ${JSON.stringify(schedule)} }
@@ -31,7 +37,8 @@ const withPackages = (code: string): string =>
 
 /**
  * Netlify Functions v2 (web-standard Request/Response). Publishes `dist/client` and writes the
- * function to `.netlify/functions-internal`, where Netlify picks up framework functions.
+ * function to `.netlify/functions-internal`, where Netlify picks up framework functions; a service's
+ * to its own `dist/<name>/netlify/functions`.
  */
 export function netlifyAdapter(): {
   name: string
@@ -42,7 +49,12 @@ export function netlifyAdapter(): {
     name: 'fyrqo/adapters/netlify',
     serverTarget: 'node',
     async build(ctx) {
-      const fnDir = join(ctx.root, '.netlify', 'functions-internal')
+      const internal = join(ctx.root, '.netlify', 'functions-internal')
+      const inRoot = hostRoot(ctx, 'NETLIFY', '.netlify/functions-internal') === ctx.root
+      const fnDir = inRoot ? internal : join(ctx.outDir, 'netlify', 'functions')
+      // Netlify deploys every function in its folder: none of an earlier build may stay there.
+      for (const file of existsSync(internal) ? readdirSync(internal) : [])
+        if (file.startsWith('fyrqo-')) rmSync(join(internal, file), { recursive: true })
       mkdirSync(fnDir, { recursive: true })
       // `fyrqo build` empties `dist`, not this folder.
       rmSync(join(fnDir, 'node_modules'), { recursive: true, force: true })
@@ -59,7 +71,12 @@ export function netlifyAdapter(): {
       writeHeaders(ctx.clientDir, ctx)
       ctx.log(`netlify: function ${join(fnDir, 'fyrqo-server.mjs')}`)
       if (crons.length > 0) ctx.log(`  scheduled functions for the jobs: ${crons.join(', ')}`)
-      ctx.log(`  netlify.toml → [build] publish = "${relative(ctx.root, ctx.clientDir)}"`)
+      const publish = relative(ctx.root, ctx.clientDir)
+      ctx.log(
+        inRoot || !ctx.service
+          ? `  netlify.toml → [build] publish = "${publish}"`
+          : `  deploy: netlify deploy --no-build --dir ${publish} --functions ${relative(ctx.root, fnDir)} --site ${serviceName(appName(ctx.root), ctx.service.name)}`,
+      )
       // `<Image>` with `images.loader: 'netlify'`: remote sources must be allowed by the Image CDN.
       if (ctx.images?.loader === 'netlify' && ctx.images.remote.length > 0)
         ctx.log(

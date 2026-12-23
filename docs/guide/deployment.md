@@ -37,6 +37,8 @@ Deploy the whole output folder. It holds the npm packages the server uses: most 
 [those with a native part or files of their own](/docs/containers#packages-with-files-of-their-own) are in
 `node_modules` next to it. Workers and edge functions have no files, so such a package doesn't run there.
 
+With several [services](/docs/services#deploying) each one has its own output folder, name and deploy command, on every host.
+
 An API build containing only endpoints and no HTML error pages skips the browser router, islands and app CSS. Layout rules still apply. Files in `public/` are copied as usual.
 
 ## Static
@@ -93,6 +95,25 @@ Workers with static assets is the default target, on either runtime. You keep yo
 
 Writes the [Build Output API v3](https://vercel.com/docs/build-output-api/v3) to `.vercel/output`. Rendering runs as an Edge Function, and static files come from Vercel's CDN with the same response headers: `security`, `headers` and `server.static` become routes in `config.json`. A Vercel route can set a header and can't take one away, so a `null` in `headers` is written into the routes before it: the rule that sets the header leaves out the paths where a later rule removes it, and a static file ends up with the headers the function's responses have. One removal can't be written that way: of a header Vercel adds to static files itself (`Cache-Control`, `ETag`, `Last-Modified`, `Accept-Ranges`, `Age`, `Content-Disposition`, `Access-Control-Allow-Origin`), on a path that has a static file or a prerendered page. The build stops and names the rule and the files; set the header to the value you want there, or narrow the rule to URLs the function answers. Choose regions with `vercelAdapter({ regions: ['fra1'] })`. The schedules of [jobs](/docs/jobs#serverless-hosts) become Vercel crons calling `/_fyrqo/jobs/cron` (set `CRON_SECRET`). With `images.loader: 'vercel'`, it also configures Vercel's image optimization for [`<Image>`](/docs/images) with a string `src`: the widths and quality Fyrqo asks for, and `images.remote` as `remotePatterns`.
 
+### Node's modules on Vercel
+
+Vercel's Edge runtime has five of Node's modules: `assert`, `async_hooks`, `buffer`, `events` and `util`. The build adds
+the small ones that need no system to the function: `constants`, `os`, `path`, `punycode`, `querystring`,
+`string_decoder`, `timers`, `tty` and `url`. An import of any other one stops the build, with the files that lead to it:
+
+```
+✖ Vercel's Edge runtime does not have node:crypto, but the server code imports it:
+    src/routes/hash/+server.ts → src/lib/sign.ts → node:crypto
+```
+
+Use a Web API instead (`crypto.subtle`, `crypto.randomUUID()`, `fetch`, `ReadableStream`), or a package made for the edge.
+Pages with `prerender` are rendered on the build machine, which has all of them. Load the module there where you use it:
+`await import('node:fs/promises')`.
+
+The build only warns about a module that is loaded with `import()`, or that a package gets with `require()`: that code
+may never run. When a request does run it, it fails. `fyrqo dev` runs on Bun, which has all of Node's modules, so run
+`fyrqo build` after you add a package.
+
 ### Vercel incremental static regeneration
 
 For public pages with no per-visitor content, choose fixed paths and their regeneration intervals in seconds.
@@ -108,14 +129,35 @@ for these paths. They use the Node launcher, a canonical HTTPS origin, and a cac
 of cookies and query strings. The first request fills the cache. Other routes keep the Edge handler. Set `isr.runtime` to a supported Vercel Node runtime to override `nodejs22.x`.
 Use simple segment names containing letters, digits, hyphens or underscores. The build rejects
 dynamic routes, actions, endpoints, prerendered files and the reserved paths `/index` and `/render`.
-A regeneration refuses to publish private responses, non-HTML, cookies and non-200 responses.
-It asks for the page as a guest. A page with `revalidate` that a guard or a hook lets a guest see is published
-as a public one, whatever its `private` header says to other caches.
-Keep authenticated or personalized pages on the regular handler.
+
+A normal page needs nothing for this: Vercel stores it for its interval, and browsers ask again each time. A page that is not
+for everybody is refused: one with `Cache-Control: private` or `no-store`, one that sets a cookie, one that is not HTML or
+does not answer 200. The function then answers 503 and logs the path with the reason, and Vercel keeps the last good copy
+when it has one. Keep authenticated or personalized pages on the regular handler.
+
+The function asks for the page as a guest. A page with `revalidate` that a guard or a hook lets a guest see is stored as a
+public one, whatever its `private` header says to other caches.
 
 ## Netlify
 
 Writes a Netlify Functions v2 function and prints the `publish` directory to put in `netlify.toml`. The schedules of [jobs](/docs/jobs) become scheduled functions. With `images.loader: 'netlify'`, string sources of [`<Image>`](/docs/images) go through the Netlify Image CDN; it prints the `[images] remote_images` for `images.remote` too.
+
+## AWS Lambda
+
+Writes the function to `dist/lambda/index.mjs` and the static files to `dist/lambda/client`. Serve `/_fyrqo/*` and your
+public files from S3 (behind CloudFront), and everything else from the function. The function has two handlers:
+
+| Handler | Use it for | The answer |
+| --- | --- | --- |
+| `index.handler` | API Gateway (HTTP API), or a Function URL in its default mode | Goes out whole, after the work that follows it |
+| `index.stream` | A Function URL with the invoke mode `RESPONSE_STREAM` | Goes out as the page renders, before the work that follows it |
+
+Lambda stops the process when the function ends, so the function ends only when the work after the answer is done:
+`ctx.defer`, `background()` hooks, the [jobs](/docs/jobs#where-jobs-run) a request sends, the refresh of a page with
+`revalidate`. With `index.handler` the visitor waits for that work, with `index.stream` nobody does.
+
+The work has to fit in the function's timeout (3 seconds on Lambda, unless you raise it). Half a second before the timeout
+the function stops waiting: the visitor still gets the answer, and the log says that work was left.
 
 ## Your own host
 
@@ -658,6 +700,8 @@ export function myHost(): Adapter {
   }
 }
 ```
+
+Write below `ctx.outDir`: with [services](/docs/services) each one has its own. `ctx.service` says which one a build is for, so that two of them get two names on the host.
 
 | Helper (`fyrqo/adapters/utils`) | What it does |
 | --- | --- |

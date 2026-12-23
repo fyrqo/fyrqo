@@ -213,7 +213,8 @@ what a hook adds. `sequence(a, b)` keeps what `a` and `b` add.
 - Read the request's body before you answer. The host drops what is left of it with the response.
 
 The host keeps such work alive (`waitUntil` on Workers, Vercel and Netlify; Fyrqo's server finishes it before a
-graceful stop). A failure goes to `handleError` with `where: 'background'`. At most `app.deferMaxTasks` (1024) run at
+graceful stop). AWS Lambda has no time after the answer: there the function ends when the work is done, and the visitor waits
+for it unless the function streams ([AWS Lambda](/docs/deployment#aws-lambda)). A failure goes to `handleError` with `where: 'background'`. At most `app.deferMaxTasks` (1024) run at
 once per process: past that, a response waits for its own deferred work, so nothing is dropped and memory stays bounded.
 
 ### Channel connections

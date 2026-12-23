@@ -61,7 +61,7 @@ export async function loader() {
 
 1. The first visitor renders the page; it's cached (`x-fyrqo-cache: MISS`).
 2. For the next 60 seconds every visitor gets the cached copy instantly (`HIT`).
-3. After that, a visitor still gets the cached copy right away (`STALE`), and **one** fresh render starts in the background. On Cloudflare, Vercel and Netlify it runs under `waitUntil`, so it finishes after the response. AWS Lambda has no `waitUntil`: there the fresh render pauses with the function and completes on its next request.
+3. After that, a visitor still gets the cached copy right away (`STALE`), and **one** fresh render starts in the background. On Cloudflare, Vercel and Netlify it runs under `waitUntil`, so it finishes after the response. On AWS Lambda the function ends when the fresh render is done, so the visitor who starts it waits for it, unless the function [streams](/docs/deployment#aws-lambda).
 4. A copy older than `after` + `stale` (default a day) is never served: the next visitor waits for a fresh render (`MISS`).
 
 The response also carries `Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=86400`, so CDNs in front of your app cache it with the same rules. [`cache`](#the-header-cache) replaces it. A route [behind a guard or a hook](#behind-a-guard-or-a-hook) is kept by your server alone.

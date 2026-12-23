@@ -71,6 +71,7 @@ pub const CLOUDFLARE_CHANNELS_BINDING: &str = "FYRQO_CHANNELS";
 pub const CLOUDFLARE_CHANNELS_CLASS: &str = "FyrqoChannels";
 pub const CLOUDFLARE_COMPATIBILITY_DATE: &str = "2026-12-01";
 pub const CLOUDFLARE_COMPATIBILITY_FLAGS: &[&str] = &["nodejs_compat"];
+pub const CLOUDFLARE_CONDITIONS: &[&str] = &["workerd", "worker"];
 pub const CLOUDFLARE_CONFIG_FILES: &[&str] = &["wrangler.json", "wrangler.jsonc", "wrangler.toml"];
 pub const CLOUDFLARE_DEV_PERSIST: bool = true;
 pub const CLOUDFLARE_DIR: &str = "cloudflare";
@@ -277,6 +278,7 @@ pub const JOBS_ZONE_YEARS: u64 = 30;
 pub const JS_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs"];
 pub const KEEP_ALIVE_TIMEOUT: u64 = 5;
 pub const KV_DRIVER: &str = "memory";
+pub const LAMBDA_ANSWER_MARGIN: u64 = 500;
 pub const LANG: &str = "en";
 pub const LOADER_PROMISE_VALUES: u64 = 1_000;
 pub const LOG_BUFFER_BYTES: u64 = 16_777_216;
@@ -455,6 +457,7 @@ pub const STORE_VERSION: u64 = 1;
 pub const STRICT_CSP_DIRECTIVES: &[&str] =
     &["base-uri 'none'", "require-trusted-types-for 'script'", "trusted-types fyrqo"];
 pub const STRICT_OPTIONS: &[&str] = &["strict", "exactOptionalPropertyTypes"];
+pub const TAURI_ANDROID_BODY: &str = "Android's WebView does not pass on the body of a request, so forms, actions and API calls that send data do not work in the Android app.";
 pub const TAURI_ICNS_SIZES: &[u64] = &[16, 32, 64, 128, 256, 512, 1024];
 pub const TAURI_ICO_SIZES: &[u64] = &[16, 24, 32, 48, 64, 256];
 pub const TAURI_ICON_SIZES: &[u64] = &[32, 128, 256, 512];
@@ -471,6 +474,10 @@ pub const TLS_SELF_SIGNED_DAYS: u64 = 90;
 pub const TLS_SELF_SIGNED_DIR: &str = "tls";
 pub const TRAILING_SLASH: &str = "never";
 pub const TSCONFIG: &str = "tsconfig.json";
+pub const VERCEL_EDGE_BUNDLED: &[&str] =
+    &["constants", "os", "path", "punycode", "querystring", "string_decoder", "timers", "tty", "url"];
+pub const VERCEL_EDGE_CONDITIONS: &[&str] = &["edge-light", "worker"];
+pub const VERCEL_EDGE_MODULES: &[&str] = &["assert", "async_hooks", "buffer", "events", "util"];
 pub const VERCEL_ISR_RUNTIME: &str = "nodejs22.x";
 pub const VERCEL_STATIC_HEADERS: &[&str] = &[
     "accept-ranges",
