@@ -1,12 +1,21 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 import {
+  brotliCompressSync,
   brotliDecompressSync,
+  constants,
   createBrotliDecompress,
   createGunzip,
   gunzipSync,
   gzipSync,
 } from 'node:zlib'
-import { COMPRESS_CACHE_ENTRIES, COMPRESS_CACHE_ENTRY_BYTES } from '../../src/config/defaults.ts'
+import {
+  BROTLI_QUALITY,
+  BROTLI_QUALITY_STATIC,
+  COMPRESS_CACHE_ENTRIES,
+  COMPRESS_CACHE_ENTRY_BYTES,
+  COMPRESS_COPY_BYTES,
+  COMPRESS_COPY_WAIT,
+} from '../../src/config/defaults.ts'
 import { compressor, negotiate, streamCompress } from '../../src/serve/compress.ts'
 
 const big = 'hello fyrqo '.repeat(200)
@@ -17,6 +26,10 @@ const res = (
   type = 'text/html',
   extra: Record<string, string> = {},
 ): Response => new Response(body, { headers: { 'content-type': type, ...extra } })
+
+const bytes = async (r: Response): Promise<Buffer> => Buffer.from(await r.arrayBuffer())
+const atQuality = (text: string, quality: number): Buffer =>
+  brotliCompressSync(text, { params: { [constants.BROTLI_PARAM_QUALITY]: quality } })
 
 describe('negotiation', () => {
   test('prefers higher client quality, using server order for ties', () => {
@@ -109,7 +122,48 @@ describe('compressor', () => {
     const asset = (body: string): Response => res(body, 'text/javascript', { etag: '"v1"' })
     const one = await c.compress(req('br', '/_fyrqo/x.js'), asset(big))
     const two = await c.compress(req('br', '/_fyrqo/x.js'), asset('ignored because cached'))
-    expect(new Uint8Array(await two.arrayBuffer())).toEqual(new Uint8Array(await one.arrayBuffer()))
+    const best = atQuality(big, BROTLI_QUALITY_STATIC)
+    expect(await bytes(one)).toEqual(best)
+    expect(await bytes(two)).toEqual(best)
+  })
+  describe('a file that takes long to compress', () => {
+    const script = Array.from(
+      { length: 6000 },
+      (_, i) => `const v${i} = f(${(i * 7919) % 104_729})`,
+    )
+    const text = script.join('\n')
+    const ask = (one: ReturnType<typeof compressor>, name = 'long') =>
+      one.compress(req('br', `/_fyrqo/${name}.js`), res(text, 'text/javascript', { etag: '"v1"' }))
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+    test('other requests go on meanwhile', async () => {
+      const cold = compressor()
+      const order: string[] = []
+      const files = ['a', 'b', 'c'].map((name) => ask(cold, name).then(() => order.push('a file')))
+      setTimeout(() => order.push('another request'), 0)
+      await Promise.all(files)
+      expect(order).toEqual(['another request', 'a file', 'a file', 'a file'])
+    })
+    test('whoever waits too long gets it at the dynamic quality; the copy is for the next', async () => {
+      jest.useFakeTimers()
+      const cold = compressor()
+      const [first, second] = [ask(cold), ask(cold)]
+      jest.advanceTimersByTime(COMPRESS_COPY_WAIT)
+      const quick = atQuality(text, BROTLI_QUALITY)
+      expect(await bytes(await first)).toEqual(quick)
+      expect(await bytes(await second)).toEqual(quick)
+      jest.useRealTimers()
+      expect(await bytes(await ask(cold))).toEqual(atQuality(text, BROTLI_QUALITY_STATIC))
+    })
+  })
+  test('a very large file is compressed as it is sent, and no copy is kept', async () => {
+    const cold = compressor()
+    const length = { etag: '"v1"', 'content-length': String(COMPRESS_COPY_BYTES + 1) }
+    const large = (body: string) =>
+      cold.compress(req('br', '/_fyrqo/data.json'), res(body, 'application/json', length))
+    for (const body of [big, `${big}!`])
+      expect(brotliDecompressSync(await bytes(await large(body))).toString()).toBe(body)
   })
   test('one copy of a hashed file, however its URL is written and however many ask at once', async () => {
     const shared = compressor()

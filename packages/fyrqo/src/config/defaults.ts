@@ -262,10 +262,12 @@ export const GZIP_LEVEL_STATIC = 9
 export const COMPRESS_CACHE_ENTRIES = 1000
 /** Their memory in all: this many bytes for each of `COMPRESS_CACHE_ENTRIES`, or of `cacheEntries` when it is more. */
 export const COMPRESS_CACHE_ENTRY_BYTES = 65_536
-/** Rust: a file over this many bytes is compressed as it is sent, and no copy of it is kept. */
+/** A file over this many bytes is compressed as it is sent, and no copy of it is kept. */
 export const COMPRESS_COPY_BYTES = 32 * 1024 * 1024
-/** Rust: milliseconds a request waits for a file's first copy. After them it gets the file at the dynamic quality. */
+/** Milliseconds a request waits for a file's first copy. After them it gets the file at the dynamic quality. */
 export const COMPRESS_COPY_WAIT = 1000
+/** TypeScript: copies made at once. Node has four threads for zlib, file reads and DNS (Rust: half of the cores). */
+export const COMPRESS_COPY_RUNS = 2
 /** Rust: a page or answer over this many bytes is compressed off the threads that serve requests, as files are. */
 export const COMPRESS_INLINE_BYTES = 16_384
 /** Media types worth compressing. */

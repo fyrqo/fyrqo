@@ -86,11 +86,11 @@ own settings, so check the final URL as well as the origin.
 The query is not part of a file's name: `app.js?v=1` and `app.js?v=2` are one copy. `cacheEntries` sets how many copies
 are kept (1,000). Together they take about 64 MB at most, or 64 KB for each entry when you allow more than 1,000. A new copy
 takes the place of the oldest ones. With `cacheEntries: 0` no copy is kept, and every answer has the `dynamic` quality.
+Copies are made beside the requests: whoever asks for a file first waits one second at most for its copy, and then gets
+the file at the `dynamic` quality. A file over 32 MB is compressed as it is sent.
 
 The Rust server also keeps a copy of each other file. Apart from the files it keeps copies of pages that are the same
 for many visitors, with limits of the same size: by default both together take about 128 MB at most.
-It compresses files beside the requests: whoever asks for a file first waits one second at most for its copy, and then
-gets the file at the `dynamic` quality. It compresses a file over 32 MB as it is sent.
 
 For a text endpoint larger than the threshold, request both encodings and compare the decoded bodies.
 Look for `Content-Encoding: br` and then `Content-Encoding: gzip`, with `Vary: Accept-Encoding`.

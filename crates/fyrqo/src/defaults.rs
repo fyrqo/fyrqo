@@ -88,6 +88,7 @@ pub const CLOUDFLARE_WORKER_MAX_GZIP: u64 = 3_145_728;
 pub const COMPRESS_CACHE_ENTRIES: u64 = 1_000;
 pub const COMPRESS_CACHE_ENTRY_BYTES: u64 = 65_536;
 pub const COMPRESS_COPY_BYTES: u64 = 33_554_432;
+pub const COMPRESS_COPY_RUNS: u64 = 2;
 pub const COMPRESS_COPY_WAIT: u64 = 1_000;
 pub const COMPRESS_ENCODINGS: &[&str] = &["br", "gzip"];
 pub const COMPRESS_INLINE_BYTES: u64 = 16_384;

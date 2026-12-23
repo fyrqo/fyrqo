@@ -1,8 +1,11 @@
+import { promisify } from 'node:util'
 import {
+  brotliCompress,
   brotliCompressSync,
   constants,
   createBrotliCompress,
   createGzip,
+  gzip,
   gzipSync,
 } from 'node:zlib'
 import {
@@ -10,6 +13,9 @@ import {
   BROTLI_QUALITY_STATIC,
   COMPRESS_CACHE_ENTRIES,
   COMPRESS_CACHE_ENTRY_BYTES,
+  COMPRESS_COPY_BYTES,
+  COMPRESS_COPY_RUNS,
+  COMPRESS_COPY_WAIT,
   COMPRESS_ENCODINGS,
   COMPRESS_MIN_BYTES,
   COMPRESSIBLE,
@@ -19,9 +25,13 @@ import {
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { varyWith } from '#config/http'
 import { bodies } from '#router/codecs'
+import { Capacity } from './capacity.ts'
 import type { CompressionOptions } from './types.ts'
 
 type Encoding = 'br' | 'gzip'
+
+const brotli = promisify(brotliCompress)
+const gzipped = promisify(gzip)
 
 /** RFC 9110 §12.5.3: highest client weight, breaking ties in server preference order. */
 export function negotiate(accept: string, offered: readonly Encoding[]): Encoding | null {
@@ -80,14 +90,41 @@ export function compressor(options: CompressionOptions = {}): Compressor {
     bytes += copy.length
   }
 
-  const sync = (raw: Uint8Array, encoding: Encoding, hashed: boolean): Uint8Array<ArrayBuffer> =>
+  const quality = (value: number) => ({ params: { [constants.BROTLI_PARAM_QUALITY]: value } })
+  const now = (raw: Uint8Array, encoding: Encoding): Uint8Array<ArrayBuffer> =>
     new Uint8Array(
       encoding === 'br'
-        ? brotliCompressSync(raw, {
-            params: { [constants.BROTLI_PARAM_QUALITY]: hashed ? brStatic : brDynamic },
-          })
-        : gzipSync(raw, { level: hashed ? gzStatic : gzDynamic }),
-    ) as Uint8Array<ArrayBuffer>
+        ? brotliCompressSync(raw, quality(brDynamic))
+        : gzipSync(raw, { level: gzDynamic }),
+    )
+
+  /** The copies on their way: whoever asks for one meanwhile waits for it. */
+  const making = new Map<string, Promise<Uint8Array<ArrayBuffer> | undefined>>()
+  const turns = new Capacity(0, Number.POSITIVE_INFINITY)
+  turns.setLimit(COMPRESS_COPY_RUNS)
+  /** Makes a file's copy beside the requests: at the best quality it takes long, and the next visitors get it too. */
+  const make = (key: string, file: Promise<Uint8Array>, encoding: Encoding) => {
+    const made = (async () => {
+      const raw = await file
+      if (raw.byteLength < minBytes) return
+      await turns.admit()
+      try {
+        const copy = new Uint8Array(
+          encoding === 'br'
+            ? await brotli(raw, quality(brStatic))
+            : await gzipped(raw, { level: gzStatic }),
+        )
+        keep(key, copy)
+        return copy
+      } finally {
+        turns.release()
+      }
+    })()
+      .catch(() => undefined)
+      .finally(() => making.delete(key))
+    making.set(key, made)
+    return made
+  }
 
   return {
     async compress(request, response, immutablePrefix = ASSETS_PREFIX) {
@@ -110,33 +147,46 @@ export function compressor(options: CompressionOptions = {}): Compressor {
       }
       if (!response.body) return response
       const path = filePath(request.url)
+      const large = Number(length) > COMPRESS_COPY_BYTES
       const key =
-        max > 0 && path.startsWith(immutablePrefix)
+        max > 0 && !large && path.startsWith(immutablePrefix)
           ? cacheKey(request, response, encoding, path)
           : null
       // Do not wait for an unknown-length stream to end, even without a proxy buffering hint.
-      if (length === null && key === null && !bodies.has(response))
+      if (large || (length === null && key === null && !bodies.has(response)))
         return encoded(
           response,
           streamCompress(response.body, encoding, brDynamic, gzDynamic),
           encoding,
         )
-      const cached = key ? cache.get(key) : undefined
-      if (cached) {
-        await response.body.cancel().catch(() => {})
-        return encoded(response, cached, encoding)
+      let read: Promise<Uint8Array<ArrayBuffer>> | undefined
+      const file = () => {
+        read ??= response.arrayBuffer().then((bytes) => new Uint8Array(bytes))
+        return read
       }
-      const raw = new Uint8Array(await response.arrayBuffer())
-      if (raw.byteLength < minBytes)
-        return withVary(new Response(raw as Uint8Array<ArrayBuffer>, response))
-      // Another request may have made the copy while this one read the file.
-      const made = key ? cache.get(key) : undefined
-      const body = made ?? sync(raw, encoding, key !== null)
-      if (key && !made) keep(key, body)
-      return encoded(response, body, encoding)
+      if (key) {
+        const copy = cache.get(key) ?? (await soon(making.get(key) ?? make(key, file(), encoding)))
+        if (copy) {
+          if (!read) await response.body.cancel().catch(() => {})
+          return encoded(response, copy, encoding)
+        }
+      }
+      const raw = await file()
+      if (raw.byteLength < minBytes) return withVary(new Response(raw, response))
+      return encoded(response, now(raw, encoding), encoding)
     },
   }
 }
+
+/** What `copy` gives, when it is there in time. It never fails. */
+const soon = <T>(copy: Promise<T>): Promise<T | undefined> =>
+  new Promise((resolve) => {
+    const late = setTimeout(() => resolve(undefined), COMPRESS_COPY_WAIT)
+    void copy.then((made) => {
+      clearTimeout(late)
+      resolve(made)
+    })
+  })
 
 /** The path as the file server reads it: another spelling (`/_fyrqo/%61pp.js`) is the same file. */
 function filePath(url: string): string {

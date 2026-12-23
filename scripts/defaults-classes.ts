@@ -114,10 +114,13 @@ export const CLASSES: Record<string, DefaultClass> = {
     '`server.compression.cacheEntries`: more copies may take more memory',
   ),
   COMPRESS_COPY_BYTES: fixed(
-    'Bounds the memory one file takes on the Rust server. A larger one is compressed for each visitor as it is sent.',
+    'Bounds the memory one file takes. A larger one is compressed for each visitor as it is sent.',
   ),
   COMPRESS_COPY_WAIT: fixed(
-    'How long a visitor waits on the Rust server for the best copy of a file, once after a start. Then the file comes at the dynamic quality.',
+    'How long a visitor waits for the best copy of a file, once after a start. Then the file comes at the dynamic quality.',
+  ),
+  COMPRESS_COPY_RUNS: fixed(
+    'Leaves half of the threads Node has for zlib, file reads and DNS to other requests while copies are made after a start.',
   ),
   COMPRESS_INLINE_BYTES: fixed(
     'A page or answer up to this size compresses in a fraction of a millisecond, which holds up no other request.',
